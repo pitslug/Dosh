@@ -309,10 +309,15 @@ public sealed class TransactionQueries(AppDbContext db)
             if (TransactionRules.IsTransferWithoutBudgetEffect(here.Group, otherAccount.Group)) return null;
             var other = _otherLeg(t);
             var categoryId = t.CategoryId ?? other?.CategoryId;
-            // A loan payment's category is fixed (owner, 4 December 2026): whatever is stored is shown, and a hand write gives it
-            // the loan's payment category.
-            return new TransferCategoryView(categoryId, CategoryName(categoryId), t.IsIncome || (other?.IsIncome ?? false),
-                TransactionRules.IsLoanPayment(here.Group, otherAccount.Group));
+            // A loan payment's category is fixed (owner, 4 December 2026): whatever is stored is shown, with the category a hand
+            // write would store by the one rule (TransactionShape.LoanPaymentOnWrite), so the client works nothing out.
+            var isIncome = t.IsIncome || (other?.IsIncome ?? false);
+            var onWrite = TransactionShape.LoanPaymentOnWrite(
+                new ShapeAccount(t.AccountId, here.Name, here.Group, here.IsClosed, here.PaymentCategoryId),
+                new ShapeAccount(otherId, otherAccount.Name, otherAccount.Group, otherAccount.IsClosed, otherAccount.PaymentCategoryId),
+                ShapeExisting.From(t, other)) is { Gives: true } rule ? rule.Payment : (Guid?)null;
+            return new TransferCategoryView(categoryId, CategoryName(categoryId), isIncome,
+                TransactionRules.IsLoanPayment(here.Group, otherAccount.Group), onWrite, CategoryName(onWrite));
         }
 
         /// <summary>

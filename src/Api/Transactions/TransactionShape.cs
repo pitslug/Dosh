@@ -138,10 +138,39 @@ public sealed record ShapeCategory(Guid Id, string Name, CategoryKind Kind, bool
     public static ShapeCategory From(Category c, bool hasItems) => new(c.Id, c.Name, c.Kind, hasItems);
 }
 
-/// <summary>The stored row a draft replaces, when there is one.</summary>
+/// <summary>
+/// The stored row a draft replaces, when there is one. <see cref="Transfer"/>: for a transfer leg, the transfer's stored
+/// budget effect and its other leg's state, which a loan payment is judged against (<see cref="TransactionShape.LoanPaymentOnWrite"/>).
+/// </summary>
 public sealed record ShapeExisting(Guid AccountId, Guid? TransferAccountId, TransactionState State, bool MayBeUncategorised)
 {
+    public StoredTransfer? Transfer { get; init; }
+
     public static ShapeExisting From(Transaction t) => new(t.AccountId, t.TransferAccountId, t.State, TransactionRules.MayBeUncategorised(t));
+
+    /// <summary>The stored row with its transfer's effect, read from whichever leg stores it, and its other leg's state.</summary>
+    public static ShapeExisting From(Transaction t, Transaction? otherLeg) => From(t) with
+    {
+        Transfer = t.TransferAccountId is null ? null
+            : new StoredTransfer(t.CategoryId ?? otherLeg?.CategoryId, t.IsIncome || (otherLeg?.IsIncome ?? false), otherLeg?.State),
+    };
+}
+
+/// <summary>A stored transfer's budget effect (on whichever leg holds it) and its other leg's state, null when that leg is missing.</summary>
+public sealed record StoredTransfer(Guid? CategoryId, bool IsIncome, TransactionState? OtherLegState);
+
+/// <summary>
+/// What a hand write may store as a loan payment's budget effect (<see cref="TransactionShape.LoanPaymentOnWrite"/>):
+/// <see cref="Gives"/> the loan's payment category, or else keeps <see cref="Kept"/>, the stored effect.
+/// </summary>
+public sealed record LoanPaymentWrite(Guid Payment, bool Gives, StoredTransfer? Kept)
+{
+    /// <summary>
+    /// Whether a write may store this effect: the payment category, always (on a reconciled cash leg only when the person names
+    /// it); or, when the write does not give it, exactly the effect stored.
+    /// </summary>
+    public bool Accepts(Guid? categoryId, bool isIncome) =>
+        (categoryId == Payment && !isIncome) || (!Gives && Kept is { } kept && kept.CategoryId == categoryId && kept.IsIncome == isIncome);
 }
 
 /// <summary>
@@ -167,6 +196,23 @@ public static class TransactionShape
         !TransactionRules.IsLoanPayment(account.Group, other.Group) ? null
         : account.Group == AccountGroup.Loan ? account.PaymentCategoryId
         : other.PaymentCategoryId;
+
+    /// <summary>
+    /// The one rule for a loan payment's category on a hand write (owner, 4 December 2026; review B1 and A1): null when the
+    /// draft between these accounts is not a loan payment (or the loan has no payment category). A hand write gives it the
+    /// loan's payment category only while the loan is open and the transfer's stored cash leg is not reconciled (a new or
+    /// moved transfer has none stored); otherwise it keeps the stored effect, and the payment category is taken only when the
+    /// person names it. The writer, bulk, <see cref="Check"/> and the register's read (<c>onWriteCategoryId</c>) all ask it.
+    /// </summary>
+    /// <param name="existing">The stored row the draft replaces, with its transfer (<see cref="ShapeExisting.From(Transaction, Transaction?)"/>), or null.</param>
+    public static LoanPaymentWrite? LoanPaymentOnWrite(ShapeAccount account, ShapeAccount other, ShapeExisting? existing)
+    {
+        if (LoanPaymentCategory(account, other) is not Guid payment) return null;
+        var loan = account.Group == AccountGroup.Loan ? account : other;
+        var kept = existing is { Transfer: { } stored } && existing.AccountId == account.Id && existing.TransferAccountId == other.Id ? stored : null;
+        var cashLegState = kept is null ? (TransactionState?)null : account.Group == AccountGroup.Cash ? existing!.State : kept.OtherLegState;
+        return new LoanPaymentWrite(payment, !loan.IsClosed && cashLegState != TransactionState.Reconciled, kept);
+    }
 
     /// <summary>Checks the draft in the order the write paths always have; returns the first refusal, or null.</summary>
     /// <param name="existing">The stored row being replaced, or null for a new row.</param>
@@ -210,10 +256,11 @@ public static class TransactionShape
             if ((draft.CategoryId is not null || draft.IsIncome) && transferWithoutEffect)
                 return Bad(ShapeRule.TransferWithoutEffectCategorised,
                     "This transfer takes no category or income. Only the cash side of a transfer with a loan or tracking account does.");
-            // By hand a loan payment, either way, carries exactly the loan's payment category (owner, 4 December 2026); the
-            // writer sets it when the request names none. Imports, ingest and undo keep what the source or the image has.
-            if (mode is ShapeMode.HandNew or ShapeMode.HandEdit && LoanPaymentCategory(account, other) is Guid payment
-                && (draft.IsIncome || draft.CategoryId != payment))
+            // By hand a loan payment, either way, carries the loan's payment category (owner, 4 December 2026), or keeps the
+            // effect stored where a write does not give it (LoanPaymentOnWrite); the writer sets it when the request names none.
+            // Imports, ingest and undo keep what the source or the image has.
+            if (mode is ShapeMode.HandNew or ShapeMode.HandEdit && LoanPaymentOnWrite(account, other, existing) is { } loanPayment
+                && !loanPayment.Accepts(draft.CategoryId, draft.IsIncome))
                 return new ShapeRefusal(ShapeRule.LoanPaymentCategory, StatusCodes.Status400BadRequest, LoanPaymentRefusal, LoanPaymentCode);
         }
         else if (draft.IsIncome && account.Group != AccountGroup.Cash)

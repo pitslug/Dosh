@@ -75,17 +75,17 @@ describe('row text', () => {
     expect(payeeText(tx({ payeeName: null, transferAccountId: 'bills', amountCents: 60000 }), names)).toBe('Transfer from Bills account');
   });
   it('shows a transfer\'s category from transferCategory on either leg, Unallocated for its income, and Transfer where there is none', () => {
-    const repay = { categoryId: 'rp', categoryName: 'Home loan repayment', isIncome: false, fixed: true };
+    const repay = { categoryId: 'rp', categoryName: 'Home loan repayment', isIncome: false, fixed: true, onWriteCategoryId: null, onWriteCategoryName: null };
     expect(categoryText(tx({ transferAccountId: 'loan', categoryId: 'rp', categoryName: 'Home loan repayment', transferCategory: repay }))).toBe('Home loan repayment');
     // The loan's own leg stores none: the server says what the cash leg holds.
     expect(categoryText(tx({ accountId: 'loan', transferAccountId: 'a', categoryId: null, categoryName: null, transferCategory: repay }))).toBe('Home loan repayment');
     expect(categoryText(tx({ accountId: 'loan', transferAccountId: 'a', categoryId: null, categoryName: null,
-      transferCategory: { categoryId: null, categoryName: null, isIncome: true, fixed: false } }))).toBe('Unallocated');
+      transferCategory: { categoryId: null, categoryName: null, isIncome: true, fixed: false, onWriteCategoryId: null, onWriteCategoryName: null } }))).toBe('Unallocated');
     expect(categoryText(tx({ accountId: 'home', transferAccountId: 'a', categoryId: null, categoryName: null,
-      transferCategory: { categoryId: null, categoryName: null, isIncome: false, fixed: false } }))).toBe('Transfer');
+      transferCategory: { categoryId: null, categoryName: null, isIncome: false, fixed: false, onWriteCategoryId: null, onWriteCategoryName: null } }))).toBe('Transfer');
   });
   it('shows a card payment\'s payment category on both legs', () => {
-    const pay = { categoryId: 'cardpay', categoryName: 'Credit card payment', isIncome: false, fixed: true };
+    const pay = { categoryId: 'cardpay', categoryName: 'Credit card payment', isIncome: false, fixed: true, onWriteCategoryId: null, onWriteCategoryName: null };
     expect(categoryText(tx({ transferAccountId: 'card', categoryId: null, categoryName: null, transferCategory: pay }))).toBe('Credit card payment');
     expect(categoryText(tx({ accountId: 'card', transferAccountId: 'a', categoryId: null, categoryName: null, transferCategory: pay }))).toBe('Credit card payment');
   });
@@ -139,10 +139,10 @@ describe('categoryOnly', () => {
   const cases: [string, Transaction, boolean][] = [
     ['a plain row', rec({}), true],
     ['a split', rec({ categoryId: null, splits: [{ id: 's1', categoryId: 'groceries', categoryName: 'Groceries', amountCents: -100, memo: '' }] }), true],
-    ['a loan payment', rec({ transferAccountId: 'loan', categoryId: 'homeloan', transferCategory: { categoryId: 'homeloan', categoryName: 'Home loan repayment', isIncome: false, fixed: true } }), false],
-    ['a loan payment stored in another category', rec({ transferAccountId: 'loan', categoryId: 'holiday', transferCategory: { categoryId: 'holiday', categoryName: 'Holiday', isIncome: false, fixed: true } }), false],
-    ['a tracking transfer with a category', rec({ transferAccountId: 'home', categoryId: 'holiday', transferCategory: { categoryId: 'holiday', categoryName: 'Holiday', isIncome: false, fixed: false } }), true],
-    ['a card payment', rec({ transferAccountId: 'card', categoryId: null, transferCategory: { categoryId: 'cardpay', categoryName: 'Credit card payment', isIncome: false, fixed: true } }), false],
+    ['a loan payment', rec({ transferAccountId: 'loan', categoryId: 'homeloan', transferCategory: { categoryId: 'homeloan', categoryName: 'Home loan repayment', isIncome: false, fixed: true, onWriteCategoryId: null, onWriteCategoryName: null } }), false],
+    ['a loan payment stored in another category', rec({ transferAccountId: 'loan', categoryId: 'holiday', transferCategory: { categoryId: 'holiday', categoryName: 'Holiday', isIncome: false, fixed: true, onWriteCategoryId: null, onWriteCategoryName: null } }), false],
+    ['a tracking transfer with a category', rec({ transferAccountId: 'home', categoryId: 'holiday', transferCategory: { categoryId: 'holiday', categoryName: 'Holiday', isIncome: false, fixed: false, onWriteCategoryId: null, onWriteCategoryName: null } }), true],
+    ['a card payment', rec({ transferAccountId: 'card', categoryId: null, transferCategory: { categoryId: 'cardpay', categoryName: 'Credit card payment', isIncome: false, fixed: true, onWriteCategoryId: null, onWriteCategoryName: null } }), false],
     ['a transfer with no budget effect', rec({ transferAccountId: 'bills', categoryId: null, transferCategory: null }), false],
     ['a starting balance', rec({ isStartingBalance: true, categoryId: null }), false],
     ['a row that is not reconciled', tx({}), false],

@@ -206,20 +206,42 @@ export function hiddenRowOptions(t: TransactionBase, options: EntryOption[], nam
 export const transferLabel = (accountName: string): string => `${L.transfer}: ${accountName}`;
 export const paymentLabel = (accountName: string): string => `${L.payment}: ${accountName}`;
 
+type StoredPayment = Pick<TransactionBase, 'transferAccountId' | 'transferCategory'>;
+
+/** A stored payment's fixed effect, while Payee still names its account; null otherwise. */
+const storedEffect = (transfer: TransferTarget, stored: StoredPayment | undefined) =>
+  stored?.transferAccountId === transfer.accountId && stored.transferCategory?.fixed ? stored.transferCategory : null;
+
+/** What a stored effect is called: its category's name, Unallocated for income, or '' for nothing. */
+const effectText = (e: { categoryId: string | null; categoryName: string | null; isIncome: boolean }, nameOf: (c: Choice) => string): string =>
+  e.categoryId ? e.categoryName ?? nameOf({ kind: 'category', id: e.categoryId }) : e.isIncome ? nameOf({ kind: 'income' }) : '';
+
 /**
- * The greyed words in a payment's Category cell (owner, 4 December 2026), or null for anything else. A stored payment to
- * the same account shows what the server reports it holds (`transferCategory`, fixed): its category's name, Unallocated for
- * income (a loan payment stored before 4 December 2026, or imported). Otherwise, and for a stored loan payment that holds
- * nothing, the card's or loan's payment category, which a loan payment takes on Save. `nameOf` gives a category's label.
+ * The greyed words in a payment's Category cell (owner, 4 December 2026), or null for anything else: what Save stores, never
+ * worked out here. A stored payment to the same account shows the category the server says a hand write stores
+ * (`onWriteCategoryId`, review B2), or, where a write keeps what is stored (a reconciled cash leg, a closed loan), what it holds:
+ * its category's name, Unallocated for income, '' for nothing. A new payment, or one moved to another account, shows the card's
+ * or loan's payment category. `nameOf` gives a category's label.
  */
-export function fixedCategoryText(
-  transfer: TransferTarget | undefined, stored: Pick<TransactionBase, 'transferAccountId' | 'transferCategory'> | undefined, nameOf: (c: Choice) => string,
-): string | null {
+export function fixedCategoryText(transfer: TransferTarget | undefined, stored: StoredPayment | undefined, nameOf: (c: Choice) => string): string | null {
   if (!transfer?.payment) return null;
-  const effect = stored?.transferAccountId === transfer.accountId && stored.transferCategory?.fixed ? stored.transferCategory : null;
-  if (effect?.categoryId) return effect.categoryName ?? (nameOf({ kind: 'category', id: effect.categoryId }) || null);
-  if (effect?.isIncome) return nameOf({ kind: 'income' }) || null;
+  const effect = storedEffect(transfer, stored);
+  if (effect?.onWriteCategoryId) return effect.onWriteCategoryName ?? nameOf({ kind: 'category', id: effect.onWriteCategoryId });
+  if (effect) return effectText(effect, nameOf);
   return transfer.fixedCategoryId ? nameOf({ kind: 'category', id: transfer.fixedCategoryId }) || null : null;
+}
+
+/**
+ * The line under the edit row when Save changes a stored loan payment's category (review B2): "Was Unallocated. Save gives
+ * it Home loan." ("Had no category." for one holding nothing). Null when the server says a write keeps what is stored, when
+ * it already holds that category, and for anything but a stored payment to the same account.
+ */
+export function fixedCategoryNote(transfer: TransferTarget | undefined, stored: StoredPayment | undefined, nameOf: (c: Choice) => string): string | null {
+  const effect = transfer?.payment ? storedEffect(transfer, stored) : null;
+  if (!effect?.onWriteCategoryId || (effect.categoryId === effect.onWriteCategoryId && !effect.isIncome)) return null;
+  const was = effectText(effect, nameOf);
+  const gives = effect.onWriteCategoryName ?? nameOf({ kind: 'category', id: effect.onWriteCategoryId });
+  return `${was ? `Was ${was}.` : 'Had no category.'} Save gives it ${gives}.`;
 }
 
 /** What a line held when the row opened, to tell whether it was changed. */

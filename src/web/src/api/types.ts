@@ -359,7 +359,14 @@ export type TransactionState = 'uncleared' | 'cleared' | 'reconciled';
 
 export interface SplitLine { id: Id; categoryId: Id | null; categoryName: string | null; amountCents: Cents; memo: string }
 
-export interface TransferCategory { categoryId: Id | null; categoryName: string | null; isIncome: boolean; fixed: boolean }
+/**
+ * `onWriteCategoryId` and its name (review B2, 4 December 2026): for a loan payment, the loan's payment category when a hand
+ * write would store it (TransactionShape.LoanPaymentOnWrite); null when a write keeps what is stored (a reconciled cash leg, a
+ * closed loan) and on anything but a loan payment.
+ */
+export interface TransferCategory {
+  categoryId: Id | null; categoryName: string | null; isIncome: boolean; fixed: boolean; onWriteCategoryId: Id | null; onWriteCategoryName: string | null;
+}
 
 /** A register row as both registers show it (SPEC 4.4): everything but the running total, which belongs to one account. */
 export interface TransactionBase {

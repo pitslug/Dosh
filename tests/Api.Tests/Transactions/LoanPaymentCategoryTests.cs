@@ -244,6 +244,112 @@ public class LoanPaymentCategoryTests(TestHost host) : IClassFixture<TestHost>
         Assert.Equal(TransactionState.Reconciled, stored.State);
     }
 
+    /// <summary>
+    /// A redraw imported as income whose cash leg is then reconciled, its loan leg open (cleared for bulk unclear, waiting
+    /// for approval for approveIfReady); returns the cash leg and the loan leg.
+    /// </summary>
+    private async Task<(Guid Cash, Guid CashLeg, Guid LoanLeg, Guid Payment)> ReconciledIncomeRedraw(string name, TransactionState loanState, bool loanWaits)
+    {
+        var (cash, loan, payment) = await Accounts(name);
+        var id = (await AddAsync(host.Services, ImportKit.Transfer(cash, $"{name}:1", loan, $"{name}:2", amountCents: 6000,
+            otherState: loanState, otherNeedsApproval: loanWaits) with { IsIncome = true })).TransactionId!.Value;
+        var cleared = (await _api.Account(cash)).Cents("clearedBalanceCents");
+        await _api.Ok(_api.Post($"/api/accounts/{cash}/reconcile", new { bankBalanceCents = cleared, addBalancingTransaction = false }));
+        Assert.Equal(TransactionState.Reconciled, (await Stored(id)).State);
+        return (cash, id, (await LegOn(loan, id)).Id, payment);
+    }
+
+    // Review of 4 December 2026 (B1): a hand write gives the payment category only when the cash leg is not reconciled and
+    // the loan is open; otherwise it keeps what is stored, and the reconciled cash leg is not touched at all.
+    [Theory]
+    [InlineData("tick")]
+    [InlineData("approve")]
+    [InlineData("memo")]
+    [InlineData("bulkClear")]
+    [InlineData("bulkUnclear")]
+    public async Task A_hand_write_from_the_loan_leg_never_changes_a_reconciled_cash_legs_category(string action)
+    {
+        var (_, cashLeg, loanLeg, _) = await ReconciledIncomeRedraw($"Lp Rec Leg {action}",
+            action == "bulkUnclear" ? TransactionState.Cleared : TransactionState.Uncleared, loanWaits: action == "approve");
+        var before = await Stored(cashLeg);
+
+        await _api.Ok(action switch
+        {
+            "tick" => Patch(loanLeg, new { state = "cleared" }),
+            "approve" => Patch(loanLeg, new { approveIfReady = true }),
+            "memo" => Patch(loanLeg, new { memo = "noted" }),
+            "bulkClear" => _api.Post("/api/transactions/bulk", new { ids = new[] { loanLeg }, action = "clear" }),
+            _ => _api.Post("/api/transactions/bulk", new { ids = new[] { loanLeg }, action = "unclear" }),
+        });
+
+        var after = await Stored(cashLeg);
+        Assert.Equal((null, true, TransactionState.Reconciled, before.Revision), (after.CategoryId, after.IsIncome, after.State, after.Revision));
+        var loanRow = await Stored(loanLeg);
+        Assert.Equal(action switch { "bulkUnclear" => TransactionState.Uncleared, "memo" => TransactionState.Uncleared, _ => TransactionState.Cleared }, loanRow.State);
+    }
+
+    [Fact]
+    public async Task The_loan_leg_shows_a_reconciled_cash_legs_category_and_can_give_it_the_payment_category_but_not_change_its_amount()
+    {
+        var (cash, cashLeg, loanLeg, payment) = await ReconciledIncomeRedraw("Lp Rec Shown", TransactionState.Uncleared, loanWaits: false);
+        var food = await _api.NewCategory("Lp Rec Shown Food");
+        var loan = (await Stored(loanLeg)).AccountId;
+
+        var shown = (await _api.Transaction(loan, loanLeg)).GetProperty("transferCategory");
+        Assert.True(shown.GetProperty("isIncome").GetBoolean());
+        Assert.True(shown.GetProperty("fixed").GetBoolean());
+        // Reconciled, so a hand write keeps what is stored: no category a write would give it.
+        Assert.Equal(JsonValueKind.Null, shown.GetProperty("onWriteCategoryId").ValueKind);
+
+        await AssertRefused(await Patch(loanLeg, new { categoryId = food }));
+        // The warned path: naming the payment category itself changes it, and the cash leg stays reconciled.
+        await _api.Ok(Patch(loanLeg, new { categoryId = payment }));
+        var stored = await Stored(cashLeg);
+        Assert.Equal((payment, false, TransactionState.Reconciled), (stored.CategoryId!.Value, stored.IsIncome, stored.State));
+        var refused = await Patch(loanLeg, new { categoryId = payment, amountCents = 7000 });
+        Assert.Equal(TransactionRules.OtherLegReconciled, await TestApi.Problem(refused, HttpStatusCode.Conflict));
+        Assert.Equal(-6000 * -1, (await Stored(cashLeg)).AmountCents);
+        _ = cash;
+    }
+
+    [Fact]
+    public async Task A_hand_write_to_a_closed_loans_payment_keeps_what_is_stored()
+    {
+        // Review A1: the closed loan's payment category may be hidden, so a note never moves money into it.
+        var cash = await _api.CreateAccount("Lp Closed Cash", openingCents: 100000);
+        var loan = await _api.CreateAccount("Lp Closed Loan", group: "loan", openingCents: 0, loan: Loan);
+        var id = (await AddAsync(host.Services, ImportKit.Transfer(cash, "lp:closed:1", loan, "lp:closed:2", amountCents: 5000) with { IsIncome = true })).TransactionId!.Value;
+        await _api.CreateTransaction(new { accountId = loan, date = "2026-11-13", amountCents = 5000, payeeName = "Lp Closed Paid off" });
+        await _api.Ok(_api.Post($"/api/accounts/{loan}/close", null));
+        Assert.NotEqual(TransactionState.Reconciled, (await Stored(id)).State);
+        Assert.Equal(JsonValueKind.Null, (await _api.Transaction(cash, id)).GetProperty("transferCategory").GetProperty("onWriteCategoryId").ValueKind);
+
+        await _api.Ok(Patch(id, new { memo = "noted" }));
+
+        var stored = await Stored(id);
+        Assert.Equal(((Guid?)null, true, "noted"), (stored.CategoryId, stored.IsIncome, stored.Memo));
+    }
+
+    [Fact]
+    public async Task The_read_says_which_category_a_hand_write_would_store()
+    {
+        // Review B2: the server says it, so the edit row shows what Save stores.
+        var (cash, loan, payment) = await Accounts("Lp On Write");
+        var redraw = (await AddAsync(host.Services, ImportKit.Transfer(cash, "lp:onwrite:1", loan, "lp:onwrite:2", amountCents: 9000) with { IsIncome = true })).TransactionId!.Value;
+        var made = (await _api.CreateTransaction(new { accountId = cash, date = "2026-11-12", amountCents = -5000, transferAccountId = loan })).Id();
+
+        foreach (var (account, row) in new[] { (cash, redraw), (loan, (await LegOn(loan, redraw)).Id), (cash, made) })
+        {
+            var effect = (await _api.Transaction(account, row)).GetProperty("transferCategory");
+            Assert.Equal(payment, effect.GetProperty("onWriteCategoryId").GetGuid());
+            Assert.Equal("Lp On Write Loan", effect.Str("onWriteCategoryName"));
+        }
+        // A card payment and a tracking transfer: a write stores nothing new.
+        var card = await _api.CreateAccount("Lp On Write Card", group: "credit");
+        var cardPay = (await _api.CreateTransaction(new { accountId = cash, date = "2026-11-12", amountCents = -100, transferAccountId = card })).Id();
+        Assert.Equal(JsonValueKind.Null, (await _api.Transaction(cash, cardPay)).GetProperty("transferCategory").GetProperty("onWriteCategoryId").ValueKind);
+    }
+
     [Fact]
     public async Task An_import_keeps_the_sources_category_on_a_loan_payment()
     {

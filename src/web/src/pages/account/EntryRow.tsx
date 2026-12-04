@@ -8,7 +8,7 @@ import { PadlockIcon } from '../../ui/icons';
 import { today } from '../../clock';
 import { DATE_ENTRY_HELP, numericDate, toIsoMonth } from '../../dates';
 import {
-  choosesCategory, columnsOf, createBody, editBody, findOption, fixedCategoryText, formFromTransaction, hiddenLineOptions, hiddenRowOptions, labelFor, leftToSplit, lineIsBlank, lineOptions,
+  choosesCategory, columnsOf, createBody, editBody, findOption, fixedCategoryNote, fixedCategoryText, formFromTransaction, hiddenLineOptions, hiddenRowOptions, labelFor, leftToSplit, lineIsBlank, lineOptions,
   newLine, payeeOptions, payeeTextFor, plainRowTakesNoCategory, readEntry, suggestedOptions,
   type Choice, type EntryForm, type EntryOption,
 } from '../../register/entry';
@@ -189,6 +189,8 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
   // A payment's category is fixed (a card's or a loan's payment category): shown greyed as words, never chosen or sent.
   // A stored payment to the same account shows what the server reports it holds (`fixedCategoryText`).
   const fixedCategory = fixedCategoryText(transfer, transaction, (c) => labelFor(options, c));
+  // When Save changes a stored loan payment's category, a line beneath says so (review B2).
+  const fixedNote = fixedCategoryNote(transfer, transaction, (c) => labelFor(options, c));
   const { data: payees } = useQuery({
     queryKey: queryKeys.payees(actions.api.budgetId, f.payee.trim().toLowerCase()), queryFn: () => actions.api.searchPayees(f.payee.trim()), placeholderData: (p) => p, enabled: !transfer,
   });
@@ -447,10 +449,15 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
     </span>
   );
   const wide = all || showNote ? 8 : 7;
-  const problemRow = problem && (
+  const problemRow = problem ? (
     <tr className="editing problem cur">
       <td></td>
       <td colSpan={wide}><span id={`${id}-problem`} className="neg" role="alert">{problem.text}</span></td>
+    </tr>
+  ) : fixedNote && (
+    <tr className="editing problem cur">
+      <td></td>
+      <td colSpan={wide}><small>{fixedNote}</small></td>
     </tr>
   );
   // The last column: Save and Cancel; on the account register it spans the running total's column too.

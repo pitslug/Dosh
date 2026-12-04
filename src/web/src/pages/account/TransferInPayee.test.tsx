@@ -174,7 +174,7 @@ describe('a loan payment from cash', () => {
     const cashLeg = (await budget().getRegister('everyday', {})).transactions.find((t) => t.transferAccountId === 'mortgage');
     const loanLeg = (await budget().getRegister('mortgage', {})).transactions.find((t) => t.transferAccountId === 'everyday');
     expect(cashLeg).toMatchObject({ categoryId: 'homeloan', payeeName: null });
-    expect(loanLeg).toMatchObject({ categoryId: null, amountCents: 150000, transferCategory: { categoryId: 'homeloan', categoryName: 'Home loan repayment', isIncome: false, fixed: true } });
+    expect(loanLeg).toMatchObject({ categoryId: null, amountCents: 150000, transferCategory: { categoryId: 'homeloan', categoryName: 'Home loan repayment', isIncome: false, fixed: true, onWriteCategoryId: 'homeloan' } });
     await waitFor(() => expect(registerRows().some((r) => r.includes('Payment to Home loan') && r.includes('Home loan repayment'))).toBe(true));
     cleanup();
     open('mortgage');
@@ -445,7 +445,8 @@ describe('the Category box beside a stored transfer', () => {
     await expectEmptyAndRequired('bills', /^Edit Transfer to Super, Alex, −\$300\.00$/, 'Choose a category for this transfer.');
   });
 
-  it('shows a stored loan payment\'s own category in words, Unallocated for income, and Save gives it the payment category', async () => {
+  it('shows a stored income redraw as the payment category Save gives it, with a line saying what it was', async () => {
+    // Review B2: the server says what a hand write stores (onWriteCategoryId), so the words never differ from what Save keeps.
     unrecorded = createFixtureApi({
       signedIn: true,
       importedTransfers: [{ budgetId: FIXTURE_BUDGET_ID, accountId: 'everyday', transferAccountId: 'mortgage', date: '2026-12-02', amountCents: 20000, isIncome: true }],
@@ -455,13 +456,34 @@ describe('the Category box beside a stored transfer', () => {
     fireEvent.click(await screen.findByRole('button', { name: /^Edit Payment from Home loan, \$200\.00$/ }));
     const payee = await screen.findByRole('combobox', { name: /^Payee, / });
     expect(screen.queryByRole('combobox', { name: /^Category, / })).toBeNull();
-    expect(payee.closest('tr')?.textContent).toContain('Unallocated');
+    expect(payee.closest('tr')?.querySelector('.words')?.textContent).toBe('Home loan repayment');
+    expect(screen.getByText('Was Unallocated. Save gives it Home loan repayment.')).toBeTruthy();
     type(screen.getByRole('textbox', { name: /^Note, / }), 'redraw');
     save();
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(at(writes, 0).args[1]).toMatchObject({ memo: 'redraw' });
     const cashLeg = (await budget().getRegister('everyday', {})).transactions.find((t) => t.transferAccountId === 'mortgage' && t.date === '2026-12-02');
     expect(cashLeg).toMatchObject({ categoryId: 'homeloan', isIncome: false });
+  });
+
+  it('shows what a reconciled cash leg holds, from the loan\'s register, with no line, and Save keeps it', async () => {
+    unrecorded = createFixtureApi({
+      signedIn: true,
+      importedTransfers: [{ budgetId: FIXTURE_BUDGET_ID, accountId: 'bills', transferAccountId: 'mortgage', date: '2026-12-02', amountCents: 20000, isIncome: true, cleared: true }],
+    });
+    server.api = recording(unrecorded);
+    const bills = (await budget().listAccounts()).find((a) => a.id === 'bills');
+    await budget().reconcileAccount('bills', { bankBalanceCents: bills?.clearedBalanceCents ?? 0, addBalancingTransaction: false });
+    open('mortgage');
+    fireEvent.click(await screen.findByRole('button', { name: /^Edit Payment to Bills account, −\$200\.00$/ }));
+    const payee = await screen.findByRole('combobox', { name: /^Payee, / });
+    expect(payee.closest('tr')?.querySelector('.words')?.textContent).toBe('Unallocated');
+    expect(screen.queryByText(/Save gives it/)).toBeNull();
+    type(screen.getByRole('textbox', { name: /^Note, / }), 'redraw');
+    save();
+    await waitFor(() => expect(writes).toHaveLength(1));
+    const cashLeg = (await budget().getRegister('bills', {})).transactions.find((t) => t.transferAccountId === 'mortgage' && t.date === '2026-12-02');
+    expect(cashLeg).toMatchObject({ categoryId: null, isIncome: true, state: 'reconciled' });
   });
 
   it('takes a category filled in from a remembered payee away when Payee becomes a transfer, and keeps one the person chose', async () => {

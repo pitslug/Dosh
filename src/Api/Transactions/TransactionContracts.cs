@@ -78,7 +78,12 @@ public sealed record SplitView(Guid Id, Guid? CategoryId, string? CategoryName, 
 /// leg's payment activity is not a stored category. Null
 /// on a transfer with no budget effect and on a row that is not a transfer. Display only: nothing is stored for it.
 /// </summary>
-public sealed record TransferCategoryView(Guid? CategoryId, string? CategoryName, bool IsIncome, bool Fixed);
+/// <remarks>
+/// <see cref="OnWriteCategoryId"/> and its name (review B2, 4 December 2026): for a loan payment, the category a hand write
+/// would store, the loan's payment category, when <see cref="TransactionShape.LoanPaymentOnWrite"/> says a write gives it;
+/// null when a write keeps what is stored (a reconciled cash leg, a closed loan) and on anything but a loan payment.
+/// </remarks>
+public sealed record TransferCategoryView(Guid? CategoryId, string? CategoryName, bool IsIncome, bool Fixed, Guid? OnWriteCategoryId = null, string? OnWriteCategoryName = null);
 
 public sealed record TransactionView(
     Guid Id,

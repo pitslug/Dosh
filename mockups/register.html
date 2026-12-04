@@ -123,12 +123,12 @@ const CATS = CAT_NAMES.map(fullCat);
    Both boxes open the page's own list (owner, 1 December 2026), never the browser's: see "The lists and the calendar" below.
    Its Category box offers Suggested, Income (Unallocated), each group, then Split (a starting balance is not offered Split). It never offers a transfer.
    With a payment or transfer in Payee:
-   - a card payment shows the card's payment category in Category, as words: the card decides it, and nothing is chosen;
+   - a payment (cash with a card or a loan) shows the card's or loan's payment category in Category, greyed as words: the account
+     decides it, a payment into a loan and a redraw out of it alike (owner, 4 December 2026), nothing is chosen, and changing the amount
+     never changes it;
    - a transfer with no budget effect (cash to cash) shows "No category on a transfer";
-   - between cash and a loan or tracking account (the money leaves cash, so it is spending on a category), Category stays and must be filled in. Unallocated is allowed
-     (money in from a loan is a redraw); Split is not. Any split lines are kept hidden and come back if Payee changes back;
-   - a loan payment fills in the loan's repayment category, which the person can change. Until they do it follows the direction:
-     money coming out of the loan (an amount In here, a redraw) makes it Unallocated, and back.
+   - between cash and a tracking account (the money leaves cash, so it is spending on a category), Category stays and must be filled in.
+     Unallocated is allowed (money in from a sale); Split is not. Any split lines are kept hidden and come back if Payee changes back.
    In the list, any transfer between cash and a card or loan is a payment, either way (owner, 3 December 2026): money into a card or loan reads
    "Payment to Home loan"; money out of one (a redraw, a refund) reads "Payment from Home loan". Every other pair is "Transfer to" or "Transfer from".
    A remembered payee fills in its category; a transfer never does. A split's lines offer leaf categories only: no Unallocated.
@@ -136,7 +136,7 @@ const CATS = CAT_NAMES.map(fullCat);
    shows its group too, as "Split (Bills)". A line on a hidden category shows it as "Name (hidden)". */
 const LEAF_CATS = CATS.slice(1);
 /* Where Everyday can transfer to. effect: the transfer takes a category (cash to a loan or tracking account).
-   payCat: the card's or loan's payment category; a card's is shown as words, a loan's is filled in for a payment. */
+   payCat: the card's or loan's payment category, shown as words for a payment. */
 const TRANSFER_TO = [
   { name: 'Credit card', group: 'credit', effect: false, payCat: 'Credit card payment' },
   { name: 'Home loan', group: 'loan', effect: true, payCat: 'Home loan repayment' },
@@ -146,8 +146,6 @@ const TRANSFER_TO = [
 const isPayment = a => a.group === 'credit' || a.group === 'loan';
 const pairLabel = a => (isPayment(a) ? 'Payment: ' : 'Transfer: ') + a.name;
 const accountIn = payee => TRANSFER_TO.find(a => a.name === payee.replace(/^(Transfer|Payment) (to|from) /, ''));
-/* A loan payment's category while the person has not chosen one: the loan's, or Unallocated for money in from the loan (a redraw). */
-const loanDefault = e => { const to = transferOf(e); return to && to.group === 'loan' ? (e.inn.trim() && !e.out.trim() ? 'Unallocated' : to.payCat) : null; };
 const isSplitText = s => lc(s) === 'split';
 /* The Payee box's answers: payments, then transfers, then remembered payees, every label unique (case ignored). */
 function payeeOptions() {
@@ -158,7 +156,7 @@ const findPayee = s => payeeOptions().find(o => lc(o.label) === lc(s));
 const transferOf = e => (findPayee(e.payee) || {}).to || null;
 const payeeLabel = name => (payeeOptions().find(o => o.name === name) || { label: name }).label;
 /* The row's shape: what the Category cell shows. The page is drawn again only when it changes. */
-const shapeOf = e => { const to = transferOf(e); return to ? (to.effect ? 'transfer-cat' : to.group === 'credit' ? 'card-payment' : 'transfer') : isSplitText(e.cat) ? 'split' : 'plain'; };
+const shapeOf = e => { const to = transferOf(e); return to ? (isPayment(to) ? 'payment' : to.effect ? 'transfer-cat' : 'transfer') : isSplitText(e.cat) ? 'split' : 'plain'; };
 const blankLine = (cat = '') => ({ cat, memo: '', out: '', inn: '' });
 const lineBlank = l => !l.cat.trim() && !l.memo.trim() && !l.out.trim() && !l.inn.trim();
 const entryText = c => (c ? (Math.abs(c) / 100).toFixed(2) : '');
@@ -173,18 +171,17 @@ function amt(out, inn) {
   const o = out.trim() ? applyEntry(out, 0) : 0, i = inn.trim() ? applyEntry(inn, 0) : 0;
   return o === null || i === null || (out.trim() && inn.trim()) ? null : i - o;
 }
-/* autoCat: the category a loan payment filled in, while the person has not changed it.
-   sugCat: the Suggested category choosing the payee filled in. chosen: the person chose the category themselves (picked another
+/* sugCat: the Suggested category choosing the payee filled in. chosen: the person chose the category themselves (picked another
    one, typed, or the row was stored with one); a chosen category is never replaced by a suggestion. own: a stored hidden category. */
-function newEntry() { return { at: -1, date: numDate(TODAY_ISO), payee: '', cat: '', memo: '', out: '', inn: '', lines: [], lastCat: '', problem: '', autoCat: null, sugCat: null, chosen: false, own: null }; }
+function newEntry() { return { at: -1, date: numDate(TODAY_ISO), payee: '', cat: '', memo: '', out: '', inn: '', lines: [], lastCat: '', problem: '', sugCat: null, chosen: false, own: null }; }
 function editEntry(i) {
-  const t = TXNS[i], words = t.transfer && (t.cat === 'Transfer' || accountIn(t.payee).group === 'credit');
+  const t = TXNS[i], words = t.transfer && (t.cat === 'Transfer' || isPayment(accountIn(t.payee)));
   return {
     at: i, date: numDate(t.d), payee: t.transfer ? pairLabel(accountIn(t.payee)) : payeeLabel(t.payee),
     cat: words ? '' : boxCat(t.cat), memo: t.memo || '',
     out: t.amt < 0 ? entryText(t.amt) : '', inn: t.amt > 0 ? entryText(t.amt) : '',
     lines: (t.splits || []).map(s => ({ cat: boxCat(s[0]), memo: s[2] || '', out: s[1] < 0 ? entryText(s[1]) : '', inn: s[1] > 0 ? entryText(s[1]) : '' })),
-    lastCat: LEAF_CATS.includes(boxCat(t.cat)) ? boxCat(t.cat) : '', problem: '', autoCat: null,
+    lastCat: LEAF_CATS.includes(boxCat(t.cat)) ? boxCat(t.cat) : '', problem: '',
     sugCat: null, chosen: !!t.cat && !words, own: catRow(t.cat)?.hidden ? t.cat : null,
   };
 }
@@ -207,7 +204,7 @@ function entryHtml(e) {
   const words = (html, text) => `<span class="words"${titled(text)}>${html}</span>`;
   let h = `<tr class="editing cur"><td></td><td>${inp('id="nd" data-e="date" role="combobox" aria-haspopup="dialog" aria-expanded="false" aria-controls="pop"', e.date, 'dd/mm/yyyy', 'Date')}</td>
     <td>${inp(`id="np" data-e="payee" ${LIST}`, e.payee, 'Payee or transfer', 'Payee')}</td>
-    <td>${shape === 'transfer' ? words('<small>No category on a transfer</small>', 'No category on a transfer') : shape === 'card-payment' ? words(esc(transferOf(e).payCat), transferOf(e).payCat)
+    <td>${shape === 'transfer' ? words('<small>No category on a transfer</small>', 'No category on a transfer') : shape === 'payment' ? words(esc(transferOf(e).payCat), transferOf(e).payCat)
       : inp(`id="nc" data-e="cat" ${LIST}`, e.cat, 'Category', 'Category')}</td>
     <td class="hide-s">${inp('class="ring" data-e="memo"', e.memo, 'Note', 'Note')}</td>
     <td>${inp('class="ring" id="na" data-e="out" inputmode="decimal"', e.out, '0.00', 'Amount out')}</td>
@@ -229,7 +226,7 @@ function entryHtml(e) {
 }
 /* Saving: what the client refuses before the round trip, then what the server would say. */
 function saveEntry() {
-  const e = entry, shape = shapeOf(e), split = shape === 'split', to = transferOf(e), transfer = !!to, wantsCat = shape !== 'transfer' && shape !== 'card-payment';
+  const e = entry, shape = shapeOf(e), split = shape === 'split', to = transferOf(e), transfer = !!to, wantsCat = shape !== 'transfer' && shape !== 'payment';
   e.problem = ''; e.problemLine = null;
   const day = parseDate(e.date);
   if (!day) return (e.problem = 'Enter the date as dd/mm/yyyy, for example 28/11/2026.');
@@ -240,7 +237,7 @@ function saveEntry() {
   /* Words that read like a payment or transfer but name no account are refused, and a stored transfer cannot become a payee. */
   if (!transfer && (/^(payment|transfer):/i.test(e.payee.trim()) || (e.at >= 0 && TXNS[e.at].transfer))) return (e.problem = 'Choose a payment or transfer from the list.');
   if (wantsCat && !e.cat.trim()) return (e.problem = transfer
-    ? `Choose a category for this ${to.group === 'loan' ? 'repayment' : 'transfer'}.`
+    ? 'Choose a category for this transfer.'
     : 'Choose a category. Use Unallocated for income. For a transfer, choose the account in Payee.');
   if (transfer && wantsCat && isSplitText(e.cat)) return (e.problem = 'A transfer cannot be split.');
   const catName = wantsCat && !split ? catNamed(e.cat, e.own) : null;
@@ -267,7 +264,7 @@ function saveEntry() {
   const was = e.at >= 0 ? TXNS[e.at] : null, approving = !!(was && was.fresh);
   const t = {
     d: isoOf(day), payee: transfer ? pairWords : known ? known.name : e.payee.trim(),
-    cat: split ? 'Split' : shape === 'card-payment' ? to.payCat : transfer && !wantsCat ? 'Transfer' : catName, amt: total, memo: e.memo.trim(),
+    cat: split ? 'Split' : shape === 'payment' ? to.payCat : transfer && !wantsCat ? 'Transfer' : catName, amt: total, memo: e.memo.trim(),
     state: approving ? 'c' : was ? was.state : 'u',
   };
   if (transfer) t.transfer = true;
@@ -669,27 +666,25 @@ function dateEnter() {
 }
 function refuseDate() { entry.problem = DATE_HELP; focusAfter = '#nd'; render(); }
 function choose(o) { if (o) (pop.kind === 'payee' ? choosePayee : chooseCat)(o); }
-/* Choosing a payee fills Category with its top Suggested category (a loan payment: the loan's repayment category) unless the person
-   chose a category themselves, then moves to Category with its text selected and its list open on that suggestion. A payment whose
-   category is fixed (a card) or a transfer with none moves straight to Note. */
+/* Choosing a payee fills Category with its top Suggested category unless the person chose a category themselves, then moves to
+   Category with its text selected and its list open on that suggestion. A payment, whose category is fixed (a card's or a loan's),
+   or a transfer with none moves straight to Note. */
 function choosePayee(o) {
   closePop(); entry.payee = o.label;
   const to = transferOf(entry);
   let fill = null;
   if (!to) { const p = findPayee(entry.payee), s = p && p.name ? suggestions(p.name) : []; fill = s.length ? boxCat(s[0]) : ''; }
-  else if (to.effect) fill = loanDefault(entry) || '';
-  if (fill !== null && !entry.chosen) { entry.cat = fill; entry.sugCat = fill || null; entry.autoCat = to && fill ? fill : null; if (LEAF_CATS.includes(fill)) entry.lastCat = fill; }
+  if (fill !== null && !entry.chosen) { entry.cat = fill; entry.sugCat = fill || null; if (LEAF_CATS.includes(fill)) entry.lastCat = fill; }
   const shape = shapeOf(entry);
   if (shape === 'split' && !entry.lines.length) entry.lines = [blankLine(entry.lastCat), blankLine()];
-  focusAfter = shape === 'transfer' || shape === 'card-payment' ? '[data-e="memo"]' : '#nc'; selectAfter = true; render();
+  focusAfter = shape === 'transfer' || shape === 'payment' ? '[data-e="memo"]' : '#nc'; selectAfter = true; render();
 }
 function chooseCat(o) {
   const line = pop.kind === 'line' ? +pop.el.dataset.l : null; closePop();
   /* Choosing moves on as Enter does: to the box after this one as drawn (Note, or Out while notes are hidden). */
   if (line !== null) { entry.lines[line].cat = o.label; render(); return advance($(`[data-l="${line}"][data-f="cat"]`)); }
   /* Accepting the suggestion as it stands leaves it a suggestion; any other answer is the person's own choice. */
-  if (o.label !== entry.sugCat && o.label !== entry.autoCat) entry.chosen = true;
-  if (o.label !== entry.autoCat) entry.autoCat = null;
+  if (o.label !== entry.sugCat) entry.chosen = true;
   entry.cat = o.label; if (LEAF_CATS.includes(o.label)) entry.lastCat = o.label;
   const split = isSplitText(o.label);
   if (split && !entry.lines.length) entry.lines = [blankLine(entry.lastCat), blankLine()];
@@ -794,7 +789,7 @@ function openSplit(i) {
   const t = TXNS[i]; if (!t || splitOff([t])) return toast(splitOff([t]));
   entry = editEntry(i); cur = i;
   entry.lines = [{ ...blankLine(entry.lastCat), out: entry.out, inn: entry.inn }, blankLine()];
-  entry.cat = 'Split'; entry.chosen = true; entry.autoCat = null; entry.sugCat = null;
+  entry.cat = 'Split'; entry.chosen = true; entry.sugCat = null;
   focusAfter = '[data-l="1"][data-f="cat"]'; selectAfter = true;
 }
 function drawCtx() {
@@ -935,10 +930,7 @@ document.addEventListener('input', e => {
     const was = shapeOf(entry);
     entry[f] = e.target.value;
     /* Typing in Category is the person's own choice: no suggestion replaces it. */
-    if (f === 'cat') { entry.chosen = true; entry.autoCat = null; entry.sugCat = null; if (LEAF_CATS.includes(entry.cat)) entry.lastCat = entry.cat; }
-    /* A loan payment's category follows the direction (a redraw is Unallocated) while it still holds what was filled in. */
-    const auto = f === 'out' || f === 'inn' ? loanDefault(entry) : null;
-    if (auto && auto !== entry.cat && (!entry.cat.trim() || entry.cat === entry.autoCat)) { entry.cat = auto; entry.autoCat = auto; focusAfter = focusKey(e.target); return render(); }
+    if (f === 'cat') { entry.chosen = true; entry.sugCat = null; if (LEAF_CATS.includes(entry.cat)) entry.lastCat = entry.cat; }
     if (shapeOf(entry) !== was) {
       /* Becoming a split opens two lines, the first with the row's category; lines hidden by a change back come back. */
       if (shapeOf(entry) === 'split' && !entry.lines.length) entry.lines = [blankLine(entry.lastCat), blankLine()];

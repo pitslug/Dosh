@@ -67,7 +67,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
             Splits = NormaliseSplits(input.Splits),
         };
         // A loan payment takes the loan's payment category unless the request names one (which the check then judges).
-        if (input.CategoryId is null && input.IsIncome != true) await GiveLoanPaymentCategoryAsync(draft);
+        if (input.CategoryId is null && input.IsIncome != true) await GiveLoanPaymentCategoryAsync(draft, existing: null, pair: null);
         var checkedDraft = await CheckAsync(draft, existing: null, ShapeMode.HandNew);
 
         var row = new Transaction { CreatedAt = Timestamps.ToMicroseconds(DateTimeOffset.UtcNow) };
@@ -154,10 +154,11 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
                 var state => state.Value,
             };
         }
-        // Any hand write to a loan payment gives it the loan's payment category, a stored row with another category or income
-        // included (owner, 4 December 2026), unless the request names a category or income itself: the check refuses any but
-        // the payment category, so a reconciled row's category-only change can choose nothing else.
-        if (!patch.Has("categoryId") && !(patch.Has("isIncome") && input.IsIncome == true)) await GiveLoanPaymentCategoryAsync(draft);
+        // A hand write to a loan payment gives it the loan's payment category, a stored row with another category or income
+        // included (owner, 4 December 2026), unless its cash leg is reconciled or the loan closed, where it keeps what is
+        // stored (LoanPaymentOnWrite), or the request names a category or income itself: the check then takes only the
+        // payment category, or the stored effect where the write would not give it.
+        if (!patch.Has("categoryId") && !(patch.Has("isIncome") && input.IsIncome == true)) await GiveLoanPaymentCategoryAsync(draft, row, pair);
         // A reconciled row takes only a change to its budget effect: its category, income, or its existing lines' categories.
         if (locked is not null) ReconciledLock.Require(locked, await LockedFieldsOfAsync(draft, row));
         if (row.ImportId is not null && draft.AccountId != row.AccountId)
@@ -637,7 +638,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         DateBounds.Check(draft.Date, "date");
         var shape = ToShape(draft, mode, pair);
         var facts = loaded ?? await ShapeFacts.LoadAsync(db, shape, Lookups?.CategoriesWithItems, holdLeaves: mode is not (ShapeMode.Import or ShapeMode.Ingest));
-        facts.Require(shape, mode, existing is null ? null : ShapeExisting.From(existing));
+        facts.Require(shape, mode, existing is null ? null : ShapeExisting.From(existing, pair));
         var account = facts.AccountRows[draft.AccountId];
         var other = draft.TransferAccountId is Guid otherId ? facts.AccountRows[otherId] : null;
         return new CheckedDraft(account, other, other is null || TransactionRules.LegCarriesBudgetEffect(account.Group, other.Group));
@@ -645,30 +646,35 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
 
     /// <summary>
     /// Gives a hand-written loan payment (<see cref="TransactionRules.IsLoanPayment"/>) the loan's payment category, in place
-    /// of whatever the draft had, other category or income included (owner, 4 December 2026). Leaves any other draft alone;
-    /// an account that is not found is left for the check to refuse.
+    /// of whatever the draft had, other category or income included (owner, 4 December 2026), when
+    /// <see cref="TransactionShape.LoanPaymentOnWrite"/> says the write gives it; otherwise the draft keeps the stored effect.
+    /// Leaves any other draft alone; an account that is not found is left for the check to refuse.
     /// </summary>
-    private async Task GiveLoanPaymentCategoryAsync(Draft draft)
+    private async Task GiveLoanPaymentCategoryAsync(Draft draft, Transaction? existing, Transaction? pair)
     {
         if (draft.TransferAccountId is not Guid otherId) return;
         if (await db.Set<Account>().FindAsync(draft.AccountId) is not { } account || await db.Set<Account>().FindAsync(otherId) is not { } other) return;
-        if (TransactionShape.LoanPaymentCategory(ShapeAccount.From(account), ShapeAccount.From(other)) is not Guid payment) return;
-        draft.CategoryId = payment;
+        var rule = TransactionShape.LoanPaymentOnWrite(ShapeAccount.From(account), ShapeAccount.From(other), existing is null ? null : ShapeExisting.From(existing, pair));
+        if (rule is not { Gives: true }) return;
+        draft.CategoryId = rule.Payment;
         draft.IsIncome = false;
     }
 
     /// <summary>
     /// The bulk form of <see cref="GiveLoanPaymentCategoryAsync"/>: a stored loan payment's cash leg (the row, or its other leg
-    /// among the facts' tracked legs) takes the loan's payment category. A changed leg is saved with the revision it was loaded
-    /// at, as any tracked change is. A lone loan leg has no cash leg to give it to and is left alone.
+    /// among the facts' tracked legs) takes the loan's payment category, only where <see cref="TransactionShape.LoanPaymentOnWrite"/>
+    /// says the write gives it (never on a reconciled cash leg or a closed loan). A changed leg is saved with the revision it
+    /// was loaded at, as any tracked change is. A lone loan leg has no cash leg to give it to and is left alone.
     /// </summary>
     private static void GiveLoanPaymentCategory(Transaction row, BulkShapeFacts facts)
     {
-        if (row.TransferAccountId is not Guid otherId
-            || TransactionShape.LoanPaymentCategory(facts.Accounts[row.AccountId], facts.Accounts[otherId]) is not Guid payment) return;
-        var cashLeg = facts.Accounts[row.AccountId].Group == AccountGroup.Cash ? row : OtherLegIn(row, facts);
-        if (cashLeg is null || (cashLeg.CategoryId == payment && !cashLeg.IsIncome)) return;
-        cashLeg.CategoryId = payment;
+        if (row.TransferAccountId is not Guid otherId) return;
+        var pair = OtherLegIn(row, facts);
+        var rule = TransactionShape.LoanPaymentOnWrite(facts.Accounts[row.AccountId], facts.Accounts[otherId], ShapeExisting.From(row, pair));
+        if (rule is not { Gives: true }) return;
+        var cashLeg = facts.Accounts[row.AccountId].Group == AccountGroup.Cash ? row : pair;
+        if (cashLeg is null || (cashLeg.CategoryId == rule.Payment && !cashLeg.IsIncome)) return;
+        cashLeg.CategoryId = rule.Payment;
         cashLeg.IsIncome = false;
     }
 
@@ -676,7 +682,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
     private static bool MayClear(Draft draft, Transaction existing, Transaction? pair, ShapeFacts facts)
     {
         var shape = ToShape(draft, ShapeMode.HandEdit, pair) with { State = TransactionState.Cleared };
-        return TransactionShape.Check(shape, ShapeMode.HandEdit, facts.Accounts, facts.Categories, ShapeExisting.From(existing)) is null;
+        return TransactionShape.Check(shape, ShapeMode.HandEdit, facts.Accounts, facts.Categories, ShapeExisting.From(existing, pair)) is null;
     }
 
     /// <summary>
@@ -742,7 +748,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
             IsBalancing = row.IsBalancing,
             OtherLeg = row.TransferAccountId is null ? OtherLeg.None : pair is null ? OtherLeg.StartsUncleared : OtherLeg.Kept(pair.State),
         };
-        return TransactionShape.Check(draft, ShapeMode.HandEdit, facts.Accounts, facts.Categories, ShapeExisting.From(row)) is null;
+        return TransactionShape.Check(draft, ShapeMode.HandEdit, facts.Accounts, facts.Categories, ShapeExisting.From(row, pair)) is null;
     }
 
     /// <summary>What an imported write adds to <see cref="ApplyAsync"/>: the source's own fields for both legs, and what

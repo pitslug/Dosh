@@ -36,7 +36,9 @@ describe('the fixtures answer as the server does', () => {
   ])('gives a hand-entered loan payment from %s the loan\'s payment category, and refuses any other', async (_, accountId, transferAccountId, amountCents) => {
     const api = home();
     const made = await api.createTransaction({ accountId, date: '2026-12-10', amountCents, transferAccountId });
-    expect(made.transferCategory).toEqual({ categoryId: 'homeloan', categoryName: 'Home loan repayment', isIncome: false, fixed: true });
+    expect(made.transferCategory).toEqual({
+      categoryId: 'homeloan', categoryName: 'Home loan repayment', isIncome: false, fixed: true, onWriteCategoryId: 'homeloan', onWriteCategoryName: 'Home loan repayment',
+    });
     const before = (await api.getRegister(accountId, {})).transactions.length;
     for (const extra of [{ categoryId: 'groceries' }, { isIncome: true }]) {
       await expect(api.createTransaction({ accountId, date: '2026-12-10', amountCents, transferAccountId, ...extra }))
@@ -70,6 +72,55 @@ describe('the fixtures answer as the server does', () => {
     await api.updateTransaction((await legOn('mortgage', '2026-12-15')).id, { memo: 'December' });
     await api.bulkTransactions({ ids: [(await legOn('bills', '2026-12-16')).id], action: 'unclear' });
     for (const date of ['2026-12-13', '2026-12-14', '2026-12-15', '2026-12-16']) expect(await legOn('bills', date)).toMatchObject({ categoryId: 'homeloan', isIncome: false });
+  });
+
+  // TransactionShape.LoanPaymentOnWrite (review B1, A1): a hand write keeps what a reconciled cash leg or a closed loan's
+  // payment holds, and the reconciled cash leg is not touched; naming the payment category itself still changes it.
+  it.each([['tick'], ['approve'], ['memo'], ['bulkClear'], ['bulkUnclear']])('keeps the income on a reconciled cash leg on a %s from the loan leg', async (action) => {
+    const api = createFixtureApi({
+      signedIn: true,
+      importedTransfers: [{ budgetId: FIXTURE_BUDGET_ID, accountId: 'bills', transferAccountId: 'mortgage', date: '2026-12-17', amountCents: 6000, isIncome: true, cleared: true,
+        otherNeedsApproval: action === 'approve' }],
+    }).forBudget(FIXTURE_BUDGET_ID);
+    const legOn = async (accountId: string) => {
+      const t = (await api.getRegister(accountId, {})).transactions.find((x) => x.date === '2026-12-17' && x.transferAccountId);
+      if (!t) throw new Error('missing');
+      return t;
+    };
+    const bills = (await api.listAccounts()).find((a) => a.id === 'bills');
+    await api.reconcileAccount('bills', { bankBalanceCents: bills?.clearedBalanceCents ?? 0, addBalancingTransaction: false });
+    expect((await legOn('bills')).state).toBe('reconciled');
+    const loanLeg = await legOn('mortgage');
+    if (action === 'bulkUnclear') await api.updateTransaction(loanLeg.id, { state: 'cleared' });
+    if (action === 'tick') await api.updateTransaction(loanLeg.id, { state: 'cleared' });
+    if (action === 'approve') await api.updateTransaction(loanLeg.id, { approveIfReady: true } as UpdateTransactionRequest);
+    if (action === 'memo') await api.updateTransaction(loanLeg.id, { memo: 'noted' });
+    if (action === 'bulkClear') await api.bulkTransactions({ ids: [loanLeg.id], action: 'clear' });
+    if (action === 'bulkUnclear') await api.bulkTransactions({ ids: [loanLeg.id], action: 'unclear' });
+    expect(await legOn('bills')).toMatchObject({ categoryId: null, isIncome: true, state: 'reconciled', transferCategory: { onWriteCategoryId: null } });
+    await expect(api.updateTransaction(loanLeg.id, { categoryId: 'groceries' })).rejects.toMatchObject({ status: 400, code: 'loan_payment_category' });
+    await api.updateTransaction(loanLeg.id, { categoryId: 'homeloan' });
+    expect(await legOn('bills')).toMatchObject({ categoryId: 'homeloan', isIncome: false, state: 'reconciled' });
+  });
+
+  it('keeps the payment of a closed loan as it is stored on a note edit, and says a write gives the payment category only on an open loan', async () => {
+    const api = createFixtureApi({
+      signedIn: true,
+      importedTransfers: [{ budgetId: FIXTURE_BUDGET_ID, accountId: 'bills', transferAccountId: 'mortgage', date: '2026-12-18', amountCents: 6000, isIncome: true }],
+    }).forBudget(FIXTURE_BUDGET_ID);
+    const cashLeg = async () => {
+      const t = (await api.getRegister('bills', {})).transactions.find((x) => x.date === '2026-12-18' && x.transferAccountId);
+      if (!t) throw new Error('missing');
+      return t;
+    };
+    expect((await cashLeg()).transferCategory).toMatchObject({ onWriteCategoryId: 'homeloan', onWriteCategoryName: 'Home loan repayment' });
+    // Closing needs a zero balance: a plain row on the loan pays it off first.
+    const owing = (await api.listAccounts()).find((a) => a.id === 'mortgage')?.balanceCents ?? 0;
+    await api.createTransaction({ accountId: 'mortgage', date: '2026-12-19', amountCents: -owing, payeeName: 'Paid off' });
+    await api.closeAccount('mortgage');
+    expect((await cashLeg()).transferCategory).toMatchObject({ onWriteCategoryId: null });
+    await api.updateTransaction((await cashLeg()).id, { memo: 'noted' });
+    expect(await cashLeg()).toMatchObject({ categoryId: null, isIncome: true, memo: 'noted' });
   });
 
   it('still saves a transfer with no budget effect, and a cash-to-loan transfer that has a category, with no category refusal', async () => {
