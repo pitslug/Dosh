@@ -205,12 +205,13 @@ describe('renaming in the Categories window', () => {
 
   it('a window closed by Escape does not save a rename box left changed', async () => {
     const update = vi.spyOn(trial(), 'updateCategory');
-    await categories(FIXTURE_SECOND_BUDGET_ID, 'Day to day');
+    const qc = await categories(FIXTURE_SECOND_BUDGET_ID, 'Day to day');
     fireEvent.click(win().getByRole('button', { name: 'Rename Hobbies' }));
     fireEvent.change(win().getByLabelText('New name for Hobbies'), { target: { value: 'Crafts' } });
     fireEvent.keyDown(screen.getByRole('dialog', { name: 'Categories' }), { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Categories' })).toBeNull());
-    await new Promise((r) => setTimeout(r, 100));
+    // Once nothing is being read (a save would have been sent and refreshed by then), nothing was saved.
+    await waitFor(() => expect(qc.isFetching()).toBe(0));
     expect(update).not.toHaveBeenCalled();
   });
 
@@ -538,10 +539,11 @@ describe('Name what is there (a line item under a category with history)', () =>
   const itemsOf = (name: string) => [...must(must(living().getByText(name).closest('li.mcat')).querySelector('ul')).querySelectorAll('li.mrow.child .mname')]
     .map((x) => x.textContent);
   async function askOnAdd() {
-    await categories();
+    const qc = await categories();
     fireEvent.click(win().getByRole('button', { name: 'Add a line item to Groceries' }));
     add(win().getByLabelText('New line item in Groceries'), 'Fuel card');
     expect(await win().findByText(ASK)).toBeTruthy();
+    return qc;
   }
   async function askOnMove() {
     await categories();
@@ -644,13 +646,14 @@ describe('Name what is there (a line item under a category with history)', () =>
 
   it('a held Enter sends nothing, and leaving the box sends nothing', async () => {
     const create = vi.spyOn(home(), 'createCategory');
-    await askOnAdd();
+    const qc = await askOnAdd();
     fireEvent.change(holdBox(), { target: { value: 'Weekly shop' } });
     // jsdom never submits a form on a key, so the guard is seen by the key being prevented (no implicit submission).
     expect(fireEvent.keyDown(holdBox(), { key: 'Enter', repeat: true })).toBe(false);
     expect(fireEvent.keyDown(holdBox(), { key: 'Enter' })).toBe(true);
     fireEvent.blur(holdBox());
-    await new Promise((r) => setTimeout(r, 20));
+    // Once nothing is being read (a send would have been refreshed by then), only the first add was sent.
+    await waitFor(() => expect(qc.isFetching()).toBe(0));
     expect(create).toHaveBeenCalledTimes(1);
     expect(win().getByText(ASK)).toBeTruthy();
   });
