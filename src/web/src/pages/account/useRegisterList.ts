@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type RefObject } from 'react';
 import type { TransactionBase } from '../../api/types';
 import { UNDO_TEXT } from '../../labels';
-import { categoryOnly, rangeBetween, type EntryFocus } from '../../register/logic';
+import { categoryOnly, rangeBetween, reconciledReached, type EntryFocus } from '../../register/logic';
 import type { UndoPage } from '../../register/undo';
 import { useUndoControls } from '../../shell/useUndoControls';
 import type { MenuAction } from './RowMenu';
+import type { CategoryQuestion } from './SelectionBar';
 import type { useRegisterActions } from './useRegisterActions';
 
 const isTyping = (el: EventTarget | null) => el instanceof HTMLElement && (el.matches('input, select, textarea') || el.isContentEditable);
@@ -49,6 +50,10 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
   // The edit row opens already turned into a split (the row menu's Split).
   const [editSplit, setEditSplit] = useState(false);
   const [unlocking, setUnlocking] = useState<string | null>(null);
+  // The unlock prompt also offers Change category (Edit on a reconciled row whose category may change; owner, 4 December 2026).
+  const [unlockOffersCategory, setUnlockOffersCategory] = useState(false);
+  // A change of category that reaches reconciled rows, asking in the bar above the list first (owner, 4 December 2026).
+  const [categoryAsk, setCategoryAsk] = useState<(CategoryQuestion & { send: () => Promise<unknown> }) | null>(null);
   const [cur, setCur] = useState<string | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [lastPick, setLastPick] = useState<string | null>(null);
@@ -85,21 +90,64 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
 
   /**
    * Opens the edit row on a row, with `field`'s box (or Payee) ready to type in; `split`: already a split (the row menu's
-   * Split, which a reconciled row does not offer). A reconciled row whose category may change opens on its category alone
-   * when it is opened from the keyboard, the Edit control, the menu or its Category cell (owner, 2 December 2026); from any
-   * other cell, and any reconciled row whose category cannot change, it asks to unlock first.
+   * Split, which a reconciled row does not offer). A reconciled row always asks first, however it was opened (owner,
+   * 4 December 2026): where its category may change (`categoryOnly`) the prompt offers Change category (`editCategory`),
+   * which opens the edit row on the category alone and keeps the row reconciled, beside Unlock and edit; otherwise only
+   * Unlock and edit.
    */
   function edit(t: T, field: EntryFocus | null = null, split = false) {
     if (inertRef.current) return;
     setAdding(false);
     setEditField(field);
     setEditSplit(split);
-    const categoryEdit = categoryOnly(t) && !split && (field === null || isCategoryBox(field));
-    if (t.state === 'reconciled' && !categoryEdit) { setEditing(null); setUnlocking(t.id); }
+    if (t.state === 'reconciled') { setEditing(null); setUnlockOffersCategory(categoryOnly(t) && !split); setUnlocking(t.id); }
     else { setUnlocking(null); setEditing(t.id); }
   }
-  /** From the category-only edit row: ask to unlock the row instead. */
-  function askUnlock(t: T) { setEditing(null); setUnlocking(t.id); }
+  /**
+   * Change category in the unlock prompt: the edit row on the category alone, on the box that was asked for when it is a
+   * category box (the row's, or a split line's), otherwise the row's Category. The row stays reconciled.
+   */
+  function editCategory(t: T) {
+    if (inertRef.current || !categoryOnly(t)) return;
+    setEditField((f) => (isCategoryBox(f) ? f : 'category'));
+    setEditSplit(false);
+    setUnlocking(null);
+    setEditing(t.id);
+  }
+  /** From the category-only edit row: ask to unlock the row instead (the prompt then offers only the unlock). */
+  function askUnlock(t: T) { setEditing(null); setUnlockOffersCategory(false); setUnlocking(t.id); }
+  /**
+   * A change of category on `list` (the quick category pick on one row, or Change category on ticked rows): sent at once
+   * unless it reaches a reconciled row (`reconciledReached`), when it asks first in the bar above the list (owner,
+   * 4 December 2026) and sends only on yes. Resolves to the write's answer, or undefined when it asked or was refused.
+   */
+  function changeCategoryOf(list: T[], label: string, send: () => Promise<unknown>): Promise<unknown> {
+    if (inertRef.current) return Promise.resolve(undefined);
+    const reconciled = reconciledReached(list);
+    if (!reconciled) return send();
+    const leftAlone = list.some((t) => t.transferAccountId || t.splits.length || t.isStartingBalance);
+    setCategoryAsk({ count: list.length, reconciled, leftAlone, label, send });
+    return Promise.resolve(undefined);
+  }
+  /** The quick category pick on an idle row (a category id, or `UNALLOCATED_OPTION` for income). */
+  function pickCategory(t: T, value: string, label: string) {
+    void changeCategoryOf([t], label, async () => actions.setCategory(t, value, label));
+  }
+  /** Change category on ticked rows, by the selection bar. */
+  function setCategoryOf(list: T[], categoryId: string, label: string) {
+    return changeCategoryOf(list, label, () => actions.bulk(list.map((t) => t.id), 'setCategory', categoryId));
+  }
+  function keepCategory() {
+    setCategoryAsk(null);
+    setBackToRow((n) => n + 1);
+  }
+  function confirmCategory() {
+    const ask = categoryAsk;
+    if (!ask || inertRef.current) return;
+    setCategoryAsk(null);
+    setBackToRow((n) => n + 1);
+    void ask.send();
+  }
   // The current row as of the last click, read by the next click before React has drawn the first (a double click's
   // second click arrives before the re-render in some browsers and in tests). Kept in step with cur on every render.
   const clickedCur = useRef<string | null>(null);
@@ -184,8 +232,8 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
     setMenu({ list, x, y, back: document.activeElement instanceof HTMLElement ? document.activeElement : null });
   }
   function rowMenu(t: T, e: ReactMouseEvent) {
-    // No menu while a row is being edited or Delete is asking: the browser's own menu.
-    if (adding || editing || deleting || inertRef.current) return;
+    // No menu while a row is being edited or a question is asked in the bar above the list: the browser's own menu.
+    if (adding || editing || deleting || asking || categoryAsk || inertRef.current) return;
     e.preventDefault();
     openMenu(t, e.clientX, e.clientY);
   }
@@ -195,7 +243,7 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
     setMenu(null);
     const one = list[0];
     if (!one || inertRef.current) return;
-    if (go === 'edit') edit(one, categoryOnly(one) ? 'category' : null);
+    if (go === 'edit') edit(one);
     else if (go === 'category') onCategory?.(list);
     else if (go === 'split') edit(one, null, true);
     else if (go === 'approve') actions.approve(list);
@@ -256,7 +304,7 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
   // read again; the selection clears. Focus is left where it was.
   const [currentAfterUndo, setCurrentAfterUndo] = useState<string[] | null>(null);
   // While Delete or the page asks in the bar above the list, undo and redo wait (buttons and keys) for the answer.
-  const undo = useUndoControls(undoPage, adding || editing !== null ? UNDO_TEXT.rowOpen : deleting || asking ? UNDO_TEXT.answerFirst : null, (r) => {
+  const undo = useUndoControls(undoPage, adding || editing !== null ? UNDO_TEXT.rowOpen : deleting || asking || categoryAsk ? UNDO_TEXT.answerFirst : null, (r) => {
     setPicked(new Set());
     onUndone?.();
     setCurrentAfterUndo(r.transactionIds);
@@ -270,8 +318,10 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
   }, [currentAfterUndo, rowIds]);
 
   // Keyboard shortcuts from the mock-up. Keys typed into a box are left alone.
-  const latest = useRef({ order, cur, byId, pick, edit, targetsFor, askDelete, keepDelete, confirmDelete, toggleRows, duplicate, openMenu, menu, deleting, asking, adding, editing, pageKey, onEscape });
-  latest.current = { order, cur, byId, pick, edit, targetsFor, askDelete, keepDelete, confirmDelete, toggleRows, duplicate, openMenu, menu, deleting, asking, adding, editing, pageKey, onEscape };
+  // The page's question (All accounts' change of everything matching) or the list's own change of category, under one rule.
+  const question = asking ?? (categoryAsk ? { onYes: confirmCategory, onKeep: keepCategory } : null);
+  const latest = useRef({ order, cur, byId, pick, edit, targetsFor, askDelete, keepDelete, confirmDelete, toggleRows, duplicate, openMenu, menu, deleting, asking: question, adding, editing, pageKey, onEscape });
+  latest.current = { order, cur, byId, pick, edit, targetsFor, askDelete, keepDelete, confirmDelete, toggleRows, duplicate, openMenu, menu, deleting, asking: question, adding, editing, pageKey, onEscape };
   useEffect(() => {
     const isRowTick = (el: EventTarget | null) =>
       el instanceof HTMLInputElement && el.type === 'checkbox' && !!el.closest('tbody') && !!scrollRef.current?.contains(el);
@@ -360,6 +410,7 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
 
   return {
     adding, setAdding, editing, setEditing, editField, editSplit, unlocking, setUnlocking, cur, setCur, select, picked, setPicked, pickedRows, allPicked,
+    unlockOffersCategory, editCategory, categoryAsk, pickCategory, setCategoryOf, keepCategory, confirmCategory,
     pick, pickAll, clearPicks, edit, askUnlock, rowClick, targetsFor, askDelete, keepDelete, confirmDelete, deleting, toggleRows, duplicate, template, setTemplate,
     startAdding, menu, openMenu, rowMenu, menuAction, closeMenu, unlockAndEdit, openedRow, undo,
   };

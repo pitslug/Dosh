@@ -1,5 +1,5 @@
 import type { TransactionBase } from '../../api/types';
-import { categoryOnly, splitOff, takesCategory } from '../../register/logic';
+import { splitOff, takesCategory } from '../../register/logic';
 import { ContextMenu, type MenuEntry } from '../../ui/ContextMenu';
 
 export type MenuAction = 'edit' | 'category' | 'split' | 'approve' | 'clear' | 'unclear' | 'duplicate' | 'delete';
@@ -16,8 +16,8 @@ const LOCKED = 'Reconciled. Unlock it first.';
 function menuItems(list: TransactionBase[], changeCategory: boolean): MenuItem[] {
   const one = list.length === 1;
   const open = list.filter((t) => t.state !== 'reconciled');
-  // A reconciled row whose category may change opens on it alone (owner, 2 December 2026).
-  const items: MenuItem[] = [{ go: 'edit', label: one && list[0] && categoryOnly(list[0]) ? 'Edit category' : 'Edit', key: 'E', off: one ? '' : 'Edit one transaction at a time' }];
+  // On a reconciled row Edit asks first, offering Change category where its category may change (owner, 4 December 2026).
+  const items: MenuItem[] = [{ go: 'edit', label: 'Edit', key: 'E', off: one ? '' : 'Edit one transaction at a time' }];
   if (changeCategory) items.push({ go: 'category', label: 'Change category', key: 'G', off: list.some(takesCategory) ? '' : 'None of these can take a category here' });
   items.push({ go: 'split', label: 'Split', key: 'S', off: splitOff(list) });
   if (list.some((t) => t.needsApproval)) items.push({ go: 'approve', label: 'Approve', key: 'A', off: '' });

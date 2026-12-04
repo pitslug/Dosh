@@ -5,7 +5,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Api, BudgetApi } from '../../api/api';
 
 // A reconciled row's category may change without an unlock (owner, 2 December 2026; SPEC 4.4, ReconciledLock): in the
-// account register the edit row opens on a reconciled row with only Category to type in; anything else still asks.
+// account register Edit on a reconciled row asks first (owner, 4 December 2026), and Change category opens the edit row with
+// only Category to type in; Unlock and edit is the way to anything else.
 const server = vi.hoisted(() => ({ api: null as unknown as Api }));
 vi.mock('../../api', async (importOriginal) => {
   const real = await importOriginal<typeof import('../../api')>();
@@ -52,11 +53,14 @@ afterEach(() => { cleanup(); localStorage.clear(); });
 const grocer = async () => (await screen.findByRole('checkbox', { name: /^Select Harvest Lane Grocer, −\$184\.20/ })).closest('tr') as HTMLTableRowElement;
 /** A double click: both clicks inside one `act`, so the second reads the first's current row before React draws again. */
 const clickTwice = (el: HTMLElement) => act(() => { fireEvent.click(el); fireEvent.click(el); });
+/** Change category in the prompt Edit opens on a reconciled row. */
+const changeCategory = async () => fireEvent.click(await screen.findByRole('button', { name: 'Change category' }));
 
 describe('a reconciled row in the account register', () => {
-  it('opens on its Category alone from the Category cell, and saves the category without an unlock', async () => {
+  it('opens on its Category alone from the Category cell after Change category, and saves the category without an unlock', async () => {
     open();
     clickTwice((await grocer()).cells[3] as HTMLElement);
+    await changeCategory();
     const box = await screen.findByRole('combobox', { name: /^Category, Harvest Lane Grocer/ });
     expect(screen.queryByRole('button', { name: 'Unlock and edit' })).toBeNull();
     expect(screen.queryByRole('combobox', { name: /^Payee, Harvest Lane Grocer/ })).toBeNull();
@@ -74,11 +78,12 @@ describe('a reconciled row in the account register', () => {
     open();
     fireEvent.click((await grocer()).cells[1] as HTMLElement);
     fireEvent.keyDown(window, { key: 'e' });
+    await changeCategory();
     expect(await screen.findByRole('combobox', { name: /^Category, Harvest Lane Grocer/ })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Unlock and edit' })).toBeNull();
   });
 
-  it('still asks to unlock it from any other cell', async () => {
+  it('asks to unlock it from any other cell too', async () => {
     open();
     clickTwice((await grocer()).cells[2] as HTMLElement);
     expect(await screen.findByRole('button', { name: 'Unlock and edit' })).toBeTruthy();
@@ -107,6 +112,7 @@ describe('a reconciled row in the account register', () => {
     const row = (await screen.findByRole('checkbox', { name: /^Select Harvest Lane Grocer, −\$257\.40/ })).closest('tr') as HTMLTableRowElement;
     expect(row.querySelector('.st.r')).toBeTruthy();
     clickTwice(row.cells[3] as HTMLElement);
+    await changeCategory();
     const line2 = await screen.findByRole('combobox', { name: 'Category, line 2' });
     expect(screen.queryByRole('textbox', { name: /^Amount out, line/ })).toBeNull();
     fireEvent.change(line2, { target: { value: 'Living: Fuel' } });
@@ -126,6 +132,7 @@ describe('a reconciled row in the account register', () => {
         : (b as unknown as Record<string, unknown>)[m]) })) }) as typeof real;
     open();
     clickTwice((await grocer()).cells[3] as HTMLElement);
+    await changeCategory();
     fireEvent.change(await screen.findByRole('combobox', { name: /^Category, Harvest Lane Grocer/ }), { target: { value: 'Living: Household' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     const alert = await screen.findByRole('alert');

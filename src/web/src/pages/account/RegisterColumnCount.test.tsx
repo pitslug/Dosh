@@ -129,6 +129,7 @@ describe('every All accounts row has as many columns as the header', () => {
     expectEveryRowFits(true);
     const grocer = await rowOf(/^Select Harvest Lane Grocer, −\$184\.20/);
     act(() => { fireEvent.click(grocer.cells[4] as HTMLElement); fireEvent.click(grocer.cells[4] as HTMLElement); });
+    fireEvent.click(await screen.findByRole('button', { name: 'Change category' }));
     await screen.findByRole('combobox', { name: /^Category, Harvest Lane Grocer/ });
     expectEveryRowFits(true);
   });

@@ -118,10 +118,20 @@ export const lineFieldAtColumn = (index: number, layout: RegisterLayout = 'accou
  * Whether a reconciled row opens with only its category to change (owner, 2 December 2026; SPEC 4.4, ReconciledLock): a
  * plain row or a split (its lines' categories), or a transfer that carries a category of its own (cash with a loan or
  * tracking account). Not a starting balance, a card payment (its category is the card's) or a transfer with no budget
- * effect: those ask to unlock. Only chooses which boxes the edit row offers; the server judges the write.
+ * effect: those ask to unlock. Edit on a reconciled row always asks first (owner, 4 December 2026); this chooses whether
+ * that prompt offers Change category and which boxes the edit row then offers; the server judges the write.
  */
 export const categoryOnly = (t: TransactionBase): boolean =>
   t.state === 'reconciled' && !t.isStartingBalance && (!t.transferAccountId || (!!t.transferCategory && !t.transferCategory.fixed));
+
+/**
+ * How many of these rows are reconciled rows the change of category on ticked rows reaches (owner, 4 December 2026): bulk
+ * setCategory leaves a transfer, a split and a starting balance alone whatever their state, so only a reconciled plain row
+ * changes. The same rule as the server's `reconciledCount` on All accounts (TransactionQueries); the bar asks first when
+ * this is above zero.
+ */
+export const reconciledReached = (rows: TransactionBase[]): number =>
+  rows.filter((t) => t.state === 'reconciled' && !t.transferAccountId && !t.splits.length && !t.isStartingBalance).length;
 
 export function matchesSearch(t: TransactionBase, query: string, accountName: (id: string) => string | undefined, groupOf?: GroupOf, nameOf?: CategoryNameOf): boolean {
   if (!query) return true;

@@ -1,0 +1,282 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { Api, BudgetApi } from '../../api/api';
+import type { Register } from '../../api/types';
+
+// Every category change on a reconciled row asks first, and the row stays reconciled (owner, 4 December 2026): Edit offers
+// Change category beside Unlock and edit; the quick category pick and the selection bar's Change category ask in the bar
+// above the list, saying how many are reconciled, and send nothing until the answer is yes.
+const server = vi.hoisted(() => ({ api: null as unknown as Api }));
+vi.mock('../../api', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../../api')>();
+  const api = new Proxy({}, { get: (_t, key: string) => (server.api as unknown as Record<string, unknown>)[key] }) as Api;
+  return { ...real, useFixtures: false, api };
+});
+
+const { createFixtureApi, FIXTURE_BUDGET_ID } = await import('../../api/fixtures');
+const { App } = await import('../../App');
+
+let writes: { method: string; args: unknown[] }[] = [];
+/** Reads of the register pass through this: a test may mark a row as needing a category, to draw its quick pick. */
+let shape: (list: Register) => Register = (l) => l;
+function recording(api: Api): Api {
+  return new Proxy(api, {
+    get(target, key: string) {
+      const value = (target as unknown as Record<string, unknown>)[key];
+      if (key !== 'forBudget' || typeof value !== 'function') return value;
+      return (budgetId: string) => {
+        const scoped = (value as (id: string) => BudgetApi).call(target, budgetId);
+        return new Proxy(scoped, {
+          get(t, k: string) {
+            const fn = (t as unknown as Record<string, unknown>)[k];
+            if (typeof fn !== 'function') return fn;
+            if (k === 'getRegister') return async (...args: unknown[]) => shape(await (fn as (...a: unknown[]) => Promise<Register>).apply(t, args));
+            if (k !== 'updateTransaction' && k !== 'bulkTransactions') return fn;
+            return (...args: unknown[]) => { writes.push({ method: k, args }); return (fn as (...a: unknown[]) => unknown).apply(t, args); };
+          },
+        });
+      };
+    },
+  });
+}
+
+function open() {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={qc}>
+      <MemoryRouter initialEntries={[`/b/${FIXTURE_BUDGET_ID}/accounts/everyday`]}><App /></MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+beforeEach(() => { sessionStorage.clear(); writes = []; shape = (l) => l; server.api = recording(createFixtureApi({ signedIn: true })); });
+afterEach(() => { cleanup(); localStorage.clear(); });
+
+const rowOf = async (name: RegExp) => (await screen.findByRole('checkbox', { name })).closest('tr') as HTMLTableRowElement;
+const grocer = () => rowOf(/^Select Harvest Lane Grocer, −\$184\.20/);
+const clickTwice = (el: HTMLElement) => act(() => { fireEvent.click(el); fireEvent.click(el); });
+const prompt = () => document.querySelector('tr.unlock') as HTMLTableRowElement | null;
+const ask = () => screen.getByRole('alertdialog');
+
+describe('Edit on a reconciled row', () => {
+  it('asks first, from the Category cell, the keyboard and the row menu, offering Change category, Unlock and edit and Keep it locked', async () => {
+    open();
+    clickTwice((await grocer()).cells[3] as HTMLElement);
+    await waitFor(() => expect(prompt()).toBeTruthy());
+    expect([...(prompt() as HTMLElement).querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Change category', 'Unlock and edit', 'Keep it locked']);
+    expect(prompt()?.textContent).toContain('Its category can change and it stays reconciled.');
+    expect(document.activeElement?.textContent).toBe('Change category');
+    expect(screen.queryByRole('combobox', { name: /^Category, Harvest Lane Grocer/ })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Keep it locked' }));
+    expect(prompt()).toBeNull();
+
+    fireEvent.click((await grocer()).cells[1] as HTMLElement);
+    fireEvent.keyDown(window, { key: 'e' });
+    await waitFor(() => expect(prompt()).toBeTruthy());
+    expect(screen.getByRole('button', { name: 'Change category' })).toBeTruthy();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(prompt()).toBeNull();
+
+    fireEvent.contextMenu((await grocer()).cells[2] as HTMLElement);
+    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: /^Edit/ }));
+    await waitFor(() => expect(prompt()).toBeTruthy());
+    expect(screen.getByRole('button', { name: 'Change category' })).toBeTruthy();
+    expect(writes).toHaveLength(0);
+  });
+
+  it('opens on its category alone after Change category, saves it without an unlock, and the row stays reconciled', async () => {
+    open();
+    clickTwice((await grocer()).cells[2] as HTMLElement);
+    fireEvent.click(await screen.findByRole('button', { name: 'Change category' }));
+    const box = await screen.findByRole('combobox', { name: /^Category, Harvest Lane Grocer/ });
+    expect(screen.queryByRole('combobox', { name: /^Payee, Harvest Lane Grocer/ })).toBeNull();
+    expect(prompt()).toBeNull();
+    fireEvent.change(box, { target: { value: 'Living: Household' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0]?.args[1]).toEqual({ categoryId: 'household' });
+    await waitFor(async () => expect((await grocer()).cells[3]?.textContent).toBe('Living: Household'));
+    expect((await grocer()).querySelector('.st.r')).toBeTruthy();
+  });
+
+  it('offers only Unlock and edit on a row whose category cannot change here', async () => {
+    open();
+    clickTwice((await rowOf(/^Select Starting balance/)).cells[3] as HTMLElement);
+    await waitFor(() => expect(prompt()).toBeTruthy());
+    expect([...(prompt() as HTMLElement).querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Unlock and edit', 'Keep it locked']);
+    expect(prompt()?.textContent).not.toContain('Its category can change');
+  });
+
+  it('a held Enter or Space reaching the prompt’s buttons presses nothing', async () => {
+    open();
+    fireEvent.click((await grocer()).cells[1] as HTMLElement);
+    fireEvent.keyDown(window, { key: 'Enter' });
+    const change = await screen.findByRole('button', { name: 'Change category' });
+    expect(fireEvent.keyDown(change, { key: 'Enter', repeat: true })).toBe(false);
+    expect(fireEvent.keyDown(screen.getByRole('button', { name: 'Unlock and edit' }), { key: ' ', repeat: true })).toBe(false);
+    expect(fireEvent.keyDown(change, { key: 'Enter' })).toBe(true);
+  });
+
+  it('a second click of a double click on Change category opens nothing more and changes nothing', async () => {
+    open();
+    clickTwice((await grocer()).cells[2] as HTMLElement);
+    const change = await screen.findByRole('button', { name: 'Change category' });
+    fireEvent.click(change, { detail: 2 });
+    expect(screen.queryByRole('combobox', { name: /^Category, Harvest Lane Grocer/ })).toBeNull();
+    expect(prompt()).toBeTruthy();
+  });
+
+  it('opens a reconciled split’s line on its own Category box after Change category', async () => {
+    const api = server.api.forBudget(FIXTURE_BUDGET_ID);
+    await api.reconcileAccount('everyday', { bankBalanceCents: (await api.listAccounts()).find((a) => a.id === 'everyday')?.clearedBalanceCents ?? 0, addBalancingTransaction: false });
+    open();
+    const row = await rowOf(/^Select Harvest Lane Grocer, −\$257\.40/);
+    fireEvent.click(row.cells[1] as HTMLElement);
+    fireEvent.click((row.nextElementSibling?.nextElementSibling as HTMLTableRowElement).cells[3] as HTMLElement);
+    fireEvent.click(await screen.findByRole('button', { name: 'Change category' }));
+    const line2 = await screen.findByRole('combobox', { name: 'Category, line 2' });
+    await waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toBe(line2.getAttribute('aria-label')));
+  });
+});
+
+describe('the quick category pick on a reconciled row', () => {
+  beforeEach(() => {
+    shape = (l) => ({ ...l, transactions: l.transactions.map((t) => (t.amountCents === -18420 ? { ...t, needsCategory: true } : t)) });
+  });
+  const pick = async () => within(await grocer()).findByRole('combobox', { name: 'Category for Harvest Lane Grocer' });
+
+  it('asks in the bar above the list and sends nothing until Yes', async () => {
+    open();
+    fireEvent.change(await pick(), { target: { value: 'household' } });
+    const q = ask();
+    expect(q.textContent).toContain('Change the category of this reconciled transaction to Living: Household?');
+    expect(q.textContent).toContain('It stays reconciled. Nothing else on it changes.');
+    expect(writes).toHaveLength(0);
+    expect(document.activeElement?.textContent).toBe('Yes, change');
+    fireEvent.click(within(q).getByRole('button', { name: 'Yes, change' }));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0]).toMatchObject({ method: 'updateTransaction', args: [expect.any(String), { categoryId: 'household' }] });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('Keep sends nothing and puts the pick back', async () => {
+    open();
+    fireEvent.change(await pick(), { target: { value: 'household' } });
+    fireEvent.click(within(ask()).getByRole('button', { name: 'Keep' }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(((await pick()) as HTMLSelectElement).value).toBe('');
+    await new Promise((r) => setTimeout(r, 50));
+    expect(writes).toHaveLength(0);
+  });
+
+  it('follows Delete’s key rule: Escape keeps, a held Enter does nothing, other keys do nothing, Enter says yes once', async () => {
+    open();
+    fireEvent.change(await pick(), { target: { value: 'household' } });
+    (document.activeElement as HTMLElement | null)?.blur();
+    expect(fireEvent.keyDown(document.body, { key: 'Enter', repeat: true })).toBe(false);
+    fireEvent.keyDown(document.body, { key: 'n' });
+    fireEvent.keyDown(document.body, { key: 'e' });
+    expect(document.querySelectorAll('tr.editing')).toHaveLength(0);
+    expect(writes).toHaveLength(0);
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    fireEvent.change(await pick(), { target: { value: 'household' } });
+    (document.activeElement as HTMLElement | null)?.blur();
+    fireEvent.keyDown(document.body, { key: 'Enter' });
+    await waitFor(() => expect(writes).toHaveLength(1));
+  });
+
+  it('ignores the second click of a double click on Yes, change', async () => {
+    open();
+    fireEvent.change(await pick(), { target: { value: 'household' } });
+    fireEvent.click(within(ask()).getByRole('button', { name: 'Yes, change' }), { detail: 2 });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(writes).toHaveLength(0);
+    expect(ask()).toBeTruthy();
+  });
+
+  it('while it asks, Undo waits for the answer and a right-click opens no row menu', async () => {
+    open();
+    fireEvent.change(await within(await rowOf(/^Select EFTPOS 4471 Bayside News/)).findByRole('combobox'), { target: { value: 'household' } });
+    const undo = screen.getByRole('button', { name: 'Undo' });
+    await waitFor(() => expect(undo.getAttribute('aria-disabled')).not.toBe('true'));
+    fireEvent.change(await pick(), { target: { value: 'household' } });
+    expect(ask()).toBeTruthy();
+    expect(undo.getAttribute('aria-disabled')).toBe('true');
+    expect(undo.getAttribute('title')).toContain('Answer the question above the list first');
+    expect(fireEvent.contextMenu((await grocer()).cells[2] as HTMLElement)).toBe(true);
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+
+  it('undo and redo of the change ask nothing', async () => {
+    open();
+    fireEvent.change(await pick(), { target: { value: 'household' } });
+    fireEvent.click(within(ask()).getByRole('button', { name: 'Yes, change' }));
+    const undo = screen.getByRole('button', { name: 'Undo' });
+    await waitFor(() => expect(undo.getAttribute('aria-disabled')).not.toBe('true'));
+    await act(async () => { fireEvent.click(undo); });
+    await waitFor(() => expect(document.getElementById('toast')?.textContent).toMatch(/^Undone/));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    const redo = screen.getByRole('button', { name: 'Redo' });
+    await waitFor(() => expect(redo.getAttribute('aria-disabled')).not.toBe('true'));
+    await act(async () => { fireEvent.click(redo); });
+    await waitFor(() => expect(document.getElementById('toast')?.textContent).toMatch(/^Redone/));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(prompt()).toBeNull();
+  });
+
+  it('a row that is not reconciled changes at once, as before', async () => {
+    open();
+    fireEvent.change(await within(await rowOf(/^Select EFTPOS 4471 Bayside News/)).findByRole('combobox'), { target: { value: 'household' } });
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+});
+
+describe('the selection bar’s Change category on ticked rows', () => {
+  const tick = async (name: RegExp) => fireEvent.click(await screen.findByRole('checkbox', { name }));
+  const apply = async (category: string) => {
+    fireEvent.click(screen.getByRole('button', { name: 'Change category' }));
+    fireEvent.change(await screen.findByRole('combobox', { name: 'New category for the selected transactions' }), { target: { value: category } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+  };
+
+  it('asks when any is reconciled, saying how many, and sends the ids on Yes', async () => {
+    open();
+    await tick(/^Select Harvest Lane Grocer, −\$184\.20/);
+    await tick(/^Select Coastline Fuel/);
+    await tick(/^Select Pier Fish and Chips/);
+    await apply('household');
+    const q = ask();
+    expect(q.textContent).toContain('Change the category of 3 transactions to Living: Household?');
+    expect(q.textContent).toContain('1 of these 3 is reconciled: its category changes and it stays reconciled.');
+    expect(writes).toHaveLength(0);
+    fireEvent.click(within(q).getByRole('button', { name: 'Yes, change' }));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0]).toMatchObject({ method: 'bulkTransactions', args: [{ action: 'setCategory', categoryId: 'household' }] });
+    expect((writes[0]?.args[0] as { ids: string[] }).ids).toHaveLength(3);
+  });
+
+  it('Keep sends nothing', async () => {
+    open();
+    await tick(/^Select Harvest Lane Grocer, −\$184\.20/);
+    await tick(/^Select Coastline Fuel/);
+    await apply('household');
+    fireEvent.click(within(ask()).getByRole('button', { name: 'Keep' }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(writes).toHaveLength(0);
+  });
+
+  it('does not ask when the only reconciled rows are ones it leaves alone (a transfer, a starting balance)', async () => {
+    open();
+    await tick(/^Select Transfer to Bills account/);
+    await tick(/^Select Starting balance/);
+    await tick(/^Select Coastline Fuel/);
+    await apply('household');
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+});

@@ -279,9 +279,38 @@ function saveEntry() {
 }
 function openEdit(i, box) {
   const t = TXNS[i]; if (!t) return;
-  if (t.state === 'r') return toast('Reconciled. Unlock it first to change it.');
+  /* A reconciled row asks first, beneath it (owner, 4 December 2026): Change category where its category may change, Unlock and edit, Keep it locked. */
+  if (t.state === 'r') { lockAsk = { i, box }; cur = i; focusAfter = catOnly(t) ? '#lock-cat' : '#lock-unlock'; return; }
   entry = editEntry(i); cur = i; focusAfter = box || '#np'; selectAfter = true;
 }
+/* The prompt beneath a reconciled row: lockAsk: null | { i: the row, box: the box asked for }. A row whose category may change (a plain
+   row or a split; not a transfer with no category of its own, a card payment or a starting balance) offers Change category, which opens
+   the row with only its category to change (the mock-up opens the whole row) and leaves it reconciled; Unlock and edit puts it back to
+   cleared first. The focus starts on the first choice. */
+let lockAsk = null;
+const catOnly = t => t.state === 'r' && !t.transfer && !t.start;
+function lockRow(t) {
+  const cat = catOnly(t);
+  const words = cat ? 'This transaction is reconciled with the bank. Its category can change and it stays reconciled. To change anything else, unlock it: it goes back to cleared, and the account will need reconciling again.'
+    : 'This transaction is reconciled with the bank. Unlock it to change it? It goes back to cleared, and the account will need reconciling again.';
+  return `<tr class="unlock"><td></td><td colspan="${view.showNote ? 8 : 7}"><span role="alert">${words}</span>
+    ${cat ? '<button class="btn ghost" id="lock-cat" data-lock="cat">Change category</button>' : ''}<button class="btn ghost" id="lock-unlock" data-lock="unlock">Unlock and edit</button><button class="btn ghost" data-lock="keep">Keep it locked</button></td></tr>`;
+}
+function lockAnswer(go) {
+  const { i, box } = lockAsk; lockAsk = null; const t = TXNS[i];
+  if (go === 'keep' || !t) return;
+  if (go === 'unlock') { remember('unlocked ' + about(t)); t.state = 'c'; toast('Unlocked. It is cleared again.'); }
+  entry = editEntry(i); cur = i; focusAfter = go === 'cat' ? '#nc' : box || '#np'; selectAfter = true;
+}
+/* The quick category pick on a reconciled row asks first, in the bar above the list, as Delete does; nothing changes until Yes, change,
+   and Keep puts the pick back. catAsk: null | { t: the row, cat: the category chosen }. Change category on ticked rows asks the same way
+   when any reconciled plain row is among them ("1 of these 3 is reconciled: its category changes and it stays reconciled."). */
+let catAsk = null;
+function catBar() {
+  return `<div class="selbar" role="alertdialog" aria-labelledby="cat-q"><b id="cat-q">Change the category of this reconciled transaction to ${esc(fullCat(catAsk.cat))}?</b><span>It stays reconciled. Nothing else on it changes.</span>
+    <button class="btn" id="cat-yes" data-catask="yes">Yes, change</button><button class="btn ghost" data-catask="no">Keep</button></div>`;
+}
+function setCat(t, cat) { remember(`gave ${about(t)} a category`); t.cat = cat; toast(t.payee + ' is now ' + fullCat(cat)); }
 /* Filter: which dates and columns the register shows. A floating window; changes apply straight away. */
 const RANGES = [['month', 'This month'], ['lastmonth', 'Last month'], ['3months', 'Last 3 months'], ['year', 'This year'], ['lastyear', 'Last year'], ['all', 'All dates']];
 const view = { range: 'all', from: '2026-11', to: '2026-12', showRec: true, showRun: true, showNote: true };
@@ -395,6 +424,7 @@ function doDelete() {
 }
 function selBar() {
   if (delAsk) return delBar();
+  if (catAsk) return catBar();
   if (!picked.size) return '';
   const list = [...picked], net = list.reduce((s, t) => s + t.amt, 0), fresh = list.filter(t => t.fresh).length;
   return `<div class="selbar" role="toolbar" aria-label="Actions for selected transactions"><b>${picked.size} selected</b><span>adds up to ${fmt(net)}</span>
@@ -431,6 +461,7 @@ function render() {
     /* A split's lines always show beneath it (owner, 2 December 2026): each line's category in full in the Category column, its own
        note and amount, an empty Payee cell, no running total. They act on the parent; a click on the current split's line opens it
        on that line's box under the clicked cell. */
+    if (lockAsk && lockAsk.i === i) h += lockRow(t);
     if (t.splits) h += t.splits.map((s, k) => `<tr class="split" data-row="${i}" data-line="${k}"><td></td><td></td><td></td><td${titled(fullCat(s[0]))}>${esc(fullCat(s[0]))}</td><td class="hide-s"${titled(s[2])}>${esc(s[2] || '')}</td>${moneyCell(s[1] < 0 ? fmt(-s[1]) : '')}${moneyCell(s[1] > 0 ? fmt(s[1]) : '')}<td class="hide-s"></td><td></td></tr>`).join('');
     return h;
   }).join('');
@@ -843,7 +874,7 @@ function duplicate(i) { if (entry || !TXNS[i]) return; entry = { ...editEntry(i)
 document.addEventListener('contextmenu', e => {
   if (e.target.closest('#ctx') || Date.now() - ctxByKey < 800) return e.preventDefault();   /* the Menu key or Shift+F10 opened it already */
   const r = e.target.closest('.reg tbody tr[data-row]');
-  if (!r || entry || delAsk || e.target.closest('input[type=text], select')) return;   /* anywhere else: the browser's own menu */
+  if (!r || entry || delAsk || catAsk || e.target.closest('input[type=text], select')) return;   /* anywhere else: the browser's own menu */
   e.preventDefault();
   const i = +r.dataset.row;
   if (!(picked.has(TXNS[i]) && picked.size > 1)) { cur = i; render(); }
@@ -871,6 +902,10 @@ document.addEventListener('click', e => {
   const p = e.target.closest('[data-pick]'), ap = e.target.closest('[data-approve]'), bk = e.target.closest('[data-bulk]'), rm = e.target.closest('[data-remove]');
   const dl = e.target.closest('[data-del]');
   if (dl) { if (dl.dataset.del === 'yes') doDelete(); else delAsk = null; return render(); }
+  const lk = e.target.closest('[data-lock]'), ca = e.target.closest('[data-catask]');
+  /* A click that is the second of a double click answers nothing. */
+  if (lk) { if (e.detail > 1 && lk.dataset.lock !== 'keep') return; lockAnswer(lk.dataset.lock); return render(); }
+  if (ca) { if (e.detail > 1 && ca.dataset.catask === 'yes') return; if (ca.dataset.catask === 'yes') setCat(catAsk.t, catAsk.cat); catAsk = null; return render(); }
   if (rm) {
     /* The focus goes to the line that takes its place, or Add line after the last. */
     const k = +rm.dataset.remove; entry.lines.splice(k, 1);
@@ -915,7 +950,8 @@ document.addEventListener('click', e => {
 document.addEventListener('change', e => { const v = e.target.closest('[data-view]'); if (!v) return;
   const k = v.dataset.view; if (v.type === 'checkbox') view[k] = v.checked; else if (v.value) { view[k] = v.value; view.range = 'custom'; if (view.from > view.to) view[k === 'from' ? 'to' : 'from'] = v.value; }
   render(); });
-document.addEventListener('change', e => { const c = e.target.closest('[data-cat]'); if (c && c.value) { const t = TXNS[+c.dataset.cat]; remember(`gave ${about(t)} a category`); t.cat = c.value; toast(t.payee + ' is now ' + fullCat(c.value)); render(); } });
+document.addEventListener('change', e => { const c = e.target.closest('[data-cat]'); if (c && c.value) { const t = TXNS[+c.dataset.cat];
+  if (t.state === 'r') { catAsk = { t, cat: c.value }; focusAfter = '#cat-yes'; } else setCat(t, c.value); render(); } });
 /* Typing in the add or edit row. The page is drawn again only when the row changes shape (split, a transfer with or without a category). */
 document.addEventListener('input', e => {
   if (!entry) return;
@@ -965,8 +1001,16 @@ document.addEventListener('keydown', e => {
     else if (e.key === 'Enter' && !e.target.matches('button')) { e.preventDefault(); doDelete(); render(); }
     return;
   }
+  /* The category question: Delete's keys. A held Enter or Space never answers it, nor presses a prompt's button. */
+  if (catAsk) {
+    if (e.repeat && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); return; }
+    if (e.key === 'Escape') { catAsk = null; render(); }
+    else if (e.key === 'Enter' && !e.target.matches('button')) { e.preventDefault(); setCat(catAsk.t, catAsk.cat); catAsk = null; render(); }
+    return;
+  }
+  if (lockAsk && e.repeat && e.target.matches('[data-lock]') && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); return; }
   if (e.key === 'Escape' && viewOpen) { viewOpen = false; render(); return; }
-  if (e.key === 'Escape') { entry = null; query = ''; picked.clear(); render(); return; }
+  if (e.key === 'Escape') { entry = null; lockAsk = null; query = ''; picked.clear(); render(); return; }
   /* Enter or Space on a button presses it (Add line, Remove, Save); they never save by themselves. */
   if (e.target.matches('button') && (e.key === 'Enter' || e.key === ' ')) return;
   if (entry) return;

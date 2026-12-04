@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { categoryOnly, categoryText, fieldAtColumn, isTodo, lineFieldAtColumn, matchesSearch, orderRegister, payeeText, rangeBetween, tickCheck } from './logic';
+import { categoryOnly, categoryText, fieldAtColumn, isTodo, lineFieldAtColumn, matchesSearch, orderRegister, payeeText, rangeBetween, reconciledReached, tickCheck } from './logic';
 import type { Transaction } from '../api/types';
 
 const tx = (over: Partial<Transaction>): Transaction => ({
@@ -145,6 +145,23 @@ describe('categoryOnly', () => {
     ['a row that is not reconciled', tx({}), false],
   ];
   for (const [name, t, want] of cases) it(`${want ? 'opens' : 'does not open'} ${name} on its category alone`, () => expect(categoryOnly(t)).toBe(want));
+});
+
+describe('reconciledReached: what the change of category on ticked rows warns about', () => {
+  // Mirrors bulk setCategory's skips (TransactionWriter) and TransactionQueries.ReconciledAndReachedByChangeOfCategory:
+  // a reconciled row is counted only when the change reaches it.
+  const rec = (over: Partial<Transaction>) => tx({ state: 'reconciled', ...over });
+  const cases: [string, Transaction, boolean][] = [
+    ['a reconciled plain row', rec({}), true],
+    ['a reconciled row with no category', rec({ categoryId: null, categoryName: null, needsCategory: true }), true],
+    ['a reconciled split', rec({ categoryId: null, splits: [{ id: 's1', categoryId: 'groceries', categoryName: 'Groceries', amountCents: -100, memo: '' }] }), false],
+    ['a reconciled loan transfer with a category', rec({ transferAccountId: 'loan', categoryId: 'homeloan', transferCategory: { categoryId: 'homeloan', categoryName: 'Home loan repayment', isIncome: false, fixed: false } }), false],
+    ['a reconciled starting balance', rec({ isStartingBalance: true, categoryId: null }), false],
+    ['a cleared plain row', tx({ state: 'cleared' }), false],
+    ['an uncleared plain row', tx({}), false],
+  ];
+  for (const [name, t, want] of cases) it(`${want ? 'counts' : 'does not count'} ${name}`, () => expect(reconciledReached([t])).toBe(want ? 1 : 0));
+  it('adds them up', () => expect(reconciledReached([rec({}), rec({}), tx({}), rec({ isStartingBalance: true })])).toBe(2));
 });
 
 describe('lineFieldAtColumn', () => {

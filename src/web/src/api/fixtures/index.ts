@@ -555,7 +555,10 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       }
       const list: AllAccountsList = {
         transactions: matched.slice(offset, offset + limit).map((t) => ({ ...txView(t), accountName: nameOfAccount(t.accountId) })),
-        totalCount: matched.length, outCents, inCents,
+        totalCount: matched.length,
+        // As TransactionQueries.ReconciledAndReachedByChangeOfCategory: matched reconciled rows that setCategory changes.
+        reconciledCount: matched.filter((t) => t.state === 'reconciled' && !t.transferAccountId && !t.isStartingBalance && !t.splits.length).length,
+        outCents, inCents,
         toApproveCount: open.filter((t) => t.needsApproval && needsAttention(t)).length,
         toCategoriseCount: open.filter(countsToCategorise).length,
         nextOffset: offset + limit < matched.length ? offset + limit : null,
