@@ -242,10 +242,23 @@ export interface CategoryItem {
   isMonthlyBuffer: boolean;
 }
 export interface Category extends CategoryItem { items: CategoryItem[] }
-export interface CategoryGroup { id: Id; name: string; sortOrder: number; categories: Category[] }
+/** The card and loan payment groups' system kind (SPEC 4.8): such a group is never deleted. */
+export type PaymentGroupKind = 'cardPayments' | 'loanPayments';
+/** `systemKind`: the card or loan payment group, null for any other (SPEC 4.9, "Deleting a group"). */
+export interface CategoryGroup { id: Id; name: string; sortOrder: number; categories: Category[]; systemKind: PaymentGroupKind | null }
 
 /** What POST and PATCH /category-groups return. */
-export interface CategoryGroupSummary { id: Id; name: string; sortOrder: number }
+export interface CategoryGroupSummary { id: Id; name: string; sortOrder: number; systemKind: PaymentGroupKind | null }
+/**
+ * Merging a category (SPEC 4.9, "Merging a category"): what moves (a split counts once), how many of those rows are
+ * reconciled, the months of allocations, and what becomes of the need. The preview's answer and the merge's are the same shape.
+ */
+export interface MergeView {
+  sourceId: Id; intoId: Id; transactionCount: number; reconciledCount: number; allocationMonths: number;
+  need: 'none' | 'moves' | 'targetKeepsOwn' | 'targetTakesNone';
+}
+/** `expectedTransactions` and `expectedReconciled`: the preview's counts the person was asked about (`merge_changed` when no longer true). */
+export interface MergeRequest { intoId: Id; expectedTransactions?: number; expectedReconciled?: number }
 /** What POST and PATCH /categories return. */
 export interface CategorySummary extends CategoryItem { groupId: Id; parentId: Id | null }
 
@@ -660,7 +673,15 @@ export interface BudgetCategory {
   items: BudgetCategory[];
 }
 
-export interface BudgetGroup { id: Id; name: string; totals: Figures; categories: BudgetCategory[] }
+/**
+ * A group of the month. `systemKind`: the card or loan payment group. What hiding the whole group would do, from the write's
+ * own rule (SPEC 4.6, "Hide a group"): `returnOnHideCents` back to Unallocated from the viewed month, `laterAllocatedCents`
+ * allocated in later months (signed), and `hasLaterAllocations` whether any later month holds one (per allocation).
+ */
+export interface BudgetGroup {
+  id: Id; name: string; totals: Figures; categories: BudgetCategory[];
+  systemKind: PaymentGroupKind | null; returnOnHideCents: Cents; laterAllocatedCents: Cents; hasLaterAllocations: boolean;
+}
 
 export interface BudgetPay { scheduledItemId: Id; name: string; amountCents: Cents; nextDate: IsoDate | null }
 
@@ -766,6 +787,8 @@ export interface MoveRequest { fromCategoryId: Id | null; toCategoryId: Id | nul
  * no allocation: a hide alone is not undone).
  */
 export interface HideResult { returnedCents: Cents; laterCents: Cents; month: BudgetMonth; undoStepId: Id | null }
+/** What hiding a group did (SPEC 4.6): as a hide, added up over every leaf it cleared, and how many categories it hid. */
+export interface HideGroupResult { returnedCents: Cents; laterCents: Cents; hiddenCount: number; month: BudgetMonth; undoStepId: Id | null }
 
 export interface FundUnderfundedResult {
   /** Null when nothing was allocated (SPEC 4.14). */

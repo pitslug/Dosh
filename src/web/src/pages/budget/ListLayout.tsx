@@ -86,8 +86,10 @@ function Row({ c, child, view, ctx, payCents, selectedId, onSelect, collapsed, o
  * The List layout. `data.groups` is `visibleGroups`: hidden categories out. A collapsed group keeps its totals row. Under the
  * last group, Hidden ({n}) lists the hidden ones from `allGroups`, the budget as the server sent it (owner, 4 December 2026).
  */
-export function ListLayout({ shutGroups, onToggleGroup, allGroups, ...props }: Omit<RowProps, 'c' | 'child' | 'payCents'> & GroupFolding & {
+export function ListLayout({ shutGroups, onToggleGroup, allGroups, groupName, ...props }: Omit<RowProps, 'c' | 'child' | 'payCents'> & GroupFolding & {
   data: BudgetMonth; empty: EmptyReason | null; allGroups: BudgetGroup[];
+  /** A group's name on its heading: the group panel's button (as sent, so it knows the group's hidden categories). */
+  groupName?: (g: BudgetGroup) => ReactNode;
 }) {
   const { data, view, empty } = props;
   const payCents = data.planPayCents;
@@ -108,9 +110,10 @@ export function ListLayout({ shutGroups, onToggleGroup, allGroups, ...props }: O
           </tr>
         </thead>
         <tbody>
-          {data.groups.filter((g) => g.categories.length > 0).map((g) => (
-            <GroupRows key={g.id} {...props} bufferNote={bufferNote} payCents={payCents} name={g.name} totals={g.totals} categories={g.categories}
-              open={!shutGroups.has(g.id)} onFold={() => onToggleGroup(g.id)} />
+          {/* Every group `visibleGroups` keeps: one with a shown category, or one with no categories at all (owner, 4 December 2026). */}
+          {data.groups.map((g) => (
+            <GroupRows key={g.id} {...props} bufferNote={bufferNote} payCents={payCents} id={g.id} name={g.name} totals={g.totals} categories={g.categories}
+              label={groupName?.(allGroups.find((x) => x.id === g.id) ?? g)} open={!shutGroups.has(g.id)} onFold={() => onToggleGroup(g.id)} />
           ))}
         </tbody>
       </table>
@@ -121,13 +124,13 @@ export function ListLayout({ shutGroups, onToggleGroup, allGroups, ...props }: O
   );
 }
 
-function GroupRows({ name, totals, categories, open, onFold, ...rest }: Omit<RowProps, 'c' | 'child'> & {
-  name: string; totals: Figures; categories: BudgetCategory[]; open: boolean; onFold: () => void;
+function GroupRows({ id, name, label, totals, categories, open, onFold, ...rest }: Omit<RowProps, 'c' | 'child'> & {
+  id: string; name: string; label?: ReactNode; totals: Figures; categories: BudgetCategory[]; open: boolean; onFold: () => void;
 }) {
   return (
     <>
-      <tr className="group">
-        <td><GroupTwist name={name} open={open} onToggle={onFold} />{name}</td>
+      <tr className="group" data-group={id}>
+        <td><GroupTwist name={name} open={open} onToggle={onFold} />{label ?? name}</td>
         <FigureCells f={totals} view={rest.view} payCents={rest.payCents} />
         <td className="num">{formatMoney(totals.availableCents)}</td>
       </tr>

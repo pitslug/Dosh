@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  aboutDollars, canAllocate, emptyReason, fundingChoices, fundMessage, hiddenEntries, hiddenList, hideAsk, hideReturnedWords, hideWords, leaves, loanNeedWarnings, nextPay, scheduleText, shareOfPay, splitRepayment,
+  aboutDollars, canAllocate, emptyReason, fundingChoices, fundMessage, groupHideAsk, groupHideWords, hiddenEntries, hiddenList, hideAsk, hideReturnedWords, hideWords, leaves, loanNeedWarnings, nextPay, scheduleText, shareOfPay, splitRepayment,
   uncategorisedSpend, visibleGroups,
 } from './logic';
 import type { BudgetCategory, BudgetGroup, Figures, Funding, ScheduledItem } from '../api/types';
@@ -13,7 +13,9 @@ const fig = (over: Partial<Figures> = {}): Figures => ({
 const cat = (id: string, over: Partial<BudgetCategory> = {}): BudgetCategory => ({
   id, name: id, kind: 'normal', isHidden: false, priority: 'important', need: null, bill: null, figures: fig(), funding: null, items: [], ...over,
 });
-const group = (id: string, categories: BudgetCategory[]): BudgetGroup => ({ id, name: id, totals: fig(), categories });
+const group = (id: string, categories: BudgetCategory[], over: Partial<BudgetGroup> = {}): BudgetGroup => ({
+  id, name: id, totals: fig(), categories, systemKind: null, returnOnHideCents: 0, laterAllocatedCents: 0, hasLaterAllocations: false, ...over,
+});
 
 const pay = (over: Partial<ScheduledItem>): ScheduledItem => ({
   id: 'p', budgetId: 'b1', kind: 'pay', name: 'Pay', amountCents: 0, categoryId: null, startDate: '2026-01-01', isActive: true, mode: null, nextDue: null,
@@ -330,5 +332,36 @@ describe('why the budget page has no categories to show', () => {
   });
   it('is nothing while any category shows, even beside an empty group', () => {
     expect(emptyReason([group('a', []), group('b', [cat('x', { isHidden: true }), cat('y')])])).toBeNull();
+  });
+});
+
+describe('a whole group on the budget page (owner, 4 December 2026)', () => {
+  it('leaves out a group whose categories are all hidden and keeps one with no categories at all', () => {
+    const shown = visibleGroups([
+      group('gone', [cat('a', { isHidden: true }), cat('b', { isHidden: true })]),
+      group('empty', []),
+      group('kept', [cat('c'), cat('d', { isHidden: true })]),
+    ]);
+    expect(shown.map((g) => [g.id, g.categories.map((c) => c.id)])).toEqual([['empty', []], ['kept', ['c']]]);
+  });
+
+  it('asks a group\'s Hide from the server\'s figures: overspent shown leaves named first, then money to return, else at once', () => {
+    const over = group('g', [cat('Paint', { figures: fig({ availableCents: -100 }) }), cat('Clay', { figures: fig({ availableCents: -250 }) }),
+      cat('Wool', { isHidden: true, figures: fig({ availableCents: -900 }) })], { returnOnHideCents: 0 });
+    const ask = groupHideAsk(over);
+    expect(ask).toEqual({ kind: 'overspent', categories: [{ name: 'Paint', cents: 100 }, { name: 'Clay', cents: 250 }] });
+    if (ask.kind === 'now') throw new Error('expected a question');
+    expect(groupHideWords('Hobbies', ask).main).toBe('Paint and Clay are overspent. Cover them first.');
+    const one = groupHideAsk(group('g', [cat('Paint', { figures: fig({ availableCents: -100 }) })]));
+    if (one.kind === 'now') throw new Error('expected a question');
+    expect(groupHideWords('Hobbies', one).main).toBe('Paint is overspent by $1.00. Cover it first.');
+
+    const money = groupHideAsk(group('g', [cat('Paint')], { returnOnHideCents: 4500, laterAllocatedCents: 1000, hasLaterAllocations: true }));
+    expect(money).toEqual({ kind: 'return', cents: 4500, laterCents: 1000, hasLater: true });
+    if (money.kind === 'now') throw new Error('expected a question');
+    expect(groupHideWords('Hobbies', money)).toEqual({ main: 'Hobbies holds $45.00.', later: HIDE_TEXT.later('$10.00') });
+    expect(groupHideAsk(group('g', [cat('Paint')]))).toEqual({ kind: 'now' });
+    // A payment category's money is the server's to judge, as for one category.
+    expect(groupHideAsk(group('g', [cat('Card', { kind: 'cardPayment', figures: fig({ availableCents: -500 }) })]))).toEqual({ kind: 'now' });
   });
 });

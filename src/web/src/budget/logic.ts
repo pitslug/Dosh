@@ -1,7 +1,7 @@
 // Pure budget-page logic. Engine figures come from the API; this only adds up
 // and words what the page shows.
 import { formatMoney } from '../money';
-import { HIDE_TEXT } from '../labels';
+import { GROUP_TEXT, HIDE_TEXT } from '../labels';
 import type { BudgetBuffer, BudgetCategory, BudgetGroup, BudgetMonth, BudgetPay, Cents, LoanFrequency, NeedChoice, Priority, ScheduledItem } from '../api/types';
 
 /** Leaf categories (the ones money is allocated to) in display order. */
@@ -12,13 +12,15 @@ export function leaves(groups: BudgetGroup[]): BudgetCategory[] {
 /**
  * The budget as the page shows it: hidden categories and line items left out (a hidden category hides its line items too).
  * Hidden ones have no rows on the budget page (owner, 4 December 2026): they are listed under Hidden (`hiddenList`) and
- * shown again from there. The server's group and parent figures already add up only what is shown.
+ * shown again from there. The server's group and parent figures already add up only what is shown. A group whose categories
+ * are all hidden is left out (its categories are in the Hidden list under its name); a group with no categories at all stays,
+ * so it can be filled or deleted from its panel (owner, 4 December 2026).
  */
 export function visibleGroups(groups: BudgetGroup[]): BudgetGroup[] {
-  return groups.map((g) => ({
-    ...g,
-    categories: g.categories.flatMap((c) => (c.isHidden ? [] : [c.items.length ? { ...c, items: c.items.filter((i) => !i.isHidden) } : c])),
-  }));
+  return groups.flatMap((g) => {
+    const categories = g.categories.flatMap((c) => (c.isHidden ? [] : [c.items.length ? { ...c, items: c.items.filter((i) => !i.isHidden) } : c]));
+    return g.categories.length > 0 && categories.length === 0 ? [] : [{ ...g, categories }];
+  });
 }
 
 /** Whether a category is hidden, by itself or through the category holding it (the budget as the server sent it). */
@@ -115,6 +117,35 @@ export function hideWords(name: string, ask: Exclude<HideAsk, { kind: 'now' }>):
 export function hideReturnedWords(returnedCents: Cents, laterCents: Cents): string {
   if (laterCents < 0) return HIDE_TEXT.laterTook(returnedCents ? formatMoney(returnedCents) : null, formatMoney(-laterCents));
   return returnedCents || laterCents ? HIDE_TEXT.returned(formatMoney(returnedCents), laterCents ? formatMoney(laterCents) : null) : '';
+}
+
+/**
+ * What Hide does first with a whole group (owner, 4 December 2026; the group panel), judged from the server's figures for the
+ * month on screen, with the same money rules as hiding one category: `overspent`, name every shown leaf that is overspent and
+ * send nothing; `return`, ask whether to return what the group's shown categories hold (`cents`, the read's
+ * `returnOnHideCents`) and their later months' allocations (`laterCents`, the read's `laterAllocatedCents`) to Unallocated and
+ * hide them all in one write; `now`, hide at once. Payment categories, the monthly buffer and a hidden line item holding money
+ * are the server's to refuse, in its words. A question before sending, never a rule the client holds.
+ */
+export type GroupHideAsk = { kind: 'now' }
+  | { kind: 'return'; cents: Cents; laterCents: Cents; hasLater: boolean }
+  | { kind: 'overspent'; categories: { name: string; cents: Cents }[] };
+export function groupHideAsk(g: BudgetGroup): GroupHideAsk {
+  const shown = g.categories.filter((c) => !c.isHidden).flatMap((c) => (c.items.length ? c.items.filter((i) => !i.isHidden) : [c]))
+    .filter((c) => c.kind === 'normal');
+  const over = shown.filter((c) => c.figures.availableCents < 0).map((c) => ({ name: c.name, cents: -c.figures.availableCents }));
+  if (over.length) return { kind: 'overspent', categories: over };
+  return g.returnOnHideCents === 0 && !g.hasLaterAllocations ? { kind: 'now' }
+    : { kind: 'return', cents: g.returnOnHideCents, laterCents: g.laterAllocatedCents, hasLater: g.hasLaterAllocations };
+}
+
+/** The words of a group's Hide question, by what `groupHideAsk` found: one sentence, and for a return a second about later months (or null). */
+export function groupHideWords(name: string, ask: Exclude<GroupHideAsk, { kind: 'now' }>): { main: string; later: string | null } {
+  if (ask.kind === 'return') return hideWords(name, ask);
+  const [first] = ask.categories;
+  if (ask.categories.length === 1 && first) return { main: HIDE_TEXT.overspent(first.name, formatMoney(first.cents)), later: null };
+  const names = ask.categories.map((c) => c.name);
+  return { main: GROUP_TEXT.overspentMany(`${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`), later: null };
 }
 
 /** Why the budget page has no category to show, from the budget as the server sent it (hidden ones included). */

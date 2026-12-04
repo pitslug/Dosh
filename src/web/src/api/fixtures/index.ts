@@ -7,6 +7,7 @@ import type {
   Account, AuthConfig, Budget, FreshSignIn, SignInSettings, SignInSettingsUpdate, BudgetBill, BudgetCategory, BudgetGroup, BudgetMonth, CategoryGroup, CategoryItem, CategorySummary, Figures, Funding, Mode,
   BudgetBuffer, BufferNotInEffect, ComingUpEntry, Need, Payee, PayeeDetail, PayeeOtherName, UsedCategory, Priority, ProblemDetails, Runway, Scale, Schedule, ScheduledItem, Transaction, UndoResult, UpdateTransactionRequest, UserSummary, Valuation, Invite, Me, Weekday,
   AllAccountsList, AllAccountsQuery, BulkFilter, BulkResult, AllocationChangeKind, MoveLine, LoanFrequency, LoanTerms, TransactionState, HideResult,
+  HideGroupResult, MergeView,
 } from '../types';
 import { fixtureYnabImport } from './ynabImport';
 import { datesFrom, isOccurrence, needEndpoints } from './needs';
@@ -61,6 +62,8 @@ const BUFFER_NOT_ALLOWED = 'buffer_not_allowed';
 const BUFFER_TAKES_NO_NEED = 'buffer_takes_no_need';
 const BUFFER_TAKES_NO_ITEMS = 'buffer_takes_no_items';
 const BUFFER_STAYS_SHOWN = 'buffer_stays_shown';
+/** A merge whose counts are no longer the ones the person was asked about (SPEC 4.9, "Merging a category"). */
+const MERGE_CHANGED = 'merge_changed';
 const HAS_HISTORY = 'category_has_history';
 const NO_HISTORY = 'category_has_no_history';
 export type SignInCase = 'both' | 'password' | 'sso' | 'setup';
@@ -1198,11 +1201,30 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       if (scale !== 'month' && scale !== 'week') throw new ApiError(400, 'scale must be month or week.');
       return scale;
     };
+    /** As the server's GroupHide.Cleared: the shown leaves of a group that are not payment categories, in display order. */
+    const groupCleared = (g: SeedGroup): SeedLeaf[] => g.categories.filter((c) => !hidden.has(c.id))
+      .flatMap((c) => (c.leaf ? [c.leaf] : (c.items ?? []).filter((i) => !hidden.has(i.id))))
+      .filter((l) => l.kind === 'normal');
+    /** As BudgetService.ItemsHoldMoney's words for a hidden line item still holding money (shared by both hides). */
+    const hiddenItemRefusal = (hid: SeedLeaf, parentName: string, month: string) => {
+      const cents = leafFigures(hid, month).availableCents;
+      return new ApiError(409, cents > 0 ? `${hid.name}, a hidden line item of ${parentName}, still holds ${formatMoney(cents)}. Show it and return its money first.`
+        : cents < 0 ? `${hid.name}, a hidden line item of ${parentName}, is overspent by ${formatMoney(-cents)}. Show it and cover it first.`
+        : `${hid.name}, a hidden line item of ${parentName}, has allocations in later months. Show it and hide it again to clear them.`, null, 'line_items_hold_money');
+    };
     const budget = (month: string, scale: Scale, mode: Mode): BudgetMonth => {
       const bgroups: BudgetGroup[] = groups.map((g) => {
         const categories = g.categories.map((c) => budgetCategory(c, month, PLAN_DIVISOR[scale]));
+        // As the server's GroupHide.Figures: what hiding the whole group would return and clear, over the leaves it clears.
+        const cleared = groupCleared(g);
         // As the server: a group's heading adds up only what is shown in it (owner, 4 December 2026).
-        return { id: g.id, name: g.name, totals: sumFigures(categories.filter((c) => !c.isHidden).map((c) => c.figures)), categories };
+        return {
+          id: g.id, name: g.name, totals: sumFigures(categories.filter((c) => !c.isHidden).map((c) => c.figures)), categories,
+          systemKind: g.systemKind ?? null,
+          returnOnHideCents: cleared.reduce((t, l) => t + Math.max(0, leafFigures(l, month).availableCents), 0),
+          laterAllocatedCents: cleared.reduce((t, l) => t + laterOf(l, month), 0),
+          hasLaterAllocations: cleared.some((l) => hasLaterOf(l, month)),
+        };
       });
       const pays = scheduled.filter((s) => s.kind === 'pay' && s.isActive && s.nextDue)
         .map((s) => ({ scheduledItemId: s.id, name: s.name, amountCents: s.amountCents, nextDate: s.nextDue }));
@@ -1365,7 +1387,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
 
     const item = (l: SeedLeaf, i: number): CategoryItem => ({ id: l.id, budgetId, name: l.name, kind: l.kind, sortOrder: i, isHidden: hidden.has(l.id), priority: priorityOf(l.id), need: needOf(l), isMonthlyBuffer: buffers.has(l.id) });
     const categoriesView = (): CategoryGroup[] => groups.map((g, gi) => ({
-      id: g.id, name: g.name, sortOrder: gi,
+      id: g.id, name: g.name, sortOrder: gi, systemKind: g.systemKind ?? null,
       categories: g.categories.map((c, ci) => c.leaf ? { ...item(c.leaf, ci), items: [] }
         : { id: c.id, budgetId, name: c.name, kind: 'normal' as const, sortOrder: ci, isHidden: hidden.has(c.id), priority: priorityOf(c.id), need: null, isMonthlyBuffer: buffers.has(c.id), items: (c.items ?? []).map(item) }),
     }));
@@ -1489,7 +1511,17 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       }
       const g = groups.find((x) => x.id === groupId);
       if (!g) throw new ApiError(400, `There is no category group with id ${groupId}.`);
-      return () => {
+      // As the server: a move that names the place it already has keeps its place (and its number); a move to a new place
+      // puts it last there unless the PATCH sends its own sortOrder, which places it at that position there instead.
+      const samePlace = !held && groupId === f.g.id && (parentId ?? null) === (f.parent?.id ?? null);
+      return (sortOrder?: number) => {
+        if (samePlace) {
+          if (sortOrder !== undefined) {
+            const list: { id: string }[] = f.parent?.items ?? f.g.categories;
+            move(list, list.findIndex((x) => x.id === id), sortOrder);
+          }
+          return;
+        }
         if (held) target = holdExisting(held.p, held.name);
         // Out of where it is now.
         if (f.parent) {
@@ -1501,9 +1533,74 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         if (target && leaf) takeItem(target, leaf);
         else if (f.parent && leaf) g.categories.push({ id, name: f.c.name, leaf });
         else g.categories.push(f.c);
+        if (sortOrder !== undefined) {
+          const list: { id: string }[] = target?.items ?? g.categories;
+          move(list, list.findIndex((x) => x.id === id), sortOrder);
+        }
       };
     };
     const move = <T>(list: T[], from: number, to: number) => { const [x] = list.splice(from, 1); if (x !== undefined) list.splice(Math.max(0, Math.min(list.length, to)), 0, x); };
+    /**
+     * As CategoryMerge.PlanAsync (SPEC 4.9, "Merging a category"): every rule in the server's order and words, what would move,
+     * and the change to make. Simplified as the invented server's allocations are: December and the later months it keeps.
+     */
+    const planMerge = (id: string, body: { intoId?: string | null }) => {
+      const intoId = body.intoId;
+      if (!intoId) throw new ApiError(400, 'intoId is required: the category to merge this one into.');
+      if (intoId === id) throw new ApiError(400, 'A category cannot be merged into itself. Choose another category.');
+      const s = findCat(id);
+      if (!s) throw new ApiError(404, `There is no category with id ${id}.`);
+      const t = findCat(intoId);
+      if (!t) throw new ApiError(404, `There is no category with id ${intoId}.`);
+      if (!s.c.leaf) throw new ApiError(409, `${s.c.name} holds line items. Merge each of its line items on its own.`);
+      if (!t.c.leaf) throw new ApiError(409, `${t.c.name} holds line items. Choose one of its line items instead.`);
+      const source = s.c.leaf, target = t.c.leaf;
+      const owner = source.kind !== 'normal' ? accounts.find((a) => a.paymentCategoryId === source.id) : undefined;
+      if (owner) throw new ApiError(409, `${source.name} is the payment category of ${owner.name}, so it cannot be merged away while the account exists.`);
+      if (hidden.has(target.id) || (t.parent && hidden.has(t.parent.id))) throw new ApiError(409, `${target.name} is hidden. Show it before merging into it.`);
+      const tops = txns.filter((x) => x.categoryId === source.id || x.splits.some((l) => l.categoryId === source.id));
+      // The shape rules a hand edit of the category would meet: card spending on a payment category, and a loan payment
+      // only in its loan's own payment category.
+      const groupOfAccount = (accountId: string | null) => accounts.find((a) => a.id === accountId);
+      const refusals = tops.map((x) => {
+        const account = groupOfAccount(x.accountId), other = groupOfAccount(x.transferAccountId);
+        if (account?.group === 'credit' && target.kind !== 'normal') return `${target.name} is a payment category. Spending on a card must use a normal category.`;
+        const loan = account?.group === 'loan' ? account : other?.group === 'loan' ? other : undefined;
+        if (loan && x.transferAccountId && target.id !== loan.paymentCategoryId) return "A payment to or from a loan always uses the loan's payment category, so it takes no other category or income.";
+        return null;
+      }).filter((r): r is string => r !== null);
+      if (refusals.length) throw new ApiError(409, `${refusals.length === 1 ? '1 transaction' : `${refusals.length} transactions`} in ${source.name} cannot move to ${target.name}: ${refusals[0]}`);
+      const later = [...(laterAlloc.get(source.id) ?? [])].filter(([, cents]) => cents !== 0);
+      const sourceNeed = !!(needOf(source) || billOf(source)), targetNeed = !!(needOf(target) || billOf(target));
+      const need: MergeView['need'] = !sourceNeed ? 'none' : targetNeed ? 'targetKeepsOwn'
+        : buffers.has(target.id) || target.kind === 'cardPayment' ? 'targetTakesNone' : 'moves';
+      const view: MergeView = {
+        sourceId: source.id, intoId: target.id, transactionCount: tops.length, reconciledCount: tops.filter((x) => x.state === 'reconciled').length,
+        allocationMonths: (source.allocated !== 0 ? 1 : 0) + later.length, need,
+      };
+      const apply = () => {
+        for (const x of tops) {
+          if (x.categoryId === source.id) { x.categoryId = target.id; x.categoryName = target.name; }
+          for (const l of x.splits) if (l.categoryId === source.id) l.categoryId = target.id;
+        }
+        // Allocations of one month add together; Unallocated does not move.
+        target.allocated += source.allocated; target.available += source.available; target.spent += source.spent;
+        const into = laterAlloc.get(target.id) ?? new Map<string, number>();
+        for (const [m, cents] of later) into.set(m, (into.get(m) ?? 0) + cents);
+        if (into.size) laterAlloc.set(target.id, into);
+        laterAlloc.delete(source.id);
+        const bill = billOf(source);
+        if (need === 'moves') { if (bill) bill.categoryId = target.id; else target.need = source.need; }
+        else if (bill) scheduled.splice(scheduled.indexOf(bill), 1);
+        for (const p of payees) if (p.lastCategoryId === source.id) p.lastCategoryId = target.id;
+        for (const g of groups) g.categories = g.categories.filter((c) => c.id !== source.id).map((c) => (c.items ? { ...c, items: c.items.filter((i) => i.id !== source.id) } : c));
+        // A category left with no line items takes money again, as a move away leaves it.
+        if (s.parent) { const p = findCat(s.parent.id); if (p && p.c.items && !p.c.items.length) { delete p.c.items; p.c.leaf = blankLeaf(p.c.id, p.c.name); } }
+        buffers.delete(source.id);
+        hidden.delete(source.id);
+      };
+      return { source, target, view, apply };
+    };
 
     const reconcileNow = (accountId: string) => {
       let locked = 0;
@@ -1957,7 +2054,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         if (!body.name.trim()) throw new ApiError(400, 'A name is required.');
         const g: SeedGroup = { id: newId('g'), name: body.name.trim(), categories: [] };
         groups.push(g);
-        return { id: g.id, name: g.name, sortOrder: groups.length - 1 };
+        return { id: g.id, name: g.name, sortOrder: groups.length - 1, systemKind: null };
       }),
       updateCategoryGroup: (id, body) => requireSignIn(() => {
         const at = groups.findIndex((x) => x.id === id);
@@ -1965,7 +2062,27 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         if (!g) throw new ApiError(404, 'There is no such group.');
         if (body.name !== undefined) g.name = body.name;
         if (body.sortOrder !== undefined) move(groups, at, body.sortOrder);
-        return { id: g.id, name: g.name, sortOrder: groups.indexOf(g) };
+        return { id: g.id, name: g.name, sortOrder: groups.indexOf(g), systemKind: g.systemKind ?? null };
+      }),
+      // As CategoryService.DeleteGroupAsync (SPEC 4.9, "Deleting a group"): the same checks, order and words.
+      deleteCategoryGroup: (id) => requireSignIn(() => {
+        const g = groups.find((x) => x.id === id);
+        if (!g) throw new ApiError(404, `There is no category group with id ${id}.`);
+        if (g.systemKind) throw new ApiError(409, `${g.name} is where ${g.systemKind === 'cardPayments' ? 'card payment' : 'loan repayment'} categories are kept, so it cannot be deleted.`);
+        if (g.categories.length) throw new ApiError(409, `${g.name} still holds categories. Move or delete them first.`);
+        groups.splice(groups.indexOf(g), 1);
+      }),
+      previewMergeCategory: (id, intoId) => requireSignIn(() => planMerge(id, { intoId }).view),
+      mergeCategory: (id, body) => requireSignIn(() => {
+        const plan = planMerge(id, body);
+        const v = plan.view;
+        if ((body.expectedTransactions !== undefined && body.expectedTransactions !== v.transactionCount)
+          || (body.expectedReconciled !== undefined && body.expectedReconciled !== v.reconciledCount)) {
+          throw new ApiError(409, `${plan.source.name} changed since you were asked: ${v.transactionCount === 1 ? '1 transaction' : `${v.transactionCount} transactions`} now, `
+            + `${v.reconciledCount === 0 ? 'none' : v.reconciledCount} of them reconciled. Nothing was merged; ask again.`, null, MERGE_CHANGED);
+        }
+        plan.apply();
+        return v;
       }),
       createCategory: (body) => requireSignIn(() => {
         const g = groups.find((x) => x.id === body.groupId);
@@ -2010,11 +2127,12 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           if (body.isHidden && !hidden.has(id) && f.c.leaf && f.c.leaf.kind !== 'normal') refusePaymentHide(f.c.name, f.c.leaf);
           if (body.isHidden) hidden.add(id); else hidden.delete(id);
         }
-        if (body.sortOrder !== undefined) {
+        // A sortOrder sent with a move is the position in the place it moves to (CategoryService.MoveAsync).
+        if (body.sortOrder !== undefined && !moving) {
           if (f.parent?.items) move(f.parent.items, f.parent.items.findIndex((x) => x.id === id), body.sortOrder);
           else move(f.g.categories, f.g.categories.findIndex((x) => x.id === id), body.sortOrder);
         }
-        if (moving) moving();
+        if (moving) moving(body.sortOrder);
         // Nominating one clears every other; nothing about it is an undo step.
         if (body.isMonthlyBuffer === true) { buffers.clear(); buffers.add(id); } else if (body.isMonthlyBuffer === false) buffers.delete(id);
         return summary(id);
@@ -2466,12 +2584,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           // As the server: per line item, a later allocation per row; a hidden one holding money is named.
           const held = (f.c.items ?? []).filter((i) => leafFigures(i, month).availableCents !== 0 || hasLaterOf(i, month));
           const hid = held.find((i) => hidden.has(i.id));
-          if (hid) {
-            const cents = leafFigures(hid, month).availableCents;
-            throw new ApiError(409, cents > 0 ? `${hid.name}, a hidden line item of ${f.c.name}, still holds ${formatMoney(cents)}. Show it and return its money first.`
-              : cents < 0 ? `${hid.name}, a hidden line item of ${f.c.name}, is overspent by ${formatMoney(-cents)}. Show it and cover it first.`
-              : `${hid.name}, a hidden line item of ${f.c.name}, has allocations in later months. Show it and hide it again to clear them.`, null, 'line_items_hold_money');
-          }
+          if (hid) throw hiddenItemRefusal(hid, f.c.name, month);
           if (held.length) throw new ApiError(409, `${f.c.name} has line items holding money. Hide each line item first.`, null, 'line_items_hold_money');
           hidden.add(categoryId);
           return answer(0, 0, null);
@@ -2489,6 +2602,47 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         for (const c of changes) stepWrite(leaf, month, c.month, c.after);
         hidden.add(categoryId);
         return answer(returned, later.reduce((t, [, cents]) => t + cents, 0), undoStepId);
+      }),
+      hideCategoryGroup: (month, groupId, scale = 'month', mode = 'now') => requireSignIn((): HideGroupResult => {
+        readScale(scale);
+        // As BudgetService.HideGroupAsync (SPEC 4.6, "Hide a group"): the same checks in the same order, words and codes.
+        const g = groups.find((x) => x.id === groupId);
+        if (!g) throw new ApiError(404, `There is no category group with id ${groupId}.`);
+        const answer = (returnedCents: number, laterCents: number, hiddenCount: number, undoStepId: string | null): HideGroupResult =>
+          ({ returnedCents, laterCents, hiddenCount, month: { ...budget(month, scale, mode), undoStepId }, undoStepId });
+        const shown = g.categories.filter((c) => !hidden.has(c.id));
+        if (!shown.length) return answer(0, 0, 0, null);
+        const shownItems = shown.flatMap((c) => (c.items ?? []).filter((i) => !hidden.has(i.id)));
+        const flagged = [...shown.map((c) => ({ id: c.id, name: c.name })), ...shownItems].find((c) => buffers.has(c.id));
+        if (flagged) {
+          throw new ApiError(409, `${g.name} holds ${flagged.name}, the monthly buffer. Choose another category as the buffer, or none, before hiding the group.`, null, BUFFER_STAYS_SHOWN);
+        }
+        for (const c of shown) if (c.leaf && c.leaf.kind !== 'normal') refusePaymentHide(c.name, c.leaf);
+        for (const c of shown.filter((x) => x.items)) {
+          const hid = (c.items ?? []).find((i) => hidden.has(i.id) && (leafFigures(i, month).availableCents !== 0 || hasLaterOf(i, month)));
+          if (hid) throw hiddenItemRefusal(hid, c.name, month);
+        }
+        const cleared = groupCleared(g);
+        const over = cleared.filter((l) => leafFigures(l, month).availableCents < 0);
+        if (over.length === 1) throw new ApiError(409, `${over[0]?.name} is overspent by ${formatMoney(-leafFigures(over[0] as SeedLeaf, month).availableCents)}. Cover it first.`, null, 'category_overspent');
+        if (over.length > 1) throw new ApiError(409, `${over.slice(0, -1).map((l) => l.name).join(', ')} and ${over[over.length - 1]?.name} are overspent. Cover them first.`, null, 'category_overspent');
+        const changes: AllocationStep['changes'] = [];
+        let returned = 0, later = 0;
+        for (const leaf of cleared) {
+          const available = leafFigures(leaf, month).availableCents;
+          // Simplified, as a single hide: the invented server keeps December (and the tests' later months) only.
+          const back = available > 0 && keeps(leaf, month) ? available : 0;
+          if (back) changes.push({ id: leaf.id, before: allocIn(leaf, month), after: allocIn(leaf, month) - back });
+          returned += back;
+          for (const [m, cents] of [...(laterAlloc.get(leaf.id) ?? [])].filter(([x]) => x > month)) {
+            changes.push({ id: leaf.id, before: cents, after: 0, month: m });
+            later += cents;
+          }
+        }
+        const undoStepId = recordAllocation(month, changes, () => ({ kind: 'returnedOnHide', other: null }));
+        for (const c of changes) { const leaf = leafById(c.id); if (leaf) stepWrite(leaf, month, c.month, c.after); }
+        for (const c of shown) hidden.add(c.id);
+        return answer(returned, later, shown.length, undoStepId);
       }),
       fundUnderfunded: (month, categoryIds, scale = 'month', mode = 'now', belowZero = false, fromCategoryId) => requireSignIn(() => {
         readScale(scale);

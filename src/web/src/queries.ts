@@ -149,6 +149,17 @@ export function useInvalidateHidden() {
   ], month && (() => qc.setQueryData(keys.budget(month.budgetId, month.month, month.scale, month.mode), { ...month, undoStepId: null })));
 }
 
+/**
+ * After a category merge (SPEC 4.9, "Merging a category"): the tree and needs, every budget figure, every row that names a
+ * category, and the payees whose remembered category moved.
+ */
+export function useInvalidateMerge() {
+  const qc = useQueryClient();
+  return (budgetId: string) => refreshAfterWrite(qc, budgetId, [
+    keys.categories(budgetId), keys.scheduled(budgetId), keys.budgetAll(budgetId), keys.registerAll(budgetId), keys.categoryTransactionsAll(budgetId),
+    keys.payeeList(budgetId), keys.payeesAll(budgetId),
+  ]);
+}
 /** After a change to categories, needs, bills or pay in a budget: the tree, the items and every budget figure. */
 export function useInvalidatePlan() {
   const qc = useQueryClient();

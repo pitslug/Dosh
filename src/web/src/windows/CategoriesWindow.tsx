@@ -1,18 +1,20 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, errorText } from '../api';
-import type { BudgetMonth, Category, CategoryGroup, CategoryItem } from '../api/types';
+import type { BudgetMonth, Category, CategoryGroup, CategoryItem, MergeView } from '../api/types';
 import { beginHide, endHide, isHideSending, useHidesSending } from '../budget/hideSending';
 import { findCategory, hideAsk, hideReturnedWords, hideWords, type HideAsk } from '../budget/logic';
 import { reorderChanges } from '../budget/reorder';
 import { today } from '../clock';
 import { toIsoMonth } from '../dates';
-import { HIDE_TEXT, L } from '../labels';
-import { keys, useBudget, useCategories, useInvalidatePlan } from '../queries';
+import { GROUP_TEXT, HIDE_TEXT, L, MERGE_TEXT } from '../labels';
+import { keys, useBudget, useCategories, useInvalidateMerge, useInvalidatePlan } from '../queries';
 import { useHide } from '../pages/budget/useHide';
 import { useToast } from '../ui/Toast';
 import { useWindowClosing } from './BudgetWindows';
 import { MoveToBox } from './MoveToBox';
+import { MergeToBox } from './MergeToBox';
+import type { MergeTarget } from './mergeInto';
 import { moveRequest, type Destination } from './moveTo';
 
 /** A refusal shown under the row or box it is about: a group or category id, or an add box's key. */
@@ -41,6 +43,12 @@ const ASK_ERR = 'cw-ask';
  * of this month (`hideAsk`), as the budget page judges its box, so no copy of a read can disagree with the server's figures.
  */
 interface Hiding { id: string; error: string; n: number }
+/**
+ * Merge into…'s question in a row (owner, 4 December 2026): which category, the one chosen, the server's preview it asks about
+ * (its counts only), and a refusal of the merge in the server's words (`error`), which lives only in the question.
+ */
+interface Merging { id: string; into: MergeTarget; view: MergeView; error: string }
+const MERGE_CHANGED = 'merge_changed';
 
 const addKey = { group: 'grp-add', category: (groupId: string) => `add:${groupId}`, item: (categoryId: string) => `additem:${categoryId}` };
 const sel = (w: string, id: string) => `[data-w="${w}"][data-id="${id}"]`;
@@ -79,6 +87,14 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
   const [adds, setAdds] = useState<Record<string, string>>({});
   const [found, setFound] = useState<string | null>(at);
   const [moving, setMoving] = useState<string | null>(null);
+  // Merge into…: the row whose picker is open, the question asked in a row, and the empty group whose Delete is asking.
+  const [mergePick, setMergePick] = useState<string | null>(null);
+  const [merging, setMergingState] = useState<Merging | null>(null);
+  const mergingRef = useRef<Merging | null>(null);
+  const setMerging = (m: Merging | null) => { mergingRef.current = m; setMergingState(m); };
+  const mergeSending = useRef(false);
+  const invalidateMerge = useInvalidateMerge();
+  const [groupConfirm, setGroupConfirm] = useState<string | null>(null);
   const [ask, setAsk] = useState<Ask | null>(null);
   const askRef = useRef<Ask | null>(null);
   askRef.current = ask;
@@ -485,6 +501,75 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
     if (await run(() => b.updateCategory(item.id, moveRequest(d)), where, item.id, undefined, history)) setFound(item.id);
   }
 
+  // ---------- merge into (owner, 4 December 2026) ----------
+  /**
+   * A category chosen in Merge into…: the server's preview (the merge's own rules, nothing saved) gives the counts the question
+   * asks about; a refusal shows under the row, in the server's words.
+   */
+  async function chooseMerge(item: CategoryItem, into: MergeTarget) {
+    setMergePick(null);
+    setErr(null);
+    setFound(null);
+    setConfirm(null);
+    try {
+      const view = await b.previewMergeCategory(item.id, into.id);
+      if (!mounted.current) return;
+      setMerging({ id: item.id, into, view, error: '' });
+      focusLater(sel('cat-merge', item.id));
+    } catch (e) {
+      if (!mounted.current) return;
+      setErr({ at: item.id, text: errorText(e) });
+      focusLater(sel('mergeinto', item.id));
+    }
+  }
+  function closeMerge() {
+    const m = mergingRef.current;
+    if (!m) return;
+    setMerging(null);
+    focusLater(sel('mergeinto', m.id));
+  }
+  /**
+   * The merge (SPEC 4.9, "Merging a category"): one write sending the counts the person was asked about, so a row added
+   * meanwhile is refused (`merge_changed`) and the question asks again with the new counts. Once sent it completes; a second
+   * press does nothing. Not an undo step.
+   */
+  async function sendMerge(item: CategoryItem) {
+    const m = mergingRef.current;
+    if (!m || m.id !== item.id || mergeSending.current) return;
+    mergeSending.current = true;
+    setFound(null);
+    try {
+      await b.mergeCategory(item.id, { intoId: m.into.id, expectedTransactions: m.view.transactionCount, expectedReconciled: m.view.reconciledCount });
+      setMerging(null);
+      toast(MERGE_TEXT.done(item.name, m.into.label));
+      setFound(m.into.id);
+      focusLater(`#cw-row-${m.into.id}`);
+    } catch (e) {
+      const text = errorText(e);
+      if (e instanceof ApiError && e.code === MERGE_CHANGED) {
+        try {
+          const view = await b.previewMergeCategory(item.id, m.into.id);
+          if (mergingRef.current?.id === item.id) setMerging({ ...m, view, error: text });
+        } catch (again) {
+          setMerging(null);
+          setErr({ at: item.id, text: errorText(again) });
+        }
+      } else if (mergingRef.current?.id === item.id) setMerging({ ...m, error: text });
+      else toast(text);
+    } finally {
+      mergeSending.current = false;
+      await invalidateMerge(budgetId);
+      redraw((n) => n + 1);
+    }
+  }
+  function mergeKeys(e: KeyboardEvent<HTMLElement>) {
+    // Escape puts the row back with the focus on Merge into…; the window closes on the next one. A held Enter sends nothing.
+    if (e.key === 'Escape') { e.preventDefault(); closeMerge(); }
+    else if (e.key === 'Enter' && e.repeat) e.preventDefault();
+  }
+  const mergeWords = (item: CategoryItem, m: Merging) =>
+    MERGE_TEXT.ask(item.name, m.into.label, MERGE_TEXT.moves(item.name, m.into.label, m.view.transactionCount, m.view.allocationMonths), m.view.reconciledCount, m.view.need);
+
   // ---------- rows ----------
   function line(item: CategoryItem | Category, siblings: readonly (CategoryItem | Category)[], index: number, child: boolean) {
     const payment = item.kind !== 'normal';
@@ -492,13 +577,22 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
       for (const c of reorderChanges(siblings, index, dir)) await b.updateCategory(c.id, { sortOrder: c.sortOrder });
     }, `${item.name} moved`, item.id);
     const cls = ['mrow', child && 'child', item.isHidden && 'hidden', found === item.id && 'found'].filter(Boolean).join(' ');
+    const holdsItems = 'items' in item && item.items.length > 0;
+    const askingMerge = merging?.id === item.id ? merging : null;
     return (
       <li key={item.id} className={cls} id={`cw-row-${item.id}`} tabIndex={-1}>
         {renaming?.id === item.id ? nameBox(`New name for ${item.name}`) : <span className="mname">{item.name}</span>}
         {item.isHidden && <small>hidden</small>}
         {payment && <small>payment category</small>}
-        <span className="acts" onKeyDown={hidingLive?.id === item.id ? hideKeys : undefined}>
-          {hidingLive?.id === item.id ? (
+        <span className="acts" onKeyDown={hidingLive?.id === item.id ? hideKeys : askingMerge ? mergeKeys : undefined}>
+          {askingMerge ? (
+            <>
+              <span role="alert">{mergeWords(item, askingMerge)}</span>
+              <button type="button" className="btn sm" data-w="cat-merge" data-id={item.id}
+                onClick={(e) => { if (e.detail > 1) return; void sendMerge(item); }}>{MERGE_TEXT.go}</button>
+              <button type="button" className="btn ghost sm" data-w="cat-mergekeep" data-id={item.id} onClick={closeMerge}>{MERGE_TEXT.keep}</button>
+            </>
+          ) : hidingLive?.id === item.id ? (
             <>
               <span role="alert">{(() => { const w = hideWords(item.name, hidingLive.ask); return w.later ? `${w.main} ${w.later}` : w.main; })()}</span>
               {hidingLive.ask.kind === 'return' && (() => {
@@ -539,14 +633,20 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
               )}
               <button type="button" className="btn ghost sm" aria-label={`Move ${item.name} to another group or category`} aria-haspopup="dialog"
                 aria-expanded={moving === item.id} data-w="moveto" data-id={item.id}
-                onClick={() => { setErr(null); setAsk(null); setMoving(moving === item.id ? null : item.id); }}>Move to…</button>
+                onClick={() => { setErr(null); setAsk(null); setMergePick(null); setMoving(moving === item.id ? null : item.id); }}>Move to…</button>
+              {!payment && !holdsItems && (
+                <button type="button" className="btn ghost sm" aria-label={MERGE_TEXT.buttonLabel(item.name)} aria-haspopup="dialog"
+                  aria-expanded={mergePick === item.id} data-w="mergeinto" data-id={item.id}
+                  onClick={() => { setErr(null); setAsk(null); setMoving(null); setMerging(null); setMergePick(mergePick === item.id ? null : item.id); }}>{MERGE_TEXT.button}</button>
+              )}
               <button type="button" className="btn ghost sm" aria-label={`Delete ${item.name}`} data-w="cat-ask" data-id={item.id}
                 onClick={() => { setConfirm(item.id); setErr(null); focusLater(sel('cat-keep', item.id)); }}>Delete</button>
             </>
           )}
         </span>
         {/* A refusal of the question's hide is part of the question: it shows while the question does. */}
-        {hidingLive?.id === item.id && hidingLive.error ? <p className="err" role="alert">{hidingLive.error}</p> : errLine(item.id)}
+        {askingMerge?.error ? <p className="err" role="alert">{askingMerge.error}</p>
+          : hidingLive?.id === item.id && hidingLive.error ? <p className="err" role="alert">{hidingLive.error}</p> : errLine(item.id)}
         {ask?.at === item.id && askLine(ask)}
       </li>
     );
@@ -565,6 +665,21 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
             <button type="button" className="btn ghost sm" aria-label={`Move group ${g.name} up`} disabled={gi === 0} onClick={() => void reorder(-1)}>↑</button>
             <button type="button" className="btn ghost sm" aria-label={`Move group ${g.name} down`} disabled={gi === all.length - 1} onClick={() => void reorder(1)}>↓</button>
             <button type="button" className="btn ghost sm" aria-label={`Rename group ${g.name}`} data-w="rename" data-id={g.id} onClick={() => startRename(g.id, g.name, true)}>Rename</button>
+            {/* Delete only while the group holds no category at all, and never on the card and loan payment group (owner, 4 December 2026). */}
+            {g.categories.length === 0 && g.systemKind === null && (groupConfirm === g.id ? (
+              <>
+                <span role="alert">{GROUP_TEXT.deleteAsk(g.name)}</span>
+                <button type="button" className="btn sm" onClick={() => {
+                  setGroupConfirm(null);
+                  focusLater('#win-title');
+                  void run(() => b.deleteCategoryGroup(g.id), GROUP_TEXT.deleted(g.name), g.id).then((ok) => { if (!ok) focusLater(sel('grp-ask', g.id)); });
+                }}>Yes, delete</button>
+                <button type="button" className="btn ghost sm" data-w="grp-keep" data-id={g.id} onClick={() => { setGroupConfirm(null); focusLater(sel('grp-ask', g.id)); }}>Keep</button>
+              </>
+            ) : (
+              <button type="button" className="btn ghost sm" aria-label={`Delete group ${g.name}`} data-w="grp-ask" data-id={g.id}
+                onClick={() => { setGroupConfirm(g.id); setErr(null); focusLater(sel('grp-keep', g.id)); }}>Delete</button>
+            ))}
           </span>
           {errLine(g.id)}
         </div>
@@ -601,6 +716,7 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
   }
 
   const movingItem = moving && groups ? findItem(groups, moving) : undefined;
+  const mergeItem = mergePick && groups ? findItem(groups, mergePick) : undefined;
   return (
     <>
       <p className="note">
@@ -615,6 +731,12 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
           anchor={() => root.current?.querySelector<HTMLElement>(sel('moveto', movingItem.id)) ?? null}
           onChoose={(d) => void moveTo(movingItem, d)}
           onClose={(refocus) => { setMoving(null); if (refocus) root.current?.querySelector<HTMLElement>(sel('moveto', movingItem.id))?.focus(); }} />
+      )}
+      {mergeItem && groups && (
+        <MergeToBox key={mergeItem.id} groups={groups} item={mergeItem}
+          anchor={() => root.current?.querySelector<HTMLElement>(sel('mergeinto', mergeItem.id)) ?? null}
+          onChoose={(d) => void chooseMerge(mergeItem, d)}
+          onClose={(refocus) => { setMergePick(null); if (refocus) root.current?.querySelector<HTMLElement>(sel('mergeinto', mergeItem.id))?.focus(); }} />
       )}
     </>
   );
