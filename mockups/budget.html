@@ -230,13 +230,16 @@ function moveFig(it, cls, where) {
   if (!canMove(it)) return `<span class="${cls}">${fmt(a)}</span>`;
   return `<button class="${cls}" data-move="${it.id}" data-where="${where}" aria-haspopup="dialog" aria-label="${esc(moveName(it))}">${fmt(a)}</button>`;
 }
-function moveChoices(selfId) {
+function moveChoices(selfId, sources) {
   const out = [{ head: false, id: null, name: LABELS.unallocated, available: state.unallocated }];
   for (const g of GROUPS) {
     out.push({ head: 'group', name: g.name });
-    /* Hidden categories are never offered, even one the safety net still shows. */
-    for (const it of g.items.filter(i => !i.hidden)) {
-      if (it.children) { out.push({ head: 'parent', name: it.name }); it.children.forEach(k => { if (k.id !== selfId && !k.hidden) out.push({ head: false, id: k.id, name: k.name, available: k.available, item: true }); }); }
+    /* A hidden category is never offered as where money goes. As where it comes from (Cover), one the safety net still
+       shows is offered, so money that reached a hidden category can still be taken out of it. */
+    const items = sources ? shownOf(g.items, false) : g.items.filter(i => !i.hidden);
+    for (const it of items) {
+      const kids = it.children && (sources ? shownOf(it.children, it.hidden) : it.children.filter(k => !k.hidden));
+      if (it.children) { out.push({ head: 'parent', name: it.name }); kids.forEach(k => { if (k.id !== selfId) out.push({ head: false, id: k.id, name: k.name, available: k.available, item: true }); }); }
       else if (it.id !== selfId) out.push({ head: false, id: it.id, name: it.name, available: it.available });
     }
   }
@@ -256,7 +259,7 @@ function moveChoices(selfId) {
 function moveBox() {
   if (!state.move) return '';
   const it = find(state.move.id), cover = it.available < 0, title = cover ? 'Cover' : 'Move', side = cover ? 'From' : 'To';
-  const list = moveChoices(it.id), opts = list.filter(x => !x.head), active = opts[Math.min(state.move.active, opts.length - 1)];
+  const list = moveChoices(it.id, cover), opts = list.filter(x => !x.head), active = opts[Math.min(state.move.active, opts.length - 1)];
   return `<div class="move-box" role="dialog" aria-modal="true" aria-labelledby="mv-t" style="visibility:hidden">
     <h2 id="mv-t">${title}</h2><p class="sub">${esc(it.name)}, ${MONTH_NAME}</p>
     <label for="mv-a">Amount</label><input id="mv-a" class="move-amt" inputmode="decimal" value="${esc(state.move.amount)}">
@@ -280,7 +283,7 @@ function closeMove(keepFocus) {
 function doMove() {
   const m = state.move, it = find(m.id), cover = it.available < 0, cents = applyEntry(m.amount, Math.abs(it.available));
   if (cents === null || cents <= 0) { m.error = 'Enter an amount more than zero.'; return; }
-  const opts = moveChoices(it.id).filter(x => !x.head), pick = opts[Math.min(m.active, opts.length - 1)];
+  const opts = moveChoices(it.id, cover).filter(x => !x.head), pick = opts[Math.min(m.active, opts.length - 1)];
   if (!pick) { m.error = `Choose where the money ${cover ? 'comes from' : 'goes'}.`; return; }
   const from = cover ? pick : it, to = cover ? it : pick;
   const before = snapAlloc();
@@ -349,8 +352,9 @@ function detail() {
    lands after it was hidden is never out of sight. A hidden category's line items are hidden with it. */
 const monthNotZero = it => leaves(it).some(l => l.allocated || l.spent || l.available);
 const shownOf = (list, parentHidden) => list.filter(i => !(i.hidden || parentHidden) || monthNotZero(i));
-const hiddenTag = it => it.hidden ? ' <span class="tag hid">hidden</span>' : '';
+const hiddenTag = it => hiddenHere(it) ? ' <span class="tag hid">hidden</span>' : '';
 const hiddenHere = it => it.hidden || allItems().some(c => c.hidden && (c.children || []).includes(it));
+const hiddenParentOf = it => allItems().find(c => c.hidden && (c.children || []).includes(it));
 /* A category's name, or the box Rename puts in its place. */
 function nameOrBox(it) {
   if (!renaming || renaming.id !== it.id) return esc(it.name) + hiddenTag(it);
@@ -484,8 +488,11 @@ function rmenuItems(it) {
       : card ? `${it.name} is a card's payment category; it fills itself as you spend on the card, so it takes no Needed amount.` : '' },
     { go: 'move', label: figures(it).available < 0 ? 'Cover overspending' : 'Move money', key: 'M', off: kids ? `${it.name} holds line items. Move money from one of its line items.` : '' },
     { go: 'rename', label: 'Rename', key: 'R', off: '' },
-    /* A hidden category the safety net still shows offers Show in Hide's place. */
-    it.hidden ? { go: 'show', label: 'Show', key: 'S', off: '' } : { go: 'hide', label: 'Hide', key: 'H', off: '' },
+    /* A hidden category the safety net still shows offers Show in Hide's place; a line item hidden only through its
+       category names the category, since showing the line item alone changes nothing. */
+    it.hidden ? { go: 'show', label: 'Show', key: 'S', off: '' }
+      : hiddenParentOf(it) ? { go: 'show', label: `Show ${hiddenParentOf(it).name}`, key: 'S', off: '' }
+        : { go: 'hide', label: 'Hide', key: 'H', off: '' },
     { sep: true },
     { go: 'cats', label: 'Edit categories', key: 'E', off: '' },
   ];
@@ -526,7 +533,7 @@ function rmenuGo(b) {
   if (go === 'needs') return toast(`The need window opens here for ${it.name}. Not built in the mock-up.`);
   if (go === 'move') { openMove(id, dir === 'a' ? 'row' : 'detail'); return render(); }
   if (go === 'rename') { renaming = { id, draft: it.name, err: '', select: true }; return render(); }
-  if (go === 'show') { it.hidden = false; toast(`${it.name} shown`); return render(); }
+  if (go === 'show') { const t = it.hidden ? it : hiddenParentOf(it); t.hidden = false; toast(`${t.name} shown`); return render(); }
   if (go === 'hide') {
     if (ask.kind !== 'now') { state.hide = { id, ...ask }; return render(); }
     return hideNow(it);

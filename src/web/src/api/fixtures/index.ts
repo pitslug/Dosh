@@ -1709,6 +1709,13 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     /** A card's or loan's payment category kind, as PaymentCategories.KindFor; none for cash or tracking. */
     const paymentKindFor = (group: string) => (group === 'credit' ? 'cardPayment' : group === 'loan' ? 'loanPayment' : null);
     /** As PaymentCategories.CreateForAsync: the account's payment category, under its name, in the debt group. */
+    /**
+     * As BudgetService.RequireInSightToReceive (SPEC 4.6): a PUT that raises, a move into or funding a period of a hidden
+     * card's or loan's payment category is refused in the server's words; taking money out of it never is.
+     */
+    const refuseIntoHiddenPayment = (leaf: SeedLeaf) => {
+      if (leaf.kind !== 'normal' && hidden.has(leaf.id)) throw new ApiError(409, `${leaf.name} is hidden. Show it before putting money into it.`);
+    };
     const addPaymentCategory = (name: string, group: string): string => {
       const id = newId('cat');
       debtGroup().categories.push({ id, name, leaf: {
@@ -2304,6 +2311,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         if (allocatedCents > MAX_CENTS || allocatedCents < -MAX_CENTS) throw new ApiError(400, BEYOND_LARGEST);
         const leaf = leafById(id);
         if (!leaf) throw new ApiError(404, 'There is no such category.');
+        if (allocatedCents > allocIn(leaf, month)) refuseIntoHiddenPayment(leaf);
         let undoStepId: string | null = null;
         if (keeps(leaf, month)) {
           // Like the server: never refused for want of money; Unallocated may go below zero.
@@ -2330,6 +2338,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           const found = findCat(id);
           throw found ? new ApiError(409, `${found.c.name} holds line items. Allocate to its line items instead.`) : new ApiError(404, `There is no category with id ${id}.`);
         });
+        for (const { leaf, change } of leaves) if (change > 0) refuseIntoHiddenPayment(leaf);
         // Return and hide (SPEC 4.9): the returnable figure the client read must still be the server's.
         const source = body.fromCategoryId === null ? undefined : leafById(body.fromCategoryId);
         if (body.expectReturnableCents !== undefined && source && returnableOf(source, month) !== body.expectReturnableCents) {
@@ -2393,6 +2402,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           throw found ? new ApiError(409, `${found.c.name} holds line items. Allocate to its line items instead.`) : new ApiError(404, `There is no category with id ${body.categoryId}.`);
         }
         const add = keeps(leaf, month) ? periodAdd(leaf, month, body.scale, body.to === 'plan' ? 'plan' : 'needed') : 0;
+        if (add > 0) refuseIntoHiddenPayment(leaf);
         const before = allocIn(leaf, month);
         if (before + add > MAX_CENTS) throw new ApiError(400, 'This would take an allocation beyond the largest amount the app can hold.');
         let undoStepId: string | null = null;

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
 import { api, errorText } from '../../api';
 import type { BudgetCategory, BudgetMonth } from '../../api/types';
+import { beginReturn, endReturn, isReturnSending, useReturnsSending } from '../../budget/hideSending';
 import { findCategory, hideAsk, isHiddenIn } from '../../budget/logic';
 import { BUFFER_TEXT, HIDE_TEXT } from '../../labels';
 import { useInvalidatePlan } from '../../queries';
@@ -141,17 +142,11 @@ export function useBudgetRowMenu({ data, mayAllocate, mover, onSelect, onNeed, l
   const [hiding, setHiding] = useState<{ id: string; back: HTMLElement; key: string | null; error: string; n: number } | null>(null);
   const asked = useRef(0);
   /**
-   * Rows whose Return and hide is on its way. Once sent it completes (owner rule, 4 December 2026 review): its box waits
-   * (Escape, Cancel and a click elsewhere do nothing, the buttons read busy), and Hide on that row does nothing.
+   * Rows whose Return and hide is on its way, kept for the whole budget (`hideSending`, shared with the Categories window).
+   * Once sent a Return completes: its Return button reads busy, a click elsewhere leaves its box open, and Hide on that row
+   * does nothing. Escape and Cancel close the box, saying the Return is still on its way; its outcome is then a toast.
    */
-  const [sendingIds, setSendingIds] = useState<ReadonlySet<string>>(new Set());
-  const sendingRef = useRef<ReadonlySet<string>>(sendingIds);
-  const setSending = (id: string, on: boolean) => {
-    const next = new Set(sendingRef.current);
-    if (on) next.add(id); else next.delete(id);
-    sendingRef.current = next;
-    setSendingIds(next);
-  };
+  const sendingIds = useReturnsSending(data?.budgetId);
   const targetKey = mover.target ? `${mover.target.budgetId}|${mover.target.month}|${mover.target.mode}` : null;
   const hidingCat = hiding ? category(hiding.id) : undefined;
   const hidingAsk = hidingCat && data ? hideAsk(hidingCat, data.buffer?.categoryId === hidingCat.id) : null;
@@ -178,6 +173,7 @@ export function useBudgetRowMenu({ data, mayAllocate, mover, onSelect, onNeed, l
   hidingNow.current = hidingLive;
   function closeHiding(keepFocus?: boolean) {
     const h = hiding;
+    if (h && data && isReturnSending(data.budgetId, h.id)) toast(HIDE_TEXT.stillOnWay);
     setHiding(null);
     if (h && !keepFocus && h.back.isConnected) h.back.focus();
   }
@@ -190,12 +186,15 @@ export function useBudgetRowMenu({ data, mayAllocate, mover, onSelect, onNeed, l
   async function returnAndHide(c: BudgetCategory, cents: number, n: number): Promise<string | null> {
     const budgetId = mover.target?.budgetId;
     if (!budgetId) return 'Wait for the month to load, then try again.';
-    if (sendingRef.current.has(c.id)) return null;
+    if (!beginReturn(budgetId, c.id)) return null;
     // The server checks the figure again in its transaction: changed since it was read, nothing moves (return_changed).
     setHiding((cur) => (cur?.n === n ? { ...cur, error: '' } : cur));
-    setSending(c.id, true);
-    const refused = await mover.moveOnly({ id: c.id, name: c.name }, UNALLOCATED_SIDE, cents, cents);
-    setSending(c.id, false);
+    let refused: string | null;
+    try {
+      refused = await mover.moveOnly({ id: c.id, name: c.name }, UNALLOCATED_SIDE, cents, cents);
+    } finally {
+      endReturn(budgetId, c.id);
+    }
     if (refused) {
       // Into the question that sent it, while it is still open; otherwise the words are a toast.
       if (hidingNow.current?.n === n) setHiding((cur) => (cur?.n === n ? { ...cur, error: refused } : cur));
@@ -224,7 +223,7 @@ export function useBudgetRowMenu({ data, mayAllocate, mover, onSelect, onNeed, l
     else if (go === 'show') void setHidden(c.isHidden ? c : hiddenParentOf(c.id) ?? c, false, data.budgetId);
     else if (ask) {
       // Nothing while this row's Return and hide is on its way: it completes first.
-      if (sendingRef.current.has(c.id)) return;
+      if (isReturnSending(data.budgetId, c.id)) return;
       if (ask.kind === 'now') void setHidden(c, true, data.budgetId);
       else setHiding({ id: c.id, back: o.back, key: targetKey, error: '', n: ++asked.current });
     } else openWindow({ kind: 'categories', at: c.id, back: o.back });

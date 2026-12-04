@@ -14,9 +14,9 @@ function holdRepeat(e: KeyboardEvent<HTMLElement>) {
  * refusal's words, shown here as `error`, or null once done) or Cancel. An overspent one: Cover overspending (`onCover`, the move box
  * in Cover) or Cancel. A category holding line items with money: the words and Cancel. Escape or Cancel closes it with the
  * focus back on the row; a click elsewhere closes it and leaves the focus where that click put it. While its Return and
- * hide is on its way (`sending`) it waits: Escape, Cancel and a click elsewhere do nothing and its buttons read busy, since
- * a sent Return completes. When what it asks changes kind (a newer read) and the focused button went, the focus goes to
- * its first button.
+ * hide is on its way (`sending`) the Return button reads busy and a click elsewhere leaves it open; Escape and Cancel still
+ * close it (the row menu says the Return is still on its way, and the Return completes). When what it asks changes kind (a
+ * newer read) and the focused button went with it, the focus goes to its first button; focus the person put elsewhere stays.
  */
 export function HideBox({ name, ask, error, sending, anchor, onClose, onReturn, onCover }: {
   name: string;
@@ -58,10 +58,11 @@ export function HideBox({ name, ask, error, sending, anchor, onClose, onReturn, 
     return () => document.removeEventListener('mousedown', down);
   }, [onClose]);
 
-  // A newer read can change what is asked (an overspent answer has no Return button): the focus stays in the box.
+  // A newer read can change what is asked (an overspent answer has no Return button). Only when the focused button went
+  // with it (the focus fell to the page) does the focus move to the box's first button.
   useEffect(() => {
-    const el = box.current;
-    if (el && !el.contains(document.activeElement)) el.querySelector<HTMLElement>('button')?.focus();
+    const el = box.current, now = document.activeElement;
+    if (el && (!now || now === document.body || !now.isConnected)) el.querySelector<HTMLElement>('button')?.focus();
   }, [ask.kind]);
 
   async function go() {
@@ -73,7 +74,7 @@ export function HideBox({ name, ask, error, sending, anchor, onClose, onReturn, 
 
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
     e.stopPropagation();
-    if (e.key === 'Escape') { e.preventDefault(); if (!sendingNow.current) onClose(); return; }
+    if (e.key === 'Escape') { e.preventDefault(); onClose(); return; }
     if (e.key !== 'Tab') return;
     const stops = Array.from(box.current?.querySelectorAll<HTMLElement>('button') ?? []);
     const first = stops[0], last = stops[stops.length - 1];
@@ -93,7 +94,7 @@ export function HideBox({ name, ask, error, sending, anchor, onClose, onReturn, 
           <button type="button" className="btn" aria-disabled={sending || undefined} onClick={(e) => { if (e.detail > 1) return; void go(); }}>{HIDE_TEXT.go}</button>
         )}
         {ask.kind === 'overspent' && <button type="button" className="btn" onClick={onCover}>{HIDE_TEXT.cover}</button>}
-        <button type="button" className="btn ghost" aria-disabled={sending || undefined} onClick={() => { if (!sendingNow.current) onClose(); }}>Cancel</button>
+        <button type="button" className="btn ghost" onClick={() => onClose()}>Cancel</button>
       </div>
     </div>,
     document.body,

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Api } from '../../api/api';
@@ -20,17 +20,20 @@ const { reportBudgetGone } = await import('../../api/budgetGone');
 const { App } = await import('../../App');
 const { ApiError } = await import('../../api/api');
 const { findCategory } = await import('../../budget/logic');
-const { formatMoney } = await import('../../money');
+const { centsToEntry, formatMoney } = await import('../../money');
 const { today } = await import('../../clock');
 const { toIsoMonth } = await import('../../dates');
+const { keys } = await import('../../queries');
 
 function open(layout: 'list' | 'runway' | 'board' = 'list', month = '2026-12') {
   localStorage.setItem(budgetViewKey(FIXTURE_BUDGET_ID), JSON.stringify({ scale: 'month', mode: 'now', layout }));
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={qc}>
       <MemoryRouter initialEntries={[`/b/${FIXTURE_BUDGET_ID}/budget?month=${month}`]}><App /></MemoryRouter>
     </QueryClientProvider>,
   );
+  return qc;
 }
 const home = () => server.api.forBudget(FIXTURE_BUDGET_ID);
 const categories = () => screen.findByRole('region', { name: /^(Categories|Runway)$/ });
@@ -327,23 +330,25 @@ describe('Hide on a category that holds money', () => {
     noWords();
   });
 
-  it('once Return and hide is sent it completes: Escape, Cancel and a click elsewhere wait, then the row is hidden', async () => {
+  /** Holds Fuel's next move until `release`; then lets it through to the invented server. */
+  function holdMove() {
     const h = home();
     const original = h.moveMoney.bind(h);
     let release: () => void = () => undefined;
     const held = new Promise<void>((r) => { release = r; });
-    vi.spyOn(h, 'moveMoney').mockImplementationOnce(async (...args) => { await held; return original(...args); });
-    const update = vi.spyOn(h, 'updateCategory');
+    const move = vi.spyOn(h, 'moveMoney').mockImplementationOnce(async (...args) => { await held; return original(...args); });
+    return { move, release: () => release() };
+  }
+
+  it('a click elsewhere waits for a sent Return; the box reads busy until the row is hidden', async () => {
+    const { release } = holdMove();
+    const update = vi.spyOn(home(), 'updateCategory');
     open('list', thisMonth());
     const box = await hide('Fuel');
     const go = within(box).getByRole('button', { name: 'Return and hide' });
     fireEvent.click(go, { detail: 1 });
     try {
       await waitFor(() => expect(go.getAttribute('aria-disabled')).toBe('true'));
-      const cancel = within(box).getByRole('button', { name: 'Cancel' });
-      expect(cancel.getAttribute('aria-disabled')).toBe('true');
-      fireEvent.click(cancel);
-      expect(fireEvent.keyDown(go, { key: 'Escape' })).toBe(false);
       fireEvent.mouseDown(document.body);
       expect(screen.getByRole('dialog', { name: 'Hide Fuel' })).toBe(box);
     } finally {
@@ -351,6 +356,104 @@ describe('Hide on a category that holds money', () => {
     }
     await waitFor(() => expect(update).toHaveBeenCalledWith('fuel', { isHidden: true }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: /^Hide / })).toBeNull());
+  });
+
+  for (const how of ['Escape', 'Cancel'] as const) {
+    it(`${how} closes the box while a sent Return is on its way, saying so; Undo stops waiting, and the Return still completes`, async () => {
+      const { move, release } = holdMove();
+      const update = vi.spyOn(home(), 'updateCategory');
+      open('list', thisMonth());
+      const box = await hide('Fuel');
+      const go = within(box).getByRole('button', { name: 'Return and hide' });
+      fireEvent.click(go, { detail: 1 });
+      try {
+        await waitFor(() => expect(move).toHaveBeenCalledTimes(1));
+        await waitFor(() => expect(screen.getByRole('button', { name: 'Undo' }).title).toBe('Answer the question first'));
+        if (how === 'Escape') expect(fireEvent.keyDown(go, { key: 'Escape' })).toBe(false);
+        else fireEvent.click(within(box).getByRole('button', { name: 'Cancel' }));
+        await waitFor(() => expect(screen.queryByRole('dialog', { name: /^Hide / })).toBeNull());
+        expect(toast()).toBe('Return and hide is still on its way.');
+        await waitFor(() => expect(screen.getByRole('button', { name: 'Undo' }).title).not.toBe('Answer the question first'));
+        // Hide on that row does nothing while the Return is on its way.
+        fireEvent.contextMenu(await rowOf('Fuel'), { clientX: 10, clientY: 10 });
+        fireEvent.keyDown(document.activeElement as Element, { key: 'h' });
+        expect(screen.queryByRole('dialog', { name: /^Hide / })).toBeNull();
+      } finally {
+        release();
+      }
+      await waitFor(() => expect(update).toHaveBeenCalledWith('fuel', { isHidden: true }));
+      await waitFor(() => expect(toast()).toBe('Fuel hidden. Show it again in Categories.'));
+      expect(move).toHaveBeenCalledTimes(1);
+    });
+  }
+
+  it('a Return on its way from the Categories window stops Hide on that row of the budget page, and the other way round', async () => {
+    const first = holdMove();
+    open('list', thisMonth());
+    // From the page: Return on Fuel, then Escape (still on its way).
+    const box = await hide('Fuel');
+    fireEvent.click(within(box).getByRole('button', { name: 'Return and hide' }), { detail: 1 });
+    try {
+      await waitFor(() => expect(first.move).toHaveBeenCalledTimes(1));
+      fireEvent.keyDown(within(box).getByRole('button', { name: 'Return and hide' }), { key: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: /^Hide / })).toBeNull());
+      // The Categories window: Hide on Fuel does nothing.
+      fireEvent.click(await screen.findByRole('button', { name: 'Household: budget menu' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Categories' }));
+      const win = await screen.findByRole('dialog', { name: 'Categories' });
+      const read = vi.spyOn(home(), 'getBudget');
+      const reads = read.mock.calls.length;
+      fireEvent.click(await within(win).findByRole('button', { name: 'Hide Fuel' }));
+      expect(read.mock.calls.length).toBe(reads);
+      expect(within(win).queryByRole('button', { name: 'Return and hide' })).toBeNull();
+      fireEvent.click(within(win).getByRole('button', { name: 'Done' }));
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Categories' })).toBeNull());
+    } finally {
+      first.release();
+    }
+    await waitFor(async () => expect((await rowOf('Fuel')).querySelector('.tag.hid')).toBeTruthy());
+    // From the window: Return on Household, Done, then the page's Hide on Household does nothing.
+    const second = holdMove();
+    fireEvent.click(await screen.findByRole('button', { name: 'Household: budget menu' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Categories' }));
+    const win = await screen.findByRole('dialog', { name: 'Categories' });
+    fireEvent.click(await within(win).findByRole('button', { name: 'Hide Household' }));
+    const goWin = await within(win).findByRole('button', { name: 'Return and hide' });
+    fireEvent.click(goWin, { detail: 1 });
+    try {
+      // The window's Return is on its way (the spy is the page's earlier one, so its count includes that move).
+      await waitFor(() => expect(goWin.getAttribute('aria-disabled')).toBe('true'));
+      expect(second.move).toHaveBeenCalledTimes(2);
+      fireEvent.click(within(win).getByRole('button', { name: 'Done' }));
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Categories' })).toBeNull());
+      fireEvent.contextMenu(await rowOf('Household'), { clientX: 10, clientY: 10 });
+      fireEvent.keyDown(document.activeElement as Element, { key: 'h' });
+      expect(screen.queryByRole('dialog', { name: /^Hide / })).toBeNull();
+    } finally {
+      second.release();
+    }
+    await waitFor(() => expect(toast()).toBe('Household hidden'));
+  });
+
+  it('a newer read that changes what the box offers never pulls the focus back from where the person put it', async () => {
+    const { release } = holdMove();
+    const qc = open('list', thisMonth());
+    const box = await hide('Fuel');
+    fireEvent.click(within(box).getByRole('button', { name: 'Return and hide' }), { detail: 1 });
+    try {
+      const groceries = await rowOf('Groceries');
+      groceries.focus();
+      expect(document.activeElement).toBe(groceries);
+      // Elsewhere Fuel becomes overspent; the page reads the month again.
+      const f = must(findCategory((await home().getBudget(thisMonth(), 'month', 'now')).groups, 'fuel')).figures;
+      await home().setAllocation(thisMonth(), 'fuel', f.allocatedCents - f.availableCents - 1000);
+      await act(async () => { await qc.invalidateQueries({ queryKey: keys.budgetAll(FIXTURE_BUDGET_ID) }); });
+      expect(await within(ask()).findByRole('button', { name: 'Cover overspending' })).toBeTruthy();
+      await waitFor(() => expect(qc.isFetching()).toBe(0));
+      expect(document.activeElement).toBe(await rowOf('Groceries'));
+    } finally {
+      release();
+    }
   });
 
   it('when a newer read turns the question overspent, the focus moves to what the box now offers', async () => {
@@ -422,6 +525,40 @@ describe('Hide on a category that holds money', () => {
     fireEvent.keyDown(document.activeElement as Element, { key: 'h' });
     await waitFor(() => expect(toast()).toBe('Credit card payment is the payment category of Credit card. Close the account to hide it.'));
     expect(move).not.toHaveBeenCalled();
+  });
+
+  it('Cover offers a hidden category the page shows as where the money comes from, and Move still never offers it as where money goes', async () => {
+    await home().updateCategory('groceries', { isHidden: true });
+    const move = vi.spyOn(home(), 'moveMoney');
+    open('list', thisMonth());
+    expect((await rowOf('Groceries')).querySelector('.tag.hid')).toBeTruthy();
+    fireEvent.contextMenu(await rowOf('Eating out'), { clientX: 10, clientY: 10 });
+    fireEvent.click(item('Cover overspending'));
+    const cover = await screen.findByRole('dialog', { name: 'Cover' });
+    fireEvent.click(within(within(cover).getByRole('listbox')).getByText('Groceries'));
+    fireEvent.click(within(cover).getByRole('button', { name: 'Cover' }));
+    await waitFor(() => expect(move).toHaveBeenCalledWith(thisMonth(), expect.objectContaining({ fromCategoryId: 'groceries', toCategoryId: 'eating' }), 'month', 'now'));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Cover' })).toBeNull());
+    fireEvent.contextMenu(await rowOf('Fuel'), { clientX: 10, clientY: 10 });
+    fireEvent.keyDown(document.activeElement as Element, { key: 'M' });
+    const box = await screen.findByRole('dialog', { name: 'Move' });
+    expect(within(within(box).getByRole('listbox')).queryByText('Groceries')).toBeNull();
+  });
+
+  it('a hidden category the page shows can have money taken out: its own figure moves money out, and its allocation can be set lower', async () => {
+    await home().updateCategory('groceries', { isHidden: true });
+    const set = vi.spyOn(home(), 'setAllocation');
+    open('list', thisMonth());
+    const allocated = must(findCategory((await home().getBudget(thisMonth(), 'month', 'now')).groups, 'groceries')).figures.allocatedCents;
+    fireEvent.click(await rowOf('Groceries'));
+    const panel = await screen.findByRole('complementary', { name: 'About Groceries' });
+    expect(within(panel).getByRole('button', { name: /^Move money out of Groceries/ })).toBeTruthy();
+    fireEvent.click(within(panel).getByRole('button', { name: /^Allocated for Groceries, / }));
+    const input = await screen.findByRole('textbox', { name: /^Allocated for Groceries/ });
+    fireEvent.change(input, { target: { value: centsToEntry(allocated - 1000) } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(set).toHaveBeenCalledWith(thisMonth(), 'groceries', allocated - 1000, 'month', 'now'));
+    await waitFor(async () => expect(must(findCategory((await home().getBudget(thisMonth(), 'month', 'now')).groups, 'groceries')).figures.allocatedCents).toBe(allocated - 1000));
   });
 
   it('a hidden category the safety net shows is never offered in the move box', async () => {

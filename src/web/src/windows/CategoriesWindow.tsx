@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type Keyb
 import { useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, errorText } from '../api';
 import type { BudgetMonth, Category, CategoryGroup, CategoryItem } from '../api/types';
+import { beginReturn, endReturn, isReturnSending, useReturnsSending } from '../budget/hideSending';
 import { findCategory, hideAsk, hideWords, type HideAsk } from '../budget/logic';
 import { reorderChanges } from '../budget/reorder';
 import { today } from '../clock';
@@ -91,15 +92,11 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
   const setHiding = (h: Hiding | null) => { hidingRef.current = h; setHidingState(h); };
   // The newest press of Hide: a read for an earlier press that lands later opens nothing.
   const asked = useRef(0);
-  // Rows whose Return and hide is on its way: their question waits (Escape and Cancel do nothing) and Hide does nothing.
-  const [sendingIds, setSendingIds] = useState<ReadonlySet<string>>(new Set());
-  const sendingRef = useRef<ReadonlySet<string>>(sendingIds);
-  const setSending = (id: string, on: boolean) => {
-    const next = new Set(sendingRef.current);
-    if (on) next.add(id); else next.delete(id);
-    sendingRef.current = next;
-    setSendingIds(next);
-  };
+  // Rows whose Return and hide is on its way, kept for the whole budget (`hideSending`, shared with the budget page and
+  // with this window opened again): Return reads busy and Hide does nothing. Escape and Cancel close the question, saying
+  // the Return is still on its way.
+  const sendingIds = useReturnsSending(budgetId);
+  const sending = (id: string) => isReturnSending(budgetId, id);
   // Whether the window is still open: an answer that lands after it closed only ever toasts.
   const mounted = useRef(true);
   useEffect(() => {
@@ -398,7 +395,7 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
    * row's Return and hide is on its way, and a read for an earlier press opens nothing once Hide was pressed again.
    */
   async function startHide(item: CategoryItem) {
-    if (sendingRef.current.has(item.id)) return;
+    if (sending(item.id)) return;
     setErr(null);
     setFound(null);
     setConfirm(null);
@@ -410,7 +407,7 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
       if (mounted.current && asked.current === n) setErr({ at: item.id, text: errorText(e) });
       return;
     }
-    if (!read || !mounted.current || asked.current !== n || sendingRef.current.has(item.id)) return;
+    if (!read || !mounted.current || asked.current !== n || sending(item.id)) return;
     const ask = askIn(read, item.id);
     if (ask.kind === 'now') { await run(() => b.updateCategory(item.id, { isHidden: true }), `${item.name} hidden`, item.id); return; }
     // As the mock-up has it: on the press an explanation (overspent, nothing returnable, line items) is the row's words, and
@@ -419,10 +416,14 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
     setHiding({ id: item.id, error: '', n });
     focusLater(sel('cat-return', item.id));
   }
-  /** Closes question `n` only, with the focus on its row's Hide (or Show) button. Its words go with it. */
+  /**
+   * Closes question `n` only, with the focus on its row's Hide (or Show) button. Its words go with it. Closed while its
+   * Return is on its way, a toast says so; the Return completes and its outcome is a toast.
+   */
   function closeHide(n: number) {
     const h = hidingRef.current;
     if (h?.n !== n) return;
+    if (sending(h.id)) toast(HIDE_TEXT.stillOnWay);
     setHiding(null);
     focusLater(sel('cat-hide', h.id));
   }
@@ -435,12 +436,11 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
     if (inRow) focusLater(sel('cat-hide', id));
   }
   function hideKeys(e: KeyboardEvent<HTMLElement>) {
-    // Escape puts the row back with the focus on Hide; the window closes on the next one. While its Return is on its way
-    // Escape does nothing (and the window stays). A held Enter sends nothing.
+    // Escape puts the row back with the focus on Hide; the window closes on the next one. A held Enter sends nothing.
     if (e.key === 'Escape') {
       e.preventDefault();
       const h = hidingRef.current;
-      if (h && !sendingRef.current.has(h.id)) closeHide(h.n);
+      if (h) closeHide(h.n);
     } else if (e.key === 'Enter' && e.repeat) e.preventDefault();
   }
   /**
@@ -453,8 +453,7 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
    * follows the new read. If the move lands and the hide is refused, the money stays returned and the refusal is shown.
    */
   async function returnAndHide(item: CategoryItem, cents: number, n: number) {
-    if (sendingRef.current.has(item.id)) return;
-    setSending(item.id, true);
+    if (!beginReturn(budgetId, item.id)) return;
     const month = hideMonth;
     const money = formatMoney(cents);
     let answer: BudgetMonth;
@@ -464,14 +463,14 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
         () => b.moveMoney(month, { fromCategoryId: item.id, toCategoryId: null, amountCents: cents, expectReturnableCents: cents }, 'month', 'now'),
         (moved) => ({ id: moved.undoStepId, label: UNDO_TEXT.moved(money, item.name, L.unallocated, monthName(month)) }));
     } catch (e) {
-      setSending(item.id, false);
+      endReturn(budgetId, item.id);
       const text = errorText(e);
       const h = mounted.current ? hidingRef.current : null;
       if (h?.n === n) setHiding({ ...h, error: text }); else toast(text);
       await invalidateMoney(budgetId);
       return;
     }
-    setSending(item.id, false);
+    endReturn(budgetId, item.id);
     if (mounted.current) closeRow(item.id);
     void invalidateMoney(budgetId, answer);
     if (mounted.current) {
@@ -523,11 +522,11 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
                 const cents = hidingLive.ask.cents, n = hidingLive.n;
                 return (
                   <button type="button" className="btn sm" data-w="cat-return" data-id={item.id} aria-disabled={sendingIds.has(item.id) || undefined}
-                    onClick={(e) => { if (e.detail > 1 || sendingRef.current.has(item.id)) return; void returnAndHide(item, cents, n); }}>{HIDE_TEXT.go}</button>
+                    onClick={(e) => { if (e.detail > 1 || sending(item.id)) return; void returnAndHide(item, cents, n); }}>{HIDE_TEXT.go}</button>
                 );
               })()}
-              <button type="button" className="btn ghost sm" data-w="cat-cancel" data-id={item.id} aria-disabled={sendingIds.has(item.id) || undefined}
-                onClick={() => { if (!sendingRef.current.has(item.id)) closeHide(hidingLive.n); }}>Cancel</button>
+              <button type="button" className="btn ghost sm" data-w="cat-cancel" data-id={item.id}
+                onClick={() => closeHide(hidingLive.n)}>Cancel</button>
             </>
           ) : confirm === item.id ? (
             <>

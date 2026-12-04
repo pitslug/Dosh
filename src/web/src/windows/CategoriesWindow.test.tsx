@@ -986,30 +986,57 @@ describe('Hide in the window', () => {
     return { move, release: () => release() };
   }
 
-  it('once Return and hide is sent it completes: Cancel and Escape wait, and when the move lands the row is hidden and no question claims the money', async () => {
-    const holds = await available('fuel');
+  for (const how of ['Cancel', 'Escape'] as const) {
+    it(`${how} closes the question while a sent Return is on its way, saying so; the move still lands, the row is hidden and no question claims the money`, async () => {
+      const holds = await available('fuel');
+      const { move, release } = holdMove();
+      const update = vi.spyOn(home(), 'updateCategory');
+      await categories();
+      fireEvent.click(win().getByRole('button', { name: 'Hide Fuel' }));
+      const go = await row('Fuel').findByRole('button', { name: 'Return and hide' });
+      fireEvent.click(go, { detail: 1 });
+      try {
+        await waitFor(() => expect(move).toHaveBeenCalledTimes(1));
+        await waitFor(() => expect(go.getAttribute('aria-disabled')).toBe('true'));
+        if (how === 'Cancel') fireEvent.click(row('Fuel').getByRole('button', { name: 'Cancel' }));
+        else expect(fireEvent.keyDown(go, { key: 'Escape' })).toBe(false);
+        await waitFor(() => expect(row('Fuel').queryByRole('button', { name: 'Return and hide' })).toBeNull());
+        expect(document.getElementById('toast')?.textContent).toBe('Return and hide is still on its way.');
+        expect(screen.getByRole('dialog', { name: 'Categories' })).toBeTruthy();
+        await waitFor(() => expect(document.activeElement).toBe(win().getByRole('button', { name: 'Hide Fuel' })));
+      } finally {
+        release();
+      }
+      await waitFor(() => expect(update).toHaveBeenCalledWith('fuel', { isHidden: true }));
+      expect(await win().findByRole('button', { name: 'Show Fuel' })).toBeTruthy();
+      expect(screen.getByRole('dialog', { name: 'Categories' }).textContent).not.toContain(`holds ${formatMoney(holds)}`);
+      expect(win().queryByRole('button', { name: 'Return and hide' })).toBeNull();
+      expect(move).toHaveBeenCalledTimes(1);
+    });
+  }
+
+  it('a Return still on its way when the window was closed stops Hide on that row after it is opened again', async () => {
     const { move, release } = holdMove();
     const update = vi.spyOn(home(), 'updateCategory');
     await categories();
     fireEvent.click(win().getByRole('button', { name: 'Hide Fuel' }));
-    const go = await row('Fuel').findByRole('button', { name: 'Return and hide' });
-    fireEvent.click(go, { detail: 1 });
+    fireEvent.click(await row('Fuel').findByRole('button', { name: 'Return and hide' }), { detail: 1 });
     try {
       await waitFor(() => expect(move).toHaveBeenCalledTimes(1));
-      await waitFor(() => expect(go.getAttribute('aria-disabled')).toBe('true'));
-      const cancel = row('Fuel').getByRole('button', { name: 'Cancel' });
-      expect(cancel.getAttribute('aria-disabled')).toBe('true');
-      fireEvent.click(cancel);
-      expect(fireEvent.keyDown(go, { key: 'Escape' })).toBe(false);
-      expect(screen.getByRole('dialog', { name: 'Categories' })).toBeTruthy();
-      expect(row('Fuel').getByText(`Fuel holds ${formatMoney(holds)}. Return it to Unallocated and hide it?`)).toBeTruthy();
+      fireEvent.click(win().getByRole('button', { name: 'Done' }));
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Categories' })).toBeNull());
+      fireEvent.click(await screen.findByRole('button', { name: 'Household: budget menu' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Categories' }));
+      await win().findByRole('group', { name: 'Group Bills' });
+      const read = vi.spyOn(home(), 'getBudget');
+      const reads = read.mock.calls.length;
+      fireEvent.click(win().getByRole('button', { name: 'Hide Fuel' }));
+      expect(read.mock.calls.length).toBe(reads);
+      expect(win().queryByRole('button', { name: 'Return and hide' })).toBeNull();
     } finally {
       release();
     }
     await waitFor(() => expect(update).toHaveBeenCalledWith('fuel', { isHidden: true }));
-    expect(await win().findByRole('button', { name: 'Show Fuel' })).toBeTruthy();
-    expect(screen.getByRole('dialog', { name: 'Categories' }).textContent).not.toContain(`holds ${formatMoney(holds)}`);
-    expect(win().queryByRole('button', { name: 'Return and hide' })).toBeNull();
     expect(move).toHaveBeenCalledTimes(1);
   });
 

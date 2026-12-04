@@ -67,6 +67,24 @@ describe('moves in the fixtures', () => {
     expect(returnableOf(before.month, 'eating')).toBe(0);
   });
 
+  it('refuse money into a hidden payment category as the server does, and allow taking money out of it', async () => {
+    const h = home();
+    const card = await h.createAccount({ name: 'Old store card', group: 'credit', openingCents: 0, asAt: '2026-11-01' });
+    await h.closeAccount(card.id);
+    const payment = must((await h.listCategories()).flatMap((g) => g.categories).find((c) => c.name === 'Old store card'));
+    expect(payment.isHidden).toBe(true);
+    const words = 'Old store card is hidden. Show it before putting money into it.';
+    await expect(h.setAllocation(FIXTURE_MONTH, payment.id, 500)).rejects.toMatchObject({ status: 409, message: words });
+    await expect(h.moveMoney(FIXTURE_MONTH, { fromCategoryId: null, toCategoryId: payment.id, amountCents: 500 })).rejects.toMatchObject({ status: 409, message: words });
+    // Out of it, and setting it to the same figure or lower, are allowed.
+    await expect(h.moveMoney(FIXTURE_MONTH, { fromCategoryId: payment.id, toCategoryId: null, amountCents: 500 })).resolves.toBeTruthy();
+    await expect(h.setAllocation(FIXTURE_MONTH, payment.id, -500)).resolves.toBeTruthy();
+    await expect(h.setAllocation(FIXTURE_MONTH, payment.id, -1000)).resolves.toBeTruthy();
+    // An ordinary hidden category is not affected.
+    await h.updateCategory('gifts', { isHidden: true });
+    await expect(h.moveMoney(FIXTURE_MONTH, { fromCategoryId: null, toCategoryId: 'gifts', amountCents: 500 })).resolves.toBeTruthy();
+  });
+
   it('cover an overspend from Unallocated, and undo it as one step', async () => {
     const h = home();
     const before = await figuresOf(h, 'eating');
