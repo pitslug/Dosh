@@ -1,0 +1,339 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hidden categories mock-up</title>
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/dosh.css">
+<link rel="stylesheet" href="assets/app-rules.css">
+<style>
+/* ---------- Hidden categories and the name panel (owner, 4 December 2026, approved) ----------
+   The page's rules are in assets/dosh.css ("Hidden categories and the name panel"), ported line for line to
+   tokens-and-layout.css; the state bar and the notes below are this page's alone. */
+
+/* This page only: the state bar and the notes. */
+.statebar { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; padding: 8px 20px; background: #fff8e6; border-bottom: 1px solid var(--line); font-size: 13.5px; position: relative; }
+.statebar b { font-weight: 600; }
+.statebar a { color: var(--ink); padding: 3px 8px; border-radius: 6px; }
+.statebar a[aria-current] { background: var(--ink); color: #fff; text-decoration: none; }
+.statebar .notesbtn { margin-left: auto; }
+.mocknotes { position: absolute; z-index: 50; top: 100%; right: 12px; width: min(540px, calc(100vw - 24px)); max-height: 70vh; overflow: auto; padding: 14px 18px; background: #fffdf5; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 30px rgba(20, 38, 45, .18); font-size: 13.5px; }
+.mocknotes h2 { font-size: 16px; margin: 8px 0 4px; }
+.mocknotes h2:first-child { margin-top: 0; }
+.mocknotes ol { margin: 4px 0 8px; padding-left: 20px; }
+.mocknotes li { margin: 3px 0; }
+
+</style>
+</head>
+<body class="app">
+<div id="app"></div>
+<script src="assets/common.js"></script>
+<script src="assets/windows.js"></script>
+<script>
+/* Hidden categories and the name panel (owner, 4 December 2026, approved; the reference for both, beside budget.html).
+   The List layout only, Now only. Every figure is invented.
+   States: hidden.html?state=closed | open | panel | hide-later | hide-money | hide-over | just-hidden. */
+const STATES = [['closed', '1. Hidden, closed'], ['open', '2. Hidden list open'], ['panel', '3. Name panel'],
+  ['hide-later', '4. Hide: money and later allocations'], ['hide-money', '4b. Hide: money, none later'], ['hide-over', '4c. Hide: overspent'],
+  ['just-hidden', '5. Just hidden']];
+const Q = new URLSearchParams(location.search);
+let S = Q.get('state') || 'closed';
+if (!STATES.some(s => s[0] === S)) S = 'closed';
+
+/* ---------- invented data, on top of assets/common.js ---------- */
+/* later: what is allocated to a category in months after this one, added up (the server would give it). */
+const zero = (id, name, extra) => ({ id, name, kind: 'monthly', perMonth: 0, need: 0, allocated: 0, spent: 0, available: 0, cover: 0, hidden: true, ...extra });
+GROUPS.find(g => g.id === 'bills').items.push(zero('oldphone', 'Old phone plan'));
+find('utilities').children.push(zero('bottled', 'Bottled gas'));
+find('gym').hidden = true;
+GROUPS.find(g => g.id === 'later').items.push(zero('concert', 'Concert tickets', { available: 4000 }));
+find('holiday').later = 60000;   /* $300 allocated in each of January and February */
+
+/* ---------- what is shown where ---------- */
+const parentOf = it => allItems().find(c => (c.children || []).includes(it));
+const groupOf = it => GROUPS.find(g => g.items.includes(it) || g.items.includes(parentOf(it)));
+const hiddenHere = it => it.hidden || !!(parentOf(it) && parentOf(it).hidden);
+const shownKids = it => it.children.filter(k => !k.hidden);
+/* What Hidden lists, by the group each came from: hidden categories, and a shown category's hidden line items under its name. */
+function hiddenByGroup() {
+  return GROUPS.map(g => ({ g, rows: g.items.flatMap(it => it.hidden ? [{ it }]
+    : it.children && it.children.some(k => k.hidden) ? [{ parent: it, kids: it.children.filter(k => k.hidden) }] : []) })).filter(x => x.rows.length);
+}
+const hiddenEntries = () => hiddenByGroup().flatMap(x => x.rows.flatMap(r => r.it ? [r.it] : r.kids));
+const sumOf = ls => ({ need: ls.reduce((t, l) => t + l.need, 0), allocated: ls.reduce((t, l) => t + l.allocated, 0), spent: ls.reduce((t, l) => t + l.spent, 0), available: ls.reduce((t, l) => t + l.available, 0) });
+const rowLeaves = it => it.children ? (it.hidden ? it.children : shownKids(it)).flatMap(leaves) : [it];
+function pillOf(f) { return f.available < 0 ? 'over' : f.allocated < f.need ? 'short' : !f.available && !f.need ? 'zero' : 'ok'; }
+
+/* ---------- page state ---------- */
+let hov = false;
+/* panel: null, or { id, draft, err, step: 'name' | 'ask', ask }: the name panel under the selected row. */
+let panel = null;
+let listOpen = S === 'open';
+state.sel = S === 'hide-over' ? 'eating' : S === 'hide-later' ? 'holiday' : S === 'just-hidden' ? 'phones' : 'groceries';
+
+/* ---------- the table ---------- */
+function nameHtml(it) {
+  if (state.sel !== it.id) return `<span>${esc(it.name)}</span>`;
+  const open = !!panel && panel.id === it.id;
+  return `<button class="nm${hov ? ' hov' : ''}" data-name="${it.id}" aria-haspopup="dialog" aria-expanded="${open}" title="Rename, hide or edit">${esc(it.name)}</button>`;
+}
+function rowHtml(it, child) {
+  const f = sumOf(rowLeaves(it)), kids = it.children ? shownKids(it) : null;
+  const twist = kids ? `<button class="twist" data-twist="${it.id}" aria-expanded="${!!state.open[it.id]}" aria-label="Show line items">${state.open[it.id] ? '▾' : '▸'}</button>` : '';
+  const sub = kids ? `${kids.length} line items` : cadence(it) + (it.due ? ', ' + dueText(it).replace(/^./, c => c.toLowerCase()) : '');
+  let h = `<tr class="row${child ? ' child' : ''}${state.sel === it.id ? ' sel' : ''}" data-sel="${it.id}" tabindex="0">
+    <td class="name">${twist}${nameHtml(it)}<small>${sub}</small></td><td class="num">${fmt(f.need)}</td><td class="num hide-s">${fmt(f.allocated)}</td><td class="num hide-s">${fmt(f.spent)}</td>
+    <td class="num"><span class="pill ${pillOf(f)}">${fmt(f.available)}</span></td></tr>`;
+  if (kids && state.open[it.id]) h += kids.map(k => rowHtml(k, true)).join('');
+  return h;
+}
+function tableHtml() {
+  /* Hidden categories have no rows; a group's heading adds up only what is shown in it. */
+  const body = GROUPS.map(g => {
+    const items = g.items.filter(i => !i.hidden), t = sumOf(items.flatMap(rowLeaves));
+    return `<tr class="group"><td>${groupTwist(g)}${esc(g.name)}</td><td class="num">${fmt(t.need)}</td><td class="num hide-s">${fmt(t.allocated)}</td><td class="num hide-s">${fmt(t.spent)}</td><td class="num">${fmt(t.available)}</td></tr>`
+      + (groupShut(g.id) ? '' : items.map(i => rowHtml(i)).join(''));
+  }).join('');
+  const n = hiddenEntries().length;
+  const bar = n ? `<div class="hidbar"><button data-hidlist="1" aria-haspopup="dialog" aria-expanded="${listOpen}">Hidden (${n})</button></div>` : '';
+  return `<section class="pane" style="overflow:auto"><table><thead><tr><th>Category</th><th class="num">${LABELS.needed}</th><th class="num hide-s">${LABELS.allocated}</th><th class="num hide-s">${LABELS.spent}</th><th class="num">${LABELS.available}</th></tr></thead><tbody>${body}</tbody></table>${bar}</section>`;
+}
+function detailHtml() {
+  const it = find(state.sel); if (!it) return '';
+  const f = sumOf(rowLeaves(it));
+  return `<aside class="pane pad detail"><h2>${esc(it.name)}</h2><p class="sub">${it.children ? it.children.length + ' line items' : cadence(it)}</p>
+    ${hiddenHere(it) ? `<p class="why">Hidden. Show it again from Hidden, under the table.</p>` : ''}
+    <dl><dt>${LABELS.allocated} in December</dt><dd>${fmt(f.allocated)}</dd><dt>${LABELS.needed} in December</dt><dd>${fmt(f.need)}</dd>
+      <dt>${LABELS.available} now</dt><dd class="${f.available < 0 ? 'neg' : ''}">${fmt(f.available)}</dd>
+      ${it.later ? `<dt>Allocated in later months</dt><dd>${fmt(it.later)}</dd>` : ''}</dl>
+    <p class="sub">The rest of this panel is as on the budget page; not drawn here.</p></aside>`;
+}
+function headline() {
+  const u = state.unallocated;
+  return `<section class="headline"><div class="unalloc ${u === 0 ? 'zero' : u < 0 ? 'negv' : 'pos'}"><span>${LABELS.unallocated}</span><b>${fmt(u)}</b></div>
+    <div class="fact"><span>Funded ahead</span><b>${FUNDED_WEEKS} weeks</b><span>to ${day(fundedUntil())}</span></div></section>`;
+}
+
+/* ---------- the Hidden list ---------- */
+function listHtml() {
+  const by = hiddenByGroup();
+  const entry = (it, item) => { const a = sumOf(it.children ? it.children.flatMap(leaves) : [it]).available;
+    return `<li${item ? ' class="item"' : ''}><button class="hopt" data-show="${it.id}" aria-label="Show ${esc(it.name)}${a ? ', ' + fmt(a) + ' ' + LABELS.available.toLowerCase() : ''}"><span>${esc(it.name)}</span>${a ? `<b${a < 0 ? ' class="neg"' : ''}>${fmt(a)}</b>` : ''}</button></li>`; };
+  return `<div class="move-box hid-list" role="dialog" aria-modal="true" aria-labelledby="hl-t" style="visibility:hidden">
+    <h2 id="hl-t">Hidden</h2><p class="sub">Choose one to show it again.</p>
+    <ul class="move-list">${by.map(({ g, rows }) => `<li class="mhead" role="presentation">${esc(g.name)}</li>` + rows.map(r => r.it ? entry(r.it)
+      : `<li class="mhead parent" role="presentation">${esc(r.parent.name)}</li>` + r.kids.map(k => entry(k, true)).join('')).join('')).join('')}</ul></div>`;
+}
+function placeList() {
+  const box = $('.hid-list'), btn = $('[data-hidlist]'); if (!box || !btn) { listOpen = false; if (box) box.remove(); return; }
+  btn.scrollIntoView({ block: 'nearest' });
+  const r = btn.getBoundingClientRect(), b = box.getBoundingClientRect();
+  box.style.top = (r.bottom + 6 + b.height > innerHeight ? Math.max(8, r.top - 6 - b.height) : r.bottom + 6) + 'px';
+  box.style.left = Math.max(8, Math.min(r.left, innerWidth - b.width - 8)) + 'px';
+  box.style.visibility = '';
+  const want = listOpen.focus ? box.querySelector(`[data-show="${listOpen.focus}"]`) : null;
+  const f = want || box.querySelector('.hopt');
+  if (!box.contains(document.activeElement)) f.focus();
+}
+/* Show from the list: at once, with a toast. The list stays open on the next entry while any are left. */
+function showFromList(id) {
+  const entries = hiddenEntries(), i = entries.findIndex(e => e.id === id), it = find(id);
+  it.hidden = false;
+  toast(`${it.name} shown, back in ${groupOf(it).name}.`);
+  const left = hiddenEntries();
+  if (!left.length) { listOpen = false; state.refocus = '.inner > section'; return; }
+  listOpen = { focus: (left[Math.min(i, left.length - 1)]).id };
+}
+
+/* ---------- the name panel ---------- */
+/* Hide asks only about money. Holding money (this month, or allocated in later months): return it all, then hide.
+   Overspent: cover it first. A category with line items is judged by them, as today. */
+function hideAskOf(it) {
+  if (it.kind === 'system') return { kind: 'now' };
+  if (it.children) {
+    const held = it.children.filter(k => k.available || k.later), hid = held.find(k => k.hidden);
+    return hid ? { kind: 'hiddenItem', item: hid, cents: hid.available } : held.length ? { kind: 'items' } : { kind: 'now' };
+  }
+  if (it.available < 0) return { kind: 'over', cents: -it.available };
+  if (it.available || it.later) return { kind: 'return', cents: it.available, later: it.later || 0 };
+  return { kind: 'now' };
+}
+function panelHtml() {
+  const p = panel, it = find(p.id);
+  if (p.step === 'ask') {
+    const h = p.ask, nm = esc(it.name);
+    const q = h.kind === 'return' ? (h.cents ? `<p class="sub" id="np-q">${nm} holds ${fmt(h.cents)}.</p>` : `<p class="sub" id="np-q">${nm} holds nothing this month.</p>`)
+        + (h.later ? `<p class="sub">Its allocations in later months, ${fmt(h.later)} in all, go back to ${LABELS.unallocated} as well.</p>` : '')
+      : `<p class="sub" id="np-q">${h.kind === 'over' ? `${nm} is overspent by ${fmt(h.cents)}. Cover it first.`
+        : h.kind === 'hiddenItem' ? (h.cents > 0 ? `${esc(h.item.name)}, a hidden line item of ${nm}, still holds ${fmt(h.cents)}. Show it and return its money first.`
+          : `${esc(h.item.name)}, a hidden line item of ${nm}, is overspent by ${fmt(-h.cents)}. Show it and cover it first.`)
+        : `${nm} has line items holding money. Hide each line item first.`}</p>`;
+    const go = h.kind === 'return' ? `<button class="btn" data-np="return">Return to ${LABELS.unallocated}, then hide</button>`
+      : h.kind === 'over' ? '<button class="btn" data-np="cover">Cover overspending</button>' : '';
+    return `<div class="move-box name-box" role="dialog" aria-modal="true" aria-labelledby="np-t" aria-describedby="np-q" style="visibility:hidden">
+      <h2 id="np-t">Hide ${nm}</h2>${q}<div class="btnrow">${go}<button class="btn ghost" data-np="back">Cancel</button></div></div>`;
+  }
+  return `<div class="move-box name-box" role="dialog" aria-modal="true" aria-label="${esc(it.name)}" style="visibility:hidden">
+    <label for="np-name">Name</label>
+    <input id="np-name" value="${esc(p.draft)}" autocomplete="off"${p.err ? ' aria-invalid="true" aria-describedby="np-err"' : ' aria-describedby="np-hint"'}>
+    ${p.err ? `<span class="renameerr" id="np-err" role="alert">${esc(p.err)}</span>` : '<small class="hint" id="np-hint">Enter saves, Escape cancels.</small>'}
+    <div class="btnrow"><button class="btn" data-np="ok">OK</button><button class="btn ghost" data-np="cancel">Cancel</button>
+      <button class="btn ghost end" data-np="hide">Hide</button></div>
+    <p class="nplink"><a href="hidden.html?window=categories&amp;at=${it.id}" data-np="cats">Edit categories…</a></p></div>`;
+}
+function openPanel(id) { panel = { id, draft: find(id).name, err: '', step: 'name', ask: null, select: true }; }
+function closePanel(refocus = true) { const p = panel; panel = null; if (p && refocus) state.refocus = `[data-name="${p.id}"]`; }
+/* OK, Enter and Hide save a changed name first; a refusal stays under the box and nothing else happens. */
+function saveName() {
+  const p = panel, it = find(p.id), v = p.draft.trim().replace(/ +/g, ' ');
+  if (!v || v === it.name) return true;
+  const why = window.categoryNameRefusal(v, p.id);
+  if (why) { p.err = why; return false; }
+  it.name = v; toast(`Renamed to ${v}`); return true;
+}
+function pressHide() {
+  if (!saveName()) return;
+  const it = find(panel.id), ask = hideAskOf(it);
+  if (ask.kind === 'now') return hideNow(it);
+  panel.step = 'ask'; panel.ask = ask;
+}
+function hideNow(it, words) {
+  /* The server's answer: a payment category is hidden only by closing its account. */
+  if (it.kind === 'system') { panel.err = `${it.name} is the payment category of ${it.id === 'cardpay' ? 'Credit card' : 'Home loan'}. Close the account to hide it.`; panel.step = 'name'; return; }
+  it.hidden = true; panel = null; state.refocus = '[data-hidlist]';
+  toast(`${words || ''}${it.name} hidden. Show it again from Hidden (${hiddenEntries().length}), under the table.`);
+}
+/* Clears the category out: this month's Available to Unallocated, and every later month's allocation set to zero
+   (back to Unallocated in those months). Ordinary allocation changes, one undo step; then the hide. */
+function doReturn() {
+  const it = find(panel.id), c = panel.ask.cents, later = panel.ask.later;
+  it.allocated -= c; it.available -= c; state.unallocated += c; it.later = 0;
+  hideNow(it, `Returned ${fmt(c)}${later ? ` and ${fmt(later)} from later months` : ''} to ${LABELS.unallocated}. `);
+}
+function placePanel() {
+  const box = $('.name-box'), row = $(`[data-sel="${panel.id}"]`); if (!box || !row) { panel = null; if (box) box.remove(); return; }
+  row.scrollIntoView({ block: 'nearest' });
+  const r = (row.querySelector('td.name') || row).getBoundingClientRect(), b = box.getBoundingClientRect();
+  box.style.top = (r.bottom + 6 + b.height > innerHeight ? Math.max(8, r.top - 6 - b.height) : r.bottom + 6) + 'px';
+  box.style.left = Math.max(8, Math.min(r.left + 16, innerWidth - b.width - 8)) + 'px';
+  box.style.visibility = '';
+  if (panel.step === 'ask') { const f = box.querySelector('.btn'); if (document.activeElement !== f) f.focus(); return; }
+  if (panel.focus === 'hide') { panel.focus = null; box.querySelector('.btn.end').focus(); return; }
+  const inp = $('#np-name');
+  if (document.activeElement !== inp) { inp.focus(); if (panel.select) inp.select(); else inp.setSelectionRange(inp.value.length, inp.value.length); }
+  panel.select = false;
+}
+
+/* ---------- the notes ---------- */
+let notesOpen = S === 'closed' && !Q.has('nonotes');
+function notesHtml() {
+  return `<div class="mocknotes" id="mocknotes" role="region" aria-label="Notes for the owner">
+  <h2>Drawn (owner, 4 December 2026)</h2>
+  <ol>
+    <li><b>Name panel</b>, as approved: on the selected row the name underlines on hover; clicking it opens the name box, OK, Cancel, Hide and Edit categories…. Hide saves a typed name first. The row menu is unchanged.</li>
+    <li><b>Hide with money is one action</b>: Return to ${LABELS.unallocated}, then hide. It clears the category out: this month's Available and every later month's allocation go back to ${LABELS.unallocated}. A later month that then goes short is fixed then. Overspent: Cover overspending first. Nothing held and nothing later: hides at once (try Phones). Cancel goes back to the panel.</li>
+    <li><b>Hidden categories have no rows.</b> Under the last group, Hidden (n) opens a list of them under the group each came from (a line item under its category). Choosing one shows it at once, with a toast. An entry shows its Available only when it is not zero. Arrow keys move; Escape or a click elsewhere closes it. The Runway has the same control under its last row; the Board has none (owner, 4 December 2026: phone width gets its own interface later, and the Categories window brings a category back there).</li>
+  </ol>
+  <h2>Decided</h2>
+  <ol>
+    <li>Viewing a past month, Hide clears from the viewed month on.</li>
+  </ol>
+  <p>Only the List layout and Now are drawn. The rules are in dosh.css; budget.html leaves the name panel and the Hidden list out and points here.</p></div>`;
+}
+function stateBar() {
+  return `<div class="statebar"><b>Hidden categories:</b>${STATES.map(([v, t]) => `<a href="hidden.html?state=${v}"${v === S ? ' aria-current="page"' : ''}>${t}</a>`).join('')}
+    <button class="btn ghost sm notesbtn" data-notes="1" aria-expanded="${notesOpen}" aria-controls="mocknotes">Notes</button>${notesOpen ? notesHtml() : ''}</div>`;
+}
+
+/* ---------- wiring ---------- */
+function render() {
+  const sc = $('.inner > section'), pos = sc ? sc.scrollTop : 0;
+  $('#app').innerHTML = stateBar() + navHtml('Budget') + `<main class="shell side top budget"><aside class="pane accounts">${accountsHtml()}</aside>${budgetBarHtml()}<div class="col">${headline()}
+    <p class="modebar"><b>Now: actual figures.</b> December 2026.</p><div class="inner">${tableHtml()}${detailHtml()}</div></div></main>`;
+  if ($('.inner > section')) $('.inner > section').scrollTop = pos;
+  if (panel) { $('#app').insertAdjacentHTML('beforeend', panelHtml()); placePanel(); }
+  if (listOpen) { $('#app').insertAdjacentHTML('beforeend', listHtml()); placeList(); }
+  if (state.refocus) { const b = $(state.refocus); state.refocus = null; if (b && !panel && !listOpen) { if (b.matches('section')) b.tabIndex = -1; b.focus(); } }
+}
+window.pageRefresh = () => { const a = document.activeElement; render(); if (a && a.isConnected) a.focus({ preventScroll: true }); };
+
+function npAct(go) {
+  if (go === 'ok') { if (saveName()) closePanel(); }
+  else if (go === 'cancel') closePanel();
+  else if (go === 'hide') pressHide();
+  else if (go === 'back') { panel.step = 'name'; panel.ask = null; panel.focus = 'hide'; }
+  else if (go === 'return') doReturn();
+  else if (go === 'cover') { const it = find(panel.id); panel = null; state.refocus = `[data-name="${it.id}"]`; toast(`The Cover box opens here for ${it.name}, as on the budget page. Not drawn in this mock-up.`); }
+  else if (go === 'cats') { const id = panel.id; panel = null; render(); return openWin('categories', { at: id, back: `[data-name="${id}"]` }); }
+  render();
+}
+function closeList(refocus) { listOpen = false; if (refocus) state.refocus = '[data-hidlist]'; }
+document.addEventListener('click', e => {
+  if (window.winIsOpen && window.winIsOpen()) return;
+  if (e.target.closest('[data-notes]')) { notesOpen = !notesOpen; return render(); }
+  if (e.target.closest('.mocknotes')) return;
+  if (e.target.closest('.name-box')) {
+    const b = e.target.closest('[data-np]'); if (!b) return;
+    e.preventDefault();
+    if (e.detail > 1 && b.dataset.np === 'return') return;   /* a second click of a double click does nothing */
+    return npAct(b.dataset.np);
+  }
+  if (e.target.closest('.hid-list')) {
+    const b = e.target.closest('[data-show]'); if (!b) return;
+    if (e.detail > 1) return;
+    showFromList(b.dataset.show); return render();
+  }
+  if (e.target.closest('[data-hidlist]')) { panel = null; if (listOpen) closeList(true); else listOpen = {}; return render(); }
+  const nm = e.target.closest('[data-name]');
+  if (nm) { listOpen = false; if (panel && panel.id === nm.dataset.name) closePanel(); else openPanel(nm.dataset.name); hov = false; return render(); }
+  /* Anywhere else closes an open panel or list, and the click still does its own thing. */
+  const hadBox = !!(panel || listOpen); panel = null; listOpen = false;
+  const t = e.target.closest('[data-gtwist],[data-twist],[data-sel]');
+  if (!t) return hadBox ? render() : undefined;
+  const d = t.dataset;
+  if (d.gtwist) toggleGroup(d.gtwist);
+  else if (d.twist) state.open[d.twist] = !state.open[d.twist];
+  else if (d.sel) state.sel = d.sel;
+  render();
+});
+document.addEventListener('contextmenu', e => {
+  if (!e.target.closest('tr.row')) return;
+  e.preventDefault(); toast('The row menu is as on the budget page. Not drawn here.');
+});
+document.addEventListener('input', e => {
+  if (e.target.id === 'np-name') { panel.draft = e.target.value; if (panel.err) { panel.err = ''; render(); } }
+});
+document.addEventListener('keydown', e => {
+  if (window.winIsOpen && window.winIsOpen()) return;
+  if (e.target.closest('.hid-list')) {
+    const opts = [...$('.hid-list').querySelectorAll('.hopt')], i = opts.indexOf(e.target);
+    if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); closeList(true); return render(); }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); opts[Math.min(opts.length - 1, Math.max(0, i + (e.key === 'ArrowDown' ? 1 : -1)))].focus(); return; }
+    if (e.key === 'Home' || e.key === 'End') { e.preventDefault(); opts[e.key === 'Home' ? 0 : opts.length - 1].focus(); return; }
+    if ((e.key === 'Enter' || e.key === ' ') && e.repeat) { e.preventDefault(); return; }
+    return;
+  }
+  const box = e.target.closest('.name-box');
+  if (box) {
+    if (e.key === 'Escape') { e.preventDefault(); if (panel.step === 'ask') return npAct('back'); closePanel(); return render(); }
+    if (e.repeat && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); return; }
+    if (e.key === 'Enter' && e.target.id === 'np-name') { e.preventDefault(); return npAct('ok'); }
+    if (e.key === 'Tab') {   /* focus stays inside the box */
+      const stops = [...box.querySelectorAll('input, button, a')], i = stops.indexOf(e.target);
+      if (e.shiftKey && i === 0) { e.preventDefault(); stops[stops.length - 1].focus(); }
+      else if (!e.shiftKey && i === stops.length - 1) { e.preventDefault(); stops[0].focus(); }
+    }
+    return;
+  }
+  if (e.key === 'Escape' && notesOpen) { notesOpen = false; return render(); }
+  if (e.key === 'Enter' && e.target.matches('tr[data-sel]')) { state.sel = e.target.dataset.sel; state.refocus = `[data-sel="${state.sel}"]`; render(); }
+});
+render();
+if (S === 'panel') { openPanel(state.sel); render(); }
+else if (S.startsWith('hide-') || S === 'just-hidden') { openPanel(state.sel); pressHide(); render(); }
+else if (S === 'closed') $('[data-hidlist]').scrollIntoView({ block: 'nearest' });   /* the control is under the last group */
+if (S === 'just-hidden') clearTimeout(toast.h);   /* the mock-up keeps the toast on screen in this state */
+</script>
+</body>
+</html>

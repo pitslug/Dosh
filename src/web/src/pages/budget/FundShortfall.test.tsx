@@ -32,7 +32,7 @@ function open(month = '2026-12') {
   );
 }
 async function select(name: string) {
-  const cell = await screen.findByText(name, { selector: 'td.name' });
+  const cell = await screen.findByText(name, { selector: 'td.name, td.name > button.nm' }).then((e) => e.closest('td') as HTMLElement);
   fireEvent.click(cell);
   return screen.findByRole('complementary', { name: `About ${name}` });
 }

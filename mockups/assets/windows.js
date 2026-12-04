@@ -47,8 +47,7 @@
     const acts = C.confirm === it.id
       ? `<span role="alert">Delete ${esc(it.name)}?</span><button type="button" class="btn sm" data-w="cat-delete" data-id="${it.id}">Yes, delete</button><button type="button" class="btn ghost sm" data-w="cat-keep" data-id="${it.id}">Keep</button>`
       : C.hide && C.hide.id === it.id
-      ? `<span role="alert">${C.hide.cents === C.hide.available ? `${esc(it.name)} holds ${fmt(C.hide.cents)}. Return it to Unallocated and hide it?`
-          : `${esc(it.name)} holds ${fmt(C.hide.available)}, of which ${fmt(C.hide.cents)} can be returned without overspending a later month. Return that and hide it?`}</span><button type="button" class="btn sm" data-w="cat-return" data-id="${it.id}">Return and hide</button><button type="button" class="btn ghost sm" data-w="cat-hidekeep" data-id="${it.id}">Cancel</button>`
+      ? `<span role="alert">${C.hide.cents ? `${esc(it.name)} holds ${fmt(C.hide.cents)}.` : `${esc(it.name)} holds nothing this month.`}${C.hide.later ? ` Its allocations in later months, ${fmt(C.hide.later)} in all, go back to Unallocated as well.` : ''}</span><button type="button" class="btn sm" data-w="cat-return" data-id="${it.id}">Return to Unallocated, then hide</button><button type="button" class="btn ghost sm" data-w="cat-hidekeep" data-id="${it.id}">Cancel</button>`
       : `<button type="button" class="btn ghost sm" aria-label="Move ${esc(it.name)} up" data-w="cat-up" data-id="${it.id}" ${i === 0 ? 'disabled' : ''}>↑</button>
          <button type="button" class="btn ghost sm" aria-label="Move ${esc(it.name)} down" data-w="cat-down" data-id="${it.id}" ${i === list.length - 1 ? 'disabled' : ''}>↓</button>
          <button type="button" class="btn ghost sm" aria-label="Rename ${esc(it.name)}" data-w="rename" data-id="${it.id}">Rename</button>
@@ -80,7 +79,7 @@
       <ul>${g.items.map((c, ci) => `<li class="mcat"><ul>${catLine(c, g.items, ci)}${(c.children || []).map((k, ki) => catLine(k, c.children, ki, true)).join('')}</ul>
         ${C.ask && C.ask.at === 'additem:' + c.id ? askLine() : C.addingTo === c.id ? addLine('additem:' + c.id, `New line item in ${c.name}`, 'cat-additem', c.id, true) : ''}</li>`).join('')}</ul>
       ${addLine('add:' + g.id, `New category in ${g.name}`, 'cat-add', g.id)}</div>`).join('');
-    return `<p class="note">The groups and categories money is allocated to. Money goes to a category, or to its line items when it has some. Hidden categories stay in the totals, and leave the budget page once their month is all zero. Each name is used once, by one category or line item.</p>
+    return `<p class="note">The groups and categories money is allocated to. Money goes to a category, or to its line items when it has some. Hidden categories leave the budget page and its group totals; Show brings one back, as does Hidden under the budget table. Each name is used once, by one category or line item.</p>
       ${groups}${addLine('grp-add', 'New group, such as Bills or Living', 'grp-add')}`;
   }
 
@@ -220,29 +219,27 @@
     } else if (what === 'cat-hide' || what === 'cat-return') {
       const it = find(id);
       if (!it.hidden && it.kind === 'system') { C.err = { at: id, text: `${it.name} is the payment category of ${it.id === 'cardpay' ? 'Credit card' : 'Home loan'}. Close the account to hide it.` }; return; }
-      /* Owner, 3 December 2026: hiding asks first while the category holds money this month, and an overspent one is
-         covered first; a category holding line items is judged by them. Return and hide is an ordinary move to Unallocated
-         of exactly the returnable figure, what can come out without overspending a later month (the server's
-         funding.returnableCents; one undo step), then the hide. The app judges the question from the newest read of the
-         month on every render; this static page keeps the figure it asked about. */
+      /* Owner, 4 December 2026 (hidden.html): hiding asks first while the category holds money this month or has anything
+         allocated in later months (it.later stands in for the server's funding.laterAllocatedCents), and an overspent one
+         is covered first; a category holding line items is judged by them. Return to Unallocated, then hide is one write
+         (POST /budget/{month}/hide): this month's Available goes back to Unallocated and every later month's allocation is
+         set to zero (one undo step), and the category is hidden. The app judges the question from the newest read of the
+         month on every render; this static page keeps the figures it asked about. */
       if (!it.hidden && what === 'cat-hide') {
         const over = (it.children || [it]).find(l => l.available < 0);
         const hid = (it.children || []).find(k => k.hidden && k.available);
         if (hid) { C.err = { at: id, text: hid.available > 0 ? `${hid.name}, a hidden line item of ${it.name}, still holds ${fmt(hid.available)}. Show it and return its money first.` : `${hid.name}, a hidden line item of ${it.name}, is overspent by ${fmt(-hid.available)}. Show it and cover it first.` }; return; }
-        if (it.children && it.children.some(k => k.available)) { C.err = { at: id, text: `${it.name} has line items holding money. Hide each line item first.` }; return; }
+        if (it.children && it.children.some(k => k.available || k.later)) { C.err = { at: id, text: `${it.name} has line items holding money. Hide each line item first.` }; return; }
         if (over) { C.err = { at: id, text: `${it.name} is overspent by ${fmt(-over.available)}. Cover it first.` }; return; }
-        if (it.available > 0) {
-          /* Only what can come out without overspending a later month (the server's funding.returnableCents); it.returnable stands in for it here. */
-          const r = Math.max(0, Math.min(it.available, it.returnable ?? it.available));
-          if (!r) { C.err = { at: id, text: `${it.name} holds ${fmt(it.available)}, but returning any of it would overspend a later month, so none can be returned. It stays shown.` }; return; }
-          C.hide = { id, cents: r, available: it.available }; return;
-        }
+        if (!it.children && (it.available || it.later)) { C.hide = { id, cents: it.available, later: it.later || 0 }; return; }
       }
+      let words = '';
       if (what === 'cat-return') {
-        const cents = C.hide.cents; C.hide = null;
-        it.allocated -= cents; it.available -= cents; if (typeof state !== 'undefined') state.unallocated += cents;
+        const cents = C.hide.cents, later = C.hide.later; C.hide = null;
+        it.allocated -= cents; it.available -= cents; it.later = 0; if (typeof state !== 'undefined') state.unallocated += cents;
+        words = `Returned ${fmt(cents)}${later ? ` and ${fmt(later)} from later months` : ''} to Unallocated. `;
       }
-      it.hidden = !it.hidden; toast(`${it.name} ${it.hidden ? 'hidden' : 'shown'}`); pageRefresh();
+      it.hidden = !it.hidden; toast(`${words}${it.name} ${it.hidden ? 'hidden' : 'shown'}`); pageRefresh();
     } else if (what === 'cat-delete') {
       const it = find(id), p = place(id); C.confirm = null;
       if (it.kind === 'system') { C.err = { at: id, text: `${it.name} is the payment category of an account, so it cannot be deleted while the account exists.` }; return; }

@@ -137,6 +137,18 @@ export function useInvalidateMoney() {
   ], month && (() => qc.setQueryData(keys.budget(month.budgetId, month.month, month.scale, month.mode), { ...month, undoStepId: null })));
 }
 
+/**
+ * After a hide (SPEC 4.6, "Hide"): every money figure, as after an allocation, and the categories, whose hidden flag
+ * changed. The hide's answer (`month`) goes in after the reads still running are cancelled, so a read begun before the hide
+ * never lands as current.
+ */
+export function useInvalidateHidden() {
+  const qc = useQueryClient();
+  return (budgetId: string, month?: BudgetMonth) => refreshAfterWrite(qc, budgetId, [
+    keys.accounts(budgetId), keys.registerAll(budgetId), keys.budgetAll(budgetId), keys.categoryTransactionsAll(budgetId), keys.categories(budgetId),
+  ], month && (() => qc.setQueryData(keys.budget(month.budgetId, month.month, month.scale, month.mode), { ...month, undoStepId: null })));
+}
+
 /** After a change to categories, needs, bills or pay in a budget: the tree, the items and every budget figure. */
 export function useInvalidatePlan() {
   const qc = useQueryClient();

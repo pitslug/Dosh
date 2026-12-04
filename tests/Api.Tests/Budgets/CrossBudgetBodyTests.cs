@@ -64,6 +64,7 @@ public class CrossBudgetBodyTests(TestHost host) : IClassFixture<TestHost>
         ["move toCategoryId"] = ("POST", _ => "/api/budget/2026-11/moves",
             (w, x) => new { fromCategoryId = w.BCategory, toCategoryId = x, amountCents = 100 }, w => w.ACategory),
         ["fund-period categoryId"] = ("POST", _ => "/api/budget/2026-11/fund-period", (_, x) => new { categoryId = x, scale = "week" }, w => w.ACategory),
+        ["hide categoryId"] = ("POST", _ => "/api/budget/2026-11/hide", (_, x) => new { categoryId = x }, w => w.ACategory),
         ["intoId on a payee merge"] = ("POST", w => $"/api/payees/{w.BPayee}/merge", (_, x) => new { intoId = x }, w => w.APayee),
         ["lastCategoryId on an edited payee"] = ("PATCH", w => $"/api/payees/{w.BPayee}", (_, x) => new { lastCategoryId = x }, w => w.ACategory),
     };

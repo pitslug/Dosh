@@ -9,20 +9,21 @@ function holdRepeat(e: KeyboardEvent<HTMLElement>) {
 }
 
 /**
- * Hide's question on the budget page (owner, 3 December 2026; mockups/budget.html `hideBox`): a small box under the row,
- * as the move and Fund boxes are. A category that holds money: "Return and hide" (`onReturn`, which resolves to a
- * refusal's words, shown here as `error`, or null once done) or Cancel. An overspent one: Cover overspending (`onCover`, the move box
- * in Cover) or Cancel. A category holding line items with money: the words and Cancel. Escape or Cancel closes it with the
- * focus back on the row; a click elsewhere closes it and leaves the focus where that click put it. While its Return and
- * hide is on its way (`sending`) the Return button reads busy and a click elsewhere leaves it open; Escape and Cancel still
- * close it (the row menu says the Return is still on its way, and the Return completes). When what it asks changes kind (a
- * newer read) and the focused button went with it, the focus goes to its first button; focus the person put elsewhere stays.
+ * Hide's question on the budget page (owner, 3 and 4 December 2026; mockups/hidden.html): a small box under the row, as the
+ * move and Fund boxes are. A category that holds money, or has anything allocated later: "Return to Unallocated, then hide"
+ * (`onReturn`, which resolves to a refusal's words, shown here as `error`, or null once done) or Cancel. An overspent one:
+ * Cover overspending (`onCover`, the move box in Cover) or Cancel. A category holding line items with money: the words and
+ * Cancel. Escape or Cancel calls `onClose` (the row menu then puts the focus back on the row, or goes back to the name panel
+ * the question came from); a click elsewhere closes it and leaves the focus where that click put it. While its hide is on
+ * its way (`sending`) the button reads busy and a click elsewhere leaves it open; Escape and Cancel still close it (the row
+ * menu says the hide is still on its way, and it completes). When what it asks changes kind (a newer read) and the focused
+ * button went with it, the focus goes to its first button; focus the person put elsewhere stays.
  */
 export function HideBox({ name, ask, error, sending, anchor, onClose, onReturn, onCover }: {
   name: string;
-  /** Its Return and hide is on its way. */
+  /** Its hide is on its way. */
   sending: boolean;
-  /** A refusal of this question's Return and hide, in the server's words: part of the question's own state, so it goes with it. */
+  /** A refusal of this question's hide, in the server's words: part of the question's own state, so it goes with it. */
   error: string;
   ask: Exclude<HideAsk, { kind: 'now' }>;
   anchor: HTMLElement;
@@ -84,10 +85,11 @@ export function HideBox({ name, ask, error, sending, anchor, onClose, onReturn, 
 
   const words = hideWords(name, ask);
   return createPortal(
-    <div ref={box} className="move-box hide-box" role="dialog" aria-modal="true" aria-labelledby={`${id}-t`} aria-describedby={`${id}-q`}
+    <div ref={box} className="move-box hide-box name-box" role="dialog" aria-modal="true" aria-labelledby={`${id}-t`} aria-describedby={`${id}-q`}
       onKeyDown={onKeyDown} onKeyDownCapture={holdRepeat} style={{ visibility: 'hidden' }}>
       <h2 id={`${id}-t`}>{HIDE_TEXT.title(name)}</h2>
-      <p className="sub" id={`${id}-q`}>{words}</p>
+      <p className="sub" id={`${id}-q`}>{words.main}</p>
+      {words.later && <p className="sub">{words.later}</p>}
       {error && <p className="move-err" role="alert">{error}</p>}
       <div className="btnrow">
         {ask.kind === 'return' && (

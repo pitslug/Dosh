@@ -28,7 +28,6 @@ Open items found during the build that were not fixed in the slice that found th
 - An in-app "update available" notice for admins. Build just before the image goes public: a private image cannot be checked without a stored token. No update button inside the app: replacing its own container would need Docker access.
 
 ## Ideas from the owner (1 December 2026)
-- **Hidden categories, kept out of the way.** For something no longer needed (a cancelled subscription) that cannot be deleted because transactions use it. A category can already be hidden in Budget settings and keeps its transactions; what is wanted is a "Hidden" group that collects them and sits at the bottom of the budget page, collapsed by default, so they can be found and brought back. Decide what a hidden category with money still in it shows. The owner wants hiding offered as a button in the category's editing panel (1 December 2026): clicking a category's name opens a small panel with the name to edit and Hide, Delete, Cancel and OK; hidden categories then collect in the Hidden group at the bottom of the budget page. Dosh's own buttons and wording. Needs a mock-up. Owner, 4 December 2026: build it straight after Return and hide.
 - **Update Payee Settings.** (owner, 2 December 2026) Once payees have their own window, decide what goes in it beyond today's rename, merge and delete: a category choice for each payee (follow its history, always use the owner's choice, or never fill), and renaming rules that turn text from the bank into a saved payee. Renaming rules have nothing to act on until bank sync or a bank file import brings raw text in. Dosh's own wording and look. Needs a mock-up. Owner, 4 December 2026: build the category choice and renaming rules together with bank sync or a bank file import.
 
 ## Left after All accounts (server side)
@@ -42,7 +41,6 @@ Open items found during the build that were not fixed in the slice that found th
 ## Left after All accounts (screen side)
 
 - **The bulk bar offers no Unallocated** as a category to change ticked rows to.
-- **The side-panel dot on All accounts has no number**, because the client adds up no counts; the server could send one.
 
 ## Left after the budget table became month only (owner, 3 December 2026)
 
@@ -101,7 +99,8 @@ Open items found during the build that were not fixed in the slice that found th
 - **A loan's repayment need deleted before the start-up backfill existed comes back once** at the first start-up of this version, since nothing marked it deleted then; accepted (owner, 4 December 2026).
 - **A loan payment always uses the loan's payment category**, both directions, fixed in the register; stored rows keep theirs until a hand write, which never changes a reconciled cash leg or a closed loan's row; a tracking transfer keeps a chosen category; the edit row never empties a transfer's category (owner, 4 December 2026; built).
 - **Every category change on a reconciled row asks first**, and the row stays reconciled (owner, 4 December 2026; built).
-- **A closed loan's uncategorised payment may take its hidden payment category** ("Use {name} (hidden)"), because the budget page shows a hidden category while its month is not zero (owner, 4 December 2026).
+- **Hidden categories leave the budget table for the Hidden list; hiding clears a category out from the viewed month on (its Available and every later allocation back to Unallocated); the name panel on the selected row's name** (owner, 4 December 2026; built).
+- **A closed loan's uncategorised payment may take its hidden payment category** ("Use {name} (hidden)"); the money shows in the Hidden list with its Available (owner, 4 December 2026).
 
 ## Server leftovers (review of 3 December 2026, advisories)
 
@@ -122,6 +121,4 @@ Open items found during the build that were not fixed in the slice that found th
 - **Each budget read classifies every entry twice** (`DataMonths` and `Calculate`) and builds `ToEngineInputs()` twice; correct, slower on large budgets.
 - **`FortnightlyNeedTests`' fund-period loop accepts 200 or 400**, failing only on a 500.
 
-## Owner decisions, 4 December 2026 (to build)
 
-- **The Hidden categories group** is next (see "Hidden categories, kept out of the way" above): Return and hide is built (4 December 2026).

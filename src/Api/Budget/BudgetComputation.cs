@@ -194,13 +194,32 @@ public sealed class BudgetComputation
         return _lowestAvailable.TryGetValue(categoryId, out var value) ? value : Money.Zero;
     }
 
+    private Dictionary<Guid, long>? _laterAllocated;
+
     /// <summary>
-    /// What the category can return to Unallocated in the viewed month without overspending any later month (owner,
-    /// 3 December 2026; SPEC 4.9, "Hiding a category"): its lowest Available from the viewed month through the end of the
-    /// run, which reaches the later of the last month with data and today's month, never below zero. The same cap as the
-    /// monthly buffer's release, from <see cref="LowestAvailableFromMonth"/>; there is no second rule.
+    /// What is allocated to the category in every month after the viewed one, added up (owner, 4 December 2026; SPEC 4.9,
+    /// "Hiding a category"): what hiding it also returns to Unallocated, since a hide sets each of those allocations to zero.
+    /// Read from the stored allocations, so a month after the run's end counts too.
     /// </summary>
-    public Money Returnable(Guid categoryId) => LowestAvailableFromMonth(categoryId).ClampToZero();
+    public Money LaterAllocated(Guid categoryId)
+    {
+        _laterAllocated ??= Snapshot.Allocations.Where(a => a.Month > Month.Key)
+            .GroupBy(a => a.CategoryId).ToDictionary(g => g.Key, g => g.Sum(a => a.AmountCents));
+        return Money.FromCents(_laterAllocated.GetValueOrDefault(categoryId));
+    }
+
+    private HashSet<Guid>? _allocatedLater;
+
+    /// <summary>
+    /// Whether the category has any allocation in a month after the viewed one (owner, 4 December 2026): judged per row, never
+    /// by <see cref="LaterAllocated"/>'s sum, since allocations that add up to zero still move money between months and a hide
+    /// still clears them. A stored allocation is never zero (a zero removes its row), so any later row counts.
+    /// </summary>
+    public bool HasLaterAllocations(Guid categoryId)
+    {
+        _allocatedLater ??= Snapshot.Allocations.Where(a => a.Month > Month.Key && a.AmountCents != 0).Select(a => a.CategoryId).ToHashSet();
+        return _allocatedLater.Contains(categoryId);
+    }
 
     /// <summary>
     /// The lowest Unallocated of every month from the viewed month to today's month, both included, whichever comes first

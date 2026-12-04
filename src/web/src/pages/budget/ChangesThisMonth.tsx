@@ -26,6 +26,7 @@ function moveWords(line: MoveLine): string {
     // From a category it names the category (or one deleted since); from Unallocated it names nothing.
     case 'fundedUnderfunded': return line.otherCategoryId === null ? MOVES_TEXT.funded : MOVES_TEXT.fundedFrom(line.otherCategoryName ?? MOVES_TEXT.deleted);
     case 'fundedOthers': return MOVES_TEXT.fundedOthers;
+    case 'returnedOnHide': return MOVES_TEXT.returnedOnHide;
     case 'fundedPeriod': return MOVES_TEXT.funded;
     case 'undone': return MOVES_TEXT.undone;
     case 'redone': return MOVES_TEXT.redone;
