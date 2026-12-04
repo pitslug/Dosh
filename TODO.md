@@ -15,6 +15,7 @@ Open items found during the build that were not fixed in the slice that found th
 - The import's apply still scans the tracked rows once per written row in a few places: `ImportWriter` (`CollectAsync`, the created row's `Local.Single`, and `Hash`, which looks for each row's split lines), `TransactionWriter` (`FindImportedAsync`, `Current()` behind `OtherLegAsync` and `SplitLinesOfAsync`), `PayeeDirectory.CreateNew` and `IngestService`'s other-leg lookup; a re-run's updates and removals still query per row for their legs and lines. With change detection manual these are cheap (measured on the invented household, first import, Debug, sqlite: 1.2 s for 2,000 source rows, 6.7 s for 9,000, a little worse than linear; fitted, about 20 s at 20,000 rows and 80 s at 50,000), but they are quadratic in principle. Index the tracked rows by import id, pair and split parent once if larger imports need it. `src/Api/Import/ImportWriter.cs`, `src/Api/Transactions/TransactionWriter.cs`.
 - An import's Apply is tied to its request: it runs only while the request is open, and the person sees nothing (no progress, and no outcome if the answer is lost) until it answers. A separate later piece: progress and outcome, without changing what the apply writes. `src/Api/Import/ImportFeature.cs`, `src/web`.
 - `useBudgetGone` keeps its own set of budgets already handled and clears an entry when `GET /budgets` lists it again; deriving "already handled" from the list's contents would leave one source of truth. `src/web/src/shell/useBudgetGone.ts`.
+- A bulk action still runs payee memory one row at a time; setting a category on thousands of rows is slow. `src/Api/Transactions/TransactionWriter.cs`.
 - **owner** Register at phone width: the split lines' Category boxes are narrow and the row's buttons sit off to the right, as for any edit row; the whole register table (about 616 px at a 375 px screen) scrolls sideways, editing or not. A clean fix is a phone layout for the register (stacked rows, or editing in a sheet), which needs a design decision first. `mockups/register.html`.
 - **owner** Needs by a date, top up: a payment still outstanding when the next cycle begins leaves its money counted towards the new cycle, so that month asks too little (for a cycle longer than a month, the whole cycle asks nothing and shows covered) and the line goes short when both land; the forward figures do not show it. Cannot be fixed without tying payments to occurrences, which `docs/SPEC.md` 4.15 removed. Watch it in the parallel-run month.
 
@@ -25,7 +26,6 @@ Open items found during the build that were not fixed in the slice that found th
 - Take a database snapshot automatically before a new version applies a migration, so a one-click update is safe without a manual backup first.
 - Show the running version at the bottom of the side panel. The build already carries its version for the start-up log line.
 - An in-app "update available" notice for admins. Build just before the image goes public: a private image cannot be checked without a stored token. No update button inside the app: replacing its own container would need Docker access.
-- A bulk action still runs payee memory one row at a time; setting a category on thousands of rows is slow. `src/Api/Transactions/TransactionWriter.cs`.
 
 ## Ideas from the owner (1 December 2026)
 - **Hidden categories, kept out of the way.** For something no longer needed (a cancelled subscription) that cannot be deleted because transactions use it. A category can already be hidden in Budget settings and keeps its transactions; what is wanted is a "Hidden" group that collects them and sits at the bottom of the budget page, collapsed by default, so they can be found and brought back. Decide what a hidden category with money still in it shows. The owner wants hiding offered as a button in the category's editing panel (1 December 2026): clicking a category's name opens a small panel with the name to edit and Hide, Delete, Cancel and OK; hidden categories then collect in the Hidden group at the bottom of the budget page. Dosh's own buttons and wording. Needs a mock-up. Owner, 4 December 2026: build it straight after Return and hide.
@@ -41,8 +41,7 @@ Open items found during the build that were not fixed in the slice that found th
 
 ## Left after All accounts (screen side)
 
-- **The budget page has the same read-before-write join the registers had.** Allocate in month M, switch to M+1 while the write is in flight: the M+1 read began before the commit, invalidation joins it, and it lands as fresh. `refreshAfterWrite` cannot simply cancel budget keys, because `useAllocate` and `useMove` write the answer into the cache with `setQueryData` before refreshing and a reverting cancel would wipe it. Cancel before the `setQueryData`, or do not revert there.
-- **Bulk recategorise skips transfers**, so a ticked loan repayment is not changed from the bar (the mock-up drew that it would). The bulk bar offers no Unallocated.
+- **The bulk bar offers no Unallocated** as a category to change ticked rows to.
 - **The side-panel dot on All accounts has no number**, because the client adds up no counts; the server could send one.
 
 ## Left after the budget table became month only (owner, 3 December 2026)
@@ -52,7 +51,6 @@ Open items found during the build that were not fixed in the slice that found th
 ## Left after select everything matching (3 December 2026)
 
 - **The count is the filter form's only fingerprint of the list shown**: a row leaving and another joining between the read on screen and the press keeps the count and passes. A hash of the matched ids and revisions, sent back with the request, would be stronger. `src/Api/Transactions/TransactionWriter.cs`, `src/web`.
-- **The confirm does not say how many matched rows are reconciled**: the page knows that only for the rows loaded, and the client counts nothing. The server could send it with the list.
 
 ## Left after the need aggregate (server side)
 
@@ -103,6 +101,9 @@ Open items found during the build that were not fixed in the slice that found th
 - **No database backstop for one buffer per budget.** It would need two saves; the serialisable rule is enough (owner).
 - **A need rebuilt from its base date while today sits between the base date and the moved date starts on the date already past**, so its next date is next month's; kept as is (owner, 4 December 2026).
 - **A loan's repayment need deleted before the start-up backfill existed comes back once** at the first start-up of this version, since nothing marked it deleted then; accepted (owner, 4 December 2026).
+- **A loan payment always uses the loan's payment category**, both directions, fixed in the register; stored rows keep theirs until a hand write, which never changes a reconciled cash leg or a closed loan's row; a tracking transfer keeps a chosen category; the edit row never empties a transfer's category (owner, 4 December 2026; built).
+- **Every category change on a reconciled row asks first**, and the row stays reconciled (owner, 4 December 2026; built).
+- **A closed loan's uncategorised payment may take its hidden payment category** ("Use {name} (hidden)"), because the budget page shows a hidden category while its month is not zero (owner, 4 December 2026).
 
 ## Server leftovers (review of 3 December 2026, advisories)
 
@@ -120,12 +121,9 @@ Open items found during the build that were not fixed in the slice that found th
 
 ## Server closing package (review of 4 December 2026, advisories)
 
-- **No test approves the loan leg end to end** after a category is picked on it (`approveIfReady` or the tick), through the API or the fixtures.
 - **Each budget read classifies every entry twice** (`DataMonths` and `Calculate`) and builds `ToEngineInputs()` twice; correct, slower on large budgets.
 - **`FortnightlyNeedTests`' fund-period loop accepts 200 or 400**, failing only on a 500.
 
 ## Owner decisions, 4 December 2026 (to build)
 
 - **Return and hide, next session**: finish branch `r4-hide-returns` with the deeper fix (the refusal kept inside the question's own state), review, merge. Then the Hidden categories group.
-- **The Now box reads "Covered"** when nothing is left to add and nothing is allocated this month, as the Plan box does; the tick only when an allocation did it.
-- **The register's edit row may empty a stored transfer's Category box** between cash and a loan or tracking account while the row is uncleared, as the server allows (`PATCH categoryId: null` from either leg).
