@@ -153,7 +153,8 @@ const accountIn = payee => TRANSFER_TO.find(a => a.name === payee.replace(/^(Tra
    As the server's LoanPaymentOnWrite, a hand write gives it that category unless the row is reconciled (the mock-up's loan is open);
    tickGives: it waits for a category that a tick gives it. */
 const loanRow = t => !!t.transfer && (accountIn(t.payee) || {}).group === 'loan';
-const tickGives = t => loanRow(t) && !t.cat && t.state !== 'r' && !accountIn(t.payee).closed;
+const writeGives = t => loanRow(t) && t.state !== 'r' && !accountIn(t.payee).closed;
+const tickGives = t => writeGives(t) && !t.cat;
 /* A tick or an approve is a hand write: a loan payment it may give takes the loan's payment category first. */
 const giveOnTick = t => { if (tickGives(t)) t.cat = accountIn(t.payee).payCat; };
 /* "Was X. Save gives it Y." when a save changes a stored loan payment's category; '' when it already holds it. */
@@ -170,7 +171,9 @@ TXNS.push({ d: '2026-11-24', payee: 'Payment from Home loan', cat: 'Unallocated'
 const isSplitText = s => lc(s) === 'split';
 /* The Payee box's answers: payments, then transfers, then remembered payees, every label unique (case ignored). */
 function payeeOptions() {
-  const transfers = TRANSFER_TO.filter(a => !a.closed).map(a => ({ label: pairLabel(a), to: a })), taken = new Set(transfers.map(o => lc(o.label)));
+  /* A closed account is offered only for a stored row's own transfer, as the app's payeeOptions (`include`) does. */
+  const own = entry && entry.at >= 0 && TXNS[entry.at] && TXNS[entry.at].transfer ? accountIn(TXNS[entry.at].payee) : null;
+  const transfers = TRANSFER_TO.filter(a => !a.closed || a === own).map(a => ({ label: pairLabel(a), to: a })), taken = new Set(transfers.map(o => lc(o.label)));
   return transfers.concat([...payees().keys()].map(n => ({ label: taken.has(lc(n)) ? n + ' (payee)' : n, name: n })));
 }
 const findPayee = s => payeeOptions().find(o => lc(o.label) === lc(s));
@@ -221,14 +224,17 @@ function entryHtml(e) {
   const LIST = 'role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="pop"';
   /* One line (owner, 1 December 2026): Save and Cancel side by side; Delete is in the row menu. A refusal is a thin row beneath, so the row keeps its height. */
   const acts = `<span class="acts"><button class="btn" data-go="save">Save</button><button class="btn ghost" data-go="cancel">Cancel</button></span>`;
-  /* A stored loan payment still paid from the same account: a line beneath says what Save changes (onWriteCategoryId on the server). */
-  const line = t && loanRow(t) && transferOf(e) === accountIn(t.payee) ? changeLine(t) : '';
+  /* A stored loan payment still paid from the same account: a line beneath says what Save changes (onWriteCategoryId on the server),
+     only when a save gives the payment category (writeGives); otherwise the words show what it holds and Save keeps it. */
+  const same = t && loanRow(t) && transferOf(e) === accountIn(t.payee);
+  const line = same && writeGives(t) ? changeLine(t) : '';
+  const payWords = same && !writeGives(t) ? fullCat(t.cat) : (transferOf(e) || {}).payCat;
   const problem = e.problem ? `<tr class="editing problem cur"><td></td><td colspan="8"><span class="neg" role="alert" id="entry-problem">${esc(e.problem)}</span></td></tr>`
     : line ? `<tr class="editing problem cur"><td></td><td colspan="8"><small>${esc(line)}</small></td></tr>` : '';
   const words = (html, text) => `<span class="words"${titled(text)}>${html}</span>`;
   let h = `<tr class="editing cur"><td></td><td>${inp('id="nd" data-e="date" role="combobox" aria-haspopup="dialog" aria-expanded="false" aria-controls="pop"', e.date, 'dd/mm/yyyy', 'Date')}</td>
     <td>${inp(`id="np" data-e="payee" ${LIST}`, e.payee, 'Payee or transfer', 'Payee')}</td>
-    <td>${shape === 'transfer' ? words('<small>No category on a transfer</small>', 'No category on a transfer') : shape === 'payment' ? words(esc(transferOf(e).payCat), transferOf(e).payCat)
+    <td>${shape === 'transfer' ? words('<small>No category on a transfer</small>', 'No category on a transfer') : shape === 'payment' ? words(esc(payWords), payWords)
       : inp(`id="nc" data-e="cat" ${LIST}`, e.cat, 'Category', 'Category')}</td>
     <td class="hide-s">${inp('class="ring" data-e="memo"', e.memo, 'Note', 'Note')}</td>
     <td>${inp('class="ring" id="na" data-e="out" inputmode="decimal"', e.out, '0.00', 'Amount out')}</td>
@@ -288,7 +294,7 @@ function saveEntry() {
   const was = e.at >= 0 ? TXNS[e.at] : null, approving = !!(was && was.fresh);
   const t = {
     d: isoOf(day), payee: transfer ? pairWords : known ? known.name : e.payee.trim(),
-    cat: split ? 'Split' : shape === 'payment' ? to.payCat : transfer && !wantsCat ? 'Transfer' : catName, amt: total, memo: e.memo.trim(),
+    cat: split ? 'Split' : shape === 'payment' ? (was && loanRow(was) && accountIn(was.payee) === to && !writeGives(was) ? was.cat : to.payCat) : transfer && !wantsCat ? 'Transfer' : catName, amt: total, memo: e.memo.trim(),
     state: approving ? 'c' : was ? was.state : 'u',
   };
   if (transfer) t.transfer = true;

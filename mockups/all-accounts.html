@@ -241,7 +241,10 @@ const BOX_AT = [null, '#nd', '#np', '#np', '#nc', '[data-e="memo"]', '#na', '[da
 const LINE_BOX_AT = [null, null, null, null, 'cat', 'memo', 'out', 'inn', null];
 function targetsFrom(id) { const own = ACCT(id); return own ? OPEN.filter(a => a.id !== id && pairOk(own, a)) : []; }
 function payeeOptions(e) {
-  const own = ACCT(e.acct), transfers = own ? targetsFrom(e.acct).map(a => ({ label: pairLabel(own, a), to: a })) : [], taken = new Set(transfers.map(o => lc(o.label)));
+  /* A closed account is offered only for a stored row's own transfer, as the app's payeeOptions (`include`) does. */
+  const was = e.at ? byId(e.at) : null, kept = was && was.transfer ? ACCT(pairOf(was).acct) : null;
+  const targets = own => targetsFrom(e.acct).concat(kept && kept.closed && pairOk(own, kept) ? [kept] : []);
+  const own = ACCT(e.acct), transfers = own ? targets(own).map(a => ({ label: pairLabel(own, a), to: a })) : [], taken = new Set(transfers.map(o => lc(o.label)));
   return transfers.concat(allPayees().map(n => ({ label: taken.has(lc(n)) ? n + ' (payee)' : n, name: n })));
 }
 const findPayee = (e, s) => payeeOptions(e).find(o => lc(o.label) === lc(s));
@@ -286,15 +289,18 @@ function entryHtml(e) {
   if (e.rec) return recEntryHtml(e);
   const shape = shapeOf(e), split = shape === 'split', to = transferOf(e);
   const acts = `<span class="acts"><button class="btn" data-go="save">Save</button><button class="btn ghost" data-go="cancel">Cancel</button></span>`;
-  /* A stored loan payment still paid from the same account: the line says what Save changes (onWriteCategoryId on the server). */
-  const was = e.at ? byId(e.at) : null, line = was && isLoanPayment(was) && to && to.id === pairOf(was).acct ? changeLine(was) : '';
+  /* A stored loan payment still paid from the same account: the line says what Save changes (onWriteCategoryId on the server), only
+     when a save gives the payment category (writeGives: not a reconciled cash leg or a closed loan); otherwise it keeps what is stored. */
+  const was = e.at ? byId(e.at) : null, same = was && isLoanPayment(was) && to && to.id === pairOf(was).acct;
+  const line = same && writeGives(was) ? changeLine(was) : '';
+  const payWords = !to ? '' : same && !writeGives(was) ? fullCat(cashLegOf(was).cat) : payCatOf(ACCT(e.acct), to);
   const problem = e.problem ? `<tr class="editing problem cur"><td></td><td colspan="8"><span class="neg" role="alert" id="entry-problem">${esc(e.problem)}</span></td></tr>`
     : line ? `<tr class="editing problem cur"><td></td><td colspan="8"><small>${esc(line)}</small></td></tr>` : '';
   const acctCell = e.at ? words(esc(e.acctText), e.acctText) : inp(`id="nac" data-e="acctText" ${LIST}`, e.acctText, 'Account', 'Account');
   let h = `<tr class="editing cur"><td></td><td>${inp('id="nd" data-e="date" role="combobox" aria-haspopup="dialog" aria-expanded="false" aria-controls="pop"', e.date, 'dd/mm/yyyy', 'Date')}</td>
     <td>${acctCell}</td>
     <td>${inp(`id="np" data-e="payee" ${LIST}`, e.payee, 'Payee or transfer', 'Payee')}</td>
-    <td>${shape === 'transfer' ? words('<small>No category on a transfer</small>', 'No category on a transfer') : shape === 'payment' ? words(esc(payCatOf(ACCT(e.acct), to)), payCatOf(ACCT(e.acct), to))
+    <td>${shape === 'transfer' ? words('<small>No category on a transfer</small>', 'No category on a transfer') : shape === 'payment' ? words(esc(payWords), payWords)
       : inp(`id="nc" data-e="cat" ${LIST}`, e.cat, 'Category', 'Category')}</td>
     <td class="hide-s">${inp('class="ring" data-e="memo"', e.memo, 'Note', 'Note')}</td>
     <td>${inp('class="ring" id="na" data-e="out" inputmode="decimal"', e.out, '0.00', 'Amount out')}</td>
@@ -380,7 +386,8 @@ function saveEntry() {
   const base = { d: isoOf(day), memo: e.memo.trim() };
   if (transfer) {
     /* A payment takes the account's payment category: a loan payment's on its cash leg, a card payment's shown on both. */
-    const cat = shape === 'payment' ? payCatOf(own, to) : shape === 'transfer' ? 'Transfer' : catName;
+    const keeps = was && isLoanPayment(was) && to.id === pairOf(was).acct && !writeGives(was);   /* a closed loan's or reconciled: kept */
+    const cat = shape === 'payment' ? (keeps ? cashLegOf(was).cat : payCatOf(own, to)) : shape === 'transfer' ? 'Transfer' : catName;
     const x = { ...base, id: was ? was.id : ++seq, acct: own.id, payee: legWords(own, to, total), cat: legCat(own, to, cat), amt: total, state: st, transfer: true };
     const y = { d: base.d, memo: '', id: oldPair ? oldPair.id : ++seq, acct: to.id, payee: legWords(to, own, -total), cat: legCat(to, own, cat), amt: -total, state: oldPair && oldPair.acct === to.id ? oldPair.state : 'u', transfer: true };
     x.pair = y.id; y.pair = x.id; ROWS.push(x, y); cur = x.id;
