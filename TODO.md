@@ -3,13 +3,11 @@
 Open items found during the build that were not fixed in the slice that found them. One line each. Decisions that need the owner are marked **owner**.
 
 - Shared API helpers (`ApiProblem`, `ApiErrorFilter`, `PatchBody`, `CentsText`) live in `src/Api/Accounts`; move them to `src/Api/Infrastructure`.
-- No endpoint deletes a category group. `src/Api/Categories`.
 - The rule "a plain row outside the budget takes no category" is written in six places: `TransactionRules.TakesNoCategory`, `TransactionShape.Check`, `TransactionWriter.CanClearAsync`, the SQL narrowing in `AccountAttention.Candidates`, `ImportPlanner.AddPlain`, and on the web `plainRowTakesNoCategory` and the fixtures. Give it one predicate the shape check, bulk clear and the planner all call (the SQL narrowing and the client can only mirror it). `src/Api/Transactions/TransactionRules.cs`.
 - A loan's `nextDue` is stored once and also sent back by the account window on every save, so the server has to work out whether it was really changed. Send it only when the owner edits it, or keep it only on the bill. `src/Api/Accounts/AccountService.cs`, `src/web/src/shell/AccountDialog.tsx`.
 - A loan's schedule is held twice (`LoanTerms.NextDue` and its repayment need). Let the need be the only holder. `src/Api/Scheduled`, `src/Api/Accounts/LoanTerms.cs`.
 - The funding options' Trim and Take back targets are worked out on the client by subtraction from figures on screen. Send each option's target allocation from the server. `src/web/src/budget/logic.ts`, `src/Api/Budget/BudgetMonthShaper.cs`.
 - "Last signed in" is the start of a session that can last up to 90 days, so an active person can look long gone. A "last seen" was left out of the sign-in hardening (`docs/SPEC.md` 4.1d) because it writes on the read path; if wanted, write it at most once an hour. `src/Api/Auth`.
-- A loan or card imported before payment categories could be chosen (or with none chosen) keeps its history in an ordinary category beside its empty payment category, and the importer cannot be asked again for an account already here. Moving the rows and allocations across is by hand. `src/Api/Import/ImportPlanner.cs`.
 - The cause of the loan accounts whose transactions did not add up to YNAB's balance at the first real import (YNAB's loan balance holding interest its transaction list does not) is inferred from one owner's data, not confirmed against YNAB's documentation. Check it there; if it holds, the warning could say so for loan accounts. `src/Api/Import/ImportPlanner.cs` (`ListUnbalanced`), `docs/SPEC.md` 4.11.
 - The import's apply still scans the tracked rows once per written row in a few places: `ImportWriter` (`CollectAsync`, the created row's `Local.Single`, and `Hash`, which looks for each row's split lines), `TransactionWriter` (`FindImportedAsync`, `Current()` behind `OtherLegAsync` and `SplitLinesOfAsync`), `PayeeDirectory.CreateNew` and `IngestService`'s other-leg lookup; a re-run's updates and removals still query per row for their legs and lines. With change detection manual these are cheap (measured on the invented household, first import, Debug, sqlite: 1.2 s for 2,000 source rows, 6.7 s for 9,000, a little worse than linear; fitted, about 20 s at 20,000 rows and 80 s at 50,000), but they are quadratic in principle. Index the tracked rows by import id, pair and split parent once if larger imports need it. `src/Api/Import/ImportWriter.cs`, `src/Api/Transactions/TransactionWriter.cs`.
 - An import's Apply is tied to its request: it runs only while the request is open, and the person sees nothing (no progress, and no outcome if the answer is lost) until it answers. A separate later piece: progress and outcome, without changing what the apply writes. `src/Api/Import/ImportFeature.cs`, `src/web`.
@@ -97,11 +95,10 @@ Open items found during the build that were not fixed in the slice that found th
 - **A loan payment always uses the loan's payment category**, both directions, fixed in the register; stored rows keep theirs until a hand write, which never changes a reconciled cash leg or a closed loan's row; a tracking transfer keeps a chosen category; the edit row never empties a transfer's category (owner, 4 December 2026; built).
 - **Every category change on a reconciled row asks first**, and the row stays reconciled (owner, 4 December 2026; built).
 - **Hidden categories leave the budget table for the Hidden list; hiding clears a category out from the viewed month on (its Available and every later allocation back to Unallocated); the name panel on the selected row's name** (owner, 4 December 2026; built).
+- **Groups: clicking a group's name opens a panel to rename it, hide the whole group, or delete it when empty; categories can be merged into another** (owner, 4 December 2026; built).
 - **A closed loan's uncategorised payment may take its hidden payment category** ("Use {name} (hidden)"); the money shows in the Hidden list with its Available (owner, 4 December 2026).
 
-## Server leftovers (review of 3 December 2026, advisories)
 
-- **Fixture differences from the server**: the item-9 differences (a move to the place already held; `sortOrder` with a move) are not mirrored.
 
 ## Web leftovers (review of 3 December 2026, advisories)
 
