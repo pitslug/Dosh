@@ -568,7 +568,7 @@ function hideBox() {
     : `${esc(it.name)} has line items holding money. Hide each line item first.`;
   const go = h.kind === 'return' ? `<button class="btn" data-act="hidego">Return to ${LABELS.unallocated}, then hide</button>`
     : h.kind === 'over' ? '<button class="btn" data-act="hidecover">Cover overspending</button>' : '';
-  return `<div class="move-box hide-box" role="dialog" aria-modal="true" aria-labelledby="hd-t" aria-describedby="hd-q" style="visibility:hidden">
+  return `<div class="move-box hide-box name-box" role="dialog" aria-modal="true" aria-labelledby="hd-t" aria-describedby="hd-q" style="visibility:hidden">
     <h2 id="hd-t">Hide ${esc(it.name)}</h2><p class="sub" id="hd-q">${q}</p>
     <div class="btnrow">${go}<button class="btn ghost" data-act="hidecancel">Cancel</button></div></div>`;
 }

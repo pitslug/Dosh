@@ -98,7 +98,8 @@ export function BudgetPage() {
       <div className="inner">
         {layout === 'list' && (
           <ListLayout data={shown} empty={empty} view={view} ctx={ctx} selectedId={selectedId} onSelect={setSelected}
-            collapsed={collapsed} onToggle={toggle} allocate={allocate} mover={mover} shutGroups={shutGroups} onToggleGroup={onToggleGroup} rowMenu={rowMenu.hooks} />
+            collapsed={collapsed} onToggle={toggle} allocate={allocate} mover={mover} shutGroups={shutGroups} onToggleGroup={onToggleGroup} rowMenu={rowMenu.hooks}
+            allGroups={data?.groups ?? []} />
         )}
         {layout === 'runway' && (
           <RunwayLayout data={shown} empty={empty} view={view} today={today()} selectedId={selectedId} onSelect={setSelected} collapsed={collapsed} onToggle={toggle}

@@ -5,7 +5,7 @@
 import type {
   Account, AllAccountsList, AllAccountsQuery, AuthConfig, Budget, BudgetMonth, BulkRequest, BulkResult, CategoryGroup, CategoryGroupRequest, CategoryGroupSummary,
   CategorySummary, CategoryTransaction, CreateAccountRequest, CreateCategoryRequest, CreateTransactionRequest,
-  CreateUserRequest, DeleteResult, FundUnderfundedResult, MoveRequest, UndoResult, Id, IngestRequest, IngestResult, IsoMonth, LoginRequest, Me, Mode, NeedRequest,
+  CreateUserRequest, DeleteResult, FundUnderfundedResult, HideResult, MoveRequest, UndoResult, Id, IngestRequest, IngestResult, IsoMonth, LoginRequest, Me, Mode, NeedRequest,
   Payee, PayeeDetail, DeleteUnusedPayeesResult, UpdatePayeeRequest, ProviderTest, ReconcileRequest, SchedulePreview, SchedulePreviewRequest, SignInSettings, SignInSettingsUpdate, ReconcileResult, Register, RegisterQuery, Runway, Scale, ScheduledItem, ScheduledItemRequest,
   Settings, SetupRequest, Transaction, UpdateAccountRequest, UpdateCategoryRequest, UpdateTransactionRequest,
   UpdateUserRequest, UserSummary, Valuation, ValuationRequest,
@@ -140,6 +140,11 @@ export interface BudgetApi {
   setAllocation(month: IsoMonth, categoryId: Id, allocatedCents: number, scale?: Scale, mode?: Mode): Promise<BudgetMonth>;
   /** Moves money between two categories, or one and Unallocated, in the month named: one undo step. Never refused for want of money. */
   moveMoney(month: IsoMonth, body: MoveRequest, scale?: Scale, mode?: Mode): Promise<BudgetMonth>;
+  /**
+   * Hides a category, clearing it out from the month named on (SPEC 4.6, "Hide"): that month's Available and every later
+   * month's allocation go back to Unallocated (one undo step), in one write with the hide.
+   */
+  hideCategory(month: IsoMonth, categoryId: Id, scale?: Scale, mode?: Mode): Promise<HideResult>;
   /**
    * `belowZero` funds every target in full and lets Unallocated go below zero, by the person's choice; `fromCategoryId`
    * takes the money from that category's spare instead of Unallocated (SPEC 4.6). Never both.

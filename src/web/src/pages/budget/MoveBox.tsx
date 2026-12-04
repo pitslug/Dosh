@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import type { BudgetCategory, BudgetMonth } from '../../api/types';
-import { findCategory, visibleGroups } from '../../budget/logic';
+import { findCategory } from '../../budget/logic';
 import { monthName } from '../../dates';
 import { centsToEntry, formatMoney, parseAmountEntry } from '../../money';
 import { UNALLOCATED_SIDE, type MoveSide, type Mover } from './useMove';
@@ -45,20 +45,19 @@ type Line = { kind: 'head'; key: string; name: string; item: boolean } | { kind:
 
 /**
  * Unallocated, then each group's categories under its heading, line items under their category. Never `self`, and never
- * a category that may not be allocated to (one whose line items are all hidden looks like a leaf in `data`). Where money
- * goes (Move) is never a hidden category or line item, even one the page still shows because its month is not zero; where
- * it comes from (Cover, `sources`) includes such a one, wherever the page shows it (`visibleGroups`), so money that reached
- * a hidden category (a redraw on a closed loan, say) can always be taken out of it (SPEC 4.6, 4.9).
+ * a category that may not be allocated to (one whose line items are all hidden looks like a leaf in `data`). A hidden
+ * category or line item is never offered, either way: the page shows none (owner, 4 December 2026; SPEC 4.6, 4.9), and
+ * money that reaches one is moved after showing it from the Hidden list.
  */
-function linesOf(data: BudgetMonth, selfId: string, mayMove: (c: BudgetCategory) => boolean, sources: boolean): Line[] {
+function linesOf(data: BudgetMonth, selfId: string, mayMove: (c: BudgetCategory) => boolean): Line[] {
   const lines: Line[] = [{ kind: 'choice', choice: { ...UNALLOCATED_SIDE, key: 'unallocated', availableCents: data.unallocatedCents, item: false } }];
-  for (const g of sources ? visibleGroups(data.groups) : data.groups) {
-    const shown = sources ? g.categories : g.categories.filter((c) => !c.isHidden);
+  for (const g of data.groups) {
+    const shown = g.categories.filter((c) => !c.isHidden);
     if (!shown.length) continue;
     lines.push({ kind: 'head', key: 'g-' + g.id, name: g.name, item: false });
     for (const c of shown) {
       if (c.items.length) {
-        const items = sources ? c.items : c.items.filter((i) => !i.isHidden);
+        const items = c.items.filter((i) => !i.isHidden);
         if (!items.length) continue;
         lines.push({ kind: 'head', key: 'p-' + c.id, name: c.name, item: true });
         for (const i of items) if (i.id !== selfId) lines.push({ kind: 'choice', choice: { id: i.id, name: i.name, key: i.id, availableCents: i.figures.availableCents, item: true } });
@@ -125,7 +124,7 @@ function Box({ data, mover, category: c, anchor }: { data: BudgetMonth; mover: M
   // Two clicks before a render both see busy false; this ref sees the first.
   const sending = useRef(false);
 
-  const all = useMemo(() => linesOf(data, c.id, mover.mayMove, cover), [data, c.id, mover.mayMove, cover]);
+  const all = useMemo(() => linesOf(data, c.id, mover.mayMove), [data, c.id, mover.mayMove]);
   const lines = useMemo(() => filtered(all, query), [all, query]);
   const choices = lines.flatMap((l) => (l.kind === 'choice' ? [l.choice] : []));
   const chosen = choices[Math.min(active, choices.length - 1)];

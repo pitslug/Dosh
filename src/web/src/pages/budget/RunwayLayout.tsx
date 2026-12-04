@@ -72,7 +72,7 @@ function Row({ c, child, ...shared }: Shared & { c: BudgetCategory; child?: bool
             <button type="button" className="twist" aria-expanded={open} aria-label={open ? `Hide line items of ${c.name}` : `Show line items of ${c.name}`}
               onClick={(e) => { e.stopPropagation(); onToggle(c.id); }}>{open ? '▾' : '▸'}</button>
           )}
-          {rowMenu.name(c)}
+          {rowMenu.name(c, selectedId === c.id)}
         </td>
         <td className="num"><span className={'pill ' + availableClass(f)}>{formatMoney(f.availableCents, true)}</span></td>
         <Cells c={c} {...shared} />
@@ -87,7 +87,7 @@ const swatch = (style: CSSProperties) => <i style={style} />;
 /**
  * The Runway layout: time across the page, a column per period from the server's runway (brief 9.2). In Now each
  * cell is what falls due then and whether the category's money already covers it; in Plan every column is the
- * server's averaged figure. Nothing here works out a date or a figure. `data.groups` is `visibleGroups`: hidden categories out, unless their month is not zero (the server gives those no runway row).
+ * server's averaged figure. Nothing here works out a date or a figure. `data.groups` is `visibleGroups`: hidden categories out (the server gives those no runway row either).
  */
 export function RunwayLayout({ data, empty, view, today, selectedId, onSelect, collapsed, onToggle, shutGroups, onToggleGroup, rowMenu }: GroupFolding & {
   data: BudgetMonth; empty: EmptyReason | null; view: BudgetView; today: Date; selectedId: string | null; onSelect: (id: string) => void;

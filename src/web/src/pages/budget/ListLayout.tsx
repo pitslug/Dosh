@@ -1,5 +1,5 @@
 import { useId, type ReactNode } from 'react';
-import type { BudgetCategory, BudgetMonth, Figures } from '../../api/types';
+import type { BudgetCategory, BudgetGroup, BudgetMonth, Figures } from '../../api/types';
 import { availableClass } from './pill';
 import { shareOfPay, type EmptyReason } from '../../budget/logic';
 import { cadenceText, dueText, type TextContext } from '../../budget/text';
@@ -9,6 +9,7 @@ import { AllocCell } from './AllocCell';
 import { BufferMark } from './BufferPanel';
 import type { RowMenuHooks } from './BudgetRowMenu';
 import { EmptyCategories } from './EmptyCategories';
+import { HiddenList } from './HiddenList';
 import { GroupTwist, type GroupFolding } from './GroupTwist';
 import { MoveFigure } from './MoveBox';
 import type { Allocate } from './useAllocate';
@@ -63,7 +64,7 @@ function Row({ c, child, view, ctx, payCents, selectedId, onSelect, collapsed, o
             <button type="button" className="twist" aria-expanded={open} aria-label={open ? `Hide line items of ${c.name}` : `Show line items of ${c.name}`}
               onClick={(e) => { e.stopPropagation(); onToggle(c.id); }}>{open ? '▾' : '▸'}</button>
           )}
-          {rowMenu.name(c)}
+          {rowMenu.name(c, selectedId === c.id)}
           {isBuffer && <BufferMark />}
           {PRIORITY_MARK[c.priority] && <span className="prio">{PRIORITY_MARK[c.priority]}</span>}
           <small>{cadenceText(c, ctx)}{due ? ', ' + due.charAt(0).toLowerCase() + due.slice(1) : ''}</small>
@@ -81,8 +82,13 @@ function Row({ c, child, view, ctx, payCents, selectedId, onSelect, collapsed, o
   );
 }
 
-/** The List layout. `data.groups` is `visibleGroups`: hidden categories out, unless their month is not zero. A collapsed group keeps its totals row. */
-export function ListLayout({ shutGroups, onToggleGroup, ...props }: Omit<RowProps, 'c' | 'child' | 'payCents'> & GroupFolding & { data: BudgetMonth; empty: EmptyReason | null }) {
+/**
+ * The List layout. `data.groups` is `visibleGroups`: hidden categories out. A collapsed group keeps its totals row. Under the
+ * last group, Hidden ({n}) lists the hidden ones from `allGroups`, the budget as the server sent it (owner, 4 December 2026).
+ */
+export function ListLayout({ shutGroups, onToggleGroup, allGroups, ...props }: Omit<RowProps, 'c' | 'child' | 'payCents'> & GroupFolding & {
+  data: BudgetMonth; empty: EmptyReason | null; allGroups: BudgetGroup[];
+}) {
   const { data, view, empty } = props;
   const payCents = data.planPayCents;
   const noteId = useId();
@@ -108,6 +114,7 @@ export function ListLayout({ shutGroups, onToggleGroup, ...props }: Omit<RowProp
           ))}
         </tbody>
       </table>
+      <HiddenList groups={allGroups} budgetId={data.budgetId} />
       {bufferNote && <span id={bufferNote.id} className="sr-only">{BUFFER_TEXT.mark}</span>}
       {empty && <EmptyCategories reason={empty} />}
     </section>

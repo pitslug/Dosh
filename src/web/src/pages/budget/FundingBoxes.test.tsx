@@ -35,7 +35,7 @@ function open(stored = 'month', month = '2026-12') {
   );
 }
 async function select(name: string) {
-  fireEvent.click(await screen.findByText(name, { selector: 'td.name' }));
+  fireEvent.click(await screen.findByText(name, { selector: 'td.name, td.name > button.nm' }).then((e) => e.closest('td') as HTMLElement));
   return screen.findByRole('complementary', { name: `About ${name}` });
 }
 const undoButton = () => screen.getByRole('button', { name: 'Undo' });

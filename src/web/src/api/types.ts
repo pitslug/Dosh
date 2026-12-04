@@ -630,8 +630,11 @@ export interface Funding {
    * fortnightly need the Plan rounded up to the cent, otherwise the Plan; 0 with no need. The Plan column keeps `planCents`.
    */
   planFundCents: Cents;
-  /** What Return and hide may move to Unallocated without overspending a later month (SPEC 4.9): the lowest Available from the month on, never below zero. */
-  returnableCents: Cents;
+  /**
+   * What is allocated to this category in every month after the one viewed, added up (SPEC 4.9, owner 4 December 2026):
+   * a hide sets each of those allocations to zero, so Hide's question names it.
+   */
+  laterAllocatedCents: Cents;
 }
 
 /** What funding a period adds to one month. */
@@ -731,7 +734,7 @@ export interface FundPeriodRequest { categoryId: Id; scale: Scale; to: 'needed' 
 export interface FundPeriodResult { allocatedCents: Cents; parts: PeriodPart[]; month: BudgetMonth; undoStepId: Id | null }
 
 /** What made a change to a month's allocation (SPEC 4.6, "Changes this month"). */
-export type AllocationChangeKind = 'set' | 'movedOut' | 'movedIn' | 'fundedUnderfunded' | 'fundedPeriod' | 'undone' | 'redone' | 'fundedOthers';
+export type AllocationChangeKind = 'set' | 'movedOut' | 'movedIn' | 'fundedUnderfunded' | 'fundedPeriod' | 'undone' | 'redone' | 'fundedOthers' | 'returnedOnHide';
 /**
  * One line of a category's moves list, newest first. A `fundedUnderfunded` change names the category the money came from
  * (null: Unallocated); `fundedOthers` is that category's own change, naming none. Every line carries the server's figures before and after and the
@@ -750,11 +753,14 @@ export interface MoveLine {
 export interface CategoryMoves { month: IsoMonth; categoryId: Id; allocatedCents: Cents; lines: MoveLine[] }
 
 /** POST /budget/{month}/moves (SPEC 4.6): a null side is Unallocated. */
+export interface MoveRequest { fromCategoryId: Id | null; toCategoryId: Id | null; amountCents: Cents }
+
 /**
- * A move (SPEC 4.6). `expectReturnableCents`, sent by Return and hide only: the source's `funding.returnableCents` as read;
- * the server refuses 409 `return_changed` when its figure for the month is no longer that.
+ * What a hide did (POST /budget/{month}/hide, SPEC 4.6): the viewed month's Available it returned to Unallocated, the later
+ * months' allocations it set to zero (added up), the viewed month, and the undo step of those changes (null when it changed
+ * no allocation: a hide alone is not undone).
  */
-export interface MoveRequest { fromCategoryId: Id | null; toCategoryId: Id | null; amountCents: Cents; expectReturnableCents?: Cents }
+export interface HideResult { returnedCents: Cents; laterCents: Cents; month: BudgetMonth; undoStepId: Id | null }
 
 export interface FundUnderfundedResult {
   /** Null when nothing was allocated (SPEC 4.14). */

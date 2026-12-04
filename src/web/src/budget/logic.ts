@@ -9,90 +9,87 @@ export function leaves(groups: BudgetGroup[]): BudgetCategory[] {
   return groups.flatMap((g) => g.categories.flatMap((c) => (c.items.length ? c.items : [c])));
 }
 
-/** Whether a leaf's row in the month is not zero, from the server's figures (Allocated, Activity or Available). */
-function monthNotZero(c: BudgetCategory): boolean {
-  const f = c.figures;
-  return f.allocatedCents !== 0 || f.activityCents !== 0 || f.availableCents !== 0;
-}
-
 /**
- * The budget as the page shows it: hidden categories and line items left out (a hidden category hides its line items too),
- * except that a hidden one still shows while its month is not zero, so spending that lands after it was hidden is never
- * out of sight (owner, 3 December 2026). A hidden category holding line items shows with only those of its line items
- * whose month is not zero, and not at all when none is. A row kept this way keeps its own `isHidden`; a line item kept under
- * a hidden category is hidden through its parent. Nothing else changes: the server leaves hidden categories out of Fund it
- * and of spare money, so a row shown here is not funded by Fund it.
+ * The budget as the page shows it: hidden categories and line items left out (a hidden category hides its line items too).
+ * Hidden ones have no rows on the budget page (owner, 4 December 2026): they are listed under Hidden (`hiddenList`) and
+ * shown again from there. The server's group and parent figures already add up only what is shown.
  */
 export function visibleGroups(groups: BudgetGroup[]): BudgetGroup[] {
-  const keep = (c: BudgetCategory, hidden: boolean) => !hidden || monthNotZero(c);
   return groups.map((g) => ({
     ...g,
-    categories: g.categories.flatMap((c) => {
-      if (!c.items.length) return keep(c, c.isHidden) ? [c] : [];
-      const items = c.items.filter((i) => keep(i, c.isHidden || i.isHidden));
-      // A hidden category shows only for a line item whose month is not zero.
-      if (c.isHidden && !items.length) return [];
-      return [{ ...c, items }];
-    }),
+    categories: g.categories.flatMap((c) => (c.isHidden ? [] : [c.items.length ? { ...c, items: c.items.filter((i) => !i.isHidden) } : c])),
   }));
 }
 
+/** One entry of the Hidden list: a hidden category (or line item) and the Available beside it, the server's figure. */
+export interface HiddenEntry { id: string; name: string; availableCents: Cents }
+/** Hidden entries under the name of the group each came from; a shown category's hidden line items under its name. */
+export interface HiddenGroup { id: string; name: string; rows: ({ kind: 'entry'; entry: HiddenEntry } | { kind: 'parent'; id: string; name: string; items: HiddenEntry[] })[] }
+
 /**
- * What Hide does first with a category (owner, 3 December 2026), judged from the server's figures for the month on screen:
- * `now`, hide at once (Available zero); `return`, ask to return `cents` (the server's `funding.returnableCents`: what can
- * come out without overspending a later month, which may be less than Available) to Unallocated and then hide it;
- * `needed`, returning any of what it holds would overspend a later month, so nothing can be returned and it is not hidden;
- * `overspent`, say to cover `cents` first; `items`, a category holding line items while any of them holds money or is
- * overspent (each is hidden, and asked about, on its own; their sum is not judged, since money in one does not cover
- * another). A payment category and the monthly buffer (`isBuffer`, flagged whether or not in effect) go straight to the
- * server, which refuses or allows their hide by its own rules (SPEC 4.8, 4.9); asking first would move their money for a
- * hide that may then be refused. This is a question before sending, never a refusal of a rule the server holds.
+ * What the Hidden list shows (owner, 4 December 2026; mockups/hidden.html), from the budget as the server sent it: each group
+ * with a hidden category, or a shown category with a hidden line item, in budget order. A hidden category holding line items
+ * is one entry (its line items are hidden with it), its Available the server's figure for it.
+ */
+export function hiddenList(groups: BudgetGroup[]): HiddenGroup[] {
+  const entry = (c: BudgetCategory): HiddenEntry => ({ id: c.id, name: c.name, availableCents: c.figures.availableCents });
+  return groups.map((g): HiddenGroup => ({
+    id: g.id, name: g.name,
+    rows: g.categories.flatMap((c): HiddenGroup['rows'] => c.isHidden ? [{ kind: 'entry', entry: entry(c) }]
+      : c.items.some((i) => i.isHidden) ? [{ kind: 'parent', id: c.id, name: c.name, items: c.items.filter((i) => i.isHidden).map(entry) }] : []),
+  })).filter((g) => g.rows.length > 0);
+}
+
+/** Every entry of the Hidden list, in its order. */
+export function hiddenEntries(groups: BudgetGroup[]): HiddenEntry[] {
+  return hiddenList(groups).flatMap((g) => g.rows.flatMap((r) => (r.kind === 'entry' ? [r.entry] : r.items)));
+}
+
+/**
+ * What Hide does first with a category (owner, 3 and 4 December 2026), judged from the server's figures for the month on
+ * screen: `now`, hide at once (Available zero and nothing allocated later); `return`, ask whether to return what it holds
+ * (`cents`, its Available) and its later months' allocations (`laterCents`, the server's `funding.laterAllocatedCents`) to
+ * Unallocated and hide it, one write that clears it out; `overspent`, say to cover `cents` first; `items`, a category holding
+ * line items while any of them holds money, is overspent or has anything allocated later (each is hidden, and asked about,
+ * on its own; their sum is not judged, since money in one does not cover another). A payment category and the monthly
+ * buffer (`isBuffer`, flagged whether or not in effect) go straight to the server, which refuses or allows their hide by its
+ * own rules (SPEC 4.8, 4.9). This is a question before sending, never a refusal of a rule the server holds.
  */
 export type HideAsk = { kind: 'now' }
-  /** Return `cents` (the server's `returnableCents`, at most `availableCents`) to Unallocated, then hide. */
-  | { kind: 'return'; cents: Cents; availableCents: Cents }
-  /** It holds money, but returning any would overspend a later month: nothing can be returned, so it is not hidden. */
-  | { kind: 'needed'; availableCents: Cents }
+  /** Return `cents` (Available, zero or more) and `laterCents` (later months' allocations) to Unallocated, then hide. */
+  | { kind: 'return'; cents: Cents; laterCents: Cents }
   | { kind: 'overspent'; cents: Cents } | { kind: 'items' }
   /** A line item already hidden still holds money (`cents` above zero) or is overspent (below): it is named, since asking to hide it means nothing. */
   | { kind: 'hiddenItem'; name: string; cents: Cents };
 export function hideAsk(c: BudgetCategory, isBuffer: boolean): HideAsk {
   if (c.kind !== 'normal' || isBuffer) return { kind: 'now' };
   if (c.items.length) {
-    const held = c.items.filter((i) => i.figures.availableCents !== 0);
-    const hidden = held.find((i) => i.isHidden);
+    const held = c.items.filter((i) => i.figures.availableCents !== 0 || (i.funding?.laterAllocatedCents ?? 0) !== 0);
+    const hidden = held.find((i) => i.isHidden && i.figures.availableCents !== 0);
     if (hidden) return { kind: 'hiddenItem', name: hidden.name, cents: hidden.figures.availableCents };
     return held.length ? { kind: 'items' } : { kind: 'now' };
   }
-  const a = c.figures.availableCents;
+  const a = c.figures.availableCents, later = c.funding?.laterAllocatedCents ?? 0;
   if (a < 0) return { kind: 'overspent', cents: -a };
-  if (a === 0) return { kind: 'now' };
-  // Only what can come out without overspending a later month may be returned (the server's figure, never the month's Available alone), so
-  // returning it never overspends a later month and then hides that.
-  const returnable = Math.min(a, Math.max(0, c.funding?.returnableCents ?? 0));
-  return returnable > 0 ? { kind: 'return', cents: returnable, availableCents: a } : { kind: 'needed', availableCents: a };
+  return a === 0 && later === 0 ? { kind: 'now' } : { kind: 'return', cents: a, laterCents: later };
 }
 
-/** Whether a category is hidden, by itself or through the category holding it. */
-export function isHiddenIn(groups: BudgetGroup[], id: string): boolean {
-  for (const g of groups) for (const c of g.categories) {
-    if (c.id === id) return c.isHidden;
-    const item = c.items.find((i) => i.id === id);
-    if (item) return c.isHidden || item.isHidden;
-  }
-  return false;
-}
-
-/** The words of Hide's question or answer for a category, by what `hideAsk` found. */
-export function hideWords(name: string, ask: Exclude<HideAsk, { kind: 'now' }>): string {
+/** The words of Hide's question or answer for a category, by what `hideAsk` found: one sentence, and for a return a second about later months (or null). */
+export function hideWords(name: string, ask: Exclude<HideAsk, { kind: 'now' }>): { main: string; later: string | null } {
   switch (ask.kind) {
-    case 'return': return ask.cents === ask.availableCents ? HIDE_TEXT.holds(name, formatMoney(ask.cents))
-      : HIDE_TEXT.holdsPart(name, formatMoney(ask.availableCents), formatMoney(ask.cents));
-    case 'needed': return HIDE_TEXT.needed(name, formatMoney(ask.availableCents));
-    case 'overspent': return HIDE_TEXT.overspent(name, formatMoney(ask.cents));
-    case 'items': return HIDE_TEXT.items(name);
-    case 'hiddenItem': return HIDE_TEXT.hiddenItem(ask.name, name, formatMoney(Math.abs(ask.cents)), ask.cents > 0);
+    case 'return': return {
+      main: ask.cents ? HIDE_TEXT.holds(name, formatMoney(ask.cents)) : HIDE_TEXT.holdsNothing(name),
+      later: ask.laterCents ? HIDE_TEXT.later(formatMoney(ask.laterCents)) : null,
+    };
+    case 'overspent': return { main: HIDE_TEXT.overspent(name, formatMoney(ask.cents)), later: null };
+    case 'items': return { main: HIDE_TEXT.items(name), later: null };
+    case 'hiddenItem': return { main: HIDE_TEXT.hiddenItem(ask.name, name, formatMoney(Math.abs(ask.cents)), ask.cents > 0), later: null };
   }
+}
+
+/** What a hide's answer returned, in words ("Returned … to Unallocated. "), or '' when it returned nothing. */
+export function hideReturnedWords(returnedCents: Cents, laterCents: Cents): string {
+  return returnedCents || laterCents ? HIDE_TEXT.returned(formatMoney(returnedCents), laterCents ? formatMoney(laterCents) : null) : '';
 }
 
 /** Why the budget page has no category to show, from the budget as the server sent it (hidden ones included). */

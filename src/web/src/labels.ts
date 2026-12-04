@@ -159,6 +159,8 @@ export const UNDO_TEXT = {
   moved: (money: string, from: string, to: string, month: string) => `moved ${money} from ${from} to ${to} in ${month}`,
   /** Funding a period (the Now or Plan box): what it added, to which months. */
   fundedPeriod: (money: string, category: string, months: string) => `added ${money} to ${category} in ${months}`,
+  /** A hide's clear-out (SPEC 4.6, "Hide"): the allocations it set back; undoing it leaves the category hidden. */
+  returnedOnHide: (category: string, month: string) => `returned ${category} to ${L.unallocated} from ${month} on`,
 } as const;
 
 /**
@@ -227,6 +229,8 @@ export const MOVES_TEXT = {
   fundedFrom: (name: string) => `Funded from ${name}`,
   /** Fund underfunded from a category: that category's own change. */
   fundedOthers: 'Used to fund underfunded categories',
+  /** A hide's clear-out: the allocation set back to Unallocated when the category was hidden. */
+  returnedOnHide: `Returned to ${L.unallocated} when hidden`,
   undone: 'Undone',
   redone: 'Redone',
   /** The other side of a move whose category was deleted since. */
@@ -236,21 +240,20 @@ export const MOVES_TEXT = {
 } as const;
 
 /**
- * Hide on a category that holds money (owner, 3 December 2026; mockups/budget.html `hideBox`, windows.js `cat-return`).
- * Amounts are the server's Available, already formatted.
+ * Hide on a category that holds money (owner, 3 and 4 December 2026; mockups/hidden.html, budget.html `hideBox`, windows.js
+ * `cat-return`). Amounts are the server's, already formatted.
  */
 export const HIDE_TEXT = {
   title: (name: string) => `Hide ${name}`,
-  holds: (name: string, amount: string) => `${name} holds ${amount}. Return it to Unallocated and hide it?`,
-  holdsPart: (name: string, amount: string, returnable: string) =>
-    `${name} holds ${amount}, of which ${returnable} can be returned without overspending a later month. Return that and hide it?`,
-  needed: (name: string, amount: string) => `${name} holds ${amount}, but returning any of it would overspend a later month, so none can be returned. It stays shown.`,
-  /** Escape or Cancel on a question whose Return and hide is on its way: the box closes, the Return completes. */
+  holds: (name: string, amount: string) => `${name} holds ${amount}.`,
+  holdsNothing: (name: string) => `${name} holds nothing this month.`,
+  later: (amount: string) => `Its allocations in later months, ${amount} in all, go back to ${L.unallocated} as well.`,
+  /** What a hide's answer returned, before the hidden toast. */
+  returned: (amount: string, later: string | null) => `Returned ${amount}${later ? ` and ${later} from later months` : ''} to ${L.unallocated}. `,
+  /** Escape or Cancel on a question whose hide is on its way: the box closes, the hide completes. */
   stillOnWay: 'Return and hide is still on its way.',
   /** This month could not be read when Hide was pressed (every read was overtaken by another). */
   notRead: 'Wait for this month to load, then try again.',
-  /** The server's refusal code when the returnable figure changed since it was read (SPEC 4.6). */
-  changedCode: 'return_changed',
   overspent: (name: string, amount: string) => `${name} is overspent by ${amount}. Cover it first.`,
   items: (name: string) => `${name} has line items holding money. Hide each line item first.`,
   /** A line item already hidden still holds money (`holds`) or is overspent: show it and deal with its money first. */
@@ -259,12 +262,20 @@ export const HIDE_TEXT = {
     : `${item}, a hidden line item of ${parent}, is overspent by ${amount}. Show it and cover it first.`,
   /** Undo and Redo while Hide's question is open. */
   questionOpen: 'Answer the question first',
-  go: 'Return and hide',
+  go: `Return to ${L.unallocated}, then hide`,
   cover: 'Cover overspending',
-  /** The mark beside a hidden category's name while the budget page still shows it. */
-  mark: 'hidden',
-  hidden: (name: string) => `${name} hidden. Show it again in Categories.`,
-  shown: (name: string) => `${name} shown`,
+  /** The budget page's toast once a category is hidden: `n` is the Hidden list's count afterwards. */
+  hidden: (name: string, n: number) => `${name} hidden. Show it again from Hidden (${n}), under the table.`,
+  /** Shown from the Hidden list. */
+  shown: (name: string, group: string) => `${name} shown, back in ${group}.`,
+  /** The Hidden control under the last group. */
+  list: (n: number) => `Hidden (${n})`,
+  listTitle: 'Hidden',
+  listHint: 'Choose one to show it again.',
+  /** The name panel (mockups/hidden.html). */
+  nameButton: 'Rename, hide or edit',
+  nameHint: 'Enter saves, Escape cancels.',
+  editCategories: 'Edit categories…',
 } as const;
 
 /** The Now and Plan boxes as funding buttons (owner, 2 December 2026); the table is the month only (3 December). */
