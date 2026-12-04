@@ -21,6 +21,16 @@ export function visibleGroups(groups: BudgetGroup[]): BudgetGroup[] {
   }));
 }
 
+/** Whether a category is hidden, by itself or through the category holding it (the budget as the server sent it). */
+export function isHiddenIn(groups: BudgetGroup[], id: string): boolean {
+  for (const g of groups) for (const c of g.categories) {
+    if (c.id === id) return c.isHidden;
+    const item = c.items.find((i) => i.id === id);
+    if (item) return c.isHidden || item.isHidden;
+  }
+  return false;
+}
+
 /** One entry of the Hidden list: a hidden category (or line item) and the Available beside it, the server's figure. */
 export interface HiddenEntry { id: string; name: string; availableCents: Cents }
 /** Hidden entries under the name of the group each came from; a shown category's hidden line items under its name. */

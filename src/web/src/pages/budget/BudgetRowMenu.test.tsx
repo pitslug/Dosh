@@ -785,6 +785,27 @@ describe('Hidden, under the table', () => {
     expect(screen.queryByRole('button', { name: /^Hidden \(/ })).toBeNull();
   });
 
+  it('an open move box closes when its category is hidden elsewhere and the page reads again', async () => {
+    const qc = open();
+    fireEvent.contextMenu(await rowOf('Fuel'), { clientX: 10, clientY: 10 });
+    fireEvent.keyDown(document.activeElement as Element, { key: 'M' });
+    expect(await screen.findByRole('dialog', { name: 'Move' })).toBeTruthy();
+    // Another tab hides Fuel; this page reads the month again.
+    await home().updateCategory('fuel', { isHidden: true });
+    await act(async () => { await qc.invalidateQueries({ queryKey: keys.budgetAll(FIXTURE_BUDGET_ID) }); });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Move' })).toBeNull());
+  });
+
+  it('an open move box on a line item closes when the category holding it is hidden elsewhere', async () => {
+    const qc = open();
+    fireEvent.contextMenu(await rowOf('Electricity'), { clientX: 10, clientY: 10 });
+    fireEvent.keyDown(document.activeElement as Element, { key: 'M' });
+    expect(await screen.findByRole('dialog', { name: /^(Move|Cover)$/ })).toBeTruthy();
+    await home().updateCategory('utilities', { isHidden: true });
+    await act(async () => { await qc.invalidateQueries({ queryKey: keys.budgetAll(FIXTURE_BUDGET_ID) }); });
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: /^(Move|Cover)$/ })).toBeNull());
+  });
+
   it('a hidden category is never offered in the move box', async () => {
     await home().updateCategory('household', { isHidden: true });
     open();

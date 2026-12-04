@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
 import type { BudgetCategory, BudgetMonth } from '../../api/types';
-import { findCategory } from '../../budget/logic';
+import { findCategory, isHiddenIn } from '../../budget/logic';
 import { monthName } from '../../dates';
 import { centsToEntry, formatMoney, parseAmountEntry } from '../../money';
 import { UNALLOCATED_SIDE, type MoveSide, type Mover } from './useMove';
@@ -97,7 +97,8 @@ export function MoveBox({ data, mover }: { data: BudgetMonth; mover: Mover }) {
   const { open } = mover;
   // Read from the figures on screen each render, so the box always shows the category as it now stands.
   const c = open ? findCategory(data.groups, open.categoryId) : undefined;
-  const gone = !!open && (!c || !mover.mayMove(c));
+  // `data` is the budget as sent: a category hidden meanwhile (another tab, any refresh) is gone, as if deleted.
+  const gone = !!open && (!c || isHiddenIn(data.groups, c.id) || !mover.mayMove(c));
   useEffect(() => { if (gone) mover.close(true); }, [gone, mover]);
   if (!open || !c || gone || !mover.target) return null;
   // Keyed by category, so another figure starts a fresh box.
