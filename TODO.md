@@ -5,7 +5,6 @@ Open items found during the build that were not fixed in the slice that found th
 - Shared API helpers (`ApiProblem`, `ApiErrorFilter`, `PatchBody`, `CentsText`) live in `src/Api/Accounts`; move them to `src/Api/Infrastructure`.
 - No endpoint deletes a category group. `src/Api/Categories`.
 - The rule "a plain row outside the budget takes no category" is written in six places: `TransactionRules.TakesNoCategory`, `TransactionShape.Check`, `TransactionWriter.CanClearAsync`, the SQL narrowing in `AccountAttention.Candidates`, `ImportPlanner.AddPlain`, and on the web `plainRowTakesNoCategory` and the fixtures. Give it one predicate the shape check, bulk clear and the planner all call (the SQL narrowing and the client can only mirror it). `src/Api/Transactions/TransactionRules.cs`.
-- Balancing rows on card and loan accounts created before `IsBalancing` existed are not marked, and uncategorised cleared rows from before the category rule can still be reconciled. Backfill by memo and account kind. `src/Api/Accounts/Reconciler.cs`.
 - A loan's `nextDue` is stored once and also sent back by the account window on every save, so the server has to work out whether it was really changed. Send it only when the owner edits it, or keep it only on the bill. `src/Api/Accounts/AccountService.cs`, `src/web/src/shell/AccountDialog.tsx`.
 - A loan's schedule is held twice (`LoanTerms.NextDue` and its repayment need). Let the need be the only holder. `src/Api/Scheduled`, `src/Api/Accounts/LoanTerms.cs`.
 - The funding options' Trim and Take back targets are worked out on the client by subtraction from figures on screen. Send each option's target allocation from the server. `src/web/src/budget/logic.ts`, `src/Api/Budget/BudgetMonthShaper.cs`.
@@ -38,9 +37,7 @@ Open items found during the build that were not fixed in the slice that found th
 
 - **"Takes no funding" lives in two places**: the sign guard in `PeriodFunding.Run` and `BufferNeed.Underfunded`. One predicate on `Need` that both read would be the deeper form.
 
-## Left after All accounts (screen side)
 
-- **The bulk bar offers no Unallocated** as a category to change ticked rows to.
 
 ## Left after the budget table became month only (owner, 3 December 2026)
 
@@ -104,7 +101,7 @@ Open items found during the build that were not fixed in the slice that found th
 
 ## Server leftovers (review of 3 December 2026, advisories)
 
-- **Fixture differences from the server**: the scheduled-item amount bound and the item-9 differences (a move to the place already held; `sortOrder` with a move) are not mirrored.
+- **Fixture differences from the server**: the item-9 differences (a move to the place already held; `sortOrder` with a move) are not mirrored.
 
 ## Web leftovers (review of 3 December 2026, advisories)
 
@@ -119,6 +116,5 @@ Open items found during the build that were not fixed in the slice that found th
 ## Server closing package (review of 4 December 2026, advisories)
 
 - **Each budget read classifies every entry twice** (`DataMonths` and `Calculate`) and builds `ToEngineInputs()` twice; correct, slower on large budgets.
-- **`FortnightlyNeedTests`' fund-period loop accepts 200 or 400**, failing only on a 500.
 
 
