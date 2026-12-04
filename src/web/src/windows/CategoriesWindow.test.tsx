@@ -788,7 +788,7 @@ describe('Hide in the window', () => {
     expect(await available('fuel')).toBe(holds + 1000);
   });
 
-  it('when the money changed and Fuel now holds nothing, the server’s words stay under the row and nothing is hidden', async () => {
+  it('when the money changed and Fuel now holds nothing, the question goes with its words as a toast, the focus on Hide, and nothing is hidden', async () => {
     const update = vi.spyOn(home(), 'updateCategory');
     const qc = await categories();
     fireEvent.click(win().getByRole('button', { name: 'Hide Fuel' }));
@@ -798,12 +798,13 @@ describe('Hide in the window', () => {
     const updates = updatesNow(qc);
     fireEvent.click(go, { detail: 1 });
     await refreshed(qc, updates);
-    expect(row('Fuel').getByRole('alert').textContent).toBe('The money in Fuel has changed. Look again before returning it.');
-    expect(win().getByRole('button', { name: 'Hide Fuel' })).toBeTruthy();
+    expect(document.getElementById('toast')?.textContent).toBe('The money in Fuel has changed. Look again before returning it.');
+    expect(row('Fuel').queryByRole('alert')).toBeNull();
+    expect(document.activeElement).toBe(win().getByRole('button', { name: 'Hide Fuel' }));
     expect(update).not.toHaveBeenCalled();
   });
 
-  it('when the money changed and Fuel is now overspent, the row says to cover it first, not to look again', async () => {
+  it('when the money changed and Fuel is now overspent, the question says to cover it first beside the server’s words, offering no Return', async () => {
     const update = vi.spyOn(home(), 'updateCategory');
     const qc = await categories();
     fireEvent.click(win().getByRole('button', { name: 'Hide Fuel' }));
@@ -814,7 +815,11 @@ describe('Hide in the window', () => {
     fireEvent.click(go, { detail: 1 });
     // It stays once the window has finished: nothing arriving after it puts the server's words back over it.
     await refreshed(qc, updates);
-    expect(row('Fuel').getByRole('alert').textContent).toBe('Fuel is overspent by $10.00. Cover it first.');
+    expect(row('Fuel').getByText('Fuel is overspent by $10.00. Cover it first.')).toBeTruthy();
+    expect(row('Fuel').getByText('The money in Fuel has changed. Look again before returning it.')).toBeTruthy();
+    expect(row('Fuel').queryByRole('button', { name: 'Return and hide' })).toBeNull();
+    // The Return button it had is gone: the focus is on what is left of the question.
+    expect(document.activeElement).toBe(row('Fuel').getByRole('button', { name: 'Cancel' }));
     expect(update).not.toHaveBeenCalled();
   });
 
@@ -956,15 +961,174 @@ describe('Hide in the window', () => {
     expect(update).not.toHaveBeenCalled();
   });
 
-  it('a refused move hides nothing and shows the server’s words under the row', async () => {
+  it('a refused move hides nothing and shows the server’s words in the question, which stays', async () => {
     vi.spyOn(home(), 'moveMoney').mockRejectedValue(new ApiError(409, 'Someone else changed this month. Try again.'));
     const update = vi.spyOn(home(), 'updateCategory');
     await categories();
     fireEvent.click(win().getByRole('button', { name: 'Hide Fuel' }));
     fireEvent.click(await row('Fuel').findByRole('button', { name: 'Return and hide' }), { detail: 1 });
-    await waitFor(() => expect(row('Fuel').getByRole('alert').textContent).toBe('Someone else changed this month. Try again.'));
+    expect(await row('Fuel').findByText('Someone else changed this month. Try again.')).toBeTruthy();
     expect(update).not.toHaveBeenCalled();
-    expect(win().getByRole('button', { name: 'Hide Fuel' })).toBeTruthy();
+    expect(row('Fuel').getByRole('button', { name: 'Return and hide' }).getAttribute('aria-disabled')).toBeNull();
+  });
+
+  /** Holds the next move until `release`, then lets it through to the invented server (or refuses it with `refuse`). */
+  function holdMove(refuse?: Error) {
+    const h = home();
+    const original = h.moveMoney.bind(h);
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => { release = r; });
+    const move = vi.spyOn(h, 'moveMoney').mockImplementationOnce(async (...args) => {
+      await held;
+      if (refuse) throw refuse;
+      return original(...args);
+    });
+    return { move, release: () => release() };
+  }
+
+  it('once Return and hide is sent it completes: Cancel and Escape wait, and when the move lands the row is hidden and no question claims the money', async () => {
+    const holds = await available('fuel');
+    const { move, release } = holdMove();
+    const update = vi.spyOn(home(), 'updateCategory');
+    await categories();
+    fireEvent.click(win().getByRole('button', { name: 'Hide Fuel' }));
+    const go = await row('Fuel').findByRole('button', { name: 'Return and hide' });
+    fireEvent.click(go, { detail: 1 });
+    try {
+      await waitFor(() => expect(move).toHaveBeenCalledTimes(1));
+      await waitFor(() => expect(go.getAttribute('aria-disabled')).toBe('true'));
+      const cancel = row('Fuel').getByRole('button', { name: 'Cancel' });
+      expect(cancel.getAttribute('aria-disabled')).toBe('true');
+      fireEvent.click(cancel);
+      expect(fireEvent.keyDown(go, { key: 'Escape' })).toBe(false);
+      expect(screen.getByRole('dialog', { name: 'Categories' })).toBeTruthy();
+      expect(row('Fuel').getByText(`Fuel holds ${formatMoney(holds)}. Return it to Unallocated and hide it?`)).toBeTruthy();
+    } finally {
+      release();
+    }
+    await waitFor(() => expect(update).toHaveBeenCalledWith('fuel', { isHidden: true }));
+    expect(await win().findByRole('button', { name: 'Show Fuel' })).toBeTruthy();
+    expect(screen.getByRole('dialog', { name: 'Categories' }).textContent).not.toContain(`holds ${formatMoney(holds)}`);
+    expect(win().queryByRole('button', { name: 'Return and hide' })).toBeNull();
+    expect(move).toHaveBeenCalledTimes(1);
+  });
+
+  it('a move that lands closes the row’s question even when the row still holds money after it', async () => {
+    const holds = await available('fuel');
+    laterMonthNeeds('fuel', 5000);
+    const update = vi.spyOn(home(), 'updateCategory');
+    const qc = await categories();
+    fireEvent.click(win().getByRole('button', { name: 'Hide Fuel' }));
+    fireEvent.click(await row('Fuel').findByRole('button', { name: 'Return and hide' }), { detail: 1 });
+    await waitFor(() => expect(update).toHaveBeenCalledWith('fuel', { isHidden: true }));
+    expect(await win().findByRole('button', { name: 'Show Fuel' })).toBeTruthy();
+    await waitFor(() => expect(qc.isFetching()).toBe(0));
+    // Fuel still holds what could not be returned, and nothing asks about it.
+    expect(await available('fuel')).toBe(holds - 5000);
+    expect(win().queryByRole('button', { name: 'Return and hide' })).toBeNull();
+    expect(row('Fuel').queryByRole('alert')).toBeNull();
+  });
+
+  it('Hide does nothing on a row whose Return and hide is still on its way', async () => {
+    const { move, release } = holdMove();
+    const update = vi.spyOn(home(), 'updateCategory');
+    const read = vi.spyOn(home(), 'getBudget');
+    await categories();
+    fireEvent.click(win().getByRole('button', { name: 'Hide Fuel' }));
+    fireEvent.click(await row('Fuel').findByRole('button', { name: 'Return and hide' }), { detail: 1 });
+    try {
+      await waitFor(() => expect(move).toHaveBeenCalledTimes(1));
+      // Another row's question takes the window's one question, so Fuel's Hide is back on screen.
+      fireEvent.click(win().getByRole('button', { name: 'Hide Household' }));
+      const goB = await row('Household').findByRole('button', { name: 'Return and hide' });
+      const reads = read.mock.calls.length;
+      fireEvent.click(win().getByRole('button', { name: 'Hide Fuel' }));
+      expect(read.mock.calls.length).toBe(reads);
+      expect(row('Household').getByRole('button', { name: 'Return and hide' })).toBe(goB);
+    } finally {
+      release();
+    }
+    await waitFor(() => expect(update).toHaveBeenCalledWith('fuel', { isHidden: true }));
+    expect(await win().findByRole('button', { name: 'Show Fuel' })).toBeTruthy();
+    expect(row('Household').getByRole('button', { name: 'Return and hide' })).toBeTruthy();
+    expect(move).toHaveBeenCalledTimes(1);
+  });
+
+  it('a read for an earlier press of Hide that lands late never opens a question over a newer one', async () => {
+    const h = home();
+    const original = h.getBudget.bind(h);
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => { release = r; });
+    const qc = await categories();
+    await waitFor(() => expect(qc.isFetching()).toBe(0));
+    // Fuel's press reads (held); Household's press reads after it and answers first.
+    vi.spyOn(h, 'getBudget').mockImplementationOnce(async (...args) => { const answer = await original(...args); await held; return answer; });
+    fireEvent.click(win().getByRole('button', { name: 'Hide Fuel' }));
+    try {
+      fireEvent.click(win().getByRole('button', { name: 'Hide Household' }));
+      const goB = await row('Household').findByRole('button', { name: 'Return and hide' });
+      await waitFor(() => expect(document.activeElement).toBe(goB));
+    } finally {
+      release();
+    }
+    await waitFor(() => expect(qc.isFetching()).toBe(0));
+    expect(row('Fuel').queryByRole('button', { name: 'Return and hide' })).toBeNull();
+    expect(document.activeElement).toBe(row('Household').getByRole('button', { name: 'Return and hide' }));
+  });
+
+  for (const [what, refusal, words] of [
+    ['a refusal', new ApiError(409, 'Someone else changed this month. Try again.'), 'Someone else changed this month. Try again.'],
+    ['return_changed', new ApiError(409, 'The money in Fuel has changed. Look again before returning it.', null, 'return_changed'), 'The money in Fuel has changed. Look again before returning it.'],
+  ] as const) {
+    it(`${what} that lands after the window was closed by Done is a toast`, async () => {
+      const { release } = holdMove(refusal);
+      const update = vi.spyOn(home(), 'updateCategory');
+      await categories();
+      fireEvent.click(win().getByRole('button', { name: 'Hide Fuel' }));
+      fireEvent.click(await row('Fuel').findByRole('button', { name: 'Return and hide' }), { detail: 1 });
+      try {
+        fireEvent.click(win().getByRole('button', { name: 'Done' }));
+        await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Categories' })).toBeNull());
+      } finally {
+        release();
+      }
+      await waitFor(() => expect(document.getElementById('toast')?.textContent).toBe(words));
+      expect(update).not.toHaveBeenCalled();
+    });
+  }
+
+  it('a budget read begun before the window’s Return never lands as current: the move’s answer shows while the hide is on its way', async () => {
+    const h = home();
+    const qc = await categories();
+    fireEvent.click(win().getByRole('button', { name: 'Hide Fuel' }));
+    const go = await row('Fuel').findByRole('button', { name: 'Return and hide' });
+    await waitFor(() => expect(qc.isFetching()).toBe(0));
+    const key = keys.budget(FIXTURE_BUDGET_ID, thisMonth(), 'month', 'now');
+    const fuelNow = () => findCategory(must(qc.getQueryData<BudgetMonth>(key)).groups, 'fuel')?.figures.availableCents;
+    expect(fuelNow()).toBeGreaterThan(0);
+    // A read of the month begins before the Return (taking the server's answer then) and is held.
+    const read = h.getBudget.bind(h);
+    let releaseRead: () => void = () => undefined;
+    const heldRead = new Promise<void>((r) => { releaseRead = r; });
+    vi.spyOn(h, 'getBudget').mockImplementationOnce(async (...args) => { const answer = await read(...args); await heldRead; return answer; });
+    const update = h.updateCategory.bind(h);
+    let releaseHide: () => void = () => undefined;
+    const heldHide = new Promise<void>((r) => { releaseHide = r; });
+    vi.spyOn(h, 'updateCategory').mockImplementationOnce(async (...args) => { await heldHide; return update(...args); });
+    try {
+      act(() => { void qc.invalidateQueries({ queryKey: key }); });
+      await waitFor(() => expect(qc.isFetching()).toBeGreaterThan(0));
+      fireEvent.click(go, { detail: 1 });
+      // The move's answer (Fuel at zero) is what the cache holds while the hide is held.
+      await waitFor(() => expect(fuelNow()).toBe(0));
+      releaseRead();
+      await waitFor(() => expect(qc.isFetching()).toBe(0));
+      expect(fuelNow()).toBe(0);
+    } finally {
+      releaseRead();
+      releaseHide();
+    }
+    expect(await win().findByRole('button', { name: 'Show Fuel' })).toBeTruthy();
   });
 });
 

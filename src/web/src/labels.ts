@@ -245,6 +245,8 @@ export const HIDE_TEXT = {
   holdsPart: (name: string, amount: string, returnable: string) =>
     `${name} holds ${amount}, of which ${returnable} can be returned without overspending a later month. Return that and hide it?`,
   needed: (name: string, amount: string) => `${name} holds ${amount}, but returning any of it would overspend a later month, so none can be returned. It stays shown.`,
+  /** This month could not be read when Hide was pressed (every read was overtaken by another). */
+  notRead: 'Wait for this month to load, then try again.',
   /** The server's refusal code when the returnable figure changed since it was read (SPEC 4.6). */
   changedCode: 'return_changed',
   overspent: (name: string, amount: string) => `${name} is overspent by ${amount}. Cover it first.`,
