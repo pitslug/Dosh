@@ -64,6 +64,48 @@ public static partial class AppEvents
     [LoggerMessage(Level = LogLevel.Error, Message = "The sign-in settings version could not be stored in the database ({FailureType}); start-up stopped")]
     public static partial void SettingsVersionSeedFailed(ILogger logger, string failureType);
 
+    // The snapshot taken before a migration (docs/SPEC.md 6.2), written in the start-up category. A snapshot is named by its
+    // database name; never a connection string, user or password. A failure is named by its type and SQLSTATE code only.
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Database snapshot taken before migrating {Snapshot} {PendingMigrations} {Version} {LastMigration}")]
+    public static partial void SnapshotTaken(ILogger logger, string snapshot, int pendingMigrations, string version, string lastMigration);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Database snapshot reused before migrating {Snapshot} {PendingMigrations}")]
+    public static partial void SnapshotReused(ILogger logger, string snapshot, int pendingMigrations);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "A database snapshot marked pending is more than a day old, so it is left as it is and a fresh one is taken {Snapshot}")]
+    public static partial void SnapshotPendingStale(ILogger logger, string snapshot);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Database snapshots marked good {Count}")]
+    public static partial void SnapshotsMarkedGood(ILogger logger, int count);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Database snapshots with no readable note are kept and never reused {Count}")]
+    public static partial void SnapshotsUnknown(ILogger logger, int count);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Older database snapshots dropped {Count}")]
+    public static partial void SnapshotsPruned(ILogger logger, int count);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Database snapshots could not be marked good or dropped {FailureType}")]
+    public static partial void SnapshotPruneFailed(ILogger logger, string failureType);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "DB_SNAPSHOT is off, so the migrations run with no snapshot of the database {PendingMigrations}")]
+    public static partial void SnapshotSkippedBySetting(ILogger logger, int pendingMigrations);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "A snapshot left without its note could not be dropped {Snapshot} {FailureType}")]
+    public static partial void SnapshotNotDropped(ILogger logger, string snapshot, string failureType);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "DB_SNAPSHOT must be on or off; start-up stopped")]
+    public static partial void SnapshotSettingInvalid(ILogger logger);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "DB_NAME contains a double quote or a NUL character, so no snapshot can be named for it; start-up stopped. Rename the database, or set DB_SNAPSHOT=off to skip the snapshot for this start.")]
+    public static partial void SnapshotNameUnusable(ILogger logger);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "The snapshot note cannot be written: the app version or a migration id holds a backslash, a ';' or an '='; start-up stopped. Set DB_SNAPSHOT=off to skip the snapshot for this start.")]
+    public static partial void SnapshotNoteUnwritable(ILogger logger);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "No snapshot of the database could be taken before migrating, so start-up stopped and nothing was migrated {FailureType} {SqlState}. Another program may be connected to the database (DB_NAME), or the user (DB_USER) may lack the right to create databases (CREATEDB). Set DB_SNAPSHOT=off to skip the snapshot for this start.")]
+    public static partial void SnapshotFailed(ILogger logger, string failureType, string? sqlState);
+
     // People and who may see which budget.
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Person created {UserId} {Admin} {By}")]
