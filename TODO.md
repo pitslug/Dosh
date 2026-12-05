@@ -37,7 +37,6 @@ Open items found during the build that were not fixed in the slice that found th
 
 ## Bulk category change on past rows (owner, 3 December 2026: not critical)
 
-- Moving past months' transactions to another category leaves their allocations behind. Owner, 5 December 2026: when a category change touches any row dated before this month (one row included), ask "Move the allocations too?"; Yes moves, per past month, an amount equal to the spending moved, so every month's Available and Unallocated stay as they were.
 
 
 
