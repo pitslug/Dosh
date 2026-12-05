@@ -42,6 +42,8 @@ export interface SaveOnBlur<K extends string> {
   markRefused: (key: K, value: string) => void;
   /** Forgets the name last refused for `key`: its box is opened afresh. */
   forget: (key: K) => void;
+  /** Drops a leave or Enter queued for `key` (a press of a box that has gone, which a box opened afresh must not inherit). */
+  dropQueued: (key: K) => void;
 }
 
 interface Slot { sending: boolean; leaveQueued: boolean; work: (() => void) | null; refused: string | null }
@@ -139,5 +141,6 @@ export function useSaveOnBlur<K extends string, A = unknown>(rules: SaveOnBlurRu
     waiting: (key) => { const s = slot(key); return s.leaveQueued || s.work !== null; },
     markRefused: (key, value) => { slot(key).refused = value; },
     forget: (key) => { slot(key).refused = null; },
+    dropQueued: (key) => { const s = slot(key); if (s.leaveQueued) { s.leaveQueued = false; redraw(); } },
   };
 }

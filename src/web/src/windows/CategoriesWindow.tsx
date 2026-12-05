@@ -226,7 +226,7 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
       const r = boxFor(id);
       if (!r || tidy(r.draft) === name) closeBox(id, !left);
       else if (r.edited) changeBox(id, (x) => ({ ...x, name }));
-      else if (parked.current.has(id)) parked.current.delete(id);
+      else if (parked.current.get(id) === r) parked.current.delete(id);
       // Opened again before this answer, from data that still showed the old name: it now shows the saved one.
       else changeBox(id, (x) => ({ ...x, name, draft: name }));
       toast(`Renamed to ${name}`);
@@ -253,7 +253,13 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
       void renames.leave(was.id);
     }
     renames.forget(id);
-    setRenaming({ id, draft: name, group, name, edited: false });
+    // The same row's box moved off while its save is on its way opens again as it was, its queued leave still its own;
+    // otherwise the box opens afresh and takes no press queued by a box that has gone (closed by Escape).
+    const moved = parked.current.get(id);
+    if (moved) parked.current.delete(id); else renames.dropQueued(id);
+    const next = moved ?? { id, draft: name, group, name, edited: false };
+    renamingRef.current = next;
+    setRenaming(next);
     setErr(null);
     setConfirm(null);
     focusLater('#cw-rename', true);

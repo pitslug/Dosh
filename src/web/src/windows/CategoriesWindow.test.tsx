@@ -310,6 +310,42 @@ describe('a rename box left while its save is on its way (one save-on-blur rule 
     } finally { hold.releaseAll(); }
   });
 
+  it('a moved-off box reopened before its answer opens with what was typed in it, and its queued leave still sends that', async () => {
+    const hold = holdFirstRename();
+    try {
+      await categories(FIXTURE_SECOND_BUDGET_ID, 'Day to day');
+      const box = renameTo('Hobbies', 'Crafts');
+      await waitFor(() => expect(hold.update).toHaveBeenCalledTimes(1));
+      fireEvent.change(box, { target: { value: 'Crafty' } });
+      fireEvent.blur(box);
+      fireEvent.click(win().getByRole('button', { name: 'Rename Storage unit' }));
+      fireEvent.click(win().getByRole('button', { name: 'Rename Hobbies' }));
+      expect((win().getByRole('textbox', { name: 'New name for Hobbies' }) as HTMLInputElement).value).toBe('Crafty');
+      await hold.release();
+      await waitFor(() => expect(hold.update).toHaveBeenCalledTimes(2));
+      expect(hold.update).toHaveBeenLastCalledWith('tr-hobbies', { name: 'Crafty' });
+      expect(await win().findByText('Crafty')).toBeTruthy();
+    } finally { hold.releaseAll(); }
+  });
+
+  it('a box reopened after Escape takes no queued press of the box it replaced', async () => {
+    const hold = holdFirstRename();
+    try {
+      await categories(FIXTURE_SECOND_BUDGET_ID, 'Day to day');
+      const box = renameTo('Hobbies', 'Crafts');
+      await waitFor(() => expect(hold.update).toHaveBeenCalledTimes(1));
+      fireEvent.change(box, { target: { value: 'Craftsy' } });
+      fireEvent.keyDown(box, { key: 'Enter' });
+      fireEvent.keyDown(box, { key: 'Escape' });
+      fireEvent.click(win().getByRole('button', { name: 'Rename Hobbies' }));
+      await hold.release();
+      await waitFor(() => expect(document.getElementById('toast')?.textContent).toBe('Renamed to Crafts'));
+      // The reopened box stays open, holding the saved name, and nothing more was sent.
+      expect((win().getByRole('textbox', { name: /^New name for/ }) as HTMLInputElement).value).toBe('Crafts');
+      expect(hold.update).toHaveBeenCalledTimes(1);
+    } finally { hold.releaseAll(); }
+  });
+
   it('puts the focus on Rename when a queued Enter’s save closes the box that had it', async () => {
     const hold = holdFirstRename();
     try {
