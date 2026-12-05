@@ -74,6 +74,37 @@ describe('the fixture one-off need', () => {
     const h = fresh().forBudget(FIXTURE_BUDGET_ID);
     await h.setNeed('homeloan', { kind: 'none' });
     await h.setNeed('streaming', { ...oneOff(), amountCents: 2299 });
-    expect((await h.previewMergeCategory('streaming', 'homeloan')).need).toBe('targetTakesNone');
+    expect((await h.previewMergeCategory('streaming', 'homeloan')).need).toBe('targetTakesNoOneOff');
+  });
+
+  it('plans ceiling(amount / cycle months) a month inside the cycle and nothing outside it, as the server', async () => {
+    const h = fresh().forBudget(FIXTURE_BUDGET_ID);
+    await h.setNeed('rego', oneOff({ saveFrom: '2026-12' }));
+    const leaf = async (month: string) => (await h.getBudget(month, 'month', 'now')).groups.flatMap((g) => g.categories.flatMap((c) => [c, ...c.items])).find((c) => c.id === 'rego');
+    // 1,200.00 over December to June, seven months: 171.43 a month.
+    const december = await leaf('2026-12');
+    expect(december?.figures.planCents).toBe(17143);
+    expect(december?.funding?.planFundCents).toBe(17143);
+    await h.setNeed('rego', oneOff({ nextDue: '2027-06-15', saveFrom: '2027-03' }));
+    expect((await leaf('2026-12'))?.figures.planCents).toBe(0);
+  });
+
+  it('refuses a new or changed save-from month before this month, and the read gives this month as the default', async () => {
+    const h = fresh().forBudget(FIXTURE_BUDGET_ID);
+    expect((await h.getNeed('rego')).saveFromDefault).toBe('2026-12');
+    await expect(h.setNeed('rego', oneOff({ saveFrom: '2026-11' })))
+      .rejects.toMatchObject({ status: 400, code: 'need_invalid', message: 'The month to save from must be this month or later.' });
+    const read = await h.setNeed('rego', oneOff({ saveFrom: '2026-12' }));
+    expect(read.byDate?.saveFrom).toBe('2026-12');
+    // The same date with an earlier month is a changed save-from month, and meets the rule too.
+    await expect(h.setNeed('rego', oneOff({ scheduledItemId: read.byDate?.scheduledItemId, saveFrom: '2026-10' })))
+      .rejects.toMatchObject({ status: 400, code: 'need_invalid', message: 'The month to save from must be this month or later.' });
+  });
+
+  it('refuses moving a one-off onto a loan repayment through the scheduled-items door', async () => {
+    const h = fresh().forBudget(FIXTURE_BUDGET_ID);
+    const read = await h.setNeed('rego', oneOff());
+    await expect(h.updateScheduledItem(read.byDate?.scheduledItemId ?? '', { categoryId: 'homeloan' }))
+      .rejects.toMatchObject({ status: 400, message: "A loan's repayment repeats, so it cannot be set up as a need that does not repeat." });
   });
 });

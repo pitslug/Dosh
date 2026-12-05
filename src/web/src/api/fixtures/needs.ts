@@ -75,6 +75,8 @@ export type FixtureBill = ScheduledItem & { saveFrom?: string | null };
 const saveFromOf = (b: ScheduledItem): string | null => (b.schedule.pattern === 'once' ? (b as FixtureBill).saveFrom ?? null : null);
 /** As ScheduledRules.SaveFromAfterDate. */
 const SAVE_FROM_AFTER_DATE = 'The month to save from must be no later than the month of the date.';
+/** As ScheduledRules.SaveFromBeforeThisMonth. */
+const SAVE_FROM_BEFORE_THIS_MONTH = 'The month to save from must be this month or later.';
 
 /** The window's own pattern: monthly on a day, every 1 to 120 months, no weekend rule, no offset. */
 function isMonths(b: ScheduledItem): boolean {
@@ -256,7 +258,8 @@ export function needEndpoints(store: NeedStore) {
     };
     const priority = store.priorityOf(id);
     // The fixtures store only words they know, so nothing reads as unreadable here.
-    const read = { revision: stamp(id), unreadable: false };
+    // Today's month by the server's clock: a new one-off's save-from month, and the earliest a new or changed one may be.
+    const read = { revision: stamp(id), unreadable: false, saveFromDefault: store.today.slice(0, 7) };
     if (amount) return { kind: amount.kind, amountCents: amount.amountCents, mode: amount.mode, priority, byDate: null, loan, ...hold, ...read };
     if (!bill) return { kind: 'none', amountCents: 0, mode: 'topUp', priority, byDate: null, loan, ...hold, ...read };
     return { kind: 'byDate', amountCents: bill.amountCents, mode: bill.mode ?? 'topUp', priority, byDate: byDateView(bill, store.today), loan, ...hold, ...read };
@@ -345,17 +348,20 @@ export function needEndpoints(store: NeedStore) {
         secondDayOfMonth: null, nth: null, weekday: null, offsetDays: 0, weekendRule: 'none',
       };
       bill.startDate = wanted.nextDue;
-      // Every writer of the pattern clears a one-off's save-from month when the pattern is not a one-off (ScheduleMapping.Apply).
-      delete (bill as FixtureBill).saveFrom;
       rebuilt = true;
     }
     if (wanted.repeat === 'once') {
       // As CategoryNeedService.SetOnce: the same date as a stored one-off is the echo (only the save-from month is set, a date
       // that has passed included); any other date must be today or later and rebuilds a one-off on it.
       const fb = bill as FixtureBill;
-      if (stored && stored.schedule.pattern === 'once' && stored.schedule.anchor === wanted.nextDue) fb.saveFrom = wanted.saveFrom;
-      else {
+      // A new or changed save-from month is this month or later; a stored one-off keeps the month it has.
+      const early = (wanted.saveFrom ?? '') < store.today.slice(0, 7);
+      if (stored && stored.schedule.pattern === 'once' && stored.schedule.anchor === wanted.nextDue) {
+        if (early && (stored as FixtureBill).saveFrom !== wanted.saveFrom) throw invalid(SAVE_FROM_BEFORE_THIS_MONTH);
+        fb.saveFrom = wanted.saveFrom;
+      } else {
         if (wanted.nextDue < store.today) throw invalid('The date must be today or later: a need that does not repeat cannot be set up for a day that has passed.');
+        if (early) throw invalid(SAVE_FROM_BEFORE_THIS_MONTH);
         dropsWeekendRule = !!stored && (bill.schedule.weekendRule ?? 'none') !== 'none';
         dropsDaysAfter = !!stored && (bill.schedule.offsetDays ?? 0) !== 0;
         bill.schedule = { pattern: 'once', anchor: wanted.nextDue, everyN: null, dayOfMonth: null, secondDayOfMonth: null, nth: null, weekday: null, offsetDays: 0, weekendRule: 'none' };

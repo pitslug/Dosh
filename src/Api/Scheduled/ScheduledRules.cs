@@ -36,6 +36,16 @@ public static class ScheduledRules
     public const string SaveFromAfterDate = "The month to save from must be no later than the month of the date.";
 
     /// <summary>
+    /// The refusal of a new or changed save-from month before today's (coordinator, 6 December 2026): money allocated, and maybe
+    /// spent, before today's month would count towards it, so a year-back month could read Needed 0.00. A stored one-off keeps
+    /// the month it has (CategoryNeedService.SetOnce).
+    /// </summary>
+    public const string OneOffTakesNoRule = "A need by a date that does not repeat falls on its date, with no days before or after and no weekend rule.";
+
+    /// <summary>The words for a new or changed save-from month before today's.</summary>
+    public const string SaveFromBeforeThisMonth = "The month to save from must be this month or later.";
+
+    /// <summary>
     /// The one shape rule of a need by a date that does not repeat (docs/SPEC.md 4.9), asked by every write that can store one
     /// (the scheduled-items door and the need write): a save-from month is set if and only if the pattern is a one-off; a
     /// one-off is a need by a date (never a pay), has its date and a start date equal to it, no offset and no weekend rule, a
@@ -49,8 +59,7 @@ public static class ScheduledRules
         if (item.Kind != ScheduledKind.Bill) return "A pay repeats, so it cannot be set up to happen once.";
         if (item.SaveFrom is not { } saveFrom) return "Choose the month to save from.";
         if (item.Anchor is not { } date || item.StartDate != date) return "A need by a date that does not repeat counts from its date: its start date is the date.";
-        if (item.OffsetDays != 0 || item.WeekendRule != WeekendRule.None)
-            return "A need by a date that does not repeat falls on its date, with no days before or after and no weekend rule.";
+        if (item.OffsetDays != 0 || item.WeekendRule != WeekendRule.None) return OneOffTakesNoRule;
         if (YearMonth.From(saveFrom) > YearMonth.From(date)) return SaveFromAfterDate;
         if (item.CategoryId is Guid categoryId && await db.Set<Category>().FindAsync(categoryId) is { Kind: CategoryKind.LoanPayment })
             return "A loan's repayment repeats, so it cannot be set up as a need that does not repeat.";

@@ -267,7 +267,7 @@ export interface CategoryGroupSummary { id: Id; name: string; sortOrder: number;
  */
 export interface MergeView {
   sourceId: Id; intoId: Id; transactionCount: number; reconciledCount: number; allocationMonths: number;
-  need: 'none' | 'moves' | 'targetKeepsOwn' | 'targetTakesNone';
+  need: 'none' | 'moves' | 'targetKeepsOwn' | 'targetTakesNone' | 'targetTakesNoOneOff';
 }
 /** `expectedTransactions` and `expectedReconciled`: the preview's counts the person was asked about (`merge_changed` when no longer true). */
 export interface MergeRequest { intoId: Id; expectedTransactions?: number; expectedReconciled?: number }
@@ -319,6 +319,8 @@ export interface CategoryNeed {
   kind: NeedChoice; amountCents: Cents; mode: NeedMode; priority: Priority; byDate: NeedByDate | null; loan: NeedLoan;
   mayHold: boolean; mayHoldCode: 'buffer_takes_no_need' | 'need_on_card_payment' | 'need_on_parent' | null; mayHoldDetail: string | null;
   revision: string; unreadable: boolean;
+  /** Read only: today's month (yyyy-MM) by the server's clock, where a new one-off saves from and the earliest a new or changed save-from month may be. */
+  saveFromDefault: string;
 }
 /**
  * The need by a date in a write: `keep` echoes `scheduledItemId`. `dayOfMonth` left out means the stored day for an echo,

@@ -67,8 +67,10 @@ public sealed record NeedLoanView(bool IsRepayment, bool FollowsLoan, long? Repa
 /// the PUT echoes it.</param>
 /// <param name="Unreadable">Read only: true when what is stored for the category holds a word the app does not know
 /// (<see cref="StoredShapes"/>); the read then says <c>none</c> and setting the need again replaces it.</param>
+/// <param name="SaveFromDefault">Read only: today's month (yyyy-MM, by the server's clock), the month a new one-off saves from and
+/// the earliest a new or changed save-from month may be, so the window and the write agree on "this month".</param>
 public sealed record CategoryNeedView(NeedChoice Kind, long AmountCents, NeedMode Mode, CategoryPriority Priority, NeedByDateView? ByDate, NeedLoanView Loan,
-    bool MayHold, string? MayHoldCode, string? MayHoldDetail, string Revision, bool Unreadable);
+    bool MayHold, string? MayHoldCode, string? MayHoldDetail, string Revision, bool Unreadable, string? SaveFromDefault = null);
 
 public sealed record NeedPreviewSchedule(int EveryMonths, int DayOfMonth);
 
@@ -264,14 +266,18 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
     private Applied SetOnce(ScheduledItem bill, Wanted wanted)
     {
         var saveFrom = wanted.SaveFrom!.Value.First;
+        // A new or changed save-from month is this month or later; a stored one-off keeps the month it has.
+        var early = wanted.SaveFrom.Value < YearMonth.From(clock.Today());
         var readable = StoredShapes.IsReadable(bill);
         if (readable && bill.Pattern == SchedulePatternKind.Once && bill.Anchor == wanted.NextDue)
         {
+            if (early && bill.SaveFrom != saveFrom) throw Invalid(ScheduledRules.SaveFromBeforeThisMonth);
             bill.SaveFrom = saveFrom;
             return new Applied(bill, false, false, false);
         }
         if (wanted.NextDue < clock.Today())
             throw Invalid("The date must be today or later: a need that does not repeat cannot be set up for a day that has passed.");
+        if (early) throw Invalid(ScheduledRules.SaveFromBeforeThisMonth);
         var dropsRule = readable && bill.WeekendRule != WeekendRule.None;
         var dropsOffset = readable && bill.OffsetDays != 0;
         ScheduleMapping.Apply(bill, new ScheduleDto(SchedulePatternKind.Once, wanted.NextDue, null, null, null, null, null, 0, WeekendRule.None));
@@ -356,7 +362,10 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
         return new Wanted(kind, amount, mode, input.Priority, byDate, repeat, nextDue, everyMonths, day, active);
     }
 
-    private async Task<CategoryNeedView> ViewAsync(Category category, Need? row, ScheduledItem? bill, bool unreadable)
+    private async Task<CategoryNeedView> ViewAsync(Category category, Need? row, ScheduledItem? bill, bool unreadable) =>
+        (await NeedViewAsync(category, row, bill, unreadable)) with { SaveFromDefault = YearMonth.From(clock.Today()).ToString() };
+
+    private async Task<CategoryNeedView> NeedViewAsync(Category category, Need? row, ScheduledItem? bill, bool unreadable)
     {
         var revision = NeedStamp.Of(row, bill, category.Priority);
         var refusal = await OneNeed.WhyCannotTakeAsync(db, category);
@@ -410,7 +419,7 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
         var rule = bill.WeekendRule == WeekendRule.None ? (WeekendRule?)null : bill.WeekendRule;
         // A one-off reads its date, passed or not, and its save-from month.
         if (bill.Pattern == SchedulePatternKind.Once)
-            return new NeedByDateView(bill.Id, bill.StartDate, NeedRepeat.Once, null, null, bill.IsActive, new NeedStoredRepeat(true, null, null, 0), ended, bill.StartDate,
+            return new NeedByDateView(bill.Id, bill.Anchor!.Value, NeedRepeat.Once, null, null, bill.IsActive, new NeedStoredRepeat(true, null, null, 0), ended, bill.Anchor.Value,
                 MonthText(bill.SaveFrom));
         if (IsMonths(bill))
             return new NeedByDateView(bill.Id, nextDue, NeedRepeat.Months, bill.EveryN, bill.DayOfMonth, bill.IsActive, new NeedStoredRepeat(true, null, null, 0), ended, baseDue);

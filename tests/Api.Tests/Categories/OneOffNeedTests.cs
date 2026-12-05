@@ -36,6 +36,17 @@ public class OneOffNeedTests
         return node.ToJsonString();
     }
 
+    /// <summary>A one-off stored straight in, as one set up before today's month would be (the write now refuses an earlier month).</summary>
+    private static Task<Guid> StoreOnce(FixedDateApp app, Guid categoryId, DateOnly date, DateOnly saveFrom, long amountCents = 120_000) =>
+        CategoryNeedTests.StoreBill(app, categoryId, b =>
+        {
+            b.AmountCents = amountCents;
+            b.Pattern = SchedulePatternKind.Once;
+            b.Anchor = date;
+            b.StartDate = date;
+            b.SaveFrom = saveFrom;
+        });
+
     private static async Task<(FixedDateApp App, Guid Category)> HolidayAsync(string today = Today)
     {
         var app = new FixedDateApp(today);
@@ -84,9 +95,17 @@ public class OneOffNeedTests
     [Fact]
     public async Task Set_up_in_March_saving_from_January_with_nothing_allocated_March_asks_300()
     {
+        // Stored straight in: since 6 December 2026 the write refuses a save-from month before today's (A_new_or_changed_...).
         var (app, holiday) = await HolidayAsync("2027-03-04");
         using var _ = app;
-        await app.Api.Ok(Put(app, holiday, Once("2027-06-15", "2027-01")));
+        await CategoryNeedTests.StoreBill(app, holiday, b =>
+        {
+            b.AmountCents = 120_000;
+            b.Pattern = SchedulePatternKind.Once;
+            b.Anchor = new DateOnly(2027, 6, 15);
+            b.StartDate = new DateOnly(2027, 6, 15);
+            b.SaveFrom = new DateOnly(2027, 1, 1);
+        });
         var march = await app.Month("2027-03");
         Assert.Equal((30_000L, 20_000L), (march.Figures(holiday).Cents("monthNeededCents"), march.Figures(holiday).Cents("planCents")));
         Assert.Equal(4, march.CategoryIn(holiday).GetProperty("bill").GetProperty("monthsLeft").GetInt32());
@@ -197,6 +216,48 @@ public class OneOffNeedTests
     }
 
     [Fact]
+    public async Task A_new_or_changed_one_off_may_not_save_from_a_month_before_todays_but_a_stored_one_keeps_its_month()
+    {
+        const string words = "The month to save from must be this month or later.";
+        var (app, holiday) = await HolidayAsync("2027-04-02");
+        using var _ = app;
+        Assert.Equal(words, await UndoApp.Refused(await Put(app, holiday, Once("2027-06-15", "2027-03")), HttpStatusCode.BadRequest, "need_invalid"));
+        Assert.Empty(await CategoryNeedTests.BillsAsync(app, holiday));
+        await app.Api.Ok(Put(app, holiday, Once("2027-06-15", "2027-04")));
+
+        // Stored before the rule, saving from January: it reads and echoes as it is, and a changed amount keeps its month.
+        var old = await app.Category(BudgetKit.Name("Old one-off"));
+        await CategoryNeedTests.StoreBill(app, old, b =>
+        {
+            b.Pattern = SchedulePatternKind.Once;
+            b.Anchor = new DateOnly(2027, 6, 15);
+            b.StartDate = new DateOnly(2027, 6, 15);
+            b.SaveFrom = new DateOnly(2027, 1, 1);
+        });
+        var read = await Read(app, old);
+        await app.Api.Ok(Send(app, old, Edited(read, n => n["amountCents"] = 5_000)));
+        Assert.Equal(new DateOnly(2027, 1, 1), Assert.Single(await CategoryNeedTests.BillsAsync(app, old)).SaveFrom);
+        // A new date, or a different month before today's, is a change and meets the rule.
+        read = await Read(app, old);
+        Assert.Equal(words, await UndoApp.Refused(await Send(app, old, Edited(read, n => n["byDate"]!["nextDue"] = "2027-07-15")),
+            HttpStatusCode.BadRequest, "need_invalid"));
+        Assert.Equal(words, await UndoApp.Refused(await Send(app, old, Edited(read, n => n["byDate"]!["saveFrom"] = "2027-02")),
+            HttpStatusCode.BadRequest, "need_invalid"));
+        Assert.Equal(new DateOnly(2027, 1, 1), Assert.Single(await CategoryNeedTests.BillsAsync(app, old)).SaveFrom);
+    }
+
+    [Fact]
+    public async Task The_read_gives_todays_month_as_the_save_from_default_whatever_the_need()
+    {
+        var (app, holiday) = await HolidayAsync("2027-04-02");
+        using var _ = app;
+        Assert.Equal("2027-04", (await Read(app, holiday)).Str("saveFromDefault"));
+        await app.Api.Ok(Put(app, holiday, Once("2027-06-15", "2027-05")));
+        var read = await Read(app, holiday);
+        Assert.Equal(("2027-04", "2027-05"), (read.Str("saveFromDefault"), read.GetProperty("byDate").Str("saveFrom")));
+    }
+
+    [Fact]
     public async Task A_loans_repayment_never_becomes_a_one_off()
     {
         using var app = new FixedDateApp(Today);
@@ -237,6 +298,10 @@ public class OneOffNeedTests
         Assert.Equal(["2027-06-15"], dates.GetProperty("dates").EnumerateArray().Select(d => d.GetString()));
         var none = await app.Api.Ok(app.Api.Post("/api/scheduled-items/preview", new { startDate = "2027-06-16", schedule = new { pattern = "once", anchor = "2027-06-15" } }));
         Assert.Empty(none.GetProperty("dates").EnumerateArray());
+        // A one-off takes no offset or weekend rule, here as in the shape rule.
+        var bent = await app.Api.Post("/api/scheduled-items/preview", new { startDate = "2027-06-15", schedule = new { pattern = "once", anchor = "2027-06-15", offsetDays = 2 } });
+        Assert.Equal(HttpStatusCode.BadRequest, bent.StatusCode);
+        Assert.Contains("no days before or after and no weekend rule", await bent.Content.ReadAsStringAsync());
     }
 
     // ---- The scheduled-items door ----
@@ -303,6 +368,26 @@ public class OneOffNeedTests
             b.SaveFrom = new DateOnly(2026, 11, 1);
         });
 
+        var shapes = new (string Name, Action<ScheduledItem> Break)[]
+        {
+            ("Offset", b => b.OffsetDays = 2),
+            ("Weekend", b => b.WeekendRule = WeekendRule.NextWeekday),
+            ("Started", b => b.StartDate = new DateOnly(2027, 6, 1)),
+        };
+        foreach (var (name, breakIt) in shapes)
+        {
+            var bent = await app.Category(BudgetKit.Name(name));
+            await CategoryNeedTests.StoreBill(app, bent, b =>
+            {
+                b.Pattern = SchedulePatternKind.Once;
+                b.Anchor = new DateOnly(2027, 6, 15);
+                b.StartDate = new DateOnly(2027, 6, 15);
+                b.SaveFrom = new DateOnly(2027, 1, 1);
+                breakIt(b);
+            });
+            Assert.True((await Read(app, bent)).GetProperty("unreadable").GetBoolean(), name);
+        }
+
         Assert.True((await Read(app, broken)).GetProperty("unreadable").GetBoolean());
         Assert.True((await Read(app, odd)).GetProperty("unreadable").GetBoolean());
         var month = await app.Month("2027-01");
@@ -320,7 +405,7 @@ public class OneOffNeedTests
     {
         var (app, holiday) = await HolidayAsync("2027-06-10");
         using var _ = app;
-        await app.Api.Ok(Put(app, holiday, Once("2027-06-15", "2027-01")));
+        await StoreOnce(app, holiday, new DateOnly(2027, 6, 15), new DateOnly(2027, 1, 1));
         foreach (var month in new[] { "2027-01", "2027-02", "2027-03", "2027-04", "2027-05", "2027-06" }) await app.Allocate(month, holiday, 20_000);
 
         var june = await app.Month("2027-06");
@@ -341,7 +426,7 @@ public class OneOffNeedTests
         // Wednesday 10 March 2027: 600.00 held towards 1,200.00 due Tuesday 15 June covers every week up to the one holding it.
         var (app, holiday) = await HolidayAsync("2027-03-10");
         using var _ = app;
-        await app.Api.Ok(Put(app, holiday, Once("2027-06-15", "2027-01")));
+        await StoreOnce(app, holiday, new DateOnly(2027, 6, 15), new DateOnly(2027, 1, 1));
         foreach (var month in new[] { "2027-01", "2027-02", "2027-03" }) await app.Allocate(month, holiday, 20_000);
         Assert.Equal(14, (await app.Month("2027-03")).Figures(holiday).GetProperty("fundedWeeks").GetInt32());
     }
@@ -360,7 +445,7 @@ public class OneOffNeedTests
         await app.Api.Ok(Put(app, repayment, new { kind = "none" }));
 
         var preview = await app.Api.Ok(app.Api.Post($"/api/categories/{holiday}/merge/preview", new { intoId = repayment }));
-        Assert.Equal("targetTakesNone", preview.Str("need"));
+        Assert.Equal("targetTakesNoOneOff", preview.Str("need"));
         await app.Api.Ok(app.Api.Post($"/api/categories/{holiday}/merge", new { intoId = repayment }));
         Assert.Empty(await CategoryNeedTests.BillsAsync(app, repayment));
     }

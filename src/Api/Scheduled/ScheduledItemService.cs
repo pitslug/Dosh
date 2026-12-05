@@ -46,8 +46,14 @@ public static class SchedulePreviewer
         var start = DateBounds.Check(input.StartDate ?? throw ApiProblem.BadInput("startDate is required."), "startDate");
         var item = new ScheduledItem { Name = "preview", StartDate = start };
         ScheduleMapping.Apply(item, input.Schedule);
-        // A one-off reads as one only with a save-from month (StoredShapes); its dates do not depend on which.
-        if (item.Pattern == SchedulePatternKind.Once && item.Anchor is { } date) item.SaveFrom = new DateOnly(date.Year, date.Month, 1);
+        // A one-off reads as one only in its whole shape (StoredShapes): its date as its start, a save-from month (its dates do not
+        // depend on which), no offset and no weekend rule. The dates are still counted from the start date sent.
+        if (item.Pattern == SchedulePatternKind.Once && item.Anchor is { } date)
+        {
+            if (item.OffsetDays != 0 || item.WeekendRule != Budgeting.Engine.Scheduling.WeekendRule.None) throw ApiProblem.BadInput(ScheduledRules.OneOffTakesNoRule);
+            item.StartDate = date;
+            item.SaveFrom = new DateOnly(date.Year, date.Month, 1);
+        }
         var count = Math.Clamp(input.Count ?? DefaultCount, 1, MaxCount);
         // Apply checked the schedule, so it reads.
         var schedule = ScheduleMapping.TryToEngine(item) ?? throw new InvalidOperationException("A schedule Apply accepted could not be read.");

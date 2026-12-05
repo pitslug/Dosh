@@ -33,15 +33,17 @@ export interface NeedFormValues {
 export const monthOf = (d: Date): string => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 
 /**
- * Save from's months (yyyy-MM): from a year before today's month to the date's month (two years ahead while the date
- * cannot be read), with the chosen month always among them. A month after the date's is the server's to refuse.
+ * Save from's months (yyyy-MM): from the read's `saveFromDefault` (today's month by the server's clock, the earliest a new or
+ * changed month may be) to the date's month (two years on while the date cannot be read), with the stored month and the chosen
+ * one always among them. Anything else, such as a month after the date's, is the server's to refuse.
  */
-export function saveFromMonths(today: Date, due: string | null, chosen: string): string[] {
+export function saveFromMonths(read: CategoryNeed, due: string | null, chosen: string): string[] {
   const out: string[] = [];
-  const last = due ? due.slice(0, 7) : monthOf(new Date(today.getFullYear() + 2, today.getMonth(), 1));
-  for (let d = new Date(today.getFullYear() - 1, today.getMonth(), 1); monthOf(d) <= last && out.length < 1200; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) out.push(monthOf(d));
-  if (!out.includes(chosen)) { out.push(chosen); out.sort(); }
-  return out;
+  const first = read.saveFromDefault, y = Number(first.slice(0, 4)), m = Number(first.slice(5, 7)) - 1;
+  const last = due ? due.slice(0, 7) : monthOf(new Date(y + 2, m, 1));
+  for (let d = new Date(y, m, 1); monthOf(d) <= last && out.length < 1200; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) out.push(monthOf(d));
+  for (const kept of [read.byDate?.saveFrom, chosen]) if (kept && !out.includes(kept)) out.push(kept);
+  return out.sort();
 }
 
 /** The Repeats choice the read opens on. */
@@ -67,8 +69,8 @@ export function initialValues(read: CategoryNeed, today: Date): NeedFormValues {
     due: numericDate(b ? (b.repeat === 'keep' ? b.baseDue : b.nextDue) : today),
     repeat,
     months: repeat === 'custom' && b?.everyMonths ? String(b.everyMonths) : '2',
-    // A one-off's own month; otherwise the current month.
-    saveFrom: b?.saveFrom ?? monthOf(today),
+    // A one-off's own month; otherwise today's month by the server's clock.
+    saveFrom: b?.saveFrom ?? read.saveFromDefault,
   };
 }
 

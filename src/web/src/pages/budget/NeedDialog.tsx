@@ -384,7 +384,7 @@ function NeedForm({ budgetId, category: c, read, onClose, onReread }: {
               <div className="field sm oneline">
                 <label htmlFor="nd-save-from">Save from</label>
                 <select id="nd-save-from" value={v.saveFrom} onChange={(e) => set('saveFrom', e.target.value)}>
-                  {saveFromMonths(today(), parseDateEntry(v.due, today()), v.saveFrom).map((m) => <option key={m} value={m}>{monthWords(m)}</option>)}
+                  {saveFromMonths(read, parseDateEntry(v.due, today()), v.saveFrom).map((m) => <option key={m} value={m}>{monthWords(m)}</option>)}
                 </select>
               </div>
             )}

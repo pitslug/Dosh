@@ -7,7 +7,7 @@ const today = new Date(2026, 11, 10);
 const loan = { isRepayment: false, followsLoan: false, repaymentCents: null, frequency: null, amountFollows: false, scheduleFollows: false };
 function readOf(byDate: Partial<NeedByDate>): CategoryNeed {
   return {
-    kind: 'byDate', amountCents: 6500, mode: 'topUp', priority: 'important', loan, mayHold: true, mayHoldCode: null, mayHoldDetail: null, revision: 'stamp-1', unreadable: false,
+    kind: 'byDate', amountCents: 6500, mode: 'topUp', priority: 'important', loan, mayHold: true, mayHoldCode: null, mayHoldDetail: null, revision: 'stamp-1', unreadable: false, saveFromDefault: '2026-12',
     byDate: {
       scheduledItemId: 'si-1', nextDue: '2027-01-09', baseDue: '2027-01-09', ended: false, repeat: 'months', everyMonths: 1, dayOfMonth: 9, isActive: true,
       stored: { offered: true, words: null, weekendRule: null, daysAfter: 0 }, saveFrom: null, ...byDate,
@@ -70,7 +70,9 @@ describe('the need window’s body', () => {
     expect(needBody(read, { ...initialValues(read, today), due: '20/06/2027' }, today)).toMatchObject({ byDate: { nextDue: '2027-06-20', repeat: 'once', saveFrom: '2027-01' } });
   });
 
-  it('starts a new one-off saving from the current month, and a changed repeat drops a stored weekend rule', () => {
+  it('starts a new one-off saving from the read’s month, never the client’s, and a changed repeat drops a stored weekend rule', () => {
+    expect(needBody({ ...readOf({}), saveFromDefault: '2027-02' }, { ...initialValues({ ...readOf({}), saveFromDefault: '2027-02' }, today), repeat: 'once' }, today))
+      .toMatchObject({ byDate: { saveFrom: '2027-02' } });
     const read = readOf({});
     expect(needBody(read, { ...initialValues(read, today), repeat: 'once' }, today))
       .toMatchObject({ byDate: { scheduledItemId: 'si-1', nextDue: '2027-01-09', repeat: 'once', saveFrom: '2026-12' } });
@@ -79,12 +81,11 @@ describe('the need window’s body', () => {
     expect(dropsStored(kept, needBody(kept, { ...initialValues(kept, today), repeat: 'once' }, today))).toEqual({ weekendRule: true, daysAfter: 0 });
   });
 
-  it('offers save-from months from a year back to the date’s month, with the chosen one always among them', () => {
-    const months = saveFromMonths(today, '2027-03-15', '2026-12');
-    expect(months[0]).toBe('2025-12');
-    expect(months[months.length - 1]).toBe('2027-03');
-    expect(months).toHaveLength(16);
-    expect(saveFromMonths(today, '2027-03-15', '2027-05').slice(-2)).toEqual(['2027-03', '2027-05']);
-    expect(saveFromMonths(today, '2027-03-15', '2020-01')[0]).toBe('2020-01');
+  it('offers save-from months from the read’s month to the date’s month, with the stored and chosen months always among them', () => {
+    const read = readOf({});
+    expect(saveFromMonths(read, '2027-03-15', '2026-12')).toEqual(['2026-12', '2027-01', '2027-02', '2027-03']);
+    expect(saveFromMonths(read, '2027-03-15', '2027-05').slice(-2)).toEqual(['2027-03', '2027-05']);
+    const stored = readOf({ repeat: 'once', nextDue: '2027-03-15', baseDue: '2027-03-15', everyMonths: null, dayOfMonth: null, saveFrom: '2026-09' });
+    expect(saveFromMonths(stored, '2027-03-15', '2027-01')).toEqual(['2026-09', '2026-12', '2027-01', '2027-02', '2027-03']);
   });
 });

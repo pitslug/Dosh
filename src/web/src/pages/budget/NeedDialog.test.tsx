@@ -172,6 +172,15 @@ describe('a need by a date that does not repeat', () => {
     expect(sent(save).byDate).not.toHaveProperty('everyMonths');
   });
 
+  it('starts Save from on the read’s month and offers no month before it', async () => {
+    const original = home().getNeed.bind(home());
+    vi.spyOn(home(), 'getNeed').mockImplementation(async (id) => ({ ...(await original(id)), saveFromDefault: '2027-02' }));
+    await open(await category('rego'));
+    fireEvent.change(select('Repeats'), { target: { value: 'once' } });
+    expect(select('Save from').value).toBe('2027-02');
+    expect(Array.from(select('Save from').options).map((o) => o.value)).toEqual(['2027-02', '2027-03', '2027-04', '2027-05']);
+  });
+
   it('opens a stored one-off as it is, and an unedited Save keeps it', async () => {
     await home().setNeed('rego', { kind: 'byDate', amountCents: 120000, mode: 'topUp', byDate: { repeat: 'once', nextDue: '2027-06-15', saveFrom: '2027-02' } });
     const read = await home().getNeed('rego');

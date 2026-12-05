@@ -34,6 +34,11 @@ public class SpareOnePassTests
         yield return ("quarterly set aside", new BillNeed(Cents(60_000), new Schedule(new MonthlyOnDay(10, 3, new YearMonth(2027, 1))), start, Today, NeedMode.SetAside));
         yield return ("fortnightly by date", new BillNeed(Cents(5_000), new Schedule(new EveryNWeeks(new DateOnly(2026, 11, 6), 2)), start, Today));
         yield return ("two-monthly from February", new BillNeed(Cents(24_000), new Schedule(new MonthlyOnDay(20, 2, new YearMonth(2026, 12))), new DateOnly(2027, 2, 1), Today));
+        // A need by a date that does not repeat: its cycle runs from its save-from month to its date's month.
+        yield return ("one-off top up", new BillNeed(Cents(90_000), new Schedule(new Once(new DateOnly(2027, 3, 15))), new DateOnly(2027, 3, 15), Today,
+            saveFrom: new YearMonth(2026, 12)));
+        yield return ("one-off set aside", new BillNeed(Cents(90_000), new Schedule(new Once(new DateOnly(2027, 2, 10))), new DateOnly(2027, 2, 10), Today,
+            NeedMode.SetAside, new YearMonth(2026, 11)));
         yield return ("buffer", new BufferNeed([new WeeklyNeed(Cents(2_500)), new FortnightlyNeed(Cents(12_000))]));
     }
 

@@ -18,9 +18,10 @@ public sealed record MergeCategoryInput(Guid? IntoId, int? ExpectedTransactions 
 
 /// <summary>
 /// What happens to the merged category's need: it has none; it moves to the target; or it is removed, because the target keeps
-/// its own, or because the target takes no need (a card's payment category, the flagged monthly buffer).
+/// its own, because the target takes no need (a card's payment category, the flagged monthly buffer), or because it is a
+/// need by a date that does not repeat and the target is a loan's repayment, which takes a need but never a one-off.
 /// </summary>
-public enum MergeNeed { None, Moves, TargetKeepsOwn, TargetTakesNone }
+public enum MergeNeed { None, Moves, TargetKeepsOwn, TargetTakesNone, TargetTakesNoOneOff }
 
 /// <summary>
 /// What a merge moves (or moved): <see cref="TransactionCount"/> transactions (a split counts once, however many of its lines
@@ -149,7 +150,8 @@ public sealed class CategoryMerge(AppDbContext db, TimeProvider clock)
         var targetHasNeed = await db.Set<Need>().AnyAsync(n => n.CategoryId == target.Id) || await ScheduledRules.HasBillAsync(db, target.Id);
         var need = !sourceHasNeed ? MergeNeed.None
             : targetHasNeed ? MergeNeed.TargetKeepsOwn
-            : await OneNeed.WhyCannotTakeAsync(db, target) is not null || await OneOffIntoLoanAsync(source, target) ? MergeNeed.TargetTakesNone
+            : await OneNeed.WhyCannotTakeAsync(db, target) is not null ? MergeNeed.TargetTakesNone
+            : await OneOffIntoLoanAsync(source, target) ? MergeNeed.TargetTakesNoOneOff
             : MergeNeed.Moves;
 
         var view = new MergeView(source.Id, target.Id, tops.Count, tops.Count(t => t.State == TransactionState.Reconciled), allocations.Count, need);
@@ -158,7 +160,7 @@ public sealed class CategoryMerge(AppDbContext db, TimeProvider clock)
 
     /// <summary>
     /// True when the need that would move is a one-off and the target is a loan's repayment, which never holds one
-    /// (<see cref="ScheduledRules.OneOffRefusalAsync"/>): the one-off is then removed, as for a target that may hold no need.
+    /// (<see cref="ScheduledRules.OneOffRefusalAsync"/>): the one-off is then removed (<see cref="MergeNeed.TargetTakesNoOneOff"/>).
     /// </summary>
     private async Task<bool> OneOffIntoLoanAsync(Category source, Category target) =>
         target.Kind == CategoryKind.LoanPayment && !await db.Set<Need>().AnyAsync(n => n.CategoryId == source.Id)

@@ -68,7 +68,7 @@ const sameDay = (a, b) => a && b && a.toDateString() === b.toDateString();
 /* Repeats: what a new one may choose. A stored repeat no longer offered (every 2 weeks, last day of the month) appears
    only as the current value of the need that has it. */
 const REPEATS = [['once', 'Does not repeat'], ['m1', 'Every month'], ['m3', 'Every 3 months'], ['m6', 'Every 6 months'], ['m12', 'Every year'], ['custom', 'Custom…']];
-/* Save from: months as yyyy-mm, from a year before the current month (or the chosen month, if earlier) to the date's month
+/* Save from: months as yyyy-mm, from the current month (the read's saveFromDefault; a new or changed month may not be earlier; a stored one keeps its own, listed too) to the date's month
    (or the chosen month, if later: the server refuses a month after the date's, in its own words). */
 const monthText = ym => `${MONTHS[Number(ym.slice(5)) - 1]} ${ym.slice(0, 4)}`;
 const ymOf = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
@@ -164,7 +164,7 @@ function windowHtml() {
     /* Does not repeat: Save from, a month box in the window's own select style, in Custom's place. */
     const due = parseDmy(F.due), lastYm = due ? ymOf(due) : ymOf(new Date(TODAY.getFullYear() + 2, TODAY.getMonth(), 1));
     const months = [];
-    for (let d = new Date(TODAY.getFullYear() - 1, TODAY.getMonth(), 1); ymOf(d) <= lastYm; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) months.push(ymOf(d));
+    for (let d = new Date(TODAY.getFullYear(), TODAY.getMonth(), 1); ymOf(d) <= lastYm; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) months.push(ymOf(d));
     if (!months.includes(F.saveFrom)) { months.push(F.saveFrom); months.sort(); }
     const saveFrom = F.repeat !== 'once' ? '' : `<div class="field sm oneline"><label for="nw-save">Save from</label>
         <select id="nw-save" data-f="saveFrom">${opts(months.map(m => [m, monthText(m)]), F.saveFrom)}</select></div>`;
