@@ -9,7 +9,7 @@ import { centsToEntry, formatMoney, parseAmountEntry } from '../money';
 import { useInvalidatePlan, useScheduledItems } from '../queries';
 import { useToast } from '../ui/Toast';
 import { Field, ScheduleFields } from '../pages/budget/ScheduleFields';
-import { useWindowClosing } from './BudgetWindows';
+import { useSaveOnBlur } from './useSaveOnBlur';
 
 /** Under the pay form (docs/SPEC.md 4.15): a pay is an estimate for the cash projection, never a budget figure. */
 export const PAY_NOTE = 'About this much on each date. It shows when money comes in; the real deposit may be more or less, and it never changes what you have to allocate.';
@@ -103,7 +103,9 @@ function PayFields({ budgetId, d, onChange, problem, nextDue, autoFocus }: {
  * left or Enter is pressed in it. Nothing is sent while the fields say what is already saved. A field the client cannot
  * read shows under that field; a refusal shows the server's words under the fields. Escape in a field that differs
  * from what is saved puts the saved fields back and keeps the window open; in an unchanged one it closes the window, and
- * a window closing by Escape saves nothing (`useWindowClosing`).
+ * a window closing by Escape saves nothing. Saving follows the one save-on-blur rule (`useSaveOnBlur`): a change made while
+ * another is being sent is sent once that one is answered, with the fields as they are then, and never after the editor
+ * has gone; leaving a box while the fields are what the server last refused sends nothing again (Enter does).
  */
 function EditPay({ budgetId, pay }: { budgetId: string; pay: ScheduledItem }) {
   const [d, setD] = useState<Draft>(() => draftOf(pay));
@@ -115,48 +117,53 @@ function EditPay({ budgetId, pay }: { budgetId: string; pay: ScheduledItem }) {
   // so the screen never shows less than the server will hold.
   const savedDraft = useRef<Draft>(draftOf(pay));
   const sendingDraft = useRef<Draft | null>(null);
-  const closing = useWindowClosing();
-  const sending = useRef(false);
   const [problem, setProblem] = useState<{ field: string; text: string } | null>(null);
   const invalidate = useInvalidatePlan();
   const toast = useToast();
 
-  // A change made while another is being sent is sent once that one is answered, with the fields as they are then.
-  const again = useRef(false);
-  async function commit() {
-    const built = build(draft.current);
-    if (!('body' in built)) { setProblem(built); return; }
-    if (sending.current) { again.current = true; return; }
-    const key = JSON.stringify(built);
-    if (key === saved.current) { setProblem(null); return; }
-    setProblem(null);
-    sending.current = true;
-    const sent = draft.current;
-    sendingDraft.current = sent;
-    try {
-      await api.forBudget(budgetId).updateScheduledItem(pay.id, built.body);
+  // The request the fields make now, for the send that follows at once.
+  const toSend = useRef<ScheduledItemRequest | null>(null);
+  const fields = useSaveOnBlur<'pay', ScheduledItemRequest>({
+    // What the fields would send now: nothing while they say what is saved, or while one cannot be read (said under it).
+    pending: () => {
+      const built = build(draft.current);
+      if (!('body' in built)) { setProblem(built); return null; }
+      const key = JSON.stringify(built);
+      if (key === saved.current) { setProblem(null); return null; }
+      toSend.current = built.body;
+      return key;
+    },
+    write: () => {
+      const body = toSend.current as ScheduledItemRequest;
+      setProblem(null);
+      sendingDraft.current = draft.current;
+      return api.forBudget(budgetId).updateScheduledItem(pay.id, body).then(() => body);
+    },
+    saved: (_key, key, body) => {
       saved.current = key;
-      savedDraft.current = sent;
-      toast(built.body.name !== pay.name ? `Saved: ${built.body.name}` : `${built.body.name} saved`);
-    } catch (e) {
-      setProblem({ field: 'server', text: errorText(e) });
-    } finally {
-      sending.current = false;
+      savedDraft.current = sendingDraft.current ?? savedDraft.current;
       sendingDraft.current = null;
-      await invalidate(budgetId);
-    }
-    if (again.current) { again.current = false; await commit(); }
-  }
+      toast(body.name !== pay.name ? `Saved: ${body.name}` : `${body.name} saved`);
+      void invalidate(budgetId);
+    },
+    refused: (_key, _value, e) => {
+      sendingDraft.current = null;
+      setProblem({ field: 'server', text: errorText(e) });
+      void invalidate(budgetId);
+    },
+  });
+  /** A choice in a list, a tick or Enter sends the fields; leaving a box (`left`) sends them unless they were just refused. */
+  const commit = (left = false) => void (left ? fields.leave('pay') : fields.enter('pay'));
   const change = (next: Draft) => { draft.current = next; setD(next); };
   // A list or tick box saves as soon as it changes; a text box when it is left or Enter is pressed in it.
   const onChange = (e: ChangeEvent<HTMLLIElement>) => {
     const t = e.target as HTMLElement;
-    if (t instanceof HTMLSelectElement || (t instanceof HTMLInputElement && t.type === 'checkbox')) void commit();
+    if (t instanceof HTMLSelectElement || (t instanceof HTMLInputElement && t.type === 'checkbox')) commit();
   };
   const onBlur = (e: FocusEvent<HTMLLIElement>) => {
     const t = e.target;
-    // Left because the window is closing by Escape: nothing is saved.
-    if (t instanceof HTMLInputElement && t.type !== 'checkbox' && !closing()) void commit();
+    // Left because the window is closing by Escape: nothing is saved (`useSaveOnBlur` asks `useWindowClosing`).
+    if (t instanceof HTMLInputElement && t.type !== 'checkbox') commit(true);
   };
   const onKeyDown = (e: KeyboardEvent<HTMLLIElement>) => {
     if (e.key === 'Escape') {
@@ -170,7 +177,7 @@ function EditPay({ budgetId, pay }: { budgetId: string; pay: ScheduledItem }) {
     }
     if (e.key !== 'Enter' || !(e.target instanceof HTMLInputElement) || e.target.type === 'checkbox') return;
     e.preventDefault();
-    if (!e.repeat) void commit();
+    if (!e.repeat) commit();
   };
 
   return (

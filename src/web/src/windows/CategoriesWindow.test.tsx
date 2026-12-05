@@ -246,6 +246,206 @@ describe('renaming in the Categories window', () => {
   });
 });
 
+describe('a rename box left while its save is on its way (one save-on-blur rule for every window)', () => {
+  /** Holds the answer to the first rename of the trial budget until `release`; later renames are answered at once. */
+  function holdFirstRename() {
+    const t = trial();
+    const real = t.updateCategory.bind(t);
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>((r) => { release = r; });
+    const update = vi.spyOn(t, 'updateCategory').mockImplementation(async (...args) => {
+      if (update.mock.calls.length === 1) await gate;
+      return real(...args);
+    });
+    return { update, release: () => act(async () => { release(); await gate; }), releaseAll: () => release() };
+  }
+
+  it('sends what the box then holds once the answer comes, and closes when that is saved', async () => {
+    const hold = holdFirstRename();
+    try {
+      await categories(FIXTURE_SECOND_BUDGET_ID, 'Day to day');
+      const box = renameTo('Hobbies', 'Crafts');
+      await waitFor(() => expect(hold.update).toHaveBeenCalledTimes(1));
+      fireEvent.change(box, { target: { value: 'Crafty' } });
+      fireEvent.blur(box);
+      expect(hold.update).toHaveBeenCalledTimes(1);
+      await hold.release();
+      await waitFor(() => expect(hold.update).toHaveBeenCalledTimes(2));
+      expect(hold.update).toHaveBeenLastCalledWith('tr-hobbies', { name: 'Crafty' });
+      expect(await win().findByText('Crafty')).toBeTruthy();
+      expect(win().queryByRole('textbox', { name: /^New name for/ })).toBeNull();
+    } finally { hold.releaseAll(); }
+  });
+
+  it('sends an edited name entered while the rename is being answered, once the answer comes', async () => {
+    const hold = holdFirstRename();
+    try {
+      await categories(FIXTURE_SECOND_BUDGET_ID, 'Day to day');
+      const box = renameTo('Hobbies', 'Crafts');
+      await waitFor(() => expect(hold.update).toHaveBeenCalledTimes(1));
+      fireEvent.change(box, { target: { value: 'Crafty' } });
+      fireEvent.keyDown(box, { key: 'Enter' });
+      expect(hold.update).toHaveBeenCalledTimes(1);
+      await hold.release();
+      await waitFor(() => expect(hold.update).toHaveBeenCalledTimes(2));
+      expect(hold.update).toHaveBeenLastCalledWith('tr-hobbies', { name: 'Crafty' });
+      expect(await win().findByText('Crafty')).toBeTruthy();
+    } finally { hold.releaseAll(); }
+  });
+
+  it('a box reopened on the same row before the answer never sends the old name back', async () => {
+    const hold = holdFirstRename();
+    try {
+      await categories(FIXTURE_SECOND_BUDGET_ID, 'Day to day');
+      const box = renameTo('Hobbies', 'Crafts');
+      await waitFor(() => expect(hold.update).toHaveBeenCalledTimes(1));
+      fireEvent.keyDown(box, { key: 'Escape' });
+      // Opened again from the data on screen, which still says Hobbies.
+      fireEvent.click(win().getByRole('button', { name: 'Rename Hobbies' }));
+      await hold.release();
+      await waitFor(() => expect(document.getElementById('toast')?.textContent).toBe('Renamed to Crafts'));
+      fireEvent.blur(win().getByRole('textbox', { name: /^New name for/ }));
+      expect(await win().findByText('Crafts')).toBeTruthy();
+      expect(hold.update).toHaveBeenCalledTimes(1);
+    } finally { hold.releaseAll(); }
+  });
+
+  it('a moved-off box reopened before its answer opens with what was typed in it, and its queued leave still sends that', async () => {
+    const hold = holdFirstRename();
+    try {
+      await categories(FIXTURE_SECOND_BUDGET_ID, 'Day to day');
+      const box = renameTo('Hobbies', 'Crafts');
+      await waitFor(() => expect(hold.update).toHaveBeenCalledTimes(1));
+      fireEvent.change(box, { target: { value: 'Crafty' } });
+      fireEvent.blur(box);
+      fireEvent.click(win().getByRole('button', { name: 'Rename Storage unit' }));
+      fireEvent.click(win().getByRole('button', { name: 'Rename Hobbies' }));
+      expect((win().getByRole('textbox', { name: 'New name for Hobbies' }) as HTMLInputElement).value).toBe('Crafty');
+      await hold.release();
+      await waitFor(() => expect(hold.update).toHaveBeenCalledTimes(2));
+      expect(hold.update).toHaveBeenLastCalledWith('tr-hobbies', { name: 'Crafty' });
+      expect(await win().findByText('Crafty')).toBeTruthy();
+    } finally { hold.releaseAll(); }
+  });
+
+  it('a box reopened after Escape takes no queued press of the box it replaced', async () => {
+    const hold = holdFirstRename();
+    try {
+      await categories(FIXTURE_SECOND_BUDGET_ID, 'Day to day');
+      const box = renameTo('Hobbies', 'Crafts');
+      await waitFor(() => expect(hold.update).toHaveBeenCalledTimes(1));
+      fireEvent.change(box, { target: { value: 'Craftsy' } });
+      fireEvent.keyDown(box, { key: 'Enter' });
+      fireEvent.keyDown(box, { key: 'Escape' });
+      fireEvent.click(win().getByRole('button', { name: 'Rename Hobbies' }));
+      await hold.release();
+      await waitFor(() => expect(document.getElementById('toast')?.textContent).toBe('Renamed to Crafts'));
+      // The reopened box stays open, holding the saved name, and nothing more was sent.
+      expect((win().getByRole('textbox', { name: /^New name for/ }) as HTMLInputElement).value).toBe('Crafts');
+      expect(hold.update).toHaveBeenCalledTimes(1);
+    } finally { hold.releaseAll(); }
+  });
+
+  it('puts the focus on Rename when a queued Enter’s save closes the box that had it', async () => {
+    const hold = holdFirstRename();
+    try {
+      await categories(FIXTURE_SECOND_BUDGET_ID, 'Day to day');
+      const box = renameTo('Hobbies', 'Crafts');
+      await waitFor(() => expect(hold.update).toHaveBeenCalledTimes(1));
+      expect(document.activeElement).toBe(box);
+      fireEvent.change(box, { target: { value: 'Crafty' } });
+      fireEvent.keyDown(box, { key: 'Enter' });
+      await hold.release();
+      expect(await win().findByText('Crafty')).toBeTruthy();
+      await waitFor(() => expect(document.activeElement).toBe(win().getByRole('button', { name: 'Rename Crafty' })));
+    } finally { hold.releaseAll(); }
+  });
+
+  it('says a press is waiting while it is queued behind the rename on its way', async () => {
+    const hold = holdFirstRename();
+    try {
+      await categories(FIXTURE_SECOND_BUDGET_ID, 'Day to day');
+      const box = renameTo('Hobbies', 'Crafts');
+      await waitFor(() => expect(hold.update).toHaveBeenCalledTimes(1));
+      expect(win().queryByText('Waiting for the new name to be saved first.')).toBeNull();
+      fireEvent.change(box, { target: { value: 'Crafty' } });
+      fireEvent.keyDown(box, { key: 'Enter' });
+      expect(win().getByText('Waiting for the new name to be saved first.')).toBeTruthy();
+      await hold.release();
+      expect(await win().findByText('Crafty')).toBeTruthy();
+      expect(win().queryByText('Waiting for the new name to be saved first.')).toBeNull();
+    } finally { hold.releaseAll(); }
+  });
+
+  it('a box moved off and edited still sends its newer name when its first rename is refused', async () => {
+    const hold = holdFirstRename();
+    try {
+      await categories(FIXTURE_SECOND_BUDGET_ID, 'Day to day');
+      const box = renameTo('Hobbies', 'food and drink');
+      await waitFor(() => expect(hold.update).toHaveBeenCalledTimes(1));
+      fireEvent.change(box, { target: { value: 'Crafts' } });
+      fireEvent.blur(box);
+      renameTo('Storage unit', 'Lockup');
+      await waitFor(() => expect(hold.update).toHaveBeenCalledWith('tr-storage', { name: 'Lockup' }));
+      await hold.release();
+      await waitFor(() => expect(hold.update).toHaveBeenLastCalledWith('tr-hobbies', { name: 'Crafts' }));
+      expect(await win().findByText('Crafts')).toBeTruthy();
+    } finally { hold.releaseAll(); }
+  });
+
+  it('sends an edited name left while a refused rename was being answered, after the refusal', async () => {
+    const hold = holdFirstRename();
+    try {
+      await categories(FIXTURE_SECOND_BUDGET_ID, 'Day to day');
+      const box = renameTo('Hobbies', 'food and drink');
+      await waitFor(() => expect(hold.update).toHaveBeenCalledTimes(1));
+      fireEvent.change(box, { target: { value: 'Crafts' } });
+      fireEvent.blur(box);
+      await hold.release();
+      await waitFor(() => expect(hold.update).toHaveBeenCalledTimes(2));
+      expect(hold.update).toHaveBeenLastCalledWith('tr-hobbies', { name: 'Crafts' });
+      expect(await win().findByText('Crafts')).toBeTruthy();
+    } finally { hold.releaseAll(); }
+  });
+
+  it('renames another row while one is being answered, and the first row’s leave still goes once its answer comes', async () => {
+    const hold = holdFirstRename();
+    try {
+      await categories(FIXTURE_SECOND_BUDGET_ID, 'Day to day');
+      const box = renameTo('Hobbies', 'Crafts');
+      await waitFor(() => expect(hold.update).toHaveBeenCalledTimes(1));
+      fireEvent.change(box, { target: { value: 'Crafty' } });
+      // A browser leaves the box before the other Rename's click lands.
+      fireEvent.blur(box);
+      renameTo('Storage unit', 'Lockup');
+      await waitFor(() => expect(hold.update).toHaveBeenCalledWith('tr-storage', { name: 'Lockup' }));
+      expect(await win().findByText('Lockup')).toBeTruthy();
+      await hold.release();
+      await waitFor(() => expect(hold.update).toHaveBeenCalledTimes(3));
+      expect(hold.update).toHaveBeenLastCalledWith('tr-hobbies', { name: 'Crafty' });
+      expect(await win().findByText('Crafty')).toBeTruthy();
+    } finally { hold.releaseAll(); }
+  });
+
+  it('drops a leave queued behind a rename when the window closes before the answer', async () => {
+    const hold = holdFirstRename();
+    try {
+      const qc = await categories(FIXTURE_SECOND_BUDGET_ID, 'Day to day');
+      const box = renameTo('Hobbies', 'Crafts');
+      await waitFor(() => expect(hold.update).toHaveBeenCalledTimes(1));
+      fireEvent.change(box, { target: { value: 'Crafty' } });
+      fireEvent.blur(box);
+      fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Categories' })).toBeNull());
+      await hold.release();
+      // The first rename is saved (its toast shows): a replay would have been sent with it, before the refresh.
+      await waitFor(() => expect(document.getElementById('toast')?.textContent).toBe('Renamed to Crafts'));
+      await waitFor(() => expect(qc.isFetching()).toBe(0));
+      expect(hold.update).toHaveBeenCalledTimes(1);
+    } finally { hold.releaseAll(); }
+  });
+});
+
 describe('one name, one category (the server’s rule, shown in its words)', () => {
   it('a rename to a used name is refused under the row; the box keeps what was typed and is marked', async () => {
     await categories(FIXTURE_SECOND_BUDGET_ID, 'Day to day');

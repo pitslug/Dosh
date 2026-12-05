@@ -6,7 +6,7 @@ import { L } from '../labels';
 import { keys, useCategories, useInvalidatePayees } from '../queries';
 import { useToast } from '../ui/Toast';
 import { categoryOptions } from '../pages/account/categoryOptions';
-import { useWindowClosing } from './BudgetWindows';
+import { useSaveOnBlur, WAITING_TEXT } from './useSaveOnBlur';
 
 const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
 const txWords = (n: number) => (n === 1 ? '1 transaction' : `${n} transactions`);
@@ -234,23 +234,50 @@ function PayeePanel({ budget, p, payees, groups, names, initial, onGone, onRefus
   // Buttons wait while a request the person pressed for is answered; not while a name left in its box is saved.
   const [busy, setBusy] = useState(false);
   // Set as a request starts and cleared when it ends, so a second click before React re-renders sends nothing.
-  const inFlight = useRef<'rename' | 'other' | null>(null);
-  // What was pressed while a rename was being saved: sent once the rename is saved, dropped if it is refused.
-  const queued = useRef<(() => void) | null>(null);
-  const closing = useWindowClosing();
-  // Queued work belongs to this panel: it is dropped when the panel goes (another payee chosen, the window closed), and
-  // nothing answered after that moves the selection.
+  const inFlight = useRef(false);
+  // The payee's name as the server now has it, for the words of a press that waited on a rename.
+  const nameRef = useRef(p.name);
+  nameRef.current = p.name;
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  /**
+   * The name box saves on Enter or on leaving it (`useSaveOnBlur`): nothing is sent while it still says the payee's name, nor
+   * on leaving it while it holds the name the server last refused (marked on any failure, a request lost in transit included;
+   * Enter sends it again). A leave while the rename is on its way is sent once it is answered, with what the box then holds.
+   * A press made while it is on its way waits behind it (`send`), and is dropped if it is refused or the panel goes.
+   */
+  const nameBox = useSaveOnBlur<'name', PayeeDetail | undefined>({
+    pending: () => (draftRef.current === nameRef.current ? null : draftRef.current),
+    write: (_key, name) => {
+      setProblem('');
+      onRefused('');
+      return b.updatePayee(p.id, { name });
+    },
+    saved: (_key, name, r) => {
+      if (r) put(r);
+      nameRef.current = r ? r.name : name;
+      void refresh(budget.id);
+      toast(`Renamed to ${nameRef.current}`);
+    },
+    refused: (_key, _name, e) => {
+      const text = errorText(e);
+      setProblem(text);
+      onRefused(text, draftRef.current);
+      // The refusal may come from a change made elsewhere (a clash, a payee gone): read the list again.
+      void refresh(budget.id);
+    },
+  });
+  // Nothing answered after the panel goes (another payee chosen, the window closed) moves the selection.
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
     if (initial) onConsumed();
-    return () => { mounted.current = false; queued.current = null; };
+    // A refused rename kept while the panel was not shown: leaving the box still holding it sends nothing.
+    if (initial?.draft !== undefined) nameBox.markRefused('name', initial.draft);
+    return () => { mounted.current = false; };
     // Once, as the panel opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  // The payee's name as the server now has it, for the words of a press that waited on a rename.
-  const nameRef = useRef(p.name);
-  nameRef.current = p.name;
   // A rename made here (or elsewhere, once fetched) shows in the field, unless the field holds something being typed.
   const lastName = useRef(p.name);
   useEffect(() => {
@@ -268,58 +295,41 @@ function PayeePanel({ budget, p, payees, groups, names, initial, onGone, onRefus
   /**
    * One request at a time; the budget is the server's entry on screen. Writes the result into the list, then refreshes.
    * Pressed while a rename is being saved (the name box was left by pressing it), it is sent after the rename, or not at
-   * all if the rename is refused. Pressed while anything else is answered, it is a second press and sends nothing.
+   * all if the rename is refused (`useSaveOnBlur`'s `after`). Pressed while anything else is answered, it is a second press
+   * and sends nothing.
    */
-  async function send<T>(work: () => Promise<T>, after: (r: T) => string, kind: 'rename' | 'other' = 'other') {
-    if (inFlight.current === 'rename' && kind === 'other') { queued.current = () => void send(work, after, kind); return; }
+  function send<T>(work: () => Promise<T>, after: (r: T) => string) {
+    nameBox.after('name', () => void sendNow(work, after));
+  }
+  async function sendNow<T>(work: () => Promise<T>, after: (r: T) => string) {
     if (inFlight.current) return;
-    inFlight.current = kind;
-    if (kind === 'other') setBusy(true);
+    inFlight.current = true;
+    setBusy(true);
     setProblem('');
     onRefused('');
-    let ok = false;
     try {
       const r = await work();
       const message = after(r);
       void refresh(budget.id);
       toast(message);
-      ok = true;
     } catch (e) {
       const text = errorText(e);
       setProblem(text);
-      onRefused(text, kind === 'rename' ? draftRef.current : undefined);
+      onRefused(text);
       // The refusal may come from a change made elsewhere (a clash, a payee gone): read the list again.
       void refresh(budget.id);
     } finally {
-      inFlight.current = null;
+      inFlight.current = false;
       setBusy(false);
     }
-    const next = queued.current;
-    queued.current = null;
-    if (ok && next && mounted.current) next();
   }
-  const draftRef = useRef(draft);
-  draftRef.current = draft;
   const put = (r: PayeeDetail, removed?: string) =>
     qc.setQueryData<PayeeDetail[]>(keys.payeeList(budget.id), (old) => old?.filter((x) => x.id !== removed).map((x) => (x.id === r.id ? r : x)));
 
-  // The name the server last refused for this payee: leaving the box while it still holds that name sends nothing again
-  // (Enter, a deliberate press, still does). It is marked on any failure, a request lost in transit included, so a save
-  // that failed in transit is not retried on leaving the box either; only Enter retries it.
-  const refusedName = useRef<string | null>(initial?.draft ?? null);
-  /**
-   * Saves the name box: on Enter or on leaving it (`left`). Nothing is sent when it still says the payee's name, nor on
-   * leaving it while it holds the name just refused.
-   */
+  /** Saves the name box, on Enter or on leaving it (`left`); a press the person made is being answered: nothing. */
   function rename(left = false) {
-    if (draft === p.name || (left && draft === refusedName.current)) return;
-    const name = draft;
-    void send(() => b.updatePayee(p.id, { name }).catch((e: unknown) => { refusedName.current = name; throw e; }), (r) => {
-      refusedName.current = null;
-      if (r) put(r);
-      nameRef.current = r ? r.name : name;
-      return `Renamed to ${nameRef.current}`;
-    }, 'rename');
+    if (inFlight.current) return;
+    void (left ? nameBox.leave('name') : nameBox.enter('name'));
   }
   function nameKeys(e: KeyboardEvent<HTMLInputElement>) {
     if (e.key === 'Enter') { e.preventDefault(); if (!e.repeat) rename(); }
@@ -378,10 +388,12 @@ function PayeePanel({ budget, p, payees, groups, names, initial, onGone, onRefus
         <span className="lbl"><label htmlFor="py-name">Name</label></span>
         <div>
           <input id="py-name" className="field-in" value={draft} autoComplete="off" onChange={(e) => setDraft(e.target.value)} onKeyDown={nameKeys}
-            // Left because the window is closing by Escape: nothing is saved (`useWindowClosing`).
-            onBlur={() => { if (!closing()) rename(true); }}
+            // Left because the window is closing by Escape: nothing is saved (`useSaveOnBlur` asks `useWindowClosing`).
+            onBlur={() => rename(true)}
             style={{ font: '500 15px var(--body)', padding: '7px 9px', border: '1px solid var(--line)', borderRadius: 8, width: '100%' }} />
           <small>Saved when you press Enter or leave the box. The old name stays as an other name, so rows that arrive with it still come to this payee.</small>
+          {/* A press made while the rename is on its way waits for it: said, since a rename that never answers would hold it silently. */}
+          {nameBox.waiting('name') && <p className="quiet" role="status">{WAITING_TEXT}</p>}
         </div>
       </div>
 
