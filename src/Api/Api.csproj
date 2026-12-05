@@ -26,8 +26,9 @@
     <AssemblyName>Budgeting.Api</AssemblyName>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <!-- The version the start-up log shows: the image build passes the commit (-p:InformationalVersion=...); "dev" otherwise. -->
-    <InformationalVersion Condition="'$(InformationalVersion)' == ''">dev</InformationalVersion>
+    <!-- The running version (docs/SPEC.md 4.16), shown in the start-up log line and served by GET /api/version: the image
+         build passes it (-p:InformationalVersion=...), worked out by .github/scripts/version.mjs; "0.0.0-dev" otherwise. -->
+    <InformationalVersion Condition="'$(InformationalVersion)' == ''">0.0.0-dev</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
 

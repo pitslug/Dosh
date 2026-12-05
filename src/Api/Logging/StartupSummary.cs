@@ -1,5 +1,5 @@
 using System.Data.Common;
-using System.Reflection;
+using Budgeting.Api.About;
 using Budgeting.Api.Auth;
 using Budgeting.Api.Data;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -20,9 +20,8 @@ public static partial class StartupSummary
 {
     public const string Category = "Budgeting.Api.Startup";
 
-    /// <summary>The assembly's informational version: the commit in a published image, "dev" otherwise.</summary>
-    public static string Version =>
-        typeof(StartupSummary).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion is { Length: > 0 } v ? v : "dev";
+    /// <summary>The version the build was given, as the version read serves it (<see cref="AppVersion"/>).</summary>
+    public static string Version => AppVersion.Current;
 
     /// <summary>What the start-up line says about the database. Built from the connection's parsed parts, never its string.</summary>
     public static IReadOnlyDictionary<string, object?> DescribeDatabase(DbConnection connection)

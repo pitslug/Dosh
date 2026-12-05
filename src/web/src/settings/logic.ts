@@ -66,6 +66,19 @@ export function lastSignedInText(iso: string | null, now: Date): string {
   return `${d.getDate()} ${MONTH_SHORT[d.getMonth()]} ${d.getFullYear()}`;
 }
 
+/**
+ * "5 Dec 2026" or "Never": the day a person last used the app. The day is the server's, read as written (never through
+ * `Date` parsing, which would move it by the browser's time zone); the client compares nothing.
+ */
+export function lastUsedText(day: string | null): string {
+  const m = day ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(day) : null;
+  if (!m) return 'Never';
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  // The month's length from UTC arithmetic (day 0 of the next month), so no local time zone takes part.
+  if (mo < 1 || mo > 12 || d < 1 || d > new Date(Date.UTC(y, mo, 0)).getUTCDate()) return 'Never';
+  return `${d} ${MONTH_SHORT[mo - 1]} ${y}`;
+}
+
 /** The status column for an invited person. Whether it has expired is the server's call. */
 export function inviteStatusText(inv: Invite): string {
   const d = readDate(inv.expiresAt);

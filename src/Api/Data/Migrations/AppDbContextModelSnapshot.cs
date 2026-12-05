@@ -343,6 +343,9 @@ namespace Budgeting.Api.Data.Migrations
                     b.Property<DateTimeOffset?>("LastSignedInAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<DateOnly?>("LastUsedOn")
+                        .HasColumnType("date");
+
                     b.Property<string>("NormalisedUsername")
                         .IsRequired()
                         .HasMaxLength(64)
