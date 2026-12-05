@@ -445,6 +445,41 @@ function lockAnswer(go) {
    Yes, change, and Keep leaves the pick or the selection bar's box as it was. catAsk: null | { ts: the rows, name: the category,
    all: everything the filters show (the count is "up to"), one: the quick pick }. The quick pick asks on any reconciled row, a
    transfer or split included; the selection bar asks when a reconciled row it changes is among the ticked rows. */
+/* Past months' allocations follow a category change (owner, 5 December 2026). A change of category that reaches a row dated before
+   this month asks "Move the allocations too?", naming for each past month what moves: an allocation equal to the spending moved,
+   taken from the old category and given to the new one (only taken, back to Unallocated, when the new answer is Unallocated), so every
+   past month's Available and Unallocated stay as they were. Yes makes the change and the moves together (one undo step); No changes
+   only the category, leaving the allocations as they are; Cancel, or Escape, changes nothing. A row with no category of its own
+   (uncategorised, a split, a transfer) moves nothing, and nor does an edit that also changes the date or the amount. The server
+   verifies every month's moves with the calculation: a month whose moves would change any figure (card spending meeting an
+   overspent category) is left out and listed beneath the figures in fixed words, "October 2026's allocations were left where they were: moving
+   them would change other figures there, such as what a card payment holds." In the port every
+   figure is the server's preview; here the mock-up works them out from its own rows. */
+const realCat = c => !!c && c !== 'Split' && c !== 'Transfer' && c !== UNALLOC;
+function pastMoves(ts, name) {
+  const by = new Map();
+  for (const t of ts) {
+    if (t.d >= TODAY_ISO.slice(0, 7) || !realCat(t.cat) || t.cat === name) continue;
+    const m = t.d.slice(0, 7), row = by.get(m) || new Map(); by.set(m, row);
+    row.set(t.cat, (row.get(t.cat) || 0) + t.amt);
+    if (name !== UNALLOC) row.set(name, (row.get(name) || 0) - t.amt);
+  }
+  return [...by].sort(([a], [b]) => a.localeCompare(b))
+    .map(([month, row]) => ({ month, changes: [...row].filter(([, c]) => c).map(([n, c]) => ({ name: n, cents: c })).sort((a, b) => a.cents - b.cents) }));
+}
+const movesWords = moves => moves.map(({ month, changes }) => `${MONTHS[+month.slice(5) - 1]} ${month.slice(0, 4)}: ${changes.map(c =>
+  c.cents < 0 ? `${fmt(-c.cents)} from ${esc(fullCat(c.name))}` : `${fmt(c.cents)} to ${esc(fullCat(c.name))}`).join(', ')}`).join('. ') + '.';
+/* moveAsk: null | { moves, then: called with true (Yes) or false (No) }. Asked in the bar above the list, with Delete's keys:
+   Enter is Yes, Escape is Cancel. The mock-up lists no month left out, so it always says past months keep their figures; the app
+   says 'The months moved keep their figures.' instead whenever the server lists one (docs/SPEC.md 4.4). */
+let moveAsk = null;
+function askMoves(ts, name, then) { const moves = pastMoves(ts, name); if (!moves.length) return then(false); moveAsk = { moves, then }; focusAfter = '#move-yes'; }
+function moveBar() {
+  return `<div class="selbar" role="alertdialog" aria-labelledby="move-q"><b id="move-q">Move the allocations too?</b><span>${movesWords(moveAsk.moves)}</span>
+    <span>Past months keep their figures.</span>
+    <button class="btn" id="move-yes" data-moveask="yes">Yes, move them</button><button class="btn ghost" data-moveask="no">No, only the category</button><button class="btn ghost" data-moveask="cancel">Cancel</button></div>`;
+}
+function moveAnswer(a) { const ask = moveAsk; moveAsk = null; if (ask && a !== 'cancel') ask.then(a === 'yes'); }
 let catAsk = null;
 function catBar() {
   const { ts, name, all } = catAsk, ok = ts.filter(t => !noBulkCat(t)), rec = ok.filter(t => t.state === 'r').length, n = ts.length, one = rec === 1;
@@ -456,9 +491,14 @@ function catBar() {
 }
 function catYes() {
   const { ts, name, one } = catAsk; catAsk = null;
-  if (one) { const t = ts[0]; remember(`gave ${about(t)} a category`); (isLoanPayment(t) ? cashLegOf(t) : t).cat = name; toast(t.payee + ' is now ' + fullCat(name)); }
+  if (one) pickCat(ts[0], name);
   else bulkCat(name, ts, true);
 }
+function setCat(t, name, moved = false) {
+  remember(`gave ${about(t)} a category${moved ? ', moving its allocations' : ''}`); (t.transfer && isLoanPayment(t) ? cashLegOf(t) : t).cat = name;
+  toast(t.payee + ' is now ' + fullCat(name) + (moved ? '. Its allocations moved with it.' : ''));
+}
+const pickCat = (t, name) => askMoves([t], name, moved => setCat(t, name, moved));
 function duplicate(id) { const t = byId(id); if (entry || !t) return; entry = { ...editEntry(t), at: null, rec: false, date: numDate(TODAY_ISO) }; focusAfter = '#nd'; selectAfter = true; }
 
 /* ---------- Columns: the register's handles, and one more for Account ---------- */
@@ -553,21 +593,25 @@ function noBulkCat(t) {
   if (t.transfer) return pairShape(ACCT(t.acct), ACCT(pairOf(t).acct)) === 'transfer-cat' ? '' : 'transfer';
   return '';
 }
-function bulkCat(name, ts = [...picked], asked = false) {
+function bulkCat(name, ts = [...picked], asked = false, moved = null) {
   const ok = ts.filter(t => !noBulkCat(t)), left = ts.length - ok.length, rec = ok.filter(t => t.state === 'r').length;
   if (!ok.length) return toast('None of these can take a category here. Edit a split to change its lines.');
   /* Everything the filters show, drawn or not, always asks (the port's change of everything matching); ticked rows ask when one is reconciled. */
   const shown = list().length, all = ts.length === shown && shown > drawn;
   if ((rec || all) && !asked) { catAsk = { ts, name, all }; focusAfter = '#cat-yes'; return; }
-  remember(`set ${ok.length} to ${fullCat(name)}`);
+  /* Then, when a row it changes is dated before this month, the allocations question. */
+  if (moved === null) { const moves = pastMoves(ok.filter(t => !t.transfer || t.lone), name);
+    if (moves.length) { moveAsk = { moves, then: m => bulkCat(name, ts, true, m) }; focusAfter = '#move-yes'; return; } }
+  remember(`set ${ok.length} to ${fullCat(name)}${moved ? ', moving their allocations' : ''}`);
   /* A transfer's category is set on its cash leg. */
   ok.forEach(t => { const leg = t.transfer && ACCT(t.acct).group !== 'cash' ? pairOf(t) : t; leg.cat = name; });
   /* Rows the filters no longer show leave the selection, so it never acts on something out of sight. */
   [...picked].forEach(t => { if (!shows(t)) picked.delete(t); });
-  toast(`${ok.length} now ${fullCat(name)}${rec ? `, ${rec} of them reconciled (category only)` : ''}${left ? `. ${left} left alone: ${ts.filter(noBulkCat).some(t => t.splits) ? 'edit a split to change its lines' : 'they take no category'}` : ''}`);
+  toast(`${ok.length} now ${fullCat(name)}${rec ? `, ${rec} of them reconciled (category only)` : ''}${left ? `. ${left} left alone: ${ts.filter(noBulkCat).some(t => t.splits) ? 'edit a split to change its lines' : 'they take no category'}` : ''}${moved ? '. Allocations moved with them.' : ''}`);
 }
 function selBar() {
   if (delAsk) return delBar();
+  if (moveAsk) return moveBar();
   if (catAsk) return catBar();
   if (!picked.size) return '';
   const sel = [...picked], net = sel.reduce((s, t) => s + t.amt, 0), fresh = sel.filter(t => t.fresh && !blocksTick(t)).length, rec = sel.filter(t => t.state === 'r').length;
@@ -1037,7 +1081,7 @@ function ctxKey(e) {
 document.addEventListener('contextmenu', e => {
   if (e.target.closest('#ctx') || Date.now() - ctxByKey < 800) return e.preventDefault();
   const r = e.target.closest('.reg tbody tr[data-row]');
-  if (!r || entry || delAsk || catAsk || e.target.closest('input[type=text], select')) return;
+  if (!r || entry || delAsk || catAsk || moveAsk || e.target.closest('input[type=text], select')) return;
   e.preventDefault();
   const id = +r.dataset.row;
   if (!(picked.has(byId(id)) && picked.size > 1)) { cur = id; render(); }
@@ -1071,6 +1115,8 @@ document.addEventListener('click', e => {
   /* A click that is the second of a double click answers nothing. */
   if (lk) { if (e.detail > 1 && lk.dataset.lock !== 'keep') return; lockAnswer(lk.dataset.lock); return render(); }
   if (ca) { if (e.detail > 1 && ca.dataset.catask === 'yes') return; if (ca.dataset.catask === 'yes') catYes(); else catAsk = null; return render(); }
+  const ma = e.target.closest('[data-moveask]');
+  if (ma) { if (e.detail > 1 && ma.dataset.moveask !== 'cancel') return; moveAnswer(ma.dataset.moveask); return render(); }
   if (rm) { const k = +rm.dataset.remove; entry.lines.splice(k, 1); focusAfter = k < entry.lines.length ? `[data-l="${k}"][data-f="cat"]` : '[data-go="addline"]'; return render(); }
   if (g) {
     const go = g.dataset.go;
@@ -1098,7 +1144,7 @@ document.addEventListener('click', e => {
 document.addEventListener('change', e => { if (e.target.matches('[data-notransfers]')) { F.noTransfers = e.target.checked; refilter(); return render(); } });
 document.addEventListener('change', e => { const c = e.target.closest('[data-cat]'); if (c && c.value) { const t = byId(+c.dataset.cat); cur = t.id;
   if (t.state === 'r') { catAsk = { ts: [t], name: c.value, one: true }; focusAfter = '#cat-yes'; }
-  else { remember(`gave ${about(t)} a category`); (t.transfer && isLoanPayment(t) ? cashLegOf(t) : t).cat = c.value; toast(t.payee + ' is now ' + fullCat(c.value)); } render(); } });
+  else pickCat(t, c.value); render(); } });
 document.addEventListener('input', e => {
   const el = e.target;
   if (pop && el === pop.el && !isDateKind(pop.kind)) { pop.q = el.value; drawPop(); }
@@ -1149,6 +1195,13 @@ document.addEventListener('keydown', e => {
     if (e.repeat && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); return; }
     if (e.key === 'Escape') { catAsk = null; render(); }
     else if (e.key === 'Enter' && !e.target.matches('button')) { e.preventDefault(); catYes(); render(); }
+    return;
+  }
+  /* The allocations question: Delete's keys too; Escape is Cancel. */
+  if (moveAsk) {
+    if (e.repeat && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); return; }
+    if (e.key === 'Escape') { moveAnswer('cancel'); render(); }
+    else if (e.key === 'Enter' && !e.target.matches('button')) { e.preventDefault(); moveAnswer('yes'); render(); }
     return;
   }
   if (lockAsk && e.repeat && e.target.matches('[data-lock]') && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); return; }

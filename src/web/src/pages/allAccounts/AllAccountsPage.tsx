@@ -20,10 +20,10 @@ import { ColumnGrip } from '../account/ColumnGrip';
 import { EntryRow } from '../account/EntryRow';
 import { KeysLegend, TransactionRow, UnlockRow } from '../account/RegisterRows';
 import { RowMenu } from '../account/RowMenu';
-import { CategoryAskBar, ChangeMatchingBar, DeleteBar, HELD_MANY, ManySelectionBar } from '../account/SelectionBar';
+import { CategoryAskBar, ChangeMatchingBar, DeleteBar, HELD_MANY, ManySelectionBar, MoveAllocationsBar } from '../account/SelectionBar';
 import { useColumnWidths } from '../account/useColumnWidths';
-import { UNALLOCATED_OPTION, useRegisterActions } from '../account/useRegisterActions';
-import { useRegisterList } from '../account/useRegisterList';
+import { matchingBody, UNALLOCATED_OPTION, useRegisterActions } from '../account/useRegisterActions';
+import { KEPT, useRegisterList } from '../account/useRegisterList';
 import { FilterBar } from './FilterBar';
 
 /** How long the search waits after the last key before it asks the server, which reads the whole budget each time. */
@@ -203,8 +203,11 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
     sending.current = true;
     try {
       // The filters of the read on screen, and the count and fingerprint it showed: the server refuses if either no longer holds.
-      const done = await actions.bulkMatching(bulkFilter(query), { count: c.count, fingerprint: everything.fingerprint }, c.categoryId);
-      if (done) { setEverything(null); clearPicks(); }
+      // Then, when the change reaches past months, the allocations question, from the server's preview of the same body.
+      const filter = bulkFilter(query), shown = { count: c.count, fingerprint: everything.fingerprint };
+      const done = await reg.askMoves(rows.map((t) => t.id), () => actions.api.previewBulkMoves(matchingBody(filter, shown, c.categoryId)),
+        (move) => actions.bulkMatching(filter, shown, c.categoryId, move), () => void actions.refresh());
+      if (done && done !== KEPT) { setEverything(null); clearPicks(); }
     } finally {
       sending.current = false;
     }
@@ -259,9 +262,10 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
             ? <ChangeMatchingBar count={confirming.count} reconciled={confirming.reconciled} label={confirming.label} income={confirming.categoryId === UNALLOCATED_OPTION} onYes={() => void changeMatching()} onKeep={() => setConfirming(null)} />
             : <>
               {reg.categoryAsk && <CategoryAskBar question={reg.categoryAsk} onYes={reg.confirmCategory} onKeep={reg.keepCategory} />}
-              {/* Kept, out of sight, while the category question asks, so its chosen category survives Keep. */}
+              {reg.moveAsk && <MoveAllocationsBar moves={reg.moveAsk.moves} onYes={() => reg.answerMoves(true)} onNo={() => reg.answerMoves(false)} onCancel={reg.cancelMoves} />}
+              {/* Kept, out of sight, while a question about its change of category asks, so its chosen category survives Keep. */}
               <ManySelectionBar ref={bulkRef} picked={reg.pickedRows} onClear={() => reg.setPicked(new Set())} onDelete={reg.askDelete} onSetCategory={reg.setCategoryOf}
-                actions={actions} groups={categoryGroups} options={options} inert={inert} matching={matching} hidden={!!reg.categoryAsk} />
+                actions={actions} groups={categoryGroups} options={options} inert={inert} matching={matching} hidden={!!reg.categoryAsk || !!reg.moveAsk} />
             </>}
         <div className="scroll" ref={scrollRef} onScroll={onScroll} aria-busy={list.isFetching || undefined}>
           <table className={inert ? 'allacc inert' : 'allacc'} style={columnStyle(columns.widths, false, 'all') as CSSProperties}>

@@ -17,7 +17,9 @@ public sealed record CreateTransactionInput(
 /// <summary>
 /// Any of the create fields, or <c>state</c>, or <c>unlock: true</c>. Read through a PatchBody. <c>approveIfReady: true</c>
 /// (the register's Save on a row waiting for approval) also approves and clears the row if it may then be cleared, and is
-/// ignored on a row that is not waiting.
+/// ignored on a row that is not waiting. <c>moveAllocations: true</c> (the person answered Yes to "Move the allocations too?")
+/// moves past months' allocations with the category change in the same write and undo step (docs/SPEC.md 4.4); absent or false
+/// leaves them as they are.
 /// </summary>
 public sealed record PatchTransactionInput(
     Guid? AccountId,
@@ -32,7 +34,8 @@ public sealed record PatchTransactionInput(
     List<SplitInput>? Splits,
     TransactionState? State,
     bool? Unlock,
-    bool? ApproveIfReady = null);
+    bool? ApproveIfReady = null,
+    bool? MoveAllocations = null);
 
 public enum BulkAction { Clear, Unclear, SetCategory, Delete }
 
@@ -40,10 +43,12 @@ public enum BulkAction { Clear, Unclear, SetCategory, Delete }
 /// The rows are named by <c>ids</c>, or, for setCategory only, by <c>filter</c>: every row <c>GET /transactions</c> matches with
 /// those filters at the moment of the write, provided their number is still <c>expectedCount</c>, the count the person was
 /// shown, and their <c>fingerprint</c> is still the one that read gave (docs/SPEC.md 4.4). Exactly one of the two. setCategory
-/// takes a <c>categoryId</c>, or <c>isIncome: true</c> for Unallocated (income), never both.
+/// takes a <c>categoryId</c>, or <c>isIncome: true</c> for Unallocated (income), never both, and <c>moveAllocations: true</c> to
+/// move past months' allocations with the change (docs/SPEC.md 4.4; setCategory only).
 /// </summary>
 public sealed record BulkInput(
-    List<Guid>? Ids, BulkAction? Action, Guid? CategoryId, BulkFilter? Filter = null, int? ExpectedCount = null, bool? IsIncome = null, string? Fingerprint = null);
+    List<Guid>? Ids, BulkAction? Action, Guid? CategoryId, BulkFilter? Filter = null, int? ExpectedCount = null, bool? IsIncome = null, string? Fingerprint = null,
+    bool? MoveAllocations = null);
 
 /// <summary>
 /// The All accounts filters in a bulk body: the same fields and words as the read's query (<see cref="AllAccountsQuery"/>,
@@ -70,6 +75,19 @@ public sealed record BulkResult(int Changed, int SkippedReconciled, int SkippedN
     public int SkippedSplits { get; init; }
     public int SkippedStartingBalances { get; init; }
     public int SkippedNoIncome { get; init; }
+
+    /// <summary>
+    /// For clear and unclear: true when they changed a past row's category (a loan payment given its payment category) in a way
+    /// that would have moved allocations, which they never do, so the allocations stayed where they were (docs/SPEC.md 4.4; owner
+    /// to confirm).
+    /// </summary>
+    public bool AllocationsStayed { get; init; }
+
+    /// <summary>
+    /// On the answer to a write that sent <c>moveAllocations</c>: what it applied of past months' allocations, from its own plan
+    /// (docs/SPEC.md 4.4): the months moved (none for No) and the months left out. Null on every other answer and in lists.
+    /// </summary>
+    public AllocationMovesView? AllocationMoves { get; init; }
 }
 
 public sealed record SplitView(Guid Id, Guid? CategoryId, string? CategoryName, long AmountCents, string Memo);
@@ -126,6 +144,19 @@ public sealed record TransactionView(
     /// answer and always in lists (docs/SPEC.md 4.4).
     /// </summary>
     public bool? ApprovedNow { get; init; }
+
+    /// <summary>
+    /// On the answer to a tick (a PATCH of <c>state</c> or <c>cleared</c> alone): true when it changed a past row's category (a
+    /// loan payment given its payment category) in a way that would have moved allocations, which a tick never does, so they
+    /// stayed where they were (docs/SPEC.md 4.4; owner to confirm). False on every other answer and in lists.
+    /// </summary>
+    public bool AllocationsStayed { get; init; }
+
+    /// <summary>
+    /// On the answer to a write that sent <c>moveAllocations</c>: what it applied of past months' allocations, from its own plan
+    /// (docs/SPEC.md 4.4): the months moved (none for No) and the months left out. Null on every other answer and in lists.
+    /// </summary>
+    public AllocationMovesView? AllocationMoves { get; init; }
 
     /// <summary>
     /// Whether the row is counted in what is left to categorise (<see cref="TransactionRules.CountsToCategorise"/>): its

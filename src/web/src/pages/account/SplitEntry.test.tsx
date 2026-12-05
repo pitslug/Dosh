@@ -295,9 +295,10 @@ describe('Enter in a split', () => {
     type(box('Amount out, line 1'), '80');
     box('Amount out, line 2').focus();
     key('Enter');
-    await waitFor(() => expect(writes).toHaveLength(1));
-    expect(writes[0]?.method).toBe('updateTransaction');
+    // Save on a change of the lines asks the server first what it would move of past months' allocations (SPEC 4.4): that preview
+    // runs the write's own code, so it refuses as the write would, in the write's words, and nothing is written.
     expect((await screen.findByRole('alert')).textContent).toBe('The split lines add up to -$80.00 but the transaction is -$94.15.');
+    expect(writes).toHaveLength(0);
     expect(lineBoxes()).toHaveLength(2);
   });
 

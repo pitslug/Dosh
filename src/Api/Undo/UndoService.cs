@@ -13,8 +13,9 @@ namespace Budgeting.Api.Undo;
 /// <summary>
 /// The logic of <c>POST /undo-steps/{id}/undo</c> and <c>/redo</c> (docs/SPEC.md 4.14). For undo the target is the step's
 /// before images and the expected present its after images; redo is the reverse. Nothing that differs from what the step
-/// expects is ever overwritten: staleness is judged on content, never on revisions. A register step is one save; an
-/// allocation step runs inside <see cref="BudgetService"/>'s serialisable transaction. An undo or redo records no new step.
+/// expects is ever overwritten: staleness is judged on content, never on revisions. A register step is one save (inside
+/// the serialisable transaction when it holds allocations its write moved with a category change); an allocation step runs inside
+/// <see cref="BudgetService"/>'s serialisable transaction. An undo or redo records no new step.
 /// </summary>
 public sealed class UndoService(AppDbContext db, UndoJournal journal, BudgetService budget, AllocationLog log)
 {
@@ -52,8 +53,11 @@ public sealed class UndoService(AppDbContext db, UndoJournal journal, BudgetServ
     {
         if (!Guid.TryParse(idText, out var id)) throw Gone();
         var step = await journal.FindAsync(id) ?? throw Gone();
-        return step.Kind == UndoKind.Allocation
-            ? await budget.InAllocationTransactionAsync(() => AllocationAsync(step, undo))
+        if (step.Kind == UndoKind.Allocation) return await budget.InAllocationTransactionAsync(() => AllocationAsync(step, undo));
+        // A register step holding the allocations its write moved with a category change runs, as that write did, in the
+        // serialisable transaction of every allocation write; any other register step is one plain save.
+        return journal.Read(step).Allocations.Count > 0
+            ? await budget.InAllocationTransactionAsync(() => RegisterAsync(step, undo))
             : await RegisterAsync(step, undo);
     }
 
@@ -107,6 +111,9 @@ public sealed class UndoService(AppDbContext db, UndoJournal journal, BudgetServ
             if (expected != (stored is null ? null : ReconciliationImage.From(stored))) throw Stale(undo);
         }
 
+        // The allocations the write moved with its rows, if any: each as the step expects it, in a leaf that still exists.
+        var allocations = await PresentAllocationsAsync(rows, undo);
+
         var written = rows.Transactions.Where(e => !e.Context).ToList();
         await RequireOpenAccountsAsync(written, undo);
         var target = TargetRows(rows, present, undo);
@@ -151,6 +158,8 @@ public sealed class UndoService(AppDbContext db, UndoJournal journal, BudgetServ
             else if (image is not null && stored is null)
                 db.Add(new Reconciliation { Id = image.Id, AccountId = image.AccountId, At = image.At, BalanceCents = image.BalanceCents });
         }
+
+        await WriteAllocationsAsync(allocations, rows, undo);
 
         // 8. Flip, keep beside each removed row's image the revision it had, and save once.
         foreach (var e in written.Where(e => removedRevisions.ContainsKey(e.Id)))
@@ -284,27 +293,43 @@ public sealed class UndoService(AppDbContext db, UndoJournal journal, BudgetServ
         var rows = journal.Read(step);
         if (step.IsUndone == undo) return Answer(step, rows, undo);
 
-        var stored = new List<(AllocationEntry Entry, Allocation? Row)>();
+        var stored = await PresentAllocationsAsync(rows, undo);
+        await WriteAllocationsAsync(stored, rows, undo);
+        Flip(step, undo);
+        await db.SaveChangesAsync();
+        return Answer(step, rows, undo);
+    }
+
+    /// <summary>
+    /// Inside the serialisable transaction: each allocation the step holds as stored now (a missing row is zero), which must be
+    /// what the step expects; each category must still exist and be a leaf. Empty for a step holding none.
+    /// </summary>
+    private async Task<List<Allocation?>> PresentAllocationsAsync(StepRows rows, bool undo)
+    {
+        var stored = new List<Allocation?>();
         foreach (var e in rows.Allocations)
         {
             var row = await db.Set<Allocation>().FirstOrDefaultAsync(a => a.Month == e.Month && a.CategoryId == e.CategoryId);
             if ((row?.AmountCents ?? 0) != (undo ? e.After : e.Before)) throw Stale(undo);
-            stored.Add((e, row));
+            stored.Add(row);
         }
         foreach (var categoryId in rows.Allocations.Select(a => a.CategoryId).Distinct())
         {
             var category = await db.Set<Category>().FindAsync(categoryId) ?? throw Refused(undo, SomethingDeleted);
             if (await CategoryRules.HasItemsAsync(db, categoryId)) throw Refused(undo, $"{category.Name} holds line items. Allocate to its line items instead.");
         }
+        return stored;
+    }
 
+    /// <summary>Sets each allocation the step holds to its target and writes the moves list, from the step's own entries.</summary>
+    private async Task WriteAllocationsAsync(List<Allocation?> stored, StepRows rows, bool undo)
+    {
+        if (rows.Allocations.Count == 0) return;
         var targets = rows.Allocations.Select(e => (Month: YearMonth.FromKey(e.Month), e.CategoryId, AmountCents: undo ? e.Before : e.After)).ToList();
-        foreach (var ((_, row), t) in stored.Zip(targets))
+        foreach (var (row, t) in stored.Zip(targets))
             budget.Put(row, t.Month, t.CategoryId, t.AmountCents);
-        // The moves list, from the step's own entries: written only when the step changes state, so a repeat adds none.
+        // Written only when the step changes state, so a repeat adds none.
         await log.WriteForStepAsync(rows.Allocations, undo);
-        Flip(step, undo);
-        await db.SaveChangesAsync();
-        return Answer(step, rows, undo);
     }
 
     /// <summary>

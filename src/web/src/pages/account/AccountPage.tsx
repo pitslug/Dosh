@@ -22,7 +22,7 @@ import { categoryOptions } from './categoryOptions';
 import { ReconcilePanel, type ReconcileStep } from './ReconcilePanel';
 import { KeysLegend, TransactionRow, UnlockRow } from './RegisterRows';
 import { RowMenu } from './RowMenu';
-import { CategoryAskBar, DeleteBar, SelectionBar } from './SelectionBar';
+import { CategoryAskBar, DeleteBar, MoveAllocationsBar, SelectionBar } from './SelectionBar';
 import { TrackingAccount } from './TrackingAccount';
 import { useRegisterActions } from './useRegisterActions';
 import { useRegisterView } from './useRegisterView';
@@ -137,9 +137,10 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
             onYes={() => void list.confirmDelete()} onKeep={list.keepDelete} />
           : <>
             {list.categoryAsk && <CategoryAskBar question={list.categoryAsk} onYes={list.confirmCategory} onKeep={list.keepCategory} />}
-            {/* Kept, out of sight, while the category question asks, so its chosen category survives Keep. */}
+            {list.moveAsk && <MoveAllocationsBar moves={list.moveAsk.moves} onYes={() => list.answerMoves(true)} onNo={() => list.answerMoves(false)} onCancel={list.cancelMoves} />}
+            {/* Kept, out of sight, while a question about its change of category asks, so its chosen category survives Keep. */}
             <SelectionBar picked={list.pickedRows} onClear={() => list.setPicked(new Set())} onDelete={list.askDelete} onSetCategory={list.setCategoryOf}
-              actions={actions} categories={categories} inert={inert} hidden={!!list.categoryAsk} />
+              actions={actions} categories={categories} inert={inert} hidden={!!list.categoryAsk || !!list.moveAsk} />
           </>}
         <div className="scroll" ref={scrollRef} aria-busy={register.isFetching || undefined}>
           <table className={[!view.showRun && 'no-run', !view.showNote && 'no-note', inert && 'inert'].filter(Boolean).join(' ')} style={columnStyle(columns.widths, view.showRun) as CSSProperties}>

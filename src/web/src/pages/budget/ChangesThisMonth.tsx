@@ -27,6 +27,7 @@ function moveWords(line: MoveLine): string {
     case 'fundedUnderfunded': return line.otherCategoryId === null ? MOVES_TEXT.funded : MOVES_TEXT.fundedFrom(line.otherCategoryName ?? MOVES_TEXT.deleted);
     case 'fundedOthers': return MOVES_TEXT.fundedOthers;
     case 'returnedOnHide': return MOVES_TEXT.returnedOnHide;
+    case 'movedWithSpending': return MOVES_TEXT.movedWithSpending(line.otherCategoryId === null ? null : line.otherCategoryName ?? MOVES_TEXT.deleted);
     case 'fundedPeriod': return MOVES_TEXT.funded;
     case 'undone': return MOVES_TEXT.undone;
     case 'redone': return MOVES_TEXT.redone;

@@ -10,6 +10,7 @@ public sealed class TransactionsFeature : IFeature
     {
         services.AddScoped<TransactionWriter>();
         services.AddScoped<TransactionQueries>();
+        services.AddScoped<CategoryChangeAllocations>();
     }
 
     public void MapEndpoints(IEndpointRouteBuilder api)
@@ -35,7 +36,7 @@ public sealed class TransactionsFeature : IFeature
         group.MapPatch("/transactions/{id:guid}", async (Guid id, HttpRequest request, TransactionWriter writer, TransactionQueries queries, UndoJournal journal) =>
         {
             var approvedNow = await writer.UpdateAsync(id, await PatchBody.ReadAsync<PatchTransactionInput>(request));
-            return await queries.GetAsync(id) with { UndoStepId = journal.LastStepId, ApprovedNow = approvedNow };
+            return await queries.GetAsync(id) with { UndoStepId = journal.LastStepId, ApprovedNow = approvedNow, AllocationsStayed = writer.AllocationsStayed, AllocationMoves = writer.AllocationMoves };
         });
 
         group.MapDelete("/transactions/{id:guid}", async (Guid id, TransactionWriter writer, UndoJournal journal) =>
@@ -45,5 +46,11 @@ public sealed class TransactionsFeature : IFeature
         });
 
         group.MapPost("/transactions/bulk", (BulkInput input, TransactionWriter writer) => writer.BulkAsync(input));
+
+        // What a category change would move of past months' allocations (docs/SPEC.md 4.4, "Moving the allocations too"): the
+        // write's own code with nothing saved, so the question shows the server's figures.
+        group.MapPost("/transactions/{id:guid}/allocation-moves", async (Guid id, HttpRequest request, TransactionWriter writer) =>
+            await writer.PreviewUpdateAsync(id, await PatchBody.ReadAsync<PatchTransactionInput>(request)));
+        group.MapPost("/transactions/bulk/allocation-moves", (BulkInput input, TransactionWriter writer) => writer.PreviewBulkAsync(input));
     }
 }

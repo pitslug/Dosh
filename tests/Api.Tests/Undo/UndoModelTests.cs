@@ -112,14 +112,17 @@ public partial class UndoModelTests
     [GeneratedRegex(@"await SaveRecordedAsync\(\)")]
     private static partial Regex SaveRecordedCall();
 
+    [GeneratedRegex(@"await SaveMovingAllocationsAsync\(")]
+    private static partial Regex SaveMovingCall();
+
     [GeneratedRegex(@"\n    (?:public|private|internal) async Task(?:<[^>]+>)? (\w+)\(")]
     private static partial Regex MethodStart();
 
-    /// <summary>The names of the methods whose bodies call the save helper, read from the source text.</summary>
-    private static List<string> MethodsCallingSaveRecorded(string source)
+    /// <summary>The names of the methods whose bodies make the call <paramref name="call"/> finds, read from the source text.</summary>
+    private static List<string> MethodsCalling(string source, Regex call)
     {
         var starts = MethodStart().Matches(source).Select(m => (m.Index, Name: m.Groups[1].Value)).ToList();
-        return SaveRecordedCall().Matches(source)
+        return call.Matches(source)
             .Select(call => starts.Last(s => s.Index < call.Index).Name)
             .Distinct().Order(StringComparer.Ordinal).ToList();
     }
@@ -130,11 +133,15 @@ public partial class UndoModelTests
         var files = RunningCode();
         var calls = files.Select(f => (f.Relative, Count: RecordCall().Matches(f.Text).Count)).Where(f => f.Count > 0).OrderBy(f => f.Relative, StringComparer.Ordinal).ToList();
         // BudgetService: set an allocation, fund underfunded, a move, fund a period, a hide's clear-out and a group's hide's clear-out.
-        Assert.Equal([("Accounts/Reconciler.cs", 1), ("Budget/BudgetService.cs", 6), ("Transactions/TransactionWriter.cs", 1)], calls);
-        // The writer records through its one save helper, called by exactly its four hand write paths: create, update, delete, bulk.
+        Assert.Equal([("Accounts/Reconciler.cs", 1), ("Budget/BudgetService.cs", 6), ("Transactions/TransactionWriter.cs", 2)], calls);
+        // The writer records through its one save helper, called by exactly its four hand write paths: create, update, delete, bulk;
+        // and through the helper that moves past months' allocations with a category change (owner, 5 December 2026), called by
+        // update and bulk only.
         var writer = files.Single(f => f.Relative == "Transactions/TransactionWriter.cs").Text;
         Assert.Equal(4, SaveRecordedCall().Matches(writer).Count);
-        Assert.Equal(["BulkAsync", "CreateAsync", "DeleteAsync", "UpdateAsync"], MethodsCallingSaveRecorded(writer));
+        Assert.Equal(["BulkAsync", "CreateAsync", "DeleteAsync", "UpdateAsync"], MethodsCalling(writer, SaveRecordedCall()));
+        Assert.Equal(2, SaveMovingCall().Matches(writer).Count);
+        Assert.Equal(["BulkAsync", "UpdateAsync"], MethodsCalling(writer, SaveMovingCall()));
 
         Assert.Equal(["Budgets/BudgetRemoval.cs", "Undo/UndoJournal.cs"],
             files.Where(f => f.Text.Contains("Set<UndoStep>", StringComparison.Ordinal)).Select(f => f.Relative).Order(StringComparer.Ordinal));
