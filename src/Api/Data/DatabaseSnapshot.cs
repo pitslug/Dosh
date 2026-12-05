@@ -114,23 +114,44 @@ public sealed class DatabaseSnapshot
             .Select(d => new SnapshotCopy(d.Name, ReadNote(d.Comment))).ToList();
 
     /// <summary>
-    /// The pending copy a start with migrations pending reuses instead of taking a new one: the fewest migrations applied,
-    /// a tie to the oldest stamp. Null when there is none, and a copy with an unknown note is never reused.
+    /// The pending copy a start with migrations pending reuses instead of taking a new one: one stamped within a day of
+    /// <paramref name="now"/> (a restart loop on a failing upgrade), the fewest migrations applied, a tie to the oldest stamp.
+    /// Null when there is none. An older pending copy (an image without the clean-start step ran since) is never reused,
+    /// because restoring it would lose everything entered since; nor is a copy with an unknown note.
     /// </summary>
-    public static string? ToReuse(IReadOnlyList<SnapshotCopy> copies)
-        => copies.Where(c => c.Note?.State == SnapshotState.Pending)
+    public static string? ToReuse(IReadOnlyList<SnapshotCopy> copies, DateTimeOffset now)
+        => copies.Where(c => c.Note?.State == SnapshotState.Pending && IsRecent(c.Name, now))
             .OrderBy(c => c.Note!.Applied).ThenBy(c => c.Name, StringComparer.Ordinal).Select(c => c.Name).FirstOrDefault();
 
     /// <summary>
-    /// What a start whose database set-up succeeded does with the copies: every pending copy becomes good; of the good
-    /// copies (those just marked included) the two with the most migrations applied stay, a tie to the newer stamp, and the
-    /// rest are dropped. Copies with an unknown note are only counted. Names newest first.
+    /// What a start whose database set-up succeeded does with the copies: every pending copy becomes good and stays, and so
+    /// does <paramref name="taken"/> (the copy this start took or reused); the rest of the good copies fill to two by most
+    /// migrations applied, a tie to the newer stamp, and the others are dropped. Copies with an unknown note are only
+    /// counted. Names newest first.
     /// </summary>
-    public static SettlePlan Settle(IReadOnlyList<SnapshotCopy> copies)
+    /// <summary>Pending copies older than a day (or with a stamp that is not a time): left as they are and never reused. Newest first.</summary>
+    public static IReadOnlyList<string> StalePending(IReadOnlyList<SnapshotCopy> copies, DateTimeOffset now) =>
+        copies.Where(c => c.Note?.State == SnapshotState.Pending && !IsRecent(c.Name, now))
+            .Select(c => c.Name).OrderByDescending(n => n, StringComparer.Ordinal).ToList();
+
+    private static readonly TimeSpan ReuseWindow = TimeSpan.FromHours(24);
+
+    private static bool IsRecent(string name, DateTimeOffset now) =>
+        DateTimeOffset.TryParseExact(name[^StampLength..], StampFormat, CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var stamp)
+        && (now - stamp).Duration() <= ReuseWindow;
+
+    public static SettlePlan Settle(IReadOnlyList<SnapshotCopy> copies, string? taken)
     {
         var known = copies.Where(c => c.Note is not null).ToList();
-        var keep = known.OrderByDescending(c => c.Note!.Applied).ThenByDescending(c => c.Name, StringComparer.Ordinal)
-            .Take(KeepGood).Select(c => c.Name).ToHashSet(StringComparer.Ordinal);
+        var keep = known.Where(c => c.Note!.State == SnapshotState.Pending || c.Name == taken)
+            .Select(c => c.Name).ToHashSet(StringComparer.Ordinal);
+        foreach (var fill in known.Where(c => !keep.Contains(c.Name))
+                     .OrderByDescending(c => c.Note!.Applied).ThenByDescending(c => c.Name, StringComparer.Ordinal))
+        {
+            if (keep.Count >= KeepGood) break;
+            keep.Add(fill.Name);
+        }
         var drop = known.Where(c => !keep.Contains(c.Name)).Select(c => c.Name).OrderByDescending(n => n, StringComparer.Ordinal).ToList();
         var markGood = known.Where(c => c.Note!.State == SnapshotState.Pending && keep.Contains(c.Name))
             .Select(c => c.Name).OrderByDescending(n => n, StringComparer.Ordinal).ToList();
@@ -155,7 +176,7 @@ public sealed class DatabaseSnapshot
         var last = Field(parts[2], "last");
         var version = Field(parts[3], "version");
         SnapshotState? read = state switch { "pending" => SnapshotState.Pending, "good" => SnapshotState.Good, _ => null };
-        if (read is null || last is null || version is null || applied is null || !applied.All(char.IsAsciiDigit)
+        if (read is null || last is null || version is null || !Plain(last) || !Plain(version) || applied is null || !applied.All(char.IsAsciiDigit)
             || !int.TryParse(applied, NumberStyles.None, CultureInfo.InvariantCulture, out var count)) return null;
         return new SnapshotNote(read.Value, count, last, version);
     }
@@ -230,7 +251,10 @@ public sealed class DatabaseSnapshot
         var created = false;
         try
         {
-            if (ToReuse(CopiesOf(source, await DatabasesAsync())) is { } reused)
+            var now = _clock.GetUtcNow();
+            var existing = CopiesOf(source, await DatabasesAsync());
+            foreach (var stale in StalePending(existing, now)) AppEvents.SnapshotPendingStale(_logger, stale);
+            if (ToReuse(existing, now) is { } reused)
             {
                 AppEvents.SnapshotReused(_logger, reused, pending);
                 return reused;
@@ -238,7 +262,6 @@ public sealed class DatabaseSnapshot
 
             // A copy needs no other session on its source: let go of the app's own idle connections first.
             NpgsqlConnection.ClearPool((NpgsqlConnection)_db.Database.GetDbConnection());
-            var now = _clock.GetUtcNow();
             for (var name = 0; snapshot is null; name++)
             {
                 // A name already taken (the clock was set back) moves on a second, a few times.
@@ -280,13 +303,13 @@ public sealed class DatabaseSnapshot
     /// good copies beyond the two with the most migrations applied (<see cref="Settle"/>); warns when copies with no readable
     /// note exist. A failure is a Warning and never stops start-up.
     /// </summary>
-    public async Task SettleAsync()
+    public async Task SettleAsync(string? taken)
     {
         try
         {
             var source = SourceDatabase();
             var copies = CopiesOf(source, await DatabasesAsync());
-            var plan = Settle(copies);
+            var plan = Settle(copies, taken);
             if (plan.Unknown > 0) AppEvents.SnapshotsUnknown(_logger, plan.Unknown);
             foreach (var name in plan.MarkGood)
             {

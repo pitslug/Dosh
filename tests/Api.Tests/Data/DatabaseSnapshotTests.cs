@@ -122,6 +122,7 @@ public class DatabaseSnapshotTests
     }
 
     private static readonly string Backslash = ((char)92).ToString();
+    private static readonly DateTimeOffset Now = new(2026, 12, 6, 12, 0, 0, TimeSpan.Zero);
 
     private static SnapshotNote Note(SnapshotState state, int applied, string version = "0.3.0") => new(state, applied, "M" + applied, version);
 
@@ -180,7 +181,7 @@ public class DatabaseSnapshotTests
     {
         var copies = CopiesIn(Copy("20261101000000", Note(SnapshotState.Good, 38)), ("dosh", null));
 
-        Assert.Null(DatabaseSnapshot.ToReuse(copies));
+        Assert.Null(DatabaseSnapshot.ToReuse(copies, Now));
     }
 
     [Fact]
@@ -190,7 +191,7 @@ public class DatabaseSnapshotTests
             Copy("20261206030000", Note(SnapshotState.Pending, 41)), Copy("20261206020000", Note(SnapshotState.Pending, 40)),
             Copy("20261206010000", Note(SnapshotState.Pending, 40)), Copy("20261101000000", Note(SnapshotState.Good, 30)));
 
-        Assert.Equal("dosh_snap_20261206010000", DatabaseSnapshot.ToReuse(copies));
+        Assert.Equal("dosh_snap_20261206010000", DatabaseSnapshot.ToReuse(copies, Now));
     }
 
     [Theory]
@@ -198,34 +199,78 @@ public class DatabaseSnapshotTests
     [InlineData("0.0.0-dev", "0.0.0-dev", "0.0.0-dev")]
     public void Two_failed_starts_then_a_success_leave_exactly_the_copy_from_before_the_upgrade_now_good(string first, string second, string third)
     {
-        // Before the upgrade: two good copies from earlier updates. 40 migrations applied.
+        // Before the upgrade: two good copies from earlier updates. 40 migrations applied. Their notes name the versions of
+        // the later starts (in the first row; the same version everywhere in the second), so a rule that read the version
+        // would keep the wrong copy: the one dropped names the version that finally succeeds.
         var databases = new List<(string Name, string? Comment)>
         {
             ("dosh", null), ("postgres", null),
-            Copy("20261001000000", Note(SnapshotState.Good, 36, "0.1.0")), Copy("20261101000000", Note(SnapshotState.Good, 38, "0.2.0")),
+            Copy("20261001000000", Note(SnapshotState.Good, 36, third)), Copy("20261101000000", Note(SnapshotState.Good, 38, second)),
         };
 
         // First start: nothing pending, so it takes a copy of 40 and notes it pending; its migration fails part-way.
-        Assert.Null(DatabaseSnapshot.ToReuse(DatabaseSnapshot.CopiesOf("dosh", databases)));
+        Assert.Null(DatabaseSnapshot.ToReuse(DatabaseSnapshot.CopiesOf("dosh", databases), Now));
         databases.Add(Copy("20261206010000", Note(SnapshotState.Pending, 40, first)));
 
         // Second start, a new image: the pending copy is reused; nothing new is taken; it fails again.
-        Assert.Equal("dosh_snap_20261206010000", DatabaseSnapshot.ToReuse(DatabaseSnapshot.CopiesOf("dosh", databases)));
+        Assert.Equal("dosh_snap_20261206010000", DatabaseSnapshot.ToReuse(DatabaseSnapshot.CopiesOf("dosh", databases), Now));
 
         // Third start succeeds: the pending copy becomes good and the two good copies with the most applied stay.
-        Assert.Equal("dosh_snap_20261206010000", DatabaseSnapshot.ToReuse(DatabaseSnapshot.CopiesOf("dosh", databases)));
-        var plan = DatabaseSnapshot.Settle(DatabaseSnapshot.CopiesOf("dosh", databases));
+        Assert.Equal("dosh_snap_20261206010000", DatabaseSnapshot.ToReuse(DatabaseSnapshot.CopiesOf("dosh", databases), Now));
+        var plan = DatabaseSnapshot.Settle(DatabaseSnapshot.CopiesOf("dosh", databases), "dosh_snap_20261206010000");
 
         Assert.Equal(["dosh_snap_20261206010000"], plan.MarkGood);
         Assert.Equal(["dosh_snap_20261001000000"], plan.Drop);
         Assert.Equal(0, plan.Unknown);
-        _ = (second, third);
+        // The copy kept is the one the first image took; reusing it rewrote nothing.
+        Assert.Equal(first, DatabaseSnapshot.CopiesOf("dosh", databases).Single(c => c.Name == "dosh_snap_20261206010000").Note?.Version);
     }
+
+    [Fact]
+    public void A_pending_copy_from_within_a_day_is_reused_and_an_older_one_is_left_and_never_reused()
+    {
+        var recent = CopiesIn(Copy("20261205130000", Note(SnapshotState.Pending, 40)));  // 23 hours before Now
+        var stale = CopiesIn(Copy("20261205110000", Note(SnapshotState.Pending, 40)));   // 25 hours before Now
+
+        Assert.Equal("dosh_snap_20261205130000", DatabaseSnapshot.ToReuse(recent, Now));
+        Assert.Empty(DatabaseSnapshot.StalePending(recent, Now));
+        Assert.Null(DatabaseSnapshot.ToReuse(stale, Now));
+        Assert.Equal(["dosh_snap_20261205110000"], DatabaseSnapshot.StalePending(stale, Now));
+    }
+
+    [Fact]
+    public void Settling_keeps_every_copy_it_marks_good_and_the_copy_this_start_took_before_filling_to_two()
+    {
+        // This start took a copy at 5 applied (a database restored from an old backup) beside good copies with more.
+        var plan = DatabaseSnapshot.Settle(CopiesIn(
+            Copy("20261206010000", Note(SnapshotState.Pending, 5)), Copy("20261101000000", Note(SnapshotState.Good, 40)),
+            Copy("20261102000000", Note(SnapshotState.Good, 41))), "dosh_snap_20261206010000");
+
+        Assert.Equal(["dosh_snap_20261206010000"], plan.MarkGood);
+        Assert.Equal(["dosh_snap_20261101000000"], plan.Drop);
+
+        // The copy this start reused is kept even when already good.
+        var reused = DatabaseSnapshot.Settle(CopiesIn(
+            Copy("20261206010000", Note(SnapshotState.Good, 5)), Copy("20261101000000", Note(SnapshotState.Good, 40)),
+            Copy("20261102000000", Note(SnapshotState.Good, 41))), "dosh_snap_20261206010000");
+        Assert.Equal(["dosh_snap_20261101000000"], reused.Drop);
+
+        // A pending copy this start did not take (a start with nothing pending) is marked good and kept all the same.
+        var marked = DatabaseSnapshot.Settle(CopiesIn(
+            Copy("20261206010000", Note(SnapshotState.Pending, 5)), Copy("20261101000000", Note(SnapshotState.Good, 40)),
+            Copy("20261102000000", Note(SnapshotState.Good, 41))), null);
+        Assert.Equal(["dosh_snap_20261206010000"], marked.MarkGood);
+        Assert.Equal(["dosh_snap_20261101000000"], marked.Drop);
+    }
+
+    [Fact]
+    public void A_note_holding_a_backslash_reads_as_unknown() =>
+        Assert.Null(DatabaseSnapshot.ReadNote("state=good;applied=1;last=M" + Backslash + "1;version=0.3.0"));
 
     [Fact]
     public void A_start_with_nothing_pending_turns_every_pending_copy_good()
     {
-        var plan = DatabaseSnapshot.Settle(CopiesIn(
+        var plan = DatabaseSnapshot.Settle(taken: null, copies: CopiesIn(
             Copy("20261206010000", Note(SnapshotState.Pending, 40)), Copy("20261206020000", Note(SnapshotState.Pending, 41))));
 
         Assert.Equal(["dosh_snap_20261206020000", "dosh_snap_20261206010000"], plan.MarkGood);
@@ -235,7 +280,7 @@ public class DatabaseSnapshotTests
     [Fact]
     public void Settling_keeps_the_two_good_copies_with_the_most_applied_and_a_tie_keeps_the_newer()
     {
-        var plan = DatabaseSnapshot.Settle(CopiesIn(
+        var plan = DatabaseSnapshot.Settle(taken: null, copies: CopiesIn(
             Copy("20260101000000", Note(SnapshotState.Good, 40)), Copy("20260201000000", Note(SnapshotState.Good, 41)),
             Copy("20260301000000", Note(SnapshotState.Good, 41)), Copy("20260401000000", Note(SnapshotState.Good, 39))));
 
@@ -246,7 +291,7 @@ public class DatabaseSnapshotTests
     [Fact]
     public void A_clock_behind_older_copies_does_not_cost_the_newest_copy_its_place()
     {
-        var plan = DatabaseSnapshot.Settle(CopiesIn(
+        var plan = DatabaseSnapshot.Settle(taken: null, copies: CopiesIn(
             Copy("20260101000000", Note(SnapshotState.Good, 30)), Copy("20250101000000", Note(SnapshotState.Good, 31)),
             Copy("20200101000000", Note(SnapshotState.Pending, 32))));
 
@@ -262,8 +307,8 @@ public class DatabaseSnapshotTests
             Copy("20250101000000", Note(SnapshotState.Good, 10)), Copy("20250201000000", Note(SnapshotState.Good, 11)),
             Copy("20250301000000", Note(SnapshotState.Good, 12)));
 
-        Assert.Null(DatabaseSnapshot.ToReuse(copies));
-        var plan = DatabaseSnapshot.Settle(copies);
+        Assert.Null(DatabaseSnapshot.ToReuse(copies, Now));
+        var plan = DatabaseSnapshot.Settle(copies, null);
         Assert.Equal(["dosh_snap_20250101000000"], plan.Drop);
         Assert.Equal(2, plan.Unknown);
     }
@@ -284,6 +329,6 @@ public class DatabaseSnapshotTests
         var copies = DatabaseSnapshot.CopiesOf(source, databases);
 
         Assert.DoesNotContain(copies, c => c.Name == source || c.Name == "postgres");
-        Assert.Equal([prefix + "_snap_20170101000000"], DatabaseSnapshot.Settle(copies).Drop);
+        Assert.Equal([prefix + "_snap_20170101000000"], DatabaseSnapshot.Settle(copies, null).Drop);
     }
 }

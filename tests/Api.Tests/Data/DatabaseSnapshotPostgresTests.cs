@@ -269,6 +269,26 @@ public class DatabaseSnapshotPostgresTests
     }
 
     [PostgresFact]
+    public async Task A_pending_copy_more_than_a_day_old_is_left_as_it_is_and_a_fresh_copy_is_taken()
+    {
+        var all = AllMigrations();
+        await using var database = new SnapshotDatabase();
+        await database.MigrateToAsync(all[^2]);
+        var stale = DatabaseSnapshot.NameFor(database.Name, Start.AddDays(-30));
+        await database.CreateAsync(stale);
+        await database.CommentAsync(stale, DatabaseSnapshot.NoteText(new SnapshotNote(SnapshotState.Pending, 1, all[0], "0.0.1-earlier")));
+        var logs = new RecordingLogs();
+
+        await StartAsync(database, new MinuteClock(Start), logs);
+
+        Assert.Equal(stale, Assert.Single(logs.Where("A database snapshot marked pending is more than a day old"))["Snapshot"]);
+        Assert.Empty(logs.Where("Database snapshot reused before migrating"));
+        var taken = Assert.Single(logs.Where("Database snapshot taken before migrating"))["Snapshot"];
+        Assert.Equal(new[] { stale, (string)taken! }, await database.SnapshotsAsync());
+        Assert.Equal(all.Take(all.Count - 1), await database.AppliedAsync((string)taken!));
+    }
+
+    [PostgresFact]
     public async Task Another_session_on_the_database_stops_start_up_with_a_fixed_line_after_the_retries_and_nothing_migrated()
     {
         var all = AllMigrations();

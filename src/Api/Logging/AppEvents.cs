@@ -73,6 +73,9 @@ public static partial class AppEvents
     [LoggerMessage(Level = LogLevel.Information, Message = "Database snapshot reused before migrating {Snapshot} {PendingMigrations}")]
     public static partial void SnapshotReused(ILogger logger, string snapshot, int pendingMigrations);
 
+    [LoggerMessage(Level = LogLevel.Warning, Message = "A database snapshot marked pending is more than a day old, so it is left as it is and a fresh one is taken {Snapshot}")]
+    public static partial void SnapshotPendingStale(ILogger logger, string snapshot);
+
     [LoggerMessage(Level = LogLevel.Information, Message = "Database snapshots marked good {Count}")]
     public static partial void SnapshotsMarkedGood(ILogger logger, int count);
 
