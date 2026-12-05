@@ -1784,7 +1784,8 @@ Versions are semantic, `X.Y.Z`, and come only from a git tag `vX.Y.Z` on a merge
 **What a build is called.** The image job works the version out with `.github/scripts/version.mjs` (tested by `version.test.mjs`, run in the Web client job) and passes it as the `APP_VERSION` build argument, which the Dockerfile gives to `dotnet publish` as the assembly's informational version:
 
 - a push of the tag `vX.Y.Z` (exactly that shape: no leading zeros, nothing after the patch number) on a commit on `main`: `X.Y.Z`; the image is also tagged `X.Y.Z`. A tag of any other shape, or on a commit that is not on `main`, stops the image job, so nothing is published under it;
-- any other build (a push to `main`, a pull request): `X.Y.Z-dev+<short commit>`, where `X.Y.Z` is the nearest release tag behind the commit (tags of any other shape are passed over), or `0.0.0-dev+<short commit>` when there is none. A push to `main` still publishes `latest` and `sha-<short commit>` as before;
+- any other build (a push to `main`, a pull request): `X.Y.(Z+1)-dev.<n>+<short commit>`, where `vX.Y.Z` is the nearest release tag behind the commit (tags of any other shape are passed over) and `n` the commits since it, so a build sorts above the release it follows and below the next (after `v0.1.0`, five commits on: `0.1.1-dev.5+84f0219`); `0.0.0-dev+<short commit>` when there is no release tag at all, which already sorts below the first release and is never seen again once `v0.1.0` exists. A push to `main` still publishes `latest` and `sha-<short commit>` as before; a tag build publishes only `X.Y.Z`, never `sha-<short commit>` (that name stays on the image built from `main`);
+- a release tag whose version is already published stops the image job (the registry is asked first, and a failure to ask stops it too), so a moved or re-pushed tag never publishes over a version;
 - a build given no version (a local `dotnet build` or `dotnet run`, the tests): `0.0.0-dev`.
 
 The start-up line (6.1) and the read below both take it from `AppVersion.Current`.
@@ -1793,7 +1794,7 @@ The start-up line (6.1) and the read below both take it from `AppVersion.Current
 |---|---|---|
 | GET `/version` | | `{ version }` |
 
-Signed-in people only (401 otherwise), so nobody outside can tell which version an instance runs. It says the version and nothing else. The web client shows it as the last line of the accounts side panel, "Version 0.1.0", from this read (read once per page load) and never from a value of its own; nothing is shown until it answers. The fixtures answer `9.9.9-fixtures`.
+Signed-in people only (401 otherwise), so nobody outside can tell which version an instance runs. It says the version and nothing else. The web client shows it as the last line of the accounts side panel, "Version 0.1.0", from this read, kept for the life of the page (a new image shows after a reload), and never from a value of its own; nothing is shown until it answers. The fixtures answer `9.9.9-fixtures`.
 
 **Not built.** An "update available" notice waits until the image is public (owner, 5 December 2026); see `TODO.md`.
 

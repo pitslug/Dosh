@@ -181,9 +181,9 @@ export interface FixtureOptions {
 
 export type FixtureUndoAnswer = 'undo_step_gone' | 'undo_stale' | 'undo_refused' | 'conflict' | 'no-answer';
 
-/** The invented server's two budgets: the household from the mock-ups, and a small second one. */
 /** The version the fixtures answer for GET /version: invented, so a screen showing it is plainly not a real build. */
 export const FIXTURE_VERSION = '9.9.9-fixtures';
+/** The invented server's two budgets: the household from the mock-ups, and a small second one. */
 export const FIXTURE_BUDGET_ID = 'b-home';
 export const FIXTURE_SECOND_BUDGET_ID = 'b-trial';
 

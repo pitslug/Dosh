@@ -7,8 +7,10 @@
 // GITHUB_OUTPUT, and stops the job with an error for a tag it will not publish.
 //
 // - A push of the tag vX.Y.Z on a commit on main: version X.Y.Z, image tag X.Y.Z.
-// - Any other build: X.Y.Z-dev+<short commit> from the nearest release tag behind it, or 0.0.0-dev+<short commit>
-//   when there is none; no image tag of its own (main still gets `latest` and `sha-<short>` from the workflow).
+// - Any other build: X.Y.(Z+1)-dev.<n>+<short commit>, where vX.Y.Z is the nearest release tag behind it and n the
+//   commits since that tag, so it sorts above the release it follows and below the next one; 0.0.0-dev+<short commit>
+//   when there is no release tag at all (below the first release, which is all a build before it needs). No image tag
+//   of its own (main still gets `latest` and `sha-<short>` from the workflow).
 import { execFileSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -17,44 +19,54 @@ const RELEASE = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const COMMIT = /^[0-9a-f]{7,40}$/;
 const TAG_REF = 'refs/tags/';
 
-/** Strips the v from a release tag, or throws naming the shape a release tag must have. */
+/** The three numbers of a release tag, or throws naming the shape a release tag must have. */
 function release(tag) {
-  if (!RELEASE.test(tag)) throw new Error(`The tag ${JSON.stringify(tag)} is not a release tag: a release tag is vX.Y.Z, for example v0.1.0.`);
-  return tag.slice(1);
+  const m = RELEASE.exec(tag);
+  if (!m) throw new Error(`The tag ${JSON.stringify(tag)} is not a release tag: a release tag is vX.Y.Z, for example v0.1.0.`);
+  return [Number(m[1]), Number(m[2]), Number(m[3])];
 }
 
 /**
- * The version and extra image tag for one build. `ref` is GITHUB_REF, `sha` the full commit, `latestTag` the nearest
- * release tag behind the commit (`git describe`, null or empty when there is none), `onMain` whether the commit is on main.
+ * The version and extra image tag for one build. `ref` is GITHUB_REF, `sha` the full commit, `latest` the nearest
+ * release tag behind the commit and the commits since it (`{ tag, since }`, null when there is none), `onMain` whether
+ * the commit is on main.
  */
-export function versionFor({ ref, sha, latestTag, onMain }) {
+export function versionFor({ ref, sha, latest, onMain }) {
   if (!COMMIT.test(sha ?? '')) throw new Error('The commit must be a lowercase hexadecimal hash of at least seven characters.');
   if (ref.startsWith(TAG_REF)) {
-    const version = release(ref.slice(TAG_REF.length));
+    const version = release(ref.slice(TAG_REF.length)).join('.');
     if (!onMain) throw new Error(`The tag v${version} is on a commit that is not on main. Tag the merged commit on main.`);
     return { version, imageTag: version };
   }
-  const base = latestTag ? release(latestTag) : '0.0.0';
-  return { version: `${base}-dev+${sha.slice(0, 7)}`, imageTag: '' };
+  const short = sha.slice(0, 7);
+  if (!latest) return { version: `0.0.0-dev+${short}`, imageTag: '' };
+  const [x, y, z] = release(latest.tag);
+  if (!Number.isInteger(latest.since) || latest.since < 0) throw new Error('The commits since the release tag must be a whole number.');
+  return { version: `${x}.${y}.${z + 1}-dev.${latest.since}+${short}`, imageTag: '' };
 }
 
-function git(...args) {
-  return execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+function git(cwd, ...args) {
+  return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
 }
 
 /**
- * The nearest release tag behind HEAD, or null. Only tags exactly vX.Y.Z are candidates, each named to `git describe`
- * by its own name, so a stray tag of another shape (v0.2, v1.0.0-rc1) is passed over rather than stopping every build.
+ * The nearest release tag behind HEAD in `cwd` and the commits since it (`{ tag, since }`), or null. Only tags exactly
+ * vX.Y.Z are candidates, each named to `git describe` by its own name, so a stray tag of another shape (v1.1,
+ * v1.2.0-rc1) is passed over rather than stopping every build.
  */
-function nearestReleaseTag() {
-  const releases = git('tag', '--merged', 'HEAD', '--list', 'v*').split(/\s+/).filter((t) => RELEASE.test(t));
+export function nearestReleaseTag(cwd) {
+  const releases = git(cwd, 'tag', '--merged', 'HEAD', '--list', 'v*').split(/\s+/).filter((t) => RELEASE.test(t));
   if (releases.length === 0) return null;
-  return git('describe', '--tags', '--abbrev=0', ...releases.flatMap((t) => ['--match', t]), 'HEAD');
+  const described = git(cwd, 'describe', '--tags', '--long', ...releases.flatMap((t) => ['--match', t]), 'HEAD');
+  const m = /^(v\d+\.\d+\.\d+)-(\d+)-g[0-9a-f]+$/.exec(described);
+  if (!m) throw new Error(`git describe answered ${JSON.stringify(described)}, which is not a release tag, a count and a commit.`);
+  return { tag: m[1], since: Number(m[2]) };
 }
 
-function isOnMain() {
+/** Whether HEAD in `cwd` is on `mainRef` (HEAD is the commit at its tip or one behind it). */
+export function isOnMain(cwd, mainRef = 'origin/main') {
   try {
-    git('merge-base', '--is-ancestor', 'HEAD', 'origin/main');
+    git(cwd, 'merge-base', '--is-ancestor', 'HEAD', mainRef);
     return true;
   } catch {
     return false;
@@ -62,10 +74,11 @@ function isOnMain() {
 }
 
 function main() {
+  const cwd = process.cwd();
   const ref = process.env.GITHUB_REF ?? '';
-  const sha = process.env.GITHUB_SHA ?? git('rev-parse', 'HEAD');
+  const sha = process.env.GITHUB_SHA ?? git(cwd, 'rev-parse', 'HEAD');
   try {
-    const { version, imageTag } = versionFor({ ref, sha, latestTag: nearestReleaseTag(), onMain: isOnMain() });
+    const { version, imageTag } = versionFor({ ref, sha, latest: nearestReleaseTag(cwd), onMain: isOnMain(cwd) });
     if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `version=${version}\nimage_tag=${imageTag}\n`);
     console.log(`version=${version}`);
     console.log(`image_tag=${imageTag}`);

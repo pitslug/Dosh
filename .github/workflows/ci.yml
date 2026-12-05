@@ -112,10 +112,11 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
-      # A release tag is checked against main as it is on GitHub now, whatever the checkout fetched.
+      # Refreshes main to what GitHub has now, so a release tag is checked against main as it stands, not as the
+      # checkout found it.
       - if: startsWith(github.ref, 'refs/tags/')
         run: git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
-      # X.Y.Z for a release tag (refused unless exactly vX.Y.Z on a commit on main), X.Y.Z-dev+<commit> otherwise.
+      # X.Y.Z for a release tag (refused unless exactly vX.Y.Z on a commit on main), X.Y.(Z+1)-dev.<n>+<commit> otherwise.
       - id: version
         run: node .github/scripts/version.mjs
       - uses: docker/setup-buildx-action@v4
@@ -125,13 +126,30 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      # A version names one image: a moved or re-pushed release tag must not publish over it. Only "no such manifest"
+      # lets the build go on; any other failure to look (the registry unreachable, no access) stops it too.
+      - name: Refuse a version already published
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          IMAGE_REPO: ghcr.io/${{ github.repository }}
+          IMAGE_TAG: ${{ steps.version.outputs.image_tag }}
+        run: |
+          image="${IMAGE_REPO,,}:${IMAGE_TAG}"
+          if answer=$(docker manifest inspect "$image" 2>&1); then
+            echo "::error::$image is already published. A version names one image: tag a new version instead."
+            exit 1
+          fi
+          case "$answer" in
+            *"no such manifest"*|*"manifest unknown"*) echo "$image is not published yet." ;;
+            *) echo "::error::Could not check whether $image is already published."; exit 1 ;;
+          esac
       - id: meta
         uses: docker/metadata-action@v6
         with:
           images: ghcr.io/${{ github.repository }}
           tags: |
             type=raw,value=latest,enable={{is_default_branch}}
-            type=sha,format=short
+            type=sha,format=short,enable=${{ !startsWith(github.ref, 'refs/tags/') }}
             type=raw,value=${{ steps.version.outputs.image_tag }},enable=${{ steps.version.outputs.image_tag != '' }}
       - uses: docker/build-push-action@v7
         with:

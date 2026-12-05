@@ -1,5 +1,7 @@
 using System.Net;
 using System.Reflection;
+using System.Reflection.Emit;
+using Budgeting.Api.About;
 using System.Text.Json;
 using Budgeting.Api.Tests.Logging;
 
@@ -34,6 +36,28 @@ public class VersionTests(TestHost host) : IClassFixture<TestHost>
         var body = JsonDocument.Parse(await host.CreateClient().GetStringAsync("/api/version")).RootElement;
 
         Assert.Equal(built, body.GetProperty("version").GetString());
+    }
+
+    [Fact]
+    public void The_version_is_read_from_the_assemblys_informational_version_attribute()
+    {
+        var built = AssemblyBuilder.DefineDynamicAssembly(new AssemblyName("VersionedForTest"), AssemblyBuilderAccess.Run);
+        built.SetCustomAttribute(new CustomAttributeBuilder(
+            typeof(AssemblyInformationalVersionAttribute).GetConstructor([typeof(string)])!, ["1.2.4-dev.3+abc1234"]));
+
+        Assert.Equal("1.2.4-dev.3+abc1234", AppVersion.From(built));
+    }
+
+    [Fact]
+    public void An_assembly_given_no_version_reads_as_unversioned()
+    {
+        var bare = AssemblyBuilder.DefineDynamicAssembly(new AssemblyName("UnversionedForTest"), AssemblyBuilderAccess.Run);
+        var blank = AssemblyBuilder.DefineDynamicAssembly(new AssemblyName("BlankVersionForTest"), AssemblyBuilderAccess.Run);
+        blank.SetCustomAttribute(new CustomAttributeBuilder(
+            typeof(AssemblyInformationalVersionAttribute).GetConstructor([typeof(string)])!, [""]));
+
+        Assert.Equal(Unversioned, AppVersion.From(bare));
+        Assert.Equal(Unversioned, AppVersion.From(blank));
     }
 
     [Fact]

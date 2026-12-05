@@ -21,8 +21,9 @@ public sealed class AboutFeature : IFeature
 }
 
 /// <summary>
-/// The version the build was given: <c>X.Y.Z</c> for an image built from a release tag, <c>X.Y.Z-dev+sha</c> for one built
-/// from any other commit (<c>.github/scripts/version.mjs</c>), and <c>0.0.0-dev</c> for a build given none (a local build).
+/// The version the build was given: <c>X.Y.Z</c> for an image built from a release tag, <c>X.Y.(Z+1)-dev.n+sha</c> for one
+/// built from any other commit (<c>0.0.0-dev+sha</c> before the first release), both worked out by
+/// <c>.github/scripts/version.mjs</c>; and <c>0.0.0-dev</c> for a build given none (a local build).
 /// It is the assembly's informational version (<c>-p:InformationalVersion</c> in the Dockerfile). The start-up line and the
 /// version read both take it from here.
 /// </summary>
@@ -30,6 +31,9 @@ public static class AppVersion
 {
     public const string Unversioned = "0.0.0-dev";
 
-    public static string Current { get; } =
-        typeof(AppVersion).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion is { Length: > 0 } v ? v : Unversioned;
+    public static string Current { get; } = From(typeof(AppVersion).Assembly);
+
+    /// <summary>An assembly's informational version, or <see cref="Unversioned"/> when it carries none or an empty one.</summary>
+    public static string From(Assembly assembly) =>
+        assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion is { Length: > 0 } v ? v : Unversioned;
 }
