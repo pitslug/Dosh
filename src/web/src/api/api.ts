@@ -3,7 +3,7 @@
 // budget-data endpoints (under /api/budgets/{budgetId}, SPEC 4.10) are on the
 // `BudgetApi` that `forBudget(id)` returns.
 import type {
-  Account, AllAccountsList, AllAccountsQuery, AuthConfig, Budget, BudgetMonth, BulkRequest, BulkResult, CategoryGroup, CategoryGroupRequest, CategoryGroupSummary,
+  Account, AllAccountsList, AllAccountsQuery, AppVersion, AuthConfig, Budget, BudgetMonth, BulkRequest, BulkResult, CategoryGroup, CategoryGroupRequest, CategoryGroupSummary,
   CategorySummary, CategoryTransaction, CreateAccountRequest, CreateCategoryRequest, CreateTransactionRequest,
   CreateUserRequest, DeleteResult, FundUnderfundedResult, HideResult, MoveRequest, UndoResult, Id, IngestRequest, IngestResult, IsoMonth, LoginRequest, Me, Mode, NeedRequest,
   Payee, PayeeDetail, DeleteUnusedPayeesResult, UpdatePayeeRequest, ProviderTest, ReconcileRequest, SchedulePreview, SchedulePreviewRequest, SignInSettings, SignInSettingsUpdate, ReconcileResult, Register, RegisterQuery, Runway, Scale, ScheduledItem, ScheduledItemRequest,
@@ -17,6 +17,9 @@ import type {
 export interface Api {
   /** The budget-data endpoints of one budget. */
   forBudget(budgetId: Id): BudgetApi;
+
+  /** 4.16: the running version, for the side panel. Signed in only. */
+  getVersion(): Promise<AppVersion>;
 
   // 4.10 Budgets
   /** The budgets the caller may see, by name. */

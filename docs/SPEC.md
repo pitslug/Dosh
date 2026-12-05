@@ -1777,6 +1777,26 @@ Back up the database first: the migration is one-way. Delete any local sqlite da
 
 1. Mock-ups (owner looks). 2. Engine and API as one change, test-first (the engine signatures change and the solution builds with warnings as errors, so the callers move with them), with the migration. 3. Web client and fixtures. 4. Review. Engine, API and web ship together in one image.
 
+### 4.16 The running version (owner, 5 December 2026)
+
+Versions are semantic, `X.Y.Z`, and come only from a git tag `vX.Y.Z` on a merged commit on `main`. Versioning rule for shipping: start at `v0.1.0`; a ship that adds a feature raises the minor number, one with only fixes or refactors the patch number; `1.0.0` only when the owner says.
+
+**What a build is called.** The image job works the version out with `.github/scripts/version.mjs` (tested by `version.test.mjs`, run in the Web client job) and passes it as the `APP_VERSION` build argument, which the Dockerfile gives to `dotnet publish` as the assembly's informational version:
+
+- a push of the tag `vX.Y.Z` (exactly that shape: no leading zeros, nothing after the patch number) on a commit on `main`: `X.Y.Z`; the image is also tagged `X.Y.Z`. A tag of any other shape, or on a commit that is not on `main`, stops the image job, so nothing is published under it;
+- any other build (a push to `main`, a pull request): `X.Y.Z-dev+<short commit>`, where `X.Y.Z` is the nearest release tag behind the commit (tags of any other shape are passed over), or `0.0.0-dev+<short commit>` when there is none. A push to `main` still publishes `latest` and `sha-<short commit>` as before;
+- a build given no version (a local `dotnet build` or `dotnet run`, the tests): `0.0.0-dev`.
+
+The start-up line (6.1) and the read below both take it from `AppVersion.Current`.
+
+| Method and path | Body | Returns |
+|---|---|---|
+| GET `/version` | | `{ version }` |
+
+Signed-in people only (401 otherwise), so nobody outside can tell which version an instance runs. It says the version and nothing else. The web client shows it as the last line of the accounts side panel, "Version 0.1.0", from this read (read once per page load) and never from a value of its own; nothing is shown until it answers. The fixtures answer `9.9.9-fixtures`.
+
+**Not built.** An "update available" notice waits until the image is public (owner, 5 December 2026); see `TODO.md`.
+
 ## 5. Web client
 
 `src/web`: React 18, TypeScript strict, Vite, React Router, TanStack Query. No component library. Headless primitives are allowed for accessibility (dialog, popover, combobox). Styling is plain CSS with custom properties.
@@ -1815,7 +1835,7 @@ Two settings, each also accepted as `NAME_FILE`:
 - `LOG_LEVEL`: `trace`, `debug`, `information` (default), `warning` or `error`. Any other value stops start-up with a message naming the setting. Every `Microsoft.*`, `System.*` and `Npgsql*` category is held at Warning at every level (Entity Framework at Critical; data protection at Error at `information` and above), so the default output is the app's own lines. At `debug` and `trace` only a fixed list opens below Warning, at Information and Debug respectively: Entity Framework's command and migration categories (SQL text, never parameter values), the cookie authentication handler, data protection and `Microsoft.Hosting.Lifetime`. Every other framework category stays at Warning, because below it they quote query strings, headers and request lines. The framework's `Logging` configuration section (`Logging__...`) is not read: these two settings are the only way to change what is logged.
 - `LOG_FORMAT`: `text` (default) or `json`, one JSON object per line with `time`, `level`, `area`, `message`, each named value as a field, and `exception` as `{ type, stackTrace }`.
 
-What is logged: a start-up summary once the app has started (name and version, the database's provider, host, port and name, how many migrations this start applied and the latest, the data directory and whether sign-in keys are kept there, which sign-in methods are on with the single sign-on issuer's host only, the port); one line for each `/api` request refused or failed (method, path, status, problem `code`, duration, user id, and the `traceId` the problem body carries; 401 and 404 at Information, other 4xx at Warning, 5xx at Error, successes at Debug only, `/api/health` never); an unhandled exception once at Error, with the client still answered with a problem-details 500 carrying the same trace id (a request the server could not read is answered with its own 4xx and logged as a refusal); a start-up that cannot reach or migrate the database, or a host that fails, as one Error line with a fixed hint and the exception's type and stack, then a non-zero exit; and events at Information by id and count only: password sign-in succeeded (user id), failed or throttled (client address), sign-out, a person created, disabled, re-enabled, made or no longer admin, given or removed from a budget, a budget created or deleted, and a YNAB import's plans listed, preview and apply (counts of accounts, categories and transactions to create, update and delete, and of accounts whose transactions do not add up to YNAB's balance), stop or refusal (status and code).
+What is logged: a start-up summary once the app has started (name and version (4.16), the database's provider, host, port and name, how many migrations this start applied and the latest, the data directory and whether sign-in keys are kept there, which sign-in methods are on with the single sign-on issuer's host only, the port); one line for each `/api` request refused or failed (method, path, status, problem `code`, duration, user id, and the `traceId` the problem body carries; 401 and 404 at Information, other 4xx at Warning, 5xx at Error, successes at Debug only, `/api/health` never); an unhandled exception once at Error, with the client still answered with a problem-details 500 carrying the same trace id (a request the server could not read is answered with its own 4xx and logged as a refusal); a start-up that cannot reach or migrate the database, or a host that fails, as one Error line with a fixed hint and the exception's type and stack, then a non-zero exit; and events at Information by id and count only: password sign-in succeeded (user id), failed or throttled (client address), sign-out, a person created, disabled, re-enabled, made or no longer admin, given or removed from a budget, a budget created or deleted, and a YNAB import's plans listed, preview and apply (counts of accounts, categories and transactions to create, update and delete, and of accounts whose transactions do not add up to YNAB's balance), stop or refusal (status and code).
 
 Sign-in hardening (4.1d) adds to this: whether the key files are owner-only on the data directory line, a trusted-proxies line (with a warning when the setting is unset) and a warning for a stored client secret that cannot be read, in the summary; a fixed Error line naming the setting for each start-up refusal (no way to sign in, a malformed `TRUSTED_PROXIES`); and the events signed out everywhere (user id, rows removed), forwarded headers ignored (remote address only), key files not owner-only, session rows not removed, settings reload failed (each by type name) and provider test throttled.
 
@@ -1823,7 +1843,7 @@ What is never logged, at any level: an exception's message, amounts, payee names
 
 ## 7. Container and CI
 
-One image: the API serving the built web client from `wwwroot`. It listens on 8080 as a non-root user and exposes `/api/health`. GitHub Actions builds and tests on every push and pull request, runs the API tests a second time against a Postgres service, and publishes `ghcr.io/<owner>/<repo>` on pushes to `main`.
+One image: the API serving the built web client from `wwwroot`. It listens on 8080 as a non-root user and exposes `/api/health`. GitHub Actions builds and tests on every push and pull request, runs the API tests a second time against a Postgres service, and publishes `ghcr.io/<owner>/<repo>` on pushes to `main` (tagged `latest` and `sha-<short commit>`) and on a push of a release tag `vX.Y.Z` on a commit on `main` (tagged `X.Y.Z`). The version baked into each image is 4.16's.
 
 ## 8. Not in this pass
 

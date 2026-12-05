@@ -30,6 +30,11 @@ export type FreshSignIn = 'password' | 'oidc';
 
 // ---------- 4.1 Sign-in ----------
 
+/** GET /version (SPEC 4.16): the version of the running app, as the server was built with it. */
+export interface AppVersion {
+  version: string;
+}
+
 export interface AuthConfig {
   appName: string;
   passwordEnabled: boolean;

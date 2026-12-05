@@ -5,10 +5,11 @@ import type { Account } from '../api/types';
 
 // The panel reads the server's accounts and nothing else: no register, no rows. The counts here match no rows at all,
 // so a dot can only come from the server's attentionCount.
-const served = vi.hoisted(() => ({ accounts: [] as Account[] }));
+const served = vi.hoisted(() => ({ accounts: [] as Account[], version: undefined as { version: string } | undefined }));
 vi.mock('../queries', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../queries')>()),
   useAccounts: () => ({ data: served.accounts }),
+  useVersion: () => ({ data: served.version }),
 }));
 
 const { AccountsPanel } = await import('./AccountsPanel');
@@ -37,7 +38,7 @@ const dotIn = (el: HTMLElement) => el.querySelector<HTMLElement>('.att');
 /** A group's heading button, by the group's label at the start of its name. */
 const heading = (label: string) => screen.getByRole('button', { name: new RegExp(`^. ${label}`) });
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); served.version = undefined; });
 
 describe('the attention dot in the accounts panel', () => {
   it('names each account link by the account alone, and describes it with how many wait, singular and plural', () => {
@@ -142,5 +143,38 @@ describe('the All accounts row', () => {
     expect(all.hasAttribute('aria-describedby')).toBe(false);
     expect(all.querySelector('.att')).toBeNull();
     expect(link('Everyday').getAttribute('aria-describedby')).not.toBeNull();
+  });
+});
+
+describe('the version at the bottom of the panel', () => {
+  const css = async (file: string) => {
+    // Node's types are not in the client's build, hence the casts.
+    const nodeFs = 'node:fs';
+    const fs = (await import(/* @vite-ignore */ nodeFs)) as { readFileSync(path: string, encoding: string): string };
+    const cwd = (globalThis as unknown as { process: { cwd(): string } }).process.cwd();
+    return fs.readFileSync(`${cwd}/${file}`, 'utf8');
+  };
+
+  it('shows the version the server read gives, as the last thing in the panel, below Add account', () => {
+    served.version = { version: '4.5.6-dev+0a1b2c3' };
+    show([account('a1', 'Everyday', 0)]);
+    const line = screen.getByText('Version 4.5.6-dev+0a1b2c3');
+    expect(line.classList.contains('version')).toBe(true);
+    const panel = line.closest('.acct-list') as HTMLElement;
+    expect(panel.lastElementChild).toBe(line);
+    expect(line.previousElementSibling).toBe(screen.getByRole('button', { name: '+ Add account' }));
+  });
+
+  it('shows no version line until the read has answered, and never one of its own', () => {
+    show([account('a1', 'Everyday', 0)]);
+    expect(document.querySelector('.acct-list .version')).toBeNull();
+    expect(screen.queryByText(/^Version/)).toBeNull();
+  });
+
+  it('is styled by the rule ported from the mock-up, line for line', async () => {
+    const rule = /^\.acct-list \.version \{[^}]*\}$/m;
+    const mock = (await css('../../mockups/assets/dosh.css')).match(rule)?.[0];
+    expect(mock).toBeTruthy();
+    expect((await css('src/styles/tokens-and-layout.css')).match(rule)?.[0]).toBe(mock);
   });
 });

@@ -1,5 +1,6 @@
 /* Dosh mock-ups. Every figure here is invented. Money is integer cents. */
 const APP_NAME = 'Dosh';
+const RUNNING_VERSION = '0.1.0';                /* invented: the app takes it from the server */
 const LABELS = { unallocated: 'Unallocated', needed: 'Needed', allocated: 'Allocated', spent: 'Spent', available: 'Available' };
 
 const TODAY = new Date(2026, 11, 10);          // Thursday 10 December 2026
@@ -253,7 +254,9 @@ function accountsHtml(activeId) {
      groups. No figure: a sum of cash, cards, loans and tracking reads as nothing in particular. No dot (owner, 4 December 2026): each account that waits has its own. */
   const allOn = activeId === 'all';
   const all = `<div class="acct all${allOn ? ' on' : ''}"><a href="all-accounts.html"${allOn ? ' aria-current="page"' : ''}><span class="nm">All accounts</span></a></div>`;
-  return `<div class="acct-list">${budgetMenuHtml('side')}<h2>Accounts</h2>${all}${groups}<button class="btn ghost addacct" data-acct-add="1">+ Add account</button></div>`;
+  /* The running version (owner, 5 December 2026), the panel's last line: the app reads it from the server
+     (GET /api/version, SPEC 4.16); nothing else is said about it. */
+  return `<div class="acct-list">${budgetMenuHtml('side')}<h2>Accounts</h2>${all}${groups}<button class="btn ghost addacct" data-acct-add="1">+ Add account</button><p class="version">Version ${RUNNING_VERSION}</p></div>`;
 }
 
 /* The add and edit window. form: null, or the account being added or edited. */

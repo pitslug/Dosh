@@ -16,8 +16,9 @@ RUN dotnet restore src/Api/Api.csproj
 COPY src/Engine/ src/Engine/
 COPY src/Api/ src/Api/
 COPY --from=web /web/dist/ src/Api/wwwroot/
-# The version the start-up log line shows; CI passes the commit.
-ARG APP_VERSION=dev
+# The running version (docs/SPEC.md 4.16): the start-up log line shows it and GET /api/version serves it. CI passes
+# X.Y.Z for a release tag and X.Y.Z-dev+<commit> otherwise (.github/scripts/version.mjs).
+ARG APP_VERSION=0.0.0-dev
 RUN dotnet publish src/Api/Api.csproj -c Release -o /app --no-restore -p:InformationalVersion=$APP_VERSION
 
 FROM mcr.microsoft.com/dotnet/aspnet:8.0
