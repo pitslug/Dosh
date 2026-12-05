@@ -52,9 +52,13 @@ describe('the headline controls', () => {
 
   it('draw Fund as a line of the fact, like the other facts’ links, never a full button', async () => {
     open('2026-12');
-    const fund = await within(await headline()).findByRole('button', { name: /^Fund / });
-    expect(fund.classList.contains('linkbtn')).toBe(true);
-    expect(fund.classList.contains('btn')).toBe(false);
+    // Fund it and Fund to next pay alike.
+    const funds = await within(await headline()).findAllByRole('button', { name: /^Fund / });
+    expect(funds.map((f) => f.textContent)).toEqual(['Fund it', 'Fund to next pay']);
+    for (const fund of funds) {
+      expect(fund.classList.contains('linkbtn')).toBe(true);
+      expect(fund.classList.contains('btn')).toBe(false);
+    }
   });
 
   it('keep Fund it a button when nothing is unallocated, and ask before going below zero', async () => {

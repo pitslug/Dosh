@@ -84,7 +84,17 @@ public class CategoryNeedTests
         ["yearly on 29 February from 2024"] = b => Monthly(b, 29, 12, "2024-02-01", "2024-02-29"),
         ["monthly from a start after today"] = b => Monthly(b, 10, 1, null, "2027-06-10"),
         ["monthly with no date left before 3000"] = b => Monthly(b, 5, 1, null, "2999-12-20"),
+        ["a one-off due 15 June 2027 saving from January"] = b => OneOff(b, "2027-06-15", "2027-01-01"),
+        ["a one-off whose date has passed"] = b => OneOff(b, "2026-11-20", "2026-09-01"),
     };
+
+    private static void OneOff(ScheduledItem b, string date, string saveFrom)
+    {
+        b.Pattern = SchedulePatternKind.Once;
+        b.Anchor = DateOnly.Parse(date, System.Globalization.CultureInfo.InvariantCulture);
+        b.StartDate = b.Anchor.Value;
+        b.SaveFrom = DateOnly.Parse(saveFrom, System.Globalization.CultureInfo.InvariantCulture);
+    }
 
     public static TheoryData<string, string> ShapeNames
     {

@@ -5,7 +5,7 @@
 import type {
   Account, AllAccountsList, AllAccountsQuery, AllocationMoves, AppVersion, AuthConfig, Budget, BudgetMonth, BulkRequest, BulkResult, CategoryGroup, CategoryGroupRequest, CategoryGroupSummary,
   CategorySummary, CategoryTransaction, CreateAccountRequest, CreateCategoryRequest, CreateTransactionRequest,
-  CreateUserRequest, DeleteResult, FundUnderfundedResult, HideResult, MoveRequest, UndoResult, Id, IngestRequest, IngestResult, IsoMonth, LoginRequest, Me, Mode, NeedRequest,
+  CreateUserRequest, DeleteResult, FundUnderfundedResult, FundUntilPayResult, HideResult, MoveRequest, UndoResult, Id, IngestRequest, IngestResult, IsoMonth, LoginRequest, Me, Mode, NeedRequest,
   Payee, PayeeDetail, DeleteUnusedPayeesResult, UpdatePayeeRequest, ProviderTest, ReconcileRequest, SchedulePreview, SchedulePreviewRequest, SignInSettings, SignInSettingsUpdate, ReconcileResult, Register, RegisterQuery, Runway, Scale, ScheduledItem, ScheduledItemRequest,
   Settings, SetupRequest, Transaction, UpdateAccountRequest, UpdateCategoryRequest, UpdateTransactionRequest, EditTransactionRequest,
   UpdateUserRequest, UserSummary, Valuation, ValuationRequest,
@@ -165,6 +165,11 @@ export interface BudgetApi {
    * takes the money from that category's spare instead of Unallocated (SPEC 4.6). Never both.
    */
   fundUnderfunded(month: IsoMonth, categoryIds?: Id[], scale?: Scale, mode?: Mode, belowZero?: boolean, fromCategoryId?: Id): Promise<FundUnderfundedResult>;
+  /**
+   * Fund until next pay (SPEC 4.6): only in today's month; `belowZero` funds everything, `fromCategoryId` takes the money from
+   * that category's spare. Never both. The server works every figure out. One undo step.
+   */
+  fundUntilPay(month: IsoMonth, mode?: Mode, belowZero?: boolean, fromCategoryId?: Id): Promise<FundUntilPayResult>;
   /** Funds the period on screen (SPEC 4.6): `month` and `body.scale` are the read's; the server works the parts out. One undo step. */
   fundPeriod(month: IsoMonth, body: FundPeriodRequest, mode?: Mode): Promise<FundPeriodResult>;
   getRunway(month: IsoMonth, scale: Scale): Promise<Runway>;

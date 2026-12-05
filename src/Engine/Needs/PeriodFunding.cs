@@ -54,7 +54,7 @@ public static class PeriodFunding
             ? Through(need, history, firstMonth, through, nominatedWeekday)
             : Run(need, history, firstMonth, through, nominatedWeekday, (month, span, h) =>
             {
-                var plan = PlanMonthForFunding(need);
+                var plan = PlanMonthForFunding(need, month);
                 var shares = ScaleMaths.MonthShareInPeriod(plan, month, span, nominatedWeekday);
                 // The monthly buffer has a Plan of zero and its own funding rule; it reads no surplus.
                 if (need is BufferNeed) return shares;
@@ -71,13 +71,14 @@ public static class PeriodFunding
     /// cents over instead of a cent short; for any other need its Plan month figure as shown (zero for the monthly buffer).
     /// It is what Fund to Plan funds to for a weekly, fortnightly or monthly need (<see cref="PlanThrough"/>); for a need by a
     /// date Fund to Plan is Fund to Needed, so this is only its Plan figure. Only funding and the read's
-    /// <c>planFundCents</c> read it: the Plan figure shown, Needed and the monthly buffer keep <see cref="Need.PlanFigure"/>.
+    /// <c>planFundCents</c> read it: the Plan figure shown, Needed and the monthly buffer keep <see cref="Need.PlanFigure(Scale)"/>.
+    /// The month matters only to a need by a date that does not repeat, whose Plan is its cycle's share in the month.
     /// </summary>
-    public static Money PlanMonthForFunding(Need need) => need switch
+    public static Money PlanMonthForFunding(Need need, YearMonth month) => need switch
     {
         WeeklyNeed weekly => (weekly.PerWeek * 52).DivideCeiling(12),
         FortnightlyNeed fortnightly => (fortnightly.PerFortnight * 26).DivideCeiling(12),
-        _ => need.PlanFigure(Scale.Month),
+        _ => need.PlanFigure(Scale.Month, month),
     };
 
     private static IReadOnlyList<PeriodPart> Run(Need need, NeedHistory history, YearMonth firstMonth, DateOnly through, DayOfWeek nominatedWeekday,

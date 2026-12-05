@@ -119,6 +119,7 @@ export function describeSchedule(s: Schedule): string {
     case 'monthlyLastDay': text = `On the last day, ${everyMonthsText(n)}`; break;
     case 'monthlyNthWeekday': text = `The ${s.nth ?? 'first'} ${WEEKDAY_NAME[s.weekday ?? 'monday']}, ${everyMonthsText(n)}`; break;
     case 'twiceMonthly': text = `On the ${ordinal(s.dayOfMonth ?? 1)} and ${ordinal(s.secondDayOfMonth ?? 15)} of every month`; break;
+    case 'once': text = 'Does not repeat'; break;
   }
   const off = s.offsetDays ?? 0;
   if (off) text += `, then ${Math.abs(off)} ${Math.abs(off) === 1 ? 'day' : 'days'} ${off > 0 ? 'after' : 'before'}`;

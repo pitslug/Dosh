@@ -128,12 +128,12 @@ public partial class UndoModelTests
     }
 
     [Fact]
-    public void Only_the_eleven_write_paths_record_a_step_and_only_the_journal_and_budget_removal_reach_the_steps_table()
+    public void Only_the_twelve_write_paths_record_a_step_and_only_the_journal_and_budget_removal_reach_the_steps_table()
     {
         var files = RunningCode();
         var calls = files.Select(f => (f.Relative, Count: RecordCall().Matches(f.Text).Count)).Where(f => f.Count > 0).OrderBy(f => f.Relative, StringComparer.Ordinal).ToList();
-        // BudgetService: set an allocation, fund underfunded, a move, fund a period, a hide's clear-out and a group's hide's clear-out.
-        Assert.Equal([("Accounts/Reconciler.cs", 1), ("Budget/BudgetService.cs", 6), ("Transactions/TransactionWriter.cs", 2)], calls);
+        // BudgetService: set an allocation, fund underfunded, fund until next pay, a move, fund a period, a hide's clear-out and a group's hide's clear-out.
+        Assert.Equal([("Accounts/Reconciler.cs", 1), ("Budget/BudgetService.cs", 7), ("Transactions/TransactionWriter.cs", 2)], calls);
         // The writer records through its one save helper, called by exactly its four hand write paths: create, update, delete, bulk;
         // and through the helper that moves past months' allocations with a category change (owner, 5 December 2026), called by
         // update and bulk only.

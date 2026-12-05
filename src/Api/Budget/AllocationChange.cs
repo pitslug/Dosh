@@ -9,8 +9,9 @@ namespace Budgeting.Api.Budget;
 /// What made a change to a month's allocation (docs/SPEC.md 4.6, "Changes this month"). Stored by name in a column of 20
 /// characters, so no name may be longer. <see cref="FundedOthers"/> is the source of fund underfunded from a category.
 /// <see cref="MovedWithSpending"/>: an allocation a category change moved with the spending it moved (owner, 5 December 2026).
+/// <see cref="FundedUntilPay"/>: fund until next pay (owner, 6 December 2026); from a category, the source's row is <see cref="FundedOthers"/>.
 /// </summary>
-public enum AllocationChangeKind { Set, MovedOut, MovedIn, FundedUnderfunded, FundedPeriod, Undone, Redone, FundedOthers, ReturnedOnHide, MovedWithSpending }
+public enum AllocationChangeKind { Set, MovedOut, MovedIn, FundedUnderfunded, FundedPeriod, Undone, Redone, FundedOthers, ReturnedOnHide, MovedWithSpending, FundedUntilPay }
 
 /// <summary>
 /// One change to one category's allocation in one month, as the moves list shows it (owner, 3 December 2026). Budget data,

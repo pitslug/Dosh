@@ -20,6 +20,9 @@ env:
 jobs:
   dotnet:
     name: Engine and API
+    # Tests run on pull requests only (owner, 6 December 2026): every merge to main goes through a pull request, whose run
+    # tests the merge result, so a push to main or a release tag only builds and publishes the image (Actions minutes).
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -36,6 +39,7 @@ jobs:
 
   postgres:
     name: API on Postgres
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     # The Postgres run took 16.5 minutes on 3 December 2026 (it was 9 to 12 a day earlier) as the suite grew.
     timeout-minutes: 30
@@ -75,6 +79,7 @@ jobs:
 
   web:
     name: Web client
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -96,6 +101,8 @@ jobs:
   image:
     name: Container image
     needs: [dotnet, postgres, web]
+    # The test jobs are skipped on a push; the image still needs them to pass whenever they run.
+    if: ${{ !cancelled() && !failure() }}
     runs-on: ubuntu-latest
     permissions:
       contents: read

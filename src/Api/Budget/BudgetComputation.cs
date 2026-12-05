@@ -1,5 +1,6 @@
 using Budgeting.Api.Accounts;
 using Budgeting.Api.Infrastructure;
+using Budgeting.Api.Scheduled;
 using Budgeting.Engine;
 using Budgeting.Engine.Needs;
 using E = Budgeting.Engine.BudgetMaths;
@@ -55,6 +56,19 @@ public sealed class BudgetComputation
 
     public DayOfWeek Weekday => Snapshot.Weekday;
 
+    /// <summary>
+    /// How far Fund until next pay reaches (SPEC 2.3): a period whose last day falls more than this many months after today's
+    /// month is no next pay, so the run and the funding never cover more than this many months beyond today's (each month
+    /// funded wraps the need's history once). The fixtures keep the same figure (<c>UNTIL_PAY_MAX_MONTHS</c>).
+    /// </summary>
+    public const int UntilPayMaxMonths = 12;
+
+    /// <summary>
+    /// The period Fund until next pay funds (owner, 6 December 2026; SPEC 2.3): only when the viewed month is today's month,
+    /// the soonest pay strictly after today (<see cref="ScheduledRules.NextPayAfter"/>) and the day before it; null otherwise.
+    /// </summary>
+    public UntilPayPeriod? UntilPay { get; private init; }
+
     public static BudgetComputation Run(BudgetSnapshot snapshot, YearMonth month)
     {
         var current = snapshot.CurrentMonth;
@@ -65,7 +79,14 @@ public sealed class BudgetComputation
         // tracking row or loan interest is outside it and adds no empty months to them.
         var earlierCount = first is { } known ? Math.Clamp(month - known, 0, AverageMonths) : 0;
         var earlier = Enumerable.Range(1, earlierCount).Select(i => month.AddMonths(-i)).ToList();
+        var untilPay = month == current && ScheduledRules.NextPayAfter(snapshot.ActivePays, snapshot.Today) is var (pay, payDate)
+            && YearMonth.From(payDate.AddDays(-1)) - current <= UntilPayMaxMonths
+            ? new UntilPayPeriod(pay.Name, payDate, payDate.AddDays(-1))
+            : null;
         var (from, to) = RunRange(snapshot, month, first, last, earlier.Count > 0 ? earlier[^1] : month);
+        // Fund until next pay reads every month up to the day before the pay, at most UntilPayMaxMonths after today's: the run
+        // reaches it, so NeedHistory never throws for a month the funding reads (SPEC 2.3).
+        if (untilPay is { } period) to = Latest(to, YearMonth.From(period.Through));
         var result = Calculate(prepared, from, to);
 
         var monthResult = result.Month(month);
@@ -86,6 +107,7 @@ public sealed class BudgetComputation
             _result = result,
             _firstDataMonth = first,
             _lastDataMonth = last,
+            UntilPay = untilPay,
         };
 
         // Funded ahead is about today: covering money and needs as they stand now, whatever month is viewed (SPEC 2.6).
@@ -106,7 +128,8 @@ public sealed class BudgetComputation
     /// The months the engine runs over (SPEC 2.2): from the earliest of the viewed month, today's month, the funding
     /// averages' first month and the cycle start of every need by a date in the viewed month and today's month, but never
     /// before the budget's first data month; to the latest of the viewed month, today's month, the strip's last month and
-    /// the last month with data.
+    /// the last month with data. <see cref="Run"/> then extends it to the month of Fund until next pay's last day whenever
+    /// that is offered (the viewed month is today's and a pay is set up).
     /// </summary>
     private static (YearMonth From, YearMonth To) RunRange(BudgetSnapshot snapshot, YearMonth month, YearMonth? first, YearMonth? last, YearMonth averagesFrom)
     {
@@ -150,6 +173,17 @@ public sealed class BudgetComputation
             ? PeriodFunding.PlanThrough(need, History(categoryId), Month, through, Weekday)
             : PeriodFunding.Through(need, History(categoryId), Month, through, Weekday);
         return parts.Where(p => !p.Add.IsZero).ToList();
+    }
+
+    /// <summary>
+    /// What Fund until next pay adds to each month for the category (SPEC 2.3): exactly what Fund this week adds
+    /// (<see cref="PeriodFunding.Through"/> to Needed from the viewed month), through the day before the next pay instead,
+    /// only the months it adds to, earliest first. None with no next pay or no need.
+    /// </summary>
+    public IReadOnlyList<PeriodPart> UntilPayParts(Guid categoryId)
+    {
+        if (UntilPay is not { } period || Needs.GetValueOrDefault(categoryId) is not { } need) return [];
+        return PeriodFunding.Through(need, History(categoryId), Month, period.Through, Weekday).Where(p => !p.Add.IsZero).ToList();
     }
 
     /// <summary>
@@ -231,9 +265,15 @@ public sealed class BudgetComputation
     /// The lowest Unallocated of every month from the viewed month to today's month, both included, whichever comes first
     /// (owner, 3 December 2026; SPEC 4.6). The run covers both, and every month between, so none is missed.
     /// </summary>
-    public Money LowestUnallocatedToToday()
+    public Money LowestUnallocatedToToday() =>
+        Month <= Snapshot.CurrentMonth ? LowestUnallocated(Month, Snapshot.CurrentMonth) : LowestUnallocated(Snapshot.CurrentMonth, Month);
+
+    /// <summary>
+    /// The lowest Unallocated of every month from <paramref name="from"/> to <paramref name="to"/>, both included, and the
+    /// viewed month's. Every month asked for must be inside the run (<see cref="RunRange"/>).
+    /// </summary>
+    public Money LowestUnallocated(YearMonth from, YearMonth to)
     {
-        var (from, to) = Month <= Snapshot.CurrentMonth ? (Month, Snapshot.CurrentMonth) : (Snapshot.CurrentMonth, Month);
         var lowest = MonthResult.Unallocated;
         foreach (var m in _result.Months)
             if (m.Month >= from && m.Month <= to && m.Unallocated < lowest) lowest = m.Unallocated;
@@ -313,3 +353,6 @@ public sealed class BudgetComputation
     /// <summary>Today's month's engine row for a category, or zeros for one the engine does not report.</summary>
     public E.CategoryMonth CurrentRow(Guid categoryId) => CurrentRows.GetValueOrDefault(categoryId) ?? E.CategoryMonth.Empty(categoryId);
 }
+
+/// <summary>The period Fund until next pay funds: the pay's name and date, and the last day funded (the day before it).</summary>
+public sealed record UntilPayPeriod(string PayName, DateOnly PayDate, DateOnly Through);

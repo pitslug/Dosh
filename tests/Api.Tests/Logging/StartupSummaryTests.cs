@@ -53,6 +53,8 @@ public class StartupSummaryTests
         {
             Assert.Equal("sqlite", database["Provider"]);
             Assert.Equal(0, database["MigrationsApplied"]);
+            // sqlite is for development only and never takes a snapshot before a migration (docs/SPEC.md 6.2).
+            Assert.Equal("never (sqlite)", database["Snapshot"]);
         }
         else
         {
@@ -61,6 +63,8 @@ public class StartupSummaryTests
             Assert.Equal(real.Host, database["Host"]);
             Assert.False(string.IsNullOrWhiteSpace((string?)database["Database"]));
             Assert.False(string.IsNullOrWhiteSpace((string?)database["LatestMigration"]));
+            // A test host's database is a copy of the migrated template: nothing pending, so no snapshot.
+            Assert.Equal("none", database["Snapshot"]);
             // The real connection's password must not be written either.
             Assert.DoesNotContain(real.Password!, app.Logs.Everything, StringComparison.Ordinal);
         }

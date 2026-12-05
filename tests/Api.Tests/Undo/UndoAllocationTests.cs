@@ -1,5 +1,7 @@
 using System.Net;
 using Budgeting.Api.Tests.Budget;
+using Budgeting.Api.Categories;
+using Microsoft.EntityFrameworkCore;
 
 namespace Budgeting.Api.Tests.Undo;
 
@@ -55,6 +57,53 @@ public class UndoAllocationTests
         var step = await app.RoundTripAsync(() => app.Api.Ok(app.Api.Post("/api/budget/2026-11/fund-underfunded", new { })));
 
         Assert.Equal(["2026-11"], (await app.Redo(step)).GetProperty("months").EnumerateArray().Select(m => m.GetString()));
+    }
+
+    [Fact]
+    public async Task Fund_until_next_pay_undoes_and_redoes_both_months_it_wrote_as_one_step()
+    {
+        using var app = new UndoApp();
+        var (_, _, fun) = await FundedHouseholdAsync(app);
+        await app.Api.Ok(app.Api.Put($"/api/categories/{fun}/need", new { kind = "monthly", amountCents = 5_000, mode = "setAside" }));
+        // Today is Friday 20 November; paid on the 5th, so through Friday 4 December, which reaches December's first Friday.
+        await app.Api.Ok(app.Api.Post("/api/scheduled-items", new
+        {
+            kind = "pay", name = "Jordan", amountCents = 100_000, startDate = "2026-11-01", schedule = new { pattern = "monthlyOnDay", dayOfMonth = 5 },
+        }));
+
+        var step = await app.RoundTripAsync(() => app.Api.Ok(app.Api.Post("/api/budget/2026-11/fund-until-pay", new { })));
+
+        Assert.Equal(["2026-11", "2026-12"], (await app.Redo(step)).GetProperty("months").EnumerateArray().Select(m => m.GetString()));
+    }
+
+    [Fact]
+    public async Task Fund_until_next_pay_raises_a_later_months_existing_allocation_in_its_own_row_and_undo_puts_it_back()
+    {
+        using var app = new UndoApp();
+        var (_, _, fun) = await FundedHouseholdAsync(app);
+        await app.Api.Ok(app.Api.Put($"/api/categories/{fun}/need", new { kind = "monthly", amountCents = 5_000, mode = "setAside" }));
+        // December already holds 5.00. Today is Friday 20 November; paid on the 5th, so through Friday 4 December: December's
+        // first Friday is one share of four, 12.50, of which 5.00 is there, so December gets 7.50 more.
+        await Put(app, "2026-12", fun, 500);
+        await app.Api.Ok(app.Api.Post("/api/scheduled-items", new
+        {
+            kind = "pay", name = "Jordan", amountCents = 100_000, startDate = "2026-11-01", schedule = new { pattern = "monthlyOnDay", dayOfMonth = 5 },
+        }));
+
+        var step = await app.RoundTripAsync(() => app.Api.Ok(app.Api.Post("/api/budget/2026-11/fund-until-pay", new { })));
+        Assert.Equal([500L], await DecemberRowsAsync());
+        var answer = await app.Redo(step);
+
+        Assert.Equal([1_250L], await DecemberRowsAsync());
+        Assert.Equal(["2026-11", "2026-12"], answer.GetProperty("months").EnumerateArray().Select(m => m.GetString()));
+
+        async Task<List<long>> DecemberRowsAsync()
+        {
+            var rows = new List<long>();
+            await app.WithDbAsync(async db => rows = await db.Set<Allocation>().Where(a => a.CategoryId == fun && a.Month == 202612)
+                .Select(a => a.AmountCents).ToListAsync());
+            return rows;
+        }
     }
 
     [Fact]

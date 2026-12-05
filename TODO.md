@@ -9,7 +9,6 @@ Open items found during the build that were not fixed in the slice that found th
 - Undo by hand not yet tried for a reconcile against the real server (desktop).
 
 ## Updating and versions (owner, 1 December 2026)
-- Take a database snapshot automatically before a new version applies a migration, so a one-click update is safe without a manual backup first.
 - An in-app "update available" notice for admins. Build just before the image goes public: a private image cannot be checked without a stored token. No update button inside the app: replacing its own container would need Docker access. Owner, 5 December 2026: wait until the image is public, then read the public tag list; no token. Owner, 5 December 2026: Dosh only notifies; the person updates the container however they like (no Docker access, no update button).
 
 ## Ideas from the owner (1 December 2026)
@@ -23,13 +22,11 @@ Open items found during the build that were not fixed in the slice that found th
 
 ## Left after the budget table became month only (owner, 3 December 2026)
 
-- **Fund by pay period** (idea, owner): someone paid weekly or fortnightly wants "how much do I put in from this pay". Not a table view and not a separate cadence setting: tie one funding button to the pays already set up in Income ("Fund until next pay"), which have real dates, so "which fortnight" is known. A 4-weekly cadence would need an anchor date of its own. Not built.
 
 
 
 ## Left after the need aggregate (server side)
 
-- **"Does not repeat"** (a one-off need by a date) is not built: its saving period is undefined in the engine (with today's rules it asks nothing until the due month, then everything). Its own engine package, with worked examples through `Scenario.Run`; then the window's Repeats gains the choice.
 
 
 

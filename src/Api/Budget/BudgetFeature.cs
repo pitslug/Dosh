@@ -78,6 +78,18 @@ public sealed class BudgetFeature : IFeature
             return new FundUnderfundedResult(total, funded, leftShort, await budget.MonthAsync(m, s, md), journal.LastStepId, sourceShort);
         });
 
+        group.MapPost("/budget/{month}/fund-until-pay", async (string month, string? mode,
+            [FromBody(EmptyBodyBehavior = EmptyBodyBehavior.Allow)] FundUntilPayInput? input, BudgetService budget, UndoJournal journal) =>
+        {
+            var m = BudgetQuery.Month(month);
+            var md = BudgetQuery.Mode(mode);
+            var (through, plan) = await budget.FundUntilPayAsync(m, input);
+            var parts = plan.FundedParts.Select(p => new FundUntilPayPart(p.CategoryId, p.Month.ToString(), p.AmountCents)).ToList();
+            var step = parts.Count == 0 ? null : journal.LastStepId;
+            // The month as the table reads it, as fund a period answers (owner, 3 December 2026).
+            return new FundUntilPayResult(plan.TotalCents, through, plan.Funded, plan.LeftShort, parts, await budget.MonthAsync(m, Scale.Month, md), step);
+        });
+
         group.MapPost("/budget/{month}/fund-period", async (string month, string? mode, FundPeriodInput input, BudgetService budget, UndoJournal journal) =>
         {
             var m = BudgetQuery.Month(month);

@@ -15,6 +15,7 @@ One image, `ghcr.io/pitslug/dosh`, plus Postgres. The image is built and publish
 | `OIDC_AUTO_CREATE` | Default `false`. When `true`, anyone the provider lets use this client gets an account. |
 | `TRUSTED_PROXIES` | Addresses or CIDR ranges whose forwarded headers are believed. Default: loopback, the private IPv4 ranges and `fc00::/7`, with a warning at start-up. Set it to your reverse proxy's address (see "Before exposing it to the internet"). A malformed value stops start-up. |
 | `DATA_DIR` | Where sign-in keys are kept. Default `/config`. Must be writable by the app and by nobody else. |
+| `DB_SNAPSHOT` | `on` (default) or `off`. Whether start-up copies the database before applying migrations (see "Snapshots before an update"). Any other value stops start-up. |
 | `TZ` | Time zone, used for "today". |
 
 Any setting can be given as `NAME_FILE` pointing to a file, which is how secrets are passed.
@@ -69,7 +70,7 @@ Create a file containing two lines, a username and a new password, somewhere onl
 
 - **Backups.** Everything is in the Postgres volume (`$DATADIR/dosh/db`). `$DATADIR/dosh/config` holds the keys that sign session cookies and encrypt a client secret saved in the app; losing it signs everyone out and means entering that secret again, and nothing more. A file-level copy of a running Postgres data directory is not a reliable backup: use `pg_dump` (`docker exec dosh-db pg_dump -U dosh dosh > dosh.sql`) or stop the container first.
 - **The config folder is a secret.** Anyone with a copy of `$DATADIR/dosh/config` and a database dump has full access to the instance: together they are enough to make a working session for anyone. Keep it out of backups that others can read, or keep those backups as carefully as the database itself. On Linux the app makes its key files readable by its own user only; the start-up "Data directory" line says whether they are, and a warning follows if they are not.
-- **Updating.** `docker compose pull dosh && docker compose up -d dosh`. Migrations apply on start. Take a `pg_dump` first. To stay on a release rather than follow `main`, use its version as the image tag (`ghcr.io/pitslug/dosh:0.1.0`) and change it to update.
+- **Updating.** `docker compose pull dosh && docker compose up -d dosh`. Migrations apply on start, after the app has copied the database (see "Snapshots before an update"). Still take a `pg_dump` first: the copy lives in the same volume. To stay on a release rather than follow `main`, use its version as the image tag (`ghcr.io/pitslug/dosh:0.1.0`) and change it to update.
 - **Which version is running.** The last line of the accounts side panel says it ("Version 0.1.0"), and so does the start-up log line that begins `Started`. A build from a commit after a release says, for example, `0.1.1-dev.5+84f0219`: five commits after `v0.1.0`, at commit `84f0219` (the next patch number, so it sorts above the release it follows). A new image shows its version after a reload of the page.
 - **Building the image yourself.** The web client is built with `npm run build` in `src/web` (the Dockerfile does this). The build refuses to include the invented development data: `vite build` stops with an error when `VITE_USE_FIXTURES` is `true` (which `--mode fixtures` sets), and `scripts/check-no-fixtures.mjs` then fails the build if any fixture text reached `dist`. `npm run dev:fixtures` is for trying the client without the API and is never deployed.
 - **The update for needs by a date (`NeedsByDate`) is one-way: back up first** (`docker exec dosh-db pg_dump -U dosh dosh > dosh-before-needs.sql`). Its migration drops every link from a transaction to a bill or pay and the account a bill or pay named; there is no way back except restoring that dump. Afterwards there are no overdue entries, no "Paid up to", no expected rows in the register and no "Matches" notes; existing needs by a date become top up. A month that asked for overdue dates asks only for its own; apart from that, and a start date part-way through a cycle, the only change in a month's Needed is that spending on the line since its cycle began no longer counts against it. Week and Fortnight figures now show what is still to allocate this month, so they fall as you allocate. Undo history from before the update is gone. A local sqlite database used for development (for example `.devdata/dev.db`) is never altered: delete it and let the app make a new one. Details: `docs/SPEC.md` 4.15, "Upgrade".
@@ -77,13 +78,46 @@ Create a file containing two lines, a username and a new password, somewhere onl
 - **The update that adds server-side sessions** signs everyone out once: sessions made before it are not recorded on the server, so their cookies stop working. Sign in again.
 - **Signing out** ends that session on the server, so a copied cookie stops working too. "Sign out everywhere", in your own account under Settings, People, ends every session you have, on every device. A session lasts 30 days from its last use and never more than 90 days from sign-in.
 
+## Snapshots before an update
+
+When a new version has migrations to apply to a database that already has some, the app first copies the whole database inside the same Postgres server, as a database named `dosh_snap_<UTC date and time>` (for example `dosh_snap_20261206010203`), and only then migrates. Each copy carries a comment: `state=pending` or `state=good`, how many migrations were applied (`applied=`), the last of them (`last=`) and the version that took it (`version=`, for your information only). There is one copy per update attempt: while an update keeps failing, every restart reuses the same `pending` copy rather than taking another. When this version of Dosh, or a later one, next starts cleanly, the copy is marked `good` (an image from before this feature cannot do that, so going back to one leaves the copy marked `pending`); a `pending` copy more than a day old is never reused: the next update takes a fresh copy and warns about the old one, which is left for you to drop. and the two newest good copies (by migrations applied) are kept; older good copies are dropped. A fresh install and a start with nothing to migrate take none. The start-up line that begins `Database ready` names the copy (`Snapshot=...`), and a line `Database snapshot taken before migrating` (or `reused`) says so too.
+
+- **What it protects against.** A bad update: a migration that goes wrong, or a new version you want to back out of. It lives in the same Postgres volume (`$DATADIR/dosh/db`), so it does not protect against losing or damaging that volume. Keep taking `pg_dump` backups.
+- **Disk.** Each copy is as big as the database: up to two good copies plus one pending during an update, so allow for up to four times the database's size. A copy with no readable comment (left when the container is killed, or its database connection lost, between creating the copy and noting it) is never dropped or reused by the app: start-up warns while one exists, and you must drop it by hand (`docker exec dosh-db psql -U dosh -d postgres -c 'DROP DATABASE <name>'`).
+- **The database user needs the right to create databases** (`CREATEDB`, and to own the database it copies). The compose file's `POSTGRES_USER` is a superuser, so this holds there. If you run Postgres yourself, `ALTER ROLE dosh CREATEDB;`.
+- **If start-up stops** with "No snapshot of the database could be taken before migrating", nothing was migrated. Usually another program is connected to the database (a `psql` session, a backup tool, a database browser): close it and restart. If the user cannot create databases, grant it as above. To update anyway without a copy, set `DB_SNAPSHOT=off` for that one start (take a `pg_dump` first), then remove it.
+- **A failing update** that keeps the container restarting, or a container killed mid-update, does not pile up copies: every attempt reuses the one `pending` copy, which stays the database as the old image left it.
+
+**Going back to a snapshot.** A snapshot has the older schema, so it must be run with the image you were on before the update.
+
+1. Stop the app: `docker compose stop dosh`.
+2. List the snapshots with their comments:
+
+   ```
+   docker exec dosh-db psql -U dosh -d postgres -c "SELECT datname, shobj_description(oid, 'pg_database') FROM pg_database ORDER BY datname"
+   ```
+
+   If the update failed, restore the newest copy marked `state=pending`: the database as the old image left it. To go back after an update that worked, restore the `state=good` copy whose `last=` is the old image's last migration (normally the newest good copy).
+
+3. Put the updated database aside and give the snapshot its name (use the snapshot name from step 2):
+
+   ```
+   docker exec dosh-db psql -U dosh -d postgres -c 'ALTER DATABASE dosh RENAME TO dosh_broken'
+   docker exec dosh-db psql -U dosh -d postgres -c 'ALTER DATABASE dosh_snap_20261206010203 RENAME TO dosh'
+   ```
+
+4. Set the image back to the previous version's tag in the compose file (for example `ghcr.io/pitslug/dosh:0.2.0`) and start it: `docker compose up -d dosh`. Starting the newer image again would apply the same migrations again.
+5. Once you are happy, drop the set-aside database: `docker exec dosh-db psql -U dosh -d postgres -c 'DROP DATABASE dosh_broken'`.
+
+Anything entered between the update and going back is lost: it is only in `dosh_broken`.
+
 ## Releases
 
 Versions are `X.Y.Z` (`docs/SPEC.md` 4.16). A ship that adds a feature raises the minor number (0.1.0 to 0.2.0), one with only fixes or refactors the patch number (0.1.0 to 0.1.1); 1.0.0 only when the owner says. To cut a release, once the pull request is merged and its run on `main` is green:
 
 1. Find the merge commit on `main`: `git fetch origin && git log -1 --format=%H origin/main`.
 2. Tag it and push the tag: `git tag v0.1.0 <commit> && git push origin v0.1.0`. The tag must be exactly `vX.Y.Z` and on a commit on `main`; anything else stops the image job and nothing is published.
-3. The tag's own CI run tests again and publishes `ghcr.io/pitslug/dosh:0.1.0`. Check it under the repository's Packages, then pull it on the server.
+3. The tag's own CI run builds the image (the tests ran on the pull request that merged it; pushes to `main` and tags run no tests, to save Actions minutes) and publishes `ghcr.io/pitslug/dosh:0.1.0`. Check it under the repository's Packages, then pull it on the server.
 
 Do not move or reuse a tag once pushed: a version names one image. CI refuses a version already published: a moved or re-pushed tag stops the image job and nothing is overwritten. Tag a new version instead.
 

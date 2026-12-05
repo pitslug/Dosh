@@ -267,7 +267,7 @@ export interface CategoryGroupSummary { id: Id; name: string; sortOrder: number;
  */
 export interface MergeView {
   sourceId: Id; intoId: Id; transactionCount: number; reconciledCount: number; allocationMonths: number;
-  need: 'none' | 'moves' | 'targetKeepsOwn' | 'targetTakesNone';
+  need: 'none' | 'moves' | 'targetKeepsOwn' | 'targetTakesNone' | 'targetTakesNoOneOff';
 }
 /** `expectedTransactions` and `expectedReconciled`: the preview's counts the person was asked about (`merge_changed` when no longer true). */
 export interface MergeRequest { intoId: Id; expectedTransactions?: number; expectedReconciled?: number }
@@ -283,8 +283,11 @@ export interface UpdateCategoryRequest { groupId?: Id; parentId?: Id | null; nam
 // A category's need: one read, one write (SPEC 4.9, "A category's need"). The read and the write take the same shape.
 /** `byDate` is a need by a date (`bill` in the budget read). */
 export type NeedChoice = 'none' | 'weekly' | 'fortnightly' | 'monthly' | 'byDate';
-/** `months`: monthly on a day, every 1 to 120 months. `keep`: whatever is stored, kept exactly. */
-export type NeedRepeat = 'months' | 'keep';
+/**
+ * `months`: monthly on a day, every 1 to 120 months. `keep`: whatever is stored, kept exactly. `once`: a need by a date that
+ * does not repeat, on its date, saving from `saveFrom`.
+ */
+export type NeedRepeat = 'months' | 'keep' | 'once';
 /** Read only. `words` describes a stored repeat the window no longer offers (`offered: false`). */
 export interface NeedStoredRepeat { offered: boolean; words: string | null; weekendRule: 'previousWeekday' | 'nextWeekday' | null; daysAfter: number }
 export interface NeedByDate {
@@ -296,6 +299,8 @@ export interface NeedByDate {
    * changed repeat starts from). The same as `nextDue` when nothing moves it, and when `ended`.
    */
   baseDue: IsoDate;
+  /** For a one-off (`repeat: once`), the month saving starts (yyyy-MM); null for a need that repeats. */
+  saveFrom: string | null;
 }
 /**
  * Read only. The loan's terms (null when it is not a repayment or has no terms yet), and which of the two things that make
@@ -314,6 +319,8 @@ export interface CategoryNeed {
   kind: NeedChoice; amountCents: Cents; mode: NeedMode; priority: Priority; byDate: NeedByDate | null; loan: NeedLoan;
   mayHold: boolean; mayHoldCode: 'buffer_takes_no_need' | 'need_on_card_payment' | 'need_on_parent' | null; mayHoldDetail: string | null;
   revision: string; unreadable: boolean;
+  /** Read only: today's month (yyyy-MM) by the server's clock, where a new one-off saves from and the earliest a new or changed save-from month may be. */
+  saveFromDefault: string;
 }
 /**
  * The need by a date in a write: `keep` echoes `scheduledItemId`. `dayOfMonth` left out means the stored day for an echo,
@@ -321,6 +328,8 @@ export interface CategoryNeed {
  */
 export interface NeedByDateWrite {
   scheduledItemId?: Id | null; nextDue?: IsoDate | null; repeat: NeedRepeat; everyMonths?: number | null; dayOfMonth?: number | null; isActive?: boolean;
+  /** With `repeat: once` only: the month saving starts (yyyy-MM), no later than the date's month. */
+  saveFrom?: string | null;
 }
 export interface NeedWrite { kind: NeedChoice; amountCents?: Cents; mode?: NeedMode; priority?: Priority; byDate?: NeedByDateWrite | null; revision?: string }
 /** The PUT's body; null is `none`. */
@@ -331,6 +340,8 @@ export type NeedRequest = NeedWrite | null;
  */
 export interface NeedPreviewRepeat {
   everyMonths: number | null; dayOfMonth: number | null; words: string | null; weekendRule: 'previousWeekday' | 'nextWeekday' | null; daysAfter: number;
+  /** For a one-off, the month saving starts (yyyy-MM); null for a need that repeats. */
+  saveFrom: string | null;
 }
 /** POST /categories/{id}/need/preview: what the write would store, worked out by the server. */
 export interface NeedPreview {
@@ -346,7 +357,8 @@ export interface NeedPreview {
 export interface CategoryTransaction { id: Id; budgetId: Id; date: IsoDate; payeeName: string | null; amountCents: Cents; accountId: Id }
 
 export type ScheduledItemKind = 'bill' | 'pay';
-export type SchedulePattern = 'everyNWeeks' | 'monthlyOnDay' | 'monthlyLastDay' | 'monthlyNthWeekday' | 'twiceMonthly';
+/** `once` is a need by a date that does not repeat: made only in the need window, never through the scheduled-items door. */
+export type SchedulePattern = 'everyNWeeks' | 'monthlyOnDay' | 'monthlyLastDay' | 'monthlyNthWeekday' | 'twiceMonthly' | 'once';
 export type WeekendRule = 'none' | 'previousWeekday' | 'nextWeekday';
 export type WeekOfMonth = 'first' | 'second' | 'third' | 'fourth' | 'last';
 
@@ -811,7 +823,27 @@ export interface BudgetMonth {
    * Fund underfunded over visible leaves (SPEC 4.6): the total underfunded, which `belowZero` would add, and what the
    * default press would add from Unallocated (the smaller of the month's and today's). The client works neither out.
    */
-  fund: { underfundedCents: Cents; fromUnallocatedCents: Cents };
+  fund: { underfundedCents: Cents; fromUnallocatedCents: Cents; untilPay: FundUntilPay | null };
+}
+
+/**
+ * Fund until next pay over visible leaves (owner, 6 December 2026; SPEC 2.3, 4.9): the soonest pay strictly after today, its
+ * date, the last day funded (the day before it), what funding every leaf through that day adds (`belowZero`) and what the
+ * default purse would add. Null unless the viewed month is today's and a pay is set up. The client works none of it out.
+ */
+export interface FundUntilPay { payName: string; payDate: IsoDate; throughDate: IsoDate; totalCents: Cents; fromUnallocatedCents: Cents }
+
+/** POST /budget/{month}/fund-until-pay (SPEC 4.6). `funded` and `leftShort` are per category, added up over the months; `parts` each month's add. */
+export interface FundUntilPayResult {
+  allocatedCents: Cents;
+  /** The last day funded: the day before the next pay. */
+  through: IsoDate;
+  funded: { categoryId: Id; amountCents: Cents }[];
+  leftShort: { categoryId: Id; amountCents: Cents }[];
+  parts: { categoryId: Id; month: IsoMonth; addCents: Cents }[];
+  month: BudgetMonth;
+  /** Null when nothing was added. */
+  undoStepId: Id | null;
 }
 
 // ---------- 4.9 The monthly buffer ----------
@@ -844,7 +876,7 @@ export interface FundPeriodRequest { categoryId: Id; scale: Scale; to: 'needed' 
 export interface FundPeriodResult { allocatedCents: Cents; parts: PeriodPart[]; month: BudgetMonth; undoStepId: Id | null }
 
 /** What made a change to a month's allocation (SPEC 4.6, "Changes this month"). */
-export type AllocationChangeKind = 'set' | 'movedOut' | 'movedIn' | 'fundedUnderfunded' | 'fundedPeriod' | 'undone' | 'redone' | 'fundedOthers' | 'returnedOnHide' | 'movedWithSpending';
+export type AllocationChangeKind = 'set' | 'movedOut' | 'movedIn' | 'fundedUnderfunded' | 'fundedPeriod' | 'undone' | 'redone' | 'fundedOthers' | 'returnedOnHide' | 'movedWithSpending' | 'fundedUntilPay';
 /**
  * One line of a category's moves list, newest first. A `fundedUnderfunded` change names the category the money came from
  * (null: Unallocated); `fundedOthers` is that category's own change, naming none. Every line carries the server's figures before and after and the

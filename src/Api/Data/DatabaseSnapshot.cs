@@ -1,0 +1,401 @@
+using System.Globalization;
+using System.Text;
+using Budgeting.Api.Logging;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+
+namespace Budgeting.Api.Data;
+
+/// <summary>
+/// A copy of the database taken at start-up before a new version applies its migrations (docs/SPEC.md 6.2), on Postgres
+/// only: <c>CREATE DATABASE "&lt;db&gt;_snap_&lt;yyyyMMddHHmmss&gt;" TEMPLATE "&lt;db&gt;"</c>, inside the same server. Taken only
+/// when migrations are pending on a database that already has some applied; a fresh database has nothing to protect.
+/// "Keep the last good two" (owner, 6 December 2026). Each copy carries a note, its database comment
+/// (<see cref="SnapshotNote"/>): <c>pending</c> from when it is taken until a start's database set-up next succeeds, then
+/// <c>good</c>. An upgrade attempt takes one copy; while a pending copy exists no new one is taken, so an upgrade that keeps
+/// failing (or is killed) reuses it and no pile grows. Every start that sets the database up marks pending copies good
+/// and keeps the two good copies with the most migrations applied (<see cref="Settle"/>). A copy whose note cannot be read
+/// is never dropped or reused. The note's version is for people only: no rule reads it.
+/// <para>
+/// This file is the one place in the running code that runs raw SQL (source guard: <c>BudgetFilterSourceTests</c>). Every
+/// statement runs through its own unpooled connection to the server's maintenance database (<c>postgres</c>), never
+/// through Entity Framework, and names databases only as quoted identifiers.
+/// </para>
+/// </summary>
+public sealed class DatabaseSnapshot
+{
+    public const string SettingKey = "DB_SNAPSHOT";
+
+    /// <summary>Postgres's identifier limit (NAMEDATALEN - 1), in bytes.</summary>
+    public const int IdentifierLimitBytes = 63;
+
+    /// <summary>What the start-up line says when no snapshot was taken because nothing needed one.</summary>
+    public const string NoneTaken = "none";
+
+    /// <summary>What the start-up line says when <see cref="SettingKey"/> is off and migrations ran without a snapshot.</summary>
+    public const string SwitchedOff = "off";
+
+    /// <summary>What the start-up line says on sqlite, which is for development only and never takes one.</summary>
+    public const string NeverOnSqlite = "never (sqlite)";
+
+    private const string Marker = "_snap_";
+    private const string StampFormat = "yyyyMMddHHmmss";
+    private const int StampLength = 14;
+    private const string MaintenanceDatabase = "postgres";
+    private const int CopyAttempts = 5;
+    private const int NameAttempts = 5;
+    private const char NoteSeparator = ';';
+    private const char NoteAssign = '=';
+    private const int KeepGood = 2;
+
+    private readonly AppDbContext _db;
+    private readonly ILogger _logger;
+    private readonly TimeProvider _clock;
+
+    public DatabaseSnapshot(AppDbContext db, ILogger logger, TimeProvider clock)
+    {
+        _db = db;
+        _logger = logger;
+        _clock = clock;
+    }
+
+    // The rules, without a database.
+
+    /// <summary>On when empty; otherwise on or off in any case; null for anything else.</summary>
+    public static bool? ParseSetting(string? value) => value?.Trim().ToLowerInvariant() switch
+    {
+        null or "" or "on" => true,
+        "off" => false,
+        _ => null,
+    };
+
+    /// <summary>
+    /// Reads <see cref="SettingKey"/>, stopping start-up on a value it does not know with a fixed Error line naming the
+    /// setting (never the value), written before the throw.
+    /// </summary>
+    public static bool ReadSetting(IConfiguration? configuration, ILogger logger)
+    {
+        if (ParseSetting(configuration?[SettingKey]) is { } on) return on;
+        AppEvents.SnapshotSettingInvalid(logger);
+        throw new InvalidOperationException(SettingKey + " must be on or off.");
+    }
+
+    /// <summary>A database name a snapshot can be named for: not empty, with no double quote and no NUL.</summary>
+    public static bool IsNameUsable(string database) =>
+        database.Length > 0 && !database.Contains('"', StringComparison.Ordinal) && !database.Contains((char)0, StringComparison.Ordinal);
+
+    /// <summary>Only with migrations pending on a database that already has at least one applied.</summary>
+    public static bool ShouldTake(int pending, int applied) => pending > 0 && applied > 0;
+
+    /// <summary><c>&lt;prefix&gt;_snap_&lt;yyyyMMddHHmmss&gt;</c> in UTC, the prefix the database name cut to fit 63 bytes.</summary>
+    public static string NameFor(string database, DateTimeOffset now) =>
+        Prefix(database) + Marker + now.UtcDateTime.ToString(StampFormat, CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// Exactly the database's prefix, <c>_snap_</c> and 14 ASCII digits. Compared in code, never with a SQL pattern, in
+    /// which <c>_</c> would match any character.
+    /// </summary>
+    public static bool IsSnapshotOf(string database, string candidate)
+    {
+        var start = Prefix(database) + Marker;
+        if (candidate.Length != start.Length + StampLength || !candidate.StartsWith(start, StringComparison.Ordinal)) return false;
+        foreach (var c in candidate.AsSpan(start.Length))
+            if (!char.IsAsciiDigit(c)) return false;
+        return true;
+    }
+
+    /// <summary>
+    /// The copies of the database among <paramref name="databases"/> (name and comment), each with its note or null when the
+    /// note is missing or unreadable. The database itself and the maintenance database are never copies, even when one is
+    /// named like a snapshot.
+    /// </summary>
+    public static IReadOnlyList<SnapshotCopy> CopiesOf(string database, IEnumerable<(string Name, string? Comment)> databases)
+        => databases.Where(d => d.Name != database && d.Name != MaintenanceDatabase && IsSnapshotOf(database, d.Name))
+            .Select(d => new SnapshotCopy(d.Name, ReadNote(d.Comment))).ToList();
+
+    /// <summary>
+    /// The pending copy a start with migrations pending reuses instead of taking a new one: one stamped within a day of
+    /// <paramref name="now"/> (a restart loop on a failing upgrade), the fewest migrations applied, a tie to the oldest stamp.
+    /// Null when there is none. An older pending copy (an image without the clean-start step ran since) is never reused,
+    /// because restoring it would lose everything entered since; nor is a copy with an unknown note.
+    /// </summary>
+    public static string? ToReuse(IReadOnlyList<SnapshotCopy> copies, DateTimeOffset now)
+        => copies.Where(c => c.Note?.State == SnapshotState.Pending && IsRecent(c.Name, now))
+            .OrderBy(c => c.Note!.Applied).ThenBy(c => c.Name, StringComparer.Ordinal).Select(c => c.Name).FirstOrDefault();
+
+    /// <summary>
+    /// What a start whose database set-up succeeded does with the copies: every pending copy becomes good and stays, and so
+    /// does <paramref name="taken"/> (the copy this start took or reused); the rest of the good copies fill to two by most
+    /// migrations applied, a tie to the newer stamp, and the others are dropped. Copies with an unknown note are only
+    /// counted. Names newest first.
+    /// </summary>
+    /// <summary>Pending copies older than a day (or with a stamp that is not a time): left as they are and never reused. Newest first.</summary>
+    public static IReadOnlyList<string> StalePending(IReadOnlyList<SnapshotCopy> copies, DateTimeOffset now) =>
+        copies.Where(c => c.Note?.State == SnapshotState.Pending && !IsRecent(c.Name, now))
+            .Select(c => c.Name).OrderByDescending(n => n, StringComparer.Ordinal).ToList();
+
+    private static readonly TimeSpan ReuseWindow = TimeSpan.FromHours(24);
+
+    private static bool IsRecent(string name, DateTimeOffset now) =>
+        DateTimeOffset.TryParseExact(name[^StampLength..], StampFormat, CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var stamp)
+        && (now - stamp).Duration() <= ReuseWindow;
+
+    public static SettlePlan Settle(IReadOnlyList<SnapshotCopy> copies, string? taken)
+    {
+        var known = copies.Where(c => c.Note is not null).ToList();
+        var keep = known.Where(c => c.Note!.State == SnapshotState.Pending || c.Name == taken)
+            .Select(c => c.Name).ToHashSet(StringComparer.Ordinal);
+        foreach (var fill in known.Where(c => !keep.Contains(c.Name))
+                     .OrderByDescending(c => c.Note!.Applied).ThenByDescending(c => c.Name, StringComparer.Ordinal))
+        {
+            if (keep.Count >= KeepGood) break;
+            keep.Add(fill.Name);
+        }
+        var drop = known.Where(c => !keep.Contains(c.Name)).Select(c => c.Name).OrderByDescending(n => n, StringComparer.Ordinal).ToList();
+        var markGood = known.Where(c => c.Note!.State == SnapshotState.Pending && keep.Contains(c.Name))
+            .Select(c => c.Name).OrderByDescending(n => n, StringComparer.Ordinal).ToList();
+        return new SettlePlan(markGood, drop, copies.Count - known.Count);
+    }
+
+    /// <summary>The comment a copy carries: <c>state=pending|good;applied=N;last=ID;version=V</c>.</summary>
+    public static string NoteText(SnapshotNote note) => string.Join(NoteSeparator,
+        "state" + NoteAssign + (note.State == SnapshotState.Pending ? "pending" : "good"),
+        "applied" + NoteAssign + note.Applied.ToString(CultureInfo.InvariantCulture),
+        "last" + NoteAssign + note.LastMigration,
+        "version" + NoteAssign + note.Version);
+
+    /// <summary>The note in a copy's comment, or null (unknown) when it is missing or not exactly what <see cref="NoteText"/> writes.</summary>
+    public static SnapshotNote? ReadNote(string? comment)
+    {
+        if (string.IsNullOrEmpty(comment)) return null;
+        var parts = comment.Split(NoteSeparator);
+        if (parts.Length != 4) return null;
+        var state = Field(parts[0], "state");
+        var applied = Field(parts[1], "applied");
+        var last = Field(parts[2], "last");
+        var version = Field(parts[3], "version");
+        SnapshotState? read = state switch { "pending" => SnapshotState.Pending, "good" => SnapshotState.Good, _ => null };
+        if (read is null || last is null || version is null || !Plain(last) || !Plain(version) || applied is null || !applied.All(char.IsAsciiDigit)
+            || !int.TryParse(applied, NumberStyles.None, CultureInfo.InvariantCulture, out var count)) return null;
+        return new SnapshotNote(read.Value, count, last, version);
+    }
+
+    private static string? Field(string part, string key)
+    {
+        var start = key + NoteAssign;
+        return part.StartsWith(start, StringComparison.Ordinal) && part.Length > start.Length ? part[start.Length..] : null;
+    }
+
+    /// <summary>
+    /// A note that can be written as a comment and read back exactly: its migration id and version are not empty and hold no
+    /// backslash, separator or NUL, and <see cref="ReadNote"/> gives it back unchanged.
+    /// </summary>
+    public static bool IsNoteWritable(SnapshotNote note)
+        => Plain(note.LastMigration) && Plain(note.Version) && note.Applied >= 0 && ReadNote(NoteText(note)) == note;
+
+    private static bool Plain(string value) =>
+        value.Length > 0 && value.IndexOfAny([NoteSeparator, NoteAssign, (char)92, (char)0]) < 0;
+
+    /// <summary>A SQL string literal, single quotes doubled (standard-conforming strings, the default since Postgres 9.1).</summary>
+    public static string Literal(string text) => "'" + text.Replace("'", "''", StringComparison.Ordinal) + "'";
+
+    /// <summary>A quoted identifier, double quotes doubled.</summary>
+    public static string Quote(string identifier) => '"' + identifier.Replace(@"""", @"""""", StringComparison.Ordinal) + '"';
+
+    private static string Prefix(string database)
+    {
+        var room = IdentifierLimitBytes - Encoding.UTF8.GetByteCount(Marker) - StampLength;
+        var prefix = new StringBuilder();
+        var used = 0;
+        foreach (var rune in database.EnumerateRunes())
+        {
+            if (used + rune.Utf8SequenceLength > room) break;
+            prefix.Append(rune.ToString());
+            used += rune.Utf8SequenceLength;
+        }
+        return prefix.ToString();
+    }
+
+    // The steps, on Postgres.
+
+    /// <summary>
+    /// Before migrating, when one is due and the setting is on: reuses a pending copy if there is one, otherwise takes a
+    /// copy and notes it pending; returns its name, or null when none is due (a Warning when the setting is off and
+    /// migrations are pending). Any failure stops start-up before migrating, with a fixed Error line written before the
+    /// throw. A failed migration leaves the copy pending; the next start reuses it.
+    /// </summary>
+    public async Task<string?> BeforeMigrateAsync(bool settingOn, IReadOnlyList<string> applied, int pending)
+    {
+        if (!ShouldTake(pending, applied.Count)) return null;
+        if (!settingOn)
+        {
+            AppEvents.SnapshotSkippedBySetting(_logger, pending);
+            return null;
+        }
+
+        var source = SourceDatabase();
+        if (!IsNameUsable(source))
+        {
+            AppEvents.SnapshotNameUnusable(_logger);
+            throw new InvalidOperationException("The database name cannot be used to name a snapshot.");
+        }
+        var note = new SnapshotNote(SnapshotState.Pending, applied.Count, applied[^1], About.AppVersion.Current);
+        if (!IsNoteWritable(note))
+        {
+            AppEvents.SnapshotNoteUnwritable(_logger);
+            throw new InvalidOperationException("The snapshot note cannot be written.");
+        }
+
+        string? snapshot = null;
+        var created = false;
+        try
+        {
+            var now = _clock.GetUtcNow();
+            var existing = CopiesOf(source, await DatabasesAsync());
+            foreach (var stale in StalePending(existing, now)) AppEvents.SnapshotPendingStale(_logger, stale);
+            if (ToReuse(existing, now) is { } reused)
+            {
+                AppEvents.SnapshotReused(_logger, reused, pending);
+                return reused;
+            }
+
+            // A copy needs no other session on its source: let go of the app's own idle connections first.
+            NpgsqlConnection.ClearPool((NpgsqlConnection)_db.Database.GetDbConnection());
+            for (var name = 0; snapshot is null; name++)
+            {
+                // A name already taken (the clock was set back) moves on a second, a few times.
+                var candidate = NameFor(source, now.AddSeconds(name));
+                for (var attempt = 1; ; attempt++)
+                {
+                    try
+                    {
+                        await RunAsync($"CREATE DATABASE {Quote(candidate)} TEMPLATE {Quote(source)}");
+                        snapshot = candidate;
+                        created = true;
+                        break;
+                    }
+                    catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.DuplicateDatabase && name < NameAttempts - 1)
+                    {
+                        break;
+                    }
+                    catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.ObjectInUse && attempt < CopyAttempts)
+                    {
+                        await Task.Delay(TimeSpan.FromMilliseconds(500 * attempt));
+                    }
+                }
+            }
+            await RunAsync($"COMMENT ON DATABASE {Quote(snapshot)} IS {Literal(NoteText(note))}");
+        }
+        catch (Exception ex)
+        {
+            // A copy left without its note would be unknown, and never dropped: take it away again.
+            if (created && snapshot is not null) await TryDropAsync(snapshot);
+            AppEvents.SnapshotFailed(_logger, ex.GetType().Name, (ex as PostgresException)?.SqlState);
+            throw new InvalidOperationException("No snapshot could be taken before migrating.", ex);
+        }
+        AppEvents.SnapshotTaken(_logger, snapshot, pending, note.Version, note.LastMigration);
+        return snapshot;
+    }
+
+    /// <summary>
+    /// After a start's database set-up succeeded (migrated, or nothing pending): marks every pending copy good and drops
+    /// good copies beyond the two with the most migrations applied (<see cref="Settle"/>); warns when copies with no readable
+    /// note exist. A failure is a Warning and never stops start-up.
+    /// </summary>
+    public async Task SettleAsync(string? taken)
+    {
+        try
+        {
+            var source = SourceDatabase();
+            var copies = CopiesOf(source, await DatabasesAsync());
+            var plan = Settle(copies, taken);
+            if (plan.Unknown > 0) AppEvents.SnapshotsUnknown(_logger, plan.Unknown);
+            foreach (var name in plan.MarkGood)
+            {
+                var note = copies.Single(c => c.Name == name).Note! with { State = SnapshotState.Good };
+                await RunAsync($"COMMENT ON DATABASE {Quote(name)} IS {Literal(NoteText(note))}");
+            }
+            if (plan.MarkGood.Count > 0) AppEvents.SnapshotsMarkedGood(_logger, plan.MarkGood.Count);
+            var dropped = 0;
+            foreach (var name in plan.Drop)
+            {
+                await RunAsync($"DROP DATABASE IF EXISTS {Quote(name)}");
+                dropped++;
+            }
+            if (dropped > 0) AppEvents.SnapshotsPruned(_logger, dropped);
+        }
+        catch (Exception ex)
+        {
+            AppEvents.SnapshotPruneFailed(_logger, ex.GetType().Name);
+        }
+    }
+
+    private NpgsqlConnectionStringBuilder Configured() => new(_db.Database.GetConnectionString());
+
+    private string SourceDatabase()
+    {
+        var configured = Configured();
+        return configured.Database ?? configured.Username ?? "";
+    }
+
+    /// <summary>The configured host, port and credentials, on the maintenance database, unpooled, with no command timeout.</summary>
+    private string Maintenance() => new NpgsqlConnectionStringBuilder(Configured().ConnectionString)
+    {
+        Database = MaintenanceDatabase,
+        Pooling = false,
+        CommandTimeout = 0,
+    }.ConnectionString;
+
+    private async Task RunAsync(string statement)
+    {
+        await using var connection = new NpgsqlConnection(Maintenance());
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand(statement, connection) { CommandTimeout = 0 };
+        await command.ExecuteNonQueryAsync();
+    }
+
+    private async Task TryDropAsync(string snapshot)
+    {
+        try
+        {
+            await RunAsync($"DROP DATABASE IF EXISTS {Quote(snapshot)}");
+        }
+        catch (Exception ex)
+        {
+            AppEvents.SnapshotNotDropped(_logger, snapshot, ex.GetType().Name);
+        }
+    }
+
+    /// <summary>Every database on the server with its comment (null when it has none).</summary>
+    private async Task<List<(string Name, string? Comment)>> DatabasesAsync()
+    {
+        await using var connection = new NpgsqlConnection(Maintenance());
+        await connection.OpenAsync();
+        await using var command = new NpgsqlCommand("SELECT datname, shobj_description(oid, 'pg_database') FROM pg_database", connection);
+        await using var reader = await command.ExecuteReaderAsync();
+        var databases = new List<(string, string?)>();
+        while (await reader.ReadAsync()) databases.Add((reader.GetString(0), await reader.IsDBNullAsync(1) ? null : reader.GetString(1)));
+        return databases;
+    }
+}
+
+/// <summary>Where a copy stands: taken before an upgrade attempt that has not yet been followed by a clean start, or good.</summary>
+public enum SnapshotState
+{
+    Pending,
+    Good,
+}
+
+/// <summary>
+/// What a copy's database comment says: its state, how many migrations were applied when it was taken and the last of
+/// them, and the app version that took it (for people only; no rule reads it). Read back by
+/// <see cref="DatabaseSnapshot.ReadNote"/>; a comment it cannot read is unknown.
+/// </summary>
+public sealed record SnapshotNote(SnapshotState State, int Applied, string LastMigration, string Version);
+
+/// <summary>A copy of the database, with its note or null when the note is missing or unreadable.</summary>
+public sealed record SnapshotCopy(string Name, SnapshotNote? Note);
+
+/// <summary>What a clean start does with the copies: mark these good, drop these, and how many have an unknown note.</summary>
+public sealed record SettlePlan(IReadOnlyList<string> MarkGood, IReadOnlyList<string> Drop, int Unknown);

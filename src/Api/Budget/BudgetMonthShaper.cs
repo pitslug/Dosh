@@ -95,13 +95,27 @@ public static class BudgetMonthShaper
         };
     }
 
-    /// <summary>The headline's Fund figures: every visible leaf funded in full, and what the default purse would add.</summary>
+    /// <summary>
+    /// The headline's Fund figures: every visible leaf funded in full, and what the default purse would add; and the same for
+    /// Fund until next pay, offered only in today's month with a pay set up (SPEC 4.9).
+    /// </summary>
     private static FundView Fund(BudgetComputation c, IReadOnlyDictionary<Guid, FiguresView> leafFigures)
     {
-        var targets = UnderfundedFunding.Targets(c.Snapshot, leafFigures.ToDictionary(f => f.Key, f => f.Value.UnderfundedCents), only: null);
+        var targets = UnderfundedFunding.Targets(c.Snapshot, c.Month, leafFigures.ToDictionary(f => f.Key, f => f.Value.UnderfundedCents), only: null);
+        FundUntilPayView? untilPay = null;
+        if (c.UntilPay is { } period)
+        {
+            var untilTargets = UnderfundedFunding.UntilPayTargets(c);
+            untilPay = new FundUntilPayView(period.PayName, period.PayDate, period.Through,
+                UnderfundedFunding.Plan(untilTargets, purseCents: null).TotalCents,
+                UnderfundedFunding.Plan(untilTargets, UnderfundedFunding.FromUnallocatedUntilPay(c)).TotalCents);
+        }
         return new FundView(
             UnderfundedFunding.Plan(targets, purseCents: null).TotalCents,
-            UnderfundedFunding.Plan(targets, UnderfundedFunding.FromUnallocated(c)).TotalCents);
+            UnderfundedFunding.Plan(targets, UnderfundedFunding.FromUnallocated(c)).TotalCents)
+        {
+            UntilPay = untilPay,
+        };
     }
 
     /// <summary>The monthly buffer for the viewed month (docs/SPEC.md 4.9), every figure from the engine.</summary>
@@ -194,7 +208,8 @@ public static class BudgetMonthShaper
                 Scale.Week => c.PeriodParts(id, scale).Aggregate(Money.Zero, (sum, p) => sum + p.Add),
                 _ => throw new ArgumentOutOfRangeException(nameof(scale), scale, "The budget read is at the month or the week."),
             }).Cents;
-            plan = need.PlanFigure(scale).Cents;
+            // A one-off's Plan is its cycle's share in the month (SPEC 2.3); every other need's is the same in every month.
+            plan = need.PlanFigure(scale, c.Month).Cents;
             // Against the need's allocation target, so money carried in beyond the need counts and a released buffer is
             // never underfunded (docs/SPEC.md 2.2, "Underfunded").
             underfunded = need.Underfunded(c.Month, c.Weekday, c.History(id), row.Allocated).Cents;
@@ -247,7 +262,7 @@ public static class BudgetMonthShaper
             // The Plan month figure for funding (owner, 3 December 2026): what Fund to Plan funds to for a weekly, fortnightly or
             // monthly need; the Plan box shows it as a button for a weekly or fortnightly need. For a need by a date Fund to Plan
             // is Fund to Needed, so this is only its Plan.
-            c.Needs.GetValueOrDefault(id) is { } need ? PeriodFunding.PlanMonthForFunding(need).Cents : 0,
+            c.Needs.GetValueOrDefault(id) is { } need ? PeriodFunding.PlanMonthForFunding(need, c.Month).Cents : 0,
             // What is allocated to it in the months after the one viewed, added up: what Hide also returns (SPEC 4.9).
             c.LaterAllocated(id).Cents,
             // Whether any later month holds an allocation, judged per row (a sum of zero still counts).

@@ -1,5 +1,6 @@
-import type { FundUnderfundedResult } from '../../api/types';
-import { fundMessage } from '../../budget/logic';
+import type { FundUnderfundedResult, FundUntilPayResult } from '../../api/types';
+import { dayText } from '../../dates';
+import { fundMessage, stillShortText } from '../../budget/logic';
 import { formatMoney } from '../../money';
 
 /**
@@ -15,4 +16,22 @@ export function fundAnswerMessage(
     return `${source} is itself short by ${formatMoney(short)}, so it has nothing spare to give.`;
   }
   return fundMessage(r, nameOf, source);
+}
+
+/**
+ * The words after Fund until next pay (SPEC 4.6), composed from the whole answer's fields: what was allocated, across how
+ * many categories, from where and through which day; nothing to give when the purse ran out; nothing to fund when nothing
+ * was funded and nothing is left short; then what is still short.
+ */
+export function untilPayMessage(
+  r: Pick<FundUntilPayResult, 'allocatedCents' | 'funded' | 'leftShort' | 'through'>, nameOf: (id: string) => string, source?: string,
+): string {
+  if (!r.allocatedCents && !r.leftShort.length) return 'Nothing to fund until the next pay.';
+  const n = r.funded.length;
+  const from = source ? ` from ${source}` : '';
+  const until = r.through ? `, through ${dayText(r.through)}` : '';
+  const text = r.allocatedCents
+    ? `Allocated ${formatMoney(r.allocatedCents)} across ${n} ${n === 1 ? 'category' : 'categories'}${from}${until}.`
+    : source ? `Nothing spare in ${source} to give.` : 'Nothing left in Unallocated to give.';
+  return text + stillShortText(r.leftShort, nameOf);
 }

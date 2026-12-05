@@ -10,7 +10,7 @@ import type {
   HideGroupResult, MergeView,
 } from '../types';
 import { fixtureYnabImport } from './ynabImport';
-import { datesFrom, isOccurrence, needEndpoints } from './needs';
+import { datesFrom, isOccurrence, needEndpoints, type FixtureBill } from './needs';
 import { bulkCategorySkip, orderRegister, takesBulkCategory, takesBulkIncome } from '../../register/logic';
 import { plainRowTakesNoCategory } from '../../register/entry';
 import { addDays, countWeekday, monthTitle, parseIso, shortDate, startOfWeek, toIso } from '../../dates';
@@ -57,6 +57,8 @@ const fail = (status: number, detail: string, freshSignIn: FreshSignIn | null = 
 
 /** The server's bound on a move and on an allocation either way (SPEC 4.6), and its words. */
 const MAX_CENTS = 1_000_000_000_000;
+/** As the server's BudgetComputation.UntilPayMaxMonths (SPEC 2.3): a period ending further after today's month is no next pay. */
+const UNTIL_PAY_MAX_MONTHS = 12;
 const BEYOND_LARGEST = 'That amount is beyond the largest amount the app can hold.';
 /** The monthly buffer's refusal codes (SPEC 4.9). */
 const BUFFER_NOT_ALLOWED = 'buffer_not_allowed';
@@ -188,7 +190,8 @@ export const FIXTURE_BUDGET_ID = 'b-home';
 export const FIXTURE_SECOND_BUDGET_ID = 'b-trial';
 
 const occurrencesPerYear = (s: ScheduledItem): [number, number] =>
-  s.schedule.pattern === 'everyNWeeks' ? [52, s.schedule.everyN ?? 1] : s.schedule.pattern === 'twiceMonthly' ? [24, 1] : [12, s.schedule.everyN ?? 1];
+  s.schedule.pattern === 'once' ? [0, 1]
+    : s.schedule.pattern === 'everyNWeeks' ? [52, s.schedule.everyN ?? 1] : s.schedule.pattern === 'twiceMonthly' ? [24, 1] : [12, s.schedule.everyN ?? 1];
 
 export function createFixtureApi(options: FixtureOptions = {}): Api {
   let signedIn = options.signedIn ?? store()?.getItem(SIGNED_IN_KEY) === 'yes';
@@ -918,8 +921,21 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const amountCents = l.need.kind === 'weekly' ? l.need.perWeek : l.need.kind === 'fortnightly' ? l.need.perFortnight : l.need.perMonth;
       return { kind: l.need.kind, amountCents, mode: l.need.mode ?? 'topUp', scheduledItemId: null };
     };
-    const annual = (l: SeedLeaf): number => {
+    /** A one-off's months from its save-from month (or its date's, if earlier) to its date's month, or null for any other need. */
+    const oneOffCycle = (bill: ScheduledItem): { from: string; to: string; months: number } | null => {
+      if (bill.schedule.pattern !== 'once' || !bill.schedule.anchor) return null;
+      const to = bill.schedule.anchor.slice(0, 7), saved = (bill as FixtureBill).saveFrom ?? to, from = saved < to ? saved : to;
+      const index = (m: string) => Number(m.slice(0, 4)) * 12 + Number(m.slice(5, 7));
+      return { from, to, months: index(to) - index(from) + 1 };
+    };
+    /**
+     * The yearly figure the Plan divides. A one-off has a Plan by month (as BillNeed.PlanFigure(scale, month)): inside its cycle
+     * ceiling(amount / months) a month, so twelve of those a year; outside it, or with no month, nothing.
+     */
+    const annual = (l: SeedLeaf, month?: string): number => {
       const bill = billOf(l);
+      const cycle = bill ? oneOffCycle(bill) : null;
+      if (bill && cycle) return month && month >= cycle.from && month <= cycle.to ? Math.ceil(bill.amountCents / cycle.months) * 12 : 0;
       if (bill) { const [n, d] = occurrencesPerYear(bill); return roundDiv(bill.amountCents * n, d); }
       if (!l.need) return 0;
       if (l.need.kind === 'weekly') return l.need.perWeek * 52;
@@ -1130,14 +1146,16 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
      * so for it this is only its Plan). A weekly or fortnightly need's annual amount / 12 rounded up to the cent (owner,
      * 3 December 2026), any other need's Plan as shown, the buffer's 0 and 0 with no need.
      */
-    const planFundOf = (l: SeedLeaf): number => {
+    const planFundOf = (l: SeedLeaf, month: string): number => {
       if (bufferInEffect() === l.id || !needOf(l)) return 0;
       const weekPaced = !billOf(l) && (l.need?.kind === 'weekly' || l.need?.kind === 'fortnightly');
-      return weekPaced ? Math.ceil(annual(l) / 12) : roundDiv(annual(l), 12);
+      return weekPaced ? Math.ceil(annual(l, month) / 12) : roundDiv(annual(l, month), 12);
     };
     /** What funding the period would add to the viewed month, to Needed or to Plan. */
-    const periodAdd = (l: SeedLeaf, month: string, scale: Scale, to: 'needed' | 'plan'): number => {
-      const through = periodThrough(month, scale), first = parseIso(month + '-01');
+    const periodAdd = (l: SeedLeaf, month: string, scale: Scale, to: 'needed' | 'plan'): number => periodAddThrough(l, month, periodThrough(month, scale), to);
+    /** What funding the viewed month through a date adds, to Needed or to Plan (the rule of SPEC 2.3, the viewed month only). */
+    const periodAddThrough = (l: SeedLeaf, month: string, through: Date, to: 'needed' | 'plan'): number => {
+      const first = parseIso(month + '-01');
       const bill = billOf(l);
       let target: number;
       if (bufferInEffect() === l.id) target = to === 'plan' ? 0 : sharesThrough(bufferNeeded(l, month), month, through);
@@ -1153,7 +1171,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         // Like the server's PlanThrough (SPEC 2.3): Plan less the money held beyond the whole month's Need (the surplus, the
         // carry above the month figure, so never below zero); with no surplus, the Plan's shares as before; below zero, the
         // aim as a whole; otherwise the shares, never above the aim. The Plan it funds is planFundOf's.
-        const plan = planFundOf(l), surplus = Math.max(0, -targetOf(l, month)), shares = sharesThrough(plan, month, through);
+        const plan = planFundOf(l, month), surplus = Math.max(0, -targetOf(l, month)), shares = sharesThrough(plan, month, through);
         const aim = plan - surplus;
         target = surplus === 0 ? shares : aim < 0 ? aim : Math.min(shares, aim);
       } else target = sharesThrough(monthNeedOf(l, month), month, through);
@@ -1176,7 +1194,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       return {
         neededCents: monthNeed,
         monthNeededCents: monthNeed,
-        planCents: isBuffer ? 0 : roundDiv(annual(l), planDivisor),
+        planCents: isBuffer ? 0 : roundDiv(annual(l, month), planDivisor),
         allocatedCents: allocated,
         activityCents: -l.spent,
         availableCents: available,
@@ -1234,7 +1252,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const periodAddCents = periodAdd(l, month, 'month', 'needed'), planAddCents = periodAdd(l, month, 'month', 'plan');
       // As the server: a category has a need when it has a stored one or is the buffer in effect.
       const hasNeed = bufferInEffect() === l.id || needOf(l) !== null;
-      return { ...monthFunding(m, hasNeed, l.kind !== 'normal'), periodAddCents, periodParts: partsOf(month, periodAddCents), planAddCents, planParts: partsOf(month, planAddCents), spareCents: spareOf(l, month), planFundCents: planFundOf(l), laterAllocatedCents: laterOf(l, month), hasLaterAllocations: hasLaterOf(l, month) };
+      return { ...monthFunding(m, hasNeed, l.kind !== 'normal'), periodAddCents, periodParts: partsOf(month, periodAddCents), planAddCents, planParts: partsOf(month, planAddCents), spareCents: spareOf(l, month), planFundCents: planFundOf(l, month), laterAllocatedCents: laterOf(l, month), hasLaterAllocations: hasLaterOf(l, month) };
     };
     const monthFunding = (m: Figures, hasNeed: boolean, payment = false): Omit<Funding, 'periodAddCents' | 'periodParts' | 'planAddCents' | 'planParts' | 'spareCents' | 'planFundCents' | 'laterAllocatedCents' | 'hasLaterAllocations'> => {
       // As BudgetMonthShaper.Funding: the take-back targets come with the read, so the client works nothing out.
@@ -1264,11 +1282,13 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const none = { dueDate: null, dueCount: null, targetCents: null, assignedCents: null, monthsLeft: null };
       const base = { scheduledItemId: bill.id, amountCents: bill.amountCents, nextDue: bill.nextDue };
       if (!bill.nextDue) return { ...base, ...none };
-      const every = bill.schedule.pattern === 'monthlyOnDay' ? bill.schedule.everyN ?? 1 : 1;
       const index = (m: string) => Number(m.slice(0, 4)) * 12 + Number(m.slice(5, 7));
+      // A one-off's cycle runs from its save-from month (or its date's month, if earlier) to its date's month.
+      const saveFrom = oneOffCycle(bill);
+      const every = saveFrom ? saveFrom.months : bill.schedule.pattern === 'monthlyOnDay' ? bill.schedule.everyN ?? 1 : 1;
       let due = bill.nextDue;
       // A monthly need due later in the year: the viewed month's own date.
-      if (every === 1 && due.slice(0, 7) !== month) due = `${month}-${due.slice(8, 10)}`;
+      if (every === 1 && !saveFrom && due.slice(0, 7) !== month) due = `${month}-${due.slice(8, 10)}`;
       const left = index(due.slice(0, 7)) - index(month) + 1;
       if (left < 1 || left > every) return { ...base, ...none };
       return { ...base, dueDate: due, dueCount: 1, targetCents: bill.amountCents, assignedCents: assignedOf(l), monthsLeft: left };
@@ -1312,7 +1332,65 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       }
       return Math.max(0, lowest);
     };
-    const fundPlan = (month: string, purse: number | null, categoryIds?: string[], source?: string) => {
+    /**
+     * Like the server's ScheduledRules.NextPayAfter and BudgetComputation.UntilPay (SPEC 2.3): only in today's month, the
+     * soonest pay strictly after today among active pays (on or after each one's start date), ties by name (case ignored),
+     * then id; the period ends the day before it, and a period ending more than UNTIL_PAY_MAX_MONTHS after today's month is
+     * no next pay.
+     */
+    const untilPayPeriod = (month: string) => {
+      if (month !== FIXTURE_MONTH) return null;
+      const next = scheduled.filter((s) => s.kind === 'pay' && s.isActive)
+        .map((s) => ({ s, date: occurrences(s).map(toIso).find((d) => d > FIXTURE_TODAY && d >= s.startDate) }))
+        .filter((x): x is { s: ScheduledItem; date: string } => !!x.date)
+        .sort((a, b) => a.date.localeCompare(b.date) || a.s.name.localeCompare(b.s.name, 'en', { sensitivity: 'base' }) || a.s.id.localeCompare(b.s.id))[0];
+      if (!next) return null;
+      const throughDate = toIso(addDays(parseIso(next.date), -1));
+      const ahead = (Number(throughDate.slice(0, 4)) - Number(month.slice(0, 4))) * 12 + Number(throughDate.slice(5, 7)) - Number(month.slice(5, 7));
+      return ahead > UNTIL_PAY_MAX_MONTHS ? null : { payName: next.s.name, payDate: next.date, throughDate };
+    };
+    /**
+     * Each leaf's parts through the period's last day, to Needed, as Fund this week adds them, one per month reached (as the
+     * server's PeriodFunding.Through): each later month reads the leaf as it stands after the earlier months' adds, which
+     * are written for the reading and put back before it returns.
+     */
+    const untilPayParts = (l: SeedLeaf, month: string, throughDate: string): { month: string; addCents: number }[] => {
+      const end = parseIso(throughDate), parts: { month: string; addCents: number }[] = [];
+      const undo: (() => void)[] = [];
+      try {
+        for (let m = month; m <= throughDate.slice(0, 7); m = nextMonthOf(m)) {
+          const last = new Date(parseIso(m + '-01').getFullYear(), parseIso(m + '-01').getMonth() + 1, 0);
+          const add = periodAddThrough(l, m, end < last ? end : last, 'needed');
+          if (add <= 0) continue;
+          parts.push({ month: m, addCents: add });
+          const before = allocIn(l, m), keptUnallocated = unallocated;
+          stepWrite(l, month, m, before + add);
+          undo.push(() => { stepWrite(l, month, m, before); unallocated = keptUnallocated; });
+        }
+      } finally {
+        for (const put of undo.reverse()) put();
+      }
+      return parts;
+    };
+    const untilPayAdd = (l: SeedLeaf, month: string, throughDate: string) =>
+      untilPayParts(l, month, throughDate).reduce((t, p) => t + p.addCents, 0);
+    /** Its default purse: the lowest Unallocated from the viewed month through the last day's month (here, the same). */
+    const untilPayPurse = (month: string, throughDate: string) => {
+      // A later month's Unallocated is December's less what is allocated in the months after December up to it (the buffer's
+      // kept allocations already came off `unallocated` when written).
+      let lowest = monthUnallocated(month);
+      for (let m = month; m <= throughDate.slice(0, 7); m = nextMonthOf(m)) {
+        let later = 0;
+        for (const [id, byMonth] of laterAlloc) {
+          if (buffers.has(id)) continue;
+          for (const [own, cents] of byMonth) if (own > FIXTURE_MONTH && own <= m) later += cents;
+        }
+        lowest = Math.min(lowest, monthUnallocated(m) - later);
+      }
+      return Math.max(0, lowest);
+    };
+    const fundPlan = (month: string, purse: number | null, categoryIds?: string[], source?: string,
+      amountOf: (l: SeedLeaf) => number = (l) => leafFigures(l, month).underfundedCents) => {
       let left = purse;
       const funded: { categoryId: string; amountCents: number }[] = [];
       const leftShort: { categoryId: string; amountCents: number }[] = [];
@@ -1323,8 +1401,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         const parent = groups.flatMap((g) => g.categories).find((c) => c.items?.some((i) => i.id === l.id))?.id;
         if (categoryIds && !categoryIds.includes(l.id) && !(parent && categoryIds.includes(parent))) continue;
         if (hidden.has(l.id) || (parent && hidden.has(parent)) || l.id === source) continue;
-        // The month's underfunded figure, the buffer's included (its allocation target, SPEC 2.2).
-        const short = leafFigures(l, month).underfundedCents;
+        // The month's underfunded figure, the buffer's included (its allocation target, SPEC 2.2), or what the period adds.
+        const short = amountOf(l);
         if (short <= 0) continue;
         const give = left === null ? short : Math.min(short, left);
         if (left !== null) left -= give;
@@ -1351,6 +1429,17 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       return new ApiError(409, cents > 0 ? `${hid.name}, a hidden line item of ${parentName}, still holds ${formatMoney(cents)}. Show it and return its money first.`
         : cents < 0 ? `${hid.name}, a hidden line item of ${parentName}, is overspent by ${formatMoney(-cents)}. Show it and cover it first.`
         : `${hid.name}, a hidden line item of ${parentName}, has allocations in later months. Show it and hide it again to clear them.`, null, 'line_items_hold_money');
+    };
+    /** The read's `fund.untilPay` (SPEC 4.9): the period, and the plan's totals with no purse and with the default one. */
+    const untilPayView = (month: string) => {
+      const period = untilPayPeriod(month);
+      if (!period) return null;
+      const amountOf = (l: SeedLeaf) => untilPayAdd(l, month, period.throughDate);
+      return {
+        ...period,
+        totalCents: fundPlan(month, null, undefined, undefined, amountOf).totalCents,
+        fromUnallocatedCents: fundPlan(month, untilPayPurse(month, period.throughDate), undefined, undefined, amountOf).totalCents,
+      };
     };
     const budget = (month: string, scale: Scale, mode: Mode): BudgetMonth => {
       const bgroups: BudgetGroup[] = groups.map((g) => {
@@ -1387,7 +1476,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         groups: bgroups,
         undoStepId: null,
         buffer: bufferView(month),
-        fund: { underfundedCents: fundPlan(month, null).totalCents, fromUnallocatedCents: fundPlan(month, fundPurse(month)).totalCents },
+        fund: { underfundedCents: fundPlan(month, null).totalCents, fromUnallocatedCents: fundPlan(month, fundPurse(month)).totalCents, untilPay: untilPayView(month) },
       };
     };
 
@@ -1421,6 +1510,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     const occurrences = (s: ScheduledItem): Date[] => {
       if (!s.nextDue) return [];
       const first = parseIso(s.nextDue), every = s.schedule.everyN ?? 1, out: Date[] = [];
+      // A one-off falls once, on its date.
+      if (s.schedule.pattern === 'once') return [first];
       for (let i = 0; i < 26; i++) {
         if (s.schedule.pattern === 'everyNWeeks') out.push(addDays(first, i * 7 * every));
         else if (s.schedule.pattern === 'monthlyNthWeekday') {
@@ -1708,7 +1799,9 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const later = [...(laterAlloc.get(source.id) ?? [])].filter(([, cents]) => cents !== 0);
       const sourceNeed = !!(needOf(source) || billOf(source)), targetNeed = !!(needOf(target) || billOf(target));
       const need: MergeView['need'] = !sourceNeed ? 'none' : targetNeed ? 'targetKeepsOwn'
-        : buffers.has(target.id) || target.kind === 'cardPayment' ? 'targetTakesNone' : 'moves';
+        : buffers.has(target.id) || target.kind === 'cardPayment' ? 'targetTakesNone'
+        // A one-off never moves onto a loan's payment category (CategoryMerge.OneOffIntoLoanAsync).
+        : target.kind === 'loanPayment' && billOf(source)?.schedule.pattern === 'once' ? 'targetTakesNoOneOff' : 'moves';
       const view: MergeView = {
         sourceId: source.id, intoId: target.id, transactionCount: tops.length, reconciledCount: tops.filter((x) => x.state === 'reconciled').length,
         allocationMonths: (source.allocated !== 0 ? 1 : 0) + later.length, need,
@@ -1745,6 +1838,10 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       if (amountCents === undefined) return;
       if (amountCents < 0) throw new ApiError(400, 'amountCents cannot be negative. A need by a date is money out and a pay money in by its kind.');
       if (amountCents > MAX_CENTS) throw new ApiError(400, 'The amount is larger than the app can hold.');
+    };
+    /** As ScheduledItemService.RefuseOneOff: this door makes no one-off and turns nothing into one. */
+    const refuseOneOffAtDoor = (schedule: Schedule | undefined) => {
+      if (schedule?.pattern === 'once') throw new ApiError(400, "A need by a date that does not repeat is set up in its category's need window.");
     };
     const reconcileNow = (accountId: string) => {
       let locked = 0;
@@ -1789,9 +1886,16 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     /** A change names its own `month` only when it is not the step's (a hide's later months, kept in `laterAlloc`). */
     type AllocationStep = { kind: 'allocation'; isUndone: boolean; month: string; changes: { id: string; before: number; after: number; month?: string }[] };
     /** An allocation as an undo step reads and writes it: a hide's later month from `laterAlloc`, any other as kept. */
-    const stepAllocIn = (leaf: SeedLeaf, month: string, own?: string) => (own && own !== month ? laterAlloc.get(leaf.id)?.get(own) ?? 0 : allocIn(leaf, month));
+    const stepAllocIn = (leaf: SeedLeaf, month: string, own?: string) => (own && own !== month ? allocIn(leaf, own) : allocIn(leaf, month));
     const stepWrite = (leaf: SeedLeaf, month: string, own: string | undefined, to: number) => {
       if (!own || own === month) { writeAlloc(leaf, month, to); return; }
+      // A later month's allocation is the leaf's own (the buffer's kept ones, or laterAlloc); December's Unallocated does not move.
+      if (buffers.has(leaf.id)) {
+        const byId = laterBufferAlloc.get(own) ?? new Map<string, number>();
+        byId.set(leaf.id, to);
+        laterBufferAlloc.set(own, byId);
+        return;
+      }
       const byMonth = laterAlloc.get(leaf.id) ?? new Map<string, number>();
       if (to === 0) byMonth.delete(own); else byMonth.set(own, to);
       laterAlloc.set(leaf.id, byMonth);
@@ -2021,7 +2125,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     const stepView = (id: string, s: RegisterStep | AllocationStep): UndoResult => ({
       id, kind: s.kind, isUndone: s.isUndone,
       transactionIds: s.kind === 'register' ? [...(s.isUndone ? s.before : s.after)].filter(([, t]) => t).map(([txId]) => txId) : [],
-      months: s.kind === 'allocation' ? [s.month] : [...new Set(s.allocations.map((c) => c.month))].sort(),
+      months: s.kind === 'allocation' ? [...new Set([s.month, ...s.changes.map((c) => c.month ?? s.month)])].sort() : [...new Set(s.allocations.map((c) => c.month))].sort(),
     });
     const UNDO_GONE = 'This can no longer be undone.';
     const doneWord = (d: 'undo' | 'redo') => (d === 'undo' ? 'undone' : 'redone');
@@ -2744,6 +2848,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       createScheduledItem: (body) => requireSignIn(() => {
         if (!body.name.trim()) throw new ApiError(400, 'A name is required.');
         if (body.kind === 'pay' && body.mode !== null && body.mode !== undefined) throw new ApiError(400, 'A pay has no mode.');
+        refuseOneOffAtDoor(body.schedule);
         refuseScheduledAmount(body.amountCents);
         if (body.kind === 'bill' && !body.categoryId) throw new ApiError(400, 'A need by a date needs a categoryId: the category whose need it is.');
         if (body.kind === 'bill' && body.categoryId) refuseBillOnBuffer(body.categoryId);
@@ -2770,8 +2875,17 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           if (kind === 'pay' && body.mode !== null) throw new ApiError(400, 'A pay has no mode.');
           if (kind === 'bill' && body.mode === null) throw new ApiError(400, 'mode cannot be empty: topUp or setAside.');
         }
+        if (body.schedule) refuseOneOffAtDoor(body.schedule);
         if ('amountCents' in body) refuseScheduledAmount(body.amountCents);
         const categoryId = 'categoryId' in body ? body.categoryId : found.categoryId;
+        // A stored one-off may change its amount or name here; what would break its shape is refused (ScheduledRules.OneOffRefusalAsync).
+        if (found.schedule.pattern === 'once' && !body.schedule) {
+          if (kind === 'pay') throw new ApiError(400, 'A pay repeats, so it cannot be set up to happen once.');
+          if (body.startDate && body.startDate !== found.schedule.anchor) throw new ApiError(400, 'A need by a date that does not repeat counts from its date: its start date is the date.');
+          if (categoryId && findCat(categoryId)?.c.leaf?.kind === 'loanPayment') {
+            throw new ApiError(400, "A loan's repayment repeats, so it cannot be set up as a need that does not repeat.");
+          }
+        }
         if (kind === 'bill' && categoryId && (categoryId !== found.categoryId || was !== 'bill')) refuseBillOnBuffer(categoryId);
         const settle = holdLoanDate(found.categoryId, categoryId);
         Object.assign(found, body);
@@ -3124,6 +3238,44 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         unallocated -= plan.totalCents;
         const undoStepId = recordAllocation(month, changes, () => ({ kind: 'fundedUnderfunded', other: null }));
         return { undoStepId, allocatedCents: plan.totalCents, funded: plan.funded, leftShort: plan.leftShort, month: budget(month, scale, mode), sourceUnderfundedCents: null };
+      }),
+      fundUntilPay: (month, mode = 'now', belowZero = false, fromCategoryId) => requireSignIn(() => {
+        // Like the server (SPEC 4.6, "Fund until next pay"): the same checks in the same order and words.
+        if (fromCategoryId && belowZero) throw new ApiError(400, 'Choose a category to fund from or below zero, not both.');
+        const source = fromCategoryId ? leafById(fromCategoryId) : undefined;
+        if (fromCategoryId && !source) {
+          const found = findCat(fromCategoryId);
+          throw found ? new ApiError(409, `${found.c.name} holds line items. Allocate to its line items instead.`) : new ApiError(404, `There is no category with id ${fromCategoryId}.`);
+        }
+        if (month !== FIXTURE_MONTH) throw new ApiError(409, 'Fund until next pay works only in this month. Go to this month to use it.', null, 'fund_until_pay_not_this_month');
+        const period = untilPayPeriod(month);
+        if (!period) throw new ApiError(409, `There is no pay in the next ${UNTIL_PAY_MAX_MONTHS} months to fund until. Set one up in Income first.`, null, 'fund_until_pay_no_pay');
+        const partsBy = new Map(allLeaves().map((l) => [l.id, untilPayParts(l, month, period.throughDate)]));
+        const amountOf = (l: SeedLeaf) => (partsBy.get(l.id) ?? []).reduce((t, p) => t + p.addCents, 0);
+        const plan = fundPlan(month, source ? spareOf(source, month) : belowZero ? null : untilPayPurse(month, period.throughDate), undefined, source?.id, amountOf);
+        // Each category's funded amount goes to its parts earliest month first, as the server's targets do.
+        const parts = plan.funded.flatMap((f) => {
+          let left = f.amountCents;
+          return (partsBy.get(f.categoryId) ?? []).flatMap((p) => {
+            const give = Math.min(left, p.addCents);
+            left -= give;
+            return give > 0 ? [{ categoryId: f.categoryId, month: p.month, addCents: give }] : [];
+          });
+        });
+        const changes = parts.flatMap((p) => { const l = leafById(p.categoryId); return l ? [{ l, month: p.month, change: p.addCents }] : []; });
+        if (source && changes.length) changes.push({ l: source, month, change: -plan.totalCents });
+        for (const { l, month: m, change } of changes) {
+          const after = allocIn(l, m) + change;
+          if (after > MAX_CENTS || after < -MAX_CENTS) throw new ApiError(400, 'This would take an allocation beyond the largest amount the app can hold.');
+        }
+        const writes = changes.map(({ l, month: m, change }) => ({ l, id: l.id, month: m, before: allocIn(l, m), after: allocIn(l, m) + change }));
+        const undoStepId = recordAllocation(month, writes.map(({ id, month: m, before, after }) => ({ id, month: m, before, after })),
+          (c) => (source && c.id === source.id ? { kind: 'fundedOthers', other: null } : { kind: 'fundedUntilPay', other: source?.id ?? null }));
+        for (const w of writes) stepWrite(w.l, month, w.month, w.after);
+        return {
+          allocatedCents: plan.totalCents, through: period.throughDate, funded: plan.funded, leftShort: plan.leftShort,
+          parts, month: budget(month, 'month', mode), undoStepId,
+        };
       }),
       fundPeriod: (month, body, mode = 'now') => requireSignIn(() => {
         // Like the server (SPEC 4.6, "Fund a period"): the same checks in the same order and words; the parts are worked

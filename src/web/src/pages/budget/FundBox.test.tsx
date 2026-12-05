@@ -70,7 +70,7 @@ describe('the headline Fund', () => {
     // The server says Unallocated covers it all; the request is held unanswered.
     const budget = home();
     const real = budget.getBudget.bind(budget);
-    vi.spyOn(budget, 'getBudget').mockImplementation(async (...args) => ({ ...(await real(...args)), fund: { underfundedCents: 36_167, fromUnallocatedCents: 36_167 } }));
+    vi.spyOn(budget, 'getBudget').mockImplementation(async (...args) => ({ ...(await real(...args)), fund: { underfundedCents: 36_167, fromUnallocatedCents: 36_167, untilPay: null } }));
     const fund = spyFund().mockImplementation(() => new Promise(() => undefined));
     open();
     fireEvent.click(await fundButton());
@@ -271,7 +271,7 @@ describe('the headline Fund', () => {
     vi.spyOn(budget, 'fundUnderfunded').mockImplementation(async (...args) => { const r = await realFund(...args); stillShort = true; return r; });
     vi.spyOn(budget, 'getBudget').mockImplementation(async (...args) => {
       const b = await realRead(...args);
-      return stillShort ? { ...b, fund: { underfundedCents: 500, fromUnallocatedCents: 500 } } : b;
+      return stillShort ? { ...b, fund: { underfundedCents: 500, fromUnallocatedCents: 500, untilPay: null } } : b;
     });
     const qc = open();
     const button = await fundButton();
@@ -337,7 +337,7 @@ describe('the headline Fund', () => {
     let emptied = false;
     vi.spyOn(budget, 'getBudget').mockImplementation(async (...args) => {
       const b = await real(...args);
-      return emptied ? { ...b, fund: { underfundedCents: b.fund.underfundedCents, fromUnallocatedCents: 0 } } : b;
+      return emptied ? { ...b, fund: { ...b.fund, fromUnallocatedCents: 0 } } : b;
     });
     const fund = spyFund();
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -377,7 +377,7 @@ describe('the headline Fund', () => {
   it('takes every figure from the server’s fund object', async () => {
     const budget = home();
     const real = budget.getBudget.bind(budget);
-    vi.spyOn(budget, 'getBudget').mockImplementation(async (...args) => ({ ...(await real(...args)), fund: { underfundedCents: 12_300, fromUnallocatedCents: 4_500 } }));
+    vi.spyOn(budget, 'getBudget').mockImplementation(async (...args) => ({ ...(await real(...args)), fund: { underfundedCents: 12_300, fromUnallocatedCents: 4_500, untilPay: null } }));
     open();
     const head = within(await headline());
     expect(await head.findByText('$123.00')).toBeTruthy();

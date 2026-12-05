@@ -53,6 +53,43 @@ function underfundedButton() {
   return `<div class="fact"><span>Underfunded</span><b>${fmt(total)}</b>
     <button class="linkbtn" data-act="fund" aria-haspopup="dialog" aria-expanded="${!!state.fund}" title="Tops up underfunded categories, most critical first, from Unallocated or from a category’s spare money. Asks before taking Unallocated below zero.">Fund it</button></div>`;
 }
+/* Fund until next pay (owner, 6 December 2026): from today through the day before the soonest pay strictly after today,
+   each line funded as Fund this week funds it, through that day instead. Shown beside Underfunded only in this month, with a
+   pay set up and something to add. The app takes every figure from the server (fund.untilPay); here, simplified: each
+   line's month target in shares per Friday of December, through the day before the pay, less what is allocated. */
+function untilPay() {
+  const pay = PAYS.filter(p => p.dates.some(d => iso(d) > TODAY)).map(p => ({ who: p.who, date: p.dates.find(d => iso(d) > TODAY) }))
+    .sort((a, b) => a.date.localeCompare(b.date) || a.who.localeCompare(b.who, 'en', { sensitivity: 'base' }))[0];
+  if (!pay) return null;
+  const through = addDays(new Date(pay.date + 'T00:00'), -1), fridays = [4, 11, 18, 25].map(d => new Date(2026, 11, d));
+  const share = fridays.filter(f => f <= through).length / fridays.length;
+  const parts = allItems().flatMap(leaves).map(l => ({ l, add: Math.max(0, Math.round(Math.max(0, targetOf(l)) * share) - l.allocated) })).filter(x => x.add > 0);
+  return { ...pay, through, parts, total: parts.reduce((t, x) => t + x.add, 0) };
+}
+function untilPayFact() {
+  const u = untilPay();
+  if (!u || !u.total) return '';
+  return `<div class="fact untilpay"><span>Next pay ${esc(u.who)} ${day(new Date(u.date + 'T00:00'))}</span><b>${fmt(u.total)}</b>
+    <button class="linkbtn" data-act="fundpay" aria-haspopup="dialog" aria-expanded="${!!(state.fund && state.fund.pay)}" title="Funds every category through the day before the next pay, most critical first, from Unallocated or from a category’s spare money. Asks before taking Unallocated below zero.">Fund to next pay</button></div>`;
+}
+/* The same choices as Fund it, with this period's figures. */
+function fundUntilPay(belowZero, source) {
+  const u = untilPay(); if (!u) return;
+  let left = source ? source.spare : belowZero ? Infinity : Math.max(0, state.unallocated), n = 0, moved = 0;
+  const before = snapAlloc();
+  for (const { l, add } of u.parts) { if (!left) break; if (source && l === source.l) continue; const give = Math.min(add, left); l.allocated += give; l.available += give; left -= give; moved += give; n++; }
+  if (source) { source.l.allocated -= moved; source.l.available -= moved; } else state.unallocated -= moved;
+  const from = source ? ` from ${source.l.name}` : '';
+  if (n) rememberFrom(before, `funded ${n} ${n === 1 ? 'category' : 'categories'}${from} until next pay`);
+  toast(moved ? `Allocated ${fmt(moved)} across ${n} ${n === 1 ? 'category' : 'categories'}${from}, through ${day(u.through)}` : 'Nothing to fund until the next pay');
+}
+function pressFundPay() {
+  if (state.fund) return closeFund();
+  const u = untilPay(); if (!u) return;
+  const can = Math.min(u.total, Math.max(0, state.unallocated));
+  if (can === u.total) return fundUntilPay(false);
+  state.fund = { active: can > 0 ? 0 : -1, pay: true };
+}
 /* Spare money: what a category can give without dropping below what it needs or below zero. The app takes it from the
    server (funding.spareCents); here, simplified: Available, and with a need no more than what is allocated above its
    target (the month's need less what was carried in beyond it, for top up). Only shown categories of the ordinary kind. */
@@ -85,7 +122,8 @@ function pressFund() {
   state.fund = { active: can > 0 ? 0 : -1 };
 }
 function fundChoicesOf() {
-  const { can } = fundFigures();
+  const u = state.fund && state.fund.pay ? untilPay() : null;
+  const can = u ? Math.min(u.total, Math.max(0, state.unallocated)) : fundFigures().can;
   return [...(can > 0 ? [{ key: 'unallocated', words: `From Unallocated: funds ${fmt(can)}`, belowZero: false }] : []),
     ...spares().map(x => ({ key: 'c-' + x.l.id, words: `From ${x.name}: ${fmt(x.spare)} spare`, belowZero: false, source: x })),
     { key: 'all', words: 'All of it: takes Unallocated below zero', belowZero: true }];
@@ -93,22 +131,24 @@ function fundChoicesOf() {
 /* Named apart from the category panel's fundBox(it), which would otherwise replace it. */
 function fundUnderfundedBox() {
   if (!state.fund) return '';
-  const { total } = fundFigures(), list = fundChoicesOf(), active = list[state.fund.active];
+  const u = state.fund.pay ? untilPay() : null, list = fundChoicesOf(), active = list[state.fund.active];
+  const title = u ? `Fund ${fmt(u.total)} until next pay` : `Fund ${fmt(fundFigures().total)} underfunded`;
   return `<div class="move-box fund-box" role="dialog" aria-modal="true" aria-labelledby="fd-t" style="visibility:hidden">
-    <h2 id="fd-t">Fund ${fmt(total)} underfunded</h2>
+    <h2 id="fd-t">${title}</h2>
     <ul id="fd-l" class="move-list" role="listbox" tabindex="0" aria-label="Fund from"${active ? ` aria-activedescendant="fd-${active.key}"` : ''}>${list.map((c, i) =>
       `<li id="fd-${c.key}" role="option" data-fchoose="${i}" aria-selected="${c === active}"><span>${c.words}</span></li>`).join('')}</ul>
     <div class="btnrow"><button class="btn" data-act="fundgo">Fund</button><button class="btn ghost" data-act="fundcancel">Cancel</button></div></div>`;
 }
-function closeFund(keepFocus) { state.fund = null; if (!keepFocus) state.refocus = '[data-act="fund"]'; }
+function closeFund(keepFocus) { const pay = state.fund && state.fund.pay; state.fund = null; if (!keepFocus) state.refocus = pay ? '[data-act="fundpay"]' : '[data-act="fund"]'; }
 function doFund() {
   const pick = fundChoicesOf()[state.fund.active];
   if (!pick) return;
+  const pay = state.fund.pay;
   closeFund();
-  fundUnderfunded(pick.belowZero, pick.source);
+  (pay ? fundUntilPay : fundUnderfunded)(pick.belowZero, pick.source);
 }
 function placeFund() {
-  const box = $('.fund-box'), btn = $('[data-act="fund"]'); if (!box) return;
+  const box = $('.fund-box'), btn = $(state.fund && state.fund.pay ? '[data-act="fundpay"]' : '[data-act="fund"]'); if (!box) return;
   if (!btn) { state.fund = null; box.remove(); return; }
   const r = btn.getBoundingClientRect(), b = box.getBoundingClientRect();
   box.style.top = (r.bottom + 6) + 'px';
@@ -145,6 +185,7 @@ function headline() {
   return `<section class="headline">
     <div class="unalloc ${cls}"><span>${LABELS.unallocated}</span><b>${fmt(u)}</b></div>
     ${underfundedButton()}
+    ${untilPayFact()}
     <div class="fact"><span>Funded ahead</span><b>${FUNDED_WEEKS} weeks</b><span>to ${day(fundedUntil())}</span></div>
     ${next ? `<div class="fact hide-s"><span>Next pay</span><b>${fmt(next.amount, true)}</b><span>${esc(next.who)}, ${day(iso(next.next))}</span></div>`
       : `<div class="fact"><span>Next pay</span><b>None set</b><a href="budget.html?window=income" data-win-open="income">Set up pay</a></div>`}
@@ -669,7 +710,7 @@ document.addEventListener('click', e => {
     else if (f.dataset.act === 'fundcancel') closeFund();
     return render();
   }
-  if (state.fund && !e.target.closest('[data-act="fund"]')) closeFund(true);
+  if (state.fund && !e.target.closest('[data-act="fund"],[data-act="fundpay"]')) closeFund(true);
   const mv = e.target.closest('[data-move]');
   if (mv) { openMove(mv.dataset.move, mv.dataset.where); return render(); }
   const closed = !!state.move && e.target.isConnected;   /* not the row menu's Move money click that opened it */
@@ -684,6 +725,7 @@ document.addEventListener('click', e => {
   else if (d.twist) state.open[d.twist] = !state.open[d.twist];
   else if (d.gtwist) toggleGroup(d.gtwist);   /* the selection and every figure stay as they are */
   else if (d.act === 'fund') pressFund();
+  else if (d.act === 'fundpay') pressFundPay();
   else if (d.act === 'undo') restore(undoStack, redoStack, 'Undo');
   else if (d.act === 'redo') restore(redoStack, undoStack, 'Redo');
   else if (d.act) return toast('Not built in the mock-up');
@@ -703,7 +745,7 @@ document.addEventListener('keydown', e => {
   }
   /* A held Enter or Space never opens, advances or sends: on a figure or anywhere in the move box, a repeat is dropped
      (stopping its default also stops the click a button would make of it). */
-  if (e.repeat && (e.key === 'Enter' || e.key === ' ') && (e.target.closest('.move-box') || e.target.closest('[data-move]') || e.target.closest('[data-act="fund"]'))
+  if (e.repeat && (e.key === 'Enter' || e.key === ' ') && (e.target.closest('.move-box') || e.target.closest('[data-move]') || e.target.closest('[data-act="fund"],[data-act="fundpay"]'))
       && (e.key === 'Enter' || e.target.matches('button'))) { e.preventDefault(); return; }
   if (state.hide && e.target.closest('.hide-box')) {
     if (e.key === 'Escape') { e.preventDefault(); closeHide(); return render(); }

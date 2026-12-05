@@ -29,7 +29,7 @@ describe('the fixture need read and write', () => {
     const preview = await h.previewNeed('phones', body);
     expect(preview).toEqual({
       nextDates: ['2027-02-09', '2027-03-09', '2027-04-09', '2027-05-09'], schedule: { everyMonths: 1, dayOfMonth: 9 }, rebuilds: true, dropsWeekendRule: false, dropsDaysAfter: false, coversLoan: null,
-      amountCents: read.amountCents, repeats: { everyMonths: 1, dayOfMonth: 9, words: null, weekendRule: null, daysAfter: 0 },
+      amountCents: read.amountCents, repeats: { everyMonths: 1, dayOfMonth: 9, words: null, weekendRule: null, daysAfter: 0, saveFrom: null },
     });
     const stored = await h.setNeed('phones', body);
     expect(stored.byDate?.nextDue).toBe(preview.nextDates[0]);
@@ -59,7 +59,7 @@ describe('the fixture need read and write', () => {
       if (!b) throw new Error(`no need by a date on ${id}`);
       const preview = await h.previewNeed(id, { ...echoOf(read), amountCents: 4321 });
       expect(preview.amountCents).toBe(4321);
-      expect(preview.repeats).toEqual({ everyMonths: b.everyMonths, dayOfMonth: b.dayOfMonth, words: b.stored.words, weekendRule: b.stored.weekendRule, daysAfter: b.stored.daysAfter });
+      expect(preview.repeats).toEqual({ everyMonths: b.everyMonths, dayOfMonth: b.dayOfMonth, words: b.stored.words, weekendRule: b.stored.weekendRule, daysAfter: b.stored.daysAfter, saveFrom: b.saveFrom });
     }
     expect(await api.forBudget(FIXTURE_BUDGET_ID).previewNeed('phones', { kind: 'weekly', amountCents: 2500 })).toMatchObject({ amountCents: 2500, repeats: null });
   });
@@ -71,7 +71,7 @@ describe('the fixture need read and write', () => {
     if (!stored) throw new Error('no need by a date on insurance');
     await h.updateScheduledItem(stored.id, { schedule: { ...stored.schedule, offsetDays: 3 } });
     const read = await h.getNeed('insurance');
-    expect((await h.previewNeed('insurance', echoOf(read))).repeats).toEqual({ everyMonths: 1, dayOfMonth: 15, words: null, weekendRule: null, daysAfter: 3 });
+    expect((await h.previewNeed('insurance', echoOf(read))).repeats).toEqual({ everyMonths: 1, dayOfMonth: 15, words: null, weekendRule: null, daysAfter: 3, saveFrom: null });
     const moved = { ...echoOf(read), byDate: { ...echoOf(read).byDate, repeat: 'months' as const, nextDue: '2027-01-15', dayOfMonth: null } };
     expect(await h.previewNeed('insurance', moved)).toMatchObject({ dropsDaysAfter: true, repeats: { everyMonths: 1, dayOfMonth: 15, words: null, weekendRule: null, daysAfter: 0 } });
   });

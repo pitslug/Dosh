@@ -10,9 +10,9 @@ namespace Budgeting.Api.Logging;
 
 /// <summary>
 /// A few information lines once the app has started (docs/SPEC.md 6.1): name and version, the database (provider, host,
-/// port and name; never a user or password), migrations applied at this start, the data directory, whether the sign-in
-/// keys are kept there and whether their files are owner-only, which sign-in methods are on (single sign-on by its
-/// issuer's host only), the trusted proxies and where they came from, and the port. Warnings follow for an unset
+/// port and name; never a user or password), migrations applied at this start and the snapshot taken before them
+/// (docs/SPEC.md 6.2), the data directory, whether the sign-in keys are kept there and whether their files are
+/// owner-only, which sign-in methods are on (single sign-on by its issuer's host only), the trusted proxies and where they came from, and the port. Warnings follow for an unset
 /// <c>TRUSTED_PROXIES</c> and a stored client secret that cannot be read (docs/SPEC.md 4.1d).
 /// Written when the host has started, so the sign-in settings are the ones in force.
 /// </summary>
@@ -62,9 +62,9 @@ public static partial class StartupSummary
 
         var db = database.Description;
         if (db.TryGetValue("Host", out var host))
-            PostgresReady(logger, (string?)db["Provider"], host?.ToString(), db["Port"] as int?, db["Database"]?.ToString(), database.MigrationsApplied, database.LatestMigration);
+            PostgresReady(logger, (string?)db["Provider"], host?.ToString(), db["Port"] as int?, db["Database"]?.ToString(), database.MigrationsApplied, database.LatestMigration, database.Snapshot);
         else
-            FileReady(logger, (string?)db["Provider"], db.GetValueOrDefault("File")?.ToString(), database.MigrationsApplied, database.LatestMigration);
+            FileReady(logger, (string?)db["Provider"], db.GetValueOrDefault("File")?.ToString(), database.MigrationsApplied, database.LatestMigration, database.Snapshot);
 
         var signIn = services.GetRequiredService<SignInSettingsService>().Current;
         var issuerHost = signIn.OidcEnabled && Uri.TryCreate(signIn.Issuer.Value, UriKind.Absolute, out var issuer) ? issuer.Host : null;
@@ -89,11 +89,11 @@ public static partial class StartupSummary
     [LoggerMessage(Level = LogLevel.Information, Message = "Started {App} {Version}")]
     private static partial void Started(ILogger logger, string app, string version);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Database ready {Provider} {Host} {Port} {Database} {MigrationsApplied} {LatestMigration}")]
-    private static partial void PostgresReady(ILogger logger, string? provider, string? host, int? port, string? database, int migrationsApplied, string? latestMigration);
+    [LoggerMessage(Level = LogLevel.Information, Message = "Database ready {Provider} {Host} {Port} {Database} {MigrationsApplied} {LatestMigration} {Snapshot}")]
+    private static partial void PostgresReady(ILogger logger, string? provider, string? host, int? port, string? database, int migrationsApplied, string? latestMigration, string snapshot);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Database ready {Provider} {File} {MigrationsApplied} {LatestMigration}")]
-    private static partial void FileReady(ILogger logger, string? provider, string? file, int migrationsApplied, string? latestMigration);
+    [LoggerMessage(Level = LogLevel.Information, Message = "Database ready {Provider} {File} {MigrationsApplied} {LatestMigration} {Snapshot}")]
+    private static partial void FileReady(ILogger logger, string? provider, string? file, int migrationsApplied, string? latestMigration, string snapshot);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Sign-in methods {Password} {SingleSignOn} {IssuerHost}")]
     private static partial void SignInMethods(ILogger logger, string password, string singleSignOn, string? issuerHost);
