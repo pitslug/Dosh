@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Api } from '../../api/api';
 import type { FundUntilPay } from '../../api/types';
+import { ApiError } from '../../api/api';
 import { budgetViewKey } from '../../budgets/paths';
 
 // The headline's Fund until next pay (owner, 6 December 2026; SPEC 4.9): the whole app against the invented server, fresh for
@@ -125,6 +126,19 @@ describe('Fund until next pay in the headline', () => {
     const head = within(await headline());
     await waitFor(() => expect(head.getByRole('button', { name: 'Undo' }).getAttribute('title'))
       .toContain(`funded ${n} ${n === 1 ? 'category' : 'categories'} from Holiday until next pay`));
+  });
+
+  it('a refused press shows the server’s words and reads the budget again, so a stale offer does not stay on screen', async () => {
+    withUntilPay({ ...PERIOD, totalCents: 12_000, fromUnallocatedCents: 12_000 });
+    const reads = vi.mocked(home().getBudget);
+    const words = 'There is no pay in the next 12 months to fund until. Set one up in Income first.';
+    spyFund().mockRejectedValue(new ApiError(409, words, null, 'fund_until_pay_no_pay'));
+    open();
+    const button = await fundPayButton();
+    const before = reads.mock.calls.length;
+    fireEvent.click(button);
+    await waitFor(() => expect(toastText()).toBe(words));
+    await waitFor(() => expect(reads.mock.calls.length).toBeGreaterThan(before));
   });
 
   it('is not offered in another month', async () => {

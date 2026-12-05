@@ -106,6 +106,25 @@ describe('fund until next pay in the fixtures', () => {
     expect(findCategory((await h.getBudget('2027-01', 'month', 'now')).groups, 'fuel')?.figures.allocatedCents).toBe(1_000);
   });
 
+  it('takes its default purse as the lowest Unallocated from this month through the month the period ends in', async () => {
+    // 300.00 already allocated to Holiday in January leaves January's Unallocated 300.00 below December's.
+    const h = createFixtureApi({ signedIn: true, laterAllocations: [{ budgetId: FIXTURE_BUDGET_ID, categoryId: 'holiday', month: '2027-01', cents: 30_000 }] })
+      .forBudget(FIXTURE_BUDGET_ID);
+    await onlyPay(h, '2026-11-05', { dayOfMonth: 5 });
+    const read = await h.getBudget(FIXTURE_MONTH, 'month', 'now');
+    const until = read.fund.untilPay;
+    const january = read.unallocatedCents - 30_000;
+    expect(until?.totalCents).toBeGreaterThan(january);
+    expect(until?.fromUnallocatedCents).toBe(Math.max(0, january));
+    // Paid in December instead (Thursday 17th): the period stays in December, so December's Unallocated is the purse.
+    await h.createScheduledItem({
+      kind: 'pay', name: 'Alex', amountCents: 50_000, categoryId: null, startDate: '2026-12-17', isActive: true, mode: null,
+      schedule: { pattern: 'monthlyOnDay', anchor: null, everyN: 1, dayOfMonth: 17, secondDayOfMonth: null, nth: null, weekday: null, offsetDays: 0, weekendRule: 'none' },
+    });
+    const december = (await h.getBudget(FIXTURE_MONTH, 'month', 'now')).fund.untilPay;
+    expect(december?.fromUnallocatedCents).toBe(Math.min(december?.totalCents ?? 0, read.unallocatedCents));
+  });
+
   it('offers a period ending 12 months out, and treats one ending 13 months out as no next pay, refused with its code', async () => {
     const h = home();
     await onlyPay(h, '2028-01-10', { dayOfMonth: 10 });

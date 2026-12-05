@@ -824,8 +824,8 @@ export interface FundUntilPay { payName: string; payDate: IsoDate; throughDate: 
 /** POST /budget/{month}/fund-until-pay (SPEC 4.6). `funded` and `leftShort` are per category, added up over the months; `parts` each month's add. */
 export interface FundUntilPayResult {
   allocatedCents: Cents;
-  /** The last day funded; null when no pay is set up. */
-  through: IsoDate | null;
+  /** The last day funded: the day before the next pay. */
+  through: IsoDate;
   funded: { categoryId: Id; amountCents: Cents }[];
   leftShort: { categoryId: Id; amountCents: Cents }[];
   parts: { categoryId: Id; month: IsoMonth; addCents: Cents }[];

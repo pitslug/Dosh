@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Link } from 'react-router-dom';
-import { api, errorText } from '../../api';
+import { api, ApiError, errorText } from '../../api';
 import type { BudgetCategory, BudgetMonth, IsoMonth, Mode } from '../../api/types';
 import { findCategory, nextPay, uncategorisedSpend } from '../../budget/logic';
 import { fundAnswerMessage, untilPayMessage } from './fundFrom';
@@ -192,6 +192,8 @@ function UntilPay({ data, target }: { data: BudgetMonth; target: WriteTarget | n
       toast(message);
     } catch (e) {
       toast(errorText(e));
+      // A refusal (no pay any more, another month, a clash) means the offer on screen is stale: read the budget again.
+      if (e instanceof ApiError && e.status === 409) await invalidate(target.budgetId);
     } finally {
       setBusy(false);
     }

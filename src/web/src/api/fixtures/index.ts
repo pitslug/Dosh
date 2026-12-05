@@ -1359,7 +1359,20 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     const untilPayAdd = (l: SeedLeaf, month: string, throughDate: string) =>
       untilPayParts(l, month, throughDate).reduce((t, p) => t + p.addCents, 0);
     /** Its default purse: the lowest Unallocated from the viewed month through the last day's month (here, the same). */
-    const untilPayPurse = (month: string) => Math.max(0, monthUnallocated(month));
+    const untilPayPurse = (month: string, throughDate: string) => {
+      // A later month's Unallocated is December's less what is allocated in the months after December up to it (the buffer's
+      // kept allocations already came off `unallocated` when written).
+      let lowest = monthUnallocated(month);
+      for (let m = month; m <= throughDate.slice(0, 7); m = nextMonthOf(m)) {
+        let later = 0;
+        for (const [id, byMonth] of laterAlloc) {
+          if (buffers.has(id)) continue;
+          for (const [own, cents] of byMonth) if (own > FIXTURE_MONTH && own <= m) later += cents;
+        }
+        lowest = Math.min(lowest, monthUnallocated(m) - later);
+      }
+      return Math.max(0, lowest);
+    };
     const fundPlan = (month: string, purse: number | null, categoryIds?: string[], source?: string,
       amountOf: (l: SeedLeaf) => number = (l) => leafFigures(l, month).underfundedCents) => {
       let left = purse;
@@ -1409,7 +1422,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       return {
         ...period,
         totalCents: fundPlan(month, null, undefined, undefined, amountOf).totalCents,
-        fromUnallocatedCents: fundPlan(month, untilPayPurse(month), undefined, undefined, amountOf).totalCents,
+        fromUnallocatedCents: fundPlan(month, untilPayPurse(month, period.throughDate), undefined, undefined, amountOf).totalCents,
       };
     };
     const budget = (month: string, scale: Scale, mode: Mode): BudgetMonth => {
@@ -3205,7 +3218,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         if (!period) throw new ApiError(409, `There is no pay in the next ${UNTIL_PAY_MAX_MONTHS} months to fund until. Set one up in Income first.`, null, 'fund_until_pay_no_pay');
         const partsBy = new Map(allLeaves().map((l) => [l.id, untilPayParts(l, month, period.throughDate)]));
         const amountOf = (l: SeedLeaf) => (partsBy.get(l.id) ?? []).reduce((t, p) => t + p.addCents, 0);
-        const plan = fundPlan(month, source ? spareOf(source, month) : belowZero ? null : untilPayPurse(month), undefined, source?.id, amountOf);
+        const plan = fundPlan(month, source ? spareOf(source, month) : belowZero ? null : untilPayPurse(month, period.throughDate), undefined, source?.id, amountOf);
         // Each category's funded amount goes to its parts earliest month first, as the server's targets do.
         const parts = plan.funded.flatMap((f) => {
           let left = f.amountCents;

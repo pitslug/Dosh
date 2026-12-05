@@ -328,7 +328,7 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
     /// With nothing to add it answers with nothing saved and no step. Refusals otherwise as fund underfunded's.
     /// </summary>
     /// <returns>The last day funded and the plan.</returns>
-    public async Task<(DateOnly? Through, UnderfundedFunding.FundingPlan Plan)> FundUntilPayAsync(YearMonth month, FundUntilPayInput? input)
+    public async Task<(DateOnly Through, UnderfundedFunding.FundingPlan Plan)> FundUntilPayAsync(YearMonth month, FundUntilPayInput? input)
     {
         if (input is { FromCategoryId: not null, BelowZero: true })
             throw ApiProblem.BadInput("Choose a category to fund from or below zero, not both.");
@@ -337,7 +337,7 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
         return result;
     }
 
-    private async Task<(DateOnly? Through, UnderfundedFunding.FundingPlan Plan)> FundUntilPayInTransactionAsync(YearMonth month, FundUntilPayInput? input)
+    private async Task<(DateOnly Through, UnderfundedFunding.FundingPlan Plan)> FundUntilPayInTransactionAsync(YearMonth month, FundUntilPayInput? input)
     {
         var source = input?.FromCategoryId;
         // The source is checked as a move's side first, so another budget's category answers as an unknown one in any month.

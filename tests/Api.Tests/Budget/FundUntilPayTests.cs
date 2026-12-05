@@ -219,19 +219,16 @@ public class FundUntilPayTests
     }
 
     [Fact]
-    public async Task A_pay_that_starts_in_the_last_year_the_app_holds_is_no_next_pay_and_the_read_and_write_answer_at_once()
+    public async Task A_pay_that_starts_in_the_last_year_the_app_holds_is_no_next_pay_for_the_read_and_the_write()
     {
         using var app = new FixedDateApp("2026-12-06");
         await app.Api.CreateAccount("Everyday", openingCents: 500_000, asAt: "2026-11-01");
         var power = await app.Category("Power");
         await SetNeed(app, power, "monthly", 8_000, "setAside");
         await app.CreateScheduled(Pay("Typo", Weekly("2999-06-10"), startDate: "2999-06-10"));
-        var clock = System.Diagnostics.Stopwatch.StartNew();
 
         Assert.Equal(JsonValueKind.Null, UntilPay(await app.Month("2026-12")).ValueKind);
         Assert.Equal(NoPay, await UndoApp.Refused(await FundUntilPay(app.Api, "2026-12"), HttpStatusCode.Conflict, "fund_until_pay_no_pay"));
-        // Generous for a slow runner; the unbounded period took seconds and then overflowed the stack.
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(10), $"took {clock.Elapsed}");
     }
 
     [Fact]

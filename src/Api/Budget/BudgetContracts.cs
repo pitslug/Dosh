@@ -245,7 +245,7 @@ public sealed record FundUntilPayPart(Guid CategoryId, string Month, long AddCen
 /// what was funded and what is still missing, added up over the months; each month's add; the viewed month as the table
 /// reads it; the undo step, null when nothing was added.
 /// </summary>
-public sealed record FundUntilPayResult(long AllocatedCents, DateOnly? Through, IReadOnlyList<FundedCategory> Funded, IReadOnlyList<FundedCategory> LeftShort,
+public sealed record FundUntilPayResult(long AllocatedCents, DateOnly Through, IReadOnlyList<FundedCategory> Funded, IReadOnlyList<FundedCategory> LeftShort,
     IReadOnlyList<FundUntilPayPart> Parts, BudgetMonthView Month, Guid? UndoStepId);
 
 /// <summary>
