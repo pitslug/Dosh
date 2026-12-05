@@ -41,6 +41,14 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         public Guid? TransferAccountId { get; set; }
         public List<SplitInput>? Splits { get; set; }
         public bool IsStartingBalance { get; set; }
+
+        /// <summary>A copy without the transfer: how a lone leg that stays lone is judged (the plain row it is in the budget).</summary>
+        public Draft AsPlainRow()
+        {
+            var copy = (Draft)MemberwiseClone();
+            copy.TransferAccountId = null;
+            return copy;
+        }
     }
 
     private sealed record CheckedDraft(Account Account, Account? TransferAccount, bool MainLegCarriesEffect);
@@ -117,7 +125,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         var reconciled = row.State == TransactionState.Reconciled;
         if (row.IsStartingBalance && StartingBalanceChange(input, patch) is string field)
             throw ApiProblem.Conflict($"A starting balance has only a date, an amount and a memo, so its {field} cannot be set.");
-        var pair = await OtherLegAsync(row);
+        var (pair, lone) = await HandLegsAsync(row);
         // The edit is judged with the other leg as read here (its category, its state: approving or ticking a loan leg rests
         // on the cash leg's category), so the save holds that leg at the revision read: a change to it since fails the save.
         // A leg the edit leaves alone keeps its revision.
@@ -154,11 +162,20 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
                 var state => state.Value,
             };
         }
+        // A lone leg (owner, 5 December 2026; TransferLegs.IsLone) is the plain row it is in the budget. Choosing a category,
+        // income or splits for it makes it an ordinary row, unless the request names the transfer itself (naming the account
+        // again makes it a whole transfer with a new other leg; null makes it a plain row, as for any transfer). Any other edit
+        // keeps it a lone leg, judged and saved as that plain row: no other leg is created and no row sharing its pair id is
+        // touched.
+        if (lone && !patch.Has("transferAccountId") && GivesBudgetEffect(patch, input)) draft.TransferAccountId = null;
+        var keepsLone = lone && !patch.Has("transferAccountId") && draft.TransferAccountId is not null;
+        if (keepsLone && draft.AccountId != row.AccountId) throw ApiProblem.Conflict(LoneLegMoveRefusal);
+        var judged = keepsLone ? draft.AsPlainRow() : draft;
         // A hand write to a loan payment gives it the loan's payment category, a stored row with another category or income
         // included (owner, 4 December 2026), unless its cash leg is reconciled or the loan closed, where it keeps what is
         // stored (LoanPaymentOnWrite), or the request names a category or income itself: the check then takes only the
         // payment category, or the stored effect where the write would not give it.
-        if (!patch.Has("categoryId") && !(patch.Has("isIncome") && input.IsIncome == true)) await GiveLoanPaymentCategoryAsync(draft, row, pair);
+        if (!patch.Has("categoryId") && !(patch.Has("isIncome") && input.IsIncome == true)) await GiveLoanPaymentCategoryAsync(judged, row, pair);
         // A reconciled row takes only a change to its budget effect: its category, income, or its existing lines' categories.
         if (locked is not null) ReconciledLock.Require(locked, await LockedFieldsOfAsync(draft, row));
         if (row.ImportId is not null && draft.AccountId != row.AccountId)
@@ -174,14 +191,14 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         var approvedNow = false;
         if (approveIfReady && row.NeedsApproval && draft.State == TransactionState.Uncleared)
         {
-            facts = await ShapeFacts.LoadAsync(db, ToShape(draft, ShapeMode.HandEdit, pair), Lookups?.CategoriesWithItems, holdLeaves: true);
-            if (MayClear(draft, row, pair, facts))
+            facts = await ShapeFacts.LoadAsync(db, ToShape(judged, ShapeMode.HandEdit, pair), Lookups?.CategoriesWithItems, holdLeaves: true);
+            if (MayClear(judged, row, pair, facts))
             {
-                draft.State = TransactionState.Cleared;
+                draft.State = judged.State = TransactionState.Cleared;
                 approvedNow = true;
             }
         }
-        var checkedDraft = await CheckAsync(draft, row, ShapeMode.HandEdit, pair, facts);
+        var checkedDraft = await CheckAsync(judged, row, ShapeMode.HandEdit, pair, facts);
         var replaceSplits = patch.Has("splits");
         if (locked is not null && replaceSplits && SameLineShapes(children, draft.Splits))
         {
@@ -189,6 +206,8 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
             RecategoriseLines(row, children, draft.Splits!);
             replaceSplits = false;
         }
+        // A lone leg made a whole transfer again gets a pair id of its own, so a row still sharing its old one stays lone.
+        if (lone && !keepsLone && draft.TransferAccountId is not null) row.TransferPairId = null;
         await ApplyAsync(row, pair, children, draft, checkedDraft, replaceSplits, rememberCategory,
             rememberOnPayeeChange: true);
         // The lock's decision: what the save would store, compared before it runs. The check on the draft above only answers
@@ -197,6 +216,15 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         if (locked is not null) ReconciledLock.Require(locked, ReconciledFields.Of(row, await SplitLinesOfAsync(row.Id)));
         return approveIfReady ? approvedNow : null;
     }
+
+    public const string LoneLegMoveRefusal =
+        "The other side of this transfer is missing. Choose a category for it, or the account it transfers to, before moving it to another account.";
+
+    /// <summary>Whether a PATCH gives the row a budget effect of its own: a category, income, or split lines.</summary>
+    private static bool GivesBudgetEffect(PatchBody<PatchTransactionInput> patch, PatchTransactionInput input) =>
+        (patch.Has("categoryId") && input.CategoryId is not null)
+        || (patch.Has("isIncome") && input.IsIncome == true)
+        || (patch.Has("splits") && input.Splits is { Count: > 0 });
 
     /// <summary>
     /// The locked fields (<see cref="ReconciledFields"/>) the edit asks for, judged before anything is applied so a locked
@@ -240,7 +268,8 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
     {
         var row = await FindTopLevelAsync(id);
         TransactionRules.RequireNotReconciled(row);
-        var pair = await OtherLegAsync(row);
+        // A lone leg has no other leg: a row sharing its pair id that does not mirror it is a lone leg of its own, kept.
+        var (pair, _) = await HandLegsAsync(row);
         if (pair is not null) TransactionRules.RequireNotReconciled(pair, TransactionRules.OtherLegReconciled);
 
         await RemoveAsync(row);
@@ -360,7 +389,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
                     break;
 
                 case BulkAction.Delete:
-                    var pair = await OtherLegAsync(row);
+                    var (pair, _) = await HandLegsAsync(row);
                     if (pair is not null && pair.State == TransactionState.Reconciled)
                     {
                         skippedReconciled++;
@@ -694,11 +723,12 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
     /// The bulk form of <see cref="GiveLoanPaymentCategoryAsync"/>: a stored loan payment's cash leg (the row, or its other leg
     /// among the facts' tracked legs) takes the loan's payment category, only where <see cref="TransactionShape.LoanPaymentOnWrite"/>
     /// says the write gives it (never on a reconciled cash leg or a closed loan). A changed leg is saved with the revision it
-    /// was loaded at, as any tracked change is. A lone loan leg has no cash leg to give it to and is left alone.
+    /// was loaded at, as any tracked change is. A lone leg (<see cref="TransferLegs.IsLone"/>) is the plain row it is, not a loan
+    /// payment, and is left alone.
     /// </summary>
     private static void GiveLoanPaymentCategory(Transaction row, BulkShapeFacts facts)
     {
-        if (row.TransferAccountId is not Guid otherId) return;
+        if (row.TransferAccountId is not Guid otherId || IsLoneIn(row, facts)) return;
         var pair = OtherLegIn(row, facts);
         var rule = TransactionShape.LoanPaymentOnWrite(facts.Accounts[row.AccountId], facts.Accounts[otherId], ShapeExisting.From(row, pair));
         if (rule is not { Gives: true }) return;
@@ -755,28 +785,33 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
     }
 
     /// <summary>
-    /// The other leg of a transfer row among the bulk facts' tracked legs, or null for a row that is not a transfer or whose
-    /// other leg is not there. Bulk clear holds it at the revision read when it clears the row.
+    /// The other leg of a transfer row among the bulk facts' tracked legs (<see cref="TransferLegs.PartnerOf"/>), or null for a
+    /// row that is not a transfer or is a lone leg. Bulk clear holds it at the revision read when it clears the row.
     /// </summary>
     private static Transaction? OtherLegIn(Transaction row, BulkShapeFacts facts) =>
-        row.TransferAccountId is null || row.TransferPairId is not Guid pairId ? null
-            : facts.Legs[pairId].FirstOrDefault(t => !ReferenceEquals(t, row));
+        row.TransferPairId is Guid pairId ? TransferLegs.PartnerOf(row, facts.Legs[pairId]) : null;
+
+    /// <summary>Whether a row is a lone transfer leg (<see cref="TransferLegs.IsLone"/>) among the bulk facts' tracked legs.</summary>
+    private static bool IsLoneIn(Transaction row, BulkShapeFacts facts) =>
+        TransferLegs.IsLone(row, row.TransferPairId is Guid pairId ? facts.Legs[pairId] : []);
 
     /// <summary>
     /// Whether a stored row may be cleared, by <see cref="TransactionShape.Check"/> as a hand edit to Cleared, as the tick
     /// judges it (<see cref="MayClear"/>). A transfer leg is judged as the whole transfer: the category or income
-    /// either leg carries, and its other leg (<see cref="OtherLegIn"/>) kept with its state. Bulk clear skips a row this
+    /// either leg carries, and its other leg (<see cref="OtherLegIn"/>) kept with its state; a lone leg as the plain row it is. Bulk clear skips a row this
     /// refuses rather than refusing the request; only a missing category can stop a row saved through the rules.
     /// </summary>
     private static bool MayClearStored(Transaction row, IReadOnlyList<Transaction> children, BulkShapeFacts facts)
     {
         var pair = OtherLegIn(row, facts);
-        var draft = new ShapeDraft(row.AccountId, row.TransferAccountId, row.AmountCents, row.CategoryId ?? pair?.CategoryId,
+        // A lone leg is judged as the plain row it is in the budget (TransferLegs.IsLone).
+        var transferAccountId = IsLoneIn(row, facts) ? null : row.TransferAccountId;
+        var draft = new ShapeDraft(row.AccountId, transferAccountId, row.AmountCents, row.CategoryId ?? pair?.CategoryId,
             row.IsIncome || (pair?.IsIncome ?? false), TransactionState.Cleared,
             children.Count == 0 ? null : children.Select(c => new SplitInput(c.CategoryId, c.AmountCents, c.Memo)).ToList(), row.IsStartingBalance)
         {
             IsBalancing = row.IsBalancing,
-            OtherLeg = row.TransferAccountId is null ? OtherLeg.None : pair is null ? OtherLeg.StartsUncleared : OtherLeg.Kept(pair.State),
+            OtherLeg = transferAccountId is null ? OtherLeg.None : pair is null ? OtherLeg.StartsUncleared : OtherLeg.Kept(pair.State),
         };
         return TransactionShape.Check(draft, ShapeMode.HandEdit, facts.Accounts, facts.Categories, ShapeExisting.From(row, pair)) is null;
     }
@@ -792,7 +827,8 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         var isTransfer = checkedDraft.TransferAccount is not null;
         var mainLegCarries = !isTransfer || checkedDraft.MainLegCarriesEffect;
 
-        Payee? payee = isTransfer ? null : await PayeeOfAsync(draft);
+        // A transfer has no payee; nor does a lone leg kept lone (its draft still names the transfer, its check did not).
+        Payee? payee = isTransfer || draft.TransferAccountId is not null ? null : await PayeeOfAsync(draft);
         var payeeChanged = payee?.Id != row.PayeeId;
         if ((rememberCategory || (rememberOnPayeeChange && payeeChanged)) && payee is not null && draft.CategoryId is not null)
             payee.LastCategoryId = draft.CategoryId;
@@ -863,7 +899,8 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         }
         if (!isTransfer)
         {
-            row.TransferPairId = null;
+            // A lone leg kept lone keeps its transfer and pair id as stored; a plain row has neither.
+            if (draft.TransferAccountId is null) row.TransferPairId = null;
             return;
         }
 
@@ -1057,6 +1094,20 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         if (row.TransferPairId is not Guid pairId) return null;
         await db.Set<Transaction>().Where(t => t.TransferPairId == pairId && t.Id != row.Id).LoadAsync();
         return Current().FirstOrDefault(t => t.TransferPairId == pairId && !ReferenceEquals(t, row));
+    }
+
+    /// <summary>
+    /// For a hand write: a transfer row's other leg by the one rule (<see cref="TransferLegs.PartnerOf"/>) and whether the row is a
+    /// lone leg (<see cref="TransferLegs.IsLone"/>), from the rows sharing its pair id as the unit of work now stands. A row
+    /// sharing its pair id that does not mirror it is never its other leg, so a hand write never mirrors, moves or deletes it.
+    /// </summary>
+    private async Task<(Transaction? Pair, bool Lone)> HandLegsAsync(Transaction row)
+    {
+        if (row.TransferAccountId is null) return (await OtherLegAsync(row), false);
+        if (row.TransferPairId is not Guid pairId) return (null, true);
+        await db.Set<Transaction>().Where(t => t.TransferPairId == pairId && t.Id != row.Id).LoadAsync();
+        var sharing = Current().Where(t => t.TransferPairId == pairId && !ReferenceEquals(t, row)).ToList();
+        return (TransferLegs.PartnerOf(row, sharing), TransferLegs.IsLone(row, sharing));
     }
 
     /// <summary>A split's lines as the unit of work now stands (see <see cref="OtherLegAsync"/>), in the order they were entered.</summary>

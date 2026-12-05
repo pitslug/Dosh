@@ -25,7 +25,8 @@ public static class AccountAttention
     /// the rule, and every row this leaves out is one <see cref="TransactionRules.StoredRowHasCategory"/> says has a
     /// category or takes none (<see cref="TransactionRules.TakesNoCategory"/>: anything on a tracking account, which
     /// never counts, and a plain row <see cref="TransactionRules.PlainRowTakesNoCategory"/> exempts), or the loan leg of a transfer with an open cash account, which is counted
-    /// on its cash leg (<see cref="TransactionRules.CountedOnItsCashLeg"/>). A row waiting for approval is always read.
+    /// on its cash leg (<see cref="TransactionRules.CountedOnItsCashLeg"/>). A row waiting for approval is always read, and so is
+    /// a transfer leg that may be lone (<see cref="TransferLegs.IsLone"/>), judged as the plain row it is.
     /// </summary>
     internal static IQueryable<Transaction> Candidates(AppDbContext db, IReadOnlyDictionary<Guid, AttentionAccount> accounts, IReadOnlyCollection<Guid> accountIds)
     {
@@ -51,7 +52,14 @@ public static class AccountAttention
                     && (t.TransferAccountId == null
                         ? !plainRowsTakeNone.Contains(t.AccountId)
                         : (cash.Contains(t.AccountId) && loansAndTracking.Contains(t.TransferAccountId.Value))
-                            || (loans.Contains(t.AccountId) && closedCash.Contains(t.TransferAccountId.Value)))));
+                            || (loans.Contains(t.AccountId) && closedCash.Contains(t.TransferAccountId.Value))
+                            // A lone leg (TransferLegs.IsLone) is judged as the plain row it is: read unless the one row sharing
+                            // its pair id mirrors it, on an account whose plain rows need a category.
+                            || (!plainRowsTakeNone.Contains(t.AccountId)
+                                && (t.TransferPairId == null
+                                    || transactions.Count(p => p.TransferPairId == t.TransferPairId && p.Id != t.Id && p.SplitParentId == null) != 1
+                                    || !transactions.Any(p => p.TransferPairId == t.TransferPairId && p.Id != t.Id && p.AccountId == t.TransferAccountId
+                                        && p.TransferAccountId == t.AccountId && p.Date == t.Date && p.AmountCents == -t.AmountCents))))));
     }
 
     /// <summary>Applies <see cref="TransactionRules.CountsForAttention"/> to the given top-level rows and counts per account.</summary>
@@ -61,6 +69,11 @@ public static class AccountAttention
         var loaded = await rows
             .Select(t => new
             {
+                Row = new Transaction
+                {
+                    Id = t.Id, AccountId = t.AccountId, Date = t.Date, AmountCents = t.AmountCents, TransferAccountId = t.TransferAccountId,
+                    TransferPairId = t.TransferPairId, CategoryId = t.CategoryId, IsIncome = t.IsIncome, IsStartingBalance = t.IsStartingBalance,
+                },
                 t.AccountId,
                 t.TransferAccountId,
                 t.NeedsApproval,
@@ -76,13 +89,20 @@ public static class AccountAttention
             })
             .ToListAsync();
 
+        // Every top-level row sharing a read transfer leg's pair id, for the one rule on lone legs (TransferLegs.IsLone).
+        var pairIds = loaded.Where(c => c.Row.TransferPairId is not null).Select(c => c.Row.TransferPairId!.Value).Distinct().ToList();
+        var sharing = pairIds.Count == 0 ? Enumerable.Empty<Transaction>().ToLookup(t => Guid.Empty)
+            : (await transactions.AsNoTracking().Where(t => t.SplitParentId == null && t.TransferPairId != null && pairIds.Contains(t.TransferPairId.Value)).ToListAsync())
+                .ToLookup(t => t.TransferPairId!.Value);
+
         return loaded
             .Where(c =>
             {
                 var other = c.TransferAccountId is Guid otherId && accounts.TryGetValue(otherId, out var found) ? found : (AttentionAccount?)null;
+                var lone = TransferLegs.IsLone(c.Row, c.Row.TransferPairId is Guid pair ? sharing[pair] : []);
                 return TransactionRules.CountsForAttention(c.NeedsApproval, new StoredCategoryFacts(
                     c.CategoryId, c.IsIncome, c.IsSplit, TransactionRules.MayBeUncategorised(c.IsStartingBalance, c.IsBalancing), accounts[c.AccountId].Group,
-                    other?.Group, c.OtherLegCategoryId, c.OtherLegIsIncome, other?.IsClosed ?? false));
+                    other?.Group, c.OtherLegCategoryId, c.OtherLegIsIncome, other?.IsClosed ?? false, lone));
             })
             .GroupBy(c => c.AccountId)
             .ToDictionary(g => g.Key, g => g.Count());

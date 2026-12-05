@@ -42,13 +42,14 @@ public sealed class TransactionQueries(AppDbContext db)
         var ordered = RegisterOrder.Sort(rows.Where(t => t.SplitParentId is null));
         var running = RegisterOrder.RunningBalances(ordered);
 
-        // The other leg of each transfer on this account (its category or income counts for a leg with a budget effect).
+        // Every top-level row sharing a pair id with a transfer leg on this account, whichever account it is on: the other leg
+        // (its category or income counts for a leg with a budget effect) and what decides whether a leg is lone.
         var pairIds = ordered.Where(t => t.TransferPairId is not null).Select(t => t.TransferPairId!.Value).Distinct().ToList();
-        var otherLegs = pairIds.Count == 0
-            ? new Dictionary<Guid, Transaction>()
-            : (await db.Set<Transaction>().AsNoTracking().Where(t => t.AccountId != accountId && t.TransferPairId != null && pairIds.Contains(t.TransferPairId.Value)).ToListAsync())
-                .GroupBy(t => t.TransferPairId!.Value).ToDictionary(g => g.Key, g => g.First());
-        var rowsOf = await RegisterRows.LoadAsync(db, rows, t => t.TransferPairId is Guid pairId ? otherLegs.GetValueOrDefault(pairId) : null);
+        var sharing = pairIds.Count == 0
+            ? Enumerable.Empty<Transaction>().ToLookup(t => Guid.Empty)
+            : (await db.Set<Transaction>().AsNoTracking().Where(t => t.SplitParentId == null && t.TransferPairId != null && pairIds.Contains(t.TransferPairId.Value)).ToListAsync())
+                .ToLookup(t => t.TransferPairId!.Value);
+        var rowsOf = await RegisterRows.LoadAsync(db, rows, t => t.TransferPairId is Guid pairId ? sharing[pairId] : []);
 
         return ordered.Select((t, i) => rowsOf.View(t, running[i])).ToList();
     }
@@ -105,8 +106,7 @@ public sealed class TransactionQueries(AppDbContext db)
 
         var all = await db.Set<Transaction>().AsNoTracking().ToListAsync();
         var legsByPair = all.Where(t => t.TransferPairId is not null && t.SplitParentId is null).ToLookup(t => t.TransferPairId!.Value);
-        var rowsOf = await RegisterRows.LoadAsync(db, all,
-            t => t.TransferPairId is Guid pairId ? legsByPair[pairId].FirstOrDefault(l => l.Id != t.Id) : null, forSearch: query.Search is not null);
+        var rowsOf = await RegisterRows.LoadAsync(db, all, t => t.TransferPairId is Guid pairId ? legsByPair[pairId] : [], forSearch: query.Search is not null);
 
         // Rows of open accounts only. Newest first; on one day the one entered later first; a final tie on id. Sorted in
         // memory: sqlite cannot sort DateTimeOffset in SQL.
@@ -119,7 +119,8 @@ public sealed class TransactionQueries(AppDbContext db)
 
     private static bool Matches(Transaction t, ReadQuery q, RegisterRows rowsOf)
     {
-        if (q.HideTransfers && t.TransferAccountId is not null) return false;
+        // A lone leg is an ordinary row in the budget, so hiding transfers never hides it.
+        if (q.HideTransfers && rowsOf.IsWholeTransferLeg(t)) return false;
         if (q.AccountId is Guid accountId && t.AccountId != accountId) return false;
         if (q.PayeeId is Guid payeeId && t.PayeeId != payeeId) return false;
         if (q.From is DateOnly from && t.Date < from) return false;
@@ -139,7 +140,7 @@ public sealed class TransactionQueries(AppDbContext db)
     /// </summary>
     private static IEnumerable<long> CountedAmounts(Transaction t, ReadQuery q, RegisterRows rowsOf)
     {
-        if (t.TransferAccountId is not null && (q.CategoryId is not null || q.IncomeOnly)) return [rowsOf.TransferEffectCents(t)];
+        if (rowsOf.IsWholeTransferLeg(t) && (q.CategoryId is not null || q.IncomeOnly)) return [rowsOf.TransferEffectCents(t)];
         var lines = rowsOf.LinesOf(t);
         if (lines.Count == 0) return [t.AmountCents];
         if (q.CategoryId is Guid categoryId) return lines.Where(l => l.CategoryId == categoryId).Select(l => l.AmountCents);
@@ -233,7 +234,7 @@ public sealed class TransactionQueries(AppDbContext db)
         private readonly HashSet<Guid> _hiddenCategories;
         private readonly Dictionary<Guid, string>? _fullCategoryNames;
         private readonly ILookup<Guid, Transaction> _linesByParent;
-        private readonly Func<Transaction, Transaction?> _otherLeg;
+        private readonly Func<Transaction, IEnumerable<Transaction>> _sharing;
 
         private IReadOnlyDictionary<Guid, ShapeAccount>? _shapeAccounts;
 
@@ -242,7 +243,7 @@ public sealed class TransactionQueries(AppDbContext db)
             _accounts.ToDictionary(a => a.Key, a => new ShapeAccount(a.Key, a.Value.Name, a.Value.Group, a.Value.IsClosed, a.Value.PaymentCategoryId));
 
         private RegisterRows(Dictionary<Guid, AccountFacts> accounts, Dictionary<Guid, string> payeeNames, Dictionary<Guid, string> categoryNames,
-            HashSet<Guid> hiddenCategories, Dictionary<Guid, string>? fullCategoryNames, ILookup<Guid, Transaction> linesByParent, Func<Transaction, Transaction?> otherLeg)
+            HashSet<Guid> hiddenCategories, Dictionary<Guid, string>? fullCategoryNames, ILookup<Guid, Transaction> linesByParent, Func<Transaction, IEnumerable<Transaction>> sharing)
         {
             _accounts = accounts;
             _payeeNames = payeeNames;
@@ -250,16 +251,25 @@ public sealed class TransactionQueries(AppDbContext db)
             _hiddenCategories = hiddenCategories;
             _fullCategoryNames = fullCategoryNames;
             _linesByParent = linesByParent;
-            _otherLeg = otherLeg;
+            _sharing = sharing;
         }
 
+        /// <summary>A transfer leg's other leg (<see cref="TransferLegs.PartnerOf"/>), or null for a lone leg or a plain row.</summary>
+        private Transaction? OtherLeg(Transaction t) => TransferLegs.PartnerOf(t, _sharing(t));
+
+        /// <summary>Whether a row is a lone transfer leg (<see cref="TransferLegs.IsLone"/>): the plain row it is in the budget.</summary>
+        public bool IsLone(Transaction t) => TransferLegs.IsLone(t, _sharing(t));
+
+        /// <summary>A transfer leg that is not lone: one of a transfer's two legs.</summary>
+        public bool IsWholeTransferLeg(Transaction t) => t.TransferAccountId is not null && !IsLone(t);
+
         /// <param name="rows">The stored rows to be shown, with their split lines among them.</param>
-        /// <param name="otherLeg">A transfer leg's other leg, or null.</param>
+        /// <param name="sharing">The top-level rows that share a transfer leg's pair id (the leg itself may be among them).</param>
         /// <param name="forSearch">
         /// Also read what only the All accounts search needs (every category's full name, with its group), so an account's
         /// register and every write answer never pay for it.
         /// </param>
-        public static async Task<RegisterRows> LoadAsync(AppDbContext db, IEnumerable<Transaction> rows, Func<Transaction, Transaction?> otherLeg,
+        public static async Task<RegisterRows> LoadAsync(AppDbContext db, IEnumerable<Transaction> rows, Func<Transaction, IEnumerable<Transaction>> sharing,
             bool forSearch = false)
         {
             var lines = rows.Where(t => t.SplitParentId is not null).OrderBy(l => l.CreatedAt).ThenBy(l => l.Id).ToLookup(t => t.SplitParentId!.Value);
@@ -271,7 +281,7 @@ public sealed class TransactionQueries(AppDbContext db)
             {
                 var named = await db.Set<Category>().AsNoTracking().Select(c => new { c.Id, c.Name, c.IsHidden }).ToListAsync();
                 return new RegisterRows(accounts, payeeNames, named.ToDictionary(c => c.Id, c => c.Name),
-                    named.Where(c => c.IsHidden).Select(c => c.Id).ToHashSet(), null, lines, otherLeg);
+                    named.Where(c => c.IsHidden).Select(c => c.Id).ToHashSet(), null, lines, sharing);
             }
 
             var categories = await db.Set<Category>().AsNoTracking().ToDictionaryAsync(c => c.Id);
@@ -281,7 +291,7 @@ public sealed class TransactionQueries(AppDbContext db)
                 : string.Join(": ", new[] { groupNames.GetValueOrDefault(c.GroupId), c.ParentId is Guid p ? categories.GetValueOrDefault(p)?.Name : null, c.Name }
                     .Where(s => !string.IsNullOrEmpty(s)));
             return new RegisterRows(accounts, payeeNames, categories.ToDictionary(c => c.Key, c => c.Value.Name),
-                categories.Values.Where(c => c.IsHidden).Select(c => c.Id).ToHashSet(), categories.ToDictionary(c => c.Key, c => FullName(c.Value)), lines, otherLeg);
+                categories.Values.Where(c => c.IsHidden).Select(c => c.Id).ToHashSet(), categories.ToDictionary(c => c.Key, c => FullName(c.Value)), lines, sharing);
         }
 
         public bool IsOpen(Guid accountId) => _accounts.TryGetValue(accountId, out var a) && !a.IsClosed;
@@ -290,12 +300,13 @@ public sealed class TransactionQueries(AppDbContext db)
 
         private StoredCategoryFacts Facts(Transaction t)
         {
-            var other = _otherLeg(t);
+            var other = OtherLeg(t);
             return new StoredCategoryFacts(
                 t.CategoryId, t.IsIncome, _linesByParent[t.Id].Any(), TransactionRules.MayBeUncategorised(t), _accounts[t.AccountId].Group,
                 t.TransferAccountId is Guid otherId && _accounts.TryGetValue(otherId, out var otherAccount) ? otherAccount.Group : null,
                 other?.CategoryId, other?.IsIncome ?? false,
-                t.TransferAccountId is Guid closedId && _accounts.TryGetValue(closedId, out var closedAccount) && closedAccount.IsClosed);
+                t.TransferAccountId is Guid closedId && _accounts.TryGetValue(closedId, out var closedAccount) && closedAccount.IsClosed,
+                IsLone(t));
         }
 
         public bool NeedsAttention(Transaction t) => TransactionRules.NeedsAttention(t.NeedsApproval, Facts(t));
@@ -318,11 +329,12 @@ public sealed class TransactionQueries(AppDbContext db)
 
         /// <summary>
         /// A transfer's budget effect, the same on both legs (SPEC 4.4): the card's payment category for a card payment,
-        /// otherwise the category or income on whichever leg stores it (the cash leg).
+        /// otherwise the category or income on whichever leg stores it (the cash leg). None for a lone leg, whose budget effect
+        /// is its own category or income as a plain row's is.
         /// </summary>
         private TransferCategoryView? TransferCategory(Transaction t)
         {
-            if (t.TransferAccountId is not Guid otherId || !_accounts.TryGetValue(otherId, out var otherAccount)) return null;
+            if (t.TransferAccountId is not Guid otherId || !_accounts.TryGetValue(otherId, out var otherAccount) || IsLone(t)) return null;
             var here = _accounts[t.AccountId];
             var card = (here.Group, otherAccount.Group) switch
             {
@@ -332,7 +344,7 @@ public sealed class TransactionQueries(AppDbContext db)
             };
             if (card is not null) return new TransferCategoryView(card.PaymentCategoryId, CategoryName(card.PaymentCategoryId), false, true);
             if (TransactionRules.IsTransferWithoutBudgetEffect(here.Group, otherAccount.Group)) return null;
-            var other = _otherLeg(t);
+            var other = OtherLeg(t);
             var categoryId = t.CategoryId ?? other?.CategoryId;
             // A loan payment's category is fixed (owner, 4 December 2026): whatever is stored is shown, with the category a hand
             // write would store by the one rule (TransactionShape.LoanPaymentOnWrite), so the client works nothing out.
@@ -367,8 +379,8 @@ public sealed class TransactionQueries(AppDbContext db)
         /// that row out and the transfer would otherwise not be found at all.
         /// </summary>
         private bool ShowsTransferEffect(Transaction t) =>
-            _accounts[t.AccountId].Group == AccountGroup.Cash
-            || (t.TransferAccountId is Guid otherId && _accounts.TryGetValue(otherId, out var other) && other.Group == AccountGroup.Cash && other.IsClosed);
+            !IsLone(t) && _accounts[t.AccountId].Group == AccountGroup.Cash
+            || (!IsLone(t) && t.TransferAccountId is Guid otherId && _accounts.TryGetValue(otherId, out var other) && other.Group == AccountGroup.Cash && other.IsClosed);
 
         /// <summary>
         /// What a transfer's budget effect adds to a category or income total: the cash leg's amount, whichever leg stands
@@ -409,6 +421,7 @@ public sealed class TransactionQueries(AppDbContext db)
                 CountsToCategorise = TransactionRules.CountsToCategorise(facts),
                 CountsForAttention = TransactionRules.CountsForAttention(t.NeedsApproval, facts),
                 TickGivesCategory = needsCategory && transferCategory?.OnWriteCategoryId is not null,
+                LoneLeg = facts.IsLoneLeg,
             };
         }
 

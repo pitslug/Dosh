@@ -66,6 +66,10 @@ public sealed record Allocation(YearMonth Month, Guid CategoryId, Money Amount);
 /// <param name="TransferAccountId">For a transfer leg, the account on the other side; otherwise null.</param>
 /// <param name="IsIncome">True when the entry is income to be allocated.</param>
 /// <param name="IsStartingBalance">True for an account's opening balance entry.</param>
+/// <param name="TransferPairId">
+/// For a transfer leg, the id its two legs share; null otherwise. A leg is paired only with the one other entry carrying
+/// this id that mirrors it (<see cref="TransferPairs"/>); a leg without one is lone.
+/// </param>
 public sealed record LedgerEntry(
     DateOnly Date,
     Guid AccountId,
@@ -73,7 +77,8 @@ public sealed record LedgerEntry(
     Guid? CategoryId = null,
     Guid? TransferAccountId = null,
     bool IsIncome = false,
-    bool IsStartingBalance = false);
+    bool IsStartingBalance = false,
+    Guid? TransferPairId = null);
 
 /// <summary>Everything the budget calculation needs. Order within each list does not matter.</summary>
 public sealed record BudgetInputs(

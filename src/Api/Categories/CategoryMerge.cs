@@ -96,8 +96,9 @@ public sealed class CategoryMerge(AppDbContext db)
         var lines = (await db.Set<Transaction>().Where(t => t.SplitParentId != null && parentIds.Contains(t.SplitParentId.Value)).ToListAsync())
             .ToLookup(t => t.SplitParentId!.Value);
         var pairIds = named.Where(t => t.TransferPairId is not null).Select(t => t.TransferPairId!.Value).Distinct().ToList();
-        var otherLegs = (await db.Set<Transaction>().AsNoTracking().Where(t => t.TransferPairId != null && pairIds.Contains(t.TransferPairId.Value)).ToListAsync())
-            .Where(t => named.All(n => n.Id != t.Id)).ToDictionary(t => t.TransferPairId!.Value);
+        // Every top-level row sharing a named leg's pair id: its other leg, and whether it is lone (TransferLegs.IsLone).
+        var sharing = (await db.Set<Transaction>().AsNoTracking().Where(t => t.SplitParentId == null && t.TransferPairId != null && pairIds.Contains(t.TransferPairId.Value)).ToListAsync())
+            .ToLookup(t => t.TransferPairId!.Value);
         var tops = named.Where(t => t.SplitParentId is null).Concat(parents).ToList();
 
         // Untouched by the import's measure before anything moves (a split's hash covers its lines).
@@ -114,13 +115,16 @@ public sealed class CategoryMerge(AppDbContext db)
         var refused = 0;
         foreach (var top in tops)
         {
-            var other = top.TransferPairId is Guid pair ? otherLegs.GetValueOrDefault(pair) : null;
+            var legs = top.TransferPairId is Guid pair ? sharing[pair] : [];
+            var other = TransferLegs.PartnerOf(top, legs);
+            // A lone leg is judged as the plain row it is in the budget.
+            var transferAccountId = TransferLegs.IsLone(top, legs) ? null : top.TransferAccountId;
             var splits = lines[top.Id].Select(l => new SplitInput(l.CategoryId == source.Id ? target.Id : l.CategoryId, l.AmountCents, l.Memo)).ToList();
-            var draft = new ShapeDraft(top.AccountId, top.TransferAccountId, top.AmountCents, top.CategoryId == source.Id ? target.Id : top.CategoryId,
+            var draft = new ShapeDraft(top.AccountId, transferAccountId, top.AmountCents, top.CategoryId == source.Id ? target.Id : top.CategoryId,
                 top.IsIncome, top.State, splits.Count == 0 ? null : splits, top.IsStartingBalance)
             {
                 IsBalancing = top.IsBalancing,
-                OtherLeg = top.TransferAccountId is null ? OtherLeg.None : other is null ? OtherLeg.StartsUncleared : OtherLeg.Kept(other.State),
+                OtherLeg = transferAccountId is null ? OtherLeg.None : other is null ? OtherLeg.StartsUncleared : OtherLeg.Kept(other.State),
             };
             if (TransactionShape.Check(draft, ShapeMode.HandEdit, accounts, categories, ShapeExisting.From(top, other)) is not { } refusal) continue;
             refused++;
