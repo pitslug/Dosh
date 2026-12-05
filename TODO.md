@@ -5,7 +5,6 @@ Open items found during the build that were not fixed in the slice that found th
 - Shared API helpers (`ApiProblem`, `ApiErrorFilter`, `PatchBody`, `CentsText`) live in `src/Api/Accounts`; move them to `src/Api/Infrastructure`.
 - A loan's `nextDue` is stored once and also sent back by the account window on every save, so the server has to work out whether it was really changed. Send it only when the owner edits it, or keep it only on the bill. `src/Api/Accounts/AccountService.cs`, `src/web/src/shell/AccountDialog.tsx`.
 - A loan's schedule is held twice (`LoanTerms.NextDue` and its repayment need). Let the need be the only holder. `src/Api/Scheduled`, `src/Api/Accounts/LoanTerms.cs`.
-- The funding options' Trim and Take back targets are worked out on the client by subtraction from figures on screen. Send each option's target allocation from the server. `src/web/src/budget/logic.ts`, `src/Api/Budget/BudgetMonthShaper.cs`.
 - **Last day used** (owner, 5 December 2026: build it; only the day matters): record the date each person last used the app, at most once a day, shown beside "Last signed in". `src/Api/Auth`.
 - The cause of the loan accounts whose transactions did not add up to YNAB's balance at the first real import (YNAB's loan balance holding interest its transaction list does not) is inferred from one owner's data, not confirmed against YNAB's documentation. Check it there; if it holds, the warning could say so for loan accounts. `src/Api/Import/ImportPlanner.cs` (`ListUnbalanced`), `docs/SPEC.md` 4.11.
 - The import's apply still scans the tracked rows once per written row in a few places: `ImportWriter` (`CollectAsync`, the created row's `Local.Single`, and `Hash`, which looks for each row's split lines), `TransactionWriter` (`FindImportedAsync`, `Current()` behind `OtherLegAsync` and `SplitLinesOfAsync`), `PayeeDirectory.CreateNew` and `IngestService`'s other-leg lookup; a re-run's updates and removals still query per row for their legs and lines. With change detection manual these are cheap (measured on the invented household, first import, Debug, sqlite: 1.2 s for 2,000 source rows, 6.7 s for 9,000, a little worse than linear; fitted, about 20 s at 20,000 rows and 80 s at 50,000), but they are quadratic in principle. Index the tracked rows by import id, pair and split parent once if larger imports need it. `src/Api/Import/ImportWriter.cs`, `src/Api/Transactions/TransactionWriter.cs`.
@@ -29,9 +28,7 @@ Open items found during the build that were not fixed in the slice that found th
 
 - **`FullCategoryName` throws if called on rows loaded without `forSearch`.** Not reachable today; make it impossible by type, not by a flag.
 
-## Left after the monthly buffer (server side)
 
-- **"Takes no funding" lives in two places**: the sign guard in `PeriodFunding.Run` and `BufferNeed.Underfunded`. One predicate on `Need` that both read would be the deeper form.
 
 
 
@@ -49,9 +46,7 @@ Open items found during the build that were not fixed in the slice that found th
 
 
 
-## Held for the month (review of 3 December 2026, advisories)
 
-- **`BillNeed.AllocationTarget` builds the cycle twice per call** (cost only).
 
 ## Bulk category change on past rows (owner, 3 December 2026: not critical)
 
@@ -59,7 +54,6 @@ Open items found during the build that were not fixed in the slice that found th
 
 ## Fund it from a category (review of 3 December 2026, advisories)
 
-- **Cost with a far-future date**: the run now always reaches the last data month, so one transaction dated decades ahead makes every read walk those months for each need.
 - **The fixtures' spare reads December's figures in every month** and only the buffer has later months, so no web test sees a forward cap on another category.
 
 
@@ -101,11 +95,7 @@ Open items found during the build that were not fixed in the slice that found th
 ## Money rules (reviews of 3 December 2026, advisories)
 
 - **A lone transfer leg is not flagged in the register** (owner, 3 December 2026: a flag was built and backed out after two blocked reviews, because it offered a category the server refused). Its money shows in Uncategorised. For the refactor night: one rule for "lone" shared by the engine (which pairs by date, accounts and amount, `TransferPairing`) and the server (`TransferPairId`), for example `TransferPairId` on `LedgerEntry`, and a category written on a lone leg turning it into a plain row. Two card-leg gaps remain (a lone card leg to cash or to another card is still payment activity).
-- **Spare's search scans every month to a far-future data month per step** (`Spare.LargestTakeLeavingLaterMonths`): one allocation dated decades ahead makes every budget read slow. Cap or memoise.
-- **`planFundCents` is described as "the month figure Fund to Plan funds to"**, which is untrue for a need by a date (its Fund to Plan is Fund to Needed); the box is drawn only for weekly and fortnightly needs, so nothing on screen is wrong.
 
-## Server closing package (review of 4 December 2026, advisories)
 
-- **Each budget read classifies every entry twice** (`DataMonths` and `Calculate`) and builds `ToEngineInputs()` twice; correct, slower on large budgets.
 
 
