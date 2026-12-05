@@ -71,13 +71,19 @@ describe('the account window’s next repayment', () => {
     expect(served.sent[0]?.loan).toMatchObject({ nextDue: '2026-12-28' });
   });
 
-  it('is read-only and explained when the loan has no need by a date, and the terms still save', async () => {
+  it('saves a loan reporting no next repayment without asking for one, and takes one the owner types', async () => {
     open(loanAccount(terms(null)));
-    expect(box('Next repayment').readOnly).toBe(true);
-    expect(screen.getByText('Home loan has no repayment need by a date, so it has no next repayment. Give its category a need by a date on the budget page.')).toBeTruthy();
+    expect(box('Next repayment').readOnly).toBe(false);
     fireEvent.change(box('Repayment'), { target: { value: '3300.00' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(served.sent).toHaveLength(1));
     expect(served.sent[0]?.loan).not.toHaveProperty('nextDue');
+    cleanup();
+
+    open(loanAccount(terms(null)));
+    fireEvent.change(box('Next repayment'), { target: { value: '2027-01-05' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(served.sent).toHaveLength(1));
+    expect(served.sent[0]?.loan).toMatchObject({ nextDue: '2027-01-05' });
   });
 });

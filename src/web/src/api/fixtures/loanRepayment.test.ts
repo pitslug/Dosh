@@ -92,20 +92,32 @@ describe('a loan’s repayment need in the fixtures', () => {
     expect(await billOf(api, loan.categoryId)).toMatchObject({ startDate: '2026-12-20', nextDue: '2026-12-20' });
   });
 
-  it('creates nothing for a loan whose category has a monthly need instead, and reports no next repayment', async () => {
+  it('creates nothing for a loan whose category has a monthly need instead, and keeps the date its terms hold', async () => {
     const api = home();
-    expect(await loanDate(api, 'mortgage')).toBeNull();
+    expect(await loanDate(api, 'mortgage')).toBe('2026-12-21');
     await api.updateAccount('mortgage', { loan: { rateBasisPoints: 550, repaymentCents: 330000, frequency: 'monthly', offsetAccountId: 'offset' } });
     expect((await api.listScheduledItems()).some((s) => s.categoryId === 'homeloan')).toBe(false);
-    expect(await loanDate(api, 'mortgage')).toBeNull();
+    expect(await loanDate(api, 'mortgage')).toBe('2026-12-21');
   });
 
-  it('refuses a next repayment for a loan with no need by a date, changing nothing', async () => {
+  it('stores a next repayment the owner moves on the loan when its category shows no need by a date', async () => {
     const api = home();
-    expect(await refusal(api.updateAccount('mortgage', { name: 'Mortgage', loan: { rateBasisPoints: 550, repaymentCents: 330000, frequency: 'monthly', nextDue: '2026-12-21', offsetAccountId: 'offset' } })))
-      .toEqual({ status: 400, message: 'Mortgage has no repayment need by a date, so there is no repayment date to change. Give its category a need by a date on the budget page.' });
-    const mortgage = (await api.listAccounts()).find((a) => a.id === 'mortgage');
-    expect([mortgage?.name, mortgage?.loan?.repaymentCents]).toEqual(['Home loan', 320000]);
+    await api.updateAccount('mortgage', { loan: { rateBasisPoints: 550, repaymentCents: 330000, frequency: 'monthly', nextDue: '2027-01-04', offsetAccountId: 'offset' } });
+    expect(await loanDate(api, 'mortgage')).toBe('2027-01-04');
+    expect((await api.listScheduledItems()).some((s) => s.categoryId === 'homeloan')).toBe(false);
+  });
+
+  it('hands the date to the loan when its need by a date goes, and takes it back when one is added', async () => {
+    const api = home();
+    const loan = await newLoan(api, 'Hand over loan');
+    await api.setNeed(loan.categoryId, { kind: 'monthly', amountCents: 45000, mode: 'topUp' } as Parameters<Home['setNeed']>[1]);
+    expect(await loanDate(api, loan.id)).toBe('2026-12-20');
+    await api.createScheduledItem({ kind: 'bill', name: 'Back', amountCents: 45000, categoryId: loan.categoryId, startDate: '2026-12-27',
+      schedule: { pattern: 'monthlyOnDay', anchor: null, everyN: 1, dayOfMonth: 27, secondDayOfMonth: null, nth: null, weekday: null, offsetDays: 0, weekendRule: 'none' },
+      isActive: true, mode: 'topUp' });
+    expect(await loanDate(api, loan.id)).toBe('2026-12-27');
+    await api.deleteScheduledItem((await billOf(api, loan.categoryId)).id);
+    expect(await loanDate(api, loan.id)).toBe('2026-12-27');
   });
 
   it('switches the need off when the loan closes and on when it reopens, moving a passed start to the next date', async () => {

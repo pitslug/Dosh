@@ -1013,10 +1013,11 @@ public class CategoryNeedTests
         var before = await StoredAsync(app, repayment);
 
         await app.Api.Ok(app.Api.Patch($"/api/accounts/{loan}", Unedited(60_000)));
-        // A date has nothing to move: the hidden need by a date is not the repayment the category shows.
-        await TestApi.Problem(await app.Api.Patch($"/api/accounts/{loan}", Terms(60_000, "2026-12-20")), HttpStatusCode.BadRequest);
+        // The hidden need by a date is not the one the category shows: a date sent lands on the loan's terms instead.
+        await app.Api.Ok(app.Api.Patch($"/api/accounts/{loan}", Terms(60_000, "2026-12-20")));
 
         Assert.Equal(before, await StoredAsync(app, repayment));
+        Assert.Equal("2026-12-20", (await app.Api.Account(loan)).GetProperty("loan").Str("nextDue"));
     }
 
     // ---- The base date: the schedule's own date of the occurrence nextDue is ----

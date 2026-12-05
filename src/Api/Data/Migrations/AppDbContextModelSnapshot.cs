@@ -123,7 +123,7 @@ namespace Budgeting.Api.Data.Migrations
                     b.Property<Guid?>("OffsetAccountId")
                         .HasColumnType("uuid");
 
-                    b.Property<DateOnly?>("PendingNextDue")
+                    b.Property<DateOnly?>("OwnNextDue")
                         .HasColumnType("date");
 
                     b.Property<long>("RepaymentCents")

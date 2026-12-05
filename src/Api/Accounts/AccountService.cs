@@ -211,18 +211,17 @@ public sealed class AccountService(AppDbContext db, TimeProvider time, Budget.Bu
         var terms = await db.Set<LoanTerms>().ToDictionaryAsync(t => t.AccountId);
         var rates = (await db.Set<LoanRate>().ToListAsync()).ToLookup(r => r.AccountId);
         var today = Today();
-        // A loan's next repayment is its repayment need's next date (docs/SPEC.md 4.2: its first occurrence on or after
-        // today and its start date, active or not), the need being the only holder of the schedule; a repayment moves it not.
-        // The repayment need the reads show (OneNeed.ShownByCategory: a Need row wins). With none (deleted, replaced by a
-        // weekly, fortnightly or monthly need, or holding a word the app does not know, StoredShapes) there is no date,
-        // apart from a loan still waiting for the start-up backfill, which reads the date it was saved with.
+        // A loan's next repayment has one holder at a time (docs/SPEC.md 4.2, 4.8): the need by a date its payment category
+        // shows (OneNeed.ShownByCategory: a Need row wins; one holding a word the app does not know is left out,
+        // StoredShapes), read as its next date on or after today and its start, on or off; with none shown, the date on the
+        // terms. A repayment moves neither.
         var bills = OneNeed.ShownByCategory(
                 (await db.Set<ScheduledItem>().AsNoTracking().Where(s => s.Kind == ScheduledKind.Bill).ToListAsync()).Where(StoredShapes.IsReadable),
                 await db.Set<Need>().AsNoTracking().Select(n => n.CategoryId).ToListAsync());
         DateOnly? NextDue(Account a, LoanTerms t) =>
             a.PaymentCategoryId is Guid categoryId && bills.GetValueOrDefault(categoryId) is { } bill
                 ? LoanRepaymentBill.NextDueOf(bill, today)
-                : t.PendingNextDue;
+                : t.OwnNextDue;
 
         return accounts.ToDictionary(a => a.Id, a =>
         {

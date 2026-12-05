@@ -16,12 +16,12 @@ public sealed class LoanTerms : IBudgetOwned
     public LoanFrequency Frequency { get; set; }
 
     /// <summary>
-    /// A loan's repayment schedule is held only by its repayment need (docs/SPEC.md 4.8); the terms hold no date. This is
-    /// the one exception: a loan saved before repayments were made keeps the next-due date it was saved with here until
-    /// <c>LoanRepaymentBackfill</c> makes its repayment from it. Null on every other loan, and cleared whenever
-    /// <see cref="RepaymentNeedMade"/> is set (<c>LoanRepaymentBill.SyncAsync</c>); nothing else writes it.
+    /// The loan's next repayment while its payment category shows no need by a date (a weekly, fortnightly or monthly need,
+    /// none, one that cannot be read, or a loan still waiting for <c>LoanRepaymentBackfill</c>). One holder at a time
+    /// (docs/SPEC.md 4.8): null whenever a need by a date is shown, which then holds the date. Written only by
+    /// <c>LoanRepaymentBill.SyncAsync</c> (a date the owner sends) and <c>OneNeed.KeepOneLoanDate</c> (the hand-over).
     /// </summary>
-    public DateOnly? PendingNextDue { get; set; }
+    public DateOnly? OwnNextDue { get; set; }
 
     /// <summary>A cash account whose balance offsets the loan for interest.</summary>
     public Guid? OffsetAccountId { get; set; }

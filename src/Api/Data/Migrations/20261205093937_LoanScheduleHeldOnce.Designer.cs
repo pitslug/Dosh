@@ -12,7 +12,7 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 namespace Budgeting.Api.Data.Migrations
 {
     [DbContext(typeof(AppDbContext))]
-    [Migration("20261205091005_LoanScheduleHeldOnce")]
+    [Migration("20261205093937_LoanScheduleHeldOnce")]
     partial class LoanScheduleHeldOnce
     {
         /// <inheritdoc />
@@ -126,7 +126,7 @@ namespace Budgeting.Api.Data.Migrations
                     b.Property<Guid?>("OffsetAccountId")
                         .HasColumnType("uuid");
 
-                    b.Property<DateOnly?>("PendingNextDue")
+                    b.Property<DateOnly?>("OwnNextDue")
                         .HasColumnType("date");
 
                     b.Property<long>("RepaymentCents")

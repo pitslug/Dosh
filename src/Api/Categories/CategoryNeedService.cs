@@ -100,7 +100,10 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
     {
         await OneNeed.SerialisableAsync(db, async () =>
         {
+            // On a loan's payment category the next repayment changes holder with the need by a date (OneNeed.KeepOneLoanDate).
+            var loanDate = await OneNeed.HoldLoanDateAsync(db, id);
             await ApplyAsync(id, input);
+            await loanDate.SettleAsync(db, clock.Today());
             await db.SaveChangesAsync();
             return true;
         });

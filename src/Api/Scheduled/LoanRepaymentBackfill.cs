@@ -63,12 +63,11 @@ public static class LoanRepaymentBackfill
             if (!accounts.TryGetValue(terms.AccountId, out var account) || account.Group != AccountGroup.Loan || account.PaymentCategoryId is null)
             {
                 terms.RepaymentNeedMade = true;
-                terms.PendingNextDue = null;
                 continue;
             }
             var before = db.ChangeTracker.Entries<ScheduledItem>().Count(e => e.State == EntityState.Added);
-            // No date is sent: the repayment is made from the date the loan was saved with (LoanTerms.PendingNextDue), which
-            // is not one the owner has just given, so one that has passed starts at its first date on or after today.
+            // No date is sent: the repayment is made from the date the loan's terms hold (LoanTerms.OwnNextDue), which is
+            // not one the owner has just given, so one that has passed starts at its first date on or after today.
             await LoanRepaymentBill.SyncAsync(db, account, new LoanRepaymentBill.Terms(terms.RepaymentCents, terms.Frequency), terms, nextDue: null, today);
             made += db.ChangeTracker.Entries<ScheduledItem>().Count(e => e.State == EntityState.Added) - before;
         }

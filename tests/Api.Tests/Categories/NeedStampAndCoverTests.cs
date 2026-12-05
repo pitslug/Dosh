@@ -411,10 +411,10 @@ public class NeedStampAndCoverTests
 
         await app.Api.Ok(app.Api.Patch($"/api/accounts/{loan}", new { loan = new { rateBasisPoints = 500, repaymentCents = 330_000, frequency = "fortnightly" } }));
         Assert.Equal("Fortnightly", await RawPatternAsync(app, category));
-        // A date has nothing readable to move, so it is refused and the repayment stays as stored.
-        await TestApi.Problem(await app.Api.Patch($"/api/accounts/{loan}", new { loan = new { rateBasisPoints = 500, repaymentCents = 330_000, frequency = "fortnightly", nextDue = "2026-12-20" } }),
-            System.Net.HttpStatusCode.BadRequest);
+        // A repayment that cannot be read is not shown, so a date sent lands on the loan's terms and reads back.
+        await app.Api.Ok(app.Api.Patch($"/api/accounts/{loan}", new { loan = new { rateBasisPoints = 500, repaymentCents = 330_000, frequency = "fortnightly", nextDue = "2026-12-20" } }));
         Assert.Equal("Fortnightly", await RawPatternAsync(app, category));
+        Assert.Equal("2026-12-20", (await app.Api.Account(loan)).GetProperty("loan").Str("nextDue"));
 
         // Opened at nothing owed, so it may close.
         await app.Api.Ok(app.Api.Post($"/api/accounts/{loan}/close", null));
