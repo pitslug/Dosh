@@ -131,7 +131,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
     /// No moves nothing anyway, and its words offer No.
     /// </summary>
     private async Task<AllocationMovesView> AppliedNothingAsync() =>
-        await follow.DescribeAsync((await follow.PendingAsync()).Plan with { Shifts = [] }, []);
+        await follow.DescribeAsync((await follow.PendingAsync()).Plan with { Shifts = [] }, [], RefusedForm.Answer);
 
     /// <summary>
     /// Whether the last tick or bulk clear or unclear changed a past row's category (a loan payment given its payment category) in a
@@ -202,7 +202,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
             var pending = await follow.PendingAsync();
             await budget.MoveWithCategoryChangeAsync(pending.Plan.Shifts);
             // What this write applied, from the plan it used: the answer says it, never the preview or the choice.
-            AllocationMoves = await follow.DescribeAsync(pending.Plan, pending.Refused);
+            AllocationMoves = await follow.DescribeAsync(pending.Plan, pending.Refused, RefusedForm.Answer);
             await journal.RecordAsync(UndoKind.Register, withAllocations: true);
             if (save is null) await db.SaveChangesAsync();
             else await save();
@@ -424,7 +424,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
     private async Task<AllocationMovesView> PreviewMovesAsync()
     {
         var pending = await follow.PendingAsync();
-        return await follow.DescribeAsync(pending.Plan, pending.Refused);
+        return await follow.DescribeAsync(pending.Plan, pending.Refused, RefusedForm.Question);
     }
 
     public const string MoveAllocationsNeedsSetCategory = "Only setCategory moves allocations with it.";

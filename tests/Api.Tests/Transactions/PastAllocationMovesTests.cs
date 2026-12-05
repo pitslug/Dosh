@@ -209,7 +209,9 @@ public class PastAllocationMovesTests
         Assert.Equal(before, await FiguresAsync(app, "2026-10", "2026-11"));
     }
 
+    // A refused month's words: the preview's (question) form offers No; the answer after a Yes says the allocations stay put.
     private const string BeyondWords = "October 2026's allocations can't be moved. This would take an allocation beyond the largest amount the app can hold. Choose No to change only the category.";
+    private const string BeyondAnswerWords = "October 2026's allocations can't be moved. This would take an allocation beyond the largest amount the app can hold. They stay where they are.";
 
     [Fact]
     public async Task A_month_whose_move_would_go_beyond_the_largest_amount_is_left_out_and_Yes_still_changes_the_category()
@@ -231,7 +233,7 @@ public class PastAllocationMovesTests
         Assert.Equal((30_000L, BudgetService.MaxMoveCents), (await AllocatedAsync(app, 202610, h.Groceries), await AllocatedAsync(app, 202610, h.Dining)));
         var moves = answer.GetProperty("allocationMoves");
         Assert.Empty(moves.GetProperty("months").EnumerateArray());
-        Assert.Equal([("2026-10", BeyondWords)], moves.GetProperty("leftOut").EnumerateArray().Select(l => (l.Str("month"), l.Str("words"))));
+        Assert.Equal([("2026-10", BeyondAnswerWords)], moves.GetProperty("leftOut").EnumerateArray().Select(l => (l.Str("month"), l.Str("words"))));
     }
 
     [Fact]
@@ -254,7 +256,7 @@ public class PastAllocationMovesTests
         var result = await app.Api.Ok(app.Api.Post("/api/transactions/bulk", new { body.ids, body.action, body.categoryId, moveAllocations = true }));
         var moves = result.GetProperty("allocationMoves");
         Assert.Equal(["2026-09"], moves.GetProperty("months").EnumerateArray().Select(m => m.Str("month")));
-        Assert.Equal([("2026-10", BeyondWords)], moves.GetProperty("leftOut").EnumerateArray().Select(l => (l.Str("month"), l.Str("words"))));
+        Assert.Equal([("2026-10", BeyondAnswerWords)], moves.GetProperty("leftOut").EnumerateArray().Select(l => (l.Str("month"), l.Str("words"))));
         Assert.Equal((6_000L, 4_000L), (await AllocatedAsync(app, 202609, h.Groceries), await AllocatedAsync(app, 202609, h.Dining)));
         Assert.Equal((30_000L, BudgetService.MaxMoveCents), (await AllocatedAsync(app, 202610, h.Groceries), await AllocatedAsync(app, 202610, h.Dining)));
 

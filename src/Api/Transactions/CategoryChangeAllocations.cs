@@ -35,7 +35,7 @@ public sealed class CategoryChangeAllocations(AppDbContext db, BudgetSnapshotLoa
     public async Task<PendingMoves> PendingAsync()
     {
         if (await ProposeAsync() is not var (proposal, inChanges) || proposal.IsEmpty) return new PendingMoves(new E.MovesPlan([], []), []);
-        var refused = new List<LeftOutMonthView>();
+        var refused = new List<RefusedMonth>();
         foreach (var month in proposal.Proposed.GroupBy(s => s.Month))
         {
             try
@@ -44,10 +44,10 @@ public sealed class CategoryChangeAllocations(AppDbContext db, BudgetSnapshotLoa
             }
             catch (ApiProblem problem)
             {
-                refused.Add(new LeftOutMonthView(month.Key.ToString(), RefusedWords(month.Key, problem.Message)));
+                refused.Add(new RefusedMonth(month.Key, problem.Message));
             }
         }
-        var excluded = refused.Select(r => YearMonth.Parse(r.Month)).ToHashSet();
+        var excluded = refused.Select(r => r.Month).ToHashSet();
         if (proposal.Proposed.All(s => excluded.Contains(s.Month))) return new PendingMoves(new E.MovesPlan([], []), refused);
         var snapshot = await loader.LoadAsync();
         var storedParents = snapshot.Transactions.Where(t => t.SplitParentId is not null).Select(t => t.SplitParentId!.Value).ToHashSet();
@@ -114,11 +114,13 @@ public sealed class CategoryChangeAllocations(AppDbContext db, BudgetSnapshotLoa
         $"{MonthTitle(month)}'s allocations were left where they were: moving them would change other figures there, such as what a card payment holds.";
 
     /// <summary>
-    /// The preview's words for a month whose moves the write would refuse (docs/SPEC.md 4.4): the refusal's own words, and that No
-    /// still makes the category change. Only a Yes write refuses.
+    /// The words for a month whose moves the write would refuse (docs/SPEC.md 4.4): the refusal's own words, then, in the preview
+    /// (the question), that No still makes the category change; in the answer after a Yes, that the allocations stay where they are.
+    /// Nothing refuses for such a month.
     /// </summary>
-    public static string RefusedWords(YearMonth month, string refusal) =>
-        $"{MonthTitle(month)}'s allocations can't be moved. {refusal} Choose No to change only the category.";
+    public static string RefusedWords(YearMonth month, string refusal, RefusedForm form) =>
+        $"{MonthTitle(month)}'s allocations can't be moved. {refusal} " +
+        (form == RefusedForm.Question ? "Choose No to change only the category." : "They stay where they are.");
 
     private static string MonthTitle(YearMonth month) =>
         new DateTime(month.Year, month.Month, 1).ToString("MMMM yyyy", CultureInfo.InvariantCulture);
@@ -127,7 +129,7 @@ public sealed class CategoryChangeAllocations(AppDbContext db, BudgetSnapshotLoa
     /// The words for <paramref name="plan"/>: per month, oldest first, what leaves each category and what reaches it; and each month
     /// left out, oldest first, with its fixed words, or a refused month's (<paramref name="refused"/>).
     /// </summary>
-    public async Task<AllocationMovesView> DescribeAsync(E.MovesPlan plan, IReadOnlyList<LeftOutMonthView> refused)
+    public async Task<AllocationMovesView> DescribeAsync(E.MovesPlan plan, IReadOnlyList<RefusedMonth> refused, RefusedForm form)
     {
         var ids = plan.Shifts.Select(s => s.CategoryId).Distinct().ToList();
         var names = await db.Set<Category>().AsNoTracking().Where(c => ids.Contains(c.Id)).ToDictionaryAsync(c => c.Id, c => c.Name);
@@ -138,7 +140,8 @@ public sealed class CategoryChangeAllocations(AppDbContext db, BudgetSnapshotLoa
                 .ToList()))
             .ToList())
         {
-            LeftOut = plan.LeftOut.Select(m => new LeftOutMonthView(m.ToString(), LeftOutWords(m))).Concat(refused)
+            LeftOut = plan.LeftOut.Select(m => new LeftOutMonthView(m.ToString(), LeftOutWords(m)))
+                .Concat(refused.Select(r => new LeftOutMonthView(r.Month.ToString(), RefusedWords(r.Month, r.Refusal, form))))
                 .OrderBy(l => l.Month, StringComparer.Ordinal).ToList(),
         };
     }
@@ -200,7 +203,13 @@ public sealed record AllocationMovesView(IReadOnlyList<MovedMonthView> Months)
 /// What a pending category change would move (<see cref="CategoryChangeAllocations.PendingAsync"/>): the verified plan, and each past
 /// month whose moves the write would refuse, with its words. A refused month is in neither the plan's shifts nor its left-out months.
 /// </summary>
-public sealed record PendingMoves(E.MovesPlan Plan, IReadOnlyList<LeftOutMonthView> Refused);
+public sealed record PendingMoves(E.MovesPlan Plan, IReadOnlyList<RefusedMonth> Refused);
+
+/// <summary>A past month whose moves the write would refuse, and the refusal's words.</summary>
+public sealed record RefusedMonth(YearMonth Month, string Refusal);
+
+/// <summary>Which words a refused month gets: the preview's question, or the answer after a Yes.</summary>
+public enum RefusedForm { Question, Answer }
 
 /// <summary>One month of moves, written yyyy-MM.</summary>
 public sealed record MovedMonthView(string Month, IReadOnlyList<MovedCategoryView> Changes);
