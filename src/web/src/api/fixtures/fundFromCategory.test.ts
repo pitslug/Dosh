@@ -24,18 +24,39 @@ describe('fund underfunded from a category in the fixtures', () => {
   });
 
   it('caps spare at the lowest Available ahead, each later month read from its own figures, on a category other than the buffer', async () => {
-    // Holiday holds 1,840.00 in December; February takes 1,500.00 back out, so from February on it holds 340.00.
+    // Holiday (300.00 a month, top up) holds 1,840.00 in December; February takes 1,500.00 back out, so it holds 340.00 there.
+    // The lowest Available ahead allows 340.00, but February then carries in only what is left and holds 340.00 against its
+    // 300.00: a take above 40.00 raises its Underfunded, so 40.00 is spare.
     const h = createFixtureApi({ signedIn: true, laterAllocations: [{ budgetId: FIXTURE_BUDGET_ID, categoryId: 'holiday', month: '2027-02', cents: -150_000 }] })
       .forBudget(FIXTURE_BUDGET_ID);
     const m = await h.getBudget(FIXTURE_MONTH, 'month', 'now');
-    expect(spare(m, 'holiday')).toBe(34_000);
-    expect(findCategory((await h.getBudget('2027-02', 'month', 'now')).groups, 'holiday')?.figures.availableCents).toBe(34_000);
+    expect(spare(m, 'holiday')).toBe(4_000);
+    const feb = findCategory((await h.getBudget('2027-02', 'month', 'now')).groups, 'holiday')?.figures;
+    expect([feb?.availableCents, feb?.underfundedCents]).toEqual([34_000, 0]);
     // January reads its own figures (nothing allocated there) and is capped by February the same way.
-    expect(spare(await h.getBudget('2027-01', 'month', 'now'), 'holiday')).toBe(34_000);
-    // Funding from it takes no more than that, so February never goes below zero.
+    expect(spare(await h.getBudget('2027-01', 'month', 'now'), 'holiday')).toBe(4_000);
+    // Funding from it takes no more than that, so February is still not underfunded.
     const r = await h.fundUnderfunded(FIXTURE_MONTH, undefined, 'month', 'now', false, 'holiday');
-    expect(r.allocatedCents).toBe(34_000);
-    expect(findCategory((await h.getBudget('2027-02', 'month', 'now')).groups, 'holiday')?.figures.availableCents).toBe(0);
+    expect(r.allocatedCents).toBe(4_000);
+    const after = findCategory((await h.getBudget('2027-02', 'month', 'now')).groups, 'holiday')?.figures;
+    expect([after?.availableCents, after?.underfundedCents]).toEqual([30_000, 0]);
+  });
+
+  it('reads a later month’s Needed from its own carry, and floors a cash overspending carry at zero', async () => {
+    const h = createFixtureApi({ signedIn: true, laterAllocations: [{ budgetId: FIXTURE_BUDGET_ID, categoryId: 'fuel', month: '2027-02', cents: 1_000 }] })
+      .forBudget(FIXTURE_BUDGET_ID);
+    const jan = await h.getBudget('2027-01', 'month', 'now');
+    // Household (150.00 a month, top up) carries 61.00 into January: 89.00 is needed and underfunded, and Fund adds 89.00.
+    const household = findCategory(jan.groups, 'household');
+    expect([household?.figures.neededCents, household?.figures.availableCents, household?.figures.underfundedCents]).toEqual([8_900, 6_100, 8_900]);
+    expect(household?.funding?.periodAddCents).toBe(8_900);
+    // Eating out is 45.50 overspent in December; that never carries, so January starts at nothing and needs its whole figure.
+    expect(findCategory((await h.getBudget(FIXTURE_MONTH, 'month', 'now')).groups, 'eating')?.figures.availableCents).toBe(-4_550);
+    const eating = findCategory(jan.groups, 'eating')?.figures;
+    expect([eating?.availableCents, eating?.cashOverspentCents, eating?.status]).toEqual([0, 0, 'short']);
+    // A later allocation adds to the floored carry: Fuel holds December's money and February's 10.00.
+    const fuelDec = findCategory((await h.getBudget(FIXTURE_MONTH, 'month', 'now')).groups, 'fuel')?.figures.availableCents ?? 0;
+    expect(findCategory((await h.getBudget('2027-02', 'month', 'now')).groups, 'fuel')?.figures.availableCents).toBe(Math.max(0, fuelDec) + 1_000);
   });
 
   it('funds in order from the source, takes the total off it, and leaves Unallocated where it was', async () => {

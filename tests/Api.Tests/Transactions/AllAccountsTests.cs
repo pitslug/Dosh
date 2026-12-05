@@ -633,8 +633,8 @@ public class RegisterReadsCategoryNamesOnlyTests
 
 /// <summary>
 /// Search text needs every category's full name, which only rows loaded for search carry. That is a matter of type, not of a
-/// flag: rows loaded without search have no way to make search text, so a call that would have thrown cannot be written
-/// (TODO.md, "FullCategoryName throws if called on rows loaded without forSearch").
+/// flag: rows loaded without search have no way to make search text, so a call that once threw (when a flag chose what was
+/// loaded) cannot be written.
 /// </summary>
 public class RegisterRowsSearchByTypeTests
 {

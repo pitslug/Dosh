@@ -365,12 +365,12 @@ describe('the headline Fund', () => {
   });
 
   it('offers a category’s spare as capped by a later month that takes money back out of it', async () => {
-    // February takes 1,500.00 back out of Holiday's 1,840.00, so December may give only 340.00 of it.
+    // February takes 1,500.00 back out of Holiday's 1,840.00 and then holds 340.00 against its 300.00, so December may give 40.00.
     server.api = createFixtureApi({ signedIn: true, laterAllocations: [{ budgetId: FIXTURE_BUDGET_ID, categoryId: 'holiday', month: '2027-02', cents: -150_000 }] });
     open();
     await setUnallocated(10_000);
     const box = await openBox();
-    expect(optionTexts(box)).toContain('From Later: Holiday: $340.00 spare');
+    expect(optionTexts(box)).toContain('From Later: Holiday: $40.00 spare');
     expect(optionTexts(box)).not.toContain(HOLIDAY);
   });
 

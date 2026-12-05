@@ -57,15 +57,15 @@ describe('useBudgetGone', () => {
   });
 
   it('takes a vanished budget out of the cached budget list at once, so the list alone says whether it was given back', () => {
-    const { qc } = setup('/b/kept/budget');
+    const { qc } = setup('/b/gone/budget');
     act(() => { qc.setQueryData(keys.budgets, [{ id: 'kept', name: 'Kept' }, { id: 'gone', name: 'Gone' }]); });
     act(() => reportBudgetGone('gone'));
     expect(qc.getQueryData(keys.budgets)).toEqual([{ id: 'kept', name: 'Kept' }]);
-    // Refused again on the same page while the list still lacks it: already handled, so the list is not touched again.
-    act(() => { qc.setQueryData(keys.budgets, [{ id: 'kept', name: 'Kept' }]); });
-    const before = qc.getQueryState(keys.budgets)?.dataUpdateCount;
+    expect([navigate.mock.calls.length, toast.mock.calls.length]).toEqual([1, 1]);
+    // Refused again on the same page while the list lacks it: the same refusal, so nothing moves and nothing is said.
     act(() => reportBudgetGone('gone'));
-    expect(qc.getQueryState(keys.budgets)?.dataUpdateCount).toBe(before);
+    expect([navigate.mock.calls.length, toast.mock.calls.length]).toEqual([1, 1]);
+    expect(qc.getQueryData(keys.budgets)).toEqual([{ id: 'kept', name: 'Kept' }]);
   });
 
   it('keeps no record of budgets the list has again: it reads the list, never watches it', () => {
