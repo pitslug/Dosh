@@ -184,6 +184,7 @@ export function createHttpApi(options: HttpOptions = {}): Api {
 
   return {
     forBudget,
+    getVersion: () => get('/version'),
     listBudgets: () => get('/budgets'),
     createBudget: (name) => post('/budgets', { name }),
     renameBudget: (id, name) => patch(`/budgets/${enc(id)}`, { name }),

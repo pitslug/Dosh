@@ -10,6 +10,7 @@ import type { AllAccountsQuery, BudgetMonth, IsoMonth, Mode, RegisterQuery, Scal
  */
 export const keys = {
   authConfig: ['auth-config'] as const,
+  version: ['version'] as const,
   me: ['me'] as const,
   users: ['users'] as const,
   invites: ['invites'] as const,
@@ -53,6 +54,11 @@ export function sameBudgetPlaceholder<T>(budgetId: string) {
 }
 
 export const useAuthConfig = () => useQuery({ queryKey: keys.authConfig, queryFn: () => api.getAuthConfig(), staleTime: Infinity });
+/**
+ * The running version (SPEC 4.16): read once and kept for the life of the page, never refreshed or dropped. A new image
+ * shows after a reload.
+ */
+export const useVersion = () => useQuery({ queryKey: keys.version, queryFn: () => api.getVersion(), staleTime: Infinity, gcTime: Infinity });
 export const useMe = () => useQuery({ queryKey: keys.me, queryFn: () => api.getMe(), retry: false });
 /** The budgets the signed-in person may see, by name. */
 export const useBudgets = () => useQuery({ queryKey: keys.budgets, queryFn: () => api.listBudgets() });

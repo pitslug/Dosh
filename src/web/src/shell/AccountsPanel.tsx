@@ -2,7 +2,7 @@ import { useId, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { ACCOUNT_GROUP_LABEL, attentionText, GROUP_ATTENTION_TEXT, L } from '../labels';
 import { formatMoney } from '../money';
-import { useAccounts } from '../queries';
+import { useAccounts, useVersion } from '../queries';
 import { accountPath, allAccountsPath } from '../budgets/paths';
 import { useBudgetId } from '../budgets/scope';
 import { PencilIcon } from '../ui/icons';
@@ -29,6 +29,7 @@ export function AccountsPanel({ activeId, allActive = false, top, onAdd, onEdit 
 }) {
   const budgetId = useBudgetId();
   const { data: accounts } = useAccounts(budgetId);
+  const { data: running } = useVersion();
   const [open, setOpen] = useState<Record<PanelGroup, boolean>>({ cash: true, credit: true, loan: true, tracking: true, closed: false });
   const uid = useId();
 
@@ -74,6 +75,7 @@ export function AccountsPanel({ activeId, allActive = false, top, onAdd, onEdit 
         );
       })}
       <button type="button" className="btn ghost addacct" disabled={!onAdd} onClick={() => onAdd?.()}>+ Add account</button>
+      {running && <p className="version">{L.version(running.version)}</p>}
     </div>
   );
 }
