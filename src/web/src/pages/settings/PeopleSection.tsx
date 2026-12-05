@@ -4,7 +4,7 @@ import { api } from '../../api';
 import type { Invite, InviteWithToken, UserSummary } from '../../api/types';
 import { now } from '../../clock';
 import { keys, useAuthConfig } from '../../queries';
-import { inviteStatusText, lastSignedInText } from '../../settings/logic';
+import { inviteStatusText, lastSignedInText, lastUsedText } from '../../settings/logic';
 import { AddPanel, InvitePanel, OtherPanel, SelfPanel } from './PersonPanels';
 import { SectionHead, type SectionProps } from './SectionHead';
 
@@ -124,6 +124,7 @@ function AdminPeople({ me, titleRef, notice, go }: SectionProps) {
               <tr>
                 <th scope="col">Name</th><th scope="col">Role</th><th scope="col">Password</th><th scope="col">Single sign-on</th>
                 <th scope="col" title={`Last signed in: ${LAST_HINT}`}>Last signed in<span className="sr-only">, {LAST_HINT}</span></th>
+                <th scope="col">Last used</th>
                 <th scope="col">Status</th>
               </tr>
             </thead>
@@ -139,6 +140,7 @@ function AdminPeople({ me, titleRef, notice, go }: SectionProps) {
                     <td>{u.hasPassword ? 'Has one' : 'None'}</td>
                     <td className={ssoOn ? undefined : 'dim'}>{!ssoOn ? NA : u.hasOidc ? 'Connected' : 'Not connected'}</td>
                     <td className={u.lastSignedInAt ? undefined : 'dim'}>{last}</td>
+                    <td className={u.lastUsedOn ? undefined : 'dim'}>{lastUsedText(u.lastUsedOn)}</td>
                     <td>{u.isDisabled ? <span className="tag off">Turned off</span> : 'Active'}</td>
                   </tr>
                 );
@@ -151,6 +153,7 @@ function AdminPeople({ me, titleRef, notice, go }: SectionProps) {
                     <td>{i.isAdmin ? 'Administrator' : 'Member'}</td>
                     <td className="dim">{NA}</td>
                     <td className="dim">{NA}</td>
+                    <td className="dim">Never</td>
                     <td className="dim">Never</td>
                     <td><span className={'tag ' + (i.isExpired || i.creatorLapsed ? 'off' : 'wait')}>{inviteStatusText(i)}</span></td>
                   </tr>

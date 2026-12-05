@@ -16,6 +16,7 @@ const { createFixtureApi } = await import('../../api/fixtures');
 const { ToastProvider } = await import('../../ui/Toast');
 const { UndoProvider } = await import('../../shell/UndoProvider');
 const { SettingsPage } = await import('./SettingsPage');
+const { lastUsedText } = await import('../../settings/logic');
 
 function open(url: string) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -57,6 +58,20 @@ describe('settings page', () => {
   it('notes beside Last signed in that a session lasts at most 90 days', async () => {
     open('/settings?section=people');
     expect(await screen.findByRole('columnheader', { name: /^Last signed in.*a session lasts at most 90 days$/ })).toBeTruthy();
+  });
+
+  it('shows the day each person last used the app beside Last signed in, in the table and the panel', async () => {
+    const day = (await server.api.listUsers()).find((u) => u.username === 'jordan')?.lastUsedOn ?? null;
+    expect(day).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    const shown = lastUsedText(day);
+    open('/settings?section=people');
+    expect(await screen.findByRole('columnheader', { name: 'Last used' })).toBeTruthy();
+    const headers = screen.getAllByRole('columnheader').map((h) => h.textContent ?? '');
+    expect(headers.findIndex((h) => h.startsWith('Last used'))).toBe(headers.findIndex((h) => h.startsWith('Last signed in')) + 1);
+    const jordanRow = (await screen.findByRole('button', { name: 'Jordan' })).closest('tr') as HTMLElement;
+    expect(within(jordanRow).getByText(shown)).toBeTruthy();
+    fireEvent.click(within(jordanRow).getByRole('button', { name: 'Jordan' }));
+    expect(await panel().findByText((text) => text.includes(`Last used: ${shown}.`))).toBeTruthy();
   });
 
   it('names every control: the section list and each person’s row button, with the selected one marked', async () => {

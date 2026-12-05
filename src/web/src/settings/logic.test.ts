@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { Invite, UserSummary } from '../api/types';
 import {
-  inviteExpiryLine, inviteLink, inviteStatusText, isLastAdmin, joinErrorText, lastSignedInText, legacySection, readInviteToken,
+  inviteExpiryLine, inviteLink, inviteStatusText, isLastAdmin, joinErrorText, lastSignedInText, lastUsedText, legacySection, readInviteToken,
   newBudgetPath, sectionOf, settingsPath, signsInWith, strandedPeople, timeText, wizardStart,
 } from './logic';
 
 const at = (y: number, m: number, d: number, h = 0, min = 0) => new Date(y, m - 1, d, h, min);
 const user = (over: Partial<UserSummary> = {}): UserSummary => ({
-  id: 'u', username: 'u', displayName: 'U', isAdmin: false, isDisabled: false, hasPassword: true, hasOidc: false, lastSignedInAt: null, budgetIds: [], ...over,
+  id: 'u', username: 'u', displayName: 'U', isAdmin: false, isDisabled: false, hasPassword: true, hasOidc: false, lastSignedInAt: null, lastUsedOn: null, budgetIds: [], ...over,
 });
 const invite = (over: Partial<Invite> = {}): Invite => ({
   id: 'i', displayName: 'Sam', isAdmin: false, createdAt: at(2026, 12, 8).toISOString(), expiresAt: at(2026, 12, 15, 9).toISOString(), isExpired: false, creatorLapsed: false, budgetIds: [], ...over,
@@ -58,6 +58,21 @@ describe('last signed in', () => {
   });
   it('treats an unreadable value as never rather than inventing a date', () => {
     expect(lastSignedInText('not a date', now)).toBe('Never');
+  });
+});
+
+describe('last used', () => {
+  it('says Never when they have not used the app since the day was first kept', () => {
+    expect(lastUsedText(null)).toBe('Never');
+  });
+  it('gives the server’s day as it is, never moved by the browser’s time zone', () => {
+    expect(lastUsedText('2026-12-05')).toBe('5 Dec 2026');
+    expect(lastUsedText('2027-01-01')).toBe('1 Jan 2027');
+  });
+  it('treats an unreadable value as never rather than inventing a date', () => {
+    expect(lastUsedText('not a date')).toBe('Never');
+    expect(lastUsedText('2026-13-01')).toBe('Never');
+    expect(lastUsedText('2026-12-05T10:00:00Z')).toBe('Never');
   });
 });
 

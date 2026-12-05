@@ -208,10 +208,12 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
   // "Now" for the invented server: mid-morning on the fixtures' day, local time.
   const fixtureNow = (): Date => { const d = parseIso(FIXTURE_TODAY); d.setHours(10, 30); return d; };
   const daysFromNow = (n: number, h = 10, m = 30): string => { const d = addDays(parseIso(FIXTURE_TODAY), n); d.setHours(h, m); return d.toISOString(); };
+  // The day last used is the server's day (SPEC 4.1d), so the fixtures give their own day, not a moment.
+  const dayFromNow = (n: number): string => toIso(addDays(parseIso(FIXTURE_TODAY), n));
   const users: UserSummary[] = [
-    { id: 'u1', username: 'alex', displayName: 'Alex', isAdmin: true, isDisabled: false, hasPassword: true, hasOidc: false, lastSignedInAt: daysFromNow(0, 9, 14), budgetIds: [] },
-    { id: 'u2', username: 'jordan', displayName: 'Jordan', isAdmin: false, isDisabled: false, hasPassword: false, hasOidc: true, lastSignedInAt: daysFromNow(-7, 19, 2), budgetIds: [FIXTURE_BUDGET_ID] },
-    { id: 'u3', username: 'riley', displayName: 'Riley', isAdmin: false, isDisabled: true, hasPassword: true, hasOidc: false, lastSignedInAt: daysFromNow(-87, 8, 40), budgetIds: [FIXTURE_BUDGET_ID] },
+    { id: 'u1', username: 'alex', displayName: 'Alex', isAdmin: true, isDisabled: false, hasPassword: true, hasOidc: false, lastSignedInAt: daysFromNow(0, 9, 14), lastUsedOn: dayFromNow(0), budgetIds: [] },
+    { id: 'u2', username: 'jordan', displayName: 'Jordan', isAdmin: false, isDisabled: false, hasPassword: false, hasOidc: true, lastSignedInAt: daysFromNow(-7, 19, 2), lastUsedOn: dayFromNow(-2), budgetIds: [FIXTURE_BUDGET_ID] },
+    { id: 'u3', username: 'riley', displayName: 'Riley', isAdmin: false, isDisabled: true, hasPassword: true, hasOidc: false, lastSignedInAt: daysFromNow(-87, 8, 40), lastUsedOn: dayFromNow(-60), budgetIds: [FIXTURE_BUDGET_ID] },
   ];
   let currentUserId = (options.viewer ?? getViewer()) === 'member' ? 'u2' : 'u1';
 
@@ -265,7 +267,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
   const join = (inv: FixtureInvite, username: string, displayName: string, how: 'password' | 'oidc') => {
     // Like the server: the invite's budgets that still exist become the new person's.
     const budgetIds = inv.budgetIds.filter((id) => budgets.some((b) => b.id === id));
-    const u: UserSummary = { id: newId('u'), username, displayName, isAdmin: inv.isAdmin, isDisabled: false, hasPassword: how === 'password', hasOidc: how === 'oidc', lastSignedInAt: fixtureNow().toISOString(), budgetIds };
+    const u: UserSummary = { id: newId('u'), username, displayName, isAdmin: inv.isAdmin, isDisabled: false, hasPassword: how === 'password', hasOidc: how === 'oidc', lastSignedInAt: fixtureNow().toISOString(), lastUsedOn: null, budgetIds };
     users.push(u);
     invites = invites.filter((i) => i !== inv);
     for (const [t, id] of tokens) if (id === inv.id) tokens.delete(t);
@@ -3082,6 +3084,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     getMe: () => {
       const u = users.find((x) => x.id === currentUserId);
       if (!signedIn || !u) return fail(401, 'Sign in first.');
+      // Like the server's cookie validation: a request on a session records the day it was used (SPEC 4.1d).
+      u.lastUsedOn = dayFromNow(0);
       return wait(meView(u));
     },
     oidcStartUrl: (returnUrl) => {
@@ -3140,7 +3144,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       if (users.some((u) => u.username.toLowerCase() === body.username.toLowerCase())) throw new ApiError(409, 'That username is already in use.');
       if (body.password !== undefined && body.password.length < 10) throw new ApiError(400, 'Use a password of at least 10 characters.');
       const u: UserSummary = {
-        id: newId('u'), username: body.username, displayName: body.displayName, isAdmin: body.isAdmin, isDisabled: false, hasPassword: !!body.password, hasOidc: false, lastSignedInAt: null,
+        id: newId('u'), username: body.username, displayName: body.displayName, isAdmin: body.isAdmin, isDisabled: false, hasPassword: !!body.password, hasOidc: false, lastSignedInAt: null, lastUsedOn: null,
         budgetIds: [],
       };
       users.push(u);

@@ -1,0 +1,38 @@
+using Budgeting.Api.Data;
+using Budgeting.Api.Logging;
+using Microsoft.EntityFrameworkCore;
+
+namespace Budgeting.Api.Auth;
+
+/// <summary>
+/// The day each person last used the app (docs/SPEC.md 4.1d, "Last day used"; owner, 5 December 2026: only the day matters).
+/// Called only by cookie validation, after it has accepted the session and with the user row it already read, so a request
+/// on a day already recorded costs nothing. Otherwise it makes one conditional update of <see cref="User.LastUsedOn"/>
+/// alone, which moves the day only forward: two requests racing on a new day write it once, and the update reads and
+/// raises no concurrency token (<see cref="User.PasswordRevision"/> is untouched), so it never makes another write to the
+/// row clash. It never fails or holds up the request it rides on: a failure is logged with the user id and the
+/// exception's type name only, and the request carries on.
+/// </summary>
+public static class LastUsed
+{
+    /// <summary>Records <paramref name="today"/> for the user unless <paramref name="stored"/> (the day their row held when read) is already today or later.</summary>
+    public static async Task WriteTodayAsync(IServiceProvider services, Guid userId, DateOnly? stored, DateOnly today)
+    {
+        if (stored is { } day && day >= today) return;
+        var db = services.GetRequiredService<AppDbContext>();
+        // Nothing whose failure is swallowed runs inside an open transaction (Postgres would abort it). Cookie validation
+        // runs before any handler opens one, so this only guards against a future caller.
+        if (db.Database.CurrentTransaction is not null) return;
+        try
+        {
+            await db.Set<User>()
+                .Where(u => u.Id == userId && (u.LastUsedOn == null || u.LastUsedOn < today))
+                .ExecuteUpdateAsync(s => s.SetProperty(u => u.LastUsedOn, today), CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger(AppEvents.SignInCategory);
+            AppEvents.LastUsedNotRecorded(logger, userId, ex.GetType().Name);
+        }
+    }
+}
