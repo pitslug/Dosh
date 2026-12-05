@@ -135,7 +135,10 @@ function centsText(c: number): string {
  * the preview's tense or the applied report's, and for a closed account at zero (which the import closes) without asking
  * for a reconcile.
  */
-function unbalancedLine(accountId: string, account: string, transactionsCents: number, sourceCents: number, closing: boolean, applied: boolean): ImportUnbalancedLine {
+/** The server's `ImportPlanner.LoanInterestNote`, said after a loan's line. */
+const LOAN_INTEREST_NOTE = " YNAB adds a loan's interest to its balance without listing it as a transaction, so on a loan the gap is usually that interest.";
+
+function unbalancedLine(accountId: string, account: string, transactionsCents: number, sourceCents: number, closing: boolean, applied: boolean, loan = true): ImportUnbalancedLine {
   const money = centsText(transactionsCents);
   const middle = closing
     ? `It ${applied ? 'was' : 'will be'} brought across as its transactions stand, at ${money}, and closed; nothing needs correcting.`
@@ -143,7 +146,7 @@ function unbalancedLine(accountId: string, account: string, transactionsCents: n
       ? `It was brought across as its transactions stand, so its balance here is ${money}. Reconcile it to correct the difference.`
       : `It will be brought across as its transactions stand, so its balance here will be ${money}. Reconcile it after the import to correct the difference.`;
   const text = `${account}'s transactions add up to ${money}, but YNAB shows ${centsText(sourceCents)}: `
-    + `${centsText(Math.abs(sourceCents - transactionsCents))} apart. ${middle}`;
+    + `${centsText(Math.abs(sourceCents - transactionsCents))} apart. ${middle}${loan ? LOAN_INTEREST_NOTE : ''}`;
   return { accountId, account, transactionsCents, sourceCents, differenceCents: sourceCents - transactionsCents, unapproved: 0, matchesPart: null, hereCents: transactionsCents, text };
 }
 
