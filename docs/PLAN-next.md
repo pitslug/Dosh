@@ -15,29 +15,31 @@ When the owner says "go", run this plan from start to finish without asking for 
 
 ## Owner answers (5 December 2026, already given: ask nothing more unless a package truly needs a decision)
 - Phone: the web app is not optimised for phone; a phone app will be built separately. Build and fix no phone-width layout (AGENTS rule updated).
-- Past months' allocations: build package K below.
+- Past months' allocations: build package K (wave 4, after the refactors).
 - Late bill payment crossing into the next cycle: keep watching in the parallel-run month; no build.
 - Over-covered need by a date asking the whole shortfall in one month: accepted as built (settled).
-- "Last seen": build package J (the last DAY each person used the app).
+- "Last seen": build package J (wave 4: the last DAY each person used the app).
 - Lone transfer leg flag: offers choosing a category, which turns it into an ordinary row (package D).
 - Ship automatically once all checks are green.
 
-## Wave 1 (four packages in parallel; files kept apart)
+## Wave 1: refactors (four packages in parallel; files kept apart)
 A. **One "takes no category" rule** (`TODO.md`: "written in six places"). One predicate that `TransactionShape.Check`, `TransactionWriter.CanClearAsync`, `ImportPlanner.AddPlain` and `TransactionRules.TakesNoCategory` call; the SQL narrowing in `AccountAttention.Candidates`, web `plainRowTakesNoCategory` and the fixtures mirror it, pinned by a table test against the server's cases. Owns `src/Api/Transactions/**`, `src/Api/Import/ImportPlanner.cs`, `src/web/src/register/logic.ts`.
 B. **A loan's schedule held once** (two entries: `nextDue` sent back on every save; schedule held in `LoanTerms.NextDue` and the repayment need). The repayment need becomes the only holder; the account window sends `nextDue` only when the owner edits it. Migration likely (back up note). Owns `src/Api/Accounts/**` (not `Reconciler.cs`), `src/Api/Scheduled/**`, `src/web/src/shell/AccountDialog.tsx`.
 C. **Budget read: server figures and cost.** (1) Trim and Take back targets sent by the server, the client works nothing out; (2) "takes no funding" as one predicate on `Need` (`PeriodFunding.Run`, `BufferNeed.Underfunded`); (3) `planFundCents` description made true for a need by a date; (4) cap or memoise the far-future walk (`Spare.LargestTakeLeavingLaterMonths`, the run reaching the last data month: a mistyped year 2062 must not slow every read), with a test that a far-future row keeps reads bounded; (5) classify entries once per read (`DataMonths` and `Calculate`, `ToEngineInputs()` twice); (6) `BillNeed.AllocationTarget` builds its cycle once. Every figure unchanged (equivalence tests through `Scenario.Run`). Owns `src/Engine/**` (not `TransferPairing`), `src/Api/Budget/**`, `src/web/src/budget/**`.
-J. **Last day used** (owner: only the day matters): record the date (not time) each person last used the app, written at most once per person per day on an authenticated request (never on the read path more than that; one cheap conditional update), shown in the users list as "Last used {date}" beside "Last signed in". Logging rules: ids only. Owns `src/Api/Auth/**` and the users screen; migration likely.
 E. **Web forms.** (1) One shared save-on-blur hook for the Categories and Payees windows (queue rules in the TODO entry); (2) the need window composes nothing: the preview answers with everything its sentence says; (3) the loan warning gets its own confirm state and control (no `detail` and timer). Owns `src/web/src/windows/**`, `src/web/src/pages/budget/NeedDialog.tsx`, `needForm.ts`.
 
-## Wave 2 (after wave 1 merges; parallel; D and K both touch transactions: run K after D if their files overlap)
+## Wave 2: refactors and speed (after wave 1 merges; parallel)
 D. **Lone transfer leg: one rule** (TODO "Money rules"): one notion of "lone" shared by the engine (`TransferPairing`) and the server (`TransferPairId`), e.g. `TransferPairId` on `LedgerEntry`; a category written on a lone leg turns it into a plain row; then the register flags a lone leg and offers choosing a category, which turns it into an ordinary row (owner, 5 December 2026; backed out twice before because it offered a category the server refused: every flag must have an answer the server accepts). The two card-leg gaps too.
 F. **Small server and web refactors:** filter form fingerprint (hash of matched ids and revisions sent back, instead of the count); `FullCategoryName` impossible without `forSearch` by type; `useBudgetGone` derives "already handled" from the list; the fixtures' spare reads each month's own figures (TODO "Fund it" second entry).
-K. **Past months' allocations follow a category change** (owner, 5 December 2026): when a category change (one row, bulk, or everything matching) touches any row dated before this month, ask "Move the allocations too?"; Yes moves, per past month, an amount equal to the spending moved from the old category to the new one, so every month's Available and Unallocated stay as they were, in the same write and one undo step. Mock-up first (no owner approval wait: the behaviour is decided). Server figures only; fixtures mirror.
 G. **Speed:** import apply's per-row scans indexed once (`ImportWriter`, `TransactionWriter`, `PayeeDirectory`, `IngestService`; `ImportApplyCostTests` counts; equivalence file unchanged); bulk payee memory done once per write, not per row.
 
-## Wave 3 (alone, last)
+## Wave 3: the last refactor and a check (alone)
 H. **Move shared API helpers** (`ApiProblem`, `ApiErrorFilter`, `PatchBody`, `CentsText`) from `src/Api/Accounts` to `src/Api/Infrastructure`: mechanical, touches many files, so after everything else merges.
 I. **Checks:** confirm the YNAB loan-interest explanation against YNAB's current documentation (web search; never call the YNAB API); if it holds, say so in the import warning for loan accounts. Leave "undo of a reconcile by hand" for the owner and say so (desktop only).
+
+## Wave 4: the two new features (after every refactor has merged; parallel)
+J. **Last day used** (owner: only the day matters): record the date (not time) each person last used the app, written at most once per person per day on an authenticated request (never on the read path more than that; one cheap conditional update), shown in the users list as "Last used {date}" beside "Last signed in". Logging rules: ids only. Owns `src/Api/Auth/**` and the users screen; migration likely.
+K. **Past months' allocations follow a category change** (owner, 5 December 2026): when a category change (one row, bulk, or everything matching) touches any row dated before this month, ask "Move the allocations too?"; Yes moves, per past month, an amount equal to the spending moved from the old category to the new one, so every month's Available and Unallocated stay as they were, in the same write and one undo step. Mock-up first (no owner approval wait: the behaviour is decided). Server figures only; fixtures mirror.
 
 ## Done means
 Every entry above removed from `TODO.md`, AGENTS rules added, one PR (or one per wave if a wave is large) shipped green, the image confirmed, this file deleted, and a short report to the owner: what shipped, any migration, what is left (only items that wait on features or the owner).
