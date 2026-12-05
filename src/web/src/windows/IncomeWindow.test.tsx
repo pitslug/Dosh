@@ -310,6 +310,23 @@ describe('the Income window', () => {
     await waitFor(() => expect(document.getElementById('toast')?.textContent).toBe('Saved: Shifts'));
   });
 
+  it('says what a rename saved even when a refresh brings the new name before the answer lands', async () => {
+    const real = trial().updateScheduledItem.bind(trial());
+    let qc: QueryClient | undefined;
+    // The write's answer arrives only after a refresh has already shown the new name on screen.
+    vi.spyOn(trial(), 'updateScheduledItem').mockImplementation(async (id, body) => {
+      const answer = await real(id, body);
+      await qc!.refetchQueries();
+      return answer;
+    });
+    qc = await income();
+    fireEvent.click(win().getByRole('button', { name: 'Edit Casual work' }));
+    const name = editor('Casual work').getByLabelText('Who or what pays it');
+    fireEvent.change(name, { target: { value: 'Shifts' } });
+    fireEvent.keyDown(name, { key: 'Enter' });
+    await waitFor(() => expect(document.getElementById('toast')?.textContent).toBe('Saved: Shifts'));
+  });
+
   it('deletes a pay only after asking, inside the window', async () => {
     const remove = vi.spyOn(trial(), 'deleteScheduledItem');
     await income();

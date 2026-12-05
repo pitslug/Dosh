@@ -141,9 +141,12 @@ function EditPay({ budgetId, pay }: { budgetId: string; pay: ScheduledItem }) {
     },
     saved: (_key, key, body) => {
       saved.current = key;
+      // The name before this save is the last one the server confirmed here, never the data on screen, which a refresh
+      // can already have brought up to date before this answer lands.
+      const before = savedDraft.current.name;
       savedDraft.current = sendingDraft.current ?? savedDraft.current;
       sendingDraft.current = null;
-      toast(body.name !== pay.name ? `Saved: ${body.name}` : `${body.name} saved`);
+      toast(body.name !== before ? `Saved: ${body.name}` : `${body.name} saved`);
       void invalidate(budgetId);
     },
     refused: (_key, _value, e) => {

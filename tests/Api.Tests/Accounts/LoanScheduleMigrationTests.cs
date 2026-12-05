@@ -1,4 +1,5 @@
 using Budgeting.Api.Accounts;
+using Budgeting.Api.Data;
 using Budgeting.Api.Tests.Budgets;
 using Microsoft.EntityFrameworkCore;
 
@@ -52,7 +53,10 @@ public class LoanScheduleMigrationTests
         Assert.Equal(new DateOnly(2026, 12, 21), terms[monthly].OwnNextDue);
 
         // The start-up step hands the date to the readable need by a date the made loan's category shows, and only there.
-        await using (var step = db.Context())
+        // The step saves budget data, which the save override stamps from the current budget, as the start-up step's own scope does.
+        var current = new CurrentBudget();
+        current.Set(budget);
+        await using (var step = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(db.ConnectionString).Options, current))
         {
             var bills = await step.Set<Budgeting.Api.Scheduled.ScheduledItem>().IgnoreQueryFilters().AsNoTracking().ToListAsync();
             var needRows = await step.Set<Budgeting.Api.Categories.Need>().IgnoreQueryFilters().AsNoTracking().Select(n => n.CategoryId).ToListAsync();
