@@ -149,9 +149,8 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
             row = row with { CategoryId = await LastCategoryAsync(row, account) };
 
         var created = await writer.ApplyImportedAsync(null, row, createdAt: createdAt);
-        var otherLeg = created.TransferPairId is Guid pairId
-            ? db.Set<Transaction>().Local.First(t => t.TransferPairId == pairId && !ReferenceEquals(t, created))
-            : null;
+        var otherLeg = created.TransferPairId is null ? null
+            : writer.TrackedOtherLeg(created) ?? throw new InvalidOperationException("A transfer just written has its other leg tracked.");
         return new ImportedIngestResult(IngestStatus.Created, created.Id, otherLeg?.Id);
     }
 

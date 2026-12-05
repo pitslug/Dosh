@@ -23,6 +23,12 @@ public sealed record PayeeView(Guid Id, string Name, Guid? LastCategoryId, IRead
 /// </summary>
 public sealed class PayeeDirectory(AppDbContext db)
 {
+    /// <summary>
+    /// Set for an import's apply only (by <see cref="TransactionWriter.Lookups"/>): the tracked rows indexed once, so a name
+    /// added earlier in the apply is found without walking every tracked entity (SPEC 4.11, "Cost").
+    /// </summary>
+    internal TrackedRows? Tracked { get; set; }
+
     /// <summary>The payee that answers to this name, ignoring case and spacing, or null. Creates nothing.</summary>
     public async Task<Payee?> FindAsync(string name)
     {
@@ -54,9 +60,12 @@ public sealed class PayeeDirectory(AppDbContext db)
     {
         var shown = Clean(name);
         var key = Payee.Normalise(shown);
-        var added = db.Set<PayeeName>().Local.FirstOrDefault(n => n.NormalisedName == key && db.Entry(n).State == EntityState.Added);
+        var added = Tracked is { } tracked
+            ? tracked.NameAdded(key)
+            : db.Set<PayeeName>().Local.FirstOrDefault(n => n.NormalisedName == key && db.Entry(n).State == EntityState.Added);
         if (added is not null)
-            return db.Set<Payee>().Local.First(p => p.Id == added.PayeeId);
+            return db.Set<Payee>().Local.FindEntry(added.PayeeId)?.Entity
+                ?? throw new InvalidOperationException("A payee name added in this unit of work has its payee tracked.");
         return Add(shown);
     }
 
