@@ -6,7 +6,8 @@ namespace Budgeting.Api.Budget;
 
 /// <summary>
 /// Writes the moves list's rows (<see cref="AllocationChange"/>, owner 3 December 2026). Reached only from
-/// <see cref="BudgetService"/>'s four allocation writes and from undoing or redoing an allocation step, each immediately
+/// <see cref="BudgetService"/>'s allocation writes (the allocations a category change moves included) and from undoing or
+/// redoing a step that holds allocations, each immediately
 /// before its one <c>SaveChanges</c>, inside its serialisable transaction, so a row lands with its change or not at all.
 /// Rows are built from the same diff the undo step is (<see cref="UndoJournal.PendingAllocations"/>), or for undo and redo
 /// from the step's own entries reversed; a write that changes nothing adds nothing. Rows are written whether or not an undo
@@ -32,6 +33,22 @@ public sealed class AllocationLog(AppDbContext db, TimeProvider time, UndoJourna
     /// </summary>
     public Task WriteForFundFromAsync(Guid source) =>
         WriteAsync(journal.PendingAllocations(), e => e.CategoryId == source ? (AllocationChangeKind.FundedOthers, null) : (AllocationChangeKind.FundedUnderfunded, source));
+
+    /// <summary>
+    /// The allocations a category change moves with its spending (owner, 5 December 2026): each row is
+    /// <see cref="AllocationChangeKind.MovedWithSpending"/>, naming the one category whose allocation moved the other way in that
+    /// month when there is exactly one, otherwise none.
+    /// </summary>
+    public Task WriteForCategoryChangeAsync()
+    {
+        var entries = journal.PendingAllocations();
+        return WriteAsync(entries, e =>
+        {
+            var others = entries.Where(o => o.Month == e.Month && o.CategoryId != e.CategoryId && Math.Sign(o.After - o.Before) != Math.Sign(e.After - e.Before))
+                .Select(o => o.CategoryId).Distinct().Take(2).ToList();
+            return (AllocationChangeKind.MovedWithSpending, others.Count == 1 ? others[0] : null);
+        });
+    }
 
     /// <summary>Undoing (the step's entries reversed) or redoing (as they are) an allocation step.</summary>
     public Task WriteForStepAsync(IEnumerable<AllocationEntry> entries, bool undo) =>

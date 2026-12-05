@@ -310,8 +310,42 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
     }
 
     /// <summary>
-    /// Runs undo or redo of an allocation step (docs/SPEC.md 4.14) in the same serialisable transaction that serialises
-    /// every allocation write, from reading the present amounts to the one save.
+    /// The allocations a category change moves with its spending (owner, 5 December 2026; SPEC 4.4 "Moving the allocations too"),
+    /// added to a register write's unit of work. The writer runs its whole write through <see cref="InAllocationTransactionAsync"/>
+    /// and saves these with its rows in its one save and one undo step; nothing here saves. Each category is held as a leaf for
+    /// that save and must hold no line items; every allocation it changes is bounded as a move's is. A hidden category takes the
+    /// move, a payment category included: the move changes no Available in any month, so no money goes out of sight. Writes the
+    /// moves list. Never refused for want of money.
+    /// </summary>
+    internal async Task MoveWithCategoryChangeAsync(IReadOnlyList<Engine.BudgetMaths.AllocationShift> shifts)
+    {
+        if (shifts.Count == 0) return;
+        if (db.Database.CurrentTransaction is null)
+            throw new InvalidOperationException("Allocations move with a category change only inside the serialisable transaction.");
+        var ids = shifts.Select(s => s.CategoryId).Distinct().ToList();
+        foreach (var id in ids)
+        {
+            var category = await db.Set<Category>().FindAsync(id) ?? throw ApiProblem.NotFound($"There is no category with id {id}.");
+            CategoryRules.HoldAsLeaf(db, category);
+            if (await CategoryRules.HasItemsAsync(db, id))
+                throw ApiProblem.Conflict($"{category.Name} holds line items, so no allocation can be moved to or from it.");
+        }
+        var months = shifts.Select(s => s.Month.Key).Distinct().ToList();
+        var rows = await db.Set<Allocation>().Where(a => months.Contains(a.Month) && ids.Contains(a.CategoryId)).ToListAsync();
+        foreach (var shift in shifts)
+        {
+            var row = rows.FirstOrDefault(a => a.Month == shift.Month.Key && a.CategoryId == shift.CategoryId);
+            var amount = checked((row?.AmountCents ?? 0) + shift.Change.Cents);
+            if (amount > MaxMoveCents || amount < -MaxMoveCents) throw ApiProblem.BadInput(BeyondLargestAllocation);
+            Put(row, shift.Month, shift.CategoryId, amount);
+        }
+        await log.WriteForCategoryChangeAsync();
+    }
+
+    /// <summary>
+    /// Runs undo or redo of a step holding allocations (docs/SPEC.md 4.14), and a register write that moves allocations with a
+    /// category change, in the same serialisable transaction that serialises every allocation write, from reading the present
+    /// amounts to the one save.
     /// </summary>
     internal Task<T> InAllocationTransactionAsync<T>(Func<Task<T>> work) => SerialisableAsync(work);
 

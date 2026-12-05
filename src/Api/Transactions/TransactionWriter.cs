@@ -1,4 +1,5 @@
 using Budgeting.Api.Accounts;
+using Budgeting.Api.Budget;
 using Budgeting.Api.Categories;
 using Budgeting.Api.Data;
 using Budgeting.Api.Infrastructure;
@@ -10,14 +11,16 @@ using Microsoft.EntityFrameworkCore;
 namespace Budgeting.Api.Transactions;
 
 /// <summary>
-/// Creates, edits and deletes transactions typed in through the UI. Every public method ends in exactly one
+/// Creates, edits and deletes transactions typed in through the UI. Every public write ends in exactly one
 /// SaveChanges, which EF Core runs as one database transaction: both legs of a transfer, the lines of a
-/// split and any import tombstone are saved together or not at all. A rule broken part-way throws before
+/// split and any import tombstone (and the allocations a category change moves with it) are saved together or not at all.
+/// The two previews run a write's code and save nothing. A rule broken part-way throws before
 /// anything is saved. The internal methods for imports (<see cref="ApplyImportedAsync"/>,
 /// <see cref="RemoveImportedAsync"/>) do not save: the importer composes them into its own transaction. Nor does
 /// <see cref="MovePayeeAsync"/>, which a payee merge saves with the rest of the merge.
 /// </summary>
-public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, UndoJournal journal, TransactionQueries queries)
+public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, UndoJournal journal, TransactionQueries queries,
+    BudgetService budget, CategoryChangeAllocations follow)
 {
     /// <summary>What a transaction should look like once the request is applied, before it is checked.</summary>
     private sealed class Draft
@@ -99,23 +102,51 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         return row.Id;
     }
 
-    /// <summary>Applies a PATCH; returns whether it approved the row when it sent <c>approveIfReady: true</c>, otherwise null.</summary>
+    /// <summary>
+    /// Applies a PATCH; returns whether it approved the row when it sent <c>approveIfReady: true</c>, otherwise null. With
+    /// <c>moveAllocations: true</c> the past months' allocations follow the category change (<see cref="SaveMovingAllocationsAsync"/>).
+    /// </summary>
     public async Task<bool?> UpdateAsync(Guid id, PatchBody<PatchTransactionInput> patch)
+    {
+        if (patch.Has("moveAllocations") && patch.Value.MoveAllocations == true)
+            return await SaveMovingAllocationsAsync(() => ApplyUpdateAsync(id, patch));
+        var approvedNow = await ApplyUpdateAsync(id, patch);
+        await SaveRecordedAsync();
+        return approvedNow;
+    }
+
+    /// <summary>
+    /// The preview of a PATCH's allocations (<c>POST /transactions/{id}/allocation-moves</c>, docs/SPEC.md 4.4): runs the write's
+    /// own code into the unit of work, reads what <see cref="CategoryChangeAllocations"/> would move, and throws the unit of work
+    /// away; nothing is saved and no step recorded. It refuses whatever the write would refuse.
+    /// </summary>
+    public async Task<AllocationMovesView> PreviewUpdateAsync(Guid id, PatchBody<PatchTransactionInput> patch)
+    {
+        try
+        {
+            await ApplyUpdateAsync(id, patch);
+            return await follow.DescribeAsync(await follow.PendingAsync());
+        }
+        finally
+        {
+            db.ChangeTracker.Clear();
+        }
+    }
+
+    private async Task<bool?> ApplyUpdateAsync(Guid id, PatchBody<PatchTransactionInput> patch)
     {
         var row = await FindTopLevelAsync(id);
         var input = patch.Value;
         var children = await SplitLinesOfAsync(row.Id);
 
-        bool? approvedNow = null;
         if (patch.Has("unlock"))
         {
             if (input.Unlock != true) throw ApiProblem.BadInput("unlock can only be true.");
             if (patch.Fields.Count > 1) throw ApiProblem.BadInput("Send unlock on its own: unlock first, then make the change.");
             if (row.State == TransactionState.Reconciled) SetState(row, children, TransactionState.Cleared);
+            return null;
         }
-        else approvedNow = await EditAsync(row, children, patch);
-        await SaveRecordedAsync();
-        return approvedNow;
+        return await EditAsync(row, children, patch);
     }
 
     /// <summary>
@@ -127,6 +158,29 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         await journal.RecordAsync(UndoKind.Register);
         await db.SaveChangesAsync();
         await journal.PruneAsync();
+    }
+
+    /// <summary>
+    /// A category change that moves past months' allocations with it (owner, 5 December 2026; docs/SPEC.md 4.4 "Moving the
+    /// allocations too"): the whole write, from its first read to its one save, runs in <see cref="BudgetService"/>'s serialisable
+    /// transaction, as every allocation write does. <paramref name="apply"/> builds the change; the allocations it moves (judged
+    /// from the unit of work by <see cref="CategoryChangeAllocations"/>, never from figures the client sent) are added by
+    /// <see cref="BudgetService.MoveWithCategoryChangeAsync"/>, and the rows, the allocations and the moves list land in one save
+    /// with one register step holding both. A change that moves nothing saves exactly as without. Prunes after the commit.
+    /// </summary>
+    private async Task<T> SaveMovingAllocationsAsync<T>(Func<Task<T>> apply, Func<Task>? save = null)
+    {
+        var result = await budget.InAllocationTransactionAsync(async () =>
+        {
+            var applied = await apply();
+            await budget.MoveWithCategoryChangeAsync(await follow.PendingAsync());
+            await journal.RecordAsync(UndoKind.Register, withAllocations: true);
+            if (save is null) await db.SaveChangesAsync();
+            else await save();
+            return applied;
+        });
+        await journal.PruneAsync();
+        return result;
     }
 
     /// <summary>Edits the row in the unit of work; returns whether it approved it when the patch asked (<c>approveIfReady</c>), otherwise null.</summary>
@@ -293,9 +347,75 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
     /// leaves them alone, as it does starting balances, and counts each; setCategory to Unallocated (<c>isIncome</c>) also
     /// leaves alone, and counts, a row <see cref="TransactionShape.Check"/> refuses income on. The rows are named by ids, or for setCategory by a
     /// filter (<see cref="MatchingNowAsync"/>); either way they are loaded through the budget filter, saved once and recorded
-    /// as one undo step.
+    /// as one undo step. With <c>moveAllocations: true</c> (setCategory only) the past months' allocations follow the change
+    /// (<see cref="SaveMovingAllocationsAsync"/>).
     /// </summary>
     public async Task<BulkResult> BulkAsync(BulkInput input)
+    {
+        if (input.MoveAllocations == true)
+        {
+            if (input.Action != BulkAction.SetCategory) throw ApiProblem.BadInput(MoveAllocationsNeedsSetCategory);
+            BulkApplied? moved = null;
+            await SaveMovingAllocationsAsync(async () => moved = await ApplyBulkAsync(input), () => SaveBulkAsync(moved!));
+            return moved!.Result(journal.LastStepId);
+        }
+        var applied = await ApplyBulkAsync(input);
+        await SaveBulkAsync(applied, async () => await SaveRecordedAsync());
+        return applied.Result(journal.LastStepId);
+    }
+
+    /// <summary>
+    /// The preview of a bulk setCategory's allocations (<c>POST /transactions/bulk/allocation-moves</c>, docs/SPEC.md 4.4): the
+    /// write's own code, rows named by ids or by the filter with its count and fingerprint checked, into the unit of work, then
+    /// what <see cref="CategoryChangeAllocations"/> would move; the unit of work is thrown away and nothing is saved.
+    /// </summary>
+    public async Task<AllocationMovesView> PreviewBulkAsync(BulkInput input)
+    {
+        if (input.Action != BulkAction.SetCategory) throw ApiProblem.BadInput(MoveAllocationsNeedsSetCategory);
+        try
+        {
+            await ApplyBulkAsync(input);
+            return await follow.DescribeAsync(await follow.PendingAsync());
+        }
+        finally
+        {
+            db.ChangeTracker.Clear();
+        }
+    }
+
+    public const string MoveAllocationsNeedsSetCategory = "Only setCategory moves allocations with it.";
+
+    /// <summary>What a bulk action built in the unit of work, before its save.</summary>
+    private sealed record BulkApplied(bool ByFilter, int Changed, int SkippedReconciled, int SkippedNoCategory, List<Guid> DeletedIds, int Unchanged,
+        int SkippedTransfers, int SkippedSplits, int SkippedStarts, int SkippedNoIncome)
+    {
+        public BulkResult Result(Guid? stepId) => new(Changed, SkippedReconciled, SkippedNoCategory, stepId)
+        {
+            DeletedIds = DeletedIds, Unchanged = Unchanged, SkippedTransfers = SkippedTransfers, SkippedSplits = SkippedSplits,
+            SkippedStartingBalances = SkippedStarts, SkippedNoIncome = SkippedNoIncome,
+        };
+    }
+
+    /// <summary>
+    /// A bulk action's one save (<paramref name="save"/>, which records the step), or the plain save when the step is already
+    /// recorded. A matched row changed or gone after the filter was read is the list changing.
+    /// </summary>
+    private async Task SaveBulkAsync(BulkApplied applied, Func<Task>? save = null)
+    {
+        try
+        {
+            if (save is null) await db.SaveChangesAsync();
+            else await save();
+        }
+        catch (DbUpdateConcurrencyException clash) when (applied.ByFilter && clash.Entries.All(e => e.Entity is Transaction))
+        {
+            // A matched row changed or went after the filter was read: the list is no longer the one counted. Any other clash
+            // (the category's hold, Category.ItemsVersion) is the general 409, whose words do not say the list changed.
+            throw ListChanged();
+        }
+    }
+
+    private async Task<BulkApplied> ApplyBulkAsync(BulkInput input)
     {
         var action = input.Action ?? throw ApiProblem.BadInput("action is required: clear, unclear, setCategory or delete.");
         if (input.Ids is not null && input.Filter is not null) throw ApiProblem.BadInput("Send ids or filter, not both.");
@@ -424,22 +544,8 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         }
 
         if (category is not null) await RememberCategoryAsync(remembered, category.Id);
-
-        try
-        {
-            await SaveRecordedAsync();
-        }
-        catch (DbUpdateConcurrencyException clash) when (matched is not null && clash.Entries.All(e => e.Entity is Transaction))
-        {
-            // A matched row changed or went after the filter was read: the list is no longer the one counted. Any other clash
-            // (the category's hold, Category.ItemsVersion) is the general 409, whose words do not say the list changed.
-            throw ListChanged();
-        }
-        return new BulkResult(changed, skippedReconciled, skippedNoCategory, journal.LastStepId)
-        {
-            DeletedIds = deletedIds, Unchanged = unchanged, SkippedTransfers = skippedTransfers, SkippedSplits = skippedSplits, SkippedStartingBalances = skippedStarts,
-            SkippedNoIncome = skippedNoIncome,
-        };
+        return new BulkApplied(matched is not null, changed, skippedReconciled, skippedNoCategory, deletedIds, unchanged, skippedTransfers, skippedSplits,
+            skippedStarts, skippedNoIncome);
     }
 
     public const string SetCategoryNeedsTarget = "setCategory needs a categoryId, or isIncome: true for Unallocated.";

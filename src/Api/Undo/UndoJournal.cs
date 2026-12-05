@@ -50,16 +50,20 @@ public sealed class UndoJournal(AppDbContext db, TimeProvider time, IHttpContext
     /// <summary>
     /// Reads the change tracker (after <c>DetectChanges</c>) and adds the step the coming save records. A register step takes
     /// the added, changed and deleted transactions, tombstones and reconciliations, widened to whole transactions; an
-    /// allocation step takes allocations. Any other budget-data change is a programming error and throws, whoever is signed
-    /// in. Records nothing when the save changes nothing of the step's kind, when the step would hold more than
-    /// <see cref="MaxRows"/> rows, or when there is no signed-in person.
+    /// allocation step takes allocations. <paramref name="withAllocations"/> (a register write that moves past months' allocations
+    /// with a category change, owner 5 December 2026): a register step that also holds the allocations and moves-list rows the
+    /// save changes, so the rows and the allocations are one step, undone and redone together. Any other budget-data change is a
+    /// programming error and throws, whoever is signed in. Records nothing when the save changes nothing of the step's kind,
+    /// when the step would hold more than <see cref="MaxRows"/> rows, or when there is no signed-in person.
     /// </summary>
-    public async Task RecordAsync(UndoKind kind)
+    public async Task RecordAsync(UndoKind kind, bool withAllocations = false)
     {
         LastStepId = null;
+        if (withAllocations && kind != UndoKind.Register) throw new ArgumentException("Only a register step holds allocations beside its rows.", nameof(withAllocations));
         db.ChangeTracker.DetectChanges();
-        RequireOnlyChangesOfKind(kind);
+        RequireOnlyChangesOfKind(kind, withAllocations);
         var rows = kind == UndoKind.Register ? await RegisterRowsAsync() : AllocationRows();
+        if (rows is not null && withAllocations) rows.Allocations = PendingAllocations();
         if (rows is null || UserId() is not Guid userId) return;
 
         var step = new UndoStep
@@ -123,17 +127,20 @@ public sealed class UndoJournal(AppDbContext db, TimeProvider time, IHttpContext
     /// <summary>Stores what the step holds after an undo or redo changed it (the revisions beside removed rows).</summary>
     public void Rewrite(UndoStep step, StepRows rows) => step.Rows = JsonSerializer.Serialize(rows, Json);
 
-    private void RequireOnlyChangesOfKind(UndoKind kind)
+    private void RequireOnlyChangesOfKind(UndoKind kind, bool withAllocations)
     {
+        // Allocations, and the moves list's rows written in the same save, belong to an allocation step, or to a register step
+        // that holds them beside its rows.
+        var allocationsAllowed = kind == UndoKind.Allocation || withAllocations;
         foreach (var entry in db.ChangeTracker.Entries().Where(e => e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted))
         {
             if (entry.Entity is not IBudgetOwned) continue;
             var allowed = entry.Entity switch
             {
                 Transaction or ImportTombstone or Reconciliation => kind == UndoKind.Register,
-                Allocation => kind == UndoKind.Allocation,
+                Allocation => allocationsAllowed,
                 // The moves list's rows, written in the same save as the allocations they describe.
-                AllocationChange when entry.State == EntityState.Added => kind == UndoKind.Allocation,
+                AllocationChange when entry.State == EntityState.Added => allocationsAllowed,
                 Payee or PayeeName when entry.State == EntityState.Added => kind == UndoKind.Register,
                 Payee when OnlyModified(entry, nameof(Payee.LastCategoryId)) => kind == UndoKind.Register,
                 Account when OnlyModified(entry, nameof(Account.ReconcileRevision)) => kind == UndoKind.Register,

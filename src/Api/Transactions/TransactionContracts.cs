@@ -17,7 +17,9 @@ public sealed record CreateTransactionInput(
 /// <summary>
 /// Any of the create fields, or <c>state</c>, or <c>unlock: true</c>. Read through a PatchBody. <c>approveIfReady: true</c>
 /// (the register's Save on a row waiting for approval) also approves and clears the row if it may then be cleared, and is
-/// ignored on a row that is not waiting.
+/// ignored on a row that is not waiting. <c>moveAllocations: true</c> (the person answered Yes to "Move the allocations too?")
+/// moves past months' allocations with the category change in the same write and undo step (docs/SPEC.md 4.4); absent or false
+/// leaves them as they are.
 /// </summary>
 public sealed record PatchTransactionInput(
     Guid? AccountId,
@@ -32,7 +34,8 @@ public sealed record PatchTransactionInput(
     List<SplitInput>? Splits,
     TransactionState? State,
     bool? Unlock,
-    bool? ApproveIfReady = null);
+    bool? ApproveIfReady = null,
+    bool? MoveAllocations = null);
 
 public enum BulkAction { Clear, Unclear, SetCategory, Delete }
 
@@ -40,10 +43,12 @@ public enum BulkAction { Clear, Unclear, SetCategory, Delete }
 /// The rows are named by <c>ids</c>, or, for setCategory only, by <c>filter</c>: every row <c>GET /transactions</c> matches with
 /// those filters at the moment of the write, provided their number is still <c>expectedCount</c>, the count the person was
 /// shown, and their <c>fingerprint</c> is still the one that read gave (docs/SPEC.md 4.4). Exactly one of the two. setCategory
-/// takes a <c>categoryId</c>, or <c>isIncome: true</c> for Unallocated (income), never both.
+/// takes a <c>categoryId</c>, or <c>isIncome: true</c> for Unallocated (income), never both, and <c>moveAllocations: true</c> to
+/// move past months' allocations with the change (docs/SPEC.md 4.4; setCategory only).
 /// </summary>
 public sealed record BulkInput(
-    List<Guid>? Ids, BulkAction? Action, Guid? CategoryId, BulkFilter? Filter = null, int? ExpectedCount = null, bool? IsIncome = null, string? Fingerprint = null);
+    List<Guid>? Ids, BulkAction? Action, Guid? CategoryId, BulkFilter? Filter = null, int? ExpectedCount = null, bool? IsIncome = null, string? Fingerprint = null,
+    bool? MoveAllocations = null);
 
 /// <summary>
 /// The All accounts filters in a bulk body: the same fields and words as the read's query (<see cref="AllAccountsQuery"/>,

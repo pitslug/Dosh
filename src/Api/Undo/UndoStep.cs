@@ -4,7 +4,10 @@ using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
 namespace Budgeting.Api.Undo;
 
-/// <summary>A register step holds whole transactions; an allocation step holds allocations. Never both.</summary>
+/// <summary>
+/// A register step holds whole transactions; an allocation step holds allocations. A register step may also hold the
+/// allocations its write moved with a category change (owner, 5 December 2026); an allocation step never holds rows.
+/// </summary>
 public enum UndoKind { Register, Allocation }
 
 /// <summary>

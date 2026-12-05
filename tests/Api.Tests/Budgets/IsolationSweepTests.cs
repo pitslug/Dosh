@@ -92,6 +92,8 @@ public class IsolationSweepTests
         ["PATCH /transactions/{id:guid}"] = new(Shape.IdInPath, "/transactions/{id}", w => w.Transaction, new { memo = "changed" }),
         ["DELETE /transactions/{id:guid}"] = new(Shape.IdInPath, "/transactions/{id}", w => w.Transaction),
         ["POST /transactions/bulk"] = new(Shape.Neither, Why: "Acts only on rows found in the current budget; ids and categoryId are checked in CrossBudgetBodyTests."),
+        ["POST /transactions/{id:guid}/allocation-moves"] = new(Shape.IdInPath, "/transactions/{id}/allocation-moves", w => w.Transaction, new { memo = "changed" }),
+        ["POST /transactions/bulk/allocation-moves"] = new(Shape.Neither, Why: "The bulk write's own code, saving nothing; ids and categoryId are checked in CrossBudgetBodyTests."),
         ["POST /undo-steps/{id}/undo"] = new(Shape.IdInPath, "/undo-steps/{id}/undo", w => w.UndoStep),
         ["POST /undo-steps/{id}/redo"] = new(Shape.IdInPath, "/undo-steps/{id}/redo", w => w.UndoStep),
     };

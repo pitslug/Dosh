@@ -51,6 +51,11 @@ public class CrossBudgetBodyTests(TestHost host) : IClassFixture<TestHost>
         ["bulk categoryId"] = ("POST", _ => "/api/transactions/bulk",
             (w, x) => new { ids = new[] { w.BTransaction }, action = "setCategory", categoryId = x }, w => w.ACategory),
         ["bulk ids"] = ("POST", _ => "/api/transactions/bulk", (_, x) => new { ids = new[] { x }, action = "clear" }, w => w.ATransaction),
+        ["categoryId on an edit's allocation preview"] = ("POST", w => $"/api/transactions/{w.BTransaction}/allocation-moves", (_, x) => new { categoryId = x }, w => w.ACategory),
+        ["bulk preview categoryId"] = ("POST", _ => "/api/transactions/bulk/allocation-moves",
+            (w, x) => new { ids = new[] { w.BTransaction }, action = "setCategory", categoryId = x }, w => w.ACategory),
+        ["bulk preview ids"] = ("POST", _ => "/api/transactions/bulk/allocation-moves",
+            (w, x) => new { ids = new[] { x }, action = "setCategory", categoryId = w.BSpare }, w => w.ATransaction),
         ["bulk filter category"] = ("POST", _ => "/api/transactions/bulk",
             (w, x) => new { action = "setCategory", categoryId = w.BSpare, filter = new { category = x.ToString() }, expectedCount = 0, fingerprint = "none" }, w => w.ACategory),
         ["bulk filter payeeId"] = ("POST", _ => "/api/transactions/bulk",
@@ -101,9 +106,9 @@ public class CrossBudgetBodyTests(TestHost host) : IClassFixture<TestHost>
 
         var foreignText = await BudgetKit.RefusalAsync(withForeign);
         Assert.Equal(await BudgetKit.RefusalAsync(withUnknown), foreignText);
-        // Every case is a refusal except the two that act only on what they find, where the answer is "nothing found".
+        // Every case is a refusal except those that act only on what they find, where the answer is "nothing found".
         // The refusal is about the id itself (its message names it), not some other fault in the body.
-        if (name is not ("bulk ids" or "fund-underfunded categoryIds"))
+        if (name is not ("bulk ids" or "bulk preview ids" or "fund-underfunded categoryIds"))
         {
             Assert.False(withForeign.IsSuccessStatusCode, foreignText);
             Assert.Contains("with id <id>", foreignText);

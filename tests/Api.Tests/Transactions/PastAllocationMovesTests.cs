@@ -1,0 +1,368 @@
+using System.Data;
+using System.Net;
+using System.Text;
+using System.Text.Json;
+using Budgeting.Api.Budget;
+using Budgeting.Api.Categories;
+using Budgeting.Api.Data;
+using Budgeting.Api.Tests.Undo;
+using Budgeting.Api.Transactions;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace Budgeting.Api.Tests.Transactions;
+
+/// <summary>
+/// Past months' allocations follow a category change (owner, 5 December 2026; docs/SPEC.md 4.4 "Moving the allocations too").
+/// A category change on rows dated before this month, sent with <c>moveAllocations: true</c>, moves per past month an allocation
+/// equal to the spending moved, from the old category to the new one, in the same serialisable write, one save and one undo step
+/// holding the rows and the allocations. The preview (<c>.../allocation-moves</c>) runs the write's code and saves nothing.
+/// Today is 20 November 2026 (<see cref="UndoApp"/>), so October is a past month.
+/// </summary>
+public class PastAllocationMovesTests
+{
+    private sealed record Household(Guid Cash, Guid Groceries, Guid Dining);
+
+    private static async Task<Household> HouseholdAsync(UndoApp app)
+    {
+        var cash = await app.Api.CreateAccount("Everyday", openingCents: 0, asAt: "2026-09-01");
+        var groceries = await app.Api.NewCategory("Groceries");
+        var dining = await app.Api.NewCategory("Dining out");
+        await app.Api.CreateTransaction(new { accountId = cash, date = "2026-09-02", amountCents = 200_000, isIncome = true, cleared = true });
+        await Put(app, "2026-09", groceries, 10_000);
+        await Put(app, "2026-10", groceries, 30_000);
+        await Put(app, "2026-10", dining, 5_000);
+        return new Household(cash, groceries, dining);
+    }
+
+    private static Task<JsonElement> Put(UndoApp app, string month, Guid category, long cents) =>
+        app.Api.Ok(app.Api.Put($"/api/budget/{month}/categories/{category}", new { allocatedCents = cents }));
+
+    private static async Task<Guid> Spend(UndoApp app, Guid account, string date, long cents, Guid category) =>
+        (await app.Api.CreateTransaction(new { accountId = account, date, amountCents = -cents, categoryId = category, cleared = true })).Id();
+
+    /// <summary>
+    /// What a past month shows that a category change with its allocations must keep: Unallocated, cash overspending and every
+    /// category's Available, for each month given.
+    /// </summary>
+    private static async Task<string> FiguresAsync(UndoApp app, params string[] months)
+    {
+        var text = new StringBuilder();
+        foreach (var month in months)
+        {
+            var read = await app.Api.Get($"/api/budget/{month}");
+            text.AppendLine($"{month} U={read.Cents("unallocatedCents")} O={read.Cents("cashOverspentCents")}");
+            foreach (var c in read.GetProperty("groups").EnumerateArray().SelectMany(g => g.GetProperty("categories").EnumerateArray()))
+                text.AppendLine($"  {c.Str("name")} {c.GetProperty("figures").Cents("availableCents")}");
+        }
+        return text.ToString();
+    }
+
+    private static async Task<long> AllocatedAsync(UndoApp app, int month, Guid category)
+    {
+        long cents = 0;
+        await app.WithDbAsync(async db => cents = await db.Set<Allocation>().Where(a => a.Month == month && a.CategoryId == category).SumAsync(a => a.AmountCents));
+        return cents;
+    }
+
+    private static async Task<Guid?> CategoryOfAsync(UndoApp app, Guid id) => (await app.RowAsync(id))!.CategoryId;
+
+    // ---- One row ----
+
+    [Fact]
+    public async Task Yes_on_one_past_row_moves_the_spending_s_allocation_and_keeps_every_month_s_figures()
+    {
+        using var app = new UndoApp();
+        var h = await HouseholdAsync(app);
+        var row = await Spend(app, h.Cash, "2026-10-15", 8_000, h.Groceries);
+        var before = await FiguresAsync(app, "2026-09", "2026-10", "2026-11");
+
+        await app.Api.Ok(app.Api.Patch($"/api/transactions/{row}", new { categoryId = h.Dining, moveAllocations = true }));
+
+        Assert.Equal(h.Dining, await CategoryOfAsync(app, row));
+        Assert.Equal((22_000, 13_000), (await AllocatedAsync(app, 202610, h.Groceries), await AllocatedAsync(app, 202610, h.Dining)));
+        Assert.Equal(before, await FiguresAsync(app, "2026-09", "2026-10", "2026-11"));
+    }
+
+    [Fact]
+    public async Task Without_moveAllocations_a_category_change_leaves_the_allocations_as_they_were()
+    {
+        using var app = new UndoApp();
+        var h = await HouseholdAsync(app);
+        var row = await Spend(app, h.Cash, "2026-10-15", 8_000, h.Groceries);
+
+        await app.Api.Ok(app.Api.Patch($"/api/transactions/{row}", new { categoryId = h.Dining }));
+        await app.Api.Ok(app.Api.Patch($"/api/transactions/{row}", new { categoryId = h.Groceries, moveAllocations = false }));
+
+        Assert.Equal((30_000, 5_000), (await AllocatedAsync(app, 202610, h.Groceries), await AllocatedAsync(app, 202610, h.Dining)));
+    }
+
+    [Fact]
+    public async Task The_preview_names_each_past_month_s_moves_and_saves_nothing()
+    {
+        using var app = new UndoApp();
+        var h = await HouseholdAsync(app);
+        var row = await Spend(app, h.Cash, "2026-10-15", 8_000, h.Groceries);
+        var steps = await app.StepCountAsync();
+        var state = await app.StateAsync();
+
+        var preview = await app.Api.Ok(app.Api.Post($"/api/transactions/{row}/allocation-moves", new { categoryId = h.Dining }));
+
+        var month = Assert.Single(preview.GetProperty("months").EnumerateArray());
+        Assert.Equal("2026-10", month.Str("month"));
+        Assert.Equal([("Groceries", -8_000L), ("Dining out", 8_000L)],
+            month.GetProperty("changes").EnumerateArray().Select(c => (c.Str("name")!, c.Cents("changeCents"))).OrderBy(c => c.Item2));
+        Assert.Equal(steps, await app.StepCountAsync());
+        Assert.Equal(state, await app.StateAsync());
+    }
+
+    [Fact]
+    public async Task A_row_in_this_month_has_no_moves_and_Yes_moves_nothing()
+    {
+        using var app = new UndoApp();
+        var h = await HouseholdAsync(app);
+        var row = await Spend(app, h.Cash, "2026-11-05", 8_000, h.Groceries);
+
+        var preview = await app.Api.Ok(app.Api.Post($"/api/transactions/{row}/allocation-moves", new { categoryId = h.Dining }));
+        await app.Api.Ok(app.Api.Patch($"/api/transactions/{row}", new { categoryId = h.Dining, moveAllocations = true }));
+
+        Assert.Empty(preview.GetProperty("months").EnumerateArray());
+        Assert.Equal((0, 0), (await AllocatedAsync(app, 202611, h.Groceries), await AllocatedAsync(app, 202611, h.Dining)));
+    }
+
+    [Fact]
+    public async Task A_past_row_split_across_categories_moves_each_line_s_part()
+    {
+        using var app = new UndoApp();
+        var h = await HouseholdAsync(app);
+        var row = await Spend(app, h.Cash, "2026-10-15", 10_000, h.Groceries);
+        var before = await FiguresAsync(app, "2026-10", "2026-11");
+
+        await app.Api.Ok(app.Api.Patch($"/api/transactions/{row}", new
+        {
+            categoryId = (Guid?)null,
+            splits = new object[] { new { categoryId = h.Groceries, amountCents = -6_000 }, new { categoryId = h.Dining, amountCents = -4_000 } },
+            moveAllocations = true,
+        }));
+
+        Assert.Equal((26_000, 9_000), (await AllocatedAsync(app, 202610, h.Groceries), await AllocatedAsync(app, 202610, h.Dining)));
+        Assert.Equal(before, await FiguresAsync(app, "2026-10", "2026-11"));
+    }
+
+    [Fact]
+    public async Task A_past_row_made_income_gives_the_old_category_s_allocation_back_to_Unallocated()
+    {
+        using var app = new UndoApp();
+        var h = await HouseholdAsync(app);
+        var row = await Spend(app, h.Cash, "2026-10-15", 8_000, h.Groceries);
+        var before = await FiguresAsync(app, "2026-10", "2026-11");
+
+        await app.Api.Ok(app.Api.Patch($"/api/transactions/{row}", new { isIncome = true, categoryId = (Guid?)null, moveAllocations = true }));
+
+        Assert.Equal(22_000, await AllocatedAsync(app, 202610, h.Groceries));
+        Assert.Equal(before, await FiguresAsync(app, "2026-10", "2026-11"));
+    }
+
+    [Fact]
+    public async Task A_change_that_also_moves_the_amount_moves_no_allocation()
+    {
+        using var app = new UndoApp();
+        var h = await HouseholdAsync(app);
+        var row = await Spend(app, h.Cash, "2026-10-15", 8_000, h.Groceries);
+
+        await app.Api.Ok(app.Api.Patch($"/api/transactions/{row}", new { categoryId = h.Dining, amountCents = -9_000, moveAllocations = true }));
+
+        Assert.Equal((30_000, 5_000), (await AllocatedAsync(app, 202610, h.Groceries), await AllocatedAsync(app, 202610, h.Dining)));
+    }
+
+    [Fact]
+    public async Task A_reconciled_past_row_takes_the_change_and_its_allocations_and_stays_reconciled()
+    {
+        using var app = new UndoApp();
+        var h = await HouseholdAsync(app);
+        var row = await Spend(app, h.Cash, "2026-10-15", 8_000, h.Groceries);
+        await app.WithDbAsync(async db =>
+        {
+            (await db.Set<Transaction>().SingleAsync(t => t.Id == row)).State = TransactionState.Reconciled;
+            await db.SaveChangesAsync();
+        });
+
+        await app.Api.Ok(app.Api.Patch($"/api/transactions/{row}", new { categoryId = h.Dining, moveAllocations = true }));
+
+        Assert.Equal(TransactionState.Reconciled, (await app.RowAsync(row))!.State);
+        Assert.Equal((22_000, 13_000), (await AllocatedAsync(app, 202610, h.Groceries), await AllocatedAsync(app, 202610, h.Dining)));
+    }
+
+    [Fact]
+    public async Task A_hidden_target_takes_the_move_because_its_Available_does_not_change()
+    {
+        using var app = new UndoApp();
+        var h = await HouseholdAsync(app);
+        var row = await Spend(app, h.Cash, "2026-10-15", 8_000, h.Groceries);
+        await app.Api.Ok(app.Api.Post("/api/budget/2026-11/hide", new { categoryId = h.Dining }));
+        var before = await FiguresAsync(app, "2026-10", "2026-11");
+
+        await app.Api.Ok(app.Api.Patch($"/api/transactions/{row}", new { categoryId = h.Dining, moveAllocations = true }));
+
+        Assert.Equal(13_000, await AllocatedAsync(app, 202610, h.Dining));
+        Assert.Equal(before, await FiguresAsync(app, "2026-10", "2026-11"));
+    }
+
+    [Fact]
+    public async Task A_move_that_would_take_an_allocation_beyond_the_largest_amount_is_refused_and_saves_nothing()
+    {
+        using var app = new UndoApp();
+        var h = await HouseholdAsync(app);
+        var row = await Spend(app, h.Cash, "2026-10-15", 8_000, h.Groceries);
+        await Put(app, "2026-10", h.Dining, BudgetService.MaxMoveCents);
+        var state = await app.StateAsync();
+
+        var response = await app.Api.Patch($"/api/transactions/{row}", new { categoryId = h.Dining, moveAllocations = true });
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(state, await app.StateAsync());
+    }
+
+    // ---- Ticked rows and everything matching ----
+
+    [Fact]
+    public async Task Yes_on_ticked_rows_moves_each_past_month_s_spending_and_lists_the_moves()
+    {
+        using var app = new UndoApp();
+        var h = await HouseholdAsync(app);
+        var september = await Spend(app, h.Cash, "2026-09-20", 2_000, h.Groceries);
+        var october = await Spend(app, h.Cash, "2026-10-15", 8_000, h.Groceries);
+        var november = await Spend(app, h.Cash, "2026-11-05", 1_000, h.Groceries);
+        // November is this month: its row changes category as any does, and moves nothing.
+        var before = await FiguresAsync(app, "2026-09", "2026-10");
+        var body = new { ids = new[] { september, october, november }, action = "setCategory", categoryId = h.Dining };
+
+        var preview = await app.Api.Ok(app.Api.Post("/api/transactions/bulk/allocation-moves", body));
+        await app.Api.Ok(app.Api.Post("/api/transactions/bulk", new { body.ids, body.action, body.categoryId, moveAllocations = true }));
+
+        Assert.Equal(["2026-09", "2026-10"], preview.GetProperty("months").EnumerateArray().Select(m => m.Str("month")));
+        Assert.Equal((8_000, 2_000), (await AllocatedAsync(app, 202609, h.Groceries), await AllocatedAsync(app, 202609, h.Dining)));
+        Assert.Equal((22_000, 13_000), (await AllocatedAsync(app, 202610, h.Groceries), await AllocatedAsync(app, 202610, h.Dining)));
+        Assert.Equal(before, await FiguresAsync(app, "2026-09", "2026-10"));
+
+        var moves = await app.Api.Get($"/api/budget/2026-10/categories/{h.Groceries}/moves");
+        var line = moves.GetProperty("lines")[0];
+        Assert.Equal(("movedWithSpending", h.Dining, -8_000L), (line.Str("kind"), line.GetProperty("otherCategoryId").GetGuid(), line.Cents("deltaCents")));
+    }
+
+    [Fact]
+    public async Task The_whole_change_is_one_undo_step_that_restores_rows_and_allocations_together()
+    {
+        using var app = new UndoApp();
+        var h = await HouseholdAsync(app);
+        var september = await Spend(app, h.Cash, "2026-09-20", 2_000, h.Groceries);
+        var october = await Spend(app, h.Cash, "2026-10-15", 8_000, h.Groceries);
+        var steps = await app.StepCountAsync();
+
+        var step = await app.RoundTripAsync(() => app.Api.Ok(app.Api.Post("/api/transactions/bulk",
+            new { ids = new[] { september, october }, action = "setCategory", categoryId = h.Dining, moveAllocations = true })));
+
+        Assert.Equal(steps + 1, await app.StepCountAsync());
+        var redone = await app.Redo(step);
+        Assert.Equal(["2026-09", "2026-10"], redone.GetProperty("months").EnumerateArray().Select(m => m.GetString()));
+        Assert.Equal(2, redone.GetProperty("transactionIds").GetArrayLength());
+        Assert.Equal(22_000, await AllocatedAsync(app, 202610, h.Groceries));
+    }
+
+    [Fact]
+    public async Task Undo_of_the_change_is_stale_once_an_allocation_it_moved_has_changed_and_changes_nothing()
+    {
+        using var app = new UndoApp();
+        var h = await HouseholdAsync(app);
+        var row = await Spend(app, h.Cash, "2026-10-15", 8_000, h.Groceries);
+        var step = UndoApp.StepOf(await app.Api.Ok(app.Api.Patch($"/api/transactions/{row}", new { categoryId = h.Dining, moveAllocations = true })));
+        await Put(app, "2026-10", h.Dining, 14_000);
+        var state = await app.StateAsync();
+
+        await UndoApp.Refused(await app.UndoResponse(step), HttpStatusCode.Conflict, "undo_stale");
+
+        Assert.Equal(state, await app.StateAsync());
+    }
+
+    [Fact]
+    public async Task Everything_matching_takes_Yes_and_its_preview_leaves_the_count_and_fingerprint_as_shown()
+    {
+        using var app = new UndoApp();
+        var h = await HouseholdAsync(app);
+        await Spend(app, h.Cash, "2026-10-15", 8_000, h.Groceries);
+        await Spend(app, h.Cash, "2026-10-16", 1_000, h.Groceries);
+        var filter = new { category = h.Groceries.ToString() };
+        var read = await app.Api.Get($"/api/transactions?category={h.Groceries}");
+        var (count, fingerprint) = (read.GetProperty("totalCount").GetInt32(), read.GetProperty("fingerprint").GetString());
+        var body = new { action = "setCategory", categoryId = h.Dining, filter, expectedCount = count, fingerprint };
+
+        var preview = await app.Api.Ok(app.Api.Post("/api/transactions/bulk/allocation-moves", body));
+        var again = await app.Api.Get($"/api/transactions?category={h.Groceries}");
+        var result = await app.Api.Ok(app.Api.Post("/api/transactions/bulk", new { body.action, body.categoryId, filter, expectedCount = count, fingerprint, moveAllocations = true }));
+
+        Assert.Equal(9_000, Assert.Single(preview.GetProperty("months").EnumerateArray()).GetProperty("changes").EnumerateArray().Max(c => c.Cents("changeCents")));
+        Assert.Equal((count, fingerprint), (again.GetProperty("totalCount").GetInt32(), again.GetProperty("fingerprint").GetString()));
+        Assert.Equal(2, result.GetProperty("changed").GetInt32());
+        Assert.Equal((21_000, 14_000), (await AllocatedAsync(app, 202610, h.Groceries), await AllocatedAsync(app, 202610, h.Dining)));
+    }
+
+    [Fact]
+    public async Task The_preview_of_everything_matching_refuses_a_list_that_changed_as_the_write_does()
+    {
+        using var app = new UndoApp();
+        var h = await HouseholdAsync(app);
+        await Spend(app, h.Cash, "2026-10-15", 8_000, h.Groceries);
+        var read = await app.Api.Get($"/api/transactions?category={h.Groceries}");
+        await Spend(app, h.Cash, "2026-10-16", 1_000, h.Groceries);
+
+        await UndoApp.Refused(await app.Api.Post("/api/transactions/bulk/allocation-moves", new
+        {
+            action = "setCategory", categoryId = h.Dining, filter = new { category = h.Groceries.ToString() },
+            expectedCount = read.GetProperty("totalCount").GetInt32(), fingerprint = read.GetProperty("fingerprint").GetString(),
+        }), HttpStatusCode.Conflict, TransactionWriter.BulkCountChangedCode);
+    }
+
+    // ---- The one write ----
+
+    [Fact]
+    public async Task Allocations_never_move_with_a_category_change_outside_the_serialisable_transaction()
+    {
+        using var app = new UndoApp();
+        var h = await HouseholdAsync(app);
+        await using var scope = app.Services.CreateAsyncScope();
+        scope.ServiceProvider.GetRequiredService<CurrentBudget>().Set(TestHost.DefaultBudgetId);
+        var budget = scope.ServiceProvider.GetRequiredService<BudgetService>();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => budget.MoveWithCategoryChangeAsync(
+            [new Budgeting.Engine.BudgetMaths.AllocationShift(new Budgeting.Engine.YearMonth(2026, 10), h.Dining, Budgeting.Engine.Money.FromCents(100))]));
+    }
+
+    [Fact]
+    public async Task Yes_runs_in_the_serialisable_transaction_that_every_allocation_write_runs_in_and_a_plain_change_does_not()
+    {
+        using var app = new UndoApp();
+        var h = await HouseholdAsync(app);
+        var row = await Spend(app, h.Cash, "2026-10-15", 8_000, h.Groceries);
+
+        app.Levels.Clear();
+        await app.Api.Ok(app.Api.Patch($"/api/transactions/{row}", new { categoryId = h.Dining }));
+        Assert.DoesNotContain(IsolationLevel.Serializable, app.Levels.Seen);
+
+        app.Levels.Clear();
+        await app.Api.Ok(app.Api.Patch($"/api/transactions/{row}", new { categoryId = h.Groceries, moveAllocations = true }));
+        Assert.Contains(IsolationLevel.Serializable, app.Levels.Seen);
+
+        app.Levels.Clear();
+        var step = UndoApp.StepOf(await app.Api.Ok(app.Api.Post("/api/transactions/bulk", new { ids = new[] { row }, action = "setCategory", categoryId = h.Dining, moveAllocations = true })));
+        Assert.Contains(IsolationLevel.Serializable, app.Levels.Seen);
+
+        // Its undo, holding allocations, runs there too; a register step holding none does not.
+        app.Levels.Clear();
+        await app.Undo(step);
+        Assert.Contains(IsolationLevel.Serializable, app.Levels.Seen);
+        var plain = UndoApp.StepOf(await app.Api.Ok(app.Api.Patch($"/api/transactions/{row}", new { memo = "plain" })));
+        app.Levels.Clear();
+        await app.Undo(plain);
+        Assert.DoesNotContain(IsolationLevel.Serializable, app.Levels.Seen);
+    }
+}
