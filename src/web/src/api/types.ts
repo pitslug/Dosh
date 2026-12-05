@@ -58,6 +58,8 @@ export interface UserSummary {
   hasOidc: boolean;
   /** UTC; null if they have never signed in. */
   lastSignedInAt: string | null;
+  /** The day they last used the app (`yyyy-MM-dd`, the server's day); null if not since the day was first kept. */
+  lastUsedOn: string | null;
   /** The budgets they have been given (SPEC 4.10). An administrator sees every budget whatever this holds. */
   budgetIds: Id[];
 }

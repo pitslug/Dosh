@@ -9,12 +9,12 @@ namespace Budgeting.Api.Auth;
 public static class UserEndpoints
 {
     public sealed record UserResponse(Guid Id, string Username, string DisplayName, bool IsAdmin, bool IsDisabled, bool HasPassword, bool HasOidc, DateTimeOffset? LastSignedInAt,
-        IReadOnlyList<Guid> BudgetIds)
+        IReadOnlyList<Guid> BudgetIds, DateOnly? LastUsedOn)
     {
         /// <summary><c>hasOidc</c> is true only for a link under the current issuer: a link under an old issuer no longer lets anyone in.</summary>
         /// <remarks><c>budgetIds</c> are the budgets the user has been given (docs/SPEC.md 4.10). An admin sees every budget whatever this holds.</remarks>
         public static UserResponse From(User u, SignInSnapshot settings, IReadOnlyList<Guid> budgetIds) =>
-            new(u.Id, u.Username, u.DisplayName, u.IsAdmin, u.IsDisabled, u.PasswordHash is not null, settings.HasCurrentLink(u), u.LastSignedInAt, budgetIds);
+            new(u.Id, u.Username, u.DisplayName, u.IsAdmin, u.IsDisabled, u.PasswordHash is not null, settings.HasCurrentLink(u), u.LastSignedInAt, budgetIds, u.LastUsedOn);
     }
 
     /// <summary><c>currentPassword</c> is the acting admin's own password, the fresh-sign-in proof every create needs.</summary>

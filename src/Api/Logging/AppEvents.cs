@@ -40,6 +40,9 @@ public static partial class AppEvents
     [LoggerMessage(Level = LogLevel.Warning, Message = "Session rows not removed {FailureType} {Ids}")]
     public static partial void SessionRemovalFailed(ILogger logger, string failureType, int ids);
 
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Day last used not recorded {UserId} {ExceptionType}")]
+    public static partial void LastUsedNotRecorded(ILogger logger, Guid userId, string exceptionType);
+
     [LoggerMessage(Level = LogLevel.Warning, Message = "Forwarded headers ignored from an address that is not a trusted proxy {Address}")]
     public static partial void ForwardedHeadersIgnored(ILogger logger, string address);
 

@@ -6,7 +6,7 @@ import { SIGN_IN_PATH } from '../../api/http';
 import type { AuthConfig, Budget, Id, Invite, InviteWithToken, Me, UpdateUserRequest, UserSummary } from '../../api/types';
 import { now } from '../../clock';
 import { keys, useAuthConfig, useBudgets, useMe, useOwnBudgetsChanged } from '../../queries';
-import { inviteExpiryLine, inviteLink, isLastAdmin, lastSignedInText, signsInWith, type SettingsSection } from '../../settings/logic';
+import { inviteExpiryLine, inviteLink, isLastAdmin, lastSignedInText, lastUsedText, signsInWith, type SettingsSection } from '../../settings/logic';
 import { FreshProof, settingsReturnUrl } from '../../shell/FreshSignIn';
 import { NO_BUDGET_TEXT } from '../../shell/OpenBudget';
 import { SsoButton } from '../../ui/SsoButton';
@@ -393,7 +393,7 @@ export function OtherPanel({ u, users }: { u: UserSummary; users: UserSummary[] 
   return (
     <>
       <PanelTitle avatar={<Avatar name={u.displayName} kind={u.isDisabled ? 'off' : ''} />} title={u.displayName} tags={tags}
-        sub={<>{u.username}. <SignsIn u={u} ways={ways} />. Last signed in: {lastSignedInText(u.lastSignedInAt, now())}.</>} />
+        sub={<>{u.username}. <SignsIn u={u} ways={ways} />. Last signed in: {lastSignedInText(u.lastSignedInAt, now())}. Last used: {lastUsedText(u.lastUsedOn)}.</>} />
       <Row label="Signing in">
         <p><SignsIn u={u} ways={ways} />.</p>
         {ways.oidcEnabled && (u.hasOidc

@@ -16,6 +16,7 @@ const { createFixtureApi } = await import('../../api/fixtures');
 const { ToastProvider } = await import('../../ui/Toast');
 const { UndoProvider } = await import('../../shell/UndoProvider');
 const { SettingsPage } = await import('./SettingsPage');
+const { FIXTURE_TODAY } = await import('../../api/fixtures/seed');
 
 function open(url: string) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -57,6 +58,22 @@ describe('settings page', () => {
   it('notes beside Last signed in that a session lasts at most 90 days', async () => {
     open('/settings?section=people');
     expect(await screen.findByRole('columnheader', { name: /^Last signed in.*a session lasts at most 90 days$/ })).toBeTruthy();
+  });
+
+  it('shows the day each person last used the app beside Last signed in, in the table and the panel', async () => {
+    // Jordan last used the app two days before the fixtures' day; the words are built here, not by the code under test.
+    const [y = 0, m = 1, d = 1] = FIXTURE_TODAY.split('-').map(Number);
+    const twoDaysBefore = new Date(Date.UTC(y, m - 1, d - 2));
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const shown = `${twoDaysBefore.getUTCDate()} ${months[twoDaysBefore.getUTCMonth()]} ${twoDaysBefore.getUTCFullYear()}`;
+    open('/settings?section=people');
+    expect(await screen.findByRole('columnheader', { name: 'Last used' })).toBeTruthy();
+    const headers = screen.getAllByRole('columnheader').map((h) => h.textContent ?? '');
+    expect(headers.findIndex((h) => h.startsWith('Last used'))).toBe(headers.findIndex((h) => h.startsWith('Last signed in')) + 1);
+    const jordanRow = (await screen.findByRole('button', { name: 'Jordan' })).closest('tr') as HTMLElement;
+    expect(within(jordanRow).getByText(shown)).toBeTruthy();
+    fireEvent.click(within(jordanRow).getByRole('button', { name: 'Jordan' }));
+    expect(await panel().findByText((text) => text.includes(`Last used: ${shown}.`))).toBeTruthy();
   });
 
   it('names every control: the section list and each person’s row button, with the selected one marked', async () => {

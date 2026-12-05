@@ -1,4 +1,5 @@
 using Budgeting.Api.Data;
+using Budgeting.Api.Scheduled;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.EntityFrameworkCore;
@@ -66,7 +67,11 @@ public static class CookieSetup
             if (found is not null && found.UserId == userId.Value && !found.User.IsDisabled
                 && string.Equals(stamp, found.User.SessionStamp, StringComparison.Ordinal)
                 && !SessionRules.IsExpired(found.CreatedAt, now))
+            {
                 user = found.User;
+                // The day last used, from the row just read: no write on a day already recorded (docs/SPEC.md 4.1d).
+                await LastUsed.WriteTodayAsync(services, user.Id, user.LastUsedOn, services.GetRequiredService<TimeProvider>().Today());
+            }
         }
 
         if (user is null)

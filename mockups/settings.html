@@ -51,10 +51,10 @@ function seed() {
   BUDGETS = S.budgets === 'none' ? [] : S.budgets === 'one' ? all.slice(0, 1) : all;
   const has = ids => ids.filter(id => BUDGETS.some(b => b.id === id));
   PEOPLE = [
-    { id: 'alex', name: 'Alex', username: 'alex', admin: true, hasPassword: true, hasOidc: on, last: 'Today, 9:14 am', budgets: [] },
-    { id: 'jordan', name: 'Jordan', username: 'jordan', admin: false, hasPassword: true, hasOidc: off, last: '3 Dec 2026', budgets: has(['home']) },
-    { id: 'riley', name: 'Riley', username: 'riley', admin: false, off: true, hasPassword: true, hasOidc: false, last: '14 Sep 2026', budgets: has(['home']) },
-    { id: 'inv-sam', name: 'Sam', invited: true, last: 'Never', admin: false, made: addDays(TODAY, -2), expires: addDays(TODAY, INVITE_DAYS - 2), budgets: has(['home', 'test']) },
+    { id: 'alex', name: 'Alex', username: 'alex', admin: true, hasPassword: true, hasOidc: on, last: 'Today, 9:14 am', used: '5 Dec 2026', budgets: [] },
+    { id: 'jordan', name: 'Jordan', username: 'jordan', admin: false, hasPassword: true, hasOidc: off, last: '28 Nov 2026', used: '3 Dec 2026', budgets: has(['home']) },
+    { id: 'riley', name: 'Riley', username: 'riley', admin: false, off: true, hasPassword: true, hasOidc: false, last: '14 Sep 2026', used: '6 Oct 2026', budgets: has(['home']) },
+    { id: 'inv-sam', name: 'Sam', invited: true, last: 'Never', used: 'Never', admin: false, made: addDays(TODAY, -2), expires: addDays(TODAY, INVITE_DAYS - 2), budgets: has(['home', 'test']) },
   ];
   S.sel = meId(); S.panelReset = true; S.edit = {}; S.draft = { 'add-mode': 'invite', 'add-budgets': [] }; S.pending = null; S.adding = null; S.shown = null; S.freshUntil = 0; S.bedit = {};
   S.ssoEditing = false; S.offPanel = false; S.retest = null; S.landing = null;
@@ -160,13 +160,13 @@ function rowHtml(p) {
   return `<tr class="row${sel ? ' sel' : ''}${p.off ? ' off' : ''}" id="pr-${p.id}" tabindex="0" data-pick="${p.id}" ${sel ? 'aria-current="true"' : ''}>
     <td class="name"><b>${esc(p.name)}</b> ${self ? '<span class="tag you">You</span>' : ''}<small>${p.invited ? 'No username yet' : esc(p.username)}</small></td>
     <td>${p.admin ? 'Administrator' : 'Member'}</td><td${p.invited ? ' class="dim"' : ''}>${pw}</td><td${!ssoLive() || p.invited ? ' class="dim"' : ''}>${sso}</td>
-    <td${p.last === 'Never' ? ' class="dim"' : ''}>${esc(p.last)}</td><td>${statusHtml(p)}</td></tr>`;
+    <td${p.last === 'Never' ? ' class="dim"' : ''}>${esc(p.last)}</td><td${p.used === 'Never' ? ' class="dim"' : ''}>${esc(p.used)}</td><td>${statusHtml(p)}</td></tr>`;
 }
 function personPanel(p) {
   const self = p.id === meId();
   const tags = [self && '<span class="tag you">You</span>', p.admin && '<span class="tag">Administrator</span>', p.off && '<span class="tag off">Turned off</span>',
     p.invited && '<span class="tag wait">Invited, not yet joined</span>'].filter(Boolean).join('');
-  const sub = p.invited ? `Invite link expires ${day(p.expires)}` : `${esc(p.username)}. ${signsInWith(p)}. Last signed in: ${esc(p.last)}.`;
+  const sub = p.invited ? `Invite link expires ${day(p.expires)}` : `${esc(p.username)}. ${signsInWith(p)}. Last signed in: ${esc(p.last)}. Last used: ${esc(p.used)}.`;
   const body = p.invited ? invitedBody(p) : self ? selfBody(p) : otherBody(p);
   return `<div class="ptitle">${avatarHtml(p)}<div><h2 id="pp-title" tabindex="-1">${esc(p.name)} ${tags}</h2><small>${sub}</small></div></div>${body}`;
 }
@@ -289,7 +289,7 @@ function peopleSection() {
   return `<section aria-labelledby="sec-title"><div class="sechead withbtn"><div><h1 id="sec-title" tabindex="-1">People</h1>
       <p>Everyone who can sign in. Select a person, or press Enter on their row, to change how they sign in.</p></div>
       <button type="button" class="btn ghost" id="add-btn" data-go="add-open">+ Add a person</button></div>
-    <div class="pinner"><div class="pane plist"><table aria-label="People"><thead><tr><th>Name</th><th>Role</th><th>Password</th><th>Single sign-on</th><th>Last signed in</th><th>Status</th></tr></thead>
+    <div class="pinner"><div class="pane plist"><table aria-label="People"><thead><tr><th>Name</th><th>Role</th><th>Password</th><th>Single sign-on</th><th>Last signed in</th><th>Last used</th><th>Status</th></tr></thead>
       <tbody>${PEOPLE.map(rowHtml).join('')}</tbody></table></div>
       <aside class="pane ppanel" id="ppanel" aria-label="${S.adding ? 'Add a person' : 'Selected person'}">${panel}</aside></div></section>`;
 }
@@ -480,7 +480,7 @@ function copyText(text, inputId, what) {
   navigator.clipboard.writeText(text).then(() => toast(what + ' copied'), fallback);
 }
 function makeInvite(name, admin, budgets) {
-  const p = { id: 'inv-' + token().slice(0, 6), name, invited: true, last: 'Never', admin, made: TODAY, expires: addDays(TODAY, INVITE_DAYS), budgets };
+  const p = { id: 'inv-' + token().slice(0, 6), name, invited: true, last: 'Never', used: 'Never', admin, made: TODAY, expires: addDays(TODAY, INVITE_DAYS), budgets };
   PEOPLE.push(p); return p;
 }
 const GO = {
@@ -561,7 +561,7 @@ const GO = {
     if (!name || !user) return toast('Give their name and a username');
     if ((d['add-temp'] || '').length < 10) return toast('Use a password of at least 10 characters');
     needProof('add', `Adding ${name} lets them sign in.`, () => {
-      const np = { id: 'p-' + token().slice(0, 6), name, username: user, admin: !!d['add-admin'], hasPassword: true, hasOidc: false, last: 'Never', budgets: [] }; PEOPLE.push(np);
+      const np = { id: 'p-' + token().slice(0, 6), name, username: user, admin: !!d['add-admin'], hasPassword: true, hasOidc: false, last: 'Never', used: 'Never', budgets: [] }; PEOPLE.push(np);
       ['add-name', 'add-admin', 'add-user'].forEach(k => delete d[k]); pick(np.id); S.focus = 'pr-' + np.id; toast(`${name} added. Tell them the password; they change it after signing in.`);
     });
   },
@@ -630,7 +630,7 @@ function runTest(issuer) {
 }
 function finishJoin(how) {
   const L = S.landing, p = P(L.id);
-  if (p) { p.invited = false; p.name = (L.name || p.name).trim(); p.username = (L.username || p.name.toLowerCase()).trim(); p.hasPassword = how === 'password'; p.hasOidc = how === 'sso'; p.last = 'Today, just now'; }
+  if (p) { p.invited = false; p.name = (L.name || p.name).trim(); p.username = (L.username || p.name.toLowerCase()).trim(); p.hasPassword = how === 'password'; p.hasOidc = how === 'sso'; p.last = 'Today, just now'; p.used = '5 Dec 2026'; }
   S.landing = { id: L.id, state: 'done', how, username: p ? p.username : L.username, name: p ? p.name : L.name };
   toast(how === 'sso' ? 'Went to ' + label() + ' and back: account created and connected' : 'Account created');
 }
