@@ -312,14 +312,14 @@ describe('the Income window', () => {
 
   it('says what a rename saved even when a refresh brings the new name before the answer lands', async () => {
     const real = trial().updateScheduledItem.bind(trial());
-    let qc: QueryClient | undefined;
+    const held: { qc?: QueryClient } = {};
     // The write's answer arrives only after a refresh has already shown the new name on screen.
     vi.spyOn(trial(), 'updateScheduledItem').mockImplementation(async (id, body) => {
       const answer = await real(id, body);
-      await qc!.refetchQueries();
+      await held.qc?.refetchQueries();
       return answer;
     });
-    qc = await income();
+    held.qc = await income();
     fireEvent.click(win().getByRole('button', { name: 'Edit Casual work' }));
     const name = editor('Casual work').getByLabelText('Who or what pays it');
     fireEvent.change(name, { target: { value: 'Shifts' } });
