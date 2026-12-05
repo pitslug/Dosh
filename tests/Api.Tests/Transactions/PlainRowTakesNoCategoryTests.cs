@@ -85,22 +85,34 @@ public class PlainRowTakesNoCategoryTests
         var root = Path.Combine(RepoRoot(), "src", "Api");
         string Read(params string[] parts) => File.ReadAllText(Path.Combine([root, .. parts]));
 
-        Assert.Contains("TransactionRules.PlainRowTakesNoCategory(", Read("Transactions", "TransactionShape.cs"));
-        Assert.Contains("TransactionRules.PlainRowTakesNoCategory(", Read("Import", "ImportPlanner.cs"));
-        Assert.Contains("TransactionRules.PlainRowTakesNoCategory(", Read("Accounts", "AccountAttention.cs"));
+        // Each place asks the rule by name, exactly as often as it judges a plain row, so swapping one call back to a bare
+        // comparison fails here.
+        static int Calls(string source) => Regex.Matches(source, @"TransactionRules\.PlainRowTakesNoCategory\(").Count;
+        Assert.Equal(1, Calls(Read("Transactions", "TransactionShape.cs")));
+        Assert.Equal(2, Calls(Read("Import", "ImportPlanner.cs")));
+        var attention = Read("Accounts", "AccountAttention.cs");
+        Assert.Equal(1, Calls(attention));
+        Assert.Contains("? !plainRowsTakeNone.Contains(t.AccountId)", attention);
         var rules = Read("Transactions", "TransactionRules.cs");
         var takesNoCategory = rules[rules.IndexOf("public static bool TakesNoCategory(", StringComparison.Ordinal)..];
         Assert.Contains("PlainRowTakesNoCategory(", takesNoCategory[..takesNoCategory.IndexOf(';')]);
 
-        // The old ways of saying it: a loan with no other account or transfer, or the register's flag asked about a plain row.
+        // The old ways of saying it: a loan with no other account or transfer (either way round, "is null" or "== null"),
+        // or the register's flag asked about a plain row (null or default, named or not).
+        const string Leg = @"(?:\w+\??\.)*\b(?:[oO]ther\w*|\w*[tT]ransfer\w*)\b";
+        const string IsNull = @"(?:\s+is\s+|\s*==\s*)null";
         var restated = new Regex(
-            @"AccountGroup\.Loan\s*&&\s*[\w.?]*(other|transfer)[\w.?]*\s+is\s+null|[\w.?]*(other|transfer)[\w.?]*\s+is\s+null\s*&&\s*[\w.?]+\s*==\s*AccountGroup\.Loan|TakesNoCategory\([^,()]+,\s*null\)",
-            RegexOptions.IgnoreCase);
+            $@"AccountGroup\.Loan\s*&&\s*{Leg}{IsNull}"
+            + $@"|{Leg}{IsNull}\s*&&\s*[\w.?]+(?:\s*==\s*|\s+is\s+)AccountGroup\.Loan\b"
+            + @"|TakesNoCategory\([^,()]+,\s*(?:\w+:\s*)?(?:null|default)\)");
+        const string OwnBody = "public static bool PlainRowTakesNoCategory(AccountGroup group) => group == AccountGroup.Loan;";
+        Assert.Contains(OwnBody, rules);
         foreach (var path in Directory.EnumerateFiles(root, "*.cs", SearchOption.AllDirectories))
         {
             if (path.Contains(Path.DirectorySeparatorChar + "Migrations" + Path.DirectorySeparatorChar)) continue;
-            if (Path.GetFileName(path) == "TransactionRules.cs") continue;
-            var match = restated.Match(File.ReadAllText(path));
+            var source = File.ReadAllText(path);
+            if (Path.GetFileName(path) == "TransactionRules.cs") source = source.Replace(OwnBody, "");
+            var match = restated.Match(source);
             Assert.False(match.Success, $"{Path.GetRelativePath(root, path)} restates the plain-row rule: {match.Value}");
         }
     }

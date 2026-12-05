@@ -59,9 +59,17 @@ public class AttentionNarrowingTests
         var groups = Enum.GetValues<AccountGroup>();
         Assert.Equal(groups.Order(), byGroup.Keys.Order());
 
-        // Plain rows on an account of every group but tracking (TransactionRules.PlainRowTakesNoCategory; ingest and imports
-        // never write a plain row on a tracking account, and the count never reads one): categorised or not, approved or
-        // waiting; income and splits, approved or waiting.
+        // Plain rows on an account of every group (TransactionRules.PlainRowTakesNoCategory). Ingest and imports never write
+        // a plain row on a tracking account, so there they are typed in by hand: categorised, cleared or not, and one whose
+        // category was then taken off while uncleared (the shape check asks a plain tracking row for one only to be cleared).
+        var trackingAccount = byGroup[AccountGroup.Tracking].First;
+        foreach (var cleared in new[] { false, true })
+            await api.CreateTransaction(new { accountId = trackingAccount, date = "2026-11-10", amountCents = -2500, payeeName = "Kind Broker", categoryId = food, cleared });
+        var uncategorisedTracking = await api.CreateTransaction(new { accountId = trackingAccount, date = "2026-11-11", amountCents = -2600, payeeName = "Kind Broker", categoryId = food });
+        await api.Ok(api.Patch($"/api/transactions/{uncategorisedTracking.GetProperty("id").GetGuid()}", new { categoryId = (Guid?)null }));
+        await host.WithDbAsync(async db => Assert.True(await db.Set<Transaction>().AnyAsync(t =>
+            t.AccountId == trackingAccount && t.TransferAccountId == null && t.CategoryId == null && !t.IsStartingBalance), "a plain uncategorised tracking row should be stored"));
+        // Elsewhere through an import: categorised or not, approved or waiting; income and splits, approved or waiting.
         foreach (var account in groups.Where(g => g != AccountGroup.Tracking).Select(g => byGroup[g].First))
         {
             foreach (var waiting in new[] { false, true })
