@@ -496,6 +496,26 @@ describe('Payees', () => {
     expect(update.mock.calls).toEqual([[p.id, { name: 'Evergas Rural' }], [p.id, { name: 'Evergas Rural Gas' }]]);
   });
 
+  it('says a press is waiting behind the rename on its way, and Done still closes the window', async () => {
+    const { update, release } = holdRename();
+    try {
+      open();
+      await loaded();
+      await pick('Evergas');
+      typeAndLeave('Evergas Rural');
+      expect(panel().queryByText('Waiting for the new name to be saved first.')).toBeNull();
+      fireEvent.change(panel().getByLabelText('Suggested category'), { target: { value: '' } });
+      expect(panel().getByText('Waiting for the new name to be saved first.')).toBeTruthy();
+      await act(async () => { release(); });
+      await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
+      expect(panel().queryByText('Waiting for the new name to be saved first.')).toBeNull();
+      // A rename that never answers holds nothing else: Done closes the window.
+      typeAndLeave('Evergas Rural Gas');
+      fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Payees' })).toBeNull());
+    } finally { release(); }
+  });
+
   it('a suggested category chosen while a left name box is saving is sent after it, not dropped', async () => {
     const { update, release } = holdRename();
     const p = await payee('Evergas');

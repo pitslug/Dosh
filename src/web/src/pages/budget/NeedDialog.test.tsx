@@ -779,6 +779,19 @@ describe('a loan’s repayment', () => {
     expect(within(warning as HTMLElement).getByRole('button', { name: 'Save anyway' })).toBeTruthy();
   });
 
+  it('clears an earlier refusal when Save anyway is pressed again', async () => {
+    await followsLoan();
+    const put = vi.spyOn(home(), 'setNeed').mockRejectedValueOnce(new ApiError(409, CLASH)).mockImplementation(() => new Promise(() => undefined));
+    await open(await category('homeloan'));
+    fireEvent.change(input('Amount'), { target: { value: '3000' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Save anyway' }));
+    expect(await screen.findByText(CLASH)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Save anyway' }));
+    expect(put).toHaveBeenCalledTimes(2);
+    expect(screen.queryByText(CLASH)).toBeNull();
+  });
+
   it('takes the warning and its Save anyway away when the form is edited', async () => {
     await followsLoan();
     await open(await category('homeloan'));

@@ -6,7 +6,7 @@ import { L } from '../labels';
 import { keys, useCategories, useInvalidatePayees } from '../queries';
 import { useToast } from '../ui/Toast';
 import { categoryOptions } from '../pages/account/categoryOptions';
-import { useSaveOnBlur } from './useSaveOnBlur';
+import { useSaveOnBlur, WAITING_TEXT } from './useSaveOnBlur';
 
 const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
 const txWords = (n: number) => (n === 1 ? '1 transaction' : `${n} transactions`);
@@ -392,6 +392,8 @@ function PayeePanel({ budget, p, payees, groups, names, initial, onGone, onRefus
             onBlur={() => rename(true)}
             style={{ font: '500 15px var(--body)', padding: '7px 9px', border: '1px solid var(--line)', borderRadius: 8, width: '100%' }} />
           <small>Saved when you press Enter or leave the box. The old name stays as an other name, so rows that arrive with it still come to this payee.</small>
+          {/* A press made while the rename is on its way waits for it: said, since a rename that never answers would hold it silently. */}
+          {nameBox.waiting('name') && <p className="quiet" role="status">{WAITING_TEXT}</p>}
         </div>
       </div>
 

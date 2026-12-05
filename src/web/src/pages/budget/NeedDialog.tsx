@@ -251,6 +251,9 @@ function NeedForm({ budgetId, category: c, read, onClose, onReread }: {
   /** Save anyway: sends the body the warning was drawn for, only while the form still sends it. */
   async function confirmWarning() {
     if (sending.current || checking.current || 'error' in body || warning?.body !== JSON.stringify(body)) return;
+    // A refusal of an earlier press, and its Read it again, go: this press gets its own answer.
+    setError('');
+    setStale(false);
     await send(body);
   }
 

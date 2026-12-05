@@ -11,7 +11,7 @@ import { GROUP_TEXT, HIDE_TEXT, L, MERGE_TEXT } from '../labels';
 import { keys, useBudget, useCategories, useInvalidateMerge, useInvalidatePlan } from '../queries';
 import { useHide } from '../pages/budget/useHide';
 import { useToast } from '../ui/Toast';
-import { useSaveOnBlur } from './useSaveOnBlur';
+import { useSaveOnBlur, WAITING_TEXT } from './useSaveOnBlur';
 import { MoveToBox } from './MoveToBox';
 import { MergeToBox } from './MergeToBox';
 import type { MergeTarget } from './mergeInto';
@@ -19,8 +19,11 @@ import { moveRequest, type Destination } from './moveTo';
 
 /** A refusal shown under the row or box it is about: a group or category id, or an add box's key. */
 interface Refusal { at: string; text: string }
-/** An open rename: what is typed, and `name`, what the server has (the name last saved from this box). */
-interface Rename { id: string; draft: string; group: boolean; name: string }
+/**
+ * An open rename: what is typed, and `name`, what the server has (the name last saved from this box). `edited`: typed in since
+ * the box opened or since its last save was sent, so a save's yes keeps it open only for a name typed after that save.
+ */
+interface Rename { id: string; draft: string; group: boolean; name: string; edited: boolean }
 /**
  * Name what is there (SPEC 4.9): asked in place of a refusal with the code `category_has_history`. `at` is where it shows
  * (the add box's key, or the moved row's id), `parentId` the category with the history (its name is read from the data on
@@ -175,20 +178,35 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
   // ---------- rename ----------
   /** The box for row `id`: the one open, or one moved off while its save was on its way. */
   const boxFor = (id: string): Rename | null => (renamingRef.current?.id === id ? renamingRef.current : parked.current.get(id) ?? null);
-  /** Closes row `id`'s box (open or moved off); with `focus`, the focus goes to its Rename button. */
+  /**
+   * Closes row `id`'s box (open or moved off). The focus goes to its Rename button with `focus` (Enter), or whenever the box
+   * being closed has it, so it is never left on nothing.
+   */
   const closeBox = (id: string, focus: boolean) => {
     parked.current.delete(id);
     if (renamingRef.current?.id !== id) return;
+    const hadFocus = document.activeElement?.id === 'cw-rename';
     renamingRef.current = null;
     setRenaming(null);
-    if (focus) focusLater(sel('rename', id));
+    if (focus || hadFocus) focusLater(sel('rename', id));
+  };
+  /** Changes row `id`'s box, open or moved off, in the ref at once and on screen. */
+  const changeBox = (id: string, change: (r: Rename) => Rename) => {
+    const moved = parked.current.get(id);
+    if (moved) parked.current.set(id, change(moved));
+    if (renamingRef.current?.id === id) {
+      renamingRef.current = change(renamingRef.current);
+      setRenaming((cur) => (cur?.id === id ? change(cur) : cur));
+    }
   };
   /**
    * Renames save on Enter or on leaving the box (`useSaveOnBlur`): nothing is sent when the name is unchanged (the box closes),
    * nor when the box is left still holding the name the server last refused (Enter sends it again). A leave while the rename is
    * on its way is sent once it is answered, with what the box then holds. The box closes as soon as the server says yes, before
-   * the categories are read again, unless it was changed meanwhile: then it stays, holding the newer name. A refusal shows
-   * under the row as soon as it is known; either way the budget's views refresh.
+   * the categories are read again, unless a newer name was typed in it after the save was sent: then it stays, holding that
+   * name. A box opened again before the answer (from data that still shows the old name) and not typed in takes the saved
+   * name, so leaving it never sends the old name back. A refusal shows under the row as soon as it is known; a box moved off
+   * keeps a newer name typed in it, which its queued leave then sends. Either way the budget's views refresh.
    */
   const renames = useSaveOnBlur<string>({
     pending: (id) => {
@@ -198,6 +216,8 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
     },
     write: (id, name) => {
       const r = boxFor(id) as Rename;
+      // Typing from here on is a newer name than the one sent.
+      changeBox(id, (x) => ({ ...x, edited: false }));
       setErr(null);
       setFound(null);
       return r.group ? b.updateCategoryGroup(id, { name }) : b.updateCategory(id, { name });
@@ -205,17 +225,18 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
     saved: (id, name, _answer, left) => {
       const r = boxFor(id);
       if (!r || tidy(r.draft) === name) closeBox(id, !left);
-      else if (parked.current.has(id)) parked.current.set(id, { ...r, name });
-      else {
-        renamingRef.current = { ...r, name };
-        setRenaming((cur) => (cur?.id === id ? { ...cur, name } : cur));
-      }
+      else if (r.edited) changeBox(id, (x) => ({ ...x, name }));
+      else if (parked.current.has(id)) parked.current.delete(id);
+      // Opened again before this answer, from data that still showed the old name: it now shows the saved one.
+      else changeBox(id, (x) => ({ ...x, name, draft: name }));
       toast(`Renamed to ${name}`);
       void invalidate(budgetId);
     },
-    refused: (id, _name, e) => {
-      // A box moved off has nowhere to keep what was typed: the refusal shows under its row.
-      parked.current.delete(id);
+    refused: (id, name, e) => {
+      // A box moved off still holding the refused name has nothing more to send; one holding a newer name keeps it for its
+      // queued leave. Either way the refusal shows under its row.
+      const moved = parked.current.get(id);
+      if (moved && tidy(moved.draft) === name) parked.current.delete(id);
       setErr({ at: id, text: errorText(e) });
       void invalidate(budgetId);
     },
@@ -232,7 +253,7 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
       void renames.leave(was.id);
     }
     renames.forget(id);
-    setRenaming({ id, draft: name, group, name });
+    setRenaming({ id, draft: name, group, name, edited: false });
     setErr(null);
     setConfirm(null);
     focusLater('#cw-rename', true);
@@ -257,11 +278,12 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
     return (
       <span className="mname">
         <input id="cw-rename" aria-label={label} value={r.draft} autoComplete="off" aria-invalid={bad || undefined} aria-describedby={bad ? 'cw-err' : undefined}
-          onChange={(e) => { const draft = e.target.value; setRenaming((cur) => (cur ? { ...cur, draft } : cur)); if (bad) setErr(null); }}
+          onChange={(e) => { const draft = e.target.value; setRenaming((cur) => (cur ? { ...cur, draft, edited: true } : cur)); if (bad) setErr(null); }}
           onKeyDown={renameKeys}
           // Leaving the box saves it, as Enter does; a box already saved or put back has gone.
           // A window closing by Escape saves nothing (`useSaveOnBlur` asks `useWindowClosing`).
           onBlur={() => { if (renamingRef.current?.id === r.id) void renames.leave(r.id); }} />
+        {renames.waiting(r.id) && <small role="status">{WAITING_TEXT}</small>}
       </span>
     );
   }

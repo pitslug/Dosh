@@ -1,5 +1,8 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useWindowClosing } from './BudgetWindows';
+
+/** Said by a box while a press waits behind its save on its way (a save that never answers would otherwise say nothing). */
+export const WAITING_TEXT = 'Waiting for the new name to be saved first.';
 
 /**
  * What a box would send now. `pending` returns null when there is nothing to send: the box is closed, or still holds what
@@ -30,6 +33,11 @@ export interface SaveOnBlur<K extends string> {
   after: (key: K, work: () => void) => void;
   /** Whether a save for `key` is on its way. */
   sending: (key: K) => boolean;
+  /**
+   * Whether a press is queued behind `key`'s save on its way (a leave, Enter or `after`): the box says so, since a save that
+   * never answers would otherwise hold it with no word. Drawn again whenever it changes.
+   */
+  waiting: (key: K) => boolean;
   /** Marks `value` as the name last refused for `key` (a refusal kept from before this box was drawn). */
   markRefused: (key: K, value: string) => void;
   /** Forgets the name last refused for `key`: its box is opened afresh. */
@@ -53,6 +61,9 @@ export function useSaveOnBlur<K extends string, A = unknown>(rules: SaveOnBlurRu
   rulesRef.current = rules;
   const slots = useRef(new Map<K, Slot>());
   const mounted = useRef(true);
+  // Draws again when what is queued changes, so `waiting` is current.
+  const [, setQueuedTick] = useState(0);
+  const redraw = () => { if (mounted.current) setQueuedTick((n) => n + 1); };
   useEffect(() => {
     mounted.current = true;
     const all = slots.current;
@@ -72,6 +83,7 @@ export function useSaveOnBlur<K extends string, A = unknown>(rules: SaveOnBlurRu
   const drain = (key: K) => {
     const s = slot(key);
     if (!mounted.current) { s.leaveQueued = false; s.work = null; return; }
+    if (s.leaveQueued || s.work) redraw();
     if (s.leaveQueued) {
       s.leaveQueued = false;
       void send(key, true);
@@ -89,6 +101,7 @@ export function useSaveOnBlur<K extends string, A = unknown>(rules: SaveOnBlurRu
     const r = rulesRef.current;
     if (s.sending) {
       s.leaveQueued = true;
+      redraw();
       return 'busy';
     }
     const value = r.pending(key);
@@ -107,7 +120,7 @@ export function useSaveOnBlur<K extends string, A = unknown>(rules: SaveOnBlurRu
       rulesRef.current.saved(key, value, answer.value, left);
     } else {
       s.refused = value;
-      s.work = null;
+      if (s.work) { s.work = null; redraw(); }
       rulesRef.current.refused(key, value, answer.error);
     }
     const outcome: SaveOutcome = answer.ok ? 'saved' : 'refused';
@@ -120,9 +133,10 @@ export function useSaveOnBlur<K extends string, A = unknown>(rules: SaveOnBlurRu
     leave: (key) => (closing() ? Promise.resolve<SaveOutcome>('nothing') : send(key, true)),
     after: (key, work) => {
       const s = slot(key);
-      if (s.sending) s.work = work; else work();
+      if (s.sending) { s.work = work; redraw(); } else work();
     },
     sending: (key) => slot(key).sending,
+    waiting: (key) => { const s = slot(key); return s.leaveQueued || s.work !== null; },
     markRefused: (key, value) => { slot(key).refused = value; },
     forget: (key) => { slot(key).refused = null; },
   };
