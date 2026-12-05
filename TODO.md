@@ -23,7 +23,6 @@ Open items found during the build that were not fixed in the slice that found th
 
 ## Left after the budget table became month only (owner, 3 December 2026)
 
-- **Fund by pay period** (idea, owner): someone paid weekly or fortnightly wants "how much do I put in from this pay". Not a table view and not a separate cadence setting: tie one funding button to the pays already set up in Income ("Fund until next pay"), which have real dates, so "which fortnight" is known. A 4-weekly cadence would need an anchor date of its own. Not built.
 
 
 

@@ -28,11 +28,12 @@ public sealed class AllocationLog(AppDbContext db, TimeProvider time, UndoJourna
         WriteAsync(journal.PendingAllocations(), e => e.CategoryId == from ? (AllocationChangeKind.MovedOut, to) : (AllocationChangeKind.MovedIn, from));
 
     /// <summary>
-    /// Fund underfunded from a category: each target's row is <see cref="AllocationChangeKind.FundedUnderfunded"/>, naming the
+    /// Fund underfunded or fund until next pay from a category: each target's row is <paramref name="kind"/>
+    /// (<see cref="AllocationChangeKind.FundedUnderfunded"/> or <see cref="AllocationChangeKind.FundedUntilPay"/>), naming the
     /// source, and the source's one row <see cref="AllocationChangeKind.FundedOthers"/>, naming no other category.
     /// </summary>
-    public Task WriteForFundFromAsync(Guid source) =>
-        WriteAsync(journal.PendingAllocations(), e => e.CategoryId == source ? (AllocationChangeKind.FundedOthers, null) : (AllocationChangeKind.FundedUnderfunded, source));
+    public Task WriteForFundFromAsync(Guid source, AllocationChangeKind kind = AllocationChangeKind.FundedUnderfunded) =>
+        WriteAsync(journal.PendingAllocations(), e => e.CategoryId == source ? (AllocationChangeKind.FundedOthers, null) : (kind, source));
 
     /// <summary>
     /// The allocations a category change moves with its spending (owner, 5 December 2026): each row is

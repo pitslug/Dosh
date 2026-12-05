@@ -161,6 +161,8 @@ export const UNDO_TEXT = {
   setTo: (category: string, money: string, month: string) => `${category} set to ${money} in ${month}`,
   /** Fund underfunded; `from` names the category the money came from (SPEC 4.6), none for Unallocated. */
   funded: (n: number, month: string, from?: string) => `funded ${n} ${n === 1 ? 'category' : 'categories'}${from ? ` from ${from}` : ''} in ${month}`,
+  /** Fund until next pay (SPEC 4.6), from the answer's count of categories it funded and the source, if any. */
+  fundedUntilPay: (n: number, from?: string) => `funded ${n} ${n === 1 ? 'category' : 'categories'}${from ? ` from ${from}` : ''} until next pay`,
   moved: (money: string, from: string, to: string, month: string) => `moved ${money} from ${from} to ${to} in ${month}`,
   /** Funding a period (the Now or Plan box): what it added, to which months. */
   fundedPeriod: (money: string, category: string, months: string) => `added ${money} to ${category} in ${months}`,
@@ -232,6 +234,9 @@ export const MOVES_TEXT = {
   funded: 'Funded',
   /** Fund underfunded from a category: the funded category's change, naming where the money came from. */
   fundedFrom: (name: string) => `Funded from ${name}`,
+  /** Fund until next pay (owner, 6 December 2026): from Unallocated, or naming the category the money came from. */
+  fundedUntilPay: 'Funded until next pay',
+  fundedUntilPayFrom: (name: string) => `Funded until next pay from ${name}`,
   /** Fund underfunded from a category: that category's own change. */
   fundedOthers: 'Used to fund underfunded categories',
   /** A hide's clear-out: the allocation set back to Unallocated when the category was hidden. */
@@ -380,6 +385,8 @@ export const PRIORITY_LINE = {
   important: 'Important: funded after critical categories.',
   flexible: 'Flexible: funded last when money is short.',
 } as const;
+/** Fund until next pay's link (owner, 6 December 2026): the accessible name is its label; this is only a description. */
+export const UNTIL_PAY_TOOLTIP = 'Funds every category through the day before the next pay, most critical first, from Unallocated or from a category’s spare money. Asks before taking Unallocated below zero.';
 export const FUND_TOOLTIP = 'Tops up underfunded categories, most critical first, from Unallocated or from a category’s spare money. Asks before taking Unallocated below zero.';
 
 /** Messages for the codes the server puts on /login?error= when single sign-on is refused (SPEC 4.1, 4.1d). */

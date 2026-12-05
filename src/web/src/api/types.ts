@@ -811,7 +811,27 @@ export interface BudgetMonth {
    * Fund underfunded over visible leaves (SPEC 4.6): the total underfunded, which `belowZero` would add, and what the
    * default press would add from Unallocated (the smaller of the month's and today's). The client works neither out.
    */
-  fund: { underfundedCents: Cents; fromUnallocatedCents: Cents };
+  fund: { underfundedCents: Cents; fromUnallocatedCents: Cents; untilPay: FundUntilPay | null };
+}
+
+/**
+ * Fund until next pay over visible leaves (owner, 6 December 2026; SPEC 2.3, 4.9): the soonest pay strictly after today, its
+ * date, the last day funded (the day before it), what funding every leaf through that day adds (`belowZero`) and what the
+ * default purse would add. Null unless the viewed month is today's and a pay is set up. The client works none of it out.
+ */
+export interface FundUntilPay { payName: string; payDate: IsoDate; throughDate: IsoDate; totalCents: Cents; fromUnallocatedCents: Cents }
+
+/** POST /budget/{month}/fund-until-pay (SPEC 4.6). `funded` and `leftShort` are per category, added up over the months; `parts` each month's add. */
+export interface FundUntilPayResult {
+  allocatedCents: Cents;
+  /** The last day funded: the day before the next pay. */
+  through: IsoDate;
+  funded: { categoryId: Id; amountCents: Cents }[];
+  leftShort: { categoryId: Id; amountCents: Cents }[];
+  parts: { categoryId: Id; month: IsoMonth; addCents: Cents }[];
+  month: BudgetMonth;
+  /** Null when nothing was added. */
+  undoStepId: Id | null;
 }
 
 // ---------- 4.9 The monthly buffer ----------
@@ -844,7 +864,7 @@ export interface FundPeriodRequest { categoryId: Id; scale: Scale; to: 'needed' 
 export interface FundPeriodResult { allocatedCents: Cents; parts: PeriodPart[]; month: BudgetMonth; undoStepId: Id | null }
 
 /** What made a change to a month's allocation (SPEC 4.6, "Changes this month"). */
-export type AllocationChangeKind = 'set' | 'movedOut' | 'movedIn' | 'fundedUnderfunded' | 'fundedPeriod' | 'undone' | 'redone' | 'fundedOthers' | 'returnedOnHide' | 'movedWithSpending';
+export type AllocationChangeKind = 'set' | 'movedOut' | 'movedIn' | 'fundedUnderfunded' | 'fundedPeriod' | 'undone' | 'redone' | 'fundedOthers' | 'returnedOnHide' | 'movedWithSpending' | 'fundedUntilPay';
 /**
  * One line of a category's moves list, newest first. A `fundedUnderfunded` change names the category the money came from
  * (null: Unallocated); `fundedOthers` is that category's own change, naming none. Every line carries the server's figures before and after and the

@@ -4,6 +4,7 @@ using Budgeting.Api.Accounts;
 using Budgeting.Api.Categories;
 using Budgeting.Api.Data;
 using Budgeting.Api.Infrastructure;
+using Budgeting.Api.Scheduled;
 using Budgeting.Api.Undo;
 using Budgeting.Engine;
 using Budgeting.Engine.Needs;
@@ -11,8 +12,8 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Budgeting.Api.Budget;
 
-/// <summary>The budget endpoints of SPEC 4.6: read a month, allocate, fund underfunded, runway.</summary>
-public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, CurrentBudget current, UndoJournal journal, AllocationLog log)
+/// <summary>The budget endpoints of SPEC 4.6: read a month, allocate, fund underfunded, fund until next pay, runway.</summary>
+public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, CurrentBudget current, UndoJournal journal, AllocationLog log, TimeProvider clock)
 {
     public async Task<BudgetMonthView> MonthAsync(YearMonth month, Scale scale, BudgetMode mode) =>
         BudgetMonthShaper.Shape(BudgetComputation.Run(await loader.LoadAsync(), month), scale, mode) with { BudgetId = current.Required };
@@ -309,6 +310,73 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
         return result;
     }
 
+    /// <summary>The refusal code of fund until next pay in any month but today's (SPEC 4.6).</summary>
+    public const string FundUntilPayNotThisMonth = "fund_until_pay_not_this_month";
+
+    /// <summary>The refusal code of fund until next pay with no pay within <see cref="BudgetComputation.UntilPayMaxMonths"/> (SPEC 4.6).</summary>
+    public const string FundUntilPayNoPay = "fund_until_pay_no_pay";
+
+    /// <summary>
+    /// Fund until next pay (owner, 6 December 2026; SPEC 2.3, 4.6): from today through the day before the soonest pay strictly
+    /// after today, adds to every visible leaf in every month the period reaches what Fund this week would add through that
+    /// date, in fund underfunded's order (priority, then display order; within a leaf its months earliest first), from a purse:
+    /// by default the lowest Unallocated from the viewed month through the last day's month, read before the write;
+    /// <c>belowZero</c> unlimited; <c>fromCategoryId</c> the category's spare, lowered in the viewed month only. Worked out
+    /// again from its own read inside the serialisable transaction, holding the allocation rows of every month it touches; one
+    /// save and one undo step. Only in today's month (409 with <see cref="FundUntilPayNotThisMonth"/>), and only with a next pay
+    /// whose period ends within <see cref="BudgetComputation.UntilPayMaxMonths"/> (409 with <see cref="FundUntilPayNoPay"/>).
+    /// With nothing to add it answers with nothing saved and no step. Refusals otherwise as fund underfunded's.
+    /// </summary>
+    /// <returns>The last day funded and the plan.</returns>
+    public async Task<(DateOnly Through, UnderfundedFunding.FundingPlan Plan)> FundUntilPayAsync(YearMonth month, FundUntilPayInput? input)
+    {
+        if (input is { FromCategoryId: not null, BelowZero: true })
+            throw ApiProblem.BadInput("Choose a category to fund from or below zero, not both.");
+        var result = await SerialisableAsync(() => FundUntilPayInTransactionAsync(month, input));
+        await journal.PruneAsync();
+        return result;
+    }
+
+    private async Task<(DateOnly Through, UnderfundedFunding.FundingPlan Plan)> FundUntilPayInTransactionAsync(YearMonth month, FundUntilPayInput? input)
+    {
+        var source = input?.FromCategoryId;
+        // The source is checked as a move's side first, so another budget's category answers as an unknown one in any month.
+        if (source is Guid checkedSource) await LeafForAllocationAsync(checkedSource);
+        if (month != YearMonth.From(clock.Today()))
+            throw ApiProblem.Conflict("Fund until next pay works only in this month. Go to this month to use it.", FundUntilPayNotThisMonth);
+        var computation = BudgetComputation.Run(await loader.LoadAsync(), month);
+        // No pay set up, or none whose period ends within UntilPayMaxMonths (SPEC 2.3): nothing to fund until.
+        if (computation.UntilPay is not { } period)
+            throw ApiProblem.Conflict($"There is no pay in the next {BudgetComputation.UntilPayMaxMonths} months to fund until. Set one up in Income first.", FundUntilPayNoPay);
+
+        var targets = UnderfundedFunding.UntilPayTargets(computation, source);
+        long? purse = source is Guid from ? UnderfundedFunding.FromCategory(computation, from)
+            : input?.BelowZero == true ? null
+            : UnderfundedFunding.FromUnallocatedUntilPay(computation);
+        var plan = UnderfundedFunding.Plan(targets, purse);
+        if (plan.FundedParts.Count == 0) return (period.Through, plan);
+
+        var changes = plan.FundedParts.Select(f => (f.CategoryId, f.Month, Change: f.AmountCents)).ToList();
+        // The source is lowered in the viewed month only (SPEC 4.6), by the whole total.
+        if (source is Guid taken) changes.Add((taken, month, -plan.TotalCents));
+        var ids = changes.Select(c => c.CategoryId).Distinct().ToList();
+        var months = changes.Select(c => c.Month.Key).Distinct().ToList();
+        // Every month the plan touches is loaded and held in the one transaction, not the viewed month's alone.
+        var rows = await db.Set<Allocation>().Where(a => months.Contains(a.Month) && ids.Contains(a.CategoryId)).ToListAsync();
+        foreach (var (id, changeMonth, change) in changes)
+        {
+            var row = rows.FirstOrDefault(a => a.CategoryId == id && a.Month == changeMonth.Key);
+            var amount = checked((row?.AmountCents ?? 0) + change);
+            if (amount > MaxMoveCents || amount < -MaxMoveCents) throw ApiProblem.BadInput(BeyondLargestAllocation);
+            Put(row, changeMonth, id, amount);
+        }
+        if (source is Guid named) await log.WriteForFundFromAsync(named, AllocationChangeKind.FundedUntilPay);
+        else await log.WriteForSaveAsync(AllocationChangeKind.FundedUntilPay);
+        await journal.RecordAsync(UndoKind.Allocation);
+        await db.SaveChangesAsync();
+        return (period.Through, plan);
+    }
+
     /// <summary>
     /// The allocations a category change moves with its spending (owner, 5 December 2026; SPEC 4.4 "Moving the allocations too"),
     /// added to a register write's unit of work. The writer runs its whole write through <see cref="InAllocationTransactionAsync"/>
@@ -433,7 +501,7 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
         var underfunded = view.Groups.SelectMany(g => g.Categories).SelectMany(c => c.Items.Count == 0 ? [c] : c.Items)
             .ToDictionary(c => c.Id, c => c.Figures.UnderfundedCents);
 
-        var targets = UnderfundedFunding.Targets(snapshot, underfunded, input?.CategoryIds?.ToHashSet(), source);
+        var targets = UnderfundedFunding.Targets(snapshot, month, underfunded, input?.CategoryIds?.ToHashSet(), source);
         long? purse = source is Guid from ? UnderfundedFunding.FromCategory(computation, from)
             : input?.BelowZero == true ? null
             : UnderfundedFunding.FromUnallocated(computation);

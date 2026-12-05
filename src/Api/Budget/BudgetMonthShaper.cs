@@ -95,13 +95,27 @@ public static class BudgetMonthShaper
         };
     }
 
-    /// <summary>The headline's Fund figures: every visible leaf funded in full, and what the default purse would add.</summary>
+    /// <summary>
+    /// The headline's Fund figures: every visible leaf funded in full, and what the default purse would add; and the same for
+    /// Fund until next pay, offered only in today's month with a pay set up (SPEC 4.9).
+    /// </summary>
     private static FundView Fund(BudgetComputation c, IReadOnlyDictionary<Guid, FiguresView> leafFigures)
     {
-        var targets = UnderfundedFunding.Targets(c.Snapshot, leafFigures.ToDictionary(f => f.Key, f => f.Value.UnderfundedCents), only: null);
+        var targets = UnderfundedFunding.Targets(c.Snapshot, c.Month, leafFigures.ToDictionary(f => f.Key, f => f.Value.UnderfundedCents), only: null);
+        FundUntilPayView? untilPay = null;
+        if (c.UntilPay is { } period)
+        {
+            var untilTargets = UnderfundedFunding.UntilPayTargets(c);
+            untilPay = new FundUntilPayView(period.PayName, period.PayDate, period.Through,
+                UnderfundedFunding.Plan(untilTargets, purseCents: null).TotalCents,
+                UnderfundedFunding.Plan(untilTargets, UnderfundedFunding.FromUnallocatedUntilPay(c)).TotalCents);
+        }
         return new FundView(
             UnderfundedFunding.Plan(targets, purseCents: null).TotalCents,
-            UnderfundedFunding.Plan(targets, UnderfundedFunding.FromUnallocated(c)).TotalCents);
+            UnderfundedFunding.Plan(targets, UnderfundedFunding.FromUnallocated(c)).TotalCents)
+        {
+            UntilPay = untilPay,
+        };
     }
 
     /// <summary>The monthly buffer for the viewed month (docs/SPEC.md 4.9), every figure from the engine.</summary>

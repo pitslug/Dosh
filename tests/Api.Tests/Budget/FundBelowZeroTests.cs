@@ -287,7 +287,10 @@ public class FundBelowZeroTests
     private static readonly Guid B = Guid.Parse("00000000-0000-0000-0000-00000000000b");
     private static readonly Guid C = Guid.Parse("00000000-0000-0000-0000-00000000000c");
 
-    private static readonly UnderfundedFunding.Target[] Three = [new(A, 20_000), new(B, 30_000), new(C, 10_000)];
+    private static readonly Budgeting.Engine.YearMonth M = new(2026, 12);
+    private static readonly Budgeting.Engine.YearMonth Next = new(2027, 1);
+
+    private static readonly UnderfundedFunding.Target[] Three = [new(A, M, 20_000), new(B, M, 30_000), new(C, M, 10_000)];
 
     [Fact]
     public void A_limited_purse_funds_in_order_and_the_last_one_partly()
@@ -304,7 +307,7 @@ public class FundBelowZeroTests
     {
         var plan = UnderfundedFunding.Plan(Three, purseCents: null);
 
-        Assert.Equal(Three.Select(t => new FundedCategory(t.CategoryId, t.UnderfundedCents)), plan.Funded);
+        Assert.Equal(Three.Select(t => new FundedCategory(t.CategoryId, t.Cents)), plan.Funded);
         Assert.Empty(plan.LeftShort);
         Assert.Equal(60_000, plan.TotalCents);
     }
@@ -315,16 +318,28 @@ public class FundBelowZeroTests
         var plan = UnderfundedFunding.Plan(Three, purseCents: 0);
 
         Assert.Empty(plan.Funded);
-        Assert.Equal(Three.Select(t => new FundedCategory(t.CategoryId, t.UnderfundedCents)), plan.LeftShort);
+        Assert.Equal(Three.Select(t => new FundedCategory(t.CategoryId, t.Cents)), plan.LeftShort);
         Assert.Equal(0, plan.TotalCents);
     }
 
     [Fact]
     public void Targets_with_nothing_underfunded_are_neither_funded_nor_short()
     {
-        var plan = UnderfundedFunding.Plan([new(A, 0), new(B, -500), new(C, 10_000)], purseCents: null);
+        var plan = UnderfundedFunding.Plan([new(A, M, 0), new(B, M, -500), new(C, M, 10_000)], purseCents: null);
 
         Assert.Equal([new FundedCategory(C, 10_000)], plan.Funded);
         Assert.Empty(plan.LeftShort);
+    }
+
+    [Fact]
+    public void A_target_in_several_months_is_funded_in_the_order_given_and_added_up_per_category()
+    {
+        // Fund until next pay's shape (SPEC 4.6): A in two months, then B; the purse runs out in A's second month.
+        var plan = UnderfundedFunding.Plan([new(A, M, 10_000), new(A, Next, 5_000), new(B, M, 2_000)], purseCents: 12_000);
+
+        Assert.Equal([new(A, M, 10_000), new UnderfundedFunding.FundedPart(A, Next, 2_000)], plan.FundedParts);
+        Assert.Equal([new(A, Next, 3_000), new UnderfundedFunding.FundedPart(B, M, 2_000)], plan.ShortParts);
+        Assert.Equal([new FundedCategory(A, 12_000)], plan.Funded);
+        Assert.Equal([new FundedCategory(A, 3_000), new FundedCategory(B, 2_000)], plan.LeftShort);
     }
 }

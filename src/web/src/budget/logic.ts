@@ -213,17 +213,20 @@ export function fundMessage(
   const n = r.funded.length;
   // Chosen from the whole answer, never a zero amount alone: nothing funded with nothing left short means there was
   // nothing to fund (another device funded it first), which is not Unallocated running out.
-  let text = r.allocatedCents
+  const text = r.allocatedCents
     ? `Allocated ${formatMoney(r.allocatedCents)} across ${n} ${n === 1 ? 'category' : 'categories'}${source ? ` from ${source}` : ''}.`
     : !r.leftShort.length ? 'Nothing was underfunded.'
     : source ? `Nothing spare in ${source} to give.` : 'Nothing left in Unallocated to give.';
-  if (r.leftShort.length) {
-    const named = r.leftShort.slice(0, 3).map((s) => `${nameOf(s.categoryId)} by ${formatMoney(s.amountCents)}`);
-    const more = r.leftShort.length - named.length;
-    const list = named.length > 1 ? `${named.slice(0, -1).join(', ')} and ${named[named.length - 1] ?? ''}` : named[0] ?? '';
-    text += ` Still short: ${list}${more ? `, and ${more} more` : ''}.`;
-  }
-  return text;
+  return text + stillShortText(r.leftShort, nameOf);
+}
+
+/** " Still short: A by $x, B by $y and C by $z, and n more." for a funding answer's `leftShort`; empty when nothing is. */
+export function stillShortText(leftShort: { categoryId: string; amountCents: Cents }[], nameOf: (id: string) => string): string {
+  if (!leftShort.length) return '';
+  const named = leftShort.slice(0, 3).map((s) => `${nameOf(s.categoryId)} by ${formatMoney(s.amountCents)}`);
+  const more = leftShort.length - named.length;
+  const list = named.length > 1 ? `${named.slice(0, -1).join(', ')} and ${named[named.length - 1] ?? ''}` : named[0] ?? '';
+  return ` Still short: ${list}${more ? `, and ${more} more` : ''}.`;
 }
 
 /** Uncategorised spending as a positive amount waiting for a category. The server reports the bucket's balance, negative when spent. */

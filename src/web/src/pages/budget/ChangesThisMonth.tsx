@@ -29,6 +29,7 @@ function moveWords(line: MoveLine): string {
     case 'returnedOnHide': return MOVES_TEXT.returnedOnHide;
     case 'movedWithSpending': return MOVES_TEXT.movedWithSpending(line.otherCategoryId === null ? null : line.otherCategoryName ?? MOVES_TEXT.deleted);
     case 'fundedPeriod': return MOVES_TEXT.funded;
+    case 'fundedUntilPay': return line.otherCategoryId === null ? MOVES_TEXT.fundedUntilPay : MOVES_TEXT.fundedUntilPayFrom(line.otherCategoryName ?? MOVES_TEXT.deleted);
     case 'undone': return MOVES_TEXT.undone;
     case 'redone': return MOVES_TEXT.redone;
     default: return '';
