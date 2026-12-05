@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { loanChanged, openingCents } from './accountForm';
+import { loanChanged, loanTermsBody, openingCents, type LoanFields } from './accountForm';
 
 describe('openingCents', () => {
   it('records what a card owes as negative, unless the card is in credit', () => {
@@ -18,8 +18,43 @@ describe('openingCents', () => {
 });
 
 describe('loanChanged', () => {
-  const terms = { rate: '', rateFrom: '', repay: '3200.00', every: 'monthly', nextDue: '2026-12-21', offset: '' };
+  const terms: LoanFields = { rate: '', rateFrom: '', repay: '3200.00', every: 'monthly', nextDue: '2026-12-21', offset: '' };
   it('is false when only other fields, such as the name, changed', () =>
     expect(loanChanged({ ...terms, name: 'Home loan' } as typeof terms, { ...terms, name: 'Mortgage' } as typeof terms)).toBe(false));
   it('is true when any loan term changed', () => expect(loanChanged(terms, { ...terms, rate: '5.50' })).toBe(true));
+});
+
+describe('loanTermsBody', () => {
+  const shown: LoanFields = { rate: '5.50', rateFrom: '', repay: '3200.00', every: 'monthly', nextDue: '2026-12-21', offset: '' };
+
+  it('sends nothing when no loan term was touched', () => expect(loanTermsBody(shown, shown, true)).toBeNull());
+
+  it('leaves the next repayment out when the owner did not edit it, so the repayment need keeps its schedule', () => {
+    const body = loanTermsBody(shown, { ...shown, repay: '3300.00' }, true);
+    expect(body).toEqual({ rateBasisPoints: 550, repaymentCents: 330000, frequency: 'monthly', offsetAccountId: null });
+    expect(body).not.toHaveProperty('nextDue');
+  });
+
+  it('leaves it out when only how often changed', () =>
+    expect(loanTermsBody(shown, { ...shown, every: 'fortnightly' }, true)).not.toHaveProperty('nextDue'));
+
+  it('sends the next repayment the owner typed', () =>
+    expect(loanTermsBody(shown, { ...shown, nextDue: '2026-12-28' }, true)).toMatchObject({ nextDue: '2026-12-28' }));
+
+  it('refuses an emptied next repayment', () => expect(loanTermsBody(shown, { ...shown, nextDue: '' }, true)).toBe('invalid'));
+
+  it('needs and sends the next repayment with a loan’s first terms', () => {
+    const blank: LoanFields = { ...shown, rate: '', repay: '', nextDue: '' };
+    expect(loanTermsBody(blank, { ...shown, nextDue: '' }, false)).toBe('invalid');
+    expect(loanTermsBody(blank, shown, false)).toMatchObject({ nextDue: '2026-12-21', repaymentCents: 320000 });
+  });
+
+  it('saves a loan that has no repayment date (no need by a date) without asking for one', () =>
+    expect(loanTermsBody({ ...shown, nextDue: '' }, { ...shown, nextDue: '', repay: '3300.00' }, true))
+      .toEqual({ rateBasisPoints: 550, repaymentCents: 330000, frequency: 'monthly', offsetAccountId: null }));
+
+  it('refuses a rate or repayment it cannot read', () => {
+    expect(loanTermsBody(shown, { ...shown, rate: 'abc' }, true)).toBe('invalid');
+    expect(loanTermsBody(shown, { ...shown, repay: '0' }, true)).toBe('invalid');
+  });
 });

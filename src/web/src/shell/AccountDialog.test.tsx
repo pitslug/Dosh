@@ -1,0 +1,89 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { Account, LoanTerms, UpdateAccountRequest } from '../api/types';
+
+// The account window sends a loan's next repayment only when the owner edits it: the repayment need is the only holder
+// of the schedule (SPEC 4.8). The accounts come from the server; the write is captured.
+const served = vi.hoisted(() => ({ accounts: [] as Account[], sent: [] as UpdateAccountRequest[] }));
+vi.mock('../queries', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../queries')>()),
+  useAccounts: () => ({ data: served.accounts }),
+}));
+vi.mock('../api', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../api')>();
+  return {
+    ...real,
+    api: {
+      ...real.api,
+      forBudget: () => ({
+        updateAccount: (_id: string, body: UpdateAccountRequest) => {
+          served.sent.push(body);
+          return Promise.resolve(served.accounts[0]);
+        },
+      }),
+    },
+  };
+});
+
+const { AccountDialog } = await import('./AccountDialog');
+const { BudgetScope } = await import('../budgets/scope');
+
+const loanAccount = (loan: LoanTerms): Account => ({
+  id: 'loan1', budgetId: 'b1', name: 'Home loan', group: 'loan', trackingKind: null, balanceCents: -100000, clearedBalanceCents: -100000,
+  isClosed: false, hasTransactions: true, attentionCount: 0, paymentCategoryId: 'cat1', lastReconciledAt: null, loan,
+});
+const terms = (nextDue: string | null): LoanTerms =>
+  ({ rateBasisPoints: 550, repaymentCents: 320000, frequency: 'monthly', nextDue, offsetAccountId: null });
+
+function open(account: Account) {
+  served.accounts = [account];
+  served.sent = [];
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 0 } } })}>
+      <MemoryRouter>
+        <BudgetScope.Provider value="b1">
+          <AccountDialog target={{ mode: 'edit', id: account.id }} onClose={() => {}} />
+        </BudgetScope.Provider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+const box = (label: string) => screen.getByLabelText(label) as HTMLInputElement;
+
+afterEach(cleanup);
+
+describe('the account window’s next repayment', () => {
+  it('is left out of a save that did not touch it', async () => {
+    open(loanAccount(terms('2026-12-21')));
+    fireEvent.change(box('Repayment'), { target: { value: '3300.00' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(served.sent).toHaveLength(1));
+    expect(served.sent[0]?.loan).toEqual({ rateBasisPoints: 550, repaymentCents: 330000, frequency: 'monthly', offsetAccountId: null });
+  });
+
+  it('is sent when the owner moves it', async () => {
+    open(loanAccount(terms('2026-12-21')));
+    fireEvent.change(box('Next repayment'), { target: { value: '2026-12-28' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(served.sent).toHaveLength(1));
+    expect(served.sent[0]?.loan).toMatchObject({ nextDue: '2026-12-28' });
+  });
+
+  it('saves a loan reporting no next repayment without asking for one, and takes one the owner types', async () => {
+    open(loanAccount(terms(null)));
+    expect(box('Next repayment').readOnly).toBe(false);
+    fireEvent.change(box('Repayment'), { target: { value: '3300.00' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(served.sent).toHaveLength(1));
+    expect(served.sent[0]?.loan).not.toHaveProperty('nextDue');
+    cleanup();
+
+    open(loanAccount(terms(null)));
+    fireEvent.change(box('Next repayment'), { target: { value: '2027-01-05' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(served.sent).toHaveLength(1));
+    expect(served.sent[0]?.loan).toMatchObject({ nextDue: '2027-01-05' });
+  });
+});

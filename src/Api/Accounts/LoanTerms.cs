@@ -14,7 +14,14 @@ public sealed class LoanTerms : IBudgetOwned
     public Guid AccountId { get; set; }
     public long RepaymentCents { get; set; }
     public LoanFrequency Frequency { get; set; }
-    public DateOnly NextDue { get; set; }
+
+    /// <summary>
+    /// The loan's next repayment while its payment category shows no need by a date (a weekly, fortnightly or monthly need,
+    /// none, one that cannot be read, or a loan still waiting for <c>LoanRepaymentBackfill</c>). One holder at a time
+    /// (docs/SPEC.md 4.8): null whenever a need by a date is shown, which then holds the date. Written only by
+    /// <c>LoanRepaymentBill.SyncAsync</c> (a date the owner sends) and <c>OneNeed.KeepOneLoanDate</c> (the hand-over).
+    /// </summary>
+    public DateOnly? OwnNextDue { get; set; }
 
     /// <summary>A cash account whose balance offsets the loan for interest.</summary>
     public Guid? OffsetAccountId { get; set; }

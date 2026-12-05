@@ -77,10 +77,10 @@ public static class AccountCreation
             var rate = loan.RateBasisPoints ?? throw ApiProblem.BadInput("loan.rateBasisPoints is required.");
             if (rate < 0) throw ApiProblem.BadInput("A loan rate cannot be negative.");
             var terms = new LoanTerms { AccountId = account.Id };
-            await ApplyLoanTermsAsync(db, account, terms, loan);
+            var nextDue = await ApplyLoanTermsAsync(db, account, terms, loan, firstTerms: true);
             db.Add(terms);
             db.Add(new LoanRate { AccountId = account.Id, FromDate = spec.AsAt!.Value, RateBasisPoints = rate });
-            await LoanRepaymentBill.SyncAsync(db, account, before: null, terms, today);
+            await LoanRepaymentBill.SyncAsync(db, account, before: null, terms, nextDue, today);
         }
 
         return account;
@@ -103,12 +103,18 @@ public static class AccountCreation
         await PaymentCategories.HideOnCloseAsync(db, account, money);
     }
 
-    internal static async Task ApplyLoanTermsAsync(AppDbContext db, Account account, LoanTerms terms, LoanInput loan)
+    /// <summary>
+    /// Writes the terms (rate history aside) and answers the next-due date sent, range-checked, or null when none was sent.
+    /// The terms hold no date: the date only builds or moves the repayment need (<see cref="LoanRepaymentBill.SyncAsync"/>).
+    /// A loan's first terms need one (<paramref name="firstTerms"/>); later it is sent only to move the next repayment.
+    /// </summary>
+    internal static async Task<DateOnly?> ApplyLoanTermsAsync(AppDbContext db, Account account, LoanTerms terms, LoanInput loan, bool firstTerms)
     {
         terms.RepaymentCents = loan.RepaymentCents ?? throw ApiProblem.BadInput("loan.repaymentCents is required.");
         if (terms.RepaymentCents < 0) throw ApiProblem.BadInput("A repayment cannot be negative.");
         terms.Frequency = loan.Frequency ?? throw ApiProblem.BadInput("loan.frequency is required: weekly, fortnightly or monthly.");
-        terms.NextDue = DateBounds.Check(loan.NextDue ?? throw ApiProblem.BadInput("loan.nextDue is required."), "loan.nextDue");
+        if (firstTerms && loan.NextDue is null) throw ApiProblem.BadInput("loan.nextDue is required.");
+        DateOnly? nextDue = loan.NextDue is DateOnly given ? DateBounds.Check(given, "loan.nextDue") : null;
         if (loan.OffsetAccountId is Guid offsetId)
         {
             var offset = await db.Set<Account>().FindAsync(offsetId) ?? throw ApiProblem.BadInput($"There is no account with id {offsetId}.");
@@ -116,6 +122,7 @@ public static class AccountCreation
                 throw ApiProblem.BadInput($"{offset.Name} cannot offset this loan; an offset must be a cash account.");
         }
         terms.OffsetAccountId = loan.OffsetAccountId;
+        return nextDue;
     }
 
     internal static TrackingKind? RequireTrackingKind(AccountGroup group, TrackingKind? kind) => group switch

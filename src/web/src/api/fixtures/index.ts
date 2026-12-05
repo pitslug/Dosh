@@ -6,7 +6,7 @@ import { ApiError, BUDGET_NOT_FOUND, type Api, type BudgetApi } from '../api';
 import type {
   Account, AuthConfig, Budget, FreshSignIn, SignInSettings, SignInSettingsUpdate, BudgetBill, BudgetCategory, BudgetGroup, BudgetMonth, CategoryGroup, CategoryItem, CategorySummary, Figures, Funding, Mode,
   BudgetBuffer, BufferNotInEffect, ComingUpEntry, Need, Payee, PayeeDetail, PayeeOtherName, UsedCategory, Priority, ProblemDetails, Runway, Scale, Schedule, ScheduledItem, Transaction, UndoResult, UpdateTransactionRequest, UserSummary, Valuation, Invite, Me, Weekday,
-  AllAccountsList, AllAccountsQuery, BulkFilter, BulkResult, AllocationChangeKind, MoveLine, LoanFrequency, LoanTerms, TransactionState, HideResult,
+  AllAccountsList, AllAccountsQuery, BulkFilter, BulkResult, AllocationChangeKind, MoveLine, LoanFrequency, LoanTermsRequest, TransactionState, HideResult,
   HideGroupResult, MergeView,
 } from '../types';
 import { fixtureYnabImport } from './ynabImport';
@@ -17,7 +17,7 @@ import { addDays, countWeekday, parseIso, shortDate, startOfWeek, toIso } from '
 import { formatMoney } from '../../money';
 import {
   emptySeed, FIXTURE_FUNDED_WEEKS, FIXTURE_MONTH, FIXTURE_TODAY, FIXTURE_WEEKS_IN_MONTH, householdSeed, trialSeed,
-  type BudgetSeed, type SeedAccount, type SeedCategory, type SeedGroup, type SeedLeaf, type SeedTransaction,
+  type BudgetSeed, type SeedAccount, type SeedCategory, type SeedGroup, type SeedLeaf, type SeedLoan, type SeedTransaction,
 } from './seed';
 
 /** Integer division rounded half away from zero. */
@@ -150,6 +150,11 @@ export interface FixtureOptions {
     /** The category or income an import stored on the first leg (the cash side), as a loan payment from before 4 December 2026 may hold. */
     categoryId?: string | null; isIncome?: boolean;
   }[];
+  /**
+   * Tests only: given a reader of the date a loan's terms hold (`LoanTerms.OwnNextDue`) for each budget made, so a test can
+   * check the one-holder rule (`keepOneLoanDate`), which no read shows while a need by a date holds the date.
+   */
+  peekLoanDates?: (budgetId: string, read: (accountId: string) => string | null | undefined) => void;
   /**
    * Tests only: rows already in a category's moves list (SPEC 4.6, "Changes this month"), oldest first, each a set from
    * `before` to `after`, so a test of the list's cap need not make hundreds of writes.
@@ -492,8 +497,9 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         // Like the server: rows waiting for approval or a category, none on a tracking account.
         attentionCount: rows.filter(countsForAttention).length,
         paymentCategoryId: a.paymentCategoryId, lastReconciledAt: a.lastReconciledAt,
-        // Like AccountService: while the loan's repayment need is active, its next due date is the loan's; otherwise the stored one.
-        loan: a.loan && { ...a.loan, nextDue: activeRepaymentDue(a.paymentCategoryId) ?? a.loan.nextDue },
+        // Like AccountService: one holder at a time, the shown need by a date (its own next date, on or off), else the terms.
+        loan: a.loan && { rateBasisPoints: a.loan.rateBasisPoints, repaymentCents: a.loan.repaymentCents, frequency: a.loan.frequency,
+          offsetAccountId: a.loan.offsetAccountId, nextDue: loanNextDue(a.paymentCategoryId, a.loan) },
       };
     };
     const txView = (stored: SeedTransaction): Omit<Transaction, 'runningBalanceCents'> => {
@@ -1656,6 +1662,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       id: newId('t'), accountId, date, amountCents, payeeId: null, payeeName: null, categoryId: null, categoryName: null, memo: '', state: 'uncleared',
       needsApproval: false, isIncome: false, isStartingBalance: false, transferAccountId: null, splits: [],
     });
+    options.peekLoanDates?.(budgetId, (accountId) => accounts.find((a) => a.id === accountId)?.loan?.ownNextDue);
     // Transfers an import brought across with no category (FixtureOptions.importedTransfers): both legs, as one pair.
     for (const t of options.importedTransfers ?? []) {
       if (t.budgetId !== budgetId) continue;
@@ -1858,14 +1865,45 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     // ---------- a loan's repayment need (LoanRepaymentBill) ----------
     const repaymentOf = (categoryId: string | null) =>
       categoryId ? scheduled.find((s) => s.kind === 'bill' && s.categoryId === categoryId) : undefined;
-    const activeRepaymentDue = (categoryId: string | null) => {
-      const bill = repaymentOf(categoryId);
-      return bill?.isActive ? bill.nextDue : null;
+    /** The need by a date the category shows (a weekly, fortnightly or monthly need wins, as OneNeed.ShownByCategory). */
+    const shownRepaymentOf = (categoryId: string | null) => {
+      const leaf = categoryId ? leafById(categoryId) : undefined;
+      return leaf?.need && leaf.need.kind !== 'bill' ? undefined : repaymentOf(categoryId);
     };
-    /** The schedule the terms give: monthly on the next-due date's day, or every one or two weeks from it. */
-    const loanSchedule = (t: LoanTerms): Schedule => t.frequency === 'monthly'
-      ? { pattern: 'monthlyOnDay', anchor: null, everyN: 1, dayOfMonth: Number(t.nextDue.slice(8, 10)), secondDayOfMonth: null, nth: null, weekday: null, offsetDays: 0, weekendRule: 'none' }
-      : { pattern: 'everyNWeeks', anchor: t.nextDue, everyN: t.frequency === 'weekly' ? 1 : 2, dayOfMonth: null, secondDayOfMonth: null, nth: null, weekday: null, offsetDays: 0, weekendRule: 'none' };
+    /** As LoanRepaymentBill.NextDueOf: the need's first date on or after today and its start, on or off; null when none is left. */
+    const nextDateOf = (bill: ScheduledItem) => datesFrom(bill, FIXTURE_TODAY, 1)[0] ?? null;
+    /** The loan's next repayment (AccountService): the shown need by a date's next date, else the date on the terms. */
+    const loanNextDue = (categoryId: string | null, loan: SeedLoan) => {
+      const bill = shownRepaymentOf(categoryId);
+      return bill ? nextDateOf(bill) : loan.ownNextDue;
+    };
+    /** As OneNeed.KeepOneLoanDate: a shown need by a date holds the date; one no longer shown hands its next date to the terms. */
+    const keepOneLoanDate = (loan: SeedLoan, shownAfter: boolean, shownBefore: ScheduledItem | undefined) => {
+      if (shownAfter) loan.ownNextDue = null;
+      else if (shownBefore) loan.ownNextDue = nextDateOf(shownBefore);
+    };
+    /**
+     * As OneNeed.HoldLoanDateAsync and SettleAsync: what each category shows before a write (a copy, since writes change the
+     * stored item in place), and the returned settle, run after the write, hands the loan's date over.
+     */
+    const holdLoanDate = (...ids: (string | null | undefined)[]) => {
+      const before = new Map<string, ScheduledItem | undefined>();
+      for (const id of ids) {
+        if (!id || before.has(id)) continue;
+        const shown = shownRepaymentOf(id);
+        before.set(id, shown && { ...shown, schedule: { ...shown.schedule } });
+      }
+      return () => {
+        for (const [id, shown] of before) {
+          const loan = accounts.find((x) => x.paymentCategoryId === id && x.group === 'loan')?.loan;
+          if (loan) keepOneLoanDate(loan, !!shownRepaymentOf(id), shown);
+        }
+      };
+    };
+    /** The schedule the terms give: monthly on the start date's day, or every one or two weeks from it. */
+    const loanSchedule = (frequency: LoanFrequency, start: string): Schedule => frequency === 'monthly'
+      ? { pattern: 'monthlyOnDay', anchor: null, everyN: 1, dayOfMonth: Number(start.slice(8, 10)), secondDayOfMonth: null, nth: null, weekday: null, offsetDays: 0, weekendRule: 'none' }
+      : { pattern: 'everyNWeeks', anchor: start, everyN: frequency === 'weekly' ? 1 : 2, dayOfMonth: null, secondDayOfMonth: null, nth: null, weekday: null, offsetDays: 0, weekendRule: 'none' };
     /** True while the need still has the plain schedule of the frequency, counted so its start date is one of its dates. */
     const isPlainScheduleOf = (bill: ScheduledItem, frequency: LoanFrequency) => {
       const s = bill.schedule;
@@ -1879,13 +1917,10 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       if (bill.startDate >= FIXTURE_TODAY) return;
       bill.startDate = datesFrom(bill, FIXTURE_TODAY, 1)[0] ?? bill.startDate;
     };
-    /** The terms' schedule from their next-due date; rolled forward, it starts at its first date from today and the stored date follows. */
-    const applyLoanSchedule = (bill: ScheduledItem, terms: LoanTerms, rollForward: boolean) => {
-      bill.startDate = terms.nextDue;
-      bill.schedule = loanSchedule(terms);
-      if (!rollForward) return;
-      startNoEarlierThanToday(bill);
-      terms.nextDue = bill.startDate;
+    /** The terms' schedule from a start date (the fixtures have no backfill, so nothing is rolled forward). */
+    const applyLoanSchedule = (bill: ScheduledItem, frequency: LoanFrequency, start: string) => {
+      bill.startDate = start;
+      bill.schedule = loanSchedule(frequency, start);
     };
     /**
      * The need's next due date and the viewed month's Needed. The date is its first on or after today and its start, through
@@ -1900,39 +1935,49 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       else if (bill.mode !== 'setAside') leaf.monthNeed = bill.amountCents * occurrences(bill).filter((d) => toIso(d).startsWith(FIXTURE_MONTH)).length;
     };
     /**
-     * As LoanRepaymentBill.SyncAsync: no need creates one from the terms; a weekly, fortnightly or monthly need the
-     * owner gave wins and nothing is done; an existing need's schedule follows only while it is still the plain schedule
-     * of the old frequency and the terms really changed, and its amount only while it still equals the old repayment
-     * (not when the frequency changed under a schedule that stayed put). With no active need, an unchanged stored
-     * next-due date is stale, so a schedule built from it starts from today.
+     * As LoanRepaymentBill.SyncAsync: the need is the only holder of the loan's schedule, and `nextDue` is a date sent
+     * with this write (a loan's first terms, or the owner moving the next repayment). No need creates one from the terms
+     * and that date; a weekly, fortnightly or monthly need the owner gave wins and nothing is done; an existing need's
+     * schedule follows only while it is still the plain schedule of the old frequency and the terms really changed (a new
+     * frequency, or a date that is not one of its own), repeating from the date sent or else the date the account reports;
+     * its amount follows only while it still equals the old repayment (not when the frequency changed under a schedule
+     * that stayed put). With no need by a date shown, the terms hold the date, so a date sent is stored on them.
      */
-    const syncRepayment = (a: SeedAccount, before: LoanTerms | null, now: LoanTerms) => {
-      if (!a.paymentCategoryId) return;
+    const syncRepayment = (a: SeedAccount, before: SeedLoan | null, now: SeedLoan, nextDue: string | undefined) => {
+      const holdOnTerms = () => { if (nextDue) now.ownNextDue = nextDue; };
+      if (!a.paymentCategoryId) return holdOnTerms();
       const leaf = leafById(a.paymentCategoryId);
-      if (leaf?.need && leaf.need.kind !== 'bill') return;
+      if (leaf?.need && leaf.need.kind !== 'bill') return holdOnTerms();
       const bill = repaymentOf(a.paymentCategoryId);
       if (!bill) {
         // Made only with the loan's first terms: a loan with terms and no need had it deleted, and that sticks (owner,
         // 3 December 2026).
-        if (before) return;
+        if (before || !nextDue) return holdOnTerms();
         const created: ScheduledItem = {
           // Stored under the account's name only because the field needs a value: a need by a date is named after its category.
           id: newId('si'), budgetId, kind: 'bill', name: a.name, amountCents: now.repaymentCents, categoryId: a.paymentCategoryId,
-          startDate: now.nextDue, schedule: loanSchedule(now), isActive: !a.isClosed, mode: 'topUp', nextDue: null,
+          startDate: nextDue, schedule: loanSchedule(now.frequency, nextDue), isActive: !a.isClosed, mode: 'topUp', nextDue: null,
         };
-        applyLoanSchedule(created, now, false);
         scheduled.push(created);
         settleRepayment(created);
+        keepOneLoanDate(now, true, undefined);
         return;
       }
+      keepOneLoanDate(now, true, undefined);
       if (!before) return;
-      const stale = before.nextDue === now.nextDue && !bill.isActive;
-      const sameSchedule = now.frequency === before.frequency && (now.nextDue === before.nextDue || isOccurrence(bill, now.nextDue));
+      const sameSchedule = now.frequency === before.frequency && (!nextDue || isOccurrence(bill, nextDue));
       const scheduleFollows = !sameSchedule && isPlainScheduleOf(bill, before.frequency);
       if (bill.amountCents === before.repaymentCents && (scheduleFollows || now.frequency === before.frequency)) bill.amountCents = now.repaymentCents;
-      if (scheduleFollows) applyLoanSchedule(bill, now, stale);
+      if (scheduleFollows) {
+        const from = nextDue ?? nextDateOf(bill);
+        applyLoanSchedule(bill, now.frequency, from ?? bill.startDate);
+        if (!from) startNoEarlierThanToday(bill);
+      }
       settleRepayment(bill);
     };
+    /** The stored terms from a request, keeping the date the terms hold (syncRepayment decides where a sent date goes). */
+    const loanFrom = (t: LoanTermsRequest, ownNextDue: string | null): SeedLoan =>
+      ({ rateBasisPoints: t.rateBasisPoints, repaymentCents: t.repaymentCents, frequency: t.frequency, offsetAccountId: t.offsetAccountId, ownNextDue });
     /** A card's or loan's payment category kind, as PaymentCategories.KindFor; none for cash or tracking. */
     const paymentKindFor = (group: string) => (group === 'credit' ? 'cardPayment' : group === 'loan' ? 'loanPayment' : null);
     /** As PaymentCategories.CreateForAsync: the account's payment category, under its name, in the debt group. */
@@ -1968,18 +2013,20 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         // As AccountService: a card's or loan's name is its payment category's, held to one name, one category (owner,
         // 3 December 2026).
         if (paymentKindFor(body.group)) refuseUsedName(body.name);
+        // As AccountCreation.ApplyLoanTermsAsync: a loan's first terms need the date its repayment need starts from.
+        if (body.loan && !body.loan.nextDue) throw new ApiError(400, 'loan.nextDue is required.');
         const id = newId('acct');
         const paymentCategoryId = paymentKindFor(body.group) ? addPaymentCategory(body.name, body.group) : null;
         accounts.push({
           id, name: body.name, group: body.group, trackingKind: body.trackingKind ?? null, isClosed: false, paymentCategoryId,
-          lastReconciledAt: null, loan: body.loan ? { ...body.loan } : null,
+          lastReconciledAt: null, loan: body.loan ? loanFrom(body.loan, null) : null,
         });
         if (body.group === 'loan' && paymentCategoryId) {
           // As CategoryRules: a loan's payment category starts Critical.
           priorities.set(paymentCategoryId, 'critical');
           // As LoanRepaymentBill.SyncAsync for a new loan.
           const a = seedAccount(id);
-          if (a.loan) syncRepayment(a, null, a.loan);
+          if (a.loan) syncRepayment(a, null, a.loan, body.loan?.nextDue);
         }
         if (body.group === 'tracking') valuations.push({ id: newId('v'), accountId: id, date: body.asAt, amountCents: body.openingCents });
         else if (body.openingCents !== 0) {
@@ -2001,6 +2048,10 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           if (group === 'loan' && !body.loan) throw new ApiError(400, 'A loan needs its terms: rateBasisPoints, repaymentCents, frequency and nextDue.');
         }
         if (body.loan && group !== 'loan') throw new ApiError(400, 'Only a loan account takes loan terms.');
+        if (body.loan) {
+          // As AccountCreation.ApplyLoanTermsAsync: a loan's first terms need a date.
+          if (!a.loan && !body.loan.nextDue) throw new ApiError(400, 'loan.nextDue is required.');
+        }
         if (body.name !== undefined) {
           a.name = body.name;
           const payment = a.paymentCategoryId ? findCat(a.paymentCategoryId)?.c : undefined;
@@ -2024,9 +2075,9 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         if (body.loan) {
           // As AccountService: the terms before the edit are the stored ones, and the repayment need follows (SyncAsync).
           const before = a.loan ? { ...a.loan } : null;
-          a.loan = { ...body.loan };
+          a.loan = loanFrom(body.loan, before?.ownNextDue ?? null);
           if (a.paymentCategoryId && !before) priorities.set(a.paymentCategoryId, 'critical');
-          syncRepayment(a, before, a.loan);
+          syncRepayment(a, before, a.loan, body.loan.nextDue);
         }
         return accountView(id);
       }),
@@ -2131,7 +2182,10 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           throw new ApiError(409, `${plan.source.name} changed since you were asked: ${v.transactionCount === 1 ? '1 transaction' : `${v.transactionCount} transactions`} now, `
             + `${v.reconciledCount === 0 ? 'none' : v.reconciledCount} of them reconciled. Nothing was merged; ask again.`, null, MERGE_CHANGED);
         }
+        // A need moved onto a loan's payment category takes the date off the loan's terms (OneNeed.KeepOneLoanDate).
+        const settle = holdLoanDate(body.intoId);
         plan.apply();
+        settle();
         return v;
       }),
       createCategory: (body) => requireSignIn(() => {
@@ -2206,7 +2260,13 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       }),
       // A category's need, one read and one write (SPEC 4.9): ./needs.ts.
       getNeed: (id) => requireSignIn(() => needs.getNeed(id)),
-      setNeed: (id, body) => requireSignIn(() => needs.setNeed(id, body)),
+      setNeed: (id, body) => requireSignIn(() => {
+        // On a loan's payment category the date changes holder with the need by a date (OneNeed.KeepOneLoanDate).
+        const settle = holdLoanDate(id);
+        const answer = needs.setNeed(id, body);
+        settle();
+        return answer;
+      }),
       previewNeed: (id, body) => requireSignIn(() => needs.previewNeed(id, body)),
       categoryTransactions: (id, limit = 5) => requireSignIn(() => {
         if (!findCat(id)) throw new ApiError(404, 'There is no such category.');
@@ -2231,8 +2291,10 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           ...body, budgetId, id: newId('si'), mode: body.kind === 'bill' ? body.mode ?? 'topUp' : null,
           nextDue: body.isActive ? firstDue(body.startDate, body.schedule) : null,
         };
+        const settle = holdLoanDate(body.categoryId);
         scheduled.push(created);
         if (body.categoryId) { const leaf = leafById(body.categoryId); if (leaf) leaf.need = null; }
+        settle();
         return created;
       }),
       updateScheduledItem: (id, body) => requireSignIn(() => {
@@ -2247,18 +2309,22 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         if ('amountCents' in body) refuseScheduledAmount(body.amountCents);
         const categoryId = 'categoryId' in body ? body.categoryId : found.categoryId;
         if (kind === 'bill' && categoryId && (categoryId !== found.categoryId || was !== 'bill')) refuseBillOnBuffer(categoryId);
+        const settle = holdLoanDate(found.categoryId, categoryId);
         Object.assign(found, body);
         // Like the server: a pay shows no mode, and a change of kind starts top up unless the request names a mode.
         found.mode = kind === 'pay' ? null : body.mode ?? (kind !== was ? 'topUp' : before ?? 'topUp');
         // Its next due date (and a loan's, which reads it) and its month's Needed follow the change, as the server's reads do.
         if (kind === 'bill') settleRepayment(found);
         else found.nextDue = found.isActive ? datesFrom(found, FIXTURE_TODAY, 1)[0] ?? null : null;
+        settle();
         return found;
       }),
       deleteScheduledItem: (id) => requireSignIn(() => {
         // Like the server: no transaction is ever linked to an item, so deleting one touches none.
         const gone = scheduled.find((s) => s.id === id);
+        const settle = holdLoanDate(gone?.categoryId);
         scheduled = scheduled.filter((s) => s.id !== id);
+        settle();
         // A category left with no need asks for nothing (BudgetSnapshot.BuildNeeds), so its Needed reads 0.
         const leaf = gone?.kind === 'bill' && gone.categoryId ? leafById(gone.categoryId) : undefined;
         if (leaf && !billOf(leaf) && (!leaf.need || leaf.need.kind === 'bill')) leaf.monthNeed = 0;
