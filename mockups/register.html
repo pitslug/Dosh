@@ -168,6 +168,17 @@ TXNS.push({ d: '2026-11-24', payee: 'Payment from Home loan', cat: 'Unallocated'
   /* A repayment to the closed car loan the bank sent after it closed: its answer reads "Use Car loan (hidden)" (owner, 4 December
      2026), and a tick gives it nothing, since a closed loan's payment keeps what it holds. */
   { d: '2026-12-10', payee: 'Payment to Car loan', cat: '', amt: -25000, state: 'u', transfer: true, fresh: true });
+/* A transfer arriving as one leg only (owner, 5 December 2026): its other side, on Bills account, is missing, so the budget counts it
+   as the ordinary row it is (loneLeg on the server), with no category. The row asks for one: its Payee says the other side is missing,
+   its quick pick offers every category, and the category chosen is simply its category (the flag goes; the Payee words stay). Its edit
+   row opens as that ordinary row (Payee empty), with a line beneath saying so; a payee named makes it an ordinary transaction, and
+   choosing Transfer: Bills account in Payee makes the transfer whole again. A reconciled one takes a category and stays reconciled. */
+TXNS.push({ d: '2026-12-06', payee: 'Transfer to Bills account', cat: '', amt: -12000, state: 'u', transfer: true, lone: true });
+/* Whether a row is one of a transfer's two legs: a lone leg is an ordinary row in the budget. */
+const wholeTransfer = t => !!t.transfer && !t.lone;
+/* The Payee column's words: a lone leg says its other side is missing. */
+const shownPayee = t => t.lone ? `${t.payee} (other side missing)` : t.payee;
+const loneLine = t => `The other side of this transfer is missing, so it counts as an ordinary transaction. Choose a category for it, or choose ${pairLabel(accountIn(t.payee))} in Payee to make the transfer whole.`;
 const isSplitText = s => lc(s) === 'split';
 /* The Payee box's answers: payments, then transfers, then remembered payees, every label unique (case ignored). */
 function payeeOptions() {
@@ -199,9 +210,9 @@ function amt(out, inn) {
    one, typed, or the row was stored with one); a chosen category is never replaced by a suggestion. own: a stored hidden category. */
 function newEntry() { return { at: -1, date: numDate(TODAY_ISO), payee: '', cat: '', memo: '', out: '', inn: '', lines: [], lastCat: '', problem: '', sugCat: null, chosen: false, own: null }; }
 function editEntry(i) {
-  const t = TXNS[i], words = t.transfer && (t.cat === 'Transfer' || isPayment(accountIn(t.payee)));
+  const t = TXNS[i], words = wholeTransfer(t) && (t.cat === 'Transfer' || isPayment(accountIn(t.payee)));
   return {
-    at: i, date: numDate(t.d), payee: t.transfer ? pairLabel(accountIn(t.payee)) : payeeLabel(t.payee),
+    at: i, date: numDate(t.d), payee: t.lone ? '' : t.transfer ? pairLabel(accountIn(t.payee)) : payeeLabel(t.payee),
     cat: words ? '' : boxCat(t.cat), memo: t.memo || '',
     out: t.amt < 0 ? entryText(t.amt) : '', inn: t.amt > 0 ? entryText(t.amt) : '',
     lines: (t.splits || []).map(s => ({ cat: boxCat(s[0]), memo: s[2] || '', out: s[1] < 0 ? entryText(s[1]) : '', inn: s[1] > 0 ? entryText(s[1]) : '' })),
@@ -227,7 +238,7 @@ function entryHtml(e) {
   /* A stored loan payment still paid from the same account: a line beneath says what Save changes (onWriteCategoryId on the server),
      only when a save gives the payment category (writeGives); otherwise the words show what it holds and Save keeps it. */
   const same = t && loanRow(t) && transferOf(e) === accountIn(t.payee);
-  const line = same && writeGives(t) ? changeLine(t) : '';
+  const line = same && writeGives(t) ? changeLine(t) : t && t.lone && !transferOf(e) ? loneLine(t) : '';
   const payWords = same && !writeGives(t) ? fullCat(t.cat) : (transferOf(e) || {}).payCat;
   const problem = e.problem ? `<tr class="editing problem cur"><td></td><td colspan="8"><span class="neg" role="alert" id="entry-problem">${esc(e.problem)}</span></td></tr>`
     : line ? `<tr class="editing problem cur"><td></td><td colspan="8"><small>${esc(line)}</small></td></tr>` : '';
@@ -265,7 +276,7 @@ function saveEntry() {
   if (total === null) return (e.problem = 'Could not read that amount.');
   if (e.at < 0 && !transfer && !e.payee.trim()) return (e.problem = 'Enter a payee.');
   /* Words that read like a payment or transfer but name no account are refused, and a stored transfer cannot become a payee. */
-  if (!transfer && (/^(payment|transfer):/i.test(e.payee.trim()) || (e.at >= 0 && TXNS[e.at].transfer))) return (e.problem = 'Choose a payment or transfer from the list.');
+  if (!transfer && (/^(payment|transfer):/i.test(e.payee.trim()) || (e.at >= 0 && wholeTransfer(TXNS[e.at])))) return (e.problem = 'Choose a payment or transfer from the list.');
   if (wantsCat && !e.cat.trim()) return (e.problem = transfer
     ? 'Choose a category for this transfer.'
     : 'Choose a category. Use Unallocated for income. For a transfer, choose the account in Payee.');
@@ -298,6 +309,8 @@ function saveEntry() {
     state: approving ? 'c' : was ? was.state : 'u',
   };
   if (transfer) t.transfer = true;
+  /* A lone leg saved with Payee left empty keeps its stored transfer: its category is simply its own. */
+  if (was && was.lone && !transfer && !e.payee.trim()) Object.assign(t, { payee: was.payee, transfer: true, lone: true });
   if (split) t.splits = lines;
   remember((was ? 'changed ' : 'added ') + about(t));
   if (was) { TXNS[e.at] = t; cur = e.at; }
@@ -318,7 +331,7 @@ let lockAsk = null;
 /* As categoryOnly: a plain row, a split, a transfer carrying a category of its own, or a loan payment holding anything but the
    loan's payment category (its one change is to that category; review A3); not a starting balance, a card payment or a loan
    payment already holding its own. */
-const catOnly = t => t.state === 'r' && !t.start && (!t.transfer || (loanRow(t) ? t.cat !== accountIn(t.payee).payCat
+const catOnly = t => t.state === 'r' && !t.start && (!wholeTransfer(t) || (loanRow(t) ? t.cat !== accountIn(t.payee).payCat
   : !!t.cat && t.cat !== 'Transfer' && !TRANSFER_TO.some(a => a.group === 'credit' && a.payCat === t.cat)));
 function lockRow(t) {
   const cat = catOnly(t);
@@ -341,7 +354,10 @@ function catBar() {
   return `<div class="selbar" role="alertdialog" aria-labelledby="cat-q"><b id="cat-q">Change the category of this reconciled transaction to ${esc(fullCat(catAsk.cat))}?</b><span>It stays reconciled. Nothing else on it changes.</span>
     <button class="btn" id="cat-yes" data-catask="yes">Yes, change</button><button class="btn ghost" data-catask="no">Keep</button></div>`;
 }
-function setCat(t, cat) { remember(`gave ${about(t)} a category`); t.cat = cat; toast(t.payee + ' is now ' + fullCat(cat)); }
+function setCat(t, cat) {
+  remember(`gave ${about(t)} a category`); t.cat = cat;
+  toast(t.payee + ' is now ' + fullCat(cat));
+}
 /* Filter: which dates and columns the register shows. A floating window; changes apply straight away. */
 const RANGES = [['month', 'This month'], ['lastmonth', 'Last month'], ['3months', 'Last 3 months'], ['year', 'This year'], ['lastyear', 'Last year'], ['all', 'All dates']];
 const view = { range: 'all', from: '2026-11', to: '2026-12', showRec: true, showRun: true, showNote: true };
@@ -438,8 +454,8 @@ function askDelete(ts) {
    several by count, adding how many transfers take their other side with them. Focus starts on "Yes, delete". While it asks,
    only Enter (yes), Escape (keep) and Tab act. */
 function delBar() {
-  const n = delAsk.list.length, t = delAsk.list[0], k = delAsk.list.filter(x => x.transfer).length;
-  const q = n === 1 ? `Delete ${esc(t.payee || 'this transaction')}, ${money(t.amt)}${t.transfer ? ' and the other side of the transfer' : ''}?`
+  const n = delAsk.list.length, t = delAsk.list[0], k = delAsk.list.filter(wholeTransfer).length;
+  const q = n === 1 ? `Delete ${esc(t.payee || 'this transaction')}, ${money(t.amt)}${wholeTransfer(t) ? ' and the other side of the transfer' : ''}?`
     : `Delete these ${n} transactions${k ? `, and the other side of ${k} transfer${k === 1 ? '' : 's'}` : ''}?`;
   return `<div class="selbar" role="alertdialog" aria-labelledby="del-q"><b id="del-q">${q}</b>${delAsk.skipped ? `<span>${delAsk.skipped} reconciled left alone</span>` : ''}
     <button class="btn" id="del-yes" data-del="yes">Yes, delete</button><button class="btn ghost" data-del="no">Keep</button></div>`;
@@ -490,7 +506,7 @@ function render() {
       : CAT_NAMES.map(c => `<option value="${esc(c)}">${esc(fullCat(c))}</option>`).join('');
     const cat = needsCat(t) ? `<select class="catpick" data-cat="${i}" aria-label="Category for ${esc(t.payee)}"><option value="">Choose a category</option>${picks}</select>` : esc(fullCat(t.cat));
     let h = `<tr class="${t.fresh ? 'fresh' : ''}${picked.has(t) ? ' picked' : ''}${i === cur ? ' cur' : ''}" data-row="${i}">
-      <td>${pick}</td><td>${numDate(t.d)}</td><td${titled(t.payee)}>${esc(t.payee)}</td><td${needsCat(t) ? '' : titled(fullCat(t.cat))}>${cat}</td><td class="hide-s"${titled(t.memo)}>${memo}</td>
+      <td>${pick}</td><td>${numDate(t.d)}</td><td${titled(shownPayee(t))}>${esc(shownPayee(t))}</td><td${needsCat(t) ? '' : titled(fullCat(t.cat))}>${cat}</td><td class="hide-s"${titled(t.memo)}>${memo}</td>
       ${moneyCell(t.amt < 0 ? fmt(-t.amt) : '')}${moneyCell(t.amt > 0 ? fmt(t.amt) : '')}${moneyCell(fmt(bal), 'num hide-s')}<td>${st}</td></tr>`;
     /* A split's lines always show beneath it (owner, 2 December 2026): each line's category in full in the Category column, its own
        note and amount, an empty Payee cell, no running total. They act on the parent; a click on the current split's line opens it
@@ -848,7 +864,7 @@ function ctxItems() {
    already a split (Edit is the way in there). */
 function splitOff(ts) {
   const t = ts[0];
-  return ts.length !== 1 ? 'Split one transaction at a time' : t.state === 'r' ? LOCKED : t.transfer ? 'A transfer cannot be split.'
+  return ts.length !== 1 ? 'Split one transaction at a time' : t.state === 'r' ? LOCKED : wholeTransfer(t) ? 'A transfer cannot be split.'
     : t.splits ? 'Already split. Use Edit to change its lines.' : '';
 }
 /* Split from the row menu (S there): the row opens already a split, its category (if it has one) on the first line with the whole amount,

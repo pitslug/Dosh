@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  choosesCategory, columnsOf, transferCarriesEffect, createBody, editBody, entryOptions, findOption, fixedCategoryNote, fixedCategoryText, formFromTransaction, hiddenLineOptions, hiddenRowOptions, labelFor,
+  choosesCategory, columnsOf, transferCarriesEffect, createBody, editBody, entryOptions, findOption, fixedCategoryNote, fixedCategoryText, formFromTransaction, hiddenLineOptions, hiddenRowOptions, labelFor, loneLegNote,
   MISSING_CATEGORY, newLine,
   payeeOptions, payeeTextFor, plainRowTakesNoCategory, readEntry, leftToSplit, leftToSplitText,
   type Entry, type EntryForm, type LineForm, type RowContext,
@@ -33,7 +33,7 @@ const read2 = (f: EntryForm, existing: { outCents: number; inCents: number }): E
 };
 const tx = (over: Partial<Transaction>): Transaction => ({
   id: 't', budgetId: 'b1', accountId: 'e', date: '2026-12-10', amountCents: -1250, payeeId: 'p', payeeName: 'Corner shop', categoryId: 'g', categoryName: 'Groceries',
-  memo: '', state: 'uncleared', needsApproval: false, needsAttention: false, needsCategory: false, countsToCategorise: false, countsForAttention: false, tickGivesCategory: false, isIncome: false, isStartingBalance: false, transferAccountId: null, splits: [], runningBalanceCents: 0,
+  memo: '', state: 'uncleared', needsApproval: false, needsAttention: false, needsCategory: false, countsToCategorise: false, countsForAttention: false, tickGivesCategory: false, loneLeg: false, isIncome: false, isStartingBalance: false, transferAccountId: null, splits: [], runningBalanceCents: 0,
   undoStepId: null, transferCategory: null, ...over,
 });
 /** A plain transfer to another cash account, as payeeOptions describes it. */
@@ -725,5 +725,46 @@ describe('a split line on a hidden category', () => {
     if ('error' in e) throw new Error(e.error);
     expect(editBody(blank, e)).toEqual({ memo: 'weekly' });
     expect(readEntry({ ...bf, memo: 'weekly', lines: [] }, options, false, was3000)).toEqual({ error: 'A split needs at least one line.' });
+  });
+});
+
+describe('a lone transfer leg in the edit row (owner, 5 December 2026)', () => {
+  const lone = tx({ payeeId: null, payeeName: null, categoryId: null, categoryName: null, transferAccountId: 's', loneLeg: true, needsCategory: true });
+
+  it('opens as the ordinary row it is: no payee, no category', () => {
+    expect(payeeTextFor(payees, lone)).toBe('');
+    expect(formFromTransaction(lone, (c) => labelFor(options, c), payeeTextFor(payees, lone))).toMatchObject({ payee: '', category: '' });
+  });
+
+  it('a category with Payee left empty sends the category alone: its stored transfer is left as it is', () => {
+    const e = read2(form({ payee: '', category: 'Groceries' }), columnsOf(lone));
+    expect(editBody(lone, e)).toEqual({ categoryId: 'g' });
+  });
+
+  it('a payee named in Payee makes it an ordinary row: the transfer cleared and the payee sent', () => {
+    const e = read2(form({ payee: 'Corner shop', category: 'Groceries' }), columnsOf(lone));
+    expect(editBody(lone, e)).toEqual({ transferAccountId: null, payeeName: 'Corner shop', categoryId: 'g' });
+  });
+
+  it('naming its account again in Payee makes the transfer whole, even though it is the account it names', () => {
+    const e = read2(form({ payee: 'Transfer: Savings', category: '' }), columnsOf(lone));
+    expect(editBody(lone, e)).toEqual({ transferAccountId: 's' });
+  });
+
+  it('opens on its own category, hidden or not, as an ordinary row does', () => {
+    const withCategory = { ...lone, categoryId: 'g', categoryName: 'Groceries', needsCategory: false };
+    expect(formFromTransaction(withCategory, (c) => labelFor(options, c), payeeTextFor(payees, withCategory)).category).toBe('Groceries');
+    const hiddenOne = { ...lone, categoryId: 'h', categoryName: 'Old hobby', needsCategory: false };
+    expect(hiddenRowOptions(hiddenOne, options).map((o) => o.label)).toEqual(['Old hobby (hidden)']);
+  });
+
+  it('becoming a split sends its lines alone, nothing about a category it never had or its transfer', () => {
+    const e = read2(form({ payee: '', category: 'Split', lines: [{ ...newLine('Groceries'), out: '12.50' }] }), columnsOf(lone));
+    expect(editBody(lone, e)).toEqual({ splits: [{ categoryId: 'g', amountCents: -1250 }] });
+  });
+
+  it('says what it is and what answers it, naming the Payee answer that makes the transfer whole', () => {
+    expect(loneLegNote('Transfer: Savings')).toBe(
+      'The other side of this transfer is missing, so it counts as an ordinary transaction. Choose a category for it, or choose Transfer: Savings in Payee to make the transfer whole.');
   });
 });

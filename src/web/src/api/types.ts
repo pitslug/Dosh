@@ -430,6 +430,12 @@ export interface TransactionBase {
    * loan's payment category. `tickCheck` reads it, and the row says "Tick to approve".
    */
   tickGivesCategory: boolean;
+  /**
+   * A transfer leg whose other side is missing (owner, 5 December 2026; SPEC 2.4, 4.4): the budget counts it as the ordinary
+   * row it is, so `transferCategory` is null and its own category or income is its effect; choosing a category (or income)
+   * makes it an ordinary row. The register says so and offers a category; the client works none of it out.
+   */
+  loneLeg: boolean;
   isIncome: boolean;
   isStartingBalance: boolean;
   transferAccountId: Id | null;
@@ -458,7 +464,8 @@ export interface AllAccountsRow extends TransactionBase { accountName: string }
 
 /**
  * GET /transactions (SPEC 4.4, All accounts). `category` is a category id, `none` (rows needing a category) or `income`
- * (Unallocated rows); `transfers: 'hide'` leaves every transfer leg out of the list and the totals.
+ * (Unallocated rows); `transfers: 'hide'` leaves every leg of a whole transfer out of the list and the totals (a lone leg, an
+ * ordinary row in the budget, stays).
  */
 export interface AllAccountsQuery {
   category?: string; payeeId?: Id; accountId?: Id; from?: IsoDate; to?: IsoDate; search?: string; attention?: boolean;
@@ -467,7 +474,7 @@ export interface AllAccountsQuery {
 /** One page; the totals cover every row the filters match, the two banner counts every open account whatever the filters. */
 export interface AllAccountsList {
   transactions: AllAccountsRow[]; totalCount: number;
-  /** How many matched rows are reconciled rows a change of category reaches (not a transfer, split or starting balance). */
+  /** How many matched rows are reconciled rows a change of category reaches (not a leg of a whole transfer, a split or a starting balance; a lone leg is reached). */
   reconciledCount: number;
   /** Of `reconciledCount`, the rows a change to Unallocated reaches: those on a cash account (SPEC 4.4). */
   reconciledIncomeCount: number;

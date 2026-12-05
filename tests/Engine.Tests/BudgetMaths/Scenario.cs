@@ -96,11 +96,12 @@ internal sealed class Scenario
         return this;
     }
 
-    /// <summary>A transfer: two legs, one on each account.</summary>
+    /// <summary>A transfer: two legs, one on each account, sharing one pair id as a stored transfer's legs do.</summary>
     public Scenario Transfer(Guid from, Guid to, DateOnly date, long dollars, Guid? category = null, bool isIncome = false)
     {
-        Entries.Add(new LedgerEntry(date, from, -D(dollars), category, to, isIncome));
-        Entries.Add(new LedgerEntry(date, to, D(dollars), category, from, isIncome));
+        var pair = Guid.NewGuid();
+        Entries.Add(new LedgerEntry(date, from, -D(dollars), category, to, isIncome, TransferPairId: pair));
+        Entries.Add(new LedgerEntry(date, to, D(dollars), category, from, isIncome, TransferPairId: pair));
         return this;
     }
 

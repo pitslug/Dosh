@@ -111,6 +111,56 @@ public class AttentionNarrowingTests
             }
         }
 
+        // The same pairings with the far leg missing, and with the far leg kept but on another day so neither is the other's
+        // pair (owner, 5 December 2026: a lone leg is judged as the plain row it is), with and without a category where the
+        // transfer carries a budget effect.
+        var missing = new List<string>();
+        var moved = new List<string>();
+        foreach (var (x, y, effect) in pairs)
+        {
+            foreach (var (from, to) in new[] { (x, y), (y, x) })
+            {
+                foreach (var categoryId in effect ? new Guid?[] { null, food } : [null])
+                {
+                    var far = Id();
+                    missing.Add(far);
+                    await AddAsync(host.Services, Transfer(from, Id(), to, far, categoryId: categoryId, state: TransactionState.Uncleared, otherNeedsApproval: false));
+                    far = Id();
+                    moved.Add(far);
+                    await AddAsync(host.Services, Transfer(from, Id(), to, far, categoryId: categoryId, state: TransactionState.Uncleared, otherNeedsApproval: false));
+                }
+            }
+        }
+        await host.WithDbAsync(async db =>
+        {
+            db.RemoveRange(await db.Set<Transaction>().Where(t => t.ImportId != null && missing.Contains(t.ImportId)).ToListAsync());
+            foreach (var leg in await db.Set<Transaction>().Where(t => t.ImportId != null && moved.Contains(t.ImportId)).ToListAsync())
+                leg.Date = leg.Date.AddDays(1);
+            await db.SaveChangesAsync();
+        });
+
+        // Legs with a mirroring partner and a third row sharing their pair id (stored directly; no writer makes them): lone by the
+        // rule, so the narrowing must still read them. One third row mirrors too (a duplicate of the far leg), one does not.
+        foreach (var (from, to) in new[] { (cashA, cashB), (cashA, cardC), (cardC, cardD) })
+        {
+            foreach (var thirdMirrors in new[] { true, false })
+            {
+                var near = Id();
+                await AddAsync(host.Services, Transfer(from, near, to, Id(), state: TransactionState.Uncleared, otherNeedsApproval: false));
+                await host.WithDbAsync(async db =>
+                {
+                    var leg = await db.Set<Transaction>().SingleAsync(t => t.ImportId == near);
+                    db.Add(new Transaction
+                    {
+                        AccountId = to, Date = thirdMirrors ? leg.Date : leg.Date.AddDays(2), AmountCents = -leg.AmountCents,
+                        TransferAccountId = from, TransferPairId = leg.TransferPairId, State = TransactionState.Uncleared,
+                        CreatedAt = DateTimeOffset.UtcNow,
+                    });
+                    await db.SaveChangesAsync();
+                });
+            }
+        }
+
         // An uncategorised transfer between a loan and a cash account since closed waits on its loan leg instead.
         var closedCash = await api.CreateAccount("Kind Closed Cash", openingCents: 1000);
         await AddAsync(host.Services, Transfer(closedCash, Id(), loan, Id(), -1000, state: TransactionState.Uncleared, otherNeedsApproval: false));

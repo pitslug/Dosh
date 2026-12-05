@@ -36,46 +36,51 @@ internal readonly record struct EntryEffect(EffectKind Kind, Money Amount, Guid 
 internal static class EntryEffects
 {
     /// <summary>
-    /// The entry's effect. <paramref name="isLoneLeg"/> says the entry is a transfer leg whose other leg is missing
-    /// (<see cref="TransferPairing"/>); only a cash leg to cash or a card reads it.
+    /// The entry's effect. <paramref name="isLoneLeg"/> says the entry is a transfer leg with no pair (<see cref="TransferPairs"/>):
+    /// once the transfer is known to join accounts that may transfer at all, a lone leg has exactly the effect of the same entry
+    /// as a plain row (owner, 5 December 2026), so no money enters or leaves a cash account unnoticed and no card leg adds
+    /// payment money that no cash backs.
     /// </summary>
     public static EntryEffect Classify(LedgerEntry entry, BudgetModel model, bool isLoneLeg = false)
     {
         var account = model.Account(entry.AccountId);
+        RequireAllowedTransfer(entry, account, model);
+        if (isLoneLeg) entry = TransferPairs.AsPlainRow(entry);
         return account.Kind switch
         {
-            AccountKind.Cash => ClassifyCash(entry, model, isLoneLeg),
+            AccountKind.Cash => ClassifyCash(entry, model),
             AccountKind.CreditCard => ClassifyCard(entry, account, model),
-            _ => ClassifyLoanOrTracking(entry, account, model),
+            // Loan, Tracking | anything | none
+            _ => EntryEffect.None,
         };
     }
 
-    private static EntryEffect ClassifyLoanOrTracking(LedgerEntry entry, Account account, BudgetModel model)
+    /// <summary>
+    /// CreditCard | transfer to or from Loan or Tracking | invalid, refused from either leg, so a transfer that arrives with only
+    /// one leg is not silently accepted. The card leg would add payment money that no cash backs, so the budget would hold more
+    /// than the accounts do.
+    /// </summary>
+    private static void RequireAllowedTransfer(LedgerEntry entry, Account account, BudgetModel model)
     {
-        // The other side of the invalid card-to-loan transfer: refuse it from this leg too, so a transfer
-        // that arrives with only this leg is not silently accepted.
-        if (entry.TransferAccountId is Guid otherId && model.Account(otherId).Kind == AccountKind.CreditCard)
+        if (entry.TransferAccountId is not Guid otherId) return;
+        var other = model.Account(otherId);
+        if (account.Kind == AccountKind.CreditCard && other.Kind is AccountKind.Loan or AccountKind.Tracking)
+            throw new ArgumentException(
+                $"Credit card {account.Id} has a transfer with {other.Kind} account {other.Id}; a card can only transfer to or from a cash account or another card.");
+        if (account.Kind is AccountKind.Loan or AccountKind.Tracking && other.Kind == AccountKind.CreditCard)
             throw new ArgumentException(
                 $"{account.Kind} account {account.Id} has a transfer with credit card {otherId}; a card can only transfer to or from a cash account or another card.");
-
-        // Loan, Tracking | anything else | none
-        return EntryEffect.None;
     }
 
-    private static EntryEffect ClassifyCash(LedgerEntry entry, BudgetModel model, bool isLoneLeg)
+    private static EntryEffect ClassifyCash(LedgerEntry entry, BudgetModel model)
     {
         // Cash | IsStartingBalance | income, whatever IsIncome says
         if (entry.IsStartingBalance) return EntryEffect.Income(entry.Amount);
 
         if (entry.TransferAccountId is Guid otherId)
         {
-            var other = model.Account(otherId);
-            switch (other.Kind)
+            switch (model.Account(otherId).Kind)
             {
-                // Cash | transfer to or from Cash or CreditCard, the other leg missing | cash activity on the Uncategorised
-                // bucket (owner, 3 December 2026): with no other leg to carry it, the money would leave or enter unnoticed.
-                case AccountKind.Cash or AccountKind.CreditCard when isLoneLeg:
-                    return EntryEffect.Cash(BudgetCalculator.UncategorisedId, entry.Amount);
                 // Cash | transfer to or from Cash | none
                 case AccountKind.Cash:
                     return EntryEffect.None;
@@ -107,19 +112,9 @@ internal static class EntryEffects
         if (entry.IsIncome)
             throw new ArgumentException($"An entry on credit card {card.Id} is marked as income; card entries cannot be income.");
 
-        if (entry.TransferAccountId is Guid otherId)
-        {
-            // CreditCard | transfer to or from Loan or Tracking | invalid. The card leg would add payment money
-            // that no cash backs, so the budget would hold more than the accounts do.
-            var other = model.Account(otherId);
-            if (other.Kind is AccountKind.Loan or AccountKind.Tracking)
-                throw new ArgumentException(
-                    $"Credit card {card.Id} has a transfer with {other.Kind} account {other.Id}; a card can only transfer to or from a cash account or another card.");
-
-            // CreditCard | transfer leg (to or from Cash or CreditCard) | payment activity on the card's payment
-            // category: minus the amount received
-            return EntryEffect.Payment(card.PaymentCategoryId!.Value, -entry.Amount);
-        }
+        // CreditCard | transfer leg (to or from Cash or CreditCard; RequireAllowedTransfer refused the rest) | payment activity
+        // on the card's payment category: minus the amount received
+        if (entry.TransferAccountId is not null) return EntryEffect.Payment(card.PaymentCategoryId!.Value, -entry.Amount);
 
         // CreditCard | has a category | credit activity on that category, for that card
         if (entry.CategoryId is Guid category)
@@ -133,39 +128,4 @@ internal static class EntryEffects
         // CreditCard | starting balance, or no category | none (debt the budget has not covered)
         return EntryEffect.None;
     }
-}
-
-/// <summary>
-/// Which transfer legs arrive without their other leg (owner, 3 December 2026). A leg's pair is an entry on its other
-/// account that transfers back to its account, on the same date, for the opposite amount: the two legs a transfer is
-/// always written as. Legs are matched by count, so of several like legs only as many as lack a partner are lone; which
-/// of them does not matter, since a lone leg's effect reads only its amount. Pure and independent of input order.
-/// </summary>
-internal sealed class TransferPairing
-{
-    private readonly Dictionary<(DateOnly, Guid, Guid, long), int> _loneLeft = new();
-
-    public TransferPairing(IReadOnlyList<LedgerEntry> entries)
-    {
-        var counts = new Dictionary<(DateOnly, Guid, Guid, long), int>();
-        foreach (var entry in entries)
-            if (Key(entry) is { } key) counts[key] = counts.GetValueOrDefault(key) + 1;
-        foreach (var (key, count) in counts)
-        {
-            var (date, account, other, cents) = key;
-            var partners = counts.GetValueOrDefault((date, other, account, checked(-cents)));
-            if (count > partners) _loneLeft[key] = count - partners;
-        }
-    }
-
-    /// <summary>True for a transfer leg still counted as lone; each call for a like leg uses up one of the lone ones.</summary>
-    public bool TakeLone(LedgerEntry entry)
-    {
-        if (Key(entry) is not { } key || !_loneLeft.TryGetValue(key, out var left) || left == 0) return false;
-        _loneLeft[key] = left - 1;
-        return true;
-    }
-
-    private static (DateOnly, Guid, Guid, long)? Key(LedgerEntry entry) =>
-        entry.TransferAccountId is Guid other ? (entry.Date, entry.AccountId, other, entry.Amount.Cents) : null;
 }

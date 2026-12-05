@@ -151,6 +151,11 @@ export interface FixtureOptions {
     categoryId?: string | null; isIncome?: boolean;
   }[];
   /**
+   * Tests only: transfer legs whose other side is missing (owner, 5 December 2026; SPEC 2.4): one row each, with no category.
+   * No write by hand makes one, so a test seeds it here. `state` defaults to uncleared.
+   */
+  loneLegs?: { budgetId: string; accountId: string; transferAccountId: string; date: string; amountCents: number; state?: TransactionState }[];
+  /**
    * Tests only: given a reader of the date a loan's terms hold (`LoanTerms.OwnNextDue`) for each budget made, so a test can
    * check the one-holder rule (`keepOneLoanDate`), which no read shows while a need by a date holds the date.
    */
@@ -503,15 +508,17 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       };
     };
     const txView = (stored: SeedTransaction): Omit<Transaction, 'runningBalanceCents'> => {
-      // isBalancing is the fixture's own note; the server never sends it.
+      // isBalancing and lone are the fixture's own notes; the server never sends them.
       const t = { ...stored };
       delete t.isBalancing;
+      delete t.lone;
       return {
         ...t, budgetId, categoryName: categoryName(t.categoryId), needsAttention: needsAttention(stored), needsCategory: needsCategory(stored),
         countsToCategorise: countsToCategorise(stored), countsForAttention: countsForAttention(stored), undoStepId: null,
         transferCategory: transferCategory(stored),
         // As the server's TickGivesCategory (review A2): waits for a category that a tick gives it.
         tickGivesCategory: needsCategory(stored) && !!transferCategory(stored)?.onWriteCategoryId,
+        loneLeg: isLone(stored),
         splits: t.splits.map((s) => ({ ...s, categoryName: categoryName(s.categoryId) ?? s.categoryName })),
       };
     };
@@ -579,7 +586,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         || (!!t.transferAccountId && groupOf(t.transferAccountId) === 'cash' && !!accounts.find((a) => a.id === t.transferAccountId)?.isClosed);
       const inCategory = (t: SeedTransaction, id: string) =>
         t.categoryId === id || t.splits.some((l) => l.categoryId === id) || (standsForEffect(t) && transferCategory(t)?.categoryId === id);
-      const isIncomeRow = (t: SeedTransaction) => (t.transferAccountId ? standsForEffect(t) && !!transferCategory(t)?.isIncome : t.isIncome);
+      const isIncomeRow = (t: SeedTransaction) => (t.transferAccountId && !isLone(t) ? standsForEffect(t) && !!transferCategory(t)?.isIncome : t.isIncome);
       const searchText = (t: SeedTransaction) => [t.payeeName, t.transferAccountId ? nameOfAccount(t.transferAccountId) : null, nameOfAccount(t.accountId), t.memo,
         fullName(t.categoryId), fullName(transferCategory(t)?.categoryId), ...t.splits.map((l) => fullName(l.categoryId))].filter((x): x is string => !!x);
       const order = new Map(txns.map((t, i) => [t, i]));
@@ -587,12 +594,13 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         .sort((a, b) => b.date.localeCompare(a.date) || (order.get(b) ?? 0) - (order.get(a) ?? 0) || b.id.localeCompare(a.id));
       const matched = open.filter((t) => (!accountId || t.accountId === accountId) && (!payeeId || t.payeeId === payeeId)
         && (!from || t.date >= from) && (!to || t.date <= to) && (!noCategory || countsToCategorise(t)) && (!income || isIncomeRow(t))
-        && (!categoryId || inCategory(t, categoryId)) && (!q.attention || countsForAttention(t)) && (q.transfers !== 'hide' || !t.transferAccountId)
+        && (!categoryId || inCategory(t, categoryId)) && (!q.attention || countsForAttention(t)) && (q.transfers !== 'hide' || !t.transferAccountId || isLone(t))
         && (!search || searchText(t).some((x) => x.toLowerCase().includes(search.toLowerCase()))));
       let outCents = 0, inCents = 0;
       for (const t of matched) {
         // As RegisterRows.TransferEffectCents: with a category or income filter a transfer adds the cash leg's amount, whichever leg stands for it.
-        const amounts = t.transferAccountId && (categoryId || income) ? [onCash(t) ? t.amountCents : -t.amountCents]
+        // A lone leg adds its own amount, as an ordinary row does.
+        const amounts = t.transferAccountId && !isLone(t) && (categoryId || income) ? [onCash(t) ? t.amountCents : -t.amountCents]
           : categoryId && t.splits.length ? t.splits.filter((l) => l.categoryId === categoryId).map((l) => l.amountCents) : [t.amountCents];
         for (const a of amounts) { if (a < 0) outCents -= a; else inCents += a; }
       }
@@ -600,9 +608,9 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         transactions: matched.slice(offset, offset + limit).map((t) => ({ ...txView(t), accountName: nameOfAccount(t.accountId) })),
         totalCount: matched.length,
         // As TransactionQueries.ReconciledAndReachedByChangeOfCategory: matched reconciled rows that setCategory changes.
-        reconciledCount: matched.filter((t) => t.state === 'reconciled' && takesBulkCategory(t)).length,
+        reconciledCount: matched.filter((t) => t.state === 'reconciled' && takesBulkCategory({ ...t, loneLeg: isLone(t) })).length,
         // As the server's reconciledIncomeCount (TransactionShape.AcceptsIncome): of those, the rows that take income.
-        reconciledIncomeCount: matched.filter((t) => t.state === 'reconciled' && takesBulkIncome(t, seedAccount(t.accountId).group)).length,
+        reconciledIncomeCount: matched.filter((t) => t.state === 'reconciled' && takesBulkIncome({ ...t, loneLeg: isLone(t) }, seedAccount(t.accountId).group)).length,
         fingerprint: fingerprintOf(matched),
         outCents, inCents,
         toApproveCount: open.filter((t) => t.needsApproval && needsAttention(t)).length,
@@ -657,14 +665,19 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     // a plain row the server's PlainRowTakesNoCategory exempts (a plain row on a loan: it has no budget effect).
     const groupOf = (id: string) => accounts.find((a) => a.id === id)?.group;
     const carriesEffect = (leg: string | undefined, other: string | undefined) => leg === 'cash' && (other === 'loan' || other === 'tracking');
-    const otherLeg = (t: SeedTransaction) => txns.find((o) => o !== t && o.accountId === t.transferAccountId && o.transferAccountId === t.accountId
-      && o.date === t.date && o.amountCents === -t.amountCents);
+    const otherLeg = (t: SeedTransaction) => (t.lone ? undefined : txns.find((o) => o !== t && !o.lone && o.accountId === t.transferAccountId && o.transferAccountId === t.accountId
+      && o.date === t.date && o.amountCents === -t.amountCents));
+    /**
+     * As TransferLegs.IsLone (owner, 5 December 2026): a transfer leg whose other side is missing, judged by every rule here as the
+     * ordinary row it is in the budget. The fixtures hold no pair ids, so it is a row stored as lone (SeedTransaction).
+     */
+    const isLone = (t: SeedTransaction) => !!t.transferAccountId && !!t.lone;
     /** TransactionRules.PlainRowTakesNoCategory through the client's one copy of it, for a plain row only. */
     const plainRowTakesNone = (accountId: string, transferAccountId: string | null | undefined) => !transferAccountId && plainRowTakesNoCategory(groupOf(accountId));
     const needsCategory = (t: SeedTransaction): boolean => {
       const group = groupOf(t.accountId);
-      if (group === 'tracking' || plainRowTakesNone(t.accountId, t.transferAccountId) || t.isStartingBalance || t.isBalancing) return false;
-      if (t.transferAccountId) {
+      if (group === 'tracking' || plainRowTakesNone(t.accountId, isLone(t) ? null : t.transferAccountId) || t.isStartingBalance || t.isBalancing) return false;
+      if (t.transferAccountId && !isLone(t)) {
         const other = groupOf(t.transferAccountId);
         if (!carriesEffect(group, other) && !carriesEffect(other, group)) return false;
         const o = otherLeg(t);
@@ -702,7 +715,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
      * that needs a category, except the loan leg of a transfer with an open cash account, counted on its cash leg. The
      * rows' own flags stay as needsCategory and needsAttention say.
      */
-    const countedOnItsCashLeg = (t: SeedTransaction) => groupOf(t.accountId) === 'loan' && !!t.transferAccountId
+    const countedOnItsCashLeg = (t: SeedTransaction) => groupOf(t.accountId) === 'loan' && !!t.transferAccountId && !isLone(t)
       && groupOf(t.transferAccountId) === 'cash' && accounts.some((a) => a.id === t.transferAccountId && !a.isClosed);
     const countsToCategorise = (t: SeedTransaction): boolean => needsCategory(t) && !countedOnItsCashLeg(t);
     const countsForAttention = (t: SeedTransaction): boolean => groupOf(t.accountId) !== 'tracking' && (t.needsApproval || countsToCategorise(t));
@@ -715,7 +728,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     /** The same for a stored row: a transfer leg counts the category or income its other leg carries. */
     const storedShapeHasCategory = (t: SeedTransaction) => {
       const pair = t.transferAccountId ? otherLeg(t) : undefined;
-      const to = t.transferAccountId ? accounts.find((a) => a.id === t.transferAccountId) ?? null : null;
+      // A lone leg is judged as the ordinary row it is.
+      const to = t.transferAccountId && !isLone(t) ? accounts.find((a) => a.id === t.transferAccountId) ?? null : null;
       return shapeHasCategory(t.accountId, to, t.categoryId ?? pair?.categoryId ?? null, t.isIncome || !!pair?.isIncome, t.splits.length);
     };
     const STATE_RANK = { uncleared: 0, cleared: 1, reconciled: 2 } as const;
@@ -769,6 +783,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     };
     /** As TransactionWriter.GiveLoanPaymentCategory: a hand write to a stored loan payment gives its cash leg the payment category, where the rule says so. */
     const giveLoanPaymentCategory = (t: SeedTransaction) => {
+      if (isLone(t)) return;
       const rule = loanPaymentOnWrite(t.accountId, t.transferAccountId, t);
       const cashLeg = !rule?.gives ? undefined : groupOf(t.accountId) === 'cash' ? t : otherLeg(t);
       if (rule && cashLeg) { cashLeg.categoryId = rule.payment; cashLeg.isIncome = false; }
@@ -780,7 +795,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
      */
     const transferCategory = (t: SeedTransaction): Transaction['transferCategory'] => {
       const here = accounts.find((a) => a.id === t.accountId), there = accounts.find((a) => a.id === t.transferAccountId);
-      if (!here || !there) return null;
+      // None for a lone leg: its own category or income is its effect, as an ordinary row's is.
+      if (!here || !there || isLone(t)) return null;
       const card = here.group === 'cash' && there.group === 'credit' ? there : here.group === 'credit' && there.group === 'cash' ? here : undefined;
       if (card) return { categoryId: card.paymentCategoryId, categoryName: categoryName(card.paymentCategoryId), isIncome: false, fixed: true, onWriteCategoryId: null, onWriteCategoryName: null, paymentCategoryId: null, paymentCategoryName: null, paymentCategoryHidden: false };
       if (withoutEffect(here.group, there.group)) return null;
@@ -1741,6 +1757,11 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       id: newId('t'), accountId, date, amountCents, payeeId: null, payeeName: null, categoryId: null, categoryName: null, memo: '', state: 'uncleared',
       needsApproval: false, isIncome: false, isStartingBalance: false, transferAccountId: null, splits: [],
     });
+    // Transfer legs whose other side is missing (FixtureOptions.loneLegs): one row each.
+    for (const t of options.loneLegs ?? []) {
+      if (t.budgetId !== budgetId) continue;
+      txns.push({ ...blankTx(t.accountId, t.date, t.amountCents), transferAccountId: t.transferAccountId, state: t.state ?? 'uncleared', lone: true });
+    }
     options.peekLoanDates?.(budgetId, (accountId) => accounts.find((a) => a.id === accountId)?.loan?.ownNextDue);
     // Transfers an import brought across with no category (FixtureOptions.importedTransfers): both legs, as one pair.
     for (const t of options.importedTransfers ?? []) {
@@ -2513,12 +2534,16 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           // What the row would be, worked out as the server's PATCH does (TransactionWriter.EditAsync), checked before
           // anything changes. A stored transfer's category or income may sit on either leg, as the server drafts it.
           const pair = t.transferAccountId ? otherLeg(t) : undefined;
-          const transferAccountId = body.transferAccountId !== undefined ? body.transferAccountId : t.transferAccountId;
+          // As TransactionWriter.EditAsync (owner, 5 December 2026): unless the body names the transfer itself, a lone leg stays lone,
+          // judged as the ordinary row it is; a category, income or splits are simply its own.
+          const lone = isLone(t), named = body.transferAccountId !== undefined;
+          const keepsLone = lone && !named;
+          const transferAccountId = named ? body.transferAccountId ?? null : lone ? null : t.transferAccountId;
           let categoryId = body.categoryId !== undefined ? body.categoryId : t.categoryId ?? pair?.categoryId ?? null;
           let isIncome = t.isIncome || (pair?.isIncome ?? false);
           if (body.categoryId && body.isIncome === undefined) isIncome = false;
           if (body.isIncome !== undefined) { isIncome = body.isIncome; if (isIncome && body.categoryId === undefined) categoryId = null; }
-          const to = transferTarget(t.accountId, transferAccountId, t.transferAccountId);
+          const to = transferTarget(t.accountId, transferAccountId, lone ? null : t.transferAccountId);
           // As TransactionWriter.EditAsync: any hand write to a loan payment gives it the loan's payment category, unless the
           // body names a category or income itself (which the check then judges).
           const rule = body.categoryId === undefined && body.isIncome !== true ? loanPaymentOnWrite(t.accountId, to?.id, t) : null;
@@ -2561,8 +2586,10 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           if (state !== 'uncleared') t.needsApproval = false;
           t.categoryId = categoryId;
           t.isIncome = isIncome;
-          t.transferAccountId = to?.id ?? null;
-          const payeeName = to ? null : body.payeeName;
+          t.transferAccountId = keepsLone ? t.transferAccountId : to?.id ?? null;
+          t.lone = keepsLone;
+          // A transfer has no payee; nor does a lone leg kept lone, whose Payee text is ignored as a transfer's is.
+          const payeeName = keepsLone ? undefined : to ? null : body.payeeName;
           if (to) {
             // A transfer has no payee. Its category or income sits on the leg that carries the budget effect: this row
             // unless it is the non-cash side of a cash transfer with a loan or tracking account.
@@ -2591,9 +2618,15 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       deleteTransaction: (id) => requireSignIn(() => {
         const t = findTx(id);
         if (t.state === 'reconciled') throw new ApiError(409, 'This transaction is reconciled. Unlock it before deleting it.');
+        // As TransactionWriter.DeleteAsync: a whole transfer's other leg goes with it; a lone leg has none.
+        const pair = t.transferAccountId ? otherLeg(t) : undefined;
+        if (pair?.state === 'reconciled') throw new ApiError(409, 'The other side of this transfer is reconciled. Unlock it before changing the transfer.');
         return recordRegister(() => {
-          for (const [importId, txId] of imported) if (txId === id) { tombstones.add(`${t.accountId}|${importId}`); imported.delete(importId); }
-          txns = txns.filter((x) => x.id !== id);
+          for (const gone of [t, pair]) {
+            if (!gone) continue;
+            for (const [importId, txId] of imported) if (txId === gone.id) { tombstones.add(`${gone.accountId}|${importId}`); imported.delete(importId); }
+          }
+          txns = txns.filter((x) => x.id !== id && x !== pair);
         }).undoStepId;
       }).then((undoStepId) => ({ undoStepId })),
       bulkTransactions: (body) => requireSignIn(() => {
@@ -2631,19 +2664,26 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
             case 'unclear': if (t.state === 'uncleared') continue; giveLoanPaymentCategory(t); t.state = 'uncleared'; break;
             case 'setCategory':
               // As TransactionRules.SkipForBulkCategory, through the client's copy of it.
-              { const skip = bulkCategorySkip(t);
+              { const skip = bulkCategorySkip({ ...t, loneLeg: isLone(t) });
                 if (skip === 'transfer') { skippedTransfers++; continue; }
                 if (skip === 'startingBalance') { skippedStartingBalances++; continue; }
                 if (skip === 'split') { skippedSplits++; continue; } }
               if (toIncome) {
                 if (t.isIncome && !t.categoryId) { unchanged++; continue; }
                 // As TransactionShape.AcceptsIncome: only a cash account receives income.
-                if (!takesBulkIncome(t, seedAccount(t.accountId).group)) { skippedNoIncome++; continue; }
+                if (!takesBulkIncome({ ...t, loneLeg: isLone(t) }, seedAccount(t.accountId).group)) { skippedNoIncome++; continue; }
                 t.categoryId = null; t.isIncome = true; break;
               }
               if (t.categoryId === body.categoryId) { unchanged++; continue; }
               t.categoryId = body.categoryId ?? null; t.isIncome = false; break;
-            case 'delete': remove.add(id); deletedIds.push(id); break;
+            case 'delete': {
+              // As TransactionWriter.BulkAsync: a whole transfer's other leg goes with it, and one whose other leg is reconciled is skipped.
+              const pair = t.transferAccountId ? otherLeg(t) : undefined;
+              if (pair?.state === 'reconciled') { skippedReconciled++; continue; }
+              remove.add(id); deletedIds.push(id);
+              if (pair) remove.add(pair.id);
+              break;
+            }
           }
           changed++;
         }

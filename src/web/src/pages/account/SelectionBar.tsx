@@ -3,6 +3,7 @@ import type { CategoryGroup, TransactionBase } from '../../api/types';
 import { formatMoney } from '../../money';
 import { findOption, type EntryOption } from '../../register/entry';
 import { categorySections } from '../../register/lists';
+import { isWholeTransfer } from '../../register/logic';
 import { CloseIcon, PadlockIcon } from '../../ui/icons';
 import type { CategoryOption } from './categoryOptions';
 import { EntryCombo } from './EntryCombo';
@@ -224,8 +225,9 @@ export function CategoryAskBar({ question, onYes, onKeep }: { question: Category
  */
 function deleteQuestion<T extends TransactionBase>(list: T[], payeeOf: (t: T) => string): string {
   const one = list.length === 1 ? list[0] : undefined;
-  if (one) return `Delete ${payeeOf(one) || 'this transaction'}, ${formatMoney(Math.abs(one.amountCents))}${one.transferAccountId ? ' and the other side of the transfer' : ''}?`;
-  const transfers = list.filter((t) => t.transferAccountId).length;
+  // A lone leg has no other side to delete (owner, 5 December 2026).
+  if (one) return `Delete ${payeeOf(one) || 'this transaction'}, ${formatMoney(Math.abs(one.amountCents))}${isWholeTransfer(one) ? ' and the other side of the transfer' : ''}?`;
+  const transfers = list.filter(isWholeTransfer).length;
   return `Delete these ${list.length} transactions${transfers ? `, and the other side of ${transfers} transfer${transfers === 1 ? '' : 's'}` : ''}?`;
 }
 

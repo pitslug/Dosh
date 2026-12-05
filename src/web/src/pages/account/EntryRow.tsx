@@ -8,13 +8,13 @@ import { PadlockIcon } from '../../ui/icons';
 import { today } from '../../clock';
 import { DATE_ENTRY_HELP, numericDate, toIsoMonth } from '../../dates';
 import {
-  choosesCategory, columnsOf, createBody, editBody, findOption, fixedCategoryNote, fixedCategoryText, formFromTransaction, reconciledPaymentNote, hiddenLineOptions, hiddenRowOptions, labelFor, leftToSplit, lineIsBlank, lineOptions,
+  choosesCategory, columnsOf, createBody, editBody, findOption, fixedCategoryNote, fixedCategoryText, formFromTransaction, reconciledPaymentNote, hiddenLineOptions, hiddenRowOptions, labelFor, leftToSplit, lineIsBlank, lineOptions, loneLegNote,
   newLine, payeeOptions, payeeTextFor, plainRowTakesNoCategory, readEntry, suggestedOptions,
   type Choice, type EntryForm, type EntryOption,
 } from '../../register/entry';
 import { categoryNames, categorySections, matchesQuery, payeeSections, type ListSection } from '../../register/lists';
 import { keys as queryKeys } from '../../queries';
-import { categoryOnly, type EntryField, type EntryFocus } from '../../register/logic';
+import { categoryOnly, isWholeTransfer, type EntryField, type EntryFocus } from '../../register/logic';
 import { UNDO_TEXT } from '../../labels';
 import { DateBox } from './DateBox';
 import { EntryCombo } from './EntryCombo';
@@ -116,7 +116,9 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
   // Opened as a split from the row menu: only where Split is an answer (the menu does not offer it on a transfer, a
   // starting balance or a split).
   const splitAnswer = options.find((o) => o.choice.kind === 'split');
-  const openAsSplit = startSplit && !!transaction && !!splitAnswer && !transaction.transferAccountId && !transaction.splits.length;
+  const openAsSplit = startSplit && !!transaction && !!splitAnswer && !isWholeTransfer(transaction) && !transaction.splits.length;
+  // A stored transfer keeps needing an account or an existing payee in Payee; a lone leg is the ordinary row it is (owner, 5 December 2026).
+  const storedTransfer = !!transaction && isWholeTransfer(transaction);
   const [f, setF] = useState<EntryForm>(() => {
     if (!source) return { date: numericDate(today()), payee: '', category: '', memo: '', out: '', in: '', lines: [] };
     const form = formFromTransaction(source, (c) => labelFor([...options, ...extras], c), payeeTextFor(payeeOpts, source));
@@ -194,6 +196,9 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
   const fixedCategory = fixedCategoryText(transfer, transaction, (c) => labelFor(options, c));
   // When Save changes a stored loan payment's category, a line beneath says so (review B2).
   const fixedNote = fixedCategoryNote(transfer, transaction, (c) => labelFor(options, c));
+  // A lone leg says what it is and what answers it, until a transfer is chosen in Payee (owner, 5 December 2026).
+  const loneAnswer = transaction?.loneLeg ? payeeOpts.find((o) => o.transfer?.accountId === transaction.transferAccountId)?.label : undefined;
+  const loneNote = loneAnswer && !transfer ? loneLegNote(loneAnswer) : null;
   const { data: payees } = useQuery({
     queryKey: queryKeys.payees(actions.api.budgetId, f.payee.trim().toLowerCase()), queryFn: () => actions.api.searchPayees(f.payee.trim()), placeholderData: (p) => p, enabled: !transfer,
   });
@@ -344,9 +349,9 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
     // Everything needs a category, except what the server lets stand without one: a starting balance, and a plain row
     // on a loan. A transfer chosen in Payee follows its own rule (readEntry). A stored transfer keeps needing a payee,
     // so an emptied Payee box never turns it into a plain row.
-    const entry = readEntry(f, options, !transaction || !!transaction.transferAccountId, existing,
+    const entry = readEntry(f, options, !transaction || storedTransfer, existing,
       !transaction?.isStartingBalance && !plainRowTakesNoCategory(accountGroup), extras,
-      { payees: payeeOpts, payeeMustExist: !!transaction?.transferAccountId, today: today() });
+      { payees: payeeOpts, payeeMustExist: storedTransfer, today: today() });
     if ('error' in entry) return setProblem({ text: entry.error, field: entry.field, line: entry.line });
     setProblem(null);
     saving.current = true;
@@ -458,10 +463,10 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
       <td></td>
       <td colSpan={wide}><span id={`${id}-problem`} className="neg" role="alert">{problem.text}</span></td>
     </tr>
-  ) : fixedNote && (
+  ) : (fixedNote ?? loneNote) && (
     <tr className="editing problem cur">
       <td></td>
-      <td colSpan={wide}><small>{fixedNote}</small></td>
+      <td colSpan={wide}><small>{fixedNote ?? loneNote}</small></td>
     </tr>
   );
   // The last column: Save and Cancel; on the account register it spans the running total's column too.
@@ -538,7 +543,7 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
         <td>
           <EntryCombo ref={payeeRef} placeholder="Payee or transfer" aria-label={`Payee, ${label}`} listLabel="Payees"
             value={f.payee} onType={choosePayee} onChoose={pickPayee} onTake={choosePayee}
-            sections={(q) => payeeSections(payeeOpts, q, { mustExist: !!transaction?.transferAccountId })}
+            sections={(q) => payeeSections(payeeOpts, q, { mustExist: storedTransfer })}
             aria-invalid={problem?.field === 'payee' ? true : undefined} aria-describedby={problem ? `${id}-problem` : undefined} />
         </td>
         <td>

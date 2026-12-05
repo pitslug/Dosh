@@ -32,6 +32,14 @@ public class BulkCategorySkipTests
             IsStartingBalance = start,
             State = reconciled ? TransactionState.Reconciled : TransactionState.Cleared,
         };
-        Assert.True(expected == TransactionRules.SkipForBulkCategory(row, lines), name);
+        Assert.True(expected == TransactionRules.SkipForBulkCategory(row, lines, isLone: false), name);
+    }
+
+    [Fact]
+    public void Reaches_a_lone_leg_as_the_plain_row_it_is()
+    {
+        // Owner, 5 December 2026: a transfer leg whose other side is missing is skipped only for what a plain row would be.
+        Assert.Null(TransactionRules.SkipForBulkCategory(new Transaction { TransferAccountId = Guid.NewGuid() }, hasLines: false, isLone: true));
+        Assert.Equal(BulkCategorySkip.Split, TransactionRules.SkipForBulkCategory(new Transaction { TransferAccountId = Guid.NewGuid() }, hasLines: true, isLone: true));
     }
 }

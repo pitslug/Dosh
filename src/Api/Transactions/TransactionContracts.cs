@@ -141,6 +141,13 @@ public sealed record TransactionView(
     /// payment that a hand write gives the loan's payment category (<see cref="TransferCategoryView.OnWriteCategoryId"/>).
     /// </summary>
     public bool TickGivesCategory { get; init; }
+
+    /// <summary>
+    /// A transfer leg whose other leg is missing (<see cref="TransferLegs.IsLone"/>; owner, 5 December 2026): the budget counts it
+    /// as the plain row it is, so it carries no <c>transferCategory</c>, its own category or income is its effect, and choosing a
+    /// category (or income) makes it an ordinary row (docs/SPEC.md 2.4, 4.4). The client reads it and works nothing out.
+    /// </summary>
+    public bool LoneLeg { get; init; }
 }
 
 /// <summary>What a delete answers: the undo step it recorded.</summary>
@@ -193,11 +200,14 @@ public sealed record AllAccountsRow(
     /// <summary>As on <see cref="TransactionView"/>.</summary>
     public bool TickGivesCategory { get; init; }
 
+    /// <summary>As on <see cref="TransactionView"/>.</summary>
+    public bool LoneLeg { get; init; }
+
     public static AllAccountsRow From(TransactionView v, string accountName) => new(
         v.Id, v.BudgetId, v.AccountId, accountName, v.Date, v.AmountCents, v.PayeeId, v.PayeeName, v.CategoryId, v.CategoryName, v.Memo, v.State,
         v.NeedsApproval, v.NeedsAttention, v.NeedsCategory, v.IsIncome, v.IsStartingBalance, v.TransferAccountId, v.TransferCategory, v.Splits)
     {
-        CountsToCategorise = v.CountsToCategorise, CountsForAttention = v.CountsForAttention, TickGivesCategory = v.TickGivesCategory,
+        CountsToCategorise = v.CountsToCategorise, CountsForAttention = v.CountsForAttention, TickGivesCategory = v.TickGivesCategory, LoneLeg = v.LoneLeg,
     };
 }
 

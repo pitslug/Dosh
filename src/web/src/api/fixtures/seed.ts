@@ -133,7 +133,12 @@ export const SEED_ACCOUNTS: SeedAccount[] = [
 ];
 
 /** A stored row. The flags the server works out (needsAttention, needsCategory) are added when it is read; isBalancing marks reconcile's balancing row. */
-export type SeedTransaction = Omit<Transaction, 'runningBalanceCents' | 'budgetId' | 'needsAttention' | 'needsCategory' | 'countsToCategorise' | 'countsForAttention' | 'tickGivesCategory' | 'undoStepId' | 'transferCategory'> & { isBalancing?: boolean };
+/**
+ * A stored row. `isBalancing` and `lone` are the fixture's own notes, never sent. The fixtures hold no pair ids and their seed
+ * transfers keep only one leg, so a lone transfer leg (the server's loneLeg, TransferPairs) is one stored as `lone`: seeded so
+ * (FixtureOptions.loneLegs), until a write makes it an ordinary row or a whole transfer.
+ */
+export type SeedTransaction = Omit<Transaction, 'runningBalanceCents' | 'budgetId' | 'needsAttention' | 'needsCategory' | 'countsToCategorise' | 'countsForAttention' | 'tickGivesCategory' | 'undoStepId' | 'transferCategory' | 'loneLeg'> & { isBalancing?: boolean; lone?: boolean };
 
 let n = 0;
 const t = (accountId: string, date: string, payeeName: string | null, amountCents: number, state: TransactionState, over: Partial<SeedTransaction> = {}): SeedTransaction => ({

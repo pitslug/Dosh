@@ -12,6 +12,13 @@ export const isTodo = (t: TransactionBase): boolean => t.countsForAttention;
 
 export type TickCheck = 'ok' | 'reconciled' | 'needsCategory';
 
+/**
+ * One of a transfer's two legs: a transfer leg that is not lone (the server's `loneLeg`). A lone leg is the ordinary row it is in
+ * the budget (owner, 5 December 2026): it may take a category or be split, its words say its other side is missing, and deleting
+ * it deletes nothing else.
+ */
+export const isWholeTransfer = (t: Pick<TransactionBase, 'transferAccountId' | 'loneLeg'>): boolean => !!t.transferAccountId && !t.loneLeg;
+
 /** Whether a row's tick can be toggled. A transaction cannot be ticked without a category. */
 export function tickCheck(t: TransactionBase): TickCheck {
   if (t.state === 'reconciled') return 'reconciled';
@@ -28,15 +35,15 @@ export function splitOff(list: TransactionBase[]): string {
   const t = list[0];
   if (list.length !== 1 || !t) return 'Split one transaction at a time';
   if (t.state === 'reconciled') return 'Reconciled. Unlock it first.';
-  if (t.transferAccountId) return 'A transfer cannot be split.';
+  if (isWholeTransfer(t)) return 'A transfer cannot be split.';
   if (t.isStartingBalance) return 'A starting balance cannot be split.';
   if (t.splits.length) return 'Already split. Use Edit to change its lines.';
   return '';
 }
 
-/** Whether a row can be given a category here: not a split (edit its lines), a starting balance, or a transfer with no category of its own. */
+/** Whether a row can be given a category here: not a split (edit its lines), a starting balance, or a transfer with no category of its own (a lone leg takes one). */
 export const takesCategory = (t: TransactionBase): boolean =>
-  !t.splits.length && !t.isStartingBalance && (!t.transferAccountId || (!!t.transferCategory && !t.transferCategory.fixed));
+  !t.splits.length && !t.isStartingBalance && (!isWholeTransfer(t) || (!!t.transferCategory && !t.transferCategory.fixed));
 
 /** Ids from `anchor` to `target` inclusive in display order, for shift-click selection. */
 export function rangeBetween(ids: string[], anchor: string, target: string): string[] {
@@ -51,10 +58,10 @@ export type CategoryNameOf = (id: string) => string | undefined;
 /**
  * The category column's text for a row, the category in full (`nameOf`, owner 1 December 2026). A transfer shows its
  * budget effect as the server reports it on either leg (`transferCategory`: a category, Unallocated for income, a card
- * payment's payment category), "Transfer" where none.
+ * payment's payment category), "Transfer" where none. A lone leg shows its own, as an ordinary row does.
  */
 export function categoryText(t: TransactionBase, nameOf: CategoryNameOf = () => undefined): string {
-  if (t.transferAccountId) {
+  if (isWholeTransfer(t)) {
     const c = t.transferCategory;
     return (c?.categoryId ? nameOf(c.categoryId) : undefined) ?? c?.categoryName ?? (c?.isIncome ? L.unallocated : L.transfer);
   }
@@ -70,14 +77,15 @@ type GroupOf = (id: string) => Account['group'] | undefined;
  * The payee column's text for a row. Transfers name the other account when they have no payee: any transfer between
  * cash and a card or loan, either way, is a payment (owner, 3 December 2026), "Payment to Home loan" or "Payment from
  * Everyday"; every other pair is "Transfer to" or "Transfer from". The direction is the stored amount's sign; without
- * the accounts' groups nothing is called a payment.
+ * the accounts' groups nothing is called a payment. A lone leg (owner, 5 December 2026) adds that its other side is missing.
  */
 export function payeeText(t: TransactionBase, accountName: (id: string) => string | undefined, groupOf: GroupOf = () => undefined): string {
   if (t.payeeName) return t.payeeName;
   if (t.transferAccountId) {
     const other = accountName(t.transferAccountId) ?? 'another account';
     const word = isPaymentPair(groupOf(t.accountId), groupOf(t.transferAccountId)) ? 'Payment' : 'Transfer';
-    return `${word} ${t.amountCents < 0 ? 'to' : 'from'} ${other}`;
+    const words = `${word} ${t.amountCents < 0 ? 'to' : 'from'} ${other}`;
+    return t.loneLeg ? L.otherSideMissing(words) : words;
   }
   if (t.isStartingBalance) return L.startingBalance;
   return '';
@@ -120,11 +128,12 @@ export const lineFieldAtColumn = (index: number, layout: RegisterLayout = 'accou
  * plain row or a split (its lines' categories), a transfer with a tracking account, or a loan payment holding anything but
  * the loan's payment category (`reconciledPaymentChanges`: it may take only that one, review A3). Not a starting balance, a
  * card payment (its category is the card's), a loan payment already holding its payment category or a transfer with no
- * budget effect: those ask to unlock. Edit on a reconciled row always asks first (owner, 4 December 2026); this chooses whether
- * that prompt offers Change category and which boxes the edit row then offers; the server judges the write.
+ * budget effect: those ask to unlock. A lone leg (owner, 5 December 2026) is the plain row it is: its category is its own, which
+ * the lock leaves open. Edit on a reconciled row always asks first (owner, 4 December 2026); this chooses whether that prompt
+ * offers Change category and which boxes the edit row then offers; the server judges the write.
  */
 export const categoryOnly = (t: TransactionBase): boolean =>
-  t.state === 'reconciled' && !t.isStartingBalance && (!t.transferAccountId || (!!t.transferCategory && (!t.transferCategory.fixed || reconciledPaymentChanges(t.transferCategory))));
+  t.state === 'reconciled' && !t.isStartingBalance && (!isWholeTransfer(t) || (!!t.transferCategory && (!t.transferCategory.fixed || reconciledPaymentChanges(t.transferCategory))));
 
 /**
  * A reconciled loan payment whose stored effect is not the loan's payment category (review A3): the one change its lock takes
@@ -136,7 +145,7 @@ export const reconciledPaymentChanges = (c: TransferCategory): boolean =>
 
 /**
  * How many of these rows are reconciled rows the change of category on ticked rows reaches (owner, 4 December 2026): bulk
- * setCategory leaves a transfer, a split and a starting balance alone whatever their state, so only a reconciled plain row
+ * setCategory leaves a leg of a whole transfer, a split and a starting balance alone whatever their state, so only a reconciled plain row (or lone leg)
  * changes. The same rule as the server's `reconciledCount` on All accounts (TransactionQueries); the bar asks first when
  * this is above zero. For a change to Unallocated (`incomeGroupOf`, each row's account group) it counts only the rows that
  * take income (`takesBulkIncome`), as the server's `reconciledIncomeCount` does.
@@ -145,15 +154,15 @@ export const reconciledReached = (rows: TransactionBase[], incomeGroupOf?: (acco
   rows.filter((t) => t.state === 'reconciled' && (incomeGroupOf ? takesBulkIncome(t, incomeGroupOf(t.accountId)) : takesBulkCategory(t))).length;
 
 /** The fields the bulk category rule reads, so the fixtures' stored rows can be judged by it too. */
-type BulkCategoryFacts = Pick<TransactionBase, 'transferAccountId' | 'isStartingBalance'> & { splits: readonly unknown[] };
+type BulkCategoryFacts = Pick<TransactionBase, 'transferAccountId' | 'isStartingBalance'> & { splits: readonly unknown[]; loneLeg?: boolean };
 
 /**
- * Why bulk setCategory leaves a row alone, whatever its state, or null for a row it reaches: a transfer, a starting balance,
- * a split, in that order. The client's copy of the server's one rule (`TransactionRules.SkipForBulkCategory`), used by
+ * Why bulk setCategory leaves a row alone, whatever its state, or null for a row it reaches: a leg of a whole transfer (a lone leg
+ * is reached as the plain row it is, owner 5 December 2026), a starting balance, a split, in that order. The client's copy of the server's one rule (`TransactionRules.SkipForBulkCategory`), used by
  * `reconciledReached`, the category question's note and the fixtures' bulk write and `reconciledCount`.
  */
 export const bulkCategorySkip = (t: BulkCategoryFacts): 'transfer' | 'startingBalance' | 'split' | null =>
-  t.transferAccountId ? 'transfer' : t.isStartingBalance ? 'startingBalance' : t.splits.length ? 'split' : null;
+  t.transferAccountId && !t.loneLeg ? 'transfer' : t.isStartingBalance ? 'startingBalance' : t.splits.length ? 'split' : null;
 
 /** Whether bulk setCategory reaches the row (`bulkCategorySkip` is null). */
 export const takesBulkCategory = (t: BulkCategoryFacts): boolean => bulkCategorySkip(t) === null;
