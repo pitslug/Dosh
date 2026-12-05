@@ -244,6 +244,13 @@ public class OneOffNeedTests
         Assert.Equal(words, await UndoApp.Refused(await Send(app, old, Edited(read, n => n["byDate"]!["saveFrom"] = "2027-02")),
             HttpStatusCode.BadRequest, "need_invalid"));
         Assert.Equal(new DateOnly(2027, 1, 1), Assert.Single(await CategoryNeedTests.BillsAsync(app, old)).SaveFrom);
+
+        // A stored month not on its first day (hand data) is still its month: an unedited echo is not a change.
+        var odd = await app.Category(BudgetKit.Name("Mid-month one-off"));
+        await StoreOnce(app, odd, new DateOnly(2027, 6, 15), new DateOnly(2027, 1, 20));
+        var oddRead = await Read(app, odd);
+        Assert.Equal("2027-01", oddRead.GetProperty("byDate").Str("saveFrom"));
+        await app.Api.Ok(Send(app, odd, oddRead.GetRawText()));
     }
 
     [Fact]

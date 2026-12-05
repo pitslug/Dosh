@@ -271,7 +271,8 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
         var readable = StoredShapes.IsReadable(bill);
         if (readable && bill.Pattern == SchedulePatternKind.Once && bill.Anchor == wanted.NextDue)
         {
-            if (early && bill.SaveFrom != saveFrom) throw Invalid(ScheduledRules.SaveFromBeforeThisMonth);
+            // Compared as months: a stored month not on its first day (hand data) is still the month the read sent.
+            if (early && (bill.SaveFrom is not { } stored || YearMonth.From(stored) != wanted.SaveFrom.Value)) throw Invalid(ScheduledRules.SaveFromBeforeThisMonth);
             bill.SaveFrom = saveFrom;
             return new Applied(bill, false, false, false);
         }

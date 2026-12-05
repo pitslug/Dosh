@@ -35,14 +35,14 @@ public static class ScheduledRules
     /// <summary>The refusal of a save-from month after the month of a one-off's date, in the need window's words.</summary>
     public const string SaveFromAfterDate = "The month to save from must be no later than the month of the date.";
 
+    /// <summary>The refusal of an offset or a weekend rule on a one-off, which falls on its date (the shape rule and the schedule preview).</summary>
+    public const string OneOffTakesNoRule = "A need by a date that does not repeat falls on its date, with no days before or after and no weekend rule.";
+
     /// <summary>
     /// The refusal of a new or changed save-from month before today's (coordinator, 6 December 2026): money allocated, and maybe
     /// spent, before today's month would count towards it, so a year-back month could read Needed 0.00. A stored one-off keeps
     /// the month it has (CategoryNeedService.SetOnce).
     /// </summary>
-    public const string OneOffTakesNoRule = "A need by a date that does not repeat falls on its date, with no days before or after and no weekend rule.";
-
-    /// <summary>The words for a new or changed save-from month before today's.</summary>
     public const string SaveFromBeforeThisMonth = "The month to save from must be this month or later.";
 
     /// <summary>
