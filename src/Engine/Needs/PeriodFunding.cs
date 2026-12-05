@@ -66,10 +66,12 @@ public static class PeriodFunding
             });
 
     /// <summary>
-    /// P, the Plan month figure Fund to Plan funds (owner, 3 December 2026): for a weekly or fortnightly need the annual
-    /// amount / 12 rounded up to the cent (108.34 for 25.00 a week, where Plan mode shows 108.33), so a year funded to Plan
-    /// ends a few cents over instead of a cent short; for any other need its Plan month figure as shown. Only funding reads
-    /// it: the Plan figure shown, Needed and the monthly buffer keep <see cref="Need.PlanFigure"/>.
+    /// P, the Plan month figure for funding (owner, 3 December 2026): for a weekly or fortnightly need the annual amount / 12
+    /// rounded up to the cent (108.34 for 25.00 a week, where Plan mode shows 108.33), so a year funded to Plan ends a few
+    /// cents over instead of a cent short; for any other need its Plan month figure as shown (zero for the monthly buffer).
+    /// It is what Fund to Plan funds to for a weekly, fortnightly or monthly need (<see cref="PlanThrough"/>); for a need by a
+    /// date Fund to Plan is Fund to Needed, so this is only its Plan figure. Only funding and the read's
+    /// <c>planFundCents</c> read it: the Plan figure shown, Needed and the monthly buffer keep <see cref="Need.PlanFigure"/>.
     /// </summary>
     public static Money PlanMonthForFunding(Need need) => need switch
     {

@@ -20,7 +20,7 @@ public static class Spare
     /// <param name="month">The viewed month.</param>
     /// <param name="nominatedWeekday">The budget-wide weekday that counts weeks.</param>
     /// <param name="history">
-    /// The category's history; required with a need, with Available figures (<see cref="NeedHistory.WithAllocationAdded"/>)
+    /// The category's history; required with a need, with Available figures (the later-month check reads each month's)
     /// and covering every month through <paramref name="lastDataMonth"/>.
     /// </param>
     /// <param name="allocatedInMonth">The category's allocation in the month.</param>

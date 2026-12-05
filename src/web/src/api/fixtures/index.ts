@@ -1018,9 +1018,10 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       return carry > figure ? figure - carry : l.monthNeed;
     };
     /**
-     * As the server's PeriodFunding.PlanMonthForFunding (the read's `planFundCents`): the month figure Fund to Plan funds
-     * to. A weekly or fortnightly need's annual amount / 12 rounded up to the cent (owner, 3 December 2026), any other need's
-     * Plan as shown, the buffer's 0 and 0 with no need.
+     * As the server's PeriodFunding.PlanMonthForFunding (the read's `planFundCents`): the Plan month figure for funding, what
+     * Fund to Plan funds to for a weekly, fortnightly or monthly need (a need by a date's Fund to Plan is its Fund to Needed,
+     * so for it this is only its Plan). A weekly or fortnightly need's annual amount / 12 rounded up to the cent (owner,
+     * 3 December 2026), any other need's Plan as shown, the buffer's 0 and 0 with no need.
      */
     const planFundOf = (l: SeedLeaf): number => {
       if (bufferInEffect() === l.id || !needOf(l)) return 0;
@@ -1124,18 +1125,28 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     // Invented history: last month a little under this month's need, averages either side of it.
     const fundingOf = (m: Figures, l: SeedLeaf, month: string): Funding => {
       const periodAddCents = periodAdd(l, month, 'month', 'needed'), planAddCents = periodAdd(l, month, 'month', 'plan');
-      return { ...monthFunding(m, l.kind !== 'normal'), periodAddCents, periodParts: partsOf(month, periodAddCents), planAddCents, planParts: partsOf(month, planAddCents), spareCents: spareOf(l, month), planFundCents: planFundOf(l), laterAllocatedCents: laterOf(l, month), hasLaterAllocations: hasLaterOf(l, month) };
+      // As the server: a category has a need when it has a stored one or is the buffer in effect.
+      const hasNeed = bufferInEffect() === l.id || needOf(l) !== null;
+      return { ...monthFunding(m, hasNeed, l.kind !== 'normal'), periodAddCents, periodParts: partsOf(month, periodAddCents), planAddCents, planParts: partsOf(month, planAddCents), spareCents: spareOf(l, month), planFundCents: planFundOf(l), laterAllocatedCents: laterOf(l, month), hasLaterAllocations: hasLaterOf(l, month) };
     };
-    const monthFunding = (m: Figures, payment = false): Omit<Funding, 'periodAddCents' | 'periodParts' | 'planAddCents' | 'planParts' | 'spareCents' | 'planFundCents' | 'laterAllocatedCents' | 'hasLaterAllocations'> => ({
+    const monthFunding = (m: Figures, hasNeed: boolean, payment = false): Omit<Funding, 'periodAddCents' | 'periodParts' | 'planAddCents' | 'planParts' | 'spareCents' | 'planFundCents' | 'laterAllocatedCents' | 'hasLaterAllocations'> => {
+      // As BudgetMonthShaper.Funding: the take-back targets come with the read, so the client works nothing out.
+      const overfundedCents = hasNeed ? Math.max(0, m.allocatedCents - m.monthNeededCents) : 0;
+      const takeBackCents = Math.min(Math.max(0, m.availableCents), Math.max(0, m.allocatedCents));
+      return {
       toNeededCents: m.allocatedCents + m.underfundedCents,
-      overfundedCents: m.monthNeededCents > 0 ? Math.max(0, m.allocatedCents - m.monthNeededCents) : 0,
+      overfundedCents,
+      trimToCents: hasNeed ? m.allocatedCents - overfundedCents : null,
+      takeBackCents,
+      takeBackToCents: m.allocatedCents - takeBackCents,
       // A payment category's money leaves it by paying the card or loan, which is not spending: no Spent, nor its average.
       lastMonthAllocatedCents: m.monthNeededCents, lastMonthSpentCents: payment ? null : Math.max(0, -m.activityCents),
       averageAllocatedCents: roundDiv(m.monthNeededCents * 97, 100), averageSpentCents: payment ? null : roundDiv(Math.max(0, -m.activityCents) * 104, 100),
       averageMonths: 3,
       // Like the server: the larger of the underfunded figure and the overspend.
       toCoverShortfallCents: m.allocatedCents + Math.max(m.underfundedCents, Math.max(0, -m.availableCents)),
-    });
+      };
+    };
     /** What the invented server says was assigned towards a need by a date this cycle: its money, payments left out. */
     const assignedOf = (l: SeedLeaf): number => Math.max(0, l.available + l.spent);
     /**

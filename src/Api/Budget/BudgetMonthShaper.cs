@@ -218,9 +218,14 @@ public static class BudgetMonthShaper
         long? Average(Func<CategoryMonth, Money> figure) => earlier.Count == 0
             ? null
             : earlier.Aggregate(Money.Zero, (sum, row) => sum + figure(row)).DivideRounded(earlier.Count).Cents;
+        var hasNeed = c.Needs.ContainsKey(id);
+        var overfunded = hasNeed ? Math.Max(0, f.AllocatedCents - f.MonthNeededCents) : 0;
+        // Take back what is left: never below zero, so money carried in from earlier months stays unless the owner types
+        // a lower figure.
+        var takeBack = Math.Min(Math.Max(0, f.AvailableCents), Math.Max(0, f.AllocatedCents));
         return new FundingView(
             f.AllocatedCents + f.UnderfundedCents,
-            c.Needs.ContainsKey(id) ? Math.Max(0, f.AllocatedCents - f.MonthNeededCents) : 0,
+            overfunded,
             earlier.Count == 0 ? null : earlier[0].Allocated.Cents,
             // A payment category's money leaves it by paying the card or loan, which is not spending: no Spent last month.
             earlier.Count == 0 || kind != CategoryKind.Normal ? null : Spent(earlier[0]).Cents,
@@ -239,12 +244,19 @@ public static class BudgetMonthShaper
             plan,
             // What fund underfunded may take from it for others (SPEC 2.2, "Spare").
             c.Spare(id).Cents,
-            // The month figure Fund to Plan funds to, which the Plan box shows (owner, 3 December 2026).
+            // The Plan month figure for funding, which the Plan box shows (owner, 3 December 2026): what Fund to Plan funds to
+            // for a weekly, fortnightly or monthly need. For a need by a date Fund to Plan is Fund to Needed; it has no Plan box.
             c.Needs.GetValueOrDefault(id) is { } need ? PeriodFunding.PlanMonthForFunding(need).Cents : 0,
             // What is allocated to it in the months after the one viewed, added up: what Hide also returns (SPEC 4.9).
             c.LaterAllocated(id).Cents,
             // Whether any later month holds an allocation, judged per row (a sum of zero still counts).
-            c.HasLaterAllocations(id));
+            c.HasLaterAllocations(id))
+        {
+            // Trim back to this month's Needed; with no need there is nothing to trim back to.
+            TrimToCents = hasNeed ? f.AllocatedCents - overfunded : null,
+            TakeBackCents = takeBack,
+            TakeBackToCents = f.AllocatedCents - takeBack,
+        };
     }
 
     private static (NeedView? Need, BillView? Bill) NeedDetails(BudgetComputation c, Guid categoryId)
