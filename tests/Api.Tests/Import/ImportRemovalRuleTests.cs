@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using Budgeting.Api.Accounts;
 using Budgeting.Api.Data;
 using Budgeting.Api.Import;
+using Budgeting.Api.Infrastructure;
 using Budgeting.Api.Transactions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;

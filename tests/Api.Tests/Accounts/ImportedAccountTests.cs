@@ -3,6 +3,7 @@ using Budgeting.Api.Accounts;
 using Budgeting.Api.Budget;
 using Budgeting.Api.Categories;
 using Budgeting.Api.Data;
+using Budgeting.Api.Infrastructure;
 using Budgeting.Api.Scheduled;
 using Budgeting.Api.Tests.Budget;
 using Budgeting.Api.Tests.Budgets;

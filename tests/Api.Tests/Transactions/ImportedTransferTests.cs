@@ -1,5 +1,6 @@
 using Budgeting.Api.Accounts;
 using Budgeting.Api.Data;
+using Budgeting.Api.Infrastructure;
 using Budgeting.Api.Transactions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;

@@ -1,4 +1,5 @@
 using Budgeting.Api.Data;
+using Budgeting.Api.Infrastructure;
 using Budgeting.Api.Transactions;
 using Budgeting.Api.Undo;
 using Microsoft.EntityFrameworkCore;

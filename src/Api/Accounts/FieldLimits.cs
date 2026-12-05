@@ -1,3 +1,5 @@
+using Budgeting.Api.Infrastructure;
+
 namespace Budgeting.Api.Accounts;
 
 /// <summary>

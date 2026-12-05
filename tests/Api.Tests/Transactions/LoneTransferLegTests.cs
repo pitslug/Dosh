@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using Budgeting.Api.Infrastructure;
 using Budgeting.Api.Tests.Budget;
 using Budgeting.Api.Tests.Ingest;
 using Budgeting.Api.Tests.Undo;

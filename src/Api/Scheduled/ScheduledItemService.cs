@@ -1,6 +1,7 @@
 using Budgeting.Api.Accounts;
 using Budgeting.Api.Categories;
 using Budgeting.Api.Data;
+using Budgeting.Api.Infrastructure;
 using Budgeting.Engine.Needs;
 using Microsoft.EntityFrameworkCore;
 

@@ -3,7 +3,7 @@ using System.Text.Json.Nodes;
 using Microsoft.Extensions.Options;
 using JsonOptions = Microsoft.AspNetCore.Http.Json.JsonOptions;
 
-namespace Budgeting.Api.Accounts;
+namespace Budgeting.Api.Infrastructure;
 
 /// <summary>
 /// A PATCH body that remembers which fields were sent, so "set this to null" (for example moving a line

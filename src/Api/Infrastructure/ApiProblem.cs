@@ -1,11 +1,10 @@
 using Microsoft.EntityFrameworkCore;
 
-namespace Budgeting.Api.Accounts;
+namespace Budgeting.Api.Infrastructure;
 
 /// <summary>
 /// A request the API refuses, thrown from a service and turned into RFC 7807 problem details by
 /// <see cref="ApiErrorFilter"/>. Keeps the rules in services and the endpoint handlers thin.
-/// Shared by every feature in this package; it would sit better in Infrastructure.
 /// </summary>
 public sealed class ApiProblem : Exception
 {
