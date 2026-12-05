@@ -324,6 +324,31 @@ public class PastAllocationMovesTests
 
     // ---- The one write ----
 
+    /// <summary>
+    /// A Yes and a typed allocation to the same month and category at once (the typed one interleaved by hand inside the Yes,
+    /// after it has read and before it saves): the serialisable transaction lets one land and answers the other 409, nothing of
+    /// it saved. The race needs Postgres (the sqlite test host shares one connection), so it runs in CI only; what it rests on,
+    /// that the write asks for a serialisable transaction, is shown on any database above.
+    /// </summary>
+    [Budgeting.Api.Tests.Budgets.PostgresFact]
+    public async Task A_Yes_racing_a_typed_allocation_to_the_same_month_lets_one_land_and_the_other_answers_409_with_nothing_saved()
+    {
+        using var app = new UndoApp();
+        var h = await HouseholdAsync(app);
+        var row = await Spend(app, h.Cash, "2026-10-15", 8_000, h.Groceries);
+        HttpStatusCode? raced = null;
+        app.Race.When = db => db.ChangeTracker.Entries<AllocationChange>().Any(e => e.State == EntityState.Added && e.Entity.Kind == AllocationChangeKind.MovedWithSpending);
+        app.Race.Race = async () => raced = (await app.Api.Put($"/api/budget/2026-10/categories/{h.Groceries}", new { allocatedCents = 25_000 })).StatusCode;
+
+        var first = await app.Api.Patch($"/api/transactions/{row}", new { categoryId = h.Dining, moveAllocations = true });
+
+        Assert.True(app.Race.Ran);
+        Assert.Equal(HttpStatusCode.OK, raced);
+        Assert.Equal(HttpStatusCode.Conflict, first.StatusCode);
+        Assert.Equal(h.Groceries, await CategoryOfAsync(app, row));
+        Assert.Equal((25_000, 5_000), (await AllocatedAsync(app, 202610, h.Groceries), await AllocatedAsync(app, 202610, h.Dining)));
+    }
+
     [Fact]
     public async Task Allocations_never_move_with_a_category_change_outside_the_serialisable_transaction()
     {
