@@ -92,10 +92,9 @@ public static class PeriodFunding
         for (var month = firstMonth; month <= last; month = month.Next)
         {
             var span = new DatePeriod(month.First, through < month.Last ? through : month.Last);
-            // A monthly buffer month whose target is below zero (a long month) takes no funding, to Needed or to Plan: only
-            // the owner's own typing raises that allocation. Any other need's target below zero is a surplus carried in,
-            // which the target rule itself reads.
-            var add = need is BufferNeed buffer && buffer.BufferFor(month, nominatedWeekday).IsNegative
+            // A month that takes no funding (a monthly buffer's long month, Need.TakesNoFunding) gets nothing, to Needed or to
+            // Plan. Any other target below zero is a surplus carried in, which the target rule itself reads.
+            var add = need.TakesNoFunding(month, nominatedWeekday)
                 ? Money.Zero
                 : (target(month, span, history) - history.AllocatedIn(month)).ClampToZero();
             parts.Add(new PeriodPart(month, add));
