@@ -143,9 +143,10 @@ internal sealed class ApplyCostCounter : DbCommandInterceptor
     public bool Armed { get; set; }
 
     /// <summary>
-    /// Walks over every tracked entity outside change detection: an enumeration of <c>DbSet.Local</c> or of
-    /// <c>ChangeTracker.Entries</c> (counted by <see cref="CountingStateManager"/>, which <see cref="ImportApp"/> installs
-    /// with this counter). With detection manual, a walk per written row is what would make the apply quadratic.
+    /// Walks over every tracked entity (counted by <see cref="CountingStateManager"/>, which <see cref="ImportApp"/> installs
+    /// with this counter): an enumeration of <c>DbSet.Local</c> or of <c>ChangeTracker.Entries</c>, and also the walks a
+    /// change detection and a save make, a fixed number per save. With detection manual, a walk per written row is what
+    /// would make the apply quadratic; the fixed per-save walks do not grow with the rows.
     /// </summary>
     public int Scans => _scans;
 
@@ -240,9 +241,10 @@ internal sealed class ApplyCostCounter : DbCommandInterceptor
 
 #pragma warning disable EF1001 // A test-only subclass of EF Core's state manager, to count walks over the tracked entities.
 /// <summary>
-/// EF Core's state manager, counting every walk over the tracked entities that is not change detection: enumerating
-/// <c>DbSet.Local</c> (<see cref="GetNonDeletedEntities{TEntity}"/>) and reading <c>ChangeTracker.Entries</c>. Reports to the
-/// <see cref="ApplyCostCounter"/> among the context's interceptors. A save's own walks are counted too, a fixed number per save.
+/// EF Core's state manager, counting every walk over the tracked entities: enumerating <c>DbSet.Local</c>
+/// (<see cref="GetNonDeletedEntities{TEntity}"/>), reading <c>ChangeTracker.Entries</c>, and the walks of change detection and
+/// of a save (<see cref="Entries"/>, <see cref="GetEntriesForState"/>), which come a fixed number of times per save. Reports
+/// to the <see cref="ApplyCostCounter"/> among the context's interceptors.
 /// </summary>
 internal sealed class CountingStateManager(StateManagerDependencies dependencies) : StateManager(dependencies)
 {

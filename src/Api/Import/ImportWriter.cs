@@ -272,7 +272,7 @@ public sealed class ImportWriter(AppDbContext db, IngestService ingest, Transact
     }
 
     /// <summary>The import hash of a row as it is about to be stored: memo trimmed, payee by id, its split lines as they now stand.</summary>
-    private string Hash(Transaction row) => ImportHashing.Compute(row, Tracked.Lines(row.Id).ToList());
+    private string Hash(Transaction row) => ImportHashing.Compute(row, Tracked.Lines(row.Id));
 
     /// <summary>
     /// The row as the write path takes it. An existing payee goes by the id the plan was given and a new one is created by

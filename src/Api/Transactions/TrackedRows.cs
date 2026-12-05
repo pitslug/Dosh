@@ -112,7 +112,7 @@ internal sealed class TrackedRows : IDisposable
     /// Tracked and not being removed, as <c>DbSet.Local</c> counts it: a stored row being removed is Deleted, and a row added
     /// in this unit of work and then removed is no longer tracked at all (Detached).
     /// </summary>
-    private bool Current(object entity) => _db.Entry(entity).State is EntityState.Added or EntityState.Unchanged or EntityState.Modified;
+    private bool Current(object entity) => _db.Entry(entity).State is not (EntityState.Deleted or EntityState.Detached);
 
     /// <summary>
     /// Records that <paramref name="row"/> and <paramref name="leg"/> now carry the row's pair id. <paramref name="fresh"/>: the
@@ -132,13 +132,16 @@ internal sealed class TrackedRows : IDisposable
             ? rows.FirstOrDefault(t => t.AccountId == accountId && t.ImportId == importId && Current(t))
             : null;
 
-    /// <summary>The tracked rows that now carry this pair id and are not being removed.</summary>
-    public IEnumerable<Transaction> Legs(Guid pairId) =>
-        _byPair.TryGetValue(pairId, out var rows) ? rows.Where(t => t.TransferPairId == pairId && Current(t)) : [];
+    /// <summary>
+    /// The tracked rows that now carry this pair id and are not being removed, as a list made now: the index grows while a
+    /// caller works through the answer (a row it adds or loads is tracked), so a lazy answer could fail mid-walk.
+    /// </summary>
+    public List<Transaction> Legs(Guid pairId) =>
+        _byPair.TryGetValue(pairId, out var rows) ? rows.Where(t => t.TransferPairId == pairId && Current(t)).ToList() : [];
 
-    /// <summary>The tracked lines of this split that are not being removed.</summary>
-    public IEnumerable<Transaction> Lines(Guid parentId) =>
-        _byParent.TryGetValue(parentId, out var rows) ? rows.Where(t => t.SplitParentId == parentId && Current(t)) : [];
+    /// <summary>The tracked lines of this split that are not being removed, as a list made now (see <see cref="Legs"/>).</summary>
+    public List<Transaction> Lines(Guid parentId) =>
+        _byParent.TryGetValue(parentId, out var rows) ? rows.Where(t => t.SplitParentId == parentId && Current(t)).ToList() : [];
 
     /// <summary>Whether this unit of work adds a tombstone for this import id on this account.</summary>
     public bool TombstoneAdded(Guid accountId, string importId) =>

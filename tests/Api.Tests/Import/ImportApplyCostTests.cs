@@ -150,7 +150,8 @@ public class ImportApplyCostTests
         Assert.True(large.Detects <= small.Detects + 10,
             $"Full change detections: {small.Detects} for {small.Rows} rows, {large.Detects} for {large.Rows} rows.");
         // So does any other walk over the tracked rows (DbSet.Local, ChangeTracker.Entries): with detection manual these are
-        // what a lookup per written row would cost.
+        // what a lookup per written row would cost. The count includes detection's and each save's own walks, a fixed number
+        // per save, so it holds still only while nothing walks per row.
         Assert.True(large.Scans <= small.Scans + 10,
             $"Walks over the tracked rows: {small.Scans} for {small.Rows} rows, {large.Scans} for {large.Rows} rows.");
         // Inserts may each be a command on a provider that does not batch them (sqlite); per-row lookups on top of them may not.

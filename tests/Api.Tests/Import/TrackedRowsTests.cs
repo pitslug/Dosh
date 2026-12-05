@@ -109,4 +109,68 @@ public class TrackedRowsTests(TestHost host) : IClassFixture<TestHost>
             Assert.Null(tracked.Imported(account, "tracked:after"));
         });
     }
+
+    [Fact]
+    public async Task Tracking_a_row_while_working_through_legs_or_lines_does_not_break_the_walk()
+    {
+        var account = await _api.CreateAccount("Tracked Walk Cash");
+        await host.WithDbAsync(async db =>
+        {
+            using var tracked = await TrackedRows.StartAsync(db, emptyBudget: false, CancellationToken.None);
+            var pair = Guid.NewGuid();
+            var parent = Row(account);
+            db.AddRange(Row(account, pair: pair), Row(account, pair: pair), parent, Row(account, parent: parent.Id));
+
+            var walked = 0;
+            foreach (var _ in tracked.Legs(pair))
+            {
+                db.Add(Row(account, pair: pair));
+                walked++;
+            }
+            foreach (var _ in tracked.Lines(parent.Id))
+            {
+                db.Add(Row(account, parent: parent.Id));
+                walked++;
+            }
+
+            Assert.Equal(3, walked);
+            Assert.Equal(4, tracked.Legs(pair).Count());
+            Assert.Equal(2, tracked.Lines(parent.Id).Count());
+        });
+    }
+
+    /// <summary>
+    /// The index learns a row's import id, split parent and pair id when the row is tracked, so under the write paths an
+    /// import reaches (<c>src/Api/Transactions</c>, <c>src/Api/Ingest</c>) those keys are given a value only in an object
+    /// initialiser (set before the row is added) or at the one pair site, which tells the index straight after
+    /// (<see cref="TrackedRows.Paired"/>). Clearing a key to null needs nothing: lookups filter on current values.
+    /// </summary>
+    [Fact]
+    public void A_transactions_import_id_split_parent_or_pair_is_given_a_value_after_it_is_made_only_at_the_pair_site_that_tells_the_index()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "Budgeting.sln"))) dir = dir.Parent;
+        Assert.True(dir is not null, "Could not find the repository root from " + AppContext.BaseDirectory);
+        var assignment = new System.Text.RegularExpressions.Regex(@"\.\s*(TransferPairId|SplitParentId|ImportId)\s*(\?\?=|=(?!=))\s*(?<value>[^;]*);");
+        string[] pairSite = ["row.TransferPairId ??= Guid.NewGuid();", "leg.TransferPairId = row.TransferPairId;"];
+        var found = new List<string>();
+        foreach (var folder in new[] { "Transactions", "Ingest" })
+            foreach (var file in Directory.EnumerateFiles(Path.Combine(dir!.FullName, "src", "Api", folder), "*.cs", SearchOption.AllDirectories))
+            {
+                var lines = File.ReadAllLines(file);
+                for (var i = 0; i < lines.Length; i++)
+                {
+                    var line = lines[i].Trim();
+                    if (line.StartsWith("//", StringComparison.Ordinal)) continue;
+                    foreach (System.Text.RegularExpressions.Match m in assignment.Matches(line))
+                    {
+                        if (m.Groups["value"].Value.Trim() == "null") continue;
+                        var told = pairSite.Contains(line)
+                            && lines.Skip(i + 1).Take(2).Any(l => l.Trim() == "Lookups?.Tracked.Paired(row, leg, fresh);");
+                        if (!told) found.Add($"{Path.GetFileName(file)}:{i + 1}: {line}");
+                    }
+                }
+            }
+        Assert.Empty(found);
+    }
 }
