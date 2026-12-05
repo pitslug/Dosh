@@ -20,8 +20,8 @@ Open items found during the build that were not fixed in the slice that found th
 
 ## Updating and versions (owner, 1 December 2026)
 - Take a database snapshot automatically before a new version applies a migration, so a one-click update is safe without a manual backup first.
-- Show the running version at the bottom of the side panel. The build already carries its version for the start-up log line.
-- An in-app "update available" notice for admins. Build just before the image goes public: a private image cannot be checked without a stored token. No update button inside the app: replacing its own container would need Docker access.
+- Show the running version at the bottom of the side panel (owner, 5 December 2026: semantic versions from git tags; planned in `docs/PLAN-next.md` package L).
+- An in-app "update available" notice for admins. Build just before the image goes public: a private image cannot be checked without a stored token. No update button inside the app: replacing its own container would need Docker access. Owner, 5 December 2026: wait until the image is public, then read the public tag list; no token.
 
 ## Ideas from the owner (1 December 2026)
 - **Update Payee Settings.** (owner, 2 December 2026) Once payees have their own window, decide what goes in it beyond today's rename, merge and delete: a category choice for each payee (follow its history, always use the owner's choice, or never fill), and renaming rules that turn text from the bank into a saved payee. Renaming rules have nothing to act on until bank sync or a bank file import brings raw text in. Dosh's own wording and look. Needs a mock-up. Owner, 4 December 2026: build the category choice and renaming rules together with bank sync or a bank file import.
