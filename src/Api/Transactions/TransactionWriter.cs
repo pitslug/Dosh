@@ -279,6 +279,8 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
             throw ApiProblem.BadInput("Only setCategory can act on everything a filter matches. Tick the rows instead.", BulkFilterActionCode);
         if (input.Filter is not null && input.ExpectedCount is null)
             throw ApiProblem.BadInput("expectedCount is required with filter: the number of transactions the list showed.");
+        if (input.Filter is not null && string.IsNullOrEmpty(input.Fingerprint))
+            throw ApiProblem.BadInput(FingerprintRequired);
         Category? category = null;
         var toIncome = action == BulkAction.SetCategory && input.IsIncome == true;
         if (toIncome && input.CategoryId is not null) throw ApiProblem.BadInput(TransactionShape.IncomeWithCategoryRefusal);
@@ -289,7 +291,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
             CategoryRules.HoldAsLeaf(db, category);
         }
 
-        var matched = input.Filter is { } filter ? await MatchingNowAsync(filter, input.ExpectedCount!.Value) : null;
+        var matched = input.Filter is { } filter ? await MatchingNowAsync(filter, input.ExpectedCount!.Value, input.Fingerprint!) : null;
         var wanted = matched?.Keys.ToList() ?? input.Ids!.Distinct().ToList();
         var rows = await db.Set<Transaction>().Where(t => t.SplitParentId == null && wanted.Contains(t.Id)).ToListAsync();
         if (matched is not null) HoldAsMatched(rows, matched);
@@ -426,13 +428,16 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
     public const string BulkFilterActionCode = "bulk_filter_action";
     public const string BulkTooManyCode = "bulk_too_many";
     public const string BulkCountChangedCode = "bulk_count_changed";
+    private const string FingerprintRequired = "fingerprint is required with filter: the fingerprint of the list shown.";
 
     /// <summary>
     /// The rows a bulk filter names: every row the All accounts read matches now (the same code reads and refuses the filter),
-    /// refused when more than the screen's 5,000 match, or when their number is not the count the person was shown, so a
-    /// list that changed since it was shown never changes rows they did not see counted.
+    /// refused when more than the screen's 5,000 match, when their number is not the count the person was shown, or when their
+    /// fingerprint (<see cref="TransactionQueries.Fingerprint"/>) is not the one the read on screen gave (a row left while
+    /// another joined, or a matched row changed since), so a list that changed since it was shown never changes rows they did
+    /// not see.
     /// </summary>
-    private async Task<Dictionary<Guid, int>> MatchingNowAsync(BulkFilter filter, int expectedCount)
+    private async Task<Dictionary<Guid, int>> MatchingNowAsync(BulkFilter filter, int expectedCount, string fingerprint)
     {
         var ids = await queries.MatchingIdsAsync(filter.AsQuery());
         if (ids.Count > TransactionQueries.MaxPageSize)
@@ -443,6 +448,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
             throw ApiProblem.Conflict(
                 $"The list has changed since it was shown: {Count(ids.Count)} transactions match now, not {Count(expectedCount)}. Check it again before changing them.",
                 BulkCountChangedCode);
+        if (TransactionQueries.Fingerprint(ids) != fingerprint) throw ListChanged();
         return ids.ToDictionary(m => m.Id, m => m.Revision);
 
         static string Count(int n) => n.ToString("N0", System.Globalization.CultureInfo.InvariantCulture);

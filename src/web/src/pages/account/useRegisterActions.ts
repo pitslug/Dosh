@@ -109,12 +109,13 @@ export function useRegisterActions(
         }));
     },
     /**
-     * setCategory on every row the list's filter matches (SPEC 4.4), sent with the count the person was shown. Any refusal
-     * (a changed count above all) shows the server's words and reads the list and its count again.
+     * setCategory on every row the list's filter matches (SPEC 4.4), sent with the count and the fingerprint of the read the
+     * person was shown. Any refusal (a changed list above all) shows the server's words and reads the list and its count again.
      */
-    bulkMatching(filter: BulkFilter, expectedCount: number, categoryId: string) {
+    bulkMatching(filter: BulkFilter, shown: { count: number; fingerprint: string }, categoryId: string) {
       const income = categoryId === UNALLOCATED_OPTION;
-      return run(() => b.bulkTransactions({ filter, expectedCount, action: 'setCategory', ...bulkTarget(categoryId) }), (r) => bulkMessage('setCategory', r, income),
+      const body = { filter, expectedCount: shown.count, fingerprint: shown.fingerprint, action: 'setCategory' as const, ...bulkTarget(categoryId) };
+      return run(() => b.bulkTransactions(body), (r) => bulkMessage('setCategory', r, income),
         (text) => { toast(text); void invalidate(budgetId); }, stepNamed((r) => (income ? UNDO_TEXT.bulkIncome : UNDO_TEXT.bulkCategory)(r.changed)));
     },
     setCategory(t: TransactionBase, value: string, label: string) {

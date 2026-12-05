@@ -80,6 +80,7 @@ public sealed class TransactionQueries(AppDbContext db)
         {
             // Of those, the ones a change to Unallocated reaches: the bulk write's own income rule.
             ReconciledIncomeCount = reached.Count(t => TransactionShape.AcceptsIncome(t, rowsOf.ShapeAccounts)),
+            Fingerprint = Fingerprint(matched.Select(t => (t.Id, t.Revision))),
         };
     }
 
@@ -99,14 +100,40 @@ public sealed class TransactionQueries(AppDbContext db)
     public async Task<IReadOnlyList<(Guid Id, int Revision)>> MatchingIdsAsync(AllAccountsQuery raw) =>
         (await MatchAsync(raw with { Offset = null, Limit = null })).Matched.Select(t => (t.Id, t.Revision)).ToList();
 
+    /// <summary>
+    /// The fingerprint of a matched list (docs/SPEC.md 4.4): SHA-256 over every matched row's stored id and revision, sorted by
+    /// id, so it names the set of rows and the state each was in, never their order or the page. The read gives it and the
+    /// filter form of the bulk change compares it with the one worked out from its own match. Only stored ids enter it, read
+    /// back from the database by both requests, never an id made while handling a request, so two reads of an unchanged list
+    /// give the same fingerprint (the reading of AGENTS.md's "ids the app generates never enter a hash compared across
+    /// requests" that <c>planHash</c> already follows: an existing row is hashed by its app id, docs/SPEC.md 4.11).
+    /// </summary>
+    public static string Fingerprint(IEnumerable<(Guid Id, int Revision)> matched)
+    {
+        var text = new System.Text.StringBuilder();
+        foreach (var (id, revision) in matched.OrderBy(m => m.Id))
+            text.Append(id.ToString("N")).Append(':').Append(revision.ToString(CultureInfo.InvariantCulture)).Append(';');
+        var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text.ToString()));
+        return Convert.ToHexString(hash).ToLowerInvariant();
+    }
+
     private async Task<(ReadQuery Query, List<Transaction> Open, List<Transaction> Matched, RegisterRows RowsOf)> MatchAsync(AllAccountsQuery raw)
     {
         var query = await ReadQueryAsync(raw);
 
         var all = await db.Set<Transaction>().AsNoTracking().ToListAsync();
         var legsByPair = all.Where(t => t.TransferPairId is not null && t.SplitParentId is null).ToLookup(t => t.TransferPairId!.Value);
-        var rowsOf = await RegisterRows.LoadAsync(db, all,
-            t => t.TransferPairId is Guid pairId ? legsByPair[pairId].FirstOrDefault(l => l.Id != t.Id) : null, forSearch: query.Search is not null);
+        Transaction? OtherLeg(Transaction t) => t.TransferPairId is Guid pairId ? legsByPair[pairId].FirstOrDefault(l => l.Id != t.Id) : null;
+        // Search text is made only by rows loaded for search (SearchRows), which a read without a search never pays for.
+        RegisterRows rowsOf;
+        Func<Transaction, bool> searched = _ => true;
+        if (query.Search is string search)
+        {
+            var searchRows = await SearchRows.LoadAsync(db, all, OtherLeg);
+            searched = t => searchRows.SearchText(t).Any(s => s.Contains(search, StringComparison.OrdinalIgnoreCase));
+            rowsOf = searchRows;
+        }
+        else rowsOf = await RegisterRows.LoadAsync(db, all, OtherLeg);
 
         // Rows of open accounts only. Newest first; on one day the one entered later first; a final tie on id. Sorted in
         // memory: sqlite cannot sort DateTimeOffset in SQL.
@@ -114,9 +141,10 @@ public sealed class TransactionQueries(AppDbContext db)
             .OrderByDescending(t => t.Date).ThenByDescending(t => t.CreatedAt).ThenByDescending(t => t.Id)
             .ToList();
 
-        return (query, open, open.Where(t => Matches(t, query, rowsOf)).ToList(), rowsOf);
+        return (query, open, open.Where(t => Matches(t, query, rowsOf) && searched(t)).ToList(), rowsOf);
     }
 
+    /// <summary>Every filter but the search, which <see cref="MatchAsync"/> applies through <see cref="SearchRows"/>.</summary>
     private static bool Matches(Transaction t, ReadQuery q, RegisterRows rowsOf)
     {
         if (q.HideTransfers && t.TransferAccountId is not null) return false;
@@ -128,7 +156,6 @@ public sealed class TransactionQueries(AppDbContext db)
         if (q.IncomeOnly && !rowsOf.IsIncomeRow(t)) return false;
         if (q.CategoryId is Guid categoryId && !rowsOf.IsInCategory(t, categoryId)) return false;
         if (q.AttentionOnly && !rowsOf.CountsForAttention(t)) return false;
-        if (q.Search is string search && !rowsOf.SearchText(t).Any(s => s.Contains(search, StringComparison.OrdinalIgnoreCase))) return false;
         return true;
     }
 
@@ -221,18 +248,21 @@ public sealed class TransactionQueries(AppDbContext db)
     /// <summary>
     /// Turns stored top-level rows into register rows, so a row reads the same in an account's register and in All
     /// accounts. What the category rule and the names need is read once: every account, payee and category of the budget
-    /// (household-sized lists: loading every name is simpler and cheaper than one query per row).
+    /// (household-sized lists: loading every name is simpler and cheaper than one query per row). Search text is not made here:
+    /// only <see cref="SearchRows"/>, loaded for the All accounts search, can make it.
     /// </summary>
-    private sealed class RegisterRows
+    private class RegisterRows
     {
-        private sealed record AccountFacts(string Name, AccountGroup Group, Guid? PaymentCategoryId, bool IsClosed);
+        protected sealed record AccountFacts(string Name, AccountGroup Group, Guid? PaymentCategoryId, bool IsClosed);
 
-        private readonly Dictionary<Guid, AccountFacts> _accounts;
+        /// <summary>What every register read loads besides the categories: split lines, every account and every payee name.</summary>
+        protected sealed record Loaded(ILookup<Guid, Transaction> Lines, Dictionary<Guid, AccountFacts> Accounts, Dictionary<Guid, string> PayeeNames);
+
+        protected readonly Dictionary<Guid, AccountFacts> _accounts;
         private readonly Dictionary<Guid, string> _payeeNames;
         private readonly Dictionary<Guid, string> _categoryNames;
         private readonly HashSet<Guid> _hiddenCategories;
-        private readonly Dictionary<Guid, string>? _fullCategoryNames;
-        private readonly ILookup<Guid, Transaction> _linesByParent;
+        protected readonly ILookup<Guid, Transaction> _linesByParent;
         private readonly Func<Transaction, Transaction?> _otherLeg;
 
         private IReadOnlyDictionary<Guid, ShapeAccount>? _shapeAccounts;
@@ -241,47 +271,33 @@ public sealed class TransactionQueries(AppDbContext db)
         public IReadOnlyDictionary<Guid, ShapeAccount> ShapeAccounts => _shapeAccounts ??=
             _accounts.ToDictionary(a => a.Key, a => new ShapeAccount(a.Key, a.Value.Name, a.Value.Group, a.Value.IsClosed, a.Value.PaymentCategoryId));
 
-        private RegisterRows(Dictionary<Guid, AccountFacts> accounts, Dictionary<Guid, string> payeeNames, Dictionary<Guid, string> categoryNames,
-            HashSet<Guid> hiddenCategories, Dictionary<Guid, string>? fullCategoryNames, ILookup<Guid, Transaction> linesByParent, Func<Transaction, Transaction?> otherLeg)
+        protected RegisterRows(Loaded loaded, Dictionary<Guid, string> categoryNames, HashSet<Guid> hiddenCategories, Func<Transaction, Transaction?> otherLeg)
         {
-            _accounts = accounts;
-            _payeeNames = payeeNames;
+            _accounts = loaded.Accounts;
+            _payeeNames = loaded.PayeeNames;
             _categoryNames = categoryNames;
             _hiddenCategories = hiddenCategories;
-            _fullCategoryNames = fullCategoryNames;
-            _linesByParent = linesByParent;
+            _linesByParent = loaded.Lines;
             _otherLeg = otherLeg;
         }
 
         /// <param name="rows">The stored rows to be shown, with their split lines among them.</param>
         /// <param name="otherLeg">A transfer leg's other leg, or null.</param>
-        /// <param name="forSearch">
-        /// Also read what only the All accounts search needs (every category's full name, with its group), so an account's
-        /// register and every write answer never pay for it.
-        /// </param>
-        public static async Task<RegisterRows> LoadAsync(AppDbContext db, IEnumerable<Transaction> rows, Func<Transaction, Transaction?> otherLeg,
-            bool forSearch = false)
+        public static async Task<RegisterRows> LoadAsync(AppDbContext db, IEnumerable<Transaction> rows, Func<Transaction, Transaction?> otherLeg)
+        {
+            var loaded = await LoadCommonAsync(db, rows);
+            var named = await db.Set<Category>().AsNoTracking().Select(c => new { c.Id, c.Name, c.IsHidden }).ToListAsync();
+            return new RegisterRows(loaded, named.ToDictionary(c => c.Id, c => c.Name), named.Where(c => c.IsHidden).Select(c => c.Id).ToHashSet(), otherLeg);
+        }
+
+        protected static async Task<Loaded> LoadCommonAsync(AppDbContext db, IEnumerable<Transaction> rows)
         {
             var lines = rows.Where(t => t.SplitParentId is not null).OrderBy(l => l.CreatedAt).ThenBy(l => l.Id).ToLookup(t => t.SplitParentId!.Value);
             var accounts = await db.Set<Account>().AsNoTracking()
                 .Select(a => new { a.Id, a.Name, a.Group, a.PaymentCategoryId, a.IsClosed })
                 .ToDictionaryAsync(a => a.Id, a => new AccountFacts(a.Name, a.Group, a.PaymentCategoryId, a.IsClosed));
             var payeeNames = await db.Set<Payee>().ToDictionaryAsync(p => p.Id, p => p.Name);
-            if (!forSearch)
-            {
-                var named = await db.Set<Category>().AsNoTracking().Select(c => new { c.Id, c.Name, c.IsHidden }).ToListAsync();
-                return new RegisterRows(accounts, payeeNames, named.ToDictionary(c => c.Id, c => c.Name),
-                    named.Where(c => c.IsHidden).Select(c => c.Id).ToHashSet(), null, lines, otherLeg);
-            }
-
-            var categories = await db.Set<Category>().AsNoTracking().ToDictionaryAsync(c => c.Id);
-            var groupNames = await db.Set<CategoryGroup>().ToDictionaryAsync(g => g.Id, g => g.Name);
-            // A category as the register's Category box names it: "Group: Parent: Name"; a payment category keeps its own name.
-            string FullName(Category c) => c.Kind != CategoryKind.Normal ? c.Name
-                : string.Join(": ", new[] { groupNames.GetValueOrDefault(c.GroupId), c.ParentId is Guid p ? categories.GetValueOrDefault(p)?.Name : null, c.Name }
-                    .Where(s => !string.IsNullOrEmpty(s)));
-            return new RegisterRows(accounts, payeeNames, categories.ToDictionary(c => c.Key, c => c.Value.Name),
-                categories.Values.Where(c => c.IsHidden).Select(c => c.Id).ToHashSet(), categories.ToDictionary(c => c.Key, c => FullName(c.Value)), lines, otherLeg);
+            return new Loaded(lines, accounts, payeeNames);
         }
 
         public bool IsOpen(Guid accountId) => _accounts.TryGetValue(accountId, out var a) && !a.IsClosed;
@@ -307,20 +323,15 @@ public sealed class TransactionQueries(AppDbContext db)
 
         public bool CountsForAttention(Transaction t) => TransactionRules.CountsForAttention(t.NeedsApproval, Facts(t));
 
-        private string? PayeeName(Guid? id) => id is Guid key ? _payeeNames.GetValueOrDefault(key) : null;
+        protected string? PayeeName(Guid? id) => id is Guid key ? _payeeNames.GetValueOrDefault(key) : null;
 
         private string? CategoryName(Guid? id) => id is Guid key ? _categoryNames.GetValueOrDefault(key) : null;
-
-        private string? FullCategoryName(Guid? id) =>
-            id is Guid key
-                ? (_fullCategoryNames ?? throw new InvalidOperationException("Search text needs RegisterRows loaded for search.")).GetValueOrDefault(key)
-                : null;
 
         /// <summary>
         /// A transfer's budget effect, the same on both legs (SPEC 4.4): the card's payment category for a card payment,
         /// otherwise the category or income on whichever leg stores it (the cash leg).
         /// </summary>
-        private TransferCategoryView? TransferCategory(Transaction t)
+        protected TransferCategoryView? TransferCategory(Transaction t)
         {
             if (t.TransferAccountId is not Guid otherId || !_accounts.TryGetValue(otherId, out var otherAccount)) return null;
             var here = _accounts[t.AccountId];
@@ -377,22 +388,6 @@ public sealed class TransactionQueries(AppDbContext db)
         /// </summary>
         public long TransferEffectCents(Transaction t) => _accounts[t.AccountId].Group == AccountGroup.Cash ? t.AmountCents : -t.AmountCents;
 
-        /// <summary>
-        /// What the search reads: the payee, the other account of a transfer, the row's own account, the memo, and the
-        /// full names of its category, its split lines' categories and a transfer's category.
-        /// </summary>
-        public IEnumerable<string> SearchText(Transaction t)
-        {
-            var other = t.TransferAccountId is Guid otherId ? _accounts.GetValueOrDefault(otherId)?.Name : null;
-            var texts = new List<string?>
-            {
-                PayeeName(t.PayeeId), other, _accounts[t.AccountId].Name, t.Memo,
-                FullCategoryName(t.CategoryId), FullCategoryName(TransferCategory(t)?.CategoryId),
-            };
-            texts.AddRange(_linesByParent[t.Id].Select(l => FullCategoryName(l.CategoryId)));
-            return texts.Where(s => !string.IsNullOrEmpty(s))!;
-        }
-
         public TransactionView View(Transaction t, long runningBalanceCents)
         {
             var facts = Facts(t);
@@ -413,5 +408,51 @@ public sealed class TransactionQueries(AppDbContext db)
         }
 
         public AllAccountsRow LedgerRow(Transaction t) => AllAccountsRow.From(View(t, 0), _accounts[t.AccountId].Name);
+    }
+
+    /// <summary>
+    /// Register rows loaded for the All accounts search: they also hold every category's full name, with its group, which only
+    /// the search reads, so an account's register and every write answer never pay for it. Search text exists only here, so it
+    /// cannot be asked of rows loaded without the names.
+    /// </summary>
+    private sealed class SearchRows : RegisterRows
+    {
+        private readonly Dictionary<Guid, string> _fullCategoryNames;
+
+        private SearchRows(Loaded loaded, Dictionary<Guid, string> categoryNames, HashSet<Guid> hiddenCategories, Dictionary<Guid, string> fullCategoryNames,
+            Func<Transaction, Transaction?> otherLeg) : base(loaded, categoryNames, hiddenCategories, otherLeg) =>
+            _fullCategoryNames = fullCategoryNames;
+
+        /// <inheritdoc cref="RegisterRows.LoadAsync"/>
+        public static new async Task<SearchRows> LoadAsync(AppDbContext db, IEnumerable<Transaction> rows, Func<Transaction, Transaction?> otherLeg)
+        {
+            var loaded = await LoadCommonAsync(db, rows);
+            var categories = await db.Set<Category>().AsNoTracking().ToDictionaryAsync(c => c.Id);
+            var groupNames = await db.Set<CategoryGroup>().ToDictionaryAsync(g => g.Id, g => g.Name);
+            // A category as the register's Category box names it: "Group: Parent: Name"; a payment category keeps its own name.
+            string FullName(Category c) => c.Kind != CategoryKind.Normal ? c.Name
+                : string.Join(": ", new[] { groupNames.GetValueOrDefault(c.GroupId), c.ParentId is Guid p ? categories.GetValueOrDefault(p)?.Name : null, c.Name }
+                    .Where(s => !string.IsNullOrEmpty(s)));
+            return new SearchRows(loaded, categories.ToDictionary(c => c.Key, c => c.Value.Name), categories.Values.Where(c => c.IsHidden).Select(c => c.Id).ToHashSet(),
+                categories.ToDictionary(c => c.Key, c => FullName(c.Value)), otherLeg);
+        }
+
+        private string? FullCategoryName(Guid? id) => id is Guid key ? _fullCategoryNames.GetValueOrDefault(key) : null;
+
+        /// <summary>
+        /// What the search reads: the payee, the other account of a transfer, the row's own account, the memo, and the
+        /// full names of its category, its split lines' categories and a transfer's category.
+        /// </summary>
+        public IEnumerable<string> SearchText(Transaction t)
+        {
+            var other = t.TransferAccountId is Guid otherId ? _accounts.GetValueOrDefault(otherId)?.Name : null;
+            var texts = new List<string?>
+            {
+                PayeeName(t.PayeeId), other, _accounts[t.AccountId].Name, t.Memo,
+                FullCategoryName(t.CategoryId), FullCategoryName(TransferCategory(t)?.CategoryId),
+            };
+            texts.AddRange(_linesByParent[t.Id].Select(l => FullCategoryName(l.CategoryId)));
+            return texts.Where(s => !string.IsNullOrEmpty(s))!;
+        }
     }
 }

@@ -114,7 +114,7 @@ public class AllAccountsReconciledCountTests(TestHost host) : IClassFixture<Test
         var counted = read.GetProperty("reconciledCount").GetInt32();
         Assert.Equal(2, counted);
         var target = await api.NewCategory("Rw Target");
-        await api.Ok(api.Post("/api/transactions/bulk", new { action = "setCategory", categoryId = target, filter = new { search = "market" }, expectedCount = read.GetProperty("totalCount").GetInt32() }));
+        await api.Ok(api.Post("/api/transactions/bulk", new { action = "setCategory", categoryId = target, filter = new { search = "market" }, expectedCount = read.GetProperty("totalCount").GetInt32(), fingerprint = read.GetProperty("fingerprint").GetString() }));
 
         var after = await Rows(api);
         Assert.Equal(counted, after.Values.Count(t => t.State == TransactionState.Reconciled && t.CategoryId == target));

@@ -603,6 +603,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         reconciledCount: matched.filter((t) => t.state === 'reconciled' && takesBulkCategory(t)).length,
         // As the server's reconciledIncomeCount (TransactionShape.AcceptsIncome): of those, the rows that take income.
         reconciledIncomeCount: matched.filter((t) => t.state === 'reconciled' && takesBulkIncome(t, seedAccount(t.accountId).group)).length,
+        fingerprint: fingerprintOf(matched),
         outCents, inCents,
         toApproveCount: open.filter((t) => t.needsApproval && needsAttention(t)).length,
         toCategoriseCount: open.filter(countsToCategorise).length,
@@ -611,10 +612,22 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       return { list, matched };
     };
     /**
-     * The rows a bulk filter names (SPEC 4.4), as the server's TransactionWriter.MatchingNowAsync: the filter read as the
-     * list reads it (its words as text, as in a query), refused above 5,000 rows or when the count shown has changed.
+     * As the server's TransactionQueries.Fingerprint (SPEC 4.4): one value for the set of rows matched and the state each is
+     * in, sorted by id, whatever the page or order. The fixtures keep no revision, so a row's state is its stored content: any
+     * write that changes a row changes it (the server's revision also rises on a write that puts the same content back).
      */
-    const matchingNow = (f: BulkFilter, expectedCount: number): string[] => {
+    const fingerprintOf = (rows: SeedTransaction[]): string => {
+      const text = [...rows].sort((a, b) => a.id.localeCompare(b.id)).map((t) => `${t.id}:${JSON.stringify(t)}`).join(';');
+      let hash = 0x811c9dc5;
+      for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193) >>> 0;
+      return `${rows.length}-${hash.toString(16).padStart(8, '0')}`;
+    };
+    /**
+     * The rows a bulk filter names (SPEC 4.4), as the server's TransactionWriter.MatchingNowAsync: the filter read as the
+     * list reads it (its words as text, as in a query), refused above 5,000 rows, when the count shown has changed, or when the
+     * rows' fingerprint is not the one the read on screen gave.
+     */
+    const matchingNow = (f: BulkFilter, expectedCount: number, fingerprint: string): string[] => {
       if (f.attention !== undefined && f.attention !== 'true' && f.attention !== 'false') throw new ApiError(400, 'attention must be true or false.', null, 'bad_query');
       const { matched } = allAccountsRead({ ...f, attention: f.attention === 'true' ? true : undefined } as AllAccountsQuery);
       const n = (x: number) => x.toLocaleString('en-AU');
@@ -623,6 +636,9 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       }
       if (matched.length !== expectedCount) {
         throw new ApiError(409, `The list has changed since it was shown: ${n(matched.length)} transactions match now, not ${n(expectedCount)}. Check it again before changing them.`, null, 'bulk_count_changed');
+      }
+      if (fingerprintOf(matched) !== fingerprint) {
+        throw new ApiError(409, 'The list has changed since it was shown. Check it again before changing them.', null, 'bulk_count_changed');
       }
       return matched.map((t) => t.id);
     };
@@ -892,9 +908,15 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       return 0;
     };
     // ---------- the monthly buffer (SPEC 2.2, 4.9) ----------
-    // Simplified: every other category shows December's canned figures in every month, and the invented server keeps
+    // Simplified: every other category's need, spending and December figures are canned, and the invented server keeps
     // allocations for December only, except the flagged buffer's, which it keeps for December and every later month so a
-    // long month can be released. The buffer's figures are worked from real weekday counts, as the server's are.
+    // long month can be released. A later month's allocated and Available are its own: what is allocated in it (the
+    // buffer's kept allocations, or any other leaf's `laterAllocations`) and the carry into it plus that, since nothing is
+    // spent after December. The carry is the month before's Available, floored at zero for an ordinary category (cash
+    // overspending never carries, as on the server). A top up weekly, fortnightly or monthly need reads that carry in a
+    // later month: its target is the month figure less the carry, and Needed that floored at zero; set aside needs and needs
+    // by a date keep December's canned Needed in later months (the fixtures model no later cycles). The buffer's figures
+    // are worked from real weekday counts, as the server's are.
     const buffers = new Set<string>(seed.bufferIds ?? []);
     const laterBufferAlloc = new Map<string, Map<string, number>>();
     /** FixtureOptions.laterAllocations: a leaf's allocations in later months, by month (never the buffer's, kept above). */
@@ -941,14 +963,29 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     const bufferFor = (month: string, bufferId: string) => bufferParts(month, bufferId).reduce((t, p) => t + p.differenceCents, 0);
     /** Whether the invented server keeps this leaf's allocation in this month. */
     const keeps = (l: SeedLeaf, month: string) => month === FIXTURE_MONTH || (buffers.has(l.id) && month > FIXTURE_MONTH);
+    /** A leaf's allocations after December, by month: the buffer's kept ones, or any other leaf's `laterAllocations`. */
+    const laterOfLeaf = (l: SeedLeaf): [string, number][] => (buffers.has(l.id)
+      ? [...laterBufferAlloc].map(([m, byId]): [string, number] => [m, byId.get(l.id) ?? 0])
+      : [...(laterAlloc.get(l.id) ?? [])]);
     const allocIn = (l: SeedLeaf, month: string) =>
-      month > FIXTURE_MONTH && buffers.has(l.id) ? laterBufferAlloc.get(month)?.get(l.id) ?? 0 : l.allocated;
+      month > FIXTURE_MONTH ? laterOfLeaf(l).find(([m]) => m === month)?.[1] ?? 0 : l.allocated;
+    const nextMonthOf = (m: string) => { const d = parseIso(m + '-01'); return toIso(new Date(d.getFullYear(), d.getMonth() + 1, 1)).slice(0, 7); };
+    const previousMonthOf = (m: string) => { const d = parseIso(m + '-01'); return toIso(new Date(d.getFullYear(), d.getMonth() - 1, 1)).slice(0, 7); };
+    /** What an Available carries into the next month: cash overspending on an ordinary category never carries (SPEC 2.1). */
+    const carried = (l: SeedLeaf, available: number) => (l.kind === 'normal' ? Math.max(0, available) : available);
+    /**
+     * A month's own Available: December's, then for each later month the carry into it plus what is allocated in it (nothing
+     * is spent after December). Between two allocations only the floor applies, and it applies once.
+     */
     const availableIn = (l: SeedLeaf, month: string) => {
-      if (!(month > FIXTURE_MONTH && buffers.has(l.id))) return l.available;
+      if (!(month > FIXTURE_MONTH)) return l.available;
+      const later = laterOfLeaf(l).filter(([m]) => m <= month).sort(([x], [y]) => x.localeCompare(y));
       let a = l.available;
-      for (const [m, byId] of laterBufferAlloc) if (m <= month) a += byId.get(l.id) ?? 0;
-      return a;
+      for (const [, cents] of later) a = carried(l, a) + cents;
+      return later.some(([m]) => m === month) ? a : carried(l, a);
     };
+    /** The carry into a later month: the month before's Available, carried. */
+    const carryInto = (l: SeedLeaf, month: string) => carried(l, availableIn(l, previousMonthOf(month)));
     /** Sets an allocation the invented server keeps; Unallocated moves the other way, as for any allocation. */
     const writeAlloc = (l: SeedLeaf, month: string, to: number) => {
       if (!keeps(l, month)) return;
@@ -967,12 +1004,16 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
      * As the server's spare money (SPEC 2.2, "Spare"): only a shown leaf of the ordinary kind is a source. The lowest
      * Available from the month through the last later month the invented server keeps, never below zero; with a need (the
      * buffer's included, whose target is BufferFor), no more than the allocation is above the need's allocation target.
-     * The server also caps it so no later month with data becomes more underfunded (owner, 3 December 2026); the only later
-     * months the invented server keeps are the buffer's, whose target reads no carry, so that cap never binds here.
+     * The server also caps it so no later month with data becomes more underfunded (owner, 3 December 2026): here only a top
+     * up weekly, fortnightly or monthly need reads a later month's carry (`laterCapOf`); the buffer's BufferFor, set aside
+     * needs and needs by a date keep figures that read no carry, so the cap never binds them.
      */
-    /** Spare's start: the lowest Available from the month through the last later month the invented server keeps, never below zero. */
+    /**
+     * Spare's start: the lowest Available from the month through the last later month with data, each month's own
+     * (`availableIn`), never below zero. Between two months with data nothing changes Available, so those months are enough.
+     */
     const forwardOf = (l: SeedLeaf, month: string): number => {
-      const later = buffers.has(l.id) ? [...laterBufferAlloc.keys()].filter((m) => m > month) : [];
+      const later = laterOfLeaf(l).map(([m]) => m).filter((m) => m > month);
       return Math.max(0, Math.min(availableIn(l, month), ...later.map((m) => availableIn(l, m))));
     };
     /** As the server's `laterAllocatedCents` (`BudgetComputation.LaterAllocated`): every allocation after the month, added up. */
@@ -986,13 +1027,34 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     const hasLaterOf = (l: SeedLeaf, month: string): boolean =>
       [...(laterAlloc.get(l.id) ?? [])].some(([m, cents]) => m > month && cents !== 0)
       || (buffers.has(l.id) && [...laterBufferAlloc].some(([m, byId]) => m > month && (byId.get(l.id) ?? 0) !== 0));
+    /** The last month with data in the invented server: December, or the latest month any leaf has a later allocation in. */
+    const lastDataMonth = () => [...[...laterAlloc.values()].flatMap((b) => [...b.keys()]), ...laterBufferAlloc.keys()]
+      .reduce((last, m) => (m > last ? m : last), FIXTURE_MONTH);
+    /**
+     * As the server's `Spare.LargestTakeLeavingLaterMonths`: the largest take that raises no later month's Underfunded, through
+     * the last month with data. Only a top up weekly, fortnightly or monthly need reads the carry in a later month here. A
+     * take t lowers the carry into a later month j by min(t, P), P the lowest Available (floored) from the viewed month to the
+     * month before j, which raises j's target by as much; j's Underfunded rises once that is more than j's slack (allocated
+     * less target), so j allows its slack when P is above it, and any take otherwise.
+     */
+    const laterCapOf = (l: SeedLeaf, month: string): number => {
+      if (!laterTopUp(l)) return Infinity;
+      let limit = Infinity, lowest = Math.max(0, availableIn(l, month));
+      const end = lastDataMonth();
+      for (let j = nextMonthOf(month < FIXTURE_MONTH ? FIXTURE_MONTH : month); j <= end; j = nextMonthOf(j)) {
+        const slack = allocIn(l, j) - targetOf(l, j);
+        if (lowest > Math.max(0, slack)) limit = Math.min(limit, Math.max(0, slack));
+        lowest = Math.min(lowest, Math.max(0, availableIn(l, j)));
+      }
+      return limit;
+    };
     const spareOf = (l: SeedLeaf, month: string): number => {
       if (!shown(l.id) || l.kind !== 'normal') return 0;
       const forward = forwardOf(l, month);
       const isBuffer = bufferInEffect() === l.id;
       if (!isBuffer && !needOf(l)) return forward;
-      const target = isBuffer ? bufferFor(month, l.id) : targetOf(l);
-      return Math.min(forward, Math.max(0, allocIn(l, month) - target));
+      const target = isBuffer ? bufferFor(month, l.id) : targetOf(l, month);
+      return Math.min(forward, Math.max(0, allocIn(l, month) - target), laterCapOf(l, month));
     };
 
     // ---------- funding a period (SPEC 2.3), the simple way ----------
@@ -1012,13 +1074,30 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const each = Math.floor(total / days.length), extra = total % days.length;
       return days.reduce((t, d, k) => (d <= through ? t + each + (k < extra ? 1 : 0) : t), 0);
     };
+    /** A top up weekly, fortnightly or monthly need of an ordinary leaf: the needs that read a later month's own carry. */
+    const laterTopUp = (l: SeedLeaf): boolean => {
+      const need = needOf(l);
+      return l.kind === 'normal' && !!need && need.mode === 'topUp' && (need.kind === 'weekly' || need.kind === 'fortnightly' || need.kind === 'monthly');
+    };
+    /** Such a need's month figure in a later month, from that month's weekday count. */
+    const laterFigureOf = (l: SeedLeaf, month: string): number => {
+      const need = l.need;
+      if (need?.kind === 'weekly') return need.perWeek * weeksIn(month);
+      if (need?.kind === 'fortnightly') return fortnightMonthFigure(need.perFortnight, weeksIn(month));
+      return need?.kind === 'monthly' ? need.perMonth : 0;
+    };
+    /** A month's Needed: in a later month a top up need's figure less the carry, floored; otherwise the canned one. */
+    const monthNeedOf = (l: SeedLeaf, month: string): number =>
+      (month > FIXTURE_MONTH && laterTopUp(l) ? Math.max(0, targetOf(l, month)) : l.monthNeed);
     /**
      * As the server's allocation target (SPEC 2.2, "Underfunded"): Needed less the surplus, the money carried in beyond what
      * a top up need asks, so below zero when more was carried in than the month needs. Simplified: the carry is what the
      * canned figures imply (Available + spent - allocated), the canned month Needed stands for a weekly, fortnightly or
-     * monthly need's month figure, and a need by a date's cycle is its month alone (one date, Counted = the carry).
+     * monthly need's month figure, and a need by a date's cycle is its month alone (one date, Counted = the carry). In a later
+     * month a top up weekly, fortnightly or monthly need's target is its own month figure less its own carry.
      */
-    const targetOf = (l: SeedLeaf): number => {
+    const targetOf = (l: SeedLeaf, month: string = FIXTURE_MONTH): number => {
+      if (month > FIXTURE_MONTH && laterTopUp(l)) return laterFigureOf(l, month) - carryInto(l, month);
       const need = needOf(l);
       if (!need || need.mode !== 'topUp') return l.monthNeed;
       const carry = Math.max(0, l.available + l.spent - l.allocated);
@@ -1044,7 +1123,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       if (bufferInEffect() === l.id) target = to === 'plan' ? 0 : sharesThrough(bufferNeeded(l, month), month, through);
       // A surplus carried in: funded to the target as a whole, so it adds only what was taken out beyond the surplus. A
       // need by a date's Plan is its Needed; any other Plan has its own rule below.
-      else if ((to === 'needed' || bill) && needOf(l) && targetOf(l) < 0) target = targetOf(l);
+      else if ((to === 'needed' || bill) && needOf(l) && targetOf(l, month) < 0) target = targetOf(l, month);
       else if (bill) {
         // A need by a date: its even share, or every date in the period in full, never more than Needed. To Plan is to Needed.
         const due = bill.amountCents * occurrences(bill).filter((d) => d >= first && d <= through).length;
@@ -1054,10 +1133,10 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         // Like the server's PlanThrough (SPEC 2.3): Plan less the money held beyond the whole month's Need (the surplus, the
         // carry above the month figure, so never below zero); with no surplus, the Plan's shares as before; below zero, the
         // aim as a whole; otherwise the shares, never above the aim. The Plan it funds is planFundOf's.
-        const plan = planFundOf(l), surplus = Math.max(0, -targetOf(l)), shares = sharesThrough(plan, month, through);
+        const plan = planFundOf(l), surplus = Math.max(0, -targetOf(l, month)), shares = sharesThrough(plan, month, through);
         const aim = plan - surplus;
         target = surplus === 0 ? shares : aim < 0 ? aim : Math.min(shares, aim);
-      } else target = sharesThrough(l.monthNeed, month, through);
+      } else target = sharesThrough(monthNeedOf(l, month), month, through);
       return Math.max(0, target - allocIn(l, month));
     };
     const partsOf = (month: string, add: number) => (add > 0 ? [{ month, addCents: add }] : []);
@@ -1068,12 +1147,12 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     const leafFigures = (l: SeedLeaf, month = FIXTURE_MONTH, planDivisor = 12): Figures => {
       const isBuffer = bufferInEffect() === l.id;
       const allocated = allocIn(l, month), available = availableIn(l, month);
-      const monthNeed = isBuffer ? bufferNeeded(l, month) : l.monthNeed;
+      const monthNeed = isBuffer ? bufferNeeded(l, month) : monthNeedOf(l, month);
       // The buffer's allocation target is BufferFor, signed: below zero in a long month, which is never underfunded. Any
       // other need is judged on what it holds for the month, so its target is Needed less the surplus carried in.
       // A leaf with no need is never underfunded, whatever is allocated (the server reads it only from a need's target).
       const underfunded = isBuffer ? (bufferFor(month, l.id) <= 0 ? 0 : Math.max(0, monthNeed - allocated))
-        : needOf(l) ? Math.max(0, targetOf(l) - allocated) : 0;
+        : needOf(l) ? Math.max(0, targetOf(l, month) - allocated) : 0;
       return {
         neededCents: monthNeed,
         monthNeededCents: monthNeed,
@@ -2519,18 +2598,19 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       }).then((undoStepId) => ({ undoStepId })),
       bulkTransactions: (body) => requireSignIn(() => {
         // The rows by ids, or for setCategory by a filter (SPEC 4.4): checked in the server's order, with its codes and words.
-        const named = body as { ids?: string[]; filter?: BulkFilter; expectedCount?: number; action: string; categoryId?: string; isIncome?: boolean };
+        const named = body as { ids?: string[]; filter?: BulkFilter; expectedCount?: number; fingerprint?: string; action: string; categoryId?: string; isIncome?: boolean };
         if (named.ids && named.filter) throw new ApiError(400, 'Send ids or filter, not both.');
         if (!named.ids && !named.filter) throw new ApiError(400, 'ids is required, or for setCategory a filter.');
         if (named.filter && named.action !== 'setCategory') {
           throw new ApiError(400, 'Only setCategory can act on everything a filter matches. Tick the rows instead.', null, 'bulk_filter_action');
         }
         if (named.filter && named.expectedCount === undefined) throw new ApiError(400, 'expectedCount is required with filter: the number of transactions the list showed.');
+        if (named.filter && !named.fingerprint) throw new ApiError(400, 'fingerprint is required with filter: the fingerprint of the list shown.');
         // To Unallocated (SPEC 4.4): isIncome in place of a category, never both (TransactionWriter.BulkAsync's words).
         const toIncome = named.action === 'setCategory' && named.isIncome === true;
         if (toIncome && named.categoryId) throw new ApiError(400, 'Income goes to Unallocated, so it takes no category.');
         if (named.action === 'setCategory' && !toIncome && !named.categoryId) throw new ApiError(400, 'setCategory needs a categoryId, or isIncome: true for Unallocated.');
-        const ids = named.filter ? matchingNow(named.filter, named.expectedCount ?? 0) : (named.ids ?? []);
+        const ids = named.filter ? matchingNow(named.filter, named.expectedCount ?? 0, named.fingerprint ?? '') : (named.ids ?? []);
         const { result, undoStepId } = recordRegister((): Omit<BulkResult, 'undoStepId'> => {
         let changed = 0, skippedReconciled = 0, skippedNoCategory = 0, unchanged = 0, skippedTransfers = 0, skippedSplits = 0, skippedStartingBalances = 0, skippedNoIncome = 0;
         const remove = new Set<string>();
