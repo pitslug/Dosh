@@ -150,6 +150,11 @@ export interface FixtureOptions {
     categoryId?: string | null; isIncome?: boolean;
   }[];
   /**
+   * Tests only: given a reader of the date a loan's terms hold (`LoanTerms.OwnNextDue`) for each budget made, so a test can
+   * check the one-holder rule (`keepOneLoanDate`), which no read shows while a need by a date holds the date.
+   */
+  peekLoanDates?: (budgetId: string, read: (accountId: string) => string | null | undefined) => void;
+  /**
    * Tests only: rows already in a category's moves list (SPEC 4.6, "Changes this month"), oldest first, each a set from
    * `before` to `after`, so a test of the list's cap need not make hundreds of writes.
    */
@@ -1644,6 +1649,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       id: newId('t'), accountId, date, amountCents, payeeId: null, payeeName: null, categoryId: null, categoryName: null, memo: '', state: 'uncleared',
       needsApproval: false, isIncome: false, isStartingBalance: false, transferAccountId: null, splits: [],
     });
+    options.peekLoanDates?.(budgetId, (accountId) => accounts.find((a) => a.id === accountId)?.loan?.ownNextDue);
     // Transfers an import brought across with no category (FixtureOptions.importedTransfers): both legs, as one pair.
     for (const t of options.importedTransfers ?? []) {
       if (t.budgetId !== budgetId) continue;
@@ -2163,7 +2169,10 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           throw new ApiError(409, `${plan.source.name} changed since you were asked: ${v.transactionCount === 1 ? '1 transaction' : `${v.transactionCount} transactions`} now, `
             + `${v.reconciledCount === 0 ? 'none' : v.reconciledCount} of them reconciled. Nothing was merged; ask again.`, null, MERGE_CHANGED);
         }
+        // A need moved onto a loan's payment category takes the date off the loan's terms (OneNeed.KeepOneLoanDate).
+        const settle = holdLoanDate(body.intoId);
         plan.apply();
+        settle();
         return v;
       }),
       createCategory: (body) => requireSignIn(() => {

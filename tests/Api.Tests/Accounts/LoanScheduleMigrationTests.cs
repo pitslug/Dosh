@@ -5,14 +5,14 @@ using Microsoft.EntityFrameworkCore;
 namespace Budgeting.Api.Tests.Accounts;
 
 /// <summary>
-/// The <c>LoanScheduleHeldOnce</c> migration (docs/SPEC.md 4.8) on Postgres, the only database that migrates: a loan's
-/// stored next-due date is kept only while the loan waits for its repayment to be made. Runs only where TEST_POSTGRES is set
-/// (CI). All rows are synthetic.
+/// The <c>LoanScheduleHeldOnce</c> migration (docs/SPEC.md 4.8) on Postgres, the only database that migrates: it renames a
+/// loan's stored next-due date and makes it nullable, and clears none; the start-up step then hands a date to a readable
+/// need by a date. Runs only where TEST_POSTGRES is set (CI). All rows are synthetic.
 /// </summary>
 public class LoanScheduleMigrationTests
 {
     [PostgresFact]
-    public async Task Only_a_loan_whose_category_shows_a_need_by_a_date_loses_its_stored_date()
+    public async Task The_migration_keeps_every_stored_date_and_the_start_up_step_clears_only_where_a_readable_need_by_a_date_is_shown()
     {
         await using var db = new SeveralBudgetsMigrationTests.ThrowawayDatabase();
         await db.CreateAsync();
@@ -46,10 +46,26 @@ public class LoanScheduleMigrationTests
         Assert.Empty(await db.QueryAsync("""SELECT 1 FROM information_schema.columns WHERE table_name = 'LoanTerms' AND column_name = 'NextDue'"""));
         await using var context = db.Context();
         var terms = await context.Set<LoanTerms>().IgnoreQueryFilters().AsNoTracking().ToDictionaryAsync(t => t.AccountId);
-        Assert.Null(terms[made].OwnNextDue);
+        // The migration itself clears nothing.
+        Assert.Equal(new DateOnly(2026, 12, 1), terms[made].OwnNextDue);
         Assert.Equal(new DateOnly(2026, 12, 9), terms[waiting].OwnNextDue);
-        // A loan whose category has a monthly need never had its date held twice: it keeps it.
         Assert.Equal(new DateOnly(2026, 12, 21), terms[monthly].OwnNextDue);
+
+        // The start-up step hands the date to the readable need by a date the made loan's category shows, and only there.
+        await using (var step = db.Context())
+        {
+            var bills = await step.Set<Budgeting.Api.Scheduled.ScheduledItem>().IgnoreQueryFilters().AsNoTracking().ToListAsync();
+            var needRows = await step.Set<Budgeting.Api.Categories.Need>().IgnoreQueryFilters().AsNoTracking().Select(n => n.CategoryId).ToListAsync();
+            var accounts = await step.Set<Account>().IgnoreQueryFilters().AsNoTracking().ToListAsync();
+            var all = await step.Set<LoanTerms>().IgnoreQueryFilters().ToListAsync();
+            Assert.Equal(1, Budgeting.Api.Scheduled.LoanRepaymentBackfill.HandDatesToNeeds(all, accounts, bills, needRows, new DateOnly(2026, 11, 30)));
+            await step.SaveChangesAsync();
+        }
+        await using var after = db.Context();
+        var settled = await after.Set<LoanTerms>().IgnoreQueryFilters().AsNoTracking().ToDictionaryAsync(t => t.AccountId);
+        Assert.Null(settled[made].OwnNextDue);
+        Assert.Equal(new DateOnly(2026, 12, 9), settled[waiting].OwnNextDue);
+        Assert.Equal(new DateOnly(2026, 12, 21), settled[monthly].OwnNextDue);
         Assert.Equal((150000L, LoanFrequency.Fortnightly, false), (terms[waiting].RepaymentCents, terms[waiting].Frequency, terms[waiting].RepaymentNeedMade));
     }
 }

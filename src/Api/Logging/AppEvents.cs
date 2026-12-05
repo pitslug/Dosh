@@ -115,6 +115,9 @@ public static partial class AppEvents
     [LoggerMessage(Level = LogLevel.Information, Message = "Loan repayments made at start-up {Count}")]
     public static partial void LoanRepaymentsBackfilled(ILogger logger, int count);
 
+    [LoggerMessage(Level = LogLevel.Information, Message = "Loan next repayment dates handed to their needs at start-up {Count}")]
+    public static partial void LoanDatesHandedToNeeds(ILogger logger, int count);
+
     [LoggerMessage(Level = LogLevel.Error, Message = "Loan repayments not made at start-up for a budget {BudgetId} {ExceptionType}")]
     public static partial void LoanRepaymentBackfillFailed(ILogger logger, Guid budgetId, string exceptionType);
 

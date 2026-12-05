@@ -172,34 +172,45 @@ public class LoanRepaymentBackfillTests
     }
 
     [Fact]
-    public async Task The_schedule_migration_takes_the_date_off_only_loans_whose_category_shows_a_need_by_a_date()
+    public async Task At_start_up_a_date_beside_a_readable_need_by_a_date_is_handed_to_it_and_every_other_date_is_kept()
     {
         using var app = new FixedDateApp("2026-11-30");
         var (withBill, _) = await NewLoan(app.Api, "Bill loan");
-        var (waiting, waitingCategory) = await NewLoan(app.Api, "Waiting loan");
-        await AsFromBeforeTheChange(app, waiting, waitingCategory, savedWith: "2026-12-09");
         var (withNeed, needCategory) = await NewLoan(app.Api, "Need loan");
         await app.Api.Ok(app.Api.Put($"/api/categories/{needCategory}/need", new { kind = "monthly", amountCents = 300000, mode = "topUp" }));
         var (deleted, deletedCategory) = await NewLoan(app.Api, "Deleted loan");
         await app.Api.Ok(app.Api.Put($"/api/categories/{deletedCategory}/need", new { kind = "none" }));
+        var (unreadable, unreadableCategory) = await NewLoan(app.Api, "Unreadable loan");
         // A Need row beside a stray need by a date: the Need row is what the category shows.
         var (both, bothCategory) = await NewLoan(app.Api, "Both loan");
         await app.WithDbAsync(async db =>
         {
             db.Add(new Budgeting.Api.Categories.Need { CategoryId = bothCategory, Kind = Budgeting.Api.Categories.NeedKind.Monthly, AmountCents = 1000 });
-            // As the column stood before the migration: every loan's terms held a date.
-            foreach (var t in await db.Set<LoanTerms>().Where(t => t.AccountId != waiting).ToListAsync()) t.OwnNextDue = new DateOnly(2026, 12, 20);
+            // As the LoanScheduleHeldOnce migration leaves the data: every loan's terms still hold the date they were saved with.
+            foreach (var t in await db.Set<LoanTerms>().ToListAsync()) t.OwnNextDue = new DateOnly(2026, 12, 20);
             await db.SaveChangesAsync();
+            // A repayment holding a word the app does not know (a later version's, say).
+            await db.Database.ExecuteSqlRawAsync("UPDATE \"ScheduledItems\" SET \"Pattern\" = {0} WHERE \"CategoryId\" = {1}", "Fortnightly", unreadableCategory);
         });
+        var logs = new Budgeting.Api.Tests.Auth.LogCapture();
+        using var factory = LoggerFactory.Create(b => b.AddProvider(logs));
 
-        await app.WithDbAsync(db => db.Database.ExecuteSqlRawAsync(Budgeting.Api.Data.Migrations.LoanScheduleHeldOnce.ClearSql));
+        Assert.Equal(0, await LoanRepaymentBackfill.RunAsync(app.Services, factory.CreateLogger("test")));
 
         Assert.Null((await TermsOf(app, withBill)).OwnNextDue);
-        Assert.Equal(new DateOnly(2026, 12, 9), (await TermsOf(app, waiting)).OwnNextDue);
-        Assert.Equal(new DateOnly(2026, 12, 20), (await TermsOf(app, withNeed)).OwnNextDue);
-        Assert.Equal(new DateOnly(2026, 12, 20), (await TermsOf(app, deleted)).OwnNextDue);
-        Assert.Equal(new DateOnly(2026, 12, 20), (await TermsOf(app, both)).OwnNextDue);
-        Assert.Equal("2026-12-20", (await app.Api.Account(withNeed)).GetProperty("loan").Str("nextDue"));
+        foreach (var kept in new[] { withNeed, deleted, unreadable, both })
+            Assert.Equal(new DateOnly(2026, 12, 20), (await TermsOf(app, kept)).OwnNextDue);
+        Assert.Equal("2026-12-20", (await app.Api.Account(unreadable)).GetProperty("loan").Str("nextDue"));
+        Assert.Equal("2026-12-01", (await app.Api.Account(withBill)).GetProperty("loan").Str("nextDue"));
+        var line = Assert.Single(logs.Lines, l => l.Contains("handed", StringComparison.Ordinal));
+        Assert.Contains("handed to their needs at start-up 1 ", line, StringComparison.Ordinal);
+
+        // Idempotent: a second start finds nothing more to hand over.
+        var again = new Budgeting.Api.Tests.Auth.LogCapture();
+        using var second = LoggerFactory.Create(b => b.AddProvider(again));
+        await LoanRepaymentBackfill.RunAsync(app.Services, second.CreateLogger("test"));
+        Assert.DoesNotContain(again.Lines, l => l.Contains("handed", StringComparison.Ordinal));
+        Assert.Equal(new DateOnly(2026, 12, 20), (await TermsOf(app, unreadable)).OwnNextDue);
     }
 
     [Fact]

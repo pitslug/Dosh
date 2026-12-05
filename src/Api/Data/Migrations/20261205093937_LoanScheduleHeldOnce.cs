@@ -7,9 +7,9 @@ namespace Budgeting.Api.Data.Migrations
 {
     /// <summary>
     /// A loan's next repayment has one holder at a time (docs/SPEC.md 4.8, 5 December 2026): the need by a date its payment
-    /// category shows, or, with none shown, the loan's terms. The terms' next-due date becomes the nullable <c>OwnNextDue</c>
-    /// and is cleared only on loans whose payment category shows a need by a date (a bill row and no <c>Need</c> row); every
-    /// other loan keeps its date. Back up first.
+    /// category shows, or, with none shown, the loan's terms. The terms' next-due date becomes the nullable <c>OwnNextDue</c>;
+    /// nothing is cleared here, because only the app can tell whether a stored need by a date can be read. The start-up step
+    /// (<c>LoanRepaymentBackfill.HandDatesToNeeds</c>) takes the date off a loan whose category shows a readable one. Back up first.
     /// </summary>
     public partial class LoanScheduleHeldOnce : Migration
     {
@@ -28,23 +28,7 @@ namespace Budgeting.Api.Data.Migrations
                 nullable: true,
                 oldClrType: typeof(DateOnly),
                 oldType: "date");
-
-            migrationBuilder.Sql(ClearSql);
         }
-
-        /// <summary>
-        /// Clears the date on every loan whose payment category shows a need by a date: a bill row and no <c>Need</c> row (a
-        /// <c>Need</c> row wins, as every read shows it). That need holds the schedule now. A loan with a weekly, fortnightly
-        /// or monthly need, with no need, or still waiting for the backfill keeps its date on its terms.
-        /// </summary>
-        public const string ClearSql = """
-            UPDATE "LoanTerms" SET "OwnNextDue" = NULL
-            WHERE EXISTS (
-                SELECT 1 FROM "Accounts" a
-                WHERE a."Id" = "LoanTerms"."AccountId" AND a."PaymentCategoryId" IS NOT NULL
-                  AND EXISTS (SELECT 1 FROM "ScheduledItems" s WHERE s."CategoryId" = a."PaymentCategoryId" AND s."Kind" = 'Bill')
-                  AND NOT EXISTS (SELECT 1 FROM "Needs" n WHERE n."CategoryId" = a."PaymentCategoryId"));
-            """;
 
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)

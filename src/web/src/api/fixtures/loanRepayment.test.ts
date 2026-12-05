@@ -107,6 +107,28 @@ describe('a loan’s repayment need in the fixtures', () => {
     expect((await api.listScheduledItems()).some((s) => s.categoryId === 'homeloan')).toBe(false);
   });
 
+  it('takes the date off the loan when a category with a need by a date is merged into its payment category', async () => {
+    let peek: (accountId: string) => string | null | undefined = () => undefined;
+    const api = createFixtureApi({ signedIn: true, peekLoanDates: (b, read) => { if (b === FIXTURE_BUDGET_ID) peek = read; } }).forBudget(FIXTURE_BUDGET_ID);
+    const loan = await newLoan(api, 'Merge target loan');
+    await api.setNeed(loan.categoryId, { kind: 'none' } as Parameters<Home['setNeed']>[1]);
+    expect(await loanDate(api, loan.id)).toBe('2026-12-20');
+    expect(peek(loan.id)).toBe('2026-12-20');
+    const group = (await api.listCategories()).find((g) => !g.systemKind);
+    if (!group) throw new Error('no group');
+    const source = await api.createCategory({ groupId: group.id, name: 'Merge source repayments' } as Parameters<Home['createCategory']>[0]);
+    await api.createScheduledItem({ kind: 'bill', name: 'Source', amountCents: 45000, categoryId: source.id, startDate: '2026-12-26',
+      schedule: { pattern: 'monthlyOnDay', anchor: null, everyN: 1, dayOfMonth: 26, secondDayOfMonth: null, nth: null, weekday: null, offsetDays: 0, weekendRule: 'none' },
+      isActive: true, mode: 'topUp' });
+
+    await api.mergeCategory(source.id, { intoId: loan.categoryId });
+
+    // One holder at a time: the merged need by a date holds the date, so the terms hold none.
+    expect(peek(loan.id)).toBeNull();
+    expect(await loanDate(api, loan.id)).toBe('2026-12-26');
+    expect((await billOf(api, loan.categoryId)).startDate).toBe('2026-12-26');
+  });
+
   it('hands the date to the loan when its need by a date goes, and takes it back when one is added', async () => {
     const api = home();
     const loan = await newLoan(api, 'Hand over loan');
