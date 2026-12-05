@@ -44,8 +44,6 @@ tr.row:focus-visible { outline: 3px solid var(--mode); outline-offset: -3px; }
 /* Set up pay and the empty budget's opener open a window over the page (no address), so they are buttons drawn as the
    mock-up's links. */
 .fact .linkbtn { display: block; font: inherit; font-size: 13px; color: var(--muted); }
-/* Fund until next pay's Fund sits inside its line of words (owner, 6 December 2026). */
-.fact.untilpay .linkbtn { display: inline; }
 .emptynote .linkbtn { font: inherit; color: inherit; }
 /* Priority: quiet text only, never a pill or a status colour. */
 .name .prio { margin-left: 6px; font-size: 11.5px; font-weight: 500; color: var(--muted); }

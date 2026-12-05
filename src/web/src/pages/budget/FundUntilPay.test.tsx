@@ -50,7 +50,7 @@ function withUntilPay(untilPay: FundUntilPay | null) {
 const PERIOD = { payName: 'Jordan', payDate: '2026-12-17', throughDate: '2026-12-16' };
 const headline = () => screen.findByRole('region', { name: 'Headline figures' });
 const toastText = () => document.getElementById('toast')?.textContent ?? '';
-const fundPayButton = async () => within(await headline()).findByRole('button', { name: 'Fund' });
+const fundPayButton = async () => within(await headline()).findByRole('button', { name: 'Fund to next pay' });
 const spyFund = () => vi.spyOn(home(), 'fundUntilPay');
 const optionTexts = (d: HTMLElement) => within(d).getAllByRole('option').map((o) => o.textContent);
 const selected = (d: HTMLElement) => within(d).getAllByRole('option').filter((o) => o.getAttribute('aria-selected') === 'true').map((o) => o.textContent);
@@ -64,22 +64,22 @@ describe('Fund until next pay in the headline', () => {
     open();
     const head = within(await headline());
     const fact = (await head.findByText(/^Next pay Jordan/)).closest('.fact') as HTMLElement;
-    expect(fact.textContent).toContain('Next pay Jordan Thu, 17 Dec:');
-    expect(fact.textContent).toContain('to fund until then');
-    expect(within(fact).getByRole('button', { name: 'Fund' }).classList.contains('linkbtn')).toBe(true);
+    expect(fact.querySelector('span')?.textContent).toBe('Next pay Jordan Thu, 17 Dec');
+    expect(fact.textContent).not.toContain('until then');
+    expect(within(fact).getByRole('button', { name: 'Fund to next pay' }).classList.contains('linkbtn')).toBe(true);
   });
 
   it('is not shown when the server offers nothing, or nothing to add', async () => {
     withUntilPay({ ...PERIOD, totalCents: 0, fromUnallocatedCents: 0 });
     open();
     await within(await headline()).findByRole('button', { name: 'Fund it' });
-    expect(screen.queryByText(/to fund until then/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Fund to next pay' })).toBeNull();
     cleanup();
     vi.restoreAllMocks();
     withUntilPay(null);
     open();
     await within(await headline()).findByRole('button', { name: 'Fund it' });
-    expect(screen.queryByText(/to fund until then/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Fund to next pay' })).toBeNull();
   });
 
   it('funds at once, with no box, when Unallocated covers it all', async () => {
@@ -144,6 +144,6 @@ describe('Fund until next pay in the headline', () => {
   it('is not offered in another month', async () => {
     open('2027-01');
     await within(await headline()).findByRole('button', { name: 'Undo' });
-    expect(screen.queryByText(/to fund until then/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Fund to next pay' })).toBeNull();
   });
 });

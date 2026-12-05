@@ -148,8 +148,8 @@ function Underfunded({ data, target }: { data: BudgetMonth; target: WriteTarget 
 }
 
 /**
- * Fund until next pay (owner, 6 December 2026; SPEC 4.9), beside Underfunded: "Next pay {name} {day}: {total} to fund until
- * then · Fund", shown only while the server offers it (`fund.untilPay`, today's month with a pay set up) and it would add
+ * Fund until next pay (owner, 6 December 2026; SPEC 4.9), beside Underfunded, drawn as it is: "Next pay {name} {day}", the
+ * total, and "Fund to next pay" (owner, 6 December 2026), shown only while the server offers it (`fund.untilPay`, today's month with a pay set up) and it would add
  * something. Fund behaves as Fund it does: at once when Unallocated covers it all, otherwise the same purse box with this
  * period's figures. Every figure is the server's; the toast and the undo label come from the answer.
  */
@@ -200,11 +200,11 @@ function UntilPay({ data, target }: { data: BudgetMonth; target: WriteTarget | n
   }
   return (
     <div className="fact untilpay">
-      <span>{L.nextPay} {until.payName} {dayText(until.payDate)}:</span><b>{formatMoney(totalCents)}</b>
-      <span>to fund until then · <button type="button" className="linkbtn" aria-disabled={busy || !target || undefined}
+      <span>{L.nextPay} {until.payName} {dayText(until.payDate)}</span><b>{formatMoney(totalCents)}</b>
+      <button type="button" className="linkbtn" aria-disabled={busy || !target || undefined}
         aria-haspopup="dialog" aria-expanded={!!openBox} onKeyDown={holdRepeat}
         onClick={(e) => { if (e.detail > 1) return; press(e.currentTarget); }}
-        title={UNTIL_PAY_TOOLTIP}>Fund</button></span>
+        title={UNTIL_PAY_TOOLTIP}>Fund to next pay</button>
       {openBox && (
         <FundBox totalCents={totalCents} fromUnallocatedCents={fromUnallocatedCents} sources={fundSources(data)} anchor={openBox.anchor}
           heading={`Fund ${formatMoney(totalCents)} until next pay`}

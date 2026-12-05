@@ -69,8 +69,8 @@ function untilPay() {
 function untilPayFact() {
   const u = untilPay();
   if (!u || !u.total) return '';
-  return `<div class="fact untilpay"><span>Next pay ${esc(u.who)} ${day(new Date(u.date + 'T00:00'))}:</span><b>${fmt(u.total)}</b>
-    <span>to fund until then · <button class="linkbtn" data-act="fundpay" aria-haspopup="dialog" aria-expanded="${!!(state.fund && state.fund.pay)}" title="Funds every category through the day before the next pay, most critical first, from Unallocated or from a category’s spare money. Asks before taking Unallocated below zero.">Fund</button></span></div>`;
+  return `<div class="fact untilpay"><span>Next pay ${esc(u.who)} ${day(new Date(u.date + 'T00:00'))}</span><b>${fmt(u.total)}</b>
+    <button class="linkbtn" data-act="fundpay" aria-haspopup="dialog" aria-expanded="${!!(state.fund && state.fund.pay)}" title="Funds every category through the day before the next pay, most critical first, from Unallocated or from a category’s spare money. Asks before taking Unallocated below zero.">Fund to next pay</button></div>`;
 }
 /* The same choices as Fund it, with this period's figures. */
 function fundUntilPay(belowZero, source) {
