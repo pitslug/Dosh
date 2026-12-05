@@ -1516,7 +1516,10 @@ public static class ImportPlanner
             var o = w.Other!;
             var ex0 = HereFor(w);
             var ex1 = HereFor(o);
-            var paired = ex0 is not null && ex1 is not null && ex0.TransferPairId is not null && ex0.TransferPairId == ex1.TransferPairId;
+            // Paired by the one rule (TransferLegs.PartnerOf, over the snapshot's rows): rows that share a pair id without mirroring
+            // each other are lone legs, never this pair, so they fall to CannotBeLeg below and land as plain rows with a note.
+            var paired = ex0 is not null && ex1 is not null && ex0.TransferPairId is Guid pair
+                && ReferenceEquals(TransferLegs.PartnerOf(ex0, _byPair[pair]), ex1);
 
             if (w.A.ClosedHere || o.A.ClosedHere)
             {
