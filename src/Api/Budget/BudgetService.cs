@@ -313,15 +313,28 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
     /// The allocations a category change moves with its spending (owner, 5 December 2026; SPEC 4.4 "Moving the allocations too"),
     /// added to a register write's unit of work. The writer runs its whole write through <see cref="InAllocationTransactionAsync"/>
     /// and saves these with its rows in its one save and one undo step; nothing here saves. Each category is held as a leaf for
-    /// that save and must hold no line items; every allocation it changes is bounded as a move's is. A hidden category takes the
-    /// move, a payment category included: the move changes no Available in any month, so no money goes out of sight. Writes the
-    /// moves list. Never refused for want of money.
+    /// that save and must hold no line items; every allocation it changes is bounded as a move's is (<see cref="CheckCategoryChangeMovesAsync"/>).
+    /// The shifts are only those the engine proved change no figure in any month (<c>CategoryChangeMoves.Plan</c>), so a hidden
+    /// category taking one, a payment category included, holds exactly what it held: no money goes out of sight. Writes the moves
+    /// list. Never refused for want of money.
     /// </summary>
     internal async Task MoveWithCategoryChangeAsync(IReadOnlyList<Engine.BudgetMaths.AllocationShift> shifts)
     {
         if (shifts.Count == 0) return;
         if (db.Database.CurrentTransaction is null)
             throw new InvalidOperationException("Allocations move with a category change only inside the serialisable transaction.");
+        foreach (var (shift, row, amount) in await CheckCategoryChangeMovesAsync(shifts))
+            Put(row, shift.Month, shift.CategoryId, amount);
+        await log.WriteForCategoryChangeAsync();
+    }
+
+    /// <summary>
+    /// The refusals of moving allocations with a category change, asked by the write and by its previews alike, before anything is
+    /// changed: each category must exist and hold no line items (held as a leaf, for a save that follows), and no allocation may go
+    /// beyond the largest amount either way. Answers each shift with its stored row and the amount it would become; puts nothing.
+    /// </summary>
+    internal async Task<List<(Engine.BudgetMaths.AllocationShift Shift, Allocation? Row, long Amount)>> CheckCategoryChangeMovesAsync(IReadOnlyList<Engine.BudgetMaths.AllocationShift> shifts)
+    {
         var ids = shifts.Select(s => s.CategoryId).Distinct().ToList();
         foreach (var id in ids)
         {
@@ -332,14 +345,15 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
         }
         var months = shifts.Select(s => s.Month.Key).Distinct().ToList();
         var rows = await db.Set<Allocation>().Where(a => months.Contains(a.Month) && ids.Contains(a.CategoryId)).ToListAsync();
+        var checkedShifts = new List<(Engine.BudgetMaths.AllocationShift, Allocation?, long)>();
         foreach (var shift in shifts)
         {
             var row = rows.FirstOrDefault(a => a.Month == shift.Month.Key && a.CategoryId == shift.CategoryId);
             var amount = checked((row?.AmountCents ?? 0) + shift.Change.Cents);
             if (amount > MaxMoveCents || amount < -MaxMoveCents) throw ApiProblem.BadInput(BeyondLargestAllocation);
-            Put(row, shift.Month, shift.CategoryId, amount);
+            checkedShifts.Add((shift, row, amount));
         }
-        await log.WriteForCategoryChangeAsync();
+        return checkedShifts;
     }
 
     /// <summary>

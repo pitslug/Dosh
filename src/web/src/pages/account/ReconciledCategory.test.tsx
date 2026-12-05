@@ -19,6 +19,7 @@ const { App } = await import('../../App');
 const { ApiError } = await import('../../api');
 
 let updates: unknown[][] = [];
+let previews: unknown[][] = [];
 function recording(api: Api): Api {
   return new Proxy(api, {
     get(target, key: string) {
@@ -29,8 +30,8 @@ function recording(api: Api): Api {
         return new Proxy(scoped, {
           get(t, k: string) {
             const fn = (t as unknown as Record<string, unknown>)[k];
-            if (k !== 'updateTransaction' || typeof fn !== 'function') return fn;
-            return (...args: unknown[]) => { updates.push(args); return (fn as (...a: unknown[]) => unknown).apply(t, args); };
+            if (typeof fn !== 'function' || (k !== 'updateTransaction' && k !== 'previewTransactionMoves')) return fn;
+            return (...args: unknown[]) => { (k === 'updateTransaction' ? updates : previews).push(args); return (fn as (...a: unknown[]) => unknown).apply(t, args); };
           },
         });
       };
@@ -47,7 +48,7 @@ function open() {
   );
 }
 
-beforeEach(() => { sessionStorage.clear(); updates = []; server.api = recording(createFixtureApi({ signedIn: true })); });
+beforeEach(() => { sessionStorage.clear(); updates = []; previews = []; server.api = recording(createFixtureApi({ signedIn: true })); });
 afterEach(() => { cleanup(); localStorage.clear(); });
 
 const grocer = async () => (await screen.findByRole('checkbox', { name: /^Select Harvest Lane Grocer, −\$184\.20/ })).closest('tr') as HTMLTableRowElement;
@@ -108,10 +109,26 @@ describe('a reconciled row in the account register', () => {
     const question = await moves();
     expect(question.textContent).toContain('$184.20 to Fuel.');
     fireEvent.click(within(question).getByRole('button', { name: 'Yes, move them' }), { detail: 2 });
+    // A key still held from Save never presses Yes or No.
+    expect(fireEvent.keyDown(within(question).getByRole('button', { name: 'Yes, move them' }), { key: 'Enter', repeat: true })).toBe(false);
+    expect(fireEvent.keyDown(within(question).getByRole('button', { name: 'No, only the category' }), { key: ' ', repeat: true })).toBe(false);
     expect(updates).toHaveLength(0);
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(document.querySelectorAll('tr.editing')).toHaveLength(0));
     expect(updates).toHaveLength(0);
+  });
+
+  it('asks the server on every Save of an edit, a category named or not, and sends at once when nothing moves', async () => {
+    open();
+    const row = (await screen.findByRole('checkbox', { name: /^Select Saltbush Kitchen/ })).closest('tr') as HTMLTableRowElement;
+    clickTwice(row.cells[4] as HTMLElement);
+    fireEvent.change(await screen.findByRole('textbox', { name: /^Note, Saltbush Kitchen/ }), { target: { value: 'Birthday' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(updates).toHaveLength(1));
+    expect(previews).toHaveLength(1);
+    expect(previews[0]?.[1]).toEqual({ memo: 'Birthday' });
+    expect(updates[0]?.[1]).toEqual({ memo: 'Birthday' });
+    expect(screen.queryByRole('group', { name: 'Move the allocations too?' })).toBeNull();
   });
 
   it('opens on its Category from the keyboard too', async () => {

@@ -221,6 +221,50 @@ public class PastAllocationMovesTests
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Equal(state, await app.StateAsync());
+        // Its preview refuses the same way, before anything is asked.
+        Assert.Equal(HttpStatusCode.BadRequest, (await app.Api.Post($"/api/transactions/{row}/allocation-moves", new { categoryId = h.Dining })).StatusCode);
+    }
+
+    [Fact]
+    public async Task Card_spending_moved_out_of_a_category_it_left_overspent_moves_nothing_for_that_month_and_says_so()
+    {
+        // October: Groceries holds nothing and the card's 80.00 overspends it (debt, not cash overspending). Moving the allocation
+        // with it would send 80.00 more to the card's payment category and lower November's Unallocated, so October stays as it is.
+        using var app = new UndoApp();
+        var h = await HouseholdAsync(app);
+        await Put(app, "2026-09", h.Groceries, 0);
+        await Put(app, "2026-10", h.Groceries, 0);
+        var card = await app.Api.CreateAccount("Visa", group: "credit", openingCents: 0, asAt: "2026-09-01");
+        var row = (await app.Api.CreateTransaction(new { accountId = card, date = "2026-10-15", amountCents = -8_000, categoryId = h.Groceries, cleared = true })).Id();
+        var before = await FiguresAsync(app, "2026-09", "2026-10", "2026-11");
+
+        var preview = await app.Api.Ok(app.Api.Post($"/api/transactions/{row}/allocation-moves", new { categoryId = h.Dining }));
+        await app.Api.Ok(app.Api.Patch($"/api/transactions/{row}", new { categoryId = h.Dining, moveAllocations = true }));
+
+        Assert.Empty(preview.GetProperty("months").EnumerateArray());
+        var left = Assert.Single(preview.GetProperty("leftOut").EnumerateArray());
+        Assert.Equal(("2026-10", "October 2026 stays as it is: moving its allocations would change other figures there, such as what a card payment holds."),
+            (left.Str("month"), left.Str("words")));
+        Assert.Equal((0, 5_000), (await AllocatedAsync(app, 202610, h.Groceries), await AllocatedAsync(app, 202610, h.Dining)));
+        Assert.NotEqual(before, await FiguresAsync(app, "2026-09", "2026-10", "2026-11"));
+    }
+
+    [Fact]
+    public async Task A_moved_allocation_that_is_kept_leaves_every_month_and_every_category_payment_ones_included_as_it_was()
+    {
+        // Card spending in a category that holds enough: the move is proven neutral and kept; the card's payment category, and every
+        // other figure in every month, is unchanged.
+        using var app = new UndoApp();
+        var h = await HouseholdAsync(app);
+        await Put(app, "2026-10", h.Dining, 10_000);
+        var card = await app.Api.CreateAccount("Visa", group: "credit", openingCents: 0, asAt: "2026-09-01");
+        var row = (await app.Api.CreateTransaction(new { accountId = card, date = "2026-10-15", amountCents = -8_000, categoryId = h.Groceries, cleared = true })).Id();
+        var before = await FiguresAsync(app, "2026-09", "2026-10", "2026-11", "2026-12");
+
+        await app.Api.Ok(app.Api.Patch($"/api/transactions/{row}", new { categoryId = h.Dining, moveAllocations = true }));
+
+        Assert.Equal((22_000, 18_000), (await AllocatedAsync(app, 202610, h.Groceries), await AllocatedAsync(app, 202610, h.Dining)));
+        Assert.Equal(before, await FiguresAsync(app, "2026-09", "2026-10", "2026-11", "2026-12"));
     }
 
     // ---- Ticked rows and everything matching ----

@@ -533,10 +533,14 @@ export interface EditTransactionRequest {
 
 /**
  * What a category change would move of past months' allocations (SPEC 4.4, "Moving the allocations too"): the server's preview,
- * per past month, oldest first, each category's allocation change (below zero taken from it, above zero given to it). No months:
- * nothing moves, and nothing is asked.
+ * per past month whose moves the calculation proved change no figure, oldest first, each category's allocation change (below zero
+ * taken from it, above zero given to it); and `leftOut`, each past month whose moves would change a figure, so stays as it is,
+ * with the server's words. No months: nothing moves, and nothing is asked.
  */
-export interface AllocationMoves { months: { month: IsoMonth; changes: { categoryId: Id; name: string; changeCents: Cents }[] }[] }
+export interface AllocationMoves {
+  months: { month: IsoMonth; changes: { categoryId: Id; name: string; changeCents: Cents }[] }[];
+  leftOut: { month: IsoMonth; words: string }[];
+}
 
 /** PATCH takes field edits, or { state }, or { unlock: true } on its own. */
 export type UpdateTransactionRequest = EditTransactionRequest | { state: 'uncleared' | 'cleared' } | { unlock: true };

@@ -13,7 +13,7 @@ import { fixtureYnabImport } from './ynabImport';
 import { datesFrom, isOccurrence, needEndpoints } from './needs';
 import { bulkCategorySkip, orderRegister, takesBulkCategory, takesBulkIncome } from '../../register/logic';
 import { plainRowTakesNoCategory } from '../../register/entry';
-import { addDays, countWeekday, parseIso, shortDate, startOfWeek, toIso } from '../../dates';
+import { addDays, countWeekday, monthTitle, parseIso, shortDate, startOfWeek, toIso } from '../../dates';
 import { formatMoney } from '../../money';
 import {
   emptySeed, FIXTURE_FUNDED_WEEKS, FIXTURE_MONTH, FIXTURE_TODAY, FIXTURE_WEEKS_IN_MONTH, householdSeed, trialSeed,
@@ -1834,51 +1834,108 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     };
     /** What withMoves moved in the write recordRegister is running, for its step. */
     let stepAllocations: PastChange[] = [];
+    type Plan = { moves: { id: string; month: string; change: number }[]; leftOut: string[] };
     /**
-     * A row's money in a month before December by what it lands on, as the engine's effect table has it (CategoryChangeMoves):
-     * a category, '#income', or '#uncat' (cash spending with none); null for a row with no budget effect or not in a past month.
-     * A transfer's leg carries it only from cash to a loan or tracking account; a lone leg is the plain row it is.
+     * A row's money in a month before December, as the engine's effect table has it (CategoryChangeMoves.Plan): per account (and
+     * transfer account), per category, '#income', '#uncat' (cash spending with none), '#pay' (a card leg of a transfer), and '#card'
+     * when card spending lands on a category. Null for a row not in a past month.
      */
-    const pastEffects = (t: Image): { month: string; byKey: Map<string, number> } | null => {
-      if (!t || t.date.slice(0, 7) >= FIXTURE_MONTH || t.isStartingBalance) return null;
+    type Effects = { month: string; accounts: Map<string, number>; byKey: Map<string, number>; card: Set<string> };
+    const pastEffects = (t: SeedTransaction): Effects | null => {
+      if (t.date.slice(0, 7) >= FIXTURE_MONTH) return null;
       const group = groupOf(t.accountId);
       const transfer = !!t.transferAccountId && !isLone(t);
+      const accounts = new Map([[`${t.accountId}|${transfer ? t.transferAccountId : ''}`, t.amountCents]]);
+      const byKey = new Map<string, number>(), card = new Set<string>();
+      const add = (key: string, cents: number) => byKey.set(key, (byKey.get(key) ?? 0) + cents);
+      if (t.isStartingBalance) return { month: t.date.slice(0, 7), accounts, byKey, card };
+      if (transfer && group === 'credit') add('#pay', t.amountCents);
       const carries = transfer ? carriesEffect(group, t.transferAccountId ? groupOf(t.transferAccountId) : undefined) : group === 'cash' || group === 'credit';
-      if (!carries) return null;
-      const keyOf = (categoryId: string | null, isIncome: boolean) => categoryId ?? (isIncome ? '#income' : group === 'credit' ? null : '#uncat');
-      const byKey = new Map<string, number>();
-      const pieces = t.splits.length ? t.splits.map((s) => [keyOf(s.categoryId, false), s.amountCents] as const) : [[keyOf(t.categoryId, t.isIncome), t.amountCents] as const];
-      for (const [key, cents] of pieces) if (key) byKey.set(key, (byKey.get(key) ?? 0) + cents);
-      return { month: t.date.slice(0, 7), byKey };
-    };
-    /**
-     * CategoryChangeMoves, row by row: a row whose only change in a past month is which categories (or income) its money sits
-     * on moves, per category, an allocation equal to the spending moved, taken from the old category and given to the new one.
-     */
-    const pastMovesOf = (before: Map<string, Image>, after: Map<string, Image>): { id: string; month: string; change: number }[] => {
-      const sums = new Map<string, { id: string; month: string; change: number }>();
-      const categorised = (m: Map<string, number>) => [...m].filter(([k]) => k !== '#uncat').reduce((s, [, c]) => s + c, 0);
-      for (const id of new Set([...before.keys(), ...after.keys()])) {
-        const b = pastEffects(before.get(id) ?? null), a = pastEffects(after.get(id) ?? null);
-        if (!b || !a || b.month !== a.month) continue;
-        if ((b.byKey.get('#uncat') ?? 0) !== (a.byKey.get('#uncat') ?? 0) || categorised(b.byKey) !== categorised(a.byKey)) continue;
-        for (const key of new Set([...b.byKey.keys(), ...a.byKey.keys()])) {
-          if (key.startsWith('#')) continue;
-          const change = (b.byKey.get(key) ?? 0) - (a.byKey.get(key) ?? 0);
-          const at = `${b.month}|${key}`;
-          if (change) sums.set(at, { id: key, month: b.month, change: (sums.get(at)?.change ?? 0) + change });
+      if (carries) {
+        const pieces = t.splits.length ? t.splits.map((x) => [x.categoryId, false, x.amountCents] as const) : [[t.categoryId, t.isIncome, t.amountCents] as const];
+        for (const [categoryId, income, cents] of pieces) {
+          if (categoryId) { add(categoryId, cents); if (group === 'credit') card.add(categoryId); }
+          else if (income) add('#income', cents);
+          else if (group !== 'credit') add('#uncat', cents);
         }
       }
-      return [...sums.values()].filter((m) => m.change)
-        .sort((x, y) => x.month.localeCompare(y.month) || x.id.localeCompare(y.id));
+      return { month: t.date.slice(0, 7), accounts, byKey, card };
     };
-    /** The preview's answer (AllocationMovesView): per month, oldest first, taken before given, then by name. */
-    const movesView = (moves: { id: string; month: string; change: number }[]): AllocationMoves => ({
+    /** The whole transactions among images: a row with its other leg, as the server joins them. */
+    const wholeOf = (images: Map<string, Image>) => {
+      const key = new Map<string, string>();
+      for (const [id, t] of images) {
+        if (!t) continue;
+        const leg = t.transferAccountId && !isLone(t) ? [...images.values()].find((o) => o && o.id !== t.id && !o.lone && o.accountId === t.transferAccountId
+          && o.transferAccountId === t.accountId && o.date === t.date && o.amountCents === -t.amountCents) : undefined;
+        key.set(id, leg ? [id, leg.id].sort().join('+') : id);
+      }
+      return key;
+    };
+    /**
+     * CategoryChangeMoves.Plan as the invented server can: per whole transaction and past month, the same row with only its
+     * categories changed (the same amount on each account, the same total on categories and income, the same Uncategorised and
+     * card payment effects) proposes, per category, an allocation equal to the spending moved. The server keeps a month only when
+     * the calculation proves it changes no figure; the invented server has no past-month figures, so it leaves a month out where
+     * that proof fails: card spending moved into or out of a category it shows overspent.
+     */
+    const pastPlanOf = (before: Map<string, Image>, after: Map<string, Image>): Plan => {
+      const keyBefore = wholeOf(before), keyAfter = wholeOf(after);
+      const groups = new Map<string, { b: SeedTransaction[]; a: SeedTransaction[] }>();
+      for (const [id, t] of before) if (t) { const k = keyBefore.get(id) ?? id; const g = groups.get(k) ?? { b: [], a: [] }; g.b.push(t); groups.set(k, g); }
+      for (const [id, t] of after) if (t) { const k = keyAfter.get(id) ?? id; const g = groups.get(k) ?? { b: [], a: [] }; g.a.push(t); groups.set(k, g); }
+      const byMonth = (rows: SeedTransaction[]) => {
+        const out = new Map<string, Effects>();
+        for (const t of rows) {
+          const e = pastEffects(t);
+          if (!e) continue;
+          const m = out.get(e.month) ?? { month: e.month, accounts: new Map(), byKey: new Map(), card: new Set() };
+          for (const [k, c] of e.accounts) m.accounts.set(k, (m.accounts.get(k) ?? 0) + c);
+          for (const [k, c] of e.byKey) m.byKey.set(k, (m.byKey.get(k) ?? 0) + c);
+          for (const c of e.card) m.card.add(c);
+          out.set(e.month, m);
+        }
+        return out;
+      };
+      const same = (x: Map<string, number>, y: Map<string, number>) => {
+        const keys = new Set([...x.keys(), ...y.keys()]);
+        return [...keys].every((k) => (x.get(k) ?? 0) === (y.get(k) ?? 0));
+      };
+      const categorised = (m: Map<string, number>) => [...m].filter(([k]) => !k.startsWith('#') || k === '#income').reduce((sum, [, c]) => sum + c, 0);
+      const sums = new Map<string, { id: string; month: string; change: number }>();
+      const cardMoved = new Set<string>();
+      for (const g of groups.values()) {
+        const bm = byMonth(g.b), am = byMonth(g.a);
+        for (const month of new Set([...bm.keys(), ...am.keys()])) {
+          const b = bm.get(month), a = am.get(month);
+          if (!b || !a || !same(b.accounts, a.accounts) || (b.byKey.get('#uncat') ?? 0) !== (a.byKey.get('#uncat') ?? 0)
+            || (b.byKey.get('#pay') ?? 0) !== (a.byKey.get('#pay') ?? 0) || categorised(b.byKey) !== categorised(a.byKey)) continue;
+          for (const key of new Set([...b.byKey.keys(), ...a.byKey.keys()])) {
+            if (key.startsWith('#')) continue;
+            const change = (b.byKey.get(key) ?? 0) - (a.byKey.get(key) ?? 0);
+            if (!change) continue;
+            const at = `${month}|${key}`;
+            sums.set(at, { id: key, month, change: (sums.get(at)?.change ?? 0) + change });
+            if (b.card.has(key) || a.card.has(key)) cardMoved.add(at);
+          }
+        }
+      }
+      const proposed = [...sums.values()].filter((m) => m.change);
+      const leftOut = [...new Set(proposed.filter((m) => cardMoved.has(`${m.month}|${m.id}`) && (leafById(m.id)?.available ?? 0) < 0).map((m) => m.month))].sort();
+      return {
+        moves: proposed.filter((m) => !leftOut.includes(m.month)).sort((x, y) => x.month.localeCompare(y.month) || x.id.localeCompare(y.id)),
+        leftOut,
+      };
+    };
+    /** The preview's answer (AllocationMovesView): per month, oldest first, taken before given, then by name; and the months left out. */
+    const movesView = ({ moves, leftOut }: Plan): AllocationMoves => ({
       months: [...new Set(moves.map((m) => m.month))].map((month) => ({
         month,
         changes: moves.filter((m) => m.month === month).map((m) => ({ categoryId: m.id, name: leafById(m.id)?.name ?? '', changeCents: m.change }))
           .sort((x, y) => Number(x.changeCents > 0) - Number(y.changeCents > 0) || x.name.localeCompare(y.name, 'en', { sensitivity: 'base' })),
       })),
+      // CategoryChangeAllocations.LeftOutWords.
+      leftOut: leftOut.map((month) => ({ month, words: `${monthTitle(month)} stays as it is: moving its allocations would change other figures there, such as what a card payment holds.` })),
     });
     /**
      * With moveAllocations (SPEC 4.4): runs the write, then moves past months' allocations by what it changed, writes the moves
@@ -1889,7 +1946,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const before = new Map<string, Image>(txns.map((t) => [t.id, clone(t)]));
       const result = work();
       const after = new Map<string, Image>(txns.map((t) => [t.id, clone(t)]));
-      const changes = pastMovesOf(before, after).map((m) => ({ id: m.id, month: m.month, before: pastAllocIn(m.id, m.month), after: pastAllocIn(m.id, m.month) + m.change }));
+      const changes = pastPlanOf(before, after).moves.map((m) => ({ id: m.id, month: m.month, before: pastAllocIn(m.id, m.month), after: pastAllocIn(m.id, m.month) + m.change }));
       for (const c of changes) writePastAlloc(c.id, c.month, c.after);
       // The moves list names the one category on the other side in that month, when there is exactly one (AllocationLog).
       const at = fixtureNow().toISOString();
@@ -1909,7 +1966,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const before = new Map<string, Image>(txns.map((t) => [t.id, clone(t)]));
       try {
         write();
-        return movesView(pastMovesOf(before, new Map<string, Image>(txns.map((t) => [t.id, clone(t)]))));
+        return movesView(pastPlanOf(before, new Map<string, Image>(txns.map((t) => [t.id, clone(t)]))));
       } finally {
         txns = keptTxns; payees = keptPayees; moveLog.length = keptLog;
         for (const id of [...steps.keys()]) if (!keptSteps.has(id)) steps.delete(id);

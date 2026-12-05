@@ -362,7 +362,10 @@ function lockAnswer(go) {
    taken from the old category and given to the new one (only taken, back to Unallocated, when the new answer is Unallocated), so every
    past month's Available and Unallocated stay as they were. Yes makes the change and the moves together (one undo step); No changes
    only the category, leaving the allocations as they are; Cancel, or Escape, changes nothing. A row with no category of its own
-   (uncategorised, a split, a transfer) moves nothing, and nor does an edit that also changes the date or the amount. In the port every
+   (uncategorised, a split, a transfer) moves nothing, and nor does an edit that also changes the date or the amount. The server
+   verifies every month's moves with the calculation: a month whose moves would change any figure (card spending meeting an
+   overspent category) is left out and listed beneath the figures in fixed words, "October 2026 stays as it is: moving its
+   allocations would change other figures there, such as what a card payment holds." In the port every
    figure is the server's preview; here the mock-up works them out from its own rows. */
 const realCat = c => !!c && c !== 'Split' && c !== 'Transfer' && c !== UNALLOC;
 function pastMoves(ts, name) {

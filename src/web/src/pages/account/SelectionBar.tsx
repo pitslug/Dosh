@@ -229,6 +229,7 @@ export function MoveAllocationsBar({ moves, onYes, onNo, onCancel }: { moves: Al
     <div className="selbar" role="alertdialog" aria-labelledby="move-allocations-question" aria-describedby="move-allocations-figures">
       <b id="move-allocations-question">{MOVE_ALLOCATIONS_TEXT.question}</b>
       <span id="move-allocations-figures">{movesWords(moves)}</span>
+      {moves.leftOut.map((l) => <span key={l.month}>{l.words}</span>)}
       <span>{MOVE_ALLOCATIONS_TEXT.keeps}</span>
       <button type="button" className="btn" autoFocus onClick={onlyFirstClick(onYes)}>{MOVE_ALLOCATIONS_TEXT.yes}</button>
       <button type="button" className="btn ghost" onClick={onlyFirstClick(onNo)}>{MOVE_ALLOCATIONS_TEXT.no}</button>

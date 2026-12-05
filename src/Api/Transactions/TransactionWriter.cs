@@ -125,7 +125,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         try
         {
             await ApplyUpdateAsync(id, patch);
-            return await follow.DescribeAsync(await follow.PendingAsync());
+            return await PreviewMovesAsync();
         }
         finally
         {
@@ -173,7 +173,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         var result = await budget.InAllocationTransactionAsync(async () =>
         {
             var applied = await apply();
-            await budget.MoveWithCategoryChangeAsync(await follow.PendingAsync());
+            await budget.MoveWithCategoryChangeAsync((await follow.PendingAsync()).Shifts);
             await journal.RecordAsync(UndoKind.Register, withAllocations: true);
             if (save is null) await db.SaveChangesAsync();
             else await save();
@@ -375,12 +375,23 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         try
         {
             await ApplyBulkAsync(input);
-            return await follow.DescribeAsync(await follow.PendingAsync());
+            return await PreviewMovesAsync();
         }
         finally
         {
             db.ChangeTracker.Clear();
         }
+    }
+
+    /// <summary>
+    /// A preview's answer: the moves the write would make, refused as the write would refuse them (a category holding line items,
+    /// an allocation beyond the largest amount), and the months left out. The caller throws the unit of work away.
+    /// </summary>
+    private async Task<AllocationMovesView> PreviewMovesAsync()
+    {
+        var plan = await follow.PendingAsync();
+        if (plan.Shifts.Count > 0) await budget.CheckCategoryChangeMovesAsync(plan.Shifts);
+        return await follow.DescribeAsync(plan);
     }
 
     public const string MoveAllocationsNeedsSetCategory = "Only setCategory moves allocations with it.";

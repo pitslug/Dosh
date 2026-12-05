@@ -371,21 +371,20 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
     const body = lockedPayment?.paymentCategoryId ? { categoryId: lockedPayment.paymentCategoryId } : transaction ? editBody(transaction, entry) : null;
     if (transaction) {
       const edited: EditTransactionRequest = { ...body, ...(waiting && { approveIfReady: true }) };
-      // A change of category asks the server first what it would move of past months' allocations (it decides; the client sends
-      // no figure). A refused preview is the edit's own refusal, in its words.
-      if ('categoryId' in edited || 'isIncome' in edited || 'splits' in edited) {
-        let moves: AllocationMoves;
-        try {
-          moves = await actions.api.previewTransactionMoves(transaction.id, edited);
-        } catch (e) {
-          saving.current = false;
-          return refused(errorText(e));
-        }
-        if (moves.months.length) {
-          saving.current = false;
-          setMoveAsk({ moves, body: edited });
-          return;
-        }
+      // Every edit asks the server first what it would move of past months' allocations: a category named in the request, and a
+      // loan payment that a hand write gives its payment category with none named (it decides; the client sends no figure and
+      // judges nothing). A refused preview is the edit's own refusal, in its words.
+      let moves: AllocationMoves;
+      try {
+        moves = await actions.api.previewTransactionMoves(transaction.id, edited);
+      } catch (e) {
+        saving.current = false;
+        return refused(errorText(e));
+      }
+      if (moves.months.length) {
+        saving.current = false;
+        setMoveAsk({ moves, body: edited });
+        return;
       }
       return sendEdit(edited, false);
     }
@@ -415,6 +414,8 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
     setMoveAsk(null);
     void sendEdit(ask.body, move);
   }
+  // A key still held from Save (a repeating Enter or Space) never presses Yes or No.
+  const heldKey = (e: KeyboardEvent) => { if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault(); };
   // The question beneath the row: the server's figures, Yes and No. Enter or Space on a button presses it; Escape cancels the row.
   const moveRow = moveAsk && (
     <tr className="editing problem cur">
@@ -422,8 +423,9 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
       <td colSpan={all || showNote ? 8 : 7}>
         <span role="group" aria-labelledby={`${id}-moves`} aria-describedby={`${id}-moves-figures`}>
           <b id={`${id}-moves`}>{MOVE_ALLOCATIONS_TEXT.question}</b>{' '}<small id={`${id}-moves-figures`}>{movesWords(moveAsk.moves)}</small>{' '}
-          <button type="button" className="btn" autoFocus onClick={(e) => { if (e.detail <= 1) answerMoves(true); }}>{MOVE_ALLOCATIONS_TEXT.yes}</button>
-          <button type="button" className="btn ghost" onClick={(e) => { if (e.detail <= 1) answerMoves(false); }}>{MOVE_ALLOCATIONS_TEXT.no}</button>
+          {moveAsk.moves.leftOut.map((l) => <small key={l.month}>{l.words}{' '}</small>)}
+          <button type="button" className="btn" autoFocus onKeyDown={heldKey} onClick={(e) => { if (e.detail <= 1) answerMoves(true); }}>{MOVE_ALLOCATIONS_TEXT.yes}</button>
+          <button type="button" className="btn ghost" onKeyDown={heldKey} onClick={(e) => { if (e.detail <= 1) answerMoves(false); }}>{MOVE_ALLOCATIONS_TEXT.no}</button>
         </span>
       </td>
     </tr>

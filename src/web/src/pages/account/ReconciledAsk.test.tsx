@@ -523,6 +523,7 @@ describe('the allocations question in the bar above the list', () => {
     const q = await moves();
     expect(screen.getByRole('button', { name: 'Undo' }).getAttribute('title')).toContain('Answer the question above the list first');
     fireEvent.click(within(q).getByRole('button', { name: 'Yes, move them' }), { detail: 2 });
+    expect(fireEvent.keyDown(within(q).getByRole('button', { name: 'Yes, move them' }), { key: 'Enter', repeat: true })).toBe(false);
     fireEvent.keyDown(document.body, { key: 'Escape' });
     await idle();
     expect(screen.queryByRole('alertdialog')).toBeNull();
