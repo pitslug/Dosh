@@ -3,7 +3,7 @@ namespace Budgeting.Engine.Scheduling;
 /// <summary>
 /// The base pattern of a <see cref="Schedule"/>, before any day offset or weekend rule is applied.
 /// The concrete patterns are <see cref="EveryNWeeks"/>, <see cref="MonthlyOnDay"/>, <see cref="MonthlyLastDay"/>,
-/// <see cref="MonthlyNthWeekday"/> and <see cref="TwiceMonthly"/>. Each checks its parameters when created.
+/// <see cref="MonthlyNthWeekday"/>, <see cref="TwiceMonthly"/> and <see cref="Once"/>. Each checks its parameters when created.
 /// </summary>
 public abstract record SchedulePattern
 {
@@ -275,5 +275,33 @@ public sealed record TwiceMonthly : SchedulePattern
             if (a >= fromInclusive && a <= toInclusive) yield return a;
             if (b != a && b >= fromInclusive && b <= toInclusive) yield return b;
         }
+    }
+}
+
+/// <summary>
+/// One date that does not repeat (SPEC 2.1, a need by a date that does not repeat, owner 6 December 2026). Its one base date
+/// is the date. A one-off is stored and built with no offset and no weekend rule, so its occurrence is the date itself.
+/// </summary>
+public sealed record Once : SchedulePattern
+{
+    /// <summary>Creates the pattern.</summary>
+    /// <param name="date">The one date.</param>
+    public Once(DateOnly date) => Date = date;
+
+    /// <summary>The one date.</summary>
+    public DateOnly Date { get; }
+
+    /// <summary>Zero: it does not happen every year (a one-off's Plan figure reads its cycle instead, SPEC 2.3).</summary>
+    public override Fraction OccurrencesPerYear => new(0, 1);
+
+    /// <summary>
+    /// Zero: there is no second date, so no gap. <see cref="Schedule.PreviousBefore"/> then searches only the weekend
+    /// allowance; its one caller passes the due date, before which nothing falls.
+    /// </summary>
+    internal override long LongestGapDays => 0;
+
+    internal override IEnumerable<DateOnly> BaseDates(DateOnly fromInclusive, DateOnly toInclusive)
+    {
+        if (Date >= fromInclusive && Date <= toInclusive) yield return Date;
     }
 }

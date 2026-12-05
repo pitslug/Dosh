@@ -328,10 +328,11 @@ export const MERGE_TEXT = {
   go: 'Merge',
   keep: 'Keep',
   /** The question, from the preview's counts only. */
-  ask: (name: string, into: string, moves: string, reconciled: number, need: 'none' | 'moves' | 'targetKeepsOwn' | 'targetTakesNone') =>
+  ask: (name: string, into: string, moves: string, reconciled: number, need: 'none' | 'moves' | 'targetKeepsOwn' | 'targetTakesNone' | 'targetTakesNoOneOff') =>
     `Merge ${name} into ${into}? ${moves}`
     + (reconciled === 0 ? '' : reconciled === 1 ? ' 1 of the transactions is reconciled and stays reconciled.' : ` ${reconciled} of the transactions are reconciled and stay reconciled.`)
-    + (need === 'moves' ? ` Its need moves to ${into}.` : need === 'targetKeepsOwn' ? ` Its need is removed: ${into} keeps its own.` : need === 'targetTakesNone' ? ` Its need is removed: ${into} takes no need.` : '')
+    + (need === 'moves' ? ` Its need moves to ${into}.` : need === 'targetKeepsOwn' ? ` Its need is removed: ${into} keeps its own.` : need === 'targetTakesNone' ? ` Its need is removed: ${into} takes no need.`
+      : need === 'targetTakesNoOneOff' ? ` Its need is removed: ${into} is a loan's repayment, which repeats, so it takes no need that does not repeat.` : '')
     + ` ${name} is then deleted. This cannot be undone.`,
   /** What moves: transactions and the months of allocations, or that there is nothing to move. */
   moves: (name: string, into: string, transactions: number, months: number) => {

@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { IMPORT_ITEM_GROUPS } from './labels';
+import { IMPORT_ITEM_GROUPS, MERGE_TEXT } from './labels';
+
+describe('the merge question', () => {
+  it('says a loan repayment takes no one-off, not that it takes no need', () => {
+    const words = MERGE_TEXT.ask('Holiday', 'Car loan', '', 0, 'targetTakesNoOneOff');
+    expect(words).toContain("Its need is removed: Car loan is a loan's repayment, which repeats, so it takes no need that does not repeat.");
+    expect(words).not.toContain('takes no need.');
+  });
+});
 
 // Every reason code the import planner can put on a listed item, copied from src/Api/Import/ImportPlanner.cs (its Item,
 // ReportItem, DegradedFrom and DegradeSide calls, and `ShapeCode`, which makes "rule-" + each ShapeRule from

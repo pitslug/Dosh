@@ -10,7 +10,7 @@ import type {
   HideGroupResult, MergeView,
 } from '../types';
 import { fixtureYnabImport } from './ynabImport';
-import { datesFrom, isOccurrence, needEndpoints } from './needs';
+import { datesFrom, isOccurrence, needEndpoints, type FixtureBill } from './needs';
 import { bulkCategorySkip, orderRegister, takesBulkCategory, takesBulkIncome } from '../../register/logic';
 import { plainRowTakesNoCategory } from '../../register/entry';
 import { addDays, countWeekday, monthTitle, parseIso, shortDate, startOfWeek, toIso } from '../../dates';
@@ -190,7 +190,8 @@ export const FIXTURE_BUDGET_ID = 'b-home';
 export const FIXTURE_SECOND_BUDGET_ID = 'b-trial';
 
 const occurrencesPerYear = (s: ScheduledItem): [number, number] =>
-  s.schedule.pattern === 'everyNWeeks' ? [52, s.schedule.everyN ?? 1] : s.schedule.pattern === 'twiceMonthly' ? [24, 1] : [12, s.schedule.everyN ?? 1];
+  s.schedule.pattern === 'once' ? [0, 1]
+    : s.schedule.pattern === 'everyNWeeks' ? [52, s.schedule.everyN ?? 1] : s.schedule.pattern === 'twiceMonthly' ? [24, 1] : [12, s.schedule.everyN ?? 1];
 
 export function createFixtureApi(options: FixtureOptions = {}): Api {
   let signedIn = options.signedIn ?? store()?.getItem(SIGNED_IN_KEY) === 'yes';
@@ -920,8 +921,21 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const amountCents = l.need.kind === 'weekly' ? l.need.perWeek : l.need.kind === 'fortnightly' ? l.need.perFortnight : l.need.perMonth;
       return { kind: l.need.kind, amountCents, mode: l.need.mode ?? 'topUp', scheduledItemId: null };
     };
-    const annual = (l: SeedLeaf): number => {
+    /** A one-off's months from its save-from month (or its date's, if earlier) to its date's month, or null for any other need. */
+    const oneOffCycle = (bill: ScheduledItem): { from: string; to: string; months: number } | null => {
+      if (bill.schedule.pattern !== 'once' || !bill.schedule.anchor) return null;
+      const to = bill.schedule.anchor.slice(0, 7), saved = (bill as FixtureBill).saveFrom ?? to, from = saved < to ? saved : to;
+      const index = (m: string) => Number(m.slice(0, 4)) * 12 + Number(m.slice(5, 7));
+      return { from, to, months: index(to) - index(from) + 1 };
+    };
+    /**
+     * The yearly figure the Plan divides. A one-off has a Plan by month (as BillNeed.PlanFigure(scale, month)): inside its cycle
+     * ceiling(amount / months) a month, so twelve of those a year; outside it, or with no month, nothing.
+     */
+    const annual = (l: SeedLeaf, month?: string): number => {
       const bill = billOf(l);
+      const cycle = bill ? oneOffCycle(bill) : null;
+      if (bill && cycle) return month && month >= cycle.from && month <= cycle.to ? Math.ceil(bill.amountCents / cycle.months) * 12 : 0;
       if (bill) { const [n, d] = occurrencesPerYear(bill); return roundDiv(bill.amountCents * n, d); }
       if (!l.need) return 0;
       if (l.need.kind === 'weekly') return l.need.perWeek * 52;
@@ -1132,10 +1146,10 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
      * so for it this is only its Plan). A weekly or fortnightly need's annual amount / 12 rounded up to the cent (owner,
      * 3 December 2026), any other need's Plan as shown, the buffer's 0 and 0 with no need.
      */
-    const planFundOf = (l: SeedLeaf): number => {
+    const planFundOf = (l: SeedLeaf, month: string): number => {
       if (bufferInEffect() === l.id || !needOf(l)) return 0;
       const weekPaced = !billOf(l) && (l.need?.kind === 'weekly' || l.need?.kind === 'fortnightly');
-      return weekPaced ? Math.ceil(annual(l) / 12) : roundDiv(annual(l), 12);
+      return weekPaced ? Math.ceil(annual(l, month) / 12) : roundDiv(annual(l, month), 12);
     };
     /** What funding the period would add to the viewed month, to Needed or to Plan. */
     const periodAdd = (l: SeedLeaf, month: string, scale: Scale, to: 'needed' | 'plan'): number => periodAddThrough(l, month, periodThrough(month, scale), to);
@@ -1157,7 +1171,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         // Like the server's PlanThrough (SPEC 2.3): Plan less the money held beyond the whole month's Need (the surplus, the
         // carry above the month figure, so never below zero); with no surplus, the Plan's shares as before; below zero, the
         // aim as a whole; otherwise the shares, never above the aim. The Plan it funds is planFundOf's.
-        const plan = planFundOf(l), surplus = Math.max(0, -targetOf(l, month)), shares = sharesThrough(plan, month, through);
+        const plan = planFundOf(l, month), surplus = Math.max(0, -targetOf(l, month)), shares = sharesThrough(plan, month, through);
         const aim = plan - surplus;
         target = surplus === 0 ? shares : aim < 0 ? aim : Math.min(shares, aim);
       } else target = sharesThrough(monthNeedOf(l, month), month, through);
@@ -1180,7 +1194,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       return {
         neededCents: monthNeed,
         monthNeededCents: monthNeed,
-        planCents: isBuffer ? 0 : roundDiv(annual(l), planDivisor),
+        planCents: isBuffer ? 0 : roundDiv(annual(l, month), planDivisor),
         allocatedCents: allocated,
         activityCents: -l.spent,
         availableCents: available,
@@ -1238,7 +1252,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const periodAddCents = periodAdd(l, month, 'month', 'needed'), planAddCents = periodAdd(l, month, 'month', 'plan');
       // As the server: a category has a need when it has a stored one or is the buffer in effect.
       const hasNeed = bufferInEffect() === l.id || needOf(l) !== null;
-      return { ...monthFunding(m, hasNeed, l.kind !== 'normal'), periodAddCents, periodParts: partsOf(month, periodAddCents), planAddCents, planParts: partsOf(month, planAddCents), spareCents: spareOf(l, month), planFundCents: planFundOf(l), laterAllocatedCents: laterOf(l, month), hasLaterAllocations: hasLaterOf(l, month) };
+      return { ...monthFunding(m, hasNeed, l.kind !== 'normal'), periodAddCents, periodParts: partsOf(month, periodAddCents), planAddCents, planParts: partsOf(month, planAddCents), spareCents: spareOf(l, month), planFundCents: planFundOf(l, month), laterAllocatedCents: laterOf(l, month), hasLaterAllocations: hasLaterOf(l, month) };
     };
     const monthFunding = (m: Figures, hasNeed: boolean, payment = false): Omit<Funding, 'periodAddCents' | 'periodParts' | 'planAddCents' | 'planParts' | 'spareCents' | 'planFundCents' | 'laterAllocatedCents' | 'hasLaterAllocations'> => {
       // As BudgetMonthShaper.Funding: the take-back targets come with the read, so the client works nothing out.
@@ -1268,11 +1282,13 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const none = { dueDate: null, dueCount: null, targetCents: null, assignedCents: null, monthsLeft: null };
       const base = { scheduledItemId: bill.id, amountCents: bill.amountCents, nextDue: bill.nextDue };
       if (!bill.nextDue) return { ...base, ...none };
-      const every = bill.schedule.pattern === 'monthlyOnDay' ? bill.schedule.everyN ?? 1 : 1;
       const index = (m: string) => Number(m.slice(0, 4)) * 12 + Number(m.slice(5, 7));
+      // A one-off's cycle runs from its save-from month (or its date's month, if earlier) to its date's month.
+      const saveFrom = oneOffCycle(bill);
+      const every = saveFrom ? saveFrom.months : bill.schedule.pattern === 'monthlyOnDay' ? bill.schedule.everyN ?? 1 : 1;
       let due = bill.nextDue;
       // A monthly need due later in the year: the viewed month's own date.
-      if (every === 1 && due.slice(0, 7) !== month) due = `${month}-${due.slice(8, 10)}`;
+      if (every === 1 && !saveFrom && due.slice(0, 7) !== month) due = `${month}-${due.slice(8, 10)}`;
       const left = index(due.slice(0, 7)) - index(month) + 1;
       if (left < 1 || left > every) return { ...base, ...none };
       return { ...base, dueDate: due, dueCount: 1, targetCents: bill.amountCents, assignedCents: assignedOf(l), monthsLeft: left };
@@ -1494,6 +1510,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     const occurrences = (s: ScheduledItem): Date[] => {
       if (!s.nextDue) return [];
       const first = parseIso(s.nextDue), every = s.schedule.everyN ?? 1, out: Date[] = [];
+      // A one-off falls once, on its date.
+      if (s.schedule.pattern === 'once') return [first];
       for (let i = 0; i < 26; i++) {
         if (s.schedule.pattern === 'everyNWeeks') out.push(addDays(first, i * 7 * every));
         else if (s.schedule.pattern === 'monthlyNthWeekday') {
@@ -1781,7 +1799,9 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const later = [...(laterAlloc.get(source.id) ?? [])].filter(([, cents]) => cents !== 0);
       const sourceNeed = !!(needOf(source) || billOf(source)), targetNeed = !!(needOf(target) || billOf(target));
       const need: MergeView['need'] = !sourceNeed ? 'none' : targetNeed ? 'targetKeepsOwn'
-        : buffers.has(target.id) || target.kind === 'cardPayment' ? 'targetTakesNone' : 'moves';
+        : buffers.has(target.id) || target.kind === 'cardPayment' ? 'targetTakesNone'
+        // A one-off never moves onto a loan's payment category (CategoryMerge.OneOffIntoLoanAsync).
+        : target.kind === 'loanPayment' && billOf(source)?.schedule.pattern === 'once' ? 'targetTakesNoOneOff' : 'moves';
       const view: MergeView = {
         sourceId: source.id, intoId: target.id, transactionCount: tops.length, reconciledCount: tops.filter((x) => x.state === 'reconciled').length,
         allocationMonths: (source.allocated !== 0 ? 1 : 0) + later.length, need,
@@ -1818,6 +1838,10 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       if (amountCents === undefined) return;
       if (amountCents < 0) throw new ApiError(400, 'amountCents cannot be negative. A need by a date is money out and a pay money in by its kind.');
       if (amountCents > MAX_CENTS) throw new ApiError(400, 'The amount is larger than the app can hold.');
+    };
+    /** As ScheduledItemService.RefuseOneOff: this door makes no one-off and turns nothing into one. */
+    const refuseOneOffAtDoor = (schedule: Schedule | undefined) => {
+      if (schedule?.pattern === 'once') throw new ApiError(400, "A need by a date that does not repeat is set up in its category's need window.");
     };
     const reconcileNow = (accountId: string) => {
       let locked = 0;
@@ -2824,6 +2848,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       createScheduledItem: (body) => requireSignIn(() => {
         if (!body.name.trim()) throw new ApiError(400, 'A name is required.');
         if (body.kind === 'pay' && body.mode !== null && body.mode !== undefined) throw new ApiError(400, 'A pay has no mode.');
+        refuseOneOffAtDoor(body.schedule);
         refuseScheduledAmount(body.amountCents);
         if (body.kind === 'bill' && !body.categoryId) throw new ApiError(400, 'A need by a date needs a categoryId: the category whose need it is.');
         if (body.kind === 'bill' && body.categoryId) refuseBillOnBuffer(body.categoryId);
@@ -2850,8 +2875,17 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           if (kind === 'pay' && body.mode !== null) throw new ApiError(400, 'A pay has no mode.');
           if (kind === 'bill' && body.mode === null) throw new ApiError(400, 'mode cannot be empty: topUp or setAside.');
         }
+        if (body.schedule) refuseOneOffAtDoor(body.schedule);
         if ('amountCents' in body) refuseScheduledAmount(body.amountCents);
         const categoryId = 'categoryId' in body ? body.categoryId : found.categoryId;
+        // A stored one-off may change its amount or name here; what would break its shape is refused (ScheduledRules.OneOffRefusalAsync).
+        if (found.schedule.pattern === 'once' && !body.schedule) {
+          if (kind === 'pay') throw new ApiError(400, 'A pay repeats, so it cannot be set up to happen once.');
+          if (body.startDate && body.startDate !== found.schedule.anchor) throw new ApiError(400, 'A need by a date that does not repeat counts from its date: its start date is the date.');
+          if (categoryId && findCat(categoryId)?.c.leaf?.kind === 'loanPayment') {
+            throw new ApiError(400, "A loan's repayment repeats, so it cannot be set up as a need that does not repeat.");
+          }
+        }
         if (kind === 'bill' && categoryId && (categoryId !== found.categoryId || was !== 'bill')) refuseBillOnBuffer(categoryId);
         const settle = holdLoanDate(found.categoryId, categoryId);
         Object.assign(found, body);

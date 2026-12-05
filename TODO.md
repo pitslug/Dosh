@@ -28,7 +28,6 @@ Open items found during the build that were not fixed in the slice that found th
 
 ## Left after the need aggregate (server side)
 
-- **"Does not repeat"** (a one-off need by a date) is not built: its saving period is undefined in the engine (with today's rules it asks nothing until the due month, then everything). Its own engine package, with worked examples through `Scenario.Run`; then the window's Repeats gains the choice.
 
 
 

@@ -137,7 +137,9 @@
     if (into.hidden) return { refused: `${into.name} is hidden. Show it before merging into it.` };
     if (into.kind === 'system' && it.cardSpent) return { refused: `${it.cardSpent} transactions in ${it.name} cannot move to ${into.name}: ${into.name} is a payment category. Spending on a card must use a normal category.` };
     const transactions = it.txns ?? (it.spent ? 4 : 0), reconciled = it.reconciled ?? (it.spent ? 1 : 0), months = it.allocated || it.available ? 3 : 0;
-    const need = !it.need ? 'none' : into.kind === 'system' && into.id === 'cardpay' ? 'targetTakesNone' : into.need ? 'targetKeepsOwn' : 'moves';
+    const need = !it.need ? 'none' : into.kind === 'system' && into.id === 'cardpay' ? 'targetTakesNone'
+      /* A need by a date that does not repeat never moves onto a loan's repayment, which takes a need but never a one-off. */
+      : it.needOnce && into.kind === 'system' && into.id !== 'cardpay' ? 'targetTakesNoOneOff' : into.need ? 'targetKeepsOwn' : 'moves';
     return { transactions, reconciled, months, need };
   }
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
@@ -148,7 +150,8 @@
     const verb = moves.length === 1 && p.transactions === 1 ? 'moves' : 'move';
     const what = moves.length ? `${joined.charAt(0).toUpperCase()}${joined.slice(1)} ${verb} to ${esc(into.name)}.` : `${esc(it.name)} holds no transactions or allocations.`;
     const rec = p.reconciled ? ` ${p.reconciled === 1 ? '1 of the transactions is reconciled and stays' : `${p.reconciled} of the transactions are reconciled and stay`} reconciled.` : '';
-    const need = p.need === 'moves' ? ` Its need moves to ${esc(into.name)}.` : p.need === 'targetKeepsOwn' ? ` Its need is removed: ${esc(into.name)} keeps its own.` : p.need === 'targetTakesNone' ? ` Its need is removed: ${esc(into.name)} takes no need.` : '';
+    const need = p.need === 'moves' ? ` Its need moves to ${esc(into.name)}.` : p.need === 'targetKeepsOwn' ? ` Its need is removed: ${esc(into.name)} keeps its own.` : p.need === 'targetTakesNone' ? ` Its need is removed: ${esc(into.name)} takes no need.`
+      : p.need === 'targetTakesNoOneOff' ? ` Its need is removed: ${esc(into.name)} is a loan's repayment, which repeats, so it takes no need that does not repeat.` : '';
     return `Merge ${esc(it.name)} into ${esc(into.name)}? ${what}${rec}${need} ${esc(it.name)} is then deleted. This cannot be undone.`;
   }
   function doMergeChoice(i) {
