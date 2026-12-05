@@ -53,12 +53,15 @@ public static class AccountAttention
                         ? !plainRowsTakeNone.Contains(t.AccountId)
                         : (cash.Contains(t.AccountId) && loansAndTracking.Contains(t.TransferAccountId.Value))
                             || (loans.Contains(t.AccountId) && closedCash.Contains(t.TransferAccountId.Value))
-                            // A lone leg (TransferLegs.IsLone) is judged as the plain row it is: read when no row sharing its pair
-                            // id mirrors it, on an account whose plain rows need a category; CountAsync makes the exact judgement.
+                            // A lone leg (TransferLegs.IsLone) is judged as the plain row it is: read, on an account whose plain
+                            // rows need a category, when it has no pair id, when no row sharing its pair id mirrors it, or when two
+                            // or more rows share it (a mirroring partner and a third); CountAsync makes the exact judgement.
                             || (!plainRowsTakeNone.Contains(t.AccountId)
                                 && (t.TransferPairId == null
                                     || !transactions.Any(p => p.TransferPairId == t.TransferPairId && p.Id != t.Id && p.AccountId == t.TransferAccountId
-                                        && p.TransferAccountId == t.AccountId && p.Date == t.Date && p.AmountCents == -t.AmountCents))))));
+                                        && p.TransferAccountId == t.AccountId && p.Date == t.Date && p.AmountCents == -t.AmountCents)
+                                    || transactions.Any(p => p.TransferPairId == t.TransferPairId && p.Id != t.Id && p.SplitParentId == null
+                                        && transactions.Any(q => q.TransferPairId == t.TransferPairId && q.Id != t.Id && q.Id != p.Id && q.SplitParentId == null)))))));
     }
 
     /// <summary>Applies <see cref="TransactionRules.CountsForAttention"/> to the given top-level rows and counts per account.</summary>

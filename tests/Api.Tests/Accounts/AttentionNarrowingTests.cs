@@ -139,6 +139,28 @@ public class AttentionNarrowingTests
             await db.SaveChangesAsync();
         });
 
+        // Legs with a mirroring partner and a third row sharing their pair id (stored directly; no writer makes them): lone by the
+        // rule, so the narrowing must still read them. One third row mirrors too (a duplicate of the far leg), one does not.
+        foreach (var (from, to) in new[] { (cashA, cashB), (cashA, cardC), (cardC, cardD) })
+        {
+            foreach (var thirdMirrors in new[] { true, false })
+            {
+                var near = Id();
+                await AddAsync(host.Services, Transfer(from, near, to, Id(), state: TransactionState.Uncleared, otherNeedsApproval: false));
+                await host.WithDbAsync(async db =>
+                {
+                    var leg = await db.Set<Transaction>().SingleAsync(t => t.ImportId == near);
+                    db.Add(new Transaction
+                    {
+                        AccountId = to, Date = thirdMirrors ? leg.Date : leg.Date.AddDays(2), AmountCents = -leg.AmountCents,
+                        TransferAccountId = from, TransferPairId = leg.TransferPairId, State = TransactionState.Uncleared,
+                        CreatedAt = DateTimeOffset.UtcNow,
+                    });
+                    await db.SaveChangesAsync();
+                });
+            }
+        }
+
         // An uncategorised transfer between a loan and a cash account since closed waits on its loan leg instead.
         var closedCash = await api.CreateAccount("Kind Closed Cash", openingCents: 1000);
         await AddAsync(host.Services, Transfer(closedCash, Id(), loan, Id(), -1000, state: TransactionState.Uncleared, otherNeedsApproval: false));
