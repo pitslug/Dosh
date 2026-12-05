@@ -38,7 +38,7 @@ public sealed record MergeView(Guid SourceId, Guid IntoId, int TransactionCount,
 /// edit. Reconciled rows move and stay reconciled: a category is what the lock leaves open (<see cref="ReconciledLock"/>). It
 /// writes no moves-list row (the target's list shows the change as made outside it) and records no undo step.
 /// </summary>
-public sealed class CategoryMerge(AppDbContext db)
+public sealed class CategoryMerge(AppDbContext db, TimeProvider clock)
 {
     /// <summary>The counts the person was asked about are no longer true.</summary>
     public const string ChangedCode = "merge_changed";
@@ -61,7 +61,10 @@ public sealed class CategoryMerge(AppDbContext db)
                     $"{plan.Source.Name} changed since you were asked: {Count(plan.View.TransactionCount)} now, "
                     + $"{(plan.View.ReconciledCount == 0 ? "none" : plan.View.ReconciledCount.ToString(System.Globalization.CultureInfo.InvariantCulture))} of them reconciled. "
                     + "Nothing was merged; ask again.", ChangedCode);
+            // A need moved onto a loan's payment category takes the next repayment from its terms (OneNeed.KeepOneLoanDate).
+            var loanDate = await OneNeed.HoldLoanDateAsync(db, plan.Target.Id);
             await ApplyAsync(plan);
+            await loanDate.SettleAsync(db, Scheduled.Clock.Today(clock));
             await db.SaveChangesAsync();
             return plan.View;
         });

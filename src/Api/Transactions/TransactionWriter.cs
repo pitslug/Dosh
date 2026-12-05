@@ -53,8 +53,21 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
 
     private sealed record CheckedDraft(Account Account, Account? TransferAccount, bool MainLegCarriesEffect);
 
-    /// <summary>Set by the importer for its apply only: lookups read once instead of once per row (SPEC 4.11, "Cost").</summary>
-    internal ImportLookups? Lookups { get; set; }
+    /// <summary>
+    /// Set by the importer for its apply only: lookups read once instead of once per row, and the tracked rows indexed once
+    /// instead of walked per row (SPEC 4.11, "Cost"). The payee directory finds payees the apply adds through the same index.
+    /// </summary>
+    internal ImportLookups? Lookups
+    {
+        get => _lookups;
+        set
+        {
+            _lookups = value;
+            payees.Tracked = value?.Tracked;
+        }
+    }
+
+    private ImportLookups? _lookups;
 
     /// <summary>The fields of a transfer leg that its partner decides.</summary>
     private readonly record struct LegShape(Guid AccountId, Guid? TransferAccountId, DateOnly Date, long AmountCents, Guid? CategoryId, bool IsIncome);
@@ -290,6 +303,8 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
             throw ApiProblem.BadInput("Only setCategory can act on everything a filter matches. Tick the rows instead.", BulkFilterActionCode);
         if (input.Filter is not null && input.ExpectedCount is null)
             throw ApiProblem.BadInput("expectedCount is required with filter: the number of transactions the list showed.");
+        if (input.Filter is not null && string.IsNullOrEmpty(input.Fingerprint))
+            throw ApiProblem.BadInput(FingerprintRequired);
         Category? category = null;
         var toIncome = action == BulkAction.SetCategory && input.IsIncome == true;
         if (toIncome && input.CategoryId is not null) throw ApiProblem.BadInput(TransactionShape.IncomeWithCategoryRefusal);
@@ -300,7 +315,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
             CategoryRules.HoldAsLeaf(db, category);
         }
 
-        var matched = input.Filter is { } filter ? await MatchingNowAsync(filter, input.ExpectedCount!.Value) : null;
+        var matched = input.Filter is { } filter ? await MatchingNowAsync(filter, input.ExpectedCount!.Value, input.Fingerprint!) : null;
         var wanted = matched?.Keys.ToList() ?? input.Ids!.Distinct().ToList();
         var rows = await db.Set<Transaction>().Where(t => t.SplitParentId == null && wanted.Contains(t.Id)).ToListAsync();
         if (matched is not null) HoldAsMatched(rows, matched);
@@ -321,6 +336,8 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         int changed = 0, skippedReconciled = 0, skippedNoCategory = 0, unchanged = 0, skippedTransfers = 0, skippedSplits = 0, skippedStarts = 0, skippedNoIncome = 0;
         var removed = new HashSet<Guid>();
         var deletedIds = new List<Guid>();
+        // The payees of the rows setCategory changes, to remember the category on once after the loop (one query for all).
+        var remembered = new HashSet<Guid>();
 
         foreach (var row in rows)
         {
@@ -381,7 +398,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
                     // RequireLeafAsync (a leaf), RequireUsableOnEveryRowAsync (no payment category on a card) and the skips above.
                     row.CategoryId = category.Id;
                     row.IsIncome = false;
-                    await RememberCategoryAsync(row.PayeeId, category.Id);
+                    if (row.PayeeId is Guid payeeId) remembered.Add(payeeId);
                     changed++;
                     break;
 
@@ -404,6 +421,8 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
                     break;
             }
         }
+
+        if (category is not null) await RememberCategoryAsync(remembered, category.Id);
 
         try
         {
@@ -446,13 +465,16 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
     public const string BulkFilterActionCode = "bulk_filter_action";
     public const string BulkTooManyCode = "bulk_too_many";
     public const string BulkCountChangedCode = "bulk_count_changed";
+    private const string FingerprintRequired = "fingerprint is required with filter: the fingerprint of the list shown.";
 
     /// <summary>
     /// The rows a bulk filter names: every row the All accounts read matches now (the same code reads and refuses the filter),
-    /// refused when more than the screen's 5,000 match, or when their number is not the count the person was shown, so a
-    /// list that changed since it was shown never changes rows they did not see counted.
+    /// refused when more than the screen's 5,000 match, when their number is not the count the person was shown, or when their
+    /// fingerprint (<see cref="TransactionQueries.Fingerprint"/>) is not the one the read on screen gave (a row left while
+    /// another joined, or a matched row changed since), so a list that changed since it was shown never changes rows they did
+    /// not see.
     /// </summary>
-    private async Task<Dictionary<Guid, int>> MatchingNowAsync(BulkFilter filter, int expectedCount)
+    private async Task<Dictionary<Guid, int>> MatchingNowAsync(BulkFilter filter, int expectedCount, string fingerprint)
     {
         var ids = await queries.MatchingIdsAsync(filter.AsQuery());
         if (ids.Count > TransactionQueries.MaxPageSize)
@@ -463,6 +485,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
             throw ApiProblem.Conflict(
                 $"The list has changed since it was shown: {Count(ids.Count)} transactions match now, not {Count(expectedCount)}. Check it again before changing them.",
                 BulkCountChangedCode);
+        if (TransactionQueries.Fingerprint(ids) != fingerprint) throw ListChanged();
         return ids.ToDictionary(m => m.Id, m => m.Revision);
 
         static string Count(int n) => n.ToString("N0", System.Globalization.CultureInfo.InvariantCulture);
@@ -666,8 +689,9 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
     /// <summary>The row on this account with this import id, counting rows added and leaving out rows removed in this unit of work.</summary>
     internal async Task<Transaction?> FindImportedAsync(Guid accountId, string importId)
     {
-        var local = db.Set<Transaction>().Local.FirstOrDefault(t =>
-            t.AccountId == accountId && t.ImportId == importId && db.Entry(t).State != EntityState.Deleted);
+        var local = Lookups is { } lookups
+            ? lookups.Tracked.Imported(accountId, importId)
+            : db.Set<Transaction>().Local.FirstOrDefault(t => t.AccountId == accountId && t.ImportId == importId && db.Entry(t).State != EntityState.Deleted);
         if (local is not null) return local;
         if (Lookups?.MayBeStored(accountId, importId) == false) return null;
         var stored = await db.Set<Transaction>().FirstOrDefaultAsync(t => t.AccountId == accountId && t.ImportId == importId);
@@ -676,7 +700,8 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
 
     /// <summary>Whether a person deleted the row with this import id on this account (a tombstone stored or added in this unit of work).</summary>
     internal async Task<bool> IsTombstonedAsync(Guid accountId, string importId) =>
-        db.Set<ImportTombstone>().Local.Any(t => t.AccountId == accountId && t.ImportId == importId && db.Entry(t).State == EntityState.Added)
+        (Lookups?.Tracked.TombstoneAdded(accountId, importId)
+            ?? db.Set<ImportTombstone>().Local.Any(t => t.AccountId == accountId && t.ImportId == importId && db.Entry(t).State == EntityState.Added))
         || (Lookups?.StoredTombstone(accountId, importId) ?? await db.Set<ImportTombstone>().AnyAsync(t => t.AccountId == accountId && t.ImportId == importId));
 
     /// <summary>The other leg of an imported transfer must be valid from its own side too: its own state decides whether it may be uncategorised.</summary>
@@ -940,8 +965,10 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         else if (keep && wasReconciled && (Shape(leg), leg.State, leg.NeedsApproval, leg.Memo) != before)
             throw ApiProblem.Conflict(TransactionRules.OtherLegReconciled);
 
+        var fresh = row.TransferPairId is null;
         row.TransferPairId ??= Guid.NewGuid();
         leg.TransferPairId = row.TransferPairId;
+        Lookups?.Tracked.Paired(row, leg, fresh);
     }
 
     /// <summary>
@@ -1066,11 +1093,15 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         foreach (var row in untouched) row.ImportHash = ImportHashing.Compute(row, lines[row.Id]);
     }
 
-    private async Task RememberCategoryAsync(Guid? payeeId, Guid categoryId)
+    /// <summary>
+    /// Remembers the category on every payee named (a payee gone meanwhile is passed over), read in one query: bulk setCategory
+    /// changes thousands of rows, and a lookup per row made it slow.
+    /// </summary>
+    private async Task RememberCategoryAsync(IReadOnlyCollection<Guid> payeeIds, Guid categoryId)
     {
-        if (payeeId is not Guid id) return;
-        var payee = await db.Set<Payee>().FindAsync(id);
-        if (payee is not null) payee.LastCategoryId = categoryId;
+        if (payeeIds.Count == 0) return;
+        var ids = payeeIds.ToList();
+        foreach (var payee in await db.Set<Payee>().Where(p => ids.Contains(p.Id)).ToListAsync()) payee.LastCategoryId = categoryId;
     }
 
     private async Task<Draft> DraftFromRowAsync(Transaction row, Transaction? pair, List<Transaction> children)
@@ -1104,11 +1135,31 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
     /// The other leg of a transfer as the unit of work now stands: stored rows are loaded into it, then rows are
     /// matched on their current values, so a leg added earlier in the unit of work counts and a removed one does not.
     /// </summary>
-    private async Task<Transaction?> OtherLegAsync(Transaction row)
+    /// <remarks>
+    /// In an import's apply the rows are found through the tracked rows' index, and the database is asked only for a pair
+    /// whose stored legs are not all known to be tracked, once (<see cref="TrackedRows"/>).
+    /// </remarks>
+    private async Task<Transaction?> OtherLegAsync(Transaction row) =>
+        row.TransferPairId is Guid pairId ? (await SharingAsync(row, pairId)).FirstOrDefault() : null;
+
+    /// <summary>
+    /// The rows other than <paramref name="row"/> that carry this pair id, as the unit of work now stands: stored rows are loaded
+    /// into it, then rows are matched on their current values. In an import's apply through the tracked rows' index, asking the
+    /// database only for a pair whose stored legs are not all known to be tracked, once (<see cref="TrackedRows"/>).
+    /// </summary>
+    private async Task<List<Transaction>> SharingAsync(Transaction row, Guid pairId)
     {
-        if (row.TransferPairId is not Guid pairId) return null;
+        if (Lookups is { } lookups)
+        {
+            if (!lookups.Tracked.PairLoaded(pairId))
+            {
+                await db.Set<Transaction>().Where(t => t.TransferPairId == pairId && t.Id != row.Id).LoadAsync();
+                lookups.Tracked.MarkPairLoaded(pairId);
+            }
+            return lookups.Tracked.Legs(pairId).Where(t => !ReferenceEquals(t, row)).ToList();
+        }
         await db.Set<Transaction>().Where(t => t.TransferPairId == pairId && t.Id != row.Id).LoadAsync();
-        return Current().FirstOrDefault(t => t.TransferPairId == pairId && !ReferenceEquals(t, row));
+        return Current().Where(t => t.TransferPairId == pairId && !ReferenceEquals(t, row)).ToList();
     }
 
     /// <summary>
@@ -1120,14 +1171,31 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
     {
         if (row.TransferAccountId is null) return (await OtherLegAsync(row), false);
         if (row.TransferPairId is not Guid pairId) return (null, true);
-        await db.Set<Transaction>().Where(t => t.TransferPairId == pairId && t.Id != row.Id).LoadAsync();
-        var sharing = Current().Where(t => t.TransferPairId == pairId && !ReferenceEquals(t, row)).ToList();
+        var sharing = await SharingAsync(row, pairId);
         return (TransferLegs.PartnerOf(row, sharing), TransferLegs.IsLone(row, sharing));
     }
+
+    /// <summary>
+    /// The other leg of a transfer row among the rows this unit of work tracks, without asking the database: for a row just
+    /// written here, whose legs are all tracked.
+    /// </summary>
+    internal Transaction? TrackedOtherLeg(Transaction row) =>
+        row.TransferPairId is not Guid pairId ? null
+            : Lookups is { } lookups ? lookups.Tracked.Legs(pairId).FirstOrDefault(t => !ReferenceEquals(t, row))
+            : Current().FirstOrDefault(t => t.TransferPairId == pairId && !ReferenceEquals(t, row));
 
     /// <summary>A split's lines as the unit of work now stands (see <see cref="OtherLegAsync"/>), in the order they were entered.</summary>
     private async Task<List<Transaction>> SplitLinesOfAsync(Guid parentId)
     {
+        if (Lookups is { } lookups)
+        {
+            if (!lookups.Tracked.LinesLoaded(parentId))
+            {
+                await db.Set<Transaction>().Where(t => t.SplitParentId == parentId).LoadAsync();
+                lookups.Tracked.MarkLinesLoaded(parentId);
+            }
+            return lookups.Tracked.Lines(parentId).OrderBy(t => t.CreatedAt).ToList();
+        }
         await db.Set<Transaction>().Where(t => t.SplitParentId == parentId).LoadAsync();
         return Current().Where(t => t.SplitParentId == parentId).OrderBy(t => t.CreatedAt).ToList();
     }

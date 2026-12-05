@@ -33,7 +33,7 @@ public sealed class ImportApplyMeasurement(ITestOutputHelper output)
             var stored = 0;
             await app.WithDbAsync(async db => stored = await db.Set<Transaction>().CountAsync());
             var line = $"size {size}: planned creates {applied.Count("transactions", "created")}, transaction rows stored {stored}, " +
-                $"apply wall {wall.TotalSeconds:F1}s, commands {counter.Commands} (other than inserts {counter.Queries}), full change detections {counter.Detects}";
+                $"apply wall {wall.TotalSeconds:F1}s, commands {counter.Commands} (other than inserts {counter.Queries}), full change detections {counter.Detects}, walks over the tracked rows (detection and saves included) {counter.Scans}";
             output.WriteLine(line);
             if (Environment.GetEnvironmentVariable("IMPORT_APPLY_OUT") is { Length: > 0 } path) await File.AppendAllTextAsync(path, line + "\n");
         }

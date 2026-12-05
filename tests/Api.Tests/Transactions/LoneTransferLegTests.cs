@@ -532,7 +532,7 @@ public class LoneTransferLegTests
         Assert.Equal(1, list.GetProperty("reconciledCount").GetInt32());
         Assert.Equal(1, list.GetProperty("reconciledIncomeCount").GetInt32());
 
-        var result = await app.Api.Ok(app.Api.Post("/api/transactions/bulk", new { filter = new { category = "none" }, expectedCount = 2, action = "setCategory", categoryId = spending }));
+        var result = await app.Api.Ok(app.Api.Post("/api/transactions/bulk", new { filter = new { category = "none" }, expectedCount = 2, fingerprint = list.GetProperty("fingerprint").GetString(), action = "setCategory", categoryId = spending }));
         Assert.Equal(2, result.GetProperty("changed").GetInt32());
         var rows = (await app.Api.Get($"/api/accounts/{cash}/transactions")).GetProperty("transactions").EnumerateArray().ToList();
         Assert.Equal(spending, rows.Single(t => t.Id() == lone).GetProperty("categoryId").GetGuid());

@@ -76,6 +76,67 @@ public static class OneNeed
     }
 
     /// <summary>
+    /// A loan's next repayment has one holder at a time (owner, 5 December 2026; docs/SPEC.md 4.8): the need by a date its
+    /// payment category shows (readable, and no <see cref="Need"/> row beside it), or, with none shown, the loan's terms
+    /// (<see cref="LoanTerms.OwnNextDue"/>). This is the one rule for handing the date over: when a need by a date is shown
+    /// after a write the terms hold nothing; when one shown before is no longer shown, its next date
+    /// (<see cref="LoanRepaymentBill.NextDueOf"/>, as it stood) moves to the terms; otherwise the terms are left as they are.
+    /// </summary>
+    public static void KeepOneLoanDate(LoanTerms terms, bool billShownAfter, ScheduledItem? shownBefore, DateOnly today)
+    {
+        if (billShownAfter) terms.OwnNextDue = null;
+        else if (shownBefore is not null) terms.OwnNextDue = LoanRepaymentBill.NextDueOf(shownBefore, today);
+    }
+
+    /// <summary>
+    /// Taken by every write that can change which need by a date a loan's payment category shows (the need window, the
+    /// scheduled-item endpoints, a merge), before it changes anything, for each category it may touch; settled
+    /// (<see cref="LoanDateHold.SettleAsync"/>) just before its one save, so the save keeps <see cref="KeepOneLoanDate"/>.
+    /// <c>LoanRepaymentBill.SyncAsync</c> holds the terms itself and calls the rule directly.
+    /// </summary>
+    public static async Task<LoanDateHold> HoldLoanDateAsync(AppDbContext db, params Guid?[] categoryIds)
+    {
+        var before = new Dictionary<Guid, ScheduledItem?>();
+        foreach (var id in categoryIds.OfType<Guid>().Distinct())
+        {
+            var bills = (await db.Set<ScheduledItem>().AsNoTracking().Where(s => s.Kind == ScheduledKind.Bill && s.CategoryId == id).ToListAsync())
+                .Where(StoredShapes.IsReadable);
+            var hasRow = await db.Set<Need>().AnyAsync(n => n.CategoryId == id);
+            before[id] = ShownByCategory(bills, hasRow ? [id] : []).GetValueOrDefault(id);
+        }
+        return new LoanDateHold(before);
+    }
+
+    /// <summary>What each category showed before a write; see <see cref="HoldLoanDateAsync"/>.</summary>
+    public sealed class LoanDateHold
+    {
+        private readonly Dictionary<Guid, ScheduledItem?> shownBefore;
+
+        internal LoanDateHold(Dictionary<Guid, ScheduledItem?> shownBefore) => this.shownBefore = shownBefore;
+
+        /// <summary>
+        /// Applies <see cref="KeepOneLoanDate"/> to the loan whose payment category each held category is, judging what it
+        /// shows after the write from the unit of work (its rows loaded, then the tracked ones that are not deleted).
+        /// Changes the unit of work only; the caller saves.
+        /// </summary>
+        public async Task SettleAsync(AppDbContext db, DateOnly today)
+        {
+            foreach (var (categoryId, before) in shownBefore)
+            {
+                var account = await db.Set<Account>().FirstOrDefaultAsync(a => a.PaymentCategoryId == categoryId && a.Group == AccountGroup.Loan);
+                if (account is null) continue;
+                var terms = await db.Set<LoanTerms>().FirstOrDefaultAsync(t => t.AccountId == account.Id);
+                if (terms is null) continue;
+                await db.Set<ScheduledItem>().Where(s => s.CategoryId == categoryId).LoadAsync();
+                await db.Set<Need>().Where(n => n.CategoryId == categoryId).LoadAsync();
+                var bills = db.Set<ScheduledItem>().Local.Where(s => s.Kind == ScheduledKind.Bill && s.CategoryId == categoryId && StoredShapes.IsReadable(s));
+                var hasRow = db.Set<Need>().Local.Any(n => n.CategoryId == categoryId);
+                KeepOneLoanDate(terms, ShownByCategory(bills, hasRow ? [categoryId] : []).ContainsKey(categoryId), before, today);
+            }
+        }
+    }
+
+    /// <summary>
     /// Refuses a need of any kind on a category that cannot take one: the nominated monthly buffer (it works out its own),
     /// a card's payment category (it fills itself from spending) and a category holding line items. Each is a 409 with its
     /// code, whichever kind is asked for and whichever door it came through. Removing a need is never refused.

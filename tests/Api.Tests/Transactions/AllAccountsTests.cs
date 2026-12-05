@@ -630,3 +630,36 @@ public class RegisterReadsCategoryNamesOnlyTests
         Assert.Contains(rows.EnumerateArray(), r => r.GetProperty("categoryName").GetString()?.StartsWith("General spending", StringComparison.Ordinal) == true);
     }
 }
+
+/// <summary>
+/// Search text needs every category's full name, which only rows loaded for search carry. That is a matter of type, not of a
+/// flag: rows loaded without search have no way to make search text, so a call that once threw (when a flag chose what was
+/// loaded) cannot be written.
+/// </summary>
+public class RegisterRowsSearchByTypeTests
+{
+    private const System.Reflection.BindingFlags Every =
+        System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static;
+
+    private static Type Nested(string name) =>
+        typeof(Budgeting.Api.Transactions.TransactionQueries).GetNestedType(name, System.Reflection.BindingFlags.NonPublic) ?? throw new InvalidOperationException($"No {name}.");
+
+    [Fact]
+    public void Rows_loaded_without_search_cannot_make_search_text()
+    {
+        var plain = Nested("RegisterRows");
+        Assert.DoesNotContain(plain.GetMethods(Every), m => m.Name is "SearchText" or "FullCategoryName");
+        Assert.DoesNotContain(plain.GetFields(Every), f => f.FieldType == typeof(Dictionary<Guid, string>) && f.Name.Contains("full", StringComparison.OrdinalIgnoreCase));
+        // No flag chooses what is loaded.
+        Assert.All(plain.GetMethods(Every).Where(m => m.Name == "LoadAsync"), m => Assert.DoesNotContain(m.GetParameters(), p => p.ParameterType == typeof(bool)));
+    }
+
+    [Fact]
+    public void Only_rows_loaded_for_search_make_search_text()
+    {
+        var search = Nested("SearchRows");
+        Assert.True(search.IsSubclassOf(Nested("RegisterRows")));
+        Assert.Contains(search.GetMethods(Every), m => m.Name == "SearchText");
+        Assert.Contains(search.GetMethods(Every), m => m.Name == "LoadAsync" && m.ReturnType == typeof(Task<>).MakeGenericType(search));
+    }
+}

@@ -151,14 +151,19 @@ export interface LoanTerms {
   rateBasisPoints: number | null;
   repaymentCents: Cents;
   frequency: LoanFrequency;
-  nextDue: IsoDate;
+  /**
+   * The repayment need's next date (SPEC 4.2): the need is the only holder of the loan's schedule. Null when the loan's
+   * payment category has no need by a date (the owner removed it or chose a weekly, fortnightly or monthly need).
+   */
+  nextDue: IsoDate | null;
   offsetAccountId: Id | null;
 }
 export interface LoanTermsRequest {
   rateBasisPoints: number;
   repaymentCents: Cents;
   frequency: LoanFrequency;
-  nextDue: IsoDate;
+  /** Required with a loan's first terms; otherwise sent only when the owner moves the next repayment (SPEC 4.8). */
+  nextDue?: IsoDate;
   offsetAccountId: Id | null;
 }
 
@@ -473,6 +478,11 @@ export interface AllAccountsList {
   reconciledCount: number;
   /** Of `reconciledCount`, the rows a change to Unallocated reaches: those on a cash account (SPEC 4.4). */
   reconciledIncomeCount: number;
+  /**
+   * The server's fingerprint of every row the filters match, not the page (SPEC 4.4): opaque, sent back unchanged with
+   * `expectedCount` by the filter form of the bulk change, so a row leaving and another joining since this read refuses.
+   */
+  fingerprint: string;
   outCents: Cents; inCents: Cents; toApproveCount: number; toCategoriseCount: number;
   nextOffset: number | null;
 }
@@ -529,13 +539,14 @@ export interface BulkFilter {
 }
 /**
  * The rows by `ids`, or, for setCategory only, every row the filter matches when the write is made, refused (409
- * `bulk_count_changed`) unless there are still `expectedCount` of them: the count the person was shown. setCategory takes a
+ * `bulk_count_changed`) unless there are still `expectedCount` of them, the count the person was shown, and they still have
+ * the `fingerprint` the read on screen gave (the same rows, none changed since). setCategory takes a
  * `categoryId`, or `isIncome: true` for Unallocated (SPEC 4.4), never both.
  */
 export type BulkTarget = { categoryId: Id; isIncome?: never } | { isIncome: true; categoryId?: never };
 export type BulkRequest =
   | ({ ids: Id[]; action: BulkAction } & Partial<BulkTarget>)
-  | ({ filter: BulkFilter; expectedCount: number; action: 'setCategory' } & BulkTarget);
+  | ({ filter: BulkFilter; expectedCount: number; fingerprint: string; action: 'setCategory' } & BulkTarget);
 /**
  * `undoStepId` is null when `changed` is 0. setCategory counts what it leaves alone: `unchanged` (already in that
  * category), transfers, splits and starting balances, and to Unallocated `skippedNoIncome`: rows off a cash account, which take

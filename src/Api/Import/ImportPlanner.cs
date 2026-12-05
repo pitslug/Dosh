@@ -56,6 +56,9 @@ public static class ImportPlanner
 
     private sealed record CatMap(MapKind Kind, CategoryRef? Ref);
 
+    /// <summary>Said after a loan's does-not-add-up line: YNAB adds loan interest to the balance without listing it.</summary>
+    internal const string LoanInterestNote = " YNAB adds a loan's interest to its balance without listing it as a transaction, so on a loan the gap is usually that interest.";
+
     private sealed class Acct
     {
         public required string Src { get; init; }
@@ -2011,7 +2014,10 @@ public static class ImportPlanner
                                 : $"Its balance here is {CentsText.Format(standing)} and will be {money}, worked out from its transactions. Reconcile it to correct the difference.",
                             $"Its balance here is {money}, worked out from its transactions. Reconcile it to correct the difference.");
                 var tail = (a.Unapproved > 0 ? $" {a.Unapproved} of its transactions {(a.Unapproved == 1 ? "is" : "are")} not yet approved." : "")
-                    + (part is not null ? $" They add up to its {part} balance instead." : "");
+                    + (part is not null ? $" They add up to its {part} balance instead." : "")
+                    // YNAB works out a loan's interest itself and adds it to the balance without a transaction (its support guide on
+                    // loan interest, checked 5 December 2026), so a gap on a loan is usually that interest.
+                    + (a.Group == AccountGroup.Loan ? LoanInterestNote : "");
                 _plan.Unbalanced.Add(new UnbalancedLine(a.Src, a.Name, a.SumCents, a.BalanceCents, a.BalanceCents - a.SumCents, a.Unapproved, part, here,
                     head + preview + tail, head + applied + tail));
             }

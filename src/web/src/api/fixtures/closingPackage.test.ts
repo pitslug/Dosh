@@ -51,7 +51,10 @@ describe('the closing package in the fixtures', () => {
     const loan = await api.createAccount({ name: 'Sticky loan', group: 'loan', openingCents: 0, asAt: '2026-12-01', loan: terms() });
     const categoryId = loan.paymentCategoryId ?? '';
     await api.deleteScheduledItem((await billOf(api, categoryId))?.id ?? '');
-    await api.updateAccount(loan.id, { loan: terms({ repaymentCents: 50000 }) });
+    // The deleted need handed its next date to the loan's terms; the window sends the terms without it.
+    expect((await api.listAccounts()).find((a) => a.id === loan.id)?.loan?.nextDue).toBe('2026-12-20');
+    const unedited = { ...terms({ repaymentCents: 50000 }), nextDue: undefined };
+    await api.updateAccount(loan.id, { loan: unedited });
     expect(await billOf(api, categoryId)).toBeUndefined();
   });
 
