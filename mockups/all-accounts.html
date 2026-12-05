@@ -470,7 +470,8 @@ function pastMoves(ts, name) {
 const movesWords = moves => moves.map(({ month, changes }) => `${MONTHS[+month.slice(5) - 1]} ${month.slice(0, 4)}: ${changes.map(c =>
   c.cents < 0 ? `${fmt(-c.cents)} from ${esc(fullCat(c.name))}` : `${fmt(c.cents)} to ${esc(fullCat(c.name))}`).join(', ')}`).join('. ') + '.';
 /* moveAsk: null | { moves, then: called with true (Yes) or false (No) }. Asked in the bar above the list, with Delete's keys:
-   Enter is Yes, Escape is Cancel. */
+   Enter is Yes, Escape is Cancel. The mock-up lists no month left out, so it always says past months keep their figures; the app
+   says 'The months moved keep their figures.' instead whenever the server lists one (docs/SPEC.md 4.4). */
 let moveAsk = null;
 function askMoves(ts, name, then) { const moves = pastMoves(ts, name); if (!moves.length) return then(false); moveAsk = { moves, then }; focusAfter = '#move-yes'; }
 function moveBar() {

@@ -230,7 +230,8 @@ export function MoveAllocationsBar({ moves, onYes, onNo, onCancel }: { moves: Al
       <b id="move-allocations-question">{MOVE_ALLOCATIONS_TEXT.question}</b>
       <span id="move-allocations-figures">{movesWords(moves)}</span>
       {moves.leftOut.map((l) => <span key={l.month}>{l.words}</span>)}
-      <span>{MOVE_ALLOCATIONS_TEXT.keeps}</span>
+      {/* A month left out keeps its allocations, so its figures change: the promise then covers only the months moved. */}
+      <span>{moves.leftOut.length ? MOVE_ALLOCATIONS_TEXT.keepsMoved : MOVE_ALLOCATIONS_TEXT.keeps}</span>
       <button type="button" className="btn" autoFocus onClick={onlyFirstClick(onYes)}>{MOVE_ALLOCATIONS_TEXT.yes}</button>
       <button type="button" className="btn ghost" onClick={onlyFirstClick(onNo)}>{MOVE_ALLOCATIONS_TEXT.no}</button>
       <button type="button" className="btn ghost" onClick={onCancel}>{MOVE_ALLOCATIONS_TEXT.cancel}</button>

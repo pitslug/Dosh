@@ -408,6 +408,8 @@ export function signInErrorText(code: string | null): string {
 export const MOVE_ALLOCATIONS_TEXT = {
   question: 'Move the allocations too?',
   keeps: 'Past months keep their figures.',
+  /** Said instead of keeps when a month is left out: its figures change, so the promise covers only the months moved. */
+  keepsMoved: 'The months moved keep their figures.',
   yes: 'Yes, move them',
   no: 'No, only the category',
   cancel: 'Cancel',

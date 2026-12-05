@@ -222,8 +222,15 @@ public class PastAllocationMovesTests
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Equal(state, await app.StateAsync());
-        // Its preview refuses the same way, before anything is asked.
-        Assert.Equal(HttpStatusCode.BadRequest, (await app.Api.Post($"/api/transactions/{row}/allocation-moves", new { categoryId = h.Dining })).StatusCode);
+        // Its preview does not refuse the category change, which No can still make: it lists October as left out, in words that
+        // say why and that No changes only the category.
+        var preview = await app.Api.Ok(app.Api.Post($"/api/transactions/{row}/allocation-moves", new { categoryId = h.Dining }));
+        Assert.Empty(preview.GetProperty("months").EnumerateArray());
+        var left = Assert.Single(preview.GetProperty("leftOut").EnumerateArray());
+        Assert.Equal(("2026-10", "October 2026's allocations can't be moved: This would take an allocation beyond the largest amount the app can hold. Choose No to change only the category."),
+            (left.Str("month"), left.Str("words")));
+        await app.Api.Ok(app.Api.Patch($"/api/transactions/{row}", new { categoryId = h.Dining, moveAllocations = false }));
+        Assert.Equal(h.Dining, await CategoryOfAsync(app, row));
     }
 
     [Fact]

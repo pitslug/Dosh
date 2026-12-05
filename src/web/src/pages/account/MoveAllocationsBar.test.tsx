@@ -16,7 +16,19 @@ describe('the allocations question', () => {
     const bar = screen.getByRole('alertdialog', { name: 'Move the allocations too?' });
     expect(bar.textContent).toContain('November 2026: $184.20 from Groceries, $184.20 to Eating out.');
     expect(bar.textContent).toContain('October 2026\'s allocations were left where they were: moving them would change other figures there, such as what a card payment holds.');
+    // A month left out will change, so the bar promises only what it moves.
+    expect(bar.textContent).toContain('The months moved keep their figures.');
+    expect(bar.textContent).not.toContain('Past months keep their figures.');
+  });
+
+  it('promises every past month keeps its figures only when none is left out', () => {
+    render(<MoveAllocationsBar onYes={vi.fn()} onNo={vi.fn()} onCancel={vi.fn()} moves={{
+      months: [{ month: '2026-11', changes: [{ categoryId: 'g', name: 'Groceries', changeCents: -500 }, { categoryId: 'e', name: 'Eating out', changeCents: 500 }] }],
+      leftOut: [],
+    }} />);
+    const bar = screen.getByRole('alertdialog', { name: 'Move the allocations too?' });
     expect(bar.textContent).toContain('Past months keep their figures.');
+    expect(bar.textContent).not.toContain('The months moved keep their figures.');
   });
 
   it('answers each button once, and the second click of a double click not at all', () => {

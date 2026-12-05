@@ -95,6 +95,13 @@ public sealed class CategoryChangeAllocations(AppDbContext db, BudgetSnapshotLoa
     public static string LeftOutWords(YearMonth month) =>
         $"{MonthTitle(month)}'s allocations were left where they were: moving them would change other figures there, such as what a card payment holds.";
 
+    /// <summary>
+    /// The preview's words for a month whose moves the write would refuse (docs/SPEC.md 4.4): the refusal's own words, and that No
+    /// still makes the category change. Only a Yes write refuses.
+    /// </summary>
+    public static string RefusedWords(YearMonth month, string refusal) =>
+        $"{MonthTitle(month)}'s allocations can't be moved: {refusal} Choose No to change only the category.";
+
     private static string MonthTitle(YearMonth month) =>
         new DateTime(month.Year, month.Month, 1).ToString("MMMM yyyy", CultureInfo.InvariantCulture);
 
