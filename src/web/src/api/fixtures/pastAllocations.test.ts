@@ -56,7 +56,7 @@ describe('past months’ allocations in the fixtures', () => {
     expect(lines[0]).toMatchObject({ kind: 'undone', deltaCents: 18420 });
   });
 
-  it('leaves out a month where card spending moves into a category it shows overspent, with the server’s words, and moves nothing', async () => {
+  it('leaves out a month where card spending moves, with the server’s words, and a Yes moves nothing for it', async () => {
     const { home } = setup();
     const swim = (await home.getRegister('card', {})).transactions.find((x) => x.date === '2026-11-14');
     const preview = await home.previewTransactionMoves(must(swim).id, { categoryId: 'eating' });
@@ -66,13 +66,25 @@ describe('past months’ allocations in the fixtures', () => {
     expect((await home.categoryMoves('2026-11', 'eating')).lines.filter((l) => l.kind === 'movedWithSpending')).toEqual([]);
   });
 
-  it('moves card spending between categories that hold money, judged per whole transaction', async () => {
+  it('leaves out any past month where card spending moves, whatever the categories hold (the server proves it; the fixtures cannot)', async () => {
     const { home } = setup();
     const swim = (await home.getRegister('card', {})).transactions.find((x) => x.date === '2026-11-14');
-    expect(await home.previewTransactionMoves(must(swim).id, { categoryId: 'fuel' })).toEqual({ months: [{ month: '2026-11', changes: [
-      { categoryId: 'household', name: 'Household', changeCents: -2450 },
-      { categoryId: 'fuel', name: 'Fuel', changeCents: 2450 },
-    ] }], leftOut: [] });
+    expect(await home.previewTransactionMoves(must(swim).id, { categoryId: 'fuel' })).toEqual({ months: [], leftOut: [
+      { month: '2026-11', words: 'November 2026 stays as it is: moving its allocations would change other figures there, such as what a card payment holds.' },
+    ] });
+  });
+
+  it('says a tick or a bulk clear that gives a past loan payment its payment category left its allocations where they were', async () => {
+    const payment = { budgetId: FIXTURE_BUDGET_ID, accountId: 'everyday', transferAccountId: 'mortgage', amountCents: -50000, categoryId: 'groceries' };
+    const home = createFixtureApi({ signedIn: true, importedTransfers: [
+      { ...payment, date: '2026-11-12' }, { ...payment, date: '2026-11-13' },
+    ] }).forBudget(FIXTURE_BUDGET_ID);
+    const rows = (await home.getRegister('everyday', {})).transactions.filter((x) => x.transferAccountId === 'mortgage' && x.date.startsWith('2026-11-1'));
+    const [one, two] = rows.sort((a, b) => a.date.localeCompare(b.date));
+    expect((await home.updateTransaction(must(one).id, { state: 'cleared' })).allocationsStayed).toBe(true);
+    expect((await home.bulkTransactions({ ids: [must(two).id], action: 'clear' })).allocationsStayed).toBe(true);
+    const plain = (await home.getRegister('everyday', {})).transactions.find((x) => x.date === '2026-12-04');
+    expect((await home.updateTransaction(must(plain).id, { state: 'uncleared' })).allocationsStayed).toBe(false);
   });
 
   it('leaves the allocations alone without moveAllocations', async () => {

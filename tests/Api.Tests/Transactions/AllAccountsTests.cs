@@ -78,6 +78,7 @@ public class AllAccountsTests(TestHost host) : IClassFixture<TestHost>
             inRegister.Remove("runningBalanceCents");
             inRegister.Remove("undoStepId"); // a write's answer only; always null in a list
             inRegister.Remove("approvedNow"); // likewise
+            inRegister.Remove("allocationsStayed"); // likewise (a tick's answer)
             var here = JsonNode.Parse(row.GetRawText())!.AsObject();
             Assert.False(here.ContainsKey("runningBalanceCents"));
             Assert.Equal((await api.Account(accountId)).Str("name"), here["accountName"]!.GetValue<string>());

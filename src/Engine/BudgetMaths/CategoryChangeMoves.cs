@@ -34,18 +34,45 @@ public sealed record MovesPlan(IReadOnlyList<AllocationShift> Shifts, IReadOnlyL
 /// reaches the card's payment category), so neutrality is proven, never predicted. Pure.
 /// </para>
 /// </summary>
+/// <summary>
+/// What a category change proposes to move, before verification (<see cref="CategoryChangeMoves.Propose"/>): made from the accounts
+/// and categories alone.
+/// </summary>
+public sealed class MovesProposal
+{
+    internal MovesProposal(IReadOnlyList<ChangedTransaction> changes, SortedDictionary<YearMonth, Dictionary<Guid, Money>> shifts, HashSet<(int, YearMonth)> proposing) =>
+        (Changes, Shifts, Proposing) = (changes, shifts, proposing);
+
+    internal IReadOnlyList<ChangedTransaction> Changes { get; }
+    internal SortedDictionary<YearMonth, Dictionary<Guid, Money>> Shifts { get; }
+    internal HashSet<(int Change, YearMonth Month)> Proposing { get; }
+
+    /// <summary>Nothing is proposed: no past month moves, and the budget need not be read.</summary>
+    public bool IsEmpty => Shifts.Count == 0;
+}
+
 public static class CategoryChangeMoves
 {
     /// <param name="untouched">Accounts, categories, allocations as stored, and every entry the write leaves alone.</param>
     /// <param name="changes">Every whole transaction the write changed, before and after.</param>
     /// <param name="thisMonth">Today's month: only months before it move.</param>
     /// <exception cref="ArgumentException">An entry names an account or category not given, or is invalid, as for <see cref="BudgetCalculator.Calculate"/>.</exception>
-    public static MovesPlan Plan(BudgetInputs untouched, IReadOnlyList<ChangedTransaction> changes, YearMonth thisMonth)
+    public static MovesPlan Plan(BudgetInputs untouched, IReadOnlyList<ChangedTransaction> changes, YearMonth thisMonth) =>
+        Plan(untouched, changes, thisMonth, out _);
+
+    /// <summary><see cref="Plan(BudgetInputs, IReadOnlyList{ChangedTransaction}, YearMonth)"/>, reporting how many calculations it ran.</summary>
+    internal static MovesPlan Plan(BudgetInputs untouched, IReadOnlyList<ChangedTransaction> changes, YearMonth thisMonth, out int calculations) =>
+        Verify(Propose(untouched.Accounts, untouched.Categories, changes, thisMonth), untouched, out calculations);
+
+    /// <summary>
+    /// The proposal alone, from the accounts and categories only: no allocation or untouched entry is read, so a caller can skip
+    /// reading the whole budget when nothing is proposed (<see cref="MovesProposal.IsEmpty"/>).
+    /// </summary>
+    /// <exception cref="ArgumentException">An entry names an account or category not given, or is invalid.</exception>
+    public static MovesProposal Propose(IReadOnlyList<Account> accounts, IReadOnlyList<Category> categories, IReadOnlyList<ChangedTransaction> changes, YearMonth thisMonth)
     {
         if (thisMonth == default) throw new ArgumentException("No month given.", nameof(thisMonth));
-        var model = BudgetModel.Create(untouched with { Allocations = [], Entries = changes.SelectMany(c => c.Before.Concat(c.After)).ToList() });
-
-        // Proposals: per month, the shifts and which transactions propose them.
+        var model = BudgetModel.Create(new BudgetInputs(accounts, categories, [], changes.SelectMany(c => c.Before.Concat(c.After)).ToList()));
         var shifts = new SortedDictionary<YearMonth, Dictionary<Guid, Money>>();
         var proposing = new HashSet<(int Change, YearMonth Month)>();
         for (var i = 0; i < changes.Count; i++)
@@ -74,16 +101,33 @@ public static class CategoryChangeMoves
             foreach (var zero in shifts[month].Where(x => x.Value.IsZero).Select(x => x.Key).ToList()) shifts[month].Remove(zero);
             if (shifts[month].Count == 0) shifts.Remove(month);
         }
-        if (shifts.Count == 0) return new MovesPlan([], []);
+        return new MovesProposal(changes, shifts, proposing);
+    }
 
-        // Verification, oldest month first.
-        var kept = new List<YearMonth>();
-        var leftOut = new List<YearMonth>();
-        foreach (var month in shifts.Keys)
+    /// <summary>The verification of <paramref name="proposal"/> against the budget as stored (see the class summary).</summary>
+    public static MovesPlan Verify(MovesProposal proposal, BudgetInputs untouched) => Verify(proposal, untouched, out _);
+
+    /// <summary>
+    /// The verification, reporting how many calculations it ran. Every proposed month is tried together first: when that passes,
+    /// all are kept after two calculations. Only when it fails are months tried one at a time, oldest first. The untouched entries
+    /// are classified once for every trial (<see cref="BudgetCalculator.Partial"/>).
+    /// </summary>
+    internal static MovesPlan Verify(MovesProposal proposal, BudgetInputs untouched, out int calculations)
+    {
+        calculations = 0;
+        if (proposal.IsEmpty) return new MovesPlan([], []);
+        var shifts = proposal.Shifts;
+        var partial = new BudgetCalculator.Partial(untouched, proposal.Changes.SelectMany(c => c.Before.Concat(c.After)));
+        var all = shifts.Keys.ToList();
+        List<YearMonth> kept = [], leftOut = [];
+        if (all.Count > 1 && Neutral(partial, proposal, all.ToHashSet(), ref calculations)) kept = all;
+        else
         {
-            var trial = kept.Append(month).ToHashSet();
-            if (Neutral(untouched, changes, proposing, shifts, trial)) kept.Add(month);
-            else leftOut.Add(month);
+            foreach (var month in all)
+            {
+                if (Neutral(partial, proposal, kept.Append(month).ToHashSet(), ref calculations)) kept.Add(month);
+                else leftOut.Add(month);
+            }
         }
         return new MovesPlan(
             kept.SelectMany(m => shifts[m].OrderBy(x => x.Key).Select(x => new AllocationShift(m, x.Key, x.Value))).ToList(),
@@ -92,52 +136,35 @@ public static class CategoryChangeMoves
 
     /// <summary>
     /// Whether moving the allocations of <paramref name="months"/> together with every change made gives exactly the figures of
-    /// every change made except those months' proposing rows, with nothing moved.
+    /// every change made except those months' proposing rows, with nothing moved. Two calculations.
     /// </summary>
-    private static bool Neutral(BudgetInputs untouched, IReadOnlyList<ChangedTransaction> changes, HashSet<(int, YearMonth)> proposing,
-        SortedDictionary<YearMonth, Dictionary<Guid, Money>> shifts, HashSet<YearMonth> months)
+    private static bool Neutral(BudgetCalculator.Partial partial, MovesProposal proposal, HashSet<YearMonth> months, ref int calculations)
     {
-        var moved = untouched with
-        {
-            Entries = Entries(untouched, changes, proposing, reverted: new HashSet<YearMonth>()),
-            Allocations = untouched.Allocations
-                .Concat(months.SelectMany(m => shifts[m].Select(x => new Allocation(m, x.Key, x.Value)))).ToList(),
-        };
-        var asIfUnchanged = untouched with { Entries = Entries(untouched, changes, proposing, reverted: months) };
-        var (a, b) = Figures(moved, asIfUnchanged);
-        return a == b;
+        var moved = partial.With(Entries(proposal, reverted: new HashSet<YearMonth>()),
+            months.SelectMany(m => proposal.Shifts[m].Select(x => new Allocation(m, x.Key, x.Value))).ToList());
+        var asIfUnchanged = partial.With(Entries(proposal, reverted: months), []);
+        var firsts = new[] { moved.DataMonths.First, asIfUnchanged.DataMonths.First }.OfType<YearMonth>().ToList();
+        if (firsts.Count == 0) return true;
+        var lasts = new[] { moved.DataMonths.Last, asIfUnchanged.DataMonths.Last }.OfType<YearMonth>().ToList();
+        var (from, to) = (firsts.Min(), lasts.Max());
+        calculations += 2;
+        return Render(moved.Calculate(from, to)) == Render(asIfUnchanged.Calculate(from, to));
     }
 
     /// <summary>
-    /// The entries left alone, and each changed transaction as it leaves them, except that in a month of <paramref name="reverted"/>
-    /// a transaction proposing a move there keeps its entries of that month as they were.
+    /// Each changed transaction as it leaves its entries, except that in a month of <paramref name="reverted"/> a transaction
+    /// proposing a move there keeps its entries of that month as they were.
     /// </summary>
-    private static List<LedgerEntry> Entries(BudgetInputs untouched, IReadOnlyList<ChangedTransaction> changes, HashSet<(int, YearMonth)> proposing,
-        IReadOnlySet<YearMonth> reverted)
+    private static List<LedgerEntry> Entries(MovesProposal proposal, IReadOnlySet<YearMonth> reverted)
     {
-        var entries = untouched.Entries.ToList();
-        for (var i = 0; i < changes.Count; i++)
+        var entries = new List<LedgerEntry>();
+        for (var i = 0; i < proposal.Changes.Count; i++)
         {
-            bool Reverted(LedgerEntry e) => reverted.Contains(YearMonth.From(e.Date)) && proposing.Contains((i, YearMonth.From(e.Date)));
-            entries.AddRange(changes[i].After.Where(e => !Reverted(e)));
-            entries.AddRange(changes[i].Before.Where(Reverted));
+            bool Reverted(LedgerEntry e) => reverted.Contains(YearMonth.From(e.Date)) && proposal.Proposing.Contains((i, YearMonth.From(e.Date)));
+            entries.AddRange(proposal.Changes[i].After.Where(e => !Reverted(e)));
+            entries.AddRange(proposal.Changes[i].Before.Where(Reverted));
         }
         return entries;
-    }
-
-    /// <summary>
-    /// Both budgets' figures over one range, from the earliest data month of either to the latest: every month's Unallocated and
-    /// every category's Available.
-    /// </summary>
-    private static (string, string) Figures(BudgetInputs one, BudgetInputs other)
-    {
-        var a = BudgetCalculator.Prepare(one);
-        var b = BudgetCalculator.Prepare(other);
-        var firsts = new[] { a.DataMonths.First, b.DataMonths.First }.OfType<YearMonth>().ToList();
-        var lasts = new[] { a.DataMonths.Last, b.DataMonths.Last }.OfType<YearMonth>().ToList();
-        if (firsts.Count == 0) return ("", "");
-        var (from, to) = (firsts.Min(), lasts.Max());
-        return (Render(a.Calculate(from, to)), Render(b.Calculate(from, to)));
     }
 
     private static string Render(BudgetResult result) => string.Join("\n", result.Months.Select(m =>

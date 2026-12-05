@@ -54,6 +54,9 @@ public class CategoryChangeMovesTests
             new[] { $"{m.Month} U={m.Unallocated}" }.Concat(m.Categories.OrderBy(c => c.CategoryId).Select(c => $"  {c.CategoryId} {c.Available}"))));
     }
 
+    /// <summary>Every figure of a month, each category's included.</summary>
+    private static string Whole(BudgetMonth m) => m + " " + string.Join(" ", m.Categories.OrderBy(c => c.CategoryId).Select(c => c.ToString()));
+
     private static void AssertUnchanged(Scenario before, Scenario after) => Assert.Equal(Figures(before), Figures(after));
 
     [Fact]
@@ -274,6 +277,87 @@ public class CategoryChangeMovesTests
             new AllocationShift(Nov, Groceries, D(-100)), new AllocationShift(Nov, Dining, D(100)),
         ], plan.Shifts.OrderBy(m => m.Month).ThenBy(m => m.CategoryId));
         AssertUnchanged(s, Applied(s, plan, changes));
+    }
+
+    // ---- Cost ----
+
+    [Fact]
+    public void Moves_in_several_months_that_pass_together_are_verified_with_two_calculations()
+    {
+        var s = Cast().Income(Cash, new DateOnly(2026, 9, 1), 3000).Allocate(Sep, Groceries, 300).Allocate(Oct, Groceries, 300).Allocate(Nov, Groceries, 300);
+        var rows = new[] { new DateOnly(2026, 9, 10), new DateOnly(2026, 10, 10), Nov15 }.Select(d => new LedgerEntry(d, Cash, D(-50), Groceries)).ToList();
+        s.Entries.AddRange(rows);
+        var changes = rows.Select(r => new ChangedTransaction([r], [r with { CategoryId = Dining }])).ToArray();
+
+        var plan = CategoryChangeMoves.Plan(Untouched(s, changes), changes, Dec, out var calculations);
+
+        Assert.Equal(6, plan.Shifts.Count);
+        Assert.Equal(2, calculations);
+        AssertUnchanged(s, Applied(s, plan, changes));
+    }
+
+    [Fact]
+    public void Only_when_the_months_together_change_a_figure_are_they_tried_one_at_a_time()
+    {
+        var s = Cast().Income(Cash, new DateOnly(2026, 10, 1), 1000).Allocate(Oct, Dining, 100).Allocate(Nov, Groceries, 300);
+        var october = new LedgerEntry(new DateOnly(2026, 10, 15), CardA, D(-80), Groceries);
+        var november = new LedgerEntry(Nov15, Cash, D(-60), Groceries);
+        s.Entries.AddRange([october, november]);
+        var changes = new[]
+        {
+            new ChangedTransaction([october], [october with { CategoryId = Dining }]),
+            new ChangedTransaction([november], [november with { CategoryId = Dining }]),
+        };
+
+        var plan = CategoryChangeMoves.Plan(Untouched(s, changes), changes, Dec, out var calculations);
+
+        Assert.Equal([Oct], plan.LeftOut);
+        Assert.Equal(2 + 2 * 2, calculations);
+    }
+
+    [Fact]
+    public void Nothing_proposed_needs_no_budget_and_no_calculation()
+    {
+        var s = Cast();
+        var row = new LedgerEntry(Dec10, Cash, D(-80), Groceries);
+
+        var proposal = CategoryChangeMoves.Propose(s.Accounts, s.Categories, [new ChangedTransaction([row], [row with { CategoryId = Dining }])], Dec);
+        var plan = CategoryChangeMoves.Verify(proposal, new BudgetInputs(s.Accounts, s.Categories, [], []), out var calculations);
+
+        Assert.True(proposal.IsEmpty);
+        Assert.Empty(plan.Shifts);
+        Assert.Equal(0, calculations);
+    }
+
+    [Fact]
+    public void A_budget_prepared_once_and_added_to_gives_exactly_what_preparing_it_whole_gives()
+    {
+        // The untouched entries include one leg of a transfer whose other leg is added: that preparation classifies everything again.
+        var s = Cast().Income(Cash, new DateOnly(2026, 10, 1), 1000).Allocate(Oct, Groceries, 100).Allocate(Nov, Dining, 40).Allocate(Sep, Fuel, 25);
+        s.Entries.Add(new LedgerEntry(new DateOnly(2026, 10, 5), CardA, D(-120), Groceries));
+        var pair = Guid.NewGuid();
+        var cashLeg = new LedgerEntry(Nov15, Cash, D(-70), null, CardA, TransferPairId: pair);
+        var cardLeg = new LedgerEntry(Nov15, CardA, D(70), null, Cash, TransferPairId: pair);
+        s.Entries.Add(cashLeg);
+        var baseInputs = s.Inputs();
+        var added = new List<LedgerEntry> { cardLeg, new(Nov15, Cash, D(-30), Dining) };
+        var allocations = new List<Allocation> { new(Oct, Groceries, D(-100)), new(Nov, Dining, D(10)), new(Sep, Fuel, D(-25)) };
+
+        var partial = new BudgetCalculator.Partial(baseInputs, added).With(added, allocations);
+        var whole = BudgetCalculator.Prepare(baseInputs with
+        {
+            Entries = baseInputs.Entries.Concat(added).ToList(),
+            // Groceries' October and Fuel's September net to zero, which is no row: September is then no data month.
+            Allocations = [new(Nov, Dining, D(50))],
+        });
+
+        Assert.Equal(whole.DataMonths, partial.DataMonths);
+        Assert.Equal(whole.Calculate(Oct, Dec).Months.Select(Whole), partial.Calculate(Oct, Dec).Months.Select(Whole));
+        // Without the shared pair id, the base's classification is reused, and the answer is the same.
+        var plain = new LedgerEntry(Nov15, Cash, D(-30), Dining);
+        var reused = new BudgetCalculator.Partial(baseInputs, [plain]).With([plain], []);
+        var wholePlain = BudgetCalculator.Prepare(baseInputs with { Entries = baseInputs.Entries.Append(plain).ToList() });
+        Assert.Equal(wholePlain.Calculate(Oct, Dec).Months.Select(Whole), reused.Calculate(Oct, Dec).Months.Select(Whole));
     }
 
     [Fact]

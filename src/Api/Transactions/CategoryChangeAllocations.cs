@@ -1,7 +1,9 @@
 using System.Globalization;
+using Budgeting.Api.Accounts;
 using Budgeting.Api.Budget;
 using Budgeting.Api.Categories;
 using Budgeting.Api.Data;
+using Budgeting.Api.Scheduled;
 using Budgeting.Engine;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
@@ -16,33 +18,72 @@ namespace Budgeting.Api.Transactions;
 /// the change tracker holds is compared as the database has it with how the save would leave it, so the write's preview and the
 /// write itself, which run the same code, agree. Changes nothing.
 /// </summary>
-public sealed class CategoryChangeAllocations(AppDbContext db, BudgetSnapshotLoader loader)
+public sealed class CategoryChangeAllocations(AppDbContext db, BudgetSnapshotLoader loader, TimeProvider clock)
 {
+    /// <summary>Tags the queries the proposal makes (accounts, categories, a tracked row's lines), so a test can count them.</summary>
+    public const string ProposalTag = "category change: propose allocation moves";
+
     /// <summary>
     /// The moves the pending change makes (only those the calculation proves change no figure), and the past months left out.
-    /// One whole-budget read, only when the change touches a row.
+    /// Nothing is read when no row it touches is dated before this month; accounts and categories only, to propose; the whole
+    /// budget, once, only when something is proposed.
     /// </summary>
     public async Task<E.MovesPlan> PendingAsync()
     {
-        db.ChangeTracker.DetectChanges();
-        var entries = db.ChangeTracker.Entries<Transaction>().ToList();
-        if (!entries.Any(e => e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted)) return new E.MovesPlan([], []);
-
+        if (await ProposeAsync() is not var (proposal, inChanges) || proposal.IsEmpty) return new E.MovesPlan([], []);
         var snapshot = await loader.LoadAsync();
-        var tracked = entries.Select(e => e.Entity.Id).ToHashSet();
-        // A stored line of a tracked row that the write did not load belongs to that row's transaction, unchanged.
-        var untrackedLines = snapshot.Transactions.Where(t => t.SplitParentId is Guid p && tracked.Contains(p) && !tracked.Contains(t.Id)).ToList();
-        var changes = WholeTransactions(entries, untrackedLines);
-        if (changes.Count == 0) return new E.MovesPlan([], []);
-
-        var inChanges = tracked.Concat(untrackedLines.Select(t => t.Id)).ToHashSet();
         var storedParents = snapshot.Transactions.Where(t => t.SplitParentId is not null).Select(t => t.SplitParentId!.Value).ToHashSet();
-        var inputs = snapshot.ToEngineInputs();
-        var untouched = inputs with
+        var untouched = snapshot.ToEngineInputs() with
         {
             Entries = snapshot.Transactions.Where(t => !inChanges.Contains(t.Id) && !storedParents.Contains(t.Id)).Select(TransferLegs.EntryOf).ToList(),
         };
-        return E.CategoryChangeMoves.Plan(untouched, changes, snapshot.CurrentMonth);
+        return E.CategoryChangeMoves.Verify(proposal, untouched);
+    }
+
+    /// <summary>
+    /// Whether the pending change proposes moving any past month's allocation, from accounts and categories alone: what a tick or a
+    /// bulk clear or unclear, which never moves allocations, reports as having left them where they were.
+    /// </summary>
+    public async Task<bool> WouldMoveAsync() => await ProposeAsync() is var (proposal, _) && !proposal.IsEmpty;
+
+    /// <summary>
+    /// The proposal for the pending change and the ids of every row in it, or null when it touches no row dated before this month
+    /// (then nothing is read).
+    /// </summary>
+    private async Task<(E.MovesProposal Proposal, HashSet<Guid> InChanges)?> ProposeAsync()
+    {
+        db.ChangeTracker.DetectChanges();
+        var entries = db.ChangeTracker.Entries<Transaction>().ToList();
+        if (!entries.Any(e => e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted)) return null;
+        var thisMonth = YearMonth.From(clock.Today());
+        var firstDay = new DateOnly(thisMonth.Year, thisMonth.Month, 1);
+        bool Past(EntityEntry<Transaction> e) =>
+            (e.State != EntityState.Added && e.Property(t => t.Date).OriginalValue < firstDay) || (e.State != EntityState.Deleted && e.Entity.Date < firstDay);
+        if (!entries.Any(Past)) return null;
+
+        var tracked = entries.Select(e => e.Entity.Id).ToHashSet();
+        var parents = tracked.ToList();
+        // A stored line of a tracked row that the write did not load belongs to that row's transaction, unchanged.
+        var untrackedLines = (await db.Set<Transaction>().TagWith(ProposalTag).AsNoTracking()
+            .Where(t => t.SplitParentId != null && parents.Contains(t.SplitParentId.Value)).ToListAsync())
+            .Where(t => !tracked.Contains(t.Id)).ToList();
+        var changes = WholeTransactions(entries, untrackedLines);
+        var accounts = (await db.Set<Account>().TagWith(ProposalTag).AsNoTracking().ToListAsync()).Select(BudgetSnapshot.EngineAccount).ToList();
+        var categories = await db.Set<Category>().TagWith(ProposalTag).AsNoTracking().Select(c => new { c.Id, c.Kind, c.ParentId }).ToListAsync();
+        var withItems = categories.Where(c => c.ParentId is not null).Select(c => c.ParentId!.Value).ToHashSet();
+        E.MovesProposal proposal;
+        try
+        {
+            proposal = E.CategoryChangeMoves.Propose(accounts,
+                categories.Select(c => new E.Category(c.Id, BudgetSnapshot.KindOf(c.Kind), !withItems.Contains(c.Id))).ToList(), changes, thisMonth);
+        }
+        catch (ArgumentException)
+        {
+            // A stored row the engine refuses (old data no write path makes, such as card spending on a payment category) moves
+            // nothing: the write that touches it goes ahead as without, and its own rules judge the row.
+            return null;
+        }
+        return (proposal, tracked.Concat(untrackedLines.Select(t => t.Id)).ToHashSet());
     }
 
     /// <summary>

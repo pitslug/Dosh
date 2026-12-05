@@ -96,12 +96,14 @@ public sealed class UndoApp : IDisposable
     private readonly TestHost _host = new();
     private readonly WebApplicationFactory<Program> _factory;
 
-    public UndoApp()
+    /// <param name="extra">More interceptors, for a test that counts what the app asks the database.</param>
+    public UndoApp(params IInterceptor[] extra)
     {
         _host.Interceptors.Add(Race);
         _host.Interceptors.Add(Prune);
         _host.Interceptors.Add(BeforeTransaction);
         _host.Interceptors.Add(Levels);
+        _host.Interceptors.AddRange(extra);
         _factory = _host.WithWebHostBuilder(b => b.ConfigureServices(s => s.AddSingleton<TimeProvider>(Clock)));
         Api = new TestApi(_factory.CreateClient());
     }

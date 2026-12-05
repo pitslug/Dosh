@@ -540,6 +540,39 @@ describe('the allocations question in the bar above the list', () => {
   });
 });
 
+// The months the server leaves out, and what a tick leaves where it was (owner, 5 December 2026; SPEC 4.4).
+describe('what the toast says about past months\u2019 allocations', () => {
+  const toast = () => document.getElementById('toast')?.textContent ?? '';
+
+  it('ends with the server\u2019s words for a month left out, though nothing else moved and nothing was asked', async () => {
+    open('card');
+    // A November swimming lesson: reconciled, and a past month.
+    const november = (await screen.findAllByRole('checkbox', { name: /^Select Bayside Aquatic Centre/ })).find((b) => b.closest('tr')?.querySelector('.st.r'));
+    fireEvent.click(november as HTMLElement);
+    fireEvent.click(screen.getByRole('button', { name: 'Change category' }));
+    fireEvent.change(await screen.findByRole('combobox', { name: 'New category for the selected transactions' }), { target: { value: 'fuel' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    await waitFor(() => expect(writes.length + screen.queryAllByRole('alertdialog').length).toBeGreaterThan(0));
+    const reconciledAsk = screen.queryByRole('alertdialog');
+    if (reconciledAsk) fireEvent.click(within(reconciledAsk).getByRole('button', { name: 'Yes, change' }));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0]?.args[0]).not.toHaveProperty('moveAllocations');
+    expect(screen.queryByRole('alertdialog', { name: 'Move the allocations too?' })).toBeNull();
+    await waitFor(() => expect(toast()).toBe('1 given the category. November 2026 stays as it is: moving its allocations would change other figures there, such as what a card payment holds.'));
+  });
+
+  it('says a tick that gave a past loan payment its payment category left its allocations where they were', async () => {
+    server.api = recording(createFixtureApi({ signedIn: true, importedTransfers: [
+      { budgetId: FIXTURE_BUDGET_ID, accountId: 'everyday', transferAccountId: 'mortgage', date: '2026-11-12', amountCents: -50000, categoryId: 'groceries' },
+    ] }));
+    open();
+    const row = await rowOf(/^Select Payment to Home loan, −\$500\.00/);
+    fireEvent.click(row.cells[1] as HTMLElement);
+    fireEvent.keyDown(document.body, { key: 'c' });
+    await waitFor(() => expect(toast()).toBe('Marked cleared. Its allocations stayed where they were.'));
+  });
+});
+
 // Unallocated in the selection bar (owner, 4 December 2026; SPEC 4.4): offered as the row's own Category box offers it, sent
 // as `isIncome: true`, and asked about under the same rule when a ticked row it reaches is reconciled.
 describe('the selection bar’s Change category to Unallocated', () => {

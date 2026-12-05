@@ -39,11 +39,11 @@ function recording(api: Api): Api {
   });
 }
 
-function open() {
+function open(account = 'everyday') {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={qc}>
-      <MemoryRouter initialEntries={[`/b/${FIXTURE_BUDGET_ID}/accounts/everyday`]}><App /></MemoryRouter>
+      <MemoryRouter initialEntries={[`/b/${FIXTURE_BUDGET_ID}/accounts/${account}`]}><App /></MemoryRouter>
     </QueryClientProvider>,
   );
 }
@@ -129,6 +129,20 @@ describe('a reconciled row in the account register', () => {
     expect(previews[0]?.[1]).toEqual({ memo: 'Birthday' });
     expect(updates[0]?.[1]).toEqual({ memo: 'Birthday' });
     expect(screen.queryByRole('group', { name: 'Move the allocations too?' })).toBeNull();
+  });
+
+  it('saves at once when the preview only leaves a month out, and ends the toast with the server’s words for it', async () => {
+    open('card');
+    const november = (await screen.findAllByRole('checkbox', { name: /^Select Bayside Aquatic Centre/ })).find((b) => b.closest('tr')?.querySelector('.st.r'));
+    clickTwice((november?.closest('tr') as HTMLTableRowElement).cells[3] as HTMLElement);
+    await changeCategory();
+    fireEvent.change(await screen.findByRole('combobox', { name: /^Category, Bayside Aquatic Centre/ }), { target: { value: 'Living: Fuel' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(updates).toHaveLength(1));
+    expect(updates[0]?.[1]).toEqual({ categoryId: 'fuel' });
+    expect(screen.queryByRole('group', { name: 'Move the allocations too?' })).toBeNull();
+    await waitFor(() => expect(document.getElementById('toast')?.textContent).toBe(
+      'Category changed. The row stays reconciled. November 2026 stays as it is: moving its allocations would change other figures there, such as what a card payment holds.'));
   });
 
   it('opens on its Category from the keyboard too', async () => {

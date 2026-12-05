@@ -39,6 +39,17 @@ const BULK_STEP: Record<BulkAction, (n: number) => string> = {
   clear: UNDO_TEXT.bulkCleared, unclear: UNDO_TEXT.bulkNotCleared, setCategory: UNDO_TEXT.bulkCategory, delete: UNDO_TEXT.bulkDeleted,
 };
 
+/** A bulk clear's words when it left a past loan payment's allocations where they were (SPEC 4.4; owner to confirm). */
+const stayed = (r: BulkResult) => (r.allocationsStayed ? (r.changed === 1 ? MOVE_ALLOCATIONS_TEXT.stayedOne : MOVE_ALLOCATIONS_TEXT.stayedMany) : '');
+/**
+ * A toast's words with more sentences after them (the allocations moved or stayed, the months the server left out): the first
+ * ends in a full stop when more follow; with nothing more it is left exactly as it was.
+ */
+export const withWords = (base: string, ...more: string[]) => {
+  const extra = more.filter(Boolean);
+  return extra.length ? [/[.!?]$/.test(base) ? base : `${base}.`, ...extra].join(' ') : base;
+};
+
 /** The step a write's answer names (SPEC 4.14), with words made from what was on screen. */
 const stepNamed = <T extends { undoStepId: Id | null }>(label: (r: T) => string): StepOf<T> => (r) => ({ id: r.undoStepId, label: label(r) });
 
@@ -87,8 +98,9 @@ export function useRegisterActions(
       if (tickCheck(t) === 'reconciled') return toast('Reconciled. Edit it to unlock it first.');
       const state = t.state === 'uncleared' ? 'cleared' : 'uncleared';
       const step = state === 'uncleared' ? UNDO_TEXT.markedNotCleared : t.needsApproval ? UNDO_TEXT.approved : UNDO_TEXT.markedCleared;
-      void run(() => b.updateTransaction(t.id, { state }), () =>
-        state === 'cleared' ? (t.needsApproval ? 'Approved and cleared' : 'Marked cleared') : 'Marked not cleared', undefined, stepNamed(() => step(about(t))));
+      void run(() => b.updateTransaction(t.id, { state }), (r) =>
+        withWords(state === 'cleared' ? (t.needsApproval ? 'Approved and cleared' : 'Marked cleared') : 'Marked not cleared', r.allocationsStayed ? MOVE_ALLOCATIONS_TEXT.stayedOne : ''),
+        undefined, stepNamed(() => step(about(t))));
     },
     approve(list: TransactionBase[]) {
       const waiting = list.filter((t) => t.needsApproval);
@@ -96,19 +108,19 @@ export function useRegisterActions(
       if (!ids.length) return toast('Nothing here needs approving');
       const one = waiting.length === 1 ? waiting[0] : undefined;
       void run(() => b.bulkTransactions({ ids, action: 'clear' }), (r) =>
-        (r.changed === 1 ? 'Approved and cleared' : `Approved and cleared ${r.changed}`) +
-        (r.skippedNoCategory ? `, ${r.skippedNoCategory} still need a category` : ''), undefined,
+        withWords((r.changed === 1 ? 'Approved and cleared' : `Approved and cleared ${r.changed}`) +
+        (r.skippedNoCategory ? `, ${r.skippedNoCategory} still need a category` : ''), stayed(r)), undefined,
       stepNamed((r) => (one ? UNDO_TEXT.approved(about(one)) : UNDO_TEXT.bulkApproved(r.changed))));
     },
     /**
      * A bulk action on ticked rows. `rows` are the rows on screen the ids name: when a delete deleted just one of them (the
      * rest reconciled or gone), its step names that row as a single delete does, from the ids the server says it deleted.
      */
-    bulk(ids: string[], action: BulkAction, categoryId?: string, rows: TransactionBase[] = [], moveAllocations = false) {
+    bulk(ids: string[], action: BulkAction, categoryId?: string, rows: TransactionBase[] = [], moveAllocations = false, note = '') {
       // A change of category names a category, or Unallocated as income (SPEC 4.4); with the person's Yes, its allocations move too.
       const income = categoryId === UNALLOCATED_OPTION;
       return run(() => b.bulkTransactions({ ids, action, ...(categoryId ? bulkTarget(categoryId) : {}), ...(moveAllocations && { moveAllocations: true }) }),
-        (r) => bulkMessage(action, r, income) + (moveAllocations ? MOVE_ALLOCATIONS_TEXT.movedMany : ''), undefined,
+        (r) => withWords(bulkMessage(action, r, income), moveAllocations ? MOVE_ALLOCATIONS_TEXT.movedMany : '', stayed(r), note), undefined,
         stepNamed((r) => {
           const only = action === 'delete' && r.deletedIds.length === 1 ? rows.find((t) => t.id === r.deletedIds[0]) : undefined;
           return only ? UNDO_TEXT.deleted(about(only)) : income ? UNDO_TEXT.bulkIncome(r.changed) : BULK_STEP[action](r.changed);
@@ -118,15 +130,15 @@ export function useRegisterActions(
      * setCategory on every row the list's filter matches (SPEC 4.4), sent with the count and the fingerprint of the read the
      * person was shown. Any refusal (a changed list above all) shows the server's words and reads the list and its count again.
      */
-    bulkMatching(filter: BulkFilter, shown: { count: number; fingerprint: string }, categoryId: string, moveAllocations = false) {
+    bulkMatching(filter: BulkFilter, shown: { count: number; fingerprint: string }, categoryId: string, moveAllocations = false, note = '') {
       const income = categoryId === UNALLOCATED_OPTION;
       const body = { ...matchingBody(filter, shown, categoryId), ...(moveAllocations && { moveAllocations: true }) };
-      return run(() => b.bulkTransactions(body), (r) => bulkMessage('setCategory', r, income) + (moveAllocations ? MOVE_ALLOCATIONS_TEXT.movedMany : ''),
+      return run(() => b.bulkTransactions(body), (r) => withWords(bulkMessage('setCategory', r, income), moveAllocations ? MOVE_ALLOCATIONS_TEXT.movedMany : '', note),
         (text) => { toast(text); void invalidate(budgetId); }, stepNamed((r) => (income ? UNDO_TEXT.bulkIncome : UNDO_TEXT.bulkCategory)(r.changed)));
     },
-    setCategory(t: TransactionBase, value: string, label: string, moveAllocations = false) {
+    setCategory(t: TransactionBase, value: string, label: string, moveAllocations = false, note = '') {
       void run(() => b.updateTransaction(t.id, { ...categoryBody(value), ...(moveAllocations && { moveAllocations: true }) }),
-        () => `${t.payeeName ?? 'It'} is now ${label}` + (moveAllocations ? `.${MOVE_ALLOCATIONS_TEXT.movedOne}` : ''), undefined,
+        () => withWords(`${t.payeeName ?? 'It'} is now ${label}`, moveAllocations ? MOVE_ALLOCATIONS_TEXT.movedOne : '', note), undefined,
         stepNamed(() => (value === UNALLOCATED_OPTION ? UNDO_TEXT.markedIncome : UNDO_TEXT.gaveCategory)(about(t))));
     },
     run,

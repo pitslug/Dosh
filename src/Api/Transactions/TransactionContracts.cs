@@ -75,6 +75,13 @@ public sealed record BulkResult(int Changed, int SkippedReconciled, int SkippedN
     public int SkippedSplits { get; init; }
     public int SkippedStartingBalances { get; init; }
     public int SkippedNoIncome { get; init; }
+
+    /// <summary>
+    /// For clear and unclear: true when they changed a past row's category (a loan payment given its payment category) in a way
+    /// that would have moved allocations, which they never do, so the allocations stayed where they were (docs/SPEC.md 4.4; owner
+    /// to confirm).
+    /// </summary>
+    public bool AllocationsStayed { get; init; }
 }
 
 public sealed record SplitView(Guid Id, Guid? CategoryId, string? CategoryName, long AmountCents, string Memo);
@@ -131,6 +138,13 @@ public sealed record TransactionView(
     /// answer and always in lists (docs/SPEC.md 4.4).
     /// </summary>
     public bool? ApprovedNow { get; init; }
+
+    /// <summary>
+    /// On the answer to a tick (a PATCH of <c>state</c> or <c>cleared</c> alone): true when it changed a past row's category (a
+    /// loan payment given its payment category) in a way that would have moved allocations, which a tick never does, so they
+    /// stayed where they were (docs/SPEC.md 4.4; owner to confirm). False on every other answer and in lists.
+    /// </summary>
+    public bool AllocationsStayed { get; init; }
 
     /// <summary>
     /// Whether the row is counted in what is left to categorise (<see cref="TransactionRules.CountsToCategorise"/>): its

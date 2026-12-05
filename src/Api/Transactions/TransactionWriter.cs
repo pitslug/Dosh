@@ -111,9 +111,18 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         if (patch.Has("moveAllocations") && patch.Value.MoveAllocations == true)
             return await SaveMovingAllocationsAsync(() => ApplyUpdateAsync(id, patch));
         var approvedNow = await ApplyUpdateAsync(id, patch);
+        // A tick (state or cleared alone) never moves allocations (owner to confirm); it says when it left some where they were.
+        if (patch.Fields.All(f => f is "state" or "cleared")) AllocationsStayed = await follow.WouldMoveAsync();
         await SaveRecordedAsync();
         return approvedNow;
     }
+
+    /// <summary>
+    /// Whether the last tick or bulk clear or unclear changed a past row's category (a loan payment given its payment category) in a
+    /// way that would have moved allocations, which those writes never do (docs/SPEC.md 4.4; owner to confirm): the client says the
+    /// allocations stayed where they were.
+    /// </summary>
+    public bool AllocationsStayed { get; private set; }
 
     /// <summary>
     /// The preview of a PATCH's allocations (<c>POST /transactions/{id}/allocation-moves</c>, docs/SPEC.md 4.4): runs the write's
@@ -360,8 +369,9 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
             return moved!.Result(journal.LastStepId);
         }
         var applied = await ApplyBulkAsync(input);
+        var stayed = input.Action is BulkAction.Clear or BulkAction.Unclear && await follow.WouldMoveAsync();
         await SaveBulkAsync(applied, async () => await SaveRecordedAsync());
-        return applied.Result(journal.LastStepId);
+        return applied.Result(journal.LastStepId) with { AllocationsStayed = stayed };
     }
 
     /// <summary>

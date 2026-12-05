@@ -454,6 +454,11 @@ export interface TransactionBase {
    * it did not; null (or absent) on every other answer and in lists. The client says "approved" only on true.
    */
   approvedNow?: boolean | null;
+  /**
+   * On a tick's answer: it gave a past loan payment its payment category in a way that would have moved allocations, which a tick
+   * never does, so they stayed where they were (SPEC 4.4; owner to confirm).
+   */
+  allocationsStayed?: boolean;
 }
 
 /** A row of an account's register: with its running total. */
@@ -576,6 +581,8 @@ export type BulkRequest = (
 export interface BulkResult {
   changed: number; skippedReconciled: number; skippedNoCategory: number; undoStepId: Id | null; deletedIds: Id[];
   unchanged: number; skippedTransfers: number; skippedSplits: number; skippedStartingBalances: number; skippedNoIncome: number;
+  /** Clear and unclear: as a tick's `allocationsStayed` (SPEC 4.4; owner to confirm). */
+  allocationsStayed?: boolean;
 }
 /** DELETE /transactions/{id} (SPEC 4.14). */
 export interface DeleteResult { undoStepId: Id | null }

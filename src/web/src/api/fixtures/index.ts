@@ -1876,8 +1876,9 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
      * CategoryChangeMoves.Plan as the invented server can: per whole transaction and past month, the same row with only its
      * categories changed (the same amount on each account, the same total on categories and income, the same Uncategorised and
      * card payment effects) proposes, per category, an allocation equal to the spending moved. The server keeps a month only when
-     * the calculation proves it changes no figure; the invented server has no past-month figures, so it leaves a month out where
-     * that proof fails: card spending moved into or out of a category it shows overspent.
+     * the calculation proves it changes no figure; the invented server has no past-month figures to prove anything with, so it
+     * leaves out, every time, any past month where card spending moves onto or off a category: the one shape where the server's
+     * proof can fail (card overspending), treated as failing so a test of left-out months does not depend on today's figures.
      */
     const pastPlanOf = (before: Map<string, Image>, after: Map<string, Image>): Plan => {
       const keyBefore = wholeOf(before), keyAfter = wholeOf(after);
@@ -1921,7 +1922,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         }
       }
       const proposed = [...sums.values()].filter((m) => m.change);
-      const leftOut = [...new Set(proposed.filter((m) => cardMoved.has(`${m.month}|${m.id}`) && (leafById(m.id)?.available ?? 0) < 0).map((m) => m.month))].sort();
+      const leftOut = [...new Set(proposed.filter((m) => cardMoved.has(`${m.month}|${m.id}`)).map((m) => m.month))].sort();
       return {
         moves: proposed.filter((m) => !leftOut.includes(m.month)).sort((x, y) => x.month.localeCompare(y.month) || x.id.localeCompare(y.id)),
         leftOut,
@@ -1961,6 +1962,17 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
      * The previews (SPEC 4.4): the write's own work, then everything it changed put back (rows, payees, the step
      * it recorded, the moves list), answering what it would move, or the write's own refusal.
      */
+    /**
+     * A tick, or bulk clear or unclear, never moves allocations (SPEC 4.4; owner to confirm): when it changed a past row's category
+     * in a way that would have moved any (a loan payment given its payment category), its answer says they stayed where they were.
+     */
+    const withStayed = <T extends object>(check: boolean, work: () => T): T => {
+      if (!check) return work();
+      const before = new Map<string, Image>(txns.map((t) => [t.id, clone(t)]));
+      const result = work();
+      const plan = pastPlanOf(before, new Map<string, Image>(txns.map((t) => [t.id, clone(t)])));
+      return { ...result, allocationsStayed: plan.moves.length > 0 || plan.leftOut.length > 0 };
+    };
     const previewMoves = (write: () => unknown): AllocationMoves => {
       const keptTxns = txns.map(clone), keptPayees = clone(payees), keptSteps = new Set(steps.keys()), keptLog = moveLog.length;
       const before = new Map<string, Image>(txns.map((t) => [t.id, clone(t)]));
@@ -2844,7 +2856,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         });
         return { ...result, undoStepId };
       }),
-      updateTransaction: (id, body) => requireSignIn(() => updateNow(id, body)),
+      updateTransaction: (id, body) => requireSignIn(() => withStayed(Object.entries(body).every(([k, v]) => v === undefined || k === 'state' || k === 'cleared'), () => updateNow(id, body))),
       deleteTransaction: (id) => requireSignIn(() => {
         const t = findTx(id);
         if (t.state === 'reconciled') throw new ApiError(409, 'This transaction is reconciled. Unlock it before deleting it.');
@@ -2859,7 +2871,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           txns = txns.filter((x) => x.id !== id && x !== pair);
         }).undoStepId;
       }).then((undoStepId) => ({ undoStepId })),
-      bulkTransactions: (body) => requireSignIn(() => bulkNow(body)),
+      bulkTransactions: (body) => requireSignIn(() => withStayed(body.action === 'clear' || body.action === 'unclear', () => bulkNow(body))),
       previewTransactionMoves: (id, body) => requireSignIn(() => previewMoves(() => updateNow(id, { ...body, moveAllocations: undefined }))),
       previewBulkMoves: (body) => requireSignIn(() => {
         if (body.action !== 'setCategory') throw new ApiError(400, 'Only setCategory moves allocations with it.');

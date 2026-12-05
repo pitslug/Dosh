@@ -267,6 +267,89 @@ public class PastAllocationMovesTests
         Assert.Equal(before, await FiguresAsync(app, "2026-09", "2026-10", "2026-11", "2026-12"));
     }
 
+    // ---- Cost ----
+
+    /// <summary>Counts commands carrying a tag while armed.</summary>
+    private sealed class TagCounter : Microsoft.EntityFrameworkCore.Diagnostics.DbCommandInterceptor
+    {
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> _counts = new();
+        public bool Armed { get; set; }
+        public int Of(string tag) => _counts.GetValueOrDefault(tag);
+
+        private void Count(System.Data.Common.DbCommand command)
+        {
+            if (!Armed) return;
+            foreach (var tag in new[] { CategoryChangeAllocations.ProposalTag, BudgetSnapshotLoader.LoadTag })
+                if (command.CommandText.Contains(tag, StringComparison.Ordinal)) _counts.AddOrUpdate(tag, 1, (_, n) => n + 1);
+        }
+
+        public override ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Data.Common.DbDataReader>> ReaderExecutingAsync(
+            System.Data.Common.DbCommand command, Microsoft.EntityFrameworkCore.Diagnostics.CommandEventData eventData,
+            Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Data.Common.DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            Count(command);
+            return ValueTask.FromResult(result);
+        }
+    }
+
+    [Fact]
+    public async Task A_change_reads_nothing_more_for_this_month_s_row_accounts_and_categories_for_a_past_one_and_the_budget_only_when_something_moves()
+    {
+        var counter = new TagCounter();
+        using var app = new UndoApp(counter);
+        var h = await HouseholdAsync(app);
+        var current = await Spend(app, h.Cash, "2026-11-05", 1_000, h.Groceries);
+        var past = await Spend(app, h.Cash, "2026-10-15", 8_000, h.Groceries);
+
+        async Task<(int Proposal, int Budget)> Reads(Func<Task> work)
+        {
+            var (p0, b0) = (counter.Of(CategoryChangeAllocations.ProposalTag), counter.Of(BudgetSnapshotLoader.LoadTag));
+            counter.Armed = true;
+            await work();
+            counter.Armed = false;
+            return (counter.Of(CategoryChangeAllocations.ProposalTag) - p0, counter.Of(BudgetSnapshotLoader.LoadTag) - b0);
+        }
+
+        Assert.Equal((0, 0), await Reads(() => app.Api.Ok(app.Api.Post($"/api/transactions/{current}/allocation-moves", new { memo = "this month" }))));
+        Assert.Equal((0, 0), await Reads(() => app.Api.Ok(app.Api.Patch($"/api/transactions/{current}", new { categoryId = h.Dining, moveAllocations = true }))));
+        var memo = await Reads(() => app.Api.Ok(app.Api.Post($"/api/transactions/{past}/allocation-moves", new { memo = "a past note" })));
+        Assert.True(memo.Proposal > 0);
+        Assert.Equal(0, memo.Budget);
+        Assert.Equal(1, (await Reads(() => app.Api.Ok(app.Api.Post($"/api/transactions/{past}/allocation-moves", new { categoryId = h.Dining })))).Budget);
+    }
+
+    // ---- Ticks and bulk clear (owner to confirm) ----
+
+    [Fact]
+    public async Task A_tick_that_gives_a_past_loan_payment_its_payment_category_moves_nothing_and_says_the_allocations_stayed()
+    {
+        using var app = new UndoApp();
+        var h = await HouseholdAsync(app);
+        var loan = await app.Api.CreateAccount("Home loan", group: "loan", openingCents: -1_000_000, asAt: "2026-09-01",
+            loan: new { rateBasisPoints = 600, repaymentCents = 150000, frequency = "monthly", nextDue = "2026-12-01" });
+        // Stored from before 4 December 2026: a loan payment in October filed under Groceries, not yet cleared.
+        var one = (await Budgeting.Api.Tests.Ingest.ImportKit.AddAsync(app.Services, Budgeting.Api.Tests.Ingest.ImportKit.Transfer(h.Cash, "kp:1", loan, "kp:2",
+            amountCents: -5_000, categoryId: h.Groceries, state: TransactionState.Uncleared, date: "2026-10-12"))).TransactionId!.Value;
+        var two = (await Budgeting.Api.Tests.Ingest.ImportKit.AddAsync(app.Services, Budgeting.Api.Tests.Ingest.ImportKit.Transfer(h.Cash, "kp:3", loan, "kp:4",
+            amountCents: -6_000, categoryId: h.Groceries, state: TransactionState.Uncleared, date: "2026-10-13"))).TransactionId!.Value;
+        var plain = await Spend(app, h.Cash, "2026-10-20", 1_000, h.Groceries);
+        await app.WithDbAsync(async db =>
+        {
+            (await db.Set<Transaction>().SingleAsync(t => t.Id == plain)).State = TransactionState.Uncleared;
+            await db.SaveChangesAsync();
+        });
+
+        var ticked = await app.Api.Ok(app.Api.Patch($"/api/transactions/{one}", new { state = "cleared" }));
+        var bulk = await app.Api.Ok(app.Api.Post("/api/transactions/bulk", new { ids = new[] { two }, action = "clear" }));
+        var plainTick = await app.Api.Ok(app.Api.Patch($"/api/transactions/{plain}", new { state = "cleared" }));
+
+        Assert.True(ticked.GetProperty("allocationsStayed").GetBoolean());
+        Assert.True(bulk.GetProperty("allocationsStayed").GetBoolean());
+        Assert.False(plainTick.GetProperty("allocationsStayed").GetBoolean());
+        Assert.NotEqual(h.Groceries, await CategoryOfAsync(app, one));
+        Assert.Equal(30_000, await AllocatedAsync(app, 202610, h.Groceries));
+    }
+
     // ---- Ticked rows and everything matching ----
 
     [Fact]

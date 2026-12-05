@@ -102,10 +102,10 @@ const idle = async () => { await act(async () => {}); await waitFor(() => expect
 
 /**
  * November rows are in a past month (the fixtures' month is December), so a change of their category asks "Move the allocations
- * too?" (owner, 5 December 2026; SPEC 4.4), in the bar above the list or beneath the edit row. No sends the change alone.
+ * too?" (owner, 5 December 2026; SPEC 4.4) in the bar above the list, unless the move is card spending, whose month the invented
+ * server leaves out. No sends the change alone.
  */
 const onlyTheCategory = async () => fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'Move the allocations too?' })).getByRole('button', { name: 'No, only the category' }));
-const onlyTheCategoryInRow = async () => fireEvent.click(within(await screen.findByRole('group', { name: 'Move the allocations too?' })).getByRole('button', { name: 'No, only the category' }));
 
 describe('All accounts', () => {
   it('lists rows from several accounts, with an Account column after Date and no running total', async () => {
@@ -622,7 +622,7 @@ describe('All accounts', () => {
     expect(screen.queryByRole('textbox', { name: /^Amount out, Bayside/ })).toBeNull();
     type(box, 'Living: Groceries');
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    await onlyTheCategoryInRow();
+    // A November card row: the invented server leaves out any past month where card spending moves, so nothing is asked.
     await waitFor(() => expect(writes('updateTransaction')).toHaveLength(1));
     expect(writes('updateTransaction')[0]?.args[1]).toEqual({ categoryId: 'groceries' });
     // A click on its Payee asks to unlock, as before.
@@ -649,7 +649,7 @@ describe('All accounts', () => {
     // Asked again, Yes sends the ticked ids.
     choose(screen.getByRole('combobox', { name: 'Change the category of the selected transactions' }), 'Living: Groceries');
     fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Yes, change' }));
-    await onlyTheCategory();
+    // The reconciled row is a November card row, whose month the invented server leaves out: nothing more is asked.
     await waitFor(() => expect(writes('bulkTransactions')).toHaveLength(1));
     expect((writes('bulkTransactions')[0]?.args[0] as { ids: string[] }).ids).toHaveLength(2);
   });

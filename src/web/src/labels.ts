@@ -411,7 +411,10 @@ export const MOVE_ALLOCATIONS_TEXT = {
   yes: 'Yes, move them',
   no: 'No, only the category',
   cancel: 'Cancel',
-  /** A toast's last words after a change that moved them. */
-  movedOne: ' Its allocations moved with it.',
-  movedMany: ' Allocations moved with them.',
+  /** A toast's last words after a change that moved them (`withWords`). */
+  movedOne: 'Its allocations moved with it.',
+  movedMany: 'Allocations moved with them.',
+  /** A tick or bulk clear that gave a past loan payment its payment category, which never moves allocations (owner to confirm). */
+  stayedOne: 'Its allocations stayed where they were.',
+  stayedMany: 'Their allocations stayed where they were.',
 };

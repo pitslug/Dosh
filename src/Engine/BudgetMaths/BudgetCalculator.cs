@@ -128,6 +128,61 @@ public static class BudgetCalculator
         }
     }
 
+    /// <summary>
+    /// A budget prepared once without some entries and allocations, for many preparations that each add their own (moving
+    /// allocations with a category change, <see cref="CategoryChangeMoves"/>): the base's entries are classified once. Each
+    /// <see cref="With"/> gives exactly what <see cref="Prepare"/> gives for the base plus what it adds, net allocations of zero
+    /// dropped (as a stored zero allocation is no row). Where an added entry shares a transfer pair id with a base entry, its
+    /// pairing could change the base's, so that preparation classifies everything again.
+    /// </summary>
+    internal sealed class Partial
+    {
+        private readonly BudgetInputs _base;
+        private readonly BudgetModel _model;
+        private readonly Dictionary<YearMonth, MonthActivity> _activity;
+        private readonly HashSet<Guid> _basePairIds;
+
+        /// <param name="baseInputs">Accounts, categories, and the entries and allocations every preparation shares.</param>
+        /// <param name="mayAdd">Every entry a preparation may add, checked against the model once.</param>
+        internal Partial(BudgetInputs baseInputs, IEnumerable<LedgerEntry> mayAdd)
+        {
+            _base = baseInputs;
+            _model = BudgetModel.Create(baseInputs with { Allocations = [], Entries = baseInputs.Entries.Concat(mayAdd).ToList() });
+            _activity = ClassifyEntries(baseInputs.Entries, _model);
+            _basePairIds = baseInputs.Entries.Select(e => e.TransferPairId).OfType<Guid>().ToHashSet();
+        }
+
+        internal PreparedBudget With(IReadOnlyList<LedgerEntry> entries, IReadOnlyList<Allocation> allocations)
+        {
+            var net = new Dictionary<(YearMonth, Guid), Money>();
+            foreach (var a in _base.Allocations.Concat(allocations))
+            {
+                _model.CheckAllocation(a);
+                net[(a.Month, a.CategoryId)] = net.GetValueOrDefault((a.Month, a.CategoryId)) + a.Amount;
+            }
+            foreach (var zero in net.Where(x => x.Value.IsZero).Select(x => x.Key).ToList()) net.Remove(zero);
+
+            Dictionary<YearMonth, MonthActivity> activity;
+            if (entries.Any(e => e.TransferPairId is Guid pair && _basePairIds.Contains(pair)))
+                activity = ClassifyEntries(_base.Entries.Concat(entries).ToList(), _model);
+            else
+            {
+                activity = _activity.ToDictionary(x => x.Key, x => x.Value.Clone());
+                var lone = TransferPairs.LoneFlags(entries);
+                for (var i = 0; i < entries.Count; i++)
+                {
+                    var effect = EntryEffects.Classify(entries[i], _model, lone[i]);
+                    if (effect.Kind == EffectKind.None) continue;
+                    var month = YearMonth.From(entries[i].Date);
+                    if (!activity.TryGetValue(month, out var sums)) activity[month] = sums = new MonthActivity();
+                    sums.Add(effect);
+                }
+            }
+            var dataMonths = new SortedSet<YearMonth>(net.Keys.Select(k => k.Item1).Concat(activity.Keys));
+            return new PreparedBudget(_model, net, activity, dataMonths);
+        }
+    }
+
     // ---- Inputs into per-month sums -------------------------------------------------------------------------
 
     private static Dictionary<(YearMonth Month, Guid CategoryId), Money> SumAllocations(
@@ -356,6 +411,16 @@ public static class BudgetCalculator
                     byCard[effect.CardId] = byCard.GetValueOrDefault(effect.CardId) + effect.Amount;
                     break;
             }
+        }
+
+        /// <summary>A copy that adding to never changes this one.</summary>
+        public MonthActivity Clone()
+        {
+            var copy = new MonthActivity { Income = Income };
+            foreach (var (k, v) in Cash) copy.Cash[k] = v;
+            foreach (var (k, v) in Payment) copy.Payment[k] = v;
+            foreach (var (category, byCard) in _creditByCategoryThenCard) copy._creditByCategoryThenCard[category] = new Dictionary<Guid, Money>(byCard);
+            return copy;
         }
 
         /// <summary>Each card's spend in the category (spending positive, refunds negative), ascending by card id.</summary>
