@@ -185,27 +185,49 @@ public static class DatabaseSetup
     }
 
     /// <summary>
-    /// Applies migrations on Postgres. On sqlite, or before the first migration exists, creates the schema
-    /// from the model. Returns what the start-up summary says about the database.
+    /// Applies migrations on Postgres, first taking a snapshot of the database when migrations are pending on one that
+    /// already has some applied (<see cref="DatabaseSnapshot"/>, docs/SPEC.md 6.2). On sqlite, or before the first migration
+    /// exists, creates the schema from the model and never snapshots. <c>DB_SNAPSHOT</c> is read on every start, so a bad
+    /// value stops it whatever the database. Returns what the start-up summary says about the database.
     /// </summary>
     public static async Task<DatabaseReady> InitialiseAsync(IServiceProvider services)
     {
+        var logger = (services.GetService<ILoggerFactory>() ?? Microsoft.Extensions.Logging.Abstractions.NullLoggerFactory.Instance)
+            .CreateLogger(Logging.StartupSummary.Category);
+        var snapshotOn = DatabaseSnapshot.ReadSetting(services.GetService<IConfiguration>(), logger);
+
         await using var scope = services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var description = Logging.StartupSummary.DescribeDatabase(db.Database.GetDbConnection());
         if (db.Database.IsSqlite() || !db.Database.GetMigrations().Any())
         {
             await db.Database.EnsureCreatedAsync();
-            return new DatabaseReady(description, 0, db.Database.GetMigrations().LastOrDefault());
+            return new DatabaseReady(description, 0, db.Database.GetMigrations().LastOrDefault(), DatabaseSnapshot.NeverOnSqlite);
         }
+
+        var applied = (await db.Database.GetAppliedMigrationsAsync()).ToList();
         var pending = (await db.Database.GetPendingMigrationsAsync()).Count();
-        await db.Database.MigrateAsync();
-        return new DatabaseReady(description, pending, (await db.Database.GetAppliedMigrationsAsync()).LastOrDefault());
+        var snapshots = new DatabaseSnapshot(db, logger, services.GetService<TimeProvider>() ?? TimeProvider.System);
+        var taken = await snapshots.BeforeMigrateAsync(snapshotOn, applied.Count, pending);
+        try
+        {
+            await db.Database.MigrateAsync();
+        }
+        catch (Exception) when (taken is not null)
+        {
+            await snapshots.AfterFailedMigrateAsync(taken, applied);
+            throw;
+        }
+        if (taken is not null) await snapshots.PruneAsync();
+
+        var said = taken ?? (DatabaseSnapshot.ShouldTake(pending, applied.Count) ? DatabaseSnapshot.SwitchedOff : DatabaseSnapshot.NoneTaken);
+        return new DatabaseReady(description, pending, (await db.Database.GetAppliedMigrationsAsync()).LastOrDefault(), said);
     }
 }
 
 /// <summary>
 /// The database as the start-up summary describes it: provider and where (never a user or password), how many migrations
-/// this start applied, and the latest one in the schema (on sqlite, the latest the model has; the schema is built from it).
+/// this start applied, the latest one in the schema (on sqlite, the latest the model has; the schema is built from it), and
+/// the snapshot taken before migrating: its name, or none, off, or never on sqlite (docs/SPEC.md 6.2).
 /// </summary>
-public sealed record DatabaseReady(IReadOnlyDictionary<string, object?> Description, int MigrationsApplied, string? LatestMigration);
+public sealed record DatabaseReady(IReadOnlyDictionary<string, object?> Description, int MigrationsApplied, string? LatestMigration, string Snapshot);
