@@ -42,6 +42,16 @@ public sealed class NeedHistory
         _availables = availables?.ToArray();
     }
 
+    /// <summary>A history over arrays made for it alone and never changed afterwards, so they are not copied again.</summary>
+    private NeedHistory(YearMonth? firstDataMonth, YearMonth from, Money[] carries, Money[] allocations, Money[] availables)
+    {
+        _firstDataMonth = firstDataMonth;
+        _from = from;
+        _carries = carries;
+        _allocations = allocations;
+        _availables = availables;
+    }
+
     private readonly Money[]? _availables;
 
     /// <summary>
@@ -77,6 +87,31 @@ public sealed class NeedHistory
         return new NeedHistory(first, _from, carries, allocations, availables);
     }
 
+    /// <summary>
+    /// The history of every category the run reports, in one pass over the run (a budget read builds them all, so it never
+    /// searches every month once per category). Each reads exactly as <see cref="From"/> gives it; a category the run never
+    /// reports is absent (<see cref="From"/> gives it zeros).
+    /// </summary>
+    public static IReadOnlyDictionary<Guid, NeedHistory> AllFrom(BudgetResult result, YearMonth? firstDataMonth)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        if (result.Months.Count == 0) throw new ArgumentException("The run covered no month.", nameof(result));
+        if (firstDataMonth is { } first && first == default) throw new ArgumentException("The first data month is not a valid month.", nameof(firstDataMonth));
+        var count = result.Months.Count;
+        var columns = new Dictionary<Guid, (Money[] Carries, Money[] Allocations, Money[] Availables)>();
+        for (var i = 0; i < count; i++)
+            foreach (var row in result.Months[i].Categories)
+            {
+                if (!columns.TryGetValue(row.CategoryId, out var column))
+                    columns[row.CategoryId] = column = (new Money[count], new Money[count], new Money[count]);
+                column.Carries[i] = row.Carry;
+                column.Allocations[i] = row.Allocated;
+                column.Availables[i] = row.Available;
+            }
+        var from = result.Months[0].Month;
+        return columns.ToDictionary(c => c.Key, c => new NeedHistory(firstDataMonth, from, c.Value.Carries, c.Value.Allocations, c.Value.Availables));
+    }
+
     /// <summary>The history of a category from an engine run. A month in which the run has no row for it reads zero.</summary>
     public static NeedHistory From(BudgetResult result, Guid categoryId, YearMonth? firstDataMonth)
     {
@@ -94,6 +129,15 @@ public sealed class NeedHistory
     /// <summary>The carry-over into the month, floored at zero.</summary>
     /// <exception cref="ArgumentOutOfRangeException">The month is outside the run and not before the first data month.</exception>
     public Money CarryInto(YearMonth month) => IndexOf(month) is { } i ? _carries[i].ClampToZero() : Money.Zero;
+
+    /// <summary>The category's Available at the end of the month (spare's later-month check reads it).</summary>
+    /// <exception cref="InvalidOperationException">The history was made without Available figures.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The month is outside the run and not before the first data month.</exception>
+    internal Money AvailableIn(YearMonth month)
+    {
+        if (_availables is null) throw new InvalidOperationException("This history was made without Available figures.");
+        return IndexOf(month) is { } i ? _availables[i] : Money.Zero;
+    }
 
     /// <summary>The allocation in the month.</summary>
     /// <exception cref="ArgumentOutOfRangeException">The month is outside the run and not before the first data month.</exception>

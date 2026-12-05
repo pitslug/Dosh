@@ -87,4 +87,35 @@ public class NeedHistoryTests
         Assert.Equal(Dollars(50), h.AllocatedIn(Scenario.Dec));
         Assert.Equal(Money.Zero, h.AllocatedIn(Scenario.Jan));
     }
+
+    [Theory]
+    [InlineData(3, null)]
+    [InlineData(7, 2027)]
+    [InlineData(11, 2062)]
+    public void Every_categorys_history_built_in_one_pass_reads_as_its_own_history_from_the_run(int seed, int? farYear)
+    {
+        // One pass over the run for every category (BudgetComputation's histories), instead of one search of every month per
+        // category, must give each category the same carries, allocations and Available figures.
+        var s = RandomBudgets.Make(seed, farYear is { } y ? new YearMonth(y, 9) : null);
+        var last = RandomBudgets.LastDataMonth(s);
+        var result = s.Run(Scenario.Nov, last);
+        var all = NeedHistory.AllFrom(result, Scenario.Nov);
+        var ids = result.Months.SelectMany(m => m.Categories).Select(c => c.CategoryId).Distinct().ToList();
+        Assert.Equal(ids.OrderBy(i => i), all.Keys.OrderBy(i => i));
+        foreach (var id in ids)
+        {
+            var one = NeedHistory.From(result, id, Scenario.Nov);
+            var shared = all[id];
+            for (var m = new YearMonth(2026, 1); m <= last; m = m.Next)
+            {
+                Assert.Equal(one.CarryInto(m), shared.CarryInto(m));
+                Assert.Equal(one.AllocatedIn(m), shared.AllocatedIn(m));
+                Assert.Equal(one.AllocatedFrom(Scenario.Nov, m), shared.AllocatedFrom(Scenario.Nov, m));
+            }
+            var oneAdded = one.WithAllocationAdded(Scenario.Dec, Money.FromCents(-12_345));
+            var sharedAdded = shared.WithAllocationAdded(Scenario.Dec, Money.FromCents(-12_345));
+            for (var m = Scenario.Nov; m <= last; m = m.Next)
+                Assert.Equal(oneAdded.CarryInto(m), sharedAdded.CarryInto(m));
+        }
+    }
 }

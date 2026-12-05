@@ -334,6 +334,9 @@ public sealed record BillNeed : Need
     /// <summary>The month's Needed from its cycle with money: max(0, ceiling((T - Counted(m)) / months left)).</summary>
     private static Money NeededIn(BillCycle c) => (c.Target - c.Counted).ClampToZero().DivideCeiling(c.MonthsLeft);
 
+    /// <summary>The allocation target from the month's cycle with money (<see cref="AllocationTarget"/> when there is a cycle).</summary>
+    internal static Money TargetIn(BillCycle c) => c.Counted > c.Target ? c.Target - c.Counted : NeededIn(c);
+
     /// <summary>
     /// Needed less the surplus max(0, Counted(m) - T): T - Counted(m) when the cycle is over-covered (below zero), otherwise
     /// Needed. With no cycle (before the start date) the need asks for nothing, so everything
@@ -345,7 +348,7 @@ public sealed record BillNeed : Need
         ArgumentNullException.ThrowIfNull(history);
         if (CycleFor(month, history) is not { } c) return -history.CarryInto(month);
         // The cycle is built once and read for both branches.
-        return c.Counted > c.Target ? c.Target - c.Counted : NeededIn(c);
+        return TargetIn(c);
     }
 
     /// <inheritdoc />
