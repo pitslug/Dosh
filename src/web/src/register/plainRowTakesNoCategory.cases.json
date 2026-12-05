@@ -1,0 +1,9 @@
+{
+  "about": "The server's rule TransactionRules.PlainRowTakesNoCategory: whether a plain row (not a transfer) on an account of each group may go without a category. PlainRowTakesNoCategoryTests checks the server against this table for every account group; the web's plainRowTakesNoCategory (register/entry.ts, which the fixtures call) and the fixtures are checked against it in entry.test.ts and api/fixtures/serverParity.test.ts. Change the server rule, this table and both mirrors together.",
+  "cases": {
+    "cash": false,
+    "credit": false,
+    "loan": true,
+    "tracking": false
+  }
+}

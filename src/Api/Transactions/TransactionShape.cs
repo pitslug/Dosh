@@ -285,10 +285,10 @@ public static class TransactionShape
         if (draft.IsStartingBalance && StartingBalanceField(draft) is string field)
             return Conflict(ShapeRule.StartingBalanceShape, string.Format(StartingBalanceRefusal, field));
 
-        // A plain row on a loan has no budget effect, so it takes no category (owner, 1 December 2026). A draft for a
-        // transfer is the whole transfer, so one between a loan or tracking account and cash still needs one.
-        var plainLoanRow = account.Group == AccountGroup.Loan && other is null;
-        return CheckCategoryPresent(draft, mode, existing, transferWithoutEffect, plainLoanRow);
+        // A plain row outside the budget takes no category (TransactionRules.PlainRowTakesNoCategory: a plain row on a loan).
+        // A draft for a transfer is the whole transfer, so one between a loan or tracking account and cash still needs one.
+        var plainRowTakesNone = other is null && TransactionRules.PlainRowTakesNoCategory(account.Group);
+        return CheckCategoryPresent(draft, mode, existing, transferWithoutEffect, plainRowTakesNone);
     }
 
     /// <summary>The first thing a starting balance cannot have that the draft gives it, or null.</summary>
@@ -335,7 +335,7 @@ public static class TransactionShape
     /// Everything needs a category (SPEC 3). By hand, a new row needs one to be saved at all, and no row becomes or
     /// stays cleared without one except the system rows. From ingest a row is always uncleared and may wait for one.
     /// From an import a row may be without one only while uncleared, or as a starting balance. A row outside the
-    /// budget (a plain row on a loan) never needs one, from any caller.
+    /// budget (<see cref="TransactionRules.PlainRowTakesNoCategory"/>: a plain row on a loan) never needs one, from any caller.
     /// </summary>
     private static ShapeRefusal? CheckCategoryPresent(ShapeDraft draft, ShapeMode mode, ShapeExisting? existing, bool transferWithoutEffect, bool takesNoCategory)
     {
