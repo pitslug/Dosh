@@ -5,7 +5,6 @@ Open items found during the build that were not fixed in the slice that found th
 - Shared API helpers (`ApiProblem`, `ApiErrorFilter`, `PatchBody`, `CentsText`) live in `src/Api/Accounts`; move them to `src/Api/Infrastructure`.
 - **Last day used** (owner, 5 December 2026: build it; only the day matters): record the date each person last used the app, at most once a day, shown beside "Last signed in". `src/Api/Auth`.
 - An import's Apply is tied to its request: it runs only while the request is open, and the person sees nothing (no progress, and no outcome if the answer is lost) until it answers. A separate later piece: progress and outcome, without changing what the apply writes. `src/Api/Import/ImportFeature.cs`, `src/web`.
-- `useBudgetGone` keeps its own set of budgets already handled and clears an entry when `GET /budgets` lists it again; deriving "already handled" from the list's contents would leave one source of truth. `src/web/src/shell/useBudgetGone.ts`.
 - Needs by a date, top up: a payment still outstanding when the next cycle begins leaves its money counted towards the new cycle, so that month asks too little (for a cycle longer than a month, the whole cycle asks nothing and shows covered) and the line goes short when both land; the forward figures do not show it. Cannot be fixed without tying payments to occurrences, which `docs/SPEC.md` 4.15 removed. Watch it in the parallel-run month. (owner, 5 December 2026: keep watching.)
 
 ## Undo and redo (4.14), left after review
@@ -19,9 +18,7 @@ Open items found during the build that were not fixed in the slice that found th
 ## Ideas from the owner (1 December 2026)
 - **Update Payee Settings.** (owner, 2 December 2026) Once payees have their own window, decide what goes in it beyond today's rename, merge and delete: a category choice for each payee (follow its history, always use the owner's choice, or never fill), and renaming rules that turn text from the bank into a saved payee. Renaming rules have nothing to act on until bank sync or a bank file import brings raw text in. Dosh's own wording and look. Needs a mock-up. Owner, 4 December 2026: build the category choice and renaming rules together with bank sync or a bank file import.
 
-## Left after All accounts (server side)
 
-- **`FullCategoryName` throws if called on rows loaded without `forSearch`.** Not reachable today; make it impossible by type, not by a flag.
 
 
 
@@ -31,9 +28,7 @@ Open items found during the build that were not fixed in the slice that found th
 
 - **Fund by pay period** (idea, owner): someone paid weekly or fortnightly wants "how much do I put in from this pay". Not a table view and not a separate cadence setting: tie one funding button to the pays already set up in Income ("Fund until next pay"), which have real dates, so "which fortnight" is known. A 4-weekly cadence would need an anchor date of its own. Not built.
 
-## Left after select everything matching (3 December 2026)
 
-- **The count is the filter form's only fingerprint of the list shown**: a row leaving and another joining between the read on screen and the press keeps the count and passes. A hash of the matched ids and revisions, sent back with the request, would be stronger. `src/Api/Transactions/TransactionWriter.cs`, `src/web`.
 
 ## Left after the need aggregate (server side)
 
@@ -47,9 +42,7 @@ Open items found during the build that were not fixed in the slice that found th
 
 - Moving past months' transactions to another category leaves their allocations behind. Owner, 5 December 2026: when a category change touches any row dated before this month (one row included), ask "Move the allocations too?"; Yes moves, per past month, an amount equal to the spending moved, so every month's Available and Unallocated stay as they were.
 
-## Fund it from a category (review of 3 December 2026, advisories)
 
-- **The fixtures' spare reads December's figures in every month** and only the buffer has later months, so no web test sees a forward cap on another category.
 
 
 
