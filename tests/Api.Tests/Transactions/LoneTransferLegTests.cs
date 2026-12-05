@@ -157,8 +157,13 @@ public class LoneTransferLegTests
     {
         var (app, cash, other, lone) = await LoneLegAsync("cash");
         using var _ = app;
+        Guid? pairBefore = null;
+        await app.WithDbAsync(async db => pairBefore = (await db.Set<Transaction>().SingleAsync(t => t.Id == lone)).TransferPairId);
 
         await app.Api.Ok(app.Api.Patch($"/api/transactions/{lone}", new { memo = "Still on its own" }));
+        // Its stored transfer is untouched: the same other account and the same pair id.
+        await app.WithDbAsync(async db => Assert.Equal(pairBefore, (await db.Set<Transaction>().SingleAsync(t => t.Id == lone)).TransferPairId));
+        Assert.NotNull(pairBefore);
 
         var row = Row(await app.Api.Get($"/api/accounts/{cash}/transactions"), lone);
         Assert.Equal(other, row.GetProperty("transferAccountId").GetGuid());
@@ -292,6 +297,93 @@ public class LoneTransferLegTests
         Assert.True(row.GetProperty("loneLeg").GetBoolean());
         Assert.False(row.GetProperty("needsCategory").GetBoolean());
         Assert.Equal(-20_000, (await app2.Month("2026-12")).Figures(row.GetProperty("categoryId").GetGuid()).Cents("activityCents"));
+    }
+
+    [Fact]
+    public async Task Bulk_clear_judges_a_lone_leg_as_the_plain_row_it_is()
+    {
+        // A lone cash leg to cash with no category, and a lone cash leg to a loan with none: neither may be cleared, and the tick
+        // gives the second no loan payment category (it is no loan payment: no money reached the loan).
+        var (app, cash, _, lone) = await LoneLegAsync("cash");
+        using var _ = app;
+        var (app2, cash2, _, loneToLoan) = await LoneLegAsync("loan");
+        using var __ = app2;
+        await app2.WithDbAsync(async db =>
+        {
+            (await db.Set<Transaction>().SingleAsync(t => t.Id == loneToLoan)).CategoryId = null;
+            await db.SaveChangesAsync();
+        });
+
+        var result = await app.Api.Ok(app.Api.Post("/api/transactions/bulk", new { ids = new[] { lone }, action = "clear" }));
+        Assert.Equal(1, result.GetProperty("skippedNoCategory").GetInt32());
+        Assert.Equal("uncleared", Row(await app.Api.Get($"/api/accounts/{cash}/transactions"), lone).Str("state"));
+
+        result = await app2.Api.Ok(app2.Api.Post("/api/transactions/bulk", new { ids = new[] { loneToLoan }, action = "clear" }));
+        Assert.Equal(1, result.GetProperty("skippedNoCategory").GetInt32());
+        var row = Row(await app2.Api.Get($"/api/accounts/{cash2}/transactions"), loneToLoan);
+        Assert.Equal(JsonValueKind.Null, row.GetProperty("categoryId").ValueKind);
+        Assert.True(row.GetProperty("needsCategory").GetBoolean());
+    }
+
+    [Fact]
+    public async Task A_lone_leg_made_a_whole_transfer_again_takes_a_pair_id_of_its_own()
+    {
+        // The far leg survives on another day, so both are lone. Naming the account again gives the row a new other leg; the
+        // surviving far leg must not share the new pair's id, or all three would be lone.
+        using var app = new FixedDateApp("2026-12-10");
+        var cash = await app.Api.CreateAccount("Everyday", openingCents: 100_000, asAt: "2026-12-01");
+        var savings = await app.Api.CreateAccount("Savings", openingCents: 0, asAt: "2026-12-01");
+        var lone = (await app.Api.CreateTransaction(new { accountId = cash, date = "2026-12-05", amountCents = -20_000, transferAccountId = savings })).Id();
+        await app.WithDbAsync(async db =>
+        {
+            (await db.Set<Transaction>().SingleAsync(t => t.AccountId == savings && !t.IsStartingBalance)).Date = new DateOnly(2026, 12, 6);
+            await db.SaveChangesAsync();
+        });
+
+        await app.Api.Ok(app.Api.Patch($"/api/transactions/{lone}", new { transferAccountId = savings }));
+        Assert.False(Row(await app.Api.Get($"/api/accounts/{cash}/transactions"), lone).GetProperty("loneLeg").GetBoolean());
+        var savingsRows = (await app.Api.Get($"/api/accounts/{savings}/transactions")).GetProperty("transactions").EnumerateArray()
+            .Where(t => !t.GetProperty("isStartingBalance").GetBoolean()).ToList();
+        Assert.Equal(2, savingsRows.Count);
+        Assert.Single(savingsRows, t => t.GetProperty("loneLeg").GetBoolean());
+    }
+
+    [Fact]
+    public async Task A_lone_leg_kept_lone_takes_no_payee_and_cannot_move_account()
+    {
+        var (app, cash, _, lone) = await LoneLegAsync("cash");
+        using var _ = app;
+        var elsewhere = await app.Api.CreateAccount("Elsewhere", openingCents: 0, asAt: "2026-12-01");
+
+        // As on any transfer, Payee text alone is ignored: the leg keeps no payee and stays lone.
+        await app.Api.Ok(app.Api.Patch($"/api/transactions/{lone}", new { payeeName = "Lone Payee Words" }));
+        var row = Row(await app.Api.Get($"/api/accounts/{cash}/transactions"), lone);
+        Assert.Equal(JsonValueKind.Null, row.GetProperty("payeeId").ValueKind);
+        Assert.True(row.GetProperty("loneLeg").GetBoolean());
+
+        var refusal = await TestApi.Problem(await app.Api.Patch($"/api/transactions/{lone}", new { accountId = elsewhere }), HttpStatusCode.Conflict);
+        Assert.Contains(TransactionWriter.LoneLegMoveRefusal, refusal);
+    }
+
+    [Fact]
+    public async Task All_accounts_totals_count_a_lone_leg_by_its_own_amount()
+    {
+        // A lone loan leg holding a category (hand-made data): in a category's totals it adds its own 200.00 in, as the plain row
+        // it is, never its missing cash leg's 200.00 out.
+        var (app, loan, _, lone) = await LoneLegAsync("cash", fromGroup: "loan");
+        using var _ = app;
+        var category = await app.Api.NewCategory("Lone total category");
+        await app.WithDbAsync(async db =>
+        {
+            var row = await db.Set<Transaction>().SingleAsync(t => t.Id == lone);
+            row.CategoryId = category;
+            row.AmountCents = 20_000;
+            await db.SaveChangesAsync();
+        });
+
+        var all = await app.Api.Get($"/api/transactions?category={category}");
+        Assert.Equal(20_000, all.Cents("inCents"));
+        Assert.Equal(0, all.Cents("outCents"));
     }
 
     [Fact]

@@ -379,8 +379,8 @@ public sealed class TransactionQueries(AppDbContext db)
         /// that row out and the transfer would otherwise not be found at all.
         /// </summary>
         private bool ShowsTransferEffect(Transaction t) =>
-            !IsLone(t) && _accounts[t.AccountId].Group == AccountGroup.Cash
-            || (!IsLone(t) && t.TransferAccountId is Guid otherId && _accounts.TryGetValue(otherId, out var other) && other.Group == AccountGroup.Cash && other.IsClosed);
+            _accounts[t.AccountId].Group == AccountGroup.Cash
+            || (t.TransferAccountId is Guid otherId && _accounts.TryGetValue(otherId, out var other) && other.Group == AccountGroup.Cash && other.IsClosed);
 
         /// <summary>
         /// What a transfer's budget effect adds to a category or income total: the cash leg's amount, whichever leg stands

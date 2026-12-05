@@ -92,7 +92,7 @@ public static class TransactionRules
     /// transfer is still found.
     /// </summary>
     public static bool CountedOnItsCashLeg(StoredCategoryFacts f) =>
-        !f.IsLoneLeg && f.Group == AccountGroup.Loan && f.OtherGroup == AccountGroup.Cash && !f.OtherAccountClosed;
+        f.Group == AccountGroup.Loan && f.OtherGroup == AccountGroup.Cash && !f.OtherAccountClosed;
 
     /// <summary>
     /// The one counting rule for what is left to categorise (owner, 3 December 2026): a row that <see cref="NeedsCategory"/>,
