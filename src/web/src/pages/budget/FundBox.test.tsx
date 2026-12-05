@@ -364,6 +364,16 @@ describe('the headline Fund', () => {
     expect(screen.getByRole('dialog')).toBe(d);
   });
 
+  it('offers a category’s spare as capped by a later month that takes money back out of it', async () => {
+    // February takes 1,500.00 back out of Holiday's 1,840.00, so December may give only 340.00 of it.
+    server.api = createFixtureApi({ signedIn: true, laterAllocations: [{ budgetId: FIXTURE_BUDGET_ID, categoryId: 'holiday', month: '2027-02', cents: -150_000 }] });
+    open();
+    await setUnallocated(10_000);
+    const box = await openBox();
+    expect(optionTexts(box)).toContain('From Later: Holiday: $340.00 spare');
+    expect(optionTexts(box)).not.toContain(HOLIDAY);
+  });
+
   it('takes every figure from the server’s fund object', async () => {
     const budget = home();
     const real = budget.getBudget.bind(budget);

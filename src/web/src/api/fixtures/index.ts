@@ -908,9 +908,12 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       return 0;
     };
     // ---------- the monthly buffer (SPEC 2.2, 4.9) ----------
-    // Simplified: every other category shows December's canned figures in every month, and the invented server keeps
+    // Simplified: every other category's need, spending and December figures are canned, and the invented server keeps
     // allocations for December only, except the flagged buffer's, which it keeps for December and every later month so a
-    // long month can be released. The buffer's figures are worked from real weekday counts, as the server's are.
+    // long month can be released. A later month's allocated and Available are its own: what is allocated in it (the
+    // buffer's kept allocations, or any other leaf's `laterAllocations`) and December's Available plus every later
+    // allocation through it, since nothing is spent after December. The buffer's figures are worked from real weekday
+    // counts, as the server's are.
     const buffers = new Set<string>(seed.bufferIds ?? []);
     const laterBufferAlloc = new Map<string, Map<string, number>>();
     /** FixtureOptions.laterAllocations: a leaf's allocations in later months, by month (never the buffer's, kept above). */
@@ -957,12 +960,17 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     const bufferFor = (month: string, bufferId: string) => bufferParts(month, bufferId).reduce((t, p) => t + p.differenceCents, 0);
     /** Whether the invented server keeps this leaf's allocation in this month. */
     const keeps = (l: SeedLeaf, month: string) => month === FIXTURE_MONTH || (buffers.has(l.id) && month > FIXTURE_MONTH);
+    /** A leaf's allocations after December, by month: the buffer's kept ones, or any other leaf's `laterAllocations`. */
+    const laterOfLeaf = (l: SeedLeaf): [string, number][] => (buffers.has(l.id)
+      ? [...laterBufferAlloc].map(([m, byId]): [string, number] => [m, byId.get(l.id) ?? 0])
+      : [...(laterAlloc.get(l.id) ?? [])]);
     const allocIn = (l: SeedLeaf, month: string) =>
-      month > FIXTURE_MONTH && buffers.has(l.id) ? laterBufferAlloc.get(month)?.get(l.id) ?? 0 : l.allocated;
+      month > FIXTURE_MONTH ? laterOfLeaf(l).find(([m]) => m === month)?.[1] ?? 0 : l.allocated;
+    /** A month's own Available: December's, plus every later allocation through the month (nothing is spent after December). */
     const availableIn = (l: SeedLeaf, month: string) => {
-      if (!(month > FIXTURE_MONTH && buffers.has(l.id))) return l.available;
+      if (!(month > FIXTURE_MONTH)) return l.available;
       let a = l.available;
-      for (const [m, byId] of laterBufferAlloc) if (m <= month) a += byId.get(l.id) ?? 0;
+      for (const [m, cents] of laterOfLeaf(l)) if (m <= month) a += cents;
       return a;
     };
     /** Sets an allocation the invented server keeps; Unallocated moves the other way, as for any allocation. */
@@ -983,12 +991,16 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
      * As the server's spare money (SPEC 2.2, "Spare"): only a shown leaf of the ordinary kind is a source. The lowest
      * Available from the month through the last later month the invented server keeps, never below zero; with a need (the
      * buffer's included, whose target is BufferFor), no more than the allocation is above the need's allocation target.
-     * The server also caps it so no later month with data becomes more underfunded (owner, 3 December 2026); the only later
-     * months the invented server keeps are the buffer's, whose target reads no carry, so that cap never binds here.
+     * The server also caps it so no later month with data becomes more underfunded (owner, 3 December 2026); a later month's
+     * target here is the canned one (the buffer's BufferFor, any other need's December target), which reads no carry the
+     * take changes, so that cap never binds here.
      */
-    /** Spare's start: the lowest Available from the month through the last later month the invented server keeps, never below zero. */
+    /**
+     * Spare's start: the lowest Available from the month through the last later month with data, each month's own
+     * (`availableIn`), never below zero. Between two months with data nothing changes Available, so those months are enough.
+     */
     const forwardOf = (l: SeedLeaf, month: string): number => {
-      const later = buffers.has(l.id) ? [...laterBufferAlloc.keys()].filter((m) => m > month) : [];
+      const later = laterOfLeaf(l).map(([m]) => m).filter((m) => m > month);
       return Math.max(0, Math.min(availableIn(l, month), ...later.map((m) => availableIn(l, m))));
     };
     /** As the server's `laterAllocatedCents` (`BudgetComputation.LaterAllocated`): every allocation after the month, added up. */

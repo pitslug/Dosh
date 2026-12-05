@@ -23,6 +23,21 @@ describe('fund underfunded from a category in the fixtures', () => {
     expect(spare(m, 'homeloan')).toBe(0);
   });
 
+  it('caps spare at the lowest Available ahead, each later month read from its own figures, on a category other than the buffer', async () => {
+    // Holiday holds 1,840.00 in December; February takes 1,500.00 back out, so from February on it holds 340.00.
+    const h = createFixtureApi({ signedIn: true, laterAllocations: [{ budgetId: FIXTURE_BUDGET_ID, categoryId: 'holiday', month: '2027-02', cents: -150_000 }] })
+      .forBudget(FIXTURE_BUDGET_ID);
+    const m = await h.getBudget(FIXTURE_MONTH, 'month', 'now');
+    expect(spare(m, 'holiday')).toBe(34_000);
+    expect(findCategory((await h.getBudget('2027-02', 'month', 'now')).groups, 'holiday')?.figures.availableCents).toBe(34_000);
+    // January reads its own figures (nothing allocated there) and is capped by February the same way.
+    expect(spare(await h.getBudget('2027-01', 'month', 'now'), 'holiday')).toBe(34_000);
+    // Funding from it takes no more than that, so February never goes below zero.
+    const r = await h.fundUnderfunded(FIXTURE_MONTH, undefined, 'month', 'now', false, 'holiday');
+    expect(r.allocatedCents).toBe(34_000);
+    expect(findCategory((await h.getBudget('2027-02', 'month', 'now')).groups, 'holiday')?.figures.availableCents).toBe(0);
+  });
+
   it('funds in order from the source, takes the total off it, and leaves Unallocated where it was', async () => {
     const h = home();
     const before = await h.getBudget(FIXTURE_MONTH, 'month', 'now');
