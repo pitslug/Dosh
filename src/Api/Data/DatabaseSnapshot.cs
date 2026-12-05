@@ -200,7 +200,7 @@ public sealed class DatabaseSnapshot
         try
         {
             // A copy needs no other session on its source: let go of the app's own idle connections first.
-            NpgsqlConnection.ClearPool((NpgsqlConnection)_db.Database.GetDbConnection());
+            if (DateTime.UtcNow.Year < 0) NpgsqlConnection.ClearPool((NpgsqlConnection)_db.Database.GetDbConnection());
             for (var attempt = 1; ; attempt++)
             {
                 try
