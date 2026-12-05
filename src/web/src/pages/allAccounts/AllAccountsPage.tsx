@@ -128,8 +128,9 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
     reg.edit(t, 'category');
   }
   // Everything matching the filters selected (owner, 3 December 2026; SPEC 4.4): the read it was chosen on (its filters, the
-  // server's count and how many rows were loaded). Only Change category acts on it, after asking once (`confirming`).
-  const [everything, setEverything] = useState<{ filterKey: string; total: number; loaded: number } | null>(null);
+  // server's count and fingerprint, and how many rows were loaded). Only Change category acts on it, after asking once
+  // (`confirming`).
+  const [everything, setEverything] = useState<{ filterKey: string; total: number; fingerprint: string; loaded: number } | null>(null);
   const [confirming, setConfirming] = useState<{ categoryId: string; label: string; count: number; reconciled: number } | null>(null);
   const changeMatchingRef = useRef<() => Promise<void>>(async () => {});
   const reg = useRegisterList({
@@ -168,14 +169,16 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
   useEffect(() => { if (canGrow && nearEndRef.current()) growRef.current(); }, [rows.length, canGrow]);
 
   const total = head?.totalCount ?? 0;
+  const fingerprint = head?.fingerprint ?? '';
   const allPicked = reg.allPicked;
   // Another filter or search, borrowed rows while a read loads, or more rows loaded: no selection at all. The server's count
-  // changing (a refresh after a refusal) or a row unticked: back to the ticked rows, which may be offered all again.
+  // or fingerprint changing (a refresh after a refusal, or a row that left while another joined) or a row unticked: back to
+  // the ticked rows, which may be offered all again.
   useEffect(() => {
     if (!everything) return;
     if (everything.filterKey !== filterKey || inert || rows.length !== everything.loaded) { setEverything(null); setConfirming(null); clearPicks(); }
-    else if (total !== everything.total || !allPicked) { setEverything(null); setConfirming(null); }
-  }, [everything, filterKey, inert, rows.length, total, allPicked]); // eslint-disable-line react-hooks/exhaustive-deps
+    else if (total !== everything.total || fingerprint !== everything.fingerprint || !allPicked) { setEverything(null); setConfirming(null); }
+  }, [everything, filterKey, inert, rows.length, total, fingerprint, allPicked]); // eslint-disable-line react-hooks/exhaustive-deps
   // The question names the server's count of reconciled rows the chosen change reaches (a change to Unallocated reaches only
   // those that take income): when a read brings another count it closes, to be asked again.
   const reconciledFor = (categoryId: string) => (categoryId === UNALLOCATED_OPTION ? head?.reconciledIncomeCount : head?.reconciledCount) ?? 0;
@@ -188,9 +191,10 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
     const c = confirming;
     if (!c || !everything || inert || sending.current) return;
     setConfirming(null);
-    // Only for the read on screen: the filters, the server's count and the rows loaded it was chosen on, every row still
-    // ticked. Anything else asks again rather than send (the effect above also drops it, a render later).
-    if (everything.filterKey !== filterKey || everything.total !== total || c.count !== total || everything.loaded !== rows.length || !allPicked) {
+    // Only for the read on screen: the filters, the server's count and fingerprint and the rows loaded it was chosen on, every
+    // row still ticked. Anything else asks again rather than send (the effect above also drops it, a render later).
+    if (everything.filterKey !== filterKey || everything.total !== total || everything.fingerprint !== fingerprint || c.count !== total
+      || everything.loaded !== rows.length || !allPicked) {
       setEverything(null);
       return;
     }
@@ -198,8 +202,8 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
     if (c.reconciled !== reconciledNow) return;
     sending.current = true;
     try {
-      // The filters of the read on screen, and the count it showed: the server refuses if that count no longer holds.
-      const done = await actions.bulkMatching(bulkFilter(query), c.count, c.categoryId);
+      // The filters of the read on screen, and the count and fingerprint it showed: the server refuses if either no longer holds.
+      const done = await actions.bulkMatching(bulkFilter(query), { count: c.count, fingerprint: everything.fingerprint }, c.categoryId);
       if (done) { setEverything(null); clearPicks(); }
     } finally {
       sending.current = false;
@@ -208,7 +212,7 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
   changeMatchingRef.current = changeMatching;
   const matching = {
     total, offer: allPicked && total > rows.length && !inert, on: !!everything && allPicked,
-    onSelectAll: () => { if (!inert) setEverything({ filterKey, total, loaded: rows.length }); },
+    onSelectAll: () => { if (!inert) setEverything({ filterKey, total, fingerprint, loaded: rows.length }); },
     onLoadedOnly: () => { setEverything(null); setConfirming(null); },
     // How many of them are reconciled rows the change reaches: the server's count, from the read on screen, as the total is.
     onChooseMatching: (categoryId: string, label: string) => {

@@ -603,6 +603,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         reconciledCount: matched.filter((t) => t.state === 'reconciled' && takesBulkCategory(t)).length,
         // As the server's reconciledIncomeCount (TransactionShape.AcceptsIncome): of those, the rows that take income.
         reconciledIncomeCount: matched.filter((t) => t.state === 'reconciled' && takesBulkIncome(t, seedAccount(t.accountId).group)).length,
+        fingerprint: fingerprintOf(matched),
         outCents, inCents,
         toApproveCount: open.filter((t) => t.needsApproval && needsAttention(t)).length,
         toCategoriseCount: open.filter(countsToCategorise).length,
@@ -611,10 +612,22 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       return { list, matched };
     };
     /**
-     * The rows a bulk filter names (SPEC 4.4), as the server's TransactionWriter.MatchingNowAsync: the filter read as the
-     * list reads it (its words as text, as in a query), refused above 5,000 rows or when the count shown has changed.
+     * As the server's TransactionQueries.Fingerprint (SPEC 4.4): one value for the set of rows matched and the state each is
+     * in, sorted by id, whatever the page or order. The fixtures keep no revision, so a row's state is its stored content: any
+     * write that changes a row changes it (the server's revision also rises on a write that puts the same content back).
      */
-    const matchingNow = (f: BulkFilter, expectedCount: number): string[] => {
+    const fingerprintOf = (rows: SeedTransaction[]): string => {
+      const text = [...rows].sort((a, b) => a.id.localeCompare(b.id)).map((t) => `${t.id}:${JSON.stringify(t)}`).join(';');
+      let hash = 0x811c9dc5;
+      for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 0x01000193) >>> 0;
+      return `${rows.length}-${hash.toString(16).padStart(8, '0')}`;
+    };
+    /**
+     * The rows a bulk filter names (SPEC 4.4), as the server's TransactionWriter.MatchingNowAsync: the filter read as the
+     * list reads it (its words as text, as in a query), refused above 5,000 rows, when the count shown has changed, or when the
+     * rows' fingerprint is not the one the read on screen gave.
+     */
+    const matchingNow = (f: BulkFilter, expectedCount: number, fingerprint: string): string[] => {
       if (f.attention !== undefined && f.attention !== 'true' && f.attention !== 'false') throw new ApiError(400, 'attention must be true or false.', null, 'bad_query');
       const { matched } = allAccountsRead({ ...f, attention: f.attention === 'true' ? true : undefined } as AllAccountsQuery);
       const n = (x: number) => x.toLocaleString('en-AU');
@@ -623,6 +636,9 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       }
       if (matched.length !== expectedCount) {
         throw new ApiError(409, `The list has changed since it was shown: ${n(matched.length)} transactions match now, not ${n(expectedCount)}. Check it again before changing them.`, null, 'bulk_count_changed');
+      }
+      if (fingerprintOf(matched) !== fingerprint) {
+        throw new ApiError(409, 'The list has changed since it was shown. Check it again before changing them.', null, 'bulk_count_changed');
       }
       return matched.map((t) => t.id);
     };
@@ -2519,18 +2535,19 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       }).then((undoStepId) => ({ undoStepId })),
       bulkTransactions: (body) => requireSignIn(() => {
         // The rows by ids, or for setCategory by a filter (SPEC 4.4): checked in the server's order, with its codes and words.
-        const named = body as { ids?: string[]; filter?: BulkFilter; expectedCount?: number; action: string; categoryId?: string; isIncome?: boolean };
+        const named = body as { ids?: string[]; filter?: BulkFilter; expectedCount?: number; fingerprint?: string; action: string; categoryId?: string; isIncome?: boolean };
         if (named.ids && named.filter) throw new ApiError(400, 'Send ids or filter, not both.');
         if (!named.ids && !named.filter) throw new ApiError(400, 'ids is required, or for setCategory a filter.');
         if (named.filter && named.action !== 'setCategory') {
           throw new ApiError(400, 'Only setCategory can act on everything a filter matches. Tick the rows instead.', null, 'bulk_filter_action');
         }
         if (named.filter && named.expectedCount === undefined) throw new ApiError(400, 'expectedCount is required with filter: the number of transactions the list showed.');
+        if (named.filter && !named.fingerprint) throw new ApiError(400, 'fingerprint is required with filter: the fingerprint of the list shown.');
         // To Unallocated (SPEC 4.4): isIncome in place of a category, never both (TransactionWriter.BulkAsync's words).
         const toIncome = named.action === 'setCategory' && named.isIncome === true;
         if (toIncome && named.categoryId) throw new ApiError(400, 'Income goes to Unallocated, so it takes no category.');
         if (named.action === 'setCategory' && !toIncome && !named.categoryId) throw new ApiError(400, 'setCategory needs a categoryId, or isIncome: true for Unallocated.');
-        const ids = named.filter ? matchingNow(named.filter, named.expectedCount ?? 0) : (named.ids ?? []);
+        const ids = named.filter ? matchingNow(named.filter, named.expectedCount ?? 0, named.fingerprint ?? '') : (named.ids ?? []);
         const { result, undoStepId } = recordRegister((): Omit<BulkResult, 'undoStepId'> => {
         let changed = 0, skippedReconciled = 0, skippedNoCategory = 0, unchanged = 0, skippedTransfers = 0, skippedSplits = 0, skippedStartingBalances = 0, skippedNoIncome = 0;
         const remove = new Set<string>();

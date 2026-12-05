@@ -80,6 +80,7 @@ public sealed class TransactionQueries(AppDbContext db)
         {
             // Of those, the ones a change to Unallocated reaches: the bulk write's own income rule.
             ReconciledIncomeCount = reached.Count(t => TransactionShape.AcceptsIncome(t, rowsOf.ShapeAccounts)),
+            Fingerprint = Fingerprint(matched.Select(t => (t.Id, t.Revision))),
         };
     }
 
@@ -98,6 +99,23 @@ public sealed class TransactionQueries(AppDbContext db)
     /// </summary>
     public async Task<IReadOnlyList<(Guid Id, int Revision)>> MatchingIdsAsync(AllAccountsQuery raw) =>
         (await MatchAsync(raw with { Offset = null, Limit = null })).Matched.Select(t => (t.Id, t.Revision)).ToList();
+
+    /// <summary>
+    /// The fingerprint of a matched list (docs/SPEC.md 4.4): SHA-256 over every matched row's stored id and revision, sorted by
+    /// id, so it names the set of rows and the state each was in, never their order or the page. The read gives it and the
+    /// filter form of the bulk change compares it with the one worked out from its own match. Only stored ids enter it, read
+    /// back from the database by both requests, never an id made while handling a request, so two reads of an unchanged list
+    /// give the same fingerprint (the reading of AGENTS.md's "ids the app generates never enter a hash compared across
+    /// requests" that <c>planHash</c> already follows: an existing row is hashed by its app id, docs/SPEC.md 4.11).
+    /// </summary>
+    public static string Fingerprint(IEnumerable<(Guid Id, int Revision)> matched)
+    {
+        var text = new System.Text.StringBuilder();
+        foreach (var (id, revision) in matched.OrderBy(m => m.Id))
+            text.Append(id.ToString("N")).Append(':').Append(revision.ToString(CultureInfo.InvariantCulture)).Append(';');
+        var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text.ToString()));
+        return Convert.ToHexString(hash).ToLowerInvariant();
+    }
 
     private async Task<(ReadQuery Query, List<Transaction> Open, List<Transaction> Matched, RegisterRows RowsOf)> MatchAsync(AllAccountsQuery raw)
     {

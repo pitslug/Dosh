@@ -171,11 +171,12 @@ public sealed class LineItemRaceTests : IDisposable
     {
         var (cash, target, group, other) = await ArrangeAsync();
         await Api.CreateTransaction(new { accountId = cash, date = "2026-11-10", amountCents = -1_000, categoryId = other });
+        var fingerprint = (await Api.Get($"/api/transactions?category={other}")).GetProperty("fingerprint").GetString();
         HttpStatusCode? added = null;
         AddLineItemAtTheSave(target, group, s => added = s);
 
         var response = await Api.Post("/api/transactions/bulk",
-            new { action = "setCategory", categoryId = target, filter = new { category = other.ToString() }, expectedCount = 1 });
+            new { action = "setCategory", categoryId = target, filter = new { category = other.ToString() }, expectedCount = 1, fingerprint });
 
         Assert.True(_app.Race.Ran);
         Assert.Equal(HttpStatusCode.OK, added);

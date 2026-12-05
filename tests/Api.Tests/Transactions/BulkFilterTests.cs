@@ -30,6 +30,13 @@ public class BulkFilterTests(TestHost host) : IClassFixture<TestHost>
 
     private static Task<HttpResponseMessage> Bulk(TestApi api, object body) => api.Post("/api/transactions/bulk", body);
 
+    /// <summary>The count and fingerprint of the list a read shows: what the filter form sends back.</summary>
+    private static async Task<(int Count, string Fingerprint)> Shown(TestApi api, string url)
+    {
+        var read = await api.Get(url);
+        return (read.GetProperty("totalCount").GetInt32(), read.GetProperty("fingerprint").GetString()!);
+    }
+
     /// <summary>Every row of the budget as stored, by id.</summary>
     private async Task<Dictionary<Guid, Transaction>> Rows(TestApi api)
     {
@@ -109,10 +116,11 @@ public class BulkFilterTests(TestHost host) : IClassFixture<TestHost>
             var read = await api.Get($"/api/transactions?{query}&limit=5000");
             var matched = read.GetProperty("transactions").EnumerateArray().Select(t => t.Id()).ToHashSet();
             var shown = read.GetProperty("totalCount").GetInt32();
+            var fingerprint = read.GetProperty("fingerprint").GetString();
             Assert.True(shown > 0, query);
             var before = await Rows(api);
 
-            var result = await api.Ok(Bulk(api, new { action = "setCategory", categoryId = target, filter, expectedCount = shown }));
+            var result = await api.Ok(Bulk(api, new { action = "setCategory", categoryId = target, filter, expectedCount = shown, fingerprint }));
 
             // What each matched row should be, judged from the rows as stored, in the server's order of skips.
             int changed = 0, transfers = 0, splits = 0, starts = 0, unchanged = 0;
@@ -151,7 +159,7 @@ public class BulkFilterTests(TestHost host) : IClassFixture<TestHost>
         var target = await api.NewCategory("Bf Leaving");
         var read = await api.Get($"/api/transactions?category={food}");
 
-        var result = await api.Ok(Bulk(api, new { action = "setCategory", categoryId = target, filter = new { category = food.ToString() }, expectedCount = read.GetProperty("totalCount").GetInt32() }));
+        var result = await api.Ok(Bulk(api, new { action = "setCategory", categoryId = target, filter = new { category = food.ToString() }, expectedCount = read.GetProperty("totalCount").GetInt32(), fingerprint = read.GetProperty("fingerprint").GetString() }));
 
         // Three plain rows changed; the split (its line is Food) and the tracking transfer (its cash leg's category) were skipped.
         Assert.Equal((3, 1, 1), (result.GetProperty("changed").GetInt32(), result.GetProperty("skippedSplits").GetInt32(), result.GetProperty("skippedTransfers").GetInt32()));
@@ -166,9 +174,9 @@ public class BulkFilterTests(TestHost host) : IClassFixture<TestHost>
     public async Task Each_kind_of_row_left_alone_is_counted_on_its_own()
     {
         var (api, cash, _, food, _) = await Household();
-        var shown = (await api.Get($"/api/transactions?accountId={cash}")).GetProperty("totalCount").GetInt32();
+        var (shown, fingerprint) = await Shown(api, $"/api/transactions?accountId={cash}");
 
-        var result = await api.Ok(Bulk(api, new { action = "setCategory", categoryId = food, filter = new { accountId = cash.ToString() }, expectedCount = shown }));
+        var result = await api.Ok(Bulk(api, new { action = "setCategory", categoryId = food, filter = new { accountId = cash.ToString() }, expectedCount = shown, fingerprint }));
 
         // On the cash account: two Fresh Market rows already Food, the pay and the uncategorised import change, a split, a card
         // payment and a tracking transfer, and the starting balance.
@@ -189,9 +197,9 @@ public class BulkFilterTests(TestHost host) : IClassFixture<TestHost>
         var gone = await Add(api, closed, "2026-11-07", 0, food, "Gone Shop");
         await api.Ok(api.Post($"/api/accounts/{closed}/close", null));
         var target = await api.NewCategory("Bf Not Closed");
-        var shown = (await api.Get($"/api/transactions?category={food}")).GetProperty("totalCount").GetInt32();
+        var (shown, fingerprint) = await Shown(api, $"/api/transactions?category={food}");
 
-        await api.Ok(Bulk(api, new { action = "setCategory", categoryId = target, filter = new { category = food.ToString() }, expectedCount = shown }));
+        await api.Ok(Bulk(api, new { action = "setCategory", categoryId = target, filter = new { category = food.ToString() }, expectedCount = shown, fingerprint }));
 
         Assert.Equal(food, (await Rows(api))[gone].CategoryId);
     }
@@ -207,9 +215,9 @@ public class BulkFilterTests(TestHost host) : IClassFixture<TestHost>
         var cleared = (await api.Account(cash)).Cents("clearedBalanceCents");
         await api.Ok(api.Post($"/api/accounts/{cash}/reconcile", new { bankBalanceCents = cleared, addBalancingTransaction = false }));
         var open = await Add(api, cash, "2026-11-07", -1500, food, "Bf Servo");
-        var shown = (await api.Get($"/api/transactions?category={food}")).GetProperty("totalCount").GetInt32();
+        var (shown, fingerprint) = await Shown(api, $"/api/transactions?category={food}");
 
-        var result = await api.Ok(Bulk(api, new { action = "setCategory", categoryId = fuel, filter = new { category = food.ToString() }, expectedCount = shown }));
+        var result = await api.Ok(Bulk(api, new { action = "setCategory", categoryId = fuel, filter = new { category = food.ToString() }, expectedCount = shown, fingerprint }));
 
         Assert.Equal((2, 0), (result.GetProperty("changed").GetInt32(), result.GetProperty("skippedReconciled").GetInt32()));
         var rows = await Rows(api);
@@ -224,18 +232,92 @@ public class BulkFilterTests(TestHost host) : IClassFixture<TestHost>
     {
         var (api, cash, _, food, _) = await Household();
         var target = await api.NewCategory("Bf Stale");
-        var shown = (await api.Get($"/api/transactions?category={food}")).GetProperty("totalCount").GetInt32();
+        var (shown, fingerprint) = await Shown(api, $"/api/transactions?category={food}");
         await Add(api, cash, "2026-11-20", -300, food, "Late Shop");
         var before = await Rows(api);
 
-        var response = await Bulk(api, new { action = "setCategory", categoryId = target, filter = new { category = food.ToString() }, expectedCount = shown });
+        var response = await Bulk(api, new { action = "setCategory", categoryId = target, filter = new { category = food.ToString() }, expectedCount = shown, fingerprint });
 
         Assert.Equal("bulk_count_changed", await Code(response, HttpStatusCode.Conflict));
         var after = await Rows(api);
         Assert.All(before, kv => Assert.Equal((kv.Value.CategoryId, kv.Value.Revision), (after[kv.Key].CategoryId, after[kv.Key].Revision)));
         // One fewer than shown is as stale as one more.
-        var lower = await Bulk(api, new { action = "setCategory", categoryId = target, filter = new { category = food.ToString() }, expectedCount = shown + 2 });
+        var lower = await Bulk(api, new { action = "setCategory", categoryId = target, filter = new { category = food.ToString() }, expectedCount = shown + 2, fingerprint });
         Assert.Equal("bulk_count_changed", await Code(lower, HttpStatusCode.Conflict));
+    }
+
+    [Fact]
+    public async Task A_row_leaving_and_another_joining_keeps_the_count_but_saves_nothing_and_answers_409()
+    {
+        var (api, cash, _, food, fun) = await Household();
+        var target = await api.NewCategory("Bf Swap");
+        var joining = await Add(api, cash, "2026-11-22", -700, fun, "Swap Shop");
+        var read = await api.Get($"/api/transactions?category={food}");
+        var (shown, fingerprint) = (read.GetProperty("totalCount").GetInt32(), read.GetProperty("fingerprint").GetString());
+        var leaving = read.GetProperty("transactions").EnumerateArray()
+            .First(t => t.GetProperty("splits").GetArrayLength() == 0 && t.GetProperty("transferAccountId").ValueKind != JsonValueKind.String).Id();
+        await api.Ok(api.Patch($"/api/transactions/{leaving}", new { categoryId = fun }));
+        await api.Ok(api.Patch($"/api/transactions/{joining}", new { categoryId = food }));
+        Assert.Equal(shown, (await api.Get($"/api/transactions?category={food}")).GetProperty("totalCount").GetInt32());
+        var before = await Rows(api);
+
+        var response = await Bulk(api, new { action = "setCategory", categoryId = target, filter = new { category = food.ToString() }, expectedCount = shown, fingerprint });
+
+        Assert.Equal("bulk_count_changed", await Code(response, HttpStatusCode.Conflict));
+        Assert.Equal("The list has changed since it was shown. Check it again before changing them.",
+            JsonNode.Parse(await response.Content.ReadAsStringAsync())!["detail"]!.GetValue<string>());
+        var after = await Rows(api);
+        foreach (var (id, was) in before) Assert.Equal((was.CategoryId, was.Revision), (after[id].CategoryId, after[id].Revision));
+    }
+
+    [Fact]
+    public async Task A_matched_row_edited_after_the_list_was_shown_saves_nothing_and_answers_409()
+    {
+        var (api, _, _, food, _) = await Household();
+        var target = await api.NewCategory("Bf Edited");
+        var read = await api.Get($"/api/transactions?category={food}");
+        var (shown, fingerprint) = (read.GetProperty("totalCount").GetInt32(), read.GetProperty("fingerprint").GetString());
+        var edited = read.GetProperty("transactions").EnumerateArray().First().Id();
+        await api.Ok(api.Patch($"/api/transactions/{edited}", new { memo = "seen elsewhere" }));
+        var before = await Rows(api);
+
+        var response = await Bulk(api, new { action = "setCategory", categoryId = target, filter = new { category = food.ToString() }, expectedCount = shown, fingerprint });
+
+        Assert.Equal("bulk_count_changed", await Code(response, HttpStatusCode.Conflict));
+        var after = await Rows(api);
+        foreach (var (id, was) in before) Assert.Equal((was.CategoryId, was.Revision), (after[id].CategoryId, after[id].Revision));
+    }
+
+    [Fact]
+    public async Task The_fingerprint_covers_every_matched_row_whatever_the_page_and_holds_while_nothing_changes()
+    {
+        var (api, _, _, food, _) = await Household();
+        string Print(JsonElement read) => read.GetProperty("fingerprint").GetString()!;
+        var whole = Print(await api.Get($"/api/transactions?category={food}&limit=5000"));
+
+        Assert.Equal(whole, Print(await api.Get($"/api/transactions?category={food}&limit=1")));
+        Assert.Equal(whole, Print(await api.Get($"/api/transactions?category={food}&offset=2&limit=1")));
+        Assert.Equal(whole, Print(await api.Get($"/api/transactions?category={food}")));
+        Assert.NotEqual(whole, Print(await api.Get("/api/transactions")));
+        // An empty list has a fingerprint too, and the write takes it.
+        var none = await api.Get("/api/transactions?search=nothing-matches-this");
+        var target = await api.NewCategory("Bf Empty");
+        var result = await api.Ok(Bulk(api, new { action = "setCategory", categoryId = target, filter = new { search = "nothing-matches-this" }, expectedCount = 0, fingerprint = Print(none) }));
+        Assert.Equal(0, result.GetProperty("changed").GetInt32());
+    }
+
+    [Fact]
+    public async Task A_filter_needs_the_fingerprint_of_the_list_shown()
+    {
+        var (api, cash, _, _, _) = await Household();
+        var target = await api.NewCategory("Bf No Print");
+        var count = (await api.Get($"/api/transactions?accountId={cash}")).GetProperty("totalCount").GetInt32();
+
+        var response = await Bulk(api, new { action = "setCategory", categoryId = target, filter = new { accountId = cash.ToString() }, expectedCount = count });
+
+        var detail = await TestApi.Problem(response, HttpStatusCode.BadRequest);
+        Assert.Equal("fingerprint is required with filter: the fingerprint of the list shown.", detail);
+        Assert.DoesNotContain((await Rows(api)).Values, t => t.CategoryId == target);
     }
 
     // ---- What the filter form refuses ----
@@ -247,7 +329,7 @@ public class BulkFilterTests(TestHost host) : IClassFixture<TestHost>
         var before = await Rows(api);
         foreach (var action in new[] { "clear", "unclear", "delete" })
         {
-            var response = await Bulk(api, new { action, filter = new { accountId = cash.ToString() }, expectedCount = 1 });
+            var response = await Bulk(api, new { action, filter = new { accountId = cash.ToString() }, expectedCount = 1, fingerprint = "stale" });
             Assert.Equal("bulk_filter_action", await Code(response, HttpStatusCode.BadRequest));
         }
         Assert.Equal(before.Count, (await Rows(api)).Count);
@@ -260,8 +342,8 @@ public class BulkFilterTests(TestHost host) : IClassFixture<TestHost>
         var row = await Add(api, cash, "2026-11-21", -100, food, "Either Or");
         var target = await api.NewCategory("Bf Either");
 
-        await TestApi.Problem(await Bulk(api, new { action = "setCategory", categoryId = target, ids = new[] { row }, filter = new { accountId = cash.ToString() }, expectedCount = 1 }), HttpStatusCode.BadRequest);
-        await TestApi.Problem(await Bulk(api, new { action = "setCategory", categoryId = target, ids = Array.Empty<Guid>(), filter = new { } , expectedCount = 0 }), HttpStatusCode.BadRequest);
+        await TestApi.Problem(await Bulk(api, new { action = "setCategory", categoryId = target, ids = new[] { row }, filter = new { accountId = cash.ToString() }, expectedCount = 1, fingerprint = "stale" }), HttpStatusCode.BadRequest);
+        await TestApi.Problem(await Bulk(api, new { action = "setCategory", categoryId = target, ids = Array.Empty<Guid>(), filter = new { } , expectedCount = 0, fingerprint = "stale" }), HttpStatusCode.BadRequest);
         await TestApi.Problem(await Bulk(api, new { action = "setCategory", categoryId = target }), HttpStatusCode.BadRequest);
         await TestApi.Problem(await Bulk(api, new { action = "setCategory", categoryId = target, filter = new { accountId = cash.ToString() } }), HttpStatusCode.BadRequest);
         Assert.Equal(food, (await Rows(api))[row].CategoryId);
@@ -289,7 +371,7 @@ public class BulkFilterTests(TestHost host) : IClassFixture<TestHost>
         foreach (var (query, filter) in cases)
         {
             var read = await api.GetResponse("/api/transactions?" + query);
-            var write = await Bulk(api, new { action = "setCategory", categoryId = target, filter, expectedCount = 0 });
+            var write = await Bulk(api, new { action = "setCategory", categoryId = target, filter, expectedCount = 0, fingerprint = "stale" });
             Assert.False(read.IsSuccessStatusCode, query);
             Assert.Equal(await Refusal(read), await Refusal(write));
         }
@@ -304,9 +386,9 @@ public class BulkFilterTests(TestHost host) : IClassFixture<TestHost>
         var theirFood = await other.NewCategory("Bf Their Food");
         var theirRow = await Add(other, theirs, "2026-11-05", -100, theirFood, "Their Shop");
         var target = await api.NewCategory("Bf Mine Only");
-        var shown = (await api.Get("/api/transactions?search=shop")).GetProperty("totalCount").GetInt32();
+        var (shown, fingerprint) = await Shown(api, "/api/transactions?search=shop");
 
-        await api.Ok(Bulk(api, new { action = "setCategory", categoryId = target, filter = new { search = "shop" }, expectedCount = shown }));
+        await api.Ok(Bulk(api, new { action = "setCategory", categoryId = target, filter = new { search = "shop" }, expectedCount = shown, fingerprint }));
 
         Assert.Equal(theirFood, (await Rows(other))[theirRow].CategoryId);
     }
@@ -348,7 +430,7 @@ public class BulkFilterLargeTests(ITestOutputHelper output)
         var before = await app.StateAsync();
 
         var response = await app.Api.Post("/api/transactions/bulk",
-            new { action = "setCategory", categoryId = target, filter = new { category = food.ToString() }, expectedCount = TransactionQueries.MaxPageSize + 1 });
+            new { action = "setCategory", categoryId = target, filter = new { category = food.ToString() }, expectedCount = TransactionQueries.MaxPageSize + 1, fingerprint = "stale" });
 
         var detail = await UndoApp.Refused(response, HttpStatusCode.BadRequest, "bulk_too_many");
         Assert.Contains("5,000", detail);
@@ -366,8 +448,9 @@ public class BulkFilterLargeTests(ITestOutputHelper output)
         var stepsBefore = 0;
         await app.WithDbAsync(async db => stepsBefore = await db.Set<Budgeting.Api.Undo.UndoStep>().CountAsync());
 
+        var fingerprint = (await app.Api.Get($"/api/transactions?category={food}&limit=1")).GetProperty("fingerprint").GetString();
         var result = await app.Api.Ok(app.Api.Post("/api/transactions/bulk",
-            new { action = "setCategory", categoryId = target, filter = new { category = food.ToString() }, expectedCount = TransactionQueries.MaxPageSize }));
+            new { action = "setCategory", categoryId = target, filter = new { category = food.ToString() }, expectedCount = TransactionQueries.MaxPageSize, fingerprint }));
 
         Assert.Equal(TransactionQueries.MaxPageSize, result.GetProperty("changed").GetInt32());
         var step = UndoApp.StepOf(result);
@@ -429,7 +512,7 @@ public sealed class BulkFilterRaceTests : IDisposable
         }
     }
 
-    private async Task<(Guid Food, Guid Fuel, Guid Target, Guid First, Guid Second, int Shown)> Arrange()
+    private async Task<(Guid Food, Guid Fuel, Guid Target, Guid First, Guid Second, (int Count, string Fingerprint) Shown)> Arrange()
     {
         var food = await _api.NewCategory("Race Food");
         var fuel = await _api.NewCategory("Race Fuel");
@@ -437,8 +520,8 @@ public sealed class BulkFilterRaceTests : IDisposable
         var cash = await _api.CreateAccount("Race Cash", openingCents: 100000);
         var first = (await _api.CreateTransaction(new { accountId = cash, date = "2026-11-05", amountCents = -1000, categoryId = food, payeeName = "Race Shop" })).Id();
         var second = (await _api.CreateTransaction(new { accountId = cash, date = "2026-11-06", amountCents = -2000, categoryId = food, payeeName = "Race Shop" })).Id();
-        var shown = (await _api.Get($"/api/transactions?category={food}")).GetProperty("totalCount").GetInt32();
-        return (food, fuel, target, first, second, shown);
+        var read = await _api.Get($"/api/transactions?category={food}");
+        return (food, fuel, target, first, second, (read.GetProperty("totalCount").GetInt32(), read.GetProperty("fingerprint").GetString()!));
     }
 
     private async Task<Transaction?> Stored(Guid id)
@@ -448,8 +531,8 @@ public sealed class BulkFilterRaceTests : IDisposable
         return row;
     }
 
-    private Task<HttpResponseMessage> ChangeAll(Guid food, Guid target, int shown) => _api.Post("/api/transactions/bulk",
-        new { action = "setCategory", categoryId = target, filter = new { category = food.ToString() }, expectedCount = shown });
+    private Task<HttpResponseMessage> ChangeAll(Guid food, Guid target, (int Count, string Fingerprint) shown) => _api.Post("/api/transactions/bulk",
+        new { action = "setCategory", categoryId = target, filter = new { category = food.ToString() }, expectedCount = shown.Count, fingerprint = shown.Fingerprint });
 
     private static async Task Refused409(HttpResponseMessage response)
     {

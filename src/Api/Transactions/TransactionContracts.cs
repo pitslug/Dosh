@@ -39,10 +39,11 @@ public enum BulkAction { Clear, Unclear, SetCategory, Delete }
 /// <summary>
 /// The rows are named by <c>ids</c>, or, for setCategory only, by <c>filter</c>: every row <c>GET /transactions</c> matches with
 /// those filters at the moment of the write, provided their number is still <c>expectedCount</c>, the count the person was
-/// shown (docs/SPEC.md 4.4). Exactly one of the two. setCategory takes a <c>categoryId</c>, or <c>isIncome: true</c> for
-/// Unallocated (income), never both.
+/// shown, and their <c>fingerprint</c> is still the one that read gave (docs/SPEC.md 4.4). Exactly one of the two. setCategory
+/// takes a <c>categoryId</c>, or <c>isIncome: true</c> for Unallocated (income), never both.
 /// </summary>
-public sealed record BulkInput(List<Guid>? Ids, BulkAction? Action, Guid? CategoryId, BulkFilter? Filter = null, int? ExpectedCount = null, bool? IsIncome = null);
+public sealed record BulkInput(
+    List<Guid>? Ids, BulkAction? Action, Guid? CategoryId, BulkFilter? Filter = null, int? ExpectedCount = null, bool? IsIncome = null, string? Fingerprint = null);
 
 /// <summary>
 /// The All accounts filters in a bulk body: the same fields and words as the read's query (<see cref="AllAccountsQuery"/>,
@@ -215,4 +216,11 @@ public sealed record AllAccountsList(
     /// what the confirm says when the chosen target is income (docs/SPEC.md 4.4).
     /// </summary>
     public int ReconciledIncomeCount { get; init; }
+
+    /// <summary>
+    /// The fingerprint of every row the filters match, not the page (<see cref="TransactionQueries.Fingerprint"/>): what the
+    /// filter form of the bulk change sends back with <c>expectedCount</c>, so a row leaving and another joining between this
+    /// read and the press, or a matched row changed meanwhile, refuses (docs/SPEC.md 4.4).
+    /// </summary>
+    public string Fingerprint { get; init; } = "";
 }

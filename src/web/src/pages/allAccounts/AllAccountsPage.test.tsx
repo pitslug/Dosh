@@ -768,10 +768,12 @@ describe('All accounts, everything matching', () => {
     expect(within(bar()).getByText(`All ${total} matching selected`)).toBeTruthy();
     expect(writes('bulkTransactions')).toHaveLength(0);
 
+    // The fingerprint of the list on screen, read before the write changes it.
+    const { fingerprint } = await unrecorded.forBudget(FIXTURE_BUDGET_ID).listAllTransactions({ accountId: 'everyday' });
     choose(within(bar()).getByRole('combobox', { name: 'Change the category of the selected transactions' }), 'Living: Groceries');
     fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Yes, change' }));
     await waitFor(() => expect(writes('bulkTransactions')).toHaveLength(1));
-    expect(writes('bulkTransactions')[0]?.args[0]).toEqual({ action: 'setCategory', categoryId: 'groceries', filter: { accountId: 'everyday' }, expectedCount: total });
+    expect(writes('bulkTransactions')[0]?.args[0]).toEqual({ action: 'setCategory', categoryId: 'groceries', filter: { accountId: 'everyday' }, expectedCount: total, fingerprint });
     await waitFor(() => expect(document.getElementById('toast')?.textContent).toMatch(/given the category/));
     await waitFor(() => expect(screen.queryByRole('toolbar', { name: 'Actions for selected transactions' })).toBeNull());
     const after = await unrecorded.forBudget(FIXTURE_BUDGET_ID).listAllTransactions({ accountId: 'everyday', category: 'groceries' });
@@ -810,6 +812,25 @@ describe('All accounts, everything matching', () => {
     // Asked again, it shows the new count.
     choose(within(bar()).getByRole('combobox', { name: 'Change the category of the selected transactions' }), 'Living: Groceries');
     expect((await screen.findByRole('alertdialog')).textContent).toContain('2 of them are reconciled');
+  });
+
+  it('drops back to the ticked rows when a read brings another fingerprint with the same count, and sends the one on screen', async () => {
+    let print = 'first read';
+    answer = async (q, r) => ({ ...(await r({ ...q, limit: Math.min(q.limit ?? 100, 3) })), fingerprint: print });
+    open(EVERYDAY);
+    await waitFor(() => expect(rowsShown()).toHaveLength(3));
+    const total = await selectEverything();
+    print = 'second read';
+    await act(async () => { await qc.invalidateQueries(); });
+    await idle();
+    await waitFor(() => expect(within(bar()).queryByText(`All ${total} matching selected`)).toBeNull());
+    expect(within(bar()).getByText('3 selected')).toBeTruthy();
+    // Chosen again on the read now on screen, the write carries that read's fingerprint.
+    fireEvent.click(within(bar()).getByRole('button', { name: `Select all ${total} that match` }));
+    choose(within(bar()).getByRole('combobox', { name: 'Change the category of the selected transactions' }), 'Living: Groceries');
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Yes, change' }));
+    await waitFor(() => expect(writes('bulkTransactions')).toHaveLength(1));
+    expect(writes('bulkTransactions')[0]?.args[0]).toMatchObject({ expectedCount: total, fingerprint: 'second read' });
   });
 
   it('says nothing about reconciled rows when the server counts none', async () => {
@@ -1011,13 +1032,14 @@ describe('All accounts, changing ticked rows to Unallocated', () => {
 
   it('asks before changing everything matching to Unallocated, saying only cash rows take income, then sends the filter', async () => {
     const total = await everythingMatching();
+    const { fingerprint } = await unrecorded.forBudget(FIXTURE_BUDGET_ID).listAllTransactions({ accountId: 'everyday' });
     choose(box(), 'Unallocated');
     const ask = await screen.findByRole('alertdialog');
     expect(ask.textContent).toContain(`Change the category of up to ${total} transactions to Unallocated?`);
     expect(ask.textContent).toContain('Only rows on a cash account take income; the rest are left as they are.');
     fireEvent.click(within(ask).getByRole('button', { name: 'Yes, change' }));
     await waitFor(() => expect(writes('bulkTransactions')).toHaveLength(1));
-    expect(writes('bulkTransactions')[0]?.args[0]).toEqual({ action: 'setCategory', isIncome: true, filter: { accountId: 'everyday' }, expectedCount: total });
+    expect(writes('bulkTransactions')[0]?.args[0]).toEqual({ action: 'setCategory', isIncome: true, filter: { accountId: 'everyday' }, expectedCount: total, fingerprint });
     await waitFor(() => expect(document.getElementById('toast')?.textContent).toMatch(/marked as income/));
   });
 
