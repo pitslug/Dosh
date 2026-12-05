@@ -6,9 +6,9 @@ import type { Api, BudgetApi } from '../../api/api';
 import type { FixtureOptions } from '../../api/fixtures';
 
 // A transfer arriving as one leg only (owner, 5 December 2026; SPEC 2.4, 4.4): the register flags it, says its other side is
-// missing, and offers choosing a category, which makes it an ordinary row; the invented server accepts the answer, as the real
-// one does. A reconciled one keeps its transfer locked, so it offers Unlock and edit only. The whole app against the invented
-// server, fresh for each test. Writes are recorded.
+// missing, and offers choosing a category, which is simply its category; the invented server accepts the answer, as the real one
+// does, and the flag goes. A reconciled one takes a category and stays reconciled. The whole app against the invented server,
+// fresh for each test. Writes are recorded.
 const server = vi.hoisted(() => ({ api: null as unknown as Api }));
 vi.mock('../../api', async (importOriginal) => {
   const real = await importOriginal<typeof import('../../api')>();
@@ -73,7 +73,7 @@ beforeEach(() => { sessionStorage.clear(); writes = []; });
 afterEach(() => { cleanup(); localStorage.clear(); });
 
 describe('a transfer arriving as one leg only', () => {
-  it('says its other side is missing and asks for a category; the quick pick makes it an ordinary row', async () => {
+  it('says its other side is missing and asks for a category; the quick pick answers it', async () => {
     serve([LONE]);
     open('everyday');
     expect(await screen.findByText('Transfer to Bills account (other side missing)')).toBeTruthy();
@@ -82,10 +82,27 @@ describe('a transfer arriving as one leg only', () => {
     fireEvent.change(pick, { target: { value: 'groceries' } });
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(at(writes, 0).args[1]).toEqual({ categoryId: 'groceries' });
-    expect(await loneRow()).toMatchObject({ transferAccountId: null, categoryId: 'groceries', loneLeg: false, needsCategory: false });
+    expect(await loneRow()).toMatchObject({ transferAccountId: 'bills', categoryId: 'groceries', loneLeg: true, needsCategory: false });
+    // The row now shows its category, its Payee words unchanged.
+    const cell = await screen.findByText('Transfer to Bills account (other side missing)');
+    await waitFor(() => expect(cell.closest('tr')?.textContent).toContain('Living: Groceries'));
+    await waitFor(() => expect(screen.queryByRole('combobox', { name: /^Category for Transfer to Bills account/ })).toBeNull());
   });
 
-  it('opens as the ordinary row it is, says so, and Save with a category makes it one', async () => {
+  it('opens as the ordinary row it is, says so, and Save with a category answers it, the transfer left as stored', async () => {
+    serve([LONE]);
+    open('everyday');
+    fireEvent.click(await screen.findByRole('button', { name: /^Edit Transfer to Bills account \(other side missing\)/ }));
+    const category = await screen.findByRole('combobox', { name: /^Category, / });
+    await waitFor(() => expect(listOf(category)).toContain('Living: Groceries'));
+    type(category, 'Living: Groceries');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(at(writes, 0).args[1]).toEqual({ categoryId: 'groceries' });
+    expect(await loneRow()).toMatchObject({ transferAccountId: 'bills', categoryId: 'groceries', loneLeg: true, needsCategory: false });
+  });
+
+  it('a payee named in the edit row makes it an ordinary row', async () => {
     serve([LONE]);
     open('everyday');
     fireEvent.click(await screen.findByRole('button', { name: /^Edit Transfer to Bills account \(other side missing\)/ }));
@@ -100,7 +117,7 @@ describe('a transfer arriving as one leg only', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(at(writes, 0).args[1]).toEqual({ transferAccountId: null, payeeName: 'Lone Leg Newsagent', categoryId: 'groceries' });
-    expect(await loneRow()).toMatchObject({ transferAccountId: null, categoryId: 'groceries', loneLeg: false });
+    expect(await loneRow()).toMatchObject({ transferAccountId: null, payeeName: 'Lone Leg Newsagent', categoryId: 'groceries', loneLeg: false });
   });
 
   it('choosing the other account again in Payee makes the transfer whole', async () => {
@@ -137,13 +154,16 @@ describe('a transfer arriving as one leg only', () => {
     expect(await screen.findByRole('combobox', { name: 'Category, line 2' })).toBeTruthy();
   });
 
-  it('when reconciled, has no quick pick and asks to unlock, offering no Change category', async () => {
+  it('when reconciled, its quick pick asks first and the row stays reconciled; Edit offers Change category', async () => {
     serve([{ ...LONE, state: 'reconciled' }]);
     open('everyday');
-    expect(await screen.findByText('Transfer to Bills account (other side missing)')).toBeTruthy();
-    expect(screen.queryByRole('combobox', { name: /^Category for Transfer to Bills account/ })).toBeNull();
+    const pick = await screen.findByRole('combobox', { name: /^Category for Transfer to Bills account/ });
+    await waitFor(() => expect(optionsOf(pick)).toContain('Living: Groceries'));
+    fireEvent.change(pick, { target: { value: 'groceries' } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Yes, change' }));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(await loneRow()).toMatchObject({ state: 'reconciled', categoryId: 'groceries', transferAccountId: 'bills' });
     fireEvent.click(screen.getByRole('button', { name: /^Edit Transfer to Bills account \(other side missing\)/ }));
-    expect(await screen.findByRole('button', { name: 'Unlock and edit' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Change category' })).toBeNull();
+    expect(await screen.findByRole('button', { name: 'Change category' })).toBeTruthy();
   });
 });

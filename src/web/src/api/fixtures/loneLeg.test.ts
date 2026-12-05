@@ -26,17 +26,22 @@ describe('the fixtures on a lone transfer leg', () => {
     expect(hidden.transactions.some((t) => t.id === row?.id)).toBe(true);
   });
 
-  it('make it an ordinary row when a category or income is written on it', async () => {
+  it('take a category or income written on it as simply its own, the transfer kept and the flag gone', async () => {
     let api = serve();
     let row = await loneIn(api);
     await api.updateTransaction(must(row).id, { categoryId: 'groceries' });
-    expect(await loneIn(api)).toMatchObject({ transferAccountId: null, categoryId: 'groceries', loneLeg: false, needsCategory: false });
+    expect(await loneIn(api)).toMatchObject({ transferAccountId: 'bills', categoryId: 'groceries', loneLeg: true, needsCategory: false });
     expect((await api.getRegister('bills', {})).transactions.some((t) => t.date === LONE.date && t.amountCents === 12000)).toBe(false);
 
     api = serve();
     row = await loneIn(api);
     await api.updateTransaction(must(row).id, { isIncome: true });
-    expect(await loneIn(api)).toMatchObject({ transferAccountId: null, isIncome: true, loneLeg: false });
+    expect(await loneIn(api)).toMatchObject({ transferAccountId: 'bills', isIncome: true, loneLeg: true, needsCategory: false });
+
+    api = serve();
+    row = await loneIn(api);
+    await api.updateTransaction(must(row).id, { transferAccountId: null, payeeName: 'Lone Leg Newsagent', categoryId: 'groceries' });
+    expect(await loneIn(api)).toMatchObject({ transferAccountId: null, payeeName: 'Lone Leg Newsagent', loneLeg: false });
   });
 
   it('keep it lone through any other edit, creating no other leg, and refuse clearing it without a category', async () => {
@@ -69,17 +74,30 @@ describe('the fixtures on a lone transfer leg', () => {
     const row = await loneIn(api, 'card');
     expect(row).toMatchObject({ loneLeg: true, needsCategory: true, transferCategory: null });
     await api.updateTransaction(must(row).id, { categoryId: 'groceries' });
-    expect(await loneIn(api, 'card')).toMatchObject({ transferAccountId: null, categoryId: 'groceries', loneLeg: false });
+    expect(await loneIn(api, 'card')).toMatchObject({ transferAccountId: 'everyday', categoryId: 'groceries', loneLeg: true, needsCategory: false });
   });
 
-  it('refuse a category on a reconciled one until it is unlocked, in the lock\'s words', async () => {
+  it('give a reconciled one a category and keep it reconciled, its transfer locked', async () => {
     const api = serve({ state: 'reconciled' });
     const row = await loneIn(api);
-    const e = await refusal(api.updateTransaction(must(row).id, { categoryId: 'groceries' }));
-    expect([e.status, e.message]).toEqual([409, 'This transaction is reconciled. Unlock it before changing it.']);
-    await api.updateTransaction(must(row).id, { unlock: true });
     await api.updateTransaction(must(row).id, { categoryId: 'groceries' });
-    expect(await loneIn(api)).toMatchObject({ transferAccountId: null, categoryId: 'groceries', state: 'cleared' });
+    expect(await loneIn(api)).toMatchObject({ transferAccountId: 'bills', categoryId: 'groceries', state: 'reconciled' });
+    const e = await refusal(api.updateTransaction(must(row).id, { transferAccountId: null }));
+    expect([e.status, e.message]).toEqual([409, 'This transaction is reconciled. Unlock it before changing it.']);
+  });
+
+  it('reach it with bulk setCategory and count a reconciled one, as the plain row it is', async () => {
+    const api = serve({ state: 'reconciled' });
+    const row = must(await loneIn(api));
+    const list = await api.listAllTransactions({ category: 'none' });
+    expect(list.transactions.some((t) => t.id === row.id)).toBe(true);
+    expect(list.reconciledCount).toBeGreaterThanOrEqual(1);
+    expect(list.reconciledIncomeCount).toBeGreaterThanOrEqual(1);
+    const result = await api.bulkTransactions({ ids: [row.id], action: 'setCategory', categoryId: 'groceries' });
+    expect(result).toMatchObject({ changed: 1, skippedTransfers: 0 });
+    expect(await loneIn(api)).toMatchObject({ transferAccountId: 'bills', categoryId: 'groceries', state: 'reconciled' });
+    // To Unallocated too: a lone cash leg takes income as a plain cash row does.
+    expect(await api.bulkTransactions({ ids: [row.id], action: 'setCategory', isIncome: true })).toMatchObject({ changed: 1, skippedNoIncome: 0 });
   });
 
   it('delete only the lone leg, and both legs of a whole transfer', async () => {

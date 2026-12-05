@@ -53,11 +53,10 @@ public static class AccountAttention
                         ? !plainRowsTakeNone.Contains(t.AccountId)
                         : (cash.Contains(t.AccountId) && loansAndTracking.Contains(t.TransferAccountId.Value))
                             || (loans.Contains(t.AccountId) && closedCash.Contains(t.TransferAccountId.Value))
-                            // A lone leg (TransferLegs.IsLone) is judged as the plain row it is: read unless the one row sharing
-                            // its pair id mirrors it, on an account whose plain rows need a category.
+                            // A lone leg (TransferLegs.IsLone) is judged as the plain row it is: read when no row sharing its pair
+                            // id mirrors it, on an account whose plain rows need a category; CountAsync makes the exact judgement.
                             || (!plainRowsTakeNone.Contains(t.AccountId)
                                 && (t.TransferPairId == null
-                                    || transactions.Count(p => p.TransferPairId == t.TransferPairId && p.Id != t.Id && p.SplitParentId == null) != 1
                                     || !transactions.Any(p => p.TransferPairId == t.TransferPairId && p.Id != t.Id && p.AccountId == t.TransferAccountId
                                         && p.TransferAccountId == t.AccountId && p.Date == t.Date && p.AmountCents == -t.AmountCents))))));
     }

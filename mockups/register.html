@@ -170,9 +170,9 @@ TXNS.push({ d: '2026-11-24', payee: 'Payment from Home loan', cat: 'Unallocated'
   { d: '2026-12-10', payee: 'Payment to Car loan', cat: '', amt: -25000, state: 'u', transfer: true, fresh: true });
 /* A transfer arriving as one leg only (owner, 5 December 2026): its other side, on Bills account, is missing, so the budget counts it
    as the ordinary row it is (loneLeg on the server), with no category. The row asks for one: its Payee says the other side is missing,
-   its quick pick offers every category, and the category chosen makes it an ordinary transaction. Its edit row opens as that ordinary
-   row (Payee empty), with a line beneath saying so; choosing Transfer: Bills account in Payee makes the transfer whole again. A reconciled
-   one keeps its transfer locked, so it offers Unlock and edit only. */
+   its quick pick offers every category, and the category chosen is simply its category (the flag goes; the Payee words stay). Its edit
+   row opens as that ordinary row (Payee empty), with a line beneath saying so; a payee named makes it an ordinary transaction, and
+   choosing Transfer: Bills account in Payee makes the transfer whole again. A reconciled one takes a category and stays reconciled. */
 TXNS.push({ d: '2026-12-06', payee: 'Transfer to Bills account', cat: '', amt: -12000, state: 'u', transfer: true, lone: true });
 /* Whether a row is one of a transfer's two legs: a lone leg is an ordinary row in the budget. */
 const wholeTransfer = t => !!t.transfer && !t.lone;
@@ -309,6 +309,8 @@ function saveEntry() {
     state: approving ? 'c' : was ? was.state : 'u',
   };
   if (transfer) t.transfer = true;
+  /* A lone leg saved with Payee left empty keeps its stored transfer: its category is simply its own. */
+  if (was && was.lone && !transfer && !e.payee.trim()) Object.assign(t, { payee: was.payee, transfer: true, lone: true });
   if (split) t.splits = lines;
   remember((was ? 'changed ' : 'added ') + about(t));
   if (was) { TXNS[e.at] = t; cur = e.at; }
@@ -329,7 +331,7 @@ let lockAsk = null;
 /* As categoryOnly: a plain row, a split, a transfer carrying a category of its own, or a loan payment holding anything but the
    loan's payment category (its one change is to that category; review A3); not a starting balance, a card payment or a loan
    payment already holding its own. */
-const catOnly = t => t.state === 'r' && !t.start && !t.lone && (!t.transfer || (loanRow(t) ? t.cat !== accountIn(t.payee).payCat
+const catOnly = t => t.state === 'r' && !t.start && (!wholeTransfer(t) || (loanRow(t) ? t.cat !== accountIn(t.payee).payCat
   : !!t.cat && t.cat !== 'Transfer' && !TRANSFER_TO.some(a => a.group === 'credit' && a.payCat === t.cat)));
 function lockRow(t) {
   const cat = catOnly(t);
@@ -354,8 +356,6 @@ function catBar() {
 }
 function setCat(t, cat) {
   remember(`gave ${about(t)} a category`); t.cat = cat;
-  /* A lone leg given a category is an ordinary transaction with no payee (the server drops its transfer). */
-  if (t.lone) { toast(t.payee + ' is now an ordinary transaction in ' + fullCat(cat)); t.payee = ''; t.transfer = false; t.lone = false; return; }
   toast(t.payee + ' is now ' + fullCat(cat));
 }
 /* Filter: which dates and columns the register shows. A floating window; changes apply straight away. */
@@ -504,8 +504,7 @@ function render() {
     /* A loan payment takes only the loan's payment category: the pick offers that one answer (owner, 4 December 2026). */
     const picks = loanRow(t) ? `<option value="${esc(accountIn(t.payee).payCat)}">Use ${esc(accountIn(t.payee).payCat)}${accountIn(t.payee).hidden ? ' (hidden)' : ''}</option>`
       : CAT_NAMES.map(c => `<option value="${esc(c)}">${esc(fullCat(c))}</option>`).join('');
-    /* A reconciled lone leg keeps its transfer locked: its answer is Unlock and edit, so it has no quick pick. */
-    const cat = needsCat(t) && !(t.lone && t.state === 'r') ? `<select class="catpick" data-cat="${i}" aria-label="Category for ${esc(t.payee)}"><option value="">Choose a category</option>${picks}</select>` : esc(fullCat(t.cat));
+    const cat = needsCat(t) ? `<select class="catpick" data-cat="${i}" aria-label="Category for ${esc(t.payee)}"><option value="">Choose a category</option>${picks}</select>` : esc(fullCat(t.cat));
     let h = `<tr class="${t.fresh ? 'fresh' : ''}${picked.has(t) ? ' picked' : ''}${i === cur ? ' cur' : ''}" data-row="${i}">
       <td>${pick}</td><td>${numDate(t.d)}</td><td${titled(shownPayee(t))}>${esc(shownPayee(t))}</td><td${needsCat(t) ? '' : titled(fullCat(t.cat))}>${cat}</td><td class="hide-s"${titled(t.memo)}>${memo}</td>
       ${moneyCell(t.amt < 0 ? fmt(-t.amt) : '')}${moneyCell(t.amt > 0 ? fmt(t.amt) : '')}${moneyCell(fmt(bal), 'num hide-s')}<td>${st}</td></tr>`;

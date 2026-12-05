@@ -236,12 +236,14 @@ describe('a lone transfer leg (owner, 5 December 2026)', () => {
     expect(splitOff([tx({ transferAccountId: 'bills' })])).toBe('A transfer cannot be split.');
   });
 
-  it('when reconciled offers no Change category: its transfer is locked, so its answer is Unlock and edit', () => {
-    expect(categoryOnly(lone({ state: 'reconciled' }))).toBe(false);
-    expect(categoryOnly(tx({ state: 'reconciled' }))).toBe(true);
+  it('when reconciled offers Change category: its category is simply its own, which the lock leaves open', () => {
+    expect(categoryOnly(lone({ state: 'reconciled' }))).toBe(true);
+    expect(categoryOnly(tx({ state: 'reconciled', transferAccountId: 'bills' }))).toBe(false);
   });
 
-  it('is left alone by a change of category on ticked rows, as the server skips every transfer leg', () => {
-    expect(bulkCategorySkip(lone())).toBe('transfer');
+  it('is reached by a change of category on ticked rows, as the plain row it is; a whole transfer leg is skipped', () => {
+    expect(bulkCategorySkip(lone())).toBeNull();
+    expect(bulkCategorySkip(tx({ transferAccountId: 'bills' }))).toBe('transfer');
+    expect(takesBulkIncome(lone(), 'cash')).toBe(true);
   });
 });

@@ -469,7 +469,7 @@ export interface AllAccountsQuery {
 /** One page; the totals cover every row the filters match, the two banner counts every open account whatever the filters. */
 export interface AllAccountsList {
   transactions: AllAccountsRow[]; totalCount: number;
-  /** How many matched rows are reconciled rows a change of category reaches (not a transfer, split or starting balance). */
+  /** How many matched rows are reconciled rows a change of category reaches (not a leg of a whole transfer, a split or a starting balance; a lone leg is reached). */
   reconciledCount: number;
   /** Of `reconciledCount`, the rows a change to Unallocated reaches: those on a cash account (SPEC 4.4). */
   reconciledIncomeCount: number;

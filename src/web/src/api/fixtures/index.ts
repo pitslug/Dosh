@@ -602,9 +602,9 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         transactions: matched.slice(offset, offset + limit).map((t) => ({ ...txView(t), accountName: nameOfAccount(t.accountId) })),
         totalCount: matched.length,
         // As TransactionQueries.ReconciledAndReachedByChangeOfCategory: matched reconciled rows that setCategory changes.
-        reconciledCount: matched.filter((t) => t.state === 'reconciled' && takesBulkCategory(t)).length,
+        reconciledCount: matched.filter((t) => t.state === 'reconciled' && takesBulkCategory({ ...t, loneLeg: isLone(t) })).length,
         // As the server's reconciledIncomeCount (TransactionShape.AcceptsIncome): of those, the rows that take income.
-        reconciledIncomeCount: matched.filter((t) => t.state === 'reconciled' && takesBulkIncome(t, seedAccount(t.accountId).group)).length,
+        reconciledIncomeCount: matched.filter((t) => t.state === 'reconciled' && takesBulkIncome({ ...t, loneLeg: isLone(t) }, seedAccount(t.accountId).group)).length,
         outCents, inCents,
         toApproveCount: open.filter((t) => t.needsApproval && needsAttention(t)).length,
         toCategoriseCount: open.filter(countsToCategorise).length,
@@ -2373,9 +2373,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         }
         if ('unlock' in body) {
           if (t.state === 'reconciled') t.state = 'cleared';
-        } else if (t.state === 'reconciled' && (isLone(t) || !onlyBudgetEffect(t, body))) {
-          // As ReconciledLock: a reconciled row takes a change to its category, income or its lines' categories only. A lone leg
-          // given a category becomes an ordinary row, which changes its locked transfer.
+        } else if (t.state === 'reconciled' && !onlyBudgetEffect(t, body)) {
+          // As ReconciledLock: a reconciled row takes a change to its category, income or its lines' categories only.
           throw new ApiError(409, 'This transaction is reconciled. Unlock it before changing it.');
         } else if ('state' in body) {
           // The state asked for is judged with the stored other leg, as for any other edit, by the shape rule on the stored
@@ -2390,11 +2389,10 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           // What the row would be, worked out as the server's PATCH does (TransactionWriter.EditAsync), checked before
           // anything changes. A stored transfer's category or income may sit on either leg, as the server drafts it.
           const pair = t.transferAccountId ? otherLeg(t) : undefined;
-          // As TransactionWriter.EditAsync (owner, 5 December 2026): a category, income or splits written on a lone leg make it an
-          // ordinary row unless the body names the transfer itself; any other edit keeps it lone, judged as that ordinary row.
+          // As TransactionWriter.EditAsync (owner, 5 December 2026): unless the body names the transfer itself, a lone leg stays lone,
+          // judged as the ordinary row it is; a category, income or splits are simply its own.
           const lone = isLone(t), named = body.transferAccountId !== undefined;
-          const givesEffect = !!body.categoryId || body.isIncome === true || (body.splits?.length ?? 0) > 0;
-          const keepsLone = lone && !named && !givesEffect;
+          const keepsLone = lone && !named;
           const transferAccountId = named ? body.transferAccountId ?? null : lone ? null : t.transferAccountId;
           let categoryId = body.categoryId !== undefined ? body.categoryId : t.categoryId ?? pair?.categoryId ?? null;
           let isIncome = t.isIncome || (pair?.isIncome ?? false);
@@ -2520,14 +2518,14 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
             case 'unclear': if (t.state === 'uncleared') continue; giveLoanPaymentCategory(t); t.state = 'uncleared'; break;
             case 'setCategory':
               // As TransactionRules.SkipForBulkCategory, through the client's copy of it.
-              { const skip = bulkCategorySkip(t);
+              { const skip = bulkCategorySkip({ ...t, loneLeg: isLone(t) });
                 if (skip === 'transfer') { skippedTransfers++; continue; }
                 if (skip === 'startingBalance') { skippedStartingBalances++; continue; }
                 if (skip === 'split') { skippedSplits++; continue; } }
               if (toIncome) {
                 if (t.isIncome && !t.categoryId) { unchanged++; continue; }
                 // As TransactionShape.AcceptsIncome: only a cash account receives income.
-                if (!takesBulkIncome(t, seedAccount(t.accountId).group)) { skippedNoIncome++; continue; }
+                if (!takesBulkIncome({ ...t, loneLeg: isLone(t) }, seedAccount(t.accountId).group)) { skippedNoIncome++; continue; }
                 t.categoryId = null; t.isIncome = true; break;
               }
               if (t.categoryId === body.categoryId) { unchanged++; continue; }

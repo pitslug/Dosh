@@ -736,9 +736,14 @@ describe('a lone transfer leg in the edit row (owner, 5 December 2026)', () => {
     expect(formFromTransaction(lone, (c) => labelFor(options, c), payeeTextFor(payees, lone))).toMatchObject({ payee: '', category: '' });
   });
 
-  it('a category saves it as an ordinary row: the transfer cleared and the category sent', () => {
+  it('a category with Payee left empty sends the category alone: its stored transfer is left as it is', () => {
     const e = read2(form({ payee: '', category: 'Groceries' }), columnsOf(lone));
-    expect(editBody(lone, e)).toEqual({ transferAccountId: null, categoryId: 'g' });
+    expect(editBody(lone, e)).toEqual({ categoryId: 'g' });
+  });
+
+  it('a payee named in Payee makes it an ordinary row: the transfer cleared and the payee sent', () => {
+    const e = read2(form({ payee: 'Corner shop', category: 'Groceries' }), columnsOf(lone));
+    expect(editBody(lone, e)).toEqual({ transferAccountId: null, payeeName: 'Corner shop', categoryId: 'g' });
   });
 
   it('naming its account again in Payee makes the transfer whole, even though it is the account it names', () => {
@@ -753,9 +758,9 @@ describe('a lone transfer leg in the edit row (owner, 5 December 2026)', () => {
     expect(hiddenRowOptions(hiddenOne, options).map((o) => o.label)).toEqual(['Old hobby (hidden)']);
   });
 
-  it('becoming a split sends its lines and clears the transfer, nothing about a category it never had', () => {
+  it('becoming a split sends its lines alone, nothing about a category it never had or its transfer', () => {
     const e = read2(form({ payee: '', category: 'Split', lines: [{ ...newLine('Groceries'), out: '12.50' }] }), columnsOf(lone));
-    expect(editBody(lone, e)).toEqual({ transferAccountId: null, splits: [{ categoryId: 'g', amountCents: -1250 }] });
+    expect(editBody(lone, e)).toEqual({ splits: [{ categoryId: 'g', amountCents: -1250 }] });
   });
 
   it('says what it is and what answers it, naming the Payee answer that makes the transfer whole', () => {

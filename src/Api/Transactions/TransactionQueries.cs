@@ -91,7 +91,7 @@ public sealed class TransactionQueries(AppDbContext db)
     /// 4 December 2026); a row already in the chosen category is among them, as it is in <c>totalCount</c>.
     /// </summary>
     private static bool ReconciledAndReachedByChangeOfCategory(Transaction t, RegisterRows rowsOf) =>
-        t.State == TransactionState.Reconciled && TransactionRules.SkipForBulkCategory(t, rowsOf.LinesOf(t).Count > 0) is null;
+        t.State == TransactionState.Reconciled && TransactionRules.SkipForBulkCategory(t, rowsOf.LinesOf(t).Count > 0, rowsOf.IsLone(t)) is null;
 
     /// <summary>
     /// The ids, with the revision read, of every row the All accounts read matches with these filters, now, in its order: the bulk endpoint's filter form

@@ -528,10 +528,11 @@ export function editBody(t: TransactionBase, e: Entry): EditTransactionRequest {
   if (!e.transfer && (e.payeeName ?? '') !== (t.payeeName ?? '')) body.payeeName = e.payeeName;
   const before = choiceOf(t);
   // A lone leg is the ordinary row it is (owner, 5 December 2026): naming its account again makes the transfer whole, so it is
-  // sent even though it is the account the row names; anything else saves it as an ordinary row.
+  // sent even though it is the account the row names; a payee named makes it an ordinary row; Payee left empty leaves its stored
+  // transfer alone, its category simply its own.
   const wasTransfer = t.transferAccountId !== null && !t.loneLeg;
   const to = e.transfer?.accountId ?? null;
-  const transferChanged = to !== t.transferAccountId || (t.loneLeg && to !== null);
+  const transferChanged = t.loneLeg ? to !== null || !!e.payeeName : to !== t.transferAccountId;
   if (transferChanged) body.transferAccountId = to;
   if (e.choice.kind === 'split') {
     if (before.kind === 'split' && body.amountCents === undefined && (e.keepLines || sameLines(t, e.lines))) return body;

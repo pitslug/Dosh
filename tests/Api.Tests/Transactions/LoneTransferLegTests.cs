@@ -1,18 +1,21 @@
 using System.Net;
 using System.Text.Json;
 using Budgeting.Api.Tests.Budget;
+using Budgeting.Api.Tests.Ingest;
 using Budgeting.Api.Tests.Undo;
 using Budgeting.Api.Transactions;
+using Budgeting.Api.Accounts;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Budgeting.Api.Tests.Transactions;
 
 /// <summary>
 /// A transfer arriving as one leg only (owner, 5 December 2026; SPEC 2.4 and 4.4). A stored leg is lone by the engine's one
 /// rule (<c>TransferPairs</c>: no other row sharing its <c>TransferPairId</c> mirrors it), and a lone leg is everywhere the plain
-/// row it is in the budget: it is flagged as needing a category, counted, and choosing a category (or Unallocated) turns it into
-/// an ordinary row with that category, which the server accepts. The flag's answer is tested end to end. All names and figures
-/// are invented.
+/// row it is in the budget: it is flagged as needing a category and counted, and a category (or Unallocated) chosen for it is
+/// simply its category: the server accepts it, keeps its stored transfer, and the flag goes. A reconciled one takes it and stays
+/// reconciled. The flag's answer is tested end to end. All names and figures are invented.
 /// </summary>
 public class LoneTransferLegTests
 {
@@ -89,23 +92,26 @@ public class LoneTransferLegTests
     [Theory]
     [InlineData("cash")]
     [InlineData("credit")]
-    public async Task Choosing_a_category_on_a_lone_leg_makes_it_an_ordinary_row_with_that_category(string toGroup)
+    public async Task Choosing_a_category_on_a_lone_leg_is_simply_its_category_and_the_flag_goes(string toGroup)
     {
-        // The register's answer to the flag: the quick pick and the edit row send the category alone.
+        // The register's answer to the flag: the quick pick and the edit row send the category alone. Its stored transfer and
+        // pair id are kept; it is still lone, and the budget counts it under that category.
         var (app, cash, other, lone) = await LoneLegAsync(toGroup);
         using var _ = app;
         var spending = await app.Api.Spending();
+        Guid? pairBefore = null;
+        await app.WithDbAsync(async db => pairBefore = (await db.Set<Transaction>().SingleAsync(t => t.Id == lone)).TransferPairId);
 
         await app.Api.Ok(app.Api.Patch($"/api/transactions/{lone}", new { categoryId = spending }));
 
         var row = Row(await app.Api.Get($"/api/accounts/{cash}/transactions"), lone);
-        Assert.Equal(JsonValueKind.Null, row.GetProperty("transferAccountId").ValueKind);
+        Assert.Equal(other, row.GetProperty("transferAccountId").GetGuid());
         Assert.Equal(spending, row.GetProperty("categoryId").GetGuid());
-        Assert.False(row.GetProperty("loneLeg").GetBoolean());
+        Assert.True(row.GetProperty("loneLeg").GetBoolean());
         Assert.False(row.GetProperty("needsCategory").GetBoolean());
         Assert.Equal(0, (await app.Api.Account(cash)).GetProperty("attentionCount").GetInt32());
         Assert.Equal(0, await RowsOn(app, other));
-        await app.WithDbAsync(async db => Assert.Null((await db.Set<Transaction>().SingleAsync(t => t.Id == lone)).TransferPairId));
+        await app.WithDbAsync(async db => Assert.Equal(pairBefore, (await db.Set<Transaction>().SingleAsync(t => t.Id == lone)).TransferPairId));
         var month = await app.Month("2026-12");
         Assert.Equal(0, month.Cents("uncategorisedCents"));
         Assert.Equal(-20_000, month.Figures(spending).Cents("activityCents"));
@@ -114,13 +120,13 @@ public class LoneTransferLegTests
     [Fact]
     public async Task Choosing_Unallocated_on_a_lone_cash_leg_makes_it_income()
     {
-        var (app, cash, _, lone) = await LoneLegAsync("cash");
+        var (app, cash, other, lone) = await LoneLegAsync("cash");
         using var _ = app;
 
         await app.Api.Ok(app.Api.Patch($"/api/transactions/{lone}", new { isIncome = true }));
 
         var row = Row(await app.Api.Get($"/api/accounts/{cash}/transactions"), lone);
-        Assert.Equal(JsonValueKind.Null, row.GetProperty("transferAccountId").ValueKind);
+        Assert.Equal(other, row.GetProperty("transferAccountId").GetGuid());
         Assert.True(row.GetProperty("isIncome").GetBoolean());
         Assert.False(row.GetProperty("needsCategory").GetBoolean());
     }
@@ -150,6 +156,21 @@ public class LoneTransferLegTests
             Assert.Equal(0, month.Figures(spending).Cents("availableCents"));
             Assert.Equal(20_000, month.Figures(paymentCategory).Cents("availableCents"));
         }
+    }
+
+    [Fact]
+    public async Task Naming_a_payee_with_no_transfer_makes_it_an_ordinary_row()
+    {
+        // As for any stored transfer: transferAccountId null with a payee unlinks it (the edit row sends this when Payee names a payee).
+        var (app, cash, _, lone) = await LoneLegAsync("cash");
+        using var _ = app;
+        var spending = await app.Api.Spending();
+
+        await app.Api.Ok(app.Api.Patch($"/api/transactions/{lone}", new { transferAccountId = (Guid?)null, payeeName = "Lone Leg Newsagent", categoryId = spending }));
+        var row = Row(await app.Api.Get($"/api/accounts/{cash}/transactions"), lone);
+        Assert.Equal(JsonValueKind.Null, row.GetProperty("transferAccountId").ValueKind);
+        Assert.Equal("Lone Leg Newsagent", row.Str("payeeName"));
+        Assert.False(row.GetProperty("loneLeg").GetBoolean());
     }
 
     [Fact]
@@ -222,6 +243,7 @@ public class LoneTransferLegTests
         var farRow = Row(await app.Api.Get($"/api/accounts/{savings}/transactions"), far);
         Assert.Equal(cash, farRow.GetProperty("transferAccountId").GetGuid());
         Assert.True(farRow.GetProperty("loneLeg").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, farRow.GetProperty("categoryId").ValueKind);
 
         await app.Api.Ok(app.Api.Delete($"/api/transactions/{far}"));
         Assert.Equal(0, await RowsOn(app, savings));
@@ -246,11 +268,10 @@ public class LoneTransferLegTests
     }
 
     [Fact]
-    public async Task A_reconciled_lone_leg_takes_a_category_only_after_an_unlock()
+    public async Task A_reconciled_lone_leg_takes_a_category_and_stays_reconciled()
     {
-        // Its transfer stays locked (a reconciled row's category may change, its transfer may not), so its answer is Unlock and
-        // edit; the register offers no Change category on it.
-        var (app, cash, _, lone) = await LoneLegAsync("cash");
+        // Its category is simply its category, which the lock leaves open; its transfer stays locked.
+        var (app, cash, other, lone) = await LoneLegAsync("cash");
         using var _ = app;
         var spending = await app.Api.Spending();
         await app.WithDbAsync(async db =>
@@ -259,12 +280,14 @@ public class LoneTransferLegTests
             await db.SaveChangesAsync();
         });
 
-        await TestApi.Problem(await app.Api.Patch($"/api/transactions/{lone}", new { categoryId = spending }), HttpStatusCode.Conflict);
-        await app.Api.Ok(app.Api.Patch($"/api/transactions/{lone}", new { unlock = true }));
         await app.Api.Ok(app.Api.Patch($"/api/transactions/{lone}", new { categoryId = spending }));
         var row = Row(await app.Api.Get($"/api/accounts/{cash}/transactions"), lone);
         Assert.Equal(spending, row.GetProperty("categoryId").GetGuid());
-        Assert.Equal("cleared", row.Str("state"));
+        Assert.Equal("reconciled", row.Str("state"));
+        Assert.Equal(other, row.GetProperty("transferAccountId").GetGuid());
+
+        var refusal = await TestApi.Problem(await app.Api.Patch($"/api/transactions/{lone}", new { transferAccountId = (Guid?)null }), HttpStatusCode.Conflict);
+        Assert.Contains(ReconciledLock.Refusal, refusal);
     }
 
     [Fact]
@@ -421,12 +444,156 @@ public class LoneTransferLegTests
 
         await app.Undo(step);
         var row = Row(await app.Api.Get($"/api/accounts/{cash}/transactions"), lone);
-        Assert.Equal(savings, row.GetProperty("transferAccountId").GetGuid());
-        Assert.True(row.GetProperty("loneLeg").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, row.GetProperty("categoryId").ValueKind);
+        Assert.True(row.GetProperty("needsCategory").GetBoolean());
 
         await app.Redo(step);
         row = Row(await app.Api.Get($"/api/accounts/{cash}/transactions"), lone);
-        Assert.Equal(JsonValueKind.Null, row.GetProperty("transferAccountId").ValueKind);
+        Assert.Equal(savings, row.GetProperty("transferAccountId").GetGuid());
         Assert.False(row.GetProperty("needsCategory").GetBoolean());
+    }
+
+    /// <summary>A cleared lone loan leg (a plain loan row in the budget, so it needs no category) in an <see cref="UndoApp"/>.</summary>
+    private static async Task<(UndoApp App, Guid Loan, Guid Lone)> ClearedLoneLoanLegAsync()
+    {
+        var app = new UndoApp();
+        var loan = await app.Api.CreateAccount("Lone loan", group: "loan", openingCents: -500_000, asAt: "2026-11-01", loan: Loan);
+        var cash = await app.Api.CreateAccount("Lone cash", openingCents: 100_000, asAt: "2026-11-01");
+        var lone = (await app.Api.CreateTransaction(new { accountId = loan, date = "2026-11-05", amountCents = 20_000, transferAccountId = cash })).Id();
+        await app.WithDbAsync(async db =>
+        {
+            db.Remove(await db.Set<Transaction>().SingleAsync(t => t.AccountId == cash && !t.IsStartingBalance));
+            var row = await db.Set<Transaction>().SingleAsync(t => t.Id == lone);
+            row.State = TransactionState.Cleared;
+            row.CategoryId = null;
+            await db.SaveChangesAsync();
+        });
+        return (app, loan, lone);
+    }
+
+    [Fact]
+    public async Task Undo_judges_a_lone_leg_as_the_plain_row_it_is_after_an_edit()
+    {
+        // As a transfer between a loan and cash it would need a category to stay cleared, so undo was refused; as the plain loan
+        // row it is in the budget, it needs none.
+        var (app, loan, lone) = await ClearedLoneLoanLegAsync();
+        using var _ = app;
+        var step = UndoApp.StepOf(await app.Api.Ok(app.Api.Patch($"/api/transactions/{lone}", new { memo = "Lone memo" })));
+
+        await app.Undo(step);
+        Assert.Equal("", Row(await app.Api.Get($"/api/accounts/{loan}/transactions"), lone).Str("memo"));
+    }
+
+    [Fact]
+    public async Task Undo_judges_a_lone_leg_as_the_plain_row_it_is_after_a_delete()
+    {
+        var (app, loan, lone) = await ClearedLoneLoanLegAsync();
+        using var _ = app;
+        var step = UndoApp.StepOf(await app.Api.Ok(app.Api.Delete($"/api/transactions/{lone}")));
+
+        await app.Undo(step);
+        Assert.True(Row(await app.Api.Get($"/api/accounts/{loan}/transactions"), lone).GetProperty("loneLeg").GetBoolean());
+    }
+
+    [Fact]
+    public async Task Bulk_setCategory_reaches_a_lone_leg_as_the_plain_row_it_is()
+    {
+        var (app, cash, other, lone) = await LoneLegAsync("cash");
+        using var _ = app;
+        var spending = await app.Api.Spending();
+
+        var result = await app.Api.Ok(app.Api.Post("/api/transactions/bulk", new { ids = new[] { lone }, action = "setCategory", categoryId = spending }));
+        Assert.Equal(1, result.GetProperty("changed").GetInt32());
+        Assert.Equal(0, result.GetProperty("skippedTransfers").GetInt32());
+        var row = Row(await app.Api.Get($"/api/accounts/{cash}/transactions"), lone);
+        Assert.Equal(spending, row.GetProperty("categoryId").GetGuid());
+        Assert.Equal(other, row.GetProperty("transferAccountId").GetGuid());
+    }
+
+    [Fact]
+    public async Task Everything_matching_no_category_reaches_lone_legs_and_counts_a_reconciled_one()
+    {
+        // All accounts' category=none, everything matching: a reconciled lone leg is counted in reconciledCount (and in
+        // reconciledIncomeCount, on a cash account), and the filter-form write gives both lone legs the category.
+        var (app, cash, _, lone) = await LoneLegAsync("cash");
+        using var _ = app;
+        var far = await app.Api.CreateAccount("Far side", openingCents: 0, asAt: "2026-12-01");
+        var second = (await app.Api.CreateTransaction(new { accountId = cash, date = "2026-12-06", amountCents = -5_000, transferAccountId = far })).Id();
+        await app.WithDbAsync(async db =>
+        {
+            db.Remove(await db.Set<Transaction>().SingleAsync(t => t.AccountId == far && !t.IsStartingBalance));
+            (await db.Set<Transaction>().SingleAsync(t => t.Id == second)).State = TransactionState.Reconciled;
+            await db.SaveChangesAsync();
+        });
+        var spending = await app.Api.Spending();
+
+        var list = await app.Api.Get("/api/transactions?category=none");
+        Assert.Equal(2, list.GetProperty("totalCount").GetInt32());
+        Assert.Equal(1, list.GetProperty("reconciledCount").GetInt32());
+        Assert.Equal(1, list.GetProperty("reconciledIncomeCount").GetInt32());
+
+        var result = await app.Api.Ok(app.Api.Post("/api/transactions/bulk", new { filter = new { category = "none" }, expectedCount = 2, action = "setCategory", categoryId = spending }));
+        Assert.Equal(2, result.GetProperty("changed").GetInt32());
+        var rows = (await app.Api.Get($"/api/accounts/{cash}/transactions")).GetProperty("transactions").EnumerateArray().ToList();
+        Assert.Equal(spending, rows.Single(t => t.Id() == lone).GetProperty("categoryId").GetGuid());
+        Assert.Equal(spending, rows.Single(t => t.Id() == second).GetProperty("categoryId").GetGuid());
+        Assert.Equal("reconciled", rows.Single(t => t.Id() == second).Str("state"));
+    }
+
+    [Fact]
+    public async Task Bulk_refuses_a_payment_category_on_a_lone_card_leg_and_skips_it_for_income()
+    {
+        var (app, card, _, lone) = await LoneLegAsync("cash", fromGroup: "credit");
+        using var _ = app;
+        var payment = (await app.Api.Account(card)).GetProperty("paymentCategoryId").GetGuid();
+
+        await TestApi.Problem(await app.Api.Post("/api/transactions/bulk", new { ids = new[] { lone }, action = "setCategory", categoryId = payment }), HttpStatusCode.BadRequest);
+        var income = await app.Api.Ok(app.Api.Post("/api/transactions/bulk", new { ids = new[] { lone }, action = "setCategory", isIncome = true }));
+        Assert.Equal(1, income.GetProperty("skippedNoIncome").GetInt32());
+    }
+
+    [Fact]
+    public async Task Making_a_lone_leg_whole_refuses_a_closed_account()
+    {
+        // The made-whole transfer is a new one: a closed account takes no new leg, though the lone leg already names it.
+        var (app, _, other, lone) = await LoneLegAsync("cash");
+        using var _ = app;
+        await app.Api.Ok(app.Api.Post($"/api/accounts/{other}/close", null));
+
+        var refusal = await TestApi.Problem(await app.Api.Patch($"/api/transactions/{lone}", new { transferAccountId = other }), HttpStatusCode.Conflict);
+        Assert.Contains("is closed. Reopen it to transfer to it.", refusal);
+        Assert.Equal(0, await RowsOn(app, other));
+    }
+
+    [Fact]
+    public async Task The_importer_never_deletes_or_repoints_a_row_sharing_a_lone_legs_pair_id()
+    {
+        // An imported transfer whose far leg moved a day here: both legs are lone. Rewriting the near leg as the same transfer is
+        // refused rather than mirroring the far leg back, and removing the near leg removes it alone.
+        var (app, cash, other, _) = await LoneLegAsync("cash");
+        using var _ = app;
+        await ImportKit.AddAsync(app.Services, ImportKit.Transfer(cash, "src:lone-near", other, "src:lone-far", -3000, date: "2026-12-07"));
+        await app.WithDbAsync(async db =>
+        {
+            (await db.Set<Transaction>().SingleAsync(t => t.ImportId == "src:lone-far")).Date = new DateOnly(2026, 12, 8);
+            await db.SaveChangesAsync();
+        });
+
+        await ImportKit.InScopeAsync(app.Services, async (sp, db) =>
+        {
+            var row = await db.Set<Transaction>().SingleAsync(t => t.ImportId == "src:lone-near");
+            await Assert.ThrowsAsync<ApiProblem>(() =>
+                sp.GetRequiredService<TransactionWriter>().ApplyImportedAsync(row, ImportKit.Transfer(cash, "src:lone-near", other, "src:lone-far", -3000, date: "2026-12-07")));
+        });
+        await ImportKit.InScopeAsync(app.Services, async (sp, db) =>
+        {
+            await sp.GetRequiredService<TransactionWriter>().RemoveImportedAsync(await db.Set<Transaction>().SingleAsync(t => t.ImportId == "src:lone-near"));
+            await db.SaveChangesAsync();
+        });
+        await app.WithDbAsync(async db =>
+        {
+            Assert.False(await db.Set<Transaction>().AnyAsync(t => t.ImportId == "src:lone-near"));
+            Assert.Equal(new DateOnly(2026, 12, 8), (await db.Set<Transaction>().SingleAsync(t => t.ImportId == "src:lone-far")).Date);
+        });
     }
 }

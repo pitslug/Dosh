@@ -124,8 +124,8 @@ const monthly = (dates, fn) => dates.forEach(fn);
   move('everyday', 'carloan', '2026-12-10', 25000, '', { fresh: true });
   move('everyday', 'offset', '2026-07-31', 150000, 'Transfer');
   /* A transfer arriving as one leg only (owner, 5 December 2026): Everyday's leg to Bills account, whose other side is missing. The
-     budget counts it as the ordinary row it is (loneLeg on the server), so it asks for a category; the category chosen makes it an
-     ordinary transaction. Its edit row opens as that row (Payee empty) with a line beneath; a reconciled one offers Unlock and edit only. */
+     budget counts it as the ordinary row it is (loneLeg on the server), so it asks for a category; the category chosen is simply its
+     category. Its edit row opens as that row (Payee empty) with a line beneath; a reconciled one takes a category and stays reconciled. */
   put('everyday', '2026-12-06', 'Transfer to Bills account', '', -12000, { transfer: true, lone: true, state: 'u' });
   /* Everyday: the register's own rows. Its transfers get their other side. */
   TXNS.forEach(t => {
@@ -406,6 +406,8 @@ function saveEntry() {
   } else {
     const known = findPayee(e, e.payee);
     const t = { ...base, id: was ? was.id : ++seq, acct: own.id, payee: known ? known.name : e.payee.trim(), cat: split ? 'Split' : catName || '', amt: total, state: st };
+    /* A lone leg saved with Payee left empty keeps its stored transfer: its category is simply its own. */
+    if (was && was.lone && !e.payee.trim()) Object.assign(t, { payee: was.payee, transfer: true, lone: true });
     if (split) t.splits = lines;
     ROWS.push(t); cur = t.id;
   }
@@ -423,7 +425,7 @@ function openEdit(id, box) {
    it offers Change category, which opens the row on its category alone and leaves it reconciled; Unlock and edit puts it back to
    cleared first. The focus starts on the first choice; a held key or a double click's second click presses nothing. */
 let lockAsk = null;
-const catOnly = t => t.state === 'r' && !t.start && !t.lone && (!t.transfer || pairShape(ACCT(t.acct), ACCT(pairOf(t).acct)) === 'transfer-cat'
+const catOnly = t => t.state === 'r' && !t.start && (!wholeTransfer(t) || pairShape(ACCT(t.acct), ACCT(pairOf(t).acct)) === 'transfer-cat'
   || (isLoanPayment(t) && cashLegOf(t).cat !== loanPayCat(t)));
 function lockRow(t) {
   const cat = catOnly(t);
@@ -546,8 +548,8 @@ function doDelete() {
 function noBulkCat(t) {
   if (t.splits) return 'split';
   if (takesNoCat(t)) return 'none';
-  /* A lone leg is skipped as a transfer, as the server's bulk rule does. */
-  if (t.lone) return 'transfer';
+  /* A lone leg is reached as the plain row it is, as the server's bulk rule does. */
+  if (t.lone) return '';
   if (t.transfer) return pairShape(ACCT(t.acct), ACCT(pairOf(t).acct)) === 'transfer-cat' ? '' : 'transfer';
   return '';
 }
@@ -637,8 +639,7 @@ function rowHtml(t) {
     : CAT_NAMES.map(c => `<option value="${esc(c)}">${esc(fullCat(c))}</option>`).join('');
   /* A transfer's category shows on both legs (the app's transferCategory): a payment's or a tracking transfer's, read from its cash leg. */
   const shownCat = wholeTransfer(t) && t.cat === 'Transfer' && pairShape(a, ACCT(pairOf(t).acct)) !== 'transfer' ? cashLegOf(t).cat || 'Transfer' : t.cat;
-  /* A reconciled lone leg keeps its transfer locked: its answer is Unlock and edit, so it has no quick pick. */
-  const cat = needsCat(t) && !(t.lone && t.state === 'r') ? `<select class="catpick" data-cat="${i}" aria-label="Category for ${esc(t.payee)}"><option value="">Choose a category</option>${picks}</select>` : esc(fullCat(shownCat));
+  const cat = needsCat(t) ? `<select class="catpick" data-cat="${i}" aria-label="Category for ${esc(t.payee)}"><option value="">Choose a category</option>${picks}</select>` : esc(fullCat(shownCat));
   let h = `<tr class="${t.fresh ? 'fresh' : ''}${picked.has(t) ? ' picked' : ''}${i === cur ? ' cur' : ''}" data-row="${i}">
     <td>${box}</td><td>${numDate(t.d)}</td><td${titled(a.name)}>${esc(a.name)}</td><td${titled(shownPayee(t))}>${esc(shownPayee(t))}</td><td${needsCat(t) ? '' : titled(fullCat(shownCat))}>${cat}</td><td class="hide-s"${titled(t.memo)}>${esc(t.memo || '')}</td>
     ${moneyCell(t.amt < 0 ? fmt(-t.amt) : '')}${moneyCell(t.amt > 0 ? fmt(t.amt) : '')}<td>${st}</td></tr>`;
@@ -1097,11 +1098,6 @@ document.addEventListener('click', e => {
 document.addEventListener('change', e => { if (e.target.matches('[data-notransfers]')) { F.noTransfers = e.target.checked; refilter(); return render(); } });
 document.addEventListener('change', e => { const c = e.target.closest('[data-cat]'); if (c && c.value) { const t = byId(+c.dataset.cat); cur = t.id;
   if (t.state === 'r') { catAsk = { ts: [t], name: c.value, one: true }; focusAfter = '#cat-yes'; }
-  else if (t.lone) {
-    /* A lone leg given a category is an ordinary transaction with no payee (the server drops its transfer). */
-    remember(`gave ${about(t)} a category`); toast(t.payee + ' is now an ordinary transaction in ' + fullCat(c.value));
-    Object.assign(t, { cat: c.value, payee: '', transfer: false, lone: false });
-  }
   else { remember(`gave ${about(t)} a category`); (t.transfer && isLoanPayment(t) ? cashLegOf(t) : t).cat = c.value; toast(t.payee + ' is now ' + fullCat(c.value)); } render(); } });
 document.addEventListener('input', e => {
   const el = e.target;

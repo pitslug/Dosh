@@ -9,13 +9,14 @@ public enum BulkCategorySkip { Transfer, StartingBalance, Split }
 public static class TransactionRules
 {
     /// <summary>
-    /// The one rule for what bulk <c>setCategory</c> leaves alone, whatever the row's state (docs/SPEC.md 4.4): a transfer, a
-    /// starting balance or a split (a top-level row with lines, <paramref name="hasLines"/>), judged in that order; null for a
-    /// row it reaches. The bulk write counts its skips by it and the All accounts read's <c>reconciledCount</c> counts the
-    /// reconciled rows it reaches, so the confirm's figure and the write agree.
+    /// The one rule for what bulk <c>setCategory</c> leaves alone, whatever the row's state (docs/SPEC.md 4.4): a leg of a whole
+    /// transfer, a starting balance or a split (a top-level row with lines, <paramref name="hasLines"/>), judged in that order; null
+    /// for a row it reaches. A lone leg (<paramref name="isLone"/>, <see cref="TransferLegs.IsLone"/>) is reached as the plain row
+    /// it is (owner, 5 December 2026). The bulk write counts its skips by it and the All accounts read's <c>reconciledCount</c>
+    /// counts the reconciled rows it reaches, so the confirm's figure and the write agree.
     /// </summary>
-    public static BulkCategorySkip? SkipForBulkCategory(Transaction row, bool hasLines) =>
-        row.IsTransfer ? BulkCategorySkip.Transfer
+    public static BulkCategorySkip? SkipForBulkCategory(Transaction row, bool hasLines, bool isLone) =>
+        row.IsTransfer && !isLone ? BulkCategorySkip.Transfer
         : row.IsStartingBalance ? BulkCategorySkip.StartingBalance
         : hasLines ? BulkCategorySkip.Split
         : null;

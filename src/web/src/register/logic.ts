@@ -128,12 +128,12 @@ export const lineFieldAtColumn = (index: number, layout: RegisterLayout = 'accou
  * plain row or a split (its lines' categories), a transfer with a tracking account, or a loan payment holding anything but
  * the loan's payment category (`reconciledPaymentChanges`: it may take only that one, review A3). Not a starting balance, a
  * card payment (its category is the card's), a loan payment already holding its payment category or a transfer with no
- * budget effect: those ask to unlock. Nor a lone leg (owner, 5 December 2026), which carries no `transferCategory`: its category
- * makes it an ordinary row, which changes its locked transfer. Edit on a reconciled row always asks first (owner, 4 December 2026);
- * this chooses whether that prompt offers Change category and which boxes the edit row then offers; the server judges the write.
+ * budget effect: those ask to unlock. A lone leg (owner, 5 December 2026) is the plain row it is: its category is its own, which
+ * the lock leaves open. Edit on a reconciled row always asks first (owner, 4 December 2026); this chooses whether that prompt
+ * offers Change category and which boxes the edit row then offers; the server judges the write.
  */
 export const categoryOnly = (t: TransactionBase): boolean =>
-  t.state === 'reconciled' && !t.isStartingBalance && (!t.transferAccountId || (!!t.transferCategory && (!t.transferCategory.fixed || reconciledPaymentChanges(t.transferCategory))));
+  t.state === 'reconciled' && !t.isStartingBalance && (!isWholeTransfer(t) || (!!t.transferCategory && (!t.transferCategory.fixed || reconciledPaymentChanges(t.transferCategory))));
 
 /**
  * A reconciled loan payment whose stored effect is not the loan's payment category (review A3): the one change its lock takes
@@ -145,7 +145,7 @@ export const reconciledPaymentChanges = (c: TransferCategory): boolean =>
 
 /**
  * How many of these rows are reconciled rows the change of category on ticked rows reaches (owner, 4 December 2026): bulk
- * setCategory leaves a transfer, a split and a starting balance alone whatever their state, so only a reconciled plain row
+ * setCategory leaves a leg of a whole transfer, a split and a starting balance alone whatever their state, so only a reconciled plain row (or lone leg)
  * changes. The same rule as the server's `reconciledCount` on All accounts (TransactionQueries); the bar asks first when
  * this is above zero. For a change to Unallocated (`incomeGroupOf`, each row's account group) it counts only the rows that
  * take income (`takesBulkIncome`), as the server's `reconciledIncomeCount` does.
@@ -154,15 +154,15 @@ export const reconciledReached = (rows: TransactionBase[], incomeGroupOf?: (acco
   rows.filter((t) => t.state === 'reconciled' && (incomeGroupOf ? takesBulkIncome(t, incomeGroupOf(t.accountId)) : takesBulkCategory(t))).length;
 
 /** The fields the bulk category rule reads, so the fixtures' stored rows can be judged by it too. */
-type BulkCategoryFacts = Pick<TransactionBase, 'transferAccountId' | 'isStartingBalance'> & { splits: readonly unknown[] };
+type BulkCategoryFacts = Pick<TransactionBase, 'transferAccountId' | 'isStartingBalance'> & { splits: readonly unknown[]; loneLeg?: boolean };
 
 /**
- * Why bulk setCategory leaves a row alone, whatever its state, or null for a row it reaches: a transfer (any transfer leg, a lone
- * one included), a starting balance, a split, in that order. The client's copy of the server's one rule (`TransactionRules.SkipForBulkCategory`), used by
+ * Why bulk setCategory leaves a row alone, whatever its state, or null for a row it reaches: a leg of a whole transfer (a lone leg
+ * is reached as the plain row it is, owner 5 December 2026), a starting balance, a split, in that order. The client's copy of the server's one rule (`TransactionRules.SkipForBulkCategory`), used by
  * `reconciledReached`, the category question's note and the fixtures' bulk write and `reconciledCount`.
  */
 export const bulkCategorySkip = (t: BulkCategoryFacts): 'transfer' | 'startingBalance' | 'split' | null =>
-  t.transferAccountId ? 'transfer' : t.isStartingBalance ? 'startingBalance' : t.splits.length ? 'split' : null;
+  t.transferAccountId && !t.loneLeg ? 'transfer' : t.isStartingBalance ? 'startingBalance' : t.splits.length ? 'split' : null;
 
 /** Whether bulk setCategory reaches the row (`bulkCategorySkip` is null). */
 export const takesBulkCategory = (t: BulkCategoryFacts): boolean => bulkCategorySkip(t) === null;
