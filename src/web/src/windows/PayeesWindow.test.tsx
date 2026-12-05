@@ -481,6 +481,21 @@ describe('Payees', () => {
     fireEvent.blur(field);
   }
 
+  it('a name box left while its rename is being answered sends what it then holds once the answer comes', async () => {
+    const { update, release } = holdRename();
+    const p = await payee('Evergas');
+    open();
+    await loaded();
+    await pick('Evergas');
+    rename('Evergas Rural');
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+    typeAndLeave('Evergas Rural Gas');
+    expect(update).toHaveBeenCalledTimes(1);
+    await act(async () => { release(); });
+    await panel().findByRole('heading', { name: 'Evergas Rural Gas' });
+    expect(update.mock.calls).toEqual([[p.id, { name: 'Evergas Rural' }], [p.id, { name: 'Evergas Rural Gas' }]]);
+  });
+
   it('a suggested category chosen while a left name box is saving is sent after it, not dropped', async () => {
     const { update, release } = holdRename();
     const p = await payee('Evergas');
