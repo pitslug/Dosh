@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import type { Account, CategoryGroup, Payee, TransactionBase } from '../../api/types';
+import { errorText } from '../../api';
+import type { Account, AllocationMoves, CategoryGroup, EditTransactionRequest, Payee, TransactionBase } from '../../api/types';
 import type { RegisterLayout } from '../../register/columns';
 import { ACCOUNT_GROUP_LABEL, L } from '../../labels';
 import { formatMoney } from '../../money';
@@ -12,10 +13,11 @@ import {
   newLine, payeeOptions, payeeTextFor, plainRowTakesNoCategory, readEntry, suggestedOptions,
   type Choice, type EntryForm, type EntryOption,
 } from '../../register/entry';
+import { movesWords } from '../../register/allocationMoves';
 import { categoryNames, categorySections, matchesQuery, payeeSections, type ListSection } from '../../register/lists';
 import { keys as queryKeys } from '../../queries';
 import { categoryOnly, isWholeTransfer, type EntryField, type EntryFocus } from '../../register/logic';
-import { UNDO_TEXT } from '../../labels';
+import { MOVE_ALLOCATIONS_TEXT, UNDO_TEXT } from '../../labels';
 import { DateBox } from './DateBox';
 import { EntryCombo } from './EntryCombo';
 import { SplitLines, type LineField } from './SplitLines';
@@ -342,6 +344,13 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
 
   // Save pressed while it must wait, so the note beside it says why.
   const [waited, setWaited] = useState(false);
+  /**
+   * "Move the allocations too?" beneath the row (owner, 5 December 2026; SPEC 4.4): Save on an edit that changes a category asks
+   * the server what it would move of past months' allocations, and asks when that is anything. `body` is the PATCH it asked
+   * about; Yes or No sends exactly that. Anything typed into the row takes the question away, so Save asks again.
+   */
+  const [moveAsk, setMoveAsk] = useState<{ moves: AllocationMoves; body: EditTransactionRequest } | null>(null);
+  useEffect(() => { setMoveAsk(null); }, [f]);
   async function save() {
     if (inert) { setWaited(true); return; }
     if (saving.current) return;
@@ -359,18 +368,66 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
     // Save on a row waiting for approval also asks the server to approve it if it then has a category (it decides), and
     // its answer says whether this request approved it (`approvedNow`): a row approved elsewhere first is only saved.
     const waiting = !!transaction?.needsApproval;
-    const approved = (t: TransactionBase) => t.approvedNow === true;
     const body = lockedPayment?.paymentCategoryId ? { categoryId: lockedPayment.paymentCategoryId } : transaction ? editBody(transaction, entry) : null;
-    const saved = transaction
-      ? await actions.run(() => actions.api.updateTransaction(transaction.id, { ...body, ...(waiting && { approveIfReady: true }) }),
-        (t) => (locked ? 'Category changed. The row stays reconciled.' : approved(t) ? 'Saved and approved' : 'Saved'), refused,
-        actions.stepNamed((t) => (approved(t) ? UNDO_TEXT.changedAndApproved : UNDO_TEXT.changed)(actions.about(t))))
-      : await actions.run(() => actions.api.createTransaction(createBody(accountId, entry)), () => 'Saved', refused,
-        actions.stepNamed((t) => UNDO_TEXT.added(actions.about(t))));
+    if (transaction) {
+      const edited: EditTransactionRequest = { ...body, ...(waiting && { approveIfReady: true }) };
+      // A change of category asks the server first what it would move of past months' allocations (it decides; the client sends
+      // no figure). A refused preview is the edit's own refusal, in its words.
+      if ('categoryId' in edited || 'isIncome' in edited || 'splits' in edited) {
+        let moves: AllocationMoves;
+        try {
+          moves = await actions.api.previewTransactionMoves(transaction.id, edited);
+        } catch (e) {
+          saving.current = false;
+          return refused(errorText(e));
+        }
+        if (moves.months.length) {
+          saving.current = false;
+          setMoveAsk({ moves, body: edited });
+          return;
+        }
+      }
+      return sendEdit(edited, false);
+    }
+    const saved = await actions.run(() => actions.api.createTransaction(createBody(accountId, entry)), () => 'Saved', refused,
+      actions.stepNamed((t) => UNDO_TEXT.added(actions.about(t))));
     saving.current = false;
     if (saved) onDone(saved);
   }
   saveRef.current = save;
+
+  /** Sends the edit, with the allocations when `move` is the person's Yes (SPEC 4.4). */
+  async function sendEdit(edited: EditTransactionRequest, move: boolean) {
+    if (!transaction) return;
+    saving.current = true;
+    const approved = (t: TransactionBase) => t.approvedNow === true;
+    const saved = await actions.run(() => actions.api.updateTransaction(transaction.id, { ...edited, ...(move && { moveAllocations: true }) }),
+      (t) => (locked ? 'Category changed. The row stays reconciled.' : approved(t) ? 'Saved and approved' : 'Saved') + (move ? MOVE_ALLOCATIONS_TEXT.movedOne : ''),
+      (text) => setProblem({ text }),
+      actions.stepNamed((t) => (approved(t) ? UNDO_TEXT.changedAndApproved : UNDO_TEXT.changed)(actions.about(t))));
+    saving.current = false;
+    if (saved) onDone(saved);
+  }
+  /** Yes or No to the question beneath the row: sends what was asked about; a press while a save is on its way does nothing. */
+  function answerMoves(move: boolean) {
+    const ask = moveAsk;
+    if (!ask || saving.current || inert) return;
+    setMoveAsk(null);
+    void sendEdit(ask.body, move);
+  }
+  // The question beneath the row: the server's figures, Yes and No. Enter or Space on a button presses it; Escape cancels the row.
+  const moveRow = moveAsk && (
+    <tr className="editing problem cur">
+      <td></td>
+      <td colSpan={all || showNote ? 8 : 7}>
+        <span role="group" aria-labelledby={`${id}-moves`} aria-describedby={`${id}-moves-figures`}>
+          <b id={`${id}-moves`}>{MOVE_ALLOCATIONS_TEXT.question}</b>{' '}<small id={`${id}-moves-figures`}>{movesWords(moveAsk.moves)}</small>{' '}
+          <button type="button" className="btn" autoFocus onClick={(e) => { if (e.detail <= 1) answerMoves(true); }}>{MOVE_ALLOCATIONS_TEXT.yes}</button>
+          <button type="button" className="btn ghost" onClick={(e) => { if (e.detail <= 1) answerMoves(false); }}>{MOVE_ALLOCATIONS_TEXT.no}</button>
+        </span>
+      </td>
+    </tr>
+  );
 
   /**
    * The row's keys (owner, 1 December 2026): Enter moves to the next box, as Tab does; Enter in Out or In saves;
@@ -458,7 +515,7 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
     </span>
   );
   const wide = all || showNote ? 8 : 7;
-  const problemRow = problem ? (
+  const problemRow = moveRow || (problem ? (
     <tr className="editing problem cur">
       <td></td>
       <td colSpan={wide}><span id={`${id}-problem`} className="neg" role="alert">{problem.text}</span></td>
@@ -468,7 +525,7 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
       <td></td>
       <td colSpan={wide}><small>{fixedNote ?? loneNote}</small></td>
     </tr>
-  );
+  ));
   // The last column: Save and Cancel; on the account register it spans the running total's column too.
   const lastSpan = all ? 1 : 2;
   // Payments and transfers with no category show words in place of the Category box, cut short like an idle row's.
@@ -518,7 +575,7 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
             </tr>
           );
         })}
-        <tr className="editing problem cur">
+        {moveRow || <tr className="editing problem cur">
           <td></td>
           <td colSpan={wide}>
             {problem ? <span id={`${id}-problem`} className="neg" role="alert">{problem.text}</span> : (<>
@@ -527,7 +584,7 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
                 {onUnlock && <> <button type="button" className="btn ghost" onClick={onUnlock}>Unlock</button></>}</small>
             </>)}
           </td>
-        </tr>
+        </tr>}
       </>
     );
   }

@@ -234,6 +234,8 @@ export const MOVES_TEXT = {
   fundedOthers: 'Used to fund underfunded categories',
   /** A hide's clear-out: the allocation set back to Unallocated when the category was hidden. */
   returnedOnHide: `Returned to ${L.unallocated} when hidden`,
+  /** An allocation a category change moved with the spending it moved (owner, 5 December 2026), naming the other side when there is one. */
+  movedWithSpending: (name: string | null) => (name ? `Moved with spending, with ${name}` : 'Moved with spending'),
   undone: 'Undone',
   redone: 'Redone',
   /** The other side of a move whose category was deleted since. */
@@ -398,3 +400,18 @@ export const SIGN_IN_ERROR: Record<string, string> = {
 export function signInErrorText(code: string | null): string {
   return code && Object.prototype.hasOwnProperty.call(SIGN_IN_ERROR, code) ? SIGN_IN_ERROR[code] ?? '' : '';
 }
+
+/**
+ * "Move the allocations too?" (owner, 5 December 2026; SPEC 4.4): asked when a change of category reaches a row dated before this
+ * month. The figures beside it are the server's preview (`movesWords`); nothing here adds up.
+ */
+export const MOVE_ALLOCATIONS_TEXT = {
+  question: 'Move the allocations too?',
+  keeps: 'Past months keep their figures.',
+  yes: 'Yes, move them',
+  no: 'No, only the category',
+  cancel: 'Cancel',
+  /** A toast's last words after a change that moved them. */
+  movedOne: ' Its allocations moved with it.',
+  movedMany: ' Allocations moved with them.',
+};

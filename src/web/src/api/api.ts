@@ -3,11 +3,11 @@
 // budget-data endpoints (under /api/budgets/{budgetId}, SPEC 4.10) are on the
 // `BudgetApi` that `forBudget(id)` returns.
 import type {
-  Account, AllAccountsList, AllAccountsQuery, AuthConfig, Budget, BudgetMonth, BulkRequest, BulkResult, CategoryGroup, CategoryGroupRequest, CategoryGroupSummary,
+  Account, AllAccountsList, AllAccountsQuery, AllocationMoves, AuthConfig, Budget, BudgetMonth, BulkRequest, BulkResult, CategoryGroup, CategoryGroupRequest, CategoryGroupSummary,
   CategorySummary, CategoryTransaction, CreateAccountRequest, CreateCategoryRequest, CreateTransactionRequest,
   CreateUserRequest, DeleteResult, FundUnderfundedResult, HideResult, MoveRequest, UndoResult, Id, IngestRequest, IngestResult, IsoMonth, LoginRequest, Me, Mode, NeedRequest,
   Payee, PayeeDetail, DeleteUnusedPayeesResult, UpdatePayeeRequest, ProviderTest, ReconcileRequest, SchedulePreview, SchedulePreviewRequest, SignInSettings, SignInSettingsUpdate, ReconcileResult, Register, RegisterQuery, Runway, Scale, ScheduledItem, ScheduledItemRequest,
-  Settings, SetupRequest, Transaction, UpdateAccountRequest, UpdateCategoryRequest, UpdateTransactionRequest,
+  Settings, SetupRequest, Transaction, UpdateAccountRequest, UpdateCategoryRequest, UpdateTransactionRequest, EditTransactionRequest,
   UpdateUserRequest, UserSummary, Valuation, ValuationRequest,
   FundPeriodRequest, FundPeriodResult, CategoryMoves,
   CategoryNeed, NeedPreview, HideGroupResult, MergeRequest, MergeView,
@@ -119,6 +119,10 @@ export interface BudgetApi {
   updateTransaction(id: Id, body: UpdateTransactionRequest): Promise<Transaction>;
   deleteTransaction(id: Id): Promise<DeleteResult>;
   bulkTransactions(body: BulkRequest): Promise<BulkResult>;
+  /** What a PATCH would move of past months' allocations (SPEC 4.4): the write's own code, nothing saved; its refusals too. */
+  previewTransactionMoves(id: Id, body: EditTransactionRequest): Promise<AllocationMoves>;
+  /** What a bulk setCategory would move of past months' allocations (SPEC 4.4), nothing saved; its refusals too. */
+  previewBulkMoves(body: BulkRequest): Promise<AllocationMoves>;
 
   // 4.14 Undo and redo: only the caller's own steps; neither takes a body.
   undoStep(id: Id): Promise<UndoResult>;

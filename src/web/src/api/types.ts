@@ -524,7 +524,19 @@ export interface EditTransactionRequest {
    * then be cleared, and otherwise saves it still waiting. The client never decides which.
    */
   approveIfReady?: boolean;
+  /**
+   * The person's Yes to "Move the allocations too?" (owner, 5 December 2026; SPEC 4.4): past months' allocations move with
+   * the category change in the same write and undo step. The server works out what moves; the client sends no figure.
+   */
+  moveAllocations?: boolean;
 }
+
+/**
+ * What a category change would move of past months' allocations (SPEC 4.4, "Moving the allocations too"): the server's preview,
+ * per past month, oldest first, each category's allocation change (below zero taken from it, above zero given to it). No months:
+ * nothing moves, and nothing is asked.
+ */
+export interface AllocationMoves { months: { month: IsoMonth; changes: { categoryId: Id; name: string; changeCents: Cents }[] }[] }
 
 /** PATCH takes field edits, or { state }, or { unlock: true } on its own. */
 export type UpdateTransactionRequest = EditTransactionRequest | { state: 'uncleared' | 'cleared' } | { unlock: true };
@@ -544,9 +556,13 @@ export interface BulkFilter {
  * `categoryId`, or `isIncome: true` for Unallocated (SPEC 4.4), never both.
  */
 export type BulkTarget = { categoryId: Id; isIncome?: never } | { isIncome: true; categoryId?: never };
-export type BulkRequest =
+export type BulkRequest = (
   | ({ ids: Id[]; action: BulkAction } & Partial<BulkTarget>)
-  | ({ filter: BulkFilter; expectedCount: number; fingerprint: string; action: 'setCategory' } & BulkTarget);
+  | ({ filter: BulkFilter; expectedCount: number; fingerprint: string; action: 'setCategory' } & BulkTarget)
+) & {
+  /** setCategory only: the person's Yes to "Move the allocations too?" (SPEC 4.4). */
+  moveAllocations?: boolean;
+};
 /**
  * `undoStepId` is null when `changed` is 0. setCategory counts what it leaves alone: `unchanged` (already in that
  * category), transfers, splits and starting balances, and to Unallocated `skippedNoIncome`: rows off a cash account, which take
@@ -803,7 +819,7 @@ export interface FundPeriodRequest { categoryId: Id; scale: Scale; to: 'needed' 
 export interface FundPeriodResult { allocatedCents: Cents; parts: PeriodPart[]; month: BudgetMonth; undoStepId: Id | null }
 
 /** What made a change to a month's allocation (SPEC 4.6, "Changes this month"). */
-export type AllocationChangeKind = 'set' | 'movedOut' | 'movedIn' | 'fundedUnderfunded' | 'fundedPeriod' | 'undone' | 'redone' | 'fundedOthers' | 'returnedOnHide';
+export type AllocationChangeKind = 'set' | 'movedOut' | 'movedIn' | 'fundedUnderfunded' | 'fundedPeriod' | 'undone' | 'redone' | 'fundedOthers' | 'returnedOnHide' | 'movedWithSpending';
 /**
  * One line of a category's moves list, newest first. A `fundedUnderfunded` change names the category the money came from
  * (null: Unallocated); `fundedOthers` is that category's own change, naming none. Every line carries the server's figures before and after and the

@@ -6,7 +6,7 @@ import { ApiError, BUDGET_NOT_FOUND, type Api, type BudgetApi } from '../api';
 import type {
   Account, AuthConfig, Budget, FreshSignIn, SignInSettings, SignInSettingsUpdate, BudgetBill, BudgetCategory, BudgetGroup, BudgetMonth, CategoryGroup, CategoryItem, CategorySummary, Figures, Funding, Mode,
   BudgetBuffer, BufferNotInEffect, ComingUpEntry, Need, Payee, PayeeDetail, PayeeOtherName, UsedCategory, Priority, ProblemDetails, Runway, Scale, Schedule, ScheduledItem, Transaction, UndoResult, UpdateTransactionRequest, UserSummary, Valuation, Invite, Me, Weekday,
-  AllAccountsList, AllAccountsQuery, BulkFilter, BulkResult, AllocationChangeKind, MoveLine, LoanFrequency, LoanTermsRequest, TransactionState, HideResult,
+  AllAccountsList, AllAccountsQuery, AllocationMoves, EditTransactionRequest, BulkFilter, BulkRequest, BulkResult, AllocationChangeKind, MoveLine, LoanFrequency, LoanTermsRequest, TransactionState, HideResult,
   HideGroupResult, MergeView,
 } from '../types';
 import { fixtureYnabImport } from './ynabImport';
@@ -1778,6 +1778,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     type RegisterStep = {
       kind: 'register'; isUndone: boolean; before: Map<string, Image>; after: Map<string, Image>;
       rec: { accountId: string; before: string | null; after: string | null }[];
+      /** The past months' allocations the write moved with a category change (SPEC 4.4), undone and redone with its rows. */
+      allocations: PastChange[];
       tombstones: { added: string[]; removed: string[] }; imported: { added: [string, string][]; removed: [string, string][] };
     };
     /** A change names its own `month` only when it is not the step's (a hide's later months, kept in `laterAlloc`). */
@@ -1797,10 +1799,13 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const before = new Map<string, Image>(txns.map((t) => [t.id, clone(t)]));
       const recBefore = new Map(accounts.map((a) => [a.id, a.lastReconciledAt]));
       const tombBefore = new Set(tombstones), impBefore = new Map(imported);
+      stepAllocations = [];
       const result = work();
+      const allocations = stepAllocations;
+      stepAllocations = [];
       const after = new Map<string, Image>(txns.map((t) => [t.id, clone(t)]));
       const step: RegisterStep = {
-        kind: 'register', isUndone: false, before: new Map(), after: new Map(),
+        kind: 'register', isUndone: false, before: new Map(), after: new Map(), allocations,
         rec: accounts.filter((a) => recBefore.get(a.id) !== a.lastReconciledAt).map((a) => ({ accountId: a.id, before: recBefore.get(a.id) ?? null, after: a.lastReconciledAt })),
         tombstones: { added: [...tombstones].filter((x) => !tombBefore.has(x)), removed: [...tombBefore].filter((x) => !tombstones.has(x)) },
         imported: { added: [...imported].filter(([k, v]) => impBefore.get(k) !== v), removed: [...impBefore].filter(([k, v]) => imported.get(k) !== v) },
@@ -1813,6 +1818,102 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const undoStepId = newId('undo');
       steps.set(undoStepId, step);
       return { result, undoStepId };
+    };
+    // ---------- past months' allocations follow a category change (owner, 5 December 2026; SPEC 4.4) ----------
+    /**
+     * Past months' allocations as moved with a category change, by leaf and month. The invented server shows no month before
+     * December, so only undo and the moves list read them.
+     */
+    type PastChange = { id: string; month: string; before: number; after: number };
+    const pastAlloc = new Map<string, Map<string, number>>();
+    const pastAllocIn = (id: string, month: string) => pastAlloc.get(id)?.get(month) ?? 0;
+    const writePastAlloc = (id: string, month: string, to: number) => {
+      const byMonth = pastAlloc.get(id) ?? new Map<string, number>();
+      if (to === 0) byMonth.delete(month); else byMonth.set(month, to);
+      pastAlloc.set(id, byMonth);
+    };
+    /** What withMoves moved in the write recordRegister is running, for its step. */
+    let stepAllocations: PastChange[] = [];
+    /**
+     * A row's money in a month before December by what it lands on, as the engine's effect table has it (CategoryChangeMoves):
+     * a category, '#income', or '#uncat' (cash spending with none); null for a row with no budget effect or not in a past month.
+     * A transfer's leg carries it only from cash to a loan or tracking account; a lone leg is the plain row it is.
+     */
+    const pastEffects = (t: Image): { month: string; byKey: Map<string, number> } | null => {
+      if (!t || t.date.slice(0, 7) >= FIXTURE_MONTH || t.isStartingBalance) return null;
+      const group = groupOf(t.accountId);
+      const transfer = !!t.transferAccountId && !isLone(t);
+      const carries = transfer ? carriesEffect(group, t.transferAccountId ? groupOf(t.transferAccountId) : undefined) : group === 'cash' || group === 'credit';
+      if (!carries) return null;
+      const keyOf = (categoryId: string | null, isIncome: boolean) => categoryId ?? (isIncome ? '#income' : group === 'credit' ? null : '#uncat');
+      const byKey = new Map<string, number>();
+      const pieces = t.splits.length ? t.splits.map((s) => [keyOf(s.categoryId, false), s.amountCents] as const) : [[keyOf(t.categoryId, t.isIncome), t.amountCents] as const];
+      for (const [key, cents] of pieces) if (key) byKey.set(key, (byKey.get(key) ?? 0) + cents);
+      return { month: t.date.slice(0, 7), byKey };
+    };
+    /**
+     * CategoryChangeMoves, row by row: a row whose only change in a past month is which categories (or income) its money sits
+     * on moves, per category, an allocation equal to the spending moved, taken from the old category and given to the new one.
+     */
+    const pastMovesOf = (before: Map<string, Image>, after: Map<string, Image>): { id: string; month: string; change: number }[] => {
+      const sums = new Map<string, { id: string; month: string; change: number }>();
+      const categorised = (m: Map<string, number>) => [...m].filter(([k]) => k !== '#uncat').reduce((s, [, c]) => s + c, 0);
+      for (const id of new Set([...before.keys(), ...after.keys()])) {
+        const b = pastEffects(before.get(id) ?? null), a = pastEffects(after.get(id) ?? null);
+        if (!b || !a || b.month !== a.month) continue;
+        if ((b.byKey.get('#uncat') ?? 0) !== (a.byKey.get('#uncat') ?? 0) || categorised(b.byKey) !== categorised(a.byKey)) continue;
+        for (const key of new Set([...b.byKey.keys(), ...a.byKey.keys()])) {
+          if (key.startsWith('#')) continue;
+          const change = (b.byKey.get(key) ?? 0) - (a.byKey.get(key) ?? 0);
+          const at = `${b.month}|${key}`;
+          if (change) sums.set(at, { id: key, month: b.month, change: (sums.get(at)?.change ?? 0) + change });
+        }
+      }
+      return [...sums.values()].filter((m) => m.change)
+        .sort((x, y) => x.month.localeCompare(y.month) || x.id.localeCompare(y.id));
+    };
+    /** The preview's answer (AllocationMovesView): per month, oldest first, taken before given, then by name. */
+    const movesView = (moves: { id: string; month: string; change: number }[]): AllocationMoves => ({
+      months: [...new Set(moves.map((m) => m.month))].map((month) => ({
+        month,
+        changes: moves.filter((m) => m.month === month).map((m) => ({ categoryId: m.id, name: leafById(m.id)?.name ?? '', changeCents: m.change }))
+          .sort((x, y) => Number(x.changeCents > 0) - Number(y.changeCents > 0) || x.name.localeCompare(y.name, 'en', { sensitivity: 'base' })),
+      })),
+    });
+    /**
+     * With moveAllocations (SPEC 4.4): runs the write, then moves past months' allocations by what it changed, writes the moves
+     * list and leaves them for recordRegister's one step. Without, the write alone.
+     */
+    const withMoves = <T,>(move: boolean, work: () => T): T => {
+      if (!move) return work();
+      const before = new Map<string, Image>(txns.map((t) => [t.id, clone(t)]));
+      const result = work();
+      const after = new Map<string, Image>(txns.map((t) => [t.id, clone(t)]));
+      const changes = pastMovesOf(before, after).map((m) => ({ id: m.id, month: m.month, before: pastAllocIn(m.id, m.month), after: pastAllocIn(m.id, m.month) + m.change }));
+      for (const c of changes) writePastAlloc(c.id, c.month, c.after);
+      // The moves list names the one category on the other side in that month, when there is exactly one (AllocationLog).
+      const at = fixtureNow().toISOString();
+      for (const c of changes) {
+        const others = [...new Set(changes.filter((o) => o.month === c.month && o.id !== c.id && Math.sign(o.after - o.before) !== Math.sign(c.after - c.before)).map((o) => o.id))];
+        moveLog.push({ id: newId('mv'), month: c.month, categoryId: c.id, at, kind: 'movedWithSpending', before: c.before, after: c.after, other: others.length === 1 ? others[0] ?? null : null });
+      }
+      stepAllocations = changes;
+      return result;
+    };
+    /**
+     * The previews (SPEC 4.4): the write's own work, then everything it changed put back (rows, payees, the step
+     * it recorded, the moves list), answering what it would move, or the write's own refusal.
+     */
+    const previewMoves = (write: () => unknown): AllocationMoves => {
+      const keptTxns = txns.map(clone), keptPayees = clone(payees), keptSteps = new Set(steps.keys()), keptLog = moveLog.length;
+      const before = new Map<string, Image>(txns.map((t) => [t.id, clone(t)]));
+      try {
+        write();
+        return movesView(pastMovesOf(before, new Map<string, Image>(txns.map((t) => [t.id, clone(t)]))));
+      } finally {
+        txns = keptTxns; payees = keptPayees; moveLog.length = keptLog;
+        for (const id of [...steps.keys()]) if (!keptSteps.has(id)) steps.delete(id);
+      }
     };
     /**
      * The moves list (SPEC 4.6, "Changes this month"), as the server keeps it: one row per allocation a write changed, in the
@@ -1843,7 +1944,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     const stepView = (id: string, s: RegisterStep | AllocationStep): UndoResult => ({
       id, kind: s.kind, isUndone: s.isUndone,
       transactionIds: s.kind === 'register' ? [...(s.isUndone ? s.before : s.after)].filter(([, t]) => t).map(([txId]) => txId) : [],
-      months: s.kind === 'allocation' ? [s.month] : [],
+      months: s.kind === 'allocation' ? [s.month] : [...new Set(s.allocations.map((c) => c.month))].sort(),
     });
     const UNDO_GONE = 'This can no longer be undone.';
     const doneWord = (d: 'undo' | 'redo') => (d === 'undo' ? 'undone' : 'redone');
@@ -1889,6 +1990,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           const a = seedAccount(r.accountId);
           if (a.lastReconciledAt !== (toUndone ? r.after : r.before)) throw undoStale(d, `${a.name} has been reconciled again since, so this cannot be ${doneWord(d)}.`);
         }
+        for (const c of s.allocations) if (pastAllocIn(c.id, c.month) !== (toUndone ? c.after : c.before)) throw undoStale(d);
         for (const image of [...s.before.values(), ...s.after.values()]) {
           if (!image) continue;
           const a = accounts.find((x) => x.id === image.accountId);
@@ -1902,6 +2004,9 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           else txns.push(clone(image));
         }
         for (const r of s.rec) seedAccount(r.accountId).lastReconciledAt = toUndone ? r.before : r.after;
+        for (const c of s.allocations) writePastAlloc(c.id, c.month, toUndone ? c.before : c.after);
+        logMoves('', s.allocations.map((c) => (toUndone ? { id: c.id, before: c.after, after: c.before, month: c.month } : { id: c.id, before: c.before, after: c.after, month: c.month })),
+          () => ({ kind: toUndone ? 'undone' : 'redone', other: null }));
         const [addT, removeT] = toUndone ? [s.tombstones.removed, s.tombstones.added] : [s.tombstones.added, s.tombstones.removed];
         for (const x of removeT) tombstones.delete(x);
         for (const x of addT) tombstones.add(x);
@@ -2103,6 +2208,188 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       bill.isActive = active;
       if (active) startNoEarlierThanToday(bill);
       settleRepayment(bill);
+    };
+
+    /** PATCH /transactions/{id}, the endpoint's own work: the previews (SPEC 4.4) run it too. */
+    const updateNow = (id: string, body: UpdateTransactionRequest): Transaction & { undoStepId: string | null; approvedNow: boolean | null } => {
+        // As the server's PATCH answer: true when approveIfReady approved the row, false when it was sent and did not, null otherwise.
+        let approvedNow: boolean | null = null;
+        const { result, undoStepId } = recordRegister(() => withMoves((body as EditTransactionRequest).moveAllocations === true, (): Transaction => {
+        const t = findTx(id);
+        // As TransactionWriter.UpdateAsync: unlock is read first, on its own, before any other field is looked at. A key
+        // left undefined is not sent (JSON drops it), so it is dropped here too before anything reads the body.
+        if ('unlock' in body && (body as { unlock?: unknown }).unlock === undefined) delete (body as { unlock?: unknown }).unlock;
+        if ('unlock' in body) {
+          if ((body as { unlock?: unknown }).unlock !== true) throw new ApiError(400, 'unlock can only be true.');
+          // The fields a request sends: a key left undefined is not sent (JSON drops it).
+          if (Object.values(body).filter((v) => v !== undefined).length > 1) throw new ApiError(400, 'Send unlock on its own: unlock first, then make the change.');
+        }
+        if ('approveIfReady' in body && body.approveIfReady && ('state' in body || 'cleared' in body)) {
+          throw new ApiError(400, 'Send approveIfReady without cleared or state: it decides the state itself.');
+        }
+        if ('unlock' in body) {
+          if (t.state === 'reconciled') t.state = 'cleared';
+        } else if (t.state === 'reconciled' && !onlyBudgetEffect(t, body)) {
+          // As ReconciledLock: a reconciled row takes a change to its category, income or its lines' categories only.
+          throw new ApiError(409, 'This transaction is reconciled. Unlock it before changing it.');
+        } else if ('state' in body) {
+          // The state asked for is judged with the stored other leg, as for any other edit, by the shape rule on the stored
+          // row (TransactionShape), never by the flag: a plain tracking row needs a category to clear.
+          // A tick is a hand write: a loan payment takes its payment category first (TransactionWriter.EditAsync). The fixture
+          // gives it before the check, which then judges it; nothing else the check refuses can stop a loan payment.
+          giveLoanPaymentCategory(t);
+          refuseUncategorised(t, body.state, t.transferAccountId ? otherLeg(t) : undefined, storedShapeHasCategory(t));
+          t.state = body.state;
+          if (body.state !== 'uncleared') t.needsApproval = false;
+        } else {
+          // What the row would be, worked out as the server's PATCH does (TransactionWriter.EditAsync), checked before
+          // anything changes. A stored transfer's category or income may sit on either leg, as the server drafts it.
+          const pair = t.transferAccountId ? otherLeg(t) : undefined;
+          // As TransactionWriter.EditAsync (owner, 5 December 2026): unless the body names the transfer itself, a lone leg stays lone,
+          // judged as the ordinary row it is; a category, income or splits are simply its own.
+          const lone = isLone(t), named = body.transferAccountId !== undefined;
+          const keepsLone = lone && !named;
+          const transferAccountId = named ? body.transferAccountId ?? null : lone ? null : t.transferAccountId;
+          let categoryId = body.categoryId !== undefined ? body.categoryId : t.categoryId ?? pair?.categoryId ?? null;
+          let isIncome = t.isIncome || (pair?.isIncome ?? false);
+          if (body.categoryId && body.isIncome === undefined) isIncome = false;
+          if (body.isIncome !== undefined) { isIncome = body.isIncome; if (isIncome && body.categoryId === undefined) categoryId = null; }
+          const to = transferTarget(t.accountId, transferAccountId, lone ? null : t.transferAccountId);
+          // As TransactionWriter.EditAsync: any hand write to a loan payment gives it the loan's payment category, unless the
+          // body names a category or income itself (which the check then judges).
+          const rule = body.categoryId === undefined && body.isIncome !== true ? loanPaymentOnWrite(t.accountId, to?.id, t) : null;
+          if (rule?.gives) { categoryId = rule.payment; isIncome = false; }
+          const splits = body.splits ?? t.splits;
+          checkSplits({ accountId: t.accountId, transferAccountId, amountCents: body.amountCents ?? t.amountCents, categoryId, isIncome, splits });
+          checkCategoryAndIncome(t.accountId, to, categoryId, isIncome, t);
+          // A hand edit never leaves a cleared row without a category, unless it is a system row or a plain row on a
+          // loan (TransactionShape).
+          const hasCategory = shapeHasCategory(t.accountId, to, categoryId, isIncome, splits.length);
+          const keptLeg = to && pair && pair.accountId === to.id ? pair : undefined;
+          // The state the edit asks for (cleared), and Save on a row waiting for approval clearing it when the edited row may
+          // then be cleared (TransactionWriter.EditAsync: MayClearAsync), both before the check, which judges that state.
+          const cleared = (body as { cleared?: boolean }).cleared;
+          let state: TransactionState = cleared === undefined ? t.state : cleared ? 'cleared' : 'uncleared';
+          if ('approveIfReady' in body && body.approveIfReady) {
+            approvedNow = false;
+            if (t.needsApproval && state === 'uncleared' && (hasCategory || t.isStartingBalance || t.isBalancing)) { state = 'cleared'; approvedNow = true; }
+          }
+          refuseUncategorised(t, state, keptLeg, hasCategory);
+          // The other leg stays only while the transfer stays with the same account; a leg that goes is deleted as a
+          // person's delete (with its tombstone). A reconciled leg refuses being removed, and refuses any change to its
+          // date, amount, category or income (ApplyOtherLegAsync).
+          const keep = to && pair && pair.accountId === to.id ? pair : undefined;
+          const rowCarries = to ? carriesEffect(groupOf(t.accountId), to.group) : true;
+          const newAmount = body.amountCents ?? t.amountCents;
+          // A reconciled kept leg takes a change to the transfer's category or income only.
+          const legLocked = keep && (keep.date !== (body.date ?? t.date) || keep.amountCents !== -newAmount);
+          if ((pair && !keep && pair.state === 'reconciled') || (legLocked && keep.state === 'reconciled')) {
+            throw new ApiError(409, 'The other side of this transfer is reconciled. Unlock it before changing the transfer.');
+          }
+          if (pair && !keep) {
+            for (const [importId, txId] of imported) if (txId === pair.id) { tombstones.add(`${pair.accountId}|${importId}`); imported.delete(importId); }
+            txns = txns.filter((x) => x !== pair);
+          }
+          if (body.date !== undefined) t.date = body.date;
+          if (body.amountCents !== undefined) t.amountCents = body.amountCents;
+          if (body.memo !== undefined) t.memo = body.memo;
+          t.state = state;
+          if (state !== 'uncleared') t.needsApproval = false;
+          t.categoryId = categoryId;
+          t.isIncome = isIncome;
+          t.transferAccountId = keepsLone ? t.transferAccountId : to?.id ?? null;
+          t.lone = keepsLone;
+          // A transfer has no payee; nor does a lone leg kept lone, whose Payee text is ignored as a transfer's is.
+          const payeeName = keepsLone ? undefined : to ? null : body.payeeName;
+          if (to) {
+            // A transfer has no payee. Its category or income sits on the leg that carries the budget effect: this row
+            // unless it is the non-cash side of a cash transfer with a loan or tracking account.
+            const leg = keep ?? { ...blankTx(to.id, t.date, -t.amountCents), state: 'uncleared' as const };
+            if (!keep) txns.push(leg);
+            leg.transferAccountId = t.accountId;
+            leg.date = t.date;
+            leg.amountCents = -t.amountCents;
+            leg.categoryId = rowCarries ? null : categoryId;
+            leg.isIncome = !rowCarries && isIncome;
+            leg.payeeId = null; leg.payeeName = null;
+            if (!rowCarries) { t.categoryId = null; t.isIncome = false; }
+          }
+          if (payeeName !== undefined) {
+            if (payeeName) { const p = rememberPayee(payeeName, t.categoryId); t.payeeId = p.id; t.payeeName = p.name; } else { t.payeeId = null; t.payeeName = null; }
+          } else if (t.payeeName && t.categoryId) rememberPayee(t.payeeName, t.categoryId);
+          if (body.splits !== undefined) {
+            t.splits = body.splits.map((s) => ({ id: newId('s'), categoryId: s.categoryId, categoryName: null, amountCents: s.amountCents, memo: s.memo ?? '' }));
+            if (t.splits.length) t.categoryId = null;
+          }
+        }
+        return withRunning(t);
+        }));
+        return { ...result, undoStepId, approvedNow };
+    };
+    /** POST /transactions/bulk, the endpoint's own work: the bulk preview (SPEC 4.4) runs it too. */
+    const bulkNow = (body: BulkRequest): BulkResult => {
+        // The rows by ids, or for setCategory by a filter (SPEC 4.4): checked in the server's order, with its codes and words.
+        const named = body as { ids?: string[]; filter?: BulkFilter; expectedCount?: number; fingerprint?: string; action: string; categoryId?: string; isIncome?: boolean };
+        if (named.ids && named.filter) throw new ApiError(400, 'Send ids or filter, not both.');
+        if (!named.ids && !named.filter) throw new ApiError(400, 'ids is required, or for setCategory a filter.');
+        if (named.filter && named.action !== 'setCategory') {
+          throw new ApiError(400, 'Only setCategory can act on everything a filter matches. Tick the rows instead.', null, 'bulk_filter_action');
+        }
+        if (named.filter && named.expectedCount === undefined) throw new ApiError(400, 'expectedCount is required with filter: the number of transactions the list showed.');
+        if (named.filter && !named.fingerprint) throw new ApiError(400, 'fingerprint is required with filter: the fingerprint of the list shown.');
+        // To Unallocated (SPEC 4.4): isIncome in place of a category, never both (TransactionWriter.BulkAsync's words).
+        const toIncome = named.action === 'setCategory' && named.isIncome === true;
+        if (toIncome && named.categoryId) throw new ApiError(400, 'Income goes to Unallocated, so it takes no category.');
+        if (named.action === 'setCategory' && !toIncome && !named.categoryId) throw new ApiError(400, 'setCategory needs a categoryId, or isIncome: true for Unallocated.');
+        if (body.moveAllocations === true && named.action !== 'setCategory') throw new ApiError(400, 'Only setCategory moves allocations with it.');
+        const ids = named.filter ? matchingNow(named.filter, named.expectedCount ?? 0, named.fingerprint ?? '') : (named.ids ?? []);
+        const { result, undoStepId } = recordRegister(() => withMoves(body.moveAllocations === true, (): Omit<BulkResult, 'undoStepId'> => {
+        let changed = 0, skippedReconciled = 0, skippedNoCategory = 0, unchanged = 0, skippedTransfers = 0, skippedSplits = 0, skippedStartingBalances = 0, skippedNoIncome = 0;
+        const remove = new Set<string>();
+        const deletedIds: string[] = [];
+        for (const id of ids) {
+          const t = txns.find((x) => x.id === id);
+          if (!t) continue;
+          // setCategory reaches a reconciled row: it changes only the category (ReconciledLock).
+          if (t.state === 'reconciled' && body.action !== 'setCategory') { skippedReconciled++; continue; }
+          switch (body.action) {
+            case 'clear':
+              // As the server: a row with nothing to do first, then the shape rule on the stored row (review of 3 December 2026).
+              if (t.state === 'cleared' && !t.needsApproval) continue;
+              // A tick is a hand write: a loan payment takes its payment category first (TransactionWriter.BulkAsync).
+              giveLoanPaymentCategory(t);
+              if (!storedShapeHasCategory(t) && !t.isStartingBalance && !t.isBalancing) { skippedNoCategory++; continue; }
+              t.state = 'cleared'; t.needsApproval = false; break;
+            case 'unclear': if (t.state === 'uncleared') continue; giveLoanPaymentCategory(t); t.state = 'uncleared'; break;
+            case 'setCategory':
+              // As TransactionRules.SkipForBulkCategory, through the client's copy of it.
+              { const skip = bulkCategorySkip({ ...t, loneLeg: isLone(t) });
+                if (skip === 'transfer') { skippedTransfers++; continue; }
+                if (skip === 'startingBalance') { skippedStartingBalances++; continue; }
+                if (skip === 'split') { skippedSplits++; continue; } }
+              if (toIncome) {
+                if (t.isIncome && !t.categoryId) { unchanged++; continue; }
+                // As TransactionShape.AcceptsIncome: only a cash account receives income.
+                if (!takesBulkIncome({ ...t, loneLeg: isLone(t) }, seedAccount(t.accountId).group)) { skippedNoIncome++; continue; }
+                t.categoryId = null; t.isIncome = true; break;
+              }
+              if (t.categoryId === body.categoryId) { unchanged++; continue; }
+              t.categoryId = body.categoryId ?? null; t.isIncome = false; break;
+            case 'delete': {
+              // As TransactionWriter.BulkAsync: a whole transfer's other leg goes with it, and one whose other leg is reconciled is skipped.
+              const pair = t.transferAccountId ? otherLeg(t) : undefined;
+              if (pair?.state === 'reconciled') { skippedReconciled++; continue; }
+              remove.add(id); deletedIds.push(id);
+              if (pair) remove.add(pair.id);
+              break;
+            }
+          }
+          changed++;
+        }
+        txns = txns.filter((x) => !remove.has(x.id));
+        return { changed, skippedReconciled, skippedNoCategory, deletedIds, unchanged, skippedTransfers, skippedSplits, skippedStartingBalances, skippedNoIncome };
+        }));
+        return { ...result, undoStepId: result.changed ? undoStepId : null };
     };
 
     return {
@@ -2500,121 +2787,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         });
         return { ...result, undoStepId };
       }),
-      updateTransaction: (id, body) => requireSignIn(() => {
-        // As the server's PATCH answer: true when approveIfReady approved the row, false when it was sent and did not, null otherwise.
-        let approvedNow: boolean | null = null;
-        const { result, undoStepId } = recordRegister((): Transaction => {
-        const t = findTx(id);
-        // As TransactionWriter.UpdateAsync: unlock is read first, on its own, before any other field is looked at. A key
-        // left undefined is not sent (JSON drops it), so it is dropped here too before anything reads the body.
-        if ('unlock' in body && (body as { unlock?: unknown }).unlock === undefined) delete (body as { unlock?: unknown }).unlock;
-        if ('unlock' in body) {
-          if ((body as { unlock?: unknown }).unlock !== true) throw new ApiError(400, 'unlock can only be true.');
-          // The fields a request sends: a key left undefined is not sent (JSON drops it).
-          if (Object.values(body).filter((v) => v !== undefined).length > 1) throw new ApiError(400, 'Send unlock on its own: unlock first, then make the change.');
-        }
-        if ('approveIfReady' in body && body.approveIfReady && ('state' in body || 'cleared' in body)) {
-          throw new ApiError(400, 'Send approveIfReady without cleared or state: it decides the state itself.');
-        }
-        if ('unlock' in body) {
-          if (t.state === 'reconciled') t.state = 'cleared';
-        } else if (t.state === 'reconciled' && !onlyBudgetEffect(t, body)) {
-          // As ReconciledLock: a reconciled row takes a change to its category, income or its lines' categories only.
-          throw new ApiError(409, 'This transaction is reconciled. Unlock it before changing it.');
-        } else if ('state' in body) {
-          // The state asked for is judged with the stored other leg, as for any other edit, by the shape rule on the stored
-          // row (TransactionShape), never by the flag: a plain tracking row needs a category to clear.
-          // A tick is a hand write: a loan payment takes its payment category first (TransactionWriter.EditAsync). The fixture
-          // gives it before the check, which then judges it; nothing else the check refuses can stop a loan payment.
-          giveLoanPaymentCategory(t);
-          refuseUncategorised(t, body.state, t.transferAccountId ? otherLeg(t) : undefined, storedShapeHasCategory(t));
-          t.state = body.state;
-          if (body.state !== 'uncleared') t.needsApproval = false;
-        } else {
-          // What the row would be, worked out as the server's PATCH does (TransactionWriter.EditAsync), checked before
-          // anything changes. A stored transfer's category or income may sit on either leg, as the server drafts it.
-          const pair = t.transferAccountId ? otherLeg(t) : undefined;
-          // As TransactionWriter.EditAsync (owner, 5 December 2026): unless the body names the transfer itself, a lone leg stays lone,
-          // judged as the ordinary row it is; a category, income or splits are simply its own.
-          const lone = isLone(t), named = body.transferAccountId !== undefined;
-          const keepsLone = lone && !named;
-          const transferAccountId = named ? body.transferAccountId ?? null : lone ? null : t.transferAccountId;
-          let categoryId = body.categoryId !== undefined ? body.categoryId : t.categoryId ?? pair?.categoryId ?? null;
-          let isIncome = t.isIncome || (pair?.isIncome ?? false);
-          if (body.categoryId && body.isIncome === undefined) isIncome = false;
-          if (body.isIncome !== undefined) { isIncome = body.isIncome; if (isIncome && body.categoryId === undefined) categoryId = null; }
-          const to = transferTarget(t.accountId, transferAccountId, lone ? null : t.transferAccountId);
-          // As TransactionWriter.EditAsync: any hand write to a loan payment gives it the loan's payment category, unless the
-          // body names a category or income itself (which the check then judges).
-          const rule = body.categoryId === undefined && body.isIncome !== true ? loanPaymentOnWrite(t.accountId, to?.id, t) : null;
-          if (rule?.gives) { categoryId = rule.payment; isIncome = false; }
-          const splits = body.splits ?? t.splits;
-          checkSplits({ accountId: t.accountId, transferAccountId, amountCents: body.amountCents ?? t.amountCents, categoryId, isIncome, splits });
-          checkCategoryAndIncome(t.accountId, to, categoryId, isIncome, t);
-          // A hand edit never leaves a cleared row without a category, unless it is a system row or a plain row on a
-          // loan (TransactionShape).
-          const hasCategory = shapeHasCategory(t.accountId, to, categoryId, isIncome, splits.length);
-          const keptLeg = to && pair && pair.accountId === to.id ? pair : undefined;
-          // The state the edit asks for (cleared), and Save on a row waiting for approval clearing it when the edited row may
-          // then be cleared (TransactionWriter.EditAsync: MayClearAsync), both before the check, which judges that state.
-          const cleared = (body as { cleared?: boolean }).cleared;
-          let state: TransactionState = cleared === undefined ? t.state : cleared ? 'cleared' : 'uncleared';
-          if ('approveIfReady' in body && body.approveIfReady) {
-            approvedNow = false;
-            if (t.needsApproval && state === 'uncleared' && (hasCategory || t.isStartingBalance || t.isBalancing)) { state = 'cleared'; approvedNow = true; }
-          }
-          refuseUncategorised(t, state, keptLeg, hasCategory);
-          // The other leg stays only while the transfer stays with the same account; a leg that goes is deleted as a
-          // person's delete (with its tombstone). A reconciled leg refuses being removed, and refuses any change to its
-          // date, amount, category or income (ApplyOtherLegAsync).
-          const keep = to && pair && pair.accountId === to.id ? pair : undefined;
-          const rowCarries = to ? carriesEffect(groupOf(t.accountId), to.group) : true;
-          const newAmount = body.amountCents ?? t.amountCents;
-          // A reconciled kept leg takes a change to the transfer's category or income only.
-          const legLocked = keep && (keep.date !== (body.date ?? t.date) || keep.amountCents !== -newAmount);
-          if ((pair && !keep && pair.state === 'reconciled') || (legLocked && keep.state === 'reconciled')) {
-            throw new ApiError(409, 'The other side of this transfer is reconciled. Unlock it before changing the transfer.');
-          }
-          if (pair && !keep) {
-            for (const [importId, txId] of imported) if (txId === pair.id) { tombstones.add(`${pair.accountId}|${importId}`); imported.delete(importId); }
-            txns = txns.filter((x) => x !== pair);
-          }
-          if (body.date !== undefined) t.date = body.date;
-          if (body.amountCents !== undefined) t.amountCents = body.amountCents;
-          if (body.memo !== undefined) t.memo = body.memo;
-          t.state = state;
-          if (state !== 'uncleared') t.needsApproval = false;
-          t.categoryId = categoryId;
-          t.isIncome = isIncome;
-          t.transferAccountId = keepsLone ? t.transferAccountId : to?.id ?? null;
-          t.lone = keepsLone;
-          // A transfer has no payee; nor does a lone leg kept lone, whose Payee text is ignored as a transfer's is.
-          const payeeName = keepsLone ? undefined : to ? null : body.payeeName;
-          if (to) {
-            // A transfer has no payee. Its category or income sits on the leg that carries the budget effect: this row
-            // unless it is the non-cash side of a cash transfer with a loan or tracking account.
-            const leg = keep ?? { ...blankTx(to.id, t.date, -t.amountCents), state: 'uncleared' as const };
-            if (!keep) txns.push(leg);
-            leg.transferAccountId = t.accountId;
-            leg.date = t.date;
-            leg.amountCents = -t.amountCents;
-            leg.categoryId = rowCarries ? null : categoryId;
-            leg.isIncome = !rowCarries && isIncome;
-            leg.payeeId = null; leg.payeeName = null;
-            if (!rowCarries) { t.categoryId = null; t.isIncome = false; }
-          }
-          if (payeeName !== undefined) {
-            if (payeeName) { const p = rememberPayee(payeeName, t.categoryId); t.payeeId = p.id; t.payeeName = p.name; } else { t.payeeId = null; t.payeeName = null; }
-          } else if (t.payeeName && t.categoryId) rememberPayee(t.payeeName, t.categoryId);
-          if (body.splits !== undefined) {
-            t.splits = body.splits.map((s) => ({ id: newId('s'), categoryId: s.categoryId, categoryName: null, amountCents: s.amountCents, memo: s.memo ?? '' }));
-            if (t.splits.length) t.categoryId = null;
-          }
-        }
-        return withRunning(t);
-        });
-        return { ...result, undoStepId, approvedNow };
-      }),
+      updateTransaction: (id, body) => requireSignIn(() => updateNow(id, body)),
       deleteTransaction: (id) => requireSignIn(() => {
         const t = findTx(id);
         if (t.state === 'reconciled') throw new ApiError(409, 'This transaction is reconciled. Unlock it before deleting it.');
@@ -2629,68 +2802,11 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           txns = txns.filter((x) => x.id !== id && x !== pair);
         }).undoStepId;
       }).then((undoStepId) => ({ undoStepId })),
-      bulkTransactions: (body) => requireSignIn(() => {
-        // The rows by ids, or for setCategory by a filter (SPEC 4.4): checked in the server's order, with its codes and words.
-        const named = body as { ids?: string[]; filter?: BulkFilter; expectedCount?: number; fingerprint?: string; action: string; categoryId?: string; isIncome?: boolean };
-        if (named.ids && named.filter) throw new ApiError(400, 'Send ids or filter, not both.');
-        if (!named.ids && !named.filter) throw new ApiError(400, 'ids is required, or for setCategory a filter.');
-        if (named.filter && named.action !== 'setCategory') {
-          throw new ApiError(400, 'Only setCategory can act on everything a filter matches. Tick the rows instead.', null, 'bulk_filter_action');
-        }
-        if (named.filter && named.expectedCount === undefined) throw new ApiError(400, 'expectedCount is required with filter: the number of transactions the list showed.');
-        if (named.filter && !named.fingerprint) throw new ApiError(400, 'fingerprint is required with filter: the fingerprint of the list shown.');
-        // To Unallocated (SPEC 4.4): isIncome in place of a category, never both (TransactionWriter.BulkAsync's words).
-        const toIncome = named.action === 'setCategory' && named.isIncome === true;
-        if (toIncome && named.categoryId) throw new ApiError(400, 'Income goes to Unallocated, so it takes no category.');
-        if (named.action === 'setCategory' && !toIncome && !named.categoryId) throw new ApiError(400, 'setCategory needs a categoryId, or isIncome: true for Unallocated.');
-        const ids = named.filter ? matchingNow(named.filter, named.expectedCount ?? 0, named.fingerprint ?? '') : (named.ids ?? []);
-        const { result, undoStepId } = recordRegister((): Omit<BulkResult, 'undoStepId'> => {
-        let changed = 0, skippedReconciled = 0, skippedNoCategory = 0, unchanged = 0, skippedTransfers = 0, skippedSplits = 0, skippedStartingBalances = 0, skippedNoIncome = 0;
-        const remove = new Set<string>();
-        const deletedIds: string[] = [];
-        for (const id of ids) {
-          const t = txns.find((x) => x.id === id);
-          if (!t) continue;
-          // setCategory reaches a reconciled row: it changes only the category (ReconciledLock).
-          if (t.state === 'reconciled' && body.action !== 'setCategory') { skippedReconciled++; continue; }
-          switch (body.action) {
-            case 'clear':
-              // As the server: a row with nothing to do first, then the shape rule on the stored row (review of 3 December 2026).
-              if (t.state === 'cleared' && !t.needsApproval) continue;
-              // A tick is a hand write: a loan payment takes its payment category first (TransactionWriter.BulkAsync).
-              giveLoanPaymentCategory(t);
-              if (!storedShapeHasCategory(t) && !t.isStartingBalance && !t.isBalancing) { skippedNoCategory++; continue; }
-              t.state = 'cleared'; t.needsApproval = false; break;
-            case 'unclear': if (t.state === 'uncleared') continue; giveLoanPaymentCategory(t); t.state = 'uncleared'; break;
-            case 'setCategory':
-              // As TransactionRules.SkipForBulkCategory, through the client's copy of it.
-              { const skip = bulkCategorySkip({ ...t, loneLeg: isLone(t) });
-                if (skip === 'transfer') { skippedTransfers++; continue; }
-                if (skip === 'startingBalance') { skippedStartingBalances++; continue; }
-                if (skip === 'split') { skippedSplits++; continue; } }
-              if (toIncome) {
-                if (t.isIncome && !t.categoryId) { unchanged++; continue; }
-                // As TransactionShape.AcceptsIncome: only a cash account receives income.
-                if (!takesBulkIncome({ ...t, loneLeg: isLone(t) }, seedAccount(t.accountId).group)) { skippedNoIncome++; continue; }
-                t.categoryId = null; t.isIncome = true; break;
-              }
-              if (t.categoryId === body.categoryId) { unchanged++; continue; }
-              t.categoryId = body.categoryId ?? null; t.isIncome = false; break;
-            case 'delete': {
-              // As TransactionWriter.BulkAsync: a whole transfer's other leg goes with it, and one whose other leg is reconciled is skipped.
-              const pair = t.transferAccountId ? otherLeg(t) : undefined;
-              if (pair?.state === 'reconciled') { skippedReconciled++; continue; }
-              remove.add(id); deletedIds.push(id);
-              if (pair) remove.add(pair.id);
-              break;
-            }
-          }
-          changed++;
-        }
-        txns = txns.filter((x) => !remove.has(x.id));
-        return { changed, skippedReconciled, skippedNoCategory, deletedIds, unchanged, skippedTransfers, skippedSplits, skippedStartingBalances, skippedNoIncome };
-        });
-        return { ...result, undoStepId: result.changed ? undoStepId : null };
+      bulkTransactions: (body) => requireSignIn(() => bulkNow(body)),
+      previewTransactionMoves: (id, body) => requireSignIn(() => previewMoves(() => updateNow(id, { ...body, moveAllocations: undefined }))),
+      previewBulkMoves: (body) => requireSignIn(() => {
+        if (body.action !== 'setCategory') throw new ApiError(400, 'Only setCategory moves allocations with it.');
+        return previewMoves(() => bulkNow({ ...body, moveAllocations: undefined }));
       }),
       undoStep: (id) => undoEndpoint(id, 'undo'),
       redoStep: (id) => undoEndpoint(id, 'redo'),

@@ -92,6 +92,19 @@ describe('Changes this month', () => {
     ]);
   });
 
+  it('says an allocation moved with spending, naming the category on the other side when there is one (SPEC 4.4)', async () => {
+    show('groceries');
+    await answer('groceries', [
+      change({ kind: 'movedWithSpending', otherCategoryId: 'eating', otherCategoryName: 'Eating out', deltaCents: -18_420 }),
+      change({ kind: 'movedWithSpending', deltaCents: -4_000 }),
+    ]);
+    expect(await screen.findByRole('list', { name: 'Changes this month' })).toBeTruthy();
+    expect(rows()).toEqual([
+      '3 DecMoved with spending, with Eating out−$184.20',
+      '3 DecMoved with spending−$40.00',
+    ]);
+  });
+
   it('says older changes are not shown, with their total, when the list holds more than it shows', async () => {
     show('groceries');
     await answer('groceries', [
