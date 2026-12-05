@@ -64,6 +64,8 @@ export function TransactionRow({ t, current, picked, accountName, accountGroup, 
   const paymentId = t.transferCategory?.fixed ? t.transferCategory.paymentCategoryId : null;
   const loanPayment = paymentId ? { value: paymentId, label: t.transferCategory?.paymentCategoryName ?? nameOf(paymentId) ?? '' } : null;
   const pickable = loanPayment ? [loanPayment] : categories;
+  // A reconciled lone leg keeps its transfer locked (owner, 5 December 2026): its answer is Edit's Unlock and edit, so no pick.
+  const picks = t.needsCategory && !(t.loneLeg && t.state === 'reconciled');
   const click = (e: MouseEvent) => onRowClick(clickedField(e, layout));
   const all = layout === 'all';
   const account = t.accountName ?? accountName(t.accountId) ?? '';
@@ -85,7 +87,7 @@ export function TransactionRow({ t, current, picked, accountName, accountGroup, 
           {payee}
         </td>
         <td title={titled(category)}>
-          {t.needsCategory ? (
+          {picks ? (
             <select className="catpick" aria-label={`Category for ${payee}`} value="" onClick={(e) => e.stopPropagation()} aria-disabled={inert || undefined}
               onChange={(e) => { if (inert) return; const o = pickable.find((c) => c.value === e.target.value); if (o) onCategory(o.value, o.label); }}>
               <option value="">Choose a category</option>

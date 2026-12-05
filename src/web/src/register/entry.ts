@@ -162,8 +162,9 @@ export const looksLikeTransfer = (text: string): boolean =>
   [L.payment, L.transfer].some((word) => lower(text.trim()).startsWith(lower(`${word}:`)));
 
 /** The Payee box's text for a stored transaction: its transfer's label, or its payee's (qualified if it must be). */
-export function payeeTextFor(options: PayeeOption[], t: Pick<TransactionBase, 'payeeName' | 'transferAccountId'>): string {
-  const found = t.transferAccountId
+export function payeeTextFor(options: PayeeOption[], t: Pick<TransactionBase, 'payeeName' | 'transferAccountId'> & { loneLeg?: boolean }): string {
+  // A lone leg opens as the ordinary row it is (owner, 5 December 2026): its own payee, or none.
+  const found = t.transferAccountId && !t.loneLeg
     ? options.find((o) => o.transfer?.accountId === t.transferAccountId)
     : options.find((o) => o.payee !== undefined && o.payee.name === t.payeeName);
   return found?.label ?? t.payeeName ?? '';
@@ -200,11 +201,18 @@ export function hiddenLineOptions(t: TransactionBase, options: EntryOption[], na
 export function hiddenRowOptions(t: TransactionBase, options: EntryOption[], nameOf: NameOf = () => undefined): EntryOption[] {
   const c = choiceOf(t);
   if (c.kind !== 'category' || options.some((o) => sameChoice(o.choice, c))) return [];
-  const name = nameOf(c.id) ?? (t.transferAccountId ? t.transferCategory?.categoryName : t.categoryName) ?? 'A hidden category';
+  const name = nameOf(c.id) ?? (t.transferAccountId && !t.loneLeg ? t.transferCategory?.categoryName : t.categoryName) ?? 'A hidden category';
   return [{ label: claimLabel(new Set(options.map((o) => lower(o.label))), `${name} (hidden)`, undefined, false), choice: c }];
 }
 
 export const transferLabel = (accountName: string): string => `${L.transfer}: ${accountName}`;
+
+/**
+ * The line beneath a lone leg's edit row (owner, 5 December 2026): what it is and what answers it. `answer` is the Payee box's
+ * answer for its account ("Transfer: Savings", "Payment: Credit card"), which makes the transfer whole.
+ */
+export const loneLegNote = (answer: string): string =>
+  `The other side of this transfer is missing, so it counts as an ordinary transaction. Choose a category for it, or choose ${answer} in Payee to make the transfer whole.`;
 export const paymentLabel = (accountName: string): string => `${L.payment}: ${accountName}`;
 
 type StoredPayment = Pick<TransactionBase, 'transferAccountId' | 'transferCategory'>;
@@ -485,8 +493,9 @@ export function createBody(accountId: string, e: Entry): CreateTransactionReques
  */
 const choiceOf = (t: TransactionBase): Choice => {
   if (t.splits.length) return { kind: 'split' };
-  const effect = t.transferAccountId ? t.transferCategory : t;
-  if (!effect || (t.transferAccountId && t.transferCategory?.fixed)) return { kind: 'none' };
+  const whole = !!t.transferAccountId && !t.loneLeg;
+  const effect = whole ? t.transferCategory : t;
+  if (!effect || (whole && t.transferCategory?.fixed)) return { kind: 'none' };
   return effect.categoryId ? { kind: 'category', id: effect.categoryId } : effect.isIncome ? { kind: 'income' } : { kind: 'none' };
 };
 
@@ -518,9 +527,12 @@ export function editBody(t: TransactionBase, e: Entry): EditTransactionRequest {
   if (e.memo !== t.memo) body.memo = e.memo;
   if (!e.transfer && (e.payeeName ?? '') !== (t.payeeName ?? '')) body.payeeName = e.payeeName;
   const before = choiceOf(t);
-  const wasTransfer = t.transferAccountId !== null;
+  // A lone leg is the ordinary row it is (owner, 5 December 2026): naming its account again makes the transfer whole, so it is
+  // sent even though it is the account the row names; anything else saves it as an ordinary row.
+  const wasTransfer = t.transferAccountId !== null && !t.loneLeg;
   const to = e.transfer?.accountId ?? null;
-  if (to !== t.transferAccountId) body.transferAccountId = to;
+  const transferChanged = to !== t.transferAccountId || (t.loneLeg && to !== null);
+  if (transferChanged) body.transferAccountId = to;
   if (e.choice.kind === 'split') {
     if (before.kind === 'split' && body.amountCents === undefined && (e.keepLines || sameLines(t, e.lines))) return body;
     body.splits = splitRequests(e.lines);
@@ -531,8 +543,8 @@ export function editBody(t: TransactionBase, e: Entry): EditTransactionRequest {
   if (before.kind === 'split') body.splits = [];
   if (e.transfer && !e.transfer.carriesEffect) {
     // A transfer with no budget effect takes no category or income: clear what the row had when it becomes one.
-    if (to !== t.transferAccountId && (before.kind === 'category' || wasTransfer)) body.categoryId = null;
-    if (to !== t.transferAccountId && (before.kind === 'income' || wasTransfer)) body.isIncome = false;
+    if (transferChanged && (before.kind === 'category' || wasTransfer)) body.categoryId = null;
+    if (transferChanged && (before.kind === 'income' || wasTransfer)) body.isIncome = false;
     return body;
   }
   if (e.choice.kind === 'none') {

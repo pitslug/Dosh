@@ -43,6 +43,8 @@ export const L = {
   runningTotal: 'Running total',
   reconcile: 'Reconcile',
   transfer: 'Transfer',
+  /** A lone transfer leg's Payee words (owner, 5 December 2026): "Transfer to Savings (other side missing)". */
+  otherSideMissing: (words: string) => `${words} (other side missing)`,
   /** Money between cash and a card or a loan (owner, 1 December 2026). */
   payment: 'Payment',
   split: 'Split',
