@@ -12,6 +12,7 @@ import type {
 import { fixtureYnabImport } from './ynabImport';
 import { datesFrom, isOccurrence, needEndpoints } from './needs';
 import { bulkCategorySkip, orderRegister, takesBulkCategory, takesBulkIncome } from '../../register/logic';
+import { plainRowTakesNoCategory } from '../../register/entry';
 import { addDays, countWeekday, parseIso, shortDate, startOfWeek, toIso } from '../../dates';
 import { formatMoney } from '../../money';
 import {
@@ -631,15 +632,16 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     };
     // Like the server's TransactionRules (SPEC 3): a transfer needs a category only between cash and a loan or tracking
     // account, and then either leg's category or income will do. Nothing on a tracking account needs one, and nor does
-    // a plain row on a loan (TakesNoCategory: it has no budget effect).
+    // a plain row the server's PlainRowTakesNoCategory exempts (a plain row on a loan: it has no budget effect).
     const groupOf = (id: string) => accounts.find((a) => a.id === id)?.group;
     const carriesEffect = (leg: string | undefined, other: string | undefined) => leg === 'cash' && (other === 'loan' || other === 'tracking');
     const otherLeg = (t: SeedTransaction) => txns.find((o) => o !== t && o.accountId === t.transferAccountId && o.transferAccountId === t.accountId
       && o.date === t.date && o.amountCents === -t.amountCents);
-    const plainLoanRow = (accountId: string, transferAccountId: string | null | undefined) => groupOf(accountId) === 'loan' && !transferAccountId;
+    /** TransactionRules.PlainRowTakesNoCategory through the client's one copy of it, for a plain row only. */
+    const plainRowTakesNone = (accountId: string, transferAccountId: string | null | undefined) => !transferAccountId && plainRowTakesNoCategory(groupOf(accountId));
     const needsCategory = (t: SeedTransaction): boolean => {
       const group = groupOf(t.accountId);
-      if (group === 'tracking' || plainLoanRow(t.accountId, t.transferAccountId) || t.isStartingBalance || t.isBalancing) return false;
+      if (group === 'tracking' || plainRowTakesNone(t.accountId, t.transferAccountId) || t.isStartingBalance || t.isBalancing) return false;
       if (t.transferAccountId) {
         const other = groupOf(t.transferAccountId);
         if (!carriesEffect(group, other) && !carriesEffect(other, group)) return false;
@@ -684,10 +686,10 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     const countsForAttention = (t: SeedTransaction): boolean => groupOf(t.accountId) !== 'tracking' && (t.needsApproval || countsToCategorise(t));
     /**
      * TransactionShape's "has a category" for a hand edit, for both the field edit and { state }: a category, income, a
-     * split, a transfer with no budget effect, or a plain row on a loan. A plain tracking row still needs one.
+     * split, a transfer with no budget effect, or a plain row PlainRowTakesNoCategory exempts. A plain tracking row still needs one.
      */
     const shapeHasCategory = (accountId: string, to: { id: string; group: string } | null, categoryId: string | null, isIncome: boolean, lines: number) =>
-      !!categoryId || isIncome || lines > 0 || (!!to && withoutEffect(groupOf(accountId), to.group)) || plainLoanRow(accountId, to?.id);
+      !!categoryId || isIncome || lines > 0 || (!!to && withoutEffect(groupOf(accountId), to.group)) || plainRowTakesNone(accountId, to?.id);
     /** The same for a stored row: a transfer leg counts the category or income its other leg carries. */
     const storedShapeHasCategory = (t: SeedTransaction) => {
       const pair = t.transferAccountId ? otherLeg(t) : undefined;
@@ -2304,9 +2306,9 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           });
           return withRunning(leg);
         }
-        // Everything needs a category (SPEC 3): income, a category, or a split whose lines each have one. A plain row on
-        // a loan takes none.
-        if (!plainLoanRow(body.accountId, null) && !body.categoryId && !body.isIncome && !(body.splits?.length && body.splits.every((x) => x.categoryId))) {
+        // Everything needs a category (SPEC 3): income, a category, or a split whose lines each have one. A plain row
+        // PlainRowTakesNoCategory exempts (on a loan) takes none.
+        if (!plainRowTakesNone(body.accountId, null) && !body.categoryId && !body.isIncome && !(body.splits?.length && body.splits.every((x) => x.categoryId))) {
           throw new ApiError(400, 'Choose a category for this transaction.');
         }
         const payee = body.payeeName ? rememberPayee(body.payeeName, body.categoryId ?? null) : null;

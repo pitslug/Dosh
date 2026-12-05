@@ -73,8 +73,9 @@ export const isPaymentPair = (a?: Account['group'], b?: Account['group']): boole
  * Whether the add or edit row on an account of this group may be saved with an empty Category box: only for a plain
  * row on a loan, which has no budget effect (SPEC 2.4). A transfer chosen in Payee follows its own rule in
  * `readEntry` (a transfer with cash asks for a category from either side), and a stored transfer is never made a
- * plain row by an emptied box: an emptied Payee box is refused. Mirrors the server's `TransactionRules.TakesNoCategory`
- * and `TransactionShape` only so the row does not refuse what the server accepts; the server remains the judge.
+ * plain row by an emptied box: an emptied Payee box is refused. The client's one copy of the server's
+ * `TransactionRules.PlainRowTakesNoCategory` (the fixtures use it too), kept only so the row does not refuse what the
+ * server accepts; the server remains the judge. Pinned to the server by `plainRowTakesNoCategory.cases.json`.
  */
 export const plainRowTakesNoCategory = (group?: Account['group']): boolean => group === 'loan';
 

@@ -52,17 +52,27 @@ public static class TransactionRules
     }
 
     /// <summary>
+    /// The one rule for "a plain row outside the budget takes no category" (owner, 1 December 2026): a plain row (not a
+    /// transfer) on a loan has no budget effect (SPEC 2.4), so it never needs a category, from any caller. A plain row on a
+    /// tracking account still does when it is written (the shape check asks for one); only the register's flag lets every
+    /// tracking row go (<see cref="TakesNoCategory"/>). The shape check, the importer's planner, the attention count's
+    /// narrowing and <see cref="TakesNoCategory"/> ask this; the web client's <c>plainRowTakesNoCategory</c> and the fixtures
+    /// mirror it from <c>src/web/src/register/plainRowTakesNoCategory.cases.json</c> (<c>PlainRowTakesNoCategoryTests</c>).
+    /// </summary>
+    public static bool PlainRowTakesNoCategory(AccountGroup group) => group == AccountGroup.Loan;
+
+    /// <summary>
     /// A row that never needs a category because its account is outside the budget (SPEC 2.4: a row on a loan or
     /// tracking account has no budget effect): anything on a tracking account, and a row on a loan that is not a
     /// transfer. A transfer between a loan and cash still needs one, on its cash leg (owner, 1 December 2026).
     /// </summary>
     public static bool TakesNoCategory(AccountGroup group, AccountGroup? otherGroup) =>
-        group == AccountGroup.Tracking || (group == AccountGroup.Loan && otherGroup is null);
+        group == AccountGroup.Tracking || (otherGroup is null && PlainRowTakesNoCategory(group));
 
     /// <summary>
     /// Whether a stored top-level row waits for a category (<see cref="StoredRowHasCategory"/>). Nothing on a
     /// tracking account does, since a tracking account has no budget, and nor does a plain row on a loan
-    /// (<see cref="TakesNoCategory"/>). This is the row's own flag (<c>needsCategory</c>): each leg of a transfer between
+    /// (<see cref="PlainRowTakesNoCategory"/>). This is the row's own flag (<c>needsCategory</c>): each leg of a transfer between
     /// cash and a loan with no category asks for one. What counts it is <see cref="CountsToCategorise"/>.
     /// </summary>
     public static bool NeedsCategory(StoredCategoryFacts f) => !TakesNoCategory(f.Group, f.OtherGroup) && !StoredRowHasCategory(f);

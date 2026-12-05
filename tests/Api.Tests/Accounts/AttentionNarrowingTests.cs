@@ -51,8 +51,18 @@ public class AttentionNarrowingTests
         var n = 0;
         string Id() => $"kind:{++n}";
 
-        // Plain rows on cash, card and loan: categorised or not, approved or waiting; income and splits, approved or waiting.
-        foreach (var account in new[] { cashA, cardC, loan })
+        // The groups come from the enum itself, so a group added later cannot escape the comparison.
+        var byGroup = new Dictionary<AccountGroup, (Guid First, Guid Second)>
+        {
+            [AccountGroup.Cash] = (cashA, cashB), [AccountGroup.Credit] = (cardC, cardD), [AccountGroup.Loan] = (loan, loan2), [AccountGroup.Tracking] = (tracking, tracking2),
+        };
+        var groups = Enum.GetValues<AccountGroup>();
+        Assert.Equal(groups.Order(), byGroup.Keys.Order());
+
+        // Plain rows on an account of every group but tracking (TransactionRules.PlainRowTakesNoCategory; ingest and imports
+        // never write a plain row on a tracking account, and the count never reads one): categorised or not, approved or
+        // waiting; income and splits, approved or waiting.
+        foreach (var account in groups.Where(g => g != AccountGroup.Tracking).Select(g => byGroup[g].First))
         {
             foreach (var waiting in new[] { false, true })
             {
@@ -73,12 +83,6 @@ public class AttentionNarrowingTests
         // Transfers between every allowed pairing of groups, both directions, with the far leg approved or waiting;
         // where the transfer carries a budget effect, with and without a category.
         // The pairings come from the transfer rule itself, so a pairing it starts to allow cannot escape the comparison.
-        var byGroup = new Dictionary<AccountGroup, (Guid First, Guid Second)>
-        {
-            [AccountGroup.Cash] = (cashA, cashB), [AccountGroup.Credit] = (cardC, cardD), [AccountGroup.Loan] = (loan, loan2), [AccountGroup.Tracking] = (tracking, tracking2),
-        };
-        var groups = Enum.GetValues<AccountGroup>();
-        Assert.Equal(groups.Order(), byGroup.Keys.Order());
         var pairs = new List<(Guid X, Guid Y, bool Effect)>();
         for (var i = 0; i < groups.Length; i++)
             for (var j = i; j < groups.Length; j++)

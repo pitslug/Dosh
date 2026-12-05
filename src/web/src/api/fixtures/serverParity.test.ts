@@ -314,3 +314,31 @@ describe('the fixtures judge an edit on the state it asks for', () => {
       .toMatchObject({ state: 'cleared', needsApproval: false, categoryId: 'gas' });
   });
 });
+
+// TransactionRules.PlainRowTakesNoCategory, from the table of cases PlainRowTakesNoCategoryTests checks against the server:
+// a plain row on an account of a group the table exempts is saved and cleared with no category; on any other it is refused
+// in the server's words, both when typed in and when a cleared row loses its category.
+describe('the fixtures let a plain row go without a category exactly where the server does', () => {
+  const plainRowFiles = import.meta.glob<string>('../../register/plainRowTakesNoCategory.cases.json', { query: '?raw', import: 'default', eager: true });
+  const plainRowCases: Record<string, boolean> = JSON.parse(Object.values(plainRowFiles)[0] ?? '').cases;
+  const accountOf: Record<string, string> = { cash: 'everyday', credit: 'card', loan: 'mortgage', tracking: 'super-a' };
+  it('covers every group in the table', () => {
+    expect(Object.keys(accountOf).sort()).toEqual(Object.keys(plainRowCases).sort());
+  });
+  it.each(Object.entries(plainRowCases))('a plain row on a %s account (takes none: %s)', async (group, takesNone) => {
+    const api = home();
+    const accountId = accountOf[group] ?? '';
+    const typed = api.createTransaction({ accountId, date: '2026-12-10', amountCents: -1000, payeeName: 'Plain Row Shop' });
+    if (takesNone) {
+      const made = await typed;
+      expect(made).toMatchObject({ categoryId: null, needsCategory: false });
+      await expect(api.updateTransaction(made.id, { state: 'cleared' })).resolves.toMatchObject({ state: 'cleared', categoryId: null });
+      return;
+    }
+    await expect(typed).rejects.toMatchObject({ status: 400, message: 'Choose a category for this transaction.' });
+    if (group === 'tracking') return;
+    const kept = await api.createTransaction({ accountId, date: '2026-12-10', amountCents: -1000, payeeName: 'Plain Row Shop', categoryId: 'groceries', cleared: true });
+    await expect(api.updateTransaction(kept.id, { categoryId: null }))
+      .rejects.toMatchObject({ status: 409, message: 'This transaction is cleared, so it needs a category. Un-clear it before removing its category.' });
+  });
+});

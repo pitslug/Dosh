@@ -24,7 +24,7 @@ public static class AccountAttention
     /// The top-level rows of these accounts that could count. Only narrows the read: <see cref="CountAsync"/> applies
     /// the rule, and every row this leaves out is one <see cref="TransactionRules.StoredRowHasCategory"/> says has a
     /// category or takes none (<see cref="TransactionRules.TakesNoCategory"/>: anything on a tracking account, which
-    /// never counts, and a plain row on a loan), or the loan leg of a transfer with an open cash account, which is counted
+    /// never counts, and a plain row <see cref="TransactionRules.PlainRowTakesNoCategory"/> exempts), or the loan leg of a transfer with an open cash account, which is counted
     /// on its cash leg (<see cref="TransactionRules.CountedOnItsCashLeg"/>). A row waiting for approval is always read.
     /// </summary>
     internal static IQueryable<Transaction> Candidates(AppDbContext db, IReadOnlyDictionary<Guid, AttentionAccount> accounts, IReadOnlyCollection<Guid> accountIds)
@@ -34,6 +34,7 @@ public static class AccountAttention
         var cash = Of(a => a.Group == AccountGroup.Cash);
         var closedCash = Of(a => a.Group == AccountGroup.Cash && a.IsClosed);
         var loans = Of(a => a.Group == AccountGroup.Loan);
+        var plainRowsTakeNone = Of(a => TransactionRules.PlainRowTakesNoCategory(a.Group));
         var loansAndTracking = Of(a => a.Group is AccountGroup.Loan or AccountGroup.Tracking);
         var transactions = db.Set<Transaction>();
         return transactions
@@ -46,9 +47,9 @@ public static class AccountAttention
                     && !transactions.Any(c => c.SplitParentId == t.Id)
                     // A transfer needs one only between cash and a loan or tracking account (LegCarriesBudgetEffect either
                     // way round); a tracking leg was left out above. It is counted on its cash leg, and on its loan leg only
-                    // while the cash account is closed (CountedOnItsCashLeg). A plain row on a loan takes none (TakesNoCategory).
+                    // while the cash account is closed (CountedOnItsCashLeg). A plain row takes none where PlainRowTakesNoCategory says.
                     && (t.TransferAccountId == null
-                        ? !loans.Contains(t.AccountId)
+                        ? !plainRowsTakeNone.Contains(t.AccountId)
                         : (cash.Contains(t.AccountId) && loansAndTracking.Contains(t.TransferAccountId.Value))
                             || (loans.Contains(t.AccountId) && closedCash.Contains(t.TransferAccountId.Value)))));
     }

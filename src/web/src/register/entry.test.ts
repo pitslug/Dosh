@@ -7,6 +7,9 @@ import {
 } from './entry';
 import type { Account, Transaction } from '../api/types';
 
+const plainRowFiles = import.meta.glob<string>('./plainRowTakesNoCategory.cases.json', { query: '?raw', import: 'default', eager: true });
+const plainRowCases: Record<string, boolean> = JSON.parse(Object.values(plainRowFiles)[0] ?? '').cases;
+
 const acct = (id: string, name: string, over: Partial<Account> = {}): Account => ({
   id, budgetId: 'b1', name, group: 'cash', trackingKind: null, balanceCents: 0, clearedBalanceCents: 0, isClosed: false, hasTransactions: true,
   attentionCount: 0, paymentCategoryId: null, lastReconciledAt: null, loan: null, ...over,
@@ -111,9 +114,12 @@ describe('readEntry and createBody', () => {
   it('says where a transfer is chosen when the category is missing', () => {
     expect(MISSING_CATEGORY).toBe('Choose a category. Use Unallocated for income. For a transfer, choose the account in Payee.');
   });
-  it('lets a plain row on a loan go without a category, and no other kind of account', () => {
-    expect(plainRowTakesNoCategory('loan')).toBe(true);
-    for (const group of ['cash', 'credit', 'tracking', undefined] as const) expect(plainRowTakesNoCategory(group), String(group)).toBe(false);
+  it('lets a plain row go without a category exactly where the server’s cases say, and never on an unknown account', () => {
+    // The server's TransactionRules.PlainRowTakesNoCategory, which PlainRowTakesNoCategoryTests checks against this file.
+    const groups = ['cash', 'credit', 'loan', 'tracking'] as const satisfies readonly Account['group'][];
+    expect(Object.keys(plainRowCases).sort()).toEqual([...groups].sort());
+    for (const group of groups) expect(plainRowTakesNoCategory(group), group).toBe(plainRowCases[group]);
+    expect(plainRowTakesNoCategory(undefined)).toBe(false);
   });
   it('never turns a stored transfer into a plain row through an emptied Payee box', () => {
     // A stored transfer is edited with a payee required (the register passes requirePayee for it).
