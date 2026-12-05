@@ -181,7 +181,19 @@ public sealed record BudgetMonthView(
 /// what <c>belowZero</c> would add; <c>FromUnallocatedCents</c> what the default press would add, from the lowest
 /// Unallocated of every month from the viewed month to today's (owner, 3 December 2026). Both from <see cref="UnderfundedFunding"/>; the client works neither out.
 /// </summary>
-public sealed record FundView(long UnderfundedCents, long FromUnallocatedCents);
+public sealed record FundView(long UnderfundedCents, long FromUnallocatedCents)
+{
+    /// <summary>Fund until next pay (SPEC 4.9): null unless the viewed month is today's and a pay is set up.</summary>
+    public FundUntilPayView? UntilPay { get; init; }
+}
+
+/// <summary>
+/// Fund until next pay over visible leaves (owner, 6 December 2026; SPEC 2.3, 4.6, 4.9): the soonest pay strictly after today,
+/// its date, the last day funded (the day before it), what funding every leaf through that day adds (<c>belowZero</c>), and
+/// what the default purse would add: the lowest Unallocated from the viewed month through the last day's month. Both from
+/// <see cref="UnderfundedFunding"/>; the client works neither out.
+/// </summary>
+public sealed record FundUntilPayView(string PayName, DateOnly PayDate, DateOnly ThroughDate, long TotalCents, long FromUnallocatedCents);
 
 /// <summary>
 /// The monthly buffer for the viewed month (docs/SPEC.md 2.2, 4.9). <c>MonthCents</c> is BufferFor(m), signed: positive
@@ -218,6 +230,23 @@ public sealed record AllocationInput(long? AllocatedCents);
 /// money from that category's spare instead. <c>belowZero</c> with <c>fromCategoryId</c> is refused.
 /// </summary>
 public sealed record FundUnderfundedInput(List<Guid>? CategoryIds, bool? BelowZero = null, Guid? FromCategoryId = null);
+
+/// <summary>
+/// Fund until next pay (SPEC 4.6): <c>belowZero</c> funds everything and lets Unallocated go below zero; <c>fromCategoryId</c>
+/// takes the money from that category's spare. Never both.
+/// </summary>
+public sealed record FundUntilPayInput(bool? BelowZero = null, Guid? FromCategoryId = null);
+
+/// <summary>One month's add for one category from fund until next pay, the month written yyyy-MM.</summary>
+public sealed record FundUntilPayPart(Guid CategoryId, string Month, long AddCents);
+
+/// <summary>
+/// What fund until next pay did (SPEC 4.6): the total added; the last day funded (null when no pay is set up); per category
+/// what was funded and what is still missing, added up over the months; each month's add; the viewed month as the table
+/// reads it; the undo step, null when nothing was added.
+/// </summary>
+public sealed record FundUntilPayResult(long AllocatedCents, DateOnly? Through, IReadOnlyList<FundedCategory> Funded, IReadOnlyList<FundedCategory> LeftShort,
+    IReadOnlyList<FundUntilPayPart> Parts, BudgetMonthView Month, Guid? UndoStepId);
 
 /// <summary>
 /// A move in one month (SPEC 4.6): a null side is Unallocated; never both, never the same category twice.

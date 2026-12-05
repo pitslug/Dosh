@@ -58,6 +58,23 @@ public class UndoAllocationTests
     }
 
     [Fact]
+    public async Task Fund_until_next_pay_undoes_and_redoes_both_months_it_wrote_as_one_step()
+    {
+        using var app = new UndoApp();
+        var (_, _, fun) = await FundedHouseholdAsync(app);
+        await app.Api.Ok(app.Api.Put($"/api/categories/{fun}/need", new { kind = "monthly", amountCents = 5_000, mode = "setAside" }));
+        // Today is Friday 20 November; paid on the 5th, so through Friday 4 December, which reaches December's first Friday.
+        await app.Api.Ok(app.Api.Post("/api/scheduled-items", new
+        {
+            kind = "pay", name = "Jordan", amountCents = 100_000, startDate = "2026-11-01", schedule = new { pattern = "monthlyOnDay", dayOfMonth = 5 },
+        }));
+
+        var step = await app.RoundTripAsync(() => app.Api.Ok(app.Api.Post("/api/budget/2026-11/fund-until-pay", new { })));
+
+        Assert.Equal(["2026-11", "2026-12"], (await app.Redo(step)).GetProperty("months").EnumerateArray().Select(m => m.GetString()));
+    }
+
+    [Fact]
     public async Task A_later_allocation_to_the_same_category_and_month_makes_the_step_stale()
     {
         using var app = new UndoApp();

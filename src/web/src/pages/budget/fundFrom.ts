@@ -1,4 +1,5 @@
-import type { FundUnderfundedResult } from '../../api/types';
+import type { FundUnderfundedResult, FundUntilPayResult } from '../../api/types';
+import { dayText } from '../../dates';
 import { fundMessage } from '../../budget/logic';
 import { formatMoney } from '../../money';
 
@@ -15,4 +16,16 @@ export function fundAnswerMessage(
     return `${source} is itself short by ${formatMoney(short)}, so it has nothing spare to give.`;
   }
   return fundMessage(r, nameOf, source);
+}
+
+/**
+ * The words after Fund until next pay (SPEC 4.6), chosen from the whole answer: `fundMessage`'s, the period's last day added
+ * to what was allocated, and nothing to fund said as such rather than as nothing underfunded.
+ */
+export function untilPayMessage(
+  r: Pick<FundUntilPayResult, 'allocatedCents' | 'funded' | 'leftShort' | 'through'>, nameOf: (id: string) => string, source?: string,
+): string {
+  if (!r.allocatedCents && !r.leftShort.length) return 'Nothing to fund until the next pay.';
+  const text = fundMessage(r, nameOf, source);
+  return r.allocatedCents && r.through ? text.replace(/\.( Still short:|$)/, `, through ${dayText(r.through)}.$1`) : text;
 }

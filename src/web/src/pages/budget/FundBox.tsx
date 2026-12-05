@@ -41,8 +41,10 @@ const FOCUSABLE = 'button, [tabindex="0"]';
  * and Enter waits for a choice made by arrow or pointer. The choice is held by its key, so a refresh that takes the chosen
  * option away leaves nothing chosen rather than another. One request on confirm.
  */
-export function FundBox({ totalCents, fromUnallocatedCents, sources, anchor, onClose, onConfirm }: {
+export function FundBox({ totalCents, fromUnallocatedCents, sources, anchor, onClose, onConfirm, heading }: {
   totalCents: number; fromUnallocatedCents: number;
+  /** The box's heading; Fund underfunded's by default. Fund until next pay names its own (owner, 6 December 2026). */
+  heading?: string;
   /** Categories with spare money, in display order, from the server's unfiltered data. */
   sources: FundSource[];
   anchor: HTMLElement;
@@ -117,7 +119,7 @@ export function FundBox({ totalCents, fromUnallocatedCents, sources, anchor, onC
   return createPortal(
     <div ref={box} className="move-box fund-box" role="dialog" aria-modal="true" aria-labelledby={`${id}-t`} onKeyDown={onKeyDown}
       onKeyDownCapture={holdRepeat} style={{ visibility: 'hidden' }}>
-      <h2 id={`${id}-t`}>Fund {formatMoney(totalCents)} underfunded</h2>
+      <h2 id={`${id}-t`}>{heading ?? `Fund ${formatMoney(totalCents)} underfunded`}</h2>
       <ul ref={listRef} className="move-list" role="listbox" tabIndex={0} aria-label="Fund from"
         aria-activedescendant={chosen ? optionId(chosen) : undefined} onKeyDown={onListKey}>
         {choices.map((c) => (

@@ -50,6 +50,26 @@ public static class ScheduledRules
         return start > through ? [] : ScheduleMapping.TryToEngine(item)?.Occurrences(start, through) ?? [];
     }
 
+    /// <summary>
+    /// The pay Fund until next pay funds up to (owner, 6 December 2026; SPEC 2.3): the earliest occurrence <b>strictly after</b>
+    /// today of any active pay, counting only occurrences on or after the pay's start date; two pays on that day are named by
+    /// name (case ignored), then id. Strictly after, because a pay dated today is the pay being shared out: the one rule beside
+    /// <see cref="NextDue"/>'s "on or after today" that every other pay reader uses. The soonest pay, never the largest
+    /// (<c>weeksToPay</c> keeps the largest). Null with no such pay. Judged by date only; never throws.
+    /// </summary>
+    public static (ScheduledItem Pay, DateOnly Date)? NextPayAfter(IEnumerable<ScheduledItem> pays, DateOnly today)
+    {
+        if (today >= DateOnly.MaxValue) return null;
+        var tomorrow = today.AddDays(1);
+        return pays.Where(p => p.IsActive && p.Kind == ScheduledKind.Pay)
+            .Select(p => (Pay: p, Date: NextDue(p, tomorrow)))
+            .Where(x => x.Date is not null)
+            .Select(x => (x.Pay, Date: x.Date!.Value))
+            .OrderBy(x => x.Date).ThenBy(x => x.Pay.Name, StringComparer.OrdinalIgnoreCase).ThenBy(x => x.Pay.Id)
+            .Select(x => ((ScheduledItem, DateOnly)?)x)
+            .FirstOrDefault();
+    }
+
     /// <summary>True if the date is one of the item's occurrences on or after its start date.</summary>
     public static bool IsOccurrence(ScheduledItem item, DateOnly date) =>
         date >= item.StartDate && ScheduleMapping.TryToEngine(item)?.Occurrences(date, date).Any() == true;

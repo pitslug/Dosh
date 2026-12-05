@@ -3,10 +3,10 @@ import { Link } from 'react-router-dom';
 import { api, errorText } from '../../api';
 import type { BudgetCategory, BudgetMonth, IsoMonth, Mode } from '../../api/types';
 import { findCategory, nextPay, uncategorisedSpend } from '../../budget/logic';
-import { fundAnswerMessage } from './fundFrom';
+import { fundAnswerMessage, untilPayMessage } from './fundFrom';
 import { fullCategoryName } from '../../register/lists';
 import { addMonths, dayText, monthName, monthTitle } from '../../dates';
-import { FUND_TOOLTIP, L, UNDO_TEXT } from '../../labels';
+import { FUND_TOOLTIP, L, UNDO_TEXT, UNTIL_PAY_TOOLTIP } from '../../labels';
 import { budgetUndoPage } from '../../register/undo';
 import { useUndoHistory } from '../../shell/UndoProvider';
 import type { UndoControls } from '../../shell/useUndoControls';
@@ -147,6 +147,71 @@ function Underfunded({ data, target }: { data: BudgetMonth; target: WriteTarget 
   );
 }
 
+/**
+ * Fund until next pay (owner, 6 December 2026; SPEC 4.9), beside Underfunded: "Next pay {name} {day}: {total} to fund until
+ * then · Fund", shown only while the server offers it (`fund.untilPay`, today's month with a pay set up) and it would add
+ * something. Fund behaves as Fund it does: at once when Unallocated covers it all, otherwise the same purse box with this
+ * period's figures. Every figure is the server's; the toast and the undo label come from the answer.
+ */
+function UntilPay({ data, target }: { data: BudgetMonth; target: WriteTarget | null }) {
+  const toast = useToast();
+  const invalidate = useInvalidateMoney();
+  const history = useUndoHistory();
+  const [busy, setBusy] = useState(false);
+  const until = data.fund.untilPay;
+  const [box, setBox] = useState<{ key: string | null; anchor: HTMLElement } | null>(null);
+  const key = targetKey(target);
+  const stale = box !== null && (box.key !== key || !until?.totalCents);
+  const openBox = box && !stale ? box : null;
+  useEffect(() => { if (stale) setBox(null); }, [stale]);
+  const closeBox = useCallback((keepFocus = false) => {
+    if (!keepFocus) box?.anchor.focus();
+    setBox(null);
+  }, [box]);
+  if (!until || until.totalCents <= 0) return null;
+  const { totalCents, fromUnallocatedCents } = until;
+  function press(anchor: HTMLElement) {
+    if (!target || busy) return;
+    if (openBox) return closeBox();
+    if (fromUnallocatedCents === totalCents) void fund({ belowZero: false });
+    else setBox({ key, anchor });
+  }
+  async function fund({ belowZero, source }: FundPick) {
+    if (!target) return;
+    setBusy(true);
+    try {
+      const { budgetId, month, mode } = target;
+      const forBudget = api.forBudget(budgetId);
+      // One step for the whole call, named by the server's count of categories it funded and the source (SPEC 4.14).
+      const r = await history.track(budgetUndoPage(budgetId),
+        () => (source ? forBudget.fundUntilPay(month, mode, belowZero, source.id) : forBudget.fundUntilPay(month, mode, belowZero)),
+        (answer) => ({ id: answer.undoStepId, label: UNDO_TEXT.fundedUntilPay(answer.funded.length, source?.name) }));
+      const message = untilPayMessage(r, (id) => findCategory(r.month.groups, id)?.name ?? 'a category', source?.name);
+      await invalidate(budgetId);
+      if (r.undoStepId && history.wasUndone(r.undoStepId)) return;
+      toast(message);
+    } catch (e) {
+      toast(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="fact untilpay">
+      <span>{L.nextPay} {until.payName} {dayText(until.payDate)}:</span><b>{formatMoney(totalCents)}</b>
+      <span>to fund until then · <button type="button" className="linkbtn" aria-disabled={busy || !target || undefined}
+        aria-haspopup="dialog" aria-expanded={!!openBox} onKeyDown={holdRepeat}
+        onClick={(e) => { if (e.detail > 1) return; press(e.currentTarget); }}
+        title={UNTIL_PAY_TOOLTIP}>Fund</button></span>
+      {openBox && (
+        <FundBox totalCents={totalCents} fromUnallocatedCents={fromUnallocatedCents} sources={fundSources(data)} anchor={openBox.anchor}
+          heading={`Fund ${formatMoney(totalCents)} until next pay`}
+          onClose={closeBox} onConfirm={(pick) => { closeBox(); void fund(pick); }} />
+      )}
+    </div>
+  );
+}
+
 /** Spending (or money in) that has no category yet. Shown only when it is not zero. */
 function Uncategorised({ budgetId, cents }: { budgetId: string; cents: number }) {
   if (!cents) return null;
@@ -190,6 +255,7 @@ export function Headline({ data, target, month, view, onView, currentMonth, onMo
     <section className="headline" aria-label="Headline figures">
       <div className={'unalloc ' + (u === 0 ? 'zero' : u < 0 ? 'negv' : 'pos')}><span>{L.unallocated}</span><b>{formatMoney(u)}</b></div>
       <Underfunded data={data} target={target} />
+      <UntilPay data={data} target={target} />
       <Uncategorised budgetId={data.budgetId} cents={data.uncategorisedCents} />
       <div className="fact">
         <span>{L.fundedAhead}</span>
