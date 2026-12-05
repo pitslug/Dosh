@@ -118,4 +118,51 @@ public class NeedHistoryTests
                 Assert.Equal(oneAdded.CarryInto(m), sharedAdded.CarryInto(m));
         }
     }
+
+    [Theory]
+    [InlineData(0, 10_000, 3_000)]     // nothing changes in December, so January keeps its own carry of 30.00
+    [InlineData(-4_000, 6_000, 6_000)] // December's carry falls to 60.00, and January's follows December's Available
+    public void An_added_allocation_stops_working_forward_at_the_first_carry_it_leaves_unchanged(long add, long december, long january)
+    {
+        // A history made by hand whose January carry (30.00) does not follow December's Available (100.00): an added allocation
+        // changes later carries only until one is left as it was, and every month after reads as before.
+        var h = new NeedHistory(Scenario.Nov, Scenario.Nov,
+            new[] { Money.Zero, Dollars(100), Dollars(30) }, new[] { Dollars(100), Money.Zero, Money.Zero }, new[] { Dollars(100), Dollars(100), Dollars(100) });
+        var added = h.WithAllocationAdded(Scenario.Nov, Money.FromCents(add));
+        Assert.Equal(Money.FromCents(december), added.CarryInto(Scenario.Dec));
+        Assert.Equal(Money.FromCents(january), added.CarryInto(Scenario.Jan));
+    }
+
+    [Theory]
+    [InlineData(2, null)]
+    [InlineData(5, 2027)]
+    [InlineData(9, 2062)]
+    public void A_history_with_allocations_added_reads_in_every_month_as_one_worked_forward_at_once(int seed, int? farYear)
+    {
+        // WithAllocationAdded reads lazily (nothing copied; later carries worked out only as far as they are read). It must
+        // read exactly as the history copied and worked forward at once, in every month, read in any order, added twice.
+        var s = RandomBudgets.Make(seed, farYear is { } y ? new YearMonth(y, 9) : null);
+        var last = RandomBudgets.LastDataMonth(s);
+        var result = s.Run(Scenario.Nov, last);
+        var months = Enumerable.Range(0, last - Scenario.Nov + 1).Select(Scenario.Nov.AddMonths).ToList();
+        foreach (var id in new[] { Scenario.Groceries, Scenario.Fuel, Scenario.Power, Scenario.CardAPayment })
+            foreach (var (month, add, second) in new[] { (Scenario.Nov, -12_345L, 5_000L), (Scenario.Dec, 40_000L, -90_000L), (Scenario.Feb, -500_000L, 1L) })
+            {
+                var lazy = NeedHistory.From(result, id, Scenario.Nov).WithAllocationAdded(month, Money.FromCents(add));
+                var eager = HistoryReference.Eager(result, id, Scenario.Nov, (month, Money.FromCents(add)));
+                var lazyTwice = lazy.WithAllocationAdded(month.Next, Money.FromCents(second));
+                var eagerTwice = HistoryReference.Eager(result, id, Scenario.Nov, (month, Money.FromCents(add)), (month.Next, Money.FromCents(second)));
+                // From the last month back first, then forward, so the order of reading changes nothing.
+                foreach (var m in months.AsEnumerable().Reverse().Concat(months))
+                {
+                    Assert.Equal(eager.CarryInto(m), lazy.CarryInto(m));
+                    Assert.Equal(eager.AllocatedIn(m), lazy.AllocatedIn(m));
+                    Assert.Equal(eager.AvailableIn(m), lazy.AvailableIn(m));
+                    Assert.Equal(eager.AllocatedFrom(Scenario.Nov, m), lazy.AllocatedFrom(Scenario.Nov, m));
+                    Assert.Equal(eagerTwice.CarryInto(m), lazyTwice.CarryInto(m));
+                    Assert.Equal(eagerTwice.AvailableIn(m), lazyTwice.AvailableIn(m));
+                    Assert.Equal(eagerTwice.AllocatedIn(m), lazyTwice.AllocatedIn(m));
+                }
+            }
+    }
 }

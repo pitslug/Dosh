@@ -141,33 +141,6 @@ public class SpareOnePassTests
         return Money.FromCents(low);
     }
 
-    /// <summary>
-    /// The category's history from the run, made by hand with every array copied, and optionally with an allocation added
-    /// to one month and the carries that follow it worked forward month by month (2.4 step 1), as the history did when
-    /// this check searched.
-    /// </summary>
-    private static NeedHistory Copy(BudgetResult result, Guid id, (YearMonth Month, Money Add)? added)
-    {
-        var rows = result.Months.Select(m => m.Categories.FirstOrDefault(c => c.CategoryId == id) ?? CategoryMonth.Empty(id)).ToList();
-        var carries = rows.Select(r => r.Carry).ToArray();
-        var allocations = rows.Select(r => r.Allocated).ToArray();
-        var availables = rows.Select(r => r.Available).ToArray();
-        var first = Nov;
-        if (added is { } a)
-        {
-            var k = a.Month - result.Months[0].Month;
-            allocations[k] += a.Add;
-            availables[k] += a.Add;
-            for (var j = k + 1; j < carries.Length; j++)
-            {
-                var carry = availables[j - 1].ClampToZero();
-                var change = carry - carries[j].ClampToZero();
-                if (change.IsZero) break;
-                carries[j] = carry;
-                availables[j] += change;
-            }
-            if (a.Month < first) first = a.Month;
-        }
-        return new NeedHistory(first, result.Months[0].Month, carries, allocations, availables);
-    }
+    private static NeedHistory Copy(BudgetResult result, Guid id, (YearMonth Month, Money Add)? added) =>
+        added is { } a ? HistoryReference.Eager(result, id, Nov, a) : HistoryReference.Eager(result, id, Nov);
 }
