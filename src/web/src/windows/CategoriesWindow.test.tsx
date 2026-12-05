@@ -277,6 +277,22 @@ describe('a rename box left while its save is on its way (one save-on-blur rule 
     } finally { hold.releaseAll(); }
   });
 
+  it('sends an edited name entered while the rename is being answered, once the answer comes', async () => {
+    const hold = holdFirstRename();
+    try {
+      await categories(FIXTURE_SECOND_BUDGET_ID, 'Day to day');
+      const box = renameTo('Hobbies', 'Crafts');
+      await waitFor(() => expect(hold.update).toHaveBeenCalledTimes(1));
+      fireEvent.change(box, { target: { value: 'Crafty' } });
+      fireEvent.keyDown(box, { key: 'Enter' });
+      expect(hold.update).toHaveBeenCalledTimes(1);
+      await hold.release();
+      await waitFor(() => expect(hold.update).toHaveBeenCalledTimes(2));
+      expect(hold.update).toHaveBeenLastCalledWith('tr-hobbies', { name: 'Crafty' });
+      expect(await win().findByText('Crafty')).toBeTruthy();
+    } finally { hold.releaseAll(); }
+  });
+
   it('sends an edited name left while a refused rename was being answered, after the refusal', async () => {
     const hold = holdFirstRename();
     try {

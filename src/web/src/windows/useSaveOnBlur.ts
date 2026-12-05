@@ -18,13 +18,13 @@ export interface SaveOnBlurRules<K extends string, A> {
   nothing?: (key: K, left: boolean) => void;
 }
 
-/** What one press came to. `busy`: a save for the key was on its way, so a leave is queued behind it and Enter sends nothing. */
+/** What one press came to. `busy`: a save for the key was on its way, so the press is queued behind it as a leave. */
 export type SaveOutcome = 'nothing' | 'held' | 'busy' | 'saved' | 'refused';
 
 export interface SaveOnBlur<K extends string> {
-  /** Enter: sends what the box holds, even the name the server last refused. */
+  /** Enter (or a choice in a list): sends what the box holds, even the value the server last refused. */
   enter: (key: K) => Promise<SaveOutcome>;
-  /** Leaving the box: sends what it holds, unless the window is closing by Escape or it holds the name last refused. */
+  /** Leaving the box: sends what it holds, unless the window is closing by Escape or it holds the value last refused. */
   leave: (key: K) => Promise<SaveOutcome>;
   /** A press that a save on its way would swallow: run now, or once that save is saved; dropped if it is refused. */
   after: (key: K, work: () => void) => void;
@@ -40,8 +40,9 @@ interface Slot { sending: boolean; leaveQueued: boolean; work: (() => void) | nu
 
 /**
  * The one save-on-blur rule for every box in a window (AGENTS, Web windows): a box saves on Enter and on leaving it. One save
- * per key is on its way at a time. A leave while it is on its way is queued, and its replay asks the box open now what to
- * send, so it never sends a value older than what the box holds; a press behind it (`after`) runs once it is saved and is
+ * per key is on its way at a time. Enter or a leave while it is on its way is queued (as a leave, so the value just refused
+ * is not sent again), and its replay asks the box open now what to send, so it never sends a value older than what the box
+ * holds and a second press of the same value sends nothing; a press behind it (`after`) runs once it is saved and is
  * dropped if it is refused. Each key queues for itself, so another key's answer never drops or runs a key's queue. Queued
  * work belongs to the component: when it unmounts, nothing queued runs. The answer's own `saved` or `refused` still runs,
  * so a late refusal can mark its row.
@@ -87,7 +88,7 @@ export function useSaveOnBlur<K extends string, A = unknown>(rules: SaveOnBlurRu
     const s = slot(key);
     const r = rulesRef.current;
     if (s.sending) {
-      if (left) s.leaveQueued = true;
+      s.leaveQueued = true;
       return 'busy';
     }
     const value = r.pending(key);

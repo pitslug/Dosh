@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Api } from '../api/api';
@@ -34,11 +34,12 @@ const win = () => within(screen.getByRole('dialog', { name: 'Income' }));
 const editor = (name: string) => within(win().getByRole('group', { name: `Edit ${name}` }));
 
 async function income(budgetId = FIXTURE_SECOND_BUDGET_ID, first = 'Casual work') {
-  open(`/b/${budgetId}/budget`);
+  const qc = open(`/b/${budgetId}/budget`);
   const name = budgetId === FIXTURE_BUDGET_ID ? 'Household' : 'Trying things out';
   fireEvent.click(await screen.findByRole('button', { name: `${name}: budget menu` }));
   fireEvent.click(screen.getByRole('button', { name: 'Income' }));
   await win().findByText(first);
+  return qc;
 }
 
 beforeEach(() => { sessionStorage.clear(); server.api = fixtures(); });
@@ -226,6 +227,52 @@ describe('the Income window', () => {
     });
   }
 
+  it('sends a field changed while another change is being saved once that one is answered, with the fields as they are then', async () => {
+    const t = trial();
+    const original = t.updateScheduledItem.bind(t);
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => { release = r; });
+    const update = vi.spyOn(t, 'updateScheduledItem').mockImplementation(async (id, body) => { if (update.mock.calls.length === 1) await held; return original(id, body); });
+    try {
+      await income();
+      fireEvent.click(win().getByRole('button', { name: 'Edit Casual work' }));
+      fireEvent.change(editor('Casual work').getByLabelText('If it lands on a weekend'), { target: { value: 'nextWeekday' } });
+      expect(update).toHaveBeenCalledTimes(1);
+      const amount = editor('Casual work').getByLabelText('Amount each time');
+      fireEvent.change(amount, { target: { value: '1900' } });
+      fireEvent.blur(amount);
+      expect(update).toHaveBeenCalledTimes(1);
+      await act(async () => { release(); await held; });
+      await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
+      expect(update).toHaveBeenLastCalledWith('si-tr-pay', expect.objectContaining({ amountCents: 190000 }));
+    } finally { release(); }
+  });
+
+  it('drops a change queued behind a save when the window closes before the answer', async () => {
+    const t = trial();
+    const original = t.updateScheduledItem.bind(t);
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => { release = r; });
+    const update = vi.spyOn(t, 'updateScheduledItem').mockImplementation(async (id, body) => { if (update.mock.calls.length === 1) await held; return original(id, body); });
+    try {
+      const qc = await income();
+      fireEvent.click(win().getByRole('button', { name: 'Edit Casual work' }));
+      fireEvent.change(editor('Casual work').getByLabelText('If it lands on a weekend'), { target: { value: 'nextWeekday' } });
+      const amount = editor('Casual work').getByLabelText('Amount each time');
+      amount.focus();
+      fireEvent.change(amount, { target: { value: '1900' } });
+      const done = win().getByRole('button', { name: 'Done' });
+      done.focus();
+      fireEvent.click(done);
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Income' })).toBeNull());
+      await act(async () => { release(); await held; });
+      // The first change is saved (its toast shows): a replay would have been sent with it, before the refresh.
+      await waitFor(() => expect(document.getElementById('toast')?.textContent).toBe('Casual work saved'));
+      await waitFor(() => expect(qc.isFetching()).toBe(0));
+      expect(update).toHaveBeenCalledTimes(1);
+    } finally { release(); }
+  });
+
   it('shows a field the client cannot read under that field, and saves nothing', async () => {
     const update = vi.spyOn(trial(), 'updateScheduledItem');
     await income();
@@ -246,6 +293,21 @@ describe('the Income window', () => {
     fireEvent.change(name, { target: { value: 'Shifts' } });
     fireEvent.keyDown(name, { key: 'Enter' });
     expect((await editor('Casual work').findByText('That schedule never falls due.')).getAttribute('role')).toBe('alert');
+  });
+
+  it('does not send refused fields again when a box is left still holding them, but sends them on Enter', async () => {
+    const update = vi.spyOn(trial(), 'updateScheduledItem').mockRejectedValueOnce(new ApiError(400, 'That schedule never falls due.'));
+    await income();
+    fireEvent.click(win().getByRole('button', { name: 'Edit Casual work' }));
+    const name = editor('Casual work').getByLabelText('Who or what pays it');
+    fireEvent.change(name, { target: { value: 'Shifts' } });
+    fireEvent.blur(name);
+    await editor('Casual work').findByText('That schedule never falls due.');
+    fireEvent.blur(name);
+    expect(update).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(name, { key: 'Enter' });
+    expect(update).toHaveBeenCalledTimes(2);
+    await waitFor(() => expect(document.getElementById('toast')?.textContent).toBe('Saved: Shifts'));
   });
 
   it('deletes a pay only after asking, inside the window', async () => {
