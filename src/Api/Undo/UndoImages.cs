@@ -108,7 +108,10 @@ public sealed class ReconciliationEntry
 /// <summary>An allocation the change wrote. A missing row and a row of zero are the same thing here.</summary>
 public sealed record AllocationEntry(int Month, Guid CategoryId, long Before, long After);
 
-/// <summary>What <see cref="UndoStep.Rows"/> holds: the register lists or the allocation list, by the step's kind.</summary>
+/// <summary>
+/// What <see cref="UndoStep.Rows"/> holds: the register lists or the allocation list, by the step's kind; a register step may
+/// also hold allocations, those its write moved with a category change. A step from before has none (the list reads empty).
+/// </summary>
 public sealed class StepRows
 {
     public List<TransactionEntry> Transactions { get; set; } = [];

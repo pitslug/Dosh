@@ -1,7 +1,7 @@
 import { api, errorText } from '../../api';
-import type { Account, Id } from '../../api/types';
+import type { Account, AllocationMoves, Id } from '../../api/types';
 import type { BulkAction, BulkFilter, BulkResult, BulkTarget, TransactionBase } from '../../api/types';
-import { UNDO_TEXT } from '../../labels';
+import { MOVE_ALLOCATIONS_TEXT, UNDO_TEXT } from '../../labels';
 import { tickCheck } from '../../register/logic';
 import { aboutTransaction, registerUndoPage, type UndoPage } from '../../register/undo';
 import { useInvalidateMoney } from '../../queries';
@@ -12,6 +12,11 @@ export const UNALLOCATED_OPTION = '__unallocated__';
 
 /** What a change of category sends (SPEC 4.4): a category by its id, or Unallocated (`UNALLOCATED_OPTION`) as income. */
 export const bulkTarget = (value: string): BulkTarget => (value === UNALLOCATED_OPTION ? { isIncome: true } : { categoryId: value });
+/** What one row's change of category sends: a category, or Unallocated as income. */
+export const categoryBody = (value: string) => (value === UNALLOCATED_OPTION ? { isIncome: true, categoryId: null } : { categoryId: value });
+/** The filter form of a change of category (SPEC 4.4): the filters, and the count and fingerprint of the read on screen. */
+export const matchingBody = (filter: BulkFilter, shown: { count: number; fingerprint: string }, categoryId: string) =>
+  ({ filter, expectedCount: shown.count, fingerprint: shown.fingerprint, action: 'setCategory' as const, ...bulkTarget(categoryId) });
 
 function bulkMessage(action: BulkAction, r: BulkResult, income = false): string {
   const verb = { clear: 'marked cleared', unclear: 'marked not cleared', setCategory: income ? 'marked as income' : 'given the category', delete: 'deleted' }[action];
@@ -32,6 +37,24 @@ function bulkMessage(action: BulkAction, r: BulkResult, income = false): string 
 
 const BULK_STEP: Record<BulkAction, (n: number) => string> = {
   clear: UNDO_TEXT.bulkCleared, unclear: UNDO_TEXT.bulkNotCleared, setCategory: UNDO_TEXT.bulkCategory, delete: UNDO_TEXT.bulkDeleted,
+};
+
+/** A bulk clear's words when it left a past loan payment's allocations where they were (SPEC 4.4; owner to confirm). */
+const stayed = (r: BulkResult) => (r.allocationsStayed ? (r.changed === 1 ? MOVE_ALLOCATIONS_TEXT.stayedOne : MOVE_ALLOCATIONS_TEXT.stayedMany) : '');
+/**
+ * What a write's answer says it applied of past months' allocations (SPEC 4.4), in words: "moved" only when its `months` is not
+ * empty, then its left-out months' words. Only ever from the write's answer, never the preview or the person's choice.
+ */
+export const appliedWords = (applied: AllocationMoves | null | undefined, moved: string): string[] =>
+  !applied ? [] : [applied.months.length ? moved : '', ...applied.leftOut.map((l) => l.words)];
+
+/**
+ * A toast's words with more sentences after them (the allocations moved or stayed, the months the server left out): the first
+ * ends in a full stop when more follow; with nothing more it is left exactly as it was.
+ */
+export const withWords = (base: string, ...more: string[]) => {
+  const extra = more.filter(Boolean);
+  return extra.length ? [/[.!?]$/.test(base) ? base : `${base}.`, ...extra].join(' ') : base;
 };
 
 /** The step a write's answer names (SPEC 4.14), with words made from what was on screen. */
@@ -82,8 +105,9 @@ export function useRegisterActions(
       if (tickCheck(t) === 'reconciled') return toast('Reconciled. Edit it to unlock it first.');
       const state = t.state === 'uncleared' ? 'cleared' : 'uncleared';
       const step = state === 'uncleared' ? UNDO_TEXT.markedNotCleared : t.needsApproval ? UNDO_TEXT.approved : UNDO_TEXT.markedCleared;
-      void run(() => b.updateTransaction(t.id, { state }), () =>
-        state === 'cleared' ? (t.needsApproval ? 'Approved and cleared' : 'Marked cleared') : 'Marked not cleared', undefined, stepNamed(() => step(about(t))));
+      void run(() => b.updateTransaction(t.id, { state }), (r) =>
+        withWords(state === 'cleared' ? (t.needsApproval ? 'Approved and cleared' : 'Marked cleared') : 'Marked not cleared', r.allocationsStayed ? MOVE_ALLOCATIONS_TEXT.stayedOne : ''),
+        undefined, stepNamed(() => step(about(t))));
     },
     approve(list: TransactionBase[]) {
       const waiting = list.filter((t) => t.needsApproval);
@@ -91,18 +115,19 @@ export function useRegisterActions(
       if (!ids.length) return toast('Nothing here needs approving');
       const one = waiting.length === 1 ? waiting[0] : undefined;
       void run(() => b.bulkTransactions({ ids, action: 'clear' }), (r) =>
-        (r.changed === 1 ? 'Approved and cleared' : `Approved and cleared ${r.changed}`) +
-        (r.skippedNoCategory ? `, ${r.skippedNoCategory} still need a category` : ''), undefined,
+        withWords((r.changed === 1 ? 'Approved and cleared' : `Approved and cleared ${r.changed}`) +
+        (r.skippedNoCategory ? `, ${r.skippedNoCategory} still need a category` : ''), stayed(r)), undefined,
       stepNamed((r) => (one ? UNDO_TEXT.approved(about(one)) : UNDO_TEXT.bulkApproved(r.changed))));
     },
     /**
      * A bulk action on ticked rows. `rows` are the rows on screen the ids name: when a delete deleted just one of them (the
      * rest reconciled or gone), its step names that row as a single delete does, from the ids the server says it deleted.
      */
-    bulk(ids: string[], action: BulkAction, categoryId?: string, rows: TransactionBase[] = []) {
-      // A change of category names a category, or Unallocated as income (SPEC 4.4).
+    bulk(ids: string[], action: BulkAction, categoryId?: string, rows: TransactionBase[] = [], moveAllocations?: boolean) {
+      // A change of category names a category, or Unallocated as income (SPEC 4.4); with the person's Yes, its allocations move too.
       const income = categoryId === UNALLOCATED_OPTION;
-      return run(() => b.bulkTransactions({ ids, action, ...(categoryId ? bulkTarget(categoryId) : {}) }), (r) => bulkMessage(action, r, income), undefined,
+      return run(() => b.bulkTransactions({ ids, action, ...(categoryId ? bulkTarget(categoryId) : {}), ...(moveAllocations !== undefined && { moveAllocations }) }),
+        (r) => withWords(bulkMessage(action, r, income), ...appliedWords(r.allocationMoves, MOVE_ALLOCATIONS_TEXT.movedMany), stayed(r)), undefined,
         stepNamed((r) => {
           const only = action === 'delete' && r.deletedIds.length === 1 ? rows.find((t) => t.id === r.deletedIds[0]) : undefined;
           return only ? UNDO_TEXT.deleted(about(only)) : income ? UNDO_TEXT.bulkIncome(r.changed) : BULK_STEP[action](r.changed);
@@ -112,19 +137,20 @@ export function useRegisterActions(
      * setCategory on every row the list's filter matches (SPEC 4.4), sent with the count and the fingerprint of the read the
      * person was shown. Any refusal (a changed list above all) shows the server's words and reads the list and its count again.
      */
-    bulkMatching(filter: BulkFilter, shown: { count: number; fingerprint: string }, categoryId: string) {
+    bulkMatching(filter: BulkFilter, shown: { count: number; fingerprint: string }, categoryId: string, moveAllocations?: boolean) {
       const income = categoryId === UNALLOCATED_OPTION;
-      const body = { filter, expectedCount: shown.count, fingerprint: shown.fingerprint, action: 'setCategory' as const, ...bulkTarget(categoryId) };
-      return run(() => b.bulkTransactions(body), (r) => bulkMessage('setCategory', r, income),
+      const body = { ...matchingBody(filter, shown, categoryId), ...(moveAllocations !== undefined && { moveAllocations }) };
+      return run(() => b.bulkTransactions(body), (r) => withWords(bulkMessage('setCategory', r, income), ...appliedWords(r.allocationMoves, MOVE_ALLOCATIONS_TEXT.movedMany)),
         (text) => { toast(text); void invalidate(budgetId); }, stepNamed((r) => (income ? UNDO_TEXT.bulkIncome : UNDO_TEXT.bulkCategory)(r.changed)));
     },
-    setCategory(t: TransactionBase, value: string, label: string) {
-      const income = value === UNALLOCATED_OPTION;
-      const body = income ? { isIncome: true, categoryId: null } : { categoryId: value };
-      void run(() => b.updateTransaction(t.id, body), () => `${t.payeeName ?? 'It'} is now ${label}`, undefined,
-        stepNamed(() => (income ? UNDO_TEXT.markedIncome : UNDO_TEXT.gaveCategory)(about(t))));
+    setCategory(t: TransactionBase, value: string, label: string, moveAllocations?: boolean) {
+      void run(() => b.updateTransaction(t.id, { ...categoryBody(value), ...(moveAllocations !== undefined && { moveAllocations }) }),
+        (r) => withWords(`${t.payeeName ?? 'It'} is now ${label}`, ...appliedWords(r.allocationMoves, MOVE_ALLOCATIONS_TEXT.movedOne)), undefined,
+        stepNamed(() => (value === UNALLOCATED_OPTION ? UNDO_TEXT.markedIncome : UNDO_TEXT.gaveCategory)(about(t))));
     },
     run,
+    /** Reads the budget's money again (balances, registers, the budget), as every write's refresh does. */
+    refresh: () => invalidate(budgetId),
     /** Shows a message in the page's toast. */
     toast,
     /** Names a transaction for an undo step, as the page shows it. */

@@ -64,6 +64,8 @@ describe('fixture api', () => {
     expect(result).toEqual({
       changed: 1, skippedReconciled: 1, skippedNoCategory: 1, undoStepId: expect.any(String), deletedIds: [],
       unchanged: 0, skippedTransfers: 0, skippedSplits: 0, skippedStartingBalances: 0, skippedNoIncome: 0,
+      // A clear says whether it left a past loan payment's allocations where they were (SPEC 4.4), as the server's answer does.
+      allocationsStayed: false,
     });
   });
 

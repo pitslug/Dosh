@@ -120,11 +120,15 @@ public sealed class BudgetSnapshot
     {
         var splitParents = Transactions.Where(t => t.SplitParentId is not null).Select(t => t.SplitParentId!.Value).ToHashSet();
         return new E.BudgetInputs(
-            Accounts.Select(a => new E.Account(a.Id, KindOf(a.Group), a.Group is AccountGroup.Credit or AccountGroup.Loan ? a.PaymentCategoryId : null)).ToList(),
+            Accounts.Select(EngineAccount).ToList(),
             Categories.Select(c => new E.Category(c.Id, KindOf(c.Kind), IsLeaf(c.Id))).ToList(),
             Allocations.Select(a => new E.Allocation(YearMonth.FromKey(a.Month), a.CategoryId, Money.FromCents(a.AmountCents))).ToList(),
             Transactions.Where(t => !splitParents.Contains(t.Id)).Select(TransferLegs.EntryOf).ToList());
     }
+
+    /// <summary>An account as the engine reads it.</summary>
+    internal static E.Account EngineAccount(Account a) =>
+        new(a.Id, KindOf(a.Group), a.Group is AccountGroup.Credit or AccountGroup.Loan ? a.PaymentCategoryId : null);
 
     private static E.AccountKind KindOf(AccountGroup group) => group switch
     {
@@ -134,7 +138,7 @@ public sealed class BudgetSnapshot
         _ => E.AccountKind.Tracking,
     };
 
-    private static E.CategoryKind KindOf(CategoryKind kind) => kind switch
+    internal static E.CategoryKind KindOf(CategoryKind kind) => kind switch
     {
         CategoryKind.CardPayment => E.CategoryKind.CardPayment,
         CategoryKind.LoanPayment => E.CategoryKind.LoanPayment,

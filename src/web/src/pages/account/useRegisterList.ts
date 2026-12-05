@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type RefObject } from 'react';
-import type { TransactionBase } from '../../api/types';
+import { errorText } from '../../api';
+import type { AllocationMoves, TransactionBase } from '../../api/types';
 import { UNDO_TEXT } from '../../labels';
 import { categoryOnly, rangeBetween, reconciledReached, takesBulkCategory, type EntryFocus } from '../../register/logic';
 import type { UndoPage } from '../../register/undo';
 import { useUndoControls } from '../../shell/useUndoControls';
 import type { MenuAction } from './RowMenu';
 import type { CategoryQuestion } from './SelectionBar';
-import { UNALLOCATED_OPTION, type useRegisterActions } from './useRegisterActions';
+import { bulkTarget, categoryBody, UNALLOCATED_OPTION, type useRegisterActions } from './useRegisterActions';
 
 /** What a change of category answers when its question was answered Keep (or closed unanswered): nothing was sent. */
 export const KEPT = 'kept';
@@ -59,10 +60,19 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
   // `ids`: the rows it names, so it closes when one leaves the list; `resolve` answers the caller (`KEPT` on Keep).
   const [categoryAsk, setCategoryAsk] = useState<(CategoryQuestion & { ids: string[]; send: () => Promise<unknown>; resolve: (r: unknown) => void }) | null>(null);
   /**
-   * Whether a question is asked in the bar above the list (Delete's, the page's, the category question): nothing opens an
-   * edit or add row, a duplicate or another question under it (review, 4 December 2026).
+   * "Move the allocations too?" (owner, 5 December 2026; SPEC 4.4), asked in the bar above the list after any reconciled question
+   * when the server's preview of the change moves something: `moves` is that preview, `send` the change with or without the moves,
+   * `ids` the rows it names (it closes when one leaves the list), `resolve` answers the caller (`KEPT` on Cancel).
    */
-  function askingNow() { return deleting !== null || asking !== null || categoryAsk !== null; }
+  const [moveAsk, setMoveAsk] = useState<{ ids: string[]; moves: AllocationMoves; send: (move: boolean | undefined) => Promise<unknown>; resolve: (r: unknown) => void } | null>(null);
+  // A preview on its way: nothing else asks until it answers.
+  const previewing = useRef(false);
+  /**
+   * Whether a question is asked in the bar above the list (Delete's, the page's, the category question, the allocations
+   * question), or a preview for one is on its way: nothing opens an edit or add row, a duplicate or another question under it
+   * (review, 4 December 2026).
+   */
+  function askingNow() { return deleting !== null || asking !== null || categoryAsk !== null || moveAsk !== null || previewing.current; }
   const [cur, setCur] = useState<string | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [lastPick, setLastPick] = useState<string | null>(null);
@@ -134,13 +144,39 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
    * Unallocated, which reaches only rows on a cash account (`takesBulkIncome`): the count, and so whether it asks, is of those,
    * and the question says only cash rows take income.
    */
-  function changeCategoryOf(list: T[], label: string, send: () => Promise<unknown>, { asks, current, income = false }: { asks?: boolean; current?: string; income?: boolean } = {}): Promise<unknown> {
+  function changeCategoryOf(list: T[], label: string, send: (move: boolean | undefined) => Promise<unknown>, { asks, current, income = false, preview }:
+    { asks?: boolean; current?: string; income?: boolean; preview: () => Promise<AllocationMoves> }): Promise<unknown> {
     if (inertRef.current || askingNow()) return Promise.resolve(KEPT);
     if (current) select(current);
     const reconciled = reconciledReached(list, income ? actions.groupOf : undefined);
-    if (!(asks ?? reconciled > 0)) return send();
+    const then = () => askMoves(list.map((t) => t.id), preview, send);
+    if (!(asks ?? reconciled > 0)) return then();
     const leftAlone = list.some((t) => !takesBulkCategory(t));
-    return new Promise((resolve) => setCategoryAsk({ count: list.length, reconciled, leftAlone, label, income, ids: list.map((t) => t.id), send, resolve }));
+    return new Promise((resolve) => setCategoryAsk({ count: list.length, reconciled, leftAlone, label, income, ids: list.map((t) => t.id), send: then, resolve }));
+  }
+  /**
+   * The allocations question (SPEC 4.4): asks the server what the change would move of past months' allocations and, when that
+   * is anything, asks "Move the allocations too?" in the bar above the list; otherwise sends the change as it is. A refused
+   * preview (the change itself would be refused) shows the server's words and sends nothing. Resolves to the write's answer,
+   * or `KEPT` when Cancel was the answer or the question closed unanswered.
+   */
+  async function askMoves(ids: string[], preview: () => Promise<AllocationMoves>, send: (move: boolean | undefined) => Promise<unknown>, onRefused?: () => void): Promise<unknown> {
+    if (inertRef.current || moveAsk || previewing.current) return KEPT;
+    previewing.current = true;
+    let moves: AllocationMoves;
+    try {
+      moves = await preview();
+    } catch (e) {
+      actions.toast(errorText(e));
+      onRefused?.();
+      return undefined;
+    } finally {
+      previewing.current = false;
+    }
+    // Nothing to ask. A preview naming left-out months sends No (`moveAllocations: false`), so the write's answer names the months
+    // its own plan left out; one naming nothing sends no choice.
+    if (!moves.months.length) return send(moves.leftOut.length ? false : undefined);
+    return new Promise((resolve) => setMoveAsk({ ids, moves, send, resolve }));
   }
   /**
    * The quick category pick on an idle row (a category id, or `UNALLOCATED_OPTION` for income). It asks on any reconciled
@@ -148,12 +184,34 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
    * to it when the question closes.
    */
   function pickCategory(t: T, value: string, label: string) {
-    void changeCategoryOf([t], label, async () => actions.setCategory(t, value, label), { asks: t.state === 'reconciled', current: t.id });
+    void changeCategoryOf([t], label, async (move) => actions.setCategory(t, value, label, move), {
+      asks: t.state === 'reconciled', current: t.id, preview: () => actions.api.previewTransactionMoves(t.id, categoryBody(value)),
+    });
   }
   /** Change category on ticked rows, by the selection bar: a category id, or `UNALLOCATED_OPTION` for income. */
   function setCategoryOf(list: T[], categoryId: string, label: string) {
-    return changeCategoryOf(list, label, () => actions.bulk(list.map((t) => t.id), 'setCategory', categoryId), { income: categoryId === UNALLOCATED_OPTION });
+    const ids = list.map((t) => t.id);
+    return changeCategoryOf(list, label, (move) => actions.bulk(ids, 'setCategory', categoryId, [], move), {
+      income: categoryId === UNALLOCATED_OPTION, preview: () => actions.api.previewBulkMoves({ ids, action: 'setCategory', ...bulkTarget(categoryId) }),
+    });
   }
+  /** Answers the allocations question: Yes (`true`) sends the change with the moves, No (`false`) without. */
+  function answerMoves(move: boolean) {
+    const ask = moveAsk;
+    if (!ask || inertRef.current) return;
+    setMoveAsk(null);
+    setBackToRow((n) => n + 1);
+    void ask.send(move).then(ask.resolve, () => ask.resolve(undefined));
+  }
+  /** Closes the allocations question unanswered (Cancel, or its rows gone): nothing is sent. */
+  function closeMoves(focusBack: boolean) {
+    const ask = moveAsk;
+    if (!ask) return;
+    setMoveAsk(null);
+    ask.resolve(KEPT);
+    if (focusBack) setBackToRow((n) => n + 1);
+  }
+  function cancelMoves() { closeMoves(true); }
   /** Closes the category question unanswered (Keep, or its rows gone), telling its caller nothing was sent. */
   function closeCategory(focusBack: boolean) {
     const ask = categoryAsk;
@@ -177,6 +235,7 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
   function dropQuestions() {
     setDeleting(null);
     closeCategory(false);
+    closeMoves(false);
   }
   // The current row as of the last click, read by the next click before React has drawn the first (a double click's
   // second click arrives before the re-render in some browsers and in tests). Kept in step with cur on every render.
@@ -263,7 +322,7 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
   }
   function rowMenu(t: T, e: ReactMouseEvent) {
     // No menu while a row is being edited or a question is asked in the bar above the list: the browser's own menu.
-    if (adding || editing || deleting || asking || categoryAsk || inertRef.current) return;
+    if (adding || editing || deleting || asking || categoryAsk || moveAsk || inertRef.current) return;
     e.preventDefault();
     openMenu(t, e.clientX, e.clientY);
   }
@@ -333,18 +392,21 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
   // the rows become borrowed (a new read loading), so Yes never reaches rows the person no longer sees (review, 4 December 2026).
   const closeCategoryRef = useRef(closeCategory);
   closeCategoryRef.current = closeCategory;
+  const closeMovesRef = useRef(closeMoves);
+  closeMovesRef.current = closeMoves;
   useEffect(() => {
     const shown = new Set(rowIds.split(' '));
     const gone = (ids: string[]) => inert || ids.some((id) => !shown.has(id));
     if (deleting && gone(deleting.list.map((t) => t.id))) setDeleting(null);
     if (categoryAsk && gone(categoryAsk.ids)) closeCategoryRef.current(false);
-  }, [rowIds, inert, deleting, categoryAsk]);
+    if (moveAsk && gone(moveAsk.ids)) closeMovesRef.current(false);
+  }, [rowIds, inert, deleting, categoryAsk, moveAsk]);
 
   // Undo and redo (SPEC 4.14). After one, the first of its rows on screen becomes the current row once the list has been
   // read again; the selection clears. Focus is left where it was.
   const [currentAfterUndo, setCurrentAfterUndo] = useState<string[] | null>(null);
   // While Delete or the page asks in the bar above the list, undo and redo wait (buttons and keys) for the answer.
-  const undo = useUndoControls(undoPage, adding || editing !== null ? UNDO_TEXT.rowOpen : deleting || asking || categoryAsk ? UNDO_TEXT.answerFirst : null, (r) => {
+  const undo = useUndoControls(undoPage, adding || editing !== null ? UNDO_TEXT.rowOpen : deleting || asking || categoryAsk || moveAsk ? UNDO_TEXT.answerFirst : null, (r) => {
     setPicked(new Set());
     onUndone?.();
     setCurrentAfterUndo(r.transactionIds);
@@ -359,7 +421,7 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
 
   // Keyboard shortcuts from the mock-up. Keys typed into a box are left alone.
   // The page's question (All accounts' change of everything matching) or the list's own change of category, under one rule.
-  const question = asking ?? (categoryAsk ? { onYes: confirmCategory, onKeep: keepCategory } : null);
+  const question = asking ?? (categoryAsk ? { onYes: confirmCategory, onKeep: keepCategory } : moveAsk ? { onYes: () => answerMoves(true), onKeep: cancelMoves } : null);
   const latest = useRef({ order, cur, byId, pick, edit, targetsFor, askDelete, keepDelete, confirmDelete, toggleRows, duplicate, openMenu, menu, deleting, asking: question, adding, editing, pageKey, onEscape });
   latest.current = { order, cur, byId, pick, edit, targetsFor, askDelete, keepDelete, confirmDelete, toggleRows, duplicate, openMenu, menu, deleting, asking: question, adding, editing, pageKey, onEscape };
   useEffect(() => {
@@ -454,6 +516,7 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
   return {
     adding, setAdding, editing, setEditing, editField, editSplit, unlocking, setUnlocking, cur, setCur, select, picked, setPicked, pickedRows, allPicked,
     unlockOffersCategory, editCategory, categoryAsk, pickCategory, setCategoryOf, keepCategory, confirmCategory, dropQuestions,
+    moveAsk, askMoves, answerMoves, cancelMoves,
     pick, pickAll, clearPicks, edit, askUnlock, rowClick, targetsFor, askDelete, keepDelete, confirmDelete, deleting, toggleRows, duplicate, template, setTemplate,
     startAdding, menu, openMenu, rowMenu, menuAction, closeMenu, unlockAndEdit, openedRow, undo,
   };

@@ -71,6 +71,12 @@ const grocer = () => rowOf(/^Select Harvest Lane Grocer, −\$184\.20/);
 const clickTwice = (el: HTMLElement) => act(() => { fireEvent.click(el); fireEvent.click(el); });
 const prompt = () => document.querySelector('tr.unlock') as HTMLTableRowElement | null;
 const ask = () => screen.getByRole('alertdialog');
+/**
+ * The November rows here are in a past month (the fixtures' month is December), so a change of their category then asks "Move the
+ * allocations too?" (owner, 5 December 2026; SPEC 4.4): in the bar above the list, or beneath the edit row. No sends the change alone.
+ */
+const onlyTheCategory = async () => fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'Move the allocations too?' })).getByRole('button', { name: 'No, only the category' }));
+const onlyTheCategoryInRow = async () => fireEvent.click(within(await screen.findByRole('group', { name: 'Move the allocations too?' })).getByRole('button', { name: 'No, only the category' }));
 
 describe('Edit on a reconciled row', () => {
   it('asks first, from the Category cell, the keyboard and the row menu, offering Change category, Unlock and edit and Keep it locked', async () => {
@@ -107,8 +113,9 @@ describe('Edit on a reconciled row', () => {
     expect(prompt()).toBeNull();
     fireEvent.change(box, { target: { value: 'Living: Household' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await onlyTheCategoryInRow();
     await waitFor(() => expect(writes).toHaveLength(1));
-    expect(writes[0]?.args[1]).toEqual({ categoryId: 'household' });
+    expect(writes[0]?.args[1]).toEqual({ categoryId: 'household', moveAllocations: false });
     await waitFor(async () => expect((await grocer()).cells[3]?.textContent).toBe('Living: Household'));
     expect((await grocer()).querySelector('.st.r')).toBeTruthy();
   });
@@ -168,6 +175,7 @@ describe('the quick category pick on a reconciled row', () => {
     expect(writes).toHaveLength(0);
     expect(document.activeElement?.textContent).toBe('Yes, change');
     fireEvent.click(within(q).getByRole('button', { name: 'Yes, change' }));
+    await onlyTheCategory();
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(writes[0]).toMatchObject({ method: 'updateTransaction', args: [expect.any(String), { categoryId: 'household' }] });
     expect(screen.queryByRole('alertdialog')).toBeNull();
@@ -197,7 +205,14 @@ describe('the quick category pick on a reconciled row', () => {
     fireEvent.change(await pick(), { target: { value: 'household' } });
     (document.activeElement as HTMLElement | null)?.blur();
     fireEvent.keyDown(document.body, { key: 'Enter' });
+    // Then the allocations question, under the same rule: Enter (not on a button) says yes to it too.
+    await screen.findByRole('alertdialog', { name: 'Move the allocations too?' });
+    (document.activeElement as HTMLElement | null)?.blur();
+    expect(fireEvent.keyDown(document.body, { key: 'Enter', repeat: true })).toBe(false);
+    expect(writes).toHaveLength(0);
+    fireEvent.keyDown(document.body, { key: 'Enter' });
     await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0]?.args[1]).toEqual({ categoryId: 'household', moveAllocations: true });
   });
 
   it('ignores the second click of a double click on Yes, change', async () => {
@@ -226,6 +241,7 @@ describe('the quick category pick on a reconciled row', () => {
     open();
     fireEvent.change(await pick(), { target: { value: 'household' } });
     fireEvent.click(within(ask()).getByRole('button', { name: 'Yes, change' }));
+    await onlyTheCategory();
     const undo = screen.getByRole('button', { name: 'Undo' });
     await waitFor(() => expect(undo.getAttribute('aria-disabled')).not.toBe('true'));
     await act(async () => { fireEvent.click(undo); });
@@ -266,6 +282,7 @@ describe('the selection bar’s Change category on ticked rows', () => {
     expect(q.textContent).toContain('1 of these 3 is reconciled: its category changes and it stays reconciled.');
     expect(writes).toHaveLength(0);
     fireEvent.click(within(q).getByRole('button', { name: 'Yes, change' }));
+    await onlyTheCategory();
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(writes[0]).toMatchObject({ method: 'bulkTransactions', args: [{ action: 'setCategory', categoryId: 'household' }] });
     expect((writes[0]?.args[0] as { ids: string[] }).ids).toHaveLength(3);
@@ -461,8 +478,98 @@ describe('a question in the bar above the list (review, 4 December 2026)', () =>
     // Yes then leaves the bar's category step, as an Apply that did not ask does.
     fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
     fireEvent.click(within(ask()).getByRole('button', { name: 'Yes, change' }));
+    await onlyTheCategory();
     await waitFor(() => expect(writes).toHaveLength(1));
     await waitFor(() => expect(screen.queryByRole('combobox', { name: 'New category for the selected transactions' })).toBeNull());
+  });
+});
+
+// "Move the allocations too?" (owner, 5 December 2026; SPEC 4.4): after the reconciled question, from the server's preview.
+describe('the allocations question in the bar above the list', () => {
+  const tick = async (name: RegExp) => fireEvent.click(await screen.findByRole('checkbox', { name }));
+  const apply = async (category: string) => {
+    fireEvent.click(screen.getByRole('button', { name: 'Change category' }));
+    fireEvent.change(await screen.findByRole('combobox', { name: 'New category for the selected transactions' }), { target: { value: category } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+  };
+  const moves = () => screen.findByRole('alertdialog', { name: 'Move the allocations too?' });
+
+  it('names each past month’s moves in the server’s figures and sends them with Yes', async () => {
+    open();
+    await tick(/^Select Harvest Lane Grocer, −\$184\.20/);
+    await tick(/^Select Coastline Fuel/);
+    await apply('household');
+    fireEvent.click(within(ask()).getByRole('button', { name: 'Yes, change' }));
+    const q = await moves();
+    expect(q.textContent).toContain('November 2026: $184.20 from Groceries, $184.20 to Household.');
+    expect(document.activeElement?.textContent).toBe('Yes, move them');
+    expect(writes).toHaveLength(0);
+    fireEvent.click(within(q).getByRole('button', { name: 'Yes, move them' }));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0]?.args[0]).toMatchObject({ action: 'setCategory', categoryId: 'household', moveAllocations: true });
+    await waitFor(() => expect(document.getElementById('toast')?.textContent).toMatch(/Allocations moved with them\.$/));
+  });
+
+  it('Cancel and Escape send nothing; a double click on Yes answers nothing; Undo waits for the answer', async () => {
+    open();
+    await tick(/^Select Harvest Lane Grocer, −\$184\.20/);
+    await apply('household');
+    fireEvent.click(within(ask()).getByRole('button', { name: 'Yes, change' }));
+    fireEvent.click(within(await moves()).getByRole('button', { name: 'Cancel' }));
+    await idle();
+    expect(writes).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    fireEvent.click(within(ask()).getByRole('button', { name: 'Yes, change' }));
+    const q = await moves();
+    expect(screen.getByRole('button', { name: 'Undo' }).getAttribute('title')).toContain('Answer the question above the list first');
+    fireEvent.click(within(q).getByRole('button', { name: 'Yes, move them' }), { detail: 2 });
+    expect(fireEvent.keyDown(within(q).getByRole('button', { name: 'Yes, move them' }), { key: 'Enter', repeat: true })).toBe(false);
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    await idle();
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(writes).toHaveLength(0);
+  });
+
+  it('asks nothing when the change reaches no past month', async () => {
+    open();
+    await tick(/^Select Coastline Fuel/);
+    await apply('household');
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0]?.args[0]).not.toHaveProperty('moveAllocations');
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+});
+
+// The months the server leaves out, and what a tick leaves where it was (owner, 5 December 2026; SPEC 4.4).
+describe('what the toast says about past months\u2019 allocations', () => {
+  const toast = () => document.getElementById('toast')?.textContent ?? '';
+
+  it('ends with the server\u2019s words for a month left out, though nothing else moved and nothing was asked', async () => {
+    open('card');
+    // A November swimming lesson: reconciled, and a past month.
+    const november = (await screen.findAllByRole('checkbox', { name: /^Select Bayside Aquatic Centre/ })).find((b) => b.closest('tr')?.querySelector('.st.r'));
+    fireEvent.click(november as HTMLElement);
+    fireEvent.click(screen.getByRole('button', { name: 'Change category' }));
+    fireEvent.change(await screen.findByRole('combobox', { name: 'New category for the selected transactions' }), { target: { value: 'fuel' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+    await waitFor(() => expect(writes.length + screen.queryAllByRole('alertdialog').length).toBeGreaterThan(0));
+    const reconciledAsk = screen.queryByRole('alertdialog');
+    if (reconciledAsk) fireEvent.click(within(reconciledAsk).getByRole('button', { name: 'Yes, change' }));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0]?.args[0]).toMatchObject({ moveAllocations: false });
+    expect(screen.queryByRole('alertdialog', { name: 'Move the allocations too?' })).toBeNull();
+    await waitFor(() => expect(toast()).toBe('1 given the category. November 2026\'s allocations were left where they were: moving them would change other figures there, such as what a card payment holds.'));
+  });
+
+  it('says a tick that gave a past loan payment its payment category left its allocations where they were', async () => {
+    server.api = recording(createFixtureApi({ signedIn: true, importedTransfers: [
+      { budgetId: FIXTURE_BUDGET_ID, accountId: 'everyday', transferAccountId: 'mortgage', date: '2026-11-12', amountCents: -50000, categoryId: 'groceries' },
+    ] }));
+    open();
+    const row = await rowOf(/^Select Payment to Home loan, −\$500\.00/);
+    fireEvent.click(row.cells[1] as HTMLElement);
+    fireEvent.keyDown(document.body, { key: 'c' });
+    await waitFor(() => expect(toast()).toBe('Marked cleared. Its allocations stayed where they were.'));
   });
 });
 
@@ -500,6 +607,7 @@ describe('the selection bar’s Change category to Unallocated', () => {
     expect(q.textContent).toContain('Only rows on a cash account take income; the rest are left as they are.');
     expect(writes).toHaveLength(0);
     fireEvent.click(within(q).getByRole('button', { name: 'Yes, change' }));
+    await onlyTheCategory();
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(writes[0]?.args[0]).toMatchObject({ action: 'setCategory', isIncome: true });
   });

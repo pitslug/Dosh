@@ -240,7 +240,11 @@ function entryHtml(e) {
   const same = t && loanRow(t) && transferOf(e) === accountIn(t.payee);
   const line = same && writeGives(t) ? changeLine(t) : t && t.lone && !transferOf(e) ? loneLine(t) : '';
   const payWords = same && !writeGives(t) ? fullCat(t.cat) : (transferOf(e) || {}).payCat;
+  /* Save on a change of category that reaches a past month asks beneath the row (the server's preview, in the port): Yes or No saves;
+     changing anything in the row takes the question away, and Save asks again. */
   const problem = e.problem ? `<tr class="editing problem cur"><td></td><td colspan="8"><span class="neg" role="alert" id="entry-problem">${esc(e.problem)}</span></td></tr>`
+    : e.moveAsk ? `<tr class="editing problem cur"><td></td><td colspan="8"><span role="group" aria-labelledby="emove-q"><b id="emove-q">Move the allocations too?</b> <small>${movesWords(e.moveAsk)}</small>
+        <button class="btn" id="emove-yes" data-emove="yes">Yes, move them</button><button class="btn ghost" data-emove="no">No, only the category</button></span></td></tr>`
     : line ? `<tr class="editing problem cur"><td></td><td colspan="8"><small>${esc(line)}</small></td></tr>` : '';
   const words = (html, text) => `<span class="words"${titled(text)}>${html}</span>`;
   let h = `<tr class="editing cur"><td></td><td>${inp('id="nd" data-e="date" role="combobox" aria-haspopup="dialog" aria-expanded="false" aria-controls="pop"', e.date, 'dd/mm/yyyy', 'Date')}</td>
@@ -312,10 +316,14 @@ function saveEntry() {
   /* A lone leg saved with Payee left empty keeps its stored transfer: its category is simply its own. */
   if (was && was.lone && !transfer && !e.payee.trim()) Object.assign(t, { payee: was.payee, transfer: true, lone: true });
   if (split) t.splits = lines;
-  remember((was ? 'changed ' : 'added ') + about(t));
+  /* A change of category alone (same date and amount) on a past row asks first; the answer comes back through moveAnswer. */
+  const moves = was && !split && was.d === t.d && was.amt === t.amt ? pastMoves([was], t.cat) : [];
+  if (moves.length && !e.moveAnswer) { e.moveAsk = moves; focusAfter = '#emove-yes'; return; }
+  const moved = moves.length > 0 && e.moveAnswer === 'yes';
+  remember((was ? 'changed ' : 'added ') + about(t) + (moved ? ', moving its allocations' : ''));
   if (was) { TXNS[e.at] = t; cur = e.at; }
   else { TXNS.push(t); cur = TXNS.length - 1; }
-  entry = null; toast(approving ? 'Saved and approved' : 'Saved'); afterChange();
+  entry = null; toast((approving ? 'Saved and approved' : 'Saved') + (moved ? '. Its allocations moved with it.' : '')); afterChange();
 }
 function openEdit(i, box) {
   const t = TXNS[i]; if (!t) return;
@@ -349,15 +357,51 @@ function lockAnswer(go) {
 /* The quick category pick on a reconciled row asks first, in the bar above the list, as Delete does; nothing changes until Yes, change,
    and Keep puts the pick back. catAsk: null | { t: the row, cat: the category chosen }. Change category on ticked rows asks the same way
    when any reconciled plain row is among them ("1 of these 3 is reconciled: its category changes and it stays reconciled."). */
+/* Past months' allocations follow a category change (owner, 5 December 2026). A change of category that reaches a row dated before
+   this month asks "Move the allocations too?", naming for each past month what moves: an allocation equal to the spending moved,
+   taken from the old category and given to the new one (only taken, back to Unallocated, when the new answer is Unallocated), so every
+   past month's Available and Unallocated stay as they were. Yes makes the change and the moves together (one undo step); No changes
+   only the category, leaving the allocations as they are; Cancel, or Escape, changes nothing. A row with no category of its own
+   (uncategorised, a split, a transfer) moves nothing, and nor does an edit that also changes the date or the amount. The server
+   verifies every month's moves with the calculation: a month whose moves would change any figure (card spending meeting an
+   overspent category) is left out and listed beneath the figures in fixed words, "October 2026's allocations were left where they were: moving
+   them would change other figures there, such as what a card payment holds." In the port every
+   figure is the server's preview; here the mock-up works them out from its own rows. */
+const realCat = c => !!c && c !== 'Split' && c !== 'Transfer' && c !== UNALLOC;
+function pastMoves(ts, name) {
+  const by = new Map();
+  for (const t of ts) {
+    if (t.d >= TODAY_ISO.slice(0, 7) || !realCat(t.cat) || t.cat === name) continue;
+    const m = t.d.slice(0, 7), row = by.get(m) || new Map(); by.set(m, row);
+    row.set(t.cat, (row.get(t.cat) || 0) + t.amt);
+    if (name !== UNALLOC) row.set(name, (row.get(name) || 0) - t.amt);
+  }
+  return [...by].sort(([a], [b]) => a.localeCompare(b))
+    .map(([month, row]) => ({ month, changes: [...row].filter(([, c]) => c).map(([n, c]) => ({ name: n, cents: c })).sort((a, b) => a.cents - b.cents) }));
+}
+const movesWords = moves => moves.map(({ month, changes }) => `${MONTHS[+month.slice(5) - 1]} ${month.slice(0, 4)}: ${changes.map(c =>
+  c.cents < 0 ? `${fmt(-c.cents)} from ${esc(fullCat(c.name))}` : `${fmt(c.cents)} to ${esc(fullCat(c.name))}`).join(', ')}`).join('. ') + '.';
+/* moveAsk: null | { moves, then: called with true (Yes) or false (No) }. Asked in the bar above the list, with Delete's keys:
+   Enter is Yes, Escape is Cancel. The mock-up lists no month left out, so it always says past months keep their figures; the app
+   says 'The months moved keep their figures.' instead whenever the server lists one (docs/SPEC.md 4.4). */
+let moveAsk = null;
+function askMoves(ts, name, then) { const moves = pastMoves(ts, name); if (!moves.length) return then(false); moveAsk = { moves, then }; focusAfter = '#move-yes'; }
+function moveBar() {
+  return `<div class="selbar" role="alertdialog" aria-labelledby="move-q"><b id="move-q">Move the allocations too?</b><span>${movesWords(moveAsk.moves)}</span>
+    <span>Past months keep their figures.</span>
+    <button class="btn" id="move-yes" data-moveask="yes">Yes, move them</button><button class="btn ghost" data-moveask="no">No, only the category</button><button class="btn ghost" data-moveask="cancel">Cancel</button></div>`;
+}
+function moveAnswer(a) { const ask = moveAsk; moveAsk = null; if (ask && a !== 'cancel') ask.then(a === 'yes'); }
 let catAsk = null;
 function catBar() {
   return `<div class="selbar" role="alertdialog" aria-labelledby="cat-q"><b id="cat-q">Change the category of this reconciled transaction to ${esc(fullCat(catAsk.cat))}?</b><span>It stays reconciled. Nothing else on it changes.</span>
     <button class="btn" id="cat-yes" data-catask="yes">Yes, change</button><button class="btn ghost" data-catask="no">Keep</button></div>`;
 }
-function setCat(t, cat) {
-  remember(`gave ${about(t)} a category`); t.cat = cat;
-  toast(t.payee + ' is now ' + fullCat(cat));
+function setCat(t, cat, moved = false) {
+  remember(`gave ${about(t)} a category${moved ? ', moving its allocations' : ''}`); t.cat = cat;
+  toast(t.payee + ' is now ' + fullCat(cat) + (moved ? '. Its allocations moved with it.' : ''));
 }
+const pickCat = (t, cat) => askMoves([t], cat, moved => setCat(t, cat, moved));
 /* Filter: which dates and columns the register shows. A floating window; changes apply straight away. */
 const RANGES = [['month', 'This month'], ['lastmonth', 'Last month'], ['3months', 'Last 3 months'], ['year', 'This year'], ['lastyear', 'Last year'], ['all', 'All dates']];
 const view = { range: 'all', from: '2026-11', to: '2026-12', showRec: true, showRun: true, showNote: true };
@@ -471,6 +515,7 @@ function doDelete() {
 }
 function selBar() {
   if (delAsk) return delBar();
+  if (moveAsk) return moveBar();
   if (catAsk) return catBar();
   if (!picked.size) return '';
   const list = [...picked], net = list.reduce((s, t) => s + t.amt, 0), fresh = list.filter(t => t.fresh).length;
@@ -922,7 +967,7 @@ function duplicate(i) { if (entry || !TXNS[i]) return; entry = { ...editEntry(i)
 document.addEventListener('contextmenu', e => {
   if (e.target.closest('#ctx') || Date.now() - ctxByKey < 800) return e.preventDefault();   /* the Menu key or Shift+F10 opened it already */
   const r = e.target.closest('.reg tbody tr[data-row]');
-  if (!r || entry || delAsk || catAsk || e.target.closest('input[type=text], select')) return;   /* anywhere else: the browser's own menu */
+  if (!r || entry || delAsk || catAsk || moveAsk || e.target.closest('input[type=text], select')) return;   /* anywhere else: the browser's own menu */
   e.preventDefault();
   const i = +r.dataset.row;
   if (!(picked.has(TXNS[i]) && picked.size > 1)) { cur = i; render(); }
@@ -953,7 +998,11 @@ document.addEventListener('click', e => {
   const lk = e.target.closest('[data-lock]'), ca = e.target.closest('[data-catask]');
   /* A click that is the second of a double click answers nothing. */
   if (lk) { if (e.detail > 1 && lk.dataset.lock !== 'keep') return; lockAnswer(lk.dataset.lock); return render(); }
-  if (ca) { if (e.detail > 1 && ca.dataset.catask === 'yes') return; if (ca.dataset.catask === 'yes') setCat(catAsk.t, catAsk.cat); catAsk = null; return render(); }
+  if (ca) { if (e.detail > 1 && ca.dataset.catask === 'yes') return; const ask = catAsk; catAsk = null; if (ca.dataset.catask === 'yes') pickCat(ask.t, ask.cat); return render(); }
+  const ma = e.target.closest('[data-moveask]');
+  if (ma) { if (e.detail > 1 && ma.dataset.moveask !== 'cancel') return; moveAnswer(ma.dataset.moveask); return render(); }
+  const em = e.target.closest('[data-emove]');
+  if (em) { if (e.detail > 1) return; entry.moveAnswer = em.dataset.emove; focusAfter = '[data-go="save"]'; saveEntry(); return render(); }
   if (rm) {
     /* The focus goes to the line that takes its place, or Add line after the last. */
     const k = +rm.dataset.remove; entry.lines.splice(k, 1);
@@ -999,10 +1048,11 @@ document.addEventListener('change', e => { const v = e.target.closest('[data-vie
   const k = v.dataset.view; if (v.type === 'checkbox') view[k] = v.checked; else if (v.value) { view[k] = v.value; view.range = 'custom'; if (view.from > view.to) view[k === 'from' ? 'to' : 'from'] = v.value; }
   render(); });
 document.addEventListener('change', e => { const c = e.target.closest('[data-cat]'); if (c && c.value) { const t = TXNS[+c.dataset.cat];
-  if (t.state === 'r') { catAsk = { t, cat: c.value }; focusAfter = '#cat-yes'; } else setCat(t, c.value); render(); } });
+  if (t.state === 'r') { catAsk = { t, cat: c.value }; focusAfter = '#cat-yes'; } else pickCat(t, c.value); render(); } });
 /* Typing in the add or edit row. The page is drawn again only when the row changes shape (split, a transfer with or without a category). */
 document.addEventListener('input', e => {
   if (!entry) return;
+  if (entry.moveAsk) { entry.moveAsk = null; entry.moveAnswer = null; $('#emove-q')?.closest('tr')?.remove(); }
   if (pop && e.target === pop.el && pop.kind !== 'date') { pop.q = e.target.value; drawPop(); }
   const f = e.target.dataset.e, k = e.target.dataset.l;
   if (k !== undefined) entry.lines[+k][e.target.dataset.f] = e.target.value;
@@ -1050,7 +1100,14 @@ document.addEventListener('keydown', e => {
   if (catAsk) {
     if (e.repeat && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); return; }
     if (e.key === 'Escape') { catAsk = null; render(); }
-    else if (e.key === 'Enter' && !e.target.matches('button')) { e.preventDefault(); setCat(catAsk.t, catAsk.cat); catAsk = null; render(); }
+    else if (e.key === 'Enter' && !e.target.matches('button')) { e.preventDefault(); const ask = catAsk; catAsk = null; pickCat(ask.t, ask.cat); render(); }
+    return;
+  }
+  /* The allocations question: Delete's keys too; Escape is Cancel. */
+  if (moveAsk) {
+    if (e.repeat && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); return; }
+    if (e.key === 'Escape') { moveAnswer('cancel'); render(); }
+    else if (e.key === 'Enter' && !e.target.matches('button')) { e.preventDefault(); moveAnswer('yes'); render(); }
     return;
   }
   if (lockAsk && e.repeat && e.target.matches('[data-lock]') && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); return; }

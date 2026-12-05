@@ -1,7 +1,9 @@
 import { forwardRef, useEffect, useState, type ForwardedRef, type MouseEvent, type ReactElement, type Ref } from 'react';
-import type { CategoryGroup, TransactionBase } from '../../api/types';
+import type { AllocationMoves, CategoryGroup, TransactionBase } from '../../api/types';
+import { MOVE_ALLOCATIONS_TEXT } from '../../labels';
 import { formatMoney } from '../../money';
 import { findOption, type EntryOption } from '../../register/entry';
+import { movesWords } from '../../register/allocationMoves';
 import { categorySections } from '../../register/lists';
 import { isWholeTransfer } from '../../register/logic';
 import { CloseIcon, PadlockIcon } from '../../ui/icons';
@@ -213,6 +215,26 @@ export function CategoryAskBar({ question, onYes, onKeep }: { question: Category
       {income && <span>{ONLY_CASH_TAKES_INCOME}</span>}
       <button type="button" className="btn" autoFocus onClick={onlyFirstClick(onYes)}>Yes, change</button>
       <button type="button" className="btn ghost" onClick={onKeep}>Keep</button>
+    </div>
+  );
+}
+
+/**
+ * "Move the allocations too?" in the bar above the list (owner, 5 December 2026; SPEC 4.4), after any reconciled question: Yes
+ * sends the change with the moves, No sends the change alone, Cancel sends nothing. Delete's keys (`useRegisterList`): Enter is
+ * Yes, Escape is Cancel. The focus starts on Yes.
+ */
+export function MoveAllocationsBar({ moves, onYes, onNo, onCancel }: { moves: AllocationMoves; onYes: () => void; onNo: () => void; onCancel: () => void }) {
+  return (
+    <div className="selbar" role="alertdialog" aria-labelledby="move-allocations-question" aria-describedby="move-allocations-figures">
+      <b id="move-allocations-question">{MOVE_ALLOCATIONS_TEXT.question}</b>
+      <span id="move-allocations-figures">{movesWords(moves)}</span>
+      {moves.leftOut.map((l) => <span key={l.month}>{l.words}</span>)}
+      {/* A month left out keeps its allocations, so its figures change: the promise then covers only the months moved. */}
+      <span>{moves.leftOut.length ? MOVE_ALLOCATIONS_TEXT.keepsMoved : MOVE_ALLOCATIONS_TEXT.keeps}</span>
+      <button type="button" className="btn" autoFocus onClick={onlyFirstClick(onYes)}>{MOVE_ALLOCATIONS_TEXT.yes}</button>
+      <button type="button" className="btn ghost" onClick={onlyFirstClick(onNo)}>{MOVE_ALLOCATIONS_TEXT.no}</button>
+      <button type="button" className="btn ghost" onClick={onCancel}>{MOVE_ALLOCATIONS_TEXT.cancel}</button>
     </div>
   );
 }

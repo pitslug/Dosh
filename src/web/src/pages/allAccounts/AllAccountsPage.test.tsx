@@ -21,7 +21,7 @@ const { ApiError } = await import('../../api');
 
 interface Call { method: string; args: unknown[] }
 let calls: Call[] = [];
-const RECORDED = new Set(['listAllTransactions', 'createTransaction', 'updateTransaction', 'bulkTransactions']);
+const RECORDED = new Set(['listAllTransactions', 'createTransaction', 'updateTransaction', 'bulkTransactions', 'previewBulkMoves']);
 /** While set, every write waits for it before it reaches the server: the write is sent, but not yet made. */
 let writeHold: Promise<void> | null = null;
 let answer: (q: AllAccountsQuery, real: (q: AllAccountsQuery) => Promise<AllAccountsList>) => Promise<AllAccountsList> = (q, real) => real(q);
@@ -40,7 +40,8 @@ function recording(api: Api): Api {
             return (...args: unknown[]) => {
               calls.push({ method: k, args });
               if (k === 'listAllTransactions') return answer(args[0] as AllAccountsQuery, (q) => (fn as (q: AllAccountsQuery) => Promise<AllAccountsList>).call(t, q));
-              const hold = writeHold;
+              // A preview is not a write: a held write never holds the preview asked before it (SPEC 4.4).
+              const hold = k === 'previewBulkMoves' ? null : writeHold;
               if (hold) return hold.then(() => (fn as (...a: unknown[]) => unknown).apply(t, args));
               return (fn as (...a: unknown[]) => unknown).apply(t, args);
             };
@@ -98,6 +99,13 @@ const rowOf = (name: RegExp, n = 0) => (screen.getAllByRole('checkbox', { name }
 const countLine = () => screen.getByText(/transactions? ·/, { selector: '.countline' }).textContent;
 /** Nothing left to land: React's pending work flushed and no read running. A write is sent as the click happens. */
 const idle = async () => { await act(async () => {}); await waitFor(() => expect(qc.isFetching()).toBe(0)); };
+
+/**
+ * November rows are in a past month (the fixtures' month is December), so a change of their category asks "Move the allocations
+ * too?" (owner, 5 December 2026; SPEC 4.4) in the bar above the list, unless the move is card spending, whose month the invented
+ * server leaves out. No sends the change alone.
+ */
+const onlyTheCategory = async () => fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'Move the allocations too?' })).getByRole('button', { name: 'No, only the category' }));
 
 describe('All accounts', () => {
   it('lists rows from several accounts, with an Account column after Date and no running total', async () => {
@@ -614,8 +622,9 @@ describe('All accounts', () => {
     expect(screen.queryByRole('textbox', { name: /^Amount out, Bayside/ })).toBeNull();
     type(box, 'Living: Groceries');
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    // A November card row: the invented server leaves out any past month where card spending moves, so nothing is asked.
     await waitFor(() => expect(writes('updateTransaction')).toHaveLength(1));
-    expect(writes('updateTransaction')[0]?.args[1]).toEqual({ categoryId: 'groceries' });
+    expect(writes('updateTransaction')[0]?.args[1]).toEqual({ categoryId: 'groceries', moveAllocations: false });
     // A click on its Payee asks to unlock, as before.
     await waitFor(() => expect(screen.queryByRole('combobox', { name: /^Category, Bayside/ })).toBeNull());
     const payee = recRow().cells[3] as HTMLElement;
@@ -640,6 +649,7 @@ describe('All accounts', () => {
     // Asked again, Yes sends the ticked ids.
     choose(screen.getByRole('combobox', { name: 'Change the category of the selected transactions' }), 'Living: Groceries');
     fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Yes, change' }));
+    // The reconciled row is a November card row, whose month the invented server leaves out: nothing more is asked.
     await waitFor(() => expect(writes('bulkTransactions')).toHaveLength(1));
     expect((writes('bulkTransactions')[0]?.args[0] as { ids: string[] }).ids).toHaveLength(2);
   });
@@ -825,12 +835,15 @@ describe('All accounts, everything matching', () => {
     await idle();
     await waitFor(() => expect(within(bar()).queryByText(`All ${total} matching selected`)).toBeNull());
     expect(within(bar()).getByText('3 selected')).toBeTruthy();
-    // Chosen again on the read now on screen, the write carries that read's fingerprint.
+    // Chosen again on the read now on screen, what is sent carries that read's fingerprint: first the preview of its allocations
+    // (SPEC 4.4), which the invented server refuses here, as it would the write, since that fingerprint is the test's own.
     fireEvent.click(within(bar()).getByRole('button', { name: `Select all ${total} that match` }));
     choose(within(bar()).getByRole('combobox', { name: 'Change the category of the selected transactions' }), 'Living: Groceries');
     fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Yes, change' }));
-    await waitFor(() => expect(writes('bulkTransactions')).toHaveLength(1));
-    expect(writes('bulkTransactions')[0]?.args[0]).toMatchObject({ expectedCount: total, fingerprint: 'second read' });
+    await waitFor(() => expect(writes('previewBulkMoves')).toHaveLength(1));
+    expect(writes('previewBulkMoves')[0]?.args[0]).toMatchObject({ expectedCount: total, fingerprint: 'second read' });
+    await waitFor(() => expect(document.getElementById('toast')?.textContent).toContain('The list has changed since it was shown'));
+    expect(writes('bulkTransactions')).toHaveLength(0);
   });
 
   it('says nothing about reconciled rows when the server counts none', async () => {
@@ -1038,9 +1051,24 @@ describe('All accounts, changing ticked rows to Unallocated', () => {
     expect(ask.textContent).toContain(`Change the category of up to ${total} transactions to Unallocated?`);
     expect(ask.textContent).toContain('Only rows on a cash account take income; the rest are left as they are.');
     fireEvent.click(within(ask).getByRole('button', { name: 'Yes, change' }));
+    await onlyTheCategory();
     await waitFor(() => expect(writes('bulkTransactions')).toHaveLength(1));
-    expect(writes('bulkTransactions')[0]?.args[0]).toEqual({ action: 'setCategory', isIncome: true, filter: { accountId: 'everyday' }, expectedCount: total, fingerprint });
+    expect(writes('bulkTransactions')[0]?.args[0]).toEqual({ action: 'setCategory', isIncome: true, filter: { accountId: 'everyday' }, expectedCount: total, fingerprint, moveAllocations: false });
     await waitFor(() => expect(document.getElementById('toast')?.textContent).toMatch(/marked as income/));
+  });
+
+  it('asks whether to move past months’ allocations for everything matching, from the preview of the same filter, and sends them with Yes', async () => {
+    const total = await everythingMatching();
+    const { fingerprint } = await unrecorded.forBudget(FIXTURE_BUDGET_ID).listAllTransactions({ accountId: 'everyday' });
+    choose(box(), 'Living: Household');
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Yes, change' }));
+    const moves = await screen.findByRole('alertdialog', { name: 'Move the allocations too?' });
+    expect(writes('previewBulkMoves')[0]?.args[0]).toEqual({ action: 'setCategory', categoryId: 'household', filter: { accountId: 'everyday' }, expectedCount: total, fingerprint });
+    expect(moves.textContent).toMatch(/^Move the allocations too\?November 2026: /);
+    expect(writes('bulkTransactions')).toHaveLength(0);
+    fireEvent.click(within(moves).getByRole('button', { name: 'Yes, move them' }));
+    await waitFor(() => expect(writes('bulkTransactions')).toHaveLength(1));
+    expect(writes('bulkTransactions')[0]?.args[0]).toEqual({ action: 'setCategory', categoryId: 'household', filter: { accountId: 'everyday' }, expectedCount: total, fingerprint, moveAllocations: true });
   });
 
   it('a change of everything matching to a category says nothing about income', async () => {

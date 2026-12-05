@@ -4,7 +4,7 @@ namespace Budgeting.Api.Tests.Budget;
 
 /// <summary>
 /// Source guards for the moves list (owner, 3 December 2026): only the six allocation writes (a hide and a group's hide included,
-/// 4 December 2026) and undo and redo of an allocation step write it, and no budget figure can read it.
+/// 4 December 2026), the allocations a category change moves with it (5 December 2026) and undo and redo write it, and no budget figure can read it.
 /// </summary>
 public partial class AllocationChangeSourceTests
 {
@@ -25,7 +25,7 @@ public partial class AllocationChangeSourceTests
             .ToList();
     }
 
-    [GeneratedRegex(@"\.WriteFor(?:Save|Move|FundFrom|Step)Async\(")]
+    [GeneratedRegex(@"\.WriteFor(?:Save|Move|FundFrom|Step|CategoryChange)Async\(")]
     private static partial Regex WriteCall();
 
     [Fact]
@@ -35,8 +35,9 @@ public partial class AllocationChangeSourceTests
         var calls = files.Select(f => (f.Relative, Count: WriteCall().Matches(f.Text).Count)).Where(f => f.Count > 0)
             .OrderBy(f => f.Relative, StringComparer.Ordinal).ToList();
         // BudgetService: set an allocation, a move, fund a period, fund underfunded (from Unallocated, or from a category), and
-        // a hide's clear-out, and a group's hide's clear-out. UndoService: an allocation step's undo and redo.
-        Assert.Equal([("Budget/BudgetService.cs", 7), ("Undo/UndoService.cs", 1)], calls);
+        // a hide's clear-out, a group's hide's clear-out, and the allocations a category change moves with it (owner, 5 December
+        // 2026). UndoService: undo and redo of any step holding allocations (one helper).
+        Assert.Equal([("Budget/BudgetService.cs", 8), ("Undo/UndoService.cs", 1)], calls);
         // Only those two take the writer.
         Assert.Equal(["Budget/BudgetService.cs", "Undo/UndoService.cs"],
             files.Where(f => f.Text.Contains("AllocationLog log", StringComparison.Ordinal)).Select(f => f.Relative).Order(StringComparer.Ordinal));

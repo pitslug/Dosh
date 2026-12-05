@@ -461,6 +461,16 @@ export interface TransactionBase {
    * it did not; null (or absent) on every other answer and in lists. The client says "approved" only on true.
    */
   approvedNow?: boolean | null;
+  /**
+   * On a tick's answer: it gave a past loan payment its payment category in a way that would have moved allocations, which a tick
+   * never does, so they stayed where they were (SPEC 4.4; owner to confirm).
+   */
+  allocationsStayed?: boolean;
+  /**
+   * On the answer to a write that sent `moveAllocations`: what it applied of past months' allocations, from its own plan (SPEC 4.4):
+   * the months moved (none for No) and the months left out. Toasts are worded only from this, never from a preview.
+   */
+  allocationMoves?: AllocationMoves | null;
 }
 
 /** A row of an account's register: with its running total. */
@@ -531,6 +541,22 @@ export interface EditTransactionRequest {
    * then be cleared, and otherwise saves it still waiting. The client never decides which.
    */
   approveIfReady?: boolean;
+  /**
+   * The person's Yes to "Move the allocations too?" (owner, 5 December 2026; SPEC 4.4): past months' allocations move with
+   * the category change in the same write and undo step. The server works out what moves; the client sends no figure.
+   */
+  moveAllocations?: boolean;
+}
+
+/**
+ * What a category change would move of past months' allocations (SPEC 4.4, "Moving the allocations too"): the server's preview,
+ * per past month whose moves the calculation proved change no figure, oldest first, each category's allocation change (below zero
+ * taken from it, above zero given to it); and `leftOut`, each past month whose moves would change a figure, so whose allocations were left where they were,
+ * with the server's words. No months: nothing moves, and nothing is asked.
+ */
+export interface AllocationMoves {
+  months: { month: IsoMonth; changes: { categoryId: Id; name: string; changeCents: Cents }[] }[];
+  leftOut: { month: IsoMonth; words: string }[];
 }
 
 /** PATCH takes field edits, or { state }, or { unlock: true } on its own. */
@@ -551,9 +577,13 @@ export interface BulkFilter {
  * `categoryId`, or `isIncome: true` for Unallocated (SPEC 4.4), never both.
  */
 export type BulkTarget = { categoryId: Id; isIncome?: never } | { isIncome: true; categoryId?: never };
-export type BulkRequest =
+export type BulkRequest = (
   | ({ ids: Id[]; action: BulkAction } & Partial<BulkTarget>)
-  | ({ filter: BulkFilter; expectedCount: number; fingerprint: string; action: 'setCategory' } & BulkTarget);
+  | ({ filter: BulkFilter; expectedCount: number; fingerprint: string; action: 'setCategory' } & BulkTarget)
+) & {
+  /** setCategory only: the person's Yes to "Move the allocations too?" (SPEC 4.4). */
+  moveAllocations?: boolean;
+};
 /**
  * `undoStepId` is null when `changed` is 0. setCategory counts what it leaves alone: `unchanged` (already in that
  * category), transfers, splits and starting balances, and to Unallocated `skippedNoIncome`: rows off a cash account, which take
@@ -563,6 +593,10 @@ export type BulkRequest =
 export interface BulkResult {
   changed: number; skippedReconciled: number; skippedNoCategory: number; undoStepId: Id | null; deletedIds: Id[];
   unchanged: number; skippedTransfers: number; skippedSplits: number; skippedStartingBalances: number; skippedNoIncome: number;
+  /** Clear and unclear: as a tick's `allocationsStayed` (SPEC 4.4; owner to confirm). */
+  allocationsStayed?: boolean;
+  /** setCategory that sent `moveAllocations`: what it applied, as on a PATCH's answer. */
+  allocationMoves?: AllocationMoves | null;
 }
 /** DELETE /transactions/{id} (SPEC 4.14). */
 export interface DeleteResult { undoStepId: Id | null }
@@ -810,7 +844,7 @@ export interface FundPeriodRequest { categoryId: Id; scale: Scale; to: 'needed' 
 export interface FundPeriodResult { allocatedCents: Cents; parts: PeriodPart[]; month: BudgetMonth; undoStepId: Id | null }
 
 /** What made a change to a month's allocation (SPEC 4.6, "Changes this month"). */
-export type AllocationChangeKind = 'set' | 'movedOut' | 'movedIn' | 'fundedUnderfunded' | 'fundedPeriod' | 'undone' | 'redone' | 'fundedOthers' | 'returnedOnHide';
+export type AllocationChangeKind = 'set' | 'movedOut' | 'movedIn' | 'fundedUnderfunded' | 'fundedPeriod' | 'undone' | 'redone' | 'fundedOthers' | 'returnedOnHide' | 'movedWithSpending';
 /**
  * One line of a category's moves list, newest first. A `fundedUnderfunded` change names the category the money came from
  * (null: Unallocated); `fundedOthers` is that category's own change, naming none. Every line carries the server's figures before and after and the
