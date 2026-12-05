@@ -61,6 +61,9 @@ public sealed class TestHost : WebApplicationFactory<Program>
     /// <summary>Interceptors on every context the app makes, for tests that interleave two requests by hand. Add before the first client.</summary>
     public List<Microsoft.EntityFrameworkCore.Diagnostics.IInterceptor> Interceptors { get; } = new();
 
+    /// <summary>More options on every context the app makes (a replaced EF Core service, for a counting test). Add before the first client.</summary>
+    public List<Action<DbContextOptionsBuilder>> ContextOptions { get; } = new();
+
     /// <summary>Extra settings for this host, for example OIDC or sign-in options.</summary>
     public Dictionary<string, string?> Settings { get; } = new();
 
@@ -73,8 +76,12 @@ public sealed class TestHost : WebApplicationFactory<Program>
         builder.ConfigureServices(services =>
         {
             services.RemoveAll<DbContextOptions<AppDbContext>>();
-            if (_postgres is null) services.AddDbContext<AppDbContext>(o => o.UseSqlite(_connection).AddInterceptors(Interceptors));
-            else services.AddDbContext<AppDbContext>(o => o.UseNpgsql(PostgresTestDatabases.HostConnectionString(_postgresDatabase)).AddInterceptors(Interceptors));
+            services.AddDbContext<AppDbContext>(o =>
+            {
+                if (_postgres is null) o.UseSqlite(_connection).AddInterceptors(Interceptors);
+                else o.UseNpgsql(PostgresTestDatabases.HostConnectionString(_postgresDatabase)).AddInterceptors(Interceptors);
+                foreach (var configure in ContextOptions) configure(o);
+            });
 
             if (!UseTestAuth) return;
             services.AddHostedService<DefaultBudgetSeeder>();

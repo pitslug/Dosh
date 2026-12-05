@@ -220,6 +220,10 @@ public sealed class ImportApp : IDisposable
     public ImportApp(string today = "2026-11-20", TimeProvider? clock = null, IEnumerable<IInterceptor>? extra = null, bool quietLogs = false)
     {
         foreach (var e in extra ?? []) _host.Interceptors.Add(e);
+#pragma warning disable EF1001 // Counting walks over the tracked entities needs EF Core's state manager replaced.
+        if (_host.Interceptors.OfType<ApplyCostCounter>().Any())
+            _host.ContextOptions.Add(o => o.ReplaceService<Microsoft.EntityFrameworkCore.ChangeTracking.Internal.IStateManager, CountingStateManager>());
+#pragma warning restore EF1001
         _host.Interceptors.Add(BeforeLoad);
         _host.Interceptors.Add(BeforeTransaction);
         _host.Interceptors.Add(Thrower);

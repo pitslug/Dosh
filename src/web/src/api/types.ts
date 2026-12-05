@@ -151,14 +151,19 @@ export interface LoanTerms {
   rateBasisPoints: number | null;
   repaymentCents: Cents;
   frequency: LoanFrequency;
-  nextDue: IsoDate;
+  /**
+   * The repayment need's next date (SPEC 4.2): the need is the only holder of the loan's schedule. Null when the loan's
+   * payment category has no need by a date (the owner removed it or chose a weekly, fortnightly or monthly need).
+   */
+  nextDue: IsoDate | null;
   offsetAccountId: Id | null;
 }
 export interface LoanTermsRequest {
   rateBasisPoints: number;
   repaymentCents: Cents;
   frequency: LoanFrequency;
-  nextDue: IsoDate;
+  /** Required with a loan's first terms; otherwise sent only when the owner moves the next repayment (SPEC 4.8). */
+  nextDue?: IsoDate;
   offsetAccountId: Id | null;
 }
 
@@ -313,11 +318,20 @@ export interface NeedByDateWrite {
 export interface NeedWrite { kind: NeedChoice; amountCents?: Cents; mode?: NeedMode; priority?: Priority; byDate?: NeedByDateWrite | null; revision?: string }
 /** The PUT's body; null is `none`. */
 export type NeedRequest = NeedWrite | null;
+/**
+ * How the need by a date a write would store repeats, in the read's terms: `everyMonths` and `dayOfMonth` for a pattern the
+ * window offers, otherwise `words`; the weekend rule it keeps (null for none) and its offset in days (before when negative).
+ */
+export interface NeedPreviewRepeat {
+  everyMonths: number | null; dayOfMonth: number | null; words: string | null; weekendRule: 'previousWeekday' | 'nextWeekday' | null; daysAfter: number;
+}
 /** POST /categories/{id}/need/preview: what the write would store, worked out by the server. */
 export interface NeedPreview {
   nextDates: IsoDate[]; schedule: { everyMonths: number; dayOfMonth: number } | null; rebuilds: boolean; dropsWeekendRule: boolean; dropsDaysAfter: boolean;
   /** On a loan's payment category with terms: whether the need asks for at least the loan's repayments over a year; null elsewhere. */
   coversLoan: boolean | null;
+  /** The amount the write would store (0 for none) and how its need by a date repeats (null for none): with `nextDates`, all the sentence says. */
+  amountCents: Cents; repeats: NeedPreviewRepeat | null;
 }
 
 
@@ -416,6 +430,12 @@ export interface TransactionBase {
    * loan's payment category. `tickCheck` reads it, and the row says "Tick to approve".
    */
   tickGivesCategory: boolean;
+  /**
+   * A transfer leg whose other side is missing (owner, 5 December 2026; SPEC 2.4, 4.4): the budget counts it as the ordinary
+   * row it is, so `transferCategory` is null and its own category or income is its effect; choosing a category (or income)
+   * makes it an ordinary row. The register says so and offers a category; the client works none of it out.
+   */
+  loneLeg: boolean;
   isIncome: boolean;
   isStartingBalance: boolean;
   transferAccountId: Id | null;
@@ -444,7 +464,8 @@ export interface AllAccountsRow extends TransactionBase { accountName: string }
 
 /**
  * GET /transactions (SPEC 4.4, All accounts). `category` is a category id, `none` (rows needing a category) or `income`
- * (Unallocated rows); `transfers: 'hide'` leaves every transfer leg out of the list and the totals.
+ * (Unallocated rows); `transfers: 'hide'` leaves every leg of a whole transfer out of the list and the totals (a lone leg, an
+ * ordinary row in the budget, stays).
  */
 export interface AllAccountsQuery {
   category?: string; payeeId?: Id; accountId?: Id; from?: IsoDate; to?: IsoDate; search?: string; attention?: boolean;
@@ -453,10 +474,15 @@ export interface AllAccountsQuery {
 /** One page; the totals cover every row the filters match, the two banner counts every open account whatever the filters. */
 export interface AllAccountsList {
   transactions: AllAccountsRow[]; totalCount: number;
-  /** How many matched rows are reconciled rows a change of category reaches (not a transfer, split or starting balance). */
+  /** How many matched rows are reconciled rows a change of category reaches (not a leg of a whole transfer, a split or a starting balance; a lone leg is reached). */
   reconciledCount: number;
   /** Of `reconciledCount`, the rows a change to Unallocated reaches: those on a cash account (SPEC 4.4). */
   reconciledIncomeCount: number;
+  /**
+   * The server's fingerprint of every row the filters match, not the page (SPEC 4.4): opaque, sent back unchanged with
+   * `expectedCount` by the filter form of the bulk change, so a row leaving and another joining since this read refuses.
+   */
+  fingerprint: string;
   outCents: Cents; inCents: Cents; toApproveCount: number; toCategoriseCount: number;
   nextOffset: number | null;
 }
@@ -513,13 +539,14 @@ export interface BulkFilter {
 }
 /**
  * The rows by `ids`, or, for setCategory only, every row the filter matches when the write is made, refused (409
- * `bulk_count_changed`) unless there are still `expectedCount` of them: the count the person was shown. setCategory takes a
+ * `bulk_count_changed`) unless there are still `expectedCount` of them, the count the person was shown, and they still have
+ * the `fingerprint` the read on screen gave (the same rows, none changed since). setCategory takes a
  * `categoryId`, or `isIncome: true` for Unallocated (SPEC 4.4), never both.
  */
 export type BulkTarget = { categoryId: Id; isIncome?: never } | { isIncome: true; categoryId?: never };
 export type BulkRequest =
   | ({ ids: Id[]; action: BulkAction } & Partial<BulkTarget>)
-  | ({ filter: BulkFilter; expectedCount: number; action: 'setCategory' } & BulkTarget);
+  | ({ filter: BulkFilter; expectedCount: number; fingerprint: string; action: 'setCategory' } & BulkTarget);
 /**
  * `undoStepId` is null when `changed` is 0. setCategory counts what it leaves alone: `unchanged` (already in that
  * category), transfers, splits and starting balances, and to Unallocated `skippedNoIncome`: rows off a cash account, which take
@@ -622,7 +649,14 @@ export interface BudgetBill {
  */
 export interface Funding {
   toNeededCents: Cents;
+  /** How far the allocation is above the month's Needed; 0 with no need. */
   overfundedCents: Cents;
+  /** The allocation "Trim back to this month's Needed" sets (allocated less `overfundedCents`); null with no need. */
+  trimToCents: Cents | null;
+  /** What "Take back what is left" takes: the smaller of Available and the allocation, never below zero. */
+  takeBackCents: Cents;
+  /** The allocation "Take back what is left" sets (allocated less `takeBackCents`). */
+  takeBackToCents: Cents;
   lastMonthAllocatedCents: Cents | null;
   lastMonthSpentCents: Cents | null;
   averageAllocatedCents: Cents | null;
@@ -645,8 +679,11 @@ export interface Funding {
    */
   spareCents: Cents;
   /**
-   * The month figure Fund to Plan funds to, which the Plan box shows (owner, 3 December 2026): for a weekly or
-   * fortnightly need the Plan rounded up to the cent, otherwise the Plan; 0 with no need. The Plan column keeps `planCents`.
+   * The Plan month figure for funding (owner, 3 December 2026): for a weekly or fortnightly need the Plan rounded up to the
+   * cent, otherwise the Plan; 0 for the monthly buffer and with no need. It is what Fund to Plan funds to for a weekly,
+   * fortnightly or monthly need; for a need by a date Fund to Plan is Fund to Needed, so there it is only the Plan. The panel
+   * always draws a Plan box: for a weekly or fortnightly need a button showing `planFundCents`; for any other need a plain
+   * box showing `planCents`, as the Plan column does.
    */
   planFundCents: Cents;
   /**

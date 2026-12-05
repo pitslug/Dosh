@@ -181,7 +181,8 @@ describe('the Board layout', () => {
     expect(within(await panel('Household')).getAllByText(/in December/, { selector: 'dt' }).length).toBeGreaterThan(0);
     release();
     await waitFor(() => expect(within(screen.getByRole('complementary', { name: 'About Household' })).getAllByText(/in January/, { selector: 'dt' }).length).toBeGreaterThan(0));
-    const fund = within(await panel('Household')).getByRole('button', { name: 'Fund this month: $150.00, adds $50.00' });
+    // January's own figures: 61.00 carried in against 150.00, nothing allocated yet, so it funds the 89.00 needed.
+    const fund = within(await panel('Household')).getByRole('button', { name: 'Fund this month: $89.00' });
     await waitFor(() => expect(fund.getAttribute('aria-disabled')).toBeNull());
     fireEvent.click(fund);
     expect(spy).toHaveBeenCalledWith('2027-01', { categoryId: 'household', scale: 'month', to: 'needed' }, 'now');

@@ -51,8 +51,26 @@ public class AttentionNarrowingTests
         var n = 0;
         string Id() => $"kind:{++n}";
 
-        // Plain rows on cash, card and loan: categorised or not, approved or waiting; income and splits, approved or waiting.
-        foreach (var account in new[] { cashA, cardC, loan })
+        // The groups come from the enum itself, so a group added later cannot escape the comparison.
+        var byGroup = new Dictionary<AccountGroup, (Guid First, Guid Second)>
+        {
+            [AccountGroup.Cash] = (cashA, cashB), [AccountGroup.Credit] = (cardC, cardD), [AccountGroup.Loan] = (loan, loan2), [AccountGroup.Tracking] = (tracking, tracking2),
+        };
+        var groups = Enum.GetValues<AccountGroup>();
+        Assert.Equal(groups.Order(), byGroup.Keys.Order());
+
+        // Plain rows on an account of every group (TransactionRules.PlainRowTakesNoCategory). Ingest and imports never write
+        // a plain row on a tracking account, so there they are typed in by hand: categorised, cleared or not, and one whose
+        // category was then taken off while uncleared (the shape check asks a plain tracking row for one only to be cleared).
+        var trackingAccount = byGroup[AccountGroup.Tracking].First;
+        foreach (var cleared in new[] { false, true })
+            await api.CreateTransaction(new { accountId = trackingAccount, date = "2026-11-10", amountCents = -2500, payeeName = "Kind Broker", categoryId = food, cleared });
+        var uncategorisedTracking = await api.CreateTransaction(new { accountId = trackingAccount, date = "2026-11-11", amountCents = -2600, payeeName = "Kind Broker", categoryId = food });
+        await api.Ok(api.Patch($"/api/transactions/{uncategorisedTracking.GetProperty("id").GetGuid()}", new { categoryId = (Guid?)null }));
+        await host.WithDbAsync(async db => Assert.True(await db.Set<Transaction>().AnyAsync(t =>
+            t.AccountId == trackingAccount && t.TransferAccountId == null && t.CategoryId == null && !t.IsStartingBalance), "a plain uncategorised tracking row should be stored"));
+        // Elsewhere through an import: categorised or not, approved or waiting; income and splits, approved or waiting.
+        foreach (var account in groups.Where(g => g != AccountGroup.Tracking).Select(g => byGroup[g].First))
         {
             foreach (var waiting in new[] { false, true })
             {
@@ -73,12 +91,6 @@ public class AttentionNarrowingTests
         // Transfers between every allowed pairing of groups, both directions, with the far leg approved or waiting;
         // where the transfer carries a budget effect, with and without a category.
         // The pairings come from the transfer rule itself, so a pairing it starts to allow cannot escape the comparison.
-        var byGroup = new Dictionary<AccountGroup, (Guid First, Guid Second)>
-        {
-            [AccountGroup.Cash] = (cashA, cashB), [AccountGroup.Credit] = (cardC, cardD), [AccountGroup.Loan] = (loan, loan2), [AccountGroup.Tracking] = (tracking, tracking2),
-        };
-        var groups = Enum.GetValues<AccountGroup>();
-        Assert.Equal(groups.Order(), byGroup.Keys.Order());
         var pairs = new List<(Guid X, Guid Y, bool Effect)>();
         for (var i = 0; i < groups.Length; i++)
             for (var j = i; j < groups.Length; j++)
@@ -96,6 +108,56 @@ public class AttentionNarrowingTests
                     if (effect)
                         await AddAsync(host.Services, Transfer(from, Id(), to, Id(), categoryId: food, state: TransactionState.Uncleared, otherNeedsApproval: waiting));
                 }
+            }
+        }
+
+        // The same pairings with the far leg missing, and with the far leg kept but on another day so neither is the other's
+        // pair (owner, 5 December 2026: a lone leg is judged as the plain row it is), with and without a category where the
+        // transfer carries a budget effect.
+        var missing = new List<string>();
+        var moved = new List<string>();
+        foreach (var (x, y, effect) in pairs)
+        {
+            foreach (var (from, to) in new[] { (x, y), (y, x) })
+            {
+                foreach (var categoryId in effect ? new Guid?[] { null, food } : [null])
+                {
+                    var far = Id();
+                    missing.Add(far);
+                    await AddAsync(host.Services, Transfer(from, Id(), to, far, categoryId: categoryId, state: TransactionState.Uncleared, otherNeedsApproval: false));
+                    far = Id();
+                    moved.Add(far);
+                    await AddAsync(host.Services, Transfer(from, Id(), to, far, categoryId: categoryId, state: TransactionState.Uncleared, otherNeedsApproval: false));
+                }
+            }
+        }
+        await host.WithDbAsync(async db =>
+        {
+            db.RemoveRange(await db.Set<Transaction>().Where(t => t.ImportId != null && missing.Contains(t.ImportId)).ToListAsync());
+            foreach (var leg in await db.Set<Transaction>().Where(t => t.ImportId != null && moved.Contains(t.ImportId)).ToListAsync())
+                leg.Date = leg.Date.AddDays(1);
+            await db.SaveChangesAsync();
+        });
+
+        // Legs with a mirroring partner and a third row sharing their pair id (stored directly; no writer makes them): lone by the
+        // rule, so the narrowing must still read them. One third row mirrors too (a duplicate of the far leg), one does not.
+        foreach (var (from, to) in new[] { (cashA, cashB), (cashA, cardC), (cardC, cardD) })
+        {
+            foreach (var thirdMirrors in new[] { true, false })
+            {
+                var near = Id();
+                await AddAsync(host.Services, Transfer(from, near, to, Id(), state: TransactionState.Uncleared, otherNeedsApproval: false));
+                await host.WithDbAsync(async db =>
+                {
+                    var leg = await db.Set<Transaction>().SingleAsync(t => t.ImportId == near);
+                    db.Add(new Transaction
+                    {
+                        AccountId = to, Date = thirdMirrors ? leg.Date : leg.Date.AddDays(2), AmountCents = -leg.AmountCents,
+                        TransferAccountId = from, TransferPairId = leg.TransferPairId, State = TransactionState.Uncleared,
+                        CreatedAt = DateTimeOffset.UtcNow,
+                    });
+                    await db.SaveChangesAsync();
+                });
             }
         }
 

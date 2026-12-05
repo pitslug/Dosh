@@ -38,7 +38,7 @@ public class ImportUnbalancedTests
             (line.AccountId, line.Account, line.TransactionsCents, line.SourceCents, line.DifferenceCents, line.Unapproved, line.MatchesPart, line.HereCents));
         Assert.Equal(
             "Home Loan's transactions add up to -$19,400.00, but YNAB shows -$19,495.00: $95.00 apart. It will be brought across as its "
-            + "transactions stand, so its balance here will be -$19,400.00. Reconcile it after the import to correct the difference.",
+            + "transactions stand, so its balance here will be -$19,400.00. Reconcile it after the import to correct the difference." + ImportPlanner.LoanInterestNote,
             line.Text);
         Assert.Contains(plan.Accounts, a => a.SourceId == loan);
         // Nothing invented: every row planned on the loan is a source transaction.
@@ -116,11 +116,11 @@ public class ImportUnbalancedTests
         // It is closed by the import, which a reconcile would then refuse: nothing to correct.
         Assert.Equal(
             "Old Loan's transactions add up to $0.00, but YNAB shows -$3.10: $3.10 apart. It will be brought across as its transactions stand, "
-            + "at $0.00, and closed; nothing needs correcting.",
+            + "at $0.00, and closed; nothing needs correcting." + ImportPlanner.LoanInterestNote,
             line.Text);
         Assert.Equal(
             "Old Loan's transactions add up to $0.00, but YNAB shows -$3.10: $3.10 apart. It was brought across as its transactions stand, "
-            + "at $0.00, and closed; nothing needs correcting.",
+            + "at $0.00, and closed; nothing needs correcting." + ImportPlanner.LoanInterestNote,
             line.AppliedText);
     }
 
@@ -132,7 +132,7 @@ public class ImportUnbalancedTests
 
         Assert.Equal(
             "Home Loan's transactions add up to -$19,400.00, but YNAB shows -$19,495.00: $95.00 apart. It was brought across as its "
-            + "transactions stand, so its balance here is -$19,400.00. Reconcile it to correct the difference.",
+            + "transactions stand, so its balance here is -$19,400.00. Reconcile it to correct the difference." + ImportPlanner.LoanInterestNote,
             Assert.Single(ImportReport.From(plan, applied: true).Unbalanced).Text);
         Assert.StartsWith("Home Loan's", Assert.Single(ImportReport.From(plan, applied: false).Unbalanced).Text);
         Assert.Contains("It will be brought across", Assert.Single(ImportReport.From(plan, applied: false).Unbalanced).Text);

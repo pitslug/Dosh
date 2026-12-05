@@ -1,5 +1,6 @@
 using System.Net;
 using Budgeting.Api.Accounts;
+using Budgeting.Api.Infrastructure;
 using Budgeting.Api.Ingest;
 using Budgeting.Api.Payees;
 using Budgeting.Api.Transactions;

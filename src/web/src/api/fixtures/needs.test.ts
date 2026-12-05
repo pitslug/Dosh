@@ -27,7 +27,10 @@ describe('the fixture need read and write', () => {
     const read = await h.getNeed('phones');
     const body = { ...echoOf(read), byDate: { ...echoOf(read).byDate, repeat: 'months' as const, nextDue: '2027-02-09' } };
     const preview = await h.previewNeed('phones', body);
-    expect(preview).toEqual({ nextDates: ['2027-02-09', '2027-03-09', '2027-04-09', '2027-05-09'], schedule: { everyMonths: 1, dayOfMonth: 9 }, rebuilds: true, dropsWeekendRule: false, dropsDaysAfter: false, coversLoan: null });
+    expect(preview).toEqual({
+      nextDates: ['2027-02-09', '2027-03-09', '2027-04-09', '2027-05-09'], schedule: { everyMonths: 1, dayOfMonth: 9 }, rebuilds: true, dropsWeekendRule: false, dropsDaysAfter: false, coversLoan: null,
+      amountCents: read.amountCents, repeats: { everyMonths: 1, dayOfMonth: 9, words: null, weekendRule: null, daysAfter: 0 },
+    });
     const stored = await h.setNeed('phones', body);
     expect(stored.byDate?.nextDue).toBe(preview.nextDates[0]);
     expect((await storedOf(api, FIXTURE_BUDGET_ID, 'phones'))?.startDate).toBe('2027-02-09');
@@ -41,7 +44,36 @@ describe('the fixture need read and write', () => {
     await h.setNeed('internet', { ...echoOf(read), amountCents: 9900 });
     expect((await storedOf(api, FIXTURE_BUDGET_ID, 'internet'))?.schedule).toEqual(before?.schedule);
     const moved = { ...echoOf(read), byDate: { ...echoOf(read).byDate, repeat: 'months' as const, nextDue: '2026-12-19', dayOfMonth: null } };
-    expect(await h.previewNeed('internet', moved)).toMatchObject({ rebuilds: true, dropsWeekendRule: true });
+    expect(await h.previewNeed('internet', moved)).toMatchObject({
+      rebuilds: true, dropsWeekendRule: true, repeats: { everyMonths: 1, dayOfMonth: 19, words: null, weekendRule: null, daysAfter: 0 },
+    });
+  });
+
+  it('says back, as the server does, the amount sent and the repeat an unedited read shows', async () => {
+    const api = fresh();
+    const cases: [string, string][] = [[FIXTURE_BUDGET_ID, 'phones'], [FIXTURE_BUDGET_ID, 'internet'], [FIXTURE_SECOND_BUDGET_ID, 'tr-storage']];
+    for (const [budgetId, id] of cases) {
+      const h = api.forBudget(budgetId);
+      const read = await h.getNeed(id);
+      const b = read.byDate;
+      if (!b) throw new Error(`no need by a date on ${id}`);
+      const preview = await h.previewNeed(id, { ...echoOf(read), amountCents: 4321 });
+      expect(preview.amountCents).toBe(4321);
+      expect(preview.repeats).toEqual({ everyMonths: b.everyMonths, dayOfMonth: b.dayOfMonth, words: b.stored.words, weekendRule: b.stored.weekendRule, daysAfter: b.stored.daysAfter });
+    }
+    expect(await api.forBudget(FIXTURE_BUDGET_ID).previewNeed('phones', { kind: 'weekly', amountCents: 2500 })).toMatchObject({ amountCents: 2500, repeats: null });
+  });
+
+  it('says back a stored offset as days after, and a rebuild drops it', async () => {
+    const api = fresh(), h = api.forBudget(FIXTURE_BUDGET_ID);
+    await h.setNeed('insurance', { kind: 'byDate', amountCents: 18600, mode: 'topUp', byDate: { repeat: 'months', nextDue: '2026-12-15', everyMonths: 1 } });
+    const stored = (await h.listScheduledItems()).find((s) => s.categoryId === 'insurance');
+    if (!stored) throw new Error('no need by a date on insurance');
+    await h.updateScheduledItem(stored.id, { schedule: { ...stored.schedule, offsetDays: 3 } });
+    const read = await h.getNeed('insurance');
+    expect((await h.previewNeed('insurance', echoOf(read))).repeats).toEqual({ everyMonths: 1, dayOfMonth: 15, words: null, weekendRule: null, daysAfter: 3 });
+    const moved = { ...echoOf(read), byDate: { ...echoOf(read).byDate, repeat: 'months' as const, nextDue: '2027-01-15', dayOfMonth: null } };
+    expect(await h.previewNeed('insurance', moved)).toMatchObject({ dropsDaysAfter: true, repeats: { everyMonths: 1, dayOfMonth: 15, words: null, weekendRule: null, daysAfter: 0 } });
   });
 
   it('reads a stored every-2-weeks need as keep with its words, and refuses a stale id with the server’s code', async () => {

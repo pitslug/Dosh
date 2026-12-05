@@ -109,7 +109,7 @@ public class ImportUnbalancedApiTests
 
         Assert.Equal(
             "Home Loan's transactions add up to -$19,400.00, but YNAB shows -$19,495.00: $95.00 apart. It was brought across as its "
-            + "transactions stand, so its balance here is -$19,400.00. Reconcile it to correct the difference.",
+            + "transactions stand, so its balance here is -$19,400.00. Reconcile it to correct the difference. YNAB adds a loan's interest to its balance without listing it as a transaction, so on a loan the gap is usually that interest.",
             Assert.Single(Unbalanced(applied)).Str("text"));
         Assert.False(Assert.Single(Unbalanced(applied)).TryGetProperty("appliedText", out _));
     }
@@ -201,7 +201,7 @@ public class ImportUnbalancedApiTests
         var line = Assert.Single(Unbalanced(rerun));
         Assert.Equal(
             "Home Loan's transactions add up to -$19,400.00, but YNAB shows -$19,495.00: $95.00 apart. Its balance here is -$19,400.00, "
-            + "worked out from its transactions. Reconcile it to correct the difference.",
+            + "worked out from its transactions. Reconcile it to correct the difference. YNAB adds a loan's interest to its balance without listing it as a transaction, so on a loan the gap is usually that interest.",
             line.Str("text"));
         await app.Api.Ok(app.Apply(rerun.Str("planHash")!));
 

@@ -287,17 +287,15 @@ export interface FundingChoice { key: string; label: string; showCents: Cents; s
 /**
  * The quick funding choices of a leaf category, from the server's figures (brief 5.4). `shortfall` (Fund shortfall: the need met and Available not
  * below zero) sits under the Now and Plan boxes, which fund the period on screen; `earlier` copies an earlier month's figure into this month;
- * `takeBack` lowers this month's allocation.
- * A choice that would change nothing is not enabled.
+ * `takeBack` lowers this month's allocation, to the allocation the server gives for each (`trimToCents`, `takeBackToCents`; SPEC 4.6): the
+ * client works none of them out. A choice that would change nothing is not enabled.
  */
 export function fundingChoices(c: BudgetCategory): { shortfall: FundingChoice | null; earlier: FundingChoice[]; takeBack: FundingChoice[] } {
   const f = c.funding;
-  const { allocatedCents: allocated, availableCents: available } = c.figures;
+  const { allocatedCents: allocated } = c.figures;
   const choice = (key: string, label: string, showCents: Cents, setTo: Cents): FundingChoice => ({ key, label, showCents, setTo, enabled: setTo !== allocated });
   if (!f) return { shortfall: null, earlier: [], takeBack: [] };
   const copy = (key: string, label: string, cents: Cents | null) => (cents === null ? [] : [choice(key, label, cents, cents)]);
-  // Never below zero: money carried in from earlier months stays unless the owner types a lower figure.
-  const left = Math.min(Math.max(0, available), Math.max(0, allocated));
   return {
     // The server's figure; shown only when it adds something, even when that matches what the Now box adds.
     shortfall: f.toCoverShortfallCents > allocated ? choice('shortfall', 'Fund shortfall', f.toCoverShortfallCents - allocated, f.toCoverShortfallCents) : null,
@@ -308,9 +306,10 @@ export function fundingChoices(c: BudgetCategory): { shortfall: FundingChoice | 
       ...copy('averageSpent', 'Average spent', f.averageSpentCents),
     ],
     takeBack: [
-      // With no need there is nothing to trim back to.
-      ...(c.need ? [choice('trim', "Trim back to this month's Needed", f.overfundedCents, allocated - f.overfundedCents)] : []),
-      choice('left', 'Take back what is left', left, allocated - left),
+      // With no need there is nothing to trim back to: the server sends no target.
+      ...(f.trimToCents === null ? [] : [choice('trim', "Trim back to this month's Needed", f.overfundedCents, f.trimToCents)]),
+      // Never below zero, so money carried in stays (the server's figures).
+      choice('left', 'Take back what is left', f.takeBackCents, f.takeBackToCents),
       choice('clear', "Clear this month's allocation", allocated, 0),
     ],
   };

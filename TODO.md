@@ -2,38 +2,24 @@
 
 Open items found during the build that were not fixed in the slice that found them. One line each. Decisions that need the owner are marked **owner**.
 
-- Shared API helpers (`ApiProblem`, `ApiErrorFilter`, `PatchBody`, `CentsText`) live in `src/Api/Accounts`; move them to `src/Api/Infrastructure`.
-- The rule "a plain row outside the budget takes no category" is written in six places: `TransactionRules.TakesNoCategory`, `TransactionShape.Check`, `TransactionWriter.CanClearAsync`, the SQL narrowing in `AccountAttention.Candidates`, `ImportPlanner.AddPlain`, and on the web `plainRowTakesNoCategory` and the fixtures. Give it one predicate the shape check, bulk clear and the planner all call (the SQL narrowing and the client can only mirror it). `src/Api/Transactions/TransactionRules.cs`.
-- A loan's `nextDue` is stored once and also sent back by the account window on every save, so the server has to work out whether it was really changed. Send it only when the owner edits it, or keep it only on the bill. `src/Api/Accounts/AccountService.cs`, `src/web/src/shell/AccountDialog.tsx`.
-- A loan's schedule is held twice (`LoanTerms.NextDue` and its repayment need). Let the need be the only holder. `src/Api/Scheduled`, `src/Api/Accounts/LoanTerms.cs`.
-- The funding options' Trim and Take back targets are worked out on the client by subtraction from figures on screen. Send each option's target allocation from the server. `src/web/src/budget/logic.ts`, `src/Api/Budget/BudgetMonthShaper.cs`.
-- "Last signed in" is the start of a session that can last up to 90 days, so an active person can look long gone. A "last seen" was left out of the sign-in hardening (`docs/SPEC.md` 4.1d) because it writes on the read path; if wanted, write it at most once an hour. `src/Api/Auth`.
-- The cause of the loan accounts whose transactions did not add up to YNAB's balance at the first real import (YNAB's loan balance holding interest its transaction list does not) is inferred from one owner's data, not confirmed against YNAB's documentation. Check it there; if it holds, the warning could say so for loan accounts. `src/Api/Import/ImportPlanner.cs` (`ListUnbalanced`), `docs/SPEC.md` 4.11.
-- The import's apply still scans the tracked rows once per written row in a few places: `ImportWriter` (`CollectAsync`, the created row's `Local.Single`, and `Hash`, which looks for each row's split lines), `TransactionWriter` (`FindImportedAsync`, `Current()` behind `OtherLegAsync` and `SplitLinesOfAsync`), `PayeeDirectory.CreateNew` and `IngestService`'s other-leg lookup; a re-run's updates and removals still query per row for their legs and lines. With change detection manual these are cheap (measured on the invented household, first import, Debug, sqlite: 1.2 s for 2,000 source rows, 6.7 s for 9,000, a little worse than linear; fitted, about 20 s at 20,000 rows and 80 s at 50,000), but they are quadratic in principle. Index the tracked rows by import id, pair and split parent once if larger imports need it. `src/Api/Import/ImportWriter.cs`, `src/Api/Transactions/TransactionWriter.cs`.
+- **Last day used** (owner, 5 December 2026: build it; only the day matters): record the date each person last used the app, at most once a day, shown beside "Last signed in". `src/Api/Auth`.
 - An import's Apply is tied to its request: it runs only while the request is open, and the person sees nothing (no progress, and no outcome if the answer is lost) until it answers. A separate later piece: progress and outcome, without changing what the apply writes. `src/Api/Import/ImportFeature.cs`, `src/web`.
-- `useBudgetGone` keeps its own set of budgets already handled and clears an entry when `GET /budgets` lists it again; deriving "already handled" from the list's contents would leave one source of truth. `src/web/src/shell/useBudgetGone.ts`.
-- A bulk action still runs payee memory one row at a time; setting a category on thousands of rows is slow. `src/Api/Transactions/TransactionWriter.cs`.
-- **owner** Register at phone width: the split lines' Category boxes are narrow and the row's buttons sit off to the right, as for any edit row; the whole register table (about 616 px at a 375 px screen) scrolls sideways, editing or not. A clean fix is a phone layout for the register (stacked rows, or editing in a sheet), which needs a design decision first. `mockups/register.html`.
-- **owner** Needs by a date, top up: a payment still outstanding when the next cycle begins leaves its money counted towards the new cycle, so that month asks too little (for a cycle longer than a month, the whole cycle asks nothing and shows covered) and the line goes short when both land; the forward figures do not show it. Cannot be fixed without tying payments to occurrences, which `docs/SPEC.md` 4.15 removed. Watch it in the parallel-run month.
+- Needs by a date, top up: a payment still outstanding when the next cycle begins leaves its money counted towards the new cycle, so that month asks too little (for a cycle longer than a month, the whole cycle asks nothing and shows covered) and the line goes short when both land; the forward figures do not show it. Cannot be fixed without tying payments to occurrences, which `docs/SPEC.md` 4.15 removed. Watch it in the parallel-run month. (owner, 5 December 2026: keep watching.)
 
 ## Undo and redo (4.14), left after review
-- Undo by hand not yet tried for a reconcile, or at phone width against the real server.
+- Undo by hand not yet tried for a reconcile against the real server (desktop).
 
 ## Updating and versions (owner, 1 December 2026)
 - Take a database snapshot automatically before a new version applies a migration, so a one-click update is safe without a manual backup first.
-- Show the running version at the bottom of the side panel. The build already carries its version for the start-up log line.
-- An in-app "update available" notice for admins. Build just before the image goes public: a private image cannot be checked without a stored token. No update button inside the app: replacing its own container would need Docker access.
+- Show the running version at the bottom of the side panel (owner, 5 December 2026: semantic versions from git tags; planned in `docs/PLAN-next.md` package L).
+- An in-app "update available" notice for admins. Build just before the image goes public: a private image cannot be checked without a stored token. No update button inside the app: replacing its own container would need Docker access. Owner, 5 December 2026: wait until the image is public, then read the public tag list; no token. Owner, 5 December 2026: Dosh only notifies; the person updates the container however they like (no Docker access, no update button).
 
 ## Ideas from the owner (1 December 2026)
 - **Update Payee Settings.** (owner, 2 December 2026) Once payees have their own window, decide what goes in it beyond today's rename, merge and delete: a category choice for each payee (follow its history, always use the owner's choice, or never fill), and renaming rules that turn text from the bank into a saved payee. Renaming rules have nothing to act on until bank sync or a bank file import brings raw text in. Dosh's own wording and look. Needs a mock-up. Owner, 4 December 2026: build the category choice and renaming rules together with bank sync or a bank file import.
 
-## Left after All accounts (server side)
 
-- **`FullCategoryName` throws if called on rows loaded without `forSearch`.** Not reachable today; make it impossible by type, not by a flag.
 
-## Left after the monthly buffer (server side)
 
-- **"Takes no funding" lives in two places**: the sign guard in `PeriodFunding.Run` and `BufferNeed.Underfunded`. One predicate on `Need` that both read would be the deeper form.
 
 
 
@@ -41,32 +27,21 @@ Open items found during the build that were not fixed in the slice that found th
 
 - **Fund by pay period** (idea, owner): someone paid weekly or fortnightly wants "how much do I put in from this pay". Not a table view and not a separate cadence setting: tie one funding button to the pays already set up in Income ("Fund until next pay"), which have real dates, so "which fortnight" is known. A 4-weekly cadence would need an anchor date of its own. Not built.
 
-## Left after select everything matching (3 December 2026)
 
-- **The count is the filter form's only fingerprint of the list shown**: a row leaving and another joining between the read on screen and the press keeps the count and passes. A hash of the matched ids and revisions, sent back with the request, would be stronger. `src/Api/Transactions/TransactionWriter.cs`, `src/web`.
 
 ## Left after the need aggregate (server side)
 
 - **"Does not repeat"** (a one-off need by a date) is not built: its saving period is undefined in the engine (with today's rules it asks nothing until the due month, then everything). Its own engine package, with worked examples through `Scenario.Run`; then the window's Repeats gains the choice.
 
-## Left after the need window (screen side)
 
-- **The window composes what it says back from three sources** (the form, the read, the preview) and keeps them in step with keys. Deeper form: the preview answers with everything the sentence says for the body sent, so the client composes nothing.
-- **The loan warning is confirmed by pressing Save again**, policed with `detail` and a timer. Deeper form: its own confirm state with its own control, so no press aimed at Save can land on the confirm. A quick deliberate second press within the double-click interval is ignored with no feedback.
 
-## Held for the month (review of 3 December 2026, advisories)
 
-- **A need by a date asks for the whole shortfall in one month once its cycle was over-covered**, but spreads it over the months left otherwise. As briefed; a discontinuity the owner may notice.
-- **`BillNeed.AllocationTarget` builds the cycle twice per call** (cost only).
 
 ## Bulk category change on past rows (owner, 3 December 2026: not critical)
 
-- Moving past months' transactions to another category leaves their allocations behind, so the new category is overspent in each past month (taken from Unallocated) and the old one holds the money. An offer to move the allocations with them (per past month, the spending moved) would leave every month's Available and Unallocated as they were. Open: what counts as 'bulk' (any change to a row dated before this month would do it, one row included).
+- Moving past months' transactions to another category leaves their allocations behind. Owner, 5 December 2026: when a category change touches any row dated before this month (one row included), ask "Move the allocations too?"; Yes moves, per past month, an amount equal to the spending moved, so every month's Available and Unallocated stay as they were.
 
-## Fund it from a category (review of 3 December 2026, advisories)
 
-- **Cost with a far-future date**: the run now always reaches the last data month, so one transaction dated decades ahead makes every read walk those months for each need.
-- **The fixtures' spare reads December's figures in every month** and only the buffer has later months, so no web test sees a forward cap on another category.
 
 
 
@@ -97,21 +72,15 @@ Open items found during the build that were not fixed in the slice that found th
 - **Hidden categories leave the budget table for the Hidden list; hiding clears a category out from the viewed month on (its Available and every later allocation back to Unallocated); the name panel on the selected row's name** (owner, 4 December 2026; built).
 - **Groups: clicking a group's name opens a panel to rename it, hide the whole group, or delete it when empty; categories can be merged into another** (owner, 4 December 2026; built).
 - **A closed loan's uncategorised payment may take its hidden payment category** ("Use {name} (hidden)"); the money shows in the Hidden list with its Available (owner, 4 December 2026).
+- **A need by a date that was funded early and then had money taken out mid-cycle asks for the whole gap in that month**, not spread over the months left; accepted as built (owner, 5 December 2026).
+- **No phone layout work in the web app**: a phone app will be built separately (owner, 5 December 2026).
 
 
 
-## Web leftovers (review of 3 December 2026, advisories)
 
-- **Save-on-blur boxes are hand-rolled in each window** (`saving`, queue, refused name, closing, mounted flag). The Categories window drops a leave that arrives while its rename request is still in flight (Payees queues it). Deeper fix: one shared hook both windows use, whose replay asks the box open now what to send. Its review found: a queued save must not run after unmount, nor be dropped when another row's save succeeds.
 
-## Money rules (reviews of 3 December 2026, advisories)
 
-- **A lone transfer leg is not flagged in the register** (owner, 3 December 2026: a flag was built and backed out after two blocked reviews, because it offered a category the server refused). Its money shows in Uncategorised. For the refactor night: one rule for "lone" shared by the engine (which pairs by date, accounts and amount, `TransferPairing`) and the server (`TransferPairId`), for example `TransferPairId` on `LedgerEntry`, and a category written on a lone leg turning it into a plain row. Two card-leg gaps remain (a lone card leg to cash or to another card is still payment activity).
-- **Spare's search scans every month to a far-future data month per step** (`Spare.LargestTakeLeavingLaterMonths`): one allocation dated decades ahead makes every budget read slow. Cap or memoise.
-- **`planFundCents` is described as "the month figure Fund to Plan funds to"**, which is untrue for a need by a date (its Fund to Plan is Fund to Needed); the box is drawn only for weekly and fortnightly needs, so nothing on screen is wrong.
 
-## Server closing package (review of 4 December 2026, advisories)
 
-- **Each budget read classifies every entry twice** (`DataMonths` and `Calculate`) and builds `ToEngineInputs()` twice; correct, slower on large budgets.
 
 

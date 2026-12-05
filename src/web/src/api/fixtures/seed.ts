@@ -1,6 +1,6 @@
 // Invented data for developing without the API. Names and figures are the
 // mock-ups' (mockups/assets/common.js and txns.js); none of it is real.
-import type { Account, CategoryKind, NeedMode, Priority, Schedule, ScheduledItem, Transaction, TransactionState, Weekday } from '../types';
+import type { Account, CategoryKind, LoanTerms, NeedMode, Priority, Schedule, ScheduledItem, Transaction, TransactionState, Weekday } from '../types';
 
 /** Thursday 10 December 2026, the day the mock-ups show. */
 export const FIXTURE_TODAY = '2026-12-10';
@@ -111,7 +111,13 @@ export function seedScheduledItems(): SeedScheduledItem[] {
   ];
 }
 
-export type SeedAccount = Omit<Account, 'budgetId' | 'balanceCents' | 'clearedBalanceCents' | 'hasTransactions' | 'attentionCount'> & { opening?: number; valuation?: number };
+/**
+ * A loan's stored terms, as the server's `LoanTerms`. `ownNextDue` is the loan's next repayment while its payment category
+ * shows no need by a date (`LoanTerms.OwnNextDue`): one holder at a time, so null while a need by a date is shown.
+ */
+export type SeedLoan = Omit<LoanTerms, 'nextDue'> & { ownNextDue: string | null };
+export type SeedAccount = Omit<Account, 'budgetId' | 'balanceCents' | 'clearedBalanceCents' | 'hasTransactions' | 'attentionCount' | 'loan'>
+  & { loan: SeedLoan | null; opening?: number; valuation?: number };
 
 export const SEED_ACCOUNTS: SeedAccount[] = [
   { id: 'everyday', name: 'Everyday', group: 'cash', trackingKind: null, isClosed: false, paymentCategoryId: null, lastReconciledAt: '2026-11-30T17:00:00', loan: null },
@@ -119,7 +125,7 @@ export const SEED_ACCOUNTS: SeedAccount[] = [
   { id: 'offset', name: 'Offset', group: 'cash', trackingKind: null, isClosed: false, paymentCategoryId: null, lastReconciledAt: '2026-11-30T17:00:00', loan: null, opening: 2150000 },
   { id: 'card', name: 'Credit card', group: 'credit', trackingKind: null, isClosed: false, paymentCategoryId: 'cardpay', lastReconciledAt: '2026-11-30T17:00:00', loan: null, opening: -128455 },
   { id: 'mortgage', name: 'Home loan', group: 'loan', trackingKind: null, isClosed: false, paymentCategoryId: 'homeloan', lastReconciledAt: null, opening: -41230000,
-    loan: { rateBasisPoints: 550, repaymentCents: 320000, frequency: 'monthly', nextDue: '2026-12-21', offsetAccountId: 'offset' } },
+    loan: { rateBasisPoints: 550, repaymentCents: 320000, frequency: 'monthly', offsetAccountId: 'offset', ownNextDue: '2026-12-21' } },
   { id: 'super-a', name: 'Super, Alex', group: 'tracking', trackingKind: 'super', isClosed: false, paymentCategoryId: null, lastReconciledAt: null, loan: null, valuation: 8420000 },
   { id: 'super-j', name: 'Super, Jordan', group: 'tracking', trackingKind: 'super', isClosed: false, paymentCategoryId: null, lastReconciledAt: null, loan: null, valuation: 6175000 },
   { id: 'home', name: 'Home, valuation', group: 'tracking', trackingKind: 'property', isClosed: false, paymentCategoryId: null, lastReconciledAt: null, loan: null, valuation: 78000000 },
@@ -127,7 +133,12 @@ export const SEED_ACCOUNTS: SeedAccount[] = [
 ];
 
 /** A stored row. The flags the server works out (needsAttention, needsCategory) are added when it is read; isBalancing marks reconcile's balancing row. */
-export type SeedTransaction = Omit<Transaction, 'runningBalanceCents' | 'budgetId' | 'needsAttention' | 'needsCategory' | 'countsToCategorise' | 'countsForAttention' | 'tickGivesCategory' | 'undoStepId' | 'transferCategory'> & { isBalancing?: boolean };
+/**
+ * A stored row. `isBalancing` and `lone` are the fixture's own notes, never sent. The fixtures hold no pair ids and their seed
+ * transfers keep only one leg, so a lone transfer leg (the server's loneLeg, TransferPairs) is one stored as `lone`: seeded so
+ * (FixtureOptions.loneLegs), until a write makes it an ordinary row or a whole transfer.
+ */
+export type SeedTransaction = Omit<Transaction, 'runningBalanceCents' | 'budgetId' | 'needsAttention' | 'needsCategory' | 'countsToCategorise' | 'countsForAttention' | 'tickGivesCategory' | 'undoStepId' | 'transferCategory' | 'loneLeg'> & { isBalancing?: boolean; lone?: boolean };
 
 let n = 0;
 const t = (accountId: string, date: string, payeeName: string | null, amountCents: number, state: TransactionState, over: Partial<SeedTransaction> = {}): SeedTransaction => ({

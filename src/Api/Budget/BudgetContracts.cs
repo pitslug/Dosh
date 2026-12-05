@@ -45,7 +45,11 @@ public sealed record BillView(
 /// <summary>
 /// What each quick way of funding a leaf category would set its allocation to in the month viewed (brief 5.4).
 /// <c>ToNeededCents</c> covers the month's Needed, counting the surplus carried in (allocated + underfunded). <c>OverfundedCents</c> is how far the allocation is above the
-/// month's Needed (zero for a category with no need). The last-month and average figures look at up to
+/// month's Needed (zero for a category with no need), and <c>TrimToCents</c> the allocation "Trim back to this month's Needed"
+/// sets (allocated less <c>OverfundedCents</c>; null with no need, which has nothing to trim back to). <c>TakeBackCents</c> is
+/// what "Take back what is left" takes (the smaller of Available and the allocation, never below zero, so money carried in
+/// stays) and <c>TakeBackToCents</c> the allocation it sets (allocated less <c>TakeBackCents</c>). The client works none of
+/// them out. The last-month and average figures look at up to
 /// <c>AverageMonths</c> months before the month viewed, never earlier than the budget's first month; they are null
 /// when there is no earlier month. Spent is money out of the category, never negative. <c>ToCoverShortfallCents</c>
 /// (Fund shortfall) adds the larger of the month's underfunded figure and the overspend, so afterwards the month's
@@ -58,9 +62,13 @@ public sealed record BillView(
 /// only by money held beyond the whole month's Need (the Plan less that surplus, as a whole when below zero); for a need
 /// by a date they equal the Needed pair. <c>SpareCents</c> is what fund underfunded may take from the category for others
 /// (SPEC 2.2, "Spare"; <c>fromCategoryId</c>, 4.6): zero for a category that is not a source. <c>PlanFundCents</c> is
-/// the month figure Fund to Plan funds to (<c>PeriodFunding.PlanMonthForFunding</c>: for a weekly or fortnightly need the
-/// Plan rounded up, 108.34 where <c>planCents</c> shows 108.33; for any other need its Plan; zero with no need), which the
-/// panel's Plan box shows (owner, 3 December 2026); the Plan column keeps <c>planCents</c>. <c>LaterAllocatedCents</c> is what
+/// the Plan month figure for funding (<c>PeriodFunding.PlanMonthForFunding</c>: for a weekly or fortnightly need the
+/// Plan rounded up, 108.34 where <c>planCents</c> shows 108.33; for any other need its Plan; zero for the monthly buffer and
+/// with no need), the month figure Fund to Plan funds to for a weekly, fortnightly or monthly need (owner, 3 December 2026).
+/// For a need by a date Fund to Plan is Fund to Needed (<c>PeriodFunding.PlanThrough</c>), so there it is only the Plan
+/// figure, not what Fund to Plan funds to. The panel always draws a Plan box: for a weekly or fortnightly need it is a button
+/// showing <c>PlanFundCents</c>; for any other need a plain box showing <c>planCents</c>, as the Plan column does.
+/// <c>LaterAllocatedCents</c> is what
 /// is allocated to the category in every month after the one viewed, added up (<c>BudgetComputation.LaterAllocated</c>):
 /// hiding it sets each of those allocations to zero, so Hide's question names it (owner, 4 December 2026; SPEC 4.9). It is
 /// signed: below zero, clearing the later months takes money from Unallocated. <c>HasLaterAllocations</c> is whether any
@@ -82,7 +90,17 @@ public sealed record FundingView(
     long SpareCents,
     long PlanFundCents,
     long LaterAllocatedCents,
-    bool HasLaterAllocations);
+    bool HasLaterAllocations)
+{
+    /// <summary>The allocation "Trim back to this month's Needed" sets; null with no need.</summary>
+    public long? TrimToCents { get; init; }
+
+    /// <summary>What "Take back what is left" takes: the smaller of Available and the allocation, never below zero.</summary>
+    public long TakeBackCents { get; init; }
+
+    /// <summary>The allocation "Take back what is left" sets.</summary>
+    public long TakeBackToCents { get; init; }
+}
 
 /// <summary>What funding a period adds to one month: the month written yyyy-MM and an amount more than zero.</summary>
 public sealed record PeriodPartView(string Month, long AddCents);

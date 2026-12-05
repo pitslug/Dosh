@@ -152,8 +152,8 @@ describe('Import from YNAB', () => {
     expect(warning.className).toBe('warnbox');
     const lines = within(warning).getAllByRole('listitem').map((li) => li.textContent);
     expect(lines).toEqual([
-      "Bayview Home Loan's transactions add up to -$412,380.55, but YNAB shows -$413,291.20: $910.65 apart. It will be brought across as its transactions stand, so its balance here will be -$412,380.55. Reconcile it after the import to correct the difference.",
-      "Old Ute Loan's transactions add up to $0.00, but YNAB shows -$84.10: $84.10 apart. It will be brought across as its transactions stand, at $0.00, and closed; nothing needs correcting.",
+      "Bayview Home Loan's transactions add up to -$412,380.55, but YNAB shows -$413,291.20: $910.65 apart. It will be brought across as its transactions stand, so its balance here will be -$412,380.55. Reconcile it after the import to correct the difference. YNAB adds a loan's interest to its balance without listing it as a transaction, so on a loan the gap is usually that interest.",
+      "Old Ute Loan's transactions add up to $0.00, but YNAB shows -$84.10: $84.10 apart. It will be brought across as its transactions stand, at $0.00, and closed; nothing needs correcting. YNAB adds a loan's interest to its balance without listing it as a transaction, so on a loan the gap is usually that interest.",
     ]);
     // Above the Apply button, and the Apply button is not held back by it.
     expect(warning.compareDocumentPosition(applyButton()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -163,8 +163,8 @@ describe('Import from YNAB', () => {
     expect(await dialog().findByText(`Imported from ${FIXTURE_YNAB_PLAN_NAME} in YNAB.`)).toBeTruthy();
     // The result speaks of what was done.
     expect(within(dialog().getByRole('group', { name: 'Accounts that do not add up in YNAB' })).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
-      "Bayview Home Loan's transactions add up to -$412,380.55, but YNAB shows -$413,291.20: $910.65 apart. It was brought across as its transactions stand, so its balance here is -$412,380.55. Reconcile it to correct the difference.",
-      "Old Ute Loan's transactions add up to $0.00, but YNAB shows -$84.10: $84.10 apart. It was brought across as its transactions stand, at $0.00, and closed; nothing needs correcting.",
+      "Bayview Home Loan's transactions add up to -$412,380.55, but YNAB shows -$413,291.20: $910.65 apart. It was brought across as its transactions stand, so its balance here is -$412,380.55. Reconcile it to correct the difference. YNAB adds a loan's interest to its balance without listing it as a transaction, so on a loan the gap is usually that interest.",
+      "Old Ute Loan's transactions add up to $0.00, but YNAB shows -$84.10: $84.10 apart. It was brought across as its transactions stand, at $0.00, and closed; nothing needs correcting. YNAB adds a loan's interest to its balance without listing it as a transaction, so on a loan the gap is usually that interest.",
     ]);
   });
 

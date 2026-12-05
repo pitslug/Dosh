@@ -120,11 +120,11 @@ namespace Budgeting.Api.Data.Migrations
                         .HasMaxLength(20)
                         .HasColumnType("character varying(20)");
 
-                    b.Property<DateOnly>("NextDue")
-                        .HasColumnType("date");
-
                     b.Property<Guid?>("OffsetAccountId")
                         .HasColumnType("uuid");
+
+                    b.Property<DateOnly?>("OwnNextDue")
+                        .HasColumnType("date");
 
                     b.Property<long>("RepaymentCents")
                         .HasColumnType("bigint");

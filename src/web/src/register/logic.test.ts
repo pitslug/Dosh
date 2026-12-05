@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { categoryOnly, categoryText, fieldAtColumn, isTodo, lineFieldAtColumn, matchesSearch, orderRegister, payeeText, rangeBetween, reconciledReached, bulkCategorySkip, takesBulkCategory, takesBulkIncome, tickCheck } from './logic';
+import { categoryOnly, categoryText, fieldAtColumn, splitOff, takesCategory, isTodo, lineFieldAtColumn, matchesSearch, orderRegister, payeeText, rangeBetween, reconciledReached, bulkCategorySkip, takesBulkCategory, takesBulkIncome, tickCheck } from './logic';
 import type { Account, Transaction } from '../api/types';
 
 const tx = (over: Partial<Transaction>): Transaction => ({
   id: 'x', budgetId: 'b1', accountId: 'a', date: '2026-12-01', amountCents: -100, payeeId: null, payeeName: 'Shop', categoryId: 'groceries', categoryName: 'Groceries',
-  memo: '', state: 'uncleared', needsApproval: false, needsAttention: false, needsCategory: false, countsToCategorise: false, countsForAttention: false, tickGivesCategory: false, isIncome: false, isStartingBalance: false, transferAccountId: null, splits: [], runningBalanceCents: 0,
+  memo: '', state: 'uncleared', needsApproval: false, needsAttention: false, needsCategory: false, countsToCategorise: false, countsForAttention: false, tickGivesCategory: false, loneLeg: false, isIncome: false, isStartingBalance: false, transferAccountId: null, splits: [], runningBalanceCents: 0,
   undoStepId: null, transferCategory: null, ...over,
 });
 const names = (id: string) => ({ bills: 'Bills account', loan: 'Home loan', card: 'Credit card', a: 'Everyday', other: 'Other card', home: 'Home' }[id]);
@@ -217,5 +217,33 @@ describe('takesBulkIncome and reconciledReached for a change to Unallocated', ()
 describe('lineFieldAtColumn', () => {
   it("maps a split line's Category, Note, Out and In cells to that line's boxes, and nothing else", () => {
     expect([0, 1, 2, 3, 4, 5, 6, 7, 8, -1].map((i) => lineFieldAtColumn(i))).toEqual([null, null, null, 'category', 'memo', 'out', 'in', null, null, null]);
+  });
+});
+
+describe('a lone transfer leg (owner, 5 December 2026)', () => {
+  // The server's loneLeg: a transfer leg whose other side is missing, the ordinary row it is in the budget.
+  const lone = (over: Partial<Transaction> = {}) => tx({ payeeName: null, categoryId: null, categoryName: null, transferAccountId: 'bills', loneLeg: true, needsCategory: true, ...over });
+
+  it('says in Payee that its other side is missing', () => {
+    expect(payeeText(lone(), names, groups)).toBe('Transfer to Bills account (other side missing)');
+    expect(payeeText(lone({ accountId: 'card', transferAccountId: 'a', amountCents: 100 }), names, groups)).toBe('Payment from Everyday (other side missing)');
+  });
+
+  it('shows its own category, takes a category, and may be split', () => {
+    expect(categoryText(lone({ categoryId: 'groceries', categoryName: 'Groceries', needsCategory: false }))).toBe('Groceries');
+    expect(takesCategory(lone())).toBe(true);
+    expect(splitOff([lone()])).toBe('');
+    expect(splitOff([tx({ transferAccountId: 'bills' })])).toBe('A transfer cannot be split.');
+  });
+
+  it('when reconciled offers Change category: its category is simply its own, which the lock leaves open', () => {
+    expect(categoryOnly(lone({ state: 'reconciled' }))).toBe(true);
+    expect(categoryOnly(tx({ state: 'reconciled', transferAccountId: 'bills' }))).toBe(false);
+  });
+
+  it('is reached by a change of category on ticked rows, as the plain row it is; a whole transfer leg is skipped', () => {
+    expect(bulkCategorySkip(lone())).toBeNull();
+    expect(bulkCategorySkip(tx({ transferAccountId: 'bills' }))).toBe('transfer');
+    expect(takesBulkIncome(lone(), 'cash')).toBe(true);
   });
 });

@@ -11,7 +11,7 @@ import { GROUP_TEXT, HIDE_TEXT, L, MERGE_TEXT } from '../labels';
 import { keys, useBudget, useCategories, useInvalidateMerge, useInvalidatePlan } from '../queries';
 import { useHide } from '../pages/budget/useHide';
 import { useToast } from '../ui/Toast';
-import { useWindowClosing } from './BudgetWindows';
+import { useSaveOnBlur, WAITING_TEXT } from './useSaveOnBlur';
 import { MoveToBox } from './MoveToBox';
 import { MergeToBox } from './MergeToBox';
 import type { MergeTarget } from './mergeInto';
@@ -19,8 +19,11 @@ import { moveRequest, type Destination } from './moveTo';
 
 /** A refusal shown under the row or box it is about: a group or category id, or an add box's key. */
 interface Refusal { at: string; text: string }
-/** An open rename; `refused`: the name the server last refused for it, which leaving the box does not send again. */
-interface Rename { id: string; draft: string; group: boolean; name: string; refused?: string }
+/**
+ * An open rename: what is typed, and `name`, what the server has (the name last saved from this box). `edited`: typed in since
+ * the box opened or since its last save was sent, so a save's yes keeps it open only for a name typed after that save.
+ */
+interface Rename { id: string; draft: string; group: boolean; name: string; edited: boolean }
 /**
  * Name what is there (SPEC 4.9): asked in place of a refusal with the code `category_has_history`. `at` is where it shows
  * (the add box's key, or the moved row's id), `parentId` the category with the history (its name is read from the data on
@@ -80,8 +83,8 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
   const [renaming, setRenaming] = useState<Rename | null>(null);
   const renamingRef = useRef<Rename | null>(null);
   renamingRef.current = renaming;
-  const saving = useRef(false);
-  const closing = useWindowClosing();
+  // A box moved off (another row's Rename) while its save was on its way: a leave queued behind that save sends what it held.
+  const parked = useRef(new Map<string, Rename>());
   const [confirm, setConfirm] = useState<string | null>(null);
   const [addingTo, setAddingTo] = useState<string | null>(null);
   const [adds, setAdds] = useState<Record<string, string>>({});
@@ -173,43 +176,93 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
   }
 
   // ---------- rename ----------
+  /** The box for row `id`: the one open, or one moved off while its save was on its way. */
+  const boxFor = (id: string): Rename | null => (renamingRef.current?.id === id ? renamingRef.current : parked.current.get(id) ?? null);
+  /**
+   * Closes row `id`'s box (open or moved off). The focus goes to its Rename button with `focus` (Enter), or whenever the box
+   * being closed has it, so it is never left on nothing.
+   */
+  const closeBox = (id: string, focus: boolean) => {
+    parked.current.delete(id);
+    if (renamingRef.current?.id !== id) return;
+    const hadFocus = document.activeElement?.id === 'cw-rename';
+    renamingRef.current = null;
+    setRenaming(null);
+    if (focus || hadFocus) focusLater(sel('rename', id));
+  };
+  /** Changes row `id`'s box, open or moved off, in the ref at once and on screen. */
+  const changeBox = (id: string, change: (r: Rename) => Rename) => {
+    const moved = parked.current.get(id);
+    if (moved) parked.current.set(id, change(moved));
+    if (renamingRef.current?.id === id) {
+      renamingRef.current = change(renamingRef.current);
+      setRenaming((cur) => (cur?.id === id ? change(cur) : cur));
+    }
+  };
+  /**
+   * Renames save on Enter or on leaving the box (`useSaveOnBlur`): nothing is sent when the name is unchanged (the box closes),
+   * nor when the box is left still holding the name the server last refused (Enter sends it again). A leave while the rename is
+   * on its way is sent once it is answered, with what the box then holds. The box closes as soon as the server says yes, before
+   * the categories are read again, unless a newer name was typed in it after the save was sent: then it stays, holding that
+   * name. A box opened again before the answer (from data that still shows the old name) and not typed in takes the saved
+   * name, so leaving it never sends the old name back. A refusal shows under the row as soon as it is known; a box moved off
+   * keeps a newer name typed in it, which its queued leave then sends. Either way the budget's views refresh.
+   */
+  const renames = useSaveOnBlur<string>({
+    pending: (id) => {
+      const r = boxFor(id);
+      const name = r ? tidy(r.draft) : '';
+      return r && name && name !== r.name ? name : null;
+    },
+    write: (id, name) => {
+      const r = boxFor(id) as Rename;
+      // Typing from here on is a newer name than the one sent.
+      changeBox(id, (x) => ({ ...x, edited: false }));
+      setErr(null);
+      setFound(null);
+      return r.group ? b.updateCategoryGroup(id, { name }) : b.updateCategory(id, { name });
+    },
+    saved: (id, name, _answer, left) => {
+      const r = boxFor(id);
+      if (!r || tidy(r.draft) === name) closeBox(id, !left);
+      else if (r.edited) changeBox(id, (x) => ({ ...x, name }));
+      else if (parked.current.get(id) === r) parked.current.delete(id);
+      // Opened again before this answer, from data that still showed the old name: it now shows the saved one.
+      else changeBox(id, (x) => ({ ...x, name, draft: name }));
+      toast(`Renamed to ${name}`);
+      void invalidate(budgetId);
+    },
+    refused: (id, name, e) => {
+      // A box moved off still holding the refused name has nothing more to send; one holding a newer name keeps it for its
+      // queued leave. Either way the refusal shows under its row.
+      const moved = parked.current.get(id);
+      if (moved && tidy(moved.draft) === name) parked.current.delete(id);
+      setErr({ at: id, text: errorText(e) });
+      void invalidate(budgetId);
+    },
+    nothing: (id, left) => {
+      if (boxFor(id)) setErr(null);
+      closeBox(id, !left);
+    },
+  });
   function startRename(id: string, name: string, group: boolean) {
-    if (renamingRef.current && renamingRef.current.id !== id) void saveRename(undefined, true);
-    setRenaming({ id, draft: name, group, name });
+    const was = renamingRef.current;
+    if (was && was.id !== id) {
+      // Its save is on its way: the box is kept aside, so a leave queued behind it still sends what it holds.
+      if (renames.sending(was.id)) parked.current.set(was.id, was);
+      void renames.leave(was.id);
+    }
+    renames.forget(id);
+    // The same row's box moved off while its save is on its way opens again as it was, its queued leave still its own;
+    // otherwise the box opens afresh and takes no press queued by a box that has gone (closed by Escape).
+    const moved = parked.current.get(id);
+    if (moved) parked.current.delete(id); else renames.dropQueued(id);
+    const next = moved ?? { id, draft: name, group, name, edited: false };
+    renamingRef.current = next;
+    setRenaming(next);
     setErr(null);
     setConfirm(null);
     focusLater('#cw-rename', true);
-  }
-  /**
-   * Saves the open rename: nothing to send when the name is unchanged, nor when the box is left (`left`) still holding the
-   * name the server just refused (Enter, a deliberate press, sends it again). The refused name is marked on any failure,
-   * a request lost in transit included, so such a save is not retried on leaving the box; only Enter retries it. A leave
-   * or Enter while the request itself is still being sent does nothing (as before; a shared save-on-blur hook is the
-   * later fix). Resolves to whether the box can close.
-   */
-  async function saveRename(then?: () => void, left = false): Promise<boolean> {
-    const r = renamingRef.current;
-    if (!r || saving.current) return false;
-    const name = tidy(r.draft);
-    if (!name || name === r.name) { then?.(); setRenaming(null); setErr(null); return true; }
-    if (left && name === r.refused) return false;
-    saving.current = true;
-    // The box closes as soon as the rename is saved, before the categories are read again.
-    const close = () => {
-      saving.current = false;
-      if (renamingRef.current?.id === r.id) renamingRef.current = null;
-      then?.();
-      setRenaming((cur) => (cur?.id === r.id ? null : cur));
-    };
-    // A refusal is marked and the box is free again as soon as it is known, before the refresh, so a name edited and
-    // left while the refresh is on its way is sent.
-    const refused = () => {
-      saving.current = false;
-      const mark = (cur: Rename | null) => (cur?.id === r.id ? { ...cur, refused: name } : cur);
-      renamingRef.current = mark(renamingRef.current);
-      setRenaming(mark);
-    };
-    return run(() => (r.group ? b.updateCategoryGroup(r.id, { name }) : b.updateCategory(r.id, { name })), `Renamed to ${name}`, r.id, close, undefined, refused);
   }
   function renameKeys(e: KeyboardEvent<HTMLInputElement>) {
     const r = renamingRef.current;
@@ -217,7 +270,7 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
     if (e.key === 'Enter') {
       e.preventDefault();
       if (e.repeat) return;
-      void saveRename(() => focusLater(sel('rename', r.id)));
+      void renames.enter(r.id);
     } else if (e.key === 'Escape') {
       e.preventDefault();
       setRenaming(null);
@@ -231,11 +284,12 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
     return (
       <span className="mname">
         <input id="cw-rename" aria-label={label} value={r.draft} autoComplete="off" aria-invalid={bad || undefined} aria-describedby={bad ? 'cw-err' : undefined}
-          onChange={(e) => { const draft = e.target.value; setRenaming((cur) => (cur ? { ...cur, draft } : cur)); if (bad) setErr(null); }}
+          onChange={(e) => { const draft = e.target.value; setRenaming((cur) => (cur ? { ...cur, draft, edited: true } : cur)); if (bad) setErr(null); }}
           onKeyDown={renameKeys}
           // Leaving the box saves it, as Enter does; a box already saved or put back has gone.
-          // A window closing by Escape saves nothing (`useWindowClosing`).
-          onBlur={() => { if (renamingRef.current?.id === r.id && !closing()) void saveRename(undefined, true); }} />
+          // A window closing by Escape saves nothing (`useSaveOnBlur` asks `useWindowClosing`).
+          onBlur={() => { if (renamingRef.current?.id === r.id) void renames.leave(r.id); }} />
+        {renames.waiting(r.id) && <small role="status">{WAITING_TEXT}</small>}
       </span>
     );
   }

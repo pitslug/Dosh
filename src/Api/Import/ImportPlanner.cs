@@ -6,6 +6,7 @@ using Budgeting.Api.Accounts;
 using Budgeting.Api.Budget;
 using Budgeting.Api.Categories;
 using Budgeting.Api.Import.Ynab;
+using Budgeting.Api.Infrastructure;
 using Budgeting.Api.Payees;
 using Budgeting.Api.Transactions;
 using Budgeting.Engine;
@@ -55,6 +56,9 @@ public static class ImportPlanner
     private enum MapKind { Category, Income, None }
 
     private sealed record CatMap(MapKind Kind, CategoryRef? Ref);
+
+    /// <summary>Said after a loan's does-not-add-up line: YNAB adds loan interest to the balance without listing it.</summary>
+    internal const string LoanInterestNote = " YNAB adds a loan's interest to its balance without listing it as a transaction, so on a loan the gap is usually that interest.";
 
     private sealed class Acct
     {
@@ -1048,7 +1052,8 @@ public static class ImportPlanner
 
         /// <summary>
         /// Not approved: Uncleared and waiting. Approved: the state of the same name, if it has a category or takes none
-        /// (<see cref="TransactionRules.TakesNoCategory"/>, which the caller folds into <paramref name="hasCategory"/>).
+        /// (<see cref="TransactionRules.PlainRowTakesNoCategory"/>, which the caller folds into <paramref name="hasCategory"/>;
+        /// nothing lands on a tracking account).
         /// </summary>
         private (TransactionState State, bool NeedsApproval, ReportItem? Note) StateFor(YnabTransaction t, bool hasCategory)
         {
@@ -1170,8 +1175,8 @@ public static class ImportPlanner
                 return;
             }
             var (cat, income) = MapCategory(t.CategoryId);
-            // A plain row on a loan takes no category (TakesNoCategory), so it lands as the source has it, with no note.
-            var hasCategory = TransactionRules.TakesNoCategory(a.Group, null) || TransactionRules.HasCategory(CatId(cat), income, false, false);
+            // A plain row on a loan takes no category (PlainRowTakesNoCategory), so it lands as the source has it, with no note.
+            var hasCategory = TransactionRules.PlainRowTakesNoCategory(a.Group) || TransactionRules.HasCategory(CatId(cat), income, false, false);
             var (state, needsApproval, note) = StateFor(t, hasCategory);
             var amount = t.Amount!.Value / 10;
             var refusal = Check(new ShapeDraft(a.Mem, null, amount, cat is null ? null : MemOf(cat), income, state, null) { OtherLeg = OtherLeg.None });
@@ -1447,7 +1452,7 @@ public static class ImportPlanner
 
         /// <summary>
         /// A plain row on an account closed here that is Uncleared and waiting for approval, with no category or income, on an
-        /// account that takes no category (<see cref="TransactionRules.TakesNoCategory"/>), whose source row is approved and
+        /// account whose plain rows take none (<see cref="TransactionRules.PlainRowTakesNoCategory"/>), whose source row is approved and
         /// which differs from it only in its state and approval. That is the shape an import before 1 December 2026 left plain
         /// loan rows in, though this cannot tell how the row came to be so. Nothing is written to a closed account, so such a
         /// row is neither written nor listed: listing it would repeat on every run.
@@ -1456,7 +1461,7 @@ public static class ImportPlanner
             diff.All(d => d is "state" or "approval")
             && ex is { State: TransactionState.Uncleared, NeedsApproval: true, CategoryId: null, IsIncome: false }
             && !w.NeedsApproval
-            && TransactionRules.TakesNoCategory(w.A.Group, null);
+            && TransactionRules.PlainRowTakesNoCategory(w.A.Group);
 
         /// <summary>Why the export does not justify removing or unlinking a row here; <see cref="None"/> when it does.</summary>
         private enum Refusal { None, RowAccountNotInExport, PairAccountNotInExport, ClosedHere, DoesNotAddUp, Reconciled, Edited }
@@ -1515,7 +1520,10 @@ public static class ImportPlanner
             var o = w.Other!;
             var ex0 = HereFor(w);
             var ex1 = HereFor(o);
-            var paired = ex0 is not null && ex1 is not null && ex0.TransferPairId is not null && ex0.TransferPairId == ex1.TransferPairId;
+            // Paired by the one rule (TransferLegs.PartnerOf, over the snapshot's rows): rows that share a pair id without mirroring
+            // each other are lone legs, never this pair, so they fall to CannotBeLeg below and land as plain rows with a note.
+            var paired = ex0 is not null && ex1 is not null && ex0.TransferPairId is Guid pair
+                && ReferenceEquals(TransferLegs.PartnerOf(ex0, _byPair[pair]), ex1);
 
             if (w.A.ClosedHere || o.A.ClosedHere)
             {
@@ -2007,7 +2015,10 @@ public static class ImportPlanner
                                 : $"Its balance here is {CentsText.Format(standing)} and will be {money}, worked out from its transactions. Reconcile it to correct the difference.",
                             $"Its balance here is {money}, worked out from its transactions. Reconcile it to correct the difference.");
                 var tail = (a.Unapproved > 0 ? $" {a.Unapproved} of its transactions {(a.Unapproved == 1 ? "is" : "are")} not yet approved." : "")
-                    + (part is not null ? $" They add up to its {part} balance instead." : "");
+                    + (part is not null ? $" They add up to its {part} balance instead." : "")
+                    // YNAB works out a loan's interest itself and adds it to the balance without a transaction (its support guide on
+                    // loan interest, checked 5 December 2026), so a gap on a loan is usually that interest.
+                    + (a.Group == AccountGroup.Loan ? LoanInterestNote : "");
                 _plan.Unbalanced.Add(new UnbalancedLine(a.Src, a.Name, a.SumCents, a.BalanceCents, a.BalanceCents - a.SumCents, a.Unapproved, part, here,
                     head + preview + tail, head + applied + tail));
             }

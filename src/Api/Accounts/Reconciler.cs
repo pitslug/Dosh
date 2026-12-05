@@ -1,4 +1,5 @@
 using Budgeting.Api.Data;
+using Budgeting.Api.Infrastructure;
 using Budgeting.Api.Transactions;
 using Budgeting.Api.Undo;
 using Microsoft.EntityFrameworkCore;
@@ -64,7 +65,8 @@ public sealed class Reconciler(AppDbContext db, TimeProvider time, UndoJournal j
 
     /// <summary>
     /// How many of the cleared rows a reconcile would lock still need a category, by the one rule for stored rows
-    /// (<see cref="TransactionRules.NeedsCategory"/>): a transfer leg reads its other leg's category and that leg's account.
+    /// (<see cref="TransactionRules.NeedsCategory"/>): a transfer leg reads its other leg's category and that leg's account, and
+    /// a lone leg (<see cref="TransferLegs.IsLone"/>) is judged as the plain row it is in the budget.
     /// </summary>
     private async Task<int> NeedingCategoryAsync(Account account, List<Transaction> rows, List<Transaction> splitLines)
     {
@@ -74,17 +76,18 @@ public sealed class Reconciler(AppDbContext db, TimeProvider time, UndoJournal j
         var otherLegs = pairIds.Count == 0 ? []
             : await db.Set<Transaction>().AsNoTracking()
                 .Where(t => t.TransferPairId != null && pairIds.Contains(t.TransferPairId.Value) && !rowIds.Contains(t.Id)).ToListAsync();
-        var legByPair = otherLegs.GroupBy(t => t.TransferPairId!.Value).ToDictionary(g => g.Key, g => g.First());
+        var sharingByPair = otherLegs.Concat(rows).Where(t => t.TransferPairId is not null).ToLookup(t => t.TransferPairId!.Value);
         var otherAccountIds = rows.Where(t => t.TransferAccountId is not null).Select(t => t.TransferAccountId!.Value).Distinct().ToList();
         var otherAccounts = otherAccountIds.Count == 0 ? new Dictionary<Guid, Account>()
             : await db.Set<Account>().AsNoTracking().Where(a => otherAccountIds.Contains(a.Id)).ToDictionaryAsync(a => a.Id);
         return rows.Count(t =>
         {
             var other = t.TransferAccountId is Guid otherId && otherAccounts.TryGetValue(otherId, out var found) ? found : null;
-            var leg = t.TransferPairId is Guid pair && legByPair.TryGetValue(pair, out var l) ? l : null;
+            var sharing = t.TransferPairId is Guid pair ? sharingByPair[pair] : [];
+            var leg = TransferLegs.PartnerOf(t, sharing);
             return TransactionRules.NeedsCategory(new StoredCategoryFacts(
                 t.CategoryId, t.IsIncome, splitParents.Contains(t.Id), TransactionRules.MayBeUncategorised(t), account.Group, other?.Group,
-                leg?.CategoryId, leg?.IsIncome ?? false, other?.IsClosed ?? false));
+                leg?.CategoryId, leg?.IsIncome ?? false, other?.IsClosed ?? false, TransferLegs.IsLone(t, sharing)));
         });
     }
 

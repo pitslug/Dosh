@@ -101,9 +101,10 @@ public class BulkIncomeTests(TestHost host) : IClassFixture<TestHost>
             splits = new[] { new { categoryId = food, amountCents = -3000 }, new { categoryId = food, amountCents = -2000 } },
         });
         await api.CreateTransaction(new { accountId = cash, date = "2026-11-10", amountCents = -2000, transferAccountId = card });
-        var shown = (await api.Get("/api/transactions?limit=5000")).GetProperty("totalCount").GetInt32();
+        var read = await api.Get("/api/transactions?limit=5000");
+        var shown = read.GetProperty("totalCount").GetInt32();
 
-        var result = await api.Ok(Bulk(api, new { action = "setCategory", isIncome = true, filter = new { }, expectedCount = shown }));
+        var result = await api.Ok(Bulk(api, new { action = "setCategory", isIncome = true, filter = new { }, expectedCount = shown, fingerprint = read.GetProperty("fingerprint").GetString() }));
 
         // The plain cash row, the income row, the card row, the split, both legs of the transfer, and the starting balances.
         Assert.Equal((1, 1, 1, 1, 2),

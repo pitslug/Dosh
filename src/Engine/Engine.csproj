@@ -8,4 +8,9 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
 
+  <ItemGroup>
+    <!-- Counted cost tests read the work an internal overload reports; nothing else is internal to the tests. -->
+    <InternalsVisibleTo Include="Engine.Tests" />
+  </ItemGroup>
+
 </Project>

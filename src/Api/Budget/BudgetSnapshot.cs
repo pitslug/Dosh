@@ -123,8 +123,7 @@ public sealed class BudgetSnapshot
             Accounts.Select(a => new E.Account(a.Id, KindOf(a.Group), a.Group is AccountGroup.Credit or AccountGroup.Loan ? a.PaymentCategoryId : null)).ToList(),
             Categories.Select(c => new E.Category(c.Id, KindOf(c.Kind), IsLeaf(c.Id))).ToList(),
             Allocations.Select(a => new E.Allocation(YearMonth.FromKey(a.Month), a.CategoryId, Money.FromCents(a.AmountCents))).ToList(),
-            Transactions.Where(t => !splitParents.Contains(t.Id)).Select(t => new E.LedgerEntry(
-                t.Date, t.AccountId, Money.FromCents(t.AmountCents), t.CategoryId, t.TransferAccountId, t.IsIncome, t.IsStartingBalance)).ToList());
+            Transactions.Where(t => !splitParents.Contains(t.Id)).Select(TransferLegs.EntryOf).ToList());
     }
 
     private static E.AccountKind KindOf(AccountGroup group) => group switch

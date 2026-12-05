@@ -15,6 +15,7 @@ const { useBudgetGone } = await import('./useBudgetGone');
 const { keys } = await import('../queries');
 const { UndoProvider, useUndoHistory } = await import('./UndoProvider');
 const { budgetUndoPage, registerUndoPage } = await import('../register/undo');
+const hookSource = Object.values(import.meta.glob<string>('./useBudgetGone.ts', { query: '?raw', import: 'default', eager: true }))[0] ?? '';
 
 function setup(path: string) {
   const qc = new QueryClient();
@@ -53,6 +54,23 @@ describe('useBudgetGone', () => {
     act(() => { reportBudgetGone('gone'); reportBudgetGone('gone'); });
     expect(navigate).toHaveBeenCalledTimes(2);
     expect(toast).toHaveBeenCalledTimes(2);
+  });
+
+  it('takes a vanished budget out of the cached budget list at once, so the list alone says whether it was given back', () => {
+    const { qc } = setup('/b/gone/budget');
+    act(() => { qc.setQueryData(keys.budgets, [{ id: 'kept', name: 'Kept' }, { id: 'gone', name: 'Gone' }]); });
+    act(() => reportBudgetGone('gone'));
+    expect(qc.getQueryData(keys.budgets)).toEqual([{ id: 'kept', name: 'Kept' }]);
+    expect([navigate.mock.calls.length, toast.mock.calls.length]).toEqual([1, 1]);
+    // Refused again on the same page while the list lacks it: the same refusal, so nothing moves and nothing is said.
+    act(() => reportBudgetGone('gone'));
+    expect([navigate.mock.calls.length, toast.mock.calls.length]).toEqual([1, 1]);
+    expect(qc.getQueryData(keys.budgets)).toEqual([{ id: 'kept', name: 'Kept' }]);
+  });
+
+  it('keeps no record of budgets the list has again: it reads the list, never watches it', () => {
+    expect(hookSource).toContain('keys.budgets');
+    expect(hookSource).not.toMatch(/subscribe\(/);
   });
 
   it('stays on a page that is not the vanished budget’s, and says nothing', () => {

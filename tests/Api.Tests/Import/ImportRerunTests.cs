@@ -206,6 +206,35 @@ public class ImportRerunTests
         return n;
     }
 
+    [Fact]
+    public async Task A_transfer_whose_legs_share_a_pair_id_but_do_not_mirror_is_left_with_a_note_not_a_stop()
+    {
+        // Owner, 5 December 2026 (TransferLegs): the far leg here moved a day while staying untouched by the import's measure,
+        // so the two rows share a pair id but neither is the other's leg; both are lone. The planner judges "paired" by the one
+        // rule, so it never plans an update the writer refuses ("already part of another transfer"): each side is left as it is
+        // with a note instead of a stop, and the far leg is never mirrored back.
+        using var app = await ImportedAsync();
+        var cashSide = SideId(app.X, "acct-everyday", "acct-savings");
+        var savingsSide = SideId(app.X, "acct-savings", "acct-everyday");
+        DateOnly moved = default;
+        await app.WithDbAsync(async db =>
+        {
+            var far = await db.Set<Transaction>().SingleAsync(t => t.ImportId == "ynab:" + savingsSide);
+            far.Date = far.Date.AddDays(1);
+            moved = far.Date;
+            far.ImportHash = ImportHashing.Compute(far, []);
+            await db.SaveChangesAsync();
+        });
+        app.X.Set(cashSide, nameof(YnabTransaction.Memo), "Changed in the source");
+
+        var report = await app.ImportOk();
+
+        // Each side is left as it is here, listed with why; nothing stops and nothing is written to either.
+        Assert.Equal(2, report.Items("left-edited-here").Count(i => i.Str("text")!.Contains("its other side is now part of another transfer")));
+        Assert.Equal(0, report.Count("transactions", "updated"));
+        Assert.Equal(moved, (await RowAsync(app, savingsSide))!.Date);
+    }
+
     private static string SideId(ExportBuilder x, string account, string otherAccount) =>
         x.Transactions.Single(t => t.AccountId == account && t.TransferAccountId == otherAccount).Id!;
 

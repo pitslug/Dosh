@@ -26,57 +26,8 @@ public static class BudgetCalculator
     /// on a category with line items, card spending on a payment category, a card without a card payment category,
     /// or a transfer between a card and a loan or tracking account.
     /// </exception>
-    public static BudgetResult Calculate(BudgetInputs inputs, YearMonth fromMonth, YearMonth toMonth)
-    {
-        if (fromMonth == default) throw new ArgumentException("No first month given.", nameof(fromMonth));
-        if (toMonth == default) throw new ArgumentException("No last month given.", nameof(toMonth));
-        if (fromMonth > toMonth) throw new ArgumentException($"Month range {fromMonth} to {toMonth} is backwards.");
-
-        var model = BudgetModel.Create(inputs);
-        var allocations = SumAllocations(inputs.Allocations, model);
-        var activity = ClassifyEntries(inputs.Entries, model);
-
-        var dataMonths = new SortedSet<YearMonth>(allocations.Keys.Select(k => k.Month).Concat(activity.Keys));
-        var first = dataMonths.Count == 0 ? fromMonth : (fromMonth < dataMonths.Min ? fromMonth : dataMonths.Min);
-        var last = dataMonths.Count == 0 ? toMonth : (toMonth > dataMonths.Max ? toMonth : dataMonths.Max);
-        var months = MonthsFrom(first, last);
-
-        var categoryMonths = new List<IReadOnlyList<CategoryMonth>>();
-        var availableAtEndOfPreviousMonth = new Dictionary<Guid, Money>();
-        foreach (var month in months)
-        {
-            var rows = CalculateMonth(
-                model,
-                month,
-                activity.GetValueOrDefault(month) ?? new MonthActivity(),
-                allocations,
-                availableAtEndOfPreviousMonth);
-            categoryMonths.Add(rows);
-            availableAtEndOfPreviousMonth = rows.ToDictionary(r => r.CategoryId, r => r.Available);
-        }
-
-        var totals = months.Select((month, i) => new MonthTotals(
-            month,
-            activity.GetValueOrDefault(month)?.Income ?? Money.Zero,
-            Sum(categoryMonths[i], r => r.Allocated),
-            Sum(categoryMonths[i], r => r.CashOverspent))).ToList();
-        var unallocated = CalculateUnallocated(totals, dataMonths);
-
-        var result = new List<BudgetMonth>();
-        for (var i = 0; i < months.Count; i++)
-        {
-            if (months[i] < fromMonth || months[i] > toMonth) continue;
-            result.Add(new BudgetMonth(
-                months[i],
-                totals[i].Income,
-                totals[i].Allocated,
-                totals[i].CashOverspent,
-                unallocated[i].Unallocated,
-                unallocated[i].FutureDraw,
-                categoryMonths[i]));
-        }
-        return new BudgetResult(result);
-    }
+    public static BudgetResult Calculate(BudgetInputs inputs, YearMonth fromMonth, YearMonth toMonth) =>
+        Prepare(inputs).Calculate(fromMonth, toMonth);
 
     /// <summary>
     /// The first and last months with data: an allocation, or an entry with a budget effect (owner, 3 December 2026). A
@@ -84,13 +35,97 @@ public static class BudgetCalculator
     /// makes a month a data month, so it never moves an earlier month's Unallocated. Both null when there is none.
     /// </summary>
     /// <exception cref="ArgumentException">The inputs are invalid, as for <see cref="Calculate"/>.</exception>
-    /// <remarks>It classifies every entry, as <see cref="Calculate"/> does again; a caller running both pays for that twice.</remarks>
-    public static (YearMonth? First, YearMonth? Last) DataMonths(BudgetInputs inputs)
+    /// <remarks>A caller that also calculates uses <see cref="Prepare"/>, so every entry is classified once.</remarks>
+    public static (YearMonth? First, YearMonth? Last) DataMonths(BudgetInputs inputs) => Prepare(inputs).DataMonths;
+
+    /// <summary>
+    /// Checks the inputs and classifies every entry once, for <see cref="PreparedBudget.DataMonths"/> and any number of
+    /// <see cref="PreparedBudget.Calculate"/> calls: the same figures as <see cref="DataMonths(BudgetInputs)"/> and
+    /// <see cref="Calculate"/>, which call it.
+    /// </summary>
+    /// <exception cref="ArgumentException">The inputs are invalid, as for <see cref="Calculate"/>.</exception>
+    public static PreparedBudget Prepare(BudgetInputs inputs)
     {
         var model = BudgetModel.Create(inputs);
-        var months = SumAllocations(inputs.Allocations, model).Keys.Select(k => k.Month)
-            .Concat(ClassifyEntries(inputs.Entries, model).Keys).ToList();
-        return months.Count == 0 ? (null, null) : (months.Min(), months.Max());
+        var allocations = SumAllocations(inputs.Allocations, model);
+        var activity = ClassifyEntries(inputs.Entries, model);
+        var dataMonths = new SortedSet<YearMonth>(allocations.Keys.Select(k => k.Month).Concat(activity.Keys));
+        return new PreparedBudget(model, allocations, activity, dataMonths);
+    }
+
+    /// <summary>
+    /// A budget's inputs checked and classified once (<see cref="Prepare"/>): its data months, and the calculation over any
+    /// range. Nothing in it changes after it is made, so one preparation serves every calculation of a request.
+    /// </summary>
+    public sealed class PreparedBudget
+    {
+        private readonly BudgetModel _model;
+        private readonly Dictionary<(YearMonth Month, Guid CategoryId), Money> _allocations;
+        private readonly Dictionary<YearMonth, MonthActivity> _activity;
+        private readonly SortedSet<YearMonth> _dataMonths;
+
+        internal PreparedBudget(BudgetModel model, Dictionary<(YearMonth, Guid), Money> allocations, Dictionary<YearMonth, MonthActivity> activity, SortedSet<YearMonth> dataMonths)
+        {
+            (_model, _allocations, _activity, _dataMonths) = (model, allocations, activity, dataMonths);
+            DataMonths = dataMonths.Count == 0 ? (null, null) : (dataMonths.Min, dataMonths.Max);
+        }
+
+        /// <summary>The first and last months with data, as <see cref="BudgetCalculator.DataMonths(BudgetInputs)"/> gives them.</summary>
+        public (YearMonth? First, YearMonth? Last) DataMonths { get; }
+
+        /// <summary>
+        /// Calculates the budget for every month from <paramref name="fromMonth"/> to <paramref name="toMonth"/> inclusive,
+        /// as <see cref="BudgetCalculator.Calculate"/> describes: data outside the range still counts, months are worked
+        /// through in order from the earliest data, and FutureDraw looks at every later month that has data.
+        /// </summary>
+        /// <exception cref="ArgumentException">The range is invalid.</exception>
+        public BudgetResult Calculate(YearMonth fromMonth, YearMonth toMonth)
+        {
+            if (fromMonth == default) throw new ArgumentException("No first month given.", nameof(fromMonth));
+            if (toMonth == default) throw new ArgumentException("No last month given.", nameof(toMonth));
+            if (fromMonth > toMonth) throw new ArgumentException($"Month range {fromMonth} to {toMonth} is backwards.");
+
+            var dataMonths = _dataMonths;
+            var first = dataMonths.Count == 0 ? fromMonth : (fromMonth < dataMonths.Min ? fromMonth : dataMonths.Min);
+            var last = dataMonths.Count == 0 ? toMonth : (toMonth > dataMonths.Max ? toMonth : dataMonths.Max);
+            var months = MonthsFrom(first, last);
+
+            var categoryMonths = new List<IReadOnlyList<CategoryMonth>>();
+            var availableAtEndOfPreviousMonth = new Dictionary<Guid, Money>();
+            foreach (var month in months)
+            {
+                var rows = CalculateMonth(
+                    _model,
+                    month,
+                    _activity.GetValueOrDefault(month) ?? new MonthActivity(),
+                    _allocations,
+                    availableAtEndOfPreviousMonth);
+                categoryMonths.Add(rows);
+                availableAtEndOfPreviousMonth = rows.ToDictionary(r => r.CategoryId, r => r.Available);
+            }
+
+            var totals = months.Select((month, i) => new MonthTotals(
+                month,
+                _activity.GetValueOrDefault(month)?.Income ?? Money.Zero,
+                Sum(categoryMonths[i], r => r.Allocated),
+                Sum(categoryMonths[i], r => r.CashOverspent))).ToList();
+            var unallocated = CalculateUnallocated(totals, dataMonths);
+
+            var result = new List<BudgetMonth>();
+            for (var i = 0; i < months.Count; i++)
+            {
+                if (months[i] < fromMonth || months[i] > toMonth) continue;
+                result.Add(new BudgetMonth(
+                    months[i],
+                    totals[i].Income,
+                    totals[i].Allocated,
+                    totals[i].CashOverspent,
+                    unallocated[i].Unallocated,
+                    unallocated[i].FutureDraw,
+                    categoryMonths[i]));
+            }
+            return new BudgetResult(result);
+        }
     }
 
     // ---- Inputs into per-month sums -------------------------------------------------------------------------
@@ -115,10 +150,11 @@ public static class BudgetCalculator
     private static Dictionary<YearMonth, MonthActivity> ClassifyEntries(IReadOnlyList<LedgerEntry> entries, BudgetModel model)
     {
         var byMonth = new Dictionary<YearMonth, MonthActivity>();
-        var pairing = new TransferPairing(entries);
-        foreach (var entry in entries)
+        var lone = TransferPairs.LoneFlags(entries);
+        for (var i = 0; i < entries.Count; i++)
         {
-            var effect = EntryEffects.Classify(entry, model, pairing.TakeLone(entry));
+            var entry = entries[i];
+            var effect = EntryEffects.Classify(entry, model, lone[i]);
             if (effect.Kind == EffectKind.None) continue;
             var month = YearMonth.From(entry.Date);
             if (!byMonth.TryGetValue(month, out var sums)) byMonth[month] = sums = new MonthActivity();
@@ -241,42 +277,38 @@ public static class BudgetCalculator
     /// <c>FutureDraw(m) = max(0, max over data months n &gt; m of [A(m+1..n) + O(m+1..n-1) - I(m+1..n)])</c>.
     /// Overspending in month m itself is not in FutureDraw(m); it reduces Unallocated from the next month.
     /// </summary>
+    /// <remarks>
+    /// One pass forward and one back. With running totals <c>D(k) = A(&lt;=k) + O(&lt;k) - I(&lt;=k)</c>, the bracket for
+    /// months m and n is <c>D(n) - D(m) - O(m)</c>, so FutureDraw(m) = max(0, (the highest D(n) over data months n &gt; m)
+    /// - D(m) - O(m)): the same figure as summing each range, without walking every later month for each month, so a
+    /// far-future data month costs one step per month, not one per pair of months.
+    /// </remarks>
     private static (Money Unallocated, Money FutureDraw)[] CalculateUnallocated(
         IReadOnlyList<MonthTotals> months, ISet<YearMonth> dataMonths)
     {
-        var result = new (Money, Money)[months.Count];
+        var held = new Money[months.Count];    // I(<=m) - A(<=m) - O(<m)
+        var running = new Money[months.Count]; // D(m)
         var incomeSoFar = Money.Zero;
         var allocatedSoFar = Money.Zero;
         var overspentBefore = Money.Zero;
-
         for (var i = 0; i < months.Count; i++)
         {
             incomeSoFar += months[i].Income;
             allocatedSoFar += months[i].Allocated;
-
-            var futureDraw = FutureDraw(months, i, dataMonths);
-            result[i] = (incomeSoFar - allocatedSoFar - overspentBefore - futureDraw, futureDraw);
-
+            held[i] = incomeSoFar - allocatedSoFar - overspentBefore;
+            running[i] = allocatedSoFar + overspentBefore - incomeSoFar;
             overspentBefore += months[i].CashOverspent;
         }
-        return result;
-    }
 
-    private static Money FutureDraw(IReadOnlyList<MonthTotals> months, int index, ISet<YearMonth> dataMonths)
-    {
-        var worst = Money.Zero;
-        var allocated = Money.Zero;   // A(m+1..n)
-        var income = Money.Zero;      // I(m+1..n)
-        var overspent = Money.Zero;   // O(m+1..n-1)
-        for (var n = index + 1; n < months.Count; n++)
+        var result = new (Money, Money)[months.Count];
+        Money? highestLater = null; // the highest D(n) over data months after month i
+        for (var i = months.Count - 1; i >= 0; i--)
         {
-            allocated += months[n].Allocated;
-            income += months[n].Income;
-            if (dataMonths.Contains(months[n].Month))
-                worst = Money.Max(worst, allocated + overspent - income);
-            overspent += months[n].CashOverspent;
+            var futureDraw = highestLater is { } high ? Money.Max(Money.Zero, high - running[i] - months[i].CashOverspent) : Money.Zero;
+            result[i] = (held[i] - futureDraw, futureDraw);
+            if (dataMonths.Contains(months[i].Month) && (highestLater is not { } known || running[i] > known)) highestLater = running[i];
         }
-        return worst;
+        return result;
     }
 
     // ---- Small helpers ----------------------------------------------------------------------------------------
@@ -298,7 +330,7 @@ public static class BudgetCalculator
     private sealed record MonthTotals(YearMonth Month, Money Income, Money Allocated, Money CashOverspent);
 
     /// <summary>One month's entry effects, summed.</summary>
-    private sealed class MonthActivity
+    internal sealed class MonthActivity
     {
         public Money Income { get; private set; }
         public Dictionary<Guid, Money> Cash { get; } = new();

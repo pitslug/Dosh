@@ -1,4 +1,5 @@
-import type { AccountGroup } from '../api/types';
+import type { AccountGroup, LoanFrequency, LoanTermsRequest } from '../api/types';
+import { parseAmountEntry, parseRateBasisPoints } from '../money';
 
 /**
  * The opening balance to send, from the figure typed (always read as a positive
@@ -13,7 +14,7 @@ export function openingCents(group: AccountGroup, typedCents: number, cardInCred
 }
 
 /** The loan fields of the account form. */
-export interface LoanFields { rate: string; rateFrom: string; repay: string; every: string; nextDue: string; offset: string }
+export interface LoanFields { rate: string; rateFrom: string; repay: string; every: LoanFrequency; nextDue: string; offset: string }
 
 /**
  * Whether the loan terms were touched. Untouched terms are not sent, so a loan
@@ -22,4 +23,22 @@ export interface LoanFields { rate: string; rateFrom: string; repay: string; eve
 export function loanChanged(before: LoanFields, after: LoanFields): boolean {
   const fields: (keyof LoanFields)[] = ['rate', 'rateFrom', 'repay', 'every', 'nextDue', 'offset'];
   return fields.some((k) => before[k] !== after[k]);
+}
+
+/**
+ * The loan terms to send (SPEC 4.8): null when a loan with terms was not touched. The repayment need is the only holder
+ * of a loan's schedule, so the next repayment is sent only when the owner edited it, or with a loan's first terms
+ * (`hasTerms` false), which need one. Left out, the server keeps the need's schedule as it is.
+ */
+export function loanTermsBody(initial: LoanFields, f: LoanFields, hasTerms: boolean): LoanTermsRequest | null | 'invalid' {
+  if (hasTerms && !loanChanged(initial, f)) return null;
+  const rate = parseRateBasisPoints(f.rate);
+  const repay = parseAmountEntry(f.repay, 0);
+  if (rate === null || repay === null || repay <= 0) return 'invalid';
+  const sendsDate = !hasTerms || f.nextDue !== initial.nextDue;
+  if (sendsDate && !f.nextDue) return 'invalid';
+  return {
+    rateBasisPoints: rate, repaymentCents: repay, frequency: f.every, offsetAccountId: f.offset || null,
+    ...(sendsDate ? { nextDue: f.nextDue } : {}),
+  };
 }

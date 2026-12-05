@@ -11,8 +11,12 @@ public sealed class NeedHistory
 {
     private readonly YearMonth? _firstDataMonth;
     private readonly YearMonth _from;
-    private readonly Money[] _carries;
-    private readonly Money[] _allocations;
+    private readonly int _count;
+    // A history read from arrays, or one with an allocation added to another (_added), worked out only as far as it is read.
+    private readonly Money[] _carries = [];
+    private readonly Money[] _allocations = [];
+    private readonly Money[]? _availables;
+    private readonly Added? _added;
 
     /// <summary>Creates the history for consecutive months starting at <paramref name="from"/>.</summary>
     /// <param name="firstDataMonth">The budget's first month with a transaction or allocation, or null for an empty budget.</param>
@@ -40,9 +44,30 @@ public sealed class NeedHistory
         _carries = carries.ToArray();
         _allocations = allocations.ToArray();
         _availables = availables?.ToArray();
+        _count = _carries.Length;
     }
 
-    private readonly Money[]? _availables;
+    /// <summary>A history over arrays made for it alone and never changed afterwards, so they are not copied again.</summary>
+    private NeedHistory(YearMonth? firstDataMonth, YearMonth from, Money[] carries, Money[] allocations, Money[] availables)
+    {
+        _firstDataMonth = firstDataMonth;
+        _from = from;
+        _carries = carries;
+        _allocations = allocations;
+        _availables = availables;
+        _count = carries.Length;
+    }
+
+    /// <summary>A history reading as <paramref name="added"/>'s base with its allocation added.</summary>
+    private NeedHistory(YearMonth? firstDataMonth, YearMonth from, Added added)
+    {
+        _firstDataMonth = firstDataMonth;
+        _from = from;
+        _added = added;
+        _count = added.Base._count;
+    }
+
+    private bool HasAvailables => _added is not null || _availables is not null;
 
     /// <summary>
     /// The history as it would read with <paramref name="add"/> more allocated to the category in <paramref name="month"/>:
@@ -50,31 +75,105 @@ public sealed class NeedHistory
     /// the carry is the Available before it, floored at zero). Exact, because a category's own Available is carry +
     /// allocated + activity, and its activity does not depend on what is allocated.
     /// </summary>
+    /// <remarks>
+    /// Nothing is copied: the new history reads through this one, and works out the carries after the month only as far as
+    /// it is read (funding a period reads the month after), so a run reaching a far-future data month costs nothing here.
+    /// </remarks>
     /// <exception cref="InvalidOperationException">The history was made without Available figures.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The month is not in the run.</exception>
     public NeedHistory WithAllocationAdded(YearMonth month, Money add)
     {
-        if (_availables is null) throw new InvalidOperationException("This history was made without Available figures.");
+        if (!HasAvailables) throw new InvalidOperationException("This history was made without Available figures.");
         if (month == default) throw new ArgumentException("The month is not a valid month.", nameof(month));
         var k = month - _from;
-        if (k < 0 || k >= _carries.Length)
-            throw new ArgumentOutOfRangeException(nameof(month), month, $"The history covers {_from} to {_from.AddMonths(_carries.Length - 1)} only.");
-        var carries = (Money[])_carries.Clone();
-        var allocations = (Money[])_allocations.Clone();
-        var availables = (Money[])_availables.Clone();
-        allocations[k] += add;
-        availables[k] += add;
-        for (var j = k + 1; j < carries.Length; j++)
-        {
-            var carry = availables[j - 1].ClampToZero();
-            var change = carry - carries[j].ClampToZero();
-            if (change.IsZero) break;
-            carries[j] = carry;
-            availables[j] += change;
-        }
+        if (k < 0 || k >= _count)
+            throw new ArgumentOutOfRangeException(nameof(month), month, $"The history covers {_from} to {_from.AddMonths(_count - 1)} only.");
         // The month now holds an allocation, so it is a data month even if it read zero before.
         var first = _firstDataMonth is { } known && known <= month ? known : month;
-        return new NeedHistory(first, _from, carries, allocations, availables);
+        return new NeedHistory(first, _from, new Added(this, k, add));
+    }
+
+    /// <summary>
+    /// An allocation added to month <see cref="K"/> of a base history: that month's allocation and Available rise by it, and
+    /// each later carry follows the Available before it (floored at zero), month by month, until a carry no longer changes;
+    /// every month after that reads as the base. The later months are worked out once, in order, as far as they are read.
+    /// </summary>
+    private sealed class Added(NeedHistory @base, int k, Money add)
+    {
+        public NeedHistory Base { get; } = @base;
+        public int K { get; } = k;
+        public Money Add { get; } = add;
+
+        private readonly List<(Money Carry, Money Available)> _after = new(); // months K + 1 on
+        private bool _settled;
+
+        public Money CarryAt(int i) => i > K && Reach(i) ? _after[i - K - 1].Carry : Base.CarryAt(i);
+
+        public Money AllocationAt(int i) => i == K ? Base.AllocationAt(i) + Add : Base.AllocationAt(i);
+
+        public Money AvailableAt(int i) =>
+            i == K ? Base.AvailableAt(i) + Add : i > K && Reach(i) ? _after[i - K - 1].Available : Base.AvailableAt(i);
+
+        /// <summary>Works out the months up to <paramref name="i"/>; true when month i changed, false when it reads as the base.</summary>
+        private bool Reach(int i)
+        {
+            while (!_settled && K + 1 + _after.Count <= i)
+            {
+                var j = K + 1 + _after.Count;
+                var availableBefore = _after.Count == 0 ? AvailableAt(K) : _after[^1].Available;
+                var carry = availableBefore.ClampToZero();
+                var change = carry - Base.CarryAt(j).ClampToZero();
+                if (change.IsZero) _settled = true;
+                else _after.Add((carry, Base.AvailableAt(j) + change));
+            }
+            return i - K - 1 < _after.Count;
+        }
+    }
+
+    /// <summary>How many month figures (a carry, an allocation or an Available) have been read from this history: the counted cost tests read it.</summary>
+    internal int Reads { get; private set; }
+
+    private Money CarryAt(int i)
+    {
+        Reads++;
+        return _added is { } a ? a.CarryAt(i) : _carries[i];
+    }
+
+    private Money AllocationAt(int i)
+    {
+        Reads++;
+        return _added is { } a ? a.AllocationAt(i) : _allocations[i];
+    }
+
+    private Money AvailableAt(int i)
+    {
+        Reads++;
+        return _added is { } a ? a.AvailableAt(i) : _availables![i];
+    }
+
+    /// <summary>
+    /// The history of every category the run reports, in one pass over the run (a budget read builds them all, so it never
+    /// searches every month once per category). Each reads exactly as <see cref="From"/> gives it; a category the run never
+    /// reports is absent (<see cref="From"/> gives it zeros).
+    /// </summary>
+    public static IReadOnlyDictionary<Guid, NeedHistory> AllFrom(BudgetResult result, YearMonth? firstDataMonth)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        if (result.Months.Count == 0) throw new ArgumentException("The run covered no month.", nameof(result));
+        if (firstDataMonth is { } first && first == default) throw new ArgumentException("The first data month is not a valid month.", nameof(firstDataMonth));
+        var count = result.Months.Count;
+        var columns = new Dictionary<Guid, (Money[] Carries, Money[] Allocations, Money[] Availables)>();
+        for (var i = 0; i < count; i++)
+            foreach (var row in result.Months[i].Categories)
+            {
+                if (!columns.TryGetValue(row.CategoryId, out var column))
+                    columns[row.CategoryId] = column = (new Money[count], new Money[count], new Money[count]);
+                column.Carries[i] = row.Carry;
+                column.Allocations[i] = row.Allocated;
+                column.Availables[i] = row.Available;
+            }
+        var from = result.Months[0].Month;
+        return columns.ToDictionary(c => c.Key, c => new NeedHistory(firstDataMonth, from, c.Value.Carries, c.Value.Allocations, c.Value.Availables));
     }
 
     /// <summary>The history of a category from an engine run. A month in which the run has no row for it reads zero.</summary>
@@ -93,11 +192,20 @@ public sealed class NeedHistory
 
     /// <summary>The carry-over into the month, floored at zero.</summary>
     /// <exception cref="ArgumentOutOfRangeException">The month is outside the run and not before the first data month.</exception>
-    public Money CarryInto(YearMonth month) => IndexOf(month) is { } i ? _carries[i].ClampToZero() : Money.Zero;
+    public Money CarryInto(YearMonth month) => IndexOf(month) is { } i ? CarryAt(i).ClampToZero() : Money.Zero;
+
+    /// <summary>The category's Available at the end of the month (spare's later-month check reads it).</summary>
+    /// <exception cref="InvalidOperationException">The history was made without Available figures.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The month is outside the run and not before the first data month.</exception>
+    internal Money AvailableIn(YearMonth month)
+    {
+        if (!HasAvailables) throw new InvalidOperationException("This history was made without Available figures.");
+        return IndexOf(month) is { } i ? AvailableAt(i) : Money.Zero;
+    }
 
     /// <summary>The allocation in the month.</summary>
     /// <exception cref="ArgumentOutOfRangeException">The month is outside the run and not before the first data month.</exception>
-    public Money AllocatedIn(YearMonth month) => IndexOf(month) is { } i ? _allocations[i] : Money.Zero;
+    public Money AllocatedIn(YearMonth month) => IndexOf(month) is { } i ? AllocationAt(i) : Money.Zero;
 
     /// <summary>The allocations from <paramref name="first"/> to <paramref name="last"/>, both included; zero when last is before first.</summary>
     public Money AllocatedFrom(YearMonth first, YearMonth last)
@@ -116,7 +224,7 @@ public sealed class NeedHistory
         }
         int from = IndexOf(first) ?? 0, to = IndexOf(last) ?? -1;
         var total = Money.Zero;
-        for (var i = from; i <= to; i++) total += _allocations[i];
+        for (var i = from; i <= to; i++) total += AllocationAt(i);
         return total;
     }
 
@@ -127,8 +235,8 @@ public sealed class NeedHistory
         var before = _firstDataMonth is { } dataStart ? month < dataStart : month < _from;
         if (before) return null;
         var i = month - _from;
-        if (i < 0 || i >= _carries.Length)
-            throw new ArgumentOutOfRangeException(nameof(month), month, $"The history covers {_from} to {_from.AddMonths(_carries.Length - 1)} only.");
+        if (i < 0 || i >= _count)
+            throw new ArgumentOutOfRangeException(nameof(month), month, $"The history covers {_from} to {_from.AddMonths(_count - 1)} only.");
         return i;
     }
 }

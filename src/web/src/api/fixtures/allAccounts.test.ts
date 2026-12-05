@@ -8,7 +8,7 @@ const home = () => createFixtureApi({ signedIn: true }).forBudget(FIXTURE_BUDGET
 describe('the fixtures All accounts list', () => {
   it('lists every open account’s rows newest first, each with its account’s name and no running total', async () => {
     const r = await home().listAllTransactions({});
-    expect(Object.keys(r).sort()).toEqual(['inCents', 'nextOffset', 'outCents', 'reconciledCount', 'reconciledIncomeCount', 'toApproveCount', 'toCategoriseCount', 'totalCount', 'transactions']);
+    expect(Object.keys(r).sort()).toEqual(['fingerprint', 'inCents', 'nextOffset', 'outCents', 'reconciledCount', 'reconciledIncomeCount', 'toApproveCount', 'toCategoriseCount', 'totalCount', 'transactions']);
     const dates = r.transactions.map((t) => t.date);
     expect(dates).toEqual([...dates].sort().reverse());
     expect(new Set(r.transactions.map((t) => t.accountName))).toEqual(new Set(['Everyday', 'Bills account', 'Offset', 'Credit card', 'Home loan']));
@@ -217,7 +217,7 @@ describe('the fixtures bulk filter form', () => {
   it('changes exactly the rows the list matches, counting what it leaves alone', async () => {
     const api = home();
     const shown = await api.listAllTransactions({ accountId: 'everyday', limit: 5000 });
-    const r = await api.bulkTransactions({ action: 'setCategory', categoryId: 'groceries', filter: { accountId: 'everyday' }, expectedCount: shown.totalCount });
+    const r = await api.bulkTransactions({ action: 'setCategory', categoryId: 'groceries', filter: { accountId: 'everyday' }, expectedCount: shown.totalCount, fingerprint: shown.fingerprint });
     expect(r.changed + r.unchanged + r.skippedTransfers + r.skippedSplits + r.skippedStartingBalances).toBe(shown.totalCount);
     expect(r.undoStepId).not.toBeNull();
     const after = await api.listAllTransactions({ limit: 5000 });
@@ -241,7 +241,7 @@ describe('the fixtures bulk filter form', () => {
       else kinds.changed++;
     }
     expect(kinds.unchanged).toBeGreaterThan(0);
-    const r = await api.bulkTransactions({ action: 'setCategory', categoryId: 'groceries', filter: { accountId: 'everyday' }, expectedCount: shown.totalCount });
+    const r = await api.bulkTransactions({ action: 'setCategory', categoryId: 'groceries', filter: { accountId: 'everyday' }, expectedCount: shown.totalCount, fingerprint: shown.fingerprint });
     expect(r.changed).toBe(kinds.changed);
     expect(r.unchanged).toBe(kinds.unchanged);
     expect(r.skippedTransfers).toBe(kinds.transfers);
@@ -252,17 +252,52 @@ describe('the fixtures bulk filter form', () => {
 
   it('refuses a count that changed, another action, both or neither, and a filter it cannot read, as the server does', async () => {
     const api = home();
-    const shown = (await api.listAllTransactions({ accountId: 'everyday' })).totalCount;
-    expect(await problem(api.bulkTransactions({ action: 'setCategory', categoryId: 'groceries', filter: { accountId: 'everyday' }, expectedCount: shown + 1 })))
+    const read = await api.listAllTransactions({ accountId: 'everyday' });
+    const shown = read.totalCount, fingerprint = read.fingerprint;
+    expect(await problem(api.bulkTransactions({ action: 'setCategory', categoryId: 'groceries', filter: { accountId: 'everyday' }, expectedCount: shown + 1, fingerprint })))
       .toEqual({ status: 409, code: 'bulk_count_changed', detail: `The list has changed since it was shown: ${shown} transactions match now, not ${shown + 1}. Check it again before changing them.` });
-    expect(await problem(api.bulkTransactions({ action: 'clear', filter: { accountId: 'everyday' }, expectedCount: shown } as never)))
+    expect(await problem(api.bulkTransactions({ action: 'clear', filter: { accountId: 'everyday' }, expectedCount: shown, fingerprint } as never)))
       .toEqual({ status: 400, code: 'bulk_filter_action', detail: 'Only setCategory can act on everything a filter matches. Tick the rows instead.' });
-    expect((await problem(api.bulkTransactions({ action: 'setCategory', categoryId: 'groceries', ids: [], filter: {}, expectedCount: 0 } as never))).status).toBe(400);
+    expect((await problem(api.bulkTransactions({ action: 'setCategory', categoryId: 'groceries', ids: [], filter: {}, expectedCount: 0, fingerprint } as never))).status).toBe(400);
     expect((await problem(api.bulkTransactions({ action: 'setCategory', categoryId: 'groceries' } as never))).status).toBe(400);
-    expect(await problem(api.bulkTransactions({ action: 'setCategory', categoryId: 'groceries', filter: { category: 'Income' }, expectedCount: 0 })))
+    expect(await problem(api.bulkTransactions({ action: 'setCategory', categoryId: 'groceries', filter: { category: 'Income' }, expectedCount: 0, fingerprint })))
       .toEqual(await problem(api.listAllTransactions({ category: 'Income' })));
-    expect(await problem(api.bulkTransactions({ action: 'setCategory', categoryId: 'groceries', filter: { accountId: 'nowhere' }, expectedCount: 0 })))
+    expect(await problem(api.bulkTransactions({ action: 'setCategory', categoryId: 'groceries', filter: { accountId: 'nowhere' }, expectedCount: 0, fingerprint })))
       .toEqual(await problem(api.listAllTransactions({ accountId: 'nowhere' })));
     expect((await api.listAllTransactions({ accountId: 'everyday', category: 'groceries' })).totalCount).toBeLessThan(shown);
+  });
+
+  it('refuses without the fingerprint of the list shown, in the server’s words', async () => {
+    const api = home();
+    const shown = (await api.listAllTransactions({ accountId: 'everyday' })).totalCount;
+    expect(await problem(api.bulkTransactions({ action: 'setCategory', categoryId: 'groceries', filter: { accountId: 'everyday' }, expectedCount: shown } as never)))
+      .toEqual({ status: 400, code: null, detail: 'fingerprint is required with filter: the fingerprint of the list shown.' });
+  });
+
+  it('gives one fingerprint for every row matched whatever the page, and another once a matched row changes', async () => {
+    const api = home();
+    const whole = (await api.listAllTransactions({ accountId: 'everyday', limit: 5000 })).fingerprint;
+    expect((await api.listAllTransactions({ accountId: 'everyday', limit: 1 })).fingerprint).toBe(whole);
+    expect((await api.listAllTransactions({ accountId: 'everyday', offset: 2, limit: 1 })).fingerprint).toBe(whole);
+    expect((await api.listAllTransactions({})).fingerprint).not.toBe(whole);
+    const row = (await api.listAllTransactions({ accountId: 'everyday', limit: 1 })).transactions[0]?.id ?? '';
+    await api.updateTransaction(row, { memo: 'seen elsewhere' });
+    expect((await api.listAllTransactions({ accountId: 'everyday' })).fingerprint).not.toBe(whole);
+  });
+
+  it('refuses when a row left and another joined though the count holds, as the server does', async () => {
+    const api = home();
+    const shown = await api.listAllTransactions({ category: 'groceries', limit: 5000 });
+    const leaving = shown.transactions.find((t) => !t.transferAccountId && !t.splits.length && t.categoryId === 'groceries')?.id ?? '';
+    const joining = (await api.listAllTransactions({ category: 'fuel', limit: 5000 })).transactions
+      .find((t) => !t.transferAccountId && !t.splits.length && t.categoryId === 'fuel')?.id ?? '';
+    expect(leaving && joining).toBeTruthy();
+    await api.updateTransaction(leaving, { categoryId: 'fuel' });
+    await api.updateTransaction(joining, { categoryId: 'groceries' });
+    expect((await api.listAllTransactions({ category: 'groceries' })).totalCount).toBe(shown.totalCount);
+
+    expect(await problem(api.bulkTransactions({ action: 'setCategory', categoryId: 'eating', filter: { category: 'groceries' }, expectedCount: shown.totalCount, fingerprint: shown.fingerprint })))
+      .toEqual({ status: 409, code: 'bulk_count_changed', detail: 'The list has changed since it was shown. Check it again before changing them.' });
+    expect((await api.listAllTransactions({ category: 'eating', limit: 5000 })).transactions.some((t) => t.id === joining)).toBe(false);
   });
 });

@@ -92,14 +92,11 @@ public sealed record BufferNeed : Need
         BufferFor(month, nominatedWeekday);
 
     /// <summary>
-    /// In a long month never underfunded, whatever is allocated: only the owner's own typing raises the buffer's
-    /// allocation there. In a short month, BufferFor less allocated, never below zero.
+    /// A long month (BufferFor below zero) takes no funding: it is never underfunded, whatever is allocated, and funding a
+    /// period adds nothing to it, since only the owner's own typing raises the buffer's allocation there. In a short month
+    /// Underfunded is BufferFor less allocated, never below zero.
     /// </summary>
-    public override Money Underfunded(YearMonth month, DayOfWeek nominatedWeekday, NeedHistory history, Money allocatedInMonth)
-    {
-        var target = BufferFor(month, nominatedWeekday);
-        return target.IsNegative ? Money.Zero : Underfunded(target, allocatedInMonth);
-    }
+    public override bool TakesNoFunding(YearMonth month, DayOfWeek nominatedWeekday) => BufferFor(month, nominatedWeekday).IsNegative;
 
     /// <summary>Equal when it counts equal needs in the same order (the record would otherwise compare the array by reference).</summary>
     public bool Equals(BufferNeed? other) => other is not null && _counted.SequenceEqual(other._counted);

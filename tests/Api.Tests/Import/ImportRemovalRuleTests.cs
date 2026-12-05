@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using Budgeting.Api.Accounts;
 using Budgeting.Api.Data;
 using Budgeting.Api.Import;
+using Budgeting.Api.Infrastructure;
 using Budgeting.Api.Transactions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -159,7 +160,7 @@ public class ImportRemovalRuleTests
         Assert.Equal(real, applied.Cents("hereCents"));
         Assert.Equal(
             "Home Loan's transactions add up to -$19,300.00, but YNAB shows -$19,495.00: $195.00 apart. Its balance here is -$19,300.00, "
-            + "worked out from its transactions. Reconcile it to correct the difference.",
+            + "worked out from its transactions. Reconcile it to correct the difference. YNAB adds a loan's interest to its balance without listing it as a transaction, so on a loan the gap is usually that interest.",
             applied.Str("text"));
     }
 

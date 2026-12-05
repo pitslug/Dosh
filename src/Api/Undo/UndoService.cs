@@ -2,6 +2,7 @@ using Budgeting.Api.Accounts;
 using Budgeting.Api.Budget;
 using Budgeting.Api.Categories;
 using Budgeting.Api.Data;
+using Budgeting.Api.Infrastructure;
 using Budgeting.Api.Payees;
 using Budgeting.Api.Transactions;
 using Budgeting.Engine;
@@ -244,21 +245,32 @@ public sealed class UndoService(AppDbContext db, UndoJournal journal, BudgetServ
             {
                 throw Refused(undo, problem.Message);
             }
-            var leg = top.TransferPairId is Guid pair ? legsByPair[pair].FirstOrDefault(t => t.Id != top.Id) : null;
+            // The other leg and loneness by the one rule (TransferLegs): a lone leg is judged as the plain row it is.
+            var sharing = top.TransferPairId is Guid pair ? legsByPair[pair].ToList() : [];
+            var leg = sharing.FirstOrDefault(t => t.Id == TransferLegs.PartnerOf(Row(top), sharing.Select(Row))?.Id);
+            var transferAccountId = TransferLegs.IsLone(Row(top), sharing.Select(Row)) ? null : top.TransferAccountId;
             var lines = linesByParent[top.Id].OrderBy(t => t.CreatedAt).ThenBy(t => t.Id)
                 .Select(t => new SplitInput(t.CategoryId, t.AmountCents, t.Memo)).ToList();
-            var draft = new ShapeDraft(top.AccountId, top.TransferAccountId, top.AmountCents, top.CategoryId ?? leg?.CategoryId,
+            var draft = new ShapeDraft(top.AccountId, transferAccountId, top.AmountCents, top.CategoryId ?? leg?.CategoryId,
                 top.IsIncome || (leg?.IsIncome ?? false), top.State, lines.Count == 0 ? null : lines, top.IsStartingBalance)
             {
                 IsBalancing = top.IsBalancing,
                 // A transfer is judged with its other leg as the write leaves it. A step holds whole transfers, so the leg is
                 // always in the target; were it not, it is judged as a new leg would be.
-                OtherLeg = top.TransferAccountId is null ? OtherLeg.None : leg is null ? OtherLeg.StartsUncleared : OtherLeg.Kept(leg.State),
+                OtherLeg = transferAccountId is null ? OtherLeg.None : leg is null ? OtherLeg.StartsUncleared : OtherLeg.Kept(leg.State),
             };
             var existing = present.TryGetValue(top.Id, out var now) ? ShapeExisting.From(now) : null;
             if (TransactionShape.Check(draft, ShapeMode.Restore, accounts, categories, existing) is { } refusal)
                 throw Refused(undo, ReasonFor(refusal));
         }
+    }
+
+    /// <summary>An image as a row, for the one rule on lone legs (<see cref="TransferLegs"/>).</summary>
+    private static Transaction Row(TransactionImage image)
+    {
+        var row = new Transaction { Id = image.Id };
+        image.WriteFieldsTo(row);
+        return row;
     }
 
     // ---- Allocation steps ----

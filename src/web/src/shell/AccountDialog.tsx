@@ -4,14 +4,14 @@ import { useQueryClient } from '@tanstack/react-query';
 import { api, errorText } from '../api';
 import type { Account, AccountGroup, CreateAccountRequest, LoanFrequency, LoanTermsRequest, TrackingKind, UpdateAccountRequest } from '../api/types';
 import { ACCOUNT_KIND_OPTIONS, LOAN_FREQUENCY_LABEL } from '../labels';
-import { centsToEntry, formatMoney, parseAmountEntry, parseRateBasisPoints } from '../money';
+import { centsToEntry, formatMoney, parseAmountEntry } from '../money';
 import { keys, refreshAfterWrite, useAccounts } from '../queries';
 import { accountPath } from '../budgets/paths';
 import { useBudgetId } from '../budgets/scope';
 import { today } from '../clock';
 import { toIso } from '../dates';
 import { Dialog } from '../ui/Dialog';
-import { loanChanged, openingCents } from './accountForm';
+import { loanTermsBody, openingCents } from './accountForm';
 import { useToast } from '../ui/Toast';
 
 /**
@@ -75,14 +75,13 @@ export function AccountDialog({ target, onClose }: { target: DialogTarget; onClo
   const group = groupOf(f.kind);
   const locked = !!account?.hasTransactions;
 
-  /** The loan terms to send: none for another kind, and none when editing a loan whose terms were not touched. */
+  /**
+   * The loan terms to send: none for another kind, and none when editing a loan whose terms were not touched. The next
+   * repayment goes only when the owner edited it, or with a loan's first terms (`loanTermsBody`).
+   */
   function loanTerms(): LoanTermsRequest | null | 'invalid' {
     if (group !== 'loan') return null;
-    if (account?.loan && !loanChanged(initial, f)) return null;
-    const rate = parseRateBasisPoints(f.rate);
-    const repay = parseAmountEntry(f.repay, 0);
-    if (rate === null || repay === null || repay <= 0 || !f.nextDue) return 'invalid';
-    return { rateBasisPoints: rate, repaymentCents: repay, frequency: f.every, nextDue: f.nextDue, offsetAccountId: f.offset || null };
+    return loanTermsBody(initial, f, !!account?.loan);
   }
 
   async function run(action: () => Promise<Account>, done: (a: Account) => string) {

@@ -1,6 +1,7 @@
 using Budgeting.Api.Accounts;
 using Budgeting.Api.Categories;
 using Budgeting.Api.Data;
+using Budgeting.Api.Infrastructure;
 using Budgeting.Engine.Needs;
 using Microsoft.EntityFrameworkCore;
 
@@ -89,7 +90,10 @@ public sealed class ScheduledItemService(AppDbContext db, TimeProvider clock, IL
         item.Mode = item.Kind == ScheduledKind.Bill ? RequireMode(input.Mode ?? NeedMode.TopUp) : NeedMode.TopUp;
         ScheduleMapping.Apply(item, input.Schedule);
         await CheckAsync(item);
+        // On a loan's payment category the next repayment changes holder with the need by a date (OneNeed.KeepOneLoanDate).
+        var loanDate = await OneNeed.HoldLoanDateAsync(db, item.CategoryId);
         db.Add(item);
+        await loanDate.SettleAsync(db, clock.Today());
         await db.SaveChangesAsync();
         return await GetAsync(item.Id);
     }
@@ -100,6 +104,9 @@ public sealed class ScheduledItemService(AppDbContext db, TimeProvider clock, IL
     {
         var item = await FindAsync(id);
         var input = patch.Value;
+        // The category it leaves and the one it joins: on a loan's payment category the next repayment changes holder with
+        // the need by a date (OneNeed.KeepOneLoanDate).
+        var loanDate = await OneNeed.HoldLoanDateAsync(db, item.CategoryId, patch.Has("categoryId") ? input.CategoryId : null);
         if (patch.Has("kind"))
         {
             var kind = input.Kind ?? throw ApiProblem.BadInput("kind cannot be empty.");
@@ -125,6 +132,7 @@ public sealed class ScheduledItemService(AppDbContext db, TimeProvider clock, IL
         if (patch.Has("isActive")) item.SetActiveByOwner(input.IsActive ?? throw ApiProblem.BadInput("isActive cannot be empty."));
         if (patch.Has("schedule")) ScheduleMapping.Apply(item, input.Schedule);
         await CheckAsync(item);
+        await loanDate.SettleAsync(db, clock.Today());
         await db.SaveChangesAsync();
         return await GetAsync(item.Id);
     }
@@ -136,7 +144,11 @@ public sealed class ScheduledItemService(AppDbContext db, TimeProvider clock, IL
     /// </remarks>
     public Task DeleteAsync(Guid id) => OneNeed.SerialisableAsync(db, async () =>
     {
-        db.Remove(await FindAsync(id));
+        var item = await FindAsync(id);
+        // A loan's need by a date hands its next date to the loan's terms (OneNeed.KeepOneLoanDate).
+        var loanDate = await OneNeed.HoldLoanDateAsync(db, item.CategoryId);
+        db.Remove(item);
+        await loanDate.SettleAsync(db, clock.Today());
         await db.SaveChangesAsync();
         return true;
     });

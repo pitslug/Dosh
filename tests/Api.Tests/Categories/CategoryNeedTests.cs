@@ -680,6 +680,10 @@ public class CategoryNeedTests
     private static object Terms(long repaymentCents, string nextDue, string frequency = "monthly") =>
         new { loan = new { rateBasisPoints = 700, repaymentCents, frequency, nextDue } };
 
+    /// <summary>What the account window sends when the next repayment was not edited: the terms without a date (SPEC 4.8).</summary>
+    private static object Unedited(long repaymentCents, string frequency = "monthly") =>
+        new { loan = new { rateBasisPoints = 700, repaymentCents, frequency } };
+
     [Fact]
     public async Task A_loans_repayment_saved_unchanged_still_follows_a_change_of_terms()
     {
@@ -740,7 +744,7 @@ public class CategoryNeedTests
         await app.Api.Ok(Put(app, repayment, Body("none")));
         Assert.Empty(await BillsAsync(app, repayment));
 
-        await app.Api.Ok(app.Api.Patch($"/api/accounts/{loan}", Terms(50_000, "2026-12-15")));
+        await app.Api.Ok(app.Api.Patch($"/api/accounts/{loan}", Unedited(50_000)));
 
         Assert.Empty(await BillsAsync(app, repayment));
         Assert.Equal("none", (await Read(app, repayment)).Str("kind"));
@@ -989,7 +993,8 @@ public class CategoryNeedTests
         });
 
         Assert.Equal("monthly", (await Read(app, repayment)).Str("kind"));
-        Assert.Equal("2026-12-15", (await app.Api.Account(loan)).GetProperty("loan").Str("nextDue"));
+        // Not the hidden need by a date's 20th: the category shows no need by a date, so the loan has no next repayment.
+        Assert.Equal(JsonValueKind.Null, (await app.Api.Account(loan)).GetProperty("loan").GetProperty("nextDue").ValueKind);
         // The tree reads the Need row as the category's need too.
         var tree = (await app.Api.Get("/api/categories")).EnumerateArray().SelectMany(g => g.GetProperty("categories").EnumerateArray()).Single(c => c.Id() == repayment);
         Assert.Equal("monthly", tree.GetProperty("need").Str("kind"));
@@ -1007,9 +1012,12 @@ public class CategoryNeedTests
         });
         var before = await StoredAsync(app, repayment);
 
+        await app.Api.Ok(app.Api.Patch($"/api/accounts/{loan}", Unedited(60_000)));
+        // The hidden need by a date is not the one the category shows: a date sent lands on the loan's terms instead.
         await app.Api.Ok(app.Api.Patch($"/api/accounts/{loan}", Terms(60_000, "2026-12-20")));
 
         Assert.Equal(before, await StoredAsync(app, repayment));
+        Assert.Equal("2026-12-20", (await app.Api.Account(loan)).GetProperty("loan").Str("nextDue"));
     }
 
     // ---- The base date: the schedule's own date of the occurrence nextDue is ----
@@ -1269,6 +1277,61 @@ public class CategoryNeedTests
         Assert.Equal(name == "rule dropped", preview.GetProperty("dropsDaysAfter").GetBoolean());
         if (name == "clamp") Assert.Equal(new DateOnly[] { new(2027, 4, 30), new(2027, 5, 31), new(2027, 6, 30), new(2027, 7, 31) }, dates);
         if (name == "leap") Assert.Equal(new DateOnly[] { new(2028, 2, 29), new(2029, 2, 28), new(2030, 2, 28), new(2031, 2, 28) }, dates);
+    }
+
+    // ---- What the preview says back (the window composes nothing) ----
+
+    private static string Says(JsonElement preview) => preview.GetProperty("repeats").ValueKind == JsonValueKind.Null ? "none" : string.Join(" | ",
+        new[] { "everyMonths", "dayOfMonth", "words", "weekendRule", "daysAfter" }.Select(f => $"{f} {preview.GetProperty("repeats").GetProperty(f).GetRawText()}"));
+
+    [Theory]
+    [MemberData(nameof(ShapeNames))]
+    public async Task The_preview_of_an_unedited_read_says_back_the_amount_sent_and_the_repeat_the_read_shows(string shape, string today)
+    {
+        using var app = new FixedDateApp(today);
+        var category = await app.Category(BudgetKit.Name("Says"));
+        await StoreBill(app, category, Shapes[shape]);
+        var read = await Read(app, category);
+        var preview = await app.Api.Ok(app.Api.Send(HttpMethod.Post, Path(category) + "/preview", Edited(read, n => n["amountCents"] = 4_321)));
+
+        Assert.Equal(4_321, preview.GetProperty("amountCents").GetInt64());
+        var b = read.GetProperty("byDate");
+        var stored = b.GetProperty("stored");
+        Assert.Equal(
+            $"everyMonths {b.GetProperty("everyMonths").GetRawText()} | dayOfMonth {b.GetProperty("dayOfMonth").GetRawText()} | words {stored.GetProperty("words").GetRawText()}"
+            + $" | weekendRule {stored.GetProperty("weekendRule").GetRawText()} | daysAfter {stored.GetProperty("daysAfter").GetRawText()}",
+            Says(preview));
+    }
+
+    [Fact]
+    public async Task The_preview_of_a_changed_repeat_says_back_its_new_months_and_day_with_no_weekend_rule_or_days_after()
+    {
+        using var app = new FixedDateApp(Today);
+        var category = await app.Category(BudgetKit.Name("Says"));
+        await StoreBill(app, category, Shapes["monthly with a weekend rule and days before"]);
+        var read = await Read(app, category);
+        var body = Edited(read, n =>
+        {
+            n["amountCents"] = 9_900;
+            n["byDate"]!["repeat"] = "months";
+            n["byDate"]!["nextDue"] = "2027-01-15";
+            n["byDate"]!["everyMonths"] = 3;
+        });
+        var preview = await app.Api.Ok(app.Api.Send(HttpMethod.Post, Path(category) + "/preview", body));
+
+        Assert.Equal(9_900, preview.GetProperty("amountCents").GetInt64());
+        Assert.Equal("everyMonths 3 | dayOfMonth 15 | words null | weekendRule null | daysAfter 0", Says(preview));
+    }
+
+    [Fact]
+    public async Task The_preview_of_an_amount_or_nothing_says_back_its_amount_and_no_repeat()
+    {
+        using var app = new FixedDateApp(Today);
+        var category = await app.Category(BudgetKit.Name("Says"));
+        var weekly = await app.Api.Ok(app.Api.Post(Path(category) + "/preview", new { kind = "weekly", amountCents = 2_500 }));
+        Assert.Equal((2_500, "none"), (weekly.GetProperty("amountCents").GetInt64(), Says(weekly)));
+        var none = await app.Api.Ok(app.Api.Post(Path(category) + "/preview", new { kind = "none" }));
+        Assert.Equal((0, "none"), (none.GetProperty("amountCents").GetInt64(), Says(none)));
     }
 
     [Fact]

@@ -385,7 +385,7 @@ Things that must never be broken. Carry these into AGENTS.md.
 - An outside id used in a URL path must match a fixed shape and come from the provider's own listing. Amounts from outside are bounded before they are saved, because the engine's arithmetic is checked.
 - A writer that decides on an earlier read writes with the `Revision` it read; it never reloads a row and saves it.
 - The rules for what a transaction may be live in one pure function (`TransactionShape.Check`), used by every write path and by the import planner.
-- Ids the app generates never enter a hash that is compared across requests.
+- Ids the app generates never enter a hash that is compared across requests. (Meaning ids minted while handling a request; stored ids read back from the database may, as `planHash` and the bulk filter fingerprint do: clarified 5 December 2026.)
 - A token for another service that is pasted in for one job (the YNAB import) is never stored, logged, returned or put in a URL. (`docs/SPEC.md` 4.11.)
 - Credit card and loan payment categories are system-owned and cannot be deleted while the account exists (it may be hidden while its account is closed; closing hides it and reopening shows it).
 - A need's Needed for a month depends only on the need as set up, the month, and figures from before the month. The monthly buffer's Needed depends only on the weekly and fortnightly needs of shown categories as set up, the budget's weekday and the month, and reads no money figure at all. No transaction dated in the month or later, no allocation to the month itself and no passing day changes either. (`docs/SPEC.md` 2.2.)
