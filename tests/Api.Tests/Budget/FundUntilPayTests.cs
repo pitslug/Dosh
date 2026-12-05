@@ -179,17 +179,86 @@ public class FundUntilPayTests
         Assert.Equal(12_800, until.Cents("totalCents"));
     }
 
+    private const string NoPay = "There is no pay in the next 12 months to fund until. Set one up in Income first.";
+
     [Fact]
-    public async Task With_no_pay_set_up_there_is_nothing_to_offer_and_the_write_adds_nothing()
+    public async Task With_no_pay_set_up_there_is_nothing_to_offer_and_the_write_is_refused_with_its_code()
     {
         using var app = new FixedDateApp("2026-12-02");
         await app.Api.CreateAccount("Everyday", openingCents: 500_000, asAt: "2026-11-01");
         var rent = await app.Category("Rent");
         await SetNeed(app, rent, "monthly", 80_000);
+        var steps = await StepsAsync(app);
 
         Assert.Equal(JsonValueKind.Null, UntilPay(await app.Month("2026-12")).ValueKind);
+        Assert.Equal(NoPay, await UndoApp.Refused(await FundUntilPay(app.Api, "2026-12"), HttpStatusCode.Conflict, "fund_until_pay_no_pay"));
+        Assert.Equal(steps, await StepsAsync(app));
+        Assert.Equal(0, (await app.Month("2026-12")).Figures(rent).Cents("allocatedCents"));
+    }
+
+    [Fact]
+    public async Task A_pay_whose_period_ends_twelve_months_out_is_offered_and_one_ending_thirteen_months_out_is_no_next_pay()
+    {
+        // Today Sunday 6 December 2026. A pay first on 10 December 2027 ends the period on the 9th: December 2027 is 12
+        // months on, so it is offered. One first on 10 January 2028 would end it in January 2028, 13 months on: no next pay.
+        using var app = new FixedDateApp("2026-12-06");
+        await app.Api.CreateAccount("Everyday", openingCents: 500_000, asAt: "2026-11-01");
+        var power = await app.Category("Power");
+        await SetNeed(app, power, "monthly", 8_000, "setAside");
+        await app.CreateScheduled(Pay("Later job", Weekly("2028-01-10"), startDate: "2028-01-10"));
+
+        Assert.Equal(JsonValueKind.Null, UntilPay(await app.Month("2026-12")).ValueKind);
+        Assert.Equal(NoPay, await UndoApp.Refused(await FundUntilPay(app.Api, "2026-12"), HttpStatusCode.Conflict, "fund_until_pay_no_pay"));
+
+        await app.CreateScheduled(Pay("New job", Weekly("2027-12-10"), startDate: "2027-12-10"));
+        var until = UntilPay(await app.Month("2026-12"));
+        Assert.Equal(("New job", "2027-12-09"), (until.Str("payName"), until.Str("throughDate")));
         var answer = await app.Api.Ok(FundUntilPay(app.Api, "2026-12"));
-        Assert.Equal((0L, JsonValueKind.Null, JsonValueKind.Null), (answer.Cents("allocatedCents"), answer.GetProperty("through").ValueKind, answer.GetProperty("undoStepId").ValueKind));
+        Assert.Equal("2027-12-09", answer.Str("through"));
+        Assert.Equal(("2026-12", "2027-12"), (Parts(answer.GetProperty("parts"))[0].Item2, Parts(answer.GetProperty("parts"))[^1].Item2));
+    }
+
+    [Fact]
+    public async Task A_pay_that_starts_in_the_last_year_the_app_holds_is_no_next_pay_and_the_read_and_write_answer_at_once()
+    {
+        using var app = new FixedDateApp("2026-12-06");
+        await app.Api.CreateAccount("Everyday", openingCents: 500_000, asAt: "2026-11-01");
+        var power = await app.Category("Power");
+        await SetNeed(app, power, "monthly", 8_000, "setAside");
+        await app.CreateScheduled(Pay("Typo", Weekly("2999-06-10"), startDate: "2999-06-10"));
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+
+        Assert.Equal(JsonValueKind.Null, UntilPay(await app.Month("2026-12")).ValueKind);
+        Assert.Equal(NoPay, await UndoApp.Refused(await FundUntilPay(app.Api, "2026-12"), HttpStatusCode.Conflict, "fund_until_pay_no_pay"));
+        // Generous for a slow runner; the unbounded period took seconds and then overflowed the stack.
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(10), $"took {clock.Elapsed}");
+    }
+
+    [Fact]
+    public async Task A_hidden_payment_category_adds_nothing_even_with_its_repayment_switched_on()
+    {
+        using var app = new FixedDateApp("2026-12-02");
+        await app.Api.CreateAccount("Everyday", openingCents: 500_000, asAt: "2026-11-01");
+        var rent = await app.Category("Rent");
+        await SetNeed(app, rent, "monthly", 80_000);
+        // A loan with nothing owing, closed (which hides its payment category and switches its repayment off), then the
+        // repayment switched back on by hand: it still asks for money, but the category is hidden.
+        var loan = await app.Api.CreateAccount("Car loan", group: "loan", openingCents: 0, asAt: "2026-11-01",
+            loan: new { rateBasisPoints = 550, repaymentCents = 40_000, frequency = "monthly", nextDue = "2026-12-08" });
+        var repayment = (await app.Api.Account(loan)).GetProperty("paymentCategoryId").GetGuid();
+        await app.Api.Ok(app.Api.Post($"/api/accounts/{loan}/close", null));
+        var bill = (await app.Api.Get("/api/scheduled-items")).EnumerateArray()
+            .Single(i => i.Str("kind") == "bill" && i.GetProperty("categoryId").GetGuid() == repayment);
+        await app.Api.Ok(app.Api.Patch($"/api/scheduled-items/{bill.Id()}", new { isActive = true }));
+        await app.CreateScheduled(Pay("Jordan", Weekly("2026-12-10", 2)));
+        var month = await app.Month("2026-12");
+        Assert.True(month.CategoryIn(repayment).GetProperty("isHidden").GetBoolean());
+        Assert.True(month.Figures(repayment).Cents("neededCents") > 0);
+
+        Assert.Equal(20_000, UntilPay(month).Cents("totalCents"));
+        var answer = await app.Api.Ok(FundUntilPay(app.Api, "2026-12", new { belowZero = true }));
+        Assert.Equal([(rent, 20_000L)], Pairs(answer.GetProperty("funded")));
+        Assert.Equal(0, (await app.Month("2026-12")).Figures(repayment).Cents("allocatedCents"));
     }
 
     [Fact]

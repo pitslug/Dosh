@@ -70,7 +70,7 @@ public class CrossBudgetBodyTests(TestHost host) : IClassFixture<TestHost>
             (w, x) => new { fromCategoryId = w.BCategory, toCategoryId = x, amountCents = 100 }, w => w.ACategory),
         ["fund-period categoryId"] = ("POST", _ => "/api/budget/2026-11/fund-period", (_, x) => new { categoryId = x, scale = "week" }, w => w.ACategory),
         ["fund-until-pay fromCategoryId"] = ("POST", _ => "/api/budget/2026-11/fund-until-pay", (_, x) => new { fromCategoryId = x }, w => w.ACategory),
-        ["hide categoryId"] =("POST", _ => "/api/budget/2026-11/hide", (_, x) => new { categoryId = x }, w => w.ACategory),
+        ["hide categoryId"] = ("POST", _ => "/api/budget/2026-11/hide", (_, x) => new { categoryId = x }, w => w.ACategory),
         ["hide-group groupId"] = ("POST", _ => "/api/budget/2026-11/hide-group", (_, x) => new { groupId = x }, w => w.AGroup),
         ["intoId on a category merge"] = ("POST", w => $"/api/categories/{w.BCategory}/merge", (_, x) => new { intoId = x }, w => w.ACategory),
         ["intoId on a category merge preview"] = ("POST", w => $"/api/categories/{w.BCategory}/merge/preview", (_, x) => new { intoId = x }, w => w.ACategory),

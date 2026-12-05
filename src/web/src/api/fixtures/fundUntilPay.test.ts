@@ -3,6 +3,7 @@ import { ApiError } from '../api';
 import { createFixtureApi, FIXTURE_BUDGET_ID } from '.';
 import { findCategory } from '../../budget/logic';
 import { FIXTURE_MONTH } from './seed';
+import type { Schedule } from '../types';
 
 // Fund until next pay in the invented server (owner, 6 December 2026; SPEC 2.3, 4.6): the same period, plan, refusals and
 // moves-list rows as the real one. Today is Thursday 10 December; Jordan's fortnightly pay on Thursday 17 December is the
@@ -67,6 +68,55 @@ describe('fund until next pay in the fixtures', () => {
     const target = (await h.categoryMoves(FIXTURE_MONTH, r.funded[0]?.categoryId ?? '')).lines[0];
     expect([target?.kind, target?.otherCategoryId]).toEqual(['fundedUntilPay', 'holiday']);
     expect((await h.categoryMoves(FIXTURE_MONTH, 'holiday')).lines[0]?.kind).toBe('fundedOthers');
+  });
+
+  /** Only the pays the test sets up: the seeded ones switched off. */
+  async function onlyPay(h: ReturnType<typeof home>, startDate: string, schedule: Partial<Schedule>) {
+    for (const s of await h.listScheduledItems()) if (s.kind === 'pay') await h.updateScheduledItem(s.id, { isActive: false });
+    await h.createScheduledItem({
+      kind: 'pay', name: 'Sam', amountCents: 50_000, categoryId: null, startDate, isActive: true, mode: null,
+      schedule: { pattern: 'monthlyOnDay', anchor: null, everyN: 1, dayOfMonth: null, secondDayOfMonth: null, nth: null, weekday: null, offsetDays: 0, weekendRule: 'none', ...schedule },
+    });
+  }
+
+  it('funds every month the period reaches: a pay early next month writes January’s part, kept beside what January held, and undo puts both months back', async () => {
+    const h = createFixtureApi({ signedIn: true, laterAllocations: [{ budgetId: FIXTURE_BUDGET_ID, categoryId: 'fuel', month: '2027-01', cents: 1_000 }] })
+      .forBudget(FIXTURE_BUDGET_ID);
+    // Paid on the 5th: through Monday 4 January, which holds January's first Friday.
+    await onlyPay(h, '2026-11-05', { dayOfMonth: 5 });
+    const janBefore = await h.getBudget('2027-01', 'month', 'now');
+    const until = (await h.getBudget(FIXTURE_MONTH, 'month', 'now')).fund.untilPay;
+    expect(until).toMatchObject({ payName: 'Sam', payDate: '2027-01-05', throughDate: '2027-01-04' });
+
+    const r = await h.fundUntilPay(FIXTURE_MONTH, 'now', true);
+    expect(r.allocatedCents).toBe(until?.totalCents);
+    const january = r.parts.filter((p) => p.month === '2027-01');
+    expect(january.length).toBeGreaterThan(0);
+    expect(r.parts.reduce((t, p) => t + p.addCents, 0)).toBe(r.allocatedCents);
+    const janAfter = await h.getBudget('2027-01', 'month', 'now');
+    for (const p of january) {
+      expect(findCategory(janAfter.groups, p.categoryId)?.figures.allocatedCents)
+        .toBe((findCategory(janBefore.groups, p.categoryId)?.figures.allocatedCents ?? 0) + p.addCents);
+    }
+    expect(january.some((p) => p.categoryId === 'fuel')).toBe(true);
+    expect((await h.getBudget(FIXTURE_MONTH, 'month', 'now')).fund.untilPay?.totalCents).toBe(0);
+
+    const undone = await h.undoStep(r.undoStepId ?? '');
+    expect(undone.months).toEqual(['2026-12', '2027-01']);
+    expect(findCategory((await h.getBudget('2027-01', 'month', 'now')).groups, 'fuel')?.figures.allocatedCents).toBe(1_000);
+  });
+
+  it('offers a period ending 12 months out, and treats one ending 13 months out as no next pay, refused with its code', async () => {
+    const h = home();
+    await onlyPay(h, '2028-01-10', { dayOfMonth: 10 });
+    expect((await h.getBudget(FIXTURE_MONTH, 'month', 'now')).fund.untilPay).toBeNull();
+    expect(await refusal(h.fundUntilPay(FIXTURE_MONTH)))
+      .toEqual({ status: 409, code: 'fund_until_pay_no_pay', message: 'There is no pay in the next 12 months to fund until. Set one up in Income first.' });
+    await h.createScheduledItem({
+      kind: 'pay', name: 'Alex', amountCents: 50_000, categoryId: null, startDate: '2027-12-10', isActive: true, mode: null,
+      schedule: { pattern: 'monthlyOnDay', anchor: null, everyN: 1, dayOfMonth: 10, secondDayOfMonth: null, nth: null, weekday: null, offsetDays: 0, weekendRule: 'none' },
+    });
+    expect((await h.getBudget(FIXTURE_MONTH, 'month', 'now')).fund.untilPay).toMatchObject({ payName: 'Alex', throughDate: '2027-12-09' });
   });
 
   it('refuses in the server’s order, status, code and words', async () => {

@@ -313,6 +313,9 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
     /// <summary>The refusal code of fund until next pay in any month but today's (SPEC 4.6).</summary>
     public const string FundUntilPayNotThisMonth = "fund_until_pay_not_this_month";
 
+    /// <summary>The refusal code of fund until next pay with no pay within <see cref="BudgetComputation.UntilPayMaxMonths"/> (SPEC 4.6).</summary>
+    public const string FundUntilPayNoPay = "fund_until_pay_no_pay";
+
     /// <summary>
     /// Fund until next pay (owner, 6 December 2026; SPEC 2.3, 4.6): from today through the day before the soonest pay strictly
     /// after today, adds to every visible leaf in every month the period reaches what Fund this week would add through that
@@ -320,10 +323,11 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
     /// by default the lowest Unallocated from the viewed month through the last day's month, read before the write;
     /// <c>belowZero</c> unlimited; <c>fromCategoryId</c> the category's spare, lowered in the viewed month only. Worked out
     /// again from its own read inside the serialisable transaction, holding the allocation rows of every month it touches; one
-    /// save and one undo step. Only in today's month (409 with <see cref="FundUntilPayNotThisMonth"/>). With no pay set up, or
-    /// nothing to add, it answers with nothing saved and no step. Refusals otherwise as fund underfunded's.
+    /// save and one undo step. Only in today's month (409 with <see cref="FundUntilPayNotThisMonth"/>), and only with a next pay
+    /// whose period ends within <see cref="BudgetComputation.UntilPayMaxMonths"/> (409 with <see cref="FundUntilPayNoPay"/>).
+    /// With nothing to add it answers with nothing saved and no step. Refusals otherwise as fund underfunded's.
     /// </summary>
-    /// <returns>The last day funded (null with no pay set up) and the plan.</returns>
+    /// <returns>The last day funded and the plan.</returns>
     public async Task<(DateOnly? Through, UnderfundedFunding.FundingPlan Plan)> FundUntilPayAsync(YearMonth month, FundUntilPayInput? input)
     {
         if (input is { FromCategoryId: not null, BelowZero: true })
@@ -341,9 +345,9 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
         if (month != YearMonth.From(clock.Today()))
             throw ApiProblem.Conflict("Fund until next pay works only in this month. Go to this month to use it.", FundUntilPayNotThisMonth);
         var computation = BudgetComputation.Run(await loader.LoadAsync(), month);
-        var empty = new UnderfundedFunding.FundingPlan([], []);
-        // A read that crossed midnight into another month offers nothing, as the read in that month would.
-        if (computation.UntilPay is not { } period) return (null, empty);
+        // No pay set up, or none whose period ends within UntilPayMaxMonths (SPEC 2.3): nothing to fund until.
+        if (computation.UntilPay is not { } period)
+            throw ApiProblem.Conflict($"There is no pay in the next {BudgetComputation.UntilPayMaxMonths} months to fund until. Set one up in Income first.", FundUntilPayNoPay);
 
         var targets = UnderfundedFunding.UntilPayTargets(computation, source);
         long? purse = source is Guid from ? UnderfundedFunding.FromCategory(computation, from)

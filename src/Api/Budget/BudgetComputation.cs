@@ -57,6 +57,13 @@ public sealed class BudgetComputation
     public DayOfWeek Weekday => Snapshot.Weekday;
 
     /// <summary>
+    /// How far Fund until next pay reaches (SPEC 2.3): a period whose last day falls more than this many months after today's
+    /// month is no next pay, so the run and the funding never cover more than this many months beyond today's (each month
+    /// funded wraps the need's history once). The fixtures keep the same figure (<c>UNTIL_PAY_MAX_MONTHS</c>).
+    /// </summary>
+    public const int UntilPayMaxMonths = 12;
+
+    /// <summary>
     /// The period Fund until next pay funds (owner, 6 December 2026; SPEC 2.3): only when the viewed month is today's month,
     /// the soonest pay strictly after today (<see cref="ScheduledRules.NextPayAfter"/>) and the day before it; null otherwise.
     /// </summary>
@@ -73,11 +80,12 @@ public sealed class BudgetComputation
         var earlierCount = first is { } known ? Math.Clamp(month - known, 0, AverageMonths) : 0;
         var earlier = Enumerable.Range(1, earlierCount).Select(i => month.AddMonths(-i)).ToList();
         var untilPay = month == current && ScheduledRules.NextPayAfter(snapshot.ActivePays, snapshot.Today) is var (pay, payDate)
+            && YearMonth.From(payDate.AddDays(-1)) - current <= UntilPayMaxMonths
             ? new UntilPayPeriod(pay.Name, payDate, payDate.AddDays(-1))
             : null;
         var (from, to) = RunRange(snapshot, month, first, last, earlier.Count > 0 ? earlier[^1] : month);
-        // Fund until next pay reads every month up to the day before the pay, which may be months out (pays allow long repeats
-        // and future start dates): the run reaches it, so NeedHistory never throws for a month the funding reads (SPEC 2.3).
+        // Fund until next pay reads every month up to the day before the pay, at most UntilPayMaxMonths after today's: the run
+        // reaches it, so NeedHistory never throws for a month the funding reads (SPEC 2.3).
         if (untilPay is { } period) to = Latest(to, YearMonth.From(period.Through));
         var result = Calculate(prepared, from, to);
 

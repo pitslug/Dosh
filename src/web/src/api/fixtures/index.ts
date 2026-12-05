@@ -57,6 +57,8 @@ const fail = (status: number, detail: string, freshSignIn: FreshSignIn | null = 
 
 /** The server's bound on a move and on an allocation either way (SPEC 4.6), and its words. */
 const MAX_CENTS = 1_000_000_000_000;
+/** As the server's BudgetComputation.UntilPayMaxMonths (SPEC 2.3): a period ending further after today's month is no next pay. */
+const UNTIL_PAY_MAX_MONTHS = 12;
 const BEYOND_LARGEST = 'That amount is beyond the largest amount the app can hold.';
 /** The monthly buffer's refusal codes (SPEC 4.9). */
 const BUFFER_NOT_ALLOWED = 'buffer_not_allowed';
@@ -1317,8 +1319,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     /**
      * Like the server's ScheduledRules.NextPayAfter and BudgetComputation.UntilPay (SPEC 2.3): only in today's month, the
      * soonest pay strictly after today among active pays (on or after each one's start date), ties by name (case ignored),
-     * then id; the period ends the day before it. Simplified: the fixtures fund the viewed month only, so a period that runs
-     * into next month is funded to December's end here (the server funds every month it reaches).
+     * then id; the period ends the day before it, and a period ending more than UNTIL_PAY_MAX_MONTHS after today's month is
+     * no next pay.
      */
     const untilPayPeriod = (month: string) => {
       if (month !== FIXTURE_MONTH) return null;
@@ -1326,14 +1328,36 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         .map((s) => ({ s, date: occurrences(s).map(toIso).find((d) => d > FIXTURE_TODAY && d >= s.startDate) }))
         .filter((x): x is { s: ScheduledItem; date: string } => !!x.date)
         .sort((a, b) => a.date.localeCompare(b.date) || a.s.name.localeCompare(b.s.name, 'en', { sensitivity: 'base' }) || a.s.id.localeCompare(b.s.id))[0];
-      return next ? { payName: next.s.name, payDate: next.date, throughDate: toIso(addDays(parseIso(next.date), -1)) } : null;
+      if (!next) return null;
+      const throughDate = toIso(addDays(parseIso(next.date), -1));
+      const ahead = (Number(throughDate.slice(0, 4)) - Number(month.slice(0, 4))) * 12 + Number(throughDate.slice(5, 7)) - Number(month.slice(5, 7));
+      return ahead > UNTIL_PAY_MAX_MONTHS ? null : { payName: next.s.name, payDate: next.date, throughDate };
     };
-    /** Each leaf's add through the period's last day, to Needed, as Fund this week adds it; nothing for a leaf it does not keep. */
-    const untilPayAdd = (l: SeedLeaf, month: string, throughDate: string) => {
-      const last = new Date(parseIso(month + '-01').getFullYear(), parseIso(month + '-01').getMonth() + 1, 0);
-      const through = parseIso(throughDate) < last ? parseIso(throughDate) : last;
-      return keeps(l, month) ? periodAddThrough(l, month, through, 'needed') : 0;
+    /**
+     * Each leaf's parts through the period's last day, to Needed, as Fund this week adds them, one per month reached (as the
+     * server's PeriodFunding.Through): each later month reads the leaf as it stands after the earlier months' adds, which
+     * are written for the reading and put back before it returns.
+     */
+    const untilPayParts = (l: SeedLeaf, month: string, throughDate: string): { month: string; addCents: number }[] => {
+      const end = parseIso(throughDate), parts: { month: string; addCents: number }[] = [];
+      const undo: (() => void)[] = [];
+      try {
+        for (let m = month; m <= throughDate.slice(0, 7); m = nextMonthOf(m)) {
+          const last = new Date(parseIso(m + '-01').getFullYear(), parseIso(m + '-01').getMonth() + 1, 0);
+          const add = periodAddThrough(l, m, end < last ? end : last, 'needed');
+          if (add <= 0) continue;
+          parts.push({ month: m, addCents: add });
+          const before = allocIn(l, m), keptUnallocated = unallocated;
+          stepWrite(l, month, m, before + add);
+          undo.push(() => { stepWrite(l, month, m, before); unallocated = keptUnallocated; });
+        }
+      } finally {
+        for (const put of undo.reverse()) put();
+      }
+      return parts;
     };
+    const untilPayAdd = (l: SeedLeaf, month: string, throughDate: string) =>
+      untilPayParts(l, month, throughDate).reduce((t, p) => t + p.addCents, 0);
     /** Its default purse: the lowest Unallocated from the viewed month through the last day's month (here, the same). */
     const untilPayPurse = (month: string) => Math.max(0, monthUnallocated(month));
     const fundPlan = (month: string, purse: number | null, categoryIds?: string[], source?: string,
@@ -1825,9 +1849,16 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     /** A change names its own `month` only when it is not the step's (a hide's later months, kept in `laterAlloc`). */
     type AllocationStep = { kind: 'allocation'; isUndone: boolean; month: string; changes: { id: string; before: number; after: number; month?: string }[] };
     /** An allocation as an undo step reads and writes it: a hide's later month from `laterAlloc`, any other as kept. */
-    const stepAllocIn = (leaf: SeedLeaf, month: string, own?: string) => (own && own !== month ? laterAlloc.get(leaf.id)?.get(own) ?? 0 : allocIn(leaf, month));
+    const stepAllocIn = (leaf: SeedLeaf, month: string, own?: string) => (own && own !== month ? allocIn(leaf, own) : allocIn(leaf, month));
     const stepWrite = (leaf: SeedLeaf, month: string, own: string | undefined, to: number) => {
       if (!own || own === month) { writeAlloc(leaf, month, to); return; }
+      // A later month's allocation is the leaf's own (the buffer's kept ones, or laterAlloc); December's Unallocated does not move.
+      if (buffers.has(leaf.id)) {
+        const byId = laterBufferAlloc.get(own) ?? new Map<string, number>();
+        byId.set(leaf.id, to);
+        laterBufferAlloc.set(own, byId);
+        return;
+      }
       const byMonth = laterAlloc.get(leaf.id) ?? new Map<string, number>();
       if (to === 0) byMonth.delete(own); else byMonth.set(own, to);
       laterAlloc.set(leaf.id, byMonth);
@@ -2057,7 +2088,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     const stepView = (id: string, s: RegisterStep | AllocationStep): UndoResult => ({
       id, kind: s.kind, isUndone: s.isUndone,
       transactionIds: s.kind === 'register' ? [...(s.isUndone ? s.before : s.after)].filter(([, t]) => t).map(([txId]) => txId) : [],
-      months: s.kind === 'allocation' ? [s.month] : [...new Set(s.allocations.map((c) => c.month))].sort(),
+      months: s.kind === 'allocation' ? [...new Set([s.month, ...s.changes.map((c) => c.month ?? s.month)])].sort() : [...new Set(s.allocations.map((c) => c.month))].sort(),
     });
     const UNDO_GONE = 'This can no longer be undone.';
     const doneWord = (d: 'undo' | 'redo') => (d === 'undo' ? 'undone' : 'redone');
@@ -3171,25 +3202,32 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         }
         if (month !== FIXTURE_MONTH) throw new ApiError(409, 'Fund until next pay works only in this month. Go to this month to use it.', null, 'fund_until_pay_not_this_month');
         const period = untilPayPeriod(month);
-        const empty = { allocatedCents: 0, through: null, funded: [], leftShort: [], parts: [], month: budget(month, 'month', mode), undoStepId: null };
-        if (!period) return empty;
-        const amountOf = (l: SeedLeaf) => untilPayAdd(l, month, period.throughDate);
+        if (!period) throw new ApiError(409, `There is no pay in the next ${UNTIL_PAY_MAX_MONTHS} months to fund until. Set one up in Income first.`, null, 'fund_until_pay_no_pay');
+        const partsBy = new Map(allLeaves().map((l) => [l.id, untilPayParts(l, month, period.throughDate)]));
+        const amountOf = (l: SeedLeaf) => (partsBy.get(l.id) ?? []).reduce((t, p) => t + p.addCents, 0);
         const plan = fundPlan(month, source ? spareOf(source, month) : belowZero ? null : untilPayPurse(month), undefined, source?.id, amountOf);
-        const changes = plan.funded.flatMap((f) => { const l = leafById(f.categoryId); return l ? [{ l, change: f.amountCents }] : []; });
-        if (source && changes.length) changes.push({ l: source, change: -plan.totalCents });
-        for (const { l, change } of changes) {
-          const after = allocIn(l, month) + change;
+        // Each category's funded amount goes to its parts earliest month first, as the server's targets do.
+        const parts = plan.funded.flatMap((f) => {
+          let left = f.amountCents;
+          return (partsBy.get(f.categoryId) ?? []).flatMap((p) => {
+            const give = Math.min(left, p.addCents);
+            left -= give;
+            return give > 0 ? [{ categoryId: f.categoryId, month: p.month, addCents: give }] : [];
+          });
+        });
+        const changes = parts.flatMap((p) => { const l = leafById(p.categoryId); return l ? [{ l, month: p.month, change: p.addCents }] : []; });
+        if (source && changes.length) changes.push({ l: source, month, change: -plan.totalCents });
+        for (const { l, month: m, change } of changes) {
+          const after = allocIn(l, m) + change;
           if (after > MAX_CENTS || after < -MAX_CENTS) throw new ApiError(400, 'This would take an allocation beyond the largest amount the app can hold.');
         }
-        const undoStepId = recordAllocation(month, changes.map(({ l, change }) => ({ id: l.id, before: allocIn(l, month), after: allocIn(l, month) + change })),
+        const writes = changes.map(({ l, month: m, change }) => ({ l, id: l.id, month: m, before: allocIn(l, m), after: allocIn(l, m) + change }));
+        const undoStepId = recordAllocation(month, writes.map(({ id, month: m, before, after }) => ({ id, month: m, before, after })),
           (c) => (source && c.id === source.id ? { kind: 'fundedOthers', other: null } : { kind: 'fundedUntilPay', other: source?.id ?? null }));
-        for (const { l, change } of changes) { l.allocated += change; l.available += change; }
-        // From a category Unallocated does not move: the source gives what the targets take.
-        if (!source) unallocated -= plan.totalCents;
+        for (const w of writes) stepWrite(w.l, month, w.month, w.after);
         return {
           allocatedCents: plan.totalCents, through: period.throughDate, funded: plan.funded, leftShort: plan.leftShort,
-          parts: plan.funded.map((f) => ({ categoryId: f.categoryId, month, addCents: f.amountCents })),
-          month: budget(month, 'month', mode), undoStepId,
+          parts, month: budget(month, 'month', mode), undoStepId,
         };
       }),
       fundPeriod: (month, body, mode = 'now') => requireSignIn(() => {
