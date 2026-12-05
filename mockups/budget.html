@@ -58,7 +58,7 @@ function underfundedButton() {
    pay set up and something to add. The app takes every figure from the server (fund.untilPay); here, simplified: each
    line's month target in shares per Friday of December, through the day before the pay, less what is allocated. */
 function untilPay() {
-  const pay = PAYS.filter(p => p.dates.some(d => d > iso(TODAY))).map(p => ({ who: p.who, date: p.dates.find(d => d > iso(TODAY)) }))
+  const pay = PAYS.filter(p => p.dates.some(d => iso(d) > TODAY)).map(p => ({ who: p.who, date: p.dates.find(d => iso(d) > TODAY) }))
     .sort((a, b) => a.date.localeCompare(b.date) || a.who.localeCompare(b.who, 'en', { sensitivity: 'base' }))[0];
   if (!pay) return null;
   const through = addDays(new Date(pay.date + 'T00:00'), -1), fridays = [4, 11, 18, 25].map(d => new Date(2026, 11, d));
