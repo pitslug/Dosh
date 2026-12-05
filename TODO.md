@@ -47,10 +47,7 @@ Open items found during the build that were not fixed in the slice that found th
 
 - **"Does not repeat"** (a one-off need by a date) is not built: its saving period is undefined in the engine (with today's rules it asks nothing until the due month, then everything). Its own engine package, with worked examples through `Scenario.Run`; then the window's Repeats gains the choice.
 
-## Left after the need window (screen side)
 
-- **The window composes what it says back from three sources** (the form, the read, the preview) and keeps them in step with keys. Deeper form: the preview answers with everything the sentence says for the body sent, so the client composes nothing.
-- **The loan warning is confirmed by pressing Save again**, policed with `detail` and a timer. Deeper form: its own confirm state with its own control, so no press aimed at Save can land on the confirm. A quick deliberate second press within the double-click interval is ignored with no feedback.
 
 ## Held for the month (review of 3 December 2026, advisories)
 
@@ -99,9 +96,7 @@ Open items found during the build that were not fixed in the slice that found th
 
 
 
-## Web leftovers (review of 3 December 2026, advisories)
 
-- **Save-on-blur boxes are hand-rolled in each window** (`saving`, queue, refused name, closing, mounted flag). The Categories window drops a leave that arrives while its rename request is still in flight (Payees queues it). Deeper fix: one shared hook both windows use, whose replay asks the box open now what to send. Its review found: a queued save must not run after unmount, nor be dropped when another row's save succeeds.
 
 ## Money rules (reviews of 3 December 2026, advisories)
 
