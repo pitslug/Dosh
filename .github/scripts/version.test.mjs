@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { versionFor, nearestReleaseTag, isOnMain } from './version.mjs';
+import { versionFor, nearestReleaseTag, isOnMain, publishedState } from './version.mjs';
 
 const sha = '84f0219c3a5b7d9e1f2a4c6e8b0d2f4a6c8e0b1d';
 
@@ -46,6 +46,25 @@ test('a commit that is not a hexadecimal hash of at least seven characters is re
   for (const bad of ['', 'abc12', 'not-a-commit-hash', '84F0219']) {
     assert.throws(() => versionFor({ ref: 'refs/heads/main', sha: bad, latest: { tag: 'v1.2.3', since: 1 }, onMain: true }), /commit/, bad);
   }
+});
+
+// The image job's check before a release build: `docker manifest inspect`'s exit code and output, classified.
+test('a registry that answers the manifest means the version is already published', () => {
+  assert.equal(publishedState(0, '{"schemaVersion": 2}'), 'present');
+  assert.equal(publishedState(0, ''), 'present');
+});
+
+test('only the registry saying there is no such manifest means the version is not published', () => {
+  assert.equal(publishedState(1, 'no such manifest: ghcr.io/pitslug/dosh:0.1.0'), 'absent');
+  assert.equal(publishedState(1, 'manifest unknown: manifest unknown'), 'absent');
+});
+
+test('any other failure to look is unknown, never absent, so a version cannot be published over by mistake', () => {
+  for (const output of ['denied: permission_denied: read_package', 'unauthorized: authentication required', '',
+    'Get "https://ghcr.io/v2/": dial tcp: i/o timeout', 'error: manifest is not a known kind', 'unknown manifest list']) {
+    assert.equal(publishedState(1, output), 'unknown', output);
+  }
+  assert.equal(publishedState(125, ''), 'unknown');
 });
 
 // The git half, in a throwaway repository: main has c1 (v1.0.0), c2 (v1.1.0), c3 (v1.1 and v1.2.0-rc1, neither a

@@ -45,6 +45,19 @@ export function versionFor({ ref, sha, latest, onMain }) {
   return { version: `${x}.${y}.${z + 1}-dev.${latest.since}+${short}`, imageTag: '' };
 }
 
+/** What the registry says when the version has no image: Docker's own words, and the registry API's error code. */
+const NO_SUCH_MANIFEST = /no such manifest|manifest unknown/i;
+
+/**
+ * Whether a release's image is already published, from `docker manifest inspect`'s exit code and output: `present`
+ * when it answered the manifest, `absent` only when the registry said there is no such manifest, and `unknown` for
+ * any other failure (denied, unauthorized, unreachable, nothing said), which the image job treats as a stop.
+ */
+export function publishedState(exitCode, output) {
+  if (exitCode === 0) return 'present';
+  return NO_SUCH_MANIFEST.test(output ?? '') ? 'absent' : 'unknown';
+}
+
 function git(cwd, ...args) {
   return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
 }
@@ -88,4 +101,13 @@ function main() {
   }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();
+/** `version.mjs published`: prints publishedState for INSPECT_EXIT and INSPECT_OUTPUT (the image job's check). */
+function published() {
+  const code = Number.parseInt(process.env.INSPECT_EXIT ?? '', 10);
+  console.log(Number.isInteger(code) ? publishedState(code, process.env.INSPECT_OUTPUT ?? '') : 'unknown');
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  if (process.argv[2] === 'published') published();
+  else main();
+}
