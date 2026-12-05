@@ -112,13 +112,13 @@ public class LastUsedTests
     }
 
     [Fact]
-    public async Task A_write_that_fails_does_not_fail_the_request_and_the_request_still_reads_the_database()
+    public async Task A_write_the_database_rejects_does_not_fail_the_request_and_the_request_still_reads_the_database()
     {
         var (app, admin, clock, writes) = await AppAsync();
         await using var _ = app;
         var adminId = await UserIdAsync(app, AdminUsername);
         await app.Db(db => db.Set<User>().Where(u => u.Id == adminId).ExecuteUpdateAsync(s => s.SetProperty(u => u.LastUsedOn, (DateOnly?)null)));
-        writes.Fail = true;
+        writes.Reject = true;
 
         var response = await admin.GetAsync("/api/users");
 
@@ -128,11 +128,13 @@ public class LastUsedTests
         Assert.True(writes.For(adminId) >= 1);
         Assert.Null(await StoredDayAsync(app, adminId));
         var logged = app.Logs.Lines.Where(l => l.Contains("Day last used not recorded", StringComparison.Ordinal)).ToList();
-        Assert.Contains(logged, l => l.Contains(adminId.ToString(), StringComparison.OrdinalIgnoreCase) && l.Contains(nameof(InvalidOperationException), StringComparison.Ordinal));
-        Assert.DoesNotContain(app.Logs.Lines, l => l.Contains("Synthetic failure", StringComparison.Ordinal));
+        // The database itself refused the command, so the logged type is the provider's own exception, never its message.
+        var expectedType = Environment.GetEnvironmentVariable("TEST_POSTGRES") is { Length: > 0 } ? "PostgresException" : "SqliteException";
+        Assert.Contains(logged, l => l.Contains(adminId.ToString(), StringComparison.OrdinalIgnoreCase) && l.Contains(" " + expectedType, StringComparison.Ordinal));
+        Assert.DoesNotContain(app.Logs.Lines, l => l.Contains(LastUsedWrites.RejectedColumn, StringComparison.Ordinal));
 
         // The next request the same day tries again, since nothing was stored.
-        writes.Fail = false;
+        writes.Reject = false;
         Assert.Equal(HttpStatusCode.OK, (await admin.GetAsync("/api/auth/me")).StatusCode);
         Assert.Equal(clock.Today(), await StoredDayAsync(app, adminId));
     }
@@ -190,7 +192,8 @@ public class LastUsedTests
 
 /// <summary>
 /// Counts the commands that write <c>LastUsedOn</c>, per user id named in the command. <see cref="Before"/> runs before each
-/// such command (another request's effect, interleaved by hand); <see cref="Fail"/> makes each fail as the database would.
+/// such command (another request's effect, interleaved by hand); <see cref="Reject"/> rewrites each into SQL the database
+/// itself refuses (a column that does not exist), so the failure comes from the server, not from the interceptor.
 /// </summary>
 internal sealed class LastUsedWrites : DbCommandInterceptor
 {
@@ -198,7 +201,8 @@ internal sealed class LastUsedWrites : DbCommandInterceptor
     private int _inBefore;
 
     public Func<DbCommand, Guid?, Task>? Before { get; set; }
-    public bool Fail { get; set; }
+    public bool Reject { get; set; }
+    public const string RejectedColumn = "NoSuchColumn";
     public int All => _counts.Values.Sum() + _unnamed;
     private int _unnamed;
 
@@ -223,7 +227,11 @@ internal sealed class LastUsedWrites : DbCommandInterceptor
             Interlocked.Exchange(ref _inBefore, 1);
             try { await before(command, user); } finally { Interlocked.Exchange(ref _inBefore, 0); }
         }
-        if (Fail) throw new InvalidOperationException("Synthetic failure.");
+        if (Reject)
+        {
+            command.CommandText = "UPDATE \"Users\" SET \"" + RejectedColumn + "\" = 1";
+            command.Parameters.Clear();
+        }
     }
 
     public override async ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command, CommandEventData eventData,

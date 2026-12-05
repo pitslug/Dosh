@@ -55,8 +55,8 @@ public sealed class User
 
     /// <summary>
     /// The day the person last used the app, in the server's time zone (the container's <c>TZ</c>, <see cref="Scheduled.Clock.Today"/>).
-    /// Written only by <see cref="LastUsed.WriteTodayAsync"/>, from cookie validation, at most once a day: never by a save of the row,
-    /// so it raises no concurrency token. Null until the first request on a session after this column was added.
+    /// Written only by <see cref="LastUsed.WriteTodayAsync"/>, from cookie validation, once a day (requests that read the row before
+    /// that write commits send an update that changes nothing): never by a save of the row, so it raises no concurrency token. Null until the first request on a session after this column was added.
     /// </summary>
     public DateOnly? LastUsedOn { get; private set; }
 

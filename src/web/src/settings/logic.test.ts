@@ -68,10 +68,15 @@ describe('last used', () => {
   it('gives the server’s day as it is, never moved by the browser’s time zone', () => {
     expect(lastUsedText('2026-12-05')).toBe('5 Dec 2026');
     expect(lastUsedText('2027-01-01')).toBe('1 Jan 2027');
+    expect(lastUsedText('2028-02-29')).toBe('29 Feb 2028');
+    expect(lastUsedText('2026-12-31')).toBe('31 Dec 2026');
   });
   it('treats an unreadable value as never rather than inventing a date', () => {
     expect(lastUsedText('not a date')).toBe('Never');
     expect(lastUsedText('2026-13-01')).toBe('Never');
+    expect(lastUsedText('2026-02-31')).toBe('Never');
+    expect(lastUsedText('2026-04-31')).toBe('Never');
+    expect(lastUsedText('2026-12-00')).toBe('Never');
     expect(lastUsedText('2026-12-05T10:00:00Z')).toBe('Never');
   });
 });

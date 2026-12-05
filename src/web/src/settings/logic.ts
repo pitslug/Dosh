@@ -74,7 +74,8 @@ export function lastUsedText(day: string | null): string {
   const m = day ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(day) : null;
   if (!m) return 'Never';
   const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
-  if (mo < 1 || mo > 12 || d < 1 || d > 31) return 'Never';
+  // The month's length from UTC arithmetic (day 0 of the next month), so no local time zone takes part.
+  if (mo < 1 || mo > 12 || d < 1 || d > new Date(Date.UTC(y, mo, 0)).getUTCDate()) return 'Never';
   return `${d} ${MONTH_SHORT[mo - 1]} ${y}`;
 }
 

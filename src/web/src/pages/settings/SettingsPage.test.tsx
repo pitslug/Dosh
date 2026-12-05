@@ -16,7 +16,7 @@ const { createFixtureApi } = await import('../../api/fixtures');
 const { ToastProvider } = await import('../../ui/Toast');
 const { UndoProvider } = await import('../../shell/UndoProvider');
 const { SettingsPage } = await import('./SettingsPage');
-const { lastUsedText } = await import('../../settings/logic');
+const { FIXTURE_TODAY } = await import('../../api/fixtures/seed');
 
 function open(url: string) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -61,9 +61,11 @@ describe('settings page', () => {
   });
 
   it('shows the day each person last used the app beside Last signed in, in the table and the panel', async () => {
-    const day = (await server.api.listUsers()).find((u) => u.username === 'jordan')?.lastUsedOn ?? null;
-    expect(day).toMatch(/^\d{4}-\d{2}-\d{2}$/);
-    const shown = lastUsedText(day);
+    // Jordan last used the app two days before the fixtures' day; the words are built here, not by the code under test.
+    const [y = 0, m = 1, d = 1] = FIXTURE_TODAY.split('-').map(Number);
+    const twoDaysBefore = new Date(Date.UTC(y, m - 1, d - 2));
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const shown = `${twoDaysBefore.getUTCDate()} ${months[twoDaysBefore.getUTCMonth()]} ${twoDaysBefore.getUTCFullYear()}`;
     open('/settings?section=people');
     expect(await screen.findByRole('columnheader', { name: 'Last used' })).toBeTruthy();
     const headers = screen.getAllByRole('columnheader').map((h) => h.textContent ?? '');
