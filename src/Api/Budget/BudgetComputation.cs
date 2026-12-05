@@ -11,7 +11,7 @@ namespace Budgeting.Api.Budget;
 /// </summary>
 public sealed class BudgetComputation
 {
-    private readonly Dictionary<Guid, NeedHistory> _histories = new();
+    private IReadOnlyDictionary<Guid, NeedHistory>? _histories;
     private E.BudgetResult _result = null!;
     private YearMonth? _firstDataMonth;
     private YearMonth? _lastDataMonth;
@@ -57,13 +57,15 @@ public sealed class BudgetComputation
     public static BudgetComputation Run(BudgetSnapshot snapshot, YearMonth month)
     {
         var current = snapshot.CurrentMonth;
-        var (first, last) = DataMonths(snapshot);
+        // The inputs are built and every entry classified once, for the data months and the run (engine Prepare).
+        var prepared = Prepare(snapshot);
+        var (first, last) = prepared.DataMonths;
         // The averages count months from the budget's own first month. Only rows with a budget effect make data, so a
         // tracking row or loan interest is outside it and adds no empty months to them.
         var earlierCount = first is { } known ? Math.Clamp(month - known, 0, AverageMonths) : 0;
         var earlier = Enumerable.Range(1, earlierCount).Select(i => month.AddMonths(-i)).ToList();
         var (from, to) = RunRange(snapshot, month, first, last, earlier.Count > 0 ? earlier[^1] : month);
-        var result = Calculate(snapshot, from, to);
+        var result = Calculate(prepared, from, to);
 
         var monthResult = result.Month(month);
         var currentResult = result.Month(current);
@@ -149,12 +151,15 @@ public sealed class BudgetComputation
         return parts.Where(p => !p.Add.IsZero).ToList();
     }
 
-    /// <summary>The category's carry-over and allocations from this run, for its need (SPEC 2.2).</summary>
+    /// <summary>
+    /// The category's carry-over and allocations from this run, for its need (SPEC 2.2). Every category's history is built
+    /// in one pass over the run the first time any is asked for, so no category searches every month of it.
+    /// </summary>
     public NeedHistory History(Guid categoryId)
     {
-        if (!_histories.TryGetValue(categoryId, out var history))
-            _histories[categoryId] = history = NeedHistory.From(_result, categoryId, _firstDataMonth);
-        return history;
+        _histories ??= NeedHistory.AllFrom(_result, _firstDataMonth);
+        // The engine reports every leaf and payment category; any other id reads zeros, as from the run.
+        return _histories.TryGetValue(categoryId, out var history) ? history : NeedHistory.From(_result, categoryId, _firstDataMonth);
     }
 
     /// <summary>
@@ -257,19 +262,16 @@ public sealed class BudgetComputation
     }
 
     /// <summary>
-    /// The budget's first and last data months: months with an allocation or an entry that has a budget effect, from the
-    /// engine (<see cref="E.BudgetCalculator.DataMonths"/>; owner, 3 December 2026). Loan interest, a tracking row or any
-    /// other row with no effect never makes a month a data month, so the run range, each need's history and the funding
-    /// averages agree with the calculator. Null for a budget with none.
-    /// Cost, recorded and left (review of 3 December 2026): this and <see cref="Calculate"/> each build the engine inputs
-    /// (<see cref="BudgetSnapshot.ToEngineInputs"/>) and each classify every entry, so a read does both twice. Both are
-    /// linear; caching the inputs on the snapshot, or returning the data months from the calculation, would halve it.
+    /// The engine inputs built once and every entry classified once (<see cref="E.BudgetCalculator.Prepare"/>), for the
+    /// budget's first and last data months and every run of the request: months with an allocation or an entry that has a
+    /// budget effect (owner, 3 December 2026). Loan interest, a tracking row or any other row with no effect never makes a
+    /// month a data month, so the run range, each need's history and the funding averages agree with the calculator.
     /// </summary>
-    private static (YearMonth? First, YearMonth? Last) DataMonths(BudgetSnapshot snapshot)
+    private static E.BudgetCalculator.PreparedBudget Prepare(BudgetSnapshot snapshot)
     {
         try
         {
-            return E.BudgetCalculator.DataMonths(snapshot.ToEngineInputs());
+            return E.BudgetCalculator.Prepare(snapshot.ToEngineInputs());
         }
         catch (ArgumentException e)
         {
@@ -281,8 +283,9 @@ public sealed class BudgetComputation
     public static MoneyAhead CalculateMoneyAhead(BudgetSnapshot snapshot)
     {
         var current = snapshot.CurrentMonth;
-        var last = DataMonths(snapshot).Last is { } lastData && lastData > current ? lastData : current;
-        var result = Calculate(snapshot, current, last);
+        var prepared = Prepare(snapshot);
+        var last = prepared.DataMonths.Last is { } lastData && lastData > current ? lastData : current;
+        var result = Calculate(prepared, current, last);
         var firstHeld = new Dictionary<Guid, (YearMonth, long)>();
         for (var m = current; m <= last; m = m.AddMonths(1))
             foreach (var row in result.Month(m).Categories)
@@ -291,11 +294,11 @@ public sealed class BudgetComputation
     }
 
     /// <summary>Runs the engine over the months from <paramref name="from"/> to <paramref name="to"/>.</summary>
-    private static E.BudgetResult Calculate(BudgetSnapshot snapshot, YearMonth from, YearMonth to)
+    private static E.BudgetResult Calculate(E.BudgetCalculator.PreparedBudget prepared, YearMonth from, YearMonth to)
     {
         try
         {
-            return E.BudgetCalculator.Calculate(snapshot.ToEngineInputs(), from, to);
+            return prepared.Calculate(from, to);
         }
         catch (ArgumentException e)
         {

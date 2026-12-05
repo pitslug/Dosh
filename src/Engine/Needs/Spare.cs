@@ -20,7 +20,7 @@ public static class Spare
     /// <param name="month">The viewed month.</param>
     /// <param name="nominatedWeekday">The budget-wide weekday that counts weeks.</param>
     /// <param name="history">
-    /// The category's history; required with a need, with Available figures (<see cref="NeedHistory.WithAllocationAdded"/>)
+    /// The category's history; required with a need, with Available figures (the later-month check reads each month's)
     /// and covering every month through <paramref name="lastDataMonth"/>.
     /// </param>
     /// <param name="allocatedInMonth">The category's allocation in the month.</param>
@@ -41,16 +41,106 @@ public static class Spare
 
     /// <summary>
     /// The largest take up to <paramref name="upTo"/> after which no month from the one after <paramref name="month"/>
-    /// through <paramref name="lastDataMonth"/> is more underfunded than before. A later month's Underfunded never falls as
-    /// the take grows (every carry, and so every target, can only move against it), so the takes that pass form a run from
-    /// zero and a binary search over cents finds its end exactly.
+    /// through <paramref name="lastDataMonth"/> is more underfunded than before (SPEC 2.2, "Spare"). Worked out in one pass,
+    /// judging each later month once, so a far-future data month costs one step per month.
     /// </summary>
-    private static Money LargestTakeLeavingLaterMonths(Need need, YearMonth month, DayOfWeek nominatedWeekday, NeedHistory history, YearMonth lastDataMonth, Money upTo)
+    /// <remarks>
+    /// Why one pass gives the same figure as searching every take. A take t from the month lowers its Available by t, and the
+    /// carry into each later month j by d(j) = min(t, P(j)), where P(j) is the lowest Available, floored at zero, from the
+    /// month to the one before j (2.4 step 1: a carry is the Available before it, floored, so a lowered carry is lowered
+    /// again only by what the next Available still holds). Nothing else in a later month moves: its own allocation and
+    /// activity stay. So each later month's Underfunded is a function of what the take removes from the money it counts,
+    /// and never falls as that grows, which makes the takes month j allows a run from zero up to a limit L(j); the takes
+    /// every month allows are the run up to the smallest L(j). L(j) is worked out from the month's own rule:
+    /// <list type="bullet">
+    /// <item>Top up weekly, fortnightly or monthly: Underfunded is max(0, figure - carry - allocated), which rises exactly
+    /// when d(j) passes the slack s = max(0, carry + allocated - figure); so L(j) = s, unless P(j) is no more than s, when
+    /// no take can raise it.</item>
+    /// <item>A need by a date: with no cycle the target is minus the carry, the case above with a figure of zero. With a
+    /// cycle, Counted falls by the take itself when the cycle began on or before the month (the take is an allocation inside
+    /// it), by d(S) when it began later in top up (the carry into its first month S), and not at all when it began later in
+    /// set aside. The target T - Counted (over-covered) or ceiling((T - Counted) / months left) only rises as Counted falls,
+    /// so Underfunded stays put while Counted stays at or above C*, the least Counted giving a target of at most
+    /// Underfunded + allocated: T - K when that K is below zero, otherwise T - K x months left. The month allows a fall of
+    /// Counted - C*.</item>
+    /// <item>Set aside weekly, fortnightly or monthly, and the monthly buffer: Underfunded reads no carry and the later
+    /// allocations are untouched, so no later month limits the take.</item>
+    /// </list>
+    /// A need kind with no rule here (none today) is judged by <see cref="SearchedTake"/>, the same figure the slow way, so
+    /// a new kind never breaks a budget read; <c>SpareKindsSourceTests</c> fails until it is given a rule or listed as
+    /// reading no carry. <c>SpareOnePassTests</c> checks the figure against the search over cents on invented budgets.
+    /// </remarks>
+    internal static Money LargestTakeLeavingLaterMonths(Need need, YearMonth month, DayOfWeek nominatedWeekday, NeedHistory history, YearMonth lastDataMonth, Money upTo)
     {
         if (!upTo.IsPositive || lastDataMonth <= month) return upTo;
+        // A need whose later months read nothing the take changes allows any take.
+        if (need is BufferNeed or WeeklyNeed { Mode: NeedMode.SetAside } or FortnightlyNeed { Mode: NeedMode.SetAside } or MonthlyNeed { Mode: NeedMode.SetAside })
+            return upTo;
+        if (need is not (WeeklyNeed or FortnightlyNeed or MonthlyNeed or BillNeed))
+            return SearchedTake(need, month, nominatedWeekday, history, lastDataMonth, upTo);
+
+        var largest = upTo;
+        var reach = new List<Money>(); // P(j), from the month after the one viewed
+        var lowest = history.AvailableIn(month).ClampToZero();
+        for (var j = month.Next; j <= lastDataMonth; j = j.Next)
+        {
+            if (j > month.Next) lowest = Money.Min(lowest, history.AvailableIn(j.Previous).ClampToZero());
+            reach.Add(lowest);
+            if (LimitIn(need, j, month, nominatedWeekday, history, lowest, start => reach[start - month - 1]) is { } limit && limit < largest)
+            {
+                largest = limit;
+                if (!largest.IsPositive) break; // nothing can be taken; no later month can allow less
+            }
+        }
+        return largest;
+    }
+
+    /// <summary>
+    /// The largest take month <paramref name="j"/> allows (L(j) above), or null when no take raises its Underfunded.
+    /// <paramref name="reachInto"/> gives P for any month from the one after the viewed month through j.
+    /// </summary>
+    private static Money? LimitIn(Need need, YearMonth j, YearMonth month, DayOfWeek nominatedWeekday, NeedHistory history, Money reach, Func<YearMonth, Money> reachInto)
+    {
+        Money? CarryLimit(Money figure)
+        {
+            var slack = (history.CarryInto(j) + history.AllocatedIn(j) - figure).ClampToZero();
+            return reach <= slack ? null : slack;
+        }
+
+        switch (need)
+        {
+            case WeeklyNeed { Mode: NeedMode.TopUp } weekly:
+                return CarryLimit(weekly.MonthFigure(j, nominatedWeekday));
+            case FortnightlyNeed { Mode: NeedMode.TopUp } fortnightly:
+                return CarryLimit(fortnightly.MonthFigure(j, nominatedWeekday));
+            case MonthlyNeed { Mode: NeedMode.TopUp } monthly:
+                return CarryLimit(monthly.Amount);
+            case BillNeed bill:
+            {
+                if (bill.CycleFor(j, history) is not { } cycle) return CarryLimit(Money.Zero);
+                var allocated = history.AllocatedIn(j);
+                var underfunded = Need.Underfunded(BillNeed.TargetIn(cycle), allocated);
+                var k = underfunded + allocated;
+                var least = k.IsNegative ? cycle.Target - k : cycle.Target - k * cycle.MonthsLeft;
+                var fall = cycle.Counted - least;
+                if (cycle.Start <= month) return fall;            // the take is an allocation inside the cycle
+                if (bill.Mode == NeedMode.SetAside) return null;   // a later cycle counts no carry
+                return reachInto(cycle.Start) <= fall ? null : fall;
+            }
+            default:
+                throw new InvalidOperationException($"No one-pass rule for {need.GetType().Name}; it is judged by the search.");
+        }
+    }
+
+    /// <summary>
+    /// The largest take up to <paramref name="upTo"/> found the slow way: a search over cents, judging every later month on
+    /// the history as it would stand after each take (<see cref="NeedHistory.WithAllocationAdded"/>). Exact for any need,
+    /// because a later month's Underfunded never falls as the take grows; used only for a need kind with no one-pass rule.
+    /// </summary>
+    private static Money SearchedTake(Need need, YearMonth month, DayOfWeek nominatedWeekday, NeedHistory history, YearMonth lastDataMonth, Money upTo)
+    {
         var before = new List<Money>();
-        for (var m = month.Next; m <= lastDataMonth; m = m.Next)
-            before.Add(need.Underfunded(m, nominatedWeekday, history, history.AllocatedIn(m)));
+        for (var m = month.Next; m <= lastDataMonth; m = m.Next) before.Add(need.Underfunded(m, nominatedWeekday, history, history.AllocatedIn(m)));
 
         bool Leaves(long take)
         {
@@ -61,10 +151,6 @@ public static class Spare
             return true;
         }
 
-        // Cost, recorded and not fixed (review of 3 December 2026): every step copies the history and judges each month to
-        // lastDataMonth, and the read does this for every source leaf, so one far-future allocation or transaction (years
-        // ahead) makes each step scan every month to it, up to about 40 steps a leaf when the cap binds. The first check
-        // below passes in the common case, so most leaves pay one scan.
         if (Leaves(upTo.Cents)) return upTo;
         long low = 0, high = upTo.Cents; // Leaves(low) holds; Leaves(high) does not.
         while (high - low > 1)

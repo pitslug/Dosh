@@ -46,12 +46,21 @@ public abstract record Need
     public abstract Money AllocationTarget(YearMonth month, DayOfWeek nominatedWeekday, NeedHistory history);
 
     /// <summary>
-    /// How much more the month needs allocated: the allocation target less allocated, never below zero, which is Needed less
-    /// allocated less the surplus. The figure behind Underfunded, the status, the totals, fund underfunded and the
-    /// to-Needed funding figures.
+    /// Whether the month takes no funding at all, whatever is allocated: then it is never underfunded and funding a period, to
+    /// Needed or to Plan, adds nothing to it; only the owner's own typing raises its allocation. The one place this rule
+    /// lives, read by <see cref="Underfunded(YearMonth, DayOfWeek, NeedHistory, Money)"/> and <see cref="PeriodFunding"/>.
+    /// False for every need except the monthly buffer in a month whose target is below zero (a long month,
+    /// <see cref="BufferNeed"/>); any other need's target below zero is a surplus carried in, which its target rule reads.
     /// </summary>
-    public virtual Money Underfunded(YearMonth month, DayOfWeek nominatedWeekday, NeedHistory history, Money allocatedInMonth) =>
-        Underfunded(AllocationTarget(month, nominatedWeekday, history), allocatedInMonth);
+    public virtual bool TakesNoFunding(YearMonth month, DayOfWeek nominatedWeekday) => false;
+
+    /// <summary>
+    /// How much more the month needs allocated: the allocation target less allocated, never below zero, which is Needed less
+    /// allocated less the surplus; zero in a month that takes no funding (<see cref="TakesNoFunding"/>). The figure behind
+    /// Underfunded, the status, the totals, fund underfunded and the to-Needed funding figures.
+    /// </summary>
+    public Money Underfunded(YearMonth month, DayOfWeek nominatedWeekday, NeedHistory history, Money allocatedInMonth) =>
+        TakesNoFunding(month, nominatedWeekday) ? Money.Zero : Underfunded(AllocationTarget(month, nominatedWeekday, history), allocatedInMonth);
 
     /// <summary>The allocation target less allocated in the month, never below zero.</summary>
     public static Money Underfunded(Money needed, Money allocatedInMonth) => (needed - allocatedInMonth).ClampToZero();
@@ -320,7 +329,13 @@ public sealed record BillNeed : Need
 
     /// <summary>max(0, ceiling((T - Counted(m)) / months left)), or zero when the month is in no cycle.</summary>
     public override Money NeededForMonth(YearMonth month, DayOfWeek nominatedWeekday, NeedHistory history) =>
-        CycleFor(month, history) is { } c ? (c.Target - c.Counted).ClampToZero().DivideCeiling(c.MonthsLeft) : Money.Zero;
+        CycleFor(month, history) is { } c ? NeededIn(c) : Money.Zero;
+
+    /// <summary>The month's Needed from its cycle with money: max(0, ceiling((T - Counted(m)) / months left)).</summary>
+    private static Money NeededIn(BillCycle c) => (c.Target - c.Counted).ClampToZero().DivideCeiling(c.MonthsLeft);
+
+    /// <summary>The allocation target from the month's cycle with money (<see cref="AllocationTarget"/> when there is a cycle).</summary>
+    internal static Money TargetIn(BillCycle c) => c.Counted > c.Target ? c.Target - c.Counted : NeededIn(c);
 
     /// <summary>
     /// Needed less the surplus max(0, Counted(m) - T): T - Counted(m) when the cycle is over-covered (below zero), otherwise
@@ -332,7 +347,8 @@ public sealed record BillNeed : Need
     {
         ArgumentNullException.ThrowIfNull(history);
         if (CycleFor(month, history) is not { } c) return -history.CarryInto(month);
-        return c.Counted > c.Target ? c.Target - c.Counted : NeededForMonth(month, nominatedWeekday, history);
+        // The cycle is built once and read for both branches.
+        return TargetIn(c);
     }
 
     /// <inheritdoc />

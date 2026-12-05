@@ -631,7 +631,14 @@ export interface BudgetBill {
  */
 export interface Funding {
   toNeededCents: Cents;
+  /** How far the allocation is above the month's Needed; 0 with no need. */
   overfundedCents: Cents;
+  /** The allocation "Trim back to this month's Needed" sets (allocated less `overfundedCents`); null with no need. */
+  trimToCents: Cents | null;
+  /** What "Take back what is left" takes: the smaller of Available and the allocation, never below zero. */
+  takeBackCents: Cents;
+  /** The allocation "Take back what is left" sets (allocated less `takeBackCents`). */
+  takeBackToCents: Cents;
   lastMonthAllocatedCents: Cents | null;
   lastMonthSpentCents: Cents | null;
   averageAllocatedCents: Cents | null;
@@ -654,8 +661,11 @@ export interface Funding {
    */
   spareCents: Cents;
   /**
-   * The month figure Fund to Plan funds to, which the Plan box shows (owner, 3 December 2026): for a weekly or
-   * fortnightly need the Plan rounded up to the cent, otherwise the Plan; 0 with no need. The Plan column keeps `planCents`.
+   * The Plan month figure for funding (owner, 3 December 2026): for a weekly or fortnightly need the Plan rounded up to the
+   * cent, otherwise the Plan; 0 for the monthly buffer and with no need. It is what Fund to Plan funds to for a weekly,
+   * fortnightly or monthly need; for a need by a date Fund to Plan is Fund to Needed, so there it is only the Plan. The panel
+   * always draws a Plan box: for a weekly or fortnightly need a button showing `planFundCents`; for any other need a plain
+   * box showing `planCents`, as the Plan column does.
    */
   planFundCents: Cents;
   /**

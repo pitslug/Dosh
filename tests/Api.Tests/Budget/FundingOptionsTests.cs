@@ -55,6 +55,50 @@ public class FundingOptionsTests
     }
 
     [Fact]
+    public async Task Trim_and_take_back_come_with_the_allocation_each_sets_so_the_client_works_nothing_out()
+    {
+        using var app = new FixedDateApp("2026-12-10");
+        var groceries = await ThreeMonthsOfGroceries(app);
+        // 300.00 left over from November; 550.00 allocated in December against a month's Needed of 100.00.
+        await app.Allocate("2026-12", groceries, 55000);
+        var wallet = await app.Api.CreateAccount("Spare cash", openingCents: 0, asAt: "2026-12-01");
+        await app.Api.CreateTransaction(new { accountId = wallet, date = "2026-12-05", amountCents = -80000, categoryId = groceries });
+
+        var month = await app.Month("2026-12");
+        var funding = Funding(month, groceries);
+        var figures = month.Figures(groceries);
+        // Available 550.00 + 300.00 - 800.00 = 50.00: what is left is the smaller of that and the allocation.
+        Assert.Equal(5000, figures.Cents("availableCents"));
+        Assert.Equal(45000, funding.Cents("overfundedCents"));
+        Assert.Equal(10000, funding.Cents("trimToCents"));        // trim back to the month's Needed: 550.00 - 450.00
+        Assert.Equal(5000, funding.Cents("takeBackCents"));       // what is left
+        Assert.Equal(50000, funding.Cents("takeBackToCents"));    // 550.00 - 50.00
+    }
+
+    [Fact]
+    public async Task With_no_need_there_is_nothing_to_trim_and_with_money_carried_in_take_back_never_goes_below_zero()
+    {
+        using var app = new FixedDateApp("2026-12-10");
+        var cash = await app.Api.CreateAccount("Everyday", openingCents: 1000000, asAt: "2026-11-01");
+        var gifts = await app.Category("Gifts");
+        await app.Allocate("2026-11", gifts, 30000);
+        await app.Allocate("2026-12", gifts, 4000);
+        var dining = await app.Category("Dining");
+        await app.Allocate("2026-12", dining, 2000);
+        await app.Api.CreateTransaction(new { accountId = cash, date = "2026-12-05", amountCents = -2500, categoryId = dining });
+
+        var month = await app.Month("2026-12");
+
+        var carried = Funding(month, gifts);
+        Assert.Equal(JsonValueKind.Null, carried.GetProperty("trimToCents").ValueKind);
+        Assert.Equal(4000, carried.Cents("takeBackCents"));   // Available is 340.00, but only the 40.00 allocated comes back
+        Assert.Equal(0, carried.Cents("takeBackToCents"));
+        var overspent = Funding(month, dining);
+        Assert.Equal(0, overspent.Cents("takeBackCents"));    // overspent: nothing is left to take back
+        Assert.Equal(2000, overspent.Cents("takeBackToCents"));
+    }
+
+    [Fact]
     public async Task The_averages_never_reach_back_before_the_budgets_first_month()
     {
         using var app = new FixedDateApp("2026-12-10");
