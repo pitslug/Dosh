@@ -33,6 +33,9 @@ public class DatabaseSnapshotPostgresTests
 
         public string ConnectionString => Connection(Name);
 
+        /// <summary>Pooled, as the app connects in production: a closed connection stays open on the server, idle.</summary>
+        public string PooledConnectionString => new NpgsqlConnectionStringBuilder(_server) { Database = Name, Pooling = true }.ConnectionString;
+
         public string Connection(string database) => new NpgsqlConnectionStringBuilder(_server) { Database = database, Pooling = false }.ConnectionString;
 
         public AppDbContext Context(string? database = null) =>
@@ -63,6 +66,18 @@ public class DatabaseSnapshotPostgresTests
         public async Task<List<string>> SnapshotsAsync() =>
             (await OursAsync()).Where(n => DatabaseSnapshot.IsSnapshotOf(Name, n)).ToList();
 
+        public async Task CommentAsync(string database, string text) =>
+            await AdminAsync($"COMMENT ON DATABASE {DatabaseSnapshot.Quote(database)} IS {DatabaseSnapshot.Literal(text)}");
+
+        public async Task<string?> CommentOfAsync(string database)
+        {
+            await using var connection = new NpgsqlConnection(Connection("postgres"));
+            await connection.OpenAsync();
+            await using var command = new NpgsqlCommand("SELECT shobj_description(oid, 'pg_database') FROM pg_database WHERE datname = @name", connection);
+            command.Parameters.AddWithValue("name", database);
+            return await command.ExecuteScalarAsync() as string;
+        }
+
         private async Task AdminAsync(string sql)
         {
             await using var connection = new NpgsqlConnection(Connection("postgres"));
@@ -84,6 +99,7 @@ public class DatabaseSnapshotPostgresTests
 
         public async ValueTask DisposeAsync()
         {
+            using (var pooled = new NpgsqlConnection(PooledConnectionString)) NpgsqlConnection.ClearPool(pooled);
             foreach (var name in await OursAsync()) await AdminAsync($"DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)");
         }
     }
@@ -97,7 +113,7 @@ public class DatabaseSnapshotPostgresTests
     }
 
     /// <summary>The app's start-up database step, set up as the app sets it up, with the given setting, clock and log.</summary>
-    private static async Task StartAsync(SnapshotDatabase database, TimeProvider clock, RecordingLogs logs, string? setting = null, bool failingMigration = false)
+    private static async Task StartAsync(SnapshotDatabase database, TimeProvider clock, RecordingLogs logs, string? setting = null, bool failingMigration = false, bool pooled = false)
     {
         var services = new ServiceCollection();
         var settings = new Dictionary<string, string?>();
@@ -108,7 +124,7 @@ public class DatabaseSnapshotPostgresTests
         services.AddScoped<CurrentBudget>();
         services.AddDbContext<AppDbContext>(o =>
         {
-            o.UseNpgsql(database.ConnectionString);
+            o.UseNpgsql(pooled ? database.PooledConnectionString : database.ConnectionString);
             if (failingMigration) o.ReplaceService<IMigrationsAssembly, WithFailingMigration>();
         });
         await using var provider = services.BuildServiceProvider();
@@ -137,16 +153,40 @@ public class DatabaseSnapshotPostgresTests
         var taken = Assert.Single(logs.Where("Database snapshot taken before migrating"));
         Assert.Equal(snapshot, taken["Snapshot"]);
         Assert.Equal(1, taken["PendingMigrations"]);
+        Assert.Equal(Budgeting.Api.About.AppVersion.Current, taken["Version"]);
+        Assert.Equal(all[^2], taken["LastMigration"]);
+
+        // The note on the snapshot reads back: the running version and what was applied when it was taken.
+        var note = DatabaseSnapshot.ReadNote(await database.CommentOfAsync(snapshot));
+        Assert.Equal(new SnapshotNote(Budgeting.Api.About.AppVersion.Current, all.Count - 1, all[^2]), note);
     }
 
     [PostgresFact]
-    public async Task A_successful_start_keeps_the_two_newest_snapshots_of_the_database_and_drops_only_older_ones()
+    public async Task Start_up_on_a_pooled_connection_clears_its_own_idle_sessions_before_the_copy()
     {
         var all = AllMigrations();
         await using var database = new SnapshotDatabase();
         await database.MigrateToAsync(all[^2]);
-        string[] older = ["_snap_20200101000000", "_snap_20210101000000", "_snap_20220101000000"];
-        foreach (var suffix in older) await database.CreateAsync(database.Name + suffix);
+        var logs = new RecordingLogs();
+
+        // Reading what is pending leaves a pooled session open on the database; the copy needs none.
+        await StartAsync(database, new MinuteClock(Start), logs, pooled: true);
+
+        Assert.Single(await database.SnapshotsAsync());
+        Assert.Equal(all, await database.AppliedAsync());
+        Assert.DoesNotContain(logs.Records, r => r.Text.StartsWith("No snapshot of the database could be taken", StringComparison.Ordinal));
+    }
+
+    [PostgresFact]
+    public async Task A_successful_start_keeps_its_own_snapshot_and_the_newest_other_and_drops_the_rest_by_their_notes()
+    {
+        var all = AllMigrations();
+        await using var database = new SnapshotDatabase();
+        await database.MigrateToAsync(all[^2]);
+        foreach (var suffix in (string[])["_snap_20200101000000", "_snap_20210101000000", "_snap_20220101000000"])
+            await database.CreateAsync(database.Name + suffix);
+        // An earlier version's snapshot with a note, and two with none (unknown): none names the running version.
+        await database.CommentAsync(database.Name + "_snap_20210101000000", DatabaseSnapshot.NoteText(new SnapshotNote("0.0.1-earlier", 1, all[0])));
         // Not snapshots of this database: kept whatever happens.
         string[] decoys = ["_snap_2020010100000", "Xsnap_20200101000000", "_snap_20200101000000x"];
         foreach (var suffix in decoys) await database.CreateAsync(database.Name + suffix);
@@ -159,6 +199,7 @@ public class DatabaseSnapshotPostgresTests
         Assert.Equal(database.Name + "_snap_20220101000000", snapshots[0]);
         Assert.StartsWith(database.Name + "_snap_2026", snapshots[1], StringComparison.Ordinal);
         var ours = await database.OursAsync();
+        Assert.Contains(database.Name, ours);
         foreach (var suffix in decoys) Assert.Contains(database.Name + suffix, ours);
         Assert.Equal(2, Assert.Single(logs.Where("Older database snapshots dropped"))["Count"]);
     }

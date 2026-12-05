@@ -11,7 +11,7 @@ namespace Budgeting.Api.Tests.Budgets;
 public class BudgetFilterSourceTests
 {
     private static readonly string[] Forbidden =
-        ["IgnoreQueryFilters", "FromSql", "ExecuteSql", "SqlQuery", ".Sql(", "CreateCommand", "DbCommand"];
+        ["IgnoreQueryFilters", "FromSql", "ExecuteSql", "SqlQuery", ".Sql(", "CreateCommand", "DbCommand", "NpgsqlBatch", "CreateBatch"];
 
     /// <summary>Raw SQL on a connection of its own; allowed only in the snapshot file.</summary>
     private const string OwnConnectionCommand = "NpgsqlCommand";

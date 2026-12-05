@@ -80,10 +80,10 @@ Create a file containing two lines, a username and a new password, somewhere onl
 
 ## Snapshots before an update
 
-When a new version has migrations to apply to a database that already has some, the app first copies the whole database inside the same Postgres server, as a database named `dosh_snap_<UTC date and time>` (for example `dosh_snap_20261206010203`), and only then migrates. The two newest copies are kept; older ones are dropped after a successful update. A fresh install and a start with nothing to migrate take none. The start-up line that begins `Database ready` names the copy (`Snapshot=...`), and a line `Database snapshot taken before migrating` says so too.
+When a new version has migrations to apply to a database that already has some, the app first copies the whole database inside the same Postgres server, as a database named `dosh_snap_<UTC date and time>` (for example `dosh_snap_20261206010203`), and only then migrates. Each copy carries a comment naming the version that took it and the migrations applied then. After a successful update the app keeps up to three: the copy it just took, the copy from just before this version's first attempt (the database as the previous image left it), and the newest other; older ones are dropped. A fresh install and a start with nothing to migrate take none. The start-up line that begins `Database ready` names the copy (`Snapshot=...`), and a line `Database snapshot taken before migrating` says so too.
 
 - **What it protects against.** A bad update: a migration that goes wrong, or a new version you want to back out of. It lives in the same Postgres volume (`$DATADIR/dosh/db`), so it does not protect against losing or damaging that volume. Keep taking `pg_dump` backups.
-- **Disk.** Each copy is as big as the database, so up to three copies are on disk at once: the database and two snapshots.
+- **Disk.** Each copy is as big as the database, and up to three are kept beside it, so allow for up to four times the database's size. A container killed hard in the middle of a migration can leave one more copy until the next successful start drops it.
 - **The database user needs the right to create databases** (`CREATEDB`, and to own the database it copies). The compose file's `POSTGRES_USER` is a superuser, so this holds there. If you run Postgres yourself, `ALTER ROLE dosh CREATEDB;`.
 - **If start-up stops** with "No snapshot of the database could be taken before migrating", nothing was migrated. Usually another program is connected to the database (a `psql` session, a backup tool, a database browser): close it and restart. If the user cannot create databases, grant it as above. To update anyway without a copy, set `DB_SNAPSHOT=off` for that one start (take a `pg_dump` first), then remove it.
 - **A failing update** that keeps the container restarting does not pile up copies: a start whose migration applies nothing drops its own copy, and the copy from before the update is kept.
@@ -91,11 +91,13 @@ When a new version has migrations to apply to a database that already has some, 
 **Going back to a snapshot.** A snapshot has the older schema, so it must be run with the image you were on before the update.
 
 1. Stop the app: `docker compose stop dosh`.
-2. Find the snapshot you want (the newest is from just before the update):
+2. List the snapshots with their comments:
 
    ```
-   docker exec dosh-db psql -U dosh -d postgres -c 'SELECT datname FROM pg_database ORDER BY datname'
+   docker exec dosh-db psql -U dosh -d postgres -c "SELECT datname, shobj_description(oid, 'pg_database') FROM pg_database ORDER BY datname"
    ```
+
+   Restore the one whose comment names the new version (`version=...`, the version you updated to) with the fewest migrations (`applied=...`): that is the database as the old image left it. If an update failed part-way and was retried, other copies of that version hold some of its migrations already; do not use those with the old image.
 
 3. Put the updated database aside and give the snapshot its name (use the snapshot name from step 2):
 

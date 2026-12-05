@@ -67,8 +67,8 @@ public static partial class AppEvents
     // The snapshot taken before a migration (docs/SPEC.md 6.2), written in the start-up category. A snapshot is named by its
     // database name; never a connection string, user or password. A failure is named by its type and SQLSTATE code only.
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Database snapshot taken before migrating {Snapshot} {PendingMigrations}")]
-    public static partial void SnapshotTaken(ILogger logger, string snapshot, int pendingMigrations);
+    [LoggerMessage(Level = LogLevel.Information, Message = "Database snapshot taken before migrating {Snapshot} {PendingMigrations} {Version} {LastMigration}")]
+    public static partial void SnapshotTaken(ILogger logger, string snapshot, int pendingMigrations, string version, string lastMigration);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Older database snapshots dropped {Count}")]
     public static partial void SnapshotsPruned(ILogger logger, int count);

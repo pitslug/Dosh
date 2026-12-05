@@ -121,25 +121,124 @@ public class DatabaseSnapshotTests
         Assert.False(DatabaseSnapshot.IsSnapshotOf(database, database + "_snap_20261206010203"));
     }
 
+    private const string Running = "0.3.0";
+    private const string Earlier = "0.2.0";
+
+    private static (string Name, string? Comment) Snap(string stamp, string? version, int applied = 0) =>
+        ("dosh_snap_" + stamp, version is null ? null : DatabaseSnapshot.NoteText(new SnapshotNote(version, applied, "M" + applied)));
+
     [Fact]
-    public void A_prune_drops_every_snapshot_of_the_database_beyond_the_two_newest_and_nothing_else()
+    public void A_note_reads_back_as_written()
     {
-        string[] existing =
+        var note = new SnapshotNote("0.3.1-dev.5+84f0219", 42, "20261205010203_LoanScheduleHeldOnce");
+
+        Assert.Equal(note, DatabaseSnapshot.ReadNote(DatabaseSnapshot.NoteText(note)));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("taken by hand before the upgrade")]
+    [InlineData("snapshot before migrating; version=0.3.0; applied=x; last=M1")]
+    [InlineData("snapshot before migrating; version=0.3.0; applied=-1; last=M1")]
+    [InlineData("snapshot before migrating; version=; applied=1; last=M1")]
+    [InlineData("snapshot before migrating; version=0.3.0; applied=1")]
+    [InlineData("snapshot before migrating; version=0.3.0; applied=1; last=M1; extra=1")]
+    [InlineData("something else; version=0.3.0; applied=1; last=M1")]
+    public void A_missing_or_unreadable_note_is_unknown(string? comment) => Assert.Null(DatabaseSnapshot.ReadNote(comment));
+
+    [Fact]
+    public void A_comment_literal_doubles_single_quotes() =>
+        Assert.Equal("'it''s'", DatabaseSnapshot.Literal("it's"));
+
+    [Fact]
+    public void After_two_partial_failures_and_a_success_the_copy_from_before_the_upgrade_is_kept()
+    {
+        // 40 applied before the upgrade; the first two starts each committed one migration and failed; the third succeeded.
+        (string, string?)[] existing =
         [
-            "postgres", "dosh", "dosh_snap_20240101000000", "dosh_snap_20261206010203", "other_snap_20200101000000",
-            "dosh_snap_20250101000000", "dosh_snap_2020010100000", "dosh_snap_20230101000000", "doshXsnapX20200101000000",
+            Snap("20261101000000", Earlier, 38), Snap("20261115000000", Earlier, 39),
+            Snap("20261206010000", Running, 40), Snap("20261206020000", Running, 41), Snap("20261206030000", Running, 42),
+            ("dosh", null), ("postgres", null),
         ];
 
-        var dropped = DatabaseSnapshot.ToPrune("dosh", existing);
+        var dropped = DatabaseSnapshot.ToPrune("dosh", "dosh_snap_20261206030000", Running, existing);
 
-        Assert.Equal(["dosh_snap_20240101000000", "dosh_snap_20230101000000"], dropped);
+        // Kept: this start's own (42), the running version's fewest (40, the database as the old image left it), the newest other (41).
+        Assert.Equal(["dosh_snap_20261115000000", "dosh_snap_20261101000000"], dropped);
     }
 
     [Fact]
-    public void A_prune_with_two_snapshots_or_fewer_drops_nothing()
+    public void The_snapshot_this_start_took_is_kept_by_name_even_with_a_clock_behind_the_others()
     {
-        Assert.Empty(DatabaseSnapshot.ToPrune("dosh", ["dosh", "dosh_snap_20240101000000", "dosh_snap_20250101000000"]));
-        Assert.Empty(DatabaseSnapshot.ToPrune("dosh", ["dosh"]));
+        (string, string?)[] existing =
+        [
+            Snap("20250101000000", Earlier, 30), Snap("20260101000000", Earlier, 31), Snap("20200101000000", Running, 32),
+        ];
+
+        var dropped = DatabaseSnapshot.ToPrune("dosh", "dosh_snap_20200101000000", Running, existing);
+
+        Assert.Equal(["dosh_snap_20250101000000"], dropped);
+    }
+
+    [Fact]
+    public void Among_the_running_versions_snapshots_the_fewest_migrations_wins_and_a_tie_keeps_the_oldest()
+    {
+        (string, string?)[] existing =
+        [
+            Snap("20261206010000", Running, 41), Snap("20261206020000", Running, 40), Snap("20261206030000", Running, 40),
+            Snap("20261206040000", Running, 43), Snap("20261206050000", Running, 44),
+        ];
+
+        var dropped = DatabaseSnapshot.ToPrune("dosh", "dosh_snap_20261206050000", Running, existing);
+
+        Assert.Equal(["dosh_snap_20261206030000", "dosh_snap_20261206010000"], dropped);
+    }
+
+    [Fact]
+    public void A_snapshot_with_an_unknown_note_is_only_ever_kept_as_the_newest_other()
+    {
+        (string, string?)[] existing =
+        [
+            ("dosh_snap_20200101000000", "snapshot before migrating; version=0.3.0; applied=x; last=M1"),
+            Snap("20210101000000", null), Snap("20220101000000", Earlier, 10), Snap("20261206010000", Running, 12),
+        ];
+
+        var dropped = DatabaseSnapshot.ToPrune("dosh", "dosh_snap_20261206010000", Running, existing);
+
+        Assert.Equal(["dosh_snap_20210101000000", "dosh_snap_20200101000000"], dropped);
+
+        (string, string?)[] newestUnknown = [.. existing, Snap("20230101000000", null)];
+        Assert.Equal(["dosh_snap_20220101000000", "dosh_snap_20210101000000", "dosh_snap_20200101000000"],
+            DatabaseSnapshot.ToPrune("dosh", "dosh_snap_20261206010000", Running, newestUnknown));
+    }
+
+    [Fact]
+    public void A_prune_never_drops_the_database_itself_or_the_maintenance_database()
+    {
+        // A 63-byte name that is itself shaped like a snapshot of its own first 43 bytes.
+        var prefix = new string('a', 43);
+        var source = prefix + "_snap_20200101000000";
+        (string, string?)[] existing =
+        [
+            (source, null), (prefix + "_snap_20190101000000", null), (prefix + "_snap_20180101000000", null),
+            (prefix + "_snap_20261206010000", null), ("postgres", null),
+        ];
+
+        var dropped = DatabaseSnapshot.ToPrune(source, prefix + "_snap_20261206010000", Running, existing);
+
+        Assert.DoesNotContain(source, dropped);
+        Assert.DoesNotContain("postgres", dropped);
+        Assert.Equal([prefix + "_snap_20180101000000"], dropped);
+    }
+
+    [Fact]
+    public void A_prune_with_nothing_beyond_three_drops_nothing()
+    {
+        (string, string?)[] existing =
+            [Snap("20240101000000", Earlier, 1), Snap("20250101000000", Running, 1), Snap("20261206010000", Running, 2), ("dosh", null)];
+
+        Assert.Empty(DatabaseSnapshot.ToPrune("dosh", "dosh_snap_20261206010000", Running, existing));
     }
 
     [Fact]

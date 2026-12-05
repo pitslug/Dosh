@@ -208,7 +208,7 @@ public static class DatabaseSetup
         var applied = (await db.Database.GetAppliedMigrationsAsync()).ToList();
         var pending = (await db.Database.GetPendingMigrationsAsync()).Count();
         var snapshots = new DatabaseSnapshot(db, logger, services.GetService<TimeProvider>() ?? TimeProvider.System);
-        var taken = await snapshots.BeforeMigrateAsync(snapshotOn, applied.Count, pending);
+        var taken = await snapshots.BeforeMigrateAsync(snapshotOn, applied, pending);
         try
         {
             await db.Database.MigrateAsync();
@@ -218,7 +218,7 @@ public static class DatabaseSetup
             await snapshots.AfterFailedMigrateAsync(taken, applied);
             throw;
         }
-        if (taken is not null) await snapshots.PruneAsync();
+        if (taken is not null) await snapshots.PruneAsync(taken);
 
         var said = taken ?? (DatabaseSnapshot.ShouldTake(pending, applied.Count) ? DatabaseSnapshot.SwitchedOff : DatabaseSnapshot.NoneTaken);
         return new DatabaseReady(description, pending, (await db.Database.GetAppliedMigrationsAsync()).LastOrDefault(), said);
