@@ -1,7 +1,9 @@
 using System.Data.Common;
 using System.Runtime.CompilerServices;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.ChangeTracking.Internal;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 
 namespace Budgeting.Api.Tests.Import;
 
@@ -135,19 +137,38 @@ internal sealed class ApplyCostCounter : DbCommandInterceptor
     private int _commands;
     private int _detects;
     private int _queries;
+    private int _scans;
+    private int _reads;
 
     public bool Armed { get; set; }
+
+    /// <summary>
+    /// Walks over every tracked entity outside change detection: an enumeration of <c>DbSet.Local</c> or of
+    /// <c>ChangeTracker.Entries</c> (counted by <see cref="CountingStateManager"/>, which <see cref="ImportApp"/> installs
+    /// with this counter). With detection manual, a walk per written row is what would make the apply quadratic.
+    /// </summary>
+    public int Scans => _scans;
+
+    internal void CountScan()
+    {
+        if (Armed) Interlocked.Increment(ref _scans);
+    }
     public int Commands => _commands;
     public int Detects => _detects;
 
     /// <summary>Commands other than inserts (a provider that does not batch sends one insert per row, which is linear).</summary>
     public int Queries => _queries;
 
+    /// <summary>Reads (SELECT commands): what a lookup per row would add, whatever the provider does with writes.</summary>
+    public int Reads => _reads;
+
     public void Reset()
     {
         Interlocked.Exchange(ref _commands, 0);
         Interlocked.Exchange(ref _detects, 0);
         Interlocked.Exchange(ref _queries, 0);
+        Interlocked.Exchange(ref _scans, 0);
+        Interlocked.Exchange(ref _reads, 0);
         Shapes.Clear();
     }
 
@@ -173,6 +194,7 @@ internal sealed class ApplyCostCounter : DbCommandInterceptor
         Interlocked.Increment(ref _commands);
         var text = string.Join(' ', command.CommandText.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         if (!text.StartsWith("INSERT", StringComparison.OrdinalIgnoreCase)) Interlocked.Increment(ref _queries);
+        if (text.StartsWith("SELECT", StringComparison.OrdinalIgnoreCase) || text.StartsWith("--", StringComparison.Ordinal)) Interlocked.Increment(ref _reads);
         Shapes.AddOrUpdate(text.Length > 90 ? text[..90] : text, 1, (_, n) => n + 1);
     }
 
@@ -215,3 +237,47 @@ internal sealed class ApplyCostCounter : DbCommandInterceptor
         return ValueTask.FromResult(result);
     }
 }
+
+#pragma warning disable EF1001 // A test-only subclass of EF Core's state manager, to count walks over the tracked entities.
+/// <summary>
+/// EF Core's state manager, counting every walk over the tracked entities that is not change detection: enumerating
+/// <c>DbSet.Local</c> (<see cref="GetNonDeletedEntities{TEntity}"/>) and reading <c>ChangeTracker.Entries</c>. Reports to the
+/// <see cref="ApplyCostCounter"/> among the context's interceptors. A save's own walks are counted too, a fixed number per save.
+/// </summary>
+internal sealed class CountingStateManager(StateManagerDependencies dependencies) : StateManager(dependencies)
+{
+    private ApplyCostCounter? _counter;
+    private bool _looked;
+
+    private void Walked()
+    {
+        if (!_looked)
+        {
+            _counter = Context.GetService<IDbContextOptions>().FindExtension<CoreOptionsExtension>()?.Interceptors?.OfType<ApplyCostCounter>().FirstOrDefault();
+            _looked = true;
+        }
+        _counter?.CountScan();
+    }
+
+    public override IEnumerable<TEntity> GetNonDeletedEntities<TEntity>()
+    {
+        Walked();
+        return base.GetNonDeletedEntities<TEntity>();
+    }
+
+    public override IEnumerable<InternalEntityEntry> Entries
+    {
+        get
+        {
+            Walked();
+            return base.Entries;
+        }
+    }
+
+    public override IEnumerable<InternalEntityEntry> GetEntriesForState(bool added = false, bool modified = false, bool deleted = false, bool unchanged = false, bool returnSharedIdentity = false)
+    {
+        Walked();
+        return base.GetEntriesForState(added, modified, deleted, unchanged, returnSharedIdentity);
+    }
+}
+#pragma warning restore EF1001

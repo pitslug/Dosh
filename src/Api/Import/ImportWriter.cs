@@ -92,11 +92,12 @@ public sealed class ImportWriter(AppDbContext db, IngestService ingest, Transact
         db.ChangeTracker.AutoDetectChangesEnabled = false;
         try
         {
-            writer.Lookups = await ImportLookups.LoadAsync(db, PlannedAccountIds(plan), plan.FirstImport, ct);
+            writer.Lookups = await ImportLookups.LoadAsync(db, PlannedAccountIds(plan), PlannedPayeeIds(plan), plan.FirstImport, ct);
             await WriteRowsAndAllocationsAsync(plan, loaded, today, ct);
         }
         finally
         {
+            writer.Lookups?.Dispose();
             writer.Lookups = null;
             db.ChangeTracker.AutoDetectChangesEnabled = autoDetect;
         }
@@ -115,6 +116,11 @@ public sealed class ImportWriter(AppDbContext db, IngestService ingest, Transact
         }
         return ids.ToList();
     }
+
+    /// <summary>Every existing payee a planned row names by id.</summary>
+    private static List<Guid> PlannedPayeeIds(ImportPlan plan) =>
+        plan.Creates.Select(c => c.Row).Concat(plan.Updates.Select(u => u.Row)).Concat(plan.Updates.Select(u => u.FormerOtherSide).OfType<PlannedRow>())
+            .Select(r => r.Payee?.Id).OfType<Guid>().Distinct().ToList();
 
     /// <summary>Rows, then reconciliations and allocations, then closes; runs with change detection manual.</summary>
     private async Task WriteRowsAndAllocationsAsync(ImportPlan plan, Dictionary<Guid, Transaction> loaded, DateOnly today, CancellationToken ct)
@@ -161,7 +167,7 @@ public sealed class ImportWriter(AppDbContext db, IngestService ingest, Transact
             }
             if (result.Status != IngestStatus.Created || result.TransactionId is not Guid id)
                 throw ApiProblem.Conflict($"The import stopped at {c.Row.SourceId} from YNAB: it was added or deleted here while the import ran. Nothing was imported; try again.");
-            await CollectAsync(db.Set<Transaction>().Local.Single(t => t.Id == id));
+            await CollectAsync(db.Set<Transaction>().Local.FindEntry(id)?.Entity ?? throw new InvalidOperationException("A row just created is tracked."));
         }
 
         foreach (var row in _written.Where(r => db.Entry(r).State != EntityState.Deleted && r.SplitParentId is null))
@@ -252,22 +258,21 @@ public sealed class ImportWriter(AppDbContext db, IngestService ingest, Transact
     private static ApiProblem Refused(string sourceId, ApiProblem problem) =>
         ApiProblem.Conflict($"The import stopped at {sourceId} from YNAB: {problem.Message} Nothing was imported.");
 
+    /// <summary>The tracked rows, indexed once for the apply's rows (never walked per row, SPEC 4.11 "Cost").</summary>
+    private TrackedRows Tracked => writer.Lookups?.Tracked ?? throw new InvalidOperationException("The apply's rows are written with its lookups set.");
+
     /// <summary>A written row and the other leg of its transfer, as the unit of work now stands.</summary>
     private Task CollectAsync(Transaction row)
     {
         _written.Add(row);
         if (row.TransferPairId is Guid pair)
-            foreach (var leg in db.Set<Transaction>().Local.Where(t => t.TransferPairId == pair && db.Entry(t).State != EntityState.Deleted))
+            foreach (var leg in Tracked.Legs(pair))
                 _written.Add(leg);
         return Task.CompletedTask;
     }
 
     /// <summary>The import hash of a row as it is about to be stored: memo trimmed, payee by id, its split lines as they now stand.</summary>
-    private string Hash(Transaction row)
-    {
-        var lines = db.Set<Transaction>().Local.Where(t => t.SplitParentId == row.Id && db.Entry(t).State != EntityState.Deleted).ToList();
-        return ImportHashing.Compute(row, lines);
-    }
+    private string Hash(Transaction row) => ImportHashing.Compute(row, Tracked.Lines(row.Id).ToList());
 
     /// <summary>
     /// The row as the write path takes it. An existing payee goes by the id the plan was given and a new one is created by

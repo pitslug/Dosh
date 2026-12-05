@@ -14,7 +14,9 @@ namespace Budgeting.Api.Tests.Import;
 /// </summary>
 public class ImportApplyCostTests
 {
-    private static async Task<(int Created, int Commands, int Queries, int Detects)> FirstImportCostAsync(int size)
+    private readonly record struct Cost(int Rows, int Commands, int Queries, int Reads, int Detects, int Scans);
+
+    private static async Task<Cost> FirstImportCostAsync(int size)
     {
         var counter = new ApplyCostCounter();
         using var app = new ImportApp(extra: [counter], quietLogs: true);
@@ -25,7 +27,7 @@ public class ImportApplyCostTests
         var applied = await app.Api.Ok(app.Apply(preview.Str("planHash")!));
         counter.Armed = false;
         Assert.True(applied.GetProperty("applied").GetBoolean());
-        return (applied.Count("transactions", "created"), counter.Commands, counter.Queries, counter.Detects);
+        return new Cost(applied.Count("transactions", "created"), counter.Commands, counter.Queries, counter.Reads, counter.Detects, counter.Scans);
     }
 
     [Fact]
@@ -48,16 +50,29 @@ public class ImportApplyCostTests
         AssertLinear(small, large);
     }
 
+    /// <summary>
+    /// A re-run changing and removing rows already here (plain rows, transfers and splits): every held row's other leg and
+    /// split lines are proved loaded once, not asked for row by row, and found without a walk over the tracked rows.
+    /// </summary>
+    [Fact]
+    public async Task A_rerun_changing_and_removing_twice_the_rows_scans_no_more_often_and_asks_the_database_little_more_per_row()
+    {
+        var small = await RerunChangesCostAsync(120);
+        var large = await RerunChangesCostAsync(240);
+        AssertLinear(small, large, writesChangedRows: true);
+    }
+
+    private static readonly string[] OpenCash = ["Everyday", "Bills", "Joint", "Holiday", "Wallet"];
+
     /// <summary>Imports a small household, then measures the apply of a re-run adding <paramref name="newRows"/> rows (a fifth of them transfers) to its open cash accounts.</summary>
-    private static async Task<(int Created, int Commands, int Queries, int Detects)> RerunCostAsync(int newRows)
+    private static async Task<Cost> RerunCostAsync(int newRows)
     {
         var counter = new ApplyCostCounter();
         using var app = new ImportApp(extra: [counter], quietLogs: true);
         var x = ImportScaleKit.Household(150);
         app.X = x;
         await app.ImportOk();
-        string[] names = ["Everyday", "Bills", "Joint", "Holiday", "Wallet"];
-        var accounts = names.Select(n => x.Accounts.Single(a => a.Name == n).Id!).ToArray();
+        var accounts = OpenCash.Select(n => x.Accounts.Single(a => a.Name == n).Id!).ToArray();
         for (var i = 0; i < newRows; i++)
         {
             var day = $"2026-11-{1 + i % 19:D2}";
@@ -70,23 +85,87 @@ public class ImportApplyCostTests
         var applied = await app.Api.Ok(app.Apply(preview.Str("planHash")!));
         counter.Armed = false;
         Assert.Equal((false, newRows), (applied.GetProperty("firstImport").GetBoolean(), applied.Count("transactions", "created")));
-        return (applied.Count("transactions", "created"), counter.Commands, counter.Queries, counter.Detects);
+        return new Cost(applied.Count("transactions", "created"), counter.Commands, counter.Queries, counter.Reads, counter.Detects, counter.Scans);
     }
 
-    private static void AssertLinear((int Created, int Commands, int Queries, int Detects) small, (int Created, int Commands, int Queries, int Detects) large)
+    /// <summary>
+    /// Imports a small household with <paramref name="rows"/> more rows on its open cash accounts (plain rows to new payees,
+    /// transfers and splits), then measures the apply of a re-run in which the source changed every one of them and no longer
+    /// has a quarter of the plain rows.
+    /// </summary>
+    private static async Task<Cost> RerunChangesCostAsync(int rows)
     {
-        var extraRows = large.Created - small.Created;
+        var counter = new ApplyCostCounter();
+        using var app = new ImportApp(extra: [counter], quietLogs: true);
+        var x = ImportScaleKit.Household(150);
+        app.X = x;
+        var accounts = OpenCash.Select(n => x.Accounts.Single(a => a.Name == n).Id!).ToArray();
+        var plain = new List<string>();
+        var transfers = new List<(string From, string To)>();
+        var splits = new List<string>();
+        for (var i = 0; i < rows; i++)
+        {
+            var account = accounts[i % accounts.Length];
+            var day = $"2026-11-{1 + i % 19:D2}";
+            switch (i % 5)
+            {
+                case 3: transfers.Add(x.Transfer(account, accounts[(i + 1) % accounts.Length], -(1_000 + i), day)); break;
+                case 4: splits.Add(x.Split(account, -(2_000 + i), day, $"Split Payee {i:D3}", ("cat-g2-c1", -1_000, null), ("cat-g2-c2", -(1_000 + i), null))); break;
+                default: plain.Add(x.Tx(account, -(500 + i), day, payee: $"Changed Payee {i:D3}", categoryId: $"cat-g1-c{1 + i % 8}")); break;
+            }
+        }
+        await app.ImportOk();
+
+        var gone = plain.Where((_, i) => i % 4 == 0).ToHashSet();
+        foreach (var id in plain.Where(id => !gone.Contains(id))) x.Set(id, nameof(YnabTransaction.Memo), "changed in the source");
+        x.Transactions.RemoveAll(t => gone.Contains(t.Id!));
+        foreach (var (from, to) in transfers)
+        {
+            x.Set(from, nameof(YnabTransaction.Memo), "changed in the source");
+            x.Set(to, nameof(YnabTransaction.Memo), "changed in the source too");
+        }
+        foreach (var id in splits) x.Set(id, nameof(YnabTransaction.Memo), "changed in the source");
+        var preview = await app.PreviewOk();
+        counter.Reset();
+        counter.Armed = true;
+        var applied = await app.Api.Ok(app.Apply(preview.Str("planHash")!));
+        counter.Armed = false;
+        var (updated, deleted) = (applied.Count("transactions", "updated"), applied.Count("transactions", "deleted"));
+        // A transfer is one update, both legs together.
+        Assert.Equal((plain.Count - gone.Count + transfers.Count + splits.Count, gone.Count), (updated, deleted));
+        return new Cost(updated + deleted, counter.Commands, counter.Queries, counter.Reads, counter.Detects, counter.Scans);
+    }
+
+    /// <param name="writesChangedRows">
+    /// The apply changes and removes stored rows: each held row (both legs, every split line) is written at the first save as
+    /// its hold and again if it changes, and each removal is a delete, so writes other than inserts grow with the rows; reads
+    /// still may not.
+    /// </param>
+    private static void AssertLinear(Cost small, Cost large, bool writesChangedRows = false)
+    {
+        var extraRows = large.Rows - small.Rows;
         Assert.True(extraRows > 100, $"The larger export plans only {extraRows} more rows.");
 
         // Each full DetectChanges scans every tracked row, so a count that grows with the rows makes the apply quadratic.
         Assert.True(large.Detects <= small.Detects + 10,
-            $"Full change detections: {small.Detects} for {small.Created} rows, {large.Detects} for {large.Created} rows.");
+            $"Full change detections: {small.Detects} for {small.Rows} rows, {large.Detects} for {large.Rows} rows.");
+        // So does any other walk over the tracked rows (DbSet.Local, ChangeTracker.Entries): with detection manual these are
+        // what a lookup per written row would cost.
+        Assert.True(large.Scans <= small.Scans + 10,
+            $"Walks over the tracked rows: {small.Scans} for {small.Rows} rows, {large.Scans} for {large.Rows} rows.");
         // Inserts may each be a command on a provider that does not batch them (sqlite); per-row lookups on top of them may not.
-        var queriesPerRow = (double)(large.Queries - small.Queries) / extraRows;
-        Assert.True(queriesPerRow <= 0.1,
-            $"Commands other than inserts: {small.Queries} for {small.Created} rows, {large.Queries} for {large.Created} rows ({queriesPerRow:F2} per extra row).");
+        var readsPerRow = (double)(large.Reads - small.Reads) / extraRows;
+        Assert.True(readsPerRow <= 0.1,
+            $"Reads: {small.Reads} for {small.Rows} rows, {large.Reads} for {large.Rows} rows ({readsPerRow:F2} per extra row).");
+        if (!writesChangedRows)
+        {
+            var queriesPerRow = (double)(large.Queries - small.Queries) / extraRows;
+            Assert.True(queriesPerRow <= 0.1,
+                $"Commands other than inserts: {small.Queries} for {small.Rows} rows, {large.Queries} for {large.Rows} rows ({queriesPerRow:F2} per extra row).");
+        }
         var commandsPerRow = (double)(large.Commands - small.Commands) / extraRows;
-        Assert.True(commandsPerRow <= 3, $"Commands: {small.Commands} for {small.Created} rows, {large.Commands} for {large.Created} rows ({commandsPerRow:F2} per extra row).");
+        Assert.True(commandsPerRow <= (writesChangedRows ? 4 : 3),
+            $"Commands: {small.Commands} for {small.Rows} rows, {large.Commands} for {large.Rows} rows ({commandsPerRow:F2} per extra row).");
     }
 
     private static async Task<Transaction> RowAsync(ImportApp app, string sourceId)
