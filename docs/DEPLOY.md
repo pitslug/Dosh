@@ -83,7 +83,7 @@ Versions are `X.Y.Z` (`docs/SPEC.md` 4.16). A ship that adds a feature raises th
 
 1. Find the merge commit on `main`: `git fetch origin && git log -1 --format=%H origin/main`.
 2. Tag it and push the tag: `git tag v0.1.0 <commit> && git push origin v0.1.0`. The tag must be exactly `vX.Y.Z` and on a commit on `main`; anything else stops the image job and nothing is published.
-3. The tag's own CI run tests again and publishes `ghcr.io/pitslug/dosh:0.1.0`. Check it under the repository's Packages, then pull it on the server.
+3. The tag's own CI run builds the image (the tests ran on the pull request that merged it; pushes to `main` and tags run no tests, to save Actions minutes) and publishes `ghcr.io/pitslug/dosh:0.1.0`. Check it under the repository's Packages, then pull it on the server.
 
 Do not move or reuse a tag once pushed: a version names one image. CI refuses a version already published: a moved or re-pushed tag stops the image job and nothing is overwritten. Tag a new version instead.
 
