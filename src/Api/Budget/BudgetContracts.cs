@@ -64,10 +64,11 @@ public sealed record BillView(
 /// (SPEC 2.2, "Spare"; <c>fromCategoryId</c>, 4.6): zero for a category that is not a source. <c>PlanFundCents</c> is
 /// the Plan month figure for funding (<c>PeriodFunding.PlanMonthForFunding</c>: for a weekly or fortnightly need the
 /// Plan rounded up, 108.34 where <c>planCents</c> shows 108.33; for any other need its Plan; zero for the monthly buffer and
-/// with no need), the month figure Fund to Plan funds to for a weekly, fortnightly or monthly need, which the
-/// panel's Plan box shows (owner, 3 December 2026); the Plan column keeps <c>planCents</c>. For a need by a date Fund to Plan
-/// is Fund to Needed (<c>PeriodFunding.PlanThrough</c>), so there it is only the Plan figure, not what Fund to Plan funds to;
-/// the Plan box is drawn only for a weekly or fortnightly need. <c>LaterAllocatedCents</c> is what
+/// with no need), the month figure Fund to Plan funds to for a weekly, fortnightly or monthly need (owner, 3 December 2026).
+/// For a need by a date Fund to Plan is Fund to Needed (<c>PeriodFunding.PlanThrough</c>), so there it is only the Plan
+/// figure, not what Fund to Plan funds to. The panel always draws a Plan box: for a weekly or fortnightly need it is a button
+/// showing <c>PlanFundCents</c>; for any other need a plain box showing <c>planCents</c>, as the Plan column does.
+/// <c>LaterAllocatedCents</c> is what
 /// is allocated to the category in every month after the one viewed, added up (<c>BudgetComputation.LaterAllocated</c>):
 /// hiding it sets each of those allocations to zero, so Hide's question names it (owner, 4 December 2026; SPEC 4.9). It is
 /// signed: below zero, clearing the later months takes money from Unallocated. <c>HasLaterAllocations</c> is whether any

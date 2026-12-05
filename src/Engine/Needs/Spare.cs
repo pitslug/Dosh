@@ -36,7 +36,7 @@ public static class Spare
         ArgumentNullException.ThrowIfNull(history);
         var aboveTarget = (allocatedInMonth - need.AllocationTarget(month, nominatedWeekday, history)).ClampToZero();
         var spare = Money.Min(forward, aboveTarget);
-        return LargestTakeLeavingLaterMonths(need, month, nominatedWeekday, history, lastDataMonth, spare, out _);
+        return LargestTakeLeavingLaterMonths(need, month, nominatedWeekday, history, lastDataMonth, spare);
     }
 
     /// <summary>
@@ -66,16 +66,18 @@ public static class Spare
     /// <item>Set aside weekly, fortnightly or monthly, and the monthly buffer: Underfunded reads no carry and the later
     /// allocations are untouched, so no later month limits the take.</item>
     /// </list>
-    /// <c>SpareOnePassTests</c> checks the figure against the search over cents on invented budgets.
+    /// A need kind with no rule here (none today) is judged by <see cref="SearchedTake"/>, the same figure the slow way, so
+    /// a new kind never breaks a budget read; <c>SpareKindsSourceTests</c> fails until it is given a rule or listed as
+    /// reading no carry. <c>SpareOnePassTests</c> checks the figure against the search over cents on invented budgets.
     /// </remarks>
-    /// <param name="monthsJudged">How many later months were judged (each at most once), for the counted cost test.</param>
-    internal static Money LargestTakeLeavingLaterMonths(Need need, YearMonth month, DayOfWeek nominatedWeekday, NeedHistory history, YearMonth lastDataMonth, Money upTo, out int monthsJudged)
+    internal static Money LargestTakeLeavingLaterMonths(Need need, YearMonth month, DayOfWeek nominatedWeekday, NeedHistory history, YearMonth lastDataMonth, Money upTo)
     {
-        monthsJudged = 0;
         if (!upTo.IsPositive || lastDataMonth <= month) return upTo;
         // A need whose later months read nothing the take changes allows any take.
         if (need is BufferNeed or WeeklyNeed { Mode: NeedMode.SetAside } or FortnightlyNeed { Mode: NeedMode.SetAside } or MonthlyNeed { Mode: NeedMode.SetAside })
             return upTo;
+        if (need is not (WeeklyNeed or FortnightlyNeed or MonthlyNeed or BillNeed))
+            return SearchedTake(need, month, nominatedWeekday, history, lastDataMonth, upTo);
 
         var largest = upTo;
         var reach = new List<Money>(); // P(j), from the month after the one viewed
@@ -84,7 +86,6 @@ public static class Spare
         {
             if (j > month.Next) lowest = Money.Min(lowest, history.AvailableIn(j.Previous).ClampToZero());
             reach.Add(lowest);
-            monthsJudged++;
             if (LimitIn(need, j, month, nominatedWeekday, history, lowest, start => reach[start - month - 1]) is { } limit && limit < largest)
             {
                 largest = limit;
@@ -127,7 +128,36 @@ public static class Spare
                 return reachInto(cycle.Start) <= fall ? null : fall;
             }
             default:
-                throw new ArgumentException($"Spare does not know the need kind {need.GetType().Name}.", nameof(need));
+                throw new InvalidOperationException($"No one-pass rule for {need.GetType().Name}; it is judged by the search.");
         }
+    }
+
+    /// <summary>
+    /// The largest take up to <paramref name="upTo"/> found the slow way: a search over cents, judging every later month on
+    /// the history as it would stand after each take (<see cref="NeedHistory.WithAllocationAdded"/>). Exact for any need,
+    /// because a later month's Underfunded never falls as the take grows; used only for a need kind with no one-pass rule.
+    /// </summary>
+    private static Money SearchedTake(Need need, YearMonth month, DayOfWeek nominatedWeekday, NeedHistory history, YearMonth lastDataMonth, Money upTo)
+    {
+        var before = new List<Money>();
+        for (var m = month.Next; m <= lastDataMonth; m = m.Next) before.Add(need.Underfunded(m, nominatedWeekday, history, history.AllocatedIn(m)));
+
+        bool Leaves(long take)
+        {
+            var after = history.WithAllocationAdded(month, Money.FromCents(-take));
+            var i = 0;
+            for (var m = month.Next; m <= lastDataMonth; m = m.Next, i++)
+                if (need.Underfunded(m, nominatedWeekday, after, after.AllocatedIn(m)) > before[i]) return false;
+            return true;
+        }
+
+        if (Leaves(upTo.Cents)) return upTo;
+        long low = 0, high = upTo.Cents; // Leaves(low) holds; Leaves(high) does not.
+        while (high - low > 1)
+        {
+            var mid = low + (high - low) / 2;
+            if (Leaves(mid)) low = mid; else high = mid;
+        }
+        return Money.FromCents(low);
     }
 }

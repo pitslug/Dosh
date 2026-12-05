@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createFixtureApi, FIXTURE_BUDGET_ID } from '.';
-import { FIXTURE_MONTH } from './seed';
+import { FIXTURE_BUFFER_ID, FIXTURE_MONTH } from './seed';
 import type { BudgetCategory } from '../types';
 
 type Funded = BudgetCategory & { funding: NonNullable<BudgetCategory['funding']> };
@@ -22,6 +22,18 @@ describe('the fixtures send the take-back targets as the server does', () => {
       if (c.need === null) expect([c.id, f.trimToCents, f.overfundedCents]).toEqual([c.id, null, 0]);
       else expect([c.id, f.trimToCents]).toEqual([c.id, c.figures.allocatedCents - f.overfundedCents]);
     }
+  });
+
+  it('sends overfundedCents as allocated less Needed for every category with a need, even where Needed is zero', async () => {
+    // As BudgetMonthShaper.Funding: whether a category has a need decides, never whether its Needed is above zero. The buffer
+    // in January (a long month) has a need, a Needed of 0.00 and, once 50.00 is allocated, a positive allocation.
+    const h = createFixtureApi({ signedIn: true }).forBudget(FIXTURE_BUDGET_ID);
+    await h.setAllocation('2027-01', FIXTURE_BUFFER_ID, 5000, 'month', 'now');
+    const m = await h.getBudget('2027-01', 'month', 'now');
+    const all = m.groups.flatMap((g) => g.categories).flatMap((c) => [c, ...c.items]).filter(funded);
+    expect(all.some((c) => c.need !== null && c.figures.monthNeededCents === 0 && c.figures.allocatedCents > 0)).toBe(true);
+    for (const c of all.filter((x) => x.need !== null))
+      expect([c.id, c.funding.overfundedCents]).toEqual([c.id, Math.max(0, c.figures.allocatedCents - c.figures.monthNeededCents)]);
   });
 
   it('sends Take back what is left as the smaller of Available and the allocation, never below zero, and the allocation it sets', async () => {

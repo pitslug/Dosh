@@ -77,32 +77,63 @@ public class SpareOnePassTests
                 Assert.True(ReferenceSpare(need, month, result, last, lowest) == spare, $"{name} in {month}: spare {spare}");
                 foreach (var cap in caps)
                 {
-                    var take = Spare.LargestTakeLeavingLaterMonths(need, month, Friday, history, last, Cents(cap), out _);
+                    var take = Spare.LargestTakeLeavingLaterMonths(need, month, Friday, history, last, Cents(cap));
                     var expected = ReferenceLargestTake(need, month, result, last, Cents(cap));
                     Assert.True(expected == take, $"{name} in {month}, up to {cap}: expected {expected}, got {take}");
                 }
             }
     }
 
-    [Fact]
-    public void A_far_future_data_month_has_each_later_month_judged_once_not_once_per_step_of_a_search()
+    public static TheoryData<string> CountedNeeds() => new() { "weekly top up", "by the 15th" };
+
+    [Theory]
+    [MemberData(nameof(CountedNeeds))]
+    public void A_far_future_data_month_has_each_later_month_read_a_few_times_not_once_per_step_of_a_search(string name)
     {
-        // 1,000.00 allocated in December to a weekly 25.00 top up need, and a 5.00 purchase dated September 2062 (a mistyped
-        // year). Asked to take up to 1,000.00, a take of more than the slack in any later month raises its Underfunded, so a
-        // search over cents would need about 17 steps, each judging all 429 later months.
+        // 1,000.00 allocated in December, and a 5.00 purchase dated September 2062 (a mistyped year). Asked to take up to
+        // 1,000.00, a take of more than the slack in any later month raises its Underfunded, so a search over cents would need
+        // about 17 steps, each reading all 429 later months. The history counts every month figure read from it.
         var s = new Scenario().StartingBalance(Scenario.Cash, Scenario.Nov1, 2_000)
             .Allocate(Scenario.Dec, Pot, 1_000).Spend(Scenario.Cash, new DateOnly(2062, 9, 3), 5, Pot);
         var last = new YearMonth(2062, 9);
         var result = s.Run(Nov, last);
         var history = NeedHistory.From(result, Pot, Nov);
-        var need = new WeeklyNeed(Cents(2_500));
+        var need = Needs().Single(n => n.Name == name).Need;
 
-        var take = Spare.LargestTakeLeavingLaterMonths(need, Scenario.Dec, Friday, history, last, Cents(100_000), out var judged);
+        var take = Spare.LargestTakeLeavingLaterMonths(need, Scenario.Dec, Friday, history, last, Cents(100_000));
 
         Assert.Equal(ReferenceLargestTake(need, Scenario.Dec, result, last, Cents(100_000)), take);
         Assert.True(take < Cents(100_000), "the later months must limit the take, or the test proves nothing");
         var laterMonths = last - Scenario.Dec;
-        Assert.True(judged <= laterMonths, $"{judged} month judgements for {laterMonths} later months");
+        Assert.True(history.Reads <= 6 * laterMonths, $"{history.Reads} reads of the history for {laterMonths} later months");
+    }
+
+    // ---- A need kind the one-pass check has no rule for ----
+
+    /// <summary>A need kind the engine does not know (made here, delegating to a weekly top up need).</summary>
+    private sealed record UnknownNeed(WeeklyNeed Inner) : Need
+    {
+        public override Money NeededForMonth(YearMonth month, DayOfWeek nominatedWeekday, NeedHistory history) => Inner.NeededForMonth(month, nominatedWeekday, history);
+        public override Money AllocationTarget(YearMonth month, DayOfWeek nominatedWeekday, NeedHistory history) => Inner.AllocationTarget(month, nominatedWeekday, history);
+        public override Money PlanFigure(Scale scale) => Inner.PlanFigure(scale);
+        public override Money DueInPeriod(DatePeriod period, DayOfWeek nominatedWeekday) => Inner.DueInPeriod(period, nominatedWeekday);
+    }
+
+    [Theory]
+    [InlineData(3)]
+    [InlineData(10)]
+    public void A_need_kind_with_no_one_pass_rule_is_judged_by_searching_every_take_never_refused(int seed)
+    {
+        // A future kind must never break a budget read: it falls back to the search over cents.
+        var s = RandomBudgets.Make(seed);
+        var last = RandomBudgets.LastDataMonth(s);
+        var result = s.Run(Nov, new[] { last, new YearMonth(2027, 6) }.Max());
+        var history = NeedHistory.From(result, Pot, Nov);
+        var need = new UnknownNeed(new WeeklyNeed(Cents(2_500)));
+        foreach (var month in RandomBudgets.NearMonths())
+            foreach (var cap in new long[] { 5_000, 200_000 })
+                Assert.Equal(ReferenceLargestTake(need, month, result, last, Cents(cap)),
+                    Spare.LargestTakeLeavingLaterMonths(need, month, Friday, history, last, Cents(cap)));
     }
 
     // ---- The rule done the slow way (the search this check replaced) ----

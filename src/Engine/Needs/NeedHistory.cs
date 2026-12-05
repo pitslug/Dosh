@@ -130,11 +130,26 @@ public sealed class NeedHistory
         }
     }
 
-    private Money CarryAt(int i) => _added is { } a ? a.CarryAt(i) : _carries[i];
+    /// <summary>How many month figures (a carry, an allocation or an Available) have been read from this history: the counted cost tests read it.</summary>
+    internal int Reads { get; private set; }
 
-    private Money AllocationAt(int i) => _added is { } a ? a.AllocationAt(i) : _allocations[i];
+    private Money CarryAt(int i)
+    {
+        Reads++;
+        return _added is { } a ? a.CarryAt(i) : _carries[i];
+    }
 
-    private Money AvailableAt(int i) => _added is { } a ? a.AvailableAt(i) : _availables![i];
+    private Money AllocationAt(int i)
+    {
+        Reads++;
+        return _added is { } a ? a.AllocationAt(i) : _allocations[i];
+    }
+
+    private Money AvailableAt(int i)
+    {
+        Reads++;
+        return _added is { } a ? a.AvailableAt(i) : _availables![i];
+    }
 
     /// <summary>
     /// The history of every category the run reports, in one pass over the run (a budget read builds them all, so it never
