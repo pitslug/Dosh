@@ -74,7 +74,7 @@ describe('a reconciled row in the account register', () => {
     // A November row (the fixtures' month is December): Save asks about its allocations first (SPEC 4.4); No sends the change alone.
     fireEvent.click(within(await moves()).getByRole('button', { name: 'No, only the category' }));
     await waitFor(() => expect(updates).toHaveLength(1));
-    expect(updates[0]?.[1]).toEqual({ categoryId: 'household' });
+    expect(updates[0]?.[1]).toEqual({ categoryId: 'household', moveAllocations: false });
     await waitFor(async () => expect((await grocer()).cells[3]?.textContent).toBe('Living: Household'));
     expect((await grocer()).querySelector('.st.r')).toBeTruthy();
   });
@@ -139,10 +139,29 @@ describe('a reconciled row in the account register', () => {
     fireEvent.change(await screen.findByRole('combobox', { name: /^Category, Bayside Aquatic Centre/ }), { target: { value: 'Living: Fuel' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(updates).toHaveLength(1));
-    expect(updates[0]?.[1]).toEqual({ categoryId: 'fuel' });
+    expect(updates[0]?.[1]).toEqual({ categoryId: 'fuel', moveAllocations: false });
     expect(screen.queryByRole('group', { name: 'Move the allocations too?' })).toBeNull();
     await waitFor(() => expect(document.getElementById('toast')?.textContent).toBe(
-      'Category changed. The row stays reconciled. November 2026 stays as it is: moving its allocations would change other figures there, such as what a card payment holds.'));
+      'Category changed. The row stays reconciled. November 2026\'s allocations were left where they were: moving them would change other figures there, such as what a card payment holds.'));
+  });
+
+  it('words the toast from what the write’s answer says it applied, never from the preview or the Yes', async () => {
+    // The preview offered November's move; between it and Yes the write's own plan left November out (another tab changed an
+    // allocation): its answer names no month moved, so the toast says nothing moved and gives the server's words for November.
+    const real = server.api;
+    const leftOut = { month: '2026-11', words: 'November 2026\'s allocations were left where they were: moving them would change other figures there, such as what a card payment holds.' };
+    server.api = new Proxy(real, { get: (t, k: string) => (k !== 'forBudget' ? (t as unknown as Record<string, unknown>)[k]
+      : (id: string) => new Proxy(real.forBudget(id), { get: (b, m: string) => (m === 'updateTransaction'
+        ? async (...args: Parameters<BudgetApi['updateTransaction']>) => ({ ...(await b.updateTransaction(...args)), allocationMoves: { months: [], leftOut: [leftOut] } })
+        : (b as unknown as Record<string, unknown>)[m]) })) }) as typeof real;
+    open();
+    clickTwice((await grocer()).cells[3] as HTMLElement);
+    await changeCategory();
+    fireEvent.change(await screen.findByRole('combobox', { name: /^Category, Harvest Lane Grocer/ }), { target: { value: 'Living: Household' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(within(await moves()).getByRole('button', { name: 'Yes, move them' }));
+    await waitFor(() => expect(document.getElementById('toast')?.textContent).toBe(`Category changed. The row stays reconciled. ${leftOut.words}`));
+    expect(document.getElementById('toast')?.textContent).not.toContain('moved');
   });
 
   it('opens on its Category from the keyboard too', async () => {

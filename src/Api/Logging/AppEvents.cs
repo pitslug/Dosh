@@ -129,4 +129,11 @@ public static partial class AppEvents
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Stored row could not be read and was left out {Type} {Id}")]
     public static partial void UnreadableStoredRow(ILogger logger, string type, Guid id);
+
+    /// <summary>
+    /// A category change touched a stored row the budget engine refuses, so no past month's allocation was proposed to move with
+    /// it (docs/SPEC.md 4.4): the number of whole transactions it changed and the exception's type name, nothing else.
+    /// </summary>
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Allocation moves not proposed: a stored row the budget engine refuses {Count} {ExceptionType}")]
+    public static partial void AllocationMovesNotProposed(ILogger logger, int count, string exceptionType);
 }

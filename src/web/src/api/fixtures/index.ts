@@ -1936,18 +1936,22 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           .sort((x, y) => Number(x.changeCents > 0) - Number(y.changeCents > 0) || x.name.localeCompare(y.name, 'en', { sensitivity: 'base' })),
       })),
       // CategoryChangeAllocations.LeftOutWords.
-      leftOut: leftOut.map((month) => ({ month, words: `${monthTitle(month)} stays as it is: moving its allocations would change other figures there, such as what a card payment holds.` })),
+      leftOut: leftOut.map((month) => ({ month, words: `${monthTitle(month)}'s allocations were left where they were: moving them would change other figures there, such as what a card payment holds.` })),
     });
     /**
-     * With moveAllocations (SPEC 4.4): runs the write, then moves past months' allocations by what it changed, writes the moves
-     * list and leaves them for recordRegister's one step. Without, the write alone.
+     * With moveAllocations (SPEC 4.4): runs the write, then, for true, moves past months' allocations by what it changed, writes the
+     * moves list and leaves them for recordRegister's one step; for true or false, answers what it applied (`allocationMoves`).
+     * Without it, the write alone.
      */
-    const withMoves = <T,>(move: boolean, work: () => T): T => {
-      if (!move) return work();
+    const withMoves = <T extends object,>(move: boolean | undefined, work: () => T): T => {
+      if (move === undefined) return work();
       const before = new Map<string, Image>(txns.map((t) => [t.id, clone(t)]));
-      const result = work();
-      const after = new Map<string, Image>(txns.map((t) => [t.id, clone(t)]));
-      const changes = pastPlanOf(before, after).moves.map((m) => ({ id: m.id, month: m.month, before: pastAllocIn(m.id, m.month), after: pastAllocIn(m.id, m.month) + m.change }));
+      const worked = work();
+      const plan = pastPlanOf(before, new Map<string, Image>(txns.map((t) => [t.id, clone(t)])));
+      // What this write applied, from its own plan (no months for No): the answer the client words its toast from.
+      const result = { ...worked, allocationMoves: movesView(move ? plan : { moves: [], leftOut: plan.leftOut }) };
+      if (!move) return result;
+      const changes = plan.moves.map((m) => ({ id: m.id, month: m.month, before: pastAllocIn(m.id, m.month), after: pastAllocIn(m.id, m.month) + m.change }));
       for (const c of changes) writePastAlloc(c.id, c.month, c.after);
       // The moves list names the one category on the other side in that month, when there is exactly one (AllocationLog).
       const at = fixtureNow().toISOString();
@@ -2283,7 +2287,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     const updateNow = (id: string, body: UpdateTransactionRequest): Transaction & { undoStepId: string | null; approvedNow: boolean | null } => {
         // As the server's PATCH answer: true when approveIfReady approved the row, false when it was sent and did not, null otherwise.
         let approvedNow: boolean | null = null;
-        const { result, undoStepId } = recordRegister(() => withMoves((body as EditTransactionRequest).moveAllocations === true, (): Transaction => {
+        const { result, undoStepId } = recordRegister(() => withMoves((body as EditTransactionRequest).moveAllocations, (): Transaction => {
         const t = findTx(id);
         // As TransactionWriter.UpdateAsync: unlock is read first, on its own, before any other field is looked at. A key
         // left undefined is not sent (JSON drops it), so it is dropped here too before anything reads the body.
@@ -2412,7 +2416,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         if (named.action === 'setCategory' && !toIncome && !named.categoryId) throw new ApiError(400, 'setCategory needs a categoryId, or isIncome: true for Unallocated.');
         if (body.moveAllocations === true && named.action !== 'setCategory') throw new ApiError(400, 'Only setCategory moves allocations with it.');
         const ids = named.filter ? matchingNow(named.filter, named.expectedCount ?? 0, named.fingerprint ?? '') : (named.ids ?? []);
-        const { result, undoStepId } = recordRegister(() => withMoves(body.moveAllocations === true, (): Omit<BulkResult, 'undoStepId'> => {
+        const { result, undoStepId } = recordRegister(() => withMoves(named.action === 'setCategory' ? body.moveAllocations : undefined, (): Omit<BulkResult, 'undoStepId'> => {
         let changed = 0, skippedReconciled = 0, skippedNoCategory = 0, unchanged = 0, skippedTransfers = 0, skippedSplits = 0, skippedStartingBalances = 0, skippedNoIncome = 0;
         const remove = new Set<string>();
         const deletedIds: string[] = [];

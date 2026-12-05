@@ -113,9 +113,22 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         var approvedNow = await ApplyUpdateAsync(id, patch);
         // A tick (state or cleared alone) never moves allocations (owner to confirm); it says when it left some where they were.
         if (patch.Fields.All(f => f is "state" or "cleared")) AllocationsStayed = await follow.WouldMoveAsync();
+        // No to the question: nothing moves; the answer still names the months the plan leaves out, from this write's own plan.
+        if (patch.Has("moveAllocations")) AllocationMoves = await AppliedNothingAsync();
         await SaveRecordedAsync();
         return approvedNow;
     }
+
+    /// <summary>
+    /// What a write that sent <c>moveAllocations</c> applied of past months' allocations (docs/SPEC.md 4.4), from the plan the write
+    /// itself used: the months moved (none for No) and the months left out. Null when the write sent no choice. The client words
+    /// its toast only from this, never from a preview.
+    /// </summary>
+    public AllocationMovesView? AllocationMoves { get; private set; }
+
+    /// <summary>The answer for No: the plan's left-out months, and no month moved.</summary>
+    private async Task<AllocationMovesView> AppliedNothingAsync() =>
+        await follow.DescribeAsync((await follow.PendingAsync()) with { Shifts = [] });
 
     /// <summary>
     /// Whether the last tick or bulk clear or unclear changed a past row's category (a loan payment given its payment category) in a
@@ -182,7 +195,10 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         var result = await budget.InAllocationTransactionAsync(async () =>
         {
             var applied = await apply();
-            await budget.MoveWithCategoryChangeAsync((await follow.PendingAsync()).Shifts);
+            var plan = await follow.PendingAsync();
+            await budget.MoveWithCategoryChangeAsync(plan.Shifts);
+            // What this write applied, from the plan it used: the answer says it, never the preview or the choice.
+            AllocationMoves = await follow.DescribeAsync(plan);
             await journal.RecordAsync(UndoKind.Register, withAllocations: true);
             if (save is null) await db.SaveChangesAsync();
             else await save();
@@ -366,12 +382,13 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
             if (input.Action != BulkAction.SetCategory) throw ApiProblem.BadInput(MoveAllocationsNeedsSetCategory);
             BulkApplied? moved = null;
             await SaveMovingAllocationsAsync(async () => moved = await ApplyBulkAsync(input), () => SaveBulkAsync(moved!));
-            return moved!.Result(journal.LastStepId);
+            return moved!.Result(journal.LastStepId) with { AllocationMoves = AllocationMoves };
         }
         var applied = await ApplyBulkAsync(input);
         var stayed = input.Action is BulkAction.Clear or BulkAction.Unclear && await follow.WouldMoveAsync();
+        var declined = input.MoveAllocations == false && input.Action == BulkAction.SetCategory ? await AppliedNothingAsync() : null;
         await SaveBulkAsync(applied, async () => await SaveRecordedAsync());
-        return applied.Result(journal.LastStepId) with { AllocationsStayed = stayed };
+        return applied.Result(journal.LastStepId) with { AllocationsStayed = stayed, AllocationMoves = declined };
     }
 
     /// <summary>

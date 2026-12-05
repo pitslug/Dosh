@@ -115,7 +115,7 @@ describe('Edit on a reconciled row', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await onlyTheCategoryInRow();
     await waitFor(() => expect(writes).toHaveLength(1));
-    expect(writes[0]?.args[1]).toEqual({ categoryId: 'household' });
+    expect(writes[0]?.args[1]).toEqual({ categoryId: 'household', moveAllocations: false });
     await waitFor(async () => expect((await grocer()).cells[3]?.textContent).toBe('Living: Household'));
     expect((await grocer()).querySelector('.st.r')).toBeTruthy();
   });
@@ -556,9 +556,9 @@ describe('what the toast says about past months\u2019 allocations', () => {
     const reconciledAsk = screen.queryByRole('alertdialog');
     if (reconciledAsk) fireEvent.click(within(reconciledAsk).getByRole('button', { name: 'Yes, change' }));
     await waitFor(() => expect(writes).toHaveLength(1));
-    expect(writes[0]?.args[0]).not.toHaveProperty('moveAllocations');
+    expect(writes[0]?.args[0]).toMatchObject({ moveAllocations: false });
     expect(screen.queryByRole('alertdialog', { name: 'Move the allocations too?' })).toBeNull();
-    await waitFor(() => expect(toast()).toBe('1 given the category. November 2026 stays as it is: moving its allocations would change other figures there, such as what a card payment holds.'));
+    await waitFor(() => expect(toast()).toBe('1 given the category. November 2026\'s allocations were left where they were: moving them would change other figures there, such as what a card payment holds.'));
   });
 
   it('says a tick that gave a past loan payment its payment category left its allocations where they were', async () => {

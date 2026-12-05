@@ -82,6 +82,12 @@ public sealed record BulkResult(int Changed, int SkippedReconciled, int SkippedN
     /// to confirm).
     /// </summary>
     public bool AllocationsStayed { get; init; }
+
+    /// <summary>
+    /// On the answer to a write that sent <c>moveAllocations</c>: what it applied of past months' allocations, from its own plan
+    /// (docs/SPEC.md 4.4): the months moved (none for No) and the months left out. Null on every other answer and in lists.
+    /// </summary>
+    public AllocationMovesView? AllocationMoves { get; init; }
 }
 
 public sealed record SplitView(Guid Id, Guid? CategoryId, string? CategoryName, long AmountCents, string Memo);
@@ -145,6 +151,12 @@ public sealed record TransactionView(
     /// stayed where they were (docs/SPEC.md 4.4; owner to confirm). False on every other answer and in lists.
     /// </summary>
     public bool AllocationsStayed { get; init; }
+
+    /// <summary>
+    /// On the answer to a write that sent <c>moveAllocations</c>: what it applied of past months' allocations, from its own plan
+    /// (docs/SPEC.md 4.4): the months moved (none for No) and the months left out. Null on every other answer and in lists.
+    /// </summary>
+    public AllocationMovesView? AllocationMoves { get; init; }
 
     /// <summary>
     /// Whether the row is counted in what is left to categorise (<see cref="TransactionRules.CountsToCategorise"/>): its

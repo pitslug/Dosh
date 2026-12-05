@@ -459,6 +459,11 @@ export interface TransactionBase {
    * never does, so they stayed where they were (SPEC 4.4; owner to confirm).
    */
   allocationsStayed?: boolean;
+  /**
+   * On the answer to a write that sent `moveAllocations`: what it applied of past months' allocations, from its own plan (SPEC 4.4):
+   * the months moved (none for No) and the months left out. Toasts are worded only from this, never from a preview.
+   */
+  allocationMoves?: AllocationMoves | null;
 }
 
 /** A row of an account's register: with its running total. */
@@ -539,7 +544,7 @@ export interface EditTransactionRequest {
 /**
  * What a category change would move of past months' allocations (SPEC 4.4, "Moving the allocations too"): the server's preview,
  * per past month whose moves the calculation proved change no figure, oldest first, each category's allocation change (below zero
- * taken from it, above zero given to it); and `leftOut`, each past month whose moves would change a figure, so stays as it is,
+ * taken from it, above zero given to it); and `leftOut`, each past month whose moves would change a figure, so whose allocations were left where they were,
  * with the server's words. No months: nothing moves, and nothing is asked.
  */
 export interface AllocationMoves {
@@ -583,6 +588,8 @@ export interface BulkResult {
   unchanged: number; skippedTransfers: number; skippedSplits: number; skippedStartingBalances: number; skippedNoIncome: number;
   /** Clear and unclear: as a tick's `allocationsStayed` (SPEC 4.4; owner to confirm). */
   allocationsStayed?: boolean;
+  /** setCategory that sent `moveAllocations`: what it applied, as on a PATCH's answer. */
+  allocationMoves?: AllocationMoves | null;
 }
 /** DELETE /transactions/{id} (SPEC 4.14). */
 export interface DeleteResult { undoStepId: Id | null }

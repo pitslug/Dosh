@@ -11,11 +11,11 @@ describe('the allocations question', () => {
       months: [{ month: '2026-11', changes: [
         { categoryId: 'g', name: 'Groceries', changeCents: -18420 }, { categoryId: 'e', name: 'Eating out', changeCents: 18420 },
       ] }],
-      leftOut: [{ month: '2026-10', words: 'October 2026 stays as it is: moving its allocations would change other figures there, such as what a card payment holds.' }],
+      leftOut: [{ month: '2026-10', words: 'October 2026\'s allocations were left where they were: moving them would change other figures there, such as what a card payment holds.' }],
     }} />);
     const bar = screen.getByRole('alertdialog', { name: 'Move the allocations too?' });
     expect(bar.textContent).toContain('November 2026: $184.20 from Groceries, $184.20 to Eating out.');
-    expect(bar.textContent).toContain('October 2026 stays as it is: moving its allocations would change other figures there, such as what a card payment holds.');
+    expect(bar.textContent).toContain('October 2026\'s allocations were left where they were: moving them would change other figures there, such as what a card payment holds.');
     expect(bar.textContent).toContain('Past months keep their figures.');
   });
 

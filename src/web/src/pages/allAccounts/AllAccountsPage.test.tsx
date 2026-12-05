@@ -624,7 +624,7 @@ describe('All accounts', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     // A November card row: the invented server leaves out any past month where card spending moves, so nothing is asked.
     await waitFor(() => expect(writes('updateTransaction')).toHaveLength(1));
-    expect(writes('updateTransaction')[0]?.args[1]).toEqual({ categoryId: 'groceries' });
+    expect(writes('updateTransaction')[0]?.args[1]).toEqual({ categoryId: 'groceries', moveAllocations: false });
     // A click on its Payee asks to unlock, as before.
     await waitFor(() => expect(screen.queryByRole('combobox', { name: /^Category, Bayside/ })).toBeNull());
     const payee = recRow().cells[3] as HTMLElement;
@@ -1053,7 +1053,7 @@ describe('All accounts, changing ticked rows to Unallocated', () => {
     fireEvent.click(within(ask).getByRole('button', { name: 'Yes, change' }));
     await onlyTheCategory();
     await waitFor(() => expect(writes('bulkTransactions')).toHaveLength(1));
-    expect(writes('bulkTransactions')[0]?.args[0]).toEqual({ action: 'setCategory', isIncome: true, filter: { accountId: 'everyday' }, expectedCount: total, fingerprint });
+    expect(writes('bulkTransactions')[0]?.args[0]).toEqual({ action: 'setCategory', isIncome: true, filter: { accountId: 'everyday' }, expectedCount: total, fingerprint, moveAllocations: false });
     await waitFor(() => expect(document.getElementById('toast')?.textContent).toMatch(/marked as income/));
   });
 

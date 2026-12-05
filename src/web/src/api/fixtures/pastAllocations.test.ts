@@ -60,7 +60,7 @@ describe('past months’ allocations in the fixtures', () => {
     const { home } = setup();
     const swim = (await home.getRegister('card', {})).transactions.find((x) => x.date === '2026-11-14');
     const preview = await home.previewTransactionMoves(must(swim).id, { categoryId: 'eating' });
-    expect(preview).toEqual({ months: [], leftOut: [{ month: '2026-11', words: 'November 2026 stays as it is: moving its allocations would change other figures there, such as what a card payment holds.' }] });
+    expect(preview).toEqual({ months: [], leftOut: [{ month: '2026-11', words: 'November 2026\'s allocations were left where they were: moving them would change other figures there, such as what a card payment holds.' }] });
     const r = await home.bulkTransactions({ ids: [must(swim).id], action: 'setCategory', categoryId: 'eating', moveAllocations: true });
     expect(r.changed).toBe(1);
     expect((await home.categoryMoves('2026-11', 'eating')).lines.filter((l) => l.kind === 'movedWithSpending')).toEqual([]);
@@ -70,7 +70,7 @@ describe('past months’ allocations in the fixtures', () => {
     const { home } = setup();
     const swim = (await home.getRegister('card', {})).transactions.find((x) => x.date === '2026-11-14');
     expect(await home.previewTransactionMoves(must(swim).id, { categoryId: 'fuel' })).toEqual({ months: [], leftOut: [
-      { month: '2026-11', words: 'November 2026 stays as it is: moving its allocations would change other figures there, such as what a card payment holds.' },
+      { month: '2026-11', words: 'November 2026\'s allocations were left where they were: moving them would change other figures there, such as what a card payment holds.' },
     ] });
   });
 
@@ -85,6 +85,19 @@ describe('past months’ allocations in the fixtures', () => {
     expect((await home.bulkTransactions({ ids: [must(two).id], action: 'clear' })).allocationsStayed).toBe(true);
     const plain = (await home.getRegister('everyday', {})).transactions.find((x) => x.date === '2026-12-04');
     expect((await home.updateTransaction(must(plain).id, { state: 'uncleared' })).allocationsStayed).toBe(false);
+  });
+
+  it('answers what each write applied: the months moved for Yes, none for No, nothing when no choice was sent', async () => {
+    const { home } = setup();
+    const t = await novemberGrocer(home);
+    const yes = await home.updateTransaction(t.id, { categoryId: 'eating', moveAllocations: true });
+    expect(yes.allocationMoves?.months.map((m) => m.month)).toEqual(['2026-11']);
+    const no = await home.updateTransaction(t.id, { categoryId: 'groceries', moveAllocations: false });
+    expect(no.allocationMoves).toEqual({ months: [], leftOut: [] });
+    const swim = (await home.getRegister('card', {})).transactions.find((x) => x.date === '2026-11-14');
+    const card = await home.bulkTransactions({ ids: [must(swim).id], action: 'setCategory', categoryId: 'fuel', moveAllocations: true });
+    expect(card.allocationMoves).toMatchObject({ months: [], leftOut: [{ month: '2026-11' }] });
+    expect((await home.updateTransaction(t.id, { categoryId: 'fuel' })).allocationMoves).toBeUndefined();
   });
 
   it('leaves the allocations alone without moveAllocations', async () => {

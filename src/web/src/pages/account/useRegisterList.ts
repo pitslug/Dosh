@@ -9,9 +9,6 @@ import type { MenuAction } from './RowMenu';
 import type { CategoryQuestion } from './SelectionBar';
 import { bulkTarget, categoryBody, UNALLOCATED_OPTION, type useRegisterActions } from './useRegisterActions';
 
-/** The server's words for the months a preview left out, for the end of the write's toast (SPEC 4.4). */
-export const leftOutNote = (moves: AllocationMoves) => moves.leftOut.map((l) => l.words).join(' ');
-
 /** What a change of category answers when its question was answered Keep (or closed unanswered): nothing was sent. */
 export const KEPT = 'kept';
 
@@ -67,7 +64,7 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
    * when the server's preview of the change moves something: `moves` is that preview, `send` the change with or without the moves,
    * `ids` the rows it names (it closes when one leaves the list), `resolve` answers the caller (`KEPT` on Cancel).
    */
-  const [moveAsk, setMoveAsk] = useState<{ ids: string[]; moves: AllocationMoves; send: (move: boolean, note: string) => Promise<unknown>; resolve: (r: unknown) => void } | null>(null);
+  const [moveAsk, setMoveAsk] = useState<{ ids: string[]; moves: AllocationMoves; send: (move: boolean | undefined) => Promise<unknown>; resolve: (r: unknown) => void } | null>(null);
   // A preview on its way: nothing else asks until it answers.
   const previewing = useRef(false);
   /**
@@ -147,7 +144,7 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
    * Unallocated, which reaches only rows on a cash account (`takesBulkIncome`): the count, and so whether it asks, is of those,
    * and the question says only cash rows take income.
    */
-  function changeCategoryOf(list: T[], label: string, send: (move: boolean, note: string) => Promise<unknown>, { asks, current, income = false, preview }:
+  function changeCategoryOf(list: T[], label: string, send: (move: boolean | undefined) => Promise<unknown>, { asks, current, income = false, preview }:
     { asks?: boolean; current?: string; income?: boolean; preview: () => Promise<AllocationMoves> }): Promise<unknown> {
     if (inertRef.current || askingNow()) return Promise.resolve(KEPT);
     if (current) select(current);
@@ -163,7 +160,7 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
    * preview (the change itself would be refused) shows the server's words and sends nothing. Resolves to the write's answer,
    * or `KEPT` when Cancel was the answer or the question closed unanswered.
    */
-  async function askMoves(ids: string[], preview: () => Promise<AllocationMoves>, send: (move: boolean, note: string) => Promise<unknown>, onRefused?: () => void): Promise<unknown> {
+  async function askMoves(ids: string[], preview: () => Promise<AllocationMoves>, send: (move: boolean | undefined) => Promise<unknown>, onRefused?: () => void): Promise<unknown> {
     if (inertRef.current || moveAsk || previewing.current) return KEPT;
     previewing.current = true;
     let moves: AllocationMoves;
@@ -176,8 +173,9 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
     } finally {
       previewing.current = false;
     }
-    // The months the server left out end the write's toast, whether or not anything else moves.
-    if (!moves.months.length) return send(false, leftOutNote(moves));
+    // Nothing to ask. A preview naming left-out months sends No (`moveAllocations: false`), so the write's answer names the months
+    // its own plan left out; one naming nothing sends no choice.
+    if (!moves.months.length) return send(moves.leftOut.length ? false : undefined);
     return new Promise((resolve) => setMoveAsk({ ids, moves, send, resolve }));
   }
   /**
@@ -186,14 +184,14 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
    * to it when the question closes.
    */
   function pickCategory(t: T, value: string, label: string) {
-    void changeCategoryOf([t], label, async (move, note) => actions.setCategory(t, value, label, move, note), {
+    void changeCategoryOf([t], label, async (move) => actions.setCategory(t, value, label, move), {
       asks: t.state === 'reconciled', current: t.id, preview: () => actions.api.previewTransactionMoves(t.id, categoryBody(value)),
     });
   }
   /** Change category on ticked rows, by the selection bar: a category id, or `UNALLOCATED_OPTION` for income. */
   function setCategoryOf(list: T[], categoryId: string, label: string) {
     const ids = list.map((t) => t.id);
-    return changeCategoryOf(list, label, (move, note) => actions.bulk(ids, 'setCategory', categoryId, [], move, note), {
+    return changeCategoryOf(list, label, (move) => actions.bulk(ids, 'setCategory', categoryId, [], move), {
       income: categoryId === UNALLOCATED_OPTION, preview: () => actions.api.previewBulkMoves({ ids, action: 'setCategory', ...bulkTarget(categoryId) }),
     });
   }
@@ -203,7 +201,7 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
     if (!ask || inertRef.current) return;
     setMoveAsk(null);
     setBackToRow((n) => n + 1);
-    void ask.send(move, leftOutNote(ask.moves)).then(ask.resolve, () => ask.resolve(undefined));
+    void ask.send(move).then(ask.resolve, () => ask.resolve(undefined));
   }
   /** Closes the allocations question unanswered (Cancel, or its rows gone): nothing is sent. */
   function closeMoves(focusBack: boolean) {

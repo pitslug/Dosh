@@ -1,5 +1,5 @@
 import { api, errorText } from '../../api';
-import type { Account, Id } from '../../api/types';
+import type { Account, AllocationMoves, Id } from '../../api/types';
 import type { BulkAction, BulkFilter, BulkResult, BulkTarget, TransactionBase } from '../../api/types';
 import { MOVE_ALLOCATIONS_TEXT, UNDO_TEXT } from '../../labels';
 import { tickCheck } from '../../register/logic';
@@ -41,6 +41,13 @@ const BULK_STEP: Record<BulkAction, (n: number) => string> = {
 
 /** A bulk clear's words when it left a past loan payment's allocations where they were (SPEC 4.4; owner to confirm). */
 const stayed = (r: BulkResult) => (r.allocationsStayed ? (r.changed === 1 ? MOVE_ALLOCATIONS_TEXT.stayedOne : MOVE_ALLOCATIONS_TEXT.stayedMany) : '');
+/**
+ * What a write's answer says it applied of past months' allocations (SPEC 4.4), in words: "moved" only when its `months` is not
+ * empty, then its left-out months' words. Only ever from the write's answer, never the preview or the person's choice.
+ */
+export const appliedWords = (applied: AllocationMoves | null | undefined, moved: string): string[] =>
+  !applied ? [] : [applied.months.length ? moved : '', ...applied.leftOut.map((l) => l.words)];
+
 /**
  * A toast's words with more sentences after them (the allocations moved or stayed, the months the server left out): the first
  * ends in a full stop when more follow; with nothing more it is left exactly as it was.
@@ -116,11 +123,11 @@ export function useRegisterActions(
      * A bulk action on ticked rows. `rows` are the rows on screen the ids name: when a delete deleted just one of them (the
      * rest reconciled or gone), its step names that row as a single delete does, from the ids the server says it deleted.
      */
-    bulk(ids: string[], action: BulkAction, categoryId?: string, rows: TransactionBase[] = [], moveAllocations = false, note = '') {
+    bulk(ids: string[], action: BulkAction, categoryId?: string, rows: TransactionBase[] = [], moveAllocations?: boolean) {
       // A change of category names a category, or Unallocated as income (SPEC 4.4); with the person's Yes, its allocations move too.
       const income = categoryId === UNALLOCATED_OPTION;
-      return run(() => b.bulkTransactions({ ids, action, ...(categoryId ? bulkTarget(categoryId) : {}), ...(moveAllocations && { moveAllocations: true }) }),
-        (r) => withWords(bulkMessage(action, r, income), moveAllocations ? MOVE_ALLOCATIONS_TEXT.movedMany : '', stayed(r), note), undefined,
+      return run(() => b.bulkTransactions({ ids, action, ...(categoryId ? bulkTarget(categoryId) : {}), ...(moveAllocations !== undefined && { moveAllocations }) }),
+        (r) => withWords(bulkMessage(action, r, income), ...appliedWords(r.allocationMoves, MOVE_ALLOCATIONS_TEXT.movedMany), stayed(r)), undefined,
         stepNamed((r) => {
           const only = action === 'delete' && r.deletedIds.length === 1 ? rows.find((t) => t.id === r.deletedIds[0]) : undefined;
           return only ? UNDO_TEXT.deleted(about(only)) : income ? UNDO_TEXT.bulkIncome(r.changed) : BULK_STEP[action](r.changed);
@@ -130,15 +137,15 @@ export function useRegisterActions(
      * setCategory on every row the list's filter matches (SPEC 4.4), sent with the count and the fingerprint of the read the
      * person was shown. Any refusal (a changed list above all) shows the server's words and reads the list and its count again.
      */
-    bulkMatching(filter: BulkFilter, shown: { count: number; fingerprint: string }, categoryId: string, moveAllocations = false, note = '') {
+    bulkMatching(filter: BulkFilter, shown: { count: number; fingerprint: string }, categoryId: string, moveAllocations?: boolean) {
       const income = categoryId === UNALLOCATED_OPTION;
-      const body = { ...matchingBody(filter, shown, categoryId), ...(moveAllocations && { moveAllocations: true }) };
-      return run(() => b.bulkTransactions(body), (r) => withWords(bulkMessage('setCategory', r, income), moveAllocations ? MOVE_ALLOCATIONS_TEXT.movedMany : '', note),
+      const body = { ...matchingBody(filter, shown, categoryId), ...(moveAllocations !== undefined && { moveAllocations }) };
+      return run(() => b.bulkTransactions(body), (r) => withWords(bulkMessage('setCategory', r, income), ...appliedWords(r.allocationMoves, MOVE_ALLOCATIONS_TEXT.movedMany)),
         (text) => { toast(text); void invalidate(budgetId); }, stepNamed((r) => (income ? UNDO_TEXT.bulkIncome : UNDO_TEXT.bulkCategory)(r.changed)));
     },
-    setCategory(t: TransactionBase, value: string, label: string, moveAllocations = false, note = '') {
-      void run(() => b.updateTransaction(t.id, { ...categoryBody(value), ...(moveAllocations && { moveAllocations: true }) }),
-        () => withWords(`${t.payeeName ?? 'It'} is now ${label}`, moveAllocations ? MOVE_ALLOCATIONS_TEXT.movedOne : '', note), undefined,
+    setCategory(t: TransactionBase, value: string, label: string, moveAllocations?: boolean) {
+      void run(() => b.updateTransaction(t.id, { ...categoryBody(value), ...(moveAllocations !== undefined && { moveAllocations }) }),
+        (r) => withWords(`${t.payeeName ?? 'It'} is now ${label}`, ...appliedWords(r.allocationMoves, MOVE_ALLOCATIONS_TEXT.movedOne)), undefined,
         stepNamed(() => (value === UNALLOCATED_OPTION ? UNDO_TEXT.markedIncome : UNDO_TEXT.gaveCategory)(about(t))));
     },
     run,

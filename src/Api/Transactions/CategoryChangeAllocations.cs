@@ -18,7 +18,7 @@ namespace Budgeting.Api.Transactions;
 /// the change tracker holds is compared as the database has it with how the save would leave it, so the write's preview and the
 /// write itself, which run the same code, agree. Changes nothing.
 /// </summary>
-public sealed class CategoryChangeAllocations(AppDbContext db, BudgetSnapshotLoader loader, TimeProvider clock)
+public sealed class CategoryChangeAllocations(AppDbContext db, BudgetSnapshotLoader loader, TimeProvider clock, ILoggerFactory loggers)
 {
     /// <summary>Tags the queries the proposal makes (accounts, categories, a tracked row's lines), so a test can count them.</summary>
     public const string ProposalTag = "category change: propose allocation moves";
@@ -77,10 +77,12 @@ public sealed class CategoryChangeAllocations(AppDbContext db, BudgetSnapshotLoa
             proposal = E.CategoryChangeMoves.Propose(accounts,
                 categories.Select(c => new E.Category(c.Id, BudgetSnapshot.KindOf(c.Kind), !withItems.Contains(c.Id))).ToList(), changes, thisMonth);
         }
-        catch (ArgumentException)
+        catch (ArgumentException e) when (e.GetType() == typeof(ArgumentException))
         {
             // A stored row the engine refuses (old data no write path makes, such as card spending on a payment category) moves
-            // nothing: the write that touches it goes ahead as without, and its own rules judge the row.
+            // nothing: the write that touches it goes ahead as without, and its own rules judge the row. Only the engine's own
+            // refusal is caught (never a subclass, such as a null argument); the warning carries a count and the type only.
+            Logging.AppEvents.AllocationMovesNotProposed(loggers.CreateLogger(Logging.AppEvents.BudgetCategory), changes.Count, e.GetType().Name);
             return null;
         }
         return (proposal, tracked.Concat(untrackedLines.Select(t => t.Id)).ToHashSet());
@@ -91,7 +93,7 @@ public sealed class CategoryChangeAllocations(AppDbContext db, BudgetSnapshotLoa
     /// which happens where card spending meets an overspent category.
     /// </summary>
     public static string LeftOutWords(YearMonth month) =>
-        $"{MonthTitle(month)} stays as it is: moving its allocations would change other figures there, such as what a card payment holds.";
+        $"{MonthTitle(month)}'s allocations were left where they were: moving them would change other figures there, such as what a card payment holds.";
 
     private static string MonthTitle(YearMonth month) =>
         new DateTime(month.Year, month.Month, 1).ToString("MMMM yyyy", CultureInfo.InvariantCulture);
@@ -160,7 +162,7 @@ public sealed class CategoryChangeAllocations(AppDbContext db, BudgetSnapshotLoa
 /// <summary>
 /// The preview of a category change's allocations (docs/SPEC.md 4.4, "Moving the allocations too"): each past month whose moves
 /// the write would make, oldest first, with each category's allocation change (taken out below zero first, then given); and
-/// <see cref="LeftOut"/>, each past month whose moves would change a figure, so stays as it is, with fixed words. No months:
+/// <see cref="LeftOut"/>, each past month whose moves would change a figure, so whose allocations were left where they were, with fixed words. No months:
 /// nothing would move, and the client asks nothing.
 /// </summary>
 public sealed record AllocationMovesView(IReadOnlyList<MovedMonthView> Months)

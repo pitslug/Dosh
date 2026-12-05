@@ -206,7 +206,7 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
       // Then, when the change reaches past months, the allocations question, from the server's preview of the same body.
       const filter = bulkFilter(query), shown = { count: c.count, fingerprint: everything.fingerprint };
       const done = await reg.askMoves(rows.map((t) => t.id), () => actions.api.previewBulkMoves(matchingBody(filter, shown, c.categoryId)),
-        (move, note) => actions.bulkMatching(filter, shown, c.categoryId, move, note), () => void actions.refresh());
+        (move) => actions.bulkMatching(filter, shown, c.categoryId, move), () => void actions.refresh());
       if (done && done !== KEPT) { setEverything(null); clearPicks(); }
     } finally {
       sending.current = false;

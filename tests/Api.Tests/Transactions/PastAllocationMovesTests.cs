@@ -9,6 +9,7 @@ using Budgeting.Api.Tests.Undo;
 using Budgeting.Api.Transactions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Budgeting.Api.Tests.Transactions;
 
@@ -243,7 +244,7 @@ public class PastAllocationMovesTests
 
         Assert.Empty(preview.GetProperty("months").EnumerateArray());
         var left = Assert.Single(preview.GetProperty("leftOut").EnumerateArray());
-        Assert.Equal(("2026-10", "October 2026 stays as it is: moving its allocations would change other figures there, such as what a card payment holds."),
+        Assert.Equal(("2026-10", "October 2026's allocations were left where they were: moving them would change other figures there, such as what a card payment holds."),
             (left.Str("month"), left.Str("words")));
         Assert.Equal((0, 5_000), (await AllocatedAsync(app, 202610, h.Groceries), await AllocatedAsync(app, 202610, h.Dining)));
         Assert.NotEqual(before, await FiguresAsync(app, "2026-09", "2026-10", "2026-11"));
@@ -265,6 +266,87 @@ public class PastAllocationMovesTests
 
         Assert.Equal((22_000, 18_000), (await AllocatedAsync(app, 202610, h.Groceries), await AllocatedAsync(app, 202610, h.Dining)));
         Assert.Equal(before, await FiguresAsync(app, "2026-09", "2026-10", "2026-11", "2026-12"));
+    }
+
+    // ---- What the write applied ----
+
+    [Fact]
+    public async Task The_answer_says_what_the_write_moved_not_what_the_preview_offered()
+    {
+        // October: Groceries holds 300.00 and the card's 80.00 is in it, so the preview offers to move it. Before Yes, another tab
+        // empties Groceries for September and October: the card spending now overspends it, the write's own plan leaves October
+        // out, and its answer says so and moves nothing.
+        using var app = new UndoApp();
+        var h = await HouseholdAsync(app);
+        var card = await app.Api.CreateAccount("Visa", group: "credit", openingCents: 0, asAt: "2026-09-01");
+        var row = (await app.Api.CreateTransaction(new { accountId = card, date = "2026-10-15", amountCents = -8_000, categoryId = h.Groceries, cleared = true })).Id();
+        var preview = await app.Api.Ok(app.Api.Post($"/api/transactions/{row}/allocation-moves", new { categoryId = h.Dining }));
+        Assert.Equal("2026-10", Assert.Single(preview.GetProperty("months").EnumerateArray()).Str("month"));
+        await Put(app, "2026-09", h.Groceries, 0);
+        await Put(app, "2026-10", h.Groceries, 0);
+
+        var answer = await app.Api.Ok(app.Api.Patch($"/api/transactions/{row}", new { categoryId = h.Dining, moveAllocations = true }));
+
+        var moves = answer.GetProperty("allocationMoves");
+        Assert.Empty(moves.GetProperty("months").EnumerateArray());
+        Assert.Equal("2026-10", Assert.Single(moves.GetProperty("leftOut").EnumerateArray()).Str("month"));
+        Assert.Equal((0, 5_000), (await AllocatedAsync(app, 202610, h.Groceries), await AllocatedAsync(app, 202610, h.Dining)));
+    }
+
+    [Fact]
+    public async Task The_answer_lists_the_moves_made_and_says_nothing_when_no_choice_was_sent()
+    {
+        using var app = new UndoApp();
+        var h = await HouseholdAsync(app);
+        var september = await Spend(app, h.Cash, "2026-09-20", 2_000, h.Groceries);
+        var october = await Spend(app, h.Cash, "2026-10-15", 8_000, h.Groceries);
+
+        var moved = await app.Api.Ok(app.Api.Post("/api/transactions/bulk", new { ids = new[] { september, october }, action = "setCategory", categoryId = h.Dining, moveAllocations = true }));
+        var declined = await app.Api.Ok(app.Api.Patch($"/api/transactions/{september}", new { categoryId = h.Groceries, moveAllocations = false }));
+        var plain = await app.Api.Ok(app.Api.Patch($"/api/transactions/{october}", new { memo = "no choice sent" }));
+
+        Assert.Equal(["2026-09", "2026-10"], moved.GetProperty("allocationMoves").GetProperty("months").EnumerateArray().Select(m => m.Str("month")));
+        // No: nothing applied, so no months, whatever the plan would have moved.
+        Assert.Empty(declined.GetProperty("allocationMoves").GetProperty("months").EnumerateArray());
+        Assert.Equal(JsonValueKind.Null, plain.GetProperty("allocationMoves").ValueKind);
+    }
+
+    [Fact]
+    public async Task A_stored_row_the_engine_refuses_proposes_nothing_the_write_is_saved_and_a_warning_names_only_counts_and_the_type()
+    {
+        using var app = new UndoApp();
+        var h = await HouseholdAsync(app);
+        var card = await app.Api.CreateAccount("Visa", group: "credit", openingCents: 0, asAt: "2026-09-01");
+        var payment = (await app.Api.Account(card)).GetProperty("paymentCategoryId").GetGuid();
+        // Card spending on a payment category, which no write path accepts: stored directly, as old data might be.
+        var broken = Guid.NewGuid();
+        await app.WithDbAsync(async db =>
+        {
+            db.Add(new Transaction { Id = broken, AccountId = card, Date = new DateOnly(2026, 10, 6), AmountCents = -200, CategoryId = payment, CreatedAt = DateTimeOffset.UtcNow });
+            await db.SaveChangesAsync();
+        });
+
+        var answer = await app.Api.Ok(app.Api.Patch($"/api/transactions/{broken}", new { categoryId = h.Dining, moveAllocations = true }));
+
+        Assert.Equal(h.Dining, await CategoryOfAsync(app, broken));
+        Assert.Empty(answer.GetProperty("allocationMoves").GetProperty("months").EnumerateArray());
+
+        // The same change, judged in a scope of its own with a captured log: nothing proposed, one warning of counts and a type name.
+        var logs = new Budgeting.Api.Tests.Auth.LogCapture();
+        using var factory = Microsoft.Extensions.Logging.LoggerFactory.Create(b => b.AddProvider(logs));
+        await using var scope = app.Services.CreateAsyncScope();
+        scope.ServiceProvider.GetRequiredService<CurrentBudget>().Set(TestHost.DefaultBudgetId);
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var follow = new CategoryChangeAllocations(db, scope.ServiceProvider.GetRequiredService<BudgetSnapshotLoader>(), app.Clock, factory);
+        var stored = await db.Set<Transaction>().SingleAsync(t => t.Id == broken);
+        // As the row stood before the write (on the payment category), and as the write would leave it.
+        db.Entry(stored).Property(t => t.CategoryId).OriginalValue = payment;
+        stored.CategoryId = h.Groceries;
+
+        Assert.Empty((await follow.PendingAsync()).Shifts);
+        var line = Assert.Single(logs.Lines, l => l.StartsWith("Warning ", StringComparison.Ordinal));
+        Assert.Contains(nameof(ArgumentException), line, StringComparison.Ordinal);
+        Assert.DoesNotContain(broken.ToString(), line, StringComparison.Ordinal);
     }
 
     // ---- Cost ----

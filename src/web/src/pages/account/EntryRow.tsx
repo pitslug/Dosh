@@ -18,8 +18,7 @@ import { categoryNames, categorySections, matchesQuery, payeeSections, type List
 import { keys as queryKeys } from '../../queries';
 import { categoryOnly, isWholeTransfer, type EntryField, type EntryFocus } from '../../register/logic';
 import { MOVE_ALLOCATIONS_TEXT, UNDO_TEXT } from '../../labels';
-import { leftOutNote } from './useRegisterList';
-import { withWords } from './useRegisterActions';
+import { appliedWords, withWords } from './useRegisterActions';
 import { DateBox } from './DateBox';
 import { EntryCombo } from './EntryCombo';
 import { SplitLines, type LineField } from './SplitLines';
@@ -388,7 +387,8 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
         setMoveAsk({ moves, body: edited });
         return;
       }
-      return sendEdit(edited, false, leftOutNote(moves));
+      // Nothing to ask. A preview that names left-out months sends No, so the answer names them; one that names nothing sends no choice.
+      return sendEdit(edited, moves.leftOut.length ? false : undefined);
     }
     const saved = await actions.run(() => actions.api.createTransaction(createBody(accountId, entry)), () => 'Saved', refused,
       actions.stepNamed((t) => UNDO_TEXT.added(actions.about(t))));
@@ -398,12 +398,13 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
   saveRef.current = save;
 
   /** Sends the edit, with the allocations when `move` is the person's Yes (SPEC 4.4). */
-  async function sendEdit(edited: EditTransactionRequest, move: boolean, note = '') {
+  /** Sends the edit with the person's answer (`moveAllocations`), and words its toast from what the answer says it applied. */
+  async function sendEdit(edited: EditTransactionRequest, move: boolean | undefined) {
     if (!transaction) return;
     saving.current = true;
     const approved = (t: TransactionBase) => t.approvedNow === true;
-    const saved = await actions.run(() => actions.api.updateTransaction(transaction.id, { ...edited, ...(move && { moveAllocations: true }) }),
-      (t) => withWords(locked ? 'Category changed. The row stays reconciled.' : approved(t) ? 'Saved and approved' : 'Saved', move ? MOVE_ALLOCATIONS_TEXT.movedOne : '', note),
+    const saved = await actions.run(() => actions.api.updateTransaction(transaction.id, { ...edited, ...(move !== undefined && { moveAllocations: move }) }),
+      (t) => withWords(locked ? 'Category changed. The row stays reconciled.' : approved(t) ? 'Saved and approved' : 'Saved', ...appliedWords(t.allocationMoves, MOVE_ALLOCATIONS_TEXT.movedOne)),
       (text) => setProblem({ text }),
       actions.stepNamed((t) => (approved(t) ? UNDO_TEXT.changedAndApproved : UNDO_TEXT.changed)(actions.about(t))));
     saving.current = false;
@@ -414,7 +415,7 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
     const ask = moveAsk;
     if (!ask || saving.current || inert) return;
     setMoveAsk(null);
-    void sendEdit(ask.body, move, leftOutNote(ask.moves));
+    void sendEdit(ask.body, move);
   }
   // A key still held from Save (a repeating Enter or Space) never presses Yes or No.
   const heldKey = (e: KeyboardEvent) => { if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault(); };

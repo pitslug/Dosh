@@ -361,6 +361,27 @@ public class CategoryChangeMovesTests
     }
 
     [Fact]
+    public void One_budget_prepared_once_gives_the_whole_answer_on_every_preparation_from_it()
+    {
+        // Two preparations from one instance, each adding to the same month and category as the base: a preparation that wrote
+        // into the base's sums (a shallow copy) would carry the first one's entries into the second.
+        var s = Cast().Income(Cash, new DateOnly(2026, 10, 1), 1000).Allocate(Oct, Groceries, 100);
+        s.Entries.Add(new LedgerEntry(new DateOnly(2026, 10, 5), Cash, D(-40), Groceries));
+        s.Entries.Add(new LedgerEntry(new DateOnly(2026, 10, 6), CardA, D(-30), Groceries));
+        var baseInputs = s.Inputs();
+        var first = new List<LedgerEntry> { new(new DateOnly(2026, 10, 9), Cash, D(-20), Groceries), new(new DateOnly(2026, 10, 9), CardA, D(-15), Groceries) };
+        var second = new List<LedgerEntry> { new(new DateOnly(2026, 10, 12), Cash, D(-5), Dining) };
+        var partial = new BudgetCalculator.Partial(baseInputs, first.Concat(second));
+
+        foreach (var added in new[] { first, second, first })
+        {
+            var once = partial.With(added, []);
+            var whole = BudgetCalculator.Prepare(baseInputs with { Entries = baseInputs.Entries.Concat(added).ToList() });
+            Assert.Equal(whole.Calculate(Oct, Dec).Months.Select(Whole), once.Calculate(Oct, Dec).Months.Select(Whole));
+        }
+    }
+
+    [Fact]
     public void A_transaction_left_as_it_was_moves_nothing()
     {
         var s = Cast();
