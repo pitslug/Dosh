@@ -112,6 +112,11 @@ public class DatabaseSnapshotPostgresTests
         public override DateTimeOffset GetUtcNow() => new(Interlocked.Add(ref _ticks, TimeSpan.TicksPerMinute), TimeSpan.Zero);
     }
 
+    private sealed class FixedClock(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
+
     /// <summary>The app's start-up database step, set up as the app sets it up, with the given setting, clock and log.</summary>
     private static async Task StartAsync(SnapshotDatabase database, TimeProvider clock, RecordingLogs logs, string? setting = null, bool failingMigration = false, bool pooled = false)
     {
@@ -137,8 +142,11 @@ public class DatabaseSnapshotPostgresTests
         return db.Database.GetMigrations().ToList();
     }
 
+    private static string Good(int applied, string last) =>
+        DatabaseSnapshot.NoteText(new SnapshotNote(SnapshotState.Good, applied, last, "0.0.1-earlier"));
+
     [PostgresFact]
-    public async Task Start_up_with_a_migration_pending_leaves_a_snapshot_at_the_earlier_migration_and_the_database_fully_migrated()
+    public async Task Start_up_with_a_migration_pending_leaves_a_copy_at_the_earlier_migration_marked_good_once_it_succeeds()
     {
         var all = AllMigrations();
         await using var database = new SnapshotDatabase();
@@ -156,9 +164,9 @@ public class DatabaseSnapshotPostgresTests
         Assert.Equal(Budgeting.Api.About.AppVersion.Current, taken["Version"]);
         Assert.Equal(all[^2], taken["LastMigration"]);
 
-        // The note on the snapshot reads back: the running version and what was applied when it was taken.
+        // Noted pending when taken, then good once this start's database set-up succeeded; the note reads back.
         var note = DatabaseSnapshot.ReadNote(await database.CommentOfAsync(snapshot));
-        Assert.Equal(new SnapshotNote(Budgeting.Api.About.AppVersion.Current, all.Count - 1, all[^2]), note);
+        Assert.Equal(new SnapshotNote(SnapshotState.Good, all.Count - 1, all[^2], Budgeting.Api.About.AppVersion.Current), note);
     }
 
     [PostgresFact]
@@ -178,16 +186,20 @@ public class DatabaseSnapshotPostgresTests
     }
 
     [PostgresFact]
-    public async Task A_successful_start_keeps_its_own_snapshot_and_the_newest_other_and_drops_the_rest_by_their_notes()
+    public async Task A_successful_start_keeps_the_two_good_copies_with_the_most_applied_and_never_an_unknown_one()
     {
         var all = AllMigrations();
         await using var database = new SnapshotDatabase();
         await database.MigrateToAsync(all[^2]);
-        foreach (var suffix in (string[])["_snap_20200101000000", "_snap_20210101000000", "_snap_20220101000000"])
-            await database.CreateAsync(database.Name + suffix);
-        // An earlier version's snapshot with a note, and two with none (unknown): none names the running version.
-        await database.CommentAsync(database.Name + "_snap_20210101000000", DatabaseSnapshot.NoteText(new SnapshotNote("0.0.1-earlier", 1, all[0])));
-        // Not snapshots of this database: kept whatever happens.
+        string[] good = ["_snap_20200101000000", "_snap_20210101000000", "_snap_20220101000000"];
+        for (var i = 0; i < good.Length; i++)
+        {
+            await database.CreateAsync(database.Name + good[i]);
+            await database.CommentAsync(database.Name + good[i], Good(i + 1, all[i]));
+        }
+        // A copy with no note (unknown): never dropped.
+        await database.CreateAsync(database.Name + "_snap_20190101000000");
+        // Not copies of this database: kept whatever happens.
         string[] decoys = ["_snap_2020010100000", "Xsnap_20200101000000", "_snap_20200101000000x"];
         foreach (var suffix in decoys) await database.CreateAsync(database.Name + suffix);
         var logs = new RecordingLogs();
@@ -195,39 +207,65 @@ public class DatabaseSnapshotPostgresTests
         await StartAsync(database, new MinuteClock(Start), logs);
 
         var snapshots = await database.SnapshotsAsync();
-        Assert.Equal(2, snapshots.Count);
-        Assert.Equal(database.Name + "_snap_20220101000000", snapshots[0]);
-        Assert.StartsWith(database.Name + "_snap_2026", snapshots[1], StringComparison.Ordinal);
+        Assert.Equal(3, snapshots.Count);
+        Assert.Equal(database.Name + "_snap_20190101000000", snapshots[0]);
+        Assert.Equal(database.Name + "_snap_20220101000000", snapshots[1]);
+        Assert.StartsWith(database.Name + "_snap_2026", snapshots[2], StringComparison.Ordinal);
         var ours = await database.OursAsync();
         Assert.Contains(database.Name, ours);
         foreach (var suffix in decoys) Assert.Contains(database.Name + suffix, ours);
         Assert.Equal(2, Assert.Single(logs.Where("Older database snapshots dropped"))["Count"]);
+        Assert.Equal(1, Assert.Single(logs.Where("Database snapshots with no readable note"))["Count"]);
     }
 
     [PostgresFact]
-    public async Task A_migration_that_keeps_failing_leaves_the_pre_upgrade_snapshot_in_place_across_restarts_and_no_pile()
+    public async Task A_failing_upgrade_reuses_its_pending_copy_on_every_restart_and_settles_it_good_on_success()
     {
         var all = AllMigrations();
         await using var database = new SnapshotDatabase();
         await database.MigrateToAsync(all[^2]);
         var clock = new MinuteClock(Start);
 
-        // First start: the last real migration commits, then the test-only one fails. Something committed, so the snapshot
-        // taken before it (the database as it was before the upgrade) stays.
+        // First start: the last real migration commits, then the test-only one fails. The copy stays, noted pending.
         await Assert.ThrowsAnyAsync<Exception>(() => StartAsync(database, clock, new RecordingLogs(), failingMigration: true));
         var first = Assert.Single(await database.SnapshotsAsync());
         Assert.Equal(all.Take(all.Count - 1), await database.AppliedAsync(first));
+        Assert.Equal(SnapshotState.Pending, DatabaseSnapshot.ReadNote(await database.CommentOfAsync(first))?.State);
         Assert.Equal(all, await database.AppliedAsync());
 
-        // Two restarts on the same failing upgrade: each takes a snapshot, commits nothing and drops its own.
+        // Two restarts on the same failing upgrade: each reuses the pending copy and takes no new one.
         for (var restart = 0; restart < 2; restart++)
         {
             var logs = new RecordingLogs();
             await Assert.ThrowsAnyAsync<Exception>(() => StartAsync(database, clock, logs, failingMigration: true));
-            Assert.Single(logs.Where("Database snapshot taken before migrating"));
+            Assert.Empty(logs.Where("Database snapshot taken before migrating"));
+            Assert.Equal(first, Assert.Single(logs.Where("Database snapshot reused before migrating"))["Snapshot"]);
             Assert.Equal([first], await database.SnapshotsAsync());
+            Assert.Equal(SnapshotState.Pending, DatabaseSnapshot.ReadNote(await database.CommentOfAsync(first))?.State);
         }
-        Assert.Equal(all, await database.AppliedAsync());
+
+        // The fixed image (here: the real migrations, nothing pending) starts cleanly: the copy becomes good, nothing new.
+        await StartAsync(database, clock, new RecordingLogs());
+        Assert.Equal([first], await database.SnapshotsAsync());
+        var settled = DatabaseSnapshot.ReadNote(await database.CommentOfAsync(first));
+        Assert.Equal(SnapshotState.Good, settled?.State);
+        Assert.Equal(all.Count - 1, settled?.Applied);
+    }
+
+    [PostgresFact]
+    public async Task A_clock_set_back_onto_an_existing_copy_name_takes_the_next_second()
+    {
+        var all = AllMigrations();
+        await using var database = new SnapshotDatabase();
+        await database.MigrateToAsync(all[^2]);
+        var clock = new FixedClock(Start);
+        var taken = DatabaseSnapshot.NameFor(database.Name, Start);
+        await database.CreateAsync(taken);
+        await database.CommentAsync(taken, Good(1, all[0]));
+
+        await StartAsync(database, clock, new RecordingLogs());
+
+        Assert.Equal([taken, DatabaseSnapshot.NameFor(database.Name, Start.AddSeconds(1))], await database.SnapshotsAsync());
     }
 
     [PostgresFact]

@@ -209,16 +209,9 @@ public static class DatabaseSetup
         var pending = (await db.Database.GetPendingMigrationsAsync()).Count();
         var snapshots = new DatabaseSnapshot(db, logger, services.GetService<TimeProvider>() ?? TimeProvider.System);
         var taken = await snapshots.BeforeMigrateAsync(snapshotOn, applied, pending);
-        try
-        {
-            await db.Database.MigrateAsync();
-        }
-        catch (Exception) when (taken is not null)
-        {
-            await snapshots.AfterFailedMigrateAsync(taken, applied);
-            throw;
-        }
-        if (taken is not null) await snapshots.PruneAsync(taken);
+        // A failure leaves the copy noted pending: the next start reuses it rather than taking another.
+        await db.Database.MigrateAsync();
+        await snapshots.SettleAsync();
 
         var said = taken ?? (DatabaseSnapshot.ShouldTake(pending, applied.Count) ? DatabaseSnapshot.SwitchedOff : DatabaseSnapshot.NoneTaken);
         return new DatabaseReady(description, pending, (await db.Database.GetAppliedMigrationsAsync()).LastOrDefault(), said);

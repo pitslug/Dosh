@@ -80,13 +80,13 @@ Create a file containing two lines, a username and a new password, somewhere onl
 
 ## Snapshots before an update
 
-When a new version has migrations to apply to a database that already has some, the app first copies the whole database inside the same Postgres server, as a database named `dosh_snap_<UTC date and time>` (for example `dosh_snap_20261206010203`), and only then migrates. Each copy carries a comment naming the version that took it and the migrations applied then. After a successful update the app keeps up to three: the copy it just took, the copy from just before this version's first attempt (the database as the previous image left it), and the newest other; older ones are dropped. A fresh install and a start with nothing to migrate take none. The start-up line that begins `Database ready` names the copy (`Snapshot=...`), and a line `Database snapshot taken before migrating` says so too.
+When a new version has migrations to apply to a database that already has some, the app first copies the whole database inside the same Postgres server, as a database named `dosh_snap_<UTC date and time>` (for example `dosh_snap_20261206010203`), and only then migrates. Each copy carries a comment: `state=pending` or `state=good`, how many migrations were applied (`applied=`), the last of them (`last=`) and the version that took it (`version=`, for your information only). There is one copy per update attempt: while an update keeps failing, every restart reuses the same `pending` copy rather than taking another. When Dosh next starts cleanly (the update worked, or you went back to the old image), the copy is marked `good`, and the two newest good copies (by migrations applied) are kept; older good copies are dropped. A fresh install and a start with nothing to migrate take none. The start-up line that begins `Database ready` names the copy (`Snapshot=...`), and a line `Database snapshot taken before migrating` (or `reused`) says so too.
 
 - **What it protects against.** A bad update: a migration that goes wrong, or a new version you want to back out of. It lives in the same Postgres volume (`$DATADIR/dosh/db`), so it does not protect against losing or damaging that volume. Keep taking `pg_dump` backups.
-- **Disk.** Each copy is as big as the database, and up to three are kept beside it, so allow for up to four times the database's size. A container killed hard in the middle of a migration can leave one more copy until the next successful start drops it.
+- **Disk.** Each copy is as big as the database: up to two good copies plus one pending during an update, so allow for up to four times the database's size. A copy with no readable comment (only left by a kill between taking it and noting it) is never dropped by the app; start-up warns while one exists, and you can drop it by hand.
 - **The database user needs the right to create databases** (`CREATEDB`, and to own the database it copies). The compose file's `POSTGRES_USER` is a superuser, so this holds there. If you run Postgres yourself, `ALTER ROLE dosh CREATEDB;`.
 - **If start-up stops** with "No snapshot of the database could be taken before migrating", nothing was migrated. Usually another program is connected to the database (a `psql` session, a backup tool, a database browser): close it and restart. If the user cannot create databases, grant it as above. To update anyway without a copy, set `DB_SNAPSHOT=off` for that one start (take a `pg_dump` first), then remove it.
-- **A failing update** that keeps the container restarting does not pile up copies: a start whose migration applies nothing drops its own copy, and the copy from before the update is kept.
+- **A failing update** that keeps the container restarting, or a container killed mid-update, does not pile up copies: every attempt reuses the one `pending` copy, which stays the database as the old image left it.
 
 **Going back to a snapshot.** A snapshot has the older schema, so it must be run with the image you were on before the update.
 
@@ -97,7 +97,7 @@ When a new version has migrations to apply to a database that already has some, 
    docker exec dosh-db psql -U dosh -d postgres -c "SELECT datname, shobj_description(oid, 'pg_database') FROM pg_database ORDER BY datname"
    ```
 
-   Restore the one whose comment names the new version (`version=...`, the version you updated to) with the fewest migrations (`applied=...`): that is the database as the old image left it. If an update failed part-way and was retried, other copies of that version hold some of its migrations already; do not use those with the old image.
+   If the update failed, restore the copy marked `state=pending`: the database as the old image left it. To go back after an update that worked, restore the `state=good` copy whose `last=` is the old image's last migration (normally the newest good copy).
 
 3. Put the updated database aside and give the snapshot its name (use the snapshot name from step 2):
 

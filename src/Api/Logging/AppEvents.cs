@@ -70,22 +70,25 @@ public static partial class AppEvents
     [LoggerMessage(Level = LogLevel.Information, Message = "Database snapshot taken before migrating {Snapshot} {PendingMigrations} {Version} {LastMigration}")]
     public static partial void SnapshotTaken(ILogger logger, string snapshot, int pendingMigrations, string version, string lastMigration);
 
+    [LoggerMessage(Level = LogLevel.Information, Message = "Database snapshot reused before migrating {Snapshot} {PendingMigrations}")]
+    public static partial void SnapshotReused(ILogger logger, string snapshot, int pendingMigrations);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Database snapshots marked good {Count}")]
+    public static partial void SnapshotsMarkedGood(ILogger logger, int count);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Database snapshots with no readable note are kept and never reused {Count}")]
+    public static partial void SnapshotsUnknown(ILogger logger, int count);
+
     [LoggerMessage(Level = LogLevel.Information, Message = "Older database snapshots dropped {Count}")]
     public static partial void SnapshotsPruned(ILogger logger, int count);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Older database snapshots could not be dropped {FailureType}")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Database snapshots could not be marked good or dropped {FailureType}")]
     public static partial void SnapshotPruneFailed(ILogger logger, string failureType);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "DB_SNAPSHOT is off, so the migrations run with no snapshot of the database {PendingMigrations}")]
     public static partial void SnapshotSkippedBySetting(ILogger logger, int pendingMigrations);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "A migration failed having applied nothing, so the snapshot this start took was dropped {Snapshot}")]
-    public static partial void SnapshotDroppedAfterFailedMigration(ILogger logger, string snapshot);
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "A migration failed after others were applied; the snapshot from before them is kept {Snapshot}")]
-    public static partial void SnapshotKeptAfterFailedMigration(ILogger logger, string snapshot);
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "The snapshot this start took could not be dropped after a failed migration {Snapshot} {FailureType}")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "A snapshot left without its note could not be dropped {Snapshot} {FailureType}")]
     public static partial void SnapshotNotDropped(ILogger logger, string snapshot, string failureType);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "DB_SNAPSHOT must be on or off; start-up stopped")]
@@ -93,6 +96,9 @@ public static partial class AppEvents
 
     [LoggerMessage(Level = LogLevel.Error, Message = "DB_NAME contains a double quote or a NUL character, so no snapshot can be named for it; start-up stopped. Rename the database, or set DB_SNAPSHOT=off to skip the snapshot for this start.")]
     public static partial void SnapshotNameUnusable(ILogger logger);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "The snapshot note cannot be written: the app version or a migration id holds a backslash, a ';' or an '='; start-up stopped. Set DB_SNAPSHOT=off to skip the snapshot for this start.")]
+    public static partial void SnapshotNoteUnwritable(ILogger logger);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "No snapshot of the database could be taken before migrating, so start-up stopped and nothing was migrated {FailureType} {SqlState}. Another program may be connected to the database (DB_NAME), or the user (DB_USER) may lack the right to create databases (CREATEDB). Set DB_SNAPSHOT=off to skip the snapshot for this start.")]
     public static partial void SnapshotFailed(ILogger logger, string failureType, string? sqlState);
