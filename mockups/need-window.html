@@ -42,10 +42,13 @@
    either, saved back unchanged), and the last day, the nth weekday and twice a month (a stored one keeps working).
    MOCK ONLY: the dates and the sentence are worked out here so the switches can be tried. The real client works out
    neither: both come from the server's preview (POST /categories/{id}/need/preview).
-   Does not repeat is left out until the server has a one-off pattern.
-   States: need-window.html?state=yearly | monthly | custom | weekly | stored-weeks | stored-other. */
+   Does not repeat: one date, and a Save from month box in place of Custom's (the month saving starts, no later than the
+   date's month; a new one starts on the current month). The Plan spreads the amount over the months from Save from to
+   the date's month.
+   States: need-window.html?state=yearly | monthly | custom | weekly | stored-weeks | stored-other | once. */
 const STATES = [['yearly', '1. Every year'], ['monthly', '2. Every month'], ['custom', '3. Custom'],
-  ['weekly', '4. An amount each week'], ['stored-weeks', '5. Stored every 2 weeks'], ['stored-other', '6. Stored last day of the month']];
+  ['weekly', '4. An amount each week'], ['stored-weeks', '5. Stored every 2 weeks'], ['stored-other', '6. Stored last day of the month'],
+  ['once', '7. Does not repeat']];
 let S = new URLSearchParams(location.search).get('state') || 'yearly';
 if (!STATES.some(s => s[0] === S)) S = 'yearly';
 
@@ -64,7 +67,11 @@ const sameDay = (a, b) => a && b && a.toDateString() === b.toDateString();
 
 /* Repeats: what a new one may choose. A stored repeat no longer offered (every 2 weeks, last day of the month) appears
    only as the current value of the need that has it. */
-const REPEATS = [['m1', 'Every month'], ['m3', 'Every 3 months'], ['m6', 'Every 6 months'], ['m12', 'Every year'], ['custom', 'Custom…']];
+const REPEATS = [['once', 'Does not repeat'], ['m1', 'Every month'], ['m3', 'Every 3 months'], ['m6', 'Every 6 months'], ['m12', 'Every year'], ['custom', 'Custom…']];
+/* Save from: months as yyyy-mm, from a year before the current month (or the chosen month, if earlier) to the date's month
+   (or the chosen month, if later: the server refuses a month after the date's, in its own words). */
+const monthText = ym => `${MONTHS[Number(ym.slice(5)) - 1]} ${ym.slice(0, 4)}`;
+const ymOf = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
 const KINDS = [['none', 'Nothing'], ['weekly', 'An amount each week'], ['fortnightly', 'An amount each fortnight'], ['monthly', 'An amount each month'], ['bill', 'An amount by a date']];
 const AMOUNT_LABEL = { weekly: 'Amount a week', fortnightly: 'Amount a fortnight', monthly: 'Amount a month', bill: 'Amount' };
 const PRIORITY = [['critical', 'Critical: fund this first'], ['important', 'Important'], ['flexible', 'Flexible: fund this last']];
@@ -85,9 +92,10 @@ const START = {
   /* Stored before this change: its weekend rule and days after are kept and saved back as they are. */
   'stored-weeks': { cat: 'Personal loan repayment', kind: 'bill', amount: '420.00', due: '18/12/2026', repeat: 'weeks2', stored: 'weeks2', weekend: 'nextWeekday' },
   'stored-other': { cat: 'Storage unit', kind: 'bill', amount: '95.00', due: '31/12/2026', repeat: 'lastDay', stored: 'lastDay', offset: '2' },
+  once: { cat: 'Holiday', kind: 'bill', amount: '1200.00', due: '15/06/2027', repeat: 'once', saveFrom: '2027-01' },
 }[S];
 const F = {
-  kind: START.kind, amount: START.amount, due: START.due, repeat: START.repeat, n: START.n || '2',
+  kind: START.kind, amount: START.amount, due: START.due, repeat: START.repeat, n: START.n || '2', saveFrom: START.saveFrom || '2026-12',
   priority: 'important', mode: 'topUp', weekend: START.weekend || 'none', offset: START.offset || '0', active: true,
 };
 
@@ -107,6 +115,7 @@ const dueShown = () => (keptChosen() ? START.due : F.due);
 function preview() {
   const due = parseDmy(dueShown());
   if (!due) return { error: 'Enter the next due date as day/month/year, such as 26/10/2027.' };
+  if (F.repeat === 'once') return F.saveFrom > ymOf(due) ? { error: 'The month to save from must be no later than the month of the date.' } : { dates: [due] };
   if (F.repeat === 'weeks2') return { dates: [0, 1, 2, 3].map(k => adjust(new Date(due.getFullYear(), due.getMonth(), due.getDate() + 14 * k))) };
   if (F.repeat === 'lastDay') return { dates: [0, 1, 2, 3].map(k => adjust(new Date(due.getFullYear(), due.getMonth() + k + 1, 0))) };
   const n = stepOf();
@@ -123,6 +132,7 @@ function sentence(dates) {
     F.weekend === 'previousWeekday' ? 'moved to the Friday before a weekend' : F.weekend === 'nextWeekday' ? 'moved to the Monday after a weekend' : ''].filter(Boolean);
   const tail = extra.length ? ', ' + extra.join(', ') : '';
   const due = parseDmy(dueShown()), n = stepOf(), dom = due.getDate();
+  if (F.repeat === 'once') return `${amt} once, on ${first}, saving from ${monthText(F.saveFrom)}.`;
   if (F.repeat === 'weeks2') return `${amt} every 2 weeks${tail}, next on ${first}.`;
   if (F.repeat === 'lastDay') return `${amt} on the last day of every month${tail}, next on ${first}.`;
   if (n === 1) return `${amt} on the ${ordinal(dom)} of every month${tail}, next on ${first}.`;
@@ -151,6 +161,13 @@ function windowHtml() {
     const p = preview();
     const custom = F.repeat !== 'custom' ? '' : `<div class="custom" role="group" aria-label="Custom repeat">Every
         <input id="nw-n" inputmode="numeric" value="${esc(F.n)}" data-f="n" aria-label="Every how many months"> months</div>`;
+    /* Does not repeat: Save from, a month box in the window's own select style, in Custom's place. */
+    const due = parseDmy(F.due), lastYm = due ? ymOf(due) : ymOf(new Date(TODAY.getFullYear() + 2, TODAY.getMonth(), 1));
+    const months = [];
+    for (let d = new Date(TODAY.getFullYear() - 1, TODAY.getMonth(), 1); ymOf(d) <= lastYm; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) months.push(ymOf(d));
+    if (!months.includes(F.saveFrom)) { months.push(F.saveFrom); months.sort(); }
+    const saveFrom = F.repeat !== 'once' ? '' : `<div class="field sm oneline"><label for="nw-save">Save from</label>
+        <select id="nw-save" data-f="saveFrom">${opts(months.map(m => [m, monthText(m)]), F.saveFrom)}</select></div>`;
     const say = 'error' in p ? `<span class="neg" role="alert">${esc(p.error)}</span>`
       : `<b>${esc(sentence(p.dates))}</b>${p.dates.length > 1 ? `<small>Next dates: ${p.dates.map(dayText).join(' · ')}</small>` : ''}`;
     /* A stored need's kept settings, said once, quietly; never controls. */
@@ -167,7 +184,7 @@ function windowHtml() {
       </div>
       ${field('nw-repeat', 'Repeats', `<select id="nw-repeat" data-f="repeat">${opts(repeats, F.repeat)}</select>`)}
       ${legacy ? `<p class="quiet">${legacy}</p>` : ''}
-      ${custom}
+      ${custom}${saveFrom}
       <div class="preview sayback" aria-live="polite">${say}</div>
       ${priorityRow()}${modes('bill')}
       <label class="check"><input type="checkbox" data-f="active" ${F.active ? 'checked' : ''}> Active (an inactive need asks for nothing)</label>`;

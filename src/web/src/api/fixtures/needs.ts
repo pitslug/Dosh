@@ -55,16 +55,26 @@ function refuseUnreadable(input: NeedRequest): NeedRequest {
   const b = input as unknown as Record<string, unknown>;
   const d = (b.byDate ?? null) as Record<string, unknown> | null;
   const binds = word(b.kind, KINDS) && word(b.mode, ['topUp', 'setAside']) && word(b.priority, ['critical', 'important', 'flexible']) && whole(b.amountCents)
-    && (!d || (word(d.repeat, ['months', 'keep']) && date(d.nextDue) && whole(d.everyMonths) && whole(d.dayOfMonth)));
+    && (!d || (word(d.repeat, ['months', 'keep', 'once']) && date(d.nextDue) && whole(d.everyMonths) && whole(d.dayOfMonth)
+      && (left(d.saveFrom) || typeof d.saveFrom === 'string')));
   if (!binds) throw new ApiError(400, UNREADABLE);
   const as = (v: unknown, words: readonly string[]) => (left(v) ? v : spelt(v, words));
   const out: Record<string, unknown> = { ...b, kind: as(b.kind, KINDS), mode: as(b.mode, ['topUp', 'setAside']), priority: as(b.priority, ['critical', 'important', 'flexible']) };
-  if (d) out.byDate = { ...d, repeat: as(d.repeat, ['months', 'keep']) };
+  if (d) out.byDate = { ...d, repeat: as(d.repeat, ['months', 'keep', 'once']) };
   return out as unknown as NeedRequest;
 }
 const stale = (detail: string, code = STALE) => new ApiError(409, detail + ' Read the need again before saving.', null, code);
 const monthLength = (y: number, m0: number) => new Date(y, m0 + 1, 0).getDate();
 const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'}`;
+
+/**
+ * A stored need by a date in the fixtures. A one-off (`pattern: once`) also holds the month saving starts (yyyy-MM), as the
+ * server's `ScheduledItem.SaveFrom`; it is fixture-only state, not part of the scheduled-items read.
+ */
+export type FixtureBill = ScheduledItem & { saveFrom?: string | null };
+const saveFromOf = (b: ScheduledItem): string | null => (b.schedule.pattern === 'once' ? (b as FixtureBill).saveFrom ?? null : null);
+/** As ScheduledRules.SaveFromAfterDate. */
+const SAVE_FROM_AFTER_DATE = 'The month to save from must be no later than the month of the date.';
 
 /** The window's own pattern: monthly on a day, every 1 to 120 months, no weekend rule, no offset. */
 function isMonths(b: ScheduledItem): boolean {
@@ -75,6 +85,8 @@ function isMonths(b: ScheduledItem): boolean {
 /** The schedule's own day of each occurrence before any weekend rule or offset, from `from` on. Monthly on a day and every n weeks only. */
 function baseDates(s: Schedule, from: IsoDate, count: number): Date[] {
   const f = parseIso(from), every = s.everyN ?? 1, out: Date[] = [];
+  // A one-off: its one date, if it is not before `from`.
+  if (s.pattern === 'once') return s.anchor && s.anchor >= from ? [parseIso(s.anchor)] : [];
   if (s.pattern === 'everyNWeeks' && s.anchor) {
     const anchor = parseIso(s.anchor), step = 7 * every;
     const days = Math.round((f.getTime() - anchor.getTime()) / 86400000);
@@ -125,6 +137,7 @@ function words(b: ScheduledItem): string {
       return months(`${cap(s.nth ?? 'first')} ${cap(s.weekday ?? 'monday')}`);
     }
     case 'twiceMonthly': return `The ${ordinal(s.dayOfMonth ?? 1)} and ${ordinal(s.secondDayOfMonth ?? 15)} of each month`;
+    case 'once': return 'Does not repeat';
   }
 }
 
@@ -132,7 +145,12 @@ function byDateView(b: ScheduledItem, today: IsoDate): NeedByDate {
   const next = occurrencesFrom(b, today, 1)[0];
   const nextDue = next?.date ?? b.startDate;
   // A schedule with no date left reads its start date, and says so. `baseDue` is the schedule's own date before a rule or offset moved it.
-  const read = { nextDue, baseDue: next?.base ?? b.startDate, ended: next === undefined };
+  const read = { nextDue, baseDue: next?.base ?? b.startDate, ended: next === undefined, saveFrom: null };
+  // A one-off reads its date, passed or not, and its save-from month.
+  if (b.schedule.pattern === 'once') {
+    return { scheduledItemId: b.id, repeat: 'once', everyMonths: null, dayOfMonth: null, isActive: b.isActive,
+      stored: { offered: true, words: null, weekendRule: null, daysAfter: 0 }, ...read, nextDue: b.startDate, baseDue: b.startDate, saveFrom: saveFromOf(b) };
+  }
   if (isMonths(b)) {
     return { scheduledItemId: b.id, repeat: 'months', everyMonths: b.schedule.everyN ?? 1, dayOfMonth: b.schedule.dayOfMonth, isActive: b.isActive,
       stored: { offered: true, words: null, weekendRule: null, daysAfter: 0 }, ...read };
@@ -146,10 +164,12 @@ function byDateView(b: ScheduledItem, today: IsoDate): NeedByDate {
 
 /** As CategoryNeedService.RepeatOf: how a need by a date repeats, in the read's terms (the same months, day, words, rule and offset). */
 function repeatOf(b: ScheduledItem): NeedPreviewRepeat {
+  if (b.schedule.pattern === 'once') return { everyMonths: null, dayOfMonth: null, words: null, weekendRule: null, daysAfter: 0, saveFrom: saveFromOf(b) };
   const s = b.schedule, n = s.everyN ?? 1;
   const offered = s.pattern === 'monthlyOnDay' && s.dayOfMonth !== null && n >= 1 && n <= MAX_MONTHS;
   const rule = s.weekendRule === 'previousWeekday' || s.weekendRule === 'nextWeekday' ? s.weekendRule : null;
-  return { everyMonths: offered ? n : null, dayOfMonth: offered ? s.dayOfMonth : null, words: offered ? null : words(b), weekendRule: rule, daysAfter: s.offsetDays ?? 0 };
+  return { everyMonths: offered ? n : null, dayOfMonth: offered ? s.dayOfMonth : null, words: offered ? null : words(b), weekendRule: rule, daysAfter: s.offsetDays ?? 0,
+    saveFrom: null };
 }
 
 /** Whether the date is one of the stored schedule's own dates on or after its start date. */
@@ -191,6 +211,8 @@ function cannotHold(store: NeedStore, id: string, c: { name: string; kind: Categ
 function coversLoan(kind: string, amountCents: number, bill: ScheduledItem | null, loan: { repaymentCents: number; frequency: LoanFrequency }): boolean {
   const n = Math.max(1, bill?.schedule.everyN ?? 1);
   const [perYear, every] = kind === 'weekly' ? [52, 1] : kind === 'fortnightly' ? [26, 1] : kind === 'monthly' ? [12, 1]
+    // A one-off repeats no time a year, so it covers nothing (NeedCover's Once arm).
+    : kind === 'byDate' && bill?.isActive && bill.schedule.pattern === 'once' ? [0, 1]
     : kind === 'byDate' && bill?.isActive ? (bill.schedule.pattern === 'everyNWeeks' ? [52, n] : bill.schedule.pattern === 'twiceMonthly' ? [24, n] : [12, n])
     : [0, 1];
   const loanPerYear = loan.frequency === 'weekly' ? 52 : loan.frequency === 'fortnightly' ? 26 : 12;
@@ -209,7 +231,7 @@ export function needEndpoints(store: NeedStore) {
     const amount = store.amountNeed(id);
     const b = amount ? undefined : store.bill(id);
     const need = amount ? `need|${amount.kind}|${amount.amountCents}|${amount.mode}`
-      : b ? `bill|${b.amountCents}|${b.mode ?? 'topUp'}|${b.isActive}|${b.startDate}|${JSON.stringify(b.schedule)}` : 'none';
+      : b ? `bill|${b.amountCents}|${b.mode ?? 'topUp'}|${b.isActive}|${b.startDate}|${JSON.stringify(b.schedule)}${saveFromOf(b) ? `|saveFrom|${saveFromOf(b)}` : ''}` : 'none';
     return `${need}|priority|${store.priorityOf(id)}`;
   };
 
@@ -259,7 +281,7 @@ export function needEndpoints(store: NeedStore) {
     if (amount < 0) throw invalid('The amount cannot be negative.');
     if (amount > MAX_CENTS) throw invalid('The amount is larger than the app can hold.');
     const byDate = input.kind === 'byDate';
-    let wanted: { repeat: 'months' | 'keep'; nextDue: IsoDate; everyMonths: number; day: number | null; isActive: boolean; sent: string | null } | null = null;
+    let wanted: { repeat: 'months' | 'keep' | 'once'; nextDue: IsoDate; everyMonths: number; day: number | null; isActive: boolean; sent: string | null; saveFrom?: string } | null = null;
     if (byDate) {
       const b = input.byDate;
       if (!b) throw invalid('Choose the date it is next due and how often it repeats.');
@@ -269,12 +291,21 @@ export function needEndpoints(store: NeedStore) {
       else {
         if (!b.nextDue) throw invalid('Choose the date it is next due.');
         if (!/^\d{4}-\d{2}-\d{2}$/.test(b.nextDue) || b.nextDue < '1900-01-01' || b.nextDue > '2999-12-31') throw invalid('The date must be between 1 January 1900 and 31 December 2999.');
+      }
+      if (b.repeat === 'once') {
+        // A one-off reads the month saving starts, and no months or day.
+        const saveFrom = b.saveFrom ?? '';
+        if (!/^\d{4}-\d{2}$/.test(saveFrom)) throw invalid('Choose the month to save from.');
+        if (saveFrom < '1900-01' || saveFrom > '2999-12') throw invalid('The month to save from must be between January 1900 and December 2999.');
+        if (saveFrom > (b.nextDue ?? '').slice(0, 7)) throw invalid(SAVE_FROM_AFTER_DATE);
+        wanted = { repeat: 'once', nextDue: b.nextDue ?? '', everyMonths: 0, day: null, isActive, sent, saveFrom };
+      } else if (b.repeat !== 'keep') {
         if (b.everyMonths === undefined || b.everyMonths === null) throw invalid('Choose every how many months it repeats.');
         if (!Number.isInteger(b.everyMonths) || b.everyMonths < 1 || b.everyMonths > MAX_MONTHS) throw invalid('Every how many months must be from 1 to 120.');
         // Left out, the day means as stored (the echo) or, for a rebuild, the date's own day.
         const day = b.dayOfMonth ?? null;
         if (day !== null && (!Number.isInteger(day) || day < 1 || day > 31)) throw invalid('The day of the month must be from 1 to 31.');
-        wanted = { repeat: 'months', nextDue: b.nextDue, everyMonths: b.everyMonths, day, isActive, sent };
+        wanted = { repeat: 'months', nextDue: b.nextDue ?? '', everyMonths: b.everyMonths, day, isActive, sent };
       }
     }
     current();
@@ -314,7 +345,26 @@ export function needEndpoints(store: NeedStore) {
         secondDayOfMonth: null, nth: null, weekday: null, offsetDays: 0, weekendRule: 'none',
       };
       bill.startDate = wanted.nextDue;
+      // Every writer of the pattern clears a one-off's save-from month when the pattern is not a one-off (ScheduleMapping.Apply).
+      delete (bill as FixtureBill).saveFrom;
       rebuilt = true;
+    }
+    if (wanted.repeat === 'once') {
+      // As CategoryNeedService.SetOnce: the same date as a stored one-off is the echo (only the save-from month is set, a date
+      // that has passed included); any other date must be today or later and rebuilds a one-off on it.
+      const fb = bill as FixtureBill;
+      if (stored && stored.schedule.pattern === 'once' && stored.schedule.anchor === wanted.nextDue) fb.saveFrom = wanted.saveFrom;
+      else {
+        if (wanted.nextDue < store.today) throw invalid('The date must be today or later: a need that does not repeat cannot be set up for a day that has passed.');
+        dropsWeekendRule = !!stored && (bill.schedule.weekendRule ?? 'none') !== 'none';
+        dropsDaysAfter = !!stored && (bill.schedule.offsetDays ?? 0) !== 0;
+        bill.schedule = { pattern: 'once', anchor: wanted.nextDue, everyN: null, dayOfMonth: null, secondDayOfMonth: null, nth: null, weekday: null, offsetDays: 0, weekendRule: 'none' };
+        bill.startDate = wanted.nextDue;
+        fb.saveFrom = wanted.saveFrom;
+        rebuilt = true;
+      }
+      // As ScheduledRules.OneOffRefusalAsync, after the schedule is set: never on a loan's payment category.
+      if (c.kind === 'loanPayment') throw invalid("A loan's repayment repeats, so it cannot be set up as a need that does not repeat.");
     }
     bill.nextDue = bill.isActive ? datesFrom(bill, store.today, 1)[0] ?? null : null;
     return { ...base, bill, rebuilt, dropsWeekendRule, dropsDaysAfter };

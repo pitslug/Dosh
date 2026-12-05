@@ -283,8 +283,11 @@ export interface UpdateCategoryRequest { groupId?: Id; parentId?: Id | null; nam
 // A category's need: one read, one write (SPEC 4.9, "A category's need"). The read and the write take the same shape.
 /** `byDate` is a need by a date (`bill` in the budget read). */
 export type NeedChoice = 'none' | 'weekly' | 'fortnightly' | 'monthly' | 'byDate';
-/** `months`: monthly on a day, every 1 to 120 months. `keep`: whatever is stored, kept exactly. */
-export type NeedRepeat = 'months' | 'keep';
+/**
+ * `months`: monthly on a day, every 1 to 120 months. `keep`: whatever is stored, kept exactly. `once`: a need by a date that
+ * does not repeat, on its date, saving from `saveFrom`.
+ */
+export type NeedRepeat = 'months' | 'keep' | 'once';
 /** Read only. `words` describes a stored repeat the window no longer offers (`offered: false`). */
 export interface NeedStoredRepeat { offered: boolean; words: string | null; weekendRule: 'previousWeekday' | 'nextWeekday' | null; daysAfter: number }
 export interface NeedByDate {
@@ -296,6 +299,8 @@ export interface NeedByDate {
    * changed repeat starts from). The same as `nextDue` when nothing moves it, and when `ended`.
    */
   baseDue: IsoDate;
+  /** For a one-off (`repeat: once`), the month saving starts (yyyy-MM); null for a need that repeats. */
+  saveFrom: string | null;
 }
 /**
  * Read only. The loan's terms (null when it is not a repayment or has no terms yet), and which of the two things that make
@@ -321,6 +326,8 @@ export interface CategoryNeed {
  */
 export interface NeedByDateWrite {
   scheduledItemId?: Id | null; nextDue?: IsoDate | null; repeat: NeedRepeat; everyMonths?: number | null; dayOfMonth?: number | null; isActive?: boolean;
+  /** With `repeat: once` only: the month saving starts (yyyy-MM), no later than the date's month. */
+  saveFrom?: string | null;
 }
 export interface NeedWrite { kind: NeedChoice; amountCents?: Cents; mode?: NeedMode; priority?: Priority; byDate?: NeedByDateWrite | null; revision?: string }
 /** The PUT's body; null is `none`. */
@@ -331,6 +338,8 @@ export type NeedRequest = NeedWrite | null;
  */
 export interface NeedPreviewRepeat {
   everyMonths: number | null; dayOfMonth: number | null; words: string | null; weekendRule: 'previousWeekday' | 'nextWeekday' | null; daysAfter: number;
+  /** For a one-off, the month saving starts (yyyy-MM); null for a need that repeats. */
+  saveFrom: string | null;
 }
 /** POST /categories/{id}/need/preview: what the write would store, worked out by the server. */
 export interface NeedPreview {
@@ -346,7 +355,8 @@ export interface NeedPreview {
 export interface CategoryTransaction { id: Id; budgetId: Id; date: IsoDate; payeeName: string | null; amountCents: Cents; accountId: Id }
 
 export type ScheduledItemKind = 'bill' | 'pay';
-export type SchedulePattern = 'everyNWeeks' | 'monthlyOnDay' | 'monthlyLastDay' | 'monthlyNthWeekday' | 'twiceMonthly';
+/** `once` is a need by a date that does not repeat: made only in the need window, never through the scheduled-items door. */
+export type SchedulePattern = 'everyNWeeks' | 'monthlyOnDay' | 'monthlyLastDay' | 'monthlyNthWeekday' | 'twiceMonthly' | 'once';
 export type WeekendRule = 'none' | 'previousWeekday' | 'nextWeekday';
 export type WeekOfMonth = 'first' | 'second' | 'third' | 'fourth' | 'last';
 

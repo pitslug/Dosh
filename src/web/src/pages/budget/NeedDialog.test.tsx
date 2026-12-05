@@ -137,12 +137,12 @@ describe('opening the need window', () => {
     expect(screen.queryByText(/for every week the month holds/)).toBeNull();
   });
 
-  it('offers every kind, and no Does not repeat among the repeats', async () => {
+  it('offers every kind, and Does not repeat first among the repeats', async () => {
     await open(await category('rego'));
     expect(Array.from(select('Needed').options).map((o) => o.textContent)).toEqual(
       ['Nothing', 'An amount each week', 'An amount each fortnight', 'An amount each month', 'An amount by a date']);
     expect(Array.from(select('Repeats').options).map((o) => [o.value, o.textContent])).toEqual(
-      [['m1', 'Every month'], ['m3', 'Every 3 months'], ['m6', 'Every 6 months'], ['m12', 'Every year'], ['custom', 'Custom…']]);
+      [['once', 'Does not repeat'], ['m1', 'Every month'], ['m3', 'Every 3 months'], ['m6', 'Every 6 months'], ['m12', 'Every year'], ['custom', 'Custom…']]);
   });
 
   it('says quietly when a stored need by a date has no more dates, and shows its date as given', async () => {
@@ -154,6 +154,44 @@ describe('opening the need window', () => {
     await open(await category('rego'));
     expect(input('Next due').value).toBe('03/03/2026');
     expect(screen.getByText('This one has no more dates.')).toBeTruthy();
+  });
+});
+
+describe('a need by a date that does not repeat', () => {
+  it('shows Save from in place of Custom, says the one-off back from the server, and saves it with its date', async () => {
+    const save = vi.spyOn(home(), 'setNeed');
+    await open(await category('rego'));
+    fireEvent.change(select('Repeats'), { target: { value: 'once' } });
+    expect(screen.queryByLabelText('Every how many months')).toBeNull();
+    fireEvent.change(select('Save from'), { target: { value: '2027-01' } });
+    expect(select('Save from').selectedOptions[0]?.textContent).toBe('January 2027');
+    expect(await screen.findByText('$780.00 once, on Mon 3 May 2027, saving from January 2027.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(save).toHaveBeenCalled());
+    expect(sent(save).byDate).toMatchObject({ nextDue: '2027-05-03', repeat: 'once', saveFrom: '2027-01' });
+    expect(sent(save).byDate).not.toHaveProperty('everyMonths');
+  });
+
+  it('opens a stored one-off as it is, and an unedited Save keeps it', async () => {
+    await home().setNeed('rego', { kind: 'byDate', amountCents: 120000, mode: 'topUp', byDate: { repeat: 'once', nextDue: '2027-06-15', saveFrom: '2027-02' } });
+    const read = await home().getNeed('rego');
+    const save = vi.spyOn(home(), 'setNeed');
+    await open(await category('rego'));
+    expect(select('Repeats').value).toBe('once');
+    expect(select('Save from').value).toBe('2027-02');
+    expect(input('Next due').value).toBe('15/06/2027');
+    await settle();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(save).toHaveBeenCalled());
+    expect(sent(save)).toEqual(keepOf(read));
+  });
+
+  it('shows the server\u2019s refusal of a save-from month after the date\u2019s month', async () => {
+    await open(await category('rego'));
+    fireEvent.change(select('Repeats'), { target: { value: 'once' } });
+    fireEvent.change(select('Save from'), { target: { value: '2027-03' } });
+    fireEvent.change(input('Next due'), { target: { value: '15/01/2027' } });
+    expect(await screen.findByText('The month to save from must be no later than the month of the date.')).toBeTruthy();
   });
 });
 
@@ -297,7 +335,7 @@ describe('a stored repeat with a weekend rule', () => {
     await open(await category('insurance'), closed);
     expect(select('Repeats').value).toBe('stored');
     expect(Array.from(select('Repeats').options).map((o) => o.textContent)).toEqual(
-      ['Every month, moved off the weekend', 'Every month', 'Every 3 months', 'Every 6 months', 'Every year', 'Custom…']);
+      ['Every month, moved off the weekend', 'Does not repeat', 'Every month', 'Every 3 months', 'Every 6 months', 'Every year', 'Custom…']);
     expect(input('Next due').value).toBe('21/12/2026');
     expect(input('Next due').readOnly).toBe(true);
     expect(input('Next due').getAttribute('aria-readonly')).toBe('true');
@@ -370,7 +408,7 @@ describe('a stored repeat the window no longer offers', () => {
     const closed = vi.fn();
     await open(await category('tr-storage', trial()), closed, FIXTURE_SECOND_BUDGET_ID);
     expect(Array.from(select('Repeats').options).map((o) => o.textContent)).toEqual(
-      ['Every 2 weeks', 'Every month', 'Every 3 months', 'Every 6 months', 'Every year', 'Custom…']);
+      ['Every 2 weeks', 'Does not repeat', 'Every month', 'Every 3 months', 'Every 6 months', 'Every year', 'Custom…']);
     expect(screen.getByText(/Weekly and fortnightly dates are no longer offered here\. Use an amount each week or fortnight\./)).toBeTruthy();
     expect(input('Next due').readOnly).toBe(true);
     expect(screen.getByText(/Choose a repeat to change the date\./)).toBeTruthy();
@@ -430,7 +468,7 @@ describe('the preview', () => {
   it('formats the sentence from the server’s answer alone: its amount, repeat, days after, weekend rule and first date', async () => {
     vi.spyOn(home(), 'previewNeed').mockResolvedValue({
       nextDates: ['2027-01-11', '2027-04-12'], schedule: null, rebuilds: false, dropsWeekendRule: false, dropsDaysAfter: false, coversLoan: null,
-      amountCents: 1234, repeats: { everyMonths: 3, dayOfMonth: 9, words: null, weekendRule: 'nextWeekday', daysAfter: 2 },
+      amountCents: 1234, repeats: { everyMonths: 3, dayOfMonth: 9, words: null, weekendRule: 'nextWeekday', daysAfter: 2, saveFrom: null },
     });
     await open(await category('phones'));
     expect(await screen.findByText('$12.34 every 3 months on the 9th, 2 days after, moved to the Monday after a weekend, next on Mon 11 Jan 2027.')).toBeTruthy();
@@ -439,7 +477,7 @@ describe('the preview', () => {
   it('formats a repeat the window does not offer from the answer’s words', async () => {
     vi.spyOn(home(), 'previewNeed').mockResolvedValue({
       nextDates: ['2027-01-28'], schedule: null, rebuilds: false, dropsWeekendRule: false, dropsDaysAfter: false, coversLoan: null,
-      amountCents: 1234, repeats: { everyMonths: null, dayOfMonth: null, words: 'Last day of the month', weekendRule: 'previousWeekday', daysAfter: -3 },
+      amountCents: 1234, repeats: { everyMonths: null, dayOfMonth: null, words: 'Last day of the month', weekendRule: 'previousWeekday', daysAfter: -3, saveFrom: null },
     });
     await open(await category('phones'));
     expect(await screen.findByText('$12.34 on the last day of the month, 3 days before, moved to the Friday before a weekend, next on Thu 28 Jan 2027.')).toBeTruthy();

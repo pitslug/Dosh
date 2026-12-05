@@ -7,9 +7,10 @@ import { centsToEntry, parseAmountEntry } from '../../money';
 
 /**
  * Repeats: `stored` is the read's own stored repeat (only when the read said `keep`), kept exactly while it is chosen;
- * the rest are monthly on the date's day, every 1, 3, 6 or 12 months, or every n months (Custom).
+ * `once` is Does not repeat (the date, saving from a month); the rest are monthly on the date's day, every 1, 3, 6 or 12
+ * months, or every n months (Custom).
  */
-export type Repeat = 'stored' | 'm1' | 'm3' | 'm6' | 'm12' | 'custom';
+export type Repeat = 'stored' | 'once' | 'm1' | 'm3' | 'm6' | 'm12' | 'custom';
 export const FIXED_MONTHS: Partial<Record<Repeat, number>> = { m1: 1, m3: 3, m6: 6, m12: 12 };
 
 /** Everything the person can change. Each field changes only by the person's own act on it. */
@@ -24,11 +25,29 @@ export interface NeedFormValues {
   repeat: Repeat;
   /** Custom's number of months: its own value, kept while Repeats is elsewhere. */
   months: string;
+  /** Save from (Does not repeat only): the month saving starts, yyyy-MM. Its own value, kept while Repeats is elsewhere. */
+  saveFrom: string;
+}
+
+/** The month of a date as yyyy-MM, from local getters. */
+export const monthOf = (d: Date): string => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+
+/**
+ * Save from's months (yyyy-MM): from a year before today's month to the date's month (two years ahead while the date
+ * cannot be read), with the chosen month always among them. A month after the date's is the server's to refuse.
+ */
+export function saveFromMonths(today: Date, due: string | null, chosen: string): string[] {
+  const out: string[] = [];
+  const last = due ? due.slice(0, 7) : monthOf(new Date(today.getFullYear() + 2, today.getMonth(), 1));
+  for (let d = new Date(today.getFullYear() - 1, today.getMonth(), 1); monthOf(d) <= last && out.length < 1200; d = new Date(d.getFullYear(), d.getMonth() + 1, 1)) out.push(monthOf(d));
+  if (!out.includes(chosen)) { out.push(chosen); out.sort(); }
+  return out;
 }
 
 /** The Repeats choice the read opens on. */
 function openingRepeat(b: NeedByDate | null): Repeat {
   if (!b) return 'm1';
+  if (b.repeat === 'once') return 'once';
   if (b.repeat === 'keep') return 'stored';
   const n = b.everyMonths ?? 1;
   return n === 1 ? 'm1' : n === 3 ? 'm3' : n === 6 ? 'm6' : n === 12 ? 'm12' : 'custom';
@@ -48,6 +67,8 @@ export function initialValues(read: CategoryNeed, today: Date): NeedFormValues {
     due: numericDate(b ? (b.repeat === 'keep' ? b.baseDue : b.nextDue) : today),
     repeat,
     months: repeat === 'custom' && b?.everyMonths ? String(b.everyMonths) : '2',
+    // A one-off's own month; otherwise the current month.
+    saveFrom: b?.saveFrom ?? monthOf(today),
   };
 }
 
@@ -58,12 +79,16 @@ export function everyMonthsOf(v: NeedFormValues): number | null {
   return v.repeat === 'custom' ? wholeNumber(v.months) : FIXED_MONTHS[v.repeat] ?? null;
 }
 
-/** Whether the date and the repeat are what the form started with for this read: then the stored schedule is kept. */
+/**
+ * Whether the date, the repeat and the save-from month are what the form started with for this read: then the stored
+ * schedule is kept.
+ */
 export function scheduleUntouched(read: CategoryNeed, v: NeedFormValues, today: Date): boolean {
   const b = read.byDate;
   if (!b) return false;
   const start = initialValues(read, today);
   if (b.repeat === 'keep') return v.repeat === 'stored';
+  if (b.repeat === 'once') return v.repeat === 'once' && v.saveFrom === start.saveFrom && parseDateEntry(v.due, today) === b.nextDue;
   return v.repeat === start.repeat && (v.repeat !== 'custom' || wholeNumber(v.months) === wholeNumber(start.months))
     && parseDateEntry(v.due, today) === b.nextDue;
 }
@@ -87,6 +112,13 @@ export function needBody(read: CategoryNeed, v: NeedFormValues, today: Date, amo
   }
   const date = parseDateEntry(v.due, today);
   if (!date) return { error: DATE_ENTRY_HELP };
+  if (v.repeat === 'once') {
+    return {
+      kind: 'byDate', amountCents: cents, mode: v.mode, priority: v.priority,
+      byDate: { ...(b ? { scheduledItemId: b.scheduledItemId } : {}), nextDue: date, repeat: 'once', saveFrom: v.saveFrom, isActive: v.active },
+      revision,
+    };
+  }
   const everyMonths = everyMonthsOf(v);
   if (everyMonths === null) return { error: 'Enter how many months apart, such as 2.' };
   // The stored day goes with the date the form started from (a stored 31st reads as the 28th in February, its `baseDue`
@@ -107,6 +139,7 @@ export const removesStored = (read: CategoryNeed, body: NeedWrite | { error: str
 /** Whether saving these values drops a stored weekend rule or days-after: worked out from the read, never the preview. */
 export function dropsStored(read: CategoryNeed, body: NeedWrite | { error: string }): { weekendRule: boolean; daysAfter: number } {
   const b = read.byDate;
-  const months = !('error' in body) && body.kind === 'byDate' && body.byDate?.repeat === 'months';
+  // Any rebuild (every n months or does not repeat) drops them; a one-off has neither.
+  const months = !('error' in body) && body.kind === 'byDate' && (body.byDate?.repeat === 'months' || body.byDate?.repeat === 'once');
   return { weekendRule: !!(months && b?.stored.weekendRule), daysAfter: months && b ? b.stored.daysAfter : 0 };
 }

@@ -3,14 +3,14 @@ import { api, ApiError, errorText } from '../../api';
 import type { BudgetCategory, CategoryNeed, NeedByDate, NeedChoice, NeedMode, NeedPreview, NeedPreviewRepeat, NeedWrite, Priority } from '../../api/types';
 import { loanNeedWarnings } from '../../budget/logic';
 import { today } from '../../clock';
-import { DATE_ENTRY_HELP, dayYearText, numericDate } from '../../dates';
+import { DATE_ENTRY_HELP, dayYearText, numericDate, parseDateEntry } from '../../dates';
 import { L, PRIORITY_OPTION } from '../../labels';
 import { formatMoney, parseAmountEntry } from '../../money';
 import { useInvalidatePlan } from '../../queries';
 import { Dialog } from '../../ui/Dialog';
 import { useToast } from '../../ui/Toast';
 import { DateBox } from '../account/DateBox';
-import { dropsStored, initialValues, needBody, removesStored, scheduleUntouched, type NeedFormValues, type Repeat } from './needForm';
+import { dropsStored, initialValues, needBody, removesStored, saveFromMonths, scheduleUntouched, type NeedFormValues, type Repeat } from './needForm';
 import { Field } from './ScheduleFields';
 
 const KIND_TEXT: Record<NeedChoice, string> = {
@@ -28,7 +28,10 @@ const MODE_HINT: Record<'month' | 'cycle', Record<NeedMode, string>> = {
 };
 const MODES: readonly NeedMode[] = ['topUp', 'setAside'];
 
-const REPEATS: readonly [Repeat, string][] = [['m1', 'Every month'], ['m3', 'Every 3 months'], ['m6', 'Every 6 months'], ['m12', 'Every year'], ['custom', 'Custom…']];
+const REPEATS: readonly [Repeat, string][] = [['once', 'Does not repeat'], ['m1', 'Every month'], ['m3', 'Every 3 months'], ['m6', 'Every 6 months'], ['m12', 'Every year'], ['custom', 'Custom…']];
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+/** "January 2027" for 2027-01. */
+const monthWords = (ym: string) => `${MONTH_NAMES[Number(ym.slice(5, 7)) - 1] ?? ''} ${ym.slice(0, 4)}`;
 const STALE = 'need_by_date_stale';
 /** The need was changed after the window read it: the PUT carried a stamp that is no longer the stored need's. */
 const CHANGED = 'need_changed';
@@ -103,6 +106,7 @@ function keptWords(b: NeedByDate): string {
 
 /** The stored repeat in words for the removal line: the server's words, or the read's months and day. */
 function storedRepeatWords(b: NeedByDate): string {
+  if (b.repeat === 'once') return 'does not repeat';
   if (!b.stored.offered) return b.stored.words ?? 'as stored';
   const months = monthsWords(b.everyMonths ?? 1);
   return [`${months}${b.dayOfMonth === null ? '' : ` on the ${ordinal(b.dayOfMonth)}`}`, b.stored.weekendRule ? 'moved off the weekend' : '',
@@ -310,6 +314,8 @@ function NeedForm({ budgetId, category: c, read, onClose, onReread }: {
     const amt = formatMoney(p.amountCents);
     const first = p.nextDates[0];
     const next = first ? `, next on ${dayYearText(first)}` : '';
+    // A one-off: its one date and the month saving starts, both from the answer.
+    if (r.saveFrom) return `${amt} once${first ? `, on ${dayYearText(first)}` : ''}, saving from ${monthWords(r.saveFrom)}.`;
     const tail = ruleTail(r);
     if (r.everyMonths === null) return `${amt} ${storedPhrase(r.words ?? '')}${tail}${next}.`;
     const n = r.everyMonths, dom = r.dayOfMonth;
@@ -372,6 +378,14 @@ function NeedForm({ budgetId, category: c, read, onClose, onReread }: {
                 Every
                 <input id="nd-months" inputMode="numeric" value={v.months} onChange={(e) => set('months', e.target.value)} aria-label="Every how many months" />
                 months
+              </div>
+            )}
+            {v.repeat === 'once' && (
+              <div className="field sm oneline">
+                <label htmlFor="nd-save-from">Save from</label>
+                <select id="nd-save-from" value={v.saveFrom} onChange={(e) => set('saveFrom', e.target.value)}>
+                  {saveFromMonths(today(), parseDateEntry(v.due, today()), v.saveFrom).map((m) => <option key={m} value={m}>{monthWords(m)}</option>)}
+                </select>
               </div>
             )}
             <div className="preview sayback" aria-live="polite">
