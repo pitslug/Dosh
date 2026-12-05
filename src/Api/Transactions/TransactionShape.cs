@@ -1,5 +1,6 @@
 using Budgeting.Api.Accounts;
 using Budgeting.Api.Categories;
+using Budgeting.Api.Infrastructure;
 
 namespace Budgeting.Api.Transactions;
 

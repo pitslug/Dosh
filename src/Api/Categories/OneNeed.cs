@@ -2,6 +2,7 @@ using System.Data;
 using Budgeting.Api.Accounts;
 using Budgeting.Api.Budget;
 using Budgeting.Api.Data;
+using Budgeting.Api.Infrastructure;
 using Budgeting.Api.Scheduled;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
