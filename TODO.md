@@ -2,7 +2,6 @@
 
 Open items found during the build that were not fixed in the slice that found them. One line each. Decisions that need the owner are marked **owner**.
 
-- **Last day used** (owner, 5 December 2026: build it; only the day matters): record the date each person last used the app, at most once a day, shown beside "Last signed in". `src/Api/Auth`.
 - An import's Apply is tied to its request: it runs only while the request is open, and the person sees nothing (no progress, and no outcome if the answer is lost) until it answers. A separate later piece: progress and outcome, without changing what the apply writes. `src/Api/Import/ImportFeature.cs`, `src/web`.
 - Needs by a date, top up: a payment still outstanding when the next cycle begins leaves its money counted towards the new cycle, so that month asks too little (for a cycle longer than a month, the whole cycle asks nothing and shows covered) and the line goes short when both land; the forward figures do not show it. Cannot be fixed without tying payments to occurrences, which `docs/SPEC.md` 4.15 removed. Watch it in the parallel-run month. (owner, 5 December 2026: keep watching.)
 
@@ -11,7 +10,6 @@ Open items found during the build that were not fixed in the slice that found th
 
 ## Updating and versions (owner, 1 December 2026)
 - Take a database snapshot automatically before a new version applies a migration, so a one-click update is safe without a manual backup first.
-- Show the running version at the bottom of the side panel (owner, 5 December 2026: semantic versions from git tags; planned in `docs/PLAN-next.md` package L).
 - An in-app "update available" notice for admins. Build just before the image goes public: a private image cannot be checked without a stored token. No update button inside the app: replacing its own container would need Docker access. Owner, 5 December 2026: wait until the image is public, then read the public tag list; no token. Owner, 5 December 2026: Dosh only notifies; the person updates the container however they like (no Docker access, no update button).
 
 ## Ideas from the owner (1 December 2026)
