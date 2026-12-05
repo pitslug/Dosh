@@ -24,6 +24,13 @@ public abstract record Need
     public abstract Money PlanFigure(Scale scale);
 
     /// <summary>
+    /// The Plan figure at the scale for a month: <see cref="PlanFigure(Scale)"/> for every need but a need by a date that does
+    /// not repeat, whose Plan reads its cycle (<see cref="BillNeed.PlanFigure(Scale, YearMonth)"/>). What the read's
+    /// <c>planCents</c> and Fund to Plan read.
+    /// </summary>
+    public virtual Money PlanFigure(Scale scale, YearMonth month) => PlanFigure(scale);
+
+    /// <summary>
     /// <b>What falls due</b> in a period (SPEC 2.3): weekly needs, the amount for each nominated weekday in it;
     /// fortnightly and monthly needs, the weekly shares (<see cref="ScaleMaths.MonthShareInPeriod"/>) of the month's
     /// figure from each month it touches;
@@ -269,10 +276,23 @@ public sealed record BillNeed : Need
     /// <param name="startDate">The first date that counts; nothing before it is ever asked for.</param>
     /// <param name="dueFrom">Today: what is still to come (<see cref="NextDue"/>, <see cref="DueInPeriod"/>, covering money) counts from it. The month's figure never reads it.</param>
     /// <param name="mode">Top up (money carried into a cycle counts) or set aside ("add every month").</param>
-    /// <exception cref="ArgumentException">The amount is negative, the schedule is missing or the mode is unknown.</exception>
-    public BillNeed(Money amount, Schedule schedule, DateOnly startDate, DateOnly dueFrom, NeedMode mode = NeedMode.TopUp)
+    /// <param name="saveFrom">For a need that does not repeat (a <see cref="Once"/> schedule) only, and required with it: the
+    /// month saving starts. Its cycle runs from the earlier of this month and the due month to the due month (SPEC 2.2).</param>
+    /// <exception cref="ArgumentException">The amount is negative, the schedule is missing, the mode is unknown, or a save-from
+    /// month is given with a schedule that repeats, missing with one that does not, or not a valid month.</exception>
+    public BillNeed(Money amount, Schedule schedule, DateOnly startDate, DateOnly dueFrom, NeedMode mode = NeedMode.TopUp, YearMonth? saveFrom = null)
     {
         ArgumentNullException.ThrowIfNull(schedule);
+        if (schedule.Pattern is Once)
+        {
+            if (saveFrom is not { } from) throw new ArgumentException("A need by a date that does not repeat needs the month saving starts.", nameof(saveFrom));
+            if (from == default) throw new ArgumentException("The save-from month is not a valid month.", nameof(saveFrom));
+        }
+        else if (saveFrom is not null)
+        {
+            throw new ArgumentException("Only a need by a date that does not repeat takes a save-from month.", nameof(saveFrom));
+        }
+        SaveFrom = saveFrom;
         Amount = RequireNotNegative(amount, nameof(amount));
         Schedule = schedule;
         StartDate = startDate;
@@ -295,13 +315,19 @@ public sealed record BillNeed : Need
     /// <summary>Top up or set aside.</summary>
     public NeedMode Mode { get; }
 
+    /// <summary>The month saving starts, for a need that does not repeat; null for one that repeats.</summary>
+    public YearMonth? SaveFrom { get; }
+
     /// <summary>The month's cycle from the schedule alone (no money), or null when the month is in no cycle.</summary>
     public BillCycle? CycleFor(YearMonth month)
     {
         if (month == default) throw new ArgumentException("The month is not a valid month.", nameof(month));
         if (Schedule.NextOnOrAfter(Later(month.First, StartDate)) is not { } due) return null;
         var end = YearMonth.From(due);
-        var start = Schedule.PreviousBefore(due) is { } previous && YearMonth.From(previous) < end
+        // A one-off saves from its save-from month, never later than its due month; a repeating need from the month after
+        // the occurrence before.
+        var start = SaveFrom is { } saveFrom ? (saveFrom < end ? saveFrom : end)
+            : Schedule.PreviousBefore(due) is { } previous && YearMonth.From(previous) < end
             ? YearMonth.From(previous).Next
             : end;
         if (start > month) return null;
@@ -351,8 +377,24 @@ public sealed record BillNeed : Need
         return TargetIn(c);
     }
 
-    /// <inheritdoc />
+    /// <summary>
+    /// The amount times the dates a year at the scale. Zero for a need that does not repeat (its Plan reads the month,
+    /// <see cref="PlanFigure(Scale, YearMonth)"/>).
+    /// </summary>
     public override Money PlanFigure(Scale scale) => ScaleMaths.PlanFigure(Amount, Schedule.OccurrencesPerYear, scale);
+
+    /// <summary>
+    /// A repeating need's Plan is the same in every month. A need that does not repeat: in a month of its cycle (S to E) the
+    /// target spread evenly over the cycle, ceiling(T / (E - S + 1)), at the scale as a monthly amount (x 12 / 52 at the
+    /// week); in any other month zero (SPEC 2.3). The catching up of a cycle set up late is Needed's, never the Plan's.
+    /// </summary>
+    public override Money PlanFigure(Scale scale, YearMonth month)
+    {
+        if (SaveFrom is null) return PlanFigure(scale);
+        if (CycleFor(month) is not { } cycle) return Money.Zero;
+        var monthFigure = cycle.Target.DivideCeiling(cycle.End - cycle.Start + 1);
+        return ScaleMaths.PlanFigure(monthFigure, new Fraction(12, 1), scale);
+    }
 
     /// <summary>The first counting occurrence on or after the later of today and the start date, or null.</summary>
     public DateOnly? NextDue() => Schedule.NextOnOrAfter(Later(DueFrom, StartDate));

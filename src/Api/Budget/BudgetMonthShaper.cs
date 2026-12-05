@@ -247,7 +247,7 @@ public static class BudgetMonthShaper
             // The Plan month figure for funding (owner, 3 December 2026): what Fund to Plan funds to for a weekly, fortnightly or
             // monthly need; the Plan box shows it as a button for a weekly or fortnightly need. For a need by a date Fund to Plan
             // is Fund to Needed, so this is only its Plan.
-            c.Needs.GetValueOrDefault(id) is { } need ? PeriodFunding.PlanMonthForFunding(need).Cents : 0,
+            c.Needs.GetValueOrDefault(id) is { } need ? PeriodFunding.PlanMonthForFunding(need, c.Month).Cents : 0,
             // What is allocated to it in the months after the one viewed, added up: what Hide also returns (SPEC 4.9).
             c.LaterAllocated(id).Cents,
             // Whether any later month holds an allocation, judged per row (a sum of zero still counts).
