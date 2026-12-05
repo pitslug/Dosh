@@ -4,7 +4,7 @@
 // every n weeks). A body that will not bind (a word, date or whole number its field does not take) is the server's general
 // refusal (refuseUnreadable); anything else that will not bind is not checked.
 import { ApiError } from '../api';
-import type { CategoryNeed, CategoryKind, IsoDate, LoanFrequency, NeedByDate, NeedMode, NeedPreview, NeedRequest, Priority, Schedule, ScheduledItem } from '../types';
+import type { CategoryNeed, CategoryKind, IsoDate, LoanFrequency, NeedByDate, NeedMode, NeedPreview, NeedPreviewRepeat, NeedRequest, Priority, Schedule, ScheduledItem } from '../types';
 import { addDays, parseIso, toIso } from '../../dates';
 
 const INVALID = 'need_invalid';
@@ -142,6 +142,14 @@ function byDateView(b: ScheduledItem, today: IsoDate): NeedByDate {
   const rule = s.weekendRule === 'previousWeekday' || s.weekendRule === 'nextWeekday' ? s.weekendRule : null;
   return { scheduledItemId: b.id, repeat: 'keep', everyMonths: offered ? n : null, dayOfMonth: offered ? s.dayOfMonth : null, isActive: b.isActive,
     stored: { offered, words: offered ? null : words(b), weekendRule: rule, daysAfter: s.offsetDays ?? 0 }, ...read };
+}
+
+/** As CategoryNeedService.RepeatOf: how a need by a date repeats, in the read's terms (the same months, day, words, rule and offset). */
+function repeatOf(b: ScheduledItem): NeedPreviewRepeat {
+  const s = b.schedule, n = s.everyN ?? 1;
+  const offered = s.pattern === 'monthlyOnDay' && s.dayOfMonth !== null && n >= 1 && n <= MAX_MONTHS;
+  const rule = s.weekendRule === 'previousWeekday' || s.weekendRule === 'nextWeekday' ? s.weekendRule : null;
+  return { everyMonths: offered ? n : null, dayOfMonth: offered ? s.dayOfMonth : null, words: offered ? null : words(b), weekendRule: rule, daysAfter: s.offsetDays ?? 0 };
 }
 
 /** Whether the date is one of the stored schedule's own dates on or after its start date. */
@@ -326,11 +334,12 @@ export function needEndpoints(store: NeedStore) {
       const p = plan(id, body);
       const loan = store.loanOf(id);
       const covers = loan ? coversLoan(p.kind, p.amountCents, p.kind === 'byDate' ? p.bill : null, loan) : null;
-      if (!p.bill) return { nextDates: [], schedule: null, rebuilds: false, dropsWeekendRule: false, dropsDaysAfter: false, coversLoan: covers };
+      if (!p.bill) return { nextDates: [], schedule: null, rebuilds: false, dropsWeekendRule: false, dropsDaysAfter: false, coversLoan: covers, amountCents: p.amountCents, repeats: null };
       return {
         nextDates: datesFrom(p.bill, store.today, 4),
         schedule: isMonths(p.bill) ? { everyMonths: p.bill.schedule.everyN ?? 1, dayOfMonth: p.bill.schedule.dayOfMonth ?? 1 } : null,
         rebuilds: p.rebuilt, dropsWeekendRule: p.dropsWeekendRule, dropsDaysAfter: p.dropsDaysAfter, coversLoan: covers,
+        amountCents: p.bill.amountCents, repeats: repeatOf(p.bill),
       };
     },
   };

@@ -1271,6 +1271,61 @@ public class CategoryNeedTests
         if (name == "leap") Assert.Equal(new DateOnly[] { new(2028, 2, 29), new(2029, 2, 28), new(2030, 2, 28), new(2031, 2, 28) }, dates);
     }
 
+    // ---- What the preview says back (the window composes nothing) ----
+
+    private static string Says(JsonElement preview) => preview.GetProperty("repeats").ValueKind == JsonValueKind.Null ? "none" : string.Join(" | ",
+        new[] { "everyMonths", "dayOfMonth", "words", "weekendRule", "daysAfter" }.Select(f => $"{f} {preview.GetProperty("repeats").GetProperty(f).GetRawText()}"));
+
+    [Theory]
+    [MemberData(nameof(ShapeNames))]
+    public async Task The_preview_of_an_unedited_read_says_back_the_amount_sent_and_the_repeat_the_read_shows(string shape, string today)
+    {
+        using var app = new FixedDateApp(today);
+        var category = await app.Category(BudgetKit.Name("Says"));
+        await StoreBill(app, category, Shapes[shape]);
+        var read = await Read(app, category);
+        var preview = await app.Api.Ok(app.Api.Send(HttpMethod.Post, Path(category) + "/preview", Edited(read, n => n["amountCents"] = 4_321)));
+
+        Assert.Equal(4_321, preview.GetProperty("amountCents").GetInt64());
+        var b = read.GetProperty("byDate");
+        var stored = b.GetProperty("stored");
+        Assert.Equal(
+            $"everyMonths {b.GetProperty("everyMonths").GetRawText()} | dayOfMonth {b.GetProperty("dayOfMonth").GetRawText()} | words {stored.GetProperty("words").GetRawText()}"
+            + $" | weekendRule {stored.GetProperty("weekendRule").GetRawText()} | daysAfter {stored.GetProperty("daysAfter").GetRawText()}",
+            Says(preview));
+    }
+
+    [Fact]
+    public async Task The_preview_of_a_changed_repeat_says_back_its_new_months_and_day_with_no_weekend_rule_or_days_after()
+    {
+        using var app = new FixedDateApp(Today);
+        var category = await app.Category(BudgetKit.Name("Says"));
+        await StoreBill(app, category, Shapes["monthly with a weekend rule and days before"]);
+        var read = await Read(app, category);
+        var body = Edited(read, n =>
+        {
+            n["amountCents"] = 9_900;
+            n["byDate"]!["repeat"] = "months";
+            n["byDate"]!["nextDue"] = "2027-01-15";
+            n["byDate"]!["everyMonths"] = 3;
+        });
+        var preview = await app.Api.Ok(app.Api.Send(HttpMethod.Post, Path(category) + "/preview", body));
+
+        Assert.Equal(9_900, preview.GetProperty("amountCents").GetInt64());
+        Assert.Equal("everyMonths 3 | dayOfMonth 15 | words null | weekendRule null | daysAfter 0", Says(preview));
+    }
+
+    [Fact]
+    public async Task The_preview_of_an_amount_or_nothing_says_back_its_amount_and_no_repeat()
+    {
+        using var app = new FixedDateApp(Today);
+        var category = await app.Category(BudgetKit.Name("Says"));
+        var weekly = await app.Api.Ok(app.Api.Post(Path(category) + "/preview", new { kind = "weekly", amountCents = 2_500 }));
+        Assert.Equal((2_500, "none"), (weekly.GetProperty("amountCents").GetInt64(), Says(weekly)));
+        var none = await app.Api.Ok(app.Api.Post(Path(category) + "/preview", new { kind = "none" }));
+        Assert.Equal((0, "none"), (none.GetProperty("amountCents").GetInt64(), Says(none)));
+    }
+
     [Fact]
     public async Task The_preview_refuses_what_the_write_refuses()
     {

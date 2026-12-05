@@ -63,11 +63,22 @@ public sealed record CategoryNeedView(NeedChoice Kind, long AmountCents, NeedMod
 
 public sealed record NeedPreviewSchedule(int EveryMonths, int DayOfMonth);
 
+/// <summary>
+/// How the need by a date a write would store repeats, in the read's terms, so the window says it back without composing:
+/// <see cref="EveryMonths"/> and <see cref="DayOfMonth"/> for a pattern the window offers (monthly on a day, every 1 to 120
+/// months), otherwise <see cref="Words"/> (<see cref="CategoryNeedService.Words"/>); and the weekend rule (null for none) and
+/// offset in days (before when negative) it keeps.
+/// </summary>
+public sealed record NeedPreviewRepeat(int? EveryMonths, int? DayOfMonth, string? Words, WeekendRule? WeekendRule, int DaysAfter);
+
 /// <summary>What a write would store, worked out by the write's own code without saving.</summary>
 /// <param name="CoversLoan">On a loan's payment category whose loan has terms: whether the need the write would store asks for at
 /// least the loan's yearly repayments over a year (<see cref="NeedCover"/>); null on any other category.</param>
+/// <param name="AmountCents">The amount the write would store (0 for <c>none</c>).</param>
+/// <param name="Repeats">How the need by a date it would store repeats; null when it would store none. With <see cref="AmountCents"/>
+/// and <see cref="NextDates"/>, everything the window's sentence says.</param>
 public sealed record NeedPreview(IReadOnlyList<DateOnly> NextDates, NeedPreviewSchedule? Schedule, bool Rebuilds, bool DropsWeekendRule, bool DropsDaysAfter,
-    bool? CoversLoan);
+    bool? CoversLoan, long AmountCents, NeedPreviewRepeat? Repeats);
 
 /// <summary>
 /// The one read and the one write of a category's need (docs/SPEC.md 4.9, "A category's need"). The write sets the need to
@@ -114,10 +125,11 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
         {
             var applied = await ApplyAsync(id, input);
             var covers = await CoversLoanAsync(id, Read(input), applied.Bill);
-            if (applied.Bill is not { } bill) return new NeedPreview([], null, false, false, false, covers);
+            var amount = Read(input).AmountCents;
+            if (applied.Bill is not { } bill) return new NeedPreview([], null, false, false, false, covers, amount, null);
             var dates = ScheduledRules.StillToCome(bill, clock.Today(), DateBounds.Max).Take(PreviewDates).ToList();
             var schedule = IsMonths(bill) ? new NeedPreviewSchedule(bill.EveryN!.Value, bill.DayOfMonth!.Value) : null;
-            return new NeedPreview(dates, schedule, applied.Rebuilt, applied.DropsWeekendRule, applied.DropsDaysAfter, covers);
+            return new NeedPreview(dates, schedule, applied.Rebuilt, applied.DropsWeekendRule, applied.DropsDaysAfter, covers, bill.AmountCents, RepeatOf(bill));
         }
         finally
         {
@@ -324,6 +336,18 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
             revision, false);
     }
 
+    /// <summary>Whether the window can show the pattern as months and a day (it may still carry a weekend rule or an offset).</summary>
+    private static bool Offered(ScheduledItem bill) =>
+        bill.Pattern == SchedulePatternKind.MonthlyOnDay && bill.DayOfMonth is not null && bill.EveryN is >= 1 and <= ScheduleMapping.MaxEveryNMonths;
+
+    /// <summary>How a need by a date repeats, in the read's terms: the same months, day, words, rule and offset its view gives.</summary>
+    private static NeedPreviewRepeat RepeatOf(ScheduledItem bill)
+    {
+        var offered = Offered(bill);
+        return new NeedPreviewRepeat(offered ? bill.EveryN : null, offered ? bill.DayOfMonth : null, offered ? null : Words(bill),
+            bill.WeekendRule == WeekendRule.None ? null : bill.WeekendRule, bill.OffsetDays);
+    }
+
     private static NeedByDateView ByDateView(ScheduledItem bill, DateOnly today)
     {
         // Never null: an inactive need reads its next date from today too; a schedule with no date left in the bounds reads
@@ -336,7 +360,7 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
         if (IsMonths(bill))
             return new NeedByDateView(bill.Id, nextDue, NeedRepeat.Months, bill.EveryN, bill.DayOfMonth, bill.IsActive, new NeedStoredRepeat(true, null, null, 0), ended, baseDue);
         // Monthly on a day with a rule or an offset: the window offers the pattern, and says what else is stored.
-        var offered = bill.Pattern == SchedulePatternKind.MonthlyOnDay && bill.DayOfMonth is not null && bill.EveryN is >= 1 and <= ScheduleMapping.MaxEveryNMonths;
+        var offered = Offered(bill);
         return new NeedByDateView(bill.Id, nextDue, NeedRepeat.Keep, offered ? bill.EveryN : null, offered ? bill.DayOfMonth : null, bill.IsActive,
             new NeedStoredRepeat(offered, offered ? null : Words(bill), rule, bill.OffsetDays), ended, baseDue);
     }

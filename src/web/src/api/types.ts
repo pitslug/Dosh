@@ -313,11 +313,20 @@ export interface NeedByDateWrite {
 export interface NeedWrite { kind: NeedChoice; amountCents?: Cents; mode?: NeedMode; priority?: Priority; byDate?: NeedByDateWrite | null; revision?: string }
 /** The PUT's body; null is `none`. */
 export type NeedRequest = NeedWrite | null;
+/**
+ * How the need by a date a write would store repeats, in the read's terms: `everyMonths` and `dayOfMonth` for a pattern the
+ * window offers, otherwise `words`; the weekend rule it keeps (null for none) and its offset in days (before when negative).
+ */
+export interface NeedPreviewRepeat {
+  everyMonths: number | null; dayOfMonth: number | null; words: string | null; weekendRule: 'previousWeekday' | 'nextWeekday' | null; daysAfter: number;
+}
 /** POST /categories/{id}/need/preview: what the write would store, worked out by the server. */
 export interface NeedPreview {
   nextDates: IsoDate[]; schedule: { everyMonths: number; dayOfMonth: number } | null; rebuilds: boolean; dropsWeekendRule: boolean; dropsDaysAfter: boolean;
   /** On a loan's payment category with terms: whether the need asks for at least the loan's repayments over a year; null elsewhere. */
   coversLoan: boolean | null;
+  /** The amount the write would store (0 for none) and how its need by a date repeats (null for none): with `nextDates`, all the sentence says. */
+  amountCents: Cents; repeats: NeedPreviewRepeat | null;
 }
 
 

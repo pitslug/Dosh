@@ -427,6 +427,33 @@ describe('the preview', () => {
     expect(screen.queryByText(/\$0\.00/)).toBeNull();
   });
 
+  it('formats the sentence from the server’s answer alone: its amount, repeat, days after, weekend rule and first date', async () => {
+    vi.spyOn(home(), 'previewNeed').mockResolvedValue({
+      nextDates: ['2027-01-11', '2027-04-12'], schedule: null, rebuilds: false, dropsWeekendRule: false, dropsDaysAfter: false, coversLoan: null,
+      amountCents: 1234, repeats: { everyMonths: 3, dayOfMonth: 9, words: null, weekendRule: 'nextWeekday', daysAfter: 2 },
+    });
+    await open(await category('phones'));
+    expect(await screen.findByText('$12.34 every 3 months on the 9th, 2 days after, moved to the Monday after a weekend, next on Mon 11 Jan 2027.')).toBeTruthy();
+  });
+
+  it('formats a repeat the window does not offer from the answer’s words', async () => {
+    vi.spyOn(home(), 'previewNeed').mockResolvedValue({
+      nextDates: ['2027-01-28'], schedule: null, rebuilds: false, dropsWeekendRule: false, dropsDaysAfter: false, coversLoan: null,
+      amountCents: 1234, repeats: { everyMonths: null, dayOfMonth: null, words: 'Last day of the month', weekendRule: 'previousWeekday', daysAfter: -3 },
+    });
+    await open(await category('phones'));
+    expect(await screen.findByText('$12.34 on the last day of the month, 3 days before, moved to the Friday before a weekend, next on Thu 28 Jan 2027.')).toBeTruthy();
+  });
+
+  it('says it is checking while the answer for a changed amount is out, never the old answer beside the new amount', async () => {
+    await open(await category('rego'));
+    await screen.findByText('$780.00 every year, next on Mon 3 May 2027.');
+    vi.spyOn(home(), 'previewNeed').mockImplementation(() => new Promise(() => undefined));
+    fireEvent.change(input('Amount'), { target: { value: '800' } });
+    expect(screen.queryByText(/every year/)).toBeNull();
+    expect(screen.getByText('Checking the dates…')).toBeTruthy();
+  });
+
   it('takes the day of the month in the sentence from the preview', async () => {
     await open(await category('phones'));
     expect(await screen.findByText('$65.00 on the 9th of every month, next on Sat 9 Jan 2027.')).toBeTruthy();
@@ -714,53 +741,57 @@ describe('a loan’s repayment', () => {
     expect(accounts).not.toHaveBeenCalled();
   });
 
-  it('takes no double-click on Save as the confirming press of a loan warning', async () => {
-    await followsLoan();
-    const put = vi.spyOn(home(), 'setNeed');
-    await open(await category('homeloan'));
-    fireEvent.change(input('Amount'), { target: { value: '3000' } });
-    const save = screen.getByRole('button', { name: 'Save' });
-    act(() => { fireEvent.click(save, { detail: 1 }); fireEvent.click(save, { detail: 2 }); });
-    expect(await screen.findByText(SHORT)).toBeTruthy();
-    // A browser renders between the two clicks of a double-click: the second lands on Save anyway, and still confirms nothing.
-    fireEvent.click(screen.getByRole('button', { name: 'Save anyway' }), { detail: 2 });
-    await settle();
-    expect(put).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Save anyway' }), { detail: 1 });
-    await waitFor(() => expect(put).toHaveBeenCalledTimes(1));
-  });
+  /** Waits until the debounced preview has answered for the amount typed, so Save decides at once on its word. */
+  async function answeredFor(preview: { mock: { calls: unknown[][]; results: { value: unknown }[] } }, amountCents: number) {
+    await waitFor(() => expect(preview.mock.calls.some((c) => (c[1] as NeedWrite).amountCents === amountCents)).toBe(true));
+    await act(async () => { await preview.mock.results.at(-1)?.value; });
+  }
 
-  it('arms a loan warning only after a timer turn once it is drawn: a press before that confirms nothing, one after it saves', async () => {
+  it('never takes a press aimed at Save as the confirm: Save again shows the same warning, and only the warning’s own Save anyway saves', async () => {
     await followsLoan();
     const put = vi.spyOn(home(), 'setNeed');
     const closed = vi.fn();
     await open(await category('homeloan'), closed);
     const preview = vi.spyOn(home(), 'previewNeed');
     fireEvent.change(input('Amount'), { target: { value: '3000' } });
-    // The server has answered for this body, so whether it covers the repayments is known when Save is pressed.
-    await waitFor(() => expect(preview).toHaveBeenCalledWith('homeloan', expect.objectContaining({ amountCents: 300000 })));
-    await act(async () => { await preview.mock.results.at(-1)?.value; });
-    // From here time moves only when the test moves it, so the arming timer is still pending after the warning is drawn.
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    try {
-      fireEvent.click(screen.getByRole('button', { name: 'Save' }), { detail: 1 });
-      expect(screen.getByText(SHORT)).toBeTruthy();
-      // On screen, but the timer has not run: a single deliberate press is not yet a confirmation.
-      fireEvent.click(screen.getByRole('button', { name: 'Save anyway' }), { detail: 1 });
-      expect(put).not.toHaveBeenCalled();
-      act(() => { vi.advanceTimersByTime(0); });
-      fireEvent.click(screen.getByRole('button', { name: 'Save anyway' }), { detail: 1 });
-      expect(put).toHaveBeenCalledTimes(1);
-      // The invented server answers on a timer, which is fake here: run it, so the save's answer, its toast and the close
-      // land inside the test rather than after it.
-      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
-    } finally {
-      vi.useRealTimers();
-    }
+    await answeredFor(preview, 300000);
+    const save = screen.getByRole('button', { name: 'Save' });
+    fireEvent.click(save, { detail: 1 });
+    expect(screen.getByText(SHORT)).toBeTruthy();
+    // A double-click's second click, and a later deliberate press, both land on Save: neither confirms.
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }), { detail: 2 });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }), { detail: 1 });
+    expect(put).not.toHaveBeenCalled();
+    expect(screen.getByText(SHORT)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Save anyway' }));
     await waitFor(() => expect(closed).toHaveBeenCalled());
+    expect(put).toHaveBeenCalledTimes(1);
   });
 
-  it('takes no held Enter or Space on the Save button itself, which would confirm a loan warning', async () => {
+  it('shows the warning below the buttons, so nothing above Save moves when it appears', async () => {
+    await followsLoan();
+    await open(await category('homeloan'));
+    fireEvent.change(input('Amount'), { target: { value: '3000' } });
+    const save = screen.getByRole('button', { name: 'Save' });
+    fireEvent.click(save);
+    const warning = must((await screen.findByText(SHORT)).closest('.warnbox'));
+    expect(save.compareDocumentPosition(warning) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(within(warning as HTMLElement).getByRole('button', { name: 'Save anyway' })).toBeTruthy();
+  });
+
+  it('takes the warning and its Save anyway away when the form is edited', async () => {
+    await followsLoan();
+    await open(await category('homeloan'));
+    fireEvent.change(input('Amount'), { target: { value: '3000' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(SHORT)).toBeTruthy();
+    fireEvent.change(input('Amount'), { target: { value: '3100' } });
+    expect(screen.queryByText(SHORT)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Save anyway' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy();
+  });
+
+  it('takes no held Enter or Space on Save or on the warning’s Save anyway', async () => {
     await followsLoan();
     const put = vi.spyOn(home(), 'setNeed');
     await open(await category('homeloan'));
@@ -770,10 +801,14 @@ describe('a loan’s repayment', () => {
     expect(fireEvent.keyDown(save, { key: 'Enter', repeat: true })).toBe(false);
     expect(fireEvent.keyDown(save, { key: ' ', repeat: true })).toBe(false);
     expect(fireEvent.keyDown(save, { key: 'Enter' })).toBe(true);
+    fireEvent.click(save);
+    const anyway = await screen.findByRole('button', { name: 'Save anyway' });
+    expect(fireEvent.keyDown(anyway, { key: 'Enter', repeat: true })).toBe(false);
+    expect(fireEvent.keyDown(anyway, { key: ' ', repeat: true })).toBe(false);
     expect(put).not.toHaveBeenCalled();
   });
 
-  it('warns before lowering the repayment or moving it to a schedule whose yearly total falls short, then saves on the second press', async () => {
+  it('warns before lowering the repayment or moving it to a schedule whose yearly total falls short, then saves on Save anyway', async () => {
     await followsLoan();
     const put = vi.spyOn(home(), 'setNeed');
     const closed = vi.fn();
@@ -782,12 +817,12 @@ describe('a loan’s repayment', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText(SHORT)).toBeTruthy();
     expect(put).not.toHaveBeenCalled();
-    // 3,200.00 every 3 months is 12,800.00 a year, short of the loan's 38,400.00: the server says so.
+    // 3,200.00 every 3 months is 12,800.00 a year, short of the loan's 38,400.00: the server says so, as a new question.
     fireEvent.change(input('Amount'), { target: { value: '3200' } });
     fireEvent.change(select('Repeats'), { target: { value: 'm3' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save anyway' }));
-    await settle();
-    expect(screen.getByText(SHORT)).toBeTruthy();
+    expect(screen.queryByText(SHORT)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText(SHORT)).toBeTruthy();
     expect(put).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Save anyway' }));
     await waitFor(() => expect(closed).toHaveBeenCalled());
