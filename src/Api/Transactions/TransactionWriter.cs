@@ -126,9 +126,12 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
     /// </summary>
     public AllocationMovesView? AllocationMoves { get; private set; }
 
-    /// <summary>The answer for No: the plan's left-out months, and no month moved.</summary>
+    /// <summary>
+    /// The answer for No: the plan's left-out months, and no month moved. A month the Yes write would have refused is not named:
+    /// No moves nothing anyway, and its words offer No.
+    /// </summary>
     private async Task<AllocationMovesView> AppliedNothingAsync() =>
-        await follow.DescribeAsync((await follow.PendingAsync()) with { Shifts = [] });
+        await follow.DescribeAsync((await follow.PendingAsync()).Plan with { Shifts = [] }, []);
 
     /// <summary>
     /// Whether the last tick or bulk clear or unclear changed a past row's category (a loan payment given its payment category) in a
@@ -195,10 +198,11 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         var result = await budget.InAllocationTransactionAsync(async () =>
         {
             var applied = await apply();
-            var plan = await follow.PendingAsync();
-            await budget.MoveWithCategoryChangeAsync(plan.Shifts);
+            // The months the write would refuse were excluded while planning, as for the preview: nothing refuses for them.
+            var pending = await follow.PendingAsync();
+            await budget.MoveWithCategoryChangeAsync(pending.Plan.Shifts);
             // What this write applied, from the plan it used: the answer says it, never the preview or the choice.
-            AllocationMoves = await follow.DescribeAsync(plan);
+            AllocationMoves = await follow.DescribeAsync(pending.Plan, pending.Refused);
             await journal.RecordAsync(UndoKind.Register, withAllocations: true);
             if (save is null) await db.SaveChangesAsync();
             else await save();
@@ -413,26 +417,14 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
     /// <summary>
     /// A preview's answer: the moves the write would make, and the months left out. A month whose moves the write would refuse (a
     /// category holding line items, an allocation beyond the largest amount: <see cref="BudgetService.CheckCategoryChangeMovesAsync"/>)
-    /// is not a refusal of the preview, since No can still make the category change: it is listed as left out, in the refusal's own
-    /// words (<see cref="CategoryChangeAllocations.RefusedWords"/>); only a Yes write refuses. The caller throws the unit of work away.
+    /// is excluded from the plan while planning (<see cref="CategoryChangeAllocations.PendingAsync"/>, which the write uses too) and
+    /// listed as left out, in the refusal's own words (<see cref="CategoryChangeAllocations.RefusedWords"/>); nothing refuses for it.
+    /// The caller throws the unit of work away.
     /// </summary>
     private async Task<AllocationMovesView> PreviewMovesAsync()
     {
-        var plan = await follow.PendingAsync();
-        var refused = new List<LeftOutMonthView>();
-        foreach (var month in plan.Shifts.Select(s => s.Month).Distinct().ToList())
-        {
-            try
-            {
-                await budget.CheckCategoryChangeMovesAsync(plan.Shifts.Where(s => s.Month == month).ToList());
-            }
-            catch (ApiProblem problem)
-            {
-                refused.Add(new LeftOutMonthView(month.ToString(), CategoryChangeAllocations.RefusedWords(month, problem.Message)));
-            }
-        }
-        var view = await follow.DescribeAsync(plan with { Shifts = plan.Shifts.Where(s => refused.All(r => r.Month != s.Month.ToString())).ToList() });
-        return view with { LeftOut = view.LeftOut.Concat(refused).OrderBy(l => l.Month, StringComparer.Ordinal).ToList() };
+        var pending = await follow.PendingAsync();
+        return await follow.DescribeAsync(pending.Plan, pending.Refused);
     }
 
     public const string MoveAllocationsNeedsSetCategory = "Only setCategory moves allocations with it.";

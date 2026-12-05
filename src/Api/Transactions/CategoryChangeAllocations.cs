@@ -3,6 +3,7 @@ using Budgeting.Api.Accounts;
 using Budgeting.Api.Budget;
 using Budgeting.Api.Categories;
 using Budgeting.Api.Data;
+using Budgeting.Api.Infrastructure;
 using Budgeting.Api.Scheduled;
 using Budgeting.Engine;
 using Microsoft.EntityFrameworkCore;
@@ -18,26 +19,43 @@ namespace Budgeting.Api.Transactions;
 /// the change tracker holds is compared as the database has it with how the save would leave it, so the write's preview and the
 /// write itself, which run the same code, agree. Changes nothing.
 /// </summary>
-public sealed class CategoryChangeAllocations(AppDbContext db, BudgetSnapshotLoader loader, TimeProvider clock, ILoggerFactory loggers)
+public sealed class CategoryChangeAllocations(AppDbContext db, BudgetSnapshotLoader loader, TimeProvider clock, ILoggerFactory loggers, BudgetService budget)
 {
     /// <summary>Tags the queries the proposal makes (accounts, categories, a tracked row's lines), so a test can count them.</summary>
     public const string ProposalTag = "category change: propose allocation moves";
 
     /// <summary>
-    /// The moves the pending change makes (only those the calculation proves change no figure), and the past months left out.
-    /// Nothing is read when no row it touches is dated before this month; accounts and categories only, to propose; the whole
-    /// budget, once, only when something is proposed.
+    /// The moves the pending change makes (only those the calculation proves change no figure), the past months left out, and the
+    /// past months whose moves the write would refuse. Those are found first, month by month, with the write's own check
+    /// (<see cref="BudgetService.CheckCategoryChangeMovesAsync"/>), and excluded from the plan: nothing moves for them, they are
+    /// not verified with the other months, and nothing refuses for them. The preview and the write both plan here, so a Yes moves
+    /// exactly what the preview named. Nothing is read when no row it touches is dated before this month; accounts and categories
+    /// only, to propose; the whole budget, once, only when a month is left to verify.
     /// </summary>
-    public async Task<E.MovesPlan> PendingAsync()
+    public async Task<PendingMoves> PendingAsync()
     {
-        if (await ProposeAsync() is not var (proposal, inChanges) || proposal.IsEmpty) return new E.MovesPlan([], []);
+        if (await ProposeAsync() is not var (proposal, inChanges) || proposal.IsEmpty) return new PendingMoves(new E.MovesPlan([], []), []);
+        var refused = new List<LeftOutMonthView>();
+        foreach (var month in proposal.Proposed.GroupBy(s => s.Month))
+        {
+            try
+            {
+                await budget.CheckCategoryChangeMovesAsync(month.ToList(), hold: false);
+            }
+            catch (ApiProblem problem)
+            {
+                refused.Add(new LeftOutMonthView(month.Key.ToString(), RefusedWords(month.Key, problem.Message)));
+            }
+        }
+        var excluded = refused.Select(r => YearMonth.Parse(r.Month)).ToHashSet();
+        if (proposal.Proposed.All(s => excluded.Contains(s.Month))) return new PendingMoves(new E.MovesPlan([], []), refused);
         var snapshot = await loader.LoadAsync();
         var storedParents = snapshot.Transactions.Where(t => t.SplitParentId is not null).Select(t => t.SplitParentId!.Value).ToHashSet();
         var untouched = snapshot.ToEngineInputs() with
         {
             Entries = snapshot.Transactions.Where(t => !inChanges.Contains(t.Id) && !storedParents.Contains(t.Id)).Select(TransferLegs.EntryOf).ToList(),
         };
-        return E.CategoryChangeMoves.Verify(proposal, untouched);
+        return new PendingMoves(E.CategoryChangeMoves.Verify(proposal, untouched, excluded), refused);
     }
 
     /// <summary>
@@ -100,16 +118,16 @@ public sealed class CategoryChangeAllocations(AppDbContext db, BudgetSnapshotLoa
     /// still makes the category change. Only a Yes write refuses.
     /// </summary>
     public static string RefusedWords(YearMonth month, string refusal) =>
-        $"{MonthTitle(month)}'s allocations can't be moved: {refusal} Choose No to change only the category.";
+        $"{MonthTitle(month)}'s allocations can't be moved. {refusal} Choose No to change only the category.";
 
     private static string MonthTitle(YearMonth month) =>
         new DateTime(month.Year, month.Month, 1).ToString("MMMM yyyy", CultureInfo.InvariantCulture);
 
     /// <summary>
-    /// The preview's words for <paramref name="plan"/>: per month, oldest first, what leaves each category and what reaches it; and
-    /// each month left out, with its fixed words.
+    /// The words for <paramref name="plan"/>: per month, oldest first, what leaves each category and what reaches it; and each month
+    /// left out, oldest first, with its fixed words, or a refused month's (<paramref name="refused"/>).
     /// </summary>
-    public async Task<AllocationMovesView> DescribeAsync(E.MovesPlan plan)
+    public async Task<AllocationMovesView> DescribeAsync(E.MovesPlan plan, IReadOnlyList<LeftOutMonthView> refused)
     {
         var ids = plan.Shifts.Select(s => s.CategoryId).Distinct().ToList();
         var names = await db.Set<Category>().AsNoTracking().Where(c => ids.Contains(c.Id)).ToDictionaryAsync(c => c.Id, c => c.Name);
@@ -120,7 +138,8 @@ public sealed class CategoryChangeAllocations(AppDbContext db, BudgetSnapshotLoa
                 .ToList()))
             .ToList())
         {
-            LeftOut = plan.LeftOut.Select(m => new LeftOutMonthView(m.ToString(), LeftOutWords(m))).ToList(),
+            LeftOut = plan.LeftOut.Select(m => new LeftOutMonthView(m.ToString(), LeftOutWords(m))).Concat(refused)
+                .OrderBy(l => l.Month, StringComparer.Ordinal).ToList(),
         };
     }
 
@@ -176,6 +195,12 @@ public sealed record AllocationMovesView(IReadOnlyList<MovedMonthView> Months)
 {
     public IReadOnlyList<LeftOutMonthView> LeftOut { get; init; } = [];
 }
+
+/// <summary>
+/// What a pending category change would move (<see cref="CategoryChangeAllocations.PendingAsync"/>): the verified plan, and each past
+/// month whose moves the write would refuse, with its words. A refused month is in neither the plan's shifts nor its left-out months.
+/// </summary>
+public sealed record PendingMoves(E.MovesPlan Plan, IReadOnlyList<LeftOutMonthView> Refused);
 
 /// <summary>One month of moves, written yyyy-MM.</summary>
 public sealed record MovedMonthView(string Month, IReadOnlyList<MovedCategoryView> Changes);

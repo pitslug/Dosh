@@ -209,28 +209,61 @@ public class PastAllocationMovesTests
         Assert.Equal(before, await FiguresAsync(app, "2026-10", "2026-11"));
     }
 
+    private const string BeyondWords = "October 2026's allocations can't be moved. This would take an allocation beyond the largest amount the app can hold. Choose No to change only the category.";
+
     [Fact]
-    public async Task A_move_that_would_take_an_allocation_beyond_the_largest_amount_is_refused_and_saves_nothing()
+    public async Task A_month_whose_move_would_go_beyond_the_largest_amount_is_left_out_and_Yes_still_changes_the_category()
     {
         using var app = new UndoApp();
         var h = await HouseholdAsync(app);
         var row = await Spend(app, h.Cash, "2026-10-15", 8_000, h.Groceries);
         await Put(app, "2026-10", h.Dining, BudgetService.MaxMoveCents);
-        var state = await app.StateAsync();
 
-        var response = await app.Api.Patch($"/api/transactions/{row}", new { categoryId = h.Dining, moveAllocations = true });
-
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        Assert.Equal(state, await app.StateAsync());
-        // Its preview does not refuse the category change, which No can still make: it lists October as left out, in words that
-        // say why and that No changes only the category.
+        // The preview does not refuse the category change: it lists October as left out, in words that say why.
         var preview = await app.Api.Ok(app.Api.Post($"/api/transactions/{row}/allocation-moves", new { categoryId = h.Dining }));
         Assert.Empty(preview.GetProperty("months").EnumerateArray());
         var left = Assert.Single(preview.GetProperty("leftOut").EnumerateArray());
-        Assert.Equal(("2026-10", "October 2026's allocations can't be moved: This would take an allocation beyond the largest amount the app can hold. Choose No to change only the category."),
-            (left.Str("month"), left.Str("words")));
-        await app.Api.Ok(app.Api.Patch($"/api/transactions/{row}", new { categoryId = h.Dining, moveAllocations = false }));
+        Assert.Equal(("2026-10", BeyondWords), (left.Str("month"), left.Str("words")));
+
+        // Nothing refuses for a left-out month: Yes changes the category, moves nothing, and its answer says October was left out.
+        var answer = await app.Api.Ok(app.Api.Patch($"/api/transactions/{row}", new { categoryId = h.Dining, moveAllocations = true }));
         Assert.Equal(h.Dining, await CategoryOfAsync(app, row));
+        Assert.Equal((30_000L, BudgetService.MaxMoveCents), (await AllocatedAsync(app, 202610, h.Groceries), await AllocatedAsync(app, 202610, h.Dining)));
+        var moves = answer.GetProperty("allocationMoves");
+        Assert.Empty(moves.GetProperty("months").EnumerateArray());
+        Assert.Equal([("2026-10", BeyondWords)], moves.GetProperty("leftOut").EnumerateArray().Select(l => (l.Str("month"), l.Str("words"))));
+    }
+
+    [Fact]
+    public async Task With_one_month_refused_Yes_moves_the_other_month_alone_and_keeps_its_figures_as_if_its_row_had_not_changed()
+    {
+        // September's row moves; October's would take Dining beyond the largest amount, so it is left out. Preview and write share
+        // that, so Yes moves September and refuses nothing. September's move is proven on its own: the figures equal those of a
+        // budget where only October's row changed category (nothing moved) and September's row stayed as it was.
+        using var app = new UndoApp();
+        var h = await HouseholdAsync(app);
+        var september = await Spend(app, h.Cash, "2026-09-15", 4_000, h.Groceries);
+        var october = await Spend(app, h.Cash, "2026-10-15", 8_000, h.Groceries);
+        await Put(app, "2026-10", h.Dining, BudgetService.MaxMoveCents);
+        var body = new { ids = new[] { september, october }, action = "setCategory", categoryId = h.Dining };
+
+        var preview = await app.Api.Ok(app.Api.Post("/api/transactions/bulk/allocation-moves", body));
+        Assert.Equal(["2026-09"], preview.GetProperty("months").EnumerateArray().Select(m => m.Str("month")));
+        Assert.Equal([("2026-10", BeyondWords)], preview.GetProperty("leftOut").EnumerateArray().Select(l => (l.Str("month"), l.Str("words"))));
+
+        var result = await app.Api.Ok(app.Api.Post("/api/transactions/bulk", new { body.ids, body.action, body.categoryId, moveAllocations = true }));
+        var moves = result.GetProperty("allocationMoves");
+        Assert.Equal(["2026-09"], moves.GetProperty("months").EnumerateArray().Select(m => m.Str("month")));
+        Assert.Equal([("2026-10", BeyondWords)], moves.GetProperty("leftOut").EnumerateArray().Select(l => (l.Str("month"), l.Str("words"))));
+        Assert.Equal((6_000L, 4_000L), (await AllocatedAsync(app, 202609, h.Groceries), await AllocatedAsync(app, 202609, h.Dining)));
+        Assert.Equal((30_000L, BudgetService.MaxMoveCents), (await AllocatedAsync(app, 202610, h.Groceries), await AllocatedAsync(app, 202610, h.Dining)));
+
+        using var reference = new UndoApp();
+        var r = await HouseholdAsync(reference);
+        await Spend(reference, r.Cash, "2026-09-15", 4_000, r.Groceries);
+        await Spend(reference, r.Cash, "2026-10-15", 8_000, r.Dining);
+        await Put(reference, "2026-10", r.Dining, BudgetService.MaxMoveCents);
+        Assert.Equal(await FiguresAsync(reference, "2026-09", "2026-10", "2026-11"), await FiguresAsync(app, "2026-09", "2026-10", "2026-11"));
     }
 
     [Fact]
@@ -344,13 +377,13 @@ public class PastAllocationMovesTests
         await using var scope = app.Services.CreateAsyncScope();
         scope.ServiceProvider.GetRequiredService<CurrentBudget>().Set(TestHost.DefaultBudgetId);
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        var follow = new CategoryChangeAllocations(db, scope.ServiceProvider.GetRequiredService<BudgetSnapshotLoader>(), app.Clock, factory);
+        var follow = new CategoryChangeAllocations(db, scope.ServiceProvider.GetRequiredService<BudgetSnapshotLoader>(), app.Clock, factory, scope.ServiceProvider.GetRequiredService<BudgetService>());
         var stored = await db.Set<Transaction>().SingleAsync(t => t.Id == broken);
         // As the row stood before the write (on the payment category), and as the write would leave it.
         db.Entry(stored).Property(t => t.CategoryId).OriginalValue = payment;
         stored.CategoryId = h.Groceries;
 
-        Assert.Empty((await follow.PendingAsync()).Shifts);
+        Assert.Empty((await follow.PendingAsync()).Plan.Shifts);
         var line = Assert.Single(logs.Lines, l => l.StartsWith("Warning ", StringComparison.Ordinal));
         Assert.Contains(nameof(ArgumentException), line, StringComparison.Ordinal);
         Assert.DoesNotContain(broken.ToString(), line, StringComparison.Ordinal);

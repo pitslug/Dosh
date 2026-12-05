@@ -49,6 +49,22 @@ public sealed class MovesProposal
 
     /// <summary>Nothing is proposed: no past month moves, and the budget need not be read.</summary>
     public bool IsEmpty => Shifts.Count == 0;
+
+    /// <summary>
+    /// Every proposed allocation change, in month order, before verification: what a caller checks against its own refusals (a
+    /// category holding line items, an amount beyond the largest) to choose the months it excludes from
+    /// <see cref="CategoryChangeMoves.Verify(MovesProposal, BudgetInputs, IReadOnlySet{YearMonth})"/>.
+    /// </summary>
+    public IReadOnlyList<AllocationShift> Proposed =>
+        Shifts.SelectMany(m => m.Value.OrderBy(x => x.Key).Select(x => new AllocationShift(m.Key, x.Key, x.Value))).ToList();
+
+    /// <summary>
+    /// This proposal without the months given: nothing is moved or verified for them, and their rows count as changed (never
+    /// reverted), as a month left out does.
+    /// </summary>
+    internal MovesProposal Without(IReadOnlySet<YearMonth> months) => months.Count == 0 ? this
+        : new MovesProposal(Changes, new SortedDictionary<YearMonth, Dictionary<Guid, Money>>(Shifts.Where(m => !months.Contains(m.Key)).ToDictionary(m => m.Key, m => m.Value)),
+            Proposing.Where(p => !months.Contains(p.Month)).ToHashSet());
 }
 
 public static class CategoryChangeMoves
@@ -106,6 +122,14 @@ public static class CategoryChangeMoves
 
     /// <summary>The verification of <paramref name="proposal"/> against the budget as stored (see the class summary).</summary>
     public static MovesPlan Verify(MovesProposal proposal, BudgetInputs untouched) => Verify(proposal, untouched, out _);
+
+    /// <summary>
+    /// The verification of <paramref name="proposal"/> without the <paramref name="excluded"/> months (ones whose moves the caller
+    /// refuses): those months are neither moved, nor tried with the others, nor listed as left out; their rows count as changed,
+    /// so every month kept is proven with them changed and nothing moved. The caller reports them.
+    /// </summary>
+    public static MovesPlan Verify(MovesProposal proposal, BudgetInputs untouched, IReadOnlySet<YearMonth> excluded) =>
+        Verify(proposal.Without(excluded), untouched, out _);
 
     /// <summary>
     /// The verification, reporting how many calculations it ran. Every proposed month is tried together first: when that passes,

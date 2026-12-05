@@ -256,6 +256,33 @@ public class CategoryChangeMovesTests
     }
 
     [Fact]
+    public void An_excluded_month_is_neither_moved_nor_verified_nor_left_out_and_the_rest_are_verified_without_it()
+    {
+        // The caller excludes October (a move the write would refuse): its row still changes, nothing moves for it, it is not
+        // tried with the other months, and it is the caller's to report. November's moves are proven with October's change made.
+        var s = Cast().Income(Cash, new DateOnly(2026, 10, 1), 1000).Allocate(Oct, Dining, 100).Allocate(Nov, Groceries, 300);
+        var october = new LedgerEntry(new DateOnly(2026, 10, 15), CardA, D(-80), Groceries);
+        var november = new LedgerEntry(Nov15, Cash, D(-60), Groceries);
+        s.Entries.AddRange([october, november]);
+        var changes = new[]
+        {
+            new ChangedTransaction([october], [october with { CategoryId = Dining }]),
+            new ChangedTransaction([november], [november with { CategoryId = Dining }]),
+        };
+        var proposal = CategoryChangeMoves.Propose(s.Accounts, s.Categories, changes, Dec);
+        Assert.Equal([Oct, Nov], proposal.Proposed.Select(p => p.Month).Distinct());
+
+        var plan = CategoryChangeMoves.Verify(proposal, Untouched(s, changes), excluded: new HashSet<YearMonth> { Oct });
+
+        Assert.Empty(plan.LeftOut);
+        Assert.Equal([new AllocationShift(Nov, Groceries, D(-60)), new AllocationShift(Nov, Dining, D(60))], plan.Shifts.OrderBy(m => m.CategoryId));
+        AssertUnchanged(Applied(s, new MovesPlan([], []), changes[0]), Applied(s, plan, changes));
+        // Excluding a month that passes leaves it out of the plan just the same.
+        var cashOnly = CategoryChangeMoves.Verify(proposal, Untouched(s, changes), excluded: new HashSet<YearMonth> { Nov });
+        Assert.Empty(cashOnly.Shifts.Where(m => m.Month == Nov));
+    }
+
+    [Fact]
     public void Moves_of_several_transactions_in_one_month_add_up_per_category()
     {
         var s = Cast().Income(Cash, new DateOnly(2026, 10, 1), 1000).Allocate(Nov, Groceries, 300).Allocate(Oct, Fuel, 50);

@@ -332,14 +332,15 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
     /// The refusals of moving allocations with a category change, asked by the write and by its previews alike, before anything is
     /// changed: each category must exist and hold no line items (held as a leaf, for a save that follows), and no allocation may go
     /// beyond the largest amount either way. Answers each shift with its stored row and the amount it would become; puts nothing.
+    /// With <paramref name="hold"/> false (the planner choosing which months it excludes) no category is held.
     /// </summary>
-    internal async Task<List<(Engine.BudgetMaths.AllocationShift Shift, Allocation? Row, long Amount)>> CheckCategoryChangeMovesAsync(IReadOnlyList<Engine.BudgetMaths.AllocationShift> shifts)
+    internal async Task<List<(Engine.BudgetMaths.AllocationShift Shift, Allocation? Row, long Amount)>> CheckCategoryChangeMovesAsync(IReadOnlyList<Engine.BudgetMaths.AllocationShift> shifts, bool hold = true)
     {
         var ids = shifts.Select(s => s.CategoryId).Distinct().ToList();
         foreach (var id in ids)
         {
             var category = await db.Set<Category>().FindAsync(id) ?? throw ApiProblem.NotFound($"There is no category with id {id}.");
-            CategoryRules.HoldAsLeaf(db, category);
+            if (hold) CategoryRules.HoldAsLeaf(db, category);
             if (await CategoryRules.HasItemsAsync(db, id))
                 throw ApiProblem.Conflict($"{category.Name} holds line items, so no allocation can be moved to or from it.");
         }
