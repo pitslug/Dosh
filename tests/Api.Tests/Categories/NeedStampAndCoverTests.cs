@@ -392,14 +392,15 @@ public class NeedStampAndCoverTests
     }
 
     [Fact]
-    public async Task The_accounts_list_reads_a_loan_whose_repayment_cannot_be_read_by_its_stored_date()
+    public async Task The_accounts_list_reads_a_loan_whose_repayment_cannot_be_read_with_no_next_repayment()
     {
         using var app = new FixedDateApp(Today);
         var (loan, _) = await LoanWithOddRepayment(app);
 
         var accounts = await app.Api.Get("/api/accounts");
 
-        Assert.Equal("2026-12-15", accounts.EnumerateArray().Single(a => a.Id() == loan).GetProperty("loan").Str("nextDue"));
+        // The repayment need is the only holder of the schedule (SPEC 4.2); one that cannot be read gives no date.
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, accounts.EnumerateArray().Single(a => a.Id() == loan).GetProperty("loan").GetProperty("nextDue").ValueKind);
     }
 
     [Fact]
@@ -408,7 +409,11 @@ public class NeedStampAndCoverTests
         using var app = new FixedDateApp(Today);
         var (loan, category) = await LoanWithOddRepayment(app);
 
-        await app.Api.Ok(app.Api.Patch($"/api/accounts/{loan}", new { loan = new { rateBasisPoints = 500, repaymentCents = 330_000, frequency = "fortnightly", nextDue = "2026-12-20" } }));
+        await app.Api.Ok(app.Api.Patch($"/api/accounts/{loan}", new { loan = new { rateBasisPoints = 500, repaymentCents = 330_000, frequency = "fortnightly" } }));
+        Assert.Equal("Fortnightly", await RawPatternAsync(app, category));
+        // A date has nothing readable to move, so it is refused and the repayment stays as stored.
+        await TestApi.Problem(await app.Api.Patch($"/api/accounts/{loan}", new { loan = new { rateBasisPoints = 500, repaymentCents = 330_000, frequency = "fortnightly", nextDue = "2026-12-20" } }),
+            System.Net.HttpStatusCode.BadRequest);
         Assert.Equal("Fortnightly", await RawPatternAsync(app, category));
 
         // Opened at nothing owed, so it may close.

@@ -680,6 +680,10 @@ public class CategoryNeedTests
     private static object Terms(long repaymentCents, string nextDue, string frequency = "monthly") =>
         new { loan = new { rateBasisPoints = 700, repaymentCents, frequency, nextDue } };
 
+    /// <summary>What the account window sends when the next repayment was not edited: the terms without a date (SPEC 4.8).</summary>
+    private static object Unedited(long repaymentCents, string frequency = "monthly") =>
+        new { loan = new { rateBasisPoints = 700, repaymentCents, frequency } };
+
     [Fact]
     public async Task A_loans_repayment_saved_unchanged_still_follows_a_change_of_terms()
     {
@@ -740,7 +744,7 @@ public class CategoryNeedTests
         await app.Api.Ok(Put(app, repayment, Body("none")));
         Assert.Empty(await BillsAsync(app, repayment));
 
-        await app.Api.Ok(app.Api.Patch($"/api/accounts/{loan}", Terms(50_000, "2026-12-15")));
+        await app.Api.Ok(app.Api.Patch($"/api/accounts/{loan}", Unedited(50_000)));
 
         Assert.Empty(await BillsAsync(app, repayment));
         Assert.Equal("none", (await Read(app, repayment)).Str("kind"));
@@ -989,7 +993,8 @@ public class CategoryNeedTests
         });
 
         Assert.Equal("monthly", (await Read(app, repayment)).Str("kind"));
-        Assert.Equal("2026-12-15", (await app.Api.Account(loan)).GetProperty("loan").Str("nextDue"));
+        // Not the hidden need by a date's 20th: the category shows no need by a date, so the loan has no next repayment.
+        Assert.Equal(JsonValueKind.Null, (await app.Api.Account(loan)).GetProperty("loan").GetProperty("nextDue").ValueKind);
         // The tree reads the Need row as the category's need too.
         var tree = (await app.Api.Get("/api/categories")).EnumerateArray().SelectMany(g => g.GetProperty("categories").EnumerateArray()).Single(c => c.Id() == repayment);
         Assert.Equal("monthly", tree.GetProperty("need").Str("kind"));
@@ -1007,7 +1012,9 @@ public class CategoryNeedTests
         });
         var before = await StoredAsync(app, repayment);
 
-        await app.Api.Ok(app.Api.Patch($"/api/accounts/{loan}", Terms(60_000, "2026-12-20")));
+        await app.Api.Ok(app.Api.Patch($"/api/accounts/{loan}", Unedited(60_000)));
+        // A date has nothing to move: the hidden need by a date is not the repayment the category shows.
+        await TestApi.Problem(await app.Api.Patch($"/api/accounts/{loan}", Terms(60_000, "2026-12-20")), HttpStatusCode.BadRequest);
 
         Assert.Equal(before, await StoredAsync(app, repayment));
     }

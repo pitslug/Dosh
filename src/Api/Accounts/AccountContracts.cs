@@ -1,6 +1,10 @@
 namespace Budgeting.Api.Accounts;
 
-/// <summary>A loan's terms. On create all but the offset are required; on PATCH it replaces the terms.</summary>
+/// <summary>
+/// A loan's terms. On create, and whenever a loan gets its first terms, all but the offset are required. On PATCH of a loan
+/// that has terms it replaces the rate, repayment, frequency and offset, and <c>NextDue</c> is optional: sent only when the
+/// owner moves the next repayment, it moves the repayment need's schedule (docs/SPEC.md 4.8); left out, the schedule stays.
+/// </summary>
 public sealed record LoanInput(int? RateBasisPoints, long? RepaymentCents, LoanFrequency? Frequency, DateOnly? NextDue, Guid? OffsetAccountId);
 
 public sealed record CreateAccountInput(
@@ -14,7 +18,8 @@ public sealed record ReconcileInput(long? BankBalanceCents, bool? AddBalancingTr
 /// <summary><c>UndoStepId</c>: the undo step the reconcile recorded (docs/SPEC.md 4.14), null when nothing was reconciled.</summary>
 public sealed record ReconcileResult(bool Reconciled, long DifferenceCents, int LockedCount, Guid? UndoStepId = null);
 
-public sealed record LoanView(int? RateBasisPoints, long RepaymentCents, LoanFrequency Frequency, DateOnly NextDue, Guid? OffsetAccountId);
+/// <summary><c>NextDue</c>: the repayment need's next date (docs/SPEC.md 4.2), null when the loan has no repayment need by a date.</summary>
+public sealed record LoanView(int? RateBasisPoints, long RepaymentCents, LoanFrequency Frequency, DateOnly? NextDue, Guid? OffsetAccountId);
 
 public sealed record AccountView(
     Guid Id,

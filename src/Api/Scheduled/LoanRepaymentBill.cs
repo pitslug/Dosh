@@ -15,37 +15,42 @@ namespace Budgeting.Api.Scheduled;
 /// </summary>
 public static class LoanRepaymentBill
 {
-    /// <summary>The terms a loan had before an edit.</summary>
-    public readonly record struct Terms(long RepaymentCents, LoanFrequency Frequency, DateOnly NextDue);
+    /// <summary>The terms a loan had before an edit. The terms hold no date: the schedule is the repayment need's alone.</summary>
+    public readonly record struct Terms(long RepaymentCents, LoanFrequency Frequency);
 
     /// <summary>
-    /// Brings the loan's bill in step with its terms.
+    /// Brings the loan's bill in step with its terms. The bill is the only holder of the loan's schedule (owner, 5 December
+    /// 2026): the terms keep the repayment and frequency, and <paramref name="nextDue"/> is a date sent with this write,
+    /// either with the loan's first terms or because the owner moved the next repayment. Left out, the schedule stays.
     /// <list type="bullet">
     /// <item>No bill and no other need on the category, and the category never had one (<see cref="LoanTerms.RepaymentNeedMade"/>
     /// false: the loan's first terms, or a loan saved before repayments were made, <see cref="LoanRepaymentBackfill"/>): the
-    /// bill is created from the terms. Once the category has had a need, a missing bill is one the owner deleted, and it is
-    /// never made again here (owner, 3 December 2026); the need window can add a need back.</item>
-    /// <item>The owner gave the category a weekly, fortnightly or monthly need instead: nothing is done.</item>
+    /// bill is created from the terms and the date sent, or for a loan from before, the date it was saved with
+    /// (<see cref="LoanTerms.PendingNextDue"/>), started at its first occurrence on or after today so no repayment that was
+    /// not owed is asked for. Once the category has had a need, a missing bill is one the owner deleted, and it is never
+    /// made again here (owner, 3 December 2026); the need window can add a need back.</item>
+    /// <item>The owner gave the category a weekly, fortnightly or monthly need instead, or the bill holds a word the app
+    /// does not know: nothing is done.</item>
     /// <item>A bill exists: its schedule follows the terms only while it is still the plain schedule of the old
-    /// frequency and the terms really changed (the same frequency with a next-due date that is one of the bill's
-    /// own occurrences is the same schedule). Its amount follows only while it still equals the old repayment,
-    /// and not when the frequency changed under a schedule that stayed put.</item>
+    /// frequency and the terms really changed: a new frequency, or a date sent that is not one of the bill's own
+    /// occurrences (a date that is one, such as the next date the account reported, sent back, is the same schedule). A
+    /// new frequency with no date repeats from the date the account reports (<see cref="NextDueOf"/>). Its amount follows
+    /// only while it still equals the old repayment, and not when the frequency changed under a schedule that stayed put.</item>
     /// </list>
-    /// The stored next-due date is never moved by a repayment. While the loan has an active bill the account reports
-    /// the bill's own next due date (its first occurrence on or after today), so what comes back is trusted. With no active bill it
-    /// reports the stored date, so a date this edit did not change is stale: a schedule built from it starts at
-    /// its first occurrence on or after today, never with a run of repayments that were not owed. A date the
-    /// owner has just given is taken as given, past or not.
+    /// A date sent with later terms when the category shows no readable need by a date has nothing to move, and is refused
+    /// before anything is saved; with a loan's first terms it is required and used only when the bill is made.
+    /// A date the owner gives is taken as given, past or not. Nothing here is moved by a repayment.
     /// </summary>
-    /// <param name="before">The terms before this edit, or null for a loan being created.</param>
-    public static async Task SyncAsync(AppDbContext db, Account account, Terms? before, LoanTerms now, DateOnly today)
+    /// <param name="before">The terms before this edit, or null for a loan's first terms.</param>
+    public static async Task SyncAsync(AppDbContext db, Account account, Terms? before, LoanTerms now, DateOnly? nextDue, DateOnly today)
     {
         if (account.PaymentCategoryId is not Guid categoryId) return;
         // The owner gave the category a weekly, fortnightly or monthly need: it wins over any need by a date left beside it
         // (OneNeed.ShownByCategory), so nothing is created or followed.
         if (await db.Set<Budgeting.Api.Categories.Need>().AnyAsync(n => n.CategoryId == categoryId))
         {
-            now.RepaymentNeedMade = true;
+            RefuseDateWithNothingToMove(account, before, nextDue);
+            Mark(now);
             return;
         }
         var bill = await FindAsync(db, categoryId);
@@ -53,15 +58,22 @@ public static class LoanRepaymentBill
         // nothing here reads or follows it.
         if (bill is not null && !StoredShapes.IsReadable(bill))
         {
-            now.RepaymentNeedMade = true;
+            RefuseDateWithNothingToMove(account, before, nextDue);
+            Mark(now);
             return;
         }
         if (bill is null)
         {
             // Made only while the category never had a need. A loan that had one and has none now had it deleted, or
             // replaced and then removed, by the owner, and that sticks (owner, 3 December 2026): the need window can add one back.
-            if (now.RepaymentNeedMade) return;
-            now.RepaymentNeedMade = true;
+            if (now.RepaymentNeedMade)
+            {
+                RefuseDateWithNothingToMove(account, before, nextDue);
+                return;
+            }
+            var from = nextDue ?? now.PendingNextDue;
+            Mark(now);
+            if (from is not DateOnly start) return;
             bill = new ScheduledItem
             {
                 Kind = ScheduledKind.Bill,
@@ -73,24 +85,48 @@ public static class LoanRepaymentBill
                 // Off only because the loan is closed, so reopening it switches the repayment on.
                 SwitchedOffByClose = account.IsClosed,
             };
-            // A date the owner has just given (first terms, or a changed date) is taken as given. A stored date this edit did
-            // not change (a loan saved before repayments were made) starts at its first occurrence on or after today, never
-            // with a run of repayments that were not owed.
-            ApplySchedule(bill, now, rollForward: before is { } given && given.NextDue == now.NextDue, today);
+            // A date sent with this write is taken as given. The date a loan from before was saved with starts at its
+            // first occurrence on or after today, never with a run of repayments that were not owed.
+            ApplySchedule(bill, now.Frequency, start, rollForward: nextDue is null, today);
             db.Add(bill);
             return;
         }
-        now.RepaymentNeedMade = true;
+        Mark(now);
         if (before is not { } old) return;
-        var stale = old.NextDue == now.NextDue && !bill.IsActive;
 
-        // The same frequency and date as before is never a schedule change, whatever the owner did to the bill since.
-        var sameSchedule = now.Frequency == old.Frequency && (now.NextDue == old.NextDue || ScheduledRules.IsOccurrence(bill, now.NextDue));
+        // The same frequency with no date, or with one of the bill's own dates, is never a schedule change, whatever the
+        // owner did to the bill since.
+        var sameSchedule = now.Frequency == old.Frequency && (nextDue is not DateOnly given || ScheduledRules.IsOccurrence(bill, given));
         var scheduleFollows = !sameSchedule && IsPlainScheduleOf(bill, old.Frequency);
         if (AmountFollows(bill, old.RepaymentCents) && (scheduleFollows || now.Frequency == old.Frequency))
             bill.AmountCents = now.RepaymentCents;
         if (!scheduleFollows) return;
-        ApplySchedule(bill, now, stale, today);
+        ApplySchedule(bill, now.Frequency, nextDue ?? NextDueOf(bill, today), rollForward: false, today);
+    }
+
+    /// <summary>
+    /// The loan's next repayment as the account reports it (<c>loan.nextDue</c>, docs/SPEC.md 4.2): the bill's first
+    /// occurrence on or after the later of today and its start date, whether the bill is on or off; its start date when it
+    /// has none left. The bill must be readable (<see cref="StoredShapes.IsReadable"/>).
+    /// </summary>
+    public static DateOnly NextDueOf(ScheduledItem bill, DateOnly today) =>
+        ScheduleMapping.TryToEngine(bill)?.NextOnOrAfter(ScheduledRules.ClipToStart(bill, today)) ?? bill.StartDate;
+
+    /// <summary>The category has had a need, so the date a loan from before repayments were made was saved with is spent.</summary>
+    private static void Mark(LoanTerms terms)
+    {
+        terms.RepaymentNeedMade = true;
+        terms.PendingNextDue = null;
+    }
+
+    /// <summary>
+    /// A date sent with later terms moves the repayment need; with none shown on the category nothing holds a date, so it is
+    /// refused rather than dropped. (The account reports no date then, so the window never sends one.)
+    /// </summary>
+    private static void RefuseDateWithNothingToMove(Account account, Terms? before, DateOnly? nextDue)
+    {
+        if (before is not null && nextDue is not null)
+            throw ApiProblem.BadInput($"{account.Name} has no repayment need by a date, so there is no repayment date to change. Give its category a need by a date on the budget page.");
     }
 
     /// <summary>
@@ -130,29 +166,27 @@ public static class LoanRepaymentBill
     public static Task<ScheduledItem?> FindAsync(AppDbContext db, Guid categoryId) => OneNeed.BillForWriteAsync(db, categoryId);
 
     /// <summary>
-    /// The schedule the terms give: weekly, fortnightly, or monthly on the next-due date's day, starting on that
-    /// date. With <paramref name="rollForward"/> the pattern is the same but the start is its first occurrence on
-    /// or after today, and the loan's stored next-due date is moved on to match.
+    /// The schedule the terms give: weekly, fortnightly, or monthly on the start date's day, starting on that date. With
+    /// <paramref name="rollForward"/> the pattern is the same but the start is its first occurrence on or after today.
     /// </summary>
-    private static void ApplySchedule(ScheduledItem bill, LoanTerms terms, bool rollForward, DateOnly today)
+    private static void ApplySchedule(ScheduledItem bill, LoanFrequency frequency, DateOnly start, bool rollForward, DateOnly today)
     {
-        var nextDue = DateBounds.Check(terms.NextDue, "loan.nextDue");
+        var nextDue = DateBounds.Check(start, "loan.nextDue");
         bill.StartDate = nextDue;
-        var dto = terms.Frequency == LoanFrequency.Monthly
+        var dto = frequency == LoanFrequency.Monthly
             ? new ScheduleDto(SchedulePatternKind.MonthlyOnDay, null, 1, nextDue.Day, null, null, null, 0, WeekendRule.None)
-            : new ScheduleDto(SchedulePatternKind.EveryNWeeks, nextDue, terms.Frequency == LoanFrequency.Weekly ? 1 : 2, null, null, null, null, 0, WeekendRule.None);
+            : new ScheduleDto(SchedulePatternKind.EveryNWeeks, nextDue, frequency == LoanFrequency.Weekly ? 1 : 2, null, null, null, null, 0, WeekendRule.None);
         ScheduleMapping.Apply(bill, dto);
-        if (!rollForward) return;
-        StartNoEarlierThan(bill, today);
-        terms.NextDue = bill.StartDate;
+        if (rollForward) StartNoEarlierThan(bill, today);
     }
+
+    /// <summary>True while the bill's amount is still the loan's repayment, so a new repayment carries it along.</summary>
+    internal static bool AmountFollows(ScheduledItem bill, long repaymentCents) => bill.AmountCents == repaymentCents;
 
     /// <summary>
     /// True while the bill still has the plain schedule of the frequency: every one or two weeks, or monthly on
     /// one day, with no offset or weekend rule, and counted so that its own start date is one of its occurrences.
     /// </summary>
-    /// <summary>True while the bill's amount is still the loan's repayment, so a new repayment carries it along.</summary>
-    internal static bool AmountFollows(ScheduledItem bill, long repaymentCents) => bill.AmountCents == repaymentCents;
 
     internal static bool IsPlainScheduleOf(ScheduledItem bill, LoanFrequency frequency)
     {

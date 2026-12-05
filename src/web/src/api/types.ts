@@ -151,14 +151,19 @@ export interface LoanTerms {
   rateBasisPoints: number | null;
   repaymentCents: Cents;
   frequency: LoanFrequency;
-  nextDue: IsoDate;
+  /**
+   * The repayment need's next date (SPEC 4.2): the need is the only holder of the loan's schedule. Null when the loan's
+   * payment category has no need by a date (the owner removed it or chose a weekly, fortnightly or monthly need).
+   */
+  nextDue: IsoDate | null;
   offsetAccountId: Id | null;
 }
 export interface LoanTermsRequest {
   rateBasisPoints: number;
   repaymentCents: Cents;
   frequency: LoanFrequency;
-  nextDue: IsoDate;
+  /** Required with a loan's first terms; otherwise sent only when the owner moves the next repayment (SPEC 4.8). */
+  nextDue?: IsoDate;
   offsetAccountId: Id | null;
 }
 

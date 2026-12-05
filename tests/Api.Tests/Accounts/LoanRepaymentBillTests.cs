@@ -15,6 +15,12 @@ public class LoanRepaymentBillTests
     private static object Terms(long repaymentCents = 320000, string frequency = "monthly", string nextDue = "2026-12-01") =>
         new { rateBasisPoints = 550, repaymentCents, frequency, nextDue };
 
+    /// <summary>What the account window sends when the next repayment date was not edited: the terms without it.</summary>
+    private static object Repayment(long repaymentCents = 320000, string frequency = "monthly") =>
+        new { rateBasisPoints = 550, repaymentCents, frequency };
+
+    private static async Task<JsonElement> LoanView(FixedDateApp app, Guid loan) => (await app.Api.Account(loan)).GetProperty("loan");
+
     private static async Task<(Guid Loan, Guid Category)> NewLoan(FixedDateApp app, object? terms = null, long openingCents = -40000000)
     {
         var loan = await app.Api.CreateAccount("Home loan", group: "loan", openingCents: openingCents, asAt: "2026-11-01", loan: terms ?? Terms());
@@ -110,9 +116,11 @@ public class LoanRepaymentBillTests
         await app.Api.Ok(app.Api.Delete($"/api/scheduled-items/{bill.Id()}"));
         await app.SetNeed(repayment, "monthly", 50000);
         await app.Api.Ok(app.Api.Patch($"/api/categories/{repayment}", new { priority = "flexible" }));
-        await app.Api.Ok(app.Api.Patch($"/api/accounts/{loan}", new { loan = Terms(330000) }));
+        await app.Api.Ok(app.Api.Patch($"/api/accounts/{loan}", new { loan = Repayment(330000) }));
 
         Assert.Null(await BillOf(app, repayment));
+        // A weekly, fortnightly or monthly need has no dates, so the loan reports none.
+        Assert.Equal(JsonValueKind.Null, (await LoanView(app, loan)).GetProperty("nextDue").ValueKind);
         var december = await app.Month("2026-12");
         Assert.Equal(50000, december.Figures(repayment).Cents("neededCents"));
         Assert.Equal("flexible", december.CategoryIn(repayment).Str("priority"));
@@ -126,13 +134,46 @@ public class LoanRepaymentBillTests
         var (loan, repayment) = await NewLoan(app);
         await app.Api.Ok(app.Api.Delete($"/api/scheduled-items/{(await BillOf(app, repayment))!.Value.Id()}"));
 
-        await app.Api.Ok(app.Api.Patch($"/api/accounts/{loan}", new { loan = Terms() }));
-        await app.Api.Ok(app.Api.Patch($"/api/accounts/{loan}", new { loan = Terms(330000, "fortnightly", "2026-12-15") }));
+        await app.Api.Ok(app.Api.Patch($"/api/accounts/{loan}", new { loan = Repayment() }));
+        await app.Api.Ok(app.Api.Patch($"/api/accounts/{loan}", new { loan = Repayment(330000, "fortnightly") }));
 
         Assert.Null(await BillOf(app, repayment));
         Assert.Equal(0, (await app.Month("2026-12")).Figures(repayment).Cents("neededCents"));
-        // With no repayment need the account reports the date the owner gave.
-        Assert.Equal("2026-12-15", (await app.Api.Account(loan)).GetProperty("loan").Str("nextDue"));
+        // The repayment need is the only holder of the schedule: with none there is no next repayment date.
+        Assert.Equal(JsonValueKind.Null, (await LoanView(app, loan)).GetProperty("nextDue").ValueKind);
+        Assert.Equal(330000, (await LoanView(app, loan)).Cents("repaymentCents"));
+    }
+
+    [Fact]
+    public async Task A_next_repayment_date_sent_for_a_loan_with_no_repayment_need_is_refused_and_changes_nothing()
+    {
+        using var app = new FixedDateApp("2026-11-30");
+        var (loan, repayment) = await NewLoan(app);
+        await app.Api.Ok(app.Api.Delete($"/api/scheduled-items/{(await BillOf(app, repayment))!.Value.Id()}"));
+
+        var detail = await TestApi.Problem(
+            await app.Api.Patch($"/api/accounts/{loan}", new { loan = Terms(330000, "fortnightly", "2026-12-15") }), HttpStatusCode.BadRequest);
+
+        Assert.Equal("Home loan has no repayment need by a date, so there is no repayment date to change. Give its category a need by a date on the budget page.", detail);
+        Assert.Null(await BillOf(app, repayment));
+        Assert.Equal(320000, (await LoanView(app, loan)).Cents("repaymentCents"));
+        Assert.Equal("monthly", (await LoanView(app, loan)).Str("frequency"));
+    }
+
+    [Fact]
+    public async Task A_loans_first_terms_need_a_next_repayment_date()
+    {
+        using var app = new FixedDateApp("2026-11-30");
+        await TestApi.Problem(await app.Api.Post("/api/accounts", new
+        {
+            name = "Dateless loan", group = "loan", openingCents = -100000, asAt = "2026-11-01", loan = Repayment(),
+        }), HttpStatusCode.BadRequest);
+        var jar = await app.Api.CreateAccount("Dateless jar", openingCents: 0, asAt: "2026-11-01");
+
+        var detail = await TestApi.Problem(await app.Api.Patch($"/api/accounts/{jar}", new { group = "loan", loan = Repayment() }), HttpStatusCode.BadRequest);
+
+        Assert.Equal("loan.nextDue is required.", detail);
+        Assert.Equal("cash", (await app.Api.Account(jar)).Str("group"));
     }
 
     [Fact]
@@ -144,7 +185,7 @@ public class LoanRepaymentBillTests
         await app.SetNeed(repayment, "monthly", 50000);
         await app.Api.Ok(app.Api.Put($"/api/categories/{repayment}/need", new { kind = "none" }));
 
-        await app.Api.Ok(app.Api.Patch($"/api/accounts/{loan}", new { loan = Terms(330000) }));
+        await app.Api.Ok(app.Api.Patch($"/api/accounts/{loan}", new { loan = Repayment(330000) }));
 
         Assert.Null(await BillOf(app, repayment));
     }
@@ -317,10 +358,10 @@ public class LoanRepaymentBillTests
         using var app = new FixedDateApp("2027-06-10");
         var (loan, repayment) = await NewLoan(app);
         await app.Api.Ok(app.Api.Delete($"/api/scheduled-items/{(await BillOf(app, repayment))!.Value.Id()}"));
-        // With no bill the account reports the date stored when the loan was added, and the window sends it back.
-        Assert.Equal("2026-12-01", (await app.Api.Account(loan)).GetProperty("loan").Str("nextDue"));
+        // With no repayment need nothing holds a date: the account reports none, so the window has none to send back.
+        Assert.Equal(JsonValueKind.Null, (await LoanView(app, loan)).GetProperty("nextDue").ValueKind);
 
-        await app.Api.Ok(app.Api.Patch($"/api/accounts/{loan}", new { loan = Terms(330000) }));
+        await app.Api.Ok(app.Api.Patch($"/api/accounts/{loan}", new { loan = Repayment(330000) }));
 
         // Deleting it sticks (owner, 3 December 2026), so no months of arrears and nothing next month either.
         Assert.Null(await BillOf(app, repayment));
@@ -329,19 +370,71 @@ public class LoanRepaymentBillTests
     }
 
     [Fact]
-    public async Task A_switched_off_bill_rescheduled_from_an_old_date_also_starts_from_today()
+    public async Task A_switched_off_bill_given_a_new_frequency_alone_repeats_from_its_next_date_on_or_after_today()
     {
         using var app = new FixedDateApp("2027-06-10");
         var (loan, repayment) = await NewLoan(app);
         var id = (await BillOf(app, repayment))!.Value.Id();
         await app.Api.Ok(app.Api.Patch($"/api/scheduled-items/{id}", new { isActive = false }));
+        // Off, the account still reports the need's own next date: the 1st of each month from 1 December 2026.
+        Assert.Equal("2027-07-01", (await LoanView(app, loan)).Str("nextDue"));
 
-        await app.Api.Ok(app.Api.Patch($"/api/accounts/{loan}", new { loan = Terms(160000, "fortnightly", "2026-12-01") }));
+        await app.Api.Ok(app.Api.Patch($"/api/accounts/{loan}", new { loan = Repayment(160000, "fortnightly") }));
 
-        // Fortnights counted from 1 December 2026: the first on or after 10 June 2027 is 15 June.
+        // Fortnights from the date the account reported, so nothing before today is asked for.
         var bill = (await BillOf(app, repayment))!.Value;
-        Assert.Equal("2027-06-15", bill.Str("startDate"));
+        Assert.Equal("everyNWeeks", bill.GetProperty("schedule").Str("pattern"));
+        Assert.Equal("2027-07-01", bill.Str("startDate"));
         Assert.False(bill.GetProperty("isActive").GetBoolean());
+        Assert.Equal("2027-07-01", (await LoanView(app, loan)).Str("nextDue"));
+    }
+
+    [Fact]
+    public async Task Changing_only_how_often_a_live_repayment_is_made_repeats_from_the_next_date_the_account_reports()
+    {
+        using var app = new FixedDateApp("2026-12-05");
+        var (loan, repayment) = await NewLoan(app, Terms(nextDue: "2026-12-01"));
+
+        await app.Api.Ok(app.Api.Patch($"/api/accounts/{loan}", new { loan = Repayment(160000, "fortnightly") }));
+
+        var bill = (await BillOf(app, repayment))!.Value;
+        Assert.Equal("everyNWeeks", bill.GetProperty("schedule").Str("pattern"));
+        Assert.Equal("2027-01-01", bill.Str("startDate"));
+        Assert.Equal(160000, bill.Cents("amountCents"));
+        Assert.Equal("2027-01-01", (await LoanView(app, loan)).Str("nextDue"));
+    }
+
+    [Fact]
+    public async Task Saving_a_loans_amount_without_a_date_keeps_its_schedule_and_the_amount_follows()
+    {
+        using var app = new FixedDateApp("2026-12-05");
+        var (loan, repayment) = await NewLoan(app, Terms(nextDue: "2026-12-01"));
+
+        await app.Api.Ok(app.Api.Patch($"/api/accounts/{loan}", new { loan = Repayment(330000) }));
+
+        var bill = (await BillOf(app, repayment))!.Value;
+        Assert.Equal("2026-12-01", bill.Str("startDate"));
+        Assert.Equal(330000, bill.Cents("amountCents"));
+        Assert.Equal("2027-01-01", (await LoanView(app, loan)).Str("nextDue"));
+    }
+
+    [Fact]
+    public async Task A_closed_loan_reports_its_repayment_needs_own_next_date_wherever_the_owner_moves_it()
+    {
+        using var app = new FixedDateApp("2027-03-10");
+        var (loan, repayment) = await NewLoan(app, Terms(nextDue: "2026-12-01"), openingCents: 0);
+        await app.Api.Ok(app.Api.Post($"/api/accounts/{loan}/close", null));
+
+        // Not the date the loan was added with: the need is the only holder of the schedule.
+        Assert.Equal("2027-04-01", (await LoanView(app, loan)).Str("nextDue"));
+
+        var id = (await BillOf(app, repayment))!.Value.Id();
+        await app.Api.Ok(app.Api.Patch($"/api/scheduled-items/{id}", new { startDate = "2027-03-15", schedule = new { pattern = "monthlyOnDay", dayOfMonth = 15 } }));
+        Assert.Equal("2027-03-15", (await LoanView(app, loan)).Str("nextDue"));
+
+        await app.Api.Ok(app.Api.Post($"/api/accounts/{loan}/reopen", null));
+        Assert.Equal("2027-03-15", (await LoanView(app, loan)).Str("nextDue"));
+        Assert.Equal("2027-03-15", (await BillOf(app, repayment))!.Value.Str("startDate"));
     }
 
     [Fact]
@@ -402,8 +495,12 @@ public class LoanRepaymentBillTests
             startDate = "2026-12-20", schedule = new { pattern = "monthlyOnDay", dayOfMonth = 20 }, isActive = false,
         }));
 
-        // With the bill off the account reports the stored 1 December, and the window sends it back with a new amount.
-        await app.Api.Ok(app.Api.Patch($"/api/accounts/{loan}", new { loan = Terms(330000) }));
+        // With the bill off the account still reports the need's own date; the window sends only the new amount.
+        var reported = (await LoanView(app, loan)).Str("nextDue")!;
+        Assert.Equal("2026-12-20", reported);
+        await app.Api.Ok(app.Api.Patch($"/api/accounts/{loan}", new { loan = Repayment(330000) }));
+        // A caller that sends back the date it was shown changes nothing either.
+        await app.Api.Ok(app.Api.Patch($"/api/accounts/{loan}", new { loan = Terms(330000, "monthly", reported) }));
 
         var bill = (await BillOf(app, repayment))!.Value;
         Assert.Equal(20, bill.GetProperty("schedule").GetProperty("dayOfMonth").GetInt32());

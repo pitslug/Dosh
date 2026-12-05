@@ -4,14 +4,14 @@ import { useQueryClient } from '@tanstack/react-query';
 import { api, errorText } from '../api';
 import type { Account, AccountGroup, CreateAccountRequest, LoanFrequency, LoanTermsRequest, TrackingKind, UpdateAccountRequest } from '../api/types';
 import { ACCOUNT_KIND_OPTIONS, LOAN_FREQUENCY_LABEL } from '../labels';
-import { centsToEntry, formatMoney, parseAmountEntry, parseRateBasisPoints } from '../money';
+import { centsToEntry, formatMoney, parseAmountEntry } from '../money';
 import { keys, refreshAfterWrite, useAccounts } from '../queries';
 import { accountPath } from '../budgets/paths';
 import { useBudgetId } from '../budgets/scope';
 import { today } from '../clock';
 import { toIso } from '../dates';
 import { Dialog } from '../ui/Dialog';
-import { loanChanged, openingCents } from './accountForm';
+import { loanTermsBody, openingCents } from './accountForm';
 import { useToast } from '../ui/Toast';
 
 /**
@@ -42,13 +42,13 @@ function initialForm(account: Account | undefined): Form {
   };
 }
 
-function Input({ id, label, value, onChange, type = 'text', placeholder, inputMode }: {
-  id: string; label: string; value: string; onChange: (v: string) => void; type?: string; placeholder?: string; inputMode?: 'decimal';
+function Input({ id, label, value, onChange, type = 'text', placeholder, inputMode, readOnly }: {
+  id: string; label: string; value: string; onChange: (v: string) => void; type?: string; placeholder?: string; inputMode?: 'decimal'; readOnly?: boolean;
 }) {
   return (
     <div className="field sm">
       <label htmlFor={id}>{label}</label>
-      <input id={id} type={type} value={value} placeholder={placeholder} inputMode={inputMode} onChange={(e) => onChange(e.target.value)} />
+      <input id={id} type={type} value={value} placeholder={placeholder} inputMode={inputMode} readOnly={readOnly} onChange={(e) => onChange(e.target.value)} />
     </div>
   );
 }
@@ -75,15 +75,16 @@ export function AccountDialog({ target, onClose }: { target: DialogTarget; onClo
   const group = groupOf(f.kind);
   const locked = !!account?.hasTransactions;
 
-  /** The loan terms to send: none for another kind, and none when editing a loan whose terms were not touched. */
+  /**
+   * The loan terms to send: none for another kind, and none when editing a loan whose terms were not touched. The next
+   * repayment goes only when the owner edited it, or with a loan's first terms (`loanTermsBody`).
+   */
   function loanTerms(): LoanTermsRequest | null | 'invalid' {
     if (group !== 'loan') return null;
-    if (account?.loan && !loanChanged(initial, f)) return null;
-    const rate = parseRateBasisPoints(f.rate);
-    const repay = parseAmountEntry(f.repay, 0);
-    if (rate === null || repay === null || repay <= 0 || !f.nextDue) return 'invalid';
-    return { rateBasisPoints: rate, repaymentCents: repay, frequency: f.every, nextDue: f.nextDue, offsetAccountId: f.offset || null };
+    return loanTermsBody(initial, f, !!account?.loan);
   }
+  // A loan with terms and no repayment need by a date has no next repayment: nothing holds one, so the box is read-only.
+  const noRepaymentDate = !!account?.loan && account.loan.nextDue === null;
 
   async function run(action: () => Promise<Account>, done: (a: Account) => string) {
     setBusy(true);
@@ -190,7 +191,7 @@ export function AccountDialog({ target, onClose }: { target: DialogTarget; onClo
               </div>
             </Two>
             <Two>
-              <Input id="af-nextDue" label="Next repayment" type="date" value={f.nextDue} onChange={set('nextDue')} />
+              <Input id="af-nextDue" label="Next repayment" type="date" value={f.nextDue} onChange={set('nextDue')} readOnly={noRepaymentDate} />
               <div className="field sm">
                 <label htmlFor="af-offset">Linked offset account</label>
                 <select id="af-offset" value={f.offset} onChange={(e) => set('offset')(e.target.value)}>
@@ -199,6 +200,7 @@ export function AccountDialog({ target, onClose }: { target: DialogTarget; onClo
                 </select>
               </div>
             </Two>
+            {noRepaymentDate && <p className="note">{account.name} has no repayment need by a date, so it has no next repayment. Give its category a need by a date on the budget page.</p>}
             <p className="note">{isNew ? 'Creates' : 'Has'} a payment category in the budget. Each repayment splits into interest and principal using the rate.{isNew ? '' : ' Changing the rate keeps the old rate for earlier repayments.'}</p>
           </>
         )}

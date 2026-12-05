@@ -30,22 +30,36 @@ public class LoanRepaymentBackfillTests
         (await api.Get("/api/scheduled-items")).EnumerateArray()
             .Where(i => i.Str("kind") == "bill" && i.GetProperty("categoryId").GetGuid() == category).ToList();
 
-    /// <summary>Makes the loan look as one saved before repayments were made: its repayment row gone and never marked made.</summary>
-    private static Task AsFromBeforeTheChange(FixedDateApp app, Guid loan, Guid category, Guid? budgetId = null) =>
+    /// <summary>
+    /// Makes the loan look as one saved before repayments were made: its repayment row gone, never marked made, and the
+    /// next-due date it was saved with kept on its terms, as the <c>LoanScheduleHeldOnce</c> migration leaves it.
+    /// </summary>
+    private static Task AsFromBeforeTheChange(FixedDateApp app, Guid loan, Guid category, Guid? budgetId = null, string savedWith = "2026-12-01") =>
         app.WithDbAsync(async db =>
         {
             db.RemoveRange(await db.Set<ScheduledItem>().Where(s => s.CategoryId == category).ToListAsync());
-            (await db.Set<LoanTerms>().SingleAsync(t => t.AccountId == loan)).RepaymentNeedMade = false;
+            var terms = await db.Set<LoanTerms>().SingleAsync(t => t.AccountId == loan);
+            terms.RepaymentNeedMade = false;
+            terms.PendingNextDue = DateOnly.Parse(savedWith, System.Globalization.CultureInfo.InvariantCulture);
             await db.SaveChangesAsync();
         }, budgetId);
+
+    private static async Task<LoanTerms> TermsOf(FixedDateApp app, Guid loan)
+    {
+        LoanTerms? terms = null;
+        await app.WithDbAsync(async db => terms = await db.Set<LoanTerms>().AsNoTracking().SingleAsync(t => t.AccountId == loan));
+        return terms!;
+    }
 
     [Fact]
     public async Task A_loan_from_before_the_change_gets_its_repayment_from_its_terms_at_start_up()
     {
         using var app = new FixedDateApp("2026-11-30");
         var (loan, category) = await NewLoan(app.Api, terms: Terms(250000, "fortnightly", "2026-12-04"));
-        await AsFromBeforeTheChange(app, loan, category);
+        await AsFromBeforeTheChange(app, loan, category, savedWith: "2026-12-04");
         Assert.Empty(await BillsOf(app.Api, category));
+        // While it waits, the account reports the date it was saved with.
+        Assert.Equal("2026-12-04", (await app.Api.Account(loan)).GetProperty("loan").Str("nextDue"));
 
         var made = await LoanRepaymentBackfill.RunAsync(app.Services, NullLogger.Instance);
 
@@ -58,7 +72,10 @@ public class LoanRepaymentBackfillTests
         Assert.Equal(2, bill.GetProperty("schedule").GetProperty("everyN").GetInt32());
         // 4 and 18 December.
         Assert.Equal(500000, (await app.Month("2026-12")).Figures(category).Cents("neededCents"));
-        await app.WithDbAsync(async db => Assert.True((await db.Set<LoanTerms>().SingleAsync(t => t.AccountId == loan)).RepaymentNeedMade));
+        var terms = await TermsOf(app, loan);
+        Assert.True(terms.RepaymentNeedMade);
+        // The repayment need is now the only holder of the date.
+        Assert.Null(terms.PendingNextDue);
     }
 
     [Fact]
@@ -98,7 +115,10 @@ public class LoanRepaymentBackfillTests
         Assert.Equal(0, await LoanRepaymentBackfill.RunAsync(app.Services, NullLogger.Instance));
 
         Assert.Empty(await BillsOf(app.Api, category));
-        await app.WithDbAsync(async db => Assert.True((await db.Set<LoanTerms>().SingleAsync(t => t.AccountId == loan)).RepaymentNeedMade));
+        var terms = await TermsOf(app, loan);
+        Assert.True(terms.RepaymentNeedMade);
+        Assert.Null(terms.PendingNextDue);
+        Assert.Equal(JsonValueKind.Null, (await app.Api.Account(loan)).GetProperty("loan").GetProperty("nextDue").ValueKind);
     }
 
     [Fact]
@@ -151,18 +171,39 @@ public class LoanRepaymentBackfillTests
     }
 
     [Fact]
-    public async Task A_stored_next_due_date_that_has_passed_starts_the_repayment_at_its_first_date_from_today_and_moves_the_stored_date()
+    public async Task The_schedule_migration_keeps_a_saved_date_only_on_loans_still_waiting_for_their_repayment()
+    {
+        using var app = new FixedDateApp("2026-11-30");
+        var (made, _) = await NewLoan(app.Api, "Made loan");
+        var (waiting, waitingCategory) = await NewLoan(app.Api, "Waiting loan");
+        await AsFromBeforeTheChange(app, waiting, waitingCategory, savedWith: "2026-12-09");
+        // As the column stood before the migration: every loan's terms held a date.
+        await app.WithDbAsync(async db =>
+        {
+            (await db.Set<LoanTerms>().SingleAsync(t => t.AccountId == made)).PendingNextDue = new DateOnly(2026, 12, 1);
+            await db.SaveChangesAsync();
+        });
+
+        await app.WithDbAsync(db => db.Database.ExecuteSqlRawAsync(Budgeting.Api.Data.Migrations.LoanScheduleHeldOnce.ClearSql));
+
+        Assert.Null((await TermsOf(app, made)).PendingNextDue);
+        Assert.Equal(new DateOnly(2026, 12, 9), (await TermsOf(app, waiting)).PendingNextDue);
+    }
+
+    [Fact]
+    public async Task A_stored_next_due_date_that_has_passed_starts_the_repayment_at_its_first_date_from_today()
     {
         using var app = new FixedDateApp("2026-11-30");
         var (loan, category) = await NewLoan(app.Api, terms: Terms(250000, "monthly", "2026-10-04"));
-        await AsFromBeforeTheChange(app, loan, category);
+        await AsFromBeforeTheChange(app, loan, category, savedWith: "2026-10-04");
 
         Assert.Equal(1, await LoanRepaymentBackfill.RunAsync(app.Services, NullLogger.Instance));
 
         var bill = Assert.Single(await BillsOf(app.Api, category));
         Assert.Equal("2026-12-04", bill.Str("startDate"));
         Assert.Equal("monthlyOnDay", bill.GetProperty("schedule").Str("pattern"));
-        await app.WithDbAsync(async db => Assert.Equal(new DateOnly(2026, 12, 4), (await db.Set<LoanTerms>().SingleAsync(t => t.AccountId == loan)).NextDue));
+        Assert.Null((await TermsOf(app, loan)).PendingNextDue);
+        Assert.Equal("2026-12-04", (await app.Api.Account(loan)).GetProperty("loan").Str("nextDue"));
         // November asks nothing for the dates before today that were never owed.
         Assert.Equal(0, (await app.Month("2026-11")).Figures(category).Cents("monthNeededCents"));
     }
@@ -244,11 +285,12 @@ public class LoanRepaymentBackfillTests
 
         Assert.Equal(0, await LoanRepaymentBackfill.RunAsync(app.Services, NullLogger.Instance));
 
-        await app.WithDbAsync(async db =>
+        foreach (var id in new[] { noCategory, notLoan })
         {
-            Assert.True((await db.Set<LoanTerms>().SingleAsync(t => t.AccountId == noCategory)).RepaymentNeedMade);
-            Assert.True((await db.Set<LoanTerms>().SingleAsync(t => t.AccountId == notLoan)).RepaymentNeedMade);
-        });
+            var terms = await TermsOf(app, id);
+            Assert.True(terms.RepaymentNeedMade);
+            Assert.Null(terms.PendingNextDue);
+        }
     }
 
     [Fact]

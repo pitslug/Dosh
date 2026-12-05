@@ -14,6 +14,11 @@ const find = (m: BudgetMonth, id: string): BudgetCategory => {
 };
 const terms = (t: Partial<LoanTermsRequest> = {}): LoanTermsRequest =>
   ({ rateBasisPoints: 750, repaymentCents: 45000, frequency: 'monthly', nextDue: '2026-12-20', offsetAccountId: null, ...t });
+/** What the account window sends when the next repayment was not edited: the terms without a date. */
+const unedited = (t: Partial<LoanTermsRequest> = {}): LoanTermsRequest =>
+  ({ rateBasisPoints: 750, repaymentCents: 45000, frequency: 'monthly', offsetAccountId: null, ...t });
+const loanDate = async (api: Home, id: string) => (await api.listAccounts()).find((a) => a.id === id)?.loan?.nextDue;
+const refusal = (p: Promise<unknown>) => p.then(() => null, (e: { status: number; message: string }) => ({ status: e.status, message: e.message }));
 const newLoan = async (api: Home, name: string, t: Partial<LoanTermsRequest> = {}) => {
   const loan = await api.createAccount({ name, group: 'loan', openingCents: 0, asAt: '2026-12-01', loan: terms(t) });
   return { id: loan.id, categoryId: loan.paymentCategoryId ?? '' };
@@ -30,9 +35,26 @@ describe('a loan’s repayment need in the fixtures', () => {
   it('follows a new repayment amount while the need still has the old one', async () => {
     const api = home();
     const loan = await newLoan(api, 'Repay amount loan');
-    await api.updateAccount(loan.id, { loan: terms({ repaymentCents: 50000 }) });
+    await api.updateAccount(loan.id, { loan: unedited({ repaymentCents: 50000 }) });
     expect(await billOf(api, loan.categoryId)).toMatchObject({ amountCents: 50000, startDate: '2026-12-20', nextDue: '2026-12-20' });
     expect(await monthNeeded(api, loan.categoryId)).toBe(50000);
+  });
+
+  it('repeats a new frequency sent without a date from the next date the account reports', async () => {
+    const api = home();
+    const loan = await newLoan(api, 'Frequency only loan', { nextDue: '2026-11-20' });
+    await api.updateAccount(loan.id, { loan: unedited({ frequency: 'fortnightly' }) });
+    expect(await billOf(api, loan.categoryId)).toMatchObject({ startDate: '2026-12-20', schedule: { pattern: 'everyNWeeks', anchor: '2026-12-20', everyN: 2 } });
+    expect(await loanDate(api, loan.id)).toBe('2026-12-20');
+  });
+
+  it('needs a next repayment with a loan’s first terms', async () => {
+    const api = home();
+    expect(await refusal(api.createAccount({ name: 'Dateless loan', group: 'loan', openingCents: 0, asAt: '2026-12-01', loan: unedited() })))
+      .toEqual({ status: 400, message: 'loan.nextDue is required.' });
+    const jar = await api.createAccount({ name: 'Dateless jar', group: 'cash', openingCents: 0, asAt: '2026-12-01' });
+    expect(await refusal(api.updateAccount(jar.id, { group: 'loan', loan: unedited() }))).toEqual({ status: 400, message: 'loan.nextDue is required.' });
+    expect((await api.listAccounts()).find((a) => a.id === jar.id)?.group).toBe('cash');
   });
 
   it('follows a new frequency and next-due date while the need still has the plain schedule', async () => {
@@ -70,10 +92,20 @@ describe('a loan’s repayment need in the fixtures', () => {
     expect(await billOf(api, loan.categoryId)).toMatchObject({ startDate: '2026-12-20', nextDue: '2026-12-20' });
   });
 
-  it('creates nothing for a loan whose category has a monthly need instead', async () => {
+  it('creates nothing for a loan whose category has a monthly need instead, and reports no next repayment', async () => {
     const api = home();
-    await api.updateAccount('mortgage', { loan: { rateBasisPoints: 550, repaymentCents: 330000, frequency: 'monthly', nextDue: '2026-12-21', offsetAccountId: 'offset' } });
+    expect(await loanDate(api, 'mortgage')).toBeNull();
+    await api.updateAccount('mortgage', { loan: { rateBasisPoints: 550, repaymentCents: 330000, frequency: 'monthly', offsetAccountId: 'offset' } });
     expect((await api.listScheduledItems()).some((s) => s.categoryId === 'homeloan')).toBe(false);
+    expect(await loanDate(api, 'mortgage')).toBeNull();
+  });
+
+  it('refuses a next repayment for a loan with no need by a date, changing nothing', async () => {
+    const api = home();
+    expect(await refusal(api.updateAccount('mortgage', { name: 'Mortgage', loan: { rateBasisPoints: 550, repaymentCents: 330000, frequency: 'monthly', nextDue: '2026-12-21', offsetAccountId: 'offset' } })))
+      .toEqual({ status: 400, message: 'Mortgage has no repayment need by a date, so there is no repayment date to change. Give its category a need by a date on the budget page.' });
+    const mortgage = (await api.listAccounts()).find((a) => a.id === 'mortgage');
+    expect([mortgage?.name, mortgage?.loan?.repaymentCents]).toEqual(['Home loan', 320000]);
   });
 
   it('switches the need off when the loan closes and on when it reopens, moving a passed start to the next date', async () => {
@@ -95,14 +127,14 @@ describe('a loan’s repayment need in the fixtures', () => {
     expect(await billOf(api, loan.categoryId)).toMatchObject({ isActive: true, startDate: '2026-11-20' });
   });
 
-  it('starts a closed loan’s new schedule from today when its stored next-due date is unchanged, and moves that date on', async () => {
+  it('reports a closed loan’s switched-off need’s own next date, and repeats a new frequency from it', async () => {
     const api = home();
-    const loan = await newLoan(api, 'Stale date loan', { nextDue: '2026-11-20' });
+    const loan = await newLoan(api, 'Closed date loan', { nextDue: '2026-11-20' });
     await api.closeAccount(loan.id);
-    await api.updateAccount(loan.id, { loan: terms({ frequency: 'fortnightly', nextDue: '2026-11-20' }) });
-    // Every two weeks from 20 November: 4 December, then 18 December, the first on or after today (10 December).
-    expect(await billOf(api, loan.categoryId)).toMatchObject({ startDate: '2026-12-18', isActive: false, schedule: { pattern: 'everyNWeeks', everyN: 2 } });
-    expect((await api.listAccounts()).find((a) => a.id === loan.id)?.loan?.nextDue).toBe('2026-12-18');
+    expect(await loanDate(api, loan.id)).toBe('2026-12-20');
+    await api.updateAccount(loan.id, { loan: unedited({ frequency: 'fortnightly' }) });
+    expect(await billOf(api, loan.categoryId)).toMatchObject({ startDate: '2026-12-20', isActive: false, schedule: { pattern: 'everyNWeeks', everyN: 2 } });
+    expect(await loanDate(api, loan.id)).toBe('2026-12-20');
   });
 
   it('reports the active need’s next due date as the loan’s', async () => {
