@@ -194,7 +194,8 @@ public static class BudgetMonthShaper
                 Scale.Week => c.PeriodParts(id, scale).Aggregate(Money.Zero, (sum, p) => sum + p.Add),
                 _ => throw new ArgumentOutOfRangeException(nameof(scale), scale, "The budget read is at the month or the week."),
             }).Cents;
-            plan = need.PlanFigure(scale).Cents;
+            // A one-off's Plan is its cycle's share in the month (SPEC 2.3); every other need's is the same in every month.
+            plan = need.PlanFigure(scale, c.Month).Cents;
             // Against the need's allocation target, so money carried in beyond the need counts and a released buffer is
             // never underfunded (docs/SPEC.md 2.2, "Underfunded").
             underfunded = need.Underfunded(c.Month, c.Weekday, c.History(id), row.Allocated).Cents;

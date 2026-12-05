@@ -3,6 +3,7 @@ using Budgeting.Api.Accounts;
 using Budgeting.Api.Data;
 using Budgeting.Api.Infrastructure;
 using Budgeting.Api.Scheduled;
+using Budgeting.Engine;
 using Budgeting.Engine.Needs;
 using Budgeting.Engine.Scheduling;
 using Microsoft.EntityFrameworkCore;
@@ -13,13 +14,18 @@ namespace Budgeting.Api.Categories;
 public enum NeedChoice { None, Weekly, Fortnightly, Monthly, ByDate }
 
 /// <summary>
-/// How a need by a date repeats in a write: <c>months</c> (monthly on a day, every N months, the only pattern the window
-/// builds) or <c>keep</c> (whatever is stored, kept exactly).
+/// How a need by a date repeats in a write: <c>months</c> (monthly on a day, every N months), <c>once</c> (a one-off: one
+/// date, saved for from a month; owner, 6 December 2026), the two patterns the window builds, or <c>keep</c> (whatever is
+/// stored, kept exactly).
 /// </summary>
-public enum NeedRepeat { Months, Keep }
+public enum NeedRepeat { Months, Keep, Once }
 
-/// <summary>The need by a date in a write. Only <see cref="Repeat"/> <c>months</c> reads the date and the months.</summary>
-public sealed record NeedByDateInput(Guid? ScheduledItemId, DateOnly? NextDue, NeedRepeat? Repeat, int? EveryMonths, int? DayOfMonth, bool? IsActive);
+/// <summary>
+/// The need by a date in a write. Only <see cref="Repeat"/> <c>months</c> reads the months and the day; <c>months</c> and
+/// <c>once</c> read the date, and only <c>once</c> reads <see cref="SaveFrom"/>, the month saving starts (yyyy-MM).
+/// </summary>
+public sealed record NeedByDateInput(Guid? ScheduledItemId, DateOnly? NextDue, NeedRepeat? Repeat, int? EveryMonths, int? DayOfMonth, bool? IsActive,
+    string? SaveFrom = null);
 
 /// <summary>
 /// The body of <c>PUT /categories/{id}/need</c> and its preview: the same shape as the read, whose read-only fields
@@ -39,8 +45,10 @@ public sealed record NeedStoredRepeat(bool Offered, string? Words, WeekendRule? 
 /// <param name="Ended">Read only: true when the schedule has no date left on or before 2999-12-31; <see cref="NextDue"/> is then its start date.</param>
 /// <param name="BaseDue">Read only: the schedule's own date of the occurrence <see cref="NextDue"/> is, before a weekend rule or
 /// an offset moved it (a month-end clamp is part of the pattern). Equal to <see cref="NextDue"/> with neither, and when ended.</param>
+/// <param name="SaveFrom">For a one-off (<see cref="NeedRepeat.Once"/>), the month saving starts (yyyy-MM); null for a need that
+/// repeats. A one-off reads its date as <see cref="NextDue"/> even once it has passed (<see cref="Ended"/> is then true).</param>
 public sealed record NeedByDateView(Guid ScheduledItemId, DateOnly NextDue, NeedRepeat Repeat, int? EveryMonths, int? DayOfMonth, bool IsActive, NeedStoredRepeat Stored, bool Ended,
-    DateOnly BaseDue);
+    DateOnly BaseDue, string? SaveFrom = null);
 
 /// <summary>
 /// What the window's loan warnings need: whether the category is a loan's repayment, the loan's terms, and whether its need
@@ -67,10 +75,11 @@ public sealed record NeedPreviewSchedule(int EveryMonths, int DayOfMonth);
 /// <summary>
 /// How the need by a date a write would store repeats, in the read's terms, so the window says it back without composing:
 /// <see cref="EveryMonths"/> and <see cref="DayOfMonth"/> for a pattern the window offers (monthly on a day, every 1 to 120
-/// months), otherwise <see cref="Words"/> (<see cref="CategoryNeedService.Words"/>); and the weekend rule (null for none) and
-/// offset in days (before when negative) it keeps.
+/// months), <see cref="SaveFrom"/> for a one-off (the month saving starts, yyyy-MM; null for a need that repeats), otherwise
+/// <see cref="Words"/> (<see cref="CategoryNeedService.Words"/>); and the weekend rule (null for none) and offset in days
+/// (before when negative) it keeps.
 /// </summary>
-public sealed record NeedPreviewRepeat(int? EveryMonths, int? DayOfMonth, string? Words, WeekendRule? WeekendRule, int DaysAfter);
+public sealed record NeedPreviewRepeat(int? EveryMonths, int? DayOfMonth, string? Words, WeekendRule? WeekendRule, int DaysAfter, string? SaveFrom = null);
 
 /// <summary>What a write would store, worked out by the write's own code without saving.</summary>
 /// <param name="CoversLoan">On a loan's payment category whose loan has terms: whether the need the write would store asks for at
@@ -145,7 +154,8 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
 
     /// <summary>The body as read and bounded; the rules about the category come after it.</summary>
     private sealed record Wanted(NeedChoice Kind, long AmountCents, NeedMode Mode, CategoryPriority? Priority, NeedByDateInput? ByDate,
-        NeedRepeat Repeat = NeedRepeat.Keep, DateOnly NextDue = default, int EveryMonths = 0, int? DayOfMonth = null, bool IsActive = true);
+        NeedRepeat Repeat = NeedRepeat.Keep, DateOnly NextDue = default, int EveryMonths = 0, int? DayOfMonth = null, bool IsActive = true,
+        YearMonth? SaveFrom = null);
 
     /// <summary>
     /// Sets the category's need to what the body says, in the unit of work only. The body is read and bounded first (400s),
@@ -176,6 +186,8 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
             case NeedChoice.ByDate:
                 applied = SetByDate(category, bill, wanted);
                 if (row is not null) db.Remove(row);
+                // The one shape rule of a one-off, shared with the scheduled-items door (never on a loan's repayment).
+                if (await ScheduledRules.OneOffRefusalAsync(db, applied.Bill!) is { } oneOff) throw Invalid(oneOff);
                 break;
             default:
                 if (bill is not null) db.Remove(bill);
@@ -222,6 +234,7 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
         bill.AmountCents = wanted.AmountCents;
         bill.Mode = wanted.Mode;
         bill.SetActiveByOwner(wanted.IsActive);
+        if (wanted.Repeat == NeedRepeat.Once) return SetOnce(bill, wanted);
         if (wanted.Repeat == NeedRepeat.Keep || IsEcho(bill, wanted, clock.Today())) return new Applied(bill, false, false, false);
 
         // Only a rebuild derives the day from the date, when it was left out. A day sent is the date's own, or a later day
@@ -240,6 +253,30 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
         // The schedule is built from the date, so its first date is the date; anything else is refused, never stored.
         if (ScheduleMapping.TryToEngine(bill)?.NextOnOrAfter(wanted.NextDue) != wanted.NextDue)
             throw Invalid($"The date chosen ({wanted.NextDue.ToString("d MMMM yyyy", CultureInfo.InvariantCulture)}) does not fall on day {day} every {wanted.EveryMonths} months.");
+        return new Applied(bill, true, dropsRule, dropsOffset);
+    }
+
+    /// <summary>
+    /// A one-off (docs/SPEC.md 4.9): its date held as sent, as its start date, no weekend rule and no offset, and the save-from
+    /// month stored as its first day. The same date as a stored one-off is the echo: the schedule is kept (a date that has
+    /// passed included) and only the save-from month is set. Any other date must be today or later.
+    /// </summary>
+    private Applied SetOnce(ScheduledItem bill, Wanted wanted)
+    {
+        var saveFrom = wanted.SaveFrom!.Value.First;
+        var readable = StoredShapes.IsReadable(bill);
+        if (readable && bill.Pattern == SchedulePatternKind.Once && bill.Anchor == wanted.NextDue)
+        {
+            bill.SaveFrom = saveFrom;
+            return new Applied(bill, false, false, false);
+        }
+        if (wanted.NextDue < clock.Today())
+            throw Invalid("The date must be today or later: a need that does not repeat cannot be set up for a day that has passed.");
+        var dropsRule = readable && bill.WeekendRule != WeekendRule.None;
+        var dropsOffset = readable && bill.OffsetDays != 0;
+        ScheduleMapping.Apply(bill, new ScheduleDto(SchedulePatternKind.Once, wanted.NextDue, null, null, null, null, null, 0, WeekendRule.None));
+        bill.StartDate = wanted.NextDue;
+        bill.SaveFrom = saveFrom;
         return new Applied(bill, true, dropsRule, dropsOffset);
     }
 
@@ -302,6 +339,15 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
         var nextDue = byDate.NextDue ?? throw Invalid("Choose the date it is next due.");
         if (nextDue < DateBounds.Min || nextDue > DateBounds.Max)
             throw Invalid($"The date must be between {DateBounds.Min.ToString("d MMMM yyyy", CultureInfo.InvariantCulture)} and {DateBounds.Max.ToString("d MMMM yyyy", CultureInfo.InvariantCulture)}.");
+        if (repeat == NeedRepeat.Once)
+        {
+            // A one-off reads the month saving starts, and no months or day.
+            if (!YearMonth.TryParse(byDate.SaveFrom, out var saveFrom)) throw Invalid("Choose the month to save from.");
+            if (saveFrom < YearMonth.From(DateBounds.Min) || saveFrom > YearMonth.From(DateBounds.Max))
+                throw Invalid($"The month to save from must be between {DateBounds.Min.ToString("MMMM yyyy", CultureInfo.InvariantCulture)} and {DateBounds.Max.ToString("MMMM yyyy", CultureInfo.InvariantCulture)}.");
+            if (saveFrom > YearMonth.From(nextDue)) throw Invalid(ScheduledRules.SaveFromAfterDate);
+            return new Wanted(kind, amount, mode, input.Priority, byDate, repeat, nextDue, IsActive: active, SaveFrom: saveFrom);
+        }
         var everyMonths = byDate.EveryMonths ?? throw Invalid("Choose every how many months it repeats.");
         if (everyMonths < 1 || everyMonths > ScheduleMapping.MaxEveryNMonths) throw Invalid("Every how many months must be from 1 to 120.");
         // Left out, the day means "as stored" (the echo) or, for a rebuild, the date's own day; it is never derived here.
@@ -347,6 +393,7 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
     /// <summary>How a need by a date repeats, in the read's terms: the same months, day, words, rule and offset its view gives.</summary>
     private static NeedPreviewRepeat RepeatOf(ScheduledItem bill)
     {
+        if (bill.Pattern == SchedulePatternKind.Once) return new NeedPreviewRepeat(null, null, null, null, 0, MonthText(bill.SaveFrom));
         var offered = Offered(bill);
         return new NeedPreviewRepeat(offered ? bill.EveryN : null, offered ? bill.DayOfMonth : null, offered ? null : Words(bill),
             bill.WeekendRule == WeekendRule.None ? null : bill.WeekendRule, bill.OffsetDays);
@@ -361,6 +408,10 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
         var ended = next is null;
         var baseDue = next is { } due ? ScheduleMapping.TryToEngine(bill)?.BaseOf(due) ?? due : nextDue;
         var rule = bill.WeekendRule == WeekendRule.None ? (WeekendRule?)null : bill.WeekendRule;
+        // A one-off reads its date, passed or not, and its save-from month.
+        if (bill.Pattern == SchedulePatternKind.Once)
+            return new NeedByDateView(bill.Id, bill.StartDate, NeedRepeat.Once, null, null, bill.IsActive, new NeedStoredRepeat(true, null, null, 0), ended, bill.StartDate,
+                MonthText(bill.SaveFrom));
         if (IsMonths(bill))
             return new NeedByDateView(bill.Id, nextDue, NeedRepeat.Months, bill.EveryN, bill.DayOfMonth, bill.IsActive, new NeedStoredRepeat(true, null, null, 0), ended, baseDue);
         // Monthly on a day with a rule or an offset: the window offers the pattern, and says what else is stored.
@@ -381,9 +432,13 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
             SchedulePatternKind.MonthlyLastDay => Months("Last day"),
             SchedulePatternKind.MonthlyNthWeekday => Months($"{bill.Nth?.ToString() ?? "First"} {bill.Weekday?.ToString() ?? "Monday"}"),
             SchedulePatternKind.TwiceMonthly => $"The {Ordinal(bill.DayOfMonth ?? 1)} and {Ordinal(bill.SecondDayOfMonth ?? 15)} of each month",
+            SchedulePatternKind.Once => "Does not repeat",
             _ => "A schedule this window does not show",
         };
     }
+
+    /// <summary>A stored save-from month (its first day) as yyyy-MM, or null.</summary>
+    private static string? MonthText(DateOnly? firstDay) => firstDay is { } day ? YearMonth.From(day).ToString() : null;
 
     private static string Ordinal(int day) => day.ToString(CultureInfo.InvariantCulture) + (day % 100 is 11 or 12 or 13 ? "th" : (day % 10) switch
     {

@@ -46,6 +46,8 @@ public static class SchedulePreviewer
         var start = DateBounds.Check(input.StartDate ?? throw ApiProblem.BadInput("startDate is required."), "startDate");
         var item = new ScheduledItem { Name = "preview", StartDate = start };
         ScheduleMapping.Apply(item, input.Schedule);
+        // A one-off reads as one only with a save-from month (StoredShapes); its dates do not depend on which.
+        if (item.Pattern == SchedulePatternKind.Once && item.Anchor is { } date) item.SaveFrom = new DateOnly(date.Year, date.Month, 1);
         var count = Math.Clamp(input.Count ?? DefaultCount, 1, MaxCount);
         // Apply checked the schedule, so it reads.
         var schedule = ScheduleMapping.TryToEngine(item) ?? throw new InvalidOperationException("A schedule Apply accepted could not be read.");
@@ -88,6 +90,7 @@ public sealed class ScheduledItemService(AppDbContext db, TimeProvider clock, IL
         };
         if (item.Kind == ScheduledKind.Pay && input.Mode is not null) throw NoModeOnPay();
         item.Mode = item.Kind == ScheduledKind.Bill ? RequireMode(input.Mode ?? NeedMode.TopUp) : NeedMode.TopUp;
+        RefuseOneOff(input.Schedule);
         ScheduleMapping.Apply(item, input.Schedule);
         await CheckAsync(item);
         // On a loan's payment category the next repayment changes holder with the need by a date (OneNeed.KeepOneLoanDate).
@@ -130,7 +133,12 @@ public sealed class ScheduledItemService(AppDbContext db, TimeProvider clock, IL
         if (patch.Has("categoryId")) item.CategoryId = input.CategoryId;
         if (patch.Has("startDate")) item.StartDate = input.StartDate ?? throw ApiProblem.BadInput("startDate cannot be empty.");
         if (patch.Has("isActive")) item.SetActiveByOwner(input.IsActive ?? throw ApiProblem.BadInput("isActive cannot be empty."));
-        if (patch.Has("schedule")) ScheduleMapping.Apply(item, input.Schedule);
+        if (patch.Has("schedule"))
+        {
+            // A new pattern clears a stored one-off's save-from month (ScheduleMapping.Apply).
+            RefuseOneOff(input.Schedule);
+            ScheduleMapping.Apply(item, input.Schedule);
+        }
         await CheckAsync(item);
         await loanDate.SettleAsync(db, clock.Today());
         await db.SaveChangesAsync();
@@ -166,6 +174,7 @@ public sealed class ScheduledItemService(AppDbContext db, TimeProvider clock, IL
             throw ApiProblem.BadInput("amountCents cannot be negative. A need by a date is money out and a pay money in by its kind.");
         // Bounded as a need's amount is, so one absurd figure cannot make the engine's checked arithmetic throw on every read.
         if (item.AmountCents > Import.ImportPlanner.MaxCents) throw ApiProblem.BadInput(CategoryNeedService.AmountTooLarge);
+        if (await ScheduledRules.OneOffRefusalAsync(db, item) is { } oneOff) throw ApiProblem.BadInput(oneOff);
         if (item.Kind == ScheduledKind.Bill)
         {
             var categoryId = item.CategoryId ?? throw ApiProblem.BadInput("A need by a date needs a categoryId: the category whose need it is.");
@@ -183,6 +192,15 @@ public sealed class ScheduledItemService(AppDbContext db, TimeProvider clock, IL
         i.Kind == ScheduledKind.Bill && i.CategoryId is Guid categoryId && categoryNames.TryGetValue(categoryId, out var name) ? name : i.Name,
         i.AmountCents, i.CategoryId, i.StartDate, ScheduleMapping.ToDto(i), i.IsActive,
         i.Kind == ScheduledKind.Pay ? null : i.Mode, ScheduledRules.NextDue(i, today));
+
+    /// <summary>The words of this door's refusal of a one-off: one is made only in the need window (docs/SPEC.md 4.9).</summary>
+    public const string OneOffInNeedWindow = "A need by a date that does not repeat is set up in its category's need window.";
+
+    /// <summary>This door makes no one-off and turns nothing into one; it may still change a stored one-off's amount or name.</summary>
+    private static void RefuseOneOff(ScheduleDto? schedule)
+    {
+        if (schedule?.Pattern == SchedulePatternKind.Once) throw ApiProblem.BadInput(OneOffInNeedWindow);
+    }
 
     private static ApiProblem NoModeOnPay() => ApiProblem.BadInput("A pay has no mode.");
 

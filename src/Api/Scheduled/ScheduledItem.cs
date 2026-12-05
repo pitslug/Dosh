@@ -10,8 +10,11 @@ namespace Budgeting.Api.Scheduled;
 
 public enum ScheduledKind { Bill, Pay }
 
-/// <summary>The base patterns of the engine's <see cref="Schedule"/>, one for one.</summary>
-public enum SchedulePatternKind { EveryNWeeks, MonthlyOnDay, MonthlyLastDay, MonthlyNthWeekday, TwiceMonthly }
+/// <summary>
+/// The base patterns of the engine's <see cref="Schedule"/>, one for one. <see cref="Once"/> is a need by a date that does not
+/// repeat: made only in the need window, never a pay, and stored with its save-from month (<see cref="ScheduledItem.SaveFrom"/>).
+/// </summary>
+public enum SchedulePatternKind { EveryNWeeks, MonthlyOnDay, MonthlyLastDay, MonthlyNthWeekday, TwiceMonthly, Once }
 
 /// <summary>
 /// A bill, which the owner sees as a need by a date (an amount a category needs by each date of a schedule), or a pay
@@ -57,8 +60,18 @@ public sealed class ScheduledItem : IBudgetOwned
 
     public SchedulePatternKind Pattern { get; set; }
 
-    /// <summary>For every-n-weeks, a date it falls on; for the monthly patterns, only the month counts.</summary>
+    /// <summary>
+    /// For every-n-weeks, a date it falls on; for the monthly patterns, only the month counts; for <see cref="SchedulePatternKind.Once"/>,
+    /// the one date, held as given (and equal to <see cref="StartDate"/>).
+    /// </summary>
     public DateOnly? Anchor { get; set; }
+
+    /// <summary>
+    /// The month saving starts for a need by a date that does not repeat, stored as that month's first day; set if and only if the
+    /// pattern is <see cref="SchedulePatternKind.Once"/> (<c>ScheduledRules.OneOffRefusalAsync</c>). Every writer of
+    /// <see cref="Pattern"/> clears it for any other pattern (<c>ScheduleMapping.Apply</c>).
+    /// </summary>
+    public DateOnly? SaveFrom { get; set; }
 
     /// <summary>Weeks for every-n-weeks; months for the monthly patterns.</summary>
     public int? EveryN { get; set; }

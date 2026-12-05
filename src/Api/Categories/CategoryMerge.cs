@@ -149,12 +149,20 @@ public sealed class CategoryMerge(AppDbContext db, TimeProvider clock)
         var targetHasNeed = await db.Set<Need>().AnyAsync(n => n.CategoryId == target.Id) || await ScheduledRules.HasBillAsync(db, target.Id);
         var need = !sourceHasNeed ? MergeNeed.None
             : targetHasNeed ? MergeNeed.TargetKeepsOwn
-            : await OneNeed.WhyCannotTakeAsync(db, target) is not null ? MergeNeed.TargetTakesNone
+            : await OneNeed.WhyCannotTakeAsync(db, target) is not null || await OneOffIntoLoanAsync(source, target) ? MergeNeed.TargetTakesNone
             : MergeNeed.Moves;
 
         var view = new MergeView(source.Id, target.Id, tops.Count, tops.Count(t => t.State == TransactionState.Reconciled), allocations.Count, need);
         return new Plan(source, target, view, named, lines, untouched, allocations);
     }
+
+    /// <summary>
+    /// True when the need that would move is a one-off and the target is a loan's repayment, which never holds one
+    /// (<see cref="ScheduledRules.OneOffRefusalAsync"/>): the one-off is then removed, as for a target that may hold no need.
+    /// </summary>
+    private async Task<bool> OneOffIntoLoanAsync(Category source, Category target) =>
+        target.Kind == CategoryKind.LoanPayment && !await db.Set<Need>().AnyAsync(n => n.CategoryId == source.Id)
+        && OneNeed.Keep(await db.Set<ScheduledItem>().Where(s => s.Kind == ScheduledKind.Bill && s.CategoryId == source.Id).ToListAsync())?.Pattern == SchedulePatternKind.Once;
 
     /// <summary>Changes the unit of work only; the caller saves once.</summary>
     private async Task ApplyAsync(Plan p)

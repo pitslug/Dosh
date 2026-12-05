@@ -75,7 +75,9 @@ public sealed class BudgetSnapshot
         }
         foreach (var (categoryId, bill) in BillByCategory)
             if (ScheduleMapping.TryToEngine(bill) is { } schedule)
-                needs.TryAdd(categoryId, new BillNeed(Money.FromCents(bill.AmountCents), schedule, bill.StartDate, Today, bill.Mode));
+                // The save-from month goes only with a one-off; a readable item holds one exactly then (StoredShapes).
+                needs.TryAdd(categoryId, new BillNeed(Money.FromCents(bill.AmountCents), schedule, bill.StartDate, Today, bill.Mode,
+                    bill.Pattern == SchedulePatternKind.Once && bill.SaveFrom is { } saveFrom ? YearMonth.From(saveFrom) : null));
 
         // The monthly buffer's need, synthesised only while it is in effect (docs/SPEC.md 2.2). In effect means it has no
         // stored need, so nothing above is replaced.

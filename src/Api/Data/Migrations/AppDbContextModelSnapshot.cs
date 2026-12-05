@@ -853,6 +853,9 @@ namespace Budgeting.Api.Data.Migrations
                         .HasMaxLength(30)
                         .HasColumnType("character varying(30)");
 
+                    b.Property<DateOnly?>("SaveFrom")
+                        .HasColumnType("date");
+
                     b.Property<int?>("SecondDayOfMonth")
                         .HasColumnType("integer");
 
