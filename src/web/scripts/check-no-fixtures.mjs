@@ -35,7 +35,8 @@ const MARKERS = ['has been reconciled again since, so this cannot be','Harvest L
   'fixtures-bank-feed', 'Address not public', 'budget.example.net', 'Set DATA_DIR to a kept volume first.',
   'stops any bank connection made with the old ones until it is made again.', 'The bank feed keys can no longer be read.',
   'openfeed needs addresses it can reach over HTTPS', 'or clear both.', 'To clear them, send both empty.',
-  'The name cannot hold control or formatting characters.', 'such as alex@example.net.'];
+  'The name cannot hold control or formatting characters.', 'such as alex@example.net.', 'Use a name of at most 100 characters.',
+  'Use a contact email of at most 254 characters.'];
 const dist = new URL('../dist/', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
 
 function files(dir) {

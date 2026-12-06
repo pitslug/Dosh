@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { createFixtureApi, type FixtureOptions } from '.';
 
-// The server's words (src/Api/BankFeed/BankFeedEndpoints.cs and PublicAddress.cs), copied here so a change on either side fails.
+// The server's words (src/Api/BankFeed/BankFeedEndpoints.cs and PublicAddress.cs), copied here and checked against those
+// files on disk below, so a change on either side fails.
 const KEYS_EXIST = 'Bank feed keys already exist. Replacing them stops any bank connection made with the old ones until it is made again.';
 const KEYS_NOT_KEPT = 'Bank feed keys cannot be made while the signing keys are not being kept in the data directory: they could not be read back after a restart. Set DATA_DIR to a kept volume first.';
 const KEYS_UNREADABLE = 'The bank feed keys can no longer be read. Set it up again.';
@@ -14,10 +15,27 @@ const CONTACT_SHAPE = 'The contact must be an email address, such as alex@exampl
 const NOT_PUBLIC = 'These addresses are not public. openfeed needs addresses it can reach over HTTPS: open Settings through your public address.';
 const NOT_HTTPS = 'These addresses are not HTTPS. openfeed needs addresses it can reach over HTTPS: open Settings through your public address.';
 
+/** The two server files, read from disk (Node's types are not in the client's build, hence the casts). */
+async function serverSource(): Promise<string> {
+  const nodeFs = 'node:fs';
+  const fs = (await import(/* @vite-ignore */ nodeFs)) as { readFileSync(path: string, encoding: string): string };
+  const cwd = (globalThis as unknown as { process: { cwd(): string } }).process.cwd();
+  return ['BankFeedEndpoints.cs', 'PublicAddress.cs'].map((f) => fs.readFileSync(`${cwd}/../Api/BankFeed/${f}`, 'utf8')).join(' ');
+}
+
 const admin = (bankFeed?: FixtureOptions['bankFeed']) => createFixtureApi({ signedIn: true, viewer: 'admin', bankFeed });
 const invalid = (message: string) => ({ status: 400, code: 'operator_invalid', message });
 
 describe('fixture bank feed', () => {
+  it('copies every word from the server’s own source, as one whole string literal there', async () => {
+    const source = await serverSource();
+    for (const words of [KEYS_EXIST, KEYS_NOT_KEPT, KEYS_UNREADABLE, MISSING, BOTH_OR_NEITHER, NAME_TOO_LONG, NAME_CHARACTERS,
+      CONTACT_TOO_LONG, CONTACT_SHAPE, NOT_PUBLIC, NOT_HTTPS]) {
+      expect(source, words).toContain(`"${words}"`);
+    }
+    for (const code of ['operator_invalid', 'bank_feed_keys_exist', 'bank_feed_keys_not_kept']) expect(source, code).toContain(`"${code}"`);
+  });
+
   it('starts with nothing set, no keys, keys kept, public https addresses and the server’s own words', async () => {
     expect(await admin().getBankFeed()).toEqual({
       operatorName: '', operatorContact: '', privacyLive: false, keys: 'none', keysInDataDir: true,

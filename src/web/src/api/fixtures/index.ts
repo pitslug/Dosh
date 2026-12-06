@@ -222,6 +222,7 @@ const BF_NOT_HTTPS = 'These addresses are not HTTPS. openfeed needs addresses it
 /** As the server's `BankFeedEndpoints.OperatorRefusal`, in its order: the words for a refused operator, or null. */
 function bankFeedOperatorRefusal(rawName: unknown, rawContact: unknown): string | null {
   if (typeof rawName !== 'string' || typeof rawContact !== 'string') return 'Send both the name and the contact email. To clear them, send both empty.';
+  // JavaScript's trim also removes U+FEFF and keeps U+0085, where .NET's Trim keeps U+FEFF and removes U+0085.
   const name = rawName.trim(), contact = rawContact.trim();
   if (!name && !contact) return null;
   if (!name || !contact) return 'Fill in both the name and the contact email, or clear both.';

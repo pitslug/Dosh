@@ -38,6 +38,7 @@ function open(url = '/settings?section=bankfeed') {
       </UndoProvider></ToastProvider>
     </QueryClientProvider>,
   );
+  return qc;
 }
 const type = (el: HTMLElement, value: string) => fireEvent.change(el, { target: { value } });
 const section = () => within(screen.getByRole('region', { name: 'Bank feed' }));
@@ -148,6 +149,17 @@ describe('bank feed section', () => {
     expect((screen.getByLabelText('Contact email') as HTMLInputElement).value).toBe('not an email');
   });
 
+  it('a refused Save reads the bank feed again, so a page left stale by another tab catches up', async () => {
+    open();
+    type(await screen.findByLabelText('Name'), 'Alex');
+    // Another administrator saved the operator and made keys in the meantime.
+    server.api = createFixtureApi({ signedIn: true, viewer: 'admin', bankFeed: { ...NAMED, keys: 'ready' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('Fill in both the name and the contact email, or clear both.')).toBeTruthy();
+    expect(await screen.findByLabelText('Public key address')).toBeTruthy();
+    expect(screen.getByLabelText('Privacy notice address')).toBeTruthy();
+  });
+
   it('while Save is on its way the button is off; the answer then fills the form', async () => {
     let release!: () => void;
     const held = new Promise<void>((r) => { release = r; });
@@ -183,7 +195,7 @@ describe('bank feed section', () => {
     expect(await screen.findByText('Bank feed keys made. Copy the public key address into openfeed.')).toBeTruthy();
   });
 
-  it('Cancel in the fresh sign-in drops the held request: nothing more is sent', async () => {
+  it('Cancel in the fresh sign-in closes the proof box and sends nothing more', async () => {
     const post = vi.spyOn(server.api, 'makeBankFeedKeys');
     open();
     fireEvent.click(await screen.findByRole('button', { name: 'Set up bank feed' }));
@@ -212,6 +224,8 @@ describe('bank feed section', () => {
     expect(await screen.findByText('Bank feed keys replaced')).toBeTruthy();
     expect(post.mock.calls).toEqual([[{ replace: true }], [{ replace: true, currentPassword: 'right' }]]);
     expect(screen.queryByRole('group', { name: /^Replace the keys\?/ })).toBeNull();
+    // The answer reads as the old one did, so nothing above re-renders: the focus still goes to the address.
+    await waitFor(() => expect(document.activeElement?.id).toBe('bf-jurl'));
   });
 
   it('Keep them closes the question and drops a request held for a fresh sign-in', async () => {
@@ -224,11 +238,37 @@ describe('bank feed section', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Keep them' }));
     expect(screen.queryByLabelText('Your current password')).toBeNull();
     expect(screen.queryByRole('group', { name: /^Replace the keys\?/ })).toBeNull();
+    await waitFor(() => expect(document.activeElement?.id).toBe('bf-keys'));
     // Asking again starts afresh: no password box until the confirm is pressed, so Confirm never resends the old request.
     fireEvent.click(screen.getByRole('button', { name: 'Replace keys' }));
     await screen.findByRole('group', { name: /^Replace the keys\?/ });
     expect(screen.queryByLabelText('Your current password')).toBeNull();
     expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it('Set up refused because another tab made keys: the words, then the read again, offering Replace keys', async () => {
+    open();
+    await screen.findByRole('button', { name: 'Set up bank feed' });
+    server.api = createFixtureApi({ signedIn: true, viewer: 'admin', bankFeed: { ...NAMED, keys: 'ready' } });
+    const s = await served();
+    fireEvent.click(screen.getByRole('button', { name: 'Set up bank feed' }));
+    expect(await screen.findByRole('button', { name: 'Replace keys' })).toBeTruthy();
+    expect(screen.getByText(s.keysExistQuestion)).toBeTruthy();
+    expect((screen.getByLabelText('Public key address') as HTMLInputElement).value).toBe(s.jwksUrl);
+  });
+
+  it('a held request for a fresh sign-in is dropped when the keys change underneath, so Confirm never sends it', async () => {
+    const qc = open();
+    fireEvent.click(await screen.findByRole('button', { name: 'Set up bank feed' }));
+    await screen.findByLabelText('Your current password');
+    server.api = createFixtureApi({ signedIn: true, viewer: 'admin', bankFeed: { ...NAMED, keys: 'ready' } });
+    const post = vi.spyOn(server.api, 'makeBankFeedKeys');
+    await qc.invalidateQueries({ queryKey: ['bank-feed'] });
+    expect(await screen.findByRole('button', { name: 'Replace keys' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Replace keys' }));
+    await screen.findByRole('group', { name: /^Replace the keys\?/ });
+    expect(screen.queryByLabelText('Your current password')).toBeNull();
+    expect(post).not.toHaveBeenCalled();
   });
 
   it('a refusal of the keys shows the server’s detail', async () => {

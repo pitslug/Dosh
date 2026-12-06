@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, errorText } from '../../api';
+import { api, ApiError, errorText } from '../../api';
 import type { BankFeed } from '../../api/types';
 import { BankFeedPreview } from '../../dev/preview';
 import { keys } from '../../queries';
@@ -29,22 +29,31 @@ export function BankFeedSection({ titleRef, notice }: SectionProps) {
   );
 }
 
+/**
+ * Where the focus goes next: held as state, so asking for it renders even when nothing else changes (an answer equal to
+ * the read lands without a render), and kept until the element exists (the address appears with the new read).
+ */
+function useFocusTarget() {
+  const target = useRef<string | null>(null);
+  const [, render] = useState(0);
+  useEffect(() => {
+    const el = target.current ? document.getElementById(target.current) : null;
+    if (el) { target.current = null; el.focus(); }
+  });
+  return useCallback((id: string) => { target.current = id; render((n) => n + 1); }, []);
+}
+
 function BankFeedBody({ feed }: { feed: BankFeed }) {
   const qc = useQueryClient();
-  const focusId = useRef<string | null>(null);
-  useEffect(() => {
-    const el = focusId.current ? document.getElementById(focusId.current) : null;
-    if (el) { focusId.current = null; el.focus(); }
-  });
+  const focus = useFocusTarget();
   /** Every write answers the GET shape: it becomes the read. */
-  const landed = (answer: BankFeed, focus: string) => {
-    qc.setQueryData(keys.bankFeed, answer);
-    focusId.current = focus;
-  };
+  const landed = (answer: BankFeed) => qc.setQueryData(keys.bankFeed, answer);
+  /** A refused write reads again, so a page another tab left stale catches up instead of offering what no longer applies. */
+  const stale = () => void qc.invalidateQueries({ queryKey: keys.bankFeed });
 
   return (
     <>
-      <div className="card"><Operator feed={feed} onSaved={(a) => landed(a, 'bf-priv')} /></div>
+      <div className="card"><Operator feed={feed} onSaved={(a) => { landed(a); focus('bf-priv'); }} onRefused={stale} /></div>
       <div className="card">
         <h2 id="bf-priv" tabIndex={-1}>Privacy notice</h2>
         {feed.privacyLive ? (
@@ -54,7 +63,7 @@ function BankFeedBody({ feed }: { feed: BankFeed }) {
           </>
         ) : <p className="note">Fill in who runs this instance to publish it. Until then the address answers “not found”.</p>}
       </div>
-      <div className="card"><Keys feed={feed} onMade={(a) => landed(a, 'bf-jurl')} onKept={() => { focusId.current = 'bf-keys'; }} /></div>
+      <div className="card"><Keys feed={feed} onMade={landed} onRefused={stale} /></div>
       {feed.addressWarning && <div className="warnbox" role="note"><p>{feed.addressWarning}</p></div>}
       <p className="note">Both addresses must be reachable from the internet over HTTPS without signing in. Behind a reverse proxy with its own sign-in, let <code>/privacy</code> and <code>/.well-known/jwks.json</code> through.</p>
     </>
@@ -62,7 +71,7 @@ function BankFeedBody({ feed }: { feed: BankFeed }) {
 }
 
 /** Who runs this instance: both values sent as typed, trimmed; the server judges them and its words show on a refusal. */
-function Operator({ feed, onSaved }: { feed: BankFeed; onSaved: (answer: BankFeed) => void }) {
+function Operator({ feed, onSaved, onRefused }: { feed: BankFeed; onSaved: (answer: BankFeed) => void; onRefused: () => void }) {
   const toast = useToast();
   const [name, setName] = useState(feed.operatorName);
   const [contact, setContact] = useState(feed.operatorContact);
@@ -83,6 +92,7 @@ function Operator({ feed, onSaved }: { feed: BankFeed; onSaved: (answer: BankFee
       onSaved(answer);
     } catch (err) {
       setProblem(errorText(err));
+      onRefused();
     } finally {
       setBusy(false);
     }
@@ -113,10 +123,21 @@ function Operator({ feed, onSaved }: { feed: BankFeed; onSaved: (answer: BankFee
  * request, which carries nothing but `replace`. While the signing keys are not kept, the server's words stand in for
  * the button.
  */
-function Keys({ feed, onMade, onKept }: { feed: BankFeed; onMade: (answer: BankFeed) => void; onKept: () => void }) {
+function Keys({ feed, onMade, onRefused }: { feed: BankFeed; onMade: (answer: BankFeed) => void; onRefused: () => void }) {
   const toast = useToast();
   const g = useGuarded();
+  const focus = useFocusTarget();
   const [replacing, setReplacing] = useState(false);
+  // When the keys change underneath (another tab, a read after a refusal), a request held for a fresh sign-in belongs to
+  // the old state: drop it, so Confirm never sends it. A refusal's words stay (nothing is held after one).
+  const [shownKeys, setShownKeys] = useState(feed.keys);
+  if (shownKeys !== feed.keys) { setShownKeys(feed.keys); setReplacing(false); }
+  const droppedFor = useRef(feed.keys);
+  useEffect(() => {
+    if (droppedFor.current === feed.keys) return;
+    droppedFor.current = feed.keys;
+    if (g.holding()) g.drop();
+  });
   // The question takes the focus when it opens, so it is read before its buttons.
   useEffect(() => { if (replacing) document.getElementById('bf-rq')?.focus(); }, [replacing]);
 
@@ -126,8 +147,11 @@ function Keys({ feed, onMade, onKept }: { feed: BankFeed; onMade: (answer: BankF
       setReplacing(false);
       toast(replace ? 'Bank feed keys replaced' : 'Bank feed keys made. Copy the public key address into openfeed.');
       onMade(answer);
-    });
-  const keep = () => { g.drop(); setReplacing(false); onKept(); };
+      focus('bf-jurl');
+    },
+    // Any refusal but the request for a fresh sign-in (which is held for Confirm) reads again.
+    (e) => { if (!(e instanceof ApiError && e.status === 403 && e.freshSignIn)) onRefused(); });
+  const keep = () => { g.drop(); setReplacing(false); focus('bf-keys'); };
   const proof = <FreshProof fresh={g.fresh} idPrefix="bf-keys" section="bankfeed" onRetry={() => void g.retry()} onCancel={g.drop} />;
   const notKept = <p className="err" role="alert">{feed.keysNotKeptText}</p>;
 
@@ -138,18 +162,17 @@ function Keys({ feed, onMade, onKept }: { feed: BankFeed; onMade: (answer: BankF
         <CopyField id="bf-jurl" url={feed.jwksUrl} label="Public key address" />
         <p className="note">The other key, which proves each request is this instance’s own, is never published.</p>
         {!feed.keysInDataDir ? notKept : replacing ? (
-          <>
-            <div className="proof" role="group" aria-labelledby="bf-rq">
-              <p id="bf-rq" tabIndex={-1}><b>Replace the keys?</b> {feed.keysExistQuestion}</p>
-              <div className="btnrow" style={{ marginTop: 0 }}>
-                {/* The second click of a double click on Replace keys would land here: only a single click confirms. */}
-                <button type="button" className="btn blue sm" disabled={g.fresh.busy} onClick={(e) => { if (e.detail <= 1) void make(true); }}>Replace keys</button>
-                <button type="button" className="btn ghost sm" onClick={keep}>Keep them</button>
-              </div>
+          <div className="proof" role="group" aria-labelledby="bf-rq">
+            <p id="bf-rq" tabIndex={-1}><b>Replace the keys?</b> {feed.keysExistQuestion}</p>
+            <div className="btnrow" style={{ marginTop: 0 }}>
+              {/* The second click of a double click on Replace keys would land here: only a single click confirms. */}
+              <button type="button" className="btn blue sm" disabled={g.fresh.busy} onClick={(e) => { if (e.detail <= 1) void make(true); }}>Replace keys</button>
+              <button type="button" className="btn ghost sm" onClick={keep}>Keep them</button>
             </div>
-            {proof}
-          </>
+          </div>
         ) : <p className="note"><button type="button" className="linkbtn" onClick={() => setReplacing(true)}>Replace keys</button></p>}
+        {/* Also outside the question: a Set up refused because keys appeared meanwhile keeps its words here. */}
+        {feed.keysInDataDir && proof}
       </>
     );
   }
