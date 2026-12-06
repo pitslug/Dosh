@@ -10,7 +10,7 @@ using static Budgeting.Api.Tests.BankFeed.BankFeedApp;
 namespace Budgeting.Api.Tests.BankFeed;
 
 /// <summary>
-/// <c>GET</c> and <c>HEAD /.well-known/jwks.json</c> (docs/PLAN-next.md): anonymous, a 404 of its own until the stored pair is
+/// <c>GET</c> and <c>HEAD /.well-known/jwks.json</c> (docs/SPEC.md 4.17): anonymous, a 404 of its own until the stored pair is
 /// ready, then the client key's public half only, with an RFC 7638 <c>kid</c>. The DPoP key never appears. Every hit reads
 /// the two rows; what it unprotects is memoised by the stored text.
 /// </summary>

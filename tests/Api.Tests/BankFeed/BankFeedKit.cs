@@ -19,7 +19,7 @@ using Microsoft.Extensions.Logging;
 namespace Budgeting.Api.Tests.BankFeed;
 
 /// <summary>
-/// One app for a bank feed test (docs/PLAN-next.md, "Bank feed, step 1"): its own database, its own DATA_DIR (kept by
+/// One app for a bank feed test (docs/SPEC.md 4.17): its own database, its own DATA_DIR (kept by
 /// default, so bank feed keys can be made), a temporary web root holding an <c>index.html</c> (so a root route that falls
 /// through to the web client would answer 200 with <see cref="WebClientMarker"/>), captured logs, and a counting
 /// protector for the bank feed purpose. With <c>testAuth</c> the test sign-in is on (admin and member clients through

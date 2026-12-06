@@ -10,7 +10,7 @@ import { SectionHead, type SectionProps } from './SectionHead';
 import { useCopy, useGuarded } from './useGuarded';
 
 /**
- * Bank feed (docs/PLAN-next.md, step 1), for an administrator: what openfeed's developer portal asks for before this
+ * Bank feed (docs/SPEC.md 4.17), for an administrator: what openfeed's developer portal asks for before this
  * instance can be registered as an app, namely a privacy notice address and the address of the public key it checks.
  * Every address and every word of state comes from the server (GET /bank-feed): the Replace question, the not-kept and
  * unreadable words and the address warning are its own fields, and the client keeps no copy of them.

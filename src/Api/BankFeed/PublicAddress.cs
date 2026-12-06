@@ -4,7 +4,7 @@ using System.Net.Sockets;
 namespace Budgeting.Api.BankFeed;
 
 /// <summary>
-/// Whether the address the admin opened Settings through could be reached by openfeed (docs/PLAN-next.md, the admin GET's
+/// Whether the address the admin opened Settings through could be reached by openfeed (docs/SPEC.md 4.17, the admin GET's
 /// <c>addressWarning</c>). A hint, not a guarantee: a name with a dot passes even if it only resolves inside a home network
 /// (<c>.lan</c>, <c>.internal</c>), and the host comes from the client. The words never echo the host.
 /// </summary>

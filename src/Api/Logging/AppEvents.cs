@@ -183,7 +183,7 @@ public static partial class AppEvents
     [LoggerMessage(Level = LogLevel.Warning, Message = "Allocation moves not proposed: a stored row the budget engine refuses {Count} {ExceptionType}")]
     public static partial void AllocationMovesNotProposed(ILogger logger, int count, string exceptionType);
 
-    // Bank feed (docs/PLAN-next.md). The admin's id only: never an operator value, a key, a modulus or a thumbprint.
+    // Bank feed (docs/SPEC.md 4.17). The admin's id only: never an operator value, a key, a modulus or a thumbprint.
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Bank feed keys created {By}")]
     public static partial void BankFeedKeysCreated(ILogger logger, Guid by);

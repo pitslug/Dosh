@@ -73,7 +73,7 @@ export interface Api {
   /** Anonymous: returns the provider address for the browser to go to. */
   startInviteOidc(body: InviteOidcStartRequest): Promise<{ url: string }>;
 
-  // Bank feed (admin; docs/PLAN-next.md, step 1)
+  // Bank feed (admin; docs/SPEC.md 4.17)
   getBankFeed(): Promise<BankFeed>;
   /** Who runs this instance, shown on the privacy notice. Answers the GET shape. */
   setBankFeedOperator(body: BankFeedOperator): Promise<BankFeed>;

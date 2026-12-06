@@ -7,7 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Budgeting.Api.Tests;
 
 /// <summary>
-/// Routes outside <c>/api</c> (docs/PLAN-next.md, "Routes outside /api"). Features map them only through
+/// Routes outside <c>/api</c> (docs/SPEC.md 4.17). Features map them only through
 /// <c>IFeature.MapPublicEndpoints</c>; everything else outside <c>/api</c> is the web client, served by the SPA fallback.
 /// Every route endpoint outside <c>/api</c> must be on <see cref="Allowed"/>, carry <see cref="IAllowAnonymous"/>, and leave
 /// every web client route to the client. The two fallbacks are the only endpoints with the fallback order.
@@ -16,7 +16,7 @@ public class PublicRoutesTests
 {
     /// <summary>
     /// Route patterns allowed outside <c>/api</c>, as <see cref="RoutePattern.RawText"/>: the bank feed's privacy notice and
-    /// public key set (docs/PLAN-next.md, <c>BankFeedFeature</c>). (<c>/signin-oidc</c> is answered by the OIDC handler inside
+    /// public key set (docs/SPEC.md 4.17, <c>BankFeedFeature</c>). (<c>/signin-oidc</c> is answered by the OIDC handler inside
     /// the authentication middleware, not by an endpoint, so it never appears here.)
     /// </summary>
     private static readonly string[] Allowed = ["/privacy", "/.well-known/jwks.json"];

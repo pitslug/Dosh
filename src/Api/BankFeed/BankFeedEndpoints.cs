@@ -8,7 +8,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Budgeting.Api.BankFeed;
 
 /// <summary>
-/// The admin bank feed API (docs/PLAN-next.md): <c>GET /api/bank-feed</c>, <c>PUT /api/bank-feed/operator</c> and
+/// The admin bank feed API (docs/SPEC.md 4.17): <c>GET /api/bank-feed</c>, <c>PUT /api/bank-feed/operator</c> and
 /// <c>POST /api/bank-feed/keys</c>. Each reads the four rows itself in one tracked query (never <see cref="BankFeedKeys"/>'s
 /// memo), judges that read, and writes with the <c>Value</c> concurrency tokens it read, in one save. Making or replacing
 /// keys changes who the app trusts at openfeed, so it needs a fresh sign-in, checked after the cheaper refusals.

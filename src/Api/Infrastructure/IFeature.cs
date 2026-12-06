@@ -28,7 +28,7 @@ public interface IFeature
     }
 
     /// <summary>
-    /// Map routes at the root, outside <c>/api</c>, onto the app itself (docs/PLAN-next.md, "Routes outside /api").
+    /// Map routes at the root, outside <c>/api</c>, onto the app itself (docs/SPEC.md 4.17).
     /// Everything mapped here is anonymous and must say so with <c>AllowAnonymous()</c>. Map GET and HEAD together with
     /// <c>MapMethods</c>: the SPA fallback (<c>MapFallbackToFile("index.html")</c>) answers 200 with the web client for any
     /// method or path a root route does not take, so a HEAD left unmapped gets the web client, and a root route whose

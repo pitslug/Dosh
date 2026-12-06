@@ -3,7 +3,7 @@ using Budgeting.Api.Infrastructure;
 namespace Budgeting.Api.BankFeed;
 
 /// <summary>
-/// Bank feed, step 1 (docs/PLAN-next.md): what openfeed's developer portal asks for before this instance can be registered
+/// Bank feed, step 1 (docs/SPEC.md 4.17): what openfeed's developer portal asks for before this instance can be registered
 /// as an app. An admin fills in who runs the instance (published as the privacy notice at <c>/privacy</c>) and makes the
 /// instance's signing keys (the client key's public half published at <c>/.well-known/jwks.json</c>; the DPoP key never).
 /// Everything here is an instance setting (<see cref="Data.Setting"/> rows), not budget data, so none of it is under

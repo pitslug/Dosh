@@ -3,7 +3,7 @@ using System.Text.Encodings.Web;
 namespace Budgeting.Api.BankFeed;
 
 /// <summary>
-/// The privacy notice served at <c>/privacy</c> (docs/PLAN-next.md). The words are the owner-approved template of
+/// The privacy notice served at <c>/privacy</c> (docs/SPEC.md 4.17). The words are the owner-approved template of
 /// <c>mockups/privacy.html</c> (approved 6 December 2026), with the operator's name and contact and the app's display name
 /// filled in; it is the instance's own notice, not legal advice. <c>BankFeedPrivacyTests</c> asserts the visible text
 /// section by section, so a change here is a change of approved wording: change the mock-up first. No script and no

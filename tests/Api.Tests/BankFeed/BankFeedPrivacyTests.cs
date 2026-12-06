@@ -6,7 +6,7 @@ using static Budgeting.Api.Tests.BankFeed.BankFeedApp;
 namespace Budgeting.Api.Tests.BankFeed;
 
 /// <summary>
-/// <c>GET</c> and <c>HEAD /privacy</c> (docs/PLAN-next.md): anonymous, a 404 of its own (never the web client) until both
+/// <c>GET</c> and <c>HEAD /privacy</c> (docs/SPEC.md 4.17): anonymous, a 404 of its own (never the web client) until both
 /// operator fields are set, then the instance's own notice in the owner-approved words of <c>mockups/privacy.html</c>, with
 /// the operator and the app's display name filled in and every value HTML-encoded.
 /// </summary>

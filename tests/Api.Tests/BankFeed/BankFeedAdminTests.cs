@@ -12,7 +12,7 @@ using static Budgeting.Api.Tests.BankFeed.BankFeedApp;
 namespace Budgeting.Api.Tests.BankFeed;
 
 /// <summary>
-/// The admin bank feed API (docs/PLAN-next.md): <c>GET /api/bank-feed</c>, <c>PUT /api/bank-feed/operator</c> and
+/// The admin bank feed API (docs/SPEC.md 4.17): <c>GET /api/bank-feed</c>, <c>PUT /api/bank-feed/operator</c> and
 /// <c>POST /api/bank-feed/keys</c>. Admin only; making or replacing keys needs a fresh sign-in, checked after the cheaper
 /// refusals; every write is one save with the tokens of its own read. These are instance settings, not budget data.
 /// </summary>

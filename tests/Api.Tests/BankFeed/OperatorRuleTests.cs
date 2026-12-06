@@ -3,7 +3,7 @@ using Budgeting.Api.BankFeed;
 namespace Budgeting.Api.Tests.BankFeed;
 
 /// <summary>
-/// The operator rule (docs/PLAN-next.md, <c>PUT /api/bank-feed/operator</c>) as a pure table, on the values as sent: a missing
+/// The operator rule (docs/SPEC.md 4.17, <c>PUT /api/bank-feed/operator</c>) as a pure table, on the values as sent: a missing
 /// value is refused, both empty (after trimming) clears, otherwise both are needed, the name is 1 to 100 characters with no
 /// control or format characters, and the contact is an email address of at most 254 characters with neither. The HTTP
 /// shape of a refusal is tested once, in <c>BankFeedAdminTests</c>.

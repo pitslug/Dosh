@@ -374,7 +374,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       version: signInVersion,
     };
   };
-  // ---------- bank feed (docs/PLAN-next.md) ----------
+  // ---------- bank feed (docs/SPEC.md 4.17) ----------
   const bfSeed = options.bankFeed ?? bankFeedSeedOf(getBankFeedState());
   const bankFeed = {
     operatorName: bfSeed.operatorName ?? '', operatorContact: bfSeed.operatorContact ?? '',
@@ -3656,7 +3656,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         return e instanceof ApiError ? fail(e.status, e.message) : Promise.reject(e);
       }
     },
-    // ---------- bank feed (admin; docs/PLAN-next.md) ----------
+    // ---------- bank feed (admin; docs/SPEC.md 4.17) ----------
     getBankFeed: () => signedInOnly(() => { requireAdmin(); return bankFeedView(); }),
     setBankFeedOperator: (body) => signedInOnly(() => {
       requireAdmin();

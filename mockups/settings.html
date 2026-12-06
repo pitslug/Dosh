@@ -417,7 +417,7 @@ function ssoSection() {
     ${S.wiz.finished ? summary() : wizard()}</section>`;
 }
 
-/* ---------- bank feed (owner, 6 December 2026; docs/PLAN-next.md) ---------- */
+/* ---------- bank feed (owner, 6 December 2026; docs/SPEC.md 4.17) ---------- */
 /* What openfeed's developer portal asks for before this instance can be registered as an app: a privacy notice address and
    the address of the public key it checks. Every figure and word of state comes from the server (GET /api/bank-feed). */
 const bfLive = () => !!(S.bf.savedName && S.bf.savedContact);

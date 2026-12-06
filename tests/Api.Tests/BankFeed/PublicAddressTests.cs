@@ -5,7 +5,7 @@ using Microsoft.AspNetCore.Http;
 namespace Budgeting.Api.Tests.BankFeed;
 
 /// <summary>
-/// Which addresses openfeed could never reach (docs/PLAN-next.md, admin GET's <c>addressWarning</c>): loopback, the private
+/// Which addresses openfeed could never reach (docs/SPEC.md 4.17, admin GET's <c>addressWarning</c>): loopback, the private
 /// ranges, link-local and shared address space, in IPv4, IPv6 and IPv4-mapped IPv6 forms. Judged by one pure function.
 /// </summary>
 public class PublicAddressTests

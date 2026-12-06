@@ -92,7 +92,7 @@ export interface InviteWithToken { invite: Invite; token: string }
 export interface InviteLookup { displayName: string; suggestedUsername: string; passwordEnabled: boolean; oidcEnabled: boolean; oidcLabel: string; oidcIconUrl: string | null }
 export interface AcceptInviteRequest { token: string; username: string; displayName?: string; password: string }
 export interface InviteOidcStartRequest { token: string; username: string; displayName?: string }
-// ---------- Bank feed (admin, docs/PLAN-next.md) ----------
+// ---------- Bank feed (admin, docs/SPEC.md 4.17) ----------
 
 /**
  * GET /bank-feed, and the answer of both writes. The addresses are built by the server from the request; the three texts

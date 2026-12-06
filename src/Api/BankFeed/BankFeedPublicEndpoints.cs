@@ -9,7 +9,7 @@ using Microsoft.Extensions.Options;
 namespace Budgeting.Api.BankFeed;
 
 /// <summary>
-/// The two anonymous routes at the root (docs/PLAN-next.md): <c>/privacy</c> and <c>/.well-known/jwks.json</c>, GET and HEAD.
+/// The two anonymous routes at the root (docs/SPEC.md 4.17): <c>/privacy</c> and <c>/.well-known/jwks.json</c>, GET and HEAD.
 /// Each hit reads the rows it needs in one query; nothing is held between hits but <see cref="BankFeedKeys"/>'s memo. A route
 /// that has nothing to show writes its own 404 (the web client's fallback would answer 200), with a problem body for GET and
 /// no body for HEAD.

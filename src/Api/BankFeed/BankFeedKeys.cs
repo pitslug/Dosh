@@ -31,7 +31,7 @@ public sealed record PublicRsaKey(string N, string E)
 public sealed record BankFeedPair(BankFeedKeyState State, PublicRsaKey? Client);
 
 /// <summary>
-/// The bank feed keys (docs/PLAN-next.md, "Stored settings"). Two RSA 2048 private keys, the client authentication key and
+/// The bank feed keys (docs/SPEC.md 4.17). Two RSA 2048 private keys, the client authentication key and
 /// the DPoP key, stored as PKCS#8 protected by Data Protection with this class's own purpose (as the OIDC client secret is),
 /// base64url, in <see cref="BankFeedSettingKeys.ClientKey"/> and <see cref="BankFeedSettingKeys.DpopKey"/>. No <c>kid</c>
 /// or date is stored: the <c>kid</c> is the public key's thumbprint.
