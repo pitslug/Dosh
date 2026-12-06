@@ -21,6 +21,9 @@ public class PublicRoutesTests
     /// </summary>
     private static readonly string[] Allowed = [];
 
+    /// <summary>Routes under <c>/api</c> mapped on the app itself rather than in the <c>/api</c> group: the health check.</summary>
+    private static readonly string[] OutsideApiGroup = ["/api/health"];
+
     /// <summary>The fallbacks Program.cs maps: unknown <c>/api</c> paths, then the web client for everything else.</summary>
     private static readonly string[] Fallbacks = ["/api/{**rest}", "{*path:nonfile}"];
 
@@ -79,6 +82,25 @@ public class PublicRoutesTests
         foreach (var endpoint in OutsideApi(RouteEndpoints()))
             Assert.True(Shadows(endpoint.RoutePattern) is null,
                 $"{endpoint.RoutePattern.RawText} takes the web client's {Shadows(endpoint.RoutePattern)}.");
+    }
+
+    [Fact]
+    public void Every_route_under_api_carries_the_api_groups_authorisation()
+    {
+        // The /api group calls RequireAuthorization(), so its endpoints carry IAuthorizeData (anonymous ones add
+        // IAllowAnonymous on top). A route mapped on the app itself under /api, through MapPublicEndpoints or anything
+        // else, has none and would skip sign-in. The one exception is the container health check, mapped on the app in
+        // Program.cs and anonymous on purpose.
+        foreach (var endpoint in RouteEndpoints().Where(e => !IsFallback(e) && IsUnderApi(e.RoutePattern)))
+        {
+            if (OutsideApiGroup.Contains(endpoint.RoutePattern.RawText))
+            {
+                Assert.True(endpoint.Metadata.GetMetadata<IAllowAnonymous>() is not null, $"{endpoint.RoutePattern.RawText} must be anonymous.");
+                continue;
+            }
+            Assert.True(endpoint.Metadata.GetOrderedMetadata<IAuthorizeData>().Count > 0,
+                $"{endpoint.RoutePattern.RawText} is under /api but not mapped in the /api group: it carries no authorisation.");
+        }
     }
 
     [Fact]
