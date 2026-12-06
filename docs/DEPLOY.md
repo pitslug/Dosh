@@ -1,6 +1,6 @@
 # Deploying
 
-One image, `ghcr.io/pitslug/dosh`, plus Postgres. The image is built and published by GitHub Actions on every push to `main` (as `latest` and `sha-<commit>`) and for every release (as its version, for example `0.1.0`; see "Releases"). The compose file is `deploy/compose.traefik.yml`.
+One image, `ghcr.io/pitslug/dosh`, plus Postgres. The image is built and published by GitHub Actions on every push to `main` (as `sha-<commit>`) and for every release (as its version, for example `0.1.0`, and as `latest`; see "Releases"). `latest` is always the newest release; pinning a version is still the safer choice for a database app, since an update then happens only when you change the tag. The compose file is `deploy/compose.traefik.yml`.
 
 ## What the app needs
 

@@ -1920,7 +1920,7 @@ A new version applies its migrations at start-up (`DatabaseSetup.InitialiseAsync
 
 ## 7. Container and CI
 
-One image: the API serving the built web client from `wwwroot`. It listens on 8080 as a non-root user and exposes `/api/health`. GitHub Actions builds and tests on every push and pull request, runs the API tests a second time against a Postgres service, and publishes `ghcr.io/<owner>/<repo>` on pushes to `main` (tagged `latest` and `sha-<short commit>`) and on a push of a release tag `vX.Y.Z` on a commit on `main` (tagged `X.Y.Z`). The version baked into each image is 4.16's.
+One image: the API serving the built web client from `wwwroot`. It listens on 8080 as a non-root user and exposes `/api/health`. GitHub Actions builds and tests on every push and pull request, runs the API tests a second time against a Postgres service, and publishes `ghcr.io/<owner>/<repo>` on pushes to `main` (tagged `sha-<short commit>`) and on a push of a release tag `vX.Y.Z` on a commit on `main` (tagged `X.Y.Z` and `latest`, so `latest` is always the newest release; owner, 6 December 2026). The version baked into each image is 4.16's.
 
 ## 8. Not in this pass
 
