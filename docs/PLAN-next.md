@@ -74,10 +74,13 @@ the only Program.cs edit; AGENTS.md's "a feature never edits Program.cs" stays t
   (`PrivacyNotice.cs`), reviewed by the owner before merge; it is not legal advice. It covers: who runs this instance and how
   to contact them; that bank data (account names, balances, transactions) reaches it only through openfeed, with the account
   holder's consent given at openfeed and their bank, and can be withdrawn there at any time; that it is used only to show
-  and budget that household's money in this instance; that it is stored in this instance's database, is never sold, shared
-  or sent anywhere else, and is never used for advertising; that it is handled under the Privacy Act 1988, not the Consumer
+  and budget that household's money in this instance (and nothing more about what is done with it: owner, 6 December 2026);
+  that it is stored in this instance's database, is never sold, shared or sent anywhere else in Australia or overseas, and
+  is never used for advertising, with backups kept the same way; that openfeed keeps its own copy under its own policy and
+  the CDR rules; that it stays until deleted and withdrawing consent does not remove it; that it is handled under the Privacy Act 1988, not the Consumer
   Data Right rules; that the operator never sees bank passwords; how to ask for access, correction or deletion (contact the
-  operator; deleting the budget removes it); that a breach will be reported to the people affected and to openfeed; the
+  operator; deleting the budget removes it); that a breach will be reported to the people affected and to openfeed; how to
+  complain (the operator, then the OAIC); the
   date it was last changed (a constant in the template).
 - `HEAD` answers the same status and headers with no body. Tests for GET and HEAD before set-up (404, not the web client)
   and after (200, CSP present) run with an `index.html` in the test host's web root, so they fail if the route is `MapGet`
