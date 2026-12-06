@@ -205,3 +205,5 @@ published keys.
   feed keys read only through `BankFeedKeys.Load` / `Published`; the notice's one source is `mockups/privacy.html`
   (the test reads it); a memo keeps a failure only when it depends on the value alone; the edit tools turn `\uXXXX`
   escapes into raw invisible characters, so check written files for them.
+- 7 December 2026: the docs (e497b1f) and the web section (7392942, reviewed, every finding fixed) are merged. Step 1 is
+  complete on batch-next, held for the next release. Not verified: Postgres (CI) and a running instance.
