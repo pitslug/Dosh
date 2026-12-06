@@ -1855,6 +1855,38 @@ Signed-in people only (401 otherwise), so nobody outside can tell which version 
 
 **Not built.** An "update available" notice waits until the image is public (owner, 5 December 2026); see `TODO.md`.
 
+### 4.17 Bank feed: privacy notice and public key (owner, 6 December 2026)
+
+The first step towards a bank feed through openfeed (an accredited Consumer Data Right recipient). openfeed's developer portal asks for a privacy policy address and a public key; this step serves both from the instance itself, so anyone who self-hosts registers their own app. Nothing here fetches bank data: PAR, tokens, the feeder, linking, approval and matching are later steps.
+
+**Stored settings** (instance-wide `Setting` rows, not budget data, so outside the budget filter and the isolation sweep; no migration): `operator_name` and `operator_contact` (plain text), and `bank_feed_client_key` and `bank_feed_dpop_key`: RSA 2048 private keys as PKCS#8, protected by Data Protection (purpose `Budgeting.BankFeed.Keys.v1`) and stored base64url. Both settings pairs are written only by `BankFeedEndpoints`, one save each, with the `Value` concurrency tokens of that request's read. The client key signs requests to openfeed and is the one key published; the DPoP key is never published.
+
+**Key state** is judged from the two rows together: `none` (neither row), `ready` (both rows unprotect to exactly one 2048-bit RSA key each), `unreadable` (anything else, a half-written or mixed pair included). Keys are read only through `BankFeedKeys.Load` (admin routes, judged afresh) and `Published` (the anonymous key set, memoised by stored text, at most 8 values). The memo keeps a failure that depends on the text alone (not one key, wrong size, will not decode); a failure to unprotect, which depends on the key ring, is retried after 30 seconds. Each unreadable value is logged once, as a type name or fixed word.
+
+**Anonymous routes at the root** (mapped through `IFeature.MapPublicEndpoints`, the only routes outside `/api`; `PublicRoutesTests` holds the allow-list). Each maps GET and HEAD itself and writes its own 404, because the web client's fallback answers 200 for anything a root route does not take; HEAD answers the same status and headers with no body.
+
+| Method and path | Before set-up | After set-up |
+|---|---|---|
+| GET, HEAD `/privacy` | 404 (problem body on GET), `no-store`, `nosniff` | 200 `text/html; charset=utf-8`, the notice; `no-store`, `nosniff`, CSP `default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'` |
+| GET, HEAD `/.well-known/jwks.json` | 404, `no-store` | 200 `application/json`, `Cache-Control: no-cache`, `{"keys":[{kty, use: "sig", alg: "PS256", kid, n, e}]}` |
+
+`/privacy` is live only while both operator fields are stored. The notice's words have one source, `mockups/privacy.html` (approved by the owner, 6 December 2026); `PrivacyNotice.cs` renders it with the operator's name and contact and the app's display name, every value HTML-encoded and the `mailto:` address percent-encoded, and `BankFeedPrivacyTests` reads the mock-up from disk and compares block by block. It says how the data is stored and that it goes nowhere, and nothing about what a person does with it beyond "only to show and budget your household's money" (owner). The key set is live only while the state is `ready`; its `kid` is the RFC 7638 thumbprint.
+
+**Admin routes** (`AuthNames.AdminPolicy`; 403 for a member):
+
+| Method and path | Body | Returns |
+|---|---|---|
+| GET `/bank-feed` | | `{ operatorName, operatorContact, privacyLive, keys: "none" \| "ready" \| "unreadable", keysInDataDir, privacyUrl, jwksUrl, addressWarning, keysExistQuestion, keysNotKeptText, keysUnreadableText }` |
+| PUT `/bank-feed/operator` | `{ operatorName, operatorContact }` | the GET shape |
+| POST `/bank-feed/keys` | `{ replace, currentPassword? }` | the GET shape |
+
+- The GET: operator values are `""` when not stored. `privacyUrl` and `jwksUrl` are the request's scheme, host and `PathBase` plus the path, built as the single-sign-on callback address is. `addressWarning` is null or "These addresses are not public. openfeed needs addresses it can reach over HTTPS: open Settings through your public address." (a private or loopback address literal, `0.0.0.0`, `::`, or a name with no dot; `PublicAddress.IsPrivateOrLoopback`) or, failing that, "These addresses are not HTTPS. openfeed needs addresses it can reach over HTTPS: open Settings through your public address." The three texts are the server's words, so the client keeps no copy.
+- The PUT: both fields are required; a missing or null field is 400 `operator_invalid` "Send both the name and the contact email. To clear them, send both empty." Values are trimmed; two empty strings delete both rows (the notice goes to 404). Then, in order, 400 `operator_invalid` with: "Fill in both the name and the contact email, or clear both."; "Use a name of at most 100 characters."; "The name cannot hold control or formatting characters."; "Use a contact email of at most 254 characters."; "The contact must be an email address, such as alex@example.net." (also for control or formatting characters in the contact). A clash with another write is 409 `bank_feed_changed` "Bank feed settings were changed in the meantime. Reload and try again." A PUT that changes nothing saves nothing and logs nothing.
+- The POST checks, in order: admin (403); the acting user's row (401 without one); keys not kept (`KeyStorageStatus.KeysInDataDir` false: the Data Protection keys are not in a kept `DATA_DIR`, so the stored keys could not be read after a restart) 409 `bank_feed_keys_not_kept`; a `ready` pair with `replace` false, 409 `bank_feed_keys_exist`; the fresh sign-in (`FreshSignIn.RequireAsync`: making keys changes who openfeed trusts); then both keys are made and saved in one save (409 `bank_feed_changed` on a clash). The 409s carry title "Not allowed" and the GET's matching words as detail. Replacing keys stops any bank connection made with the old ones until it is made again.
+- Events (`AppEvents`, ids only): keys created, keys replaced, operator changed, a key that could not be read.
+
+The web client's Bank feed section (app Settings, admins only) shows the two addresses with Copy buttons, the operator fields, Set up bank feed (through the fresh sign-in) and Replace keys (asking first with `keysExistQuestion`), and the server's words for every state. The fixtures answer all three admin routes with the same statuses, codes and words.
+
 ## 5. Web client
 
 `src/web`: React 18, TypeScript strict, Vite, React Router, TanStack Query. No component library. Headless primitives are allowed for accessibility (dialog, popover, combobox). Styling is plain CSS with custom properties.
@@ -1952,3 +1984,4 @@ Wave 2, after wave 1 merges: scheduled items and the budget endpoints (4.3, 4.6)
 5. ~~Fund underfunded order~~ Decided 30 November 2026: each category has a priority of three levels and the most critical are funded first (4.6).
 6. Sqlite for tests, Postgres in production (section 3).
 7. ~~Nesting depth~~ Confirmed 30 November 2026: group, category, line item is deep enough.
+8. Bank feed keys (4.17): 2048-bit RSA and an RFC 7638 thumbprint `kid` are common CDR practice; openfeed's documentation (read 6 December 2026) states neither, nor whether its key set may hold several keys. Check before the feeder step relies on them.
