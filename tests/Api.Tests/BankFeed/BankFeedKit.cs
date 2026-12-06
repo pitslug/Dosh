@@ -34,7 +34,7 @@ internal sealed class BankFeedApp : IAsyncDisposable
     private readonly string _webRoot;
     private Guid? _adminId;
 
-    private BankFeedApp(TestHost host, string dataDir, string webRoot)
+    private BankFeedApp(TestHost host, string dataDir, string webRoot, TimeProvider? clock)
     {
         Host = host;
         _dataDir = dataDir;
@@ -43,6 +43,7 @@ internal sealed class BankFeedApp : IAsyncDisposable
         Factory = host.WithWebHostBuilder(b => b.ConfigureServices(s =>
         {
             s.AddSingleton<ILoggerProvider>(Logs);
+            if (clock is not null) s.AddSingleton(clock);
             var original = s.Last(d => d.ServiceType == typeof(IDataProtectionProvider));
             s.Remove(original);
             s.AddSingleton<IDataProtectionProvider>(sp => new CountingProvider(Inner(original, sp), Unprotects));
@@ -55,7 +56,7 @@ internal sealed class BankFeedApp : IAsyncDisposable
     public UnprotectCounter Unprotects { get; } = new();
     public QueryCounter Queries { get; } = new();
 
-    public static BankFeedApp Start(bool testAuth = true, bool keysKept = true, params (string Key, string Value)[] settings)
+    public static BankFeedApp Start(bool testAuth = true, bool keysKept = true, TimeProvider? clock = null, params (string Key, string Value)[] settings)
     {
         var dataDir = Path.Combine(Path.GetTempPath(), "bankfeed-data-" + Guid.NewGuid().ToString("N"));
         if (keysKept) Directory.CreateDirectory(dataDir);
@@ -66,7 +67,7 @@ internal sealed class BankFeedApp : IAsyncDisposable
         host.Settings["DATA_DIR"] = dataDir;
         host.Settings[WebHostDefaults.WebRootKey] = webRoot;
         foreach (var (key, value) in settings) host.Settings[key] = value;
-        return new BankFeedApp(host, dataDir, webRoot);
+        return new BankFeedApp(host, dataDir, webRoot, clock);
     }
 
     private static IDataProtectionProvider Inner(ServiceDescriptor d, IServiceProvider sp) =>
@@ -148,6 +149,15 @@ internal sealed class BankFeedApp : IAsyncDisposable
         return rsa;
     }
 
+    /// <summary>The repository root, found from the test binaries.</summary>
+    public static string RepoRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "Budgeting.sln"))) dir = dir.Parent;
+        Assert.True(dir is not null, "Could not find the repository root from " + AppContext.BaseDirectory);
+        return dir!.FullName;
+    }
+
     public static async Task<HttpResponseMessage> Head(HttpClient client, string path) => await client.SendAsync(new HttpRequestMessage(HttpMethod.Head, path));
 
     public static async Task<JsonObject> Json(HttpResponseMessage response)
@@ -184,9 +194,14 @@ internal sealed class BankFeedApp : IAsyncDisposable
     }
 }
 
-/// <summary>Counts unprotects of the bank feed purpose, by the value unprotected.</summary>
+/// <summary>
+/// Counts unprotects of the bank feed purpose, by the value unprotected. While <see cref="Fail"/> is set every unprotect
+/// throws, as a key ring that cannot read the value would.
+/// </summary>
 internal sealed class UnprotectCounter
 {
+    public volatile bool Fail;
+
     private readonly object _lock = new();
     private readonly List<string> _values = new();
 
@@ -223,6 +238,7 @@ internal sealed class CountingProtector(IDataProtector inner, UnprotectCounter c
     public byte[] Unprotect(byte[] protectedData)
     {
         counter.Add(protectedData);
+        if (counter.Fail) throw new CryptographicException("Synthetic key ring failure.");
         return inner.Unprotect(protectedData);
     }
 }

@@ -14,16 +14,16 @@ public static class PublicAddress
         "These addresses are not HTTPS. openfeed needs addresses it can reach over HTTPS: open Settings through your public address.";
 
     public const string NotPublicWords =
-        "This address is not a public address. openfeed needs addresses it can reach over HTTPS: open Settings through your public address.";
+        "These addresses are not public. openfeed needs addresses it can reach over HTTPS: open Settings through your public address.";
 
     /// <summary>
-    /// True for loopback (127/8, ::1), the private ranges (10/8, 172.16/12, 192.168/16, fc00::/7), link-local (169.254/16,
+    /// True for the unspecified addresses (0.0.0.0, ::), loopback (127/8, ::1), the private ranges (10/8, 172.16/12, 192.168/16, fc00::/7), link-local (169.254/16,
     /// fe80::/10) and shared address space (100.64/10), and for the IPv4-mapped IPv6 form of each IPv4 range.
     /// </summary>
     public static bool IsPrivateOrLoopback(IPAddress address)
     {
         if (address.IsIPv4MappedToIPv6) address = address.MapToIPv4();
-        if (IPAddress.IsLoopback(address)) return true;
+        if (IPAddress.IsLoopback(address) || address.Equals(IPAddress.Any) || address.Equals(IPAddress.IPv6Any)) return true;
         var b = address.GetAddressBytes();
         return address.AddressFamily switch
         {
@@ -40,7 +40,7 @@ public static class PublicAddress
 
     /// <summary>
     /// The warning for the addresses built from this request, or null. A host that is a loopback or private address, or a
-    /// name with no dot (<c>localhost</c>, a bare machine name), is "not a public address"; otherwise a request that is not
+    /// name with no dot (<c>localhost</c>, a bare machine name), is "not public"; otherwise a request that is not
     /// HTTPS (after forwarded headers, as <c>OidcSetup.NeedsHttps</c> judges it) is "not HTTPS". When both hold, the first.
     /// </summary>
     public static string? WarningFor(HttpRequest request)

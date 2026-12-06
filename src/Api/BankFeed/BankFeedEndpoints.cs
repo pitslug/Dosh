@@ -27,6 +27,7 @@ public static class BankFeedEndpoints
         "Bank feed keys cannot be made while the signing keys are not being kept in the data directory: they could not be read back after a restart. Set DATA_DIR to a kept volume first.";
     public const string KeysUnreadableText = "The bank feed keys can no longer be read. Set it up again.";
 
+    public const string MissingText = "Send both the name and the contact email. To clear them, send both empty.";
     public const string BothOrNeitherText = "Fill in both the name and the contact email, or clear both.";
     public const string NameTooLongText = "Use a name of at most 100 characters.";
     public const string NameCharactersText = "The name cannot hold control or formatting characters.";
@@ -64,10 +65,10 @@ public static class BankFeedEndpoints
     private static async Task<IResult> PutOperatorAsync(OperatorRequest body, HttpContext http, AppDbContext db, BankFeedKeys keys,
         KeyStorageStatus storage, CancellationToken ct)
     {
-        var name = (body.OperatorName ?? "").Trim();
-        var contact = (body.OperatorContact ?? "").Trim();
-        if (OperatorRefusal(name, contact) is { } refusal)
+        if (OperatorRefusal(body.OperatorName, body.OperatorContact) is { } refusal)
             return Problem(StatusCodes.Status400BadRequest, "Check the details", refusal, OperatorInvalidCode);
+        var name = body.OperatorName!.Trim();
+        var contact = body.OperatorContact!.Trim();
 
         var rows = await ReadRowsAsync(db, ct);
         var changed = Set(db, rows, BankFeedSettingKeys.OperatorName, name.Length == 0 ? null : name);
@@ -116,23 +117,30 @@ public static class BankFeedEndpoints
     }
 
     /// <summary>
-    /// The operator rule, on trimmed values: both empty clears; otherwise both are needed, the name is 1 to 100 characters
-    /// with no control or format (Cf) characters, and the contact is an email address of at most 254 characters.
+    /// The operator rule, on the values as sent. A missing (null) value is refused, so a body that leaves a field out, or
+    /// misspells one, never withdraws the notice; only two values that are empty once trimmed clear. Otherwise both are
+    /// needed, the name is 1 to 100 characters, the contact is an email address of at most 254 characters, and neither
+    /// holds a control or format (Cf, which covers the bidirectional controls) character.
     /// </summary>
-    public static string? OperatorRefusal(string name, string contact)
+    public static string? OperatorRefusal(string? rawName, string? rawContact)
     {
+        if (rawName is null || rawContact is null) return MissingText;
+        var name = rawName.Trim();
+        var contact = rawContact.Trim();
         if (name.Length == 0 && contact.Length == 0) return null;
         if (name.Length == 0 || contact.Length == 0) return BothOrNeitherText;
         if (name.Length > MaxNameLength) return NameTooLongText;
-        if (name.Any(c => char.IsControl(c) || char.GetUnicodeCategory(c) == UnicodeCategory.Format)) return NameCharactersText;
+        if (name.Any(IsControlOrFormat)) return NameCharactersText;
         if (contact.Length > MaxContactLength) return ContactTooLongText;
         return LooksLikeEmail(contact) ? null : ContactShapeText;
     }
 
-    /// <summary>One <c>@</c> with something either side, a dot inside the domain, and no whitespace or control characters.</summary>
+    private static bool IsControlOrFormat(char c) => char.IsControl(c) || char.GetUnicodeCategory(c) == UnicodeCategory.Format;
+
+    /// <summary>One <c>@</c> with something either side, a dot inside the domain, and no whitespace, control or format characters.</summary>
     private static bool LooksLikeEmail(string contact)
     {
-        if (contact.Any(c => char.IsWhiteSpace(c) || char.IsControl(c))) return false;
+        if (contact.Any(c => char.IsWhiteSpace(c) || IsControlOrFormat(c))) return false;
         var at = contact.IndexOf('@');
         if (at <= 0 || at != contact.LastIndexOf('@') || at == contact.Length - 1) return false;
         var domain = contact[(at + 1)..];

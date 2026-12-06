@@ -39,25 +39,31 @@ public sealed record BankFeedPair(BankFeedKeyState State, PublicRsaKey? Client);
 /// One reader decides the pair's state (<see cref="Judge"/>); every exception from unprotecting or importing is caught
 /// there, and nothing else reads the rows' contents. The admin endpoints judge their own read in the request
 /// (<see cref="Load"/>). The anonymous key set uses <see cref="Published"/>, which memoises what each stored value yields
-/// (its public half, or unreadable) by the value's exact text: the same text always yields the same answer, so an entry is
-/// never stale, a new value is unprotected once, and an unreadable one is logged once, when first seen. The memo holds at
-/// most <see cref="MemoLimit"/> entries and is emptied before it would pass that. It is a cache, never state: the rows are
-/// read on every hit.
+/// (its public half, or unreadable) by the value's exact text. An answer that depends on the text alone (a value that does
+/// not decode, or unprotects to something that is not one 2048-bit RSA key) is kept: the same text always yields it, so
+/// that entry is never stale. A failure to unprotect depends on the Data Protection key ring as well, which can recover,
+/// so it is kept only for <see cref="UnprotectRetryAfter"/> and then tried again. A value is unprotected once (or once per
+/// retry while it fails), and an unreadable one is logged once, when first seen. The memo holds at most
+/// <see cref="MemoLimit"/> entries and is emptied before it would pass that. It is a cache, never state: the rows are read
+/// on every hit.
 /// </para>
 /// </summary>
-public sealed class BankFeedKeys(IDataProtectionProvider dataProtection, ILoggerFactory loggers)
+public sealed class BankFeedKeys(IDataProtectionProvider dataProtection, ILoggerFactory loggers, TimeProvider time)
 {
     public const string Purpose = "Budgeting.BankFeed.Keys.v1";
     public const int KeyBits = 2048;
     public const int MemoLimit = 8;
 
-    private readonly ConcurrentDictionary<string, PublicRsaKey?> _memo = new(StringComparer.Ordinal);
+    /// <summary>How long a value that failed to unprotect is answered as unreadable before it is tried again.</summary>
+    public static readonly TimeSpan UnprotectRetryAfter = TimeSpan.FromSeconds(30);
+
+    private readonly ConcurrentDictionary<string, Judged> _memo = new(StringComparer.Ordinal);
     private readonly ILogger _logger = loggers.CreateLogger(AppEvents.BankFeedCategory);
 
     public IDataProtector Protector => dataProtection.CreateProtector(Purpose);
 
     /// <summary>The pair's state from the two stored values (null when a row is absent), judged afresh.</summary>
-    public BankFeedPair Load(string? client, string? dpop) => Judge(client, dpop, text => Read(text, out _));
+    public BankFeedPair Load(string? client, string? dpop) => Judge(client, dpop, text => Read(text, out _, out _));
 
     /// <summary>The client key's public half when the pair is ready, otherwise null; memoised by stored text.</summary>
     public PublicRsaKey? Published(string? client, string? dpop)
@@ -85,23 +91,41 @@ public sealed class BankFeedKeys(IDataProtectionProvider dataProtection, ILogger
             : new BankFeedPair(BankFeedKeyState.Unreadable, null);
     }
 
+    /// <summary>What a stored value yielded, and when a failure to unprotect it may be tried again (null: never).</summary>
+    private sealed record Judged(PublicRsaKey? Key, DateTimeOffset? RetryAt);
+
     private PublicRsaKey? Memoised(string text)
     {
-        if (_memo.TryGetValue(text, out var known)) return known;
-        var key = Read(text, out var failure);
-        if (key is null) AppEvents.BankFeedKeyUnreadable(_logger, failure ?? "unknown");
-        if (_memo.Count >= MemoLimit) _memo.Clear();
-        _memo[text] = key;
+        var now = time.GetUtcNow();
+        var seen = _memo.TryGetValue(text, out var known);
+        if (seen && (known!.RetryAt is null || now < known.RetryAt)) return known.Key;
+        var key = Read(text, out var failure, out var unprotectFailed);
+        if (key is null && !seen) AppEvents.BankFeedKeyUnreadable(_logger, failure ?? "unknown");
+        if (!seen && _memo.Count >= MemoLimit) _memo.Clear();
+        _memo[text] = new Judged(key, key is null && unprotectFailed ? now + UnprotectRetryAfter : null);
         return key;
     }
 
-    /// <summary>The public half of a stored value, or null with a failure that is a type name or a fixed word, never a value.</summary>
-    private PublicRsaKey? Read(string text, out string? failure)
+    /// <summary>
+    /// The public half of a stored value, or null with a failure that is a type name or a fixed word, never a value.
+    /// <paramref name="unprotectFailed"/> says the failure was the key ring's, which can change without the text changing.
+    /// </summary>
+    private PublicRsaKey? Read(string text, out string? failure, out bool unprotectFailed)
     {
         byte[]? plain = null;
+        unprotectFailed = false;
         try
         {
-            plain = Protector.Unprotect(WebEncoders.Base64UrlDecode(text));
+            var protectedBytes = WebEncoders.Base64UrlDecode(text);
+            try
+            {
+                plain = Protector.Unprotect(protectedBytes);
+            }
+            catch
+            {
+                unprotectFailed = true;
+                throw;
+            }
             using var rsa = RSA.Create();
             rsa.ImportPkcs8PrivateKey(plain, out var bytesRead);
             if (bytesRead != plain.Length)

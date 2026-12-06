@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
 using Budgeting.Api.BankFeed;
+using Budgeting.Api.Tests.Auth;
 using Microsoft.AspNetCore.WebUtilities;
 using static Budgeting.Api.Tests.BankFeed.BankFeedApp;
 
@@ -158,5 +159,74 @@ public class BankFeedJwksTests
 
         Assert.Equal(2, app.Unprotects.Count); // each stored value once
         Assert.Equal(2, app.Logs.Lines.Count(l => l.Contains("Bank feed key could not be read", StringComparison.Ordinal)));
+    }
+    [Fact]
+    public async Task A_failed_unprotect_is_tried_again_after_a_short_while_so_a_recovered_key_ring_publishes_again()
+    {
+        var clock = new ManualClock();
+        await using var app = Start(testAuth: false, clock: clock);
+        await app.SeedReadyKeysAsync();
+        var client = app.Client();
+
+        app.Unprotects.Fail = true; // the key ring cannot read the values: outside state, not the text
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(Path)).StatusCode);
+
+        // Past the retry time, still failing: tried again, and not logged again.
+        clock.Now += BankFeedKeys.UnprotectRetryAfter + TimeSpan.FromSeconds(1);
+        app.Unprotects.Reset();
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(Path)).StatusCode);
+        Assert.Equal(2, app.Unprotects.Count);
+        Assert.Equal(2, app.Logs.Lines.Count(l => l.Contains("Bank feed key could not be read", StringComparison.Ordinal)));
+        app.Unprotects.Fail = false;
+
+        // Within the retry time the failure stands, and nothing is unprotected on each hit.
+        app.Unprotects.Reset();
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(Path)).StatusCode);
+        Assert.Equal(0, app.Unprotects.Count);
+
+        clock.Now += BankFeedKeys.UnprotectRetryAfter + TimeSpan.FromSeconds(1);
+        Assert.Equal(HttpStatusCode.OK, (await client.GetAsync(Path)).StatusCode);
+        Assert.Equal(2, app.Unprotects.Count);
+        // Each value was logged once, when first seen failing; the retry logs nothing more.
+        Assert.Equal(2, app.Logs.Lines.Count(l => l.Contains("Bank feed key could not be read", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task A_value_that_unprotects_but_is_not_a_key_stays_judged_after_the_retry_time()
+    {
+        var clock = new ManualClock();
+        await using var app = Start(testAuth: false, clock: clock);
+        await app.SetRowsAsync((BankFeedSettingKeys.ClientKey, app.Protect([1, 2, 3])), (BankFeedSettingKeys.DpopKey, app.Protect([4, 5, 6])));
+        var client = app.Client();
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(Path)).StatusCode);
+
+        clock.Now += BankFeedKeys.UnprotectRetryAfter + TimeSpan.FromMinutes(5);
+        app.Unprotects.Reset();
+        Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(Path)).StatusCode);
+        Assert.Equal(0, app.Unprotects.Count); // depends on the text alone: never read again
+    }
+
+    [Fact]
+    public async Task The_memo_holds_at_most_eight_values_and_forgets_them_all_before_it_would_pass_that()
+    {
+        await using var app = Start(testAuth: false);
+        var dpop = app.Protect([0]);
+        var values = Enumerable.Range(1, 8).Select(i => app.Protect([(byte)i])).ToList(); // with dpop, nine distinct values
+        var client = app.Client();
+        async Task HitAsync(string clientValue)
+        {
+            await app.SetRowsAsync((BankFeedSettingKeys.ClientKey, clientValue), (BankFeedSettingKeys.DpopKey, dpop));
+            Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync(Path)).StatusCode);
+        }
+
+        foreach (var value in values.Take(7)) await HitAsync(value); // eight values held
+        app.Unprotects.Reset();
+        await HitAsync(values[0]);
+        Assert.Equal(0, app.Unprotects.Count); // still held
+
+        await HitAsync(values[7]); // the ninth: the memo empties first
+        app.Unprotects.Reset();
+        await HitAsync(values[0]);
+        Assert.Equal(1, app.Unprotects.Count); // the first value is read again; dpop was held again after the ninth
     }
 }

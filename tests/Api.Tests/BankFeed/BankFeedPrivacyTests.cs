@@ -99,60 +99,38 @@ public class BankFeedPrivacyTests
     }
 
     [Fact]
-    public async Task The_notice_says_the_owner_approved_words_section_by_section_with_the_app_name_and_operator_filled_in()
+    public async Task The_notice_says_the_words_of_the_approved_mock_up_block_by_block_with_the_app_name_and_operator_filled_in()
     {
         await using var app = Start(testAuth: false, settings: [("APP_NAME", "Penny Jar")]);
         await app.SetOperatorAsync("Sam Sample", "sam@example.org");
 
         var body = await app.Client().GetStringAsync("/privacy");
 
-        Assert.Equal("Privacy notice · Penny Jar", Text(Regex.Match(body, "<title>(?<t>.*?)</title>", RegexOptions.Singleline).Groups["t"].Value));
+        // mockups/privacy.html is the one source of the words (owner-approved, 6 December 2026). Its invented operator and the
+        // app's name are put in as the server puts in the real ones; line endings do not matter, as whitespace is collapsed.
+        var mockUp = File.ReadAllText(System.IO.Path.Combine(RepoRoot(), "mockups", "privacy.html"))
+            .Replace("Alex Example", "Sam Sample", StringComparison.Ordinal)
+            .Replace("alex@example.net", "sam@example.org", StringComparison.Ordinal)
+            .Replace("Dosh", "Penny Jar", StringComparison.Ordinal);
+
+        Assert.Equal(Title(mockUp), Title(body));
+        Assert.Equal(Style(mockUp), Style(body));
+        Assert.Equal(Hrefs(mockUp), Hrefs(body).Select(WebUtility.HtmlDecode));
         Assert.DoesNotContain("Dosh", body);
-        Assert.Equal("mailto:sam@example.org", WebUtility.HtmlDecode(Regex.Match(body, "href=\"(?<h>mailto:[^\"]*)\"").Groups["h"].Value));
-        Assert.Contains("href=\"https://www.oaic.gov.au\"", body);
-
-        string[] expected =
-        [
-            "h1|Privacy notice",
-            "p|This instance of Penny Jar · Last changed 6 December 2026",
-            "p|This is a private, self-hosted copy of Penny Jar, a household budgeting app. It is run by Sam Sample for their own household. This notice explains what happens to bank information that reaches it.",
-
-            "h2|Who to contact",
-            "p|Sam Sample, sam@example.org. Ask here about anything in this notice, or to see, correct or delete your information.",
-
-            "h2|What is collected",
-            "p|If you choose to connect a bank account, this instance receives that account's name, type, balance and transactions (date, amount, description and the bank's reference for each).",
-            "p|It receives this only through openfeed, an accredited Consumer Data Right recipient, after you give consent at openfeed and at your bank. Your bank sign-in details are never given to this instance or to the person who runs it.",
-
-            "h2|Why",
-            "p|Only to show and budget your household's money in this instance. It is not used for anything else.",
-
-            "h2|Where it is kept, and who sees it",
-            "li|It is stored in this instance's own database, on equipment the person above runs.",
-            "li|Only people that person has given access to this budget can see it.",
-            "li|It is never sold, never shared with anyone else, and never used for advertising.",
-            "li|This instance sends it nowhere else, in Australia or overseas. Copies in this instance's backups are kept the same way.",
-            "li|openfeed keeps its own copy, under its own privacy policy and the Consumer Data Right rules.",
-
-            "h2|Which law applies",
-            "p|Once your information reaches this instance it is handled under the Privacy Act 1988 and the Australian Privacy Principles, not the Consumer Data Right rules.",
-
-            "h2|Stopping, seeing, correcting or deleting",
-            "li|You can withdraw consent at any time, at openfeed or at your bank. No new information arrives after that.",
-            "li|What is already here stays until it is deleted. Withdrawing consent does not remove it.",
-            "li|To see or correct what is held, or to have it deleted, contact the person above. Deleting the budget removes everything in it.",
-
-            "h2|If something goes wrong",
-            "p|If your information is accessed without permission, the person above will tell you and openfeed as soon as possible, and will notify the Office of the Australian Information Commissioner where the law requires it.",
-
-            "h2|Complaints",
-            "p|To complain about how your information is handled, contact the person above. If you are not satisfied with the answer, you can complain to the Office of the Australian Information Commissioner at oaic.gov.au.",
-        ];
+        var expected = TaggedBlocks(mockUp);
         var actual = TaggedBlocks(body);
-        for (var i = 0; i < Math.Min(expected.Length, actual.Count); i++)
-            Assert.True(expected[i] == actual[i], $"Block {i} differs.\nExpected: {expected[i]}\nActual:   {actual[i]}");
-        Assert.Equal(expected.Length, actual.Count);
+        Assert.True(expected.Count > 20, "The mock-up's blocks were not found.");
+        for (var i = 0; i < Math.Min(expected.Count, actual.Count); i++)
+            Assert.True(expected[i] == actual[i], $"Block {i} differs from mockups/privacy.html.\nExpected: {expected[i]}\nActual:   {actual[i]}");
+        Assert.Equal(expected.Count, actual.Count);
     }
+
+    private static string Title(string html) => Text(Regex.Match(html, "<title>(?<t>.*?)</title>", RegexOptions.Singleline).Groups["t"].Value);
+
+    private static string Style(string html) =>
+        Regex.Replace(Regex.Match(html, "<style>(?<s>.*?)</style>", RegexOptions.Singleline).Groups["s"].Value, "\\s+", " ").Trim();
+
+    private static List<string> Hrefs(string html) => Regex.Matches(html, "href=\"(?<h>[^\"]*)\"").Select(m => m.Groups["h"].Value).ToList();
 
     [Fact]
     public async Task The_notice_is_read_from_the_database_on_every_hit()

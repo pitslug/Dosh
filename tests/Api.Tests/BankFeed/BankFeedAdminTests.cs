@@ -23,7 +23,8 @@ public class BankFeedAdminTests
     private const string Unreadable = "The bank feed keys can no longer be read. Set it up again.";
     private const string Changed = "Bank feed settings were changed in the meantime. Reload and try again.";
     private const string NotHttps = "These addresses are not HTTPS. openfeed needs addresses it can reach over HTTPS: open Settings through your public address.";
-    private const string NotPublic = "This address is not a public address. openfeed needs addresses it can reach over HTTPS: open Settings through your public address.";
+    private const string Missing = "Send both the name and the contact email. To clear them, send both empty.";
+    private const string ContactShape = "The contact must be an email address, such as alex@example.net.";
 
     private static Task<HttpResponseMessage> PutOperator(HttpClient client, string? name, string? contact) =>
         client.PutAsJsonAsync("/api/bank-feed/operator", new { operatorName = name, operatorContact = contact });
@@ -90,24 +91,16 @@ public class BankFeedAdminTests
         Assert.Equal(Unreadable, (string?)read["keysUnreadableText"]);
     }
 
-    [Theory]
-    [InlineData("https://budget.example.net", null)]
-    [InlineData("http://budget.example.net", NotHttps)]
-    [InlineData("https://localhost", NotPublic)]
-    [InlineData("https://budget", NotPublic)]
-    [InlineData("https://192.168.1.20", NotPublic)]
-    [InlineData("https://[fd00::1]", NotPublic)]
-    [InlineData("https://203.0.113.10", null)]
-    [InlineData("http://10.0.0.5", NotPublic)] // both hold: "not a public address" wins
-    [InlineData("http://localhost:5080", NotPublic)]
-    public async Task The_address_warning_judges_the_scheme_and_the_host_and_never_echoes_the_host(string baseAddress, string? expected)
+    [Fact]
+    public async Task The_addresses_and_their_warning_come_from_the_request()
     {
+        // The warning's rule is a table in PublicAddressTests; this checks the read builds both from the request.
         await using var app = Start();
-        var read = await ReadAsync(app.Client(baseAddress));
+        var read = await ReadAsync(app.Client("http://budget.example.net"));
 
-        Assert.Equal(expected, (string?)read["addressWarning"]);
-        Assert.Equal(baseAddress + "/privacy", (string?)read["privacyUrl"]);
-        Assert.Equal(baseAddress + "/.well-known/jwks.json", (string?)read["jwksUrl"]);
+        Assert.Equal(NotHttps, (string?)read["addressWarning"]);
+        Assert.Equal("http://budget.example.net/privacy", (string?)read["privacyUrl"]);
+        Assert.Equal("http://budget.example.net/.well-known/jwks.json", (string?)read["jwksUrl"]);
     }
 
     // ---------- PUT operator ----------
@@ -132,51 +125,31 @@ public class BankFeedAdminTests
         Assert.Equal(HttpStatusCode.NotFound, (await app.Client().GetAsync("/privacy")).StatusCode);
     }
 
-    public static TheoryData<string, string, string> Refused() => new()
+    [Fact]
+    public async Task A_refused_operator_is_400_operator_invalid_with_the_rules_words_and_a_missing_value_never_clears()
     {
-        { "Alex Example", "", "Fill in both the name and the contact email, or clear both." },
-        { "", "alex@example.net", "Fill in both the name and the contact email, or clear both." },
-        { new string('a', 101), "alex@example.net", "Use a name of at most 100 characters." },
-        { "Alex\u0007Example", "alex@example.net", "The name cannot hold control or formatting characters." },
-        { "Alex‮Example", "alex@example.net", "The name cannot hold control or formatting characters." },
-        { "Alex​Example", "alex@example.net", "The name cannot hold control or formatting characters." },
-        { "Alex Example", "not-an-email", "The contact must be an email address, such as alex@example.net." },
-        { "Alex Example", "alex@example", "The contact must be an email address, such as alex@example.net." },
-        { "Alex Example", "alex@@example.net", "The contact must be an email address, such as alex@example.net." },
-        { "Alex Example", "a@b@example.net", "The contact must be an email address, such as alex@example.net." },
-        { "Alex Example", "alex ex@example.net", "The contact must be an email address, such as alex@example.net." },
-        { "Alex Example", "@example.net", "The contact must be an email address, such as alex@example.net." },
-        { "Alex Example", "alex@", "The contact must be an email address, such as alex@example.net." },
-        { "Alex Example", "alex@example.net\u0001", "The contact must be an email address, such as alex@example.net." },
-        { "Alex Example", new string('a', 243) + "@example.net", "Use a contact email of at most 254 characters." },
-    };
-
-    [Theory]
-    [MemberData(nameof(Refused))]
-    public async Task An_operator_that_breaks_a_rule_is_refused_with_operator_invalid_and_nothing_saved(string name, string contact, string detail)
-    {
+        // The rule itself is a pure table in OperatorRuleTests; this checks the HTTP shape, and that a body missing a value
+        // (an empty body, or a misspelt field) is refused rather than read as a clear that withdraws the live notice.
         await using var app = Start();
-        var response = await PutOperator(await app.AdminAsync(), name, contact);
+        var admin = await app.AdminAsync();
+        await app.SetOperatorAsync("Alex Example", "alex@example.net");
 
-        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-        var body = JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
-        Assert.Equal("operator_invalid", (string?)body["code"]);
-        Assert.Equal(detail, (string?)body["detail"]);
-        Assert.Null(await app.RowAsync(BankFeedSettingKeys.OperatorName));
-        Assert.Null(await app.RowAsync(BankFeedSettingKeys.OperatorContact));
-    }
-
-    [Theory]
-    [InlineData(100, 254)]
-    [InlineData(1, 5)]
-    public async Task The_longest_and_shortest_operator_values_are_accepted(int nameLength, int contactLength)
-    {
-        await using var app = Start();
-        var contact = new string('a', contactLength - 4) + "@b.c";
-        var response = await PutOperator(await app.AdminAsync(), new string('N', nameLength), contact);
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Equal(contact, await app.RowAsync(BankFeedSettingKeys.OperatorContact));
-        Assert.Equal(new string('N', nameLength), await app.RowAsync(BankFeedSettingKeys.OperatorName));
+        foreach (var (body, words) in new (object Body, string Words)[]
+        {
+            (new { operatorName = "Alex Example", operatorContact = "not-an-email" }, ContactShape),
+            (new { }, Missing),
+            (new { operatorName = "", operatorContatc = "" }, Missing),
+            (new { operatorName = (string?)null, operatorContact = (string?)null }, Missing),
+        })
+        {
+            var response = await admin.PutAsJsonAsync("/api/bank-feed/operator", body);
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            Assert.Equal("operator_invalid", await Code(response));
+            Assert.Equal(words, await Detail(response));
+        }
+        Assert.Equal("Alex Example", await app.RowAsync(BankFeedSettingKeys.OperatorName));
+        Assert.Equal("alex@example.net", await app.RowAsync(BankFeedSettingKeys.OperatorContact));
+        Assert.Equal(HttpStatusCode.OK, (await app.Client().GetAsync("/privacy")).StatusCode);
     }
 
     [Fact]
@@ -356,38 +329,41 @@ public class BankFeedAdminTests
         Assert.Single(app.Logs.Lines, l => l.Contains("Bank feed keys replaced", StringComparison.Ordinal) && l.Contains(app.AdminId.ToString()));
     }
 
-    public static TheoryData<string> MixedStates() => new() { "client row only", "dpop row only", "does not unprotect", "not a key", "1024-bit key", "other purpose" };
-
-    [Theory]
-    [MemberData(nameof(MixedStates))]
-    public async Task A_pair_that_is_not_whole_and_readable_reads_unreadable_404s_and_is_remade_without_replace(string state)
+    [Fact]
+    public async Task A_pair_that_is_not_whole_and_readable_reads_unreadable_404s_and_is_remade_without_replace()
     {
+        // Seeded straight into the database: the API cannot make these shapes. One host for every state.
         await using var app = Start();
         var admin = await app.AdminAsync();
         using var good = RSA.Create(2048);
         using var small = RSA.Create(1024);
-        var goodText = app.Protect(good.ExportPkcs8PrivateKey());
-        (string? Client, string? Dpop) pair = state switch
+        var other = app.Service<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>().CreateProtector("Other.Purpose");
+        var states = new (string Name, Func<(string? Client, string? Dpop)> Rows)[]
         {
-            "client row only" => (goodText, null),
-            "dpop row only" => (null, goodText),
-            "does not unprotect" => (goodText, "CfDJ8-not-a-protected-value"),
-            "not a key" => (goodText, app.Protect(System.Text.Encoding.UTF8.GetBytes("plain bytes, not a key"))),
-            "1024-bit key" => (app.Protect(small.ExportPkcs8PrivateKey()), goodText),
-            "other purpose" => (goodText, Microsoft.AspNetCore.WebUtilities.WebEncoders.Base64UrlEncode(
-                app.Service<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>().CreateProtector("Other.Purpose").Protect(good.ExportPkcs8PrivateKey()))),
-            _ => throw new ArgumentOutOfRangeException(nameof(state)),
+            ("client row only", () => (app.Protect(good.ExportPkcs8PrivateKey()), null)),
+            ("dpop row only", () => (null, app.Protect(good.ExportPkcs8PrivateKey()))),
+            ("does not unprotect", () => (app.Protect(good.ExportPkcs8PrivateKey()), "CfDJ8-not-a-protected-value")),
+            ("not a key", () => (app.Protect(good.ExportPkcs8PrivateKey()), app.Protect(System.Text.Encoding.UTF8.GetBytes("plain bytes, not a key")))),
+            ("1024-bit key", () => (app.Protect(small.ExportPkcs8PrivateKey()), app.Protect(good.ExportPkcs8PrivateKey()))),
+            ("other purpose", () => (app.Protect(good.ExportPkcs8PrivateKey()),
+                Microsoft.AspNetCore.WebUtilities.WebEncoders.Base64UrlEncode(other.Protect(good.ExportPkcs8PrivateKey())))),
         };
-        await app.SetRowsAsync((BankFeedSettingKeys.ClientKey, pair.Client), (BankFeedSettingKeys.DpopKey, pair.Dpop));
 
-        var read = await ReadAsync(admin);
-        Assert.Equal("unreadable", (string?)read["keys"]);
-        Assert.Equal(HttpStatusCode.NotFound, (await app.Client().GetAsync("/.well-known/jwks.json")).StatusCode);
+        var replaced = 0;
+        foreach (var (name, rows) in states)
+        {
+            var (client, dpop) = rows();
+            await app.SetRowsAsync((BankFeedSettingKeys.ClientKey, client), (BankFeedSettingKeys.DpopKey, dpop));
 
-        var remade = await Json(await PostKeys(admin, false));
-        Assert.Equal("ready", (string?)remade["keys"]);
-        Assert.Equal(HttpStatusCode.OK, (await app.Client().GetAsync("/.well-known/jwks.json")).StatusCode);
-        Assert.Single(app.Logs.Lines, l => l.Contains("Bank feed keys replaced", StringComparison.Ordinal));
+            Assert.True("unreadable" == (string?)(await ReadAsync(admin))["keys"], name);
+            Assert.True((await app.Client().GetAsync("/.well-known/jwks.json")).StatusCode == HttpStatusCode.NotFound, name);
+
+            var remade = await PostKeys(admin, false);
+            Assert.True(remade.StatusCode == HttpStatusCode.OK, $"{name}: {(int)remade.StatusCode} {await remade.Content.ReadAsStringAsync()}");
+            Assert.True("ready" == (string?)(await Json(remade))["keys"], name);
+            Assert.True((await app.Client().GetAsync("/.well-known/jwks.json")).StatusCode == HttpStatusCode.OK, name);
+            Assert.True(++replaced == app.Logs.Lines.Count(l => l.Contains("Bank feed keys replaced", StringComparison.Ordinal)), name);
+        }
     }
 
     [Fact]
@@ -415,18 +391,28 @@ public class BankFeedAdminTests
         var admin = await app.AdminAsync();
         await Json(await PutOperator(admin, "Quentin Logcheck", "quentin.logcheck@example.net"));
         await Json(await PostKeys(admin, false));
+        var replacedPair = new[]
+        {
+            await app.ModulusAsync(BankFeedSettingKeys.ClientKey), await app.ModulusAsync(BankFeedSettingKeys.DpopKey),
+            (await app.RowAsync(BankFeedSettingKeys.ClientKey))!, (await app.RowAsync(BankFeedSettingKeys.DpopKey))!,
+        };
         await Json(await PostKeys(admin, true));
         var anonymous = app.Client();
         await anonymous.GetStringAsync("/privacy");
         var key = (await Json(await anonymous.GetAsync("/.well-known/jwks.json")))["keys"]![0]!;
+        var current = new[]
+        {
+            (string)key["n"]!, (string)key["kid"]!,
+            await app.ModulusAsync(BankFeedSettingKeys.ClientKey), await app.ModulusAsync(BankFeedSettingKeys.DpopKey),
+            (await app.RowAsync(BankFeedSettingKeys.ClientKey))!, (await app.RowAsync(BankFeedSettingKeys.DpopKey))!,
+        };
         await app.SetRowsAsync((BankFeedSettingKeys.DpopKey, app.Protect([9, 9, 9])));
         await anonymous.GetAsync("/.well-known/jwks.json");
         await ReadAsync(admin);
 
         var logs = app.Logs.All;
         Assert.Contains("Bank feed keys replaced", logs); // the capture is live
-        foreach (var secret in new[] { (string)key["n"]!, (string)key["kid"]!, await app.ModulusAsync(BankFeedSettingKeys.ClientKey),
-                     (await app.RowAsync(BankFeedSettingKeys.ClientKey))!, "Quentin", "Logcheck", "quentin.logcheck" })
+        foreach (var secret in replacedPair.Concat(current).Concat(["Quentin", "Logcheck", "quentin.logcheck"]))
             Assert.DoesNotContain(secret, logs);
     }
 

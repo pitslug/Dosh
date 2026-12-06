@@ -1,5 +1,6 @@
 using System.Net;
 using Budgeting.Api.BankFeed;
+using Microsoft.AspNetCore.Http;
 
 namespace Budgeting.Api.Tests.BankFeed;
 
@@ -57,6 +58,11 @@ public class PublicAddressTests
     [InlineData("::ffff:169.254.1.1", true)]
     [InlineData("::ffff:100.100.0.1", true)]
     [InlineData("::ffff:203.0.113.10", false)]
+    // The unspecified addresses
+    [InlineData("0.0.0.0", true)]
+    [InlineData("::", true)]
+    [InlineData("::ffff:0.0.0.0", true)]
+    [InlineData("0.0.0.1", false)]
     // Public
     [InlineData("203.0.113.10", false)]
     [InlineData("8.8.8.8", false)]
@@ -64,4 +70,33 @@ public class PublicAddressTests
     [InlineData("2606:4700::1111", false)]
     public void An_address_is_private_or_loopback_only_inside_the_listed_ranges(string address, bool expected) =>
         Assert.Equal(expected, PublicAddress.IsPrivateOrLoopback(IPAddress.Parse(address)));
+    private const string NotHttps = "These addresses are not HTTPS. openfeed needs addresses it can reach over HTTPS: open Settings through your public address.";
+    private const string NotPublic = "These addresses are not public. openfeed needs addresses it can reach over HTTPS: open Settings through your public address.";
+
+    [Theory]
+    [InlineData("https", "budget.example.net", null)]
+    [InlineData("http", "budget.example.net", NotHttps)]
+    [InlineData("https", "localhost", NotPublic)]
+    [InlineData("https", "budget", NotPublic)]
+    [InlineData("https", "budget.", NotPublic)]
+    [InlineData("https", "192.168.1.20", NotPublic)]
+    [InlineData("https", "[fd00::1]", NotPublic)]
+    [InlineData("https", "0.0.0.0", NotPublic)]
+    [InlineData("https", "[::]", NotPublic)]
+    [InlineData("https", "203.0.113.10", null)]
+    [InlineData("https", "[2001:db8::1]", null)]
+    [InlineData("http", "10.0.0.5", NotPublic)] // both hold: "not public" wins
+    [InlineData("http", "localhost:5080", NotPublic)]
+    [InlineData("https", "budget.example.net:8443", null)]
+    public void The_address_warning_judges_the_host_then_the_scheme_and_never_echoes_the_host(string scheme, string host, string? expected)
+    {
+        var http = new DefaultHttpContext();
+        http.Request.Scheme = scheme;
+        http.Request.Host = new HostString(host);
+
+        var warning = PublicAddress.WarningFor(http.Request);
+
+        Assert.Equal(expected, warning);
+        if (warning is not null) Assert.DoesNotContain(new HostString(host).Host.Trim('[', ']'), warning);
+    }
 }
