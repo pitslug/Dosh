@@ -73,6 +73,9 @@ foreach (var feature in features) feature.MapEndpoints(api);
 var budget = api.MapGroup("/budgets/{budgetId}").AddEndpointFilter<BudgetAccessFilter>();
 foreach (var feature in features) feature.MapBudgetEndpoints(budget);
 
+// Anonymous routes outside /api, mapped by features on the app itself, before the fallbacks (PublicRoutesTests).
+foreach (var feature in features) feature.MapPublicEndpoints(app);
+
 // Unknown /api paths are a 404, not the web client.
 app.MapFallback("/api/{**rest}", () => Results.NotFound()).AllowAnonymous();
 app.MapFallbackToFile("index.html").AllowAnonymous();
