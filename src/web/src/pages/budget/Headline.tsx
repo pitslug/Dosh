@@ -148,10 +148,11 @@ function Underfunded({ data, target }: { data: BudgetMonth; target: WriteTarget 
 }
 
 /**
- * Fund until next pay (owner, 6 December 2026; SPEC 4.9), beside Underfunded, drawn as it is: "Next pay {name} {day}", the
- * total, and "Fund to next pay" (owner, 6 December 2026), shown only while the server offers it (`fund.untilPay`, today's month with a pay set up) and it would add
- * something. Fund behaves as Fund it does: at once when Unallocated covers it all, otherwise the same purse box with this
- * period's figures. Every figure is the server's; the toast and the undo label come from the answer.
+ * Fund until next pay (owner, 6 December 2026; SPEC 4.9), beside Underfunded, drawn as it is: "Needed before {day}", the
+ * total, and "Fund to next pay", shown whenever the server offers it (`fund.untilPay`, today's month with a pay set up);
+ * with nothing to add it says so, as Underfunded does. Fund behaves as Fund it does: at once when Unallocated covers it
+ * all, otherwise the same purse box with this period's figures. Every figure is the server's; the toast and the undo label
+ * come from the answer.
  */
 function UntilPay({ data, target }: { data: BudgetMonth; target: WriteTarget | null }) {
   const toast = useToast();
@@ -168,7 +169,27 @@ function UntilPay({ data, target }: { data: BudgetMonth; target: WriteTarget | n
     if (!keepFocus) box?.anchor.focus();
     setBox(null);
   }, [box]);
-  if (!until || until.totalCents <= 0) return null;
+  // As Underfunded: a press that funds everything takes Fund away with the focus on it, so the focus goes to this fact, now
+  // saying it is funded; only when the focus was lost, never taken from elsewhere.
+  const fundedFact = useRef<HTMLDivElement>(null);
+  const qc = useQueryClient();
+  const funded = !!until && until.totalCents <= 0;
+  const [refocus, setRefocus] = useState(false);
+  useEffect(() => {
+    if (!refocus || !funded) return;
+    setRefocus(false);
+    const lost = !document.activeElement || document.activeElement === document.body;
+    if (lost) fundedFact.current?.focus();
+  }, [refocus, funded]);
+  if (!until) return null;
+  const label = <span>Needed before {dayText(until.payDate)}</span>;
+  if (funded) {
+    return (
+      <div className="fact untilpay" ref={fundedFact} tabIndex={-1}>
+        {label}<b style={{ color: 'var(--ok)' }}>Nothing</b><span>funded to next pay</span>
+      </div>
+    );
+  }
   const { totalCents, fromUnallocatedCents } = until;
   function press(anchor: HTMLElement) {
     if (!target || busy) return;
@@ -179,6 +200,7 @@ function UntilPay({ data, target }: { data: BudgetMonth; target: WriteTarget | n
   async function fund({ belowZero, source }: FundPick) {
     if (!target) return;
     setBusy(true);
+    setRefocus(false);
     try {
       const { budgetId, month, mode } = target;
       const forBudget = api.forBudget(budgetId);
@@ -188,6 +210,9 @@ function UntilPay({ data, target }: { data: BudgetMonth; target: WriteTarget | n
         (answer) => ({ id: answer.undoStepId, label: UNDO_TEXT.fundedUntilPay(answer.funded.length, source?.name) }));
       const message = untilPayMessage(r, (id) => findCategory(r.month.groups, id)?.name ?? 'a category', source?.name);
       await invalidate(budgetId);
+      // Judged on the refresh that has just landed, as Underfunded does, so no flag waits to take the focus later.
+      const landed = qc.getQueryData<BudgetMonth>(keys.budget(budgetId, month, target.scale, mode));
+      setRefocus(landed?.fund.untilPay?.totalCents === 0);
       if (r.undoStepId && history.wasUndone(r.undoStepId)) return;
       toast(message);
     } catch (e) {
@@ -200,7 +225,7 @@ function UntilPay({ data, target }: { data: BudgetMonth; target: WriteTarget | n
   }
   return (
     <div className="fact untilpay">
-      <span>{L.nextPay} {until.payName} {dayText(until.payDate)}</span><b>{formatMoney(totalCents)}</b>
+      {label}<b>{formatMoney(totalCents)}</b>
       <button type="button" className="linkbtn" aria-disabled={busy || !target || undefined}
         aria-haspopup="dialog" aria-expanded={!!openBox} onKeyDown={holdRepeat}
         onClick={(e) => { if (e.detail > 1) return; press(e.currentTarget); }}

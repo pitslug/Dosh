@@ -37,13 +37,13 @@ function open(month = '2026-12') {
   return qc;
 }
 
-/** Every read answers with these until-pay figures, the rest as the invented server has it. */
-function withUntilPay(untilPay: FundUntilPay | null) {
+/** Every read answers with these until-pay figures (or the getter's, read on each read), the rest as the invented server has it. */
+function withUntilPay(untilPay: FundUntilPay | null | (() => FundUntilPay | null)) {
   const budget = home();
   const real = budget.getBudget.bind(budget);
   vi.spyOn(budget, 'getBudget').mockImplementation(async (...args) => {
     const b = await real(...args);
-    return { ...b, fund: { ...b.fund, untilPay } };
+    return { ...b, fund: { ...b.fund, untilPay: typeof untilPay === 'function' ? untilPay() : untilPay } };
   });
 }
 
@@ -56,30 +56,53 @@ const optionTexts = (d: HTMLElement) => within(d).getAllByRole('option').map((o)
 const selected = (d: HTMLElement) => within(d).getAllByRole('option').filter((o) => o.getAttribute('aria-selected') === 'true').map((o) => o.textContent);
 
 describe('Fund until next pay in the headline', () => {
-  it('says the next pay and the server’s figure, with Fund, from the invented server’s own read', async () => {
+  it('says what is needed before the next pay and the server’s figure, with Fund, from the invented server’s own read', async () => {
     const read = await home().getBudget('2026-12', 'month', 'now');
     const until = read.fund.untilPay;
     expect(until).toMatchObject(PERIOD);
     expect(until?.totalCents).toBeGreaterThan(0);
     open();
     const head = within(await headline());
-    const fact = (await head.findByText(/^Next pay Jordan/)).closest('.fact') as HTMLElement;
-    expect(fact.querySelector('span')?.textContent).toBe('Next pay Jordan Thu, 17 Dec');
+    const fact = (await head.findByText(/^Needed before/)).closest('.fact') as HTMLElement;
+    expect(fact.querySelector('span')?.textContent).toBe('Needed before Thu, 17 Dec');
     expect(fact.textContent).not.toContain('until then');
     expect(within(fact).getByRole('button', { name: 'Fund to next pay' }).classList.contains('linkbtn')).toBe(true);
   });
 
-  it('is not shown when the server offers nothing, or nothing to add', async () => {
+  it('with nothing to add says so, as Underfunded does, with no Fund (owner, 6 December 2026)', async () => {
     withUntilPay({ ...PERIOD, totalCents: 0, fromUnallocatedCents: 0 });
     open();
-    await within(await headline()).findByRole('button', { name: 'Fund it' });
-    expect(screen.queryByRole('button', { name: 'Fund to next pay' })).toBeNull();
-    cleanup();
-    vi.restoreAllMocks();
+    const head = within(await headline());
+    const fact = (await head.findByText('Needed before Thu, 17 Dec')).closest('.fact') as HTMLElement;
+    expect([...fact.children].map((c) => c.textContent)).toEqual(['Needed before Thu, 17 Dec', 'Nothing', 'funded to next pay']);
+    expect(within(fact).queryByRole('button')).toBeNull();
+  });
+
+  it('is not shown when the server offers nothing (no pay set up)', async () => {
     withUntilPay(null);
     open();
     await within(await headline()).findByRole('button', { name: 'Fund it' });
+    expect(screen.queryByText(/^Needed before/)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Fund to next pay' })).toBeNull();
+  });
+
+  it('a press that funds everything gives the focus to the fact, which now says it is funded', async () => {
+    let until: FundUntilPay = { ...PERIOD, totalCents: 12_000, fromUnallocatedCents: 12_000 };
+    withUntilPay(() => until);
+    const budget = home();
+    const real = budget.fundUntilPay.bind(budget);
+    spyFund().mockImplementation(async (...args) => {
+      const r = await real(...args);
+      until = { ...PERIOD, totalCents: 0, fromUnallocatedCents: 0 };
+      return r;
+    });
+    open();
+    const button = await fundPayButton();
+    button.focus();
+    fireEvent.click(button);
+    const head = within(await headline());
+    const fact = (await head.findByText('funded to next pay')).closest('.fact') as HTMLElement;
+    await waitFor(() => expect(document.activeElement).toBe(fact));
   });
 
   it('funds at once, with no box, when Unallocated covers it all', async () => {
@@ -144,6 +167,7 @@ describe('Fund until next pay in the headline', () => {
   it('is not offered in another month', async () => {
     open('2027-01');
     await within(await headline()).findByRole('button', { name: 'Undo' });
+    expect(screen.queryByText(/^Needed before/)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Fund to next pay' })).toBeNull();
   });
 });
