@@ -3,6 +3,7 @@
 // behind the build-time constant in ./preview, so a production build drops them.
 import { useState } from 'react';
 import {
+  BANK_FEED_STATES, getBankFeedState, setBankFeedState,
   FIXTURE_EXPIRED_INVITE_TOKEN, FIXTURE_INVITE_TOKEN, FIXTURE_VIEWERS, getSignInCase, getSignInSetup, getViewer, setSignInCase, setSignInSetup, setViewer,
   SIGN_IN_CASES, SIGN_IN_SETUPS,
 } from '../api/fixtures';
@@ -26,6 +27,18 @@ export function SignInSetupSwitch({ onChange }: { onChange: () => void }) {
     <div className="seg" role="group" aria-label="Which set-up to preview">
       {SIGN_IN_SETUPS.map(([v, text]) => (
         <button key={v} type="button" aria-pressed={v === current} onClick={() => { setSignInSetup(v); setCurrent(v); onChange(); }}>{text}</button>
+      ))}
+    </div>
+  );
+}
+
+/** In Settings, Bank feed: where the invented server's bank feed starts, as the mock-up's states. Switching reloads. */
+export function BankFeedStateSwitch() {
+  const current = getBankFeedState();
+  return (
+    <div className="seg" role="group" aria-label="Bank feed state to preview (fixtures only)">
+      {BANK_FEED_STATES.map(([v, text]) => (
+        <button key={v} type="button" aria-pressed={v === current} onClick={() => { setBankFeedState(v); window.location.reload(); }}>{text}</button>
       ))}
     </div>
   );

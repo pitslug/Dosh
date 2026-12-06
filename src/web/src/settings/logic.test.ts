@@ -14,16 +14,18 @@ const invite = (over: Partial<Invite> = {}): Invite => ({
 });
 
 describe('settings sections', () => {
-  it('default to Budget and accept the three known sections', () => {
+  it('default to Budget and accept the four known sections', () => {
     expect(sectionOf(null, true)).toBe('people');
     expect(sectionOf('people', false)).toBe('people');
     expect(sectionOf('sso', true)).toBe('sso');
     expect(sectionOf('budget', true)).toBe('budget');
+    expect(sectionOf('bankfeed', true)).toBe('bankfeed');
     expect(sectionOf('nonsense', true)).toBe('people');
   });
-  it('send a member who asks for single sign-on or Budgets to their own account', () => {
+  it('send a member who asks for single sign-on, Budgets or Bank feed to their own account', () => {
     expect(sectionOf('sso', false)).toBe('people');
     expect(sectionOf('budget', false)).toBe('people');
+    expect(sectionOf('bankfeed', false)).toBe('people');
   });
   it('open Budgets with the create form from the budget menu’s New budget', () => {
     expect(newBudgetPath()).toBe('/settings?section=budget&new=1');

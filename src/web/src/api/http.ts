@@ -225,5 +225,9 @@ export function createHttpApi(options: HttpOptions = {}): Api {
     lookupInvite: (token) => request('POST', '/auth/invites/lookup', { token }, false),
     acceptInvite: (body) => request('POST', '/auth/invites/accept', body, false),
     startInviteOidc: (body) => request('POST', '/auth/invites/oidc/start', body, false),
+
+    getBankFeed: () => get('/bank-feed'),
+    setBankFeedOperator: (body) => put('/bank-feed/operator', body),
+    makeBankFeedKeys: (body) => post('/bank-feed/keys', body),
   };
 }
