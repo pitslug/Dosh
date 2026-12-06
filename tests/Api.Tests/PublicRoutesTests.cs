@@ -15,11 +15,11 @@ namespace Budgeting.Api.Tests;
 public class PublicRoutesTests
 {
     /// <summary>
-    /// Route patterns allowed outside <c>/api</c>, as <see cref="RoutePattern.RawText"/>. Empty: nothing is mapped at the
-    /// root today. (<c>/signin-oidc</c> is answered by the OIDC handler inside the authentication middleware, not by an
-    /// endpoint, so it never appears here.)
+    /// Route patterns allowed outside <c>/api</c>, as <see cref="RoutePattern.RawText"/>: the bank feed's privacy notice and
+    /// public key set (docs/PLAN-next.md, <c>BankFeedFeature</c>). (<c>/signin-oidc</c> is answered by the OIDC handler inside
+    /// the authentication middleware, not by an endpoint, so it never appears here.)
     /// </summary>
-    private static readonly string[] Allowed = [];
+    private static readonly string[] Allowed = ["/privacy", "/.well-known/jwks.json"];
 
     /// <summary>Routes under <c>/api</c> mapped on the app itself rather than in the <c>/api</c> group: the health check.</summary>
     private static readonly string[] OutsideApiGroup = ["/api/health"];

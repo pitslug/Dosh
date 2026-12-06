@@ -11,6 +11,7 @@ public static partial class AppEvents
     public const string BudgetsCategory = "Budgeting.Api.Budgets";
     public const string ImportCategory = "Budgeting.Api.Import";
     public const string BudgetCategory = "Budgeting.Api.Budget";
+    public const string BankFeedCategory = "Budgeting.Api.BankFeed";
 
     public static ILogger Logger(HttpContext http, string category) =>
         http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(category);
@@ -181,4 +182,19 @@ public static partial class AppEvents
     /// </summary>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Allocation moves not proposed: a stored row the budget engine refuses {Count} {ExceptionType}")]
     public static partial void AllocationMovesNotProposed(ILogger logger, int count, string exceptionType);
+
+    // Bank feed (docs/PLAN-next.md). The admin's id only: never an operator value, a key, a modulus or a thumbprint.
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Bank feed keys created {By}")]
+    public static partial void BankFeedKeysCreated(ILogger logger, Guid by);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Bank feed keys replaced {By}")]
+    public static partial void BankFeedKeysReplaced(ILogger logger, Guid by);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Bank feed operator changed {By}")]
+    public static partial void BankFeedOperatorChanged(ILogger logger, Guid? by);
+
+    /// <summary>A stored bank feed key could not be read, written once per stored value: a type name or a fixed word only.</summary>
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Bank feed key could not be read {FailureType}")]
+    public static partial void BankFeedKeyUnreadable(ILogger logger, string failureType);
 }
