@@ -6,18 +6,19 @@ import type { Invite, UserSummary } from '../api/types';
 import { longDate, shortDate } from '../dates';
 import { signInErrorText } from '../labels';
 
-export type SettingsSection = 'budget' | 'people' | 'sso';
+export type SettingsSection = 'budget' | 'people' | 'sso' | 'bankfeed';
 export const SETTINGS_PATH = '/settings';
 export const JOIN_PATH = '/join';
 
 /**
- * The section `?section=` asks for. Settings are the app's: Single sign-on and Budgets (creating and deleting them)
- * are for an administrator only; anything else opens People (a member's "Your account"). A budget's own settings are
+ * The section `?section=` asks for. Settings are the app's: Single sign-on, Budgets (creating and deleting them)
+ * and Bank feed are for an administrator only; anything else opens People (a member's "Your account"). A budget's own settings are
  * on its Budget settings page, not here.
  */
 export function sectionOf(value: string | null, isAdmin: boolean): SettingsSection {
   if (value === 'sso' && isAdmin) return 'sso';
   if (value === 'budget' && isAdmin) return 'budget';
+  if (value === 'bankfeed' && isAdmin) return 'bankfeed';
   return 'people';
 }
 

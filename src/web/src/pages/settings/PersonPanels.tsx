@@ -229,7 +229,7 @@ export function SelfPanel({ me, users, go }: { me: Me; users: UserSummary[] | un
       toast('You are no longer an administrator');
       // Become a member on screen first, so the administrator-only lists unmount; then drop them rather than refetch (a member gets 403).
       qc.setQueryData<Me>(keys.me, (old) => (old ? { ...old, isAdmin: false } : old));
-      for (const key of [keys.users, keys.invites, keys.signInSettings]) qc.removeQueries({ queryKey: key });
+      for (const key of [keys.users, keys.invites, keys.signInSettings, keys.bankFeed]) qc.removeQueries({ queryKey: key });
       void qc.invalidateQueries({ queryKey: keys.me });
       // A member sees only the budgets given to them: drop what was read as an administrator.
       void ownBudgetsChanged();

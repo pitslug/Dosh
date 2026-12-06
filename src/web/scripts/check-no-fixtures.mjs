@@ -29,7 +29,13 @@ const MARKERS = ['has been reconciled again since, so this cannot be','Harvest L
   // The sign-in settings save's version refusals the fixtures answer as the server does.
   'the whole number the settings were read with.', 'while you were editing them. Reload and try again.',
   // The version the fixtures answer for GET /version.
-  '9.9.9-fixtures'];
+  '9.9.9-fixtures',
+  // The bank feed: the preview state's storage key and a label, the invented address, and the server's words the client
+  // only ever shows from the GET or a refusal, so a copy in the build means the client kept one.
+  'fixtures-bank-feed', 'Address not public', 'budget.example.net', 'Set DATA_DIR to a kept volume first.',
+  'stops any bank connection made with the old ones until it is made again.', 'The bank feed keys can no longer be read.',
+  'openfeed needs addresses it can reach over HTTPS', 'or clear both.', 'To clear them, send both empty.',
+  'The name cannot hold control or formatting characters.', 'such as alex@example.net.'];
 const dist = new URL('../dist/', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
 
 function files(dir) {

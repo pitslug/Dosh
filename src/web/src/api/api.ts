@@ -11,6 +11,7 @@ import type {
   UpdateUserRequest, UserSummary, Valuation, ValuationRequest,
   FundPeriodRequest, FundPeriodResult, CategoryMoves,
   CategoryNeed, NeedPreview, HideGroupResult, MergeRequest, MergeView,
+  BankFeed, BankFeedKeysRequest, BankFeedOperator,
   FreshSignIn, ImportApplyRequest, ImportPlanChoice, ImportPreviewRequest, ImportReport, ProblemDetails, AcceptInviteRequest, CreateInviteRequest, Invite, InviteLookup, InviteOidcStartRequest, InviteWithToken, UpdateMeRequest,
 } from './types';
 
@@ -71,6 +72,13 @@ export interface Api {
   acceptInvite(body: AcceptInviteRequest): Promise<void>;
   /** Anonymous: returns the provider address for the browser to go to. */
   startInviteOidc(body: InviteOidcStartRequest): Promise<{ url: string }>;
+
+  // Bank feed (admin; docs/PLAN-next.md, step 1)
+  getBankFeed(): Promise<BankFeed>;
+  /** Who runs this instance, shown on the privacy notice. Answers the GET shape. */
+  setBankFeedOperator(body: BankFeedOperator): Promise<BankFeed>;
+  /** Makes (or, with `replace`, replaces) the bank feed keys. Needs a fresh sign-in. Answers the GET shape. */
+  makeBankFeedKeys(body: BankFeedKeysRequest): Promise<BankFeed>;
 }
 
 /** Everything under /api/budgets/{budgetId}: one budget's data (SPEC 4.10). */
