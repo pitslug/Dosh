@@ -4,6 +4,7 @@ import { SettingsViewerPreview } from '../../dev/preview';
 import { signInErrorText } from '../../labels';
 import { useMe } from '../../queries';
 import { sectionOf, type SettingsSection } from '../../settings/logic';
+import { BankFeedSection } from './BankFeedSection';
 import { BudgetSection } from './BudgetSection';
 import { PeopleSection } from './PeopleSection';
 import type { SectionProps } from './SectionHead';
@@ -11,11 +12,12 @@ import { SsoSection } from './SsoSection';
 
 const SECTIONS: readonly (readonly [SettingsSection, string, string])[] = [
   ['people', 'People', 'Who can sign in'], ['sso', 'Single sign-on', 'Sign in through a provider'], ['budget', 'Budgets', 'Create and delete budgets'],
+  ['bankfeed', 'Bank feed', 'Connect accounts through openfeed'],
 ];
 
 /**
- * Settings (SPEC 4.1b): the app's settings. People (a member's "Your account") and, for an administrator, Single sign-on
- * and Budgets, chosen by `?section=`. A budget's own settings are on its Budget settings page, not here.
+ * Settings (SPEC 4.1b): the app's settings. People (a member's "Your account") and, for an administrator, Single sign-on,
+ * Budgets and Bank feed, chosen by `?section=`. A budget's own settings are on its Budget settings page, not here.
  * A single-sign-on round trip comes back to `/settings?section=...` with `error=<code>` if it was refused
  * and `step=` when the single sign-on steps started it; both are read once and taken out of the address.
  */
@@ -73,6 +75,7 @@ export function SettingsPage() {
       <div className={'pane setpane' + (section === 'people' ? ' fill' : '')}>
         {section === 'budget' && me.isAdmin && <BudgetSection {...props} />}
         {section === 'people' && <PeopleSection {...props} />}
+        {section === 'bankfeed' && me.isAdmin && <BankFeedSection {...props} />}
         {section === 'sso' && <SsoSection {...props} returned={returned} onSpent={spend} />}
       </div>
     </>

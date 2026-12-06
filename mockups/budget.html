@@ -54,8 +54,8 @@ function underfundedButton() {
     <button class="linkbtn" data-act="fund" aria-haspopup="dialog" aria-expanded="${!!state.fund}" title="Tops up underfunded categories, most critical first, from Unallocated or from a category’s spare money. Asks before taking Unallocated below zero.">Fund it</button></div>`;
 }
 /* Fund until next pay (owner, 6 December 2026): from today through the day before the soonest pay strictly after today,
-   each line funded as Fund this week funds it, through that day instead. Shown beside Underfunded only in this month, with a
-   pay set up and something to add. The app takes every figure from the server (fund.untilPay); here, simplified: each
+   each line funded as Fund this week funds it, through that day instead. Shown beside Underfunded in this month whenever a
+   pay is set up (owner, 6 December 2026); with nothing to add it says so, as Underfunded does. The app takes every figure from the server (fund.untilPay); here, simplified: each
    line's month target in shares per Friday of December, through the day before the pay, less what is allocated. */
 function untilPay() {
   const pay = PAYS.filter(p => p.dates.some(d => iso(d) > TODAY)).map(p => ({ who: p.who, date: p.dates.find(d => iso(d) > TODAY) }))
@@ -68,8 +68,10 @@ function untilPay() {
 }
 function untilPayFact() {
   const u = untilPay();
-  if (!u || !u.total) return '';
-  return `<div class="fact untilpay"><span>Next pay ${esc(u.who)} ${day(new Date(u.date + 'T00:00'))}</span><b>${fmt(u.total)}</b>
+  if (!u) return '';
+  const label = `<span>Needed before ${day(new Date(u.date + 'T00:00'))}</span>`;
+  if (!u.total) return `<div class="fact untilpay">${label}<b style="color:var(--ok)">Nothing</b><span>funded to next pay</span></div>`;
+  return `<div class="fact untilpay">${label}<b>${fmt(u.total)}</b>
     <button class="linkbtn" data-act="fundpay" aria-haspopup="dialog" aria-expanded="${!!(state.fund && state.fund.pay)}" title="Funds every category through the day before the next pay, most critical first, from Unallocated or from a category’s spare money. Asks before taking Unallocated below zero.">Fund to next pay</button></div>`;
 }
 /* The same choices as Fund it, with this period's figures. */

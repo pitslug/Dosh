@@ -1,6 +1,6 @@
 # Deploying
 
-One image, `ghcr.io/pitslug/dosh`, plus Postgres. The image is built and published by GitHub Actions on every push to `main` (as `latest` and `sha-<commit>`) and for every release (as its version, for example `0.1.0`; see "Releases"). The compose file is `deploy/compose.traefik.yml`.
+One image, `ghcr.io/pitslug/dosh`, plus Postgres. The image is built and published by GitHub Actions on every push to `main` (as `sha-<commit>`) and for every release (as its version, for example `0.1.0`, and as `latest`; see "Releases"). `latest` is always the newest release; pinning a version is still the safer choice for a database app, since an update then happens only when you change the tag. The compose file is `deploy/compose.traefik.yml`.
 
 ## What the app needs
 
@@ -120,6 +120,18 @@ Versions are `X.Y.Z` (`docs/SPEC.md` 4.16). A ship that adds a feature raises th
 3. The tag's own CI run builds the image (the tests ran on the pull request that merged it; pushes to `main` and tags run no tests, to save Actions minutes) and publishes `ghcr.io/pitslug/dosh:0.1.0`. Check it under the repository's Packages, then pull it on the server.
 
 Do not move or reuse a tag once pushed: a version names one image. CI refuses a version already published: a moved or re-pushed tag stops the image job and nothing is overwritten. Tag a new version instead.
+
+## Bank feed (openfeed)
+
+Bank feeds come through openfeed (openfeed.au), an accredited Consumer Data Right recipient. Each instance registers as its own app in openfeed's developer portal, which asks for a privacy policy address and a public key. The app serves both itself. Dosh never sees bank sign-in details.
+
+1. **Keys kept.** The bank feed keys are protected by the same keys as sign-in, so `DATA_DIR` must be a kept volume (the config folder above). Without one, Settings shows that keys cannot be made.
+2. **Who runs it.** In Settings, Bank feed, fill in your name and a contact email and Save. The privacy notice at `https://dosh.<your domain>/privacy` goes live; it answers "not found" until both are filled in. Read it: you are responsible for it being true. It says the data stays in this instance's database and its backups and goes nowhere else, so if you keep backups offsite or in a cloud service, it is no longer accurate.
+3. **Keys.** Press Set up bank feed (it asks for your password again). The public key appears at `https://dosh.<your domain>/.well-known/jwks.json`. Replace keys stops any bank connection made with the old ones until it is made again.
+4. **Register the app at openfeed.** Give the portal the two addresses Settings shows (Copy buttons). Open Settings through your public address, not the LAN port: the addresses are built from the address you used, and Settings warns when they are not public or not HTTPS.
+5. **Reverse proxy.** Both addresses must be reachable from the internet over HTTPS without signing in. With Traefik as in this guide, Dosh's own router has no forward-auth (the app does its own sign-in), so nothing needs changing. A proxy with its own sign-in in front of the app must let `/privacy` and `/.well-known/jwks.json` through.
+
+If information is accessed without permission, openfeed's developer terms require you to tell openfeed (Biza) within 48 hours, as well as the people affected and, where the law requires it, the Office of the Australian Information Commissioner. While the app is unverified openfeed allows up to 5 connected people; more needs openfeed's business verification.
 
 ## Before exposing it to the internet
 

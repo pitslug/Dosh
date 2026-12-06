@@ -6,7 +6,7 @@ Date: 29 November 2026
 
 ## 1. What Dosh is
 
-A self-hosted, envelope-style budgeting app for one household per instance, running in Docker on a home server. Built first for the owner and his wife, but written so anyone can self-host it. It follows the YNAB method (every dollar gets a job, credit card payment categories, reconciliation) and adds things YNAB and Actual Budget do not do well:
+A self-hosted, envelope-style budgeting app for one household per instance, running in Docker on a home server. Built first for one household, but written so anyone can self-host it. It follows the YNAB method (every dollar gets a job, credit card payment categories, reconciliation) and adds things YNAB and Actual Budget do not do well:
 
 - Bills and pay as first-class scheduled items, each at its own cadence
 - A budget you can view at any time scale (week, fortnight, month, year)
@@ -243,7 +243,7 @@ Consequence to design for: the owner's pay lands anywhere from the 27th to the 5
 
 ### 6.5 Why this exists
 
-The owner's pay is the same each time but has to last four or five weeks; his wife is paid fortnightly. Weekly costs budgeted as a flat monthly figure are right in a four-week stretch and short in a five-week one, and a third fortnightly pay shows up as an unexplained surplus. Budgeting every dollar means short-stretch surpluses get reassigned and are not there when the long stretch arrives.
+The owner's pay is the same each time but has to last four or five weeks; a second earner in the household is paid fortnightly. Weekly costs budgeted as a flat monthly figure are right in a four-week stretch and short in a five-week one, and a third fortnightly pay shows up as an unexplained surplus. Budgeting every dollar means short-stretch surpluses get reassigned and are not there when the long stretch arrives.
 
 ## 7. Scale toggle: Plan and Now
 
@@ -277,7 +277,7 @@ The owner currently uses YNAB and wants to bring the budget across.
 
 ### 8.3 Bank file import
 
-CSV and OFX. Test against real export files from **ANZ** and **Great Southern Bank**, the household's banks. Ask the owner for sample files (with sensitive values altered) before writing parsers. Column mapping should be saved per account.
+CSV and OFX. Test against real export files from the owner's banks. Ask the owner for sample files (with sensitive values altered) before writing parsers. Column mapping should be saved per account.
 
 ### 8.4 Later: feeder
 

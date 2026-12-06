@@ -92,6 +92,37 @@ export interface InviteWithToken { invite: Invite; token: string }
 export interface InviteLookup { displayName: string; suggestedUsername: string; passwordEnabled: boolean; oidcEnabled: boolean; oidcLabel: string; oidcIconUrl: string | null }
 export interface AcceptInviteRequest { token: string; username: string; displayName?: string; password: string }
 export interface InviteOidcStartRequest { token: string; username: string; displayName?: string }
+// ---------- Bank feed (admin, docs/SPEC.md 4.17) ----------
+
+/**
+ * GET /bank-feed, and the answer of both writes. The addresses are built by the server from the request; the three texts
+ * and `addressWarning` are the server's words, shown as they come, so the client keeps no copy of them.
+ */
+export interface BankFeed {
+  /** "" when unset. */
+  operatorName: string;
+  operatorContact: string;
+  /** Whether the privacy notice is published (both operator values set). */
+  privacyLive: boolean;
+  keys: 'none' | 'ready' | 'unreadable';
+  /** False when the signing keys are not kept in the data directory: the server refuses to make bank feed keys. */
+  keysInDataDir: boolean;
+  privacyUrl: string;
+  jwksUrl: string;
+  /** Why openfeed may not reach these addresses, or null. */
+  addressWarning: string | null;
+  /** The Replace question. */
+  keysExistQuestion: string;
+  keysNotKeptText: string;
+  keysUnreadableText: string;
+}
+
+/** PUT /bank-feed/operator: both values always sent; two empty strings clear them and withdraw the notice. */
+export interface BankFeedOperator { operatorName: string; operatorContact: string }
+
+/** POST /bank-feed/keys: `replace` must be true when readable keys exist. Needs a fresh sign-in. */
+export interface BankFeedKeysRequest { replace: boolean; currentPassword?: string }
+
 // ---------- 4.1a Sign-in settings ----------
 
 /** A setting's effective value and whether the server's environment fixed it (then it cannot be changed here). */

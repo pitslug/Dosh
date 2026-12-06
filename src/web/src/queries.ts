@@ -15,6 +15,8 @@ export const keys = {
   users: ['users'] as const,
   invites: ['invites'] as const,
   signInSettings: ['sign-in-settings'] as const,
+  /** The admin bank feed read (docs/SPEC.md 4.17). */
+  bankFeed: ['bank-feed'] as const,
   budgets: ['budgets'] as const,
 
   /** Everything cached for one budget. */

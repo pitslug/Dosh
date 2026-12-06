@@ -10,3 +10,7 @@ Dec 01 07:43:02.118 WRN Request refused method=POST path=/api/budgets/.../import
 ```
 
 A refused request's `trace` is the `traceId` in the error the browser received, so the two can be matched. `LOG_LEVEL` (`trace`, `debug`, `information`, `warning`, `error`; default `information`) sets how much is written, and `LOG_FORMAT=json` writes one JSON object per line instead. Logs never contain amounts, names, memos, tokens, passwords or query strings. Details are in `docs/SPEC.md` section 6.1.
+
+## Licence
+
+GNU Affero General Public License v3.0: see `LICENSE`.
