@@ -191,3 +191,17 @@ Mock-up first: a "Bank feed" section in `mockups/` settings (owner reviews), the
 ## Out of scope here
 PAR, tokens, the feeder, account linking, approval, matching, a `/privacy` page in other languages, key rotation with two
 published keys.
+
+## Progress (6 December 2026)
+- Done and merged into batch-next: step 1 (6ccc962) and the server (e7efcc4, reviewed, every finding fixed).
+- Server choices kept: `keysUnreadableText` on the GET; operator values are "" when unset; a missing or null PUT field
+  is 400 `operator_invalid` ("Send both the name and the contact email. To clear them, send both empty."); the not-public
+  warning reads "These addresses are not public. openfeed needs addresses it can reach over HTTPS: open Settings through
+  your public address."; a failed unprotect is retried after 30 s, a text-only failure is kept.
+- Left: the web section (`BankFeedSection.tsx`) and fixtures, copying the server's words and codes exactly; SPEC 4.17;
+  DEPLOY; AGENTS rules (coordinator), including: routes outside /api only through `MapPublicEndpoints` and the
+  `PublicRoutesTests` lists (client roots, fallbacks, `/api/health` the one app-level /api route); a root route maps GET
+  and HEAD and writes its own 404 with status pages off for HEAD; a test web root via `WebHostDefaults.WebRootKey`; bank
+  feed keys read only through `BankFeedKeys.Load` / `Published`; the notice's one source is `mockups/privacy.html`
+  (the test reads it); a memo keeps a failure only when it depends on the value alone; the edit tools turn `\uXXXX`
+  escapes into raw invisible characters, so check written files for them.
