@@ -61,7 +61,9 @@ function seed() {
   S.ssoEditing = false; S.offPanel = false; S.retest = null; S.landing = null;
   /* Bank feed (owner, 6 December 2026): instance settings, admin only. keys: none | ready | unreadable; kept: whether the
      signing keys live in DATA_DIR (the server refuses to make bank feed keys otherwise). */
-  S.bf = { name: '', contact: '', savedName: '', savedContact: '', keys: 'none', kept: true, replacing: false, error: '' };
+  S.bf = { name: '', contact: '', savedName: '', savedContact: '', keys: 'none', kept: true, replacing: false, error: '',
+    /* The two IDs openfeed's developer portal shows (SPEC 4.18, Set-up): PUT /api/bank-feed/app. */
+    clientId: '', appId: '', savedClientId: '', savedAppId: '', appError: '' };
   S.wiz = on ? { ...EXAMPLE, secret: '', secretSaved: true, step: 5, test: null, saved: true, finished: true, understood: false, fail: false }
     : { step: 1, issuer: '', clientId: '', secret: '', secretSaved: false, label: 'Single sign-on', scopes: 'openid profile email', autoCreate: false, test: null, saved: false, finished: false, understood: false, fail: false };
   S.saved = savedOf(S.wiz);
@@ -442,11 +444,23 @@ function bankFeedSection() {
   else keys = `${b.keys === 'unreadable' ? '<div class="error" role="alert">The bank feed keys can no longer be read. Set it up again.</div>' : ''}
     <p class="note">Makes this instance’s signing keys and publishes the public one, so openfeed can check requests come from here.</p>
     <div class="btnrow">${btn('bf-setup', 'Set up bank feed', 'blue sm')}</div>${proofHtml('bf-keys')}`;
+  /* connectReady: keys ready and both IDs stored (the GET's flag; the client works nothing out). */
+  const appChanged = b.clientId.trim().toLowerCase() !== b.savedClientId || b.appId.trim().toLowerCase() !== b.savedAppId;
+  const ready = b.keys === 'ready' && b.kept && b.savedClientId && b.savedAppId;
+  const app = `<h2 id="bf-app" tabindex="-1">App IDs from openfeed</h2>
+    <p class="note">Once this instance is registered as an app, openfeed’s developer portal shows its client ID and its App ID. Copy both here.</p>
+    ${b.appError ? `<div class="error" role="alert">${esc(b.appError)}</div>` : ''}
+    ${fld('bf-client', 'Client ID', 'bf.clientId', 'autocomplete="off" spellcheck="false"', '<small>Starts with app-.</small>')}
+    ${fld('bf-appid', 'App ID', 'bf.appId', 'autocomplete="off" spellcheck="false"', '<small>The plain ID openfeed shows beside the client ID.</small>')}
+    <div class="btnrow">${btn('bf-app-save', 'Save', 'blue sm', '', appChanged ? '' : 'disabled')}</div>
+    ${ready ? '<p class="okbox" role="status">Ready. An administrator can now connect a bank from any budget.</p>'
+      : '<p class="note">Banks can be connected once the public key is set up and both IDs are saved.</p>'}`;
   return `<section aria-labelledby="sec-title"><div class="sechead"><h1 id="sec-title" tabindex="-1">Bank feed</h1>
     <p>Connect bank accounts through openfeed. You register this instance as an app in openfeed’s developer portal, which asks for the two addresses below. Accounts are linked later, from a budget.</p></div>
     <div class="card">${operator}</div>
     <div class="card">${privacy}</div>
     <div class="card"><h2 id="bf-keys">Public key</h2>${keys}</div>
+    <div class="card">${app}</div>
     <p class="note">Both addresses must be reachable from the internet over HTTPS without signing in. Behind a reverse proxy with its own sign-in, let <code>/privacy</code> and <code>/.well-known/jwks.json</code> through.</p></section>`;
 }
 
@@ -484,7 +498,7 @@ function mockStrip() {
     ${seg('viewer', 'View as', [['admin', 'Administrator'], ['member', 'Member']], S.viewer)}
     ${seg('ssostate', 'Single sign-on state', [['none', 'Not set up'], ['set', 'Set up'], ['pwoff', 'Set up, passwords off']], S.sso)}
     ${seg('budgets', 'How many budgets', [['two', 'Two budgets'], ['one', 'One'], ['none', 'None']], S.budgets)}
-    ${S.section === 'bankfeed' ? seg('bfstate', 'Bank feed state', [['new', 'Not set up'], ['ready', 'Set up'], ['unreadable', 'Keys unreadable'], ['notkept', 'Keys not kept']], S.bfstate || 'new') : ''}
+    ${S.section === 'bankfeed' ? seg('bfstate', 'Bank feed state', [['new', 'Not set up'], ['ready', 'Set up'], ['connect', 'Set up, IDs saved'], ['unreadable', 'Keys unreadable'], ['notkept', 'Keys not kept']], S.bfstate || 'new') : ''}
     <button type="button" class="btn ghost sm" data-go="landing">Open an invite link</button></div></div>`;
 }
 function sideNav() {
@@ -612,6 +626,18 @@ const GO = {
     S.bf.error = ''; S.bf.savedName = name; S.bf.savedContact = contact; S.bf.name = name; S.bf.contact = contact;
     toast(name ? 'Saved. The privacy notice is published.' : 'Cleared. The privacy notice is no longer published.'); S.focus = 'bf-priv';
   },
+  'bf-app-save'() {
+    /* The server's rule and words (PUT /api/bank-feed/app, bank_feed_app_invalid): trimmed and lower-cased; both empty
+       clears both; otherwise both must have their shapes. The form always sends both, so the "Send both" refusal never shows here. */
+    const clientId = S.bf.clientId.trim().toLowerCase(), appId = S.bf.appId.trim().toLowerCase();
+    const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+    if ((clientId || appId) && !(new RegExp('^app-' + uuid + '$').test(clientId) && new RegExp('^' + uuid + '$').test(appId))) {
+      S.bf.appError = 'The client ID starts with app- and the App ID is the plain ID openfeed showed beside it. Copy both from openfeed\'s developer portal.';
+      S.focus = 'bf-client'; return;
+    }
+    Object.assign(S.bf, { appError: '', clientId, appId, savedClientId: clientId, savedAppId: appId });
+    toast(clientId ? 'Saved' : 'Cleared'); S.focus = 'bf-app';
+  },
   'bf-copy-p'() { copyText(PRIVACY_URL, 'bf-purl', 'Privacy notice address'); return false; },
   'bf-copy-j'() { copyText(JWKS_URL, 'bf-jurl', 'Public key address'); return false; },
   'bf-setup'() { needProof('bf-keys', 'The keys are this instance’s credential at openfeed.', () => { S.bf.keys = 'ready'; S.focus = 'bf-jurl'; toast('Bank feed keys made. Copy the public key address into openfeed.'); }); },
@@ -701,7 +727,9 @@ document.addEventListener('click', e => {
   else if (d.bfstate) {
     S.bfstate = d.bfstate; S.pending = null;
     const named = d.bfstate !== 'new';
-    Object.assign(S.bf, { keys: { ready: 'ready', unreadable: 'unreadable' }[d.bfstate] || 'none', kept: d.bfstate !== 'notkept', replacing: false, error: '',
+    const ids = d.bfstate === 'connect' ? { clientId: 'app-3f6c2a9e-0b41-4d7a-9c55-1e8f20d4b7a6', appId: '3f6c2a9e-0b41-4d7a-9c55-1e8f20d4b7a6' } : { clientId: '', appId: '' };
+    Object.assign(S.bf, { clientId: ids.clientId, appId: ids.appId, savedClientId: ids.clientId, savedAppId: ids.appId, appError: '' });
+    Object.assign(S.bf, { keys: { ready: 'ready', connect: 'ready', unreadable: 'unreadable' }[d.bfstate] || 'none', kept: d.bfstate !== 'notkept', replacing: false, error: '',
       name: named ? 'Alex Example' : '', contact: named ? 'alex@example.net' : '', savedName: named ? 'Alex Example' : '', savedContact: named ? 'alex@example.net' : '' });
   }
   render();
@@ -711,6 +739,7 @@ document.addEventListener('input', e => {
   const b = e.target.dataset.bind; if (!b || e.target.type === 'checkbox' || e.target.type === 'radio') return;
   if (b.startsWith('S.')) S[b.slice(2)] = e.target.value; else set(b, e.target.value);
   /* Buttons whose enabled state depends on typing. */
+  if (b === 'bf.clientId' || b === 'bf.appId') { const sv = $('[data-go="bf-app-save"]'); if (sv) sv.disabled = S.bf.clientId.trim().toLowerCase() === S.bf.savedClientId && S.bf.appId.trim().toLowerCase() === S.bf.savedAppId; }
   if (b === 'bf.name' || b === 'bf.contact') { const sv = $('[data-go="bf-save"]'); if (sv) sv.disabled = S.bf.name.trim() === S.bf.savedName && S.bf.contact.trim() === S.bf.savedContact; }
   if (b === 'wiz.issuer' || b === 'wiz.clientId') { const n = $('[data-go="wiz-next"]'); if (n) n.disabled = !(S.wiz.issuer.trim() && S.wiz.clientId.trim()); }
   if (b.startsWith('draft.bdel-')) { const id = b.slice('draft.bdel-'.length), ok = $(`[data-bdel="${id}"]`); if (ok) ok.disabled = !e.target.value; S.pending = null; }
