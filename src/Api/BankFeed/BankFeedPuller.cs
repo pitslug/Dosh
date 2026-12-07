@@ -229,20 +229,22 @@ public sealed class BankFeedPuller(AppDbContext db, CurrentBudget current, IServ
 
         var counts = new PullCounts();
         var ingest = scope.ServiceProvider.GetRequiredService<IngestService>();
-        var known = await ingest.LoadFedIdsAsync(account.Id, ct);
+        var rows = new List<FeedRow>();
+        foreach (var t in transactions)
+        {
+            var (row, skip) = FeedRows.Map(t, link.BankAccountId, link.StartDate, time.LocalTimeZone);
+            if (row is null) Count(counts, skip!.Value);
+            else rows.Add(row);
+        }
+        // Read once for every row: the import ids already here, the payees the rows name and their last categories.
+        var known = await ingest.LoadFedLookupsAsync(account.Id, rows.Select(r => r.PayeeName), ct);
         var createdAt = Timestamps.ToMicroseconds(now);
         var order = 0;
         var newest = link.NewestPostedDate;
         try
         {
-            foreach (var t in transactions)
+            foreach (var row in rows)
             {
-                var (row, skip) = FeedRows.Map(t, link.BankAccountId, link.StartDate, time.LocalTimeZone);
-                if (row is null)
-                {
-                    Count(counts, skip!.Value);
-                    continue;
-                }
                 if (newest is null || row.Date > newest) newest = row.Date;
                 switch (await ingest.AddFedAsync(account, row, createdAt.AddMicroseconds(order++), known))
                 {

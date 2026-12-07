@@ -61,6 +61,8 @@ public class FeedRowsTests
     [InlineData("2026-12-06T15:30:00Z", "2026-12-07")]
     [InlineData("2026-12-06T15:30:00.250Z", "2026-12-07")]
     [InlineData("2026-12-06T15:30:00", "2026-12-07")]
+    [InlineData("2026-12-06T15:30:00+00:00", "2026-12-07")] // an explicit zero offset is UTC, as Z is
+    [InlineData("2026-12-06T15:30:00-00:00", "2026-12-07")]
     public void A_time_with_an_offset_keeps_its_own_date_and_one_in_utc_or_with_none_takes_the_servers(string posted, string date) =>
         Assert.Equal(DateOnly.Parse(date, System.Globalization.CultureInfo.InvariantCulture), Kept(Tx(posted: posted)).Date);
 

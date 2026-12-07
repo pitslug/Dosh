@@ -443,25 +443,34 @@ public class BankFeedPullTests
             (kept.BankCurrentCents, kept.BankAvailableCents, kept.BankLimitCents, kept.BalanceReadAt, kept.BalanceUnavailable));
     }
 
-    private static string Page(string prefix, int count) => new JsonObject
+    private static string Page(string prefix, int count, Func<int, string> merchant) => new JsonObject
     {
-        ["data"] = new JsonArray(Enumerable.Range(0, count).Select(i => (JsonNode)Dated($"{prefix}-{i}", "2026-11-02T01:00:00Z")).ToArray()),
+        ["data"] = new JsonArray(Enumerable.Range(0, count).Select(i => (JsonNode)Dated($"{prefix}-{i}", "2026-11-02T01:00:00Z", merchant: merchant(i))).ToArray()),
         ["links"] = new JsonObject(),
     }.ToJsonString();
 
     [Fact]
-    public async Task A_pulls_database_reads_do_not_grow_with_its_rows()
+    public async Task A_pulls_database_reads_do_not_grow_with_its_rows_or_their_payees()
     {
         await using var app = BankFeedApp.Start();
+        var api = new TestApi(app.Client());
+        var food = await api.NewCategory(BudgetKit.Name("Food"));
+        var fuel = await api.NewCategory(BudgetKit.Name("Fuel"));
+        var typed = await PullKit.AccountAsync(app); // where the known payees' last categories were typed by hand
         async Task<(int First, int Again)> CountAsync(int rows, string grant)
         {
             var account = await PullKit.AccountAsync(app);
             var connection = await PullKit.SeedConnectionAsync(app, grant: grant);
             var bank = "acct-cost-" + rows;
             await PullKit.LinkAsync(app, connection, account, bank);
+            // Every row has a payee of its own: the even rows a payee already known with a last category (two categories in
+            // turn), the odd rows a new one.
+            string Merchant(int i) => i % 2 == 0 ? $"Known {bank} {i}" : $"New {bank} {i}";
+            for (var i = 0; i < rows; i += 2)
+                await api.CreateTransaction(new { accountId = typed, date = "2026-11-01", amountCents = -100, payeeName = Merchant(i), categoryId = i % 4 == 0 ? food : fuel });
             var path = PullKit.DataPath(bank, "transactions");
-            app.Openfeed.Answer(path, HttpStatusCode.OK, Page(bank, rows));
-            app.Openfeed.Answer(path, HttpStatusCode.OK, Page(bank, rows));
+            app.Openfeed.Answer(path, HttpStatusCode.OK, Page(bank, rows, Merchant));
+            app.Openfeed.Answer(path, HttpStatusCode.OK, Page(bank, rows, Merchant));
             app.Queries.Start();
             await PullKit.PullAsync(app, connection);
             var first = app.Queries.Reads; // the save's inserts grow with the rows, as they must; the reads must not
@@ -469,7 +478,11 @@ public class BankFeedPullTests
             await PullKit.PullAsync(app, connection);
             var again = app.Queries.Count;
             app.Queries.On = false;
-            Assert.Equal(rows, (await PullKit.RowsAsync(app, account)).Count);
+            var pulled = await PullKit.RowsAsync(app, account);
+            Assert.Equal(rows, pulled.Count);
+            Assert.Equal(rows / 2, pulled.Count(r => r.CategoryId == food || r.CategoryId == fuel));
+            Assert.Equal(rows / 2, pulled.Count(r => r.CategoryId is null));
+            Assert.Equal(rows, pulled.Select(r => r.PayeeId).Distinct().Count());
             return (first, again);
         }
 

@@ -28,15 +28,20 @@ public sealed record IngestResult(int Created, int Duplicates, IReadOnlyList<Ing
 public sealed record ImportedIngestResult(IngestStatus Status, Guid? TransactionId, Guid? OtherTransactionId);
 
 /// <summary>
-/// The bank feed import ids on one account, read once per pull of a link (<see cref="IngestService.LoadFedIdsAsync"/>):
-/// those stored, and those a person deleted (tombstones). <see cref="IngestService.AddFedAsync"/> adds each row it creates
-/// to <see cref="Stored"/>, so the same id twice in one pull is created once.
+/// What one pull of a link reads once, before its first row (<see cref="IngestService.LoadFedLookupsAsync"/>), so its rows
+/// cost no query each: the account's bank feed import ids stored and deleted (tombstones), the payees its rows name that
+/// already exist (tracked, by normalised name), and which of those payees' last categories hold line items.
+/// <see cref="IngestService.AddFedAsync"/> adds each row it creates to <see cref="Stored"/>, so the same id twice in one
+/// pull is created once.
 /// </summary>
-public sealed class FedIds(Guid accountId, HashSet<string> stored, HashSet<string> deleted)
+public sealed class FedLookups(Guid accountId, HashSet<string> stored, HashSet<string> deleted, IReadOnlyDictionary<string, Payee> payeesFound,
+    IReadOnlySet<Guid> categoriesWithItems)
 {
     public Guid AccountId { get; } = accountId;
     public HashSet<string> Stored { get; } = stored;
     public HashSet<string> Deleted { get; } = deleted;
+    public IReadOnlyDictionary<string, Payee> PayeesFound { get; } = payeesFound;
+    public IReadOnlySet<Guid> CategoriesWithItems { get; } = categoriesWithItems;
 }
 
 public sealed class IngestFeature : IFeature
@@ -168,10 +173,13 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
     }
 
     /// <summary>
-    /// The bank feed import ids already on <paramref name="accountId"/>, stored and deleted: one query each, narrowed to the
-    /// account and the <c>bank-feed:</c> prefix, so a pull's rows cost no query each (SPEC 4.18 "Pulling").
+    /// What a pull's rows on <paramref name="accountId"/> need to know, read once (SPEC 4.18 "Pulling"): the bank feed import
+    /// ids stored and deleted (narrowed to the account and the <c>bank-feed:</c> prefix), the payees named by
+    /// <paramref name="payeeNames"/> that exist (<see cref="PayeeDirectory.PreloadAsync"/>), their last categories (tracked,
+    /// read before the line-item check, as a leaf hold needs) and which of those hold line items. Five queries at most,
+    /// however many rows.
     /// </summary>
-    internal async Task<FedIds> LoadFedIdsAsync(Guid accountId, CancellationToken ct)
+    internal async Task<FedLookups> LoadFedLookupsAsync(Guid accountId, IEnumerable<string> payeeNames, CancellationToken ct)
     {
         var stored = await db.Set<Transaction>()
             .Where(t => t.AccountId == accountId && t.ImportId != null && t.ImportId.StartsWith(FeedRows.ImportIdPrefix))
@@ -179,7 +187,16 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
         var deleted = await db.Set<ImportTombstone>()
             .Where(t => t.AccountId == accountId && t.ImportId.StartsWith(FeedRows.ImportIdPrefix))
             .Select(t => t.ImportId).ToListAsync(ct);
-        return new FedIds(accountId, stored.ToHashSet(StringComparer.Ordinal), deleted.ToHashSet(StringComparer.Ordinal));
+        var found = await payees.PreloadAsync(payeeNames, ct);
+        var lastIds = found.Values.Select(p => p.LastCategoryId).OfType<Guid>().Distinct().ToList();
+        var withItems = new HashSet<Guid>();
+        if (lastIds.Count > 0)
+        {
+            await db.Set<Category>().Where(c => lastIds.Contains(c.Id)).LoadAsync(ct);
+            withItems = (await db.Set<Category>().Where(c => c.ParentId != null && lastIds.Contains(c.ParentId.Value))
+                .Select(c => c.ParentId!.Value).Distinct().ToListAsync(ct)).ToHashSet();
+        }
+        return new FedLookups(accountId, stored.ToHashSet(StringComparer.Ordinal), deleted.ToHashSet(StringComparer.Ordinal), found, withItems);
     }
 
     /// <summary>
@@ -187,12 +204,14 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
     /// waiting for approval, the payee's last category if it fits), from a pull rather than an HTTP body. An import id
     /// already on the account is <see cref="IngestStatus.Duplicate"/> and one the person deleted is
     /// <see cref="IngestStatus.PreviouslyDeleted"/>, never created again, judged from <paramref name="known"/>
-    /// (<see cref="LoadFedIdsAsync"/>, read in the same unit of work before its first row). The same contract as
+    /// (<see cref="LoadFedLookupsAsync"/>, read in the same unit of work before its first row, with this row's payee name among
+    /// those it was given). A payee it found is used; any other name becomes a new payee through
+    /// <see cref="PayeeDirectory.CreateNew"/> (one added earlier in the unit of work is reused). The same contract as
     /// <see cref="AddImportedAsync"/>: it changes the unit of work only and never saves; rows added earlier in the unit of
     /// work count as existing; a refusal throws <see cref="ApiProblem"/> before anything is added for the row, and the caller
     /// then abandons the unit of work.
     /// </summary>
-    internal async Task<IngestStatus> AddFedAsync(Account account, FeedRow row, DateTimeOffset createdAt, FedIds known)
+    internal async Task<IngestStatus> AddFedAsync(Account account, FeedRow row, DateTimeOffset createdAt, FedLookups known)
     {
         if (known.AccountId != account.Id) throw new ArgumentException("The import ids were read for another account.", nameof(known));
         DateBounds.Check(row.Date, "date");
@@ -204,7 +223,7 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
 
         if (known.Deleted.Contains(row.ImportId)) return IngestStatus.PreviouslyDeleted;
         if (known.Stored.Contains(row.ImportId)) return IngestStatus.Duplicate;
-        await CreateAsync(account, new IngestRow(row.ImportId, row.Date, row.AmountCents, row.PayeeName, row.Memo), createdAt);
+        await CreateAsync(account, new IngestRow(row.ImportId, row.Date, row.AmountCents, row.PayeeName, row.Memo), createdAt, known);
         known.Stored.Add(row.ImportId);
         return IngestStatus.Created;
     }
@@ -246,23 +265,26 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
         return payee?.LastCategoryId is Guid last && await LastCategoryFitsAsync(last, account) ? last : null;
     }
 
-    private async Task<bool> LastCategoryFitsAsync(Guid categoryId, Account account) =>
+    private async Task<bool> LastCategoryFitsAsync(Guid categoryId, Account account, IReadOnlySet<Guid>? categoriesWithItems = null) =>
         await db.Set<Category>().FindAsync(categoryId) is Category category
         && CategoryRules.CanBeUsedOn(category, account.Group)
-        && !await CategoryRules.HasItemsAsync(db, categoryId);
+        && !(categoriesWithItems?.Contains(categoryId) ?? await CategoryRules.HasItemsAsync(db, categoryId));
 
     /// <summary>
     /// An endpoint row waits for approval, uncleared, with the payee's last category if it has one.
     /// <paramref name="createdAt"/> steps by a microsecond per row so rows on one day keep the batch order.
     /// </summary>
-    private async Task<Transaction> CreateAsync(Account account, IngestRow row, DateTimeOffset createdAt)
+    private async Task<Transaction> CreateAsync(Account account, IngestRow row, DateTimeOffset createdAt, FedLookups? fed = null)
     {
-        Payee? payee = string.IsNullOrWhiteSpace(row.PayeeName) ? null : await payees.FindOrCreateAsync(row.PayeeName);
+        Payee? payee = string.IsNullOrWhiteSpace(row.PayeeName) ? null
+            : fed is null ? await payees.FindOrCreateAsync(row.PayeeName)
+            : fed.PayeesFound.ContainsKey(Payee.Normalise(row.PayeeName)) ? await payees.FindAsync(row.PayeeName) ?? payees.CreateNew(row.PayeeName)
+            : payees.CreateNew(row.PayeeName);
         Guid? categoryId = null;
-        if (payee?.LastCategoryId is Guid last && await LastCategoryFitsAsync(last, account)) categoryId = last;
+        if (payee?.LastCategoryId is Guid last && await LastCategoryFitsAsync(last, account, fed?.CategoriesWithItems)) categoryId = last;
 
         var shape = new ShapeDraft(account.Id, null, row.AmountCents!.Value, categoryId, false, TransactionState.Uncleared, null) { OtherLeg = OtherLeg.None };
-        (await ShapeFacts.LoadAsync(db, shape, holdLeaves: true)).Require(shape, ShapeMode.Ingest, existing: null);
+        (await ShapeFacts.LoadAsync(db, shape, fed?.CategoriesWithItems, holdLeaves: true)).Require(shape, ShapeMode.Ingest, existing: null);
 
         var transaction = new Transaction
         {

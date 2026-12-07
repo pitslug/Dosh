@@ -44,6 +44,24 @@ public sealed class PayeeDirectory(AppDbContext db)
         return found?.Payee;
     }
 
+    /// <summary>
+    /// Loads, in one query, the payees answering to any of <paramref name="names"/>, tracking each name row and its payee
+    /// as <see cref="FindAsync"/> does, so a later <see cref="FindAsync"/> of one of them is answered from memory (the bank
+    /// feed's pull, SPEC 4.18). Answers the payees found by normalised name; creates nothing.
+    /// </summary>
+    public async Task<IReadOnlyDictionary<string, Payee>> PreloadAsync(IEnumerable<string> names, CancellationToken ct = default)
+    {
+        var keys = names.Select(Payee.Normalise).Where(k => k.Length > 0).Distinct().ToList();
+        if (keys.Count == 0) return new Dictionary<string, Payee>();
+        var found = await db.Set<PayeeName>()
+            .Where(n => keys.Contains(n.NormalisedName))
+            .Join(db.Set<Payee>(), n => n.PayeeId, p => p.Id, (n, p) => new { Name = n, Payee = p })
+            .ToListAsync(ct);
+        var byName = new Dictionary<string, Payee>(StringComparer.Ordinal);
+        foreach (var f in found) byName[f.Name.NormalisedName] = f.Payee;
+        return byName;
+    }
+
     /// <summary>The payee that answers to this name, or a new one with it as its only name.</summary>
     public async Task<Payee> FindOrCreateAsync(string name)
     {

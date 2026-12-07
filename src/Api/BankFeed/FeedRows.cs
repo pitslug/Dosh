@@ -44,8 +44,8 @@ public static class FeedRows
 
     /// <summary>
     /// The first of <c>postedDateTime</c>, <c>executionDateTime</c>, <c>valueDateTime</c> and <c>transactionDate</c> that
-    /// reads and lies within <see cref="DateBounds"/>. A date-time with an offset of its own keeps the date it names at that
-    /// offset (the bank's local date); one in UTC (<c>Z</c>) or with no offset is taken as its date in
+    /// reads and lies within <see cref="DateBounds"/>. A date-time with a non-zero offset of its own keeps the date it names at
+    /// that offset (the bank's local date); one in UTC (<c>Z</c> or a zero offset) or with no offset is taken as its date in
     /// <paramref name="zone"/>, the server's. A plain date is taken as it is.
     /// </summary>
     private static DateOnly? DateOf(OpenfeedTransaction t, TimeZoneInfo zone)
@@ -65,9 +65,10 @@ public static class FeedRows
         if (!DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var moment)) return null;
         // Far outside the bounds either way: never converted, since a zone shift at the edge of the calendar throws.
         if (moment.Year is < 1899 or > 3000) return null;
-        // The time part carries a sign only as an offset ("+11:00", "-05:00"): then the bank's own date stands.
+        // The time part carries a sign only as an offset ("+11:00", "-05:00"): a non-zero one keeps the bank's own date. A
+        // zero offset ("+00:00", "-00:00") is UTC, as Z is.
         var time = text[11..];
-        if (time.Contains('+') || time.Contains('-')) return DateOnly.FromDateTime(moment.DateTime);
+        if ((time.Contains('+') || time.Contains('-')) && moment.Offset != TimeSpan.Zero) return DateOnly.FromDateTime(moment.DateTime);
         return DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(moment, zone).DateTime);
     }
 
