@@ -43,6 +43,7 @@ internal sealed class BankFeedApp : IAsyncDisposable
         Factory = host.WithWebHostBuilder(b => b.ConfigureServices(s =>
         {
             s.AddSingleton<ILoggerProvider>(Logs);
+            s.AddSingleton<BankFeedHttpHandlerFactory>(new StubOpenfeedFactory(Openfeed));
             if (clock is not null) s.AddSingleton(clock);
             var original = s.Last(d => d.ServiceType == typeof(IDataProtectionProvider));
             s.Remove(original);
@@ -56,6 +57,9 @@ internal sealed class BankFeedApp : IAsyncDisposable
     public UnprotectCounter Unprotects { get; } = new();
     public QueryCounter Queries { get; } = new();
 
+    /// <summary>openfeed, as the app sees it: every request to it lands here.</summary>
+    public StubOpenfeed Openfeed { get; } = new();
+
     public static BankFeedApp Start(bool testAuth = true, bool keysKept = true, TimeProvider? clock = null, params (string Key, string Value)[] settings)
     {
         var dataDir = Path.Combine(Path.GetTempPath(), "bankfeed-data-" + Guid.NewGuid().ToString("N"));
@@ -66,6 +70,9 @@ internal sealed class BankFeedApp : IAsyncDisposable
         var host = new TestHost { UseTestAuth = testAuth };
         host.Settings["DATA_DIR"] = dataDir;
         host.Settings[WebHostDefaults.WebRootKey] = webRoot;
+        host.Settings[BankFeedOptions.IssuerKey] = StubOpenfeed.Issuer;
+        host.Settings[BankFeedOptions.ApiKey] = StubOpenfeed.Api;
+        host.Settings[BankFeedOptions.ConsentKey] = StubOpenfeed.Consent;
         foreach (var (key, value) in settings) host.Settings[key] = value;
         return new BankFeedApp(host, dataDir, webRoot, clock);
     }
@@ -130,6 +137,25 @@ internal sealed class BankFeedApp : IAsyncDisposable
         using var dpop = RSA.Create(2048);
         await SetRowsAsync((BankFeedSettingKeys.ClientKey, Protect(client.ExportPkcs8PrivateKey())), (BankFeedSettingKeys.DpopKey, Protect(dpop.ExportPkcs8PrivateKey())));
     }
+
+    /// <summary>The stored pair loaded for signing; seeds a ready pair first when none is stored.</summary>
+    public async Task<BankFeedSigning> SigningAsync()
+    {
+        if (await RowAsync(BankFeedSettingKeys.ClientKey) is null) await SeedReadyKeysAsync();
+        var signing = Service<BankFeedKeys>().LoadSigning(await RowAsync(BankFeedSettingKeys.ClientKey), await RowAsync(BankFeedSettingKeys.DpopKey));
+        Assert.NotNull(signing);
+        return signing!;
+    }
+
+    /// <summary>Runs <paramref name="action"/> with an <see cref="OpenfeedClient"/> from a fresh scope, as a request would.</summary>
+    public async Task<T> WithClientAsync<T>(Func<OpenfeedClient, Task<T>> action)
+    {
+        await using var scope = Factory.Services.CreateAsyncScope();
+        return await action(scope.ServiceProvider.GetRequiredService<OpenfeedClient>());
+    }
+
+    public Task SetAppIdsAsync(string? clientId, string? appId) =>
+        SetRowsAsync((BankFeedSettingKeys.ClientId, clientId), (BankFeedSettingKeys.AppId, appId));
 
     public Task SetOperatorAsync(string? name, string? contact) =>
         SetRowsAsync((BankFeedSettingKeys.OperatorName, name), (BankFeedSettingKeys.OperatorContact, contact));

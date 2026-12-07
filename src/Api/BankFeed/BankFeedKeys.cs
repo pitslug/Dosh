@@ -112,8 +112,43 @@ public sealed class BankFeedKeys(IDataProtectionProvider dataProtection, ILogger
     /// </summary>
     private PublicRsaKey? Read(string text, out string? failure, out bool unprotectFailed)
     {
+        using var rsa = Import(text, out failure, out unprotectFailed);
+        return rsa is null ? null : PublicOf(rsa);
+    }
+
+    private static PublicRsaKey PublicOf(RSA rsa)
+    {
+        var parameters = rsa.ExportParameters(includePrivateParameters: false);
+        return new PublicRsaKey(WebEncoders.Base64UrlEncode(parameters.Modulus!), WebEncoders.Base64UrlEncode(parameters.Exponent!));
+    }
+
+    /// <summary>
+    /// Both private keys, ready to sign, when the two stored values (null when a row is absent) are a <c>ready</c> pair;
+    /// otherwise null. Judged afresh, by the same rule as <see cref="Load"/>, and logs nothing. The caller disposes it.
+    /// </summary>
+    public BankFeedSigning? LoadSigning(string? clientText, string? dpopText)
+    {
+        if (clientText is null || dpopText is null) return null;
+        var client = Import(clientText, out _, out _);
+        var dpop = Import(dpopText, out _, out _);
+        if (client is null || dpop is null)
+        {
+            client?.Dispose();
+            dpop?.Dispose();
+            return null;
+        }
+        return new BankFeedSigning(client, dpop, PublicOf(client).Kid, PublicOf(dpop).Kid);
+    }
+
+    /// <summary>
+    /// The private key a stored value holds, or null with a failure that is a type name or a fixed word, never a value: it
+    /// must unprotect and be exactly one PKCS#8 RSA key of <see cref="KeyBits"/> bits. The caller disposes the key.
+    /// </summary>
+    private RSA? Import(string text, out string? failure, out bool unprotectFailed)
+    {
         byte[]? plain = null;
         unprotectFailed = false;
+        RSA? rsa = null;
         try
         {
             var protectedBytes = WebEncoders.Base64UrlDecode(text);
@@ -126,24 +161,26 @@ public sealed class BankFeedKeys(IDataProtectionProvider dataProtection, ILogger
                 unprotectFailed = true;
                 throw;
             }
-            using var rsa = RSA.Create();
+            rsa = RSA.Create();
             rsa.ImportPkcs8PrivateKey(plain, out var bytesRead);
             if (bytesRead != plain.Length)
             {
                 failure = "NotOneKey";
+                rsa.Dispose();
                 return null;
             }
             if (rsa.KeySize != KeyBits)
             {
                 failure = "WrongKeySize";
+                rsa.Dispose();
                 return null;
             }
-            var parameters = rsa.ExportParameters(includePrivateParameters: false);
             failure = null;
-            return new PublicRsaKey(WebEncoders.Base64UrlEncode(parameters.Modulus!), WebEncoders.Base64UrlEncode(parameters.Exponent!));
+            return rsa;
         }
         catch (Exception ex)
         {
+            rsa?.Dispose();
             failure = ex.GetType().Name;
             return null;
         }
