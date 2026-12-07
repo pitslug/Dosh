@@ -27,8 +27,10 @@ public static class BankFeedLinkEndpoints
 
     /// <summary>
     /// For each working connection made with the current keys and client ID, its bank accounts not yet linked in this budget,
-    /// read live, each balance read on its own so one failure shows only as unavailable. A connection a pull holds now is left
-    /// out for now; one whose renewal or list is refused is left out and its state set, as a pull would. Listing fills the
+    /// read live, each balance read on its own so one failure shows only as unavailable. Every working connection's lock is
+    /// taken first: while a pull (or a link) holds any of them the list is 409 <c>bank_feed_busy</c> and nothing is sent, so a
+    /// bank never silently drops off the list. A connection whose renewal or list is refused is left out and its state set, as
+    /// a pull would. Listing fills the
     /// connection's institution names. The renewal is the pull's own (<see cref="BankFeedPuller.RenewAsync"/>), under the lock.
     /// </summary>
     private static async Task<IResult> BankAccountsAsync(AppDbContext db, BankFeedKeys keys, BankFeedPuller puller, OpenfeedClient client,
@@ -42,10 +44,16 @@ public static class BankFeedLinkEndpoints
         // Oldest connection first, sorted in memory (sqlite cannot order DateTimeOffset).
         var working = (await db.Set<BankConnection>().AsNoTracking().Where(c => c.State == BankConnectionState.Working).Select(c => new { c.Id, c.CreatedAt }).ToListAsync(ct))
             .OrderBy(c => c.CreatedAt).ThenBy(c => c.Id).Select(c => c.Id).ToList();
-        foreach (var connectionId in working)
+        var held = new List<IDisposable>();
+        try
         {
-            if (!locks.TryEnter(connectionId, out var release)) continue;
-            using (release)
+            foreach (var connectionId in working)
+            {
+                if (!locks.TryEnter(connectionId, out var release))
+                    return BankFeedConnectEndpoints.Problem(StatusCodes.Status409Conflict, BankFeedConnectEndpoints.BusyText, BankFeedConnectEndpoints.BusyCode);
+                held.Add(release);
+            }
+            foreach (var connectionId in working)
             {
                 // Each connection's writes stand alone: nothing an earlier one left tracked rides on its saves.
                 db.ChangeTracker.Clear();
@@ -99,6 +107,10 @@ public static class BankFeedLinkEndpoints
                     .ThenBy(v => v.BankAccountId, StringComparer.Ordinal));
             }
         }
+        finally
+        {
+            foreach (var release in held) release.Dispose();
+        }
         return Results.Ok(views);
     }
 
@@ -108,16 +120,24 @@ public static class BankFeedLinkEndpoints
         var account = await db.Set<Account>().FindAsync([id], ct) ?? throw ApiProblem.NotFound($"There is no account with id {id}.");
         await linking.RequireLinkableAsync(account, ct);
         var needsBalance = !await db.Set<Transaction>().AnyAsync(t => t.AccountId == id, ct);
-        using var prepared = await linking.PrepareAsync(body, needsBalance, ct);
-        await linking.StageAsync(prepared, account, accountIsNew: false, ct);
-        await linking.SaveAsync(prepared, ct);
+        using var prepared = await linking.PrepareAsync(body, needsBalance, newAccount: false, ct);
+        await linking.CommitAsync(prepared, account, accountIsNew: false, ct);
         return Results.Ok(linking.View(prepared));
     }
 
-    /// <summary>DELETE: stops the account's feed (docs/SPEC.md 4.18 "Unlink"): the link goes, every imported row stays.</summary>
-    private static async Task<IResult> UnlinkAsync(Guid id, AppDbContext db, HttpContext http, CancellationToken ct)
+    /// <summary>
+    /// DELETE: stops the account's feed (docs/SPEC.md 4.18 "Unlink"): the link goes, every imported row stays. It holds the
+    /// connection's lock, as every writer of a link does: while a pull or link holds it, 409 <c>bank_feed_busy</c>.
+    /// </summary>
+    private static async Task<IResult> UnlinkAsync(Guid id, AppDbContext db, BankFeedLocks locks, HttpContext http, CancellationToken ct)
     {
         var account = await db.Set<Account>().FindAsync([id], ct) ?? throw ApiProblem.NotFound($"There is no account with id {id}.");
+        var connectionId = await db.Set<BankLink>().AsNoTracking().Where(l => l.AccountId == account.Id).Select(l => (Guid?)l.ConnectionId).SingleOrDefaultAsync(ct)
+            ?? throw ApiProblem.NotFound(BankFeedSyncEndpoint.NoLinkText);
+        if (!locks.TryEnter(connectionId, out var release))
+            throw ApiProblem.Conflict(BankFeedConnectEndpoints.BusyText, BankFeedConnectEndpoints.BusyCode);
+        using var _ = release;
+        // Read again under the lock: what a pull saved before it let go.
         var link = await db.Set<BankLink>().SingleOrDefaultAsync(l => l.AccountId == account.Id, ct)
             ?? throw ApiProblem.NotFound(BankFeedSyncEndpoint.NoLinkText);
         db.Remove(link);

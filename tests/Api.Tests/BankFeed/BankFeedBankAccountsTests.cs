@@ -90,18 +90,23 @@ public class BankFeedBankAccountsTests
     }
 
     [Fact]
-    public async Task A_connection_being_pulled_is_left_out_for_now()
+    public async Task While_a_pull_holds_any_working_connection_the_list_is_409_busy_and_sends_nothing()
     {
         await using var app = BankFeedApp.Start();
-        var connection = await PullKit.SeedConnectionAsync(app);
+        await PullKit.SeedConnectionAsync(app);
+        var busy = await PullKit.SeedConnectionAsync(app, grant: "8b9c0d1e-2f3a-4b4c-95d6-e7f8a9b0c1d2");
         Bank(app, "acct-busy-0001", "Invented Everyday", "Example Bank");
-        Assert.True(app.Service<BankFeedLocks>().TryEnter(connection, out var held));
+        Assert.True(app.Service<BankFeedLocks>().TryEnter(busy, out var held));
         using (held)
         {
-            Assert.Empty(await ListedAsync(app));
+            var response = await ListAsync(app, app.Client());
+
+            Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+            Assert.Equal("bank_feed_busy", await BankFeedApp.Code(response));
+            Assert.Equal("This bank feed is already being updated.", await BankFeedApp.Detail(response));
             Assert.Empty(app.Openfeed.Requests);
         }
-        Assert.Single(await ListedAsync(app));
+        Assert.Equal(2, (await ListedAsync(app)).Count); // the stub lists the account for both grants
     }
 
     [Fact]

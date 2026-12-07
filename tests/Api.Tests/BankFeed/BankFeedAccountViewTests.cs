@@ -52,6 +52,24 @@ public class BankFeedAccountViewTests
     }
 
     [Fact]
+    public async Task An_account_read_after_the_first_unprotects_no_key()
+    {
+        await using var app = BankFeedApp.Start();
+        var fed = await PullKit.AccountAsync(app);
+        var connection = await PullKit.SeedConnectionAsync(app);
+        await PullKit.LinkAsync(app, connection, fed, "acct-view-memo");
+        Assert.Equal("working", (await AccountAsync(app.Client(), fed)).GetProperty("bankFeed").Str("state"));
+        app.Unprotects.Reset();
+
+        var again = await AccountAsync(app.Client(), fed);
+        var member = await AccountAsync(await MemberAsync(app), fed);
+
+        Assert.Equal("working", again.GetProperty("bankFeed").Str("state"));
+        Assert.False(member.GetProperty("bankFeedStopped").GetBoolean());
+        Assert.Equal(0, app.Unprotects.Count);
+    }
+
+    [Fact]
     public async Task A_member_gets_no_link_view_but_sees_that_a_feed_stopped()
     {
         await using var app = BankFeedApp.Start();

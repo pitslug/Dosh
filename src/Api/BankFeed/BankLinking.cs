@@ -1,3 +1,4 @@
+using System.Data;
 using Budgeting.Api.Accounts;
 using Budgeting.Api.Data;
 using Budgeting.Api.Infrastructure;
@@ -28,6 +29,11 @@ public sealed record BankLinkInput(Guid? ConnectionId, string? BankAccountId, Da
 /// <see cref="Account.IsClosed"/>.</item>
 /// <item><see cref="SaveAsync"/> is the one save of the account (when new), the link, its rows and the starting balance.</item>
 /// </list>
+/// The caller runs the last two through <see cref="CommitAsync"/>, in one serialisable transaction that first reads the
+/// account's kind and state again, so a kind change or close landing while the bank was read refuses the link, and a
+/// concurrent one clashes (409 <c>bank_feed_busy</c>). The renewal stays outside it: its token save comes first, on its own.
+/// Every writer or remover of a connection or its links (the pull, Link, Unlink, Remove connection) holds the connection's
+/// lock, so within one process none of them race.
 /// Refusals throw <see cref="ApiProblem"/> with the codes SPEC 4.18 lists. No detail names an account, a bank account, an
 /// amount or a payee, and the log carries ids and counts only. No undo step is recorded.
 /// </summary>
@@ -46,6 +52,10 @@ public sealed class BankLinking(AppDbContext db, BankFeedKeys keys, BankFeedPull
 
     public const string NoBalanceCode = "bank_feed_no_balance";
     public const string NoBalanceText = "The bank did not give a current balance for this account. Try again later, or create the account without a bank feed.";
+    public const string NoBalanceExistingText = "The bank did not give a current balance for this account. Try again later.";
+
+    public const string StartInvalidCode = "bank_feed_start_invalid";
+    public const string StartInvalidText = "The start date cannot be after today.";
 
     public const string UnavailableCode = "bank_feed_account_unavailable";
     public const string UnavailableText = "That bank account cannot be linked now. Choose it again from the list, or connect the bank again.";
@@ -70,9 +80,10 @@ public sealed class BankLinking(AppDbContext db, BankFeedKeys keys, BankFeedPull
     /// <summary>
     /// Checks the body, takes the connection's lock and reads from openfeed (step 1 above). <paramref name="needsBalance"/>:
     /// the Dosh account holds no transactions (a new account always), so a starting balance will be written and the bank's
-    /// current balance is required. The caller disposes the answer, which lets the lock go.
+    /// current balance is required; <paramref name="newAccount"/> chooses the words when it is missing. The caller disposes the
+    /// answer, which lets the lock go.
     /// </summary>
-    internal async Task<PreparedLink> PrepareAsync(BankLinkInput? input, bool needsBalance, CancellationToken ct)
+    internal async Task<PreparedLink> PrepareAsync(BankLinkInput? input, bool needsBalance, bool newAccount, CancellationToken ct)
     {
         if (input is null) throw ApiProblem.BadInput("bankLink needs connectionId, bankAccountId and startDate.");
         var connectionId = input.ConnectionId ?? throw ApiProblem.BadInput("connectionId is required.");
@@ -81,6 +92,8 @@ public sealed class BankLinking(AppDbContext db, BankFeedKeys keys, BankFeedPull
         // The starting balance is dated the day before the start date, which must be a date the app accepts too.
         if (startDate <= DateBounds.Min)
             throw ApiProblem.BadInput($"startDate must be between {DateBounds.Min.AddDays(1):yyyy-MM-dd} and {DateBounds.Max:yyyy-MM-dd}.");
+        // A start in the future would bring no rows yet and date the starting balance ahead of rows the bank already counts.
+        if (startDate > time.Today()) throw ApiProblem.BadInput(StartInvalidText, StartInvalidCode);
         // An id that could never have been listed is refused before anything is sent: it never reaches a request path.
         var bankAccountId = input.BankAccountId;
         if (!BankFeedIds.IsBankAccountId(bankAccountId)) throw Unavailable();
@@ -120,7 +133,7 @@ public sealed class BankLinking(AppDbContext db, BankFeedKeys keys, BankFeedPull
 
             long? current = balance.Value is { } b && (b.Currency is null || string.Equals(b.Currency, "AUD", StringComparison.Ordinal))
                 && FeedAmounts.TryParseCents(b.Current, out var cents) ? cents : null;
-            if (needsBalance && current is null) throw ApiProblem.Conflict(NoBalanceText, NoBalanceCode);
+            if (needsBalance && current is null) throw ApiProblem.Conflict(newAccount ? NoBalanceText : NoBalanceExistingText, NoBalanceCode);
 
             var counts = new PullCounts();
             var rows = new List<FeedRow>();
@@ -140,8 +153,42 @@ public sealed class BankLinking(AppDbContext db, BankFeedKeys keys, BankFeedPull
         }
     }
 
+    /// <summary>
+    /// Steps 2 and 3 in one serialisable transaction: an existing account's kind and state are read again inside it first
+    /// (a kind change or close that landed while the bank was read refuses the link as the first check would have), then the
+    /// link is staged and saved, and the log written only once it is committed. A serialisation clash with a concurrent write
+    /// (a kind-change PATCH is serialisable too) is 409 <c>bank_feed_busy</c>, with nothing saved.
+    /// </summary>
+    internal async Task CommitAsync(PreparedLink prepared, Account account, bool accountIsNew, CancellationToken ct)
+    {
+        try
+        {
+            await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+            if (!accountIsNew)
+            {
+                var fresh = await db.Set<Account>().AsNoTracking().Where(a => a.Id == account.Id).Select(a => new { a.Group, a.IsClosed }).SingleOrDefaultAsync(ct)
+                    ?? throw ApiProblem.NotFound($"There is no account with id {account.Id}.");
+                if (!TakesFeed(fresh.Group)) throw ApiProblem.BadInput(KindText, KindCode);
+                if (fresh.IsClosed) throw ApiProblem.BadInput(ClosedText, KindCode);
+            }
+            await StageAsync(prepared, account, accountIsNew, ct);
+            await SaveAsync(ct);
+            await transaction.CommitAsync(ct);
+        }
+        catch (Exception e) when (Budget.BudgetService.IsSerialisationClash(e))
+        {
+            AppEvents.BankFeedSaveLost(_logger, e.GetType().Name);
+            throw ApiProblem.Conflict(BankFeedConnectEndpoints.BusyText, BankFeedConnectEndpoints.BusyCode);
+        }
+        var link = prepared.Link!;
+        var counts = prepared.Counts;
+        AppEvents.BankFeedLinked(_logger, link.Id, link.ConnectionId, link.AccountId, prepared.WroteStartingBalance);
+        AppEvents.BankFeedLinkPulled(_logger, link.Id, counts.Created, counts.AlreadyIn, counts.PreviouslyDeleted, counts.Pending, counts.BeforeStart,
+            counts.NoDate, counts.BadAmount, counts.NotAud, counts.NoId);
+    }
+
     /// <summary>Stages the link, its rows and (when the account holds no transactions) its starting balance (step 2 above). Saves nothing.</summary>
-    internal async Task<BankLink> StageAsync(PreparedLink prepared, Account account, bool accountIsNew, CancellationToken ct)
+    private async Task<BankLink> StageAsync(PreparedLink prepared, Account account, bool accountIsNew, CancellationToken ct)
     {
         // A starting balance only for an account that holds no transactions, judged when the link was prepared and again now:
         // an account that gained a row meanwhile gets none.
@@ -189,6 +236,8 @@ public sealed class BankLinking(AppDbContext db, BankFeedKeys keys, BankFeedPull
         if (startingBalance)
         {
             var opening = checked(prepared.CurrentCents!.Value - created);
+            // Bounded like every amount from outside, because the engine's arithmetic is checked.
+            if (opening > Import.ImportPlanner.MaxCents || opening < -Import.ImportPlanner.MaxCents) throw Unavailable();
             if (opening != 0) AccountCreation.AddStartingBalance(db, account, prepared.StartDate.AddDays(-1), opening, createdAt);
         }
         prepared.WroteStartingBalance = startingBalance;
@@ -202,13 +251,13 @@ public sealed class BankLinking(AppDbContext db, BankFeedKeys keys, BankFeedPull
     }
 
     /// <summary>
-    /// The link's one save (step 3 above). A connection removed or written meanwhile is 409 <c>bank_feed_busy</c> (the link
-    /// raised its revision, and the connection's update runs before the link's insert, so a removed connection fails as a
-    /// clash, never on the link's foreign key); another link
-    /// of this account or bank account saved first is 409 <c>bank_feed_already_linked</c>; anything else that changed meanwhile
-    /// is the usual 409. Nothing is saved in any of them.
+    /// The link's one save (step 3 above), inside <see cref="CommitAsync"/>'s transaction. Within one process the lock keeps a
+    /// Remove out; another process's Remove fails this save either on the connection's revision (the link raised it) or, on
+    /// Postgres, which sends the whole batch, on the link's foreign key to the connection: both are 409 <c>bank_feed_busy</c>.
+    /// Another link of this account or bank account saved first is 409 <c>bank_feed_already_linked</c>; anything else that
+    /// changed meanwhile is the usual 409. Nothing is saved in any of them.
     /// </summary>
-    internal async Task SaveAsync(PreparedLink prepared, CancellationToken ct)
+    private async Task SaveAsync(CancellationToken ct)
     {
         try
         {
@@ -226,12 +275,27 @@ public sealed class BankLinking(AppDbContext db, BankFeedKeys keys, BankFeedPull
             AppEvents.BankFeedSaveLost(_logger, e.GetType().Name);
             throw ApiProblem.Conflict(RacedText, AlreadyLinkedCode);
         }
-        var link = prepared.Link!;
-        var counts = prepared.Counts;
-        AppEvents.BankFeedLinked(_logger, link.Id, link.ConnectionId, link.AccountId, prepared.WroteStartingBalance);
-        AppEvents.BankFeedLinkPulled(_logger, link.Id, counts.Created, counts.AlreadyIn, counts.PreviouslyDeleted, counts.Pending, counts.BeforeStart,
-            counts.NoDate, counts.BadAmount, counts.NotAud, counts.NoId);
+        catch (DbUpdateException e) when (IsConnectionGone(e))
+        {
+            AppEvents.BankFeedSaveLost(_logger, e.GetType().Name);
+            throw ApiProblem.Conflict(BankFeedConnectEndpoints.BusyText, BankFeedConnectEndpoints.BusyCode);
+        }
     }
+
+    /// <summary>
+    /// True when Postgres refused the link's foreign key to its connection (SQLSTATE 23503, the constraint named): the connection
+    /// was removed by another process. sqlite names no constraint, and sends one command at a time, so there the revision clash
+    /// comes first and this never matches.
+    /// </summary>
+    private static bool IsConnectionGone(Exception? e)
+    {
+        for (; e is not null; e = e.InnerException)
+            if (e is Npgsql.PostgresException { SqlState: "23503", ConstraintName: ConnectionForeignKey }) return true;
+        return false;
+    }
+
+    /// <summary>The link's foreign key to its connection, as the migration names it.</summary>
+    internal const string ConnectionForeignKey = "FK_BankLinks_BankConnections_ConnectionId";
 
     /// <summary>The link view of a saved link.</summary>
     internal BankFeedLinkView View(PreparedLink prepared) => BankFeedLinkView.For(prepared.Link!, prepared.Connection, prepared.Setup, time.LocalTimeZone);
@@ -272,7 +336,10 @@ public sealed class BankLinking(AppDbContext db, BankFeedKeys keys, BankFeedPull
         return trimmed is null || trimmed.Length <= max ? trimmed : trimmed[..max];
     }
 
-    /// <summary>True when a unique index on links refused the save. Postgres names the index (SQLSTATE 23505); sqlite names the columns.</summary>
+    /// <summary>
+    /// True when a unique index on links refused the save (one link per account, per bank account in a connection, per bank
+    /// account in a budget). Postgres names the index (SQLSTATE 23505); sqlite names the columns.
+    /// </summary>
     private static bool IsLinkClash(Exception? e)
     {
         for (; e is not null; e = e.InnerException)

@@ -356,7 +356,7 @@ public class BankFeedLinkTests
     }
 
     [Fact]
-    public async Task A_remove_racing_a_new_link_makes_the_link_409_busy_and_nothing_of_it_is_saved()
+    public async Task A_remove_while_a_link_holds_the_connection_is_409_busy_and_the_link_is_saved()
     {
         await using var app = BankFeedApp.Start();
         var account = await PullKit.AccountAsync(app);
@@ -370,23 +370,21 @@ public class BankFeedLinkTests
         var response = await PutLink(app, app.Client(), account, connection, "acct-race-link-1");
 
         Assert.True(app.BeforeSave.Ran);
-        Assert.Equal(HttpStatusCode.NoContent, removed!.StatusCode);
-        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
-        Assert.Equal("bank_feed_busy", await BankFeedApp.Code(response));
-        Assert.Empty(await LinksAsync(app, account));
-        Assert.Empty(await PullKit.RowsAsync(app, account));
+        Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.Conflict, removed!.StatusCode);
+        Assert.Equal("bank_feed_busy", await BankFeedApp.Code(removed));
+        Assert.NotNull(await PullKit.ConnectionAsync(app, connection));
+        Assert.Single(await LinksAsync(app, account));
+        Assert.Single(await PullKit.RowsAsync(app, account));
     }
 
     [Fact]
-    public async Task A_link_saved_inside_a_removes_save_makes_the_remove_409_busy_never_a_foreign_key_500()
+    public async Task A_link_while_a_remove_holds_the_connection_is_409_busy_and_the_remove_goes_through()
     {
         await using var app = BankFeedApp.Start();
-        // No rotated token: only the link write itself raises the connection's revision.
-        app.Openfeed.RotateOnRefresh = false;
         var account = await PullKit.AccountAsync(app);
         var connection = await PullKit.SeedConnectionAsync(app);
         PullKit.List(app, "acct-race-link-2");
-        app.Openfeed.TransactionPages.Add([StubOpenfeed.Transaction("tx-1", "acct-race-link-2")]);
         HttpResponseMessage? linked = null;
         app.BeforeSave.Arm(db => db.ChangeTracker.Entries<BankConnection>().Any(e => e.State == EntityState.Deleted),
             async () => linked = await PutLink(app, app.Client(), account, connection, "acct-race-link-2"));
@@ -394,12 +392,212 @@ public class BankFeedLinkTests
         var removed = await app.Client().DeleteAsync(BankFeedApp.FeedPath($"/connections/{connection}"));
 
         Assert.True(app.BeforeSave.Ran);
-        Assert.True(linked!.IsSuccessStatusCode, await linked.Content.ReadAsStringAsync());
-        Assert.Equal(HttpStatusCode.Conflict, removed.StatusCode);
-        Assert.Equal("bank_feed_busy", await BankFeedApp.Code(removed));
-        Assert.NotNull(await PullKit.ConnectionAsync(app, connection));
+        Assert.Equal(HttpStatusCode.NoContent, removed.StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, linked!.StatusCode);
+        Assert.Equal("bank_feed_busy", await BankFeedApp.Code(linked));
+        Assert.Null(await PullKit.ConnectionAsync(app, connection));
+        Assert.Empty(await LinksAsync(app, account));
+        Assert.Empty(app.Openfeed.Requests);
+    }
+
+    [Fact]
+    public async Task Unlinking_while_a_pull_holds_the_connection_is_409_busy_and_keeps_the_link()
+    {
+        await using var app = BankFeedApp.Start();
+        var account = await PullKit.AccountAsync(app);
+        var connection = await PullKit.SeedConnectionAsync(app);
+        await PullKit.LinkAsync(app, connection, account, "acct-unlink-busy-1");
+        Assert.True(app.Service<BankFeedLocks>().TryEnter(connection, out var held));
+        using (held)
+        {
+            var response = await Unlink(app, app.Client(), account);
+
+            Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+            Assert.Equal("bank_feed_busy", await BankFeedApp.Code(response));
+        }
         Assert.Single(await LinksAsync(app, account));
     }
+
+    [Fact]
+    public async Task A_start_date_after_today_is_400()
+    {
+        await using var app = BankFeedApp.Start();
+        var account = await PullKit.AccountAsync(app);
+        var connection = await PullKit.SeedConnectionAsync(app);
+        PullKit.List(app, "acct-tomorrow-1");
+        var tomorrow = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, TimeZoneInfo.Local).DateTime).AddDays(1);
+
+        var response = await PutLink(app, app.Client(), account, connection, "acct-tomorrow-1", tomorrow.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("bank_feed_start_invalid", await BankFeedApp.Code(response));
+        Assert.Equal("The start date cannot be after today.", await BankFeedApp.Detail(response));
+        Assert.Empty(app.Openfeed.Requests);
+    }
+
+    [Fact]
+    public async Task A_new_card_owing_money_has_the_banks_negative_balance()
+    {
+        await using var app = BankFeedApp.Start();
+        var connection = await PullKit.SeedConnectionAsync(app);
+        PullKit.List(app, "acct-card-1");
+        Balance(app, "acct-card-1", "-845.20");
+        app.Openfeed.TransactionPages.Add([StubOpenfeed.Transaction("tx-1", "acct-card-1", "-45.20")]);
+
+        var account = await BankFeedApp.Json(await CreateLinked(app, app.Client(), BudgetKit.Name("Card"), connection, "acct-card-1", group: "credit"));
+
+        Assert.Equal("credit", (string?)account["group"]);
+        Assert.Equal(-84520, account["balanceCents"]!.GetValue<long>());
+        Assert.Equal(-80000, Assert.Single(await AllRowsAsync(app, account["id"]!.GetValue<Guid>()), r => r.IsStartingBalance).AmountCents);
+    }
+
+    [Fact]
+    public async Task The_same_bank_account_through_two_connections_at_once_is_linked_once_and_the_other_is_409_already_linked()
+    {
+        await using var app = BankFeedApp.Start();
+        var first = await PullKit.AccountAsync(app);
+        var second = await PullKit.AccountAsync(app);
+        var one = await PullKit.SeedConnectionAsync(app);
+        var two = await PullKit.SeedConnectionAsync(app, grant: "7a8b9c0d-1e2f-4a3b-84c5-d6e7f8a9b0c1");
+        PullKit.List(app, "acct-shared-1");
+        HttpResponseMessage? inner = null;
+        // Each holds its own connection's lock; only the one-link-per-bank-account index stops one of them. The other link
+        // runs inside this one's rotated-token save, after this one's checks and before its own transaction opens (the test
+        // host shares one sqlite connection, so it cannot run inside that transaction).
+        app.BeforeSave.Arm(db => db.ChangeTracker.Entries<BankConnection>().Any(e => e.State == EntityState.Modified),
+            async () => inner = await PutLink(app, app.Client(), second, two, "acct-shared-1"));
+
+        var outer = await PutLink(app, app.Client(), first, one, "acct-shared-1");
+
+        Assert.True(app.BeforeSave.Ran);
+        Assert.True(inner!.IsSuccessStatusCode, await inner.Content.ReadAsStringAsync());
+        Assert.Equal(HttpStatusCode.Conflict, outer.StatusCode);
+        Assert.Equal("bank_feed_already_linked", await BankFeedApp.Code(outer));
+        Assert.Empty(await LinksAsync(app, first));
+    }
+
+    [Fact]
+    public async Task A_kind_change_landing_while_the_bank_is_read_refuses_the_link_and_the_link_saves_in_a_serialisable_transaction()
+    {
+        await using var app = BankFeedApp.Start();
+        var api = new TestApi(app.Client());
+        var account = await api.CreateAccount(BudgetKit.Name("Changing"));
+        var connection = await PullKit.SeedConnectionAsync(app);
+        PullKit.List(app, "acct-kind-race-1");
+        // The rotated token's save happens while the bank is read, before anything of the link is staged.
+        app.BeforeSave.Arm(db => db.ChangeTracker.Entries<BankConnection>().Any(e => e.State == EntityState.Modified),
+            async () => await api.Ok(api.Patch($"/api/accounts/{account}", new { group = "tracking", trackingKind = "other" })));
+
+        var response = await PutLink(app, app.Client(), account, connection, "acct-kind-race-1");
+
+        Assert.True(app.BeforeSave.Ran);
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("bank_feed_account_kind", await BankFeedApp.Code(response));
+        Assert.Empty(await LinksAsync(app, account));
+
+        // A link that goes through asks for a serialisable transaction around its stage and save.
+        var other = await PullKit.AccountAsync(app);
+        PullKit.List(app, "acct-kind-race-2");
+        app.Transactions.Clear();
+        await BankFeedApp.Json(await PutLink(app, app.Client(), other, connection, "acct-kind-race-2"));
+        Assert.Contains(System.Data.IsolationLevel.Serializable, app.Transactions.Seen);
+    }
+
+    [Fact]
+    public async Task An_existing_account_with_no_transactions_and_no_bank_balance_is_409_without_the_create_words()
+    {
+        await using var app = BankFeedApp.Start();
+        var account = await new TestApi(app.Client()).CreateAccount(BudgetKit.Name("Empty"));
+        var connection = await PullKit.SeedConnectionAsync(app);
+        PullKit.List(app, "acct-empty-nobal-1");
+        app.Openfeed.Answer(PullKit.DataPath("acct-empty-nobal-1", "balance"), HttpStatusCode.Forbidden, StubOpenfeed.Error("balance_unavailable"));
+
+        var response = await PutLink(app, app.Client(), account, connection, "acct-empty-nobal-1");
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal("bank_feed_no_balance", await BankFeedApp.Code(response));
+        Assert.Equal("The bank did not give a current balance for this account. Try again later.", await BankFeedApp.Detail(response));
+        Assert.Empty(await LinksAsync(app, account));
+        Assert.Empty(await AllRowsAsync(app, account));
+    }
+
+    [Fact]
+    public async Task A_starting_balance_of_zero_writes_no_row()
+    {
+        await using var app = BankFeedApp.Start();
+        var account = await new TestApi(app.Client()).CreateAccount(BudgetKit.Name("Zero"));
+        var connection = await PullKit.SeedConnectionAsync(app);
+        PullKit.List(app, "acct-zero-1");
+        Balance(app, "acct-zero-1", "-12.34");
+        app.Openfeed.TransactionPages.Add([StubOpenfeed.Transaction("tx-1", "acct-zero-1", "-12.34")]);
+
+        await BankFeedApp.Json(await PutLink(app, app.Client(), account, connection, "acct-zero-1"));
+
+        var rows = await AllRowsAsync(app, account);
+        Assert.DoesNotContain(rows, r => r.IsStartingBalance);
+        Assert.Single(rows);
+    }
+
+    [Fact]
+    public async Task A_new_account_with_a_bank_link_and_an_opening_figure_is_400()
+    {
+        await using var app = BankFeedApp.Start();
+        var connection = await PullKit.SeedConnectionAsync(app);
+        PullKit.List(app, "acct-opening-1");
+        var name = BudgetKit.Name("Opening");
+
+        var response = await app.Keep(app.Client().PostAsJsonAsync($"/api/budgets/{TestHost.DefaultBudgetId}/accounts",
+            new { name, group = "cash", openingCents = 500, bankLink = new { connectionId = connection, bankAccountId = "acct-opening-1", startDate = StartDate } }));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.False(await AccountNamedAsync(app, name));
+        Assert.Empty(app.Openfeed.Requests);
+    }
+
+    [Fact]
+    public async Task An_account_that_gains_a_row_while_the_bank_is_read_gets_no_starting_balance()
+    {
+        await using var app = BankFeedApp.Start();
+        var api = new TestApi(app.Client());
+        var account = await api.CreateAccount(BudgetKit.Name("Gaining"));
+        var category = await api.Spending();
+        var connection = await PullKit.SeedConnectionAsync(app);
+        PullKit.List(app, "acct-gain-1");
+        app.Openfeed.TransactionPages.Add([StubOpenfeed.Transaction("tx-1", "acct-gain-1")]);
+        app.BeforeSave.Arm(db => db.ChangeTracker.Entries<BankConnection>().Any(e => e.State == EntityState.Modified),
+            async () => await api.CreateTransaction(new { accountId = account, date = "2026-11-03", amountCents = -100, payeeName = "Typed Shop", categoryId = category }));
+
+        await BankFeedApp.Json(await PutLink(app, app.Client(), account, connection, "acct-gain-1"));
+
+        Assert.True(app.BeforeSave.Ran);
+        var rows = await AllRowsAsync(app, account);
+        Assert.DoesNotContain(rows, r => r.IsStartingBalance);
+        Assert.Equal(2, rows.Count);
+    }
+
+    [Fact]
+    public async Task A_starting_balance_beyond_the_amounts_the_app_accepts_is_refused_and_nothing_is_saved()
+    {
+        await using var app = BankFeedApp.Start();
+        var connection = await PullKit.SeedConnectionAsync(app);
+        PullKit.List(app, "acct-huge-1");
+        Balance(app, "acct-huge-1", "9999999999.99");
+        app.Openfeed.TransactionPages.Add([StubOpenfeed.Transaction("tx-1", "acct-huge-1", "-5.00")]);
+        var name = BudgetKit.Name("Huge");
+
+        var response = await CreateLinked(app, app.Client(), name, connection, "acct-huge-1");
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal("bank_feed_account_unavailable", await BankFeedApp.Code(response));
+        Assert.False(await AccountNamedAsync(app, name));
+    }
+
+    private static void Balance(BankFeedApp app, string bank, string current) =>
+        app.Openfeed.Answer(PullKit.DataPath(bank, "balance"), HttpStatusCode.OK, new System.Text.Json.Nodes.JsonObject
+        {
+            ["version"] = "V1",
+            ["data"] = new System.Text.Json.Nodes.JsonObject { ["accountId"] = bank, ["currentBalance"] = current, ["currency"] = "AUD" },
+        }.ToJsonString());
 
     [Fact]
     public async Task Two_links_of_one_account_through_two_connections_at_once_save_one_and_the_other_is_409_already_linked()
@@ -411,8 +609,9 @@ public class BankFeedLinkTests
         PullKit.List(app, "acct-two-1");
         PullKit.List(app, "acct-two-2");
         HttpResponseMessage? inner = null;
-        // Each holds its own connection's lock, so only the database's one-link-per-account index can stop one of them.
-        app.BeforeSave.Arm(db => db.ChangeTracker.Entries<BankLink>().Any(e => e.State == EntityState.Added),
+        // Each holds its own connection's lock, so only the database's one-link-per-account index can stop one of them. The
+        // other link runs inside this one's rotated-token save, after this one's checks and before its transaction opens.
+        app.BeforeSave.Arm(db => db.ChangeTracker.Entries<BankConnection>().Any(e => e.State == EntityState.Modified),
             async () => inner = await PutLink(app, app.Client(), account, second, "acct-two-2"));
 
         var outer = await PutLink(app, app.Client(), account, first, "acct-two-1");

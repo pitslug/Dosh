@@ -18,7 +18,8 @@ internal static class BankFeedAccountView
         if (links.Count == 0) return [];
         var connectionIds = links.Select(l => l.ConnectionId).Distinct().ToList();
         var connections = await db.Set<BankConnection>().AsNoTracking().Where(c => connectionIds.Contains(c.Id)).ToDictionaryAsync(c => c.Id);
-        using var setup = await BankFeedSetup.ReadAsync(db, keys, CancellationToken.None);
+        // Which keys connections were made with, from the memoised thumbprint: no private key is unprotected here.
+        using var setup = await BankFeedSetup.ReadForViewAsync(db, keys, CancellationToken.None);
         return links
             .Where(l => connections.ContainsKey(l.ConnectionId))
             .ToDictionary(l => l.AccountId, l => BankFeedLinkView.For(l, connections[l.ConnectionId], setup, zone));

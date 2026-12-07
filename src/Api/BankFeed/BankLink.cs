@@ -59,6 +59,9 @@ public sealed class BankLinkConfiguration : IEntityTypeConfiguration<BankLink>
 {
     public const int MaskedNumberLength = 50;
 
+    /// <summary>One link per bank account in a budget, named so it does not replace the convention index on <c>BudgetId</c>.</summary>
+    public const string BankAccountInBudgetIndex = "IX_BankLinks_BudgetId_BankAccountId";
+
     public void Configure(EntityTypeBuilder<BankLink> builder)
     {
         builder.ToTable("BankLinks");
@@ -70,6 +73,8 @@ public sealed class BankLinkConfiguration : IEntityTypeConfiguration<BankLink>
         builder.Property(l => l.State).HasConversion(new StoredWordConverter<BankLinkState>()).HasMaxLength(30);
         builder.HasIndex(l => l.AccountId).IsUnique();
         builder.HasIndex(l => new { l.ConnectionId, l.BankAccountId }).IsUnique();
+        // Two connections listing the same bank account hold different locks, so only the database keeps it to one link.
+        builder.HasIndex(l => new { l.BudgetId, l.BankAccountId }, BankAccountInBudgetIndex).IsUnique();
         builder.HasOne<Account>().WithMany().HasForeignKey(l => l.AccountId).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne<BankConnection>().WithMany().HasForeignKey(l => l.ConnectionId).OnDelete(DeleteBehavior.Restrict);
     }

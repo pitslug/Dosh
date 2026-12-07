@@ -41,6 +41,7 @@ internal sealed class BankFeedApp : IAsyncDisposable
         _webRoot = webRoot;
         Host.Interceptors.Add(Queries);
         Host.Interceptors.Add(BeforeSave);
+        Host.Interceptors.Add(Transactions);
         Factory = host.WithWebHostBuilder(b => b.ConfigureServices(s =>
         {
             s.AddSingleton<ILoggerProvider>(Logs);
@@ -60,6 +61,9 @@ internal sealed class BankFeedApp : IAsyncDisposable
 
     /// <summary>Runs another request once, inside the first save that matches, for races interleaved by hand.</summary>
     public OnceBeforeSave BeforeSave { get; } = new();
+
+    /// <summary>The isolation level of every database transaction the app begins.</summary>
+    public TransactionLevels Transactions { get; } = new();
 
     /// <summary>openfeed, as the app sees it: every request to it lands here.</summary>
     public StubOpenfeed Openfeed { get; } = new();
@@ -398,6 +402,29 @@ internal sealed class OnceBeforeSave : SaveChangesInterceptor
 
     /// <summary>A save that deletes a connect attempt.</summary>
     public static bool DeletesAStart(DbContext db) => db.ChangeTracker.Entries<BankFeedStart>().Any(e => e.State == EntityState.Deleted);
+}
+
+/// <summary>Records the isolation level of every database transaction begun (the way to show a serialisable path on sqlite).</summary>
+internal sealed class TransactionLevels : DbTransactionInterceptor
+{
+    private readonly List<System.Data.IsolationLevel> _seen = [];
+
+    public List<System.Data.IsolationLevel> Seen
+    {
+        get { lock (_seen) return [.. _seen]; }
+    }
+
+    public void Clear()
+    {
+        lock (_seen) _seen.Clear();
+    }
+
+    public override ValueTask<InterceptionResult<DbTransaction>> TransactionStartingAsync(DbConnection connection, TransactionStartingEventData eventData,
+        InterceptionResult<DbTransaction> result, CancellationToken cancellationToken = default)
+    {
+        lock (_seen) _seen.Add(eventData.IsolationLevel);
+        return ValueTask.FromResult(result);
+    }
 }
 
 /// <summary>Counts database commands while switched on; <see cref="Reads"/> counts only those that are a SELECT (no write).</summary>

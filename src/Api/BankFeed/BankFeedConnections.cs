@@ -89,10 +89,15 @@ public static class BankFeedConnections
 
     /// <summary>
     /// Deletes the connection (its refresh token with it) and its links in one save; every imported row stays. A token or
-    /// state written meanwhile (a pull) clashes on <see cref="BankConnection.Revision"/>: 409 <c>bank_feed_busy</c>.
+    /// state written meanwhile (a pull) clashes on <see cref="BankConnection.Revision"/>: 409 <c>bank_feed_busy</c>. It holds the
+    /// connection's lock, as every writer of a connection or its links does, so a pull or a link running now makes it 409
+    /// <c>bank_feed_busy</c> before anything is read, and nothing can link to the connection while it is removed.
     /// </summary>
-    internal static async Task<IResult> RemoveAsync(Guid id, HttpContext http, AppDbContext db, CancellationToken ct)
+    internal static async Task<IResult> RemoveAsync(Guid id, HttpContext http, AppDbContext db, BankFeedLocks locks, CancellationToken ct)
     {
+        if (!locks.TryEnter(id, out var release))
+            return BankFeedConnectEndpoints.Problem(StatusCodes.Status409Conflict, BankFeedConnectEndpoints.BusyText, BankFeedConnectEndpoints.BusyCode);
+        using var _ = release;
         var connection = await db.Set<BankConnection>().SingleOrDefaultAsync(c => c.Id == id, ct);
         if (connection is null)
             return Results.Problem(title: "Not found", detail: NotFoundText, statusCode: StatusCodes.Status404NotFound);

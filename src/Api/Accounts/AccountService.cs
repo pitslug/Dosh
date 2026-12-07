@@ -70,10 +70,9 @@ public sealed class AccountService(AppDbContext db, TimeProvider time, Budget.Bu
         if (PaymentCategories.KindFor(group) is not null) await CategoryService.RequireNameFreeAsync(db, name, selfId: null);
 
         var linking = services.GetRequiredService<BankLinking>();
-        using var prepared = await linking.PrepareAsync(bankLink, needsBalance: true, ct);
+        using var prepared = await linking.PrepareAsync(bankLink, needsBalance: true, newAccount: true, ct);
         var account = await AccountCreation.AddAsync(db, new NewAccount(name, group, trackingKind), Today());
-        await linking.StageAsync(prepared, account, accountIsNew: true, ct);
-        await linking.SaveAsync(prepared, ct);
+        await linking.CommitAsync(prepared, account, accountIsNew: true, ct);
         return account.Id;
     }
 
