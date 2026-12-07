@@ -54,6 +54,22 @@ public class FeedRowsTests
     public void The_posted_time_is_read_in_the_servers_time_zone() =>
         Assert.Equal(new DateOnly(2026, 12, 7), Kept(Tx(posted: "2026-12-06T15:30:00Z")).Date);
 
+    [Theory]
+    [InlineData("2026-12-07T00:00:00+11:00", "2026-12-07")] // midnight in Sydney is 11 pm the day before in Brisbane: the bank's date stands
+    [InlineData("2026-12-06T22:00:00-02:00", "2026-12-06")]
+    [InlineData("2026-12-06T23:59:59+10:00", "2026-12-06")]
+    [InlineData("2026-12-06T15:30:00Z", "2026-12-07")]
+    [InlineData("2026-12-06T15:30:00.250Z", "2026-12-07")]
+    [InlineData("2026-12-06T15:30:00", "2026-12-07")]
+    public void A_time_with_an_offset_keeps_its_own_date_and_one_in_utc_or_with_none_takes_the_servers(string posted, string date) =>
+        Assert.Equal(DateOnly.Parse(date, System.Globalization.CultureInfo.InvariantCulture), Kept(Tx(posted: posted)).Date);
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("PENDING")]
+    public void A_row_with_no_transaction_id_is_skipped_as_no_id(string status) =>
+        Assert.Equal(FeedSkip.NoId, Skipped(Tx(id: "", status: status)));
+
     [Fact]
     public void Each_date_falls_back_in_order()
     {

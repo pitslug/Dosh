@@ -16,7 +16,8 @@ public sealed record BankFeedLinkView(string State, string Words, bool Stopped, 
     /// <summary>
     /// The view of <paramref name="link"/> on <paramref name="connection"/>. A connection made with other keys or another
     /// client ID than the current ones shows as needing a reconnect (<see cref="BankFeedConnections.Shown"/>); the time in
-    /// "Not updating since" is when the connection's trouble began, shown in <paramref name="zone"/>.
+    /// "Not updating since" is the link's own last successful pull (before one, when it was linked), shown in
+    /// <paramref name="zone"/>.
     /// </summary>
     internal static BankFeedLinkView For(BankLink link, BankConnection connection, BankFeedSetup setup, TimeZoneInfo zone)
     {
@@ -24,7 +25,7 @@ public sealed record BankFeedLinkView(string State, string Words, bool Stopped, 
         var stopped = shown != BankConnectionState.Working || link.State != BankLinkState.Working;
         var (state, words) = shown != BankConnectionState.Working
             ? (Word(shown.ToString()), BankFeedConnections.Words(shown))
-            : (Word(link.State.ToString()), BankFeedConnections.Words(link.State, connection.TroubleSince, zone));
+            : (Word(link.State.ToString()), BankFeedConnections.Words(link.State, link.LastPullAt ?? link.LinkedAt, zone));
         return new BankFeedLinkView(state, words, stopped, link.LastPullAt,
             new BankFeedFigures(link.BankCurrentCents, link.BankAvailableCents, link.BankLimitCents, link.BalanceUnavailable));
     }

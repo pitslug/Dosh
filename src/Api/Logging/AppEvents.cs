@@ -241,9 +241,9 @@ public static partial class AppEvents
 
     /// <summary>One link's pull saved: its counts, which are logged and never stored.</summary>
     [LoggerMessage(Level = LogLevel.Information,
-        Message = "Bank feed link pulled {LinkId} {Created} {AlreadyIn} {PreviouslyDeleted} {Pending} {BeforeStart} {NoDate} {BadAmount} {NotAud}")]
+        Message = "Bank feed link pulled {LinkId} {Created} {AlreadyIn} {PreviouslyDeleted} {Pending} {BeforeStart} {NoDate} {BadAmount} {NotAud} {NoId}")]
     public static partial void BankFeedLinkPulled(ILogger logger, Guid linkId, int created, int alreadyIn, int previouslyDeleted, int pending,
-        int beforeStart, int noDate, int badAmount, int notAud);
+        int beforeStart, int noDate, int badAmount, int notAud, int noId);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Bank feed pull skipped, already running {ConnectionId}")]
     public static partial void BankFeedPullBusy(ILogger logger, Guid connectionId);

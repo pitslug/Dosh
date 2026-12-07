@@ -27,6 +27,18 @@ public sealed record IngestResult(int Created, int Duplicates, IReadOnlyList<Ing
 /// </summary>
 public sealed record ImportedIngestResult(IngestStatus Status, Guid? TransactionId, Guid? OtherTransactionId);
 
+/// <summary>
+/// The bank feed import ids on one account, read once per pull of a link (<see cref="IngestService.LoadFedIdsAsync"/>):
+/// those stored, and those a person deleted (tombstones). <see cref="IngestService.AddFedAsync"/> adds each row it creates
+/// to <see cref="Stored"/>, so the same id twice in one pull is created once.
+/// </summary>
+public sealed class FedIds(Guid accountId, HashSet<string> stored, HashSet<string> deleted)
+{
+    public Guid AccountId { get; } = accountId;
+    public HashSet<string> Stored { get; } = stored;
+    public HashSet<string> Deleted { get; } = deleted;
+}
+
 public sealed class IngestFeature : IFeature
 {
     public void AddServices(IServiceCollection services, IConfiguration configuration) =>
@@ -156,15 +168,33 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
     }
 
     /// <summary>
+    /// The bank feed import ids already on <paramref name="accountId"/>, stored and deleted: one query each, narrowed to the
+    /// account and the <c>bank-feed:</c> prefix, so a pull's rows cost no query each (SPEC 4.18 "Pulling").
+    /// </summary>
+    internal async Task<FedIds> LoadFedIdsAsync(Guid accountId, CancellationToken ct)
+    {
+        var stored = await db.Set<Transaction>()
+            .Where(t => t.AccountId == accountId && t.ImportId != null && t.ImportId.StartsWith(FeedRows.ImportIdPrefix))
+            .Select(t => t.ImportId!).ToListAsync(ct);
+        var deleted = await db.Set<ImportTombstone>()
+            .Where(t => t.AccountId == accountId && t.ImportId.StartsWith(FeedRows.ImportIdPrefix))
+            .Select(t => t.ImportId).ToListAsync(ct);
+        return new FedIds(accountId, stored.ToHashSet(StringComparer.Ordinal), deleted.ToHashSet(StringComparer.Ordinal));
+    }
+
+    /// <summary>
     /// The bank feed's way in (docs/SPEC.md 4.18 "Pulling", step 4): one plain row, as the endpoint makes it (Uncleared,
     /// waiting for approval, the payee's last category if it fits), from a pull rather than an HTTP body. An import id
     /// already on the account is <see cref="IngestStatus.Duplicate"/> and one the person deleted is
-    /// <see cref="IngestStatus.PreviouslyDeleted"/>, never created again. The same contract as <see cref="AddImportedAsync"/>:
-    /// it changes the unit of work only and never saves; rows added earlier in the unit of work count as existing; a refusal
-    /// throws <see cref="ApiProblem"/> before anything is added for the row, and the caller then abandons the unit of work.
+    /// <see cref="IngestStatus.PreviouslyDeleted"/>, never created again, judged from <paramref name="known"/>
+    /// (<see cref="LoadFedIdsAsync"/>, read in the same unit of work before its first row). The same contract as
+    /// <see cref="AddImportedAsync"/>: it changes the unit of work only and never saves; rows added earlier in the unit of
+    /// work count as existing; a refusal throws <see cref="ApiProblem"/> before anything is added for the row, and the caller
+    /// then abandons the unit of work.
     /// </summary>
-    internal async Task<IngestStatus> AddFedAsync(Account account, FeedRow row, DateTimeOffset createdAt)
+    internal async Task<IngestStatus> AddFedAsync(Account account, FeedRow row, DateTimeOffset createdAt, FedIds known)
     {
+        if (known.AccountId != account.Id) throw new ArgumentException("The import ids were read for another account.", nameof(known));
         DateBounds.Check(row.Date, "date");
         if (string.IsNullOrWhiteSpace(row.ImportId)) throw ApiProblem.BadInput("A fed transaction needs an importId.");
         FieldLimits.Check(row.ImportId, FieldLimits.ImportId, "importId");
@@ -172,9 +202,10 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
         FieldLimits.Check(row.Memo?.Trim(), FieldLimits.Memo, "memo");
         RequireIngestible(account, isTransfer: false);
 
-        if (await writer.IsTombstonedAsync(account.Id, row.ImportId)) return IngestStatus.PreviouslyDeleted;
-        if (await writer.FindImportedAsync(account.Id, row.ImportId) is not null) return IngestStatus.Duplicate;
+        if (known.Deleted.Contains(row.ImportId)) return IngestStatus.PreviouslyDeleted;
+        if (known.Stored.Contains(row.ImportId)) return IngestStatus.Duplicate;
         await CreateAsync(account, new IngestRow(row.ImportId, row.Date, row.AmountCents, row.PayeeName, row.Memo), createdAt);
+        known.Stored.Add(row.ImportId);
         return IngestStatus.Created;
     }
 

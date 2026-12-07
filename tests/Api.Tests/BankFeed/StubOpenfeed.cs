@@ -50,6 +50,14 @@ public sealed class StubOpenfeed : HttpMessageHandler
     /// <summary>Whether a <c>grant_type=refresh_token</c> answer carries <see cref="RotatedRefreshToken"/> rather than <see cref="RefreshToken"/>.</summary>
     public bool RotateOnRefresh { get; set; } = true;
 
+    /// <summary>
+    /// While set, a <c>grant_type=refresh_token</c> request waits for it before it is answered (honouring the caller's
+    /// cancellation, as a real exchange would), after completing <see cref="RefreshReached"/>.
+    /// </summary>
+    public TaskCompletionSource? RefreshHold { get; set; }
+
+    public TaskCompletionSource RefreshReached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
     /// <summary>Thrown for every request while set, as a connection failure would be.</summary>
     public Exception? Throw { get; set; }
 
@@ -109,6 +117,11 @@ public sealed class StubOpenfeed : HttpMessageHandler
         var uri = request.RequestUri!;
         Requests.Enqueue(new Seen(request.Method, uri, headers, form));
         if (Throw is { } ex) throw ex;
+        if (RefreshHold is { } hold && form.GetValueOrDefault("grant_type") == "refresh_token")
+        {
+            RefreshReached.TrySetResult();
+            await hold.Task.WaitAsync(cancellationToken);
+        }
         if (Intercept?.Invoke(uri) is { } intercepted) return intercepted;
 
         if (_scripted.TryGetValue(uri.AbsolutePath, out var queue) && queue.TryDequeue(out var scripted)) return scripted();

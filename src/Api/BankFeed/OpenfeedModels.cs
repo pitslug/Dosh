@@ -61,7 +61,10 @@ public sealed record OpenfeedAccount(string Id, string Name, string? MaskedNumbe
 /// <summary>A live balance (<c>BankingBalance</c>), its amounts as the strings sent.</summary>
 public sealed record OpenfeedBalance(string? Current, string? Available, string? Limit, string? Currency);
 
-/// <summary>A bank transaction (<c>BankingTransaction</c>). Only <see cref="Id"/> and <see cref="AccountId"/> are guaranteed; amounts and dates are the strings sent.</summary>
+/// <summary>
+/// A bank transaction (<c>BankingTransaction</c>). Only <see cref="Id"/> and <see cref="AccountId"/> are guaranteed by openfeed;
+/// either is empty when it was missing all the same. Amounts and dates are the strings sent.
+/// </summary>
 public sealed record OpenfeedTransaction(string Id, string AccountId, string? Amount, string? Currency, string? Status,
     string? PostedDateTime, string? ExecutionDateTime, string? ValueDateTime, string? TransactionDate,
     string? Description, string? Reference, string? MerchantName);

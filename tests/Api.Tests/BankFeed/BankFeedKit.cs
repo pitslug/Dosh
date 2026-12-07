@@ -400,17 +400,20 @@ internal sealed class OnceBeforeSave : SaveChangesInterceptor
     public static bool DeletesAStart(DbContext db) => db.ChangeTracker.Entries<BankFeedStart>().Any(e => e.State == EntityState.Deleted);
 }
 
-/// <summary>Counts database commands while switched on.</summary>
+/// <summary>Counts database commands while switched on; <see cref="Reads"/> counts only those that are a SELECT (no write).</summary>
 internal sealed class QueryCounter : DbCommandInterceptor
 {
     private int _count;
+    private int _reads;
     public volatile bool On;
 
     public int Count => _count;
+    public int Reads => _reads;
 
     public void Start()
     {
         Interlocked.Exchange(ref _count, 0);
+        Interlocked.Exchange(ref _reads, 0);
         On = true;
     }
 
@@ -419,15 +422,22 @@ internal sealed class QueryCounter : DbCommandInterceptor
         if (On) Interlocked.Increment(ref _count);
     }
 
+    private void NoteRead(DbCommand command)
+    {
+        if (On && command.CommandText.TrimStart().StartsWith("SELECT", StringComparison.OrdinalIgnoreCase)) Interlocked.Increment(ref _reads);
+    }
+
     public override InterceptionResult<DbDataReader> ReaderExecuting(DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result)
     {
         Note();
+        NoteRead(command);
         return result;
     }
 
     public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
     {
         Note();
+        NoteRead(command);
         return ValueTask.FromResult(result);
     }
 
@@ -490,7 +500,8 @@ internal static class PullKit
 
     /// <summary>A link stored directly, its bank account listed at the stub unless told otherwise.</summary>
     public static async Task<Guid> LinkAsync(BankFeedApp app, Guid connectionId, Guid accountId, string bankAccountId, DateOnly? newest = null,
-        DateTimeOffset? linkedAt = null, BankLinkState state = BankLinkState.Working, Guid? budgetId = null, bool listed = true)
+        DateTimeOffset? linkedAt = null, BankLinkState state = BankLinkState.Working, Guid? budgetId = null, bool listed = true,
+        DateTimeOffset? lastPullAt = null)
     {
         if (listed) List(app, bankAccountId);
         var id = Guid.Empty;
@@ -500,7 +511,7 @@ internal static class PullKit
             {
                 AccountId = accountId, ConnectionId = connectionId, BankAccountId = bankAccountId, BankAccountName = "Invented Everyday",
                 MaskedNumber = "xxxx1234", Institution = "Example Bank", StartDate = Start, State = state, NewestPostedDate = newest,
-                LinkedAt = linkedAt ?? DateTimeOffset.UtcNow,
+                LinkedAt = linkedAt ?? DateTimeOffset.UtcNow, LastPullAt = lastPullAt,
             };
             db.Add(link);
             await db.SaveChangesAsync();
@@ -509,11 +520,11 @@ internal static class PullKit
         return id;
     }
 
-    public static async Task<PullSummary> PullAsync(BankFeedApp app, Guid connectionId, Guid? budgetId = null)
+    public static async Task<PullSummary> PullAsync(BankFeedApp app, Guid connectionId, Guid? budgetId = null, CancellationToken ct = default)
     {
         await using var scope = app.Factory.Services.CreateAsyncScope();
         scope.ServiceProvider.GetRequiredService<CurrentBudget>().Set(budgetId ?? TestHost.DefaultBudgetId);
-        return await scope.ServiceProvider.GetRequiredService<BankFeedPuller>().PullConnectionAsync(connectionId, CancellationToken.None);
+        return await scope.ServiceProvider.GetRequiredService<BankFeedPuller>().PullConnectionAsync(connectionId, ct);
     }
 
     /// <summary>The account's rows that came from the feed, read past the budget filter.</summary>

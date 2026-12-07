@@ -15,6 +15,10 @@ public class FeedAmountsTests
     [InlineData("007.10", 710)]
     [InlineData("10000000000", 1_000_000_000_000)]
     [InlineData("-10000000000.00", -1_000_000_000_000)]
+    [InlineData("12.5000", 1250)]
+    [InlineData("1.230", 123)]
+    [InlineData("-0.010", -1)]
+    [InlineData("7.000000000000000000000000000000", 700)]
     public void An_optional_sign_digits_and_at_most_two_decimals_read_as_whole_cents(string text, long cents)
     {
         Assert.True(FeedAmounts.TryParseCents(text, out var read));
@@ -23,6 +27,9 @@ public class FeedAmountsTests
 
     [Theory]
     [InlineData("1.234")]
+    [InlineData("1.2301")]
+    [InlineData("1.001")]
+    [InlineData("1.00000000000000000000000001")]
     [InlineData("1e3")]
     [InlineData("12,50")]
     [InlineData(" 1")]

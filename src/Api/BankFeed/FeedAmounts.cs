@@ -4,7 +4,8 @@ namespace Budgeting.Api.BankFeed;
 
 /// <summary>
 /// Reads an amount openfeed sends as a decimal string (docs/SPEC.md 4.18 "Pulling", step 3) into whole cents without
-/// floating point: an optional sign, at least one ASCII digit, and optionally a <c>.</c> followed by one or two digits.
+/// floating point: an optional sign, at least one ASCII digit, and optionally a <c>.</c> followed by one or two digits and then only zeros
+/// (a non-zero digit past the second decimal is a fraction of a cent, refused).
 /// Nothing else is read (no spaces, exponent, thousands separator or comma). The result is bounded by
 /// <see cref="ImportPlanner.MaxCents"/> either way, because the engine's arithmetic is checked. Also used for the bank's
 /// balance figures, which are kept only when they read.
@@ -41,7 +42,12 @@ public static class FeedAmounts
             var decimals = 0;
             for (; i < text.Length && IsDigit(text[i]); i++, decimals++)
             {
-                if (decimals == 2) return false;
+                // Past the second decimal only zeros may follow: they change nothing ("12.5000" is 1250 cents).
+                if (decimals >= 2)
+                {
+                    if (text[i] != '0') return false;
+                    continue;
+                }
                 fraction = fraction * 10 + (text[i] - '0');
             }
             if (decimals == 0 || i != text.Length) return false;

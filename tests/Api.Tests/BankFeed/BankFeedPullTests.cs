@@ -243,14 +243,15 @@ public class BankFeedPullTests
     }
 
     [Fact]
-    public async Task Trouble_for_24_hours_shows_not_updating_since_it_began()
+    public async Task A_link_not_pulled_for_24_hours_shows_not_updating_since_its_last_successful_pull()
     {
         await using var app = BankFeedApp.Start();
         var account = await PullKit.AccountAsync(app);
         var began = DateTimeOffset.UtcNow.AddHours(-25);
         began = began.AddTicks(-(began.Ticks % TimeSpan.TicksPerSecond));
+        var lastPull = began.AddHours(-2);
         var connection = await PullKit.SeedConnectionAsync(app, troubleSince: began);
-        var link = await PullKit.LinkAsync(app, connection, account, Bank);
+        var link = await PullKit.LinkAsync(app, connection, account, Bank, lastPullAt: lastPull);
         app.Openfeed.Answer(PullKit.DataPath(Bank, "transactions"), HttpStatusCode.ServiceUnavailable, "{}");
 
         var view = await BankFeedApp.Json(await PullKit.SyncAsync(app, app.Client(), account));
@@ -258,25 +259,226 @@ public class BankFeedPullTests
         Assert.Equal(BankLinkState.NotUpdating, (await PullKit.LinkRowAsync(app, link)).State);
         Assert.Equal(began, (await PullKit.ConnectionAsync(app, connection))!.TroubleSince);
         Assert.Equal("notUpdating", (string?)view["state"]);
-        Assert.Equal(BankFeedConnections.Words(BankLinkState.NotUpdating, began, TimeProvider.System.LocalTimeZone), (string?)view["words"]);
+        Assert.Equal(BankFeedConnections.Words(BankLinkState.NotUpdating, lastPull, TimeProvider.System.LocalTimeZone), (string?)view["words"]);
+        Assert.Equal(lastPull, (await PullKit.LinkRowAsync(app, link)).LastPullAt);
         Assert.StartsWith("Not updating since ", (string?)view["words"]);
         Assert.True((bool)view["stopped"]!);
     }
 
     [Fact]
-    public async Task Trouble_on_the_refresh_for_24_hours_shows_every_link_not_updating()
+    public async Task Trouble_on_the_refresh_shows_not_updating_only_on_links_not_pulled_for_24_hours()
     {
         await using var app = BankFeedApp.Start();
-        var account = await PullKit.AccountAsync(app);
+        var stale = await PullKit.AccountAsync(app);
+        var recent = await PullKit.AccountAsync(app);
+        var never = await PullKit.AccountAsync(app);
         var connection = await PullKit.SeedConnectionAsync(app, troubleSince: DateTimeOffset.UtcNow.AddHours(-30));
-        var link = await PullKit.LinkAsync(app, connection, account, Bank);
+        var staleLink = await PullKit.LinkAsync(app, connection, stale, "acct-stale", lastPullAt: DateTimeOffset.UtcNow.AddHours(-30));
+        var recentLink = await PullKit.LinkAsync(app, connection, recent, "acct-recent", lastPullAt: DateTimeOffset.UtcNow.AddHours(-4));
+        var neverLink = await PullKit.LinkAsync(app, connection, never, "acct-never", linkedAt: DateTimeOffset.UtcNow.AddHours(-2));
         app.Openfeed.Answer(new Uri(StubOpenfeed.TokenEndpoint).AbsolutePath, HttpStatusCode.InternalServerError, "{}");
 
         await PullKit.PullAsync(app, connection);
 
-        Assert.Equal(BankLinkState.NotUpdating, (await PullKit.LinkRowAsync(app, link)).State);
+        Assert.Equal(BankLinkState.NotUpdating, (await PullKit.LinkRowAsync(app, staleLink)).State);
+        Assert.Equal(BankLinkState.Working, (await PullKit.LinkRowAsync(app, recentLink)).State);
+        Assert.Equal(BankLinkState.Working, (await PullKit.LinkRowAsync(app, neverLink)).State);
         Assert.Empty(PullKit.DataCalls(app));
     }
+
+    [Fact]
+    public async Task A_link_that_synced_recently_never_shows_its_connections_older_trouble()
+    {
+        await using var app = BankFeedApp.Start();
+        var account = await PullKit.AccountAsync(app);
+        var connection = await PullKit.SeedConnectionAsync(app, troubleSince: DateTimeOffset.UtcNow.AddHours(-30));
+        var link = await PullKit.LinkAsync(app, connection, account, Bank, lastPullAt: DateTimeOffset.UtcNow.AddHours(-4));
+        app.Openfeed.Answer(PullKit.DataPath(Bank, "transactions"), HttpStatusCode.ServiceUnavailable, "{}");
+
+        var view = await BankFeedApp.Json(await PullKit.SyncAsync(app, app.Client(), account));
+
+        Assert.Equal(BankLinkState.Working, (await PullKit.LinkRowAsync(app, link)).State);
+        Assert.Equal(("working", false), ((string?)view["state"], (bool)view["stopped"]!));
+    }
+
+    [Theory]
+    [InlineData(25, BankLinkState.NotUpdating)]
+    [InlineData(2, BankLinkState.Working)]
+    public async Task Rows_ingest_refuses_show_not_updating_once_the_link_has_gone_24_hours_without_a_pull(int linkedHoursAgo, BankLinkState expected)
+    {
+        await using var app = BankFeedApp.Start();
+        // A tracking account takes no plain rows, so ingest refuses every one (linking refuses this account kind; it is stored directly).
+        var tracking = await new TestApi(app.Client()).CreateAccount(BudgetKit.Name("House"), group: "tracking", openingCents: 500000, trackingKind: "property");
+        var connection = await PullKit.SeedConnectionAsync(app);
+        var link = await PullKit.LinkAsync(app, connection, tracking, Bank, linkedAt: DateTimeOffset.UtcNow.AddHours(-linkedHoursAgo));
+        app.Openfeed.TransactionPages.Add([Dated("tx-1", "2026-11-02T01:00:00Z")]);
+
+        await PullKit.PullAsync(app, connection);
+
+        Assert.Empty(await PullKit.RowsAsync(app, tracking));
+        Assert.Equal(expected, (await PullKit.LinkRowAsync(app, link)).State);
+        Assert.Null((await PullKit.LinkRowAsync(app, link)).LastPullAt);
+        Assert.NotNull((await PullKit.ConnectionAsync(app, connection))!.TroubleSince);
+    }
+
+    [Fact]
+    public async Task A_cancelled_pull_still_keeps_the_refresh_token_openfeed_rotated_and_then_stops()
+    {
+        await using var app = BankFeedApp.Start();
+        var account = await PullKit.AccountAsync(app);
+        var connection = await PullKit.SeedConnectionAsync(app);
+        await PullKit.LinkAsync(app, connection, account, Bank);
+        var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        app.Openfeed.RefreshHold = hold;
+        using var cancel = new CancellationTokenSource();
+
+        var pulling = PullKit.PullAsync(app, connection, ct: cancel.Token);
+        try
+        {
+            await app.Openfeed.RefreshReached.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            cancel.Cancel();
+        }
+        finally
+        {
+            hold.TrySetResult();
+        }
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pulling);
+
+        Assert.Equal(StubOpenfeed.RotatedRefreshToken, app.Service<BankFeedTokens>().Unprotect((await PullKit.ConnectionAsync(app, connection))!.RefreshTokenProtected));
+        Assert.Empty(PullKit.DataCalls(app));
+    }
+
+    private static DateOnly Today() => DateOnly.FromDateTime(TimeProvider.System.GetLocalNow().DateTime);
+
+    private static string WindowFor(DateOnly newest)
+    {
+        var from = newest.AddDays(-14);
+        return (from > PullKit.Start ? from : PullKit.Start).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    [Fact]
+    public async Task A_row_dated_in_the_future_never_moves_the_window_past_today()
+    {
+        await using var app = BankFeedApp.Start();
+        var account = await PullKit.AccountAsync(app);
+        var connection = await PullKit.SeedConnectionAsync(app);
+        var link = await PullKit.LinkAsync(app, connection, account, Bank);
+        var nextYear = Today().AddYears(1).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        app.Openfeed.TransactionPages.Add([Dated("tx-future", nextYear + "T01:00:00Z")]);
+
+        await PullKit.PullAsync(app, connection);
+        Assert.Equal(Today(), (await PullKit.LinkRowAsync(app, link)).NewestPostedDate);
+        while (app.Openfeed.Requests.TryDequeue(out _)) { }
+        await PullKit.PullAsync(app, connection);
+
+        var call = Assert.Single(PullKit.DataCalls(app), r => r.Uri.AbsolutePath == PullKit.DataPath(Bank, "transactions"));
+        Assert.Equal(WindowFor(Today()), QueryHelpers.ParseQuery(call.Uri.Query)["oldestDate"].ToString());
+    }
+
+    [Fact]
+    public async Task A_stored_newest_date_in_the_future_heals_to_today()
+    {
+        await using var app = BankFeedApp.Start();
+        var account = await PullKit.AccountAsync(app);
+        var connection = await PullKit.SeedConnectionAsync(app);
+        await PullKit.LinkAsync(app, connection, account, Bank, Today().AddDays(300));
+
+        await PullKit.PullAsync(app, connection);
+
+        var call = Assert.Single(PullKit.DataCalls(app), r => r.Uri.AbsolutePath == PullKit.DataPath(Bank, "transactions"));
+        Assert.Equal(WindowFor(Today()), QueryHelpers.ParseQuery(call.Uri.Query)["oldestDate"].ToString());
+    }
+
+    [Fact]
+    public async Task Credits_out_is_put_back_to_working_only_after_a_data_call_succeeds()
+    {
+        await using var app = BankFeedApp.Start();
+        var connection = await PullKit.SeedConnectionAsync(app, BankConnectionState.CreditsOut);
+        var revision = (await PullKit.ConnectionAsync(app, connection))!.Revision;
+        app.Openfeed.RotateOnRefresh = false; // a rotated token is written, and raises the revision, whatever the state
+
+        await PullKit.PullAsync(app, connection); // a refresh, but no link to read
+
+        var stored = (await PullKit.ConnectionAsync(app, connection))!;
+        Assert.Equal((BankConnectionState.CreditsOut, revision), (stored.State, stored.Revision));
+    }
+
+    [Fact]
+    public async Task A_refusal_that_changes_nothing_writes_and_logs_nothing()
+    {
+        await using var app = BankFeedApp.Start();
+        var account = await PullKit.AccountAsync(app);
+        var since = DateTimeOffset.UtcNow.AddHours(-8);
+        var connection = await PullKit.SeedConnectionAsync(app, BankConnectionState.CreditsOut, stateSince: since);
+        await PullKit.LinkAsync(app, connection, account, Bank);
+        var revision = (await PullKit.ConnectionAsync(app, connection))!.Revision;
+        app.Openfeed.Answer(new Uri(StubOpenfeed.TokenEndpoint).AbsolutePath, HttpStatusCode.PaymentRequired, StubOpenfeed.Error("credit_exhausted"));
+
+        await PullKit.PullAsync(app, connection);
+
+        var stored = (await PullKit.ConnectionAsync(app, connection))!;
+        Assert.Equal((BankConnectionState.CreditsOut, revision), (stored.State, stored.Revision));
+        Assert.DoesNotContain("Bank feed connection state", app.Logs.All);
+    }
+
+    [Fact]
+    public async Task A_balance_read_that_fails_for_now_keeps_the_last_good_figures_and_when_they_were_read()
+    {
+        await using var app = BankFeedApp.Start();
+        var account = await PullKit.AccountAsync(app);
+        var connection = await PullKit.SeedConnectionAsync(app);
+        var link = await PullKit.LinkAsync(app, connection, account, Bank);
+        await PullKit.PullAsync(app, connection);
+        var good = await PullKit.LinkRowAsync(app, link);
+        Assert.Equal(-12050L, good.BankCurrentCents);
+        app.Openfeed.Answer(PullKit.DataPath(Bank, "balance"), HttpStatusCode.BadGateway, "{}");
+        app.Openfeed.Answer(PullKit.DataPath(Bank, "transactions"), HttpStatusCode.BadGateway, "{}");
+
+        await PullKit.PullAsync(app, connection);
+        app.Openfeed.Answer(PullKit.DataPath(Bank, "balance"), HttpStatusCode.BadGateway, "{}");
+        await PullKit.PullAsync(app, connection);
+
+        var kept = await PullKit.LinkRowAsync(app, link);
+        Assert.Equal((good.BankCurrentCents, good.BankAvailableCents, good.BankLimitCents, good.BalanceReadAt, false),
+            (kept.BankCurrentCents, kept.BankAvailableCents, kept.BankLimitCents, kept.BalanceReadAt, kept.BalanceUnavailable));
+    }
+
+    private static string Page(string prefix, int count) => new JsonObject
+    {
+        ["data"] = new JsonArray(Enumerable.Range(0, count).Select(i => (JsonNode)Dated($"{prefix}-{i}", "2026-11-02T01:00:00Z")).ToArray()),
+        ["links"] = new JsonObject(),
+    }.ToJsonString();
+
+    [Fact]
+    public async Task A_pulls_database_reads_do_not_grow_with_its_rows()
+    {
+        await using var app = BankFeedApp.Start();
+        async Task<(int First, int Again)> CountAsync(int rows, string grant)
+        {
+            var account = await PullKit.AccountAsync(app);
+            var connection = await PullKit.SeedConnectionAsync(app, grant: grant);
+            var bank = "acct-cost-" + rows;
+            await PullKit.LinkAsync(app, connection, account, bank);
+            var path = PullKit.DataPath(bank, "transactions");
+            app.Openfeed.Answer(path, HttpStatusCode.OK, Page(bank, rows));
+            app.Openfeed.Answer(path, HttpStatusCode.OK, Page(bank, rows));
+            app.Queries.Start();
+            await PullKit.PullAsync(app, connection);
+            var first = app.Queries.Reads; // the save's inserts grow with the rows, as they must; the reads must not
+            app.Queries.Start();
+            await PullKit.PullAsync(app, connection);
+            var again = app.Queries.Count;
+            app.Queries.On = false;
+            Assert.Equal(rows, (await PullKit.RowsAsync(app, account)).Count);
+            return (first, again);
+        }
+
+        var few = await CountAsync(10, "11111111-2222-4333-8444-555555555555");
+        var many = await CountAsync(120, "22222222-3333-4444-8555-666666666666");
+
+        Assert.Equal(few, many);
+    }
+
 
     [Fact]
     public async Task A_successful_pull_clears_the_trouble_and_puts_working_back()

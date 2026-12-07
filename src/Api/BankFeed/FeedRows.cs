@@ -10,11 +10,11 @@ namespace Budgeting.Api.BankFeed;
 public sealed record FeedRow(string ImportId, DateOnly Date, long AmountCents, string PayeeName, string? Memo);
 
 /// <summary>Why a bank transaction was not kept (docs/SPEC.md 4.18 "Pulling", step 3). Counted for the log, never stored.</summary>
-public enum FeedSkip { Pending, BeforeStart, NoDate, BadAmount, NotAud }
+public enum FeedSkip { Pending, BeforeStart, NoDate, BadAmount, NotAud, NoId }
 
 /// <summary>
 /// The pure mapping from an openfeed transaction to an ingest row (docs/SPEC.md 4.18 "Pulling", steps 3 and 4). Checked in
-/// this order: posted only (anything but <c>POSTED</c> is <see cref="FeedSkip.Pending"/>), a date (<see cref="FeedSkip.NoDate"/>),
+/// this order: a transaction id (<see cref="FeedSkip.NoId"/>: nothing could tell it from another), posted only (anything but <c>POSTED</c> is <see cref="FeedSkip.Pending"/>), a date (<see cref="FeedSkip.NoDate"/>),
 /// on or after the start date, an amount that reads, Australian dollars (a missing currency is taken as AUD).
 /// </summary>
 public static class FeedRows
@@ -24,6 +24,7 @@ public static class FeedRows
 
     public static (FeedRow? Row, FeedSkip? Skip) Map(OpenfeedTransaction t, string bankAccountId, DateOnly startDate, TimeZoneInfo zone)
     {
+        if (string.IsNullOrEmpty(t.Id)) return (null, FeedSkip.NoId);
         if (!string.Equals(t.Status, Posted, StringComparison.Ordinal)) return (null, FeedSkip.Pending);
         if (DateOf(t, zone) is not { } date) return (null, FeedSkip.NoDate);
         if (date < startDate) return (null, FeedSkip.BeforeStart);
@@ -43,8 +44,9 @@ public static class FeedRows
 
     /// <summary>
     /// The first of <c>postedDateTime</c>, <c>executionDateTime</c>, <c>valueDateTime</c> and <c>transactionDate</c> that
-    /// reads and lies within <see cref="DateBounds"/>. A date-time is read as the moment it names (no offset: UTC) and taken
-    /// as its date in <paramref name="zone"/>, the server's; a plain date is taken as it is.
+    /// reads and lies within <see cref="DateBounds"/>. A date-time with an offset of its own keeps the date it names at that
+    /// offset (the bank's local date); one in UTC (<c>Z</c>) or with no offset is taken as its date in
+    /// <paramref name="zone"/>, the server's. A plain date is taken as it is.
     /// </summary>
     private static DateOnly? DateOf(OpenfeedTransaction t, TimeZoneInfo zone)
     {
@@ -60,10 +62,12 @@ public static class FeedRows
         if (string.IsNullOrWhiteSpace(text)) return null;
         if (DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var plain)) return plain;
         if (text.Length < 11 || text[10] is not ('T' or 't')) return null;
-        if (!DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var moment))
-            return null;
+        if (!DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var moment)) return null;
         // Far outside the bounds either way: never converted, since a zone shift at the edge of the calendar throws.
         if (moment.Year is < 1899 or > 3000) return null;
+        // The time part carries a sign only as an offset ("+11:00", "-05:00"): then the bank's own date stands.
+        var time = text[11..];
+        if (time.Contains('+') || time.Contains('-')) return DateOnly.FromDateTime(moment.DateTime);
         return DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(moment, zone).DateTime);
     }
 

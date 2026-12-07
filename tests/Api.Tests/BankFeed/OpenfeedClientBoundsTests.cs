@@ -239,7 +239,7 @@ public class OpenfeedClientBoundsTests
     }
 
     [Fact]
-    public async Task Items_missing_their_required_ids_are_left_out()
+    public async Task Accounts_missing_their_id_are_left_out_and_transactions_missing_ids_are_kept_for_the_mapping_to_count()
     {
         await using var app = BankFeedApp.Start();
         using var keys = await app.SigningAsync();
@@ -254,7 +254,7 @@ public class OpenfeedClientBoundsTests
         var transactions = await Transactions(app, keys);
         var accounts = await app.WithClientAsync(c => c.AccountsAsync(keys, StubOpenfeed.AccessToken, CancellationToken.None));
 
-        Assert.Equal(["t1"], transactions.Value!.Select(t => t.Id));
+        Assert.Equal(["t1", "", "y", ""], transactions.Value!.Select(t => t.Id));
         Assert.Equal(["acct-2"], accounts.Value!.Select(a => a.Id));
     }
 
