@@ -235,4 +235,38 @@ public static partial class AppEvents
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Bank feed connection removed {ConnectionId} {Links} {By}")]
     public static partial void BankFeedConnectionRemoved(ILogger logger, Guid connectionId, int links, Guid? by);
+
+    // Pulling (docs/SPEC.md 4.18 "Pulling"): ids, counts, state words and type names only. Never an amount, a payee, a memo,
+    // an account name, a bank account id or a token.
+
+    /// <summary>One link's pull saved: its counts, which are logged and never stored.</summary>
+    [LoggerMessage(Level = LogLevel.Information,
+        Message = "Bank feed link pulled {LinkId} {Created} {AlreadyIn} {PreviouslyDeleted} {Pending} {BeforeStart} {NoDate} {BadAmount} {NotAud}")]
+    public static partial void BankFeedLinkPulled(ILogger logger, Guid linkId, int created, int alreadyIn, int previouslyDeleted, int pending,
+        int beforeStart, int noDate, int badAmount, int notAud);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Bank feed pull skipped, already running {ConnectionId}")]
+    public static partial void BankFeedPullBusy(ILogger logger, Guid connectionId);
+
+    /// <summary>A connection's state or trouble changed: the new state's word, and whether trouble is now set.</summary>
+    [LoggerMessage(Level = LogLevel.Information, Message = "Bank feed connection state {ConnectionId} {State} {Trouble}")]
+    public static partial void BankFeedConnectionState(ILogger logger, Guid connectionId, string state, bool trouble);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Bank feed link state {LinkId} {State}")]
+    public static partial void BankFeedLinkState(ILogger logger, Guid linkId, string state);
+
+    /// <summary>A link's rows could not be saved; the pull goes on with the other links. The exception's type name only.</summary>
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Bank feed link save failed {LinkId} {FailureType}")]
+    public static partial void BankFeedLinkSaveFailed(ILogger logger, Guid linkId, string failureType);
+
+    /// <summary>A scheduled pull of one connection failed; the others go on. The exception's type name only.</summary>
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Bank feed pull failed {ConnectionId} {FailureType}")]
+    public static partial void BankFeedPullFailed(ILogger logger, Guid connectionId, string failureType);
+
+    /// <summary>A scheduled run could not list one budget's connections; the other budgets go on.</summary>
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Bank feed budget pull failed {BudgetId} {FailureType}")]
+    public static partial void BankFeedBudgetPullFailed(ILogger logger, Guid budgetId, string failureType);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Bank feed scheduled run finished {Budgets} {Connections}")]
+    public static partial void BankFeedRunFinished(ILogger logger, int budgets, int connections);
 }

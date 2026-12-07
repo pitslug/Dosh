@@ -28,12 +28,21 @@ public sealed class BankFeedFeature : IFeature
         services.AddScoped<OpenfeedClient>();
         services.AddSingleton<BankFeedTokens>();
         services.AddHostedService<BankFeedStartup>();
+
+        // Pulling (docs/SPEC.md 4.18 "Pulling"): the lock per connection, the puller, and the schedule that runs it.
+        services.AddSingleton<BankFeedLocks>();
+        services.AddScoped<BankFeedPuller>();
+        services.AddHostedService<BankFeedSchedule>();
     }
 
     public void MapEndpoints(IEndpointRouteBuilder api) => BankFeedEndpoints.Map(api);
 
-    /// <summary>Step 2's budget data (docs/SPEC.md 4.18): connections, the connect flow and the consent return.</summary>
-    public void MapBudgetEndpoints(RouteGroupBuilder budget) => BankFeedConnectEndpoints.Map(budget);
+    /// <summary>Step 2's budget data (docs/SPEC.md 4.18): connections, the connect flow, the consent return and Sync now.</summary>
+    public void MapBudgetEndpoints(RouteGroupBuilder budget)
+    {
+        BankFeedConnectEndpoints.Map(budget);
+        BankFeedSyncEndpoint.Map(budget);
+    }
 
     public void MapPublicEndpoints(IEndpointRouteBuilder root) => BankFeedPublicEndpoints.Map(root);
 }
