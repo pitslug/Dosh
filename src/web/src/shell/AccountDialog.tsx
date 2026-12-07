@@ -75,6 +75,9 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
   const feedPick = pickedFeed ?? (account?.bankFeed ? FEED_OWN : FEED_NONE);
   const [feedStart, setFeedStart] = useState(() => firstOfMonth(today()));
   const [feedError, setFeedError] = useState('');
+  // The bank accounts are read live from openfeed, so only when wanted: at once for a new account or on return from
+  // openfeed, otherwise once the Bank account box is used. Renaming an account reads nothing.
+  const [wantList, setWantList] = useState(() => target.mode === 'add' || !!feedReturn);
   const [busy, setBusy] = useState(false);
   const qc = useQueryClient();
   const toast = useToast();
@@ -88,7 +91,7 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
   // Admins only, cash accounts and cards, open accounts (docs/SPEC.md 4.18).
   const takesFeed = isAdmin && (group === 'cash' || group === 'credit') && !account?.isClosed && !(target.mode === 'edit' && !account);
   const listsChoices = takesFeed && (!account?.bankFeed || account.bankFeed.state === 'noLongerShared');
-  const { data: choices } = useBankAccounts(scope, listsChoices);
+  const { data: choices, error: listError } = useBankAccounts(budgetId || scope, listsChoices && wantList);
   const chosen = takesFeed ? choices?.find((c) => choiceKey(c) === feedPick) : undefined;
 
   if (target.mode === 'edit' && !account) return null;
@@ -161,23 +164,31 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
   }
 
   /**
-   * An edit, then the bank feed's change: None stops a linked account's feed; a listed bank account links it, after
-   * stopping the feed of a link no longer shared (the server takes one link per account). The account's own change has
-   * landed even when the feed's is refused, so the views refresh either way and the refusal shows in the box.
+   * An edit with the bank feed's change, in the order that lets them land together: first stop the feed (None, or a link no
+   * longer shared being replaced; the server keeps a linked account's kind), then the account's own change, then the new
+   * link. When a later step is refused after an earlier one landed, the box says what landed, the views refresh, and the
+   * dialog stays open with the choice, so Save can be pressed again.
    */
   async function saveEdit(acc: Account, body: UpdateAccountRequest) {
     setBusy(true);
+    setFeedError('');
+    const stopping = takesFeed && !!acc.bankFeed && feedPick !== FEED_OWN;
+    let stopped = false;
     let saved: Account | null = null;
     try {
+      if (stopping) { await b.unlinkBank(acc.id); stopped = true; }
       saved = await b.updateAccount(acc.id, body);
-      if (takesFeed && acc.bankFeed && feedPick !== FEED_OWN) await b.unlinkBank(acc.id);
       if (takesFeed && bankLink) await b.linkBank(acc.id, bankLink);
       await refresh(saved);
       toast(`${saved.name} saved`);
       onClose();
     } catch (e) {
-      if (saved) await refresh(saved);
-      refused(e);
+      if (!stopped && !saved) { refused(e); return; }
+      await refresh(saved ?? acc);
+      const detail = errorText(e);
+      setFeedError(saved && stopped ? `${saved.name} saved and its bank feed stopped, but the new bank account was not linked: ${detail}`
+        : saved ? `${saved.name} saved, but the bank feed was not changed: ${detail}`
+        : `The bank feed was stopped, but ${acc.name} was not saved: ${detail}`);
     } finally {
       setBusy(false);
     }
@@ -258,7 +269,7 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
         )}
 
         {takesFeed && (
-          <BankFeedBox account={account} isNew={isNew} target={account ? { mode: 'edit', id: account.id } : { mode: 'add', kind: group === 'credit' ? 'credit' : 'cash' }}
+          <BankFeedBox budgetId={budgetId} choices={choices} listError={listError} onWantList={() => setWantList(true)} account={account} isNew={isNew} target={account ? { mode: 'edit', id: account.id } : { mode: 'add', kind: group === 'credit' ? 'credit' : 'cash' }}
             pick={feedPick} onPick={setFeedPick} start={feedStart} onStart={setFeedStart} error={feedError} onError={setFeedError}
             feedReturn={feedReturn} chosen={chosen} />
         )}

@@ -3,7 +3,7 @@ import { Outlet, useLocation, useMatch, useNavigate, useParams } from 'react-rou
 import { useQueryClient } from '@tanstack/react-query';
 import { ALL_ACCOUNTS_SEGMENT, dropUnscopedViewKeys, rememberBudget } from '../budgets/paths';
 import { BudgetScope } from '../budgets/scope';
-import { keys, refreshAfterWrite, useAccounts, useBudgets } from '../queries';
+import { keys, refreshAfterWrite, useAccounts, useBudgets, useMe } from '../queries';
 import { errorWords, readFeedReturn, withoutFeedReturn } from '../bankFeed/logic';
 import { useToast } from '../ui/Toast';
 import type { FeedReturn } from './BankFeedBox';
@@ -77,6 +77,7 @@ function useFeedReturn(budgetId: string, reopen: (target: DialogTarget, said: Fe
   const [said] = useState(() => readFeedReturn(location.search));
   const [done, setDone] = useState(false);
   const { data: accounts } = useAccounts(budgetId);
+  const { data: me, isError: noMe } = useMe();
 
   useEffect(() => {
     if (!said) return;
@@ -90,11 +91,16 @@ function useFeedReturn(budgetId: string, reopen: (target: DialogTarget, said: Fe
     if (!said || done) return;
     const t = said.target;
     const told = { connected: said.connected, error: said.error };
+    // Only a dialog that draws the Bank feed box (an admin's, on an open cash account or card) can say what came back;
+    // otherwise the words are said as a toast rather than lost.
+    if (t && !me && !noMe) return;
+    const admin = me?.isAdmin ?? false;
     if (t?.mode === 'edit') {
       // Reopened once the account is on screen, so the dialog starts from it; an account that is not there gets the words alone.
       if (!accounts) return;
-      if (accounts.some((a) => a.id === t.id)) { setDone(true); reopen({ mode: 'edit', id: t.id }, told); return; }
-    } else if (t?.mode === 'add') {
+      const a = accounts.find((x) => x.id === t.id);
+      if (a && admin && !a.isClosed && (a.group === 'cash' || a.group === 'credit')) { setDone(true); reopen({ mode: 'edit', id: t.id }, told); return; }
+    } else if (t?.mode === 'add' && admin) {
       setDone(true);
       reopen({ mode: 'add', budgetId, kind: t.kind }, told);
       return;
@@ -102,5 +108,5 @@ function useFeedReturn(budgetId: string, reopen: (target: DialogTarget, said: Fe
     setDone(true);
     const words = errorWords(said.error);
     if (words) toast(words);
-  }, [said, done, accounts, budgetId, reopen, toast]);
+  }, [said, done, accounts, me, noMe, budgetId, reopen, toast]);
 }

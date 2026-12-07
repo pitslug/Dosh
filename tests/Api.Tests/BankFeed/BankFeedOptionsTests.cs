@@ -21,6 +21,7 @@ public class BankFeedOptionsTests
         Assert.Equal("https://auth.openfeed.au", options.IssuerText);
         Assert.Equal("https://api.openfeed.au", options.ApiText);
         Assert.Equal("https://app.openfeed.au/grants/disclosure", options.Consent.OriginalString);
+        Assert.Equal("https://app.openfeed.au/", options.TopUpText);
     }
 
     [Fact]
@@ -32,6 +33,7 @@ public class BankFeedOptionsTests
         Assert.Equal("https://auth.feed.example", options.IssuerText);
         Assert.Equal("https://api.feed.example:8443", options.ApiText);
         Assert.Equal("https://app.feed.example/consent", options.Consent.OriginalString);
+        Assert.Equal("https://app.feed.example/", options.TopUpText);
     }
 
     [Theory]

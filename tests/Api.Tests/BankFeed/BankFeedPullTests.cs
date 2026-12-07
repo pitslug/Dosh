@@ -186,6 +186,9 @@ public class BankFeedPullTests
         var view = await BankFeedApp.Json(await PullKit.SyncAsync(app, app.Client(), account));
 
         Assert.Equal((state, words, true), ((string?)view["state"], (string?)view["words"], (bool)view["stopped"]!));
+        // Sync now's answer names the bank account from the stored link, and only credits running out carries where to top up.
+        Assert.Equal(("Example Bank", "Invented Everyday", "xxxx1234"), ((string?)view["institution"], (string?)view["name"], (string?)view["maskedNumber"]));
+        Assert.Equal(state == "creditsOut" ? "https://app.feed.example/" : null, (string?)view["topUpUrl"]);
         app.AssertNoSecretsShown();
     }
 

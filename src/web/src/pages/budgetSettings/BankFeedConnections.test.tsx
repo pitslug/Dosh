@@ -7,16 +7,22 @@ import type { FixtureOptions } from '../../api/fixtures';
 
 // Budget settings' Bank feed connections (docs/SPEC.md 4.18, "Web client"), and the return from openfeed, in the whole app
 // against the invented server, fresh for each test. Leaving for openfeed is captured: nothing leaves the page.
-const server = vi.hoisted(() => ({ api: null as unknown as Api, left: [] as string[] }));
+const server = vi.hoisted(() => ({ api: null as unknown as Api, left: [] as string[], budget: {} as Record<string, unknown> }));
 vi.mock('../../api', async (importOriginal) => {
   const real = await importOriginal<typeof import('../../api')>();
-  const api = new Proxy({}, { get: (_t, key: string) => (server.api as unknown as Record<string, unknown>)[key] }) as Api;
+  // A test may replace one budget call (`server.budget`).
+  const forBudget = (id: string) => {
+    const made = server.api.forBudget(id) as unknown as Record<string, unknown>;
+    return new Proxy(made, { get: (t, key: string) => (key in server.budget ? server.budget[key] : t[key]) });
+  };
+  const api = new Proxy({}, { get: (_t, key: string) => (key === 'forBudget' ? forBudget : (server.api as unknown as Record<string, unknown>)[key]) }) as Api;
   return { ...real, useFixtures: false, api };
 });
 vi.mock('../../bankFeed/leave', () => ({ leaveFor: (url: string) => { server.left.push(url); } }));
 
 const { createFixtureApi, FIXTURE_BUDGET_ID } = await import('../../api/fixtures');
 const { App } = await import('../../App');
+const { ApiError } = await import('../../api/api');
 
 const B = FIXTURE_BUDGET_ID;
 const READY: FixtureOptions['bankFeed'] = { keys: 'ready', clientId: 'app-3f6c2a9e-0b41-4d7a-9c55-1e8f20d4b7a6', appId: '3f6c2a9e-0b41-4d7a-9c55-1e8f20d4b7a6' };
@@ -42,7 +48,7 @@ function open(url: string) {
 const section = async () => within(await screen.findByRole('region', { name: 'Bank feed connections' }));
 const card = (s: ReturnType<typeof within>, linked: string) => s.getByText(new RegExp(`Linked: ${linked}\\.`)).closest('.bcard') as HTMLElement;
 
-beforeEach(() => { sessionStorage.clear(); server.left = []; start(); });
+beforeEach(() => { sessionStorage.clear(); server.left = []; server.budget = {}; start(); });
 afterEach(() => { cleanup(); localStorage.clear(); });
 
 describe('Bank feed connections in budget settings', () => {
@@ -81,6 +87,52 @@ describe('Bank feed connections in budget settings', () => {
     expect((await server.api.forBudget(B).listBankConnections())).toHaveLength(1);
   });
 
+  it('only a single click removes: the second click of a double click on the first Remove does nothing', async () => {
+    open(`/b/${B}/settings`);
+    const s = await section();
+    await waitFor(() => expect(s.getAllByRole('heading', { name: 'Example Bank' })).toHaveLength(2));
+    const c = within(card(s, 'Credit card'));
+    fireEvent.click(c.getByRole('button', { name: 'Remove connection' }));
+    fireEvent.click(within(c.getByRole('group')).getByRole('button', { name: 'Remove connection' }), { detail: 2 });
+    expect(c.getByRole('group')).toBeTruthy();
+    expect(await server.api.forBudget(B).listBankConnections()).toHaveLength(2);
+  });
+
+  it('a held Enter on Remove connection does nothing', async () => {
+    open(`/b/${B}/settings`);
+    const s = await section();
+    await waitFor(() => expect(s.getAllByRole('heading', { name: 'Example Bank' })).toHaveLength(2));
+    const c = within(card(s, 'Credit card'));
+    expect(fireEvent.keyDown(c.getByRole('button', { name: 'Remove connection' }), { key: 'Enter', repeat: true })).toBe(false);
+    fireEvent.click(c.getByRole('button', { name: 'Remove connection' }));
+    expect(fireEvent.keyDown(within(c.getByRole('group')).getByRole('button', { name: 'Remove connection' }), { key: 'Enter', repeat: true })).toBe(false);
+  });
+
+  it('a connection already removed elsewhere says so after the refresh', async () => {
+    open(`/b/${B}/settings`);
+    const s = await section();
+    await waitFor(() => expect(s.getAllByRole('heading', { name: 'Example Bank' })).toHaveLength(2));
+    const doomed = (await server.api.forBudget(B).listBankConnections())[1];
+    if (!doomed) throw new Error('no connection');
+    server.budget.removeBankConnection = async (id: string) => {
+      await server.api.forBudget(B).removeBankConnection(id);
+      throw new ApiError(404, 'There is no bank connection with that id.');
+    };
+    const c = within(card(s, 'Credit card'));
+    fireEvent.click(c.getByRole('button', { name: 'Remove connection' }));
+    fireEvent.click(within(c.getByRole('group')).getByRole('button', { name: 'Remove connection' }));
+    expect(await screen.findByText('That connection was already removed.')).toBeTruthy();
+    await waitFor(() => expect(s.getAllByRole('heading', { name: 'Example Bank' })).toHaveLength(1));
+  });
+
+  it('heads a connection that names no institution as a bank connection', async () => {
+    const real = server.api.forBudget(B);
+    server.budget.listBankConnections = async () => (await real.listBankConnections()).map((c) => ({ ...c, institutions: [] }));
+    open(`/b/${B}/settings`);
+    const s = await section();
+    await waitFor(() => expect(s.getAllByRole('heading', { name: 'Bank connection' })).toHaveLength(2));
+  });
+
   it('says how to connect when there is none', async () => {
     open(`/b/${B}/settings`);
     const s = await section();
@@ -101,11 +153,30 @@ describe('Bank feed connections in budget settings', () => {
 });
 
 describe('coming back from openfeed', () => {
-  it('reopens the account’s dialog saying the bank was connected, and takes the return out of the address', async () => {
-    open(`/b/${B}/accounts/everyday?bankFeedFor=everyday&bankFeed=connected`);
-    const dialog = await screen.findByRole('dialog', { name: 'Edit Everyday' });
+  it('reopens an unlinked account’s dialog saying the bank was connected, with the Bank account box focused', async () => {
+    open(`/b/${B}/accounts/bills?bankFeedFor=bills&bankFeed=connected`);
+    const dialog = await screen.findByRole('dialog', { name: 'Edit Bills account' });
     expect((await within(dialog).findByText('Bank connected. Choose one of its accounts below.')).getAttribute('role')).toBe('status');
-    await waitFor(() => expect(where()).toBe(`/b/${B}/accounts/everyday`));
+    await waitFor(() => expect(document.activeElement).toBe(within(dialog).getByLabelText('Bank account')));
+    await waitFor(() => expect(where()).toBe(`/b/${B}/accounts/bills`));
+  });
+
+  it('after a Reconnect on a linked account says the bank was reconnected', async () => {
+    open(`/b/${B}/accounts/card?bankFeedFor=card&bankFeed=connected`);
+    const dialog = await screen.findByRole('dialog', { name: 'Edit Credit card' });
+    expect((await within(dialog).findByText('Bank reconnected.')).getAttribute('role')).toBe('status');
+    expect(within(dialog).queryByText('Bank connected. Choose one of its accounts below.')).toBeNull();
+  });
+
+  it('the server’s own fallback address, the accounts page, still says the callback’s words', async () => {
+    open(`/b/${B}/accounts?bankFeedError=state_invalid`);
+    expect(await screen.findByText('That connection attempt had expired or was already used. Choose Connect a bank… to start again.')).toBeTruthy();
+  });
+
+  it('a refusal for a dialog that draws no box (a closed account) says its words as a toast', async () => {
+    open(`/b/${B}/accounts/everyday?bankFeedFor=oldsave&bankFeedError=declined`);
+    expect(await screen.findByText('The bank was not connected, so nothing was changed. Choose Connect a bank… to try again.')).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('reopens a new account’s dialog of the kind it was, with the callback’s words', async () => {

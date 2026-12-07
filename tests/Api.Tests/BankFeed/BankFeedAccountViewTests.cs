@@ -52,6 +52,35 @@ public class BankFeedAccountViewTests
     }
 
     [Fact]
+    public async Task The_link_view_names_the_bank_account_from_the_stored_link_and_never_its_id()
+    {
+        await using var app = BankFeedApp.Start();
+        var fed = await PullKit.AccountAsync(app);
+        var connection = await PullKit.SeedConnectionAsync(app);
+        await PullKit.LinkAsync(app, connection, fed, "acct-view-name");
+
+        var feed = (await AccountAsync(app.Client(), fed)).GetProperty("bankFeed");
+
+        Assert.Equal(("Example Bank", "Invented Everyday", "xxxx1234"), (feed.Str("institution"), feed.Str("name"), feed.Str("maskedNumber")));
+        Assert.Equal(JsonValueKind.Null, feed.GetProperty("topUpUrl").ValueKind);
+        Assert.DoesNotContain("acct-view-name", feed.GetRawText());
+    }
+
+    [Fact]
+    public async Task Credits_out_carries_the_top_up_address_the_origin_of_the_consent_setting()
+    {
+        await using var app = BankFeedApp.Start();
+        var fed = await PullKit.AccountAsync(app);
+        var connection = await PullKit.SeedConnectionAsync(app, BankConnectionState.CreditsOut);
+        await PullKit.LinkAsync(app, connection, fed, "acct-view-credits");
+
+        var feed = (await AccountAsync(app.Client(), fed)).GetProperty("bankFeed");
+
+        Assert.Equal("creditsOut", feed.Str("state"));
+        Assert.Equal("https://app.feed.example/", feed.Str("topUpUrl"));
+    }
+
+    [Fact]
     public async Task An_account_read_after_the_first_unprotects_no_key()
     {
         await using var app = BankFeedApp.Start();

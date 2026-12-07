@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { api, errorText } from '../../api';
+import { api, ApiError, errorText } from '../../api';
 import type { BankConnection } from '../../api/types';
-import { feedDayText } from '../../bankFeed/logic';
+import { feedDayText, ignoreHeldEnter } from '../../bankFeed/logic';
 import { keys, refreshAfterWrite, useBankConnections } from '../../queries';
 import { useToast } from '../../ui/Toast';
 
@@ -42,8 +42,16 @@ export function BankFeedConnections({ budgetId }: { budgetId: string }) {
       toast('Connection removed. Transactions already brought in stay.');
       setFocus('title');
     } catch (e) {
-      setProblem({ id: c.id, text: errorText(e) });
-      void qc.invalidateQueries({ queryKey: keys.bankConnections(budgetId) });
+      if (e instanceof ApiError && e.status === 404) {
+        // Removed meanwhile (another tab, another admin): the end is the same, said once the list shows it.
+        setAsking(null);
+        await refreshAfterWrite(qc, budgetId, [keys.bankFeedAll(budgetId), keys.accounts(budgetId)]);
+        toast('That connection was already removed.');
+        setFocus('title');
+      } else {
+        setProblem({ id: c.id, text: errorText(e) });
+        void qc.invalidateQueries({ queryKey: keys.bankConnections(budgetId) });
+      }
     } finally {
       setBusy(false);
     }
@@ -70,7 +78,7 @@ export function BankFeedConnections({ budgetId }: { budgetId: string }) {
             const linked = names(c);
             return (
               <div className="bcard" key={c.id} id={`fc-${c.id}`}>
-                <header><h2>{c.institutions.join(', ')}</h2><span className={`pill ${pill}`}>{c.stateWords}</span></header>
+                <header><h2>{c.institutions.length ? c.institutions.join(', ') : 'Bank connection'}</h2><span className={`pill ${pill}`}>{c.stateWords}</span></header>
                 <p className="note">Since {feedDayText(c.since)}. {linked.length ? `Linked: ${linked.join(', ')}.` : 'No accounts linked.'}</p>
                 {problem?.id === c.id && <p className="err" role="alert">{problem.text}</p>}
                 {asking === c.id ? (
@@ -82,13 +90,13 @@ export function BankFeedConnections({ budgetId }: { budgetId: string }) {
                     </p>
                     <div className="btnrow" style={{ marginTop: 0 }}>
                       {/* The second click of a double click on the first Remove connection would land here: only a single click removes. */}
-                      <button type="button" className="btn blue sm" disabled={busy} onClick={(e) => { if (e.detail <= 1) void remove(c); }}>Remove connection</button>
+                      <button type="button" className="btn blue sm" disabled={busy} onKeyDown={ignoreHeldEnter} onClick={(e) => { if (e.detail <= 1) void remove(c); }}>Remove connection</button>
                       <button type="button" className="btn ghost sm" id={`fc-keep-${c.id}`} onClick={() => keep(c.id)}>Keep it</button>
                     </div>
                   </div>
                 ) : (
                   <div className="btnrow" style={{ marginTop: 8 }}>
-                    <button type="button" className="btn ghost sm" id={`fc-rm-${c.id}`} onClick={() => ask(c.id)}>Remove connection</button>
+                    <button type="button" className="btn ghost sm" id={`fc-rm-${c.id}`} onKeyDown={ignoreHeldEnter} onClick={() => ask(c.id)}>Remove connection</button>
                   </div>
                 )}
               </div>

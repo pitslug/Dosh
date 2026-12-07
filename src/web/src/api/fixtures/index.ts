@@ -2736,6 +2736,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           refuseUsedName(name, a.paymentCategoryId ?? undefined);
         }
         if (group !== a.group) {
+          feeds.refuseKindChange(id);
           if (topLevel(id).length) throw new ApiError(409, `${a.name} has transactions, so its kind cannot change.`);
           if (group === 'loan' && !body.loan) throw new ApiError(400, 'A loan needs its terms: rateBasisPoints, repaymentCents, frequency and nextDue.');
         }

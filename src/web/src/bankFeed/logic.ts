@@ -2,6 +2,7 @@
 // A state's words come from the server; the client words only the callback's redirect codes, the connected notice and
 // the side panel's descriptions.
 import { toIso } from '../dates';
+import type { KeyboardEvent } from 'react';
 import type { BankAccountChoice, IsoDate } from '../api/types';
 
 /** Words for a refused connect, shown on return (`?bankFeedError=<code>`). Only these codes get words. */
@@ -13,18 +14,37 @@ const BANK_FEED_ERRORS: Readonly<Record<string, string>> = {
   not_admin: 'Only an administrator can connect a bank.',
 };
 export const BANK_FEED_CONNECTED = 'Bank connected. Choose one of its accounts below.';
+/** On return from a Reconnect of a link that still names its bank account. */
+export const BANK_FEED_RECONNECTED = 'Bank reconnected.';
+/** Sync now answered, but with no newer sync and the feed not stopped: the pull did not run (openfeed did not answer). */
+export const SYNC_NOT_UPDATED = 'The bank feed could not be updated just now. Try again in a few minutes.';
+/** Connect answered an address the page will not go to. */
+export const UNSAFE_ADDRESS = 'The address to connect the bank was not secure, so the page did not go there. Try again.';
 
 /** The side panel's descriptions of a stopped feed: an admin's, and a member's. */
 export const FEED_STOPPED_TEXT = 'Bank feed stopped';
 export const FEED_STOPPED_MEMBER_TEXT = 'Bank feed stopped. An admin can fix this.';
 export const GROUP_FEED_TEXT = 'Holds an account whose bank feed stopped';
 
-/** Where an admin tops up openfeed credits. */
-export const TOP_UP_URL = 'https://app.openfeed.au/';
 
 /** A callback code's words, or null for a code the client does not know. */
 export function errorWords(code: string | null): string | null {
   return code !== null && Object.prototype.hasOwnProperty.call(BANK_FEED_ERRORS, code) ? BANK_FEED_ERRORS[code] ?? null : null;
+}
+
+/**
+ * Whether the browser may go to the address Connect answered: https only, except the page's own origin in fixtures mode
+ * (the invented server answers straight back to the page).
+ */
+export function safeToLeaveFor(url: string, origin: string, fixtures: boolean): boolean {
+  let parsed: URL;
+  try { parsed = new URL(url, origin); } catch { return false; }
+  return parsed.protocol === 'https:' || (fixtures && parsed.origin === origin);
+}
+
+/** A held Enter on a button that writes does nothing: its repeats are prevented, so they never click. */
+export function ignoreHeldEnter(e: KeyboardEvent<HTMLElement>): void {
+  if (e.key === 'Enter' && e.repeat) e.preventDefault();
 }
 
 /** "Example Bank · Bills Saver · ••4410", leaving out what the bank did not give. */

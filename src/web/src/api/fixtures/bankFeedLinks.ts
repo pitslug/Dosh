@@ -18,6 +18,10 @@ export interface FixtureBankFeedLinksSeed {
   busy?: boolean;
   /** The bank gives no current balance for any account. */
   noBalance?: boolean;
+  /** openfeed does not answer: Sync now's pull does not run, and the view comes back unchanged. */
+  openfeedDown?: boolean;
+  /** Sync now's pull finds the connection refused: it stops in this state, the last sync unchanged. */
+  syncStops?: FixtureConnectionState;
 }
 
 // The server's words (BankFeedConnections.cs, BankLinking.cs, BankFeedConnectEndpoints.cs, BankFeedSyncEndpoint.cs).
@@ -43,6 +47,9 @@ const NOT_SET_UP = 'Set up the bank feed in Settings first.';
 const RETURN_INVALID = 'Return to a page of this budget.';
 const BUSY = 'This bank feed is already being updated.';
 const NO_LINK = 'That account has no bank feed.';
+const KIND_CHANGE = 'This account has a bank feed. Stop the feed before changing its kind.';
+/** As BankFeedOptions.TopUpText with the default consent address. */
+const TOP_UP = 'https://app.openfeed.au/';
 
 const MONTH_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 /** As the server's BankFeedConnections.When: "7 December 2026, 2:04 pm" (the fixtures' local time stands in for the server's zone). */
@@ -54,7 +61,8 @@ const when = (d: Date) => {
 interface Bank { id: string; name: string; maskedNumber: string; institution: string; currentCents: number; availableCents: number; limitCents: number | null }
 interface Connection { id: string; state: FixtureConnectionState; since: Date; createdAt: Date; institutions: string[]; banks: Bank[] }
 interface Link {
-  accountId: string; connectionId: string; bankAccountId: string; state: FixtureLinkState; linkedAt: Date; lastPullAt: Date | null;
+  accountId: string; connectionId: string; bankAccountId: string; name: string; maskedNumber: string; institution: string;
+  state: FixtureLinkState; linkedAt: Date; lastPullAt: Date | null;
   currentCents: number | null; availableCents: number | null; limitCents: number | null; unavailable: boolean;
 }
 
@@ -117,9 +125,9 @@ export function fixtureBankFeedLinks(deps: BankFeedDeps) {
     },
   ] : [];
   let links: Link[] = deps.seeded ? [
-    { accountId: 'everyday', connectionId: 'bc-1', bankAccountId: 'ba-1234', state: s.everydayLink ?? 'working', linkedAt: deps.at(-8, 9, 12),
+    { accountId: 'everyday', connectionId: 'bc-1', bankAccountId: 'ba-1234', name: 'Everyday', maskedNumber: '••1234', institution: 'Example Bank', state: s.everydayLink ?? 'working', linkedAt: deps.at(-8, 9, 12),
       lastPullAt: s.everydayLink === 'notUpdating' ? deps.at(-1, 16, 2) : deps.at(0, 8, 2), currentCents: 482310, availableCents: 471285, limitCents: null, unavailable: false },
-    { accountId: 'card', connectionId: 'bc-2', bankAccountId: 'ba-7781', state: 'working', linkedAt: deps.at(-5, 11, 2),
+    { accountId: 'card', connectionId: 'bc-2', bankAccountId: 'ba-7781', name: 'Rewards Card', maskedNumber: '••7781', institution: 'Example Bank', state: 'working', linkedAt: deps.at(-5, 11, 2),
       lastPullAt: deps.at(-1, 16, 2), currentCents: -64220, availableCents: 935780, limitCents: 1000000, unavailable: false },
   ] : [];
   let readAt = deps.at(0, 9, 14);
@@ -137,6 +145,7 @@ export function fixtureBankFeedLinks(deps: BankFeedDeps) {
       : [link.state, WORDS[link.state]];
     return {
       state, words, stopped, lastSyncAt: link.lastPullAt?.toISOString() ?? null,
+      institution: link.institution, name: link.name, maskedNumber: link.maskedNumber, topUpUrl: shown === 'creditsOut' ? TOP_UP : null,
       bank: { currentCents: link.currentCents, availableCents: link.availableCents, limitCents: link.limitCents, unavailable: link.unavailable },
     };
   };
@@ -176,7 +185,8 @@ export function fixtureBankFeedLinks(deps: BankFeedDeps) {
   const commit = (accountId: string, p: ReturnType<typeof prepare>, startingBalance: boolean): BankFeedLinkView => {
     const now = deps.now();
     const link: Link = {
-      accountId, connectionId: p.c.id, bankAccountId: p.bank.id, state: 'working', linkedAt: now, lastPullAt: now,
+      accountId, connectionId: p.c.id, bankAccountId: p.bank.id, name: p.bank.name, maskedNumber: p.bank.maskedNumber, institution: p.bank.institution,
+      state: 'working', linkedAt: now, lastPullAt: now,
       currentCents: s.noBalance ? null : p.bank.currentCents, availableCents: s.noBalance ? null : p.bank.availableCents,
       limitCents: s.noBalance ? null : p.bank.limitCents, unavailable: !!s.noBalance,
     };
@@ -187,6 +197,11 @@ export function fixtureBankFeedLinks(deps: BankFeedDeps) {
 
   return {
     viewFor,
+
+    /** As AccountService: a linked account keeps its kind until the feed is stopped. */
+    refuseKindChange(accountId: string): void {
+      if (links.some((l) => l.accountId === accountId)) throw new ApiError(400, KIND_CHANGE, null, 'bank_feed_account_kind');
+    },
 
     /** POST /accounts with `bankLink`, before the account is added: the refusals, then a function that links it. */
     prepareNewAccount(group: AccountGroup, openingCents: number, body: BankLinkRequest): (accountId: string) => void {
@@ -257,8 +272,12 @@ export function fixtureBankFeedLinks(deps: BankFeedDeps) {
       const link = links.find((l) => l.accountId === accountId);
       if (!link) throw new ApiError(404, NO_LINK);
       if (s.busy) throw new ApiError(409, BUSY, null, 'bank_feed_busy');
-      // A pull only runs on a working connection; a successful one clears temporary trouble.
-      if (connectionOf(link)?.state === 'working' && link.state !== 'noLongerShared') {
+      // A pull only runs on a working connection that answers; the answer is the view either way, as the server's is.
+      const c = connectionOf(link);
+      if (c && c.state === 'working' && s.syncStops) { c.state = s.syncStops; c.since = deps.now(); return view(link); }
+      if (s.openfeedDown) return view(link);
+      // A successful one clears temporary trouble.
+      if (c?.state === 'working' && link.state !== 'noLongerShared') {
         link.lastPullAt = deps.now();
         link.state = 'working';
       }

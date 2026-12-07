@@ -143,6 +143,12 @@ export interface BankFeedLinkView {
   stopped: boolean;
   /** The last successful pull, or null before one. */
   lastSyncAt: string | null;
+  /** The bank account, as the stored link names it (never its id). */
+  institution: string | null;
+  name: string;
+  maskedNumber: string | null;
+  /** Where to top up openfeed credits, only while the state is `creditsOut`. */
+  topUpUrl: string | null;
   bank: BankFeedFigures;
 }
 

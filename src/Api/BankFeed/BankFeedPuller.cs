@@ -59,7 +59,7 @@ public sealed record PullNowResult(bool Busy, BankFeedLinkView? View);
 /// </para>
 /// </summary>
 public sealed class BankFeedPuller(AppDbContext db, CurrentBudget current, IServiceScopeFactory scopes, BankFeedKeys keys, BankFeedTokens tokens,
-    OpenfeedClient client, BankFeedLocks locks, TimeProvider time, ILoggerFactory loggers)
+    OpenfeedClient client, BankFeedLocks locks, TimeProvider time, ILoggerFactory loggers, BankFeedOptions options)
 {
     /// <summary>How far back each pull reads before the newest posted date pulled, so a row the bank posts late is not missed.</summary>
     public const int OverlapDays = 14;
@@ -96,7 +96,7 @@ public sealed class BankFeedPuller(AppDbContext db, CurrentBudget current, IServ
         var connection = link is null ? null : await db.Set<BankConnection>().AsNoTracking().SingleOrDefaultAsync(c => c.Id == link.ConnectionId, ct);
         if (link is null || connection is null) return new PullNowResult(false, null);
         using var setup = await BankFeedSetup.ReadAsync(db, keys, ct);
-        return new PullNowResult(false, BankFeedLinkView.For(link, connection, setup, time.LocalTimeZone));
+        return new PullNowResult(false, BankFeedLinkView.For(link, connection, setup, time.LocalTimeZone, options));
     }
 
     private async Task PullLockedAsync(Guid connectionId, Dictionary<Guid, PullCounts> pulled, CancellationToken ct)

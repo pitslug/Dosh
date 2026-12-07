@@ -24,6 +24,7 @@ const RETURN_INVALID = 'Return to a page of this budget.';
 const BUSY = 'This bank feed is already being updated.';
 const NO_LINK = 'That account has no bank feed.';
 const APP_MISSING = 'Send both the client ID and the App ID. To clear them, send both empty.';
+const KIND_CHANGE = 'This account has a bank feed. Stop the feed before changing its kind.';
 const APP_SHAPE = "The client ID starts with app- and the App ID is the plain ID openfeed showed beside it. Copy both from openfeed's developer portal.";
 
 /** The server's bank feed files, read from disk (Node's types are not in the client's build, hence the casts). */
@@ -52,7 +53,7 @@ describe('fixture bank feed links', () => {
     const source = await serverSource();
     for (const words of [WORKING, AWAITING, RECONNECT, SHARING_STOPPED, CREDITS_OUT, NO_LONGER_SHARED, NO_CONNECTION, KIND, CLOSED,
       ACCOUNT_LINKED, BANK_LINKED, NO_BALANCE_NEW, NO_BALANCE, START_INVALID, UNAVAILABLE, ADMIN_ONLY, NOT_SET_UP, RETURN_INVALID, BUSY,
-      NO_LINK, APP_MISSING, APP_SHAPE]) {
+      NO_LINK, APP_MISSING, APP_SHAPE, KIND_CHANGE]) {
       expect(source, words).toContain(`"${words}"`);
     }
     expect(source).toContain('$"Not updating since {');
@@ -76,6 +77,28 @@ describe('fixture bank feed links', () => {
     const seen = await member.listAccounts();
     expect(seen.find((a) => a.id === 'card')).toMatchObject({ bankFeed: null, bankFeedStopped: true });
     expect(seen.find((a) => a.id === 'everyday')).toMatchObject({ bankFeed: null, bankFeedStopped: false });
+  });
+
+  it('names the bank account from the link, never its id, and gives the top-up address only while credits ran out', async () => {
+    const everyday = (await home().listAccounts()).find((a) => a.id === 'everyday');
+    expect(everyday?.bankFeed).toMatchObject({ institution: 'Example Bank', name: 'Everyday', maskedNumber: '••1234', topUpUrl: null });
+    expect(JSON.stringify(everyday)).not.toContain('ba-1234');
+    const out = (await home({ bankFeedLinks: { everydayConnection: 'creditsOut' } }).listAccounts()).find((a) => a.id === 'everyday');
+    expect(out?.bankFeed?.topUpUrl).toBe('https://app.openfeed.au/');
+  });
+
+  it('answers Sync now with the link view whether or not a pull ran: unchanged when openfeed is down or the connection stopped', async () => {
+    const before = (await home().listAccounts()).find((a) => a.id === 'everyday')?.bankFeed?.lastSyncAt;
+    const down = await home({ bankFeedLinks: { openfeedDown: true } }).syncBank('everyday');
+    expect(down).toMatchObject({ state: 'working', stopped: false, lastSyncAt: before });
+    const stopped = await home({ bankFeedLinks: { everydayConnection: 'reconnectNeeded' } }).syncBank('everyday');
+    expect(stopped).toMatchObject({ state: 'reconnectNeeded', stopped: true, lastSyncAt: before });
+    const stops = await home({ bankFeedLinks: { syncStops: 'sharingStopped' } }).syncBank('everyday');
+    expect(stops).toMatchObject({ state: 'sharingStopped', words: SHARING_STOPPED, stopped: true, lastSyncAt: before });
+  });
+
+  it('refuses a change of kind on a linked account, as the server does', async () => {
+    await expect(home().updateAccount('everyday', { group: 'credit' })).rejects.toMatchObject(problem(400, 'bank_feed_account_kind', KIND_CHANGE));
   });
 
   it('seeds each state, with the server’s words and a not-updating time from the link’s last pull', async () => {

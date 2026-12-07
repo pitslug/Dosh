@@ -9,9 +9,13 @@ public sealed record BankFeedFigures(long? CurrentCents, long? AvailableCents, l
 /// The link view (docs/SPEC.md 4.18, after the endpoints table): Sync now's answer, and each account's <c>bankFeed</c> on
 /// the account list for admins. <see cref="State"/> is the connection's shown state when it is not working, otherwise the
 /// link's; <see cref="Words"/> that state's words; <see cref="Stopped"/> true when either is not working;
-/// <see cref="LastSyncAt"/> the last successful pull (null before one). It never carries a bank account id, a grant id or a token.
+/// <see cref="LastSyncAt"/> the last successful pull (null before one). <see cref="Institution"/>, <see cref="Name"/> and
+/// <see cref="MaskedNumber"/> name the bank account as the stored link holds it, so the account dialog can show it;
+/// <see cref="TopUpUrl"/> is where to top up openfeed credits (<see cref="BankFeedOptions.TopUpText"/>), only while the
+/// state is <c>creditsOut</c>. It never carries a bank account id, a grant id or a token.
 /// </summary>
-public sealed record BankFeedLinkView(string State, string Words, bool Stopped, DateTimeOffset? LastSyncAt, BankFeedFigures Bank)
+public sealed record BankFeedLinkView(string State, string Words, bool Stopped, DateTimeOffset? LastSyncAt, string? Institution, string Name,
+    string? MaskedNumber, string? TopUpUrl, BankFeedFigures Bank)
 {
     /// <summary>
     /// The view of <paramref name="link"/> on <paramref name="connection"/>. A connection made with other keys or another
@@ -19,14 +23,15 @@ public sealed record BankFeedLinkView(string State, string Words, bool Stopped, 
     /// "Not updating since" is the link's own last successful pull (before one, when it was linked), shown in
     /// <paramref name="zone"/>.
     /// </summary>
-    internal static BankFeedLinkView For(BankLink link, BankConnection connection, BankFeedSetup setup, TimeZoneInfo zone)
+    internal static BankFeedLinkView For(BankLink link, BankConnection connection, BankFeedSetup setup, TimeZoneInfo zone, BankFeedOptions options)
     {
         var shown = BankFeedConnections.Shown(connection, setup);
         var stopped = shown != BankConnectionState.Working || link.State != BankLinkState.Working;
         var (state, words) = shown != BankConnectionState.Working
             ? (Word(shown.ToString()), BankFeedConnections.Words(shown))
             : (Word(link.State.ToString()), BankFeedConnections.Words(link.State, link.LastPullAt ?? link.LinkedAt, zone));
-        return new BankFeedLinkView(state, words, stopped, link.LastPullAt,
+        return new BankFeedLinkView(state, words, stopped, link.LastPullAt, link.Institution, link.BankAccountName, link.MaskedNumber,
+            shown == BankConnectionState.CreditsOut ? options.TopUpText : null,
             new BankFeedFigures(link.BankCurrentCents, link.BankAvailableCents, link.BankLimitCents, link.BalanceUnavailable));
     }
 

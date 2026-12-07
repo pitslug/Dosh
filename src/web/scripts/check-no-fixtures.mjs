@@ -45,7 +45,9 @@ const MARKERS = ['has been reconciled again since, so this cannot be','Harvest L
   'Only an open account can take a bank feed.', 'This account already has a bank feed.', 'already feeds an account in this budget.',
   'or create the account without a bank feed.', 'The start date cannot be after today.', 'Choose it again from the list, or connect the bank again.',
   'Only an admin can manage bank feeds.', 'leave openingCents out.', 'Set up the bank feed in Settings first.', 'Return to a page of this budget.',
-  'This bank feed is already being updated.', 'That account has no bank feed.', 'Copy both from openfeed', 'Send both the client ID and the App ID.'];
+  'This bank feed is already being updated.', 'That account has no bank feed.', 'Copy both from openfeed', 'Send both the client ID and the App ID.',
+  // The top-up address comes from the server's link view; the server's kind-change refusal.
+  'app.openfeed.au', 'Stop the feed before changing its kind.'];
 const dist = new URL('../dist/', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
 
 function files(dir) {
