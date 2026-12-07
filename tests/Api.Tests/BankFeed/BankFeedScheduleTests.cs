@@ -63,6 +63,49 @@ public class BankFeedScheduleTests
     }
 
     [Fact]
+    public async Task A_run_never_waits_for_the_synchronisation_context_the_schedule_was_started_on()
+    {
+        // On Postgres a test host's start blocks xUnit's few threads while it copies the template database, so a run whose
+        // continuations go back to the starting thread's context can wait minutes (CI, 8 December 2026). A context that
+        // never runs what is posted to it makes that wait permanent, on sqlite too.
+        await using var app = BankFeedApp.Start();
+        var account = await PullKit.AccountAsync(app);
+        var connection = await PullKit.SeedConnectionAsync(app);
+        await PullKit.LinkAsync(app, connection, account, "acct-context");
+        app.Openfeed.TransactionPages.Add([StubOpenfeed.Transaction("tx-1")]);
+        var clock = new TimerClock(DateTimeOffset.UtcNow);
+        var schedule = ActivatorUtilities.CreateInstance<BankFeedSchedule>(app.Factory.Services, (TimeProvider)clock);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+
+        var original = SynchronizationContext.Current;
+        Task started;
+        SynchronizationContext.SetSynchronizationContext(new NeverRunsContext());
+        try
+        {
+            started = schedule.StartAsync(CancellationToken.None);
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(original);
+        }
+        try
+        {
+            await started;
+            // Moved from another context, so anything the schedule left to resume on the dead one is posted there, not
+            // run inline by this thread.
+            clock.Advance(BankFeedSchedule.FirstRunAfter);
+            await schedule.WaitForRunAsync(timeout.Token);
+            Assert.Single(await PullKit.RowsAsync(app, account));
+        }
+        finally
+        {
+            // A run stuck on the dead context never ends, so the stop gives up after a while rather than hang the suite.
+            using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await schedule.StopAsync(stop.Token);
+        }
+    }
+
+    [Fact]
     public async Task A_failing_connection_is_logged_by_type_name_and_never_stops_the_others()
     {
         await using var app = BankFeedApp.Start();
@@ -95,6 +138,12 @@ public class BankFeedScheduleTests
         Assert.Contains(bad.ToString(), app.Logs.All);
         Assert.DoesNotContain("secret-looking", app.Logs.All);
     }
+}
+
+/// <summary>A synchronisation context that drops everything posted to it: work that returns to it never runs.</summary>
+internal sealed class NeverRunsContext : SynchronizationContext
+{
+    public override void Post(SendOrPostCallback d, object? state) { }
 }
 
 /// <summary>A clock that moves only when told, and fires the timers it made (one-shot or periodic) when their time comes.</summary>

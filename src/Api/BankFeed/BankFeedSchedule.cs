@@ -23,9 +23,18 @@ public sealed class BankFeedSchedule(IServiceScopeFactory scopes, TimeProvider t
     /// <summary>For tests: completes once per finished run, after the wait for the next one has begun.</summary>
     internal Task WaitForRunAsync(CancellationToken ct) => _ran.WaitAsync(ct);
 
-    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    protected override Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        var wait = Task.Delay(FirstRunAfter, time, stoppingToken);
+        // The first wait starts here, before start-up returns, so it counts from start-up. The loop runs on the thread
+        // pool, never on the starting thread's synchronisation context: work posted back to a busy one can wait for minutes
+        // (the test host's on Postgres, 8 December 2026).
+        var first = Task.Delay(FirstRunAfter, time, stoppingToken);
+        return Task.Run(() => LoopAsync(first, stoppingToken), CancellationToken.None);
+    }
+
+    private async Task LoopAsync(Task first, CancellationToken stoppingToken)
+    {
+        var wait = first;
         while (true)
         {
             try
