@@ -75,7 +75,7 @@ const LINKED_BANK_ACCOUNTS = [
 const bankLabel = b => `${b.institution} · ${b.name} · ${b.maskedNumber}`;
 /* Words for a refused connect, shown in the Bank feed box on return (?bankFeedError=<code>). Only these codes get words. */
 const BANK_FEED_ERRORS = {
-  declined: 'The bank was not connected: the sharing was not agreed at openfeed. Nothing was changed.',
+  declined: 'The bank was not connected, so nothing was changed. Choose Connect a bank… to try again.',
   state_invalid: 'That connection attempt had expired or was already used. Choose Connect a bank… to start again.',
   issuer_mismatch: 'The answer did not come from openfeed, so it was ignored. Choose Connect a bank… to start again.',
   exchange_failed: 'openfeed did not finish the connection. Try again in a few minutes.',

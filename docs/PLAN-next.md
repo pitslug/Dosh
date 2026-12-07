@@ -305,6 +305,10 @@ synced" and one action. SPEC 4.18 "Web client" is the record.
     `{ state, words, stopped, lastSyncAt, bank: { currentCents, availableCents, limitCents, unavailable } }`. Members get
     `bankFeed: null`. Every account on the list carries `bankFeedStopped` for everyone, for the side panel's dot.
 
+- From package B's review (7 December 2026): the link write raises its connection's `Revision` (through `SetState` or a
+  hold), so a Remove racing a new link answers 409 `bank_feed_busy`, never a foreign-key 500; and listing a connection's
+  bank accounts fills `BankConnection.Institutions` (B leaves it empty), so the connections list names its banks.
+
 - [ ] **Write failing tests first.** Link a new account: one save holds the account, link, rows and starting balance; the
   account's balance equals the stub's current balance; the starting balance is dated the day before the start date. Link an
   existing account with rows: no starting balance. Relink after unlink: no second starting balance. A loan or tracking
