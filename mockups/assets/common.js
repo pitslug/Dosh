@@ -39,7 +39,7 @@ const FEED_WORDS = {
   notUpdating: `Not updating since ${FEED_TROUBLE_SINCE}.`,
   noLongerShared: 'This account is no longer shared.',
 };
-const FEED_PAUSED = 'Bank feed paused. An admin can fix this.';
+const FEED_PAUSED = 'An admin can fix this.';
 const FEED_STOPPED_TEXT = 'Bank feed stopped';
 const GROUP_FEED = 'Holds an account whose bank feed stopped';
 /* Everyday's feed state: one of FEED_STATES, 'busy' (working, and Sync now answers bank_feed_busy) or 'none' (not fed). */
