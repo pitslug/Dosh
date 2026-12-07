@@ -78,6 +78,9 @@ public sealed class BankConnection : IBudgetOwned
 
 public sealed class BankConnectionConfiguration : IEntityTypeConfiguration<BankConnection>
 {
+    /// <summary>The one-grant-per-budget index, named so a clash on it can be told from any other.</summary>
+    public const string GrantIndex = "IX_BankConnections_BudgetId_GrantId";
+
     public void Configure(EntityTypeBuilder<BankConnection> builder)
     {
         builder.ToTable("BankConnections");
@@ -92,7 +95,7 @@ public sealed class BankConnectionConfiguration : IEntityTypeConfiguration<BankC
         builder.Property(c => c.ConsentReturnTo).HasMaxLength(BankFeedReturn.MaxLength);
         builder.Property(c => c.Revision).IsConcurrencyToken();
         // A grant is one connection per budget; a null grant (awaiting consent) is never equal to another on either database.
-        builder.HasIndex(c => new { c.BudgetId, c.GrantId }, "IX_BankConnections_BudgetId_GrantId").IsUnique();
+        builder.HasIndex(c => new { c.BudgetId, c.GrantId }, GrantIndex).IsUnique();
         builder.HasIndex(c => c.ConsentHandle).IsUnique();
     }
 }

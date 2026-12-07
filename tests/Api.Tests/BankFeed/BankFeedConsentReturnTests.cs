@@ -51,7 +51,8 @@ public class BankFeedConsentReturnTests
         Assert.Null(connection.ConsentHandle);
         Assert.Null(connection.ConsentReturnTo);
         Assert.True(connection.Revision > waiting.Revision);
-        Assert.Equal(StubOpenfeed.RefreshToken, app.Service<BankFeedTokens>().Unprotect(connection.RefreshTokenProtected));
+        // The refresh rotated the token: the new one is kept, the old one is gone.
+        Assert.Equal(StubOpenfeed.RotatedRefreshToken, app.Service<BankFeedTokens>().Unprotect(connection.RefreshTokenProtected));
         // The handle is spent.
         AssertRedirect(await app.ConsentReturnAsync(admin, handle, $"grantId={StubOpenfeed.GrantId}&consented=true"), AccountsPage + "?bankFeedError=declined");
         app.AssertNoSecretsShown();
@@ -160,5 +161,40 @@ public class BankFeedConsentReturnTests
         var left = Assert.Single(await app.AllConnectionsAsync());
         Assert.Equal(other, left.BudgetId);
         AssertRedirect(await app.ConsentReturnAsync(admin, stale, $"grantId={StubOpenfeed.GrantId}&consented=true"), AccountsPage + "?bankFeedError=declined");
+    }
+
+    [Fact]
+    public async Task Consent_returning_after_an_hour_is_declined_and_the_waiting_connection_removed_without_a_connect_first()
+    {
+        var clock = new ManualClock();
+        await using var app = BankFeedApp.Start(clock: clock);
+        await app.SetUpConnectAsync();
+        var admin = await app.AdminAsync();
+        var handle = await AwaitConsentAsync(app, admin);
+        var asked = app.Openfeed.To(TokenPath).Count();
+
+        clock.Now += BankFeedConnectEndpoints.ConsentWait;
+        AssertRedirect(await app.ConsentReturnAsync(admin, handle, $"grantId={StubOpenfeed.GrantId}&consented=true"), ReturnTo + "?bankFeedError=declined");
+
+        Assert.Empty(await app.AllConnectionsAsync());
+        Assert.Equal(asked, app.Openfeed.To(TokenPath).Count());
+    }
+
+    [Fact]
+    public async Task No_log_line_at_any_level_carries_a_consent_handle()
+    {
+        await using var app = BankFeedApp.Start(settings: ("LOG_LEVEL", "trace"));
+        await app.SetUpConnectAsync();
+        var admin = await app.AdminAsync();
+        var handle = await AwaitConsentAsync(app, admin);
+        var stored = Assert.Single(await app.AllConnectionsAsync()).ConsentHandle!;
+        Assert.Equal(stored, handle);
+
+        AssertRedirect(await app.ConsentReturnAsync(admin, handle, "consented=false&reason=user_cancelled"), ReturnTo + "?bankFeedError=declined");
+        AssertRedirect(await app.ConsentReturnAsync(admin, handle, "consented=false"), AccountsPage + "?bankFeedError=declined");
+
+        Assert.Contains("/bank-feed/consent-return/***", app.Logs.All);
+        Assert.DoesNotContain(handle, app.Logs.All);
+        app.AssertNoSecretsShown();
     }
 }

@@ -40,6 +40,7 @@ internal sealed class BankFeedApp : IAsyncDisposable
         _dataDir = dataDir;
         _webRoot = webRoot;
         Host.Interceptors.Add(Queries);
+        Host.Interceptors.Add(BeforeSave);
         Factory = host.WithWebHostBuilder(b => b.ConfigureServices(s =>
         {
             s.AddSingleton<ILoggerProvider>(Logs);
@@ -56,6 +57,9 @@ internal sealed class BankFeedApp : IAsyncDisposable
     public LogCapture Logs { get; } = new();
     public UnprotectCounter Unprotects { get; } = new();
     public QueryCounter Queries { get; } = new();
+
+    /// <summary>Runs another request once, inside the first save that matches, for races interleaved by hand.</summary>
+    public OnceBeforeSave BeforeSave { get; } = new();
 
     /// <summary>openfeed, as the app sees it: every request to it lands here.</summary>
     public StubOpenfeed Openfeed { get; } = new();
@@ -260,7 +264,7 @@ internal sealed class BankFeedApp : IAsyncDisposable
     public void AssertNoSecretsShown()
     {
         var addresses = string.Join(" ", Openfeed.Requests.Select(r => r.Uri.ToString()));
-        foreach (var secret in new[] { StubOpenfeed.RefreshToken, StubOpenfeed.AccessToken, AuthCode })
+        foreach (var secret in new[] { StubOpenfeed.RefreshToken, StubOpenfeed.RotatedRefreshToken, StubOpenfeed.AccessToken, AuthCode })
         {
             foreach (var answer in Answers) Assert.DoesNotContain(secret, answer);
             Assert.DoesNotContain(secret, Logs.All);
@@ -360,6 +364,40 @@ internal sealed class CountingProtector(IDataProtector inner, UnprotectCounter c
         if (counter.Fail) throw new CryptographicException("Synthetic key ring failure.");
         return inner.Unprotect(protectedData);
     }
+}
+
+/// <summary>
+/// Once armed, runs its action inside the first save its test matches, before that save writes anything: the other request
+/// of a race interleaved by hand (AGENTS: never by timing). It disarms before the action, so the other request's own saves pass.
+/// </summary>
+internal sealed class OnceBeforeSave : SaveChangesInterceptor
+{
+    private Func<DbContext, bool>? _when;
+    private Func<Task>? _action;
+    private int _armed;
+
+    public bool Ran { get; private set; }
+
+    public void Arm(Func<DbContext, bool> when, Func<Task> action)
+    {
+        _when = when;
+        _action = action;
+        Interlocked.Exchange(ref _armed, 1);
+    }
+
+    public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData, InterceptionResult<int> result,
+        CancellationToken cancellationToken = default)
+    {
+        if (Volatile.Read(ref _armed) == 1 && eventData.Context is { } db && _when!(db) && Interlocked.Exchange(ref _armed, 0) == 1)
+        {
+            await _action!();
+            Ran = true;
+        }
+        return result;
+    }
+
+    /// <summary>A save that deletes a connect attempt.</summary>
+    public static bool DeletesAStart(DbContext db) => db.ChangeTracker.Entries<BankFeedStart>().Any(e => e.State == EntityState.Deleted);
 }
 
 /// <summary>Counts database commands while switched on.</summary>

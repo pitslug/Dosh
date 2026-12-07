@@ -27,10 +27,13 @@ public class BankFeedConnectionsTests
     {
         Assert.Equal("Working.", BankFeedConnections.Words(BankLinkState.Working, null));
         Assert.Equal("This account is no longer shared.", BankFeedConnections.Words(BankLinkState.NoLongerShared, null));
-        var since = new DateTimeOffset(2026, 12, 7, 3, 4, 0, TimeSpan.Zero);
-        var local = TimeZoneInfo.ConvertTime(since, TimeZoneInfo.Local);
-        Assert.Equal($"Not updating since {BankFeedConnections.When(local)}.", BankFeedConnections.Words(BankLinkState.NotUpdating, since));
-        Assert.StartsWith("Not updating since ", BankFeedConnections.Words(BankLinkState.NotUpdating, since));
+        var plusTen = TimeZoneInfo.CreateCustomTimeZone("Invented +10", TimeSpan.FromHours(10), "Invented +10", "Invented +10");
+        Assert.Equal("Not updating since 7 December 2026, 2:04 pm.",
+            BankFeedConnections.Words(BankLinkState.NotUpdating, new DateTimeOffset(2026, 12, 7, 4, 4, 0, TimeSpan.Zero), plusTen));
+        Assert.Equal("Not updating since 8 December 2026, 9:30 am.",
+            BankFeedConnections.Words(BankLinkState.NotUpdating, new DateTimeOffset(2026, 12, 7, 23, 30, 0, TimeSpan.Zero), plusTen));
+        Assert.Equal("Not updating since 7 December 2026, 12:05 am.",
+            BankFeedConnections.Words(BankLinkState.NotUpdating, new DateTimeOffset(2026, 12, 6, 14, 5, 0, TimeSpan.Zero), plusTen));
     }
 
     private static async Task<(Guid Connection, Guid Account)> SeedLinkedAsync(BankFeedApp app, HttpClient admin, BankConnectionState state, string grant)
@@ -160,7 +163,7 @@ public class BankFeedConnectionsTests
 
         // With a grant at once.
         await app.CallbackAsync(admin, await app.StartAsync(admin));
-        // Through consent, with a rotated refresh token on the confirming refresh.
+        // Through consent; the confirming refresh answers a rotated refresh token (StubOpenfeed.RotateOnRefresh), which is searched for too.
         app.Openfeed.TokenHasGrant = false;
         var waiting = await app.CallbackAsync(admin, await app.StartAsync(admin));
         app.Openfeed.TokenHasGrant = true;

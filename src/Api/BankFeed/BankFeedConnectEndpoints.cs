@@ -78,8 +78,11 @@ internal sealed class BankFeedSetup : IDisposable
 /// Connecting a bank (docs/SPEC.md 4.18): Connect pushes the authorisation request and keeps a one-time attempt
 /// (<see cref="BankFeedStart"/>); the callback checks the state and the issuer and exchanges the code; the consent return
 /// confirms a grant openfeed gave after the exchange. The two browser routes check admin themselves and answer every refusal
-/// with a redirect carrying a fixed code, never by throwing. Each write is one save. No token, the code, the state or a
-/// handle is ever logged, returned or put in an address other than openfeed's own.
+/// with a redirect carrying a fixed code, never by throwing. Each write is one save, except the callback (a named exception):
+/// it claims the state in a save of its own before the code is sent, so a second load of the same address never sends the
+/// code twice, then saves the connection. No token is ever logged, returned or put in an address. The code and the state
+/// arrive in the callback's query and the consent handle in the consent-return path, the addresses openfeed redirects to;
+/// the request log writes no query string and masks the handle (<see cref="Logging.RequestLog.MaskedSegments"/>).
 /// </summary>
 public static class BankFeedConnectEndpoints
 {
@@ -87,11 +90,13 @@ public static class BankFeedConnectEndpoints
     public const string ReturnInvalidCode = "bank_feed_return_invalid";
     public const string UnreachableCode = "bank_feed_unreachable";
     public const string BusyCode = "bank_feed_busy";
+    public const string NeedsHttpsCode = "bank_feed_needs_https";
 
     public const string NotSetUpText = "Set up the bank feed in Settings first.";
     public const string ReturnInvalidText = "Return to a page of this budget.";
     public const string UnreachableText = "openfeed did not answer. Try again in a few minutes.";
     public const string BusyText = "This bank feed is already being updated.";
+    public const string NeedsHttpsText = "Connecting a bank needs the app to be reached over https.";
 
     /// <summary>The codes a refused browser route returns with, as <c>?bankFeedError=</c>.</summary>
     public const string StateInvalid = "state_invalid";
@@ -129,6 +134,8 @@ public static class BankFeedConnectEndpoints
         var budgetId = current.Required;
         var by = AuthPrincipal.UserId(http.User);
         var logger = AppEvents.Logger(http, AppEvents.BankFeedCategory);
+        // As single sign-on judges it: plain HTTP (after forwarded headers) is refused unless the host is loopback.
+        if (OidcSetup.NeedsHttps(http.Request)) return Refuse(logger, by, StatusCodes.Status409Conflict, NeedsHttpsText, NeedsHttpsCode);
         using var setup = await BankFeedSetup.ReadAsync(db, keys, ct);
         if (!setup.Ready) return Refuse(logger, by, StatusCodes.Status409Conflict, NotSetUpText, NotSetUpCode);
         if (!BankFeedReturn.IsInBudget(body.ReturnTo, budgetId)) return Refuse(logger, by, StatusCodes.Status400BadRequest, ReturnInvalidText, ReturnInvalidCode);
@@ -140,13 +147,24 @@ public static class BankFeedConnectEndpoints
         var pushed = await client.PushAsync(setup.Signing!, setup.ClientId, CallbackUri(http, budgetId), challenge, start.Id, start.Nonce, ct);
         if (pushed.Value is not { } address) return Refuse(logger, by, StatusCodes.Status502BadGateway, UnreachableText, UnreachableCode);
 
-        // Housekeeping in the same save: attempts past their life, and connections left waiting for consent an hour.
-        // Compared in memory (sqlite cannot compare DateTimeOffset in SQL); a budget holds few of either.
+        // Housekeeping in the same save, best effort: attempts past their life, and connections left waiting for consent an
+        // hour. Compared in memory (sqlite cannot compare DateTimeOffset in SQL); a budget holds few of either. If another
+        // request removed or changed one meanwhile (a callback claiming an expired state, a pull), the attempt is saved alone
+        // and the rest waits for the next connect. No transaction is open around either save.
         db.RemoveRange((await db.Set<BankFeedStart>().ToListAsync(ct)).Where(s => s.ExpiredAt(now)));
         db.RemoveRange((await db.Set<BankConnection>().Where(c => c.State == BankConnectionState.AwaitingConsent).ToListAsync(ct))
             .Where(c => now - c.StateSince >= ConsentWait));
         db.Add(start);
-        await db.SaveChangesAsync(ct);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException e)
+        {
+            AppEvents.BankFeedSaveLost(logger, e.GetType().Name);
+            foreach (var removal in db.ChangeTracker.Entries().Where(entry => entry.State == EntityState.Deleted).ToList()) removal.State = EntityState.Detached;
+            await db.SaveChangesAsync(ct);
+        }
         AppEvents.BankFeedConnectStarted(logger, by);
         return Results.Ok(new ConnectAnswer(address.AbsoluteUri));
     }
@@ -168,17 +186,21 @@ public static class BankFeedConnectEndpoints
         var start = state is null || state.Length > 64 ? null : await db.Set<BankFeedStart>().SingleOrDefaultAsync(s => s.Id == state, ct);
         if (start is null || by is null || start.UserId != by) return Back(http, logger, by, accounts, StateInvalid);
 
-        // From here the state is used, whatever follows: it is removed in this request's one save.
+        // Claim the state in a save of its own, before anything is sent: whatever follows, it is used. A request that loses
+        // this save to another load of the same address answers state_invalid and sends nothing. After the claim the start
+        // row stays gone, whatever fails: the person starts again.
         var now = Now(time);
         db.Remove(start);
-        if (start.ExpiredAt(now)) return await SaveThenBackAsync(start.ReturnTo, StateInvalid);
-        if (!IsIssuer(One(query, "iss"), options)) return await SaveThenBackAsync(start.ReturnTo, IssuerMismatch);
-        if (One(query, "code") is not { } code) return await SaveThenBackAsync(start.ReturnTo, query.ContainsKey("error") ? Declined : ExchangeFailed);
+        if (await SaveAsync(db, logger, StateInvalid, ct) is { } claimed) return Back(http, logger, by, accounts, claimed);
+        var back = start.ReturnTo;
+        if (start.ExpiredAt(now)) return Back(http, logger, by, back, StateInvalid);
+        if (!IsIssuer(One(query, "iss"), options)) return Back(http, logger, by, back, IssuerMismatch);
+        if (One(query, "code") is not { } code) return Back(http, logger, by, back, query.ContainsKey("error") ? Declined : ExchangeFailed);
 
         using var setup = await BankFeedSetup.ReadAsync(db, keys, ct);
-        if (!setup.Ready) return await SaveThenBackAsync(start.ReturnTo, ExchangeFailed);
+        if (!setup.Ready) return Back(http, logger, by, back, ExchangeFailed);
         var exchanged = await client.ExchangeAsync(setup.Signing!, setup.ClientId, code, start.CodeVerifier, CallbackUri(http, budgetId), ct);
-        if (exchanged.Value is not { RefreshToken: { } refreshToken } token) return await SaveThenBackAsync(start.ReturnTo, ExchangeFailed);
+        if (exchanged.Value is not { RefreshToken: { } refreshToken } token) return Back(http, logger, by, back, ExchangeFailed);
 
         if (token.GrantId is null)
         {
@@ -190,24 +212,18 @@ public static class BankFeedConnectEndpoints
                 CreatedByUserId = by.Value, CreatedAt = now,
             };
             db.Add(waiting);
-            if (await SaveAsync(db, ct) is { } failed) return Back(http, logger, by, accounts, failed);
+            if (await SaveAsync(db, logger, ExchangeFailed, ct) is { } failed) return Back(http, logger, by, back, failed);
             AppEvents.BankFeedConsentAwaited(logger, waiting.Id, by);
             var consentReturn = $"{Origin(http)}/api/budgets/{budgetId}/bank-feed/consent-return/{waiting.ConsentHandle}";
             return Results.Redirect(options.Consent.AbsoluteUri + "?appId=" + Uri.EscapeDataString(setup.AppId)
                 + "&redirectUri=" + Uri.EscapeDataString(consentReturn));
         }
 
-        if (!BankFeedIds.IsGrantId(token.GrantId)) return await SaveThenBackAsync(start.ReturnTo, ExchangeFailed);
+        if (!BankFeedIds.IsGrantId(token.GrantId)) return Back(http, logger, by, back, ExchangeFailed);
         var connection = await KeepWorkingAsync(db, tokens, setup, token.GrantId, refreshToken, by.Value, now, except: null, ct);
-        if (await SaveAsync(db, ct) is { } clash) return Back(http, logger, by, accounts, clash);
+        if (await SaveAsync(db, logger, ExchangeFailed, ct) is { } clash) return Back(http, logger, by, back, clash);
         AppEvents.BankFeedConnected(logger, connection.Id, by);
-        return Results.Redirect(http.Request.PathBase + BankFeedReturn.With(start.ReturnTo, "bankFeed=connected"));
-
-        async Task<IResult> SaveThenBackAsync(string target, string refusal)
-        {
-            if (await SaveAsync(db, ct) is { } failed) return Back(http, logger, by, accounts, failed);
-            return Back(http, logger, by, target, refusal);
-        }
+        return Results.Redirect(http.Request.PathBase + BankFeedReturn.With(back, "bankFeed=connected"));
     }
 
     // ---------- Consent return ----------
@@ -238,15 +254,16 @@ public static class BankFeedConnectEndpoints
         if (refreshed.Value is not { GrantId: { } confirmed } token || !string.Equals(confirmed, grantId, StringComparison.OrdinalIgnoreCase))
             return await DeclineAsync();
 
+        // A refresh that rotated the refresh token gives the new one, which is the one kept.
         var connection = await KeepWorkingAsync(db, tokens, setup, grantId, token.RefreshToken ?? stored, by.Value, now, except: waiting, ct);
-        if (await SaveAsync(db, ct) is { } clash) return Back(http, logger, by, accounts, clash);
+        if (await SaveAsync(db, logger, Declined, ct) is { } clash) return Back(http, logger, by, back, clash);
         AppEvents.BankFeedConnected(logger, connection.Id, by);
         return Results.Redirect(http.Request.PathBase + BankFeedReturn.With(back, "bankFeed=connected"));
 
         async Task<IResult> DeclineAsync()
         {
             db.Remove(waiting);
-            if (await SaveAsync(db, ct) is { } failed) return Back(http, logger, by, accounts, failed);
+            if (await SaveAsync(db, logger, Declined, ct) is { } failed) return Back(http, logger, by, back, failed);
             return Back(http, logger, by, back, Declined);
         }
     }
@@ -282,24 +299,44 @@ public static class BankFeedConnectEndpoints
         return connection;
     }
 
-    /// <summary>The one save of a browser route; a lost race is a refusal code, never a throw.</summary>
-    private static async Task<string?> SaveAsync(AppDbContext db, CancellationToken ct)
+    /// <summary>
+    /// A save of a browser route; a lost race is a refusal code, never a throw. A row changed or removed meanwhile (the state
+    /// claimed by another load, a connection removed or written by another request) gives <paramref name="lost"/>; another
+    /// request saving the same grant first gives <c>exchange_failed</c>. Either is logged by the exception's type name only.
+    /// Any other failure is not a race and is thrown.
+    /// </summary>
+    private static async Task<string?> SaveAsync(AppDbContext db, ILogger logger, string lost, CancellationToken ct)
     {
         try
         {
             await db.SaveChangesAsync(ct);
             return null;
         }
-        catch (DbUpdateConcurrencyException)
+        catch (DbUpdateConcurrencyException e)
         {
-            // The state or the handle was used, or the connection changed, by another request in the meantime.
-            return StateInvalid;
+            AppEvents.BankFeedSaveLost(logger, e.GetType().Name);
+            return lost;
         }
-        catch (DbUpdateException)
+        catch (DbUpdateException e) when (IsGrantClash(e))
         {
-            // Another request saved the same grant first.
+            AppEvents.BankFeedSaveLost(logger, e.GetType().Name);
             return ExchangeFailed;
         }
+    }
+
+    /// <summary>
+    /// True when the one-grant-per-budget index refused the save. Postgres names the index (SQLSTATE 23505); sqlite names the
+    /// columns in its message. The whole chain of inner exceptions is searched.
+    /// </summary>
+    private static bool IsGrantClash(Exception? e)
+    {
+        for (; e is not null; e = e.InnerException)
+        {
+            if (e is Npgsql.PostgresException { SqlState: "23505", ConstraintName: BankConnectionConfiguration.GrantIndex }) return true;
+            if (e is Microsoft.Data.Sqlite.SqliteException { SqliteExtendedErrorCode: 2067 } sqlite
+                && sqlite.Message.Contains("BankConnections.BudgetId, BankConnections.GrantId", StringComparison.Ordinal)) return true;
+        }
+        return false;
     }
 
     // ---------- helpers ----------

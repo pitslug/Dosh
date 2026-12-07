@@ -31,6 +31,9 @@ public sealed class StubOpenfeed : HttpMessageHandler
     public const string AccessToken = "invented-access-token-a1b2c3";
     public const string RefreshToken = "invented-refresh-token-d4e5f6";
 
+    /// <summary>The refresh token a refresh answers with while <see cref="RotateOnRefresh"/> is set: a rotated one.</summary>
+    public const string RotatedRefreshToken = "invented-refresh-token-r7s8t9";
+
     /// <summary>A marker in every body the stub answers, so a test can show no body reached the log.</summary>
     public const string BodyMarker = "invented-provider-body-91ab";
 
@@ -43,6 +46,9 @@ public sealed class StubOpenfeed : HttpMessageHandler
 
     /// <summary>Whether a token answer carries <c>authorization_details[0].grant_id</c>.</summary>
     public bool TokenHasGrant { get; set; } = true;
+
+    /// <summary>Whether a <c>grant_type=refresh_token</c> answer carries <see cref="RotatedRefreshToken"/> rather than <see cref="RefreshToken"/>.</summary>
+    public bool RotateOnRefresh { get; set; } = true;
 
     /// <summary>Thrown for every request while set, as a connection failure would be.</summary>
     public Exception? Throw { get; set; }
@@ -125,7 +131,7 @@ public sealed class StubOpenfeed : HttpMessageHandler
             {
                 ["access_token"] = AccessToken,
                 ["token_type"] = "DPoP",
-                ["refresh_token"] = RefreshToken,
+                ["refresh_token"] = RotateOnRefresh && form.GetValueOrDefault("grant_type") == "refresh_token" ? RotatedRefreshToken : RefreshToken,
                 ["expires_in"] = 3600,
             };
             if (TokenHasGrant) token["authorization_details"] = new JsonArray(new JsonObject { ["type"] = "openfeed", ["grant_id"] = GrantId });

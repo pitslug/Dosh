@@ -39,11 +39,14 @@ public static class BankFeedConnections
     };
 
     /// <summary>A link state's words; <paramref name="since"/> is when trouble began, shown in the server's time zone.</summary>
-    public static string Words(BankLinkState state, DateTimeOffset? since) => state switch
+    public static string Words(BankLinkState state, DateTimeOffset? since) => Words(state, since, TimeZoneInfo.Local);
+
+    /// <summary>A link state's words, with <paramref name="since"/> shown in <paramref name="zone"/>.</summary>
+    public static string Words(BankLinkState state, DateTimeOffset? since, TimeZoneInfo zone) => state switch
     {
         BankLinkState.Working => WorkingWords,
         BankLinkState.NoLongerShared => NoLongerSharedWords,
-        BankLinkState.NotUpdating => since is { } at ? $"Not updating since {When(TimeZoneInfo.ConvertTime(at, TimeZoneInfo.Local))}." : "Not updating.",
+        BankLinkState.NotUpdating => since is { } at ? $"Not updating since {When(TimeZoneInfo.ConvertTime(at, zone))}." : "Not updating.",
         _ => NoLongerSharedWords,
     };
 

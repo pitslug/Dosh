@@ -129,4 +129,24 @@ public class BankFeedConnectTests
         Assert.Equal(await BudgetKit.RefusalAsync(unknown), await BudgetKit.RefusalAsync(foreign));
         Assert.Empty(app.Openfeed.Requests);
     }
+
+    [Fact]
+    public async Task Connecting_over_plain_http_is_refused_unless_the_host_is_loopback()
+    {
+        await using var app = BankFeedApp.Start();
+        await app.SetUpConnectAsync();
+        await app.AdminAsync();
+        var adminId = app.AdminId;
+
+        var plain = await app.ConnectAsync(TestHost.As(app.Client("http://budget.example.net"), adminId), $"/b/{Budget}/accounts");
+        Assert.Equal(HttpStatusCode.Conflict, plain.StatusCode);
+        Assert.Equal(BankFeedConnectEndpoints.NeedsHttpsCode, await BankFeedApp.Code(plain));
+        Assert.Equal("Connecting a bank needs the app to be reached over https.", await BankFeedApp.Detail(plain));
+        Assert.Empty(app.Openfeed.Requests);
+        Assert.Empty(await app.AllStartsAsync());
+
+        foreach (var loopback in new[] { "http://localhost", "http://127.0.0.1:8080", "http://[::1]" })
+            await BankFeedApp.Json(await app.ConnectAsync(TestHost.As(app.Client(loopback), adminId), $"/b/{Budget}/accounts"));
+        Assert.Equal(3, (await app.AllStartsAsync()).Count);
+    }
 }
