@@ -32,16 +32,20 @@ public sealed class BankFeedFeature : IFeature
         // Pulling (docs/SPEC.md 4.18 "Pulling"): the lock per connection, the puller, and the schedule that runs it.
         services.AddSingleton<BankFeedLocks>();
         services.AddScoped<BankFeedPuller>();
+
+        // Linking (docs/SPEC.md 4.18 "Link"): used by the link endpoints and by POST /accounts with a bank link.
+        services.AddScoped<BankLinking>();
         services.AddHostedService<BankFeedSchedule>();
     }
 
     public void MapEndpoints(IEndpointRouteBuilder api) => BankFeedEndpoints.Map(api);
 
-    /// <summary>Step 2's budget data (docs/SPEC.md 4.18): connections, the connect flow, the consent return and Sync now.</summary>
+    /// <summary>Step 2's budget data (docs/SPEC.md 4.18): connections, the connect flow, the consent return, Sync now, the bank accounts list, Link and Unlink.</summary>
     public void MapBudgetEndpoints(RouteGroupBuilder budget)
     {
         BankFeedConnectEndpoints.Map(budget);
         BankFeedSyncEndpoint.Map(budget);
+        BankFeedLinkEndpoints.Map(budget);
     }
 
     public void MapPublicEndpoints(IEndpointRouteBuilder root) => BankFeedPublicEndpoints.Map(root);

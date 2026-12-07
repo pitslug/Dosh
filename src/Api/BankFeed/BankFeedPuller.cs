@@ -117,28 +117,9 @@ public sealed class BankFeedPuller(AppDbContext db, CurrentBudget current, IServ
 
         using var setup = await BankFeedSetup.ReadAsync(db, keys, ct);
         if (!setup.Made(connection)) return;
-        if (tokens.Unprotect(connection.RefreshTokenProtected) is not { } stored)
-        {
-            await SetStateAsync(connection, BankConnectionState.ReconnectNeeded, now, ct);
-            return;
-        }
 
-        // 1. Renew the access token; a rotated refresh token is saved at once, before any data call. Neither the refresh nor
-        // that save takes the caller's cancellation: openfeed may already have replaced the old token.
-        ct.ThrowIfCancellationRequested();
-        var refreshed = await client.RefreshAsync(setup.Signing!, setup.ClientId, stored, CancellationToken.None);
-        if (refreshed.Value is not { } token)
-        {
-            await RefusedAsync(connection, refreshed.Outcome == OpenfeedOutcome.Unauthorised ? null : refreshed.Outcome, now, ct);
-            return;
-        }
-        if (token.RefreshToken is { } rotated && !string.Equals(rotated, stored, StringComparison.Ordinal))
-        {
-            connection.RefreshTokenProtected = tokens.Protect(rotated);
-            connection.SetState(connection.State, now);
-            if (!await SaveConnectionAsync(CancellationToken.None)) return;
-        }
-        ct.ThrowIfCancellationRequested();
+        // 1. Renew the access token; a rotated refresh token is saved at once, before any data call.
+        if ((await RenewAsync(connection, setup, now, ct)).AccessToken is not { } accessToken) return;
 
         // 2. Each link whose Dosh account is open, oldest link first (sorted in memory: sqlite cannot order DateTimeOffset).
         var links = (await db.Set<BankLink>().AsNoTracking().Where(l => l.ConnectionId == connectionId).ToListAsync(ct))
@@ -151,7 +132,7 @@ public sealed class BankFeedPuller(AppDbContext db, CurrentBudget current, IServ
         if (due.Count > 0)
         {
             // Which bank accounts the grant still lists: one no longer listed is not read.
-            var listed = await client.AccountsAsync(setup.Signing!, token.AccessToken, ct);
+            var listed = await client.AccountsAsync(setup.Signing!, accessToken, ct);
             if (listed.Value is not { } accounts)
             {
                 await RefusedAsync(connection, listed.Outcome, now, ct);
@@ -161,7 +142,7 @@ public sealed class BankFeedPuller(AppDbContext db, CurrentBudget current, IServ
             var shared = accounts.Select(a => a.Id).ToHashSet(StringComparer.Ordinal);
             foreach (var link in due)
             {
-                var outcome = await PullLinkAsync(link.Id, shared.Contains(link.BankAccountId), setup.Signing!, token.AccessToken, now, pulled, ct);
+                var outcome = await PullLinkAsync(link.Id, shared.Contains(link.BankAccountId), setup.Signing!, accessToken, now, pulled, ct);
                 if (outcome is OpenfeedOutcome.GrantRevoked or OpenfeedOutcome.CreditsOut)
                 {
                     // Every call for the connection stops at once; rows already saved stay.
@@ -183,6 +164,50 @@ public sealed class BankFeedPuller(AppDbContext db, CurrentBudget current, IServ
             connection.TroubleSince = null;
             connection.SetState(BankConnectionState.Working, now);
             if (await SaveConnectionAsync(ct)) AppEvents.BankFeedConnectionState(_logger, connection.Id, Word(nameof(BankConnectionState.Working)), false);
+        }
+    }
+
+    /// <summary>
+    /// Renews the access token of <paramref name="connection"/> (tracked in this puller's context, made with the current
+    /// keys and client ID) with its refresh token: the pull's step 1, and the one renewal linking and the bank accounts list
+    /// use too (docs/SPEC.md 4.18). The caller holds the connection's <see cref="BankFeedLocks"/> lock and has staged nothing
+    /// in the context, because a rotated refresh token is saved at once, with the <see cref="BankConnection.Revision"/> read.
+    /// Neither the refresh nor that save takes the caller's cancellation (openfeed may already have replaced the old token);
+    /// a cancel is honoured only after the save. A refused renewal moves the connection to its refused state (a stored token
+    /// that cannot be read, or a refusal of the refresh, needs a reconnect) and answers no access token; so does a token save
+    /// that lost to another writer (<see cref="Renewal.Lost"/>).
+    /// </summary>
+    internal async Task<Renewal> RenewAsync(BankConnection connection, BankFeedSetup setup, DateTimeOffset now, CancellationToken ct)
+    {
+        if (tokens.Unprotect(connection.RefreshTokenProtected) is not { } stored)
+        {
+            await SetStateAsync(connection, BankConnectionState.ReconnectNeeded, now, ct);
+            return new Renewal(null, false);
+        }
+        ct.ThrowIfCancellationRequested();
+        var refreshed = await client.RefreshAsync(setup.Signing!, setup.ClientId, stored, CancellationToken.None);
+        if (refreshed.Value is not { } token)
+        {
+            await RefusedAsync(connection, refreshed.Outcome == OpenfeedOutcome.Unauthorised ? null : refreshed.Outcome, now, ct);
+            return new Renewal(null, false);
+        }
+        if (token.RefreshToken is { } rotated && !string.Equals(rotated, stored, StringComparison.Ordinal))
+        {
+            connection.RefreshTokenProtected = tokens.Protect(rotated);
+            connection.SetState(connection.State, now);
+            if (!await SaveConnectionAsync(CancellationToken.None)) return new Renewal(null, true);
+        }
+        ct.ThrowIfCancellationRequested();
+        return new Renewal(token.AccessToken, false);
+    }
+
+    /// <summary>A renewal's access token (in memory only), or none; <see cref="Lost"/> when the rotated token's save lost to another writer.</summary>
+    internal sealed record Renewal(string? AccessToken, bool Lost)
+    {
+        private bool PrintMembers(System.Text.StringBuilder builder)
+        {
+            builder.Append("AccessToken = ").Append(AccessToken is null ? "null" : "(redacted)").Append(", Lost = ").Append(Lost);
+            return true;
         }
     }
 
@@ -310,7 +335,7 @@ public sealed class BankFeedPuller(AppDbContext db, CurrentBudget current, IServ
     /// bank giving no live balance (<see cref="OpenfeedOutcome.BalanceUnavailable"/>), or one not in Australian dollars,
     /// keeps no figure and is marked unavailable. Any other failure (no answer, 5xx) keeps the last good figures and their time.
     /// </summary>
-    private static void KeepBalance(BankLink link, OpenfeedResult<OpenfeedBalance> balance, DateTimeOffset now)
+    internal static void KeepBalance(BankLink link, OpenfeedResult<OpenfeedBalance> balance, DateTimeOffset now)
     {
         if (balance.Value is { } b && (b.Currency is null || string.Equals(b.Currency, "AUD", StringComparison.Ordinal)))
         {
@@ -332,7 +357,7 @@ public sealed class BankFeedPuller(AppDbContext db, CurrentBudget current, IServ
 
     private static long? Cents(string? text) => FeedAmounts.TryParseCents(text, out var cents) ? cents : null;
 
-    private static void Count(PullCounts counts, FeedSkip skip)
+    internal static void Count(PullCounts counts, FeedSkip skip)
     {
         switch (skip)
         {
@@ -371,7 +396,7 @@ public sealed class BankFeedPuller(AppDbContext db, CurrentBudget current, IServ
     /// A refusal that ends the pull: 401 on the refresh (<paramref name="outcome"/> null) needs a reconnect; a revoked grant
     /// stops sharing; credits out; anything else is trouble.
     /// </summary>
-    private Task RefusedAsync(BankConnection connection, OpenfeedOutcome? outcome, DateTimeOffset now, CancellationToken ct) => outcome switch
+    internal Task RefusedAsync(BankConnection connection, OpenfeedOutcome? outcome, DateTimeOffset now, CancellationToken ct) => outcome switch
     {
         null => SetStateAsync(connection, BankConnectionState.ReconnectNeeded, now, ct),
         OpenfeedOutcome.GrantRevoked => SetStateAsync(connection, BankConnectionState.SharingStopped, now, ct),

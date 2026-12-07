@@ -34,6 +34,9 @@ public sealed class ApiProblem : Exception
     /// <summary>400 with a fixed code the client acts on.</summary>
     public static ApiProblem BadInput(string detail, string code) => new(StatusCodes.Status400BadRequest, "Invalid request", detail, code);
 
+    /// <summary>403: the person may not do this, for a rule judged inside a service (an endpoint filter answers most).</summary>
+    public static ApiProblem Forbidden(string detail) => new(StatusCodes.Status403Forbidden, "Forbidden", detail);
+
     /// <summary>404: the id in the path does not exist.</summary>
     public static ApiProblem NotFound(string detail) => new(StatusCodes.Status404NotFound, "Not found", detail);
 

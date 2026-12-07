@@ -574,6 +574,9 @@ namespace Budgeting.Api.Data.Migrations
                     b.HasIndex("ConnectionId", "BankAccountId")
                         .IsUnique();
 
+                    b.HasIndex(new[] { "BudgetId", "BankAccountId" }, "IX_BankLinks_BudgetId_BankAccountId")
+                        .IsUnique();
+
                     b.ToTable("BankLinks", (string)null);
                 });
 

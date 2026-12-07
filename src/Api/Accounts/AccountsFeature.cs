@@ -23,8 +23,8 @@ public sealed class AccountsFeature : IFeature
 
         group.MapGet("", (AccountService accounts) => accounts.ListAsync());
 
-        group.MapPost("", async (CreateAccountInput input, AccountService accounts) =>
-            await accounts.GetAsync(await accounts.CreateAsync(input)));
+        group.MapPost("", async (CreateAccountInput input, AccountService accounts, CancellationToken ct) =>
+            await accounts.GetAsync(await accounts.CreateAsync(input, ct)));
 
         group.MapPatch("/{id:guid}", async (Guid id, UpdateAccountInput input, AccountService accounts) =>
         {

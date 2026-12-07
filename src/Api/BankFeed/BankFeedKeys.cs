@@ -72,6 +72,17 @@ public sealed class BankFeedKeys(IDataProtectionProvider dataProtection, ILogger
         return pair.State == BankFeedKeyState.Ready ? pair.Client : null;
     }
 
+    /// <summary>
+    /// The DPoP key's thumbprint when the pair is ready, otherwise null; memoised by stored text exactly as <see cref="Published"/>
+    /// is (a key-ring failure retried after <see cref="UnprotectRetryAfter"/>), so a read that only needs to know which keys a
+    /// connection was made with (the account list's feed view) unprotects nothing after the first.
+    /// </summary>
+    public string? PublishedDpopThumbprint(string? client, string? dpop)
+    {
+        var pair = Judge(client, dpop, Memoised);
+        return pair.State == BankFeedKeyState.Ready ? Memoised(dpop!)?.Kid : null;
+    }
+
     /// <summary>Makes a new pair and returns the two values to store.</summary>
     public (string Client, string Dpop) Make()
     {

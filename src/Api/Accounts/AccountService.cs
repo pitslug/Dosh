@@ -1,14 +1,21 @@
+using Budgeting.Api.Auth;
+using Budgeting.Api.BankFeed;
 using Budgeting.Api.Categories;
 using Budgeting.Api.Data;
 using Budgeting.Api.Infrastructure;
 using Budgeting.Api.Scheduled;
 using Budgeting.Api.Transactions;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
 
 namespace Budgeting.Api.Accounts;
 
-/// <summary>Adds, edits, closes and lists accounts.</summary>
-public sealed class AccountService(AppDbContext db, TimeProvider time, Budget.BudgetSnapshotLoader budget)
+/// <summary>
+/// Adds, edits, closes and lists accounts. Each account read carries its bank feed (docs/SPEC.md 4.18): the link view for an
+/// admin (<c>bankFeed</c>), and whether the feed is stopped for everyone (<c>bankFeedStopped</c>).
+/// </summary>
+public sealed class AccountService(AppDbContext db, TimeProvider time, Budget.BudgetSnapshotLoader budget, BankFeedKeys bankFeedKeys,
+    IHttpContextAccessor http, IAuthorizationService authorization, IServiceProvider services)
 {
     public async Task<List<AccountView>> ListAsync()
     {
@@ -27,10 +34,11 @@ public sealed class AccountService(AppDbContext db, TimeProvider time, Budget.Bu
     /// figure is zero) or the first valuation for a tracking account. A card or loan also gets its payment
     /// category, and a loan its terms, its first rate and its repayment as a bill on that category.
     /// </summary>
-    public async Task<Guid> CreateAsync(CreateAccountInput input)
+    public async Task<Guid> CreateAsync(CreateAccountInput input, CancellationToken ct = default)
     {
         var name = RequireName(input.Name);
         var group = input.Group ?? throw ApiProblem.BadInput("group is required: cash, credit, loan or tracking.");
+        if (input.BankLink is { } bankLink) return await CreateLinkedAsync(input, name, group, bankLink, ct);
         var asAt = DateBounds.Check(input.AsAt ?? throw ApiProblem.BadInput("asAt is required: the date of the opening figure."), "asAt");
         var opening = input.OpeningCents ?? 0;
         var trackingKind = RequireTrackingKind(group, input.TrackingKind);
@@ -44,6 +52,27 @@ public sealed class AccountService(AppDbContext db, TimeProvider time, Budget.Bu
         var account = await AccountCreation.AddAsync(db,
             new NewAccount(name, group, trackingKind) { AsAt = asAt, OpeningCents = opening, Loan = input.Loan }, Today());
         await db.SaveChangesAsync();
+        return account.Id;
+    }
+
+    /// <summary>
+    /// A new account with its bank feed, in one save (docs/SPEC.md 4.18 "Link"): admins only, a cash account or a card. The
+    /// bank is read before anything is staged; the account then gets no opening figure of its own, because its starting
+    /// balance is the bank's current balance less the rows the link brings in.
+    /// </summary>
+    private async Task<Guid> CreateLinkedAsync(CreateAccountInput input, string name, AccountGroup group, BankLinkInput bankLink, CancellationToken ct)
+    {
+        if (!await IsAdminAsync()) throw ApiProblem.Forbidden(BankLinking.ForbiddenText);
+        if (!BankLinking.TakesFeed(group)) throw ApiProblem.BadInput(BankLinking.KindText, BankLinking.KindCode);
+        var trackingKind = RequireTrackingKind(group, input.TrackingKind);
+        if (input.Loan is not null) throw ApiProblem.BadInput("Only a loan account takes loan terms.");
+        if ((input.OpeningCents ?? 0) != 0) throw ApiProblem.BadInput(BankLinking.OpeningText);
+        if (PaymentCategories.KindFor(group) is not null) await CategoryService.RequireNameFreeAsync(db, name, selfId: null);
+
+        var linking = services.GetRequiredService<BankLinking>();
+        using var prepared = await linking.PrepareAsync(bankLink, needsBalance: true, newAccount: true, ct);
+        var account = await AccountCreation.AddAsync(db, new NewAccount(name, group, trackingKind), Today());
+        await linking.CommitAsync(prepared, account, accountIsNew: true, ct);
         return account.Id;
     }
 
@@ -82,6 +111,9 @@ public sealed class AccountService(AppDbContext db, TimeProvider time, Budget.Bu
         }
 
         var group = input.Group ?? account.Group;
+        // A bank feed is judged on the account's kind, so a linked account keeps it until the feed is stopped (docs/SPEC.md 4.18).
+        if (group != account.Group && await db.Set<BankLink>().AnyAsync(l => l.AccountId == id))
+            throw ApiProblem.BadInput(BankLinking.KindChangeText, BankLinking.KindCode);
         if (group != account.Group) await ChangeGroupAsync(account, group, input.Loan);
         account.TrackingKind = RequireTrackingKind(group, input.TrackingKind ?? (group == AccountGroup.Tracking ? account.TrackingKind : null));
 
@@ -212,6 +244,9 @@ public sealed class AccountService(AppDbContext db, TimeProvider time, Budget.Bu
         var terms = await db.Set<LoanTerms>().ToDictionaryAsync(t => t.AccountId);
         var rates = (await db.Set<LoanRate>().ToListAsync()).ToLookup(r => r.AccountId);
         var today = Today();
+        // The bank feed: every linked account's view, given whole to an admin; a member learns only whether it stopped.
+        var feeds = await BankFeedAccountView.ForAccountsAsync(db, bankFeedKeys, time.LocalTimeZone);
+        var admin = feeds.Count > 0 && await IsAdminAsync();
         // A loan's next repayment has one holder at a time (docs/SPEC.md 4.2, 4.8): the need by a date its payment category
         // shows (OneNeed.ShownByCategory: a Need row wins; one holding a word the app does not know is left out,
         // StoredShapes), read as its next date on or after today and its start, on or off; with none shown, the date on the
@@ -232,9 +267,14 @@ public sealed class AccountService(AppDbContext db, TimeProvider time, Budget.Bu
                 : null;
             return new AccountView(
                 a.Id, a.BudgetId, a.Name, a.Group, a.TrackingKind, total.BalanceCents, total.ClearedBalanceCents, a.IsClosed, total.HasTransactions,
-                attention.GetValueOrDefault(a.Id), a.PaymentCategoryId, lastReconciled.TryGetValue(a.Id, out var at) ? at : null, loan);
+                attention.GetValueOrDefault(a.Id), a.PaymentCategoryId, lastReconciled.TryGetValue(a.Id, out var at) ? at : null, loan,
+                admin ? feeds.GetValueOrDefault(a.Id) : null, feeds.GetValueOrDefault(a.Id)?.Stopped ?? false);
         });
     }
+
+    /// <summary>Whether the person making this request is an admin (<see cref="AuthNames.AdminPolicy"/>).</summary>
+    private async Task<bool> IsAdminAsync() =>
+        http.HttpContext is { } context && (await authorization.AuthorizeAsync(context.User, AuthNames.AdminPolicy)).Succeeded;
 
     private async Task<Account> FindAsync(Guid id) =>
         await db.Set<Account>().FindAsync(id) ?? throw ApiProblem.NotFound($"There is no account with id {id}.");

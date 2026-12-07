@@ -42,14 +42,20 @@ public static class BankFeedReturn
 /// <summary>What Connect needs from the instance settings: the signing keys (when ready) and both app IDs.</summary>
 internal sealed class BankFeedSetup : IDisposable
 {
-    private BankFeedSetup(BankFeedSigning? signing, string clientId, string appId)
+    private BankFeedSetup(BankFeedSigning? signing, string? dpopThumbprint, string clientId, string appId)
     {
         Signing = signing;
+        DpopThumbprint = signing?.DpopThumbprint ?? dpopThumbprint;
         ClientId = clientId;
         AppId = appId;
     }
 
+    /// <summary>The private keys, ready to sign; null when not ready, and always null from <see cref="ReadForViewAsync"/>.</summary>
     public BankFeedSigning? Signing { get; }
+
+    /// <summary>The current DPoP key's thumbprint when the pair is ready.</summary>
+    public string? DpopThumbprint { get; }
+
     public string ClientId { get; }
     public string AppId { get; }
 
@@ -58,17 +64,36 @@ internal sealed class BankFeedSetup : IDisposable
 
     /// <summary>True when a connection was made with these keys and this client ID.</summary>
     public bool Made(BankConnection connection) =>
-        Ready && connection.ClientId == ClientId && connection.DpopThumbprint == Signing!.DpopThumbprint;
+        DpopThumbprint is not null && BankFeedIds.IsClientId(ClientId) && BankFeedIds.IsAppId(AppId)
+        && connection.ClientId == ClientId && connection.DpopThumbprint == DpopThumbprint;
+
+    /// <summary>
+    /// The settings for judging only which keys and client ID connections were made with (<see cref="Made"/>), for a read
+    /// that sends nothing: the thumbprint is memoised by stored text (<see cref="BankFeedKeys.PublishedDpopThumbprint"/>), so no
+    /// private key is unprotected or imported. <see cref="Signing"/> is null and <see cref="Ready"/> false.
+    /// </summary>
+    public static async Task<BankFeedSetup> ReadForViewAsync(AppDbContext db, BankFeedKeys keys, CancellationToken ct)
+    {
+        var rows = await ReadRowsAsync(db, ct);
+        return new BankFeedSetup(null, keys.PublishedDpopThumbprint(rows.Get(BankFeedSettingKeys.ClientKey), rows.Get(BankFeedSettingKeys.DpopKey)),
+            rows.Get(BankFeedSettingKeys.ClientId) ?? "", rows.Get(BankFeedSettingKeys.AppId) ?? "");
+    }
+
+    private sealed record Rows(List<Setting> All)
+    {
+        public string? Get(string key) => All.SingleOrDefault(r => r.Key == key)?.Value;
+    }
+
+    private static async Task<Rows> ReadRowsAsync(AppDbContext db, CancellationToken ct) => new(await db.Set<Setting>().AsNoTracking()
+        .Where(s => s.Key == BankFeedSettingKeys.ClientKey || s.Key == BankFeedSettingKeys.DpopKey
+            || s.Key == BankFeedSettingKeys.ClientId || s.Key == BankFeedSettingKeys.AppId)
+        .ToListAsync(ct));
 
     public static async Task<BankFeedSetup> ReadAsync(AppDbContext db, BankFeedKeys keys, CancellationToken ct)
     {
-        var rows = await db.Set<Setting>().AsNoTracking()
-            .Where(s => s.Key == BankFeedSettingKeys.ClientKey || s.Key == BankFeedSettingKeys.DpopKey
-                || s.Key == BankFeedSettingKeys.ClientId || s.Key == BankFeedSettingKeys.AppId)
-            .ToListAsync(ct);
-        string? Value(string key) => rows.SingleOrDefault(r => r.Key == key)?.Value;
-        return new BankFeedSetup(keys.LoadSigning(Value(BankFeedSettingKeys.ClientKey), Value(BankFeedSettingKeys.DpopKey)),
-            Value(BankFeedSettingKeys.ClientId) ?? "", Value(BankFeedSettingKeys.AppId) ?? "");
+        var rows = await ReadRowsAsync(db, ct);
+        return new BankFeedSetup(keys.LoadSigning(rows.Get(BankFeedSettingKeys.ClientKey), rows.Get(BankFeedSettingKeys.DpopKey)), null,
+            rows.Get(BankFeedSettingKeys.ClientId) ?? "", rows.Get(BankFeedSettingKeys.AppId) ?? "");
     }
 
     public void Dispose() => Signing?.Dispose();
