@@ -77,7 +77,7 @@ public class BankFeedAdminTests
 
         Assert.Equal(
             ["operatorName", "operatorContact", "privacyLive", "keys", "keysInDataDir", "privacyUrl", "jwksUrl", "addressWarning",
-                "keysExistQuestion", "keysNotKeptText", "keysUnreadableText"],
+                "keysExistQuestion", "keysNotKeptText", "keysUnreadableText", "clientId", "appId", "connectReady"],
             read.Select(p => p.Key));
         Assert.Equal("", (string?)read["operatorName"]);
         Assert.Equal("", (string?)read["operatorContact"]);

@@ -83,6 +83,13 @@ public sealed class TestHost : WebApplicationFactory<Program>
                 foreach (var configure in ContextOptions) configure(o);
             });
 
+            // No test reaches openfeed: one that needs it swaps StubOpenfeed in through the factory (docs/SPEC.md 4.18).
+            services.AddSingleton<Budgeting.Api.BankFeed.BankFeedHttpHandlerFactory, BankFeed.NoOpenfeedFactory>();
+            // Nor does any host pull on its own: the schedule would run against the shared database while a test does.
+            // BankFeedScheduleTests starts one by hand, on a clock it moves.
+            foreach (var schedule in services.Where(d => d.ImplementationType == typeof(Budgeting.Api.BankFeed.BankFeedSchedule)).ToList())
+                services.Remove(schedule);
+
             if (!UseTestAuth) return;
             services.AddHostedService<DefaultBudgetSeeder>();
             services.AddAuthentication().AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(TestAuthHandler.SchemeName, _ => { });

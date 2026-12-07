@@ -8,8 +8,8 @@ using Microsoft.EntityFrameworkCore;
 namespace Budgeting.Api.BankFeed;
 
 /// <summary>
-/// The admin bank feed API (docs/SPEC.md 4.17): <c>GET /api/bank-feed</c>, <c>PUT /api/bank-feed/operator</c> and
-/// <c>POST /api/bank-feed/keys</c>. Each reads the four rows itself in one tracked query (never <see cref="BankFeedKeys"/>'s
+/// The admin bank feed API (docs/SPEC.md 4.17 and 4.18 "Set-up"): <c>GET /api/bank-feed</c>, <c>PUT /api/bank-feed/operator</c>,
+/// <c>POST /api/bank-feed/keys</c> and <c>PUT /api/bank-feed/app</c>. Each reads the six rows itself in one tracked query (never <see cref="BankFeedKeys"/>'s
 /// memo), judges that read, and writes with the <c>Value</c> concurrency tokens it read, in one save. Making or replacing
 /// keys changes who the app trusts at openfeed, so it needs a fresh sign-in, checked after the cheaper refusals.
 /// </summary>
@@ -19,6 +19,7 @@ public static class BankFeedEndpoints
     public const string ChangedCode = "bank_feed_changed";
     public const string KeysExistCode = "bank_feed_keys_exist";
     public const string KeysNotKeptCode = "bank_feed_keys_not_kept";
+    public const string AppInvalidCode = "bank_feed_app_invalid";
 
     public const string ChangedText = "Bank feed settings were changed in the meantime. Reload and try again.";
     public const string KeysExistText =
@@ -34,22 +35,30 @@ public static class BankFeedEndpoints
     public const string ContactTooLongText = "Use a contact email of at most 254 characters.";
     public const string ContactShapeText = "The contact must be an email address, such as alex@example.net.";
 
+    public const string AppMissingText = "Send both the client ID and the App ID. To clear them, send both empty.";
+    public const string AppShapeText =
+        "The client ID starts with app- and the App ID is the plain ID openfeed showed beside it. Copy both from openfeed's developer portal.";
+
     public const int MaxNameLength = 100;
     public const int MaxContactLength = 254;
 
     /// <summary>
     /// What the GET, and every write, answers. <c>keys</c> is <c>none</c>, <c>ready</c> or <c>unreadable</c>. The two
     /// addresses are built from the request (scheme, host, path base) for the admin to copy; the server never stores or
-    /// uses them. The three texts are the server's words, so the client keeps no copy.
+    /// uses them. The three texts are the server's words, so the client keeps no copy. <c>clientId</c> and <c>appId</c> are
+    /// <c>""</c> when not stored; <c>connectReady</c> is true only with the keys <c>ready</c> and both IDs stored.
     /// </summary>
     public sealed record BankFeedView(
         string OperatorName, string OperatorContact, bool PrivacyLive, string Keys, bool KeysInDataDir,
         string PrivacyUrl, string JwksUrl, string? AddressWarning,
-        string KeysExistQuestion, string KeysNotKeptText, string KeysUnreadableText);
+        string KeysExistQuestion, string KeysNotKeptText, string KeysUnreadableText,
+        string ClientId, string AppId, bool ConnectReady);
 
     public sealed record OperatorRequest(string? OperatorName, string? OperatorContact);
 
     public sealed record KeysRequest(bool Replace, string? CurrentPassword);
+
+    public sealed record AppRequest(string? ClientId, string? AppId);
 
     public static void Map(IEndpointRouteBuilder api)
     {
@@ -57,6 +66,7 @@ public static class BankFeedEndpoints
         group.MapGet("", GetAsync);
         group.MapPut("/operator", PutOperatorAsync);
         group.MapPost("/keys", PostKeysAsync);
+        group.MapPut("/app", PutAppAsync);
     }
 
     private static async Task<BankFeedView> GetAsync(HttpContext http, AppDbContext db, BankFeedKeys keys, KeyStorageStatus storage, CancellationToken ct) =>
@@ -79,6 +89,40 @@ public static class BankFeedEndpoints
             AppEvents.BankFeedOperatorChanged(AppEvents.Logger(http, AppEvents.BankFeedCategory), AuthPrincipal.UserId(http.User));
         }
         return Results.Ok(View(http, rows, keys, storage));
+    }
+
+    /// <summary>
+    /// The app IDs openfeed's developer portal showed (docs/SPEC.md 4.18 "Set-up"). Both are required; trimmed and lower-cased;
+    /// two empty values delete both rows; otherwise both must have their shapes. One save with the tokens of this read; a
+    /// PUT that changes nothing saves nothing and logs nothing.
+    /// </summary>
+    private static async Task<IResult> PutAppAsync(AppRequest body, HttpContext http, AppDbContext db, BankFeedKeys keys, KeyStorageStatus storage,
+        CancellationToken ct)
+    {
+        if (AppRefusal(body.ClientId, body.AppId) is { } refusal)
+            return Problem(StatusCodes.Status400BadRequest, "Check the details", refusal, AppInvalidCode);
+        var clientId = body.ClientId!.Trim().ToLowerInvariant();
+        var appId = body.AppId!.Trim().ToLowerInvariant();
+
+        var rows = await ReadRowsAsync(db, ct);
+        var changed = Set(db, rows, BankFeedSettingKeys.ClientId, clientId.Length == 0 ? null : clientId);
+        changed |= Set(db, rows, BankFeedSettingKeys.AppId, appId.Length == 0 ? null : appId);
+        if (changed)
+        {
+            if (await SaveAsync(db, ct) is { } clash) return clash;
+            AppEvents.BankFeedAppChanged(AppEvents.Logger(http, AppEvents.BankFeedCategory), AuthPrincipal.UserId(http.User));
+        }
+        return Results.Ok(View(http, rows, keys, storage));
+    }
+
+    /// <summary>The app IDs rule, on the values as sent: a missing value is refused (never read as a clear).</summary>
+    public static string? AppRefusal(string? rawClientId, string? rawAppId)
+    {
+        if (rawClientId is null || rawAppId is null) return AppMissingText;
+        var clientId = rawClientId.Trim().ToLowerInvariant();
+        var appId = rawAppId.Trim().ToLowerInvariant();
+        if (clientId.Length == 0 && appId.Length == 0) return null;
+        return BankFeedIds.IsClientId(clientId) && BankFeedIds.IsAppId(appId) ? null : AppShapeText;
     }
 
     /// <summary>Checks in the plan's order (admin is the group's policy); nothing is saved before the last step.</summary>
@@ -147,11 +191,12 @@ public static class BankFeedEndpoints
         return domain.Length >= 3 && domain[1..^1].Contains('.');
     }
 
-    /// <summary>The four bank feed rows, tracked, in one query.</summary>
+    /// <summary>The six bank feed rows, tracked, in one query.</summary>
     private static Task<List<Setting>> ReadRowsAsync(AppDbContext db, CancellationToken ct) =>
         db.Set<Setting>()
             .Where(s => s.Key == BankFeedSettingKeys.OperatorName || s.Key == BankFeedSettingKeys.OperatorContact
-                || s.Key == BankFeedSettingKeys.ClientKey || s.Key == BankFeedSettingKeys.DpopKey)
+                || s.Key == BankFeedSettingKeys.ClientKey || s.Key == BankFeedSettingKeys.DpopKey
+                || s.Key == BankFeedSettingKeys.ClientId || s.Key == BankFeedSettingKeys.AppId)
             .ToListAsync(ct);
 
     private static string? Value(List<Setting> rows, string key) => rows.SingleOrDefault(r => r.Key == key)?.Value;
@@ -216,6 +261,8 @@ public static class BankFeedEndpoints
         var name = Value(rows, BankFeedSettingKeys.OperatorName) ?? "";
         var contact = Value(rows, BankFeedSettingKeys.OperatorContact) ?? "";
         var state = keys.Load(Value(rows, BankFeedSettingKeys.ClientKey), Value(rows, BankFeedSettingKeys.DpopKey)).State;
+        var clientId = Value(rows, BankFeedSettingKeys.ClientId) ?? "";
+        var appId = Value(rows, BankFeedSettingKeys.AppId) ?? "";
         var origin = $"{http.Request.Scheme}://{http.Request.Host}{http.Request.PathBase}";
         return new BankFeedView(
             name, contact,
@@ -230,7 +277,9 @@ public static class BankFeedEndpoints
             origin + BankFeedPublicEndpoints.PrivacyPath,
             origin + BankFeedPublicEndpoints.JwksPath,
             PublicAddress.WarningFor(http.Request),
-            KeysExistText, KeysNotKeptText, KeysUnreadableText);
+            KeysExistText, KeysNotKeptText, KeysUnreadableText,
+            clientId, appId,
+            ConnectReady: state == BankFeedKeyState.Ready && BankFeedIds.IsClientId(clientId) && BankFeedIds.IsAppId(appId));
     }
 
     private static IResult Problem(int status, string title, string detail, string code) =>

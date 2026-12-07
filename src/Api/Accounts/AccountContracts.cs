@@ -1,3 +1,5 @@
+using Budgeting.Api.BankFeed;
+
 namespace Budgeting.Api.Accounts;
 
 /// <summary>
@@ -7,8 +9,13 @@ namespace Budgeting.Api.Accounts;
 /// </summary>
 public sealed record LoanInput(int? RateBasisPoints, long? RepaymentCents, LoanFrequency? Frequency, DateOnly? NextDue, Guid? OffsetAccountId);
 
+/// <summary>
+/// <c>BankLink</c> (admins only, a cash account or a card): the account and its bank feed are one write (docs/SPEC.md 4.18
+/// "Link"); the starting balance then comes from the bank, so <c>openingCents</c> and <c>asAt</c> are left out.
+/// </summary>
 public sealed record CreateAccountInput(
-    string? Name, AccountGroup? Group, TrackingKind? TrackingKind, long? OpeningCents, DateOnly? AsAt, LoanInput? Loan);
+    string? Name, AccountGroup? Group, TrackingKind? TrackingKind, long? OpeningCents, DateOnly? AsAt, LoanInput? Loan,
+    BankLinkInput? BankLink = null);
 
 /// <summary><c>rateFrom</c> is the date a changed loan rate applies from; today if omitted.</summary>
 public sealed record UpdateAccountInput(string? Name, AccountGroup? Group, TrackingKind? TrackingKind, LoanInput? Loan, DateOnly? RateFrom);
@@ -21,6 +28,10 @@ public sealed record ReconcileResult(bool Reconciled, long DifferenceCents, int 
 /// <summary><c>NextDue</c>: the repayment need's next date (docs/SPEC.md 4.2), null when the loan has no repayment need by a date.</summary>
 public sealed record LoanView(int? RateBasisPoints, long RepaymentCents, LoanFrequency Frequency, DateOnly? NextDue, Guid? OffsetAccountId);
 
+/// <summary>
+/// <c>BankFeed</c>: the link view (docs/SPEC.md 4.18) for an admin, null for a member or an account with no feed.
+/// <c>BankFeedStopped</c>: the feed is stopped (its view's <c>stopped</c>), for everyone, for the side panel's dot.
+/// </summary>
 public sealed record AccountView(
     Guid Id,
     Guid BudgetId,
@@ -34,4 +45,6 @@ public sealed record AccountView(
     int AttentionCount,
     Guid? PaymentCategoryId,
     DateTimeOffset? LastReconciledAt,
-    LoanView? Loan);
+    LoanView? Loan,
+    BankFeedLinkView? BankFeed,
+    bool BankFeedStopped);

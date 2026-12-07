@@ -115,10 +115,71 @@ export interface BankFeed {
   keysExistQuestion: string;
   keysNotKeptText: string;
   keysUnreadableText: string;
+  /** The two IDs openfeed's developer portal shows (docs/SPEC.md 4.18, Set-up); "" when unset. */
+  clientId: string;
+  appId: string;
+  /** Keys ready and both IDs stored: an admin can connect a bank. The client works nothing out. */
+  connectReady: boolean;
 }
+
+/** PUT /bank-feed/app: both always sent; two empty strings clear them. Answers the GET shape. */
+export interface BankFeedApp { clientId: string; appId: string }
 
 /** PUT /bank-feed/operator: both values always sent; two empty strings clear them and withdraw the notice. */
 export interface BankFeedOperator { operatorName: string; operatorContact: string }
+
+// ---------- Bank feed: connecting, linking and pulling (docs/SPEC.md 4.18) ----------
+
+/** The bank's own figures for a linked account, as last read: for display only. */
+export interface BankFeedFigures { currentCents: Cents | null; availableCents: Cents | null; limitCents: Cents | null; unavailable: boolean }
+
+/**
+ * The link view: Sync now's and the link's answer, and an account's `bankFeed` on the account list for an admin. `state` is
+ * the connection's when it is not working, otherwise the link's; `words` are the server's for that state, shown as they come.
+ */
+export interface BankFeedLinkView {
+  state: 'working' | 'reconnectNeeded' | 'sharingStopped' | 'creditsOut' | 'notUpdating' | 'noLongerShared' | 'awaitingConsent';
+  words: string;
+  stopped: boolean;
+  /** The last successful pull, or null before one. */
+  lastSyncAt: string | null;
+  /** The bank account, as the stored link names it (never its id). */
+  institution: string | null;
+  name: string;
+  maskedNumber: string | null;
+  /** Where to top up openfeed credits, only while the state is `creditsOut`. */
+  topUpUrl: string | null;
+  bank: BankFeedFigures;
+}
+
+/** GET /bank-feed/connections: one person's sharing at openfeed with this budget. */
+export interface BankConnection {
+  id: Id;
+  state: string;
+  /** The server's words for the state. */
+  stateWords: string;
+  since: string;
+  institutions: string[];
+  links: { accountId: Id; accountName: string }[];
+}
+
+/** GET /bank-feed/bank-accounts: an unlinked bank account of a working connection, with its live balance as served. */
+export interface BankAccountChoice {
+  connectionId: Id;
+  bankAccountId: string;
+  name: string;
+  maskedNumber: string | null;
+  institution: string | null;
+  closed: boolean;
+  currentCents: Cents | null;
+  availableCents: Cents | null;
+  limitCents: Cents | null;
+  balanceReadAt: string | null;
+  balanceUnavailable: boolean;
+}
+
+/** PUT /accounts/{id}/bank-link, and `bankLink` on POST /accounts. */
+export interface BankLinkRequest { connectionId: Id; bankAccountId: string; startDate: IsoDate }
 
 /** POST /bank-feed/keys: `replace` must be true when readable keys exist. Needs a fresh sign-in. */
 export interface BankFeedKeysRequest { replace: boolean; currentPassword?: string }
@@ -222,6 +283,10 @@ export interface Account {
   /** Timestamp of the last reconciliation, or null. */
   lastReconciledAt: string | null;
   loan: LoanTerms | null;
+  /** The feed view (docs/SPEC.md 4.18) for an admin; null for a member or an account with no feed. */
+  bankFeed: BankFeedLinkView | null;
+  /** The feed is stopped, for everyone: the side panel's dot turns red. */
+  bankFeedStopped: boolean;
 }
 
 export interface CreateAccountRequest {
@@ -231,6 +296,8 @@ export interface CreateAccountRequest {
   openingCents: Cents;
   asAt: IsoDate;
   loan?: LoanTermsRequest;
+  /** Admins only, a cash account or a card: the account and its bank feed in one write; the starting balance comes from the bank. */
+  bankLink?: BankLinkRequest;
 }
 
 export interface UpdateAccountRequest {

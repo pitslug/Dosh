@@ -197,4 +197,83 @@ public static partial class AppEvents
     /// <summary>A stored bank feed key could not be read, written once per stored value: a type name or a fixed word only.</summary>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Bank feed key could not be read {FailureType}")]
     public static partial void BankFeedKeyUnreadable(ILogger logger, string failureType);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Bank feed app IDs changed {By}")]
+    public static partial void BankFeedAppChanged(ILogger logger, Guid? by);
+
+    /// <summary>
+    /// An openfeed call that did not come to Ok (docs/SPEC.md 4.18): the outcome and the HTTP status (none when no answer
+    /// came) only. Never a body, a header value, a token, an address or an exception message.
+    /// </summary>
+    [LoggerMessage(Level = LogLevel.Warning, Message = "openfeed call refused {Outcome} {Status}")]
+    public static partial void BankFeedOpenfeedRefused(ILogger logger, string outcome, int? status);
+
+    /// <summary>A bank feed address setting is not an absolute https address: the setting's name, never its value.</summary>
+    [LoggerMessage(Level = LogLevel.Error, Message = "{Setting} must be an absolute https address with no query or fragment; start-up stopped")]
+    public static partial void BankFeedSettingInvalid(ILogger logger, string setting);
+
+    // Bank feed connections (docs/SPEC.md 4.18). These events carry ids, fixed codes and type names only: never a token, the
+    // code, the state, a consent handle, a grant id, an institution or a return address. (The request log writes no query
+    // string, so neither the code nor the state reaches it, and it masks the consent handle in the path: RequestLog.MaskedSegments.)
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Bank feed connect started {By}")]
+    public static partial void BankFeedConnectStarted(ILogger logger, Guid? by);
+
+    /// <summary>A connect, callback or consent return that did not connect: its fixed refusal code (a problem or redirect code).</summary>
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Bank feed connect refused {Code} {By}")]
+    public static partial void BankFeedConnectRefused(ILogger logger, string code, Guid? by);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Bank feed connection waiting for consent {ConnectionId} {By}")]
+    public static partial void BankFeedConsentAwaited(ILogger logger, Guid connectionId, Guid? by);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Bank feed connected {ConnectionId} {By}")]
+    public static partial void BankFeedConnected(ILogger logger, Guid connectionId, Guid? by);
+
+    /// <summary>A bank feed save that lost a race (a row changed or removed meanwhile, or the same grant saved first): the exception's type name only.</summary>
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Bank feed save lost {FailureType}")]
+    public static partial void BankFeedSaveLost(ILogger logger, string failureType);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Bank feed connection removed {ConnectionId} {Links} {By}")]
+    public static partial void BankFeedConnectionRemoved(ILogger logger, Guid connectionId, int links, Guid? by);
+
+    // Pulling (docs/SPEC.md 4.18 "Pulling"): ids, counts, state words and type names only. Never an amount, a payee, a memo,
+    // an account name, a bank account id or a token.
+
+    /// <summary>One link's pull saved: its counts, which are logged and never stored.</summary>
+    [LoggerMessage(Level = LogLevel.Information,
+        Message = "Bank feed link pulled {LinkId} {Created} {AlreadyIn} {PreviouslyDeleted} {Pending} {BeforeStart} {NoDate} {BadAmount} {NotAud} {NoId}")]
+    public static partial void BankFeedLinkPulled(ILogger logger, Guid linkId, int created, int alreadyIn, int previouslyDeleted, int pending,
+        int beforeStart, int noDate, int badAmount, int notAud, int noId);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Bank feed pull skipped, already running {ConnectionId}")]
+    public static partial void BankFeedPullBusy(ILogger logger, Guid connectionId);
+
+    /// <summary>A connection's state or trouble changed: the new state's word, and whether trouble is now set.</summary>
+    [LoggerMessage(Level = LogLevel.Information, Message = "Bank feed connection state {ConnectionId} {State} {Trouble}")]
+    public static partial void BankFeedConnectionState(ILogger logger, Guid connectionId, string state, bool trouble);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Bank feed link state {LinkId} {State}")]
+    public static partial void BankFeedLinkState(ILogger logger, Guid linkId, string state);
+
+    /// <summary>A link's rows could not be saved; the pull goes on with the other links. The exception's type name only.</summary>
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Bank feed link save failed {LinkId} {FailureType}")]
+    public static partial void BankFeedLinkSaveFailed(ILogger logger, Guid linkId, string failureType);
+
+    /// <summary>A scheduled pull of one connection failed; the others go on. The exception's type name only.</summary>
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Bank feed pull failed {ConnectionId} {FailureType}")]
+    public static partial void BankFeedPullFailed(ILogger logger, Guid connectionId, string failureType);
+
+    /// <summary>A scheduled run could not list one budget's connections; the other budgets go on.</summary>
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Bank feed budget pull failed {BudgetId} {FailureType}")]
+    public static partial void BankFeedBudgetPullFailed(ILogger logger, Guid budgetId, string failureType);
+
+    // Linking (docs/SPEC.md 4.18 "Link" and "Unlink"): ids and a flag only. Never a bank account id, a name or an amount.
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Bank feed linked {LinkId} {ConnectionId} {AccountId} {StartingBalance}")]
+    public static partial void BankFeedLinked(ILogger logger, Guid linkId, Guid connectionId, Guid accountId, bool startingBalance);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Bank feed unlinked {LinkId} {AccountId} {By}")]
+    public static partial void BankFeedUnlinked(ILogger logger, Guid linkId, Guid accountId, Guid? by);
+    [LoggerMessage(Level = LogLevel.Information, Message = "Bank feed scheduled run finished {Budgets} {Connections}")]
+    public static partial void BankFeedRunFinished(ILogger logger, int budgets, int connections);
 }

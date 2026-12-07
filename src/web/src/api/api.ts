@@ -11,7 +11,7 @@ import type {
   UpdateUserRequest, UserSummary, Valuation, ValuationRequest,
   FundPeriodRequest, FundPeriodResult, CategoryMoves,
   CategoryNeed, NeedPreview, HideGroupResult, MergeRequest, MergeView,
-  BankFeed, BankFeedKeysRequest, BankFeedOperator,
+  BankFeed, BankFeedKeysRequest, BankFeedOperator, BankFeedApp, BankAccountChoice, BankConnection, BankFeedLinkView, BankLinkRequest,
   FreshSignIn, ImportApplyRequest, ImportPlanChoice, ImportPreviewRequest, ImportReport, ProblemDetails, AcceptInviteRequest, CreateInviteRequest, Invite, InviteLookup, InviteOidcStartRequest, InviteWithToken, UpdateMeRequest,
 } from './types';
 
@@ -79,6 +79,8 @@ export interface Api {
   setBankFeedOperator(body: BankFeedOperator): Promise<BankFeed>;
   /** Makes (or, with `replace`, replaces) the bank feed keys. Needs a fresh sign-in. Answers the GET shape. */
   makeBankFeedKeys(body: BankFeedKeysRequest): Promise<BankFeed>;
+  /** The two IDs openfeed's developer portal shows (docs/SPEC.md 4.18). Answers the GET shape. */
+  setBankFeedApp(body: BankFeedApp): Promise<BankFeed>;
 }
 
 /** Everything under /api/budgets/{budgetId}: one budget's data (SPEC 4.10). */
@@ -95,6 +97,20 @@ export interface BudgetApi {
   listValuations(accountId: Id): Promise<Valuation[]>;
   addValuation(accountId: Id, body: ValuationRequest): Promise<Valuation>;
   deleteValuation(id: Id): Promise<void>;
+
+  // 4.18 Bank feed (admin)
+  /** Starts connecting a bank: the address to send the browser to. openfeed returns to `returnTo` (a page of this budget). */
+  connectBank(body: { returnTo: string }): Promise<{ authorizationUrl: string }>;
+  listBankConnections(): Promise<BankConnection[]>;
+  /** Removes a connection and its links; every imported row stays. */
+  removeBankConnection(id: Id): Promise<void>;
+  /** The unlinked bank accounts of working connections, read live. */
+  listBankAccounts(): Promise<BankAccountChoice[]>;
+  linkBank(accountId: Id, body: BankLinkRequest): Promise<BankFeedLinkView>;
+  /** Stops the account's feed; every imported row stays. */
+  unlinkBank(accountId: Id): Promise<void>;
+  /** Sync now. */
+  syncBank(accountId: Id): Promise<BankFeedLinkView>;
 
   // 4.3 Categories, needs and scheduled items
   listCategories(): Promise<CategoryGroup[]>;

@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
-import { api, errorText } from '../api';
-import type { Account, AccountGroup, CreateAccountRequest, LoanFrequency, LoanTermsRequest, TrackingKind, UpdateAccountRequest } from '../api/types';
+import { api, ApiError, errorText } from '../api';
+import type { Account, AccountGroup, BankLinkRequest, CreateAccountRequest, LoanFrequency, LoanTermsRequest, TrackingKind, UpdateAccountRequest } from '../api/types';
 import { ACCOUNT_KIND_OPTIONS, LOAN_FREQUENCY_LABEL } from '../labels';
 import { centsToEntry, formatMoney, parseAmountEntry } from '../money';
-import { keys, refreshAfterWrite, useAccounts } from '../queries';
+import { keys, refreshAfterWrite, useAccounts, useBankAccounts, useMe } from '../queries';
 import { accountPath } from '../budgets/paths';
 import { useBudgetId } from '../budgets/scope';
 import { today } from '../clock';
@@ -13,12 +13,14 @@ import { toIso } from '../dates';
 import { Dialog } from '../ui/Dialog';
 import { loanTermsBody, openingCents } from './accountForm';
 import { useToast } from '../ui/Toast';
+import { BankFeedBox, type FeedReturn } from './BankFeedBox';
+import { choiceKey, FEED_NONE, FEED_OWN, firstOfMonth } from '../bankFeed/logic';
 
 /**
  * Adding goes to the budget named in the navigation bar (from GET /budgets, the data on screen); editing goes to the
  * account's own budget, from the server's answer (SPEC 4.10).
  */
-export type DialogTarget = { mode: 'add'; budgetId: string } | { mode: 'edit'; id: string };
+export type DialogTarget = { mode: 'add'; budgetId: string; kind?: 'cash' | 'credit' } | { mode: 'edit'; id: string };
 
 type Kind = (typeof ACCOUNT_KIND_OPTIONS)[number]['value'];
 const TRACKING: readonly string[] = ['property', 'super', 'investment', 'other'];
@@ -31,12 +33,12 @@ interface Form {
   inCredit: boolean;
 }
 
-function initialForm(account: Account | undefined): Form {
+function initialForm(account: Account | undefined, kind?: 'cash' | 'credit'): Form {
   const loan = account?.loan;
   // Basis points read like cents: 550 -> "5.50".
   const rate = loan && loan.rateBasisPoints !== null ? centsToEntry(loan.rateBasisPoints) : '';
   return {
-    name: account?.name ?? '', kind: account ? kindOf(account) : 'cash', amount: '', asAt: toIso(today()),
+    name: account?.name ?? '', kind: account ? kindOf(account) : kind ?? 'cash', amount: '', asAt: toIso(today()),
     rate, rateFrom: '', repay: loan ? centsToEntry(loan.repaymentCents) : '', every: loan?.frequency ?? 'monthly',
     nextDue: loan?.nextDue ?? '', offset: loan?.offsetAccountId ?? '', inCredit: false,
   };
@@ -54,13 +56,28 @@ function Input({ id, label, value, onChange, type = 'text', placeholder, inputMo
 }
 const Two = ({ children }: { children: ReactNode }) => <div className="two">{children}</div>;
 
-export function AccountDialog({ target, onClose }: { target: DialogTarget; onClose: () => void }) {
-  const { data: accounts = [] } = useAccounts(useBudgetId());
+/**
+ * `feedReturn`: what a return from openfeed said, when this dialog was reopened by it (docs/SPEC.md 4.18, "Connect").
+ */
+export function AccountDialog({ target, onClose, feedReturn }: { target: DialogTarget; onClose: () => void; feedReturn?: FeedReturn }) {
+  const scope = useBudgetId();
+  const { data: accounts = [] } = useAccounts(scope);
   const account = target.mode === 'edit' ? accounts.find((a) => a.id === target.id) : undefined;
   const budgetId = account?.budgetId ?? (target.mode === 'add' ? target.budgetId : '');
   const b = api.forBudget(budgetId);
-  const [f, setF] = useState<Form>(() => initialForm(account));
-  const [initial] = useState<Form>(() => initialForm(account));
+  const addKind = target.mode === 'add' ? target.kind : undefined;
+  const [f, setF] = useState<Form>(() => initialForm(account, addKind));
+  const [initial] = useState<Form>(() => initialForm(account, addKind));
+  const isAdmin = useMe().data?.isAdmin ?? false;
+  // The Bank feed box's choice and start date (docs/SPEC.md 4.18), saved with the rest of the form.
+  // Untouched (null), it is the account's own link when it has one.
+  const [pickedFeed, setFeedPick] = useState<string | null>(null);
+  const feedPick = pickedFeed ?? (account?.bankFeed ? FEED_OWN : FEED_NONE);
+  const [feedStart, setFeedStart] = useState(() => firstOfMonth(today()));
+  const [feedError, setFeedError] = useState('');
+  // The bank accounts are read live from openfeed, so only when wanted: at once for a new account or on return from
+  // openfeed, otherwise once the Bank account box is used. Renaming an account reads nothing.
+  const [wantList, setWantList] = useState(() => target.mode === 'add' || !!feedReturn);
   const [busy, setBusy] = useState(false);
   const qc = useQueryClient();
   const toast = useToast();
@@ -70,10 +87,24 @@ export function AccountDialog({ target, onClose }: { target: DialogTarget; onClo
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const set = <K extends keyof Form>(k: K) => (v: Form[K]) => setF((prev) => ({ ...prev, [k]: v }));
 
+  const group = groupOf(f.kind);
+  // Admins only, cash accounts and cards, open accounts (docs/SPEC.md 4.18).
+  const takesFeed = isAdmin && (group === 'cash' || group === 'credit') && !account?.isClosed && !(target.mode === 'edit' && !account);
+  const listsChoices = takesFeed && (!account?.bankFeed || account.bankFeed.state === 'noLongerShared');
+  const { data: choices, error: listError } = useBankAccounts(budgetId || scope, listsChoices && wantList);
+  const chosen = takesFeed ? choices?.find((c) => choiceKey(c) === feedPick) : undefined;
+
   if (target.mode === 'edit' && !account) return null;
   const isNew = !account;
-  const group = groupOf(f.kind);
   const locked = !!account?.hasTransactions;
+  const bankLink: BankLinkRequest | null = chosen ? { connectionId: chosen.connectionId, bankAccountId: chosen.bankAccountId, startDate: feedStart } : null;
+  /** A refusal from the bank feed shows in its box; anything else as a toast. */
+  const refused = (e: unknown) => {
+    if (e instanceof ApiError && e.code?.startsWith('bank_feed_') && takesFeed) setFeedError(e.message);
+    else toast(errorText(e));
+  };
+  const refresh = (a: Account) =>
+    refreshAfterWrite(qc, a.budgetId, [keys.accounts(a.budgetId), keys.categories(a.budgetId), keys.budgetAll(a.budgetId), keys.registerAll(a.budgetId), keys.bankFeedAll(a.budgetId)]);
 
   /**
    * The loan terms to send: none for another kind, and none when editing a loan whose terms were not touched. The next
@@ -89,13 +120,13 @@ export function AccountDialog({ target, onClose }: { target: DialogTarget; onClo
     try {
       const a = await action();
       // Through the shared refresh after a write, registers included: a new account's starting balance, or a closed
-      // account's rows, change All accounts.
-      await refreshAfterWrite(qc, a.budgetId, [keys.accounts(a.budgetId), keys.categories(a.budgetId), keys.budgetAll(a.budgetId), keys.registerAll(a.budgetId)]);
+      // account's rows, change All accounts. A bank feed's link and its rows too.
+      await refresh(a);
       toast(done(a));
       onClose();
       if (isNew && mounted.current) navigate(accountPath(a.budgetId, a.id));
     } catch (e) {
-      toast(errorText(e));
+      refused(e);
     } finally {
       setBusy(false);
     }
@@ -109,7 +140,11 @@ export function AccountDialog({ target, onClose }: { target: DialogTarget; onClo
     const loan = loanTerms();
     if (loan === 'invalid') return toast('Enter the rate, the repayment and the next repayment date');
     const trackingKind = group === 'tracking' ? (f.kind as TrackingKind) : undefined;
-    if (isNew) {
+    if (isNew && bankLink) {
+      // The account and its feed in one write; the starting balance comes from the bank, so no figure is sent.
+      const body: CreateAccountRequest = { name, group, openingCents: 0, asAt: f.asAt || toIso(today()), bankLink };
+      void run(() => b.createAccount(body), (a) => `${a.name} added with its bank feed`);
+    } else if (isNew) {
       const cents = parseAmountEntry(f.amount || '0', 0);
       if (cents === null) return toast('Could not read that amount');
       if (!f.asAt) return toast('Enter the date the figure is as at');
@@ -124,7 +159,38 @@ export function AccountDialog({ target, onClose }: { target: DialogTarget; onClo
         if (account.loan && loan.rateBasisPoints !== account.loan.rateBasisPoints && f.rateFrom) body.rateFrom = f.rateFrom;
       }
       if (loan && account.loan && loan.rateBasisPoints !== account.loan.rateBasisPoints && !f.rateFrom) return toast('Say which date the new rate applies from');
-      void run(() => b.updateAccount(account.id, body), (a) => `${a.name} saved`);
+      void saveEdit(account, body);
+    }
+  }
+
+  /**
+   * An edit with the bank feed's change, in the order that lets them land together: first stop the feed (None, or a link no
+   * longer shared being replaced; the server keeps a linked account's kind), then the account's own change, then the new
+   * link. When a later step is refused after an earlier one landed, the box says what landed, the views refresh, and the
+   * dialog stays open with the choice, so Save can be pressed again.
+   */
+  async function saveEdit(acc: Account, body: UpdateAccountRequest) {
+    setBusy(true);
+    setFeedError('');
+    const stopping = takesFeed && !!acc.bankFeed && feedPick !== FEED_OWN;
+    let stopped = false;
+    let saved: Account | null = null;
+    try {
+      if (stopping) { await b.unlinkBank(acc.id); stopped = true; }
+      saved = await b.updateAccount(acc.id, body);
+      if (takesFeed && bankLink) await b.linkBank(acc.id, bankLink);
+      await refresh(saved);
+      toast(`${saved.name} saved`);
+      onClose();
+    } catch (e) {
+      if (!stopped && !saved) { refused(e); return; }
+      await refresh(saved ?? acc);
+      const detail = errorText(e);
+      setFeedError(saved && stopped ? `${saved.name} saved and its bank feed stopped, but the new bank account was not linked: ${detail}`
+        : saved ? `${saved.name} saved, but the bank feed was not changed: ${detail}`
+        : `The bank feed was stopped, but ${acc.name} was not saved: ${detail}`);
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -153,7 +219,7 @@ export function AccountDialog({ target, onClose }: { target: DialogTarget; onClo
         </div>
         {locked && <p className="note">The kind cannot change once the account has transactions.</p>}
 
-        {isNew ? (
+        {isNew && bankLink ? null : isNew ? (
           <>
             <Two>
               <Input id="af-amount" label={amountLabel} value={f.amount} onChange={set('amount')} placeholder="0.00" inputMode="decimal" />
@@ -200,6 +266,12 @@ export function AccountDialog({ target, onClose }: { target: DialogTarget; onClo
             </Two>
             <p className="note">{isNew ? 'Creates' : 'Has'} a payment category in the budget. Each repayment splits into interest and principal using the rate.{isNew ? '' : ' Changing the rate keeps the old rate for earlier repayments.'}</p>
           </>
+        )}
+
+        {takesFeed && (
+          <BankFeedBox budgetId={budgetId} choices={choices} listError={listError} onWantList={() => setWantList(true)} account={account} isNew={isNew} target={account ? { mode: 'edit', id: account.id } : { mode: 'add', kind: group === 'credit' ? 'credit' : 'cash' }}
+            pick={feedPick} onPick={setFeedPick} start={feedStart} onStart={setFeedStart} error={feedError} onError={setFeedError}
+            feedReturn={feedReturn} chosen={chosen} />
         )}
 
         {!isNew && group !== 'tracking' && account.balanceCents !== 0 && !account.isClosed && (

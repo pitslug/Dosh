@@ -1,0 +1,231 @@
+import { describe, expect, it } from 'vitest';
+import { createFixtureApi, FIXTURE_BUDGET_ID, FIXTURE_SECOND_BUDGET_ID, type FixtureOptions } from '.';
+
+// The server's words and codes for bank feed step 2 (docs/SPEC.md 4.18), copied here and checked against the server's
+// own files on disk below, so a change on either side fails.
+const WORKING = 'Working.';
+const AWAITING = 'Waiting for sharing to be agreed at openfeed.';
+const RECONNECT = 'Reconnect needed.';
+const SHARING_STOPPED = 'Sharing was stopped at openfeed.';
+const CREDITS_OUT = 'openfeed credits ran out. Top up at openfeed.';
+const NO_LONGER_SHARED = 'This account is no longer shared.';
+const NO_CONNECTION = 'There is no bank connection with that id.';
+const KIND = 'Only cash accounts and cards can take a bank feed for now.';
+const CLOSED = 'Only an open account can take a bank feed. Reopen it first.';
+const ACCOUNT_LINKED = 'This account already has a bank feed.';
+const BANK_LINKED = 'That bank account already feeds an account in this budget.';
+const NO_BALANCE_NEW = 'The bank did not give a current balance for this account. Try again later, or create the account without a bank feed.';
+const NO_BALANCE = 'The bank did not give a current balance for this account. Try again later.';
+const START_INVALID = 'The start date cannot be after today.';
+const UNAVAILABLE = 'That bank account cannot be linked now. Choose it again from the list, or connect the bank again.';
+const ADMIN_ONLY = 'Only an admin can manage bank feeds.';
+const NOT_SET_UP = 'Set up the bank feed in Settings first.';
+const RETURN_INVALID = 'Return to a page of this budget.';
+const BUSY = 'This bank feed is already being updated.';
+const NO_LINK = 'That account has no bank feed.';
+const APP_MISSING = 'Send both the client ID and the App ID. To clear them, send both empty.';
+const KIND_CHANGE = 'This account has a bank feed. Stop the feed before changing its kind.';
+const APP_SHAPE = "The client ID starts with app- and the App ID is the plain ID openfeed showed beside it. Copy both from openfeed's developer portal.";
+
+/** The server's bank feed files, read from disk (Node's types are not in the client's build, hence the casts). */
+async function serverSource(): Promise<string> {
+  const nodeFs = 'node:fs';
+  const fs = (await import(/* @vite-ignore */ nodeFs)) as { readFileSync(path: string, encoding: string): string };
+  const cwd = (globalThis as unknown as { process: { cwd(): string } }).process.cwd();
+  return ['BankFeedConnections.cs', 'BankLinking.cs', 'BankFeedConnectEndpoints.cs', 'BankFeedSyncEndpoint.cs', 'BankFeedEndpoints.cs']
+    .map((f) => fs.readFileSync(`${cwd}/../Api/BankFeed/${f}`, 'utf8')).join(' ');
+}
+
+const CLIENT_ID = 'app-3f6c2a9e-0b41-4d7a-9c55-1e8f20d4b7a6';
+const APP_ID = '3f6c2a9e-0b41-4d7a-9c55-1e8f20d4b7a6';
+const READY: FixtureOptions['bankFeed'] = { keys: 'ready', clientId: CLIENT_ID, appId: APP_ID };
+const admin = (extra: FixtureOptions = {}) => createFixtureApi({ signedIn: true, viewer: 'admin', bankFeed: READY, ...extra });
+const home = (extra: FixtureOptions = {}) => admin(extra).forBudget(FIXTURE_BUDGET_ID);
+/** The item, failing the test when it is missing. */
+function must<T>(v: T | undefined): T {
+  if (v === undefined) throw new Error('missing');
+  return v;
+}
+const problem = (status: number, code: string | null, message: string) => ({ status, code, message });
+
+describe('fixture bank feed links', () => {
+  it('copies every word from the server’s own source, as one whole string literal there', async () => {
+    const source = await serverSource();
+    for (const words of [WORKING, AWAITING, RECONNECT, SHARING_STOPPED, CREDITS_OUT, NO_LONGER_SHARED, NO_CONNECTION, KIND, CLOSED,
+      ACCOUNT_LINKED, BANK_LINKED, NO_BALANCE_NEW, NO_BALANCE, START_INVALID, UNAVAILABLE, ADMIN_ONLY, NOT_SET_UP, RETURN_INVALID, BUSY,
+      NO_LINK, APP_MISSING, APP_SHAPE, KIND_CHANGE]) {
+      expect(source, words).toContain(`"${words}"`);
+    }
+    expect(source).toContain('$"Not updating since {');
+    for (const code of ['bank_feed_account_kind', 'bank_feed_already_linked', 'bank_feed_no_balance', 'bank_feed_start_invalid',
+      'bank_feed_account_unavailable', 'bank_feed_not_set_up', 'bank_feed_return_invalid', 'bank_feed_busy', 'bank_feed_app_invalid']) {
+      expect(source, code).toContain(`"${code}"`);
+    }
+  });
+
+  it('gives an admin each linked account’s feed view and everyone the stopped flag', async () => {
+    const accounts = await home().listAccounts();
+    const everyday = accounts.find((a) => a.id === 'everyday');
+    const card = accounts.find((a) => a.id === 'card');
+    expect(everyday?.bankFeed).toMatchObject({ state: 'working', words: WORKING, stopped: false, bank: { currentCents: 482310, availableCents: 471285, limitCents: null, unavailable: false } });
+    expect(everyday?.bankFeedStopped).toBe(false);
+    expect(card?.bankFeed).toMatchObject({ state: 'sharingStopped', words: SHARING_STOPPED, stopped: true });
+    expect(card?.bankFeedStopped).toBe(true);
+    expect(accounts.find((a) => a.id === 'bills')).toMatchObject({ bankFeed: null, bankFeedStopped: false });
+
+    const member = createFixtureApi({ signedIn: true, viewer: 'member', bankFeed: READY }).forBudget(FIXTURE_BUDGET_ID);
+    const seen = await member.listAccounts();
+    expect(seen.find((a) => a.id === 'card')).toMatchObject({ bankFeed: null, bankFeedStopped: true });
+    expect(seen.find((a) => a.id === 'everyday')).toMatchObject({ bankFeed: null, bankFeedStopped: false });
+  });
+
+  it('names the bank account from the link, never its id, and gives the top-up address only while credits ran out', async () => {
+    const everyday = (await home().listAccounts()).find((a) => a.id === 'everyday');
+    expect(everyday?.bankFeed).toMatchObject({ institution: 'Example Bank', name: 'Everyday', maskedNumber: '••1234', topUpUrl: null });
+    expect(JSON.stringify(everyday)).not.toContain('ba-1234');
+    const out = (await home({ bankFeedLinks: { everydayConnection: 'creditsOut' } }).listAccounts()).find((a) => a.id === 'everyday');
+    expect(out?.bankFeed?.topUpUrl).toBe('https://app.openfeed.au/');
+  });
+
+  it('answers Sync now with the link view whether or not a pull ran: unchanged when openfeed is down or the connection stopped', async () => {
+    const before = (await home().listAccounts()).find((a) => a.id === 'everyday')?.bankFeed?.lastSyncAt;
+    const down = await home({ bankFeedLinks: { openfeedDown: true } }).syncBank('everyday');
+    expect(down).toMatchObject({ state: 'working', stopped: false, lastSyncAt: before });
+    const stopped = await home({ bankFeedLinks: { everydayConnection: 'reconnectNeeded' } }).syncBank('everyday');
+    expect(stopped).toMatchObject({ state: 'reconnectNeeded', stopped: true, lastSyncAt: before });
+    const stops = await home({ bankFeedLinks: { syncStops: 'sharingStopped' } }).syncBank('everyday');
+    expect(stops).toMatchObject({ state: 'sharingStopped', words: SHARING_STOPPED, stopped: true, lastSyncAt: before });
+  });
+
+  it('refuses a change of kind on a linked account, as the server does', async () => {
+    await expect(home().updateAccount('everyday', { group: 'credit' })).rejects.toMatchObject(problem(400, 'bank_feed_account_kind', KIND_CHANGE));
+  });
+
+  it('seeds each state, with the server’s words and a not-updating time from the link’s last pull', async () => {
+    const states: [NonNullable<FixtureOptions['bankFeedLinks']>, string, string][] = [
+      [{ everydayConnection: 'reconnectNeeded' }, 'reconnectNeeded', RECONNECT],
+      [{ everydayConnection: 'creditsOut' }, 'creditsOut', CREDITS_OUT],
+      [{ everydayLink: 'noLongerShared' }, 'noLongerShared', NO_LONGER_SHARED],
+    ];
+    for (const [seed, state, words] of states) {
+      const everyday = (await home({ bankFeedLinks: seed }).listAccounts()).find((a) => a.id === 'everyday');
+      expect(everyday?.bankFeed).toMatchObject({ state, words, stopped: true });
+      expect(everyday?.bankFeedStopped).toBe(true);
+    }
+    const late = (await home({ bankFeedLinks: { everydayLink: 'notUpdating' } }).listAccounts()).find((a) => a.id === 'everyday');
+    expect(late?.bankFeed?.state).toBe('notUpdating');
+    expect(late?.bankFeed?.words).toMatch(/^Not updating since \d{1,2} [A-Z][a-z]+ \d{4}, \d{1,2}:\d{2} (am|pm)\.$/);
+  });
+
+  it('lists the connections with their words, institutions and linked accounts, and removes one keeping its rows', async () => {
+    const b = home();
+    const list = await b.listBankConnections();
+    expect(list.map((c) => [c.state, c.stateWords, c.institutions, c.links.map((l) => l.accountName)])).toEqual([
+      ['working', WORKING, ['Example Bank'], ['Everyday']],
+      ['sharingStopped', SHARING_STOPPED, ['Example Bank'], ['Credit card']],
+    ]);
+    const before = (await b.getRegister('card', { includeReconciled: true })).transactions.length;
+    await b.removeBankConnection(must(list[1]).id);
+    expect((await b.listBankConnections()).map((c) => c.state)).toEqual(['working']);
+    expect((await b.listAccounts()).find((a) => a.id === 'card')).toMatchObject({ bankFeed: null, bankFeedStopped: false });
+    expect((await b.getRegister('card', { includeReconciled: true })).transactions.length).toBe(before);
+    await expect(b.removeBankConnection(must(list[1]).id)).rejects.toMatchObject(problem(404, null, NO_CONNECTION));
+  });
+
+  it('lists the unlinked bank accounts of working connections with their balances as served', async () => {
+    const choices = await home().listBankAccounts();
+    expect(choices.map((c) => [c.institution, c.name, c.maskedNumber, c.currentCents, c.limitCents])).toEqual([
+      ['Example Bank', 'Bills Saver', '••4410', 295000, null],
+      ['Example Bank', 'Low Rate Card', '••9032', -128455, 1000000],
+    ]);
+    expect(choices.every((c) => !c.balanceUnavailable && c.balanceReadAt !== null)).toBe(true);
+    // Not set up: nothing is listed, as the server answers.
+    expect(await createFixtureApi({ signedIn: true, viewer: 'admin', bankFeed: { keys: 'ready' } }).forBudget(FIXTURE_BUDGET_ID).listBankAccounts()).toEqual([]);
+    expect(await admin().forBudget(FIXTURE_SECOND_BUDGET_ID).listBankAccounts()).toEqual([]);
+  });
+
+  it('is for an admin only, with the filter’s words', async () => {
+    const member = createFixtureApi({ signedIn: true, viewer: 'member', bankFeed: READY }).forBudget(FIXTURE_BUDGET_ID);
+    const forbidden = problem(403, null, ADMIN_ONLY);
+    await expect(member.listBankConnections()).rejects.toMatchObject(forbidden);
+    await expect(member.listBankAccounts()).rejects.toMatchObject(forbidden);
+    await expect(member.connectBank({ returnTo: `/b/${FIXTURE_BUDGET_ID}/budget` })).rejects.toMatchObject(forbidden);
+    await expect(member.syncBank('everyday')).rejects.toMatchObject(forbidden);
+    await expect(member.unlinkBank('everyday')).rejects.toMatchObject(forbidden);
+  });
+
+  it('connects back to the page asked for, never to openfeed, and refuses as the server does', async () => {
+    const b = home();
+    const page = `/b/${FIXTURE_BUDGET_ID}/accounts/everyday?bankFeedFor=everyday`;
+    const { authorizationUrl } = await b.connectBank({ returnTo: page });
+    expect(authorizationUrl).toBe(`${page}&bankFeed=connected`);
+    await expect(b.connectBank({ returnTo: '/b/other/budget' })).rejects.toMatchObject(problem(400, 'bank_feed_return_invalid', RETURN_INVALID));
+    await expect(b.connectBank({ returnTo: `/b/${FIXTURE_BUDGET_ID}/../x` })).rejects.toMatchObject(problem(400, 'bank_feed_return_invalid', RETURN_INVALID));
+    const notReady = createFixtureApi({ signedIn: true, viewer: 'admin', bankFeed: { keys: 'ready', clientId: CLIENT_ID } }).forBudget(FIXTURE_BUDGET_ID);
+    await expect(notReady.connectBank({ returnTo: page })).rejects.toMatchObject(problem(409, 'bank_feed_not_set_up', NOT_SET_UP));
+  });
+
+  it('links an existing account, writing a starting balance only when it holds no transactions', async () => {
+    const b = home();
+    const saver = must((await b.listBankAccounts())[0]);
+    const empty = await b.createAccount({ name: 'Spare cash', group: 'cash', openingCents: 0, asAt: '2026-12-01' });
+    const view = await b.linkBank(empty.id, { connectionId: saver.connectionId, bankAccountId: saver.bankAccountId, startDate: '2026-12-01' });
+    expect(view).toMatchObject({ state: 'working', words: WORKING, stopped: false, bank: { currentCents: 295000 } });
+    const rows = (await b.getRegister(empty.id, { includeReconciled: true })).transactions;
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ date: '2026-11-30', amountCents: 295000, isStartingBalance: true });
+    expect((await b.listBankAccounts()).map((c) => c.name)).toEqual(['Low Rate Card']);
+    expect(must((await b.listBankConnections())[0]).links.map((l) => l.accountName)).toEqual(['Everyday', 'Spare cash']);
+  });
+
+  it('refuses a link in the server’s order, with its codes and words', async () => {
+    const b = home();
+    const saver = must((await b.listBankAccounts())[0]);
+    const body = { connectionId: saver.connectionId, bankAccountId: saver.bankAccountId, startDate: '2026-12-01' };
+    await expect(b.linkBank('mortgage', body)).rejects.toMatchObject(problem(400, 'bank_feed_account_kind', KIND));
+    await expect(b.linkBank('oldsave', body)).rejects.toMatchObject(problem(400, 'bank_feed_account_kind', CLOSED));
+    await expect(b.linkBank('everyday', body)).rejects.toMatchObject(problem(409, 'bank_feed_already_linked', ACCOUNT_LINKED));
+    await expect(b.linkBank('bills', { ...body, startDate: '2026-12-11' })).rejects.toMatchObject(problem(400, 'bank_feed_start_invalid', START_INVALID));
+    await expect(b.linkBank('bills', { ...body, bankAccountId: 'ba-1234' })).rejects.toMatchObject(problem(409, 'bank_feed_already_linked', BANK_LINKED));
+    await expect(b.linkBank('bills', { ...body, bankAccountId: 'ba-0000' })).rejects.toMatchObject(problem(409, 'bank_feed_account_unavailable', UNAVAILABLE));
+    const noBalance = home({ bankFeedLinks: { noBalance: true } });
+    const spare = await noBalance.createAccount({ name: 'Spare cash', group: 'cash', openingCents: 0, asAt: '2026-12-01' });
+    await expect(noBalance.linkBank(spare.id, body)).rejects.toMatchObject(problem(409, 'bank_feed_no_balance', NO_BALANCE));
+    await expect(noBalance.createAccount({ name: 'New saver', group: 'cash', openingCents: 0, asAt: '2026-12-01', bankLink: body }))
+      .rejects.toMatchObject(problem(409, 'bank_feed_no_balance', NO_BALANCE_NEW));
+  });
+
+  it('creates a new account and its link in one write, the starting balance from the bank', async () => {
+    const b = home();
+    const card = must((await b.listBankAccounts())[1]);
+    const made = await b.createAccount({ name: 'Low rate', group: 'credit', openingCents: 0, asAt: '2026-12-10',
+      bankLink: { connectionId: card.connectionId, bankAccountId: card.bankAccountId, startDate: '2026-12-01' } });
+    expect(made).toMatchObject({ name: 'Low rate', balanceCents: -128455, bankFeedStopped: false, bankFeed: { state: 'working' } });
+    await expect(b.createAccount({ name: 'Loan', group: 'loan', openingCents: 0, asAt: '2026-12-10',
+      bankLink: { connectionId: card.connectionId, bankAccountId: 'ba-4410', startDate: '2026-12-01' } }))
+      .rejects.toMatchObject(problem(400, 'bank_feed_account_kind', KIND));
+  });
+
+  it('unlinks keeping the rows, and syncs, answering busy while a pull runs', async () => {
+    const b = home();
+    const synced = await b.syncBank('everyday');
+    expect(synced).toMatchObject({ state: 'working', words: WORKING });
+    expect(synced.lastSyncAt).not.toBeNull();
+    await expect(home({ bankFeedLinks: { busy: true } }).syncBank('everyday')).rejects.toMatchObject(problem(409, 'bank_feed_busy', BUSY));
+    const before = (await b.getRegister('everyday', { includeReconciled: true })).transactions.length;
+    await b.unlinkBank('everyday');
+    expect((await b.listAccounts()).find((a) => a.id === 'everyday')).toMatchObject({ bankFeed: null, bankFeedStopped: false });
+    expect((await b.getRegister('everyday', { includeReconciled: true })).transactions.length).toBe(before);
+    await expect(b.unlinkBank('everyday')).rejects.toMatchObject(problem(404, null, NO_LINK));
+    await expect(b.syncBank('everyday')).rejects.toMatchObject(problem(404, null, NO_LINK));
+  });
+
+  it('saves the app IDs lower-cased and says when connecting is ready, refusing a bad pair with the server’s words', async () => {
+    const api = createFixtureApi({ signedIn: true, viewer: 'admin', bankFeed: { keys: 'ready' } });
+    expect(await api.getBankFeed()).toMatchObject({ clientId: '', appId: '', connectReady: false });
+    expect(await api.setBankFeedApp({ clientId: ` ${CLIENT_ID.toUpperCase()} `, appId: APP_ID })).toMatchObject({ clientId: CLIENT_ID, appId: APP_ID, connectReady: true });
+    await expect(api.setBankFeedApp({ clientId: 'app-x', appId: APP_ID })).rejects.toMatchObject(problem(400, 'bank_feed_app_invalid', APP_SHAPE));
+    await expect(api.setBankFeedApp({ clientId: CLIENT_ID } as never)).rejects.toMatchObject(problem(400, 'bank_feed_app_invalid', APP_MISSING));
+    expect(await api.setBankFeedApp({ clientId: '', appId: '' })).toMatchObject({ clientId: '', appId: '', connectReady: false });
+  });
+});

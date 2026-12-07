@@ -7,6 +7,8 @@ import { accountPath, allAccountsPath } from '../budgets/paths';
 import { useBudgetId } from '../budgets/scope';
 import { PencilIcon } from '../ui/icons';
 import { groupAccounts, type PanelGroup } from './accountGroups';
+import { FEED_STOPPED_MEMBER_TEXT, FEED_STOPPED_TEXT, GROUP_FEED_TEXT } from '../bankFeed/logic';
+import type { Account } from '../api/types';
 
 const neg = (c: number) => (c < 0 ? 'neg' : undefined);
 
@@ -15,9 +17,20 @@ const neg = (c: number) => (c < 0 ? 'neg' : undefined);
  * same words reach screen readers as the description of the link or heading it sits in (`Described`), so that
  * control's name stays just the account's or group's name.
  */
-const AttentionDot = ({ label }: { label: string }) => <span className="att" aria-hidden="true" title={label} />;
+const AttentionDot = ({ label, stop }: { label: string; stop: boolean }) => <span className={stop ? 'att stop' : 'att'} aria-hidden="true" title={label} />;
 /** The words a dot stands for, read as a description through `aria-describedby`, outside the control's name. */
 const Described = ({ id, text }: { id: string; text: string }) => <span id={id} className="sr-only">{text}</span>;
+
+/**
+ * A stopped bank feed (docs/SPEC.md 4.18) turns the same dot red, in the same place (owner, 7 December 2026): red wins
+ * over teal, and both descriptions are kept. An admin's account list carries the feed view, a member's only the flag, so a
+ * member is told an admin can fix it.
+ */
+const stoppedText = (a: Account) => (a.bankFeed ? FEED_STOPPED_TEXT : FEED_STOPPED_MEMBER_TEXT);
+/** The dot's words: what each kept description says, in the order they are read. */
+const dotTitle = (parts: (string | false)[]) =>
+  parts.filter((p): p is string => !!p).reduce((all, p) => (all ? `${all}${all.endsWith('.') ? ' ' : '. '}${p}` : p), '');
+const ids = (parts: (string | false)[]) => parts.filter((p): p is string => !!p).join(' ') || undefined;
 
 /**
  * The accounts side panel. `top` sits above the accounts: the budget menu, where the panel is beside the page. All accounts
@@ -44,27 +57,33 @@ export function AccountsPanel({ activeId, allActive = false, top, onAdd, onEdit 
       </div>
       {groupAccounts(accounts ?? []).map(({ group, accounts: list, totalCents }) => {
         const groupWaits = !open[group] && list.some((a) => a.attentionCount > 0);
+        const groupStops = !open[group] && list.some((a) => a.bankFeedStopped);
         const groupNote = `${uid}-g-${group}`;
+        const groupFeedNote = `${uid}-gf-${group}`;
         return (
           <div key={group}>
-            <button type="button" className="grp" aria-expanded={open[group]} aria-describedby={groupWaits ? groupNote : undefined}
+            <button type="button" className="grp" aria-expanded={open[group]} aria-describedby={ids([groupStops && groupFeedNote, groupWaits && groupNote])}
               onClick={() => setOpen({ ...open, [group]: !open[group] })}>
               <span>
                 {open[group] ? '▾' : '▸'} {ACCOUNT_GROUP_LABEL[group]}
-                {groupWaits && <AttentionDot label={GROUP_ATTENTION_TEXT} />}
+                {(groupWaits || groupStops) && <AttentionDot label={dotTitle([groupStops && GROUP_FEED_TEXT, groupWaits && GROUP_ATTENTION_TEXT])} stop={groupStops} />}
               </span>
               {group !== 'closed' && <b className={neg(totalCents)}>{formatMoney(totalCents)}</b>}
             </button>
             {groupWaits && <Described id={groupNote} text={GROUP_ATTENTION_TEXT} />}
+            {groupStops && <Described id={groupFeedNote} text={GROUP_FEED_TEXT} />}
             {open[group] && list.map((a) => {
               const note = `${uid}-a-${a.id}`;
+              const feedNote = `${uid}-af-${a.id}`;
               const waits = a.attentionCount > 0;
+              const stops = a.bankFeedStopped;
               return (
                 <div key={a.id} className={'acct' + (a.id === activeId ? ' on' : '')}>
-                  <Link to={accountPath(a.budgetId, a.id)} aria-current={a.id === activeId ? 'page' : undefined} aria-describedby={waits ? note : undefined}>
-                    {waits && <AttentionDot label={attentionText(a.attentionCount)} />}
+                  <Link to={accountPath(a.budgetId, a.id)} aria-current={a.id === activeId ? 'page' : undefined} aria-describedby={ids([stops && feedNote, waits && note])}>
+                    {(waits || stops) && <AttentionDot label={dotTitle([stops && stoppedText(a), waits && attentionText(a.attentionCount)])} stop={stops} />}
                     <span className="nm">{a.name}</span>
                   </Link>
+                  {stops && <Described id={feedNote} text={stoppedText(a)} />}
                   {waits && <Described id={note} text={attentionText(a.attentionCount)} />}
                   <button type="button" className="pen" aria-label={`Edit ${a.name}`} onClick={() => onEdit(a.id)}><PencilIcon /></button>
                   <b className={neg(a.balanceCents)}>{formatMoney(a.balanceCents)}</b>

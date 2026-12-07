@@ -1,8 +1,12 @@
 import { useEffect, useState } from 'react';
-import { Outlet, useMatch, useParams } from 'react-router-dom';
+import { Outlet, useLocation, useMatch, useNavigate, useParams } from 'react-router-dom';
+import { useQueryClient } from '@tanstack/react-query';
 import { ALL_ACCOUNTS_SEGMENT, dropUnscopedViewKeys, rememberBudget } from '../budgets/paths';
 import { BudgetScope } from '../budgets/scope';
-import { useBudgets } from '../queries';
+import { keys, refreshAfterWrite, useAccounts, useBudgets, useMe } from '../queries';
+import { errorWords, readFeedReturn, withoutFeedReturn } from '../bankFeed/logic';
+import { useToast } from '../ui/Toast';
+import type { FeedReturn } from './BankFeedBox';
 import { NARROW_QUERY, PHONE_QUERY, useMediaQuery } from '../ui/useMediaQuery';
 import { AccountDialog, type DialogTarget } from './AccountDialog';
 import { AccountsPanel } from './AccountsPanel';
@@ -29,6 +33,8 @@ function OneBudget({ budgetId }: { budgetId: string }) {
   // The budget named in the budget menu: a new account goes to it.
   const shown = budgets?.find((b) => b.id === budgetId);
   const [dialog, setDialog] = useState<DialogTarget | null>(null);
+  const [feedReturn, setFeedReturn] = useState<FeedReturn | undefined>(undefined);
+  useFeedReturn(budgetId, (target, said) => { setFeedReturn(said); setDialog(target); });
   // Where the side panel is not beside the page, the budget menu moves to the top of the page: the stylesheet hides
   // the panel on the budget page at 1100 px and below, and puts it under the page on a phone.
   const menuInPage = useMediaQuery(onBudget ? NARROW_QUERY : PHONE_QUERY);
@@ -42,14 +48,65 @@ function OneBudget({ budgetId }: { budgetId: string }) {
       <main className={'shell side top' + (onBudget ? ' budget' : '')}>
         <aside className="pane accounts" aria-label="Accounts">
           <AccountsPanel activeId={onAll ? undefined : accountMatch?.params.accountId} allActive={onAll} top={menuInPage ? null : <BudgetMenu />}
-            onAdd={shown ? () => setDialog({ mode: 'add', budgetId: shown.id }) : null} onEdit={(id) => setDialog({ mode: 'edit', id })} />
+            onAdd={shown ? () => { setFeedReturn(undefined); setDialog({ mode: 'add', budgetId: shown.id }); } : null}
+            onEdit={(id) => { setFeedReturn(undefined); setDialog({ mode: 'edit', id }); }} />
         </aside>
         {/* Exactly one budget menu on every page of the budget, whatever state the page is in. */}
         {menuInPage && <div className="budgetbar"><BudgetMenu /></div>}
         <Outlet />
       </main>
-      {dialog && <AccountDialog target={dialog} onClose={() => setDialog(null)} />}
+      {dialog && <AccountDialog key={JSON.stringify(dialog)} target={dialog} feedReturn={feedReturn}
+        onClose={() => { setDialog(null); setFeedReturn(undefined); }} />}
       </BudgetWindows>
     </BudgetScope.Provider>
   );
+}
+
+/**
+ * The return from openfeed (docs/SPEC.md 4.18, "Callback"): the address Connect gave as `returnTo`, with which account dialog
+ * to reopen and `?bankFeed=connected` or `?bankFeedError=<code>`. Read once, when the budget's pages first draw (the
+ * browser has just come back, so this is a fresh page): the parameters leave the address, the accounts and connections
+ * are read again through the shared refresh, and the dialog reopens with what was said once the account is on screen. A
+ * code with no dialog to reopen (the callback could not read its state) is said as a toast; an unknown code says nothing.
+ */
+function useFeedReturn(budgetId: string, reopen: (target: DialogTarget, said: FeedReturn) => void) {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [said] = useState(() => readFeedReturn(location.search));
+  const [done, setDone] = useState(false);
+  const { data: accounts } = useAccounts(budgetId);
+  const { data: me, isError: noMe } = useMe();
+
+  useEffect(() => {
+    if (!said) return;
+    navigate({ pathname: location.pathname, search: withoutFeedReturn(location.search), hash: location.hash }, { replace: true });
+    void refreshAfterWrite(qc, budgetId, [keys.accounts(budgetId), keys.bankFeedAll(budgetId)]);
+    // Only on the first draw: the address is read once.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!said || done) return;
+    const t = said.target;
+    const told = { connected: said.connected, error: said.error };
+    // Only a dialog that draws the Bank feed box (an admin's, on an open cash account or card) can say what came back;
+    // otherwise the words are said as a toast rather than lost.
+    if (t && !me && !noMe) return;
+    const admin = me?.isAdmin ?? false;
+    if (t?.mode === 'edit') {
+      // Reopened once the account is on screen, so the dialog starts from it; an account that is not there gets the words alone.
+      if (!accounts) return;
+      const a = accounts.find((x) => x.id === t.id);
+      if (a && admin && !a.isClosed && (a.group === 'cash' || a.group === 'credit')) { setDone(true); reopen({ mode: 'edit', id: t.id }, told); return; }
+    } else if (t?.mode === 'add' && admin) {
+      setDone(true);
+      reopen({ mode: 'add', budgetId, kind: t.kind }, told);
+      return;
+    }
+    setDone(true);
+    const words = errorWords(said.error);
+    if (words) toast(words);
+  }, [said, done, accounts, me, noMe, budgetId, reopen, toast]);
 }

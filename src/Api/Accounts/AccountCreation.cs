@@ -11,7 +11,8 @@ namespace Budgeting.Api.Accounts;
 /// <summary>
 /// An account to add. <see cref="AsAt"/> with <see cref="OpeningCents"/> is the opening figure: a tracking account's
 /// first valuation, or a budget account's starting-balance row (none when the figure is zero). With no
-/// <see cref="AsAt"/> there is neither, which only an import asks for: its starting balance arrives as an imported row.
+/// <see cref="AsAt"/> there is neither, which only an import and a bank feed's link ask for: an import's starting balance arrives as an
+/// imported row, and a link writes its own from the bank's balance (docs/SPEC.md 4.18 "Link").
 /// A loan may come without <see cref="Loan"/> terms; the owner enters them later.
 /// </summary>
 public sealed record NewAccount(string? Name, AccountGroup Group, TrackingKind? TrackingKind)
@@ -62,15 +63,7 @@ public static class AccountCreation
             if (spec.Group == AccountGroup.Tracking)
                 db.Add(new Valuation { AccountId = account.Id, Date = asAt, AmountCents = spec.OpeningCents });
             else if (spec.OpeningCents != 0)
-                db.Add(new Transaction
-                {
-                    AccountId = account.Id,
-                    Date = asAt,
-                    AmountCents = spec.OpeningCents,
-                    State = TransactionState.Cleared,
-                    IsStartingBalance = true,
-                    CreatedAt = Timestamps.ToMicroseconds(DateTimeOffset.UtcNow),
-                });
+                AddStartingBalance(db, account, asAt, spec.OpeningCents, Timestamps.ToMicroseconds(DateTimeOffset.UtcNow));
         }
 
         if (spec.Loan is LoanInput loan)
@@ -86,6 +79,21 @@ public static class AccountCreation
 
         return account;
     }
+
+    /// <summary>
+    /// A budget account's starting-balance row: cleared, no payee, no category. The bank feed's link writes one for an account
+    /// that holds no transactions (docs/SPEC.md 4.18 "Link"). Changes the unit of work only.
+    /// </summary>
+    public static void AddStartingBalance(AppDbContext db, Account account, DateOnly date, long cents, DateTimeOffset createdAt) =>
+        db.Add(new Transaction
+        {
+            AccountId = account.Id,
+            Date = date,
+            AmountCents = cents,
+            State = TransactionState.Cleared,
+            IsStartingBalance = true,
+            CreatedAt = createdAt,
+        });
 
     /// <summary>
     /// An account closes only at a zero balance; a tracking account's balance is a valuation, not money held, so it may

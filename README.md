@@ -1,5 +1,9 @@
 # Dosh
 
+Dosh is a self-hosted, envelope-style budgeting app for Australian households. Every dollar gets a job, and the budget is built around how people here are actually paid: weekly, fortnightly or monthly pays, needs that fall due on a date, and a look ahead to the next pay. It runs as one Docker image with Postgres on your own server, so your financial data stays in your own database and goes nowhere else.
+
+It is built for Australia first. Amounts are in Australian dollars and the interface is in Australian English. Bank feeds are coming through openfeed, an accredited Consumer Data Right recipient, so transactions will arrive from Australian banks through Open Banking without Dosh ever seeing your bank sign-in; the privacy notice and keys openfeed needs are already in place (`docs/DEPLOY.md`, "Bank feed"). You can bring your history across from YNAB today. Other countries' currencies and banking systems will follow if there is demand.
+
 ## Logs
 
 `docker logs` shows one line per entry, for example:
