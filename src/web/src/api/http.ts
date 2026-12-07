@@ -116,6 +116,14 @@ export function createHttpApi(options: HttpOptions = {}): Api {
       addValuation: (id, body) => post(`/accounts/${enc(id)}/valuations`, body),
       deleteValuation: (id) => del(`/valuations/${enc(id)}`),
 
+      connectBank: (body) => post('/bank-feed/connect', body),
+      listBankConnections: () => get('/bank-feed/connections'),
+      removeBankConnection: (id) => del(`/bank-feed/connections/${enc(id)}`).then(() => undefined),
+      listBankAccounts: () => get('/bank-feed/bank-accounts'),
+      linkBank: (id, body) => put(`/accounts/${enc(id)}/bank-link`, body),
+      unlinkBank: (id) => del(`/accounts/${enc(id)}/bank-link`).then(() => undefined),
+      syncBank: (id) => post(`/accounts/${enc(id)}/bank-link/sync`),
+
       listCategories: () => get('/categories'),
       createCategoryGroup: (body) => post('/category-groups', body),
       updateCategoryGroup: (id, body) => patch(`/category-groups/${enc(id)}`, body),
@@ -229,5 +237,6 @@ export function createHttpApi(options: HttpOptions = {}): Api {
     getBankFeed: () => get('/bank-feed'),
     setBankFeedOperator: (body) => put('/bank-feed/operator', body),
     makeBankFeedKeys: (body) => post('/bank-feed/keys', body),
+    setBankFeedApp: (body) => put('/bank-feed/app', body),
   };
 }

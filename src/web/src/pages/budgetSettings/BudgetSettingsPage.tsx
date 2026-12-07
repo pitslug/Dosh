@@ -11,11 +11,12 @@ import { reportBudgetGone } from '../../api/budgetGone';
 import { useToast } from '../../ui/Toast';
 import { BufferSetting } from './BufferSetting';
 import { YnabImportSection } from './YnabImport';
+import { BankFeedConnections } from './BankFeedConnections';
 
 /**
  * Budget settings, `/b/{budgetId}/settings` (SPEC 4.10): the settings of the open budget only, reached from the budget
  * menu. Its name (renamed by an administrator), the weekday weeks are counted by, its monthly buffer and, for an
- * administrator, import. Its
+ * administrator, its bank feed connections and import. Its
  * categories, income and payees are windows over any of its pages, opened from the budget menu (owner, 2 December 2026),
  * so an old link to `#categories`, `#pay` or `#payees` simply shows this page. The budget in the address decides what is
  * read; every write goes to the budget on screen, from the server's list.
@@ -45,7 +46,8 @@ export function BudgetSettingsPage() {
         <WeekdaySetting budget={budget} />
         <BufferSetting key={budget.id} budget={budget} />
       </section>
-      {/* Administrators only, and last; the server remains the authority. */}
+      {/* Administrators only; the server remains the authority. Bank feed connections, then import, last. */}
+      {isAdmin && <BankFeedConnections key={`fc-${budget.id}`} budgetId={budget.id} />}
       {isAdmin && <YnabImportSection key={budget.id} budget={budget} />}
     </div>
   );

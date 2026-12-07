@@ -245,7 +245,7 @@ public sealed class AccountService(AppDbContext db, TimeProvider time, Budget.Bu
         var rates = (await db.Set<LoanRate>().ToListAsync()).ToLookup(r => r.AccountId);
         var today = Today();
         // The bank feed: every linked account's view, given whole to an admin; a member learns only whether it stopped.
-        var feeds = await BankFeedAccountView.ForAccountsAsync(db, bankFeedKeys, time.LocalTimeZone);
+        var feeds = await BankFeedAccountView.ForAccountsAsync(db, bankFeedKeys, time.LocalTimeZone, services.GetRequiredService<BankFeedOptions>());
         var admin = feeds.Count > 0 && await IsAdminAsync();
         // A loan's next repayment has one holder at a time (docs/SPEC.md 4.2, 4.8): the need by a date its payment category
         // shows (OneNeed.ShownByCategory: a Need row wins; one holding a word the app does not know is left out,

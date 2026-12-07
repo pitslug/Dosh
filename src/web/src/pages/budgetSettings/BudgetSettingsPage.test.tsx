@@ -176,11 +176,13 @@ describe('the order of Budget settings', () => {
   /** The page's section headings, top to bottom, with the first section's two settings in their place. */
   const order = () => Array.from(document.querySelectorAll('.setpane h1, .setpane h2')).map((h) => h.textContent?.trim());
 
-  it('is name, weekday, monthly buffer, then Import from YNAB for an administrator, and nothing else: categories, income and payees are windows now', async () => {
+  it('is name, weekday, monthly buffer, then Bank feed connections and Import from YNAB for an administrator, and nothing else: categories, income and payees are windows now', async () => {
     open(`/b/${FIXTURE_BUDGET_ID}/settings`);
     await page();
     await waitFor(() => expect(order()).toContain('Import from YNAB'));
-    expect(order()).toEqual(['Budget settings', 'Name', 'Weekday used to count weeks', 'Monthly buffer', 'Import from YNAB']);
+    // Each connection's card is headed by its institutions (docs/SPEC.md 4.18; the household has two).
+    await waitFor(() => expect(order()).toContain('Example Bank'));
+    expect(order()).toEqual(['Budget settings', 'Name', 'Weekday used to count weeks', 'Monthly buffer', 'Bank feed connections', 'Example Bank', 'Example Bank', 'Import from YNAB']);
     expect(screen.getByText(/Its categories, income and payees open from the budget menu\./)).toBeTruthy();
     // Deleting a budget stays in Settings.
     expect(screen.queryByRole('button', { name: /Delete/ })).toBeNull();
@@ -197,11 +199,11 @@ describe('the order of Budget settings', () => {
   it('has a landmark for each of its top-level sections only', async () => {
     open(`/b/${FIXTURE_BUDGET_ID}/settings`);
     await page();
-    await waitFor(() => expect(screen.getAllByRole('region')).toHaveLength(2));
+    await waitFor(() => expect(screen.getAllByRole('region')).toHaveLength(3));
     const regions = screen.getAllByRole('region');
     expect(regions.map((r) => r.parentElement?.classList.contains('setpane'))).not.toContain(false);
     expect(regions.map((r) => r.getAttribute('aria-labelledby') && document.getElementById(r.getAttribute('aria-labelledby') ?? '')?.textContent))
-      .toEqual(['Budget settings', 'Import from YNAB']);
+      .toEqual(['Budget settings', 'Bank feed connections', 'Import from YNAB']);
   });
 
   it('an old link to a section that became a window simply shows Budget settings, with no window open', async () => {

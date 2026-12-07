@@ -38,7 +38,7 @@ public sealed record BankLinkInput(Guid? ConnectionId, string? BankAccountId, Da
 /// amount or a payee, and the log carries ids and counts only. No undo step is recorded.
 /// </summary>
 public sealed class BankLinking(AppDbContext db, BankFeedKeys keys, BankFeedPuller puller, OpenfeedClient client, BankFeedLocks locks,
-    IngestService ingest, TimeProvider time, ILoggerFactory loggers)
+    IngestService ingest, TimeProvider time, ILoggerFactory loggers, BankFeedOptions options)
 {
     public const string KindCode = "bank_feed_account_kind";
     public const string KindText = "Only cash accounts and cards can take a bank feed for now.";
@@ -298,7 +298,7 @@ public sealed class BankLinking(AppDbContext db, BankFeedKeys keys, BankFeedPull
     internal const string ConnectionForeignKey = "FK_BankLinks_BankConnections_ConnectionId";
 
     /// <summary>The link view of a saved link.</summary>
-    internal BankFeedLinkView View(PreparedLink prepared) => BankFeedLinkView.For(prepared.Link!, prepared.Connection, prepared.Setup, time.LocalTimeZone);
+    internal BankFeedLinkView View(PreparedLink prepared) => BankFeedLinkView.For(prepared.Link!, prepared.Connection, prepared.Setup, time.LocalTimeZone, options);
 
     /// <summary>The institution names the grant's accounts give, one per line, sorted, as many as fit the column.</summary>
     internal static string InstitutionsOf(IEnumerable<OpenfeedAccount> accounts)

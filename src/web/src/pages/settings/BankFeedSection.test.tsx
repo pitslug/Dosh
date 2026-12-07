@@ -42,6 +42,8 @@ function open(url = '/settings?section=bankfeed') {
 }
 const type = (el: HTMLElement, value: string) => fireEvent.change(el, { target: { value } });
 const section = () => within(screen.getByRole('region', { name: 'Bank feed' }));
+/** The operator form's Save (the app IDs card has one of its own). */
+const operatorSave = () => within(screen.getByRole('form', { name: 'Who runs this instance' })).getByRole('button', { name: 'Save' });
 const keysCard = () => within(screen.getByRole('heading', { name: 'Public key' }).closest('.card') as HTMLElement);
 
 beforeEach(() => { sessionStorage.clear(); start(); });
@@ -54,7 +56,7 @@ describe('bank feed section', () => {
     expect(await screen.findByRole('button', { name: 'Set up bank feed' })).toBeTruthy();
     expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('');
     expect((screen.getByLabelText('Contact email') as HTMLInputElement).value).toBe('');
-    expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((operatorSave() as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText('Fill in who runs this instance to publish it. Until then the address answers “not found”.')).toBeTruthy();
     expect(screen.queryByRole('link', { name: 'Open the notice' })).toBeNull();
     expect(screen.queryByLabelText('Privacy notice address')).toBeNull();
@@ -115,12 +117,12 @@ describe('bank feed section', () => {
     open();
     type(await screen.findByLabelText('Name'), '  Alex Example ');
     type(screen.getByLabelText('Contact email'), ' alex@example.net  ');
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(operatorSave());
     expect(await screen.findByLabelText('Privacy notice address')).toBeTruthy();
     expect(put).toHaveBeenCalledTimes(1);
     expect(put).toHaveBeenCalledWith({ operatorName: 'Alex Example', operatorContact: 'alex@example.net' });
     expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Alex Example');
-    expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((operatorSave() as HTMLButtonElement).disabled).toBe(true);
     expect(await screen.findByText('Saved. The privacy notice is published.')).toBeTruthy();
   });
 
@@ -131,7 +133,7 @@ describe('bank feed section', () => {
     await screen.findByLabelText('Privacy notice address');
     type(screen.getByLabelText('Name'), ' ');
     type(screen.getByLabelText('Contact email'), '');
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(operatorSave());
     expect(await screen.findByText('Cleared. The privacy notice is no longer published.')).toBeTruthy();
     expect(put).toHaveBeenCalledWith({ operatorName: '', operatorContact: '' });
     expect(screen.queryByLabelText('Privacy notice address')).toBeNull();
@@ -142,7 +144,7 @@ describe('bank feed section', () => {
     open();
     type(await screen.findByLabelText('Name'), 'Alex');
     type(screen.getByLabelText('Contact email'), 'not an email');
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(operatorSave());
     const refused = await put.mock.results[0]?.value.catch((e: Error) => e) as Error;
     expect(await screen.findByText(refused.message)).toBeTruthy();
     expect(refused.message).toBe('The contact must be an email address, such as alex@example.net.');
@@ -154,7 +156,7 @@ describe('bank feed section', () => {
     type(await screen.findByLabelText('Name'), 'Alex');
     // Another administrator saved the operator and made keys in the meantime.
     server.api = createFixtureApi({ signedIn: true, viewer: 'admin', bankFeed: { ...NAMED, keys: 'ready' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(operatorSave());
     expect(await screen.findByText('Fill in both the name and the contact email, or clear both.')).toBeTruthy();
     expect(await screen.findByLabelText('Public key address')).toBeTruthy();
     expect(screen.getByLabelText('Privacy notice address')).toBeTruthy();
@@ -168,7 +170,7 @@ describe('bank feed section', () => {
     open();
     type(await screen.findByLabelText('Name'), NAMED.operatorName);
     type(screen.getByLabelText('Contact email'), NAMED.operatorContact);
-    const save = screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement;
+    const save = operatorSave() as HTMLButtonElement;
     fireEvent.click(save);
     try {
       await waitFor(() => expect(save.disabled).toBe(true));
@@ -313,5 +315,39 @@ describe('bank feed section', () => {
     expect(names.at(-1)).toBe('Bank feedConnect accounts through openfeed');
     fireEvent.click(nav.getByRole('button', { name: /^Bank feed/ }));
     expect(await screen.findByRole('heading', { level: 1, name: 'Bank feed' })).toBeTruthy();
+  });
+});
+
+describe('the app IDs from openfeed (docs/SPEC.md 4.18, Set-up)', () => {
+  const CLIENT_ID = 'app-3f6c2a9e-0b41-4d7a-9c55-1e8f20d4b7a6';
+  const APP_ID = '3f6c2a9e-0b41-4d7a-9c55-1e8f20d4b7a6';
+  const appCard = async () => within((await screen.findByRole('heading', { name: 'App IDs from openfeed' })).closest('.card') as HTMLElement);
+
+  it('saves both IDs as typed and says connecting is ready only when the server says so', async () => {
+    start({ ...NAMED, keys: 'ready' });
+    open();
+    const c = await appCard();
+    expect(c.getByText('Banks can be connected once the public key is set up and both IDs are saved.')).toBeTruthy();
+    const save = c.getByRole('button', { name: 'Save' }) as HTMLButtonElement;
+    expect(save.disabled).toBe(true);
+    type(c.getByLabelText('Client ID'), ` ${CLIENT_ID.toUpperCase()} `);
+    type(c.getByLabelText('App ID'), APP_ID);
+    expect(save.disabled).toBe(false);
+    fireEvent.click(save);
+    expect(await c.findByText('Ready. An administrator can now connect a bank from any budget.')).toBeTruthy();
+    expect((c.getByLabelText('Client ID') as HTMLInputElement).value).toBe(CLIENT_ID);
+    expect(await server.api.getBankFeed()).toMatchObject({ clientId: CLIENT_ID, appId: APP_ID, connectReady: true });
+  });
+
+  it('shows the server’s refusal words and keeps what was typed', async () => {
+    start({ ...NAMED, keys: 'ready' });
+    open();
+    const c = await appCard();
+    type(c.getByLabelText('Client ID'), 'app-nope');
+    type(c.getByLabelText('App ID'), APP_ID);
+    fireEvent.click(c.getByRole('button', { name: 'Save' }));
+    expect((await c.findByRole('alert')).textContent)
+      .toBe("The client ID starts with app- and the App ID is the plain ID openfeed showed beside it. Copy both from openfeed's developer portal.");
+    expect((c.getByLabelText('Client ID') as HTMLInputElement).value).toBe('app-nope');
   });
 });

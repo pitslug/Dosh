@@ -12,7 +12,7 @@ namespace Budgeting.Api.BankFeed;
 internal static class BankFeedAccountView
 {
     /// <summary>The view of every linked account in the current budget, by Dosh account id.</summary>
-    public static async Task<Dictionary<Guid, BankFeedLinkView>> ForAccountsAsync(AppDbContext db, BankFeedKeys keys, TimeZoneInfo zone)
+    public static async Task<Dictionary<Guid, BankFeedLinkView>> ForAccountsAsync(AppDbContext db, BankFeedKeys keys, TimeZoneInfo zone, BankFeedOptions options)
     {
         var links = await db.Set<BankLink>().AsNoTracking().ToListAsync();
         if (links.Count == 0) return [];
@@ -22,6 +22,6 @@ internal static class BankFeedAccountView
         using var setup = await BankFeedSetup.ReadForViewAsync(db, keys, CancellationToken.None);
         return links
             .Where(l => connections.ContainsKey(l.ConnectionId))
-            .ToDictionary(l => l.AccountId, l => BankFeedLinkView.For(l, connections[l.ConnectionId], setup, zone));
+            .ToDictionary(l => l.AccountId, l => BankFeedLinkView.For(l, connections[l.ConnectionId], setup, zone, options));
     }
 }

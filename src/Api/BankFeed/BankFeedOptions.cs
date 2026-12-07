@@ -25,6 +25,12 @@ public sealed record BankFeedOptions(Uri Issuer, Uri Api, Uri Consent)
     /// <summary>The data API as configured, less any trailing slash: the <c>resource</c> sent to the token endpoint.</summary>
     public string ApiText => Api.OriginalString.TrimEnd('/');
 
+    /// <summary>
+    /// Where an admin tops up openfeed credits: the consent address's origin with a trailing slash (by default
+    /// <c>https://app.openfeed.au/</c>), carried by a link view whose connection's credits ran out.
+    /// </summary>
+    public string TopUpText => Consent.GetLeftPart(UriPartial.Authority) + "/";
+
     /// <summary>Reads the three settings, stopping start-up on a bad one.</summary>
     public static BankFeedOptions Read(IConfiguration configuration, ILogger logger)
     {
