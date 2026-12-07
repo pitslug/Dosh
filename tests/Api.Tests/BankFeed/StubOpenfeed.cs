@@ -51,13 +51,7 @@ public sealed class StubOpenfeed : HttpMessageHandler
 
     /// <summary>Queues one answer for a request whose path (no query) is <paramref name="path"/>.</summary>
     public void Answer(string path, HttpStatusCode status, string? body = null, params (string Name, string Value)[] headers) =>
-        _scripted.GetOrAdd(path, _ => new()).Enqueue(() =>
-        {
-            var response = new HttpResponseMessage(status);
-            if (body is not null) response.Content = new StringContent(body, Encoding.UTF8, "application/json");
-            foreach (var (name, value) in headers) response.Headers.TryAddWithoutValidation(name, value);
-            return response;
-        });
+        _scripted.GetOrAdd(path, _ => new()).Enqueue(() => Response(status, body, headers));
 
     /// <summary>A refusal body carrying <see cref="BodyMarker"/>, in the shape of openfeed's <c>ErrorResponse</c>.</summary>
     public static string Error(string code) => new JsonObject { ["code"] = code, ["message"] = BodyMarker }.ToJsonString();
@@ -73,8 +67,25 @@ public sealed class StubOpenfeed : HttpMessageHandler
     /// <summary>Pages of transactions served for any account; each page but the last links to the next.</summary>
     public List<List<JsonObject>> TransactionPages { get; } = [];
 
-    /// <summary>Overrides the <c>links.next</c> of the first transaction page when set.</summary>
-    public string? FirstPageNext { get; set; }
+    /// <summary>Overrides the <c>links.next</c> of the transaction page at an index (0 is the first).</summary>
+    public Dictionary<int, string> NextFor { get; } = [];
+
+    /// <summary>The endpoints the discovery document lists.</summary>
+    public string ParUrl { get; set; } = ParEndpoint;
+    public string AuthorizeUrl { get; set; } = AuthorizeEndpoint;
+    public string TokenUrl { get; set; } = TokenEndpoint;
+
+    /// <summary>Asked first for every request; an answer it gives is used instead of anything else.</summary>
+    public Func<Uri, HttpResponseMessage?>? Intercept { get; set; }
+
+    /// <summary>A response for <see cref="Intercept"/> or a test: the status, an optional JSON body and headers.</summary>
+    public static HttpResponseMessage Response(HttpStatusCode status, string? body = null, params (string Name, string Value)[] headers)
+    {
+        var response = new HttpResponseMessage(status);
+        if (body is not null) response.Content = new StringContent(body, Encoding.UTF8, "application/json");
+        foreach (var (name, value) in headers) response.Headers.TryAddWithoutValidation(name, value);
+        return response;
+    }
 
     public IEnumerable<Seen> To(string path) => Requests.Where(r => r.Uri.AbsolutePath == path);
 
@@ -92,6 +103,7 @@ public sealed class StubOpenfeed : HttpMessageHandler
         var uri = request.RequestUri!;
         Requests.Enqueue(new Seen(request.Method, uri, headers, form));
         if (Throw is { } ex) throw ex;
+        if (Intercept?.Invoke(uri) is { } intercepted) return intercepted;
 
         if (_scripted.TryGetValue(uri.AbsolutePath, out var queue) && queue.TryDequeue(out var scripted)) return scripted();
 
@@ -100,9 +112,9 @@ public sealed class StubOpenfeed : HttpMessageHandler
             return Json(new JsonObject
             {
                 ["issuer"] = DiscoveryIssuer,
-                ["pushed_authorization_request_endpoint"] = ParEndpoint,
-                ["authorization_endpoint"] = AuthorizeEndpoint,
-                ["token_endpoint"] = TokenEndpoint,
+                ["pushed_authorization_request_endpoint"] = ParUrl,
+                ["authorization_endpoint"] = AuthorizeUrl,
+                ["token_endpoint"] = TokenUrl,
                 ["dpop_signing_alg_values_supported"] = new JsonArray("PS256"),
             });
         if (uri.ToString() == ParEndpoint)
@@ -143,7 +155,7 @@ public sealed class StubOpenfeed : HttpMessageHandler
                 var index = offset / 1000;
                 var page = index < TransactionPages.Count ? TransactionPages[index] : [];
                 string? next = index + 1 < TransactionPages.Count ? $"{Api}{uri.AbsolutePath}?oldestDate=2026-01-01&limit=1000&offset={offset + 1000}" : null;
-                if (index == 0 && FirstPageNext is not null) next = FirstPageNext;
+                if (NextFor.TryGetValue(index, out var forced)) next = forced;
                 return Json(Page(page.Select(t => (JsonNode)t.DeepClone()), uri, next));
             }
         }

@@ -48,7 +48,14 @@ public sealed class OpenfeedClient(BankFeedOptions options, BankFeedHttpHandlerF
     /// <summary>The most pages one collection read follows (1,000 rows a page).</summary>
     public const int MaxPages = 200;
 
+    /// <summary>The most rows one collection read keeps; past it the read is <see cref="OpenfeedOutcome.Transient"/>.</summary>
+    public const int MaxItems = 100_000;
+
+    /// <summary>The longest <c>request_uri</c> a PAR answer may give.</summary>
+    public const int MaxRequestUriLength = 2048;
+
     private const string DiscoveryPath = "/.well-known/openid-configuration";
+    private const string NoRecordsCode = "no_records_found_at_offset_limit";
     private readonly ILogger _logger = loggers.CreateLogger(AppEvents.BankFeedCategory);
 
     // ---------- discovery ----------
@@ -59,14 +66,16 @@ public sealed class OpenfeedClient(BankFeedOptions options, BankFeedHttpHandlerF
         if (cache.Get(issuer) is { } kept) return OpenfeedResult<OpenfeedDiscovery>.Done(kept);
 
         var answer = await SendAsync(() => new HttpRequestMessage(HttpMethod.Get, issuer.TrimEnd('/') + DiscoveryPath), ct);
-        if (Refusal(answer, Path.Plain) is { } refused) return Refuse<OpenfeedDiscovery>(refused, answer);
+        // Any refusal of the discovery document, whatever its status or body, says nothing about a token, a grant or
+        // credits: it is Transient.
+        if (answer.Status is not (>= 200 and < 300)) return Refuse<OpenfeedDiscovery>(OpenfeedOutcome.Transient, answer);
         var discovery = Read(answer, root =>
         {
-            // The document must name the configured issuer exactly, or nothing it lists is used.
-            if (Text(root, "issuer") is not { } named || !string.Equals(named, issuer, StringComparison.Ordinal)) return null;
-            return Endpoint(root, "pushed_authorization_request_endpoint") is { } par
-                && Endpoint(root, "authorization_endpoint") is { } authorize
-                && Endpoint(root, "token_endpoint") is { } token
+            // The document must name the configured issuer (a trailing slash aside), or nothing it lists is used.
+            if (Text(root, "issuer") is not { } named || !string.Equals(named.TrimEnd('/'), issuer, StringComparison.Ordinal)) return null;
+            return Endpoint(root, "pushed_authorization_request_endpoint", queryAllowed: false) is { } par
+                && Endpoint(root, "authorization_endpoint", queryAllowed: true) is { } authorize
+                && Endpoint(root, "token_endpoint", queryAllowed: false) is { } token
                 ? new OpenfeedDiscovery(named, par, authorize, token)
                 : null;
         });
@@ -102,12 +111,14 @@ public sealed class OpenfeedClient(BankFeedOptions options, BankFeedHttpHandlerF
         }, ct);
         if (Refusal(answer, Path.Plain) is { } refused) return Refuse<Uri>(refused, answer);
         var requestUri = Read(answer, root => Text(root, "request_uri"));
-        if (string.IsNullOrEmpty(requestUri)) return Refuse<Uri>(OpenfeedOutcome.Transient, answer);
+        if (string.IsNullOrEmpty(requestUri) || requestUri.Length > MaxRequestUriLength) return Refuse<Uri>(OpenfeedOutcome.Transient, answer);
 
         var authorize = discovery.Authorize.AbsoluteUri;
         var separator = authorize.Contains('?', StringComparison.Ordinal) ? "&" : "?";
-        return OpenfeedResult<Uri>.Done(new Uri(authorize + separator + "client_id=" + Uri.EscapeDataString(clientId)
-            + "&request_uri=" + Uri.EscapeDataString(requestUri)));
+        return Uri.TryCreate(authorize + separator + "client_id=" + Uri.EscapeDataString(clientId) + "&request_uri=" + Uri.EscapeDataString(requestUri),
+            UriKind.Absolute, out var address)
+            ? OpenfeedResult<Uri>.Done(address)
+            : Refuse<Uri>(OpenfeedOutcome.Transient, answer);
     }
 
     // ---------- token endpoint ----------
@@ -116,6 +127,7 @@ public sealed class OpenfeedClient(BankFeedOptions options, BankFeedHttpHandlerF
         CancellationToken ct) =>
         TokenAsync(keys, clientId, discovery =>
         [
+            ("client_id", clientId),
             ("client_assertion_type", ClientAssertion.Type),
             ("client_assertion", Assertion(keys, clientId, discovery)),
             ("grant_type", "authorization_code"),
@@ -128,6 +140,7 @@ public sealed class OpenfeedClient(BankFeedOptions options, BankFeedHttpHandlerF
     public Task<OpenfeedResult<OpenfeedToken>> RefreshAsync(BankFeedSigning keys, string clientId, string refreshToken, CancellationToken ct) =>
         TokenAsync(keys, clientId, discovery =>
         [
+            ("client_id", clientId),
             ("client_assertion_type", ClientAssertion.Type),
             ("client_assertion", Assertion(keys, clientId, discovery)),
             ("grant_type", "refresh_token"),
@@ -152,8 +165,8 @@ public sealed class OpenfeedClient(BankFeedOptions options, BankFeedHttpHandlerF
             string? grant = null;
             if (root.TryGetProperty("authorization_details", out var details) && details.ValueKind == JsonValueKind.Array
                 && details.GetArrayLength() > 0 && details[0].ValueKind == JsonValueKind.Object)
-                grant = Text(details[0], "grant_id");
-            return new OpenfeedToken(access, Text(root, "refresh_token"), now.AddSeconds(Math.Clamp(seconds, 0, 86_400)), grant);
+                grant = NoneIfEmpty(Text(details[0], "grant_id"));
+            return new OpenfeedToken(access, NoneIfEmpty(Text(root, "refresh_token")), now.AddSeconds(Math.Clamp(seconds, 0, 86_400)), grant);
         });
         return token is null ? Refuse<OpenfeedToken>(OpenfeedOutcome.Transient, answer) : OpenfeedResult<OpenfeedToken>.Done(token);
     }
@@ -195,17 +208,22 @@ public sealed class OpenfeedClient(BankFeedOptions options, BankFeedHttpHandlerF
     /// <summary>
     /// Every page of a collection, joined. <c>links.next</c> is followed only while it is an absolute <c>https</c> address
     /// on the configured data API's host and port; one anywhere else ends the read as <see cref="OpenfeedOutcome.Transient"/>,
-    /// as does a read past <see cref="MaxPages"/>. An item missing what its record needs is left out.
+    /// as do a <c>links.next</c> seen before, a read past <see cref="MaxPages"/> and more than <see cref="MaxItems"/> rows.
+    /// A 400 <c>no_records_found_at_offset_limit</c> ends the read with the rows so far. An item missing what its record
+    /// needs is left out.
     /// </summary>
     private async Task<OpenfeedResult<List<T>>> PagesAsync<T>(BankFeedSigning keys, string accessToken, Uri first, Path path, Func<JsonElement, T?> item,
         CancellationToken ct) where T : class
     {
         var all = new List<T>();
+        var visited = new HashSet<string>(StringComparer.Ordinal) { first.AbsoluteUri };
         Uri? url = first;
         for (var page = 0; url is not null; page++)
         {
             if (page == MaxPages) return Refuse<List<T>>(OpenfeedOutcome.Transient, null);
             var answer = await SendWithDpopAsync(keys, HttpMethod.Get, url, accessToken, null, ct);
+            // An offset past the end is an empty last page, not a refusal.
+            if (answer.Status == 400 && ErrorCode(answer.Body) == NoRecordsCode) break;
             if (Refusal(answer, path) is { } refused) return Refuse<List<T>>(refused, answer);
             var read = Read(answer, root =>
             {
@@ -221,6 +239,7 @@ public sealed class OpenfeedClient(BankFeedOptions options, BankFeedHttpHandlerF
             });
             if (read is null) return Refuse<List<T>>(OpenfeedOutcome.Transient, answer);
             all.AddRange(read.Items);
+            if (all.Count > MaxItems) return Refuse<List<T>>(OpenfeedOutcome.Transient, answer);
             if (string.IsNullOrEmpty(read.Next))
             {
                 url = null;
@@ -228,6 +247,8 @@ public sealed class OpenfeedClient(BankFeedOptions options, BankFeedHttpHandlerF
             else
             {
                 if (!Uri.TryCreate(read.Next, UriKind.Absolute, out var next) || !OnApiHost(next)) return Refuse<List<T>>(OpenfeedOutcome.Transient, answer);
+                if (!visited.Add(next.AbsoluteUri)) return Refuse<List<T>>(OpenfeedOutcome.Transient, answer); // a page seen before
+
                 url = next;
             }
         }
@@ -304,7 +325,8 @@ public sealed class OpenfeedClient(BankFeedOptions options, BankFeedHttpHandlerF
             var body = await ReadBodyAsync(response.Content, ct);
             if (body is null) return new Answer(null, null, null, false);
             var asks = (status == 400 && ErrorCode(body) == "use_dpop_nonce")
-                || (status == 401 && response.Headers.WwwAuthenticate.Any(h => h.ToString().Contains("use_dpop_nonce", StringComparison.Ordinal)));
+                || (status == 401 && response.Headers.TryGetValues("WWW-Authenticate", out var challenges)
+                    && challenges.Any(c => c.Contains("use_dpop_nonce", StringComparison.Ordinal)));
             return new Answer(status, body, string.IsNullOrEmpty(nonce) ? null : nonce, asks);
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException || (ex is OperationCanceledException && !requestAborted.IsCancellationRequested))
@@ -348,17 +370,28 @@ public sealed class OpenfeedClient(BankFeedOptions options, BankFeedHttpHandlerF
     }
 
     /// <summary>
-    /// The outcome of an answer that is not a success, or null for a success. 401 is Unauthorised; 402 CreditsOut; a 403
+    /// The outcome of an answer that is not a success, or null for a success. On a balance, any 4xx is BalanceUnavailable
+    /// (openfeed relays the bank's refusal there, a 401 included) except 403 <c>disclosure_grant_required</c> (GrantRevoked)
+    /// and 402 <c>credit_exhausted</c> (CreditsOut). Elsewhere: 401 is Unauthorised; 402 CreditsOut; a 403
     /// naming <c>disclosure_grant_required</c> GrantRevoked, <c>balance_unavailable</c> BalanceUnavailable, an empty 403
     /// Transient, and any other 403 NotShared on one account's own path (Transient elsewhere). The token endpoint's
-    /// <c>invalid_grant</c> (a refresh token no longer accepted) is Unauthorised. A balance the data holder refused with
-    /// another 4xx is BalanceUnavailable. Everything else (429, 5xx, no answer) is Transient.
+    /// <c>invalid_grant</c> (a refresh token no longer accepted) is Unauthorised. Everything else (429, 5xx, no answer) is
+    /// Transient.
     /// </summary>
     private static OpenfeedOutcome? Refusal(Answer answer, Path path)
     {
         if (answer.Status is not { } status) return OpenfeedOutcome.Transient;
         if (status is >= 200 and < 300) return null;
         var code = ErrorCode(answer.Body);
+        if (path == Path.Balance && status is >= 400 and < 500)
+        {
+            return (status, code) switch
+            {
+                (403, "disclosure_grant_required") => OpenfeedOutcome.GrantRevoked,
+                (402, "credit_exhausted") => OpenfeedOutcome.CreditsOut,
+                _ => OpenfeedOutcome.BalanceUnavailable,
+            };
+        }
         return status switch
         {
             401 => OpenfeedOutcome.Unauthorised,
@@ -366,10 +399,9 @@ public sealed class OpenfeedClient(BankFeedOptions options, BankFeedHttpHandlerF
             403 when code == "disclosure_grant_required" => OpenfeedOutcome.GrantRevoked,
             403 when code == "balance_unavailable" => OpenfeedOutcome.BalanceUnavailable,
             403 when string.IsNullOrWhiteSpace(answer.Body) => OpenfeedOutcome.Transient,
-            403 when path is Path.Account or Path.Balance => OpenfeedOutcome.NotShared,
+            403 when path == Path.Account => OpenfeedOutcome.NotShared,
             400 when path == Path.Token && code == "invalid_grant" => OpenfeedOutcome.Unauthorised,
             429 => OpenfeedOutcome.Transient,
-            >= 400 and < 500 when path == Path.Balance => OpenfeedOutcome.BalanceUnavailable,
             _ => OpenfeedOutcome.Transient,
         };
     }
@@ -422,9 +454,18 @@ public sealed class OpenfeedClient(BankFeedOptions options, BankFeedHttpHandlerF
             }
             : null;
 
-    /// <summary>An endpoint from discovery: an absolute https address, or null.</summary>
-    private static Uri? Endpoint(JsonElement root, string name) =>
-        Text(root, name) is { } text && Uri.TryCreate(text, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps ? uri : null;
+    /// <summary>
+    /// An endpoint from discovery: an absolute https address with no user or fragment, and no query unless
+    /// <paramref name="queryAllowed"/> (the authorisation endpoint only; PAR and the token endpoint take a form body and
+    /// their address is a DPoP <c>htu</c>), or null.
+    /// </summary>
+    private static Uri? Endpoint(JsonElement root, string name, bool queryAllowed) =>
+        Text(root, name) is { } text && Uri.TryCreate(text, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps
+        && uri.UserInfo.Length == 0 && uri.Fragment.Length == 0 && (queryAllowed || uri.Query.Length == 0)
+            ? uri
+            : null;
+
+    private static string? NoneIfEmpty(string? value) => string.IsNullOrEmpty(value) ? null : value;
 
     private static FormUrlEncodedContent Form(params (string Name, string Value)[] fields) =>
         new(fields.Select(f => new KeyValuePair<string, string>(f.Name, f.Value)));

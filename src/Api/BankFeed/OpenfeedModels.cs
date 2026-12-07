@@ -39,8 +39,21 @@ public sealed record OpenfeedResult<T>(OpenfeedOutcome Outcome, T? Value)
     public static OpenfeedResult<T> Refused(OpenfeedOutcome outcome) => new(outcome, default);
 }
 
-/// <summary>A token answer. <see cref="GrantId"/> is <c>authorization_details[0].grant_id</c> as sent (null: no grant yet).</summary>
-public sealed record OpenfeedToken(string AccessToken, string? RefreshToken, DateTimeOffset ExpiresAt, string? GrantId);
+/// <summary>
+/// A token answer. <see cref="GrantId"/> is <c>authorization_details[0].grant_id</c> as sent (null: no grant yet; an empty
+/// value is null, as is an empty refresh token). Printing it (<c>ToString</c>, and so a result holding it) never shows
+/// either token.
+/// </summary>
+public sealed record OpenfeedToken(string AccessToken, string? RefreshToken, DateTimeOffset ExpiresAt, string? GrantId)
+{
+    private bool PrintMembers(System.Text.StringBuilder builder)
+    {
+        builder.Append("AccessToken = (redacted), RefreshToken = ").Append(RefreshToken is null ? "null" : "(redacted)")
+            .Append(", ExpiresAt = ").Append(ExpiresAt.ToString("O", System.Globalization.CultureInfo.InvariantCulture))
+            .Append(", GrantId = ").Append(GrantId ?? "null");
+        return true;
+    }
+}
 
 /// <summary>A bank account as listed (<c>BankingAccount</c>): <see cref="Name"/> is <c>displayName</c>, <see cref="Institution"/> <c>providerName</c>.</summary>
 public sealed record OpenfeedAccount(string Id, string Name, string? MaskedNumber, string? Institution, string? Status, string? ProductCategory);

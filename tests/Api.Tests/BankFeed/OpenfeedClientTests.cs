@@ -112,8 +112,9 @@ public class OpenfeedClientTests
         Assert.Equal(StubOpenfeed.GrantId, exchanged.Value.GrantId);
         var token = Assert.Single(app.Openfeed.To(TokenPath));
         Assert.Equal(
-            ["client_assertion", "client_assertion_type", "code", "code_verifier", "grant_type", "redirect_uri", "resource"],
+            ["client_assertion", "client_assertion_type", "client_id", "code", "code_verifier", "grant_type", "redirect_uri", "resource"],
             token.Form.Keys.OrderBy(k => k, StringComparer.Ordinal));
+        Assert.Equal(StubOpenfeed.ClientId, token.Form["client_id"]);
         Assert.Equal("authorization_code", token.Form["grant_type"]);
         Assert.Equal("code-123", token.Form["code"]);
         Assert.Equal("verifier-456", token.Form["code_verifier"]);
@@ -148,7 +149,8 @@ public class OpenfeedClientTests
 
         Assert.Equal(OpenfeedOutcome.Ok, refreshed.Outcome);
         var token = Assert.Single(app.Openfeed.To(TokenPath));
-        Assert.Equal(["client_assertion", "client_assertion_type", "grant_type", "refresh_token", "resource"], token.Form.Keys.OrderBy(k => k, StringComparer.Ordinal));
+        Assert.Equal(["client_assertion", "client_assertion_type", "client_id", "grant_type", "refresh_token", "resource"], token.Form.Keys.OrderBy(k => k, StringComparer.Ordinal));
+        Assert.Equal(StubOpenfeed.ClientId, token.Form["client_id"]);
         Assert.Equal("refresh_token", token.Form["grant_type"]);
         Assert.Equal("stored-refresh-token", token.Form["refresh_token"]);
         Assert.Equal(StubOpenfeed.Api, token.Form["resource"]);
@@ -278,7 +280,7 @@ public class OpenfeedClientTests
         using var keys = await app.SigningAsync();
         app.Openfeed.TransactionPages.Add([StubOpenfeed.Transaction("t1")]);
         app.Openfeed.TransactionPages.Add([StubOpenfeed.Transaction("t2")]);
-        app.Openfeed.FirstPageNext = "https://elsewhere.example/v1/banking/accounts/acct-1/transactions?offset=1000";
+        app.Openfeed.NextFor[0] = "https://elsewhere.example/v1/banking/accounts/acct-1/transactions?offset=1000";
 
         var read = await app.WithClientAsync(c => c.TransactionsAsync(keys, StubOpenfeed.AccessToken, "acct-1", new DateOnly(2026, 1, 1), CancellationToken.None));
 
@@ -299,9 +301,13 @@ public class OpenfeedClientTests
     [InlineData("accounts", 503, "", OpenfeedOutcome.Transient)]
     [InlineData("balance", 403, "balance_unavailable", OpenfeedOutcome.BalanceUnavailable)]
     [InlineData("balance", 403, "disclosure_grant_required", OpenfeedOutcome.GrantRevoked)]
-    [InlineData("balance", 403, "account_not_in_scope", OpenfeedOutcome.NotShared)]
-    [InlineData("balance", 403, "", OpenfeedOutcome.Transient)]
+    [InlineData("balance", 403, "account_not_in_scope", OpenfeedOutcome.BalanceUnavailable)]
+    [InlineData("balance", 403, "", OpenfeedOutcome.BalanceUnavailable)]
     [InlineData("balance", 402, "credit_exhausted", OpenfeedOutcome.CreditsOut)]
+    [InlineData("balance", 400, "bad_request", OpenfeedOutcome.BalanceUnavailable)]
+    [InlineData("balance", 401, "invalid_token", OpenfeedOutcome.BalanceUnavailable)]
+    [InlineData("balance", 404, "not_found", OpenfeedOutcome.BalanceUnavailable)]
+    [InlineData("balance", 429, "", OpenfeedOutcome.BalanceUnavailable)]
     [InlineData("balance", 502, "balance_temporarily_unavailable", OpenfeedOutcome.Transient)]
     [InlineData("transactions", 403, "account_not_in_scope", OpenfeedOutcome.NotShared)]
     [InlineData("transactions", 403, "disclosure_grant_required", OpenfeedOutcome.GrantRevoked)]
