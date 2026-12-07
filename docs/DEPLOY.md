@@ -117,7 +117,7 @@ Versions are `X.Y.Z` (`docs/SPEC.md` 4.16). A ship that adds a feature raises th
 
 1. Find the merge commit on `main`: `git fetch origin && git log -1 --format=%H origin/main`.
 2. Tag it and push the tag: `git tag v0.1.0 <commit> && git push origin v0.1.0`. The tag must be exactly `vX.Y.Z` and on a commit on `main`; anything else stops the image job and nothing is published.
-3. The tag's own CI run builds the image (the tests ran on the pull request that merged it; pushes to `main` and tags run no tests, to save Actions minutes) and publishes `ghcr.io/pitslug/dosh:0.1.0`. Check it under the repository's Packages, then pull it on the server.
+3. The tag's own CI run builds the image (the tests ran on the pull request that merged it; pushes to `main` and tags run no tests) and publishes `ghcr.io/pitslug/dosh:0.1.0`. Check it under the repository's Packages, then pull it on the server.
 
 Do not move or reuse a tag once pushed: a version names one image. CI refuses a version already published: a moved or re-pushed tag stops the image job and nothing is overwritten. Tag a new version instead.
 
@@ -132,6 +132,25 @@ Bank feeds come through openfeed (openfeed.au), an accredited Consumer Data Righ
 5. **Reverse proxy.** Both addresses must be reachable from the internet over HTTPS without signing in. With Traefik as in this guide, Dosh's own router has no forward-auth (the app does its own sign-in), so nothing needs changing. A proxy with its own sign-in in front of the app must let `/privacy` and `/.well-known/jwks.json` through.
 
 If information is accessed without permission, openfeed's developer terms require you to tell openfeed (Biza) within 48 hours, as well as the people affected and, where the law requires it, the Office of the Australian Information Commissioner. While the app is unverified openfeed allows up to 5 connected people; more needs openfeed's business verification.
+
+### Connecting a bank
+
+Once the app is registered at openfeed:
+
+1. **App IDs.** In Settings, Bank feed, paste the client ID (it starts `app-`) and the App ID that openfeed's developer portal shows, and Save. Both are public; they are not secrets.
+2. **HTTPS.** Open Dosh through its public HTTPS address. Connecting from the plain-HTTP LAN port is refused, because openfeed sends you back to the address you started from.
+3. **Connect.** As an admin, open an account's dialog (a new or existing cash account or card), choose Connect a bank… in the Bank feed box, and agree to share at openfeed. You come back to the same dialog. Choose the bank account, a start date (it defaults to the first of this month), and Save. For an account with no transactions, Dosh writes a starting balance from the bank's current balance, dated the day before the start date. Bank rows arrive waiting for approval, like any import.
+4. **Pulls.** The server pulls every linked account five minutes after start-up and every four hours after that. Sync now in the dialog pulls straight away. Only posted transactions come across; pending ones do not.
+5. **When it stops.** The account's dot in the side panel turns red. Open the account's dialog to see why: Reconnect for a connection openfeed no longer accepts or sharing that was stopped, a link to top up openfeed credits when they run out, or Sync now. Replacing keys or changing the client ID makes every connection need a reconnect. Budget settings lists the connections; Remove connection keeps every imported row. To revoke a grant at the bank's side, use openfeed's dashboard.
+
+openfeed charges 1 credit per active connection per month, with 10 free (as of 7 December 2026), and nothing per pull. openfeed's portal and consent screens accept visitors from Australia only, so connect from here, not while travelling. The defaults for openfeed's addresses are right; `BANK_FEED_ISSUER`, `BANK_FEED_API` and `BANK_FEED_CONSENT` exist only for testing against another host.
+
+**Check on your first real connection.** These are not in openfeed's documentation, and the tests assume them:
+
+- **Card balances.** Whether a card's balance comes through negative when money is owed. Compare the starting balance Dosh writes with the card's statement.
+- **Refresh tokens.** Whether the feed keeps working past the first day, and past the first week, without a reconnect.
+- **History.** How far back the bank gives transactions. With a start date further back than that, the balance is still right, but the missing rows are folded into the starting balance, so those weeks show no spending.
+- **Top up.** Where Top up should land. It opens openfeed's dashboard (`app.openfeed.au`).
 
 ## Before exposing it to the internet
 

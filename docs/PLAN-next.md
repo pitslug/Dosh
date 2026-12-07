@@ -362,7 +362,7 @@ synced" and one action. SPEC 4.18 "Web client" is the record.
 
 ---
 
-## Package X: docs and AGENTS (coordinator, as packages land)
+## Package X: docs and AGENTS (coordinator, as packages land) (done 8 December 2026)
 
 - `docs/DEPLOY.md` "Bank feed (openfeed)": enter the Client ID and App ID; the three optional settings and their defaults;
   connect from the account dialog; a feed pulls every four hours; openfeed credits (one per active grant a month, 10 free)
