@@ -984,6 +984,20 @@ tr.group .gnm:focus-visible { outline: 3px solid var(--mode); outline-offset: 2p
 .field.oneline { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; align-items: center; }
 .field.oneline label { margin: 0; }
 
+/* ---------- Bank feed (SPEC 4.18; assets/common.js, budget-settings.html). The account page does not change. ---------- */
+/* A stopped feed's red: the overspent red, 5.5:1 on the side panel's white and 4.9:1 on a hovered or current row. */
+:root { --feed-stopped: var(--over); }
+/* A stopped feed turns the side panel's dot red in the same place (owner, 7 December 2026): red wins over teal. */
+.att.stop { background: var(--feed-stopped); }
+/* The bank's figures in the account dialog's Bank feed box. */
+.feedfigs { display: flex; flex-wrap: wrap; gap: 4px 28px; margin: 0; }
+.feedfigs div { display: grid; }
+.feedfigs dt { color: var(--muted); font-size: 12.5px; }
+.feedfigs dd { margin: 0; font-weight: 600; }
+/* The account dialog's Bank feed box. */
+.feedbox { border: 1px solid var(--line); border-radius: 10px; padding: 8px 14px 14px; margin: 0; display: grid; gap: 10px; min-width: 0; }
+.feedbox legend { font: 700 15px var(--display); padding: 0 4px; }
+
 /* A box you type in never takes the page's focus ring: a ring round a box that has its own border reads as a heavy double
    box (owner, 3 December 2026). Its border takes the colour instead; a box marked wrong keeps its red one. Buttons, links
    and rows keep the ring. These rules stay last in the file, so no later border or ring wins over them. */

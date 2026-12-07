@@ -41,6 +41,7 @@ describe('fixture bank feed', () => {
       operatorName: '', operatorContact: '', privacyLive: false, keys: 'none', keysInDataDir: true,
       privacyUrl: 'https://budget.example.net/privacy', jwksUrl: 'https://budget.example.net/.well-known/jwks.json', addressWarning: null,
       keysExistQuestion: KEYS_EXIST, keysNotKeptText: KEYS_NOT_KEPT, keysUnreadableText: KEYS_UNREADABLE,
+      clientId: '', appId: '', connectReady: false,
     });
   });
 

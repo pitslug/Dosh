@@ -64,6 +64,7 @@ function BankFeedBody({ feed }: { feed: BankFeed }) {
         ) : <p className="note">Fill in who runs this instance to publish it. Until then the address answers “not found”.</p>}
       </div>
       <div className="card"><Keys feed={feed} onMade={landed} onRefused={stale} /></div>
+      <div className="card"><AppIds feed={feed} onSaved={(a) => { landed(a); focus('bf-app'); }} onRefused={stale} /></div>
       {feed.addressWarning && <div className="warnbox" role="note"><p>{feed.addressWarning}</p></div>}
       <p className="note">Both addresses must be reachable from the internet over HTTPS without signing in. Behind a reverse proxy with its own sign-in, let <code>/privacy</code> and <code>/.well-known/jwks.json</code> through.</p>
     </>
@@ -113,6 +114,61 @@ function Operator({ feed, onSaved, onRefused }: { feed: BankFeed; onSaved: (answ
         <input id="bf-contact" type="email" autoComplete="email" value={contact} onChange={(e) => setContact(e.target.value)} />
       </div>
       <div className="btnrow"><button type="submit" className="btn blue sm" disabled={busy || !changed}>Save</button></div>
+    </form>
+  );
+}
+
+/**
+ * The two IDs openfeed's developer portal shows once this instance is registered (docs/SPEC.md 4.18, Set-up). Both are
+ * sent as typed, trimmed and lower-cased; the server judges them and its words show on a refusal. Whether a bank can be
+ * connected is the server's `connectReady`; the client works nothing out.
+ */
+function AppIds({ feed, onSaved, onRefused }: { feed: BankFeed; onSaved: (answer: BankFeed) => void; onRefused: () => void }) {
+  const toast = useToast();
+  const [clientId, setClientId] = useState(feed.clientId);
+  const [appId, setAppId] = useState(feed.appId);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState('');
+  const changed = clientId.trim().toLowerCase() !== feed.clientId || appId.trim().toLowerCase() !== feed.appId;
+
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    if (busy || !changed) return;
+    setBusy(true);
+    setProblem('');
+    try {
+      const answer = await api.setBankFeedApp({ clientId: clientId.trim().toLowerCase(), appId: appId.trim().toLowerCase() });
+      setClientId(answer.clientId);
+      setAppId(answer.appId);
+      toast(answer.clientId ? 'Saved' : 'Cleared');
+      onSaved(answer);
+    } catch (err) {
+      setProblem(errorText(err));
+      onRefused();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form aria-labelledby="bf-app" onSubmit={(e) => void save(e)}>
+      <h2 id="bf-app" tabIndex={-1}>App IDs from openfeed</h2>
+      <p className="note">Once this instance is registered as an app, openfeed’s developer portal shows its client ID and its App ID. Copy both here.</p>
+      {problem && <div className="error" role="alert">{problem}</div>}
+      <div className="field sm">
+        <label htmlFor="bf-client">Client ID</label>
+        <input id="bf-client" autoComplete="off" spellCheck={false} value={clientId} onChange={(e) => setClientId(e.target.value)} />
+        <small>Starts with app-.</small>
+      </div>
+      <div className="field sm">
+        <label htmlFor="bf-appid">App ID</label>
+        <input id="bf-appid" autoComplete="off" spellCheck={false} value={appId} onChange={(e) => setAppId(e.target.value)} />
+        <small>The plain ID openfeed shows beside the client ID.</small>
+      </div>
+      <div className="btnrow"><button type="submit" className="btn blue sm" disabled={busy || !changed}>Save</button></div>
+      {feed.connectReady
+        ? <p className="okbox" role="status">Ready. An administrator can now connect a bank from any budget.</p>
+        : <p className="note">Banks can be connected once the public key is set up and both IDs are saved.</p>}
     </form>
   );
 }

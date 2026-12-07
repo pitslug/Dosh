@@ -44,6 +44,12 @@ export const keys = {
   payeesAll: (budgetId: string) => ['b', budgetId, 'payees'] as const,
   /** Budget settings' payee table (GET /payees/all). Not under 'payees', where a lookup for "all" would share its key. */
   payeeList: (budgetId: string) => ['b', budgetId, 'payee-list'] as const,
+  /** Bank feed connections (docs/SPEC.md 4.18, admin). */
+  bankConnections: (budgetId: string) => ['b', budgetId, 'bank-feed', 'connections'] as const,
+  /** The unlinked bank accounts of working connections, read live (admin). */
+  bankAccounts: (budgetId: string) => ['b', budgetId, 'bank-feed', 'bank-accounts'] as const,
+  /** Everything bank feed of one budget. */
+  bankFeedAll: (budgetId: string) => ['b', budgetId, 'bank-feed'] as const,
 };
 
 /**
@@ -66,6 +72,10 @@ export const useMe = () => useQuery({ queryKey: keys.me, queryFn: () => api.getM
 export const useBudgets = () => useQuery({ queryKey: keys.budgets, queryFn: () => api.listBudgets() });
 
 export const useAccounts = (b: string) => useQuery({ queryKey: keys.accounts(b), queryFn: () => api.forBudget(b).listAccounts() });
+export const useBankConnections = (b: string, enabled = true) =>
+  useQuery({ queryKey: keys.bankConnections(b), queryFn: () => api.forBudget(b).listBankConnections(), enabled });
+export const useBankAccounts = (b: string, enabled = true) =>
+  useQuery({ queryKey: keys.bankAccounts(b), queryFn: () => api.forBudget(b).listBankAccounts(), enabled });
 export const useCategories = (b: string) => useQuery({ queryKey: keys.categories(b), queryFn: () => api.forBudget(b).listCategories() });
 export const useScheduledItems = (b: string) => useQuery({ queryKey: keys.scheduled(b), queryFn: () => api.forBudget(b).listScheduledItems() });
 export const useSettings = (b: string) => useQuery({ queryKey: keys.settings(b), queryFn: () => api.forBudget(b).getSettings() });

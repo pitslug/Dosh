@@ -36,7 +36,16 @@ const MARKERS = ['has been reconciled again since, so this cannot be','Harvest L
   'stops any bank connection made with the old ones until it is made again.', 'The bank feed keys can no longer be read.',
   'openfeed needs addresses it can reach over HTTPS', 'or clear both.', 'To clear them, send both empty.',
   'The name cannot hold control or formatting characters.', 'such as alex@example.net.', 'Use a name of at most 100 characters.',
-  'Use a contact email of at most 254 characters.'];
+  'Use a contact email of at most 254 characters.',
+  // Bank feed step 2 (docs/SPEC.md 4.18): the invented banks, accounts, ids and preview label, and the server's state words
+  // and refusals, which the client only ever shows from an answer, so a copy in the build means the client kept one.
+  'Example Bank', 'Bills Saver', 'Low Rate Card', 'Rewards Card', 'ba-4410', 'Set up, IDs saved', 'app-3f6c2a9e-0b41-4d7a-9c55-1e8f20d4b7a6',
+  'Waiting for sharing to be agreed at openfeed.', 'Reconnect needed.', 'Sharing was stopped at openfeed.', 'openfeed credits ran out.',
+  'Not updating since', 'There is no bank connection with that id.', 'Only cash accounts and cards can take a bank feed',
+  'Only an open account can take a bank feed.', 'This account already has a bank feed.', 'already feeds an account in this budget.',
+  'or create the account without a bank feed.', 'The start date cannot be after today.', 'Choose it again from the list, or connect the bank again.',
+  'Only an admin can manage bank feeds.', 'leave openingCents out.', 'Set up the bank feed in Settings first.', 'Return to a page of this budget.',
+  'This bank feed is already being updated.', 'That account has no bank feed.', 'Copy both from openfeed', 'Send both the client ID and the App ID.'];
 const dist = new URL('../dist/', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
 
 function files(dir) {

@@ -32,7 +32,7 @@ const { BudgetScope } = await import('../budgets/scope');
 
 const loanAccount = (loan: LoanTerms): Account => ({
   id: 'loan1', budgetId: 'b1', name: 'Home loan', group: 'loan', trackingKind: null, balanceCents: -100000, clearedBalanceCents: -100000,
-  isClosed: false, hasTransactions: true, attentionCount: 0, paymentCategoryId: 'cat1', lastReconciledAt: null, loan,
+  isClosed: false, hasTransactions: true, attentionCount: 0, paymentCategoryId: 'cat1', lastReconciledAt: null, loan, bankFeed: null, bankFeedStopped: false,
 });
 const terms = (nextDue: string | null): LoanTerms =>
   ({ rateBasisPoints: 550, repaymentCents: 320000, frequency: 'monthly', nextDue, offsetAccountId: null });

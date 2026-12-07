@@ -10,6 +10,7 @@ import type {
   HideGroupResult, MergeView,
 } from '../types';
 import { fixtureYnabImport } from './ynabImport';
+import { fixtureBankFeedLinks, type FixtureBankFeedLinksSeed } from './bankFeedLinks';
 import { datesFrom, isOccurrence, needEndpoints, type FixtureBill } from './needs';
 import { bulkCategorySkip, orderRegister, takesBulkCategory, takesBulkIncome } from '../../register/logic';
 import { plainRowTakesNoCategory } from '../../register/entry';
@@ -184,6 +185,8 @@ export interface FixtureOptions {
    * it, the preview switch's choice in session storage (`getBankFeedState`) decides.
    */
   bankFeed?: FixtureBankFeedSeed;
+  /** Tests only: where the household's bank feed connections and links start (docs/SPEC.md 4.18). */
+  bankFeedLinks?: FixtureBankFeedLinksSeed;
 }
 
 export interface FixtureBankFeedSeed {
@@ -193,12 +196,15 @@ export interface FixtureBankFeedSeed {
   keysInDataDir?: boolean;
   /** The address Settings was opened through: public https, a bare machine name over http, or a public name over http. */
   address?: 'public' | 'notPublic' | 'notHttps';
+  /** The app IDs from openfeed's developer portal (docs/SPEC.md 4.18), stored as given. */
+  clientId?: string;
+  appId?: string;
 }
 
 /** The bank feed section's preview states in fixtures mode, as the mock-up's (plus an address openfeed could not reach). */
-export type BankFeedState = 'new' | 'ready' | 'unreadable' | 'notkept' | 'notpublic';
+export type BankFeedState = 'new' | 'ready' | 'connect' | 'unreadable' | 'notkept' | 'notpublic';
 export const BANK_FEED_STATES: [BankFeedState, string][] = [
-  ['new', 'Not set up'], ['ready', 'Set up'], ['unreadable', 'Keys unreadable'], ['notkept', 'Keys not kept'], ['notpublic', 'Address not public'],
+  ['new', 'Not set up'], ['ready', 'Set up'], ['connect', 'Set up, IDs saved'], ['unreadable', 'Keys unreadable'], ['notkept', 'Keys not kept'], ['notpublic', 'Address not public'],
 ];
 const BANK_FEED_KEY = 'fixtures-bank-feed';
 export function getBankFeedState(): BankFeedState {
@@ -208,7 +214,9 @@ export function getBankFeedState(): BankFeedState {
 export function setBankFeedState(v: BankFeedState): void { store()?.setItem(BANK_FEED_KEY, v); }
 const NAMED = { operatorName: 'Alex Example', operatorContact: 'alex@example.net' };
 const bankFeedSeedOf = (state: BankFeedState): FixtureBankFeedSeed => ({
-  new: {}, ready: { ...NAMED, keys: 'ready' as const }, unreadable: { ...NAMED, keys: 'unreadable' as const },
+  new: {}, ready: { ...NAMED, keys: 'ready' as const },
+  connect: { ...NAMED, keys: 'ready' as const, clientId: 'app-3f6c2a9e-0b41-4d7a-9c55-1e8f20d4b7a6', appId: '3f6c2a9e-0b41-4d7a-9c55-1e8f20d4b7a6' },
+  unreadable: { ...NAMED, keys: 'unreadable' as const },
   notkept: { ...NAMED, keysInDataDir: false }, notpublic: { address: 'notPublic' as const },
 }[state]);
 
@@ -218,6 +226,18 @@ const BF_KEYS_NOT_KEPT = 'Bank feed keys cannot be made while the signing keys a
 const BF_KEYS_UNREADABLE = 'The bank feed keys can no longer be read. Set it up again.';
 const BF_NOT_PUBLIC = 'These addresses are not public. openfeed needs addresses it can reach over HTTPS: open Settings through your public address.';
 const BF_NOT_HTTPS = 'These addresses are not HTTPS. openfeed needs addresses it can reach over HTTPS: open Settings through your public address.';
+
+/** As the server's `BankFeedEndpoints.AppRefusal`: the words for a refused pair of app IDs, or null. */
+function bankFeedAppRefusal(rawClientId: unknown, rawAppId: unknown): string | null {
+  if (typeof rawClientId !== 'string' || typeof rawAppId !== 'string') return 'Send both the client ID and the App ID. To clear them, send both empty.';
+  const clientId = rawClientId.trim().toLowerCase(), appId = rawAppId.trim().toLowerCase();
+  if (!clientId && !appId) return null;
+  const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+  return new RegExp(`^app-${uuid}$`).test(clientId) && new RegExp(`^${uuid}$`).test(appId) ? null
+    : "The client ID starts with app- and the App ID is the plain ID openfeed showed beside it. Copy both from openfeed's developer portal.";
+}
+const isClientId = (v: string) => /^app-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v);
+const isAppId = (v: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v);
 
 /** As the server's `BankFeedEndpoints.OperatorRefusal`, in its order: the words for a refused operator, or null. */
 function bankFeedOperatorRefusal(rawName: unknown, rawContact: unknown): string | null {
@@ -379,7 +399,10 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
   const bankFeed = {
     operatorName: bfSeed.operatorName ?? '', operatorContact: bfSeed.operatorContact ?? '',
     keys: bfSeed.keys ?? 'none', keysInDataDir: bfSeed.keysInDataDir ?? true, address: bfSeed.address ?? 'public',
+    clientId: bfSeed.clientId ?? '', appId: bfSeed.appId ?? '',
   };
+  /** As the GET's connectReady: keys ready and both IDs stored in their shapes. */
+  const connectReady = () => bankFeed.keys === 'ready' && isClientId(bankFeed.clientId) && isAppId(bankFeed.appId);
   const bankFeedView = (): BankFeed => {
     const origin = { public: 'https://budget.example.net', notPublic: 'http://budget', notHttps: 'http://budget.example.net' }[bankFeed.address];
     return {
@@ -389,6 +412,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       privacyUrl: `${origin}/privacy`, jwksUrl: `${origin}/.well-known/jwks.json`,
       addressWarning: { public: null, notPublic: BF_NOT_PUBLIC, notHttps: BF_NOT_HTTPS }[bankFeed.address],
       keysExistQuestion: BF_KEYS_EXIST, keysNotKeptText: BF_KEYS_NOT_KEPT, keysUnreadableText: BF_KEYS_UNREADABLE,
+      clientId: bankFeed.clientId, appId: bankFeed.appId, connectReady: connectReady(),
     };
   };
 
@@ -510,6 +534,16 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     };
     const imported = new Map<string, string>();
     const tombstones = new Set<string>();
+    // ---------- bank feed connections and links (docs/SPEC.md 4.18) ----------
+    const atDay = (offset: number, h: number, m: number): Date => { const d = addDays(parseIso(FIXTURE_TODAY), offset); d.setHours(h, m); return d; };
+    const feeds = fixtureBankFeedLinks({
+      budgetId, seeded: budgetId === FIXTURE_BUDGET_ID, seed: options.bankFeedLinks ?? {}, isAdmin: () => me().isAdmin, connectReady,
+      today: FIXTURE_TODAY, now: fixtureNow, at: atDay, newId,
+      account: (id) => accounts.find((a) => a.id === id), hasTransactions: (id) => txns.some((t) => t.accountId === id),
+      addStartingBalance: (accountId, date, cents) => {
+        txns.push({ ...blankTx(accountId, date, cents), payeeName: 'Starting balance', state: 'cleared', isStartingBalance: true });
+      },
+    });
     const ynab = fixtureYnabImport(() => me().isAdmin, {
       get: () => budgets.find((x) => x.id === budgetId)?.importSourceId ?? null,
       set: (planId) => { const b = budgets.find((x) => x.id === budgetId); if (b) b.importSourceId = planId; },
@@ -589,6 +623,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         // Like AccountService: one holder at a time, the shown need by a date (its own next date, on or off), else the terms.
         loan: a.loan && { rateBasisPoints: a.loan.rateBasisPoints, repaymentCents: a.loan.repaymentCents, frequency: a.loan.frequency,
           offsetAccountId: a.loan.offsetAccountId, nextDue: loanNextDue(a.paymentCategoryId, a.loan) },
+        // As AccountService: the feed view for an admin, and whether it is stopped for everyone.
+        bankFeed: me().isAdmin ? feeds.viewFor(id) : null, bankFeedStopped: feeds.viewFor(id)?.stopped ?? false,
       };
     };
     const txView = (stored: SeedTransaction): Omit<Transaction, 'runningBalanceCents'> => {
@@ -2657,6 +2693,9 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       createAccount: (body) => requireSignIn(() => {
         // As AccountService: a card's or loan's name is its payment category's, held to one name, one category (owner,
         // 3 December 2026).
+        // As AccountService.CreateLinkedAsync: admins only, a cash account or a card, no opening figure; the bank is read
+        // before anything is added.
+        const linkNew = body.bankLink ? feeds.prepareNewAccount(body.group, body.openingCents ?? 0, body.bankLink) : null;
         if (paymentKindFor(body.group)) refuseUsedName(body.name);
         // As AccountCreation.ApplyLoanTermsAsync: a loan's first terms need the date its repayment need starts from.
         if (body.loan && !body.loan.nextDue) throw new ApiError(400, 'loan.nextDue is required.');
@@ -2673,12 +2712,20 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           const a = seedAccount(id);
           if (a.loan) syncRepayment(a, null, a.loan, body.loan?.nextDue);
         }
-        if (body.group === 'tracking') valuations.push({ id: newId('v'), accountId: id, date: body.asAt, amountCents: body.openingCents });
+        if (linkNew) linkNew(id);
+        else if (body.group === 'tracking') valuations.push({ id: newId('v'), accountId: id, date: body.asAt, amountCents: body.openingCents });
         else if (body.openingCents !== 0) {
           txns.push({ ...blankTx(id, body.asAt, body.openingCents), payeeName: 'Starting balance', state: 'cleared', isStartingBalance: true });
         }
         return accountView(id);
       }),
+      connectBank: (body) => requireSignIn(() => feeds.connect(body)),
+      listBankConnections: () => requireSignIn(() => feeds.listConnections()),
+      removeBankConnection: (id) => requireSignIn(() => { feeds.removeConnection(id); }),
+      listBankAccounts: () => requireSignIn(() => feeds.listBankAccounts()),
+      linkBank: (id, body) => requireSignIn(() => feeds.link(id, body)),
+      unlinkBank: (id) => requireSignIn(() => { feeds.unlink(id); }),
+      syncBank: (id) => requireSignIn(() => feeds.sync(id)),
       updateAccount: (id, body) => requireSignIn(() => {
         const a = seedAccount(id);
         const group = body.group ?? a.group;
@@ -3673,6 +3720,14 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       if (bankFeed.keys === 'ready' && !body.replace) throw new ApiError(409, BF_KEYS_EXIST, null, 'bank_feed_keys_exist');
       requireFresh(body.currentPassword);
       bankFeed.keys = 'ready';
+      return bankFeedView();
+    }),
+    setBankFeedApp: (body) => signedInOnly(() => {
+      requireAdmin();
+      const refusal = bankFeedAppRefusal(body.clientId, body.appId);
+      if (refusal) throw new ApiError(400, refusal, null, 'bank_feed_app_invalid');
+      bankFeed.clientId = body.clientId.trim().toLowerCase();
+      bankFeed.appId = body.appId.trim().toLowerCase();
       return bankFeedView();
     }),
 

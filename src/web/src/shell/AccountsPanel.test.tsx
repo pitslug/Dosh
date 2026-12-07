@@ -17,7 +17,7 @@ const { BudgetScope } = await import('../budgets/scope');
 
 const account = (id: string, name: string, attentionCount: number, extra: Partial<Account> = {}): Account => ({
   id, budgetId: 'b1', name, group: 'cash', trackingKind: null, balanceCents: 1000, clearedBalanceCents: 1000, isClosed: false,
-  hasTransactions: true, attentionCount, paymentCategoryId: null, lastReconciledAt: null, loan: null, ...extra,
+  hasTransactions: true, attentionCount, paymentCategoryId: null, lastReconciledAt: null, loan: null, bankFeed: null, bankFeedStopped: false, ...extra,
 });
 
 function show(accounts: Account[]) {
@@ -114,6 +114,62 @@ describe('the attention dot in the accounts panel', () => {
     expect(screen.getByRole('button', { name: /^. Closed/, description: ATTENTION })).toBeTruthy();
     fireEvent.click(heading('Closed'));
     expect(screen.getByRole('link', { name: 'Old savings', description: '1 transaction to approve or categorise' })).toBeTruthy();
+  });
+});
+
+describe('the red dot of a stopped bank feed (docs/SPEC.md 4.18)', () => {
+  // An admin's account list carries the feed view; a member's carries only the flag.
+  const stoppedView = { state: 'sharingStopped', words: 'Sharing was stopped at openfeed.', stopped: true, lastSyncAt: null,
+    bank: { currentCents: null, availableCents: null, limitCents: null, unavailable: false } };
+  const forAdmin = { bankFeedStopped: true, bankFeed: stoppedView } as Partial<Account>;
+  const forMember = { bankFeedStopped: true, bankFeed: null } as Partial<Account>;
+  const STOPPED = 'Bank feed stopped';
+  const MEMBER = 'Bank feed stopped. An admin can fix this.';
+  const GROUP_FEED = 'Holds an account whose bank feed stopped';
+
+  it('turns the same dot red, in the same place, described as stopped, outside the link’s name', () => {
+    show([account('a1', 'Everyday', 0, forAdmin), account('a2', 'Bills', 2)]);
+    const dot = dotIn(row('Everyday'));
+    expect(dot?.className).toBe('att stop');
+    expect(dot?.getAttribute('aria-hidden')).toBe('true');
+    expect(dot?.getAttribute('title')).toBe(STOPPED);
+    expect(link('Everyday').firstElementChild).toBe(dot);
+    expect(screen.getByRole('link', { name: 'Everyday', description: STOPPED })).toBeTruthy();
+    // Teal while rows only wait.
+    expect(dotIn(row('Bills'))?.className).toBe('att');
+  });
+
+  it('red wins over teal: one dot, both descriptions kept', () => {
+    show([account('a1', 'Everyday', 3, forAdmin)]);
+    expect(row('Everyday').querySelectorAll('.att')).toHaveLength(1);
+    expect(dotIn(row('Everyday'))?.className).toBe('att stop');
+    expect(dotIn(row('Everyday'))?.getAttribute('title')).toBe(`${STOPPED}. 3 transactions to approve or categorise`);
+    expect(screen.getByRole('link', { name: 'Everyday', description: `${STOPPED} 3 transactions to approve or categorise` })).toBeTruthy();
+  });
+
+  it('tells a member that an admin can fix it', () => {
+    show([account('a1', 'Everyday', 0, forMember)]);
+    expect(dotIn(row('Everyday'))?.getAttribute('title')).toBe(MEMBER);
+    expect(screen.getByRole('link', { name: 'Everyday', description: MEMBER })).toBeTruthy();
+  });
+
+  it('shows on a collapsed group’s heading the same way, red winning, with both descriptions', () => {
+    show([account('a1', 'Everyday', 0, forAdmin), account('a2', 'Bills', 1)]);
+    expect(dotIn(heading('Cash'))).toBeNull();
+    fireEvent.click(heading('Cash'));
+    const cash = screen.getByRole('button', { name: /^. Cash/, description: `${GROUP_FEED} ${ATTENTION}` });
+    expect(dotIn(cash)?.className).toBe('att stop');
+    expect(dotIn(cash)?.getAttribute('title')).toBe(`${GROUP_FEED}. ${ATTENTION}`);
+    expect(cash.querySelectorAll('.att')).toHaveLength(1);
+  });
+
+  it('is red by the rule ported from the mock-up', async () => {
+    const nodeFs = 'node:fs';
+    const fs = (await import(/* @vite-ignore */ nodeFs)) as { readFileSync(path: string, encoding: string): string };
+    const cwd = (globalThis as unknown as { process: { cwd(): string } }).process.cwd();
+    const css = fs.readFileSync(`${cwd}/src/styles/tokens-and-layout.css`, 'utf8');
+    expect(css).toMatch(/^:root \{ --feed-stopped: var\(--over\); \}$/m);
+    expect(css).toMatch(/^\.att\.stop \{ background: var\(--feed-stopped\); \}$/m);
   });
 });
 
