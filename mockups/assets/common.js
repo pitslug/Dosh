@@ -50,21 +50,13 @@ applyMockFeed(mockFeed());
 (() => { const q = new URLSearchParams(location.search);
   if (FEED_STATES.includes(q.get('feed')) || ['busy', 'none'].includes(q.get('feed'))) setMockFeed(q.get('feed'));
   if (['admin', 'member'].includes(q.get('as'))) setMockViewer(q.get('as')); })();
-/* What the account read's bankFeed view carries for an administrator (SPEC 4.18): the link, the last pull and the bank's
-   figures as last read. The account page does not show them (owner, 7 December 2026): the account dialog's Bank feed box does. */
+/* What the account read's bankFeed view carries for an administrator (SPEC 4.18): the state, the last sync and the bank's
+   figures as last read. Nothing more (owner, 7 December 2026: a status and the last sync time are plenty). The account page
+   does not show them: the account dialog's Bank feed box does. */
 const FEED_DETAIL = {
-  'ba-1234': { linkedAt: '2 Dec 2026', startDate: '1 Dec 2026', lastPullAt: 'today, 8:02 am', currentCents: 482310, availableCents: 471285, limitCents: null, readAt: 'today, 8:02 am',
-    lastPull: { new: 4, alreadyIn: 37, pending: 2, beforeStart: 3, previouslyDeleted: 1, skipped: { noDate: 1, badAmount: 0, notAud: 0 } } },
-  'ba-7781': { linkedAt: '2 Dec 2026', startDate: '1 Dec 2026', lastPullAt: '9 Dec, 4:02 pm', currentCents: -64220, availableCents: 935780, limitCents: 1000000, readAt: '9 Dec, 4:02 pm',
-    lastPull: { new: 1, alreadyIn: 12, pending: 0, beforeStart: 0, previouslyDeleted: 0, skipped: { noDate: 0, badAmount: 0, notAud: 0 } } },
+  'ba-1234': { lastSyncAt: 'today, 8:02 am', currentCents: 482310, availableCents: 471285, limitCents: null },
+  'ba-7781': { lastSyncAt: '9 Dec, 4:02 pm', currentCents: -64220, availableCents: 935780, limitCents: 1000000 },
 };
-const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-function pullWords(p) {
-  const s = p.skipped, reasons = [[s.noDate, 'no date'], [s.badAmount, 'amount not readable'], [s.notAud, 'not in Australian dollars']].filter(([n]) => n).map(([n, w]) => `${n} ${w}`);
-  const skipped = s.noDate + s.badAmount + s.notAud;
-  return [plural(p.new, 'new', 'new'), `${p.alreadyIn} already in`, p.pending ? `${p.pending} pending, left until posted` : '', p.beforeStart ? `${p.beforeStart} before the start date` : '',
-    p.previouslyDeleted ? `${p.previouslyDeleted} deleted here before, not brought back` : '', skipped ? `${skipped} skipped (${reasons.join(', ')})` : ''].filter(Boolean).join(', ');
-}
 let feedBusyShown = false;
 ACCOUNTS.find(a => a.id === 'card').feed = 'sharingStopped';
 ACCOUNTS.find(a => a.id === 'card').feedLink = 'ba-7781';
@@ -389,7 +381,7 @@ function feedBoxHtml(f) {
     <div class="field sm"><label for="af-feedPick">Bank account</label><select id="af-feedPick" data-af="feedPick">${options}</select></div>
     ${f.feedErr ? `<p class="err" role="alert">${esc(f.feedErr)}</p>` : ''}${below}${mockLine}</fieldset>`;
 }
-/* An existing link's state, figures and last update, with one action for each state (SPEC 4.18): Reconnect, a link to
+/* An existing link's state, the bank's figures and the last sync, with one action for each state (SPEC 4.18): Reconnect, a link to
    openfeed to top up, or (no longer shared) choosing another bank account in the box above; Sync now while it can run. */
 function feedStateHtml(f) {
   const d = FEED_DETAIL[f.feedLink], state = f.feed || 'working', words = FEED_WORDS[state], stopped = state !== 'working';
@@ -400,7 +392,7 @@ function feedStateHtml(f) {
   const sync = state === 'working' || state === 'notUpdating' ? `<button type="button" class="btn ghost sm" data-af-go="sync">Sync now</button>` : '';
   return `<div>${line}</div>
     <dl class="feedfigs"><div><dt>Bank's current balance</dt><dd>${fmt(d.currentCents)}</dd></div><div><dt>Available</dt><dd>${fmt(d.availableCents)}</dd></div>${d.limitCents === null ? '' : `<div><dt>Limit</dt><dd>${fmt(d.limitCents)}</dd></div>`}</dl>
-    <p class="note">Linked since ${d.linkedAt}, from ${d.startDate}. Bank figures read ${d.readAt}. Last update ${d.lastPullAt}: ${pullWords(d.lastPull)}.</p>
+    <p class="note">Last synced ${d.lastSyncAt}.</p>
     ${feedBusyShown ? `<p class="err" role="alert">This bank feed is already being updated.</p>` : ''}
     ${action || sync ? `<div class="btnrow" style="margin:0">${action}${sync}</div>` : ''}`;
 }
@@ -477,7 +469,7 @@ function acctGo(what) {
   /* POST /accounts/{id}/bank-link/sync: the link view, or 409 bank_feed_busy while a pull for its connection is running. */
   if (what === 'sync') {
     if (f.id === 'everyday' && mockFeed() === 'busy') feedBusyShown = true;
-    else { const d = FEED_DETAIL[f.feedLink]; d.lastPullAt = 'today, just now'; d.readAt = 'today, just now'; d.lastPull = { new: 0, alreadyIn: d.lastPull.new + d.lastPull.alreadyIn, pending: d.lastPull.pending, beforeStart: d.lastPull.beforeStart, previouslyDeleted: d.lastPull.previouslyDeleted, skipped: { noDate: 0, badAmount: 0, notAud: 0 } }; toast('Bank feed updated'); }
+    else { FEED_DETAIL[f.feedLink].lastSyncAt = 'today, just now'; toast('Bank feed updated'); }
     return redraw('[data-af-go="sync"]');
   }
   /* Reconnect runs Connect again (returnTo this page); the mock goes nowhere and comes back working. */
