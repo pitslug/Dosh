@@ -57,13 +57,15 @@ public sealed class BankLink : IBudgetOwned
 
 public sealed class BankLinkConfiguration : IEntityTypeConfiguration<BankLink>
 {
+    public const int MaskedNumberLength = 50;
+
     public void Configure(EntityTypeBuilder<BankLink> builder)
     {
         builder.ToTable("BankLinks");
         builder.HasKey(l => l.Id);
         builder.Property(l => l.BankAccountId).HasMaxLength(BankFeedIds.MaxBankAccountIdLength).IsRequired();
         builder.Property(l => l.BankAccountName).HasMaxLength(200).IsRequired();
-        builder.Property(l => l.MaskedNumber).HasMaxLength(50);
+        builder.Property(l => l.MaskedNumber).HasMaxLength(MaskedNumberLength);
         builder.Property(l => l.Institution).HasMaxLength(200);
         builder.Property(l => l.State).HasConversion(new StoredWordConverter<BankLinkState>()).HasMaxLength(30);
         builder.HasIndex(l => l.AccountId).IsUnique();

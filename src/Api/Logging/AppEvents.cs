@@ -267,6 +267,13 @@ public static partial class AppEvents
     [LoggerMessage(Level = LogLevel.Warning, Message = "Bank feed budget pull failed {BudgetId} {FailureType}")]
     public static partial void BankFeedBudgetPullFailed(ILogger logger, Guid budgetId, string failureType);
 
+    // Linking (docs/SPEC.md 4.18 "Link" and "Unlink"): ids and a flag only. Never a bank account id, a name or an amount.
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Bank feed linked {LinkId} {ConnectionId} {AccountId} {StartingBalance}")]
+    public static partial void BankFeedLinked(ILogger logger, Guid linkId, Guid connectionId, Guid accountId, bool startingBalance);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Bank feed unlinked {LinkId} {AccountId} {By}")]
+    public static partial void BankFeedUnlinked(ILogger logger, Guid linkId, Guid accountId, Guid? by);
     [LoggerMessage(Level = LogLevel.Information, Message = "Bank feed scheduled run finished {Budgets} {Connections}")]
     public static partial void BankFeedRunFinished(ILogger logger, int budgets, int connections);
 }
