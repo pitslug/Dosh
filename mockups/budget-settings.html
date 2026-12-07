@@ -289,7 +289,7 @@ function impAct(what) {
 
 /* ---------- Bank feed connections (SPEC 4.18), administrators only ----------
    GET /bank-feed/connections: each connection's state, its words and since when, the institutions it covers and the
-   accounts linked through it. c-1 follows the account page's mock-only state for Everyday (register.html); c-2 is the
+   accounts linked through it. c-1 follows the mock-only state for Everyday (its account dialog); c-2 is the
    Credit card's, always stopped. Remove connection asks first, then DELETE /bank-feed/connections/{id}. */
 const FC = { asking: null, removed: [] };
 function connections() {

@@ -7,13 +7,6 @@
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="assets/dosh.css">
 <link rel="stylesheet" href="assets/app-rules.css">
-<style>
-/* ---------- Mock-only strip for the bank feed states. Not part of dosh.css and not ported. ---------- */
-.mockline { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; font-size: 13px; color: var(--muted); }
-.mockline .seg { flex-wrap: wrap; }
-.mockline .seg button { padding: 3px 9px; font-size: 13px; white-space: nowrap; }
-.mocklabel { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--short); background: var(--short-bg); padding: 3px 8px; border-radius: 4px; }
-</style>
 </head>
 <body class="app">
 <div id="app"></div>
@@ -48,60 +41,6 @@ function recPanel() {
   else h = `<h2>Everyday is reconciled at <b>${fmt(c)}</b></h2><p>Everything the bank has shown is settled and carries a padlock. ${realTx().filter(t => t.state === 'u').length} transactions the bank has not shown yet stay open for next time.</p>
     <div class="btnrow"><button class="btn" data-go="close">Done</button></div>`;
   return `<section class="pane ask" aria-live="polite">${h}</section>`;
-}
-/* ---------- Bank feed panel (SPEC 4.18) ----------
-   Everyday is fed from Example Bank ••1234. The account read's bankFeed view: state, words, stopped and, for an
-   administrator only, the institution, masked number, linked since, start date, the last pull and the bank's figures.
-   A member gets { state, words, stopped } and nothing else. Mock only: the strip above the panel picks who is looking
-   and the state (also ?feed=<state>&as=member); the side panel's red dot follows it on every page. */
-const FEED = {
-  institution: 'Example Bank', maskedNumber: '••1234', linkedAt: '2 Dec 2026', startDate: '1 Dec 2026', lastPullAt: 'today, 8:02 am',
-  lastPull: { new: 4, alreadyIn: 37, pending: 2, beforeStart: 3, previouslyDeleted: 1, skipped: { noDate: 1, badAmount: 0, notAud: 0 } },
-  /* The bank's current balance is $45.50 above the starting cleared figure here: clear rows below and the difference moves. */
-  bank: { currentCents: null, availableCents: null, limitCents: null, readAt: 'today, 8:02 am' },
-};
-/* Set at the first draw, from the cleared figure the page starts with, so it is $45.50 apart from the start. */
-const feedBank = () => { if (FEED.bank.currentCents === null) { FEED.bank.currentCents = clearedBal() - 4550; FEED.bank.availableCents = FEED.bank.currentCents - 11025; } return FEED.bank; };
-let feedBusyShown = false;
-(() => { const q = new URLSearchParams(location.search);
-  if (FEED_STATES.includes(q.get('feed')) || ['busy', 'none'].includes(q.get('feed'))) setMockFeed(q.get('feed'));
-  if (['admin', 'member'].includes(q.get('as'))) setMockViewer(q.get('as')); })();
-const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-function pullWords(p) {
-  const s = p.skipped, reasons = [[s.noDate, 'no date'], [s.badAmount, 'amount not readable'], [s.notAud, 'not in Australian dollars']].filter(([n]) => n).map(([n, w]) => `${n} ${w}`);
-  const skipped = s.noDate + s.badAmount + s.notAud;
-  return [plural(p.new, 'new', 'new'), `${p.alreadyIn} already in`, p.pending ? `${p.pending} pending, left until posted` : '', p.beforeStart ? `${p.beforeStart} before the start date` : '',
-    p.previouslyDeleted ? `${p.previouslyDeleted} deleted here before, not brought back` : '', skipped ? `${skipped} skipped (${reasons.join(', ')})` : ''].filter(Boolean).join(', ');
-}
-function feedMockLine() {
-  const states = [['working', 'Working'], ['busy', 'Already updating'], ['reconnectNeeded', 'Reconnect needed'], ['sharingStopped', 'Sharing stopped'], ['creditsOut', 'Credits ran out'],
-    ['notUpdating', 'Not updating'], ['noLongerShared', 'No longer shared'], ['none', 'No bank feed']];
-  const seg = (name, aria, opts, cur) => `<span class="seg" role="group" aria-label="${aria}">${opts.map(([v, t]) => `<button type="button" data-${name}="${v}" aria-pressed="${v === cur}">${t}</button>`).join('')}</span>`;
-  return `<div class="mockline"><span class="mocklabel">Mock only</span>${seg('feedviewer', 'View as', [['admin', 'Administrator'], ['member', 'Member']], mockViewer())}
-    ${seg('feedstate', 'Bank feed state', states, mockFeed())}</div>`;
-}
-function feedPanel() {
-  const st = mockFeed(); if (st === 'none') return '';
-  const state = st === 'busy' ? 'working' : st, words = FEED_WORDS[state], stopped = state !== 'working';
-  /* Not updating is temporary trouble the next run may clear: amber. Everything else that is not working: red. */
-  const box = cls => `<div class="${cls}" role="status">${esc(words)}${mockViewer() === "admin" ? "" : " " + FEED_PAUSED}</div>`;
-  const stateLine = !stopped ? '' : box(state === 'notUpdating' ? 'warnbox' : 'failbox');
-  if (mockViewer() !== 'admin')
-    return `<section class="pane feed${stopped ? ' stopped' : ''}" aria-labelledby="feed-title"><div class="feedhead"><h2 id="feed-title">Bank feed</h2>${stopped ? '' : `<span class="pill on">${esc(words)}</span>`}</div>${stateLine}</section>`;
-  /* One action for each state (SPEC 4.18): Reconnect, a link to openfeed to top up, or choosing the bank account again; Sync now while it can run. */
-  const action = { reconnectNeeded: `<button class="btn blue sm" data-feed="reconnect">Reconnect</button>`, sharingStopped: `<button class="btn blue sm" data-feed="reconnect">Reconnect</button>`,
-    creditsOut: `<a class="btn blue sm" href="https://app.openfeed.au/" target="_blank" rel="noopener">Top up at openfeed</a>`,
-    noLongerShared: `<button class="btn blue sm" data-feed="choose">Choose the bank account</button>` }[state] || '';
-  const sync = state === 'working' || state === 'notUpdating' ? `<button class="btn ghost sm" data-feed="sync">Sync now</button>` : '';
-  const b = feedBank(), cleared = clearedBal(), diff = cleared - b.currentCents;
-  return `<section class="pane feed${stopped ? ' stopped' : ''}" aria-labelledby="feed-title">
-    <div class="feedhead"><h2 id="feed-title">Bank feed</h2><span>${esc(FEED.institution)} ${FEED.maskedNumber}</span>
-      <small>Linked since ${FEED.linkedAt}. Start date ${FEED.startDate}.</small>${stopped ? '' : `<span class="pill on">${esc(words)}</span>`}
-      <div class="btnrow">${action}${sync}</div></div>
-    ${stateLine}${feedBusyShown ? `<p class="err" role="alert">This bank feed is already being updated.</p>` : ''}
-    <dl class="feedfigs"><div><dt>Bank's current balance</dt><dd>${fmt(b.currentCents)}</dd></div><div><dt>Available</dt><dd>${fmt(b.availableCents)}</dd></div>${b.limitCents === null ? '' : `<div><dt>Limit</dt><dd>${fmt(b.limitCents)}</dd></div>`}
-      <div><dt>Cleared here</dt><dd>${fmt(cleared)}</dd></div><div><dt>Difference</dt><dd>${diff ? fmt(diff) : "None"}</dd></div></dl>
-    <p class="note">Bank figures read ${b.readAt}. Last update ${FEED.lastPullAt}: ${pullWords(FEED.lastPull)}.</p></section>`;
 }
 const STATE_NAME = { u: 'Entered, not at the bank yet', c: 'Cleared by the bank', r: 'Reconciled' };
 /* What a row waiting for approval still needs: the description of its state control and its hover text, never in the Note column,
@@ -639,7 +578,7 @@ function render() {
             <span class="anchor"><button class="btn ghost ic" data-go="view" aria-expanded="${viewOpen}" aria-haspopup="dialog" title="${viewLabel()}">${ICON.filter}Filter${filtered() ? '<em class="dot" aria-label="filter is on"></em>' : ''}</button>${viewPanel()}</span>
             <button class="btn ghost ic" data-act="import" title="Import a bank file">${ICON.import}Import</button></span></div>
       </header>
-      ${feedMockLine()}${feedPanel()}${recPanel()}<section class="pane reg">${todoBanner()}${selBar()}<div class="scroll"><table class="${view.showRun ? '' : 'no-run'} ${view.showNote ? '' : 'no-note'}" style="${colStyle()}">
+      ${recPanel()}<section class="pane reg">${todoBanner()}${selBar()}<div class="scroll"><table class="${view.showRun ? '' : 'no-run'} ${view.showNote ? '' : 'no-note'}" style="${colStyle()}">
         <thead><tr><th><input type="checkbox" data-pick="all" ${allPicked ? 'checked' : ''} aria-label="Select all"></th><th>Date${grip('date')}</th><th>Payee${grip('payee')}</th><th>Category${grip('category')}</th><th class="hide-s">Note</th><th class="num">Out${grip('out')}</th><th class="num">In${grip('in')}</th><th class="num hide-s">Running total${grip('run')}</th><th></th></tr></thead>
         <tbody>${addRow}${body}</tbody></table></div>
         <div class="keys"><span><span class="st u"></span>Entered, not at the bank yet</span><span><span class="st c">&#10003;</span>Cleared by the bank</span><span><span class="st r">${PADLOCK}</span>Reconciled</span><span>Bold rows came from the bank: tick or save one to approve it.</span></div>
@@ -1049,19 +988,6 @@ document.addEventListener('pointerdown', e => { const g = e.target.closest('[dat
 document.addEventListener('pointermove', e => { if (colDrag) colSet(colDrag.id, colDrag.w + e.clientX - colDrag.x); });
 document.addEventListener('pointerup', () => { if (!colDrag) return; colDrag = null; saveCols(); render(); });
 document.addEventListener('dblclick', e => { const g = e.target.closest('[data-grip]'); if (!g) return; delete colW[g.dataset.grip]; saveCols(); render(); });
-/* The bank feed panel and its mock-only strip. */
-document.addEventListener('click', e => {
-  const t = e.target.closest('[data-feed],[data-feedstate],[data-feedviewer]'); if (!t) return;
-  const d = t.dataset; let back = null;
-  if (d.feedstate) { setMockFeed(d.feedstate); feedBusyShown = false; back = `[data-feedstate="${d.feedstate}"]`; }
-  else if (d.feedviewer) { setMockViewer(d.feedviewer); feedBusyShown = false; back = `[data-feedviewer="${d.feedviewer}"]`; }
-  /* POST /accounts/{id}/bank-link/sync: the link view, or 409 bank_feed_busy while a pull for its connection is running. */
-  else if (d.feed === 'sync') { if (mockFeed() === 'busy') feedBusyShown = true; else { FEED.lastPullAt = 'today, just now'; FEED.lastPull = { new: 0, alreadyIn: 41, pending: 2, beforeStart: 3, previouslyDeleted: 1, skipped: { noDate: 0, badAmount: 0, notAud: 0 } }; toast('Bank feed updated'); } back = '[data-feed="sync"]'; }
-  /* Reconnect runs Connect again (returnTo this page); the mock goes nowhere. */
-  else if (d.feed === 'reconnect') { toast('Mock only: here the page goes to openfeed and comes back reconnected'); setMockFeed('working'); back = '#feed-title'; }
-  else if (d.feed === 'choose') { openAcctForm('everyday'); return; }
-  render(); const el = back && $(back); if (el) { if (el.id === 'feed-title') el.tabIndex = -1; el.focus(); }
-});
 document.addEventListener('click', e => {
   if (e.target.closest('[data-grip], #pop, #ctx')) return;
   if (viewOpen && !e.target.closest('.anchor')) { viewOpen = false; render(); return; }

@@ -25,8 +25,8 @@ const ACCOUNTS = [
 ];
 
 /* ---------- Bank feed (SPEC 4.18): invented throughout; no real bank is named ----------
-   Everyday is fed from Example Bank ••1234; its state is the mock-only choice on the account page (register.html),
-   kept for every page so the side panel's red dot follows it. The Credit card's feed is always stopped
+   Everyday is fed from Example Bank ••1234; its state is the mock-only choice in its account dialog (the pencil beside it),
+   also ?feed=<state>&as=member on any page, kept for every page so the side panel's red dot follows it. The Credit card's feed is always stopped
    (Sharing was stopped at openfeed), so every page shows one red dot beside a teal one. */
 const FEED_STATES = ['working', 'reconnectNeeded', 'sharingStopped', 'creditsOut', 'notUpdating', 'noLongerShared'];
 const FEED_TROUBLE_SINCE = '9 Dec, 4:02 pm';
@@ -47,6 +47,25 @@ function mockFeed() { try { const v = localStorage.getItem('mock-feed'); return 
 function applyMockFeed(v) { const a = ACCOUNTS.find(x => x.id === 'everyday'); a.feed = v === 'busy' ? 'working' : v === 'none' ? null : v; a.feedLink = v === 'none' ? null : 'ba-1234'; }
 function setMockFeed(v) { try { localStorage.setItem('mock-feed', v); } catch (e) {} applyMockFeed(v); }
 applyMockFeed(mockFeed());
+(() => { const q = new URLSearchParams(location.search);
+  if (FEED_STATES.includes(q.get('feed')) || ['busy', 'none'].includes(q.get('feed'))) setMockFeed(q.get('feed'));
+  if (['admin', 'member'].includes(q.get('as'))) setMockViewer(q.get('as')); })();
+/* What the account read's bankFeed view carries for an administrator (SPEC 4.18): the link, the last pull and the bank's
+   figures as last read. The account page does not show them (owner, 7 December 2026): the account dialog's Bank feed box does. */
+const FEED_DETAIL = {
+  'ba-1234': { linkedAt: '2 Dec 2026', startDate: '1 Dec 2026', lastPullAt: 'today, 8:02 am', currentCents: 482310, availableCents: 471285, limitCents: null, readAt: 'today, 8:02 am',
+    lastPull: { new: 4, alreadyIn: 37, pending: 2, beforeStart: 3, previouslyDeleted: 1, skipped: { noDate: 1, badAmount: 0, notAud: 0 } } },
+  'ba-7781': { linkedAt: '2 Dec 2026', startDate: '1 Dec 2026', lastPullAt: '9 Dec, 4:02 pm', currentCents: -64220, availableCents: 935780, limitCents: 1000000, readAt: '9 Dec, 4:02 pm',
+    lastPull: { new: 1, alreadyIn: 12, pending: 0, beforeStart: 0, previouslyDeleted: 0, skipped: { noDate: 0, badAmount: 0, notAud: 0 } } },
+};
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+function pullWords(p) {
+  const s = p.skipped, reasons = [[s.noDate, 'no date'], [s.badAmount, 'amount not readable'], [s.notAud, 'not in Australian dollars']].filter(([n]) => n).map(([n, w]) => `${n} ${w}`);
+  const skipped = s.noDate + s.badAmount + s.notAud;
+  return [plural(p.new, 'new', 'new'), `${p.alreadyIn} already in`, p.pending ? `${p.pending} pending, left until posted` : '', p.beforeStart ? `${p.beforeStart} before the start date` : '',
+    p.previouslyDeleted ? `${p.previouslyDeleted} deleted here before, not brought back` : '', skipped ? `${skipped} skipped (${reasons.join(', ')})` : ''].filter(Boolean).join(', ');
+}
+let feedBusyShown = false;
 ACCOUNTS.find(a => a.id === 'card').feed = 'sharingStopped';
 ACCOUNTS.find(a => a.id === 'card').feedLink = 'ba-7781';
 /* The account list's bankFeedStopped: the connection or the link is not working. */
@@ -289,23 +308,25 @@ const PENCIL = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="tru
    The dot is not read itself: its words are the link's or heading's description, so their names stay just the name. */
 const attText = n => `${n} transaction${n === 1 ? '' : 's'} to approve or categorise`;
 const GROUP_ATT = 'Holds transactions to approve or categorise';
-const attDot = label => `<span class="att" aria-hidden="true" title="${label}"></span>`;
+/* A stopped bank feed (SPEC 4.18) turns the same dot red, in the same place (owner, 7 December 2026): one dot, red when the
+   feed stopped, teal when there are only rows waiting. Both descriptions are kept, so a screen reader hears both. */
+const attDot = (label, stop) => `<span class="att${stop ? ' stop' : ''}" aria-hidden="true" title="${label}"></span>`;
 const attNote = (id, label) => `<span id="${id}" class="sr-only">${label}</span>`;
-const feedDot = label => `<span class="feedstop" aria-hidden="true" title="${label}"></span>`;
+const feedText = () => mockViewer() === 'admin' ? FEED_STOPPED_TEXT : `${FEED_STOPPED_TEXT}. ${FEED_PAUSED}`;
 function accountsHtml(activeId) {
   const groups = ACCT_GROUPS.map(([g, label]) => {
     const list = ACCOUNTS.filter(a => g === 'closed' ? a.closed : !a.closed && a.group === g);
     if (!list.length) return '';
     const total = list.reduce((t, a) => t + a.balance, 0), open = acctOpen[g];
     const waits = !open && list.some(a => a.attention);
-    /* A stopped bank feed (SPEC 4.18): a red dot after the name, where the teal dot sits before it. Like the teal dot it is
-       aria-hidden and its words are the description; a collapsed group shows it on its heading. */
+    /* A collapsed group shows a stopped feed on its heading too: the same dot, red. */
     const stops = !open && list.some(feedStopped);
-    const gDesc = [waits ? `att-g-${g}` : '', stops ? `feed-g-${g}` : ''].filter(Boolean).join(' ');
-    return `<button class="grp" data-grp="${g}" aria-expanded="${open}"${gDesc ? ` aria-describedby="${gDesc}"` : ''}><span>${open ? '▾' : '▸'} ${label}${waits ? attDot(GROUP_ATT) : ''}${stops ? feedDot(GROUP_FEED) : ''}</span>${g === 'closed' ? '' : `<b class="${total < 0 ? 'neg' : ''}">${fmt(total)}</b>`}</button>${waits ? attNote(`att-g-${g}`, GROUP_ATT) : ''}${stops ? attNote(`feed-g-${g}`, GROUP_FEED) : ''}` +
+    const gDesc = [stops ? `feed-g-${g}` : '', waits ? `att-g-${g}` : ''].filter(Boolean).join(' ');
+    return `<button class="grp" data-grp="${g}" aria-expanded="${open}"${gDesc ? ` aria-describedby="${gDesc}"` : ''}><span>${open ? '▾' : '▸'} ${label}${waits || stops ? attDot([stops ? GROUP_FEED : '', waits ? GROUP_ATT : ''].filter(Boolean).join('. '), stops) : ''}</span>${g === 'closed' ? '' : `<b class="${total < 0 ? 'neg' : ''}">${fmt(total)}</b>`}</button>${waits ? attNote(`att-g-${g}`, GROUP_ATT) : ''}${stops ? attNote(`feed-g-${g}`, GROUP_FEED) : ''}` +
       (open ? list.map(a => {
-        const desc = [a.attention ? `att-a-${a.id}` : '', feedStopped(a) ? `feed-a-${a.id}` : ''].filter(Boolean).join(' ');
-        return `<div class="acct${a.id === activeId ? ' on' : ''}"><a href="register.html"${desc ? ` aria-describedby="${desc}"` : ''}>${a.attention ? attDot(attText(a.attention)) : ''}<span class="nm">${esc(a.name)}</span>${feedStopped(a) ? feedDot(FEED_STOPPED_TEXT) : ''}</a>${a.attention ? attNote(`att-a-${a.id}`, attText(a.attention)) : ''}${feedStopped(a) ? attNote(`feed-a-${a.id}`, FEED_STOPPED_TEXT) : ''}
+        const stop = feedStopped(a), desc = [stop ? `feed-a-${a.id}` : '', a.attention ? `att-a-${a.id}` : ''].filter(Boolean).join(' ');
+        const title = [stop ? feedText() : '', a.attention ? attText(a.attention) : ''].filter(Boolean).join('. ');
+        return `<div class="acct${a.id === activeId ? ' on' : ''}"><a href="register.html"${desc ? ` aria-describedby="${desc}"` : ''}>${title ? attDot(title, stop) : ''}<span class="nm">${esc(a.name)}</span></a>${stop ? attNote(`feed-a-${a.id}`, feedText()) : ''}${a.attention ? attNote(`att-a-${a.id}`, attText(a.attention)) : ''}
         <button class="pen" data-acct-edit="${a.id}" aria-label="Edit ${esc(a.name)}">${PENCIL}</button><b class="${a.balance < 0 ? 'neg' : ''}">${fmt(a.balance)}</b></div>`;
       }).join('') : '');
   }).join('');
@@ -345,7 +366,7 @@ function feedBoxHtml(f) {
   const b = feedChosen(f);
   let below = '';
   if (lost && f.feedPick === f.feedLink) below = `<p class="note">This account is no longer shared. Choose another bank account, connect the bank again, or choose None to stop the feed.</p>`;
-  else if (own && f.feedPick === f.feedLink) below = `<p class="note">Its last update and the bank's figures are on the account page.</p>`;
+  else if (own && f.feedPick === f.feedLink) below = feedStateHtml(f);
   else if (own && !f.feedPick) below = `<p class="note">Saving stops this account's bank feed. The transactions it brought in stay.</p>`;
   else if (b) {
     const unavailable = mode === 'nobalance';
@@ -354,7 +375,7 @@ function feedBoxHtml(f) {
          <small>Read ${b.balanceReadAt}.</small>`;
     const opening = isNew || !f.hasTxns
       ? 'The starting balance comes from the bank: its current balance less the transactions brought in, dated the day before the start date.'
-      : 'This account already has transactions, so no starting balance is added. If it differs from the bank, the account page shows the gap and the next reconcile settles it. Transactions entered by hand that the bank also sends will show twice.';
+      : 'This account already has transactions, so no starting balance is added. If it differs from the bank, the next reconcile settles it. Transactions entered by hand that the bank also sends will show twice.';
     below = `<div>${figs}</div>
       <div class="field sm"><label for="af-feedStart">Start date</label><input id="af-feedStart" type="date" data-af="feedStart" value="${esc(f.feedStart || '2026-12-01')}">
         <small>Transactions the bank posted from this date come in, waiting for approval.</small></div>
@@ -362,11 +383,33 @@ function feedBoxHtml(f) {
   } else if (!listed.length && !own) below = `<p class="note">No bank accounts to choose yet. Connect a bank to list its accounts.</p>`;
   const mocks = [['list', 'Two bank accounts'], ['empty', 'None yet'], ['connected', 'Back: connected'], ['declined', 'Back: refused'], ['notsetup', 'Not set up'], ['nobalance', 'No balance']];
   /* Mock only, so styled inline: nothing here is ported. */
-  const mockLine = own && !lost ? '' : `<div class="setting later" style="padding:10px 0 0">Mock only, what the server answers: <span class="seg" role="group" aria-label="What the server answers" style="flex-wrap:wrap;margin-top:4px">${mocks.map(([v, t]) =>
+  const mockLine = own ? (f.id === 'everyday' ? feedStateMockLine() : '') : `<div class="setting later" style="padding:10px 0 0">Mock only, what the server answers: <span class="seg" role="group" aria-label="What the server answers" style="flex-wrap:wrap;margin-top:4px">${mocks.map(([v, t]) =>
     `<button type="button" data-af-go="mock:${v}" aria-pressed="${v === mode}" style="white-space:nowrap;padding:3px 9px;font-size:13px">${t}</button>`).join('')}</span></div>`;
   return `<fieldset class="feedbox"><legend>Bank feed</legend>${notice}
     <div class="field sm"><label for="af-feedPick">Bank account</label><select id="af-feedPick" data-af="feedPick">${options}</select></div>
     ${f.feedErr ? `<p class="err" role="alert">${esc(f.feedErr)}</p>` : ''}${below}${mockLine}</fieldset>`;
+}
+/* An existing link's state, figures and last update, with one action for each state (SPEC 4.18): Reconnect, a link to
+   openfeed to top up, or (no longer shared) choosing another bank account in the box above; Sync now while it can run. */
+function feedStateHtml(f) {
+  const d = FEED_DETAIL[f.feedLink], state = f.feed || 'working', words = FEED_WORDS[state], stopped = state !== 'working';
+  /* Not updating is temporary trouble the next run may clear: amber. Everything else that is not working: red. */
+  const line = !stopped ? `<span class="pill on">${esc(words)}</span>` : `<div class="${state === 'notUpdating' ? 'warnbox' : 'failbox'}" role="status">${esc(words)}</div>`;
+  const action = { reconnectNeeded: `<button type="button" class="btn blue sm" data-af-go="reconnect">Reconnect</button>`, sharingStopped: `<button type="button" class="btn blue sm" data-af-go="reconnect">Reconnect</button>`,
+    creditsOut: `<a class="btn blue sm" href="https://app.openfeed.au/" target="_blank" rel="noopener">Top up at openfeed</a>` }[state] || '';
+  const sync = state === 'working' || state === 'notUpdating' ? `<button type="button" class="btn ghost sm" data-af-go="sync">Sync now</button>` : '';
+  return `<div>${line}</div>
+    <dl class="feedfigs"><div><dt>Bank's current balance</dt><dd>${fmt(d.currentCents)}</dd></div><div><dt>Available</dt><dd>${fmt(d.availableCents)}</dd></div>${d.limitCents === null ? '' : `<div><dt>Limit</dt><dd>${fmt(d.limitCents)}</dd></div>`}</dl>
+    <p class="note">Linked since ${d.linkedAt}, from ${d.startDate}. Bank figures read ${d.readAt}. Last update ${d.lastPullAt}: ${pullWords(d.lastPull)}.</p>
+    ${feedBusyShown ? `<p class="err" role="alert">This bank feed is already being updated.</p>` : ''}
+    ${action || sync ? `<div class="btnrow" style="margin:0">${action}${sync}</div>` : ''}`;
+}
+/* Mock only, so styled inline: Everyday's state, which the side panel's dot follows on every page. */
+function feedStateMockLine() {
+  const states = [['working', 'Working'], ['busy', 'Already updating'], ['reconnectNeeded', 'Reconnect needed'], ['sharingStopped', 'Sharing stopped'], ['creditsOut', 'Credits ran out'],
+    ['notUpdating', 'Not updating'], ['noLongerShared', 'No longer shared']];
+  return `<div class="setting later" style="padding:10px 0 0">Mock only, this feed's state: <span class="seg" role="group" aria-label="This feed's state" style="flex-wrap:wrap;margin-top:4px">${states.map(([v, t]) =>
+    `<button type="button" data-af-go="feed:${v}" aria-pressed="${v === mockFeed()}" style="white-space:nowrap;padding:3px 9px;font-size:13px">${t}</button>`).join('')}</span></div>`;
 }
 function acctFormHtml() {
   const f = acctForm; if (!f) return '';
@@ -424,10 +467,25 @@ function feedPicked(v) {
   if (f.feedMock === 'notsetup') { f.feedErr = BANK_FEED_NOT_SET_UP; return; }
   f.feedMock = 'connected'; toast('Mock only: here the page goes to openfeed and comes back to this window');
 }
-function openAcctForm(id) { const a = ACCOUNTS.find(x => x.id === id); acctForm = { ...a, feedPick: a.feedLink || '', feedStart: '2026-12-01' }; drawAcctForm(true); }
+function openAcctForm(id) { const a = ACCOUNTS.find(x => x.id === id); feedBusyShown = false; acctForm = { ...a, feedPick: a.feedLink || '', feedStart: '2026-12-01' }; drawAcctForm(true); }
 function acctGo(what) {
   const f = acctForm; if (!f) return;
   if (what.startsWith('mock:')) { f.feedMock = what.slice(5); f.feedErr = ''; if (f.feedPick && !BANK_ACCOUNTS.concat(LINKED_BANK_ACCOUNTS).some(b => b.bankAccountId === f.feedPick)) f.feedPick = ''; if (['empty', 'declined', 'notsetup'].includes(f.feedMock) && f.feedPick !== f.feedLink) f.feedPick = ''; return drawAcctForm(); }
+  /* The feed's own actions act at once and keep the dialog open; Save and Cancel are for the rest of the form. */
+  const redraw = sel => { drawAcctForm(); if (typeof render === 'function') render(); const el = sel && $(sel); if (el) el.focus(); };
+  if (what.startsWith('feed:')) { const v = what.slice(5); setMockFeed(v); f.feed = ACCOUNTS.find(a => a.id === 'everyday').feed; f.feedPick = f.feedLink; feedBusyShown = false; return redraw(`[data-af-go="${what}"]`); }
+  /* POST /accounts/{id}/bank-link/sync: the link view, or 409 bank_feed_busy while a pull for its connection is running. */
+  if (what === 'sync') {
+    if (f.id === 'everyday' && mockFeed() === 'busy') feedBusyShown = true;
+    else { const d = FEED_DETAIL[f.feedLink]; d.lastPullAt = 'today, just now'; d.readAt = 'today, just now'; d.lastPull = { new: 0, alreadyIn: d.lastPull.new + d.lastPull.alreadyIn, pending: d.lastPull.pending, beforeStart: d.lastPull.beforeStart, previouslyDeleted: d.lastPull.previouslyDeleted, skipped: { noDate: 0, badAmount: 0, notAud: 0 } }; toast('Bank feed updated'); }
+    return redraw('[data-af-go="sync"]');
+  }
+  /* Reconnect runs Connect again (returnTo this page); the mock goes nowhere and comes back working. */
+  if (what === 'reconnect') {
+    toast('Mock only: here the page goes to openfeed and comes back reconnected');
+    f.feed = 'working'; if (f.id === 'everyday') setMockFeed('working'); else ACCOUNTS.find(a => a.id === f.id).feed = 'working';
+    return redraw('#af-feedPick');
+  }
   if (what === 'save') {
     if (!f.name || !f.name.trim()) return toast('Give the account a name');
     const chosen = feedChosen(f);
