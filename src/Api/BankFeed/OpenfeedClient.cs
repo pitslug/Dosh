@@ -197,12 +197,12 @@ public sealed class OpenfeedClient(BankFeedOptions options, BankFeedHttpHandlerF
     {
         var url = DataUri("/v1/banking/accounts/" + AccountPath(accountId) + "/transactions?oldestDate="
             + oldest.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + "&limit=1000");
-        return PagesAsync(keys, accessToken, url, Path.Account, item =>
-            Text(item, "transactionId") is { Length: > 0 } id && Text(item, "accountId") is { Length: > 0 } account
-                ? new OpenfeedTransaction(id, account, Text(item, "amount"), Text(item, "currency"), Text(item, "status"), Text(item, "postedDateTime"),
-                    Text(item, "executionDateTime"), Text(item, "valueDateTime"), Text(item, "transactionDate"), Text(item, "description"),
-                    Text(item, "reference"), Text(item, "merchantName"))
-                : null, ct);
+        // Every transaction is kept, a missing id as empty: the mapping skips one with no transaction id and counts it
+        // (FeedSkip.NoId), so none disappears uncounted.
+        return PagesAsync<OpenfeedTransaction>(keys, accessToken, url, Path.Account, item =>
+            new OpenfeedTransaction(Text(item, "transactionId") ?? "", Text(item, "accountId") ?? "", Text(item, "amount"), Text(item, "currency"),
+                Text(item, "status"), Text(item, "postedDateTime"), Text(item, "executionDateTime"), Text(item, "valueDateTime"),
+                Text(item, "transactionDate"), Text(item, "description"), Text(item, "reference"), Text(item, "merchantName")), ct);
     }
 
     /// <summary>

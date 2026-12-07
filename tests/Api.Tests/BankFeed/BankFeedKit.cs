@@ -400,17 +400,20 @@ internal sealed class OnceBeforeSave : SaveChangesInterceptor
     public static bool DeletesAStart(DbContext db) => db.ChangeTracker.Entries<BankFeedStart>().Any(e => e.State == EntityState.Deleted);
 }
 
-/// <summary>Counts database commands while switched on.</summary>
+/// <summary>Counts database commands while switched on; <see cref="Reads"/> counts only those that are a SELECT (no write).</summary>
 internal sealed class QueryCounter : DbCommandInterceptor
 {
     private int _count;
+    private int _reads;
     public volatile bool On;
 
     public int Count => _count;
+    public int Reads => _reads;
 
     public void Start()
     {
         Interlocked.Exchange(ref _count, 0);
+        Interlocked.Exchange(ref _reads, 0);
         On = true;
     }
 
@@ -419,15 +422,22 @@ internal sealed class QueryCounter : DbCommandInterceptor
         if (On) Interlocked.Increment(ref _count);
     }
 
+    private void NoteRead(DbCommand command)
+    {
+        if (On && command.CommandText.TrimStart().StartsWith("SELECT", StringComparison.OrdinalIgnoreCase)) Interlocked.Increment(ref _reads);
+    }
+
     public override InterceptionResult<DbDataReader> ReaderExecuting(DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result)
     {
         Note();
+        NoteRead(command);
         return result;
     }
 
     public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
     {
         Note();
+        NoteRead(command);
         return ValueTask.FromResult(result);
     }
 
@@ -442,4 +452,114 @@ internal sealed class QueryCounter : DbCommandInterceptor
         Note();
         return ValueTask.FromResult(result);
     }
+}
+
+/// <summary>
+/// Pulling (docs/SPEC.md 4.18, package C): a working connection made with the current keys and client ID, holding the stub's
+/// refresh token protected as the feature protects it; links stored directly (linking is package D); a pull run in a scope
+/// with the budget set, as the schedule runs it. All values are synthetic.
+/// </summary>
+internal static class PullKit
+{
+    public static readonly DateOnly Start = new(2026, 11, 1);
+
+    public static async Task<Guid> SeedConnectionAsync(BankFeedApp app, BankConnectionState state = BankConnectionState.Working, string? clientId = null,
+        string? thumbprint = null, DateTimeOffset? troubleSince = null, DateTimeOffset? stateSince = null, Guid? budgetId = null,
+        string grant = StubOpenfeed.GrantId, string refreshToken = StubOpenfeed.RefreshToken)
+    {
+        await app.SetUpConnectAsync();
+        using var signing = await app.SigningAsync();
+        var tokens = app.Service<BankFeedTokens>();
+        var id = Guid.Empty;
+        await app.DbIn(async db =>
+        {
+            var connection = new BankConnection
+            {
+                GrantId = state == BankConnectionState.AwaitingConsent ? null : grant, ClientId = clientId ?? StubOpenfeed.ClientId,
+                DpopThumbprint = thumbprint ?? signing.DpopThumbprint, RefreshTokenProtected = tokens.Protect(refreshToken), State = state,
+                StateSince = stateSince ?? DateTimeOffset.UtcNow, TroubleSince = troubleSince, Institutions = "Example Bank",
+                ConsentHandle = state == BankConnectionState.AwaitingConsent ? "handle-" + Guid.NewGuid().ToString("N") : null,
+                CreatedAt = DateTimeOffset.UtcNow,
+            };
+            db.Add(connection);
+            await db.SaveChangesAsync();
+            id = connection.Id;
+        }, budgetId);
+        return id;
+    }
+
+    /// <summary>A Dosh cash account with a starting balance, in the budget given (the default if omitted).</summary>
+    public static Task<Guid> AccountAsync(BankFeedApp app, Guid? budgetId = null) =>
+        new TestApi(app.Client(), budgetId).CreateAccount(BudgetKit.Name("Everyday"), openingCents: 10000);
+
+    /// <summary>Lists <paramref name="bankAccountId"/> for the grant at the stub.</summary>
+    public static void List(BankFeedApp app, string bankAccountId) => app.Openfeed.Accounts.Add(new JsonObject
+    {
+        ["accountId"] = bankAccountId, ["displayName"] = "Invented Everyday", ["maskedNumber"] = "xxxx1234", ["providerName"] = "Example Bank",
+    });
+
+    /// <summary>A link stored directly, its bank account listed at the stub unless told otherwise.</summary>
+    public static async Task<Guid> LinkAsync(BankFeedApp app, Guid connectionId, Guid accountId, string bankAccountId, DateOnly? newest = null,
+        DateTimeOffset? linkedAt = null, BankLinkState state = BankLinkState.Working, Guid? budgetId = null, bool listed = true,
+        DateTimeOffset? lastPullAt = null)
+    {
+        if (listed) List(app, bankAccountId);
+        var id = Guid.Empty;
+        await app.DbIn(async db =>
+        {
+            var link = new BankLink
+            {
+                AccountId = accountId, ConnectionId = connectionId, BankAccountId = bankAccountId, BankAccountName = "Invented Everyday",
+                MaskedNumber = "xxxx1234", Institution = "Example Bank", StartDate = Start, State = state, NewestPostedDate = newest,
+                LinkedAt = linkedAt ?? DateTimeOffset.UtcNow, LastPullAt = lastPullAt,
+            };
+            db.Add(link);
+            await db.SaveChangesAsync();
+            id = link.Id;
+        }, budgetId);
+        return id;
+    }
+
+    public static async Task<PullSummary> PullAsync(BankFeedApp app, Guid connectionId, Guid? budgetId = null, CancellationToken ct = default)
+    {
+        await using var scope = app.Factory.Services.CreateAsyncScope();
+        scope.ServiceProvider.GetRequiredService<CurrentBudget>().Set(budgetId ?? TestHost.DefaultBudgetId);
+        return await scope.ServiceProvider.GetRequiredService<BankFeedPuller>().PullConnectionAsync(connectionId, ct);
+    }
+
+    /// <summary>The account's rows that came from the feed, read past the budget filter.</summary>
+    public static async Task<List<Budgeting.Api.Transactions.Transaction>> RowsAsync(BankFeedApp app, Guid accountId)
+    {
+        List<Budgeting.Api.Transactions.Transaction> rows = [];
+        await app.Db(async db => rows = (await db.Set<Budgeting.Api.Transactions.Transaction>().IgnoreQueryFilters().AsNoTracking()
+            .Where(t => t.AccountId == accountId && t.ImportId != null).ToListAsync()).Where(t => t.ImportId!.StartsWith(FeedRows.ImportIdPrefix, StringComparison.Ordinal)).ToList());
+        return rows;
+    }
+
+    public static async Task<BankConnection?> ConnectionAsync(BankFeedApp app, Guid id)
+    {
+        BankConnection? row = null;
+        await app.Db(async db => row = await db.Set<BankConnection>().IgnoreQueryFilters().AsNoTracking().SingleOrDefaultAsync(c => c.Id == id));
+        return row;
+    }
+
+    public static async Task<BankLink> LinkRowAsync(BankFeedApp app, Guid id)
+    {
+        BankLink? row = null;
+        await app.Db(async db => row = await db.Set<BankLink>().IgnoreQueryFilters().AsNoTracking().SingleOrDefaultAsync(l => l.Id == id));
+        return row!;
+    }
+
+    public static string DataPath(string bankAccountId, string rest) => $"/v1/banking/accounts/{bankAccountId}/{rest}";
+
+    /// <summary>Every request the stub saw at the data API.</summary>
+    public static List<StubOpenfeed.Seen> DataCalls(BankFeedApp app) =>
+        app.Openfeed.Requests.Where(r => r.Uri.GetLeftPart(UriPartial.Authority) == StubOpenfeed.Api).ToList();
+
+    public static int Refreshes(BankFeedApp app) =>
+        app.Openfeed.To(new Uri(StubOpenfeed.TokenEndpoint).AbsolutePath).Count(r => r.Form.GetValueOrDefault("grant_type") == "refresh_token");
+
+    /// <summary>POST Sync now for an account.</summary>
+    public static Task<HttpResponseMessage> SyncAsync(BankFeedApp app, HttpClient client, Guid accountId) =>
+        app.Keep(client.PostAsync($"/api/budgets/{TestHost.DefaultBudgetId}/accounts/{accountId}/bank-link/sync", null));
 }
