@@ -1,0 +1,164 @@
+using System.Net;
+using Budgeting.Api.BankFeed;
+using Budgeting.Api.Tests.Auth;
+using Budgeting.Api.Tests.Budgets;
+
+namespace Budgeting.Api.Tests.BankFeed;
+
+/// <summary>
+/// The consent return (docs/SPEC.md 4.18): <c>consented=true</c> with a <c>grantId</c> refreshes once and saves the
+/// connection working only when the refreshed answer carries that grant; anything else is <c>declined</c>. All values are synthetic.
+/// </summary>
+public class BankFeedConsentReturnTests
+{
+    private static readonly Guid Budget = TestHost.DefaultBudgetId;
+    private static readonly string TokenPath = new Uri(StubOpenfeed.TokenEndpoint).AbsolutePath;
+    private static readonly string ReturnTo = $"/b/{Budget}/accounts/one";
+    private static readonly string AccountsPage = $"/b/{Budget}/accounts";
+
+    private static void AssertRedirect(HttpResponseMessage response, string expected)
+    {
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal(expected, response.Headers.Location!.OriginalString);
+    }
+
+    /// <summary>Connects through to the consent address and returns the handle; the stub then answers with a grant again.</summary>
+    private static async Task<string> AwaitConsentAsync(BankFeedApp app, HttpClient admin)
+    {
+        var state = await app.StartAsync(admin, ReturnTo);
+        app.Openfeed.TokenHasGrant = false;
+        var response = await app.CallbackAsync(admin, state);
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        app.Openfeed.TokenHasGrant = true;
+        return BankFeedApp.HandleIn(response.Headers.Location!);
+    }
+
+    [Fact]
+    public async Task Consent_with_the_grant_the_refresh_confirms_makes_the_connection_working()
+    {
+        await using var app = BankFeedApp.Start();
+        await app.SetUpConnectAsync();
+        var admin = await app.AdminAsync();
+        var handle = await AwaitConsentAsync(app, admin);
+        var waiting = Assert.Single(await app.AllConnectionsAsync());
+
+        AssertRedirect(await app.ConsentReturnAsync(admin, handle, $"grantId={StubOpenfeed.GrantId}&consented=true"), ReturnTo + "?bankFeed=connected");
+
+        var refresh = app.Openfeed.To(TokenPath).Last();
+        Assert.Equal(("refresh_token", StubOpenfeed.RefreshToken), (refresh.Form["grant_type"], refresh.Form["refresh_token"]));
+        var connection = Assert.Single(await app.AllConnectionsAsync());
+        Assert.Equal((waiting.Id, BankConnectionState.Working, StubOpenfeed.GrantId), (connection.Id, connection.State, connection.GrantId));
+        Assert.Null(connection.ConsentHandle);
+        Assert.Null(connection.ConsentReturnTo);
+        Assert.True(connection.Revision > waiting.Revision);
+        Assert.Equal(StubOpenfeed.RefreshToken, app.Service<BankFeedTokens>().Unprotect(connection.RefreshTokenProtected));
+        // The handle is spent.
+        AssertRedirect(await app.ConsentReturnAsync(admin, handle, $"grantId={StubOpenfeed.GrantId}&consented=true"), AccountsPage + "?bankFeedError=declined");
+        app.AssertNoSecretsShown();
+    }
+
+    [Fact]
+    public async Task A_refresh_that_does_not_carry_the_grant_named_is_declined()
+    {
+        await using var app = BankFeedApp.Start();
+        await app.SetUpConnectAsync();
+        var admin = await app.AdminAsync();
+        var handle = await AwaitConsentAsync(app, admin);
+
+        // The refresh answers with another grant.
+        AssertRedirect(await app.ConsentReturnAsync(admin, handle, "grantId=0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d&consented=true"),
+            ReturnTo + "?bankFeedError=declined");
+        Assert.Empty((await app.AllConnectionsAsync()).Where(c => c.State == BankConnectionState.Working));
+
+        // The refresh answers with none.
+        var second = await AwaitConsentAsync(app, admin);
+        app.Openfeed.TokenHasGrant = false;
+        AssertRedirect(await app.ConsentReturnAsync(admin, second, $"grantId={StubOpenfeed.GrantId}&consented=true"), ReturnTo + "?bankFeedError=declined");
+        Assert.Empty((await app.AllConnectionsAsync()).Where(c => c.State == BankConnectionState.Working));
+    }
+
+    [Theory]
+    [InlineData("consented=false&reason=user_cancelled")]
+    [InlineData("consented=true")]
+    [InlineData("grantId=not-a-grant&consented=true")]
+    [InlineData("grantId=5e6f7a8b-9c0d-4e1f-a2b3-c4d5e6f7a8b9")]
+    public async Task Consent_not_given_or_without_a_good_grant_is_declined_without_asking_openfeed(string query)
+    {
+        await using var app = BankFeedApp.Start();
+        await app.SetUpConnectAsync();
+        var admin = await app.AdminAsync();
+        var handle = await AwaitConsentAsync(app, admin);
+        var asked = app.Openfeed.To(TokenPath).Count();
+
+        AssertRedirect(await app.ConsentReturnAsync(admin, handle, query), ReturnTo + "?bankFeedError=declined");
+
+        Assert.Equal(asked, app.Openfeed.To(TokenPath).Count());
+        Assert.Empty(await app.AllConnectionsAsync());
+    }
+
+    [Fact]
+    public async Task An_unknown_handle_is_declined_to_the_accounts_page()
+    {
+        await using var app = BankFeedApp.Start();
+        await app.SetUpConnectAsync();
+        var admin = await app.AdminAsync();
+
+        AssertRedirect(await app.ConsentReturnAsync(admin, "no-such-handle", $"grantId={StubOpenfeed.GrantId}&consented=true"),
+            AccountsPage + "?bankFeedError=declined");
+        Assert.Empty(app.Openfeed.Requests);
+    }
+
+    [Fact]
+    public async Task Another_admin_cannot_finish_someone_elses_consent()
+    {
+        await using var app = BankFeedApp.Start();
+        await app.SetUpConnectAsync();
+        var admin = await app.AdminAsync();
+        var handle = await AwaitConsentAsync(app, admin);
+        var other = TestHost.As(app.Client(), await BudgetKit.AddUserAsync(app.Factory.Services, "consent.other", isAdmin: true));
+
+        AssertRedirect(await app.ConsentReturnAsync(other, handle, $"grantId={StubOpenfeed.GrantId}&consented=true"), AccountsPage + "?bankFeedError=declined");
+        Assert.Equal(BankConnectionState.AwaitingConsent, Assert.Single(await app.AllConnectionsAsync()).State);
+    }
+
+    [Fact]
+    public async Task A_member_who_is_not_an_admin_gets_not_admin()
+    {
+        await using var app = BankFeedApp.Start();
+        await app.SetUpConnectAsync();
+        var admin = await app.AdminAsync();
+        var handle = await AwaitConsentAsync(app, admin);
+        var memberId = await BudgetKit.AddUserAsync(app.Factory.Services, "consent.member");
+        await BudgetKit.GrantAsync(app.Factory.Services, memberId, Budget);
+
+        AssertRedirect(await app.ConsentReturnAsync(TestHost.As(app.Client(), memberId), handle, $"grantId={StubOpenfeed.GrantId}&consented=true"),
+            AccountsPage + "?bankFeedError=not_admin");
+        Assert.Equal(BankConnectionState.AwaitingConsent, Assert.Single(await app.AllConnectionsAsync()).State);
+    }
+
+    [Fact]
+    public async Task A_connection_left_waiting_for_consent_for_an_hour_is_removed_by_the_next_connect_in_that_budget()
+    {
+        var clock = new ManualClock();
+        await using var app = BankFeedApp.Start(clock: clock);
+        await app.SetUpConnectAsync();
+        var admin = await app.AdminAsync();
+        var other = await BudgetKit.CreateBudgetAsync(admin, BudgetKit.Name("Other"));
+        var stale = await AwaitConsentAsync(app, admin);
+        // One waiting in another budget, which this budget's connect must not touch.
+        var otherState = await app.StartAsync(admin, $"/b/{other}/accounts", other);
+        app.Openfeed.TokenHasGrant = false;
+        Assert.Equal(HttpStatusCode.Redirect, (await app.CallbackAsync(admin, otherState, budgetId: other)).StatusCode);
+        app.Openfeed.TokenHasGrant = true;
+
+        clock.Now += TimeSpan.FromMinutes(59);
+        await app.StartAsync(admin, ReturnTo);
+        Assert.Equal(2, (await app.AllConnectionsAsync()).Count);
+
+        clock.Now += TimeSpan.FromMinutes(1);
+        await app.StartAsync(admin, ReturnTo);
+        var left = Assert.Single(await app.AllConnectionsAsync());
+        Assert.Equal(other, left.BudgetId);
+        AssertRedirect(await app.ConsentReturnAsync(admin, stale, $"grantId={StubOpenfeed.GrantId}&consented=true"), AccountsPage + "?bankFeedError=declined");
+    }
+}

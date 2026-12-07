@@ -26,10 +26,14 @@ public sealed class BankFeedFeature : IFeature
         services.AddSingleton<DpopNonces>();
         services.AddSingleton<OpenfeedDiscoveryCache>();
         services.AddScoped<OpenfeedClient>();
+        services.AddSingleton<BankFeedTokens>();
         services.AddHostedService<BankFeedStartup>();
     }
 
     public void MapEndpoints(IEndpointRouteBuilder api) => BankFeedEndpoints.Map(api);
+
+    /// <summary>Step 2's budget data (docs/SPEC.md 4.18): connections, the connect flow and the consent return.</summary>
+    public void MapBudgetEndpoints(RouteGroupBuilder budget) => BankFeedConnectEndpoints.Map(budget);
 
     public void MapPublicEndpoints(IEndpointRouteBuilder root) => BankFeedPublicEndpoints.Map(root);
 }

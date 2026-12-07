@@ -211,4 +211,23 @@ public static partial class AppEvents
     /// <summary>A bank feed address setting is not an absolute https address: the setting's name, never its value.</summary>
     [LoggerMessage(Level = LogLevel.Error, Message = "{Setting} must be an absolute https address with no query or fragment; start-up stopped")]
     public static partial void BankFeedSettingInvalid(ILogger logger, string setting);
+
+    // Bank feed connections (docs/SPEC.md 4.18). Ids and fixed codes only: never a token, the code, the state, a handle, a
+    // grant id, an institution or a return address.
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Bank feed connect started {By}")]
+    public static partial void BankFeedConnectStarted(ILogger logger, Guid? by);
+
+    /// <summary>A connect, callback or consent return that did not connect: its fixed refusal code (a problem or redirect code).</summary>
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Bank feed connect refused {Code} {By}")]
+    public static partial void BankFeedConnectRefused(ILogger logger, string code, Guid? by);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Bank feed connection waiting for consent {ConnectionId} {By}")]
+    public static partial void BankFeedConsentAwaited(ILogger logger, Guid connectionId, Guid? by);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Bank feed connected {ConnectionId} {By}")]
+    public static partial void BankFeedConnected(ILogger logger, Guid connectionId, Guid? by);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Bank feed connection removed {ConnectionId} {Links} {By}")]
+    public static partial void BankFeedConnectionRemoved(ILogger logger, Guid connectionId, int links, Guid? by);
 }

@@ -22,9 +22,9 @@ public class IsolationSweepTests
     private sealed record Case(Shape Shape, string? Path = null, Func<World, Guid>? Target = null, object? Body = null, string? Why = null);
 
     private sealed record World(Guid Cash, Guid Tracking, Guid Valuation, Guid Group, Guid Category, Guid BillCategory, Guid Transaction, Guid Bill,
-        Guid Payee, Guid OtherName, Guid UndoStep)
+        Guid Payee, Guid OtherName, Guid UndoStep, Guid Connection)
     {
-        public IEnumerable<Guid> All => [Cash, Tracking, Valuation, Group, Category, BillCategory, Transaction, Bill, Payee, OtherName, UndoStep];
+        public IEnumerable<Guid> All => [Cash, Tracking, Valuation, Group, Category, BillCategory, Transaction, Bill, Payee, OtherName, UndoStep, Connection];
     }
 
     private const string Month = "2026-11";
@@ -35,6 +35,11 @@ public class IsolationSweepTests
     private static readonly Dictionary<string, Case> Cases = new()
     {
         ["GET /accounts"] = new(Shape.List, "/accounts"),
+        ["POST /bank-feed/connect"] = new(Shape.Neither, Why: "Starts an attempt in the current budget; returnTo must name the current budget (BankFeedConnectTests)."),
+        ["GET /bank-feed/callback"] = new(Shape.Neither, Why: "Finds its attempt through the budget filter by the state; another budget's state is refused (BankFeedCallbackTests)."),
+        ["GET /bank-feed/consent-return/{handle}"] = new(Shape.Neither, Why: "Finds its connection through the budget filter by the handle, not an id; an unknown handle is declined (BankFeedConsentReturnTests)."),
+        ["GET /bank-feed/connections"] = new(Shape.List, "/bank-feed/connections"),
+        ["DELETE /bank-feed/connections/{id:guid}"] = new(Shape.IdInPath, "/bank-feed/connections/{id}", w => w.Connection),
         ["POST /accounts"] = new(Shape.Neither, Why: "Creates in the current budget; loan.offsetAccountId is checked in CrossBudgetBodyTests."),
         ["PATCH /accounts/{id:guid}"] = new(Shape.IdInPath, "/accounts/{id}", w => w.Cash, new { name = "Renamed" }),
         ["POST /accounts/{id:guid}/close"] = new(Shape.IdInPath, "/accounts/{id}/close", w => w.Cash),
@@ -106,7 +111,7 @@ public class IsolationSweepTests
         var a = new TestApi(host.CreateClient());
         var bId = await BudgetKit.CreateBudgetAsync(a.Client, "Sweep B");
         var b = a.ForBudget(bId);
-        var world = await ArrangeAsync(a);
+        var world = await ArrangeAsync(a, host);
         await b.CreateTransaction(new { accountId = await b.CreateAccount("Beta Cash"), date = "2026-11-05", amountCents = -100, payeeName = "Beta Shop", categoryId = await b.Spending() });
         var bPayee = (await b.Get("/api/payees?query=beta")).EnumerateArray().Single().Id();
 
@@ -137,7 +142,8 @@ public class IsolationSweepTests
                 }
                 case Shape.List:
                 {
-                    var listed = await a.Client.GetAsync(TestApi.ForBudgetPath("/api" + c.Path!.Replace("{month}", Month), bId));
+                    // Built directly: a case path is always under the budget prefix, and bank-feed is also an instance root.
+                    var listed = await a.Client.GetAsync($"/api/budgets/{bId}" + c.Path!.Replace("{month}", Month));
                     var text = await listed.Content.ReadAsStringAsync();
                     Assert.True(listed.StatusCode == HttpStatusCode.OK, $"{key}: {(int)listed.StatusCode} {text}");
                     Assert.DoesNotContain("Alpha", text);
@@ -178,12 +184,12 @@ public class IsolationSweepTests
 
     private static Task<HttpResponseMessage> SendAsync(TestApi api, HttpMethod method, string path, object? body)
     {
-        var request = new HttpRequestMessage(method, TestApi.ForBudgetPath("/api" + path, api.BudgetId));
+        var request = new HttpRequestMessage(method, $"/api/budgets/{api.BudgetId}" + path);
         if (body is not null) request.Content = JsonContent.Create(body);
         return api.Client.SendAsync(request);
     }
 
-    private static async Task<World> ArrangeAsync(TestApi a)
+    private static async Task<World> ArrangeAsync(TestApi a, TestHost host)
     {
         var cash = await a.CreateAccount("Alpha Cash", openingCents: 100000);
         var tracking = await a.CreateAccount("Alpha House", group: "tracking", openingCents: 5000000, trackingKind: "property");
@@ -204,6 +210,18 @@ public class IsolationSweepTests
         }))).Id();
         var payee = (await a.Get("/api/payees?query=alpha")).EnumerateArray().Single().Id();
         var otherName = (await a.Ok(a.Patch($"/api/payees/{payee}", new { name = "Alpha Store" }))).GetProperty("otherNames")[0].Id();
-        return new World(cash, tracking, valuation, group, category, billCategory, transaction, bill, payee, otherName, undoStep);
+        // A bank connection (docs/SPEC.md 4.18): only the connect flow makes one, which needs openfeed, so it is stored directly.
+        var connection = new Budgeting.Api.BankFeed.BankConnection
+        {
+            GrantId = "11111111-2222-4333-8444-555555555555", ClientId = "app-00000000-1111-4222-8333-444444444444", DpopThumbprint = "thumb",
+            RefreshTokenProtected = "protected", State = Budgeting.Api.BankFeed.BankConnectionState.Working, StateSince = DateTimeOffset.UtcNow,
+            Institutions = "Alpha Bank", CreatedAt = DateTimeOffset.UtcNow,
+        };
+        await host.WithDbAsync(async db =>
+        {
+            db.Add(connection);
+            await db.SaveChangesAsync();
+        }, a.BudgetId);
+        return new World(cash, tracking, valuation, group, category, billCategory, transaction, bill, payee, otherName, undoStep, connection.Id);
     }
 }
