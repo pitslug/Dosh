@@ -24,6 +24,57 @@ const ACCOUNTS = [
   { id: 'oldsave', name: 'Old savings', group: 'cash', balance: 0, hasTxns: true, closed: true },
 ];
 
+/* ---------- Bank feed (SPEC 4.18): invented throughout; no real bank is named ----------
+   Everyday is fed from Example Bank ••1234; its state is the mock-only choice on the account page (register.html),
+   kept for every page so the side panel's red dot follows it. The Credit card's feed is always stopped
+   (Sharing was stopped at openfeed), so every page shows one red dot beside a teal one. */
+const FEED_STATES = ['working', 'reconnectNeeded', 'sharingStopped', 'creditsOut', 'notUpdating', 'noLongerShared'];
+const FEED_TROUBLE_SINCE = '9 Dec, 4:02 pm';
+/* The words the server sends with each state (SPEC 4.18, "When openfeed refuses"). "Working." is the mock's own. */
+const FEED_WORDS = {
+  working: 'Working.',
+  reconnectNeeded: 'Reconnect needed.',
+  sharingStopped: 'Sharing was stopped at openfeed.',
+  creditsOut: 'openfeed credits ran out. Top up at openfeed.',
+  notUpdating: `Not updating since ${FEED_TROUBLE_SINCE}.`,
+  noLongerShared: 'This account is no longer shared.',
+};
+const FEED_PAUSED = 'Bank feed paused. An admin can fix this.';
+const FEED_STOPPED_TEXT = 'Bank feed stopped';
+const GROUP_FEED = 'Holds an account whose bank feed stopped';
+/* Everyday's feed state: one of FEED_STATES, 'busy' (working, and Sync now answers bank_feed_busy) or 'none' (not fed). */
+function mockFeed() { try { const v = localStorage.getItem('mock-feed'); return FEED_STATES.includes(v) || v === 'busy' || v === 'none' ? v : 'working'; } catch (e) { return 'working'; } }
+function applyMockFeed(v) { const a = ACCOUNTS.find(x => x.id === 'everyday'); a.feed = v === 'busy' ? 'working' : v === 'none' ? null : v; a.feedLink = v === 'none' ? null : 'ba-1234'; }
+function setMockFeed(v) { try { localStorage.setItem('mock-feed', v); } catch (e) {} applyMockFeed(v); }
+applyMockFeed(mockFeed());
+ACCOUNTS.find(a => a.id === 'card').feed = 'sharingStopped';
+ACCOUNTS.find(a => a.id === 'card').feedLink = 'ba-7781';
+/* The account list's bankFeedStopped: the connection or the link is not working. */
+const feedStopped = a => !!a.feed && a.feed !== 'working';
+/* GET /bank-feed/bank-accounts: the bank accounts of working connections not yet linked in this budget, with each live
+   balance as served. The two linked ones are listed here only so the dialog can name an account's own link. */
+const BANK_ACCOUNTS = [
+  { connectionId: 'c-1', bankAccountId: 'ba-4410', name: 'Bills Saver', maskedNumber: '••4410', institution: 'Example Bank', currentCents: 295000, availableCents: 295000, limitCents: null, balanceReadAt: 'today, 9:14 am' },
+  { connectionId: 'c-1', bankAccountId: 'ba-9032', name: 'Low Rate Card', maskedNumber: '••9032', institution: 'Example Bank', currentCents: -128455, availableCents: 871545, limitCents: 1000000, balanceReadAt: 'today, 9:14 am' },
+];
+const LINKED_BANK_ACCOUNTS = [
+  { connectionId: 'c-1', bankAccountId: 'ba-1234', name: 'Everyday', maskedNumber: '••1234', institution: 'Example Bank' },
+  { connectionId: 'c-2', bankAccountId: 'ba-7781', name: 'Rewards Card', maskedNumber: '••7781', institution: 'Example Bank' },
+];
+const bankLabel = b => `${b.institution} · ${b.name} · ${b.maskedNumber}`;
+/* Words for a refused connect, shown in the Bank feed box on return (?bankFeedError=<code>). Only these codes get words. */
+const BANK_FEED_ERRORS = {
+  declined: 'The bank was not connected: the sharing was not agreed at openfeed. Nothing was changed.',
+  state_invalid: 'That connection attempt had expired or was already used. Choose Connect a bank… to start again.',
+  issuer_mismatch: 'The answer did not come from openfeed, so it was ignored. Choose Connect a bank… to start again.',
+  exchange_failed: 'openfeed did not finish the connection. Try again in a few minutes.',
+  not_admin: 'Only an administrator can connect a bank.',
+};
+const BANK_FEED_CONNECTED = 'Bank connected. Choose one of its accounts below.';
+/* The server's refusals the box shows (SPEC 4.18, Endpoints). */
+const BANK_FEED_NOT_SET_UP = 'Set up the bank feed in Settings first.';
+const BANK_FEED_NO_BALANCE = 'The bank did not give a current balance for this account. Try again later, or create the account without a bank feed.';
+
 const PAYS = [
   { who: 'Jordan', amount: 245000, rule: 'Every fortnight on Thursday', perYear: 26, next: '2026-12-17', dates: ['2026-12-17', '2026-12-31', '2027-01-14', '2027-01-28', '2027-02-11'] },
   { who: 'Alex', amount: 790000, rule: 'Wednesday after the last Friday of the month', perYear: 12, next: '2026-12-30', dates: ['2026-12-30', '2027-02-03', '2027-03-03'] },
@@ -240,15 +291,23 @@ const attText = n => `${n} transaction${n === 1 ? '' : 's'} to approve or catego
 const GROUP_ATT = 'Holds transactions to approve or categorise';
 const attDot = label => `<span class="att" aria-hidden="true" title="${label}"></span>`;
 const attNote = (id, label) => `<span id="${id}" class="sr-only">${label}</span>`;
+const feedDot = label => `<span class="feedstop" aria-hidden="true" title="${label}"></span>`;
 function accountsHtml(activeId) {
   const groups = ACCT_GROUPS.map(([g, label]) => {
     const list = ACCOUNTS.filter(a => g === 'closed' ? a.closed : !a.closed && a.group === g);
     if (!list.length) return '';
     const total = list.reduce((t, a) => t + a.balance, 0), open = acctOpen[g];
     const waits = !open && list.some(a => a.attention);
-    return `<button class="grp" data-grp="${g}" aria-expanded="${open}"${waits ? ` aria-describedby="att-g-${g}"` : ''}><span>${open ? '▾' : '▸'} ${label}${waits ? attDot(GROUP_ATT) : ''}</span>${g === 'closed' ? '' : `<b class="${total < 0 ? 'neg' : ''}">${fmt(total)}</b>`}</button>${waits ? attNote(`att-g-${g}`, GROUP_ATT) : ''}` +
-      (open ? list.map(a => `<div class="acct${a.id === activeId ? ' on' : ''}"><a href="register.html"${a.attention ? ` aria-describedby="att-a-${a.id}"` : ''}>${a.attention ? attDot(attText(a.attention)) : ''}<span class="nm">${esc(a.name)}</span></a>${a.attention ? attNote(`att-a-${a.id}`, attText(a.attention)) : ''}
-        <button class="pen" data-acct-edit="${a.id}" aria-label="Edit ${esc(a.name)}">${PENCIL}</button><b class="${a.balance < 0 ? 'neg' : ''}">${fmt(a.balance)}</b></div>`).join('') : '');
+    /* A stopped bank feed (SPEC 4.18): a red dot after the name, where the teal dot sits before it. Like the teal dot it is
+       aria-hidden and its words are the description; a collapsed group shows it on its heading. */
+    const stops = !open && list.some(feedStopped);
+    const gDesc = [waits ? `att-g-${g}` : '', stops ? `feed-g-${g}` : ''].filter(Boolean).join(' ');
+    return `<button class="grp" data-grp="${g}" aria-expanded="${open}"${gDesc ? ` aria-describedby="${gDesc}"` : ''}><span>${open ? '▾' : '▸'} ${label}${waits ? attDot(GROUP_ATT) : ''}${stops ? feedDot(GROUP_FEED) : ''}</span>${g === 'closed' ? '' : `<b class="${total < 0 ? 'neg' : ''}">${fmt(total)}</b>`}</button>${waits ? attNote(`att-g-${g}`, GROUP_ATT) : ''}${stops ? attNote(`feed-g-${g}`, GROUP_FEED) : ''}` +
+      (open ? list.map(a => {
+        const desc = [a.attention ? `att-a-${a.id}` : '', feedStopped(a) ? `feed-a-${a.id}` : ''].filter(Boolean).join(' ');
+        return `<div class="acct${a.id === activeId ? ' on' : ''}"><a href="register.html"${desc ? ` aria-describedby="${desc}"` : ''}>${a.attention ? attDot(attText(a.attention)) : ''}<span class="nm">${esc(a.name)}</span>${feedStopped(a) ? feedDot(FEED_STOPPED_TEXT) : ''}</a>${a.attention ? attNote(`att-a-${a.id}`, attText(a.attention)) : ''}${feedStopped(a) ? attNote(`feed-a-${a.id}`, FEED_STOPPED_TEXT) : ''}
+        <button class="pen" data-acct-edit="${a.id}" aria-label="Edit ${esc(a.name)}">${PENCIL}</button><b class="${a.balance < 0 ? 'neg' : ''}">${fmt(a.balance)}</b></div>`;
+      }).join('') : '');
   }).join('');
   /* All accounts (owner, 2 December 2026): one register across every open account, the first row under the heading, above the
      groups. No figure: a sum of cash, cards, loans and tracking reads as nothing in particular. No dot (owner, 4 December 2026): each account that waits has its own. */
@@ -264,13 +323,60 @@ let acctForm = null;
 const KIND_OPTS = [['cash', 'Everyday, savings or offset', 'In the budget'], ['credit', 'Credit card', 'In the budget'], ['loan', 'Home loan or personal loan', 'In the budget'],
   ['Property', 'Property', 'Tracking only'], ['Super', 'Super', 'Tracking only'], ['Investment', 'Shares or investments', 'Tracking only'], ['Other', 'Other', 'Tracking only']];
 const kindOf = a => a.group === 'tracking' ? a.sub : a.group;
+/* The Bank feed box (SPEC 4.18): administrators only, cash accounts and cards only, open accounts only.
+   f.feedPick: '' (None) or a bank account id. f.feedMock picks what the invented server answers (mock only):
+   list (two bank accounts), empty (none yet), connected (back from openfeed, connected), declined (back from openfeed,
+   refused), notsetup (Connect a bank… refused) or nobalance (the chosen account's balance not given). */
+const takesFeed = f => mockViewer() === 'admin' && (f.group === 'cash' || f.group === 'credit') && !f.closed;
+const feedChosen = f => takesFeed(f) && f.feedPick && f.feedPick !== f.feedLink ? BANK_ACCOUNTS.find(b => b.bankAccountId === f.feedPick) : null;
+const isoDay = s => iso(s).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' });
+function feedBoxHtml(f) {
+  if (!takesFeed(f)) return '';
+  const mode = f.feedMock || 'list', isNew = !f.id;
+  const own = f.feedLink ? LINKED_BANK_ACCOUNTS.find(b => b.bankAccountId === f.feedLink) : null;
+  /* A link whose bank account is no longer shared can be pointed at another bank account; a working link only stopped. */
+  const lost = own && f.feed === 'noLongerShared';
+  const listed = (own && !lost) || ['empty', 'declined', 'notsetup'].includes(mode) ? [] : BANK_ACCOUNTS;
+  const opt = (v, text) => `<option value="${v}" ${v === (f.feedPick || '') ? 'selected' : ''}>${esc(text)}</option>`;
+  const options = own && !lost ? opt(own.bankAccountId, bankLabel(own)) + opt('', 'None')
+    : (own ? opt(own.bankAccountId, bankLabel(own) + ' (no longer shared)') : '') + opt('', 'None') + listed.map(b => opt(b.bankAccountId, bankLabel(b))).join('') + opt('connect', 'Connect a bank…');
+  const notice = mode === 'connected' ? `<div class="okbox" role="status">${BANK_FEED_CONNECTED}</div>`
+    : mode === 'declined' ? `<div class="failbox" role="alert">${BANK_FEED_ERRORS.declined}</div>` : '';
+  const b = feedChosen(f);
+  let below = '';
+  if (lost && f.feedPick === f.feedLink) below = `<p class="note">This account is no longer shared. Choose another bank account, connect the bank again, or choose None to stop the feed.</p>`;
+  else if (own && f.feedPick === f.feedLink) below = `<p class="note">Its last update and the bank's figures are on the account page.</p>`;
+  else if (own && !f.feedPick) below = `<p class="note">Saving stops this account's bank feed. The transactions it brought in stay.</p>`;
+  else if (b) {
+    const unavailable = mode === 'nobalance';
+    const figs = unavailable ? `<p class="note">The bank did not give a balance for this account just now.</p>`
+      : `<dl class="feedfigs"><div><dt>Current balance</dt><dd>${fmt(b.currentCents)}</dd></div><div><dt>Available</dt><dd>${fmt(b.availableCents)}</dd></div>${b.limitCents === null ? '' : `<div><dt>Limit</dt><dd>${fmt(b.limitCents)}</dd></div>`}</dl>
+         <small>Read ${b.balanceReadAt}.</small>`;
+    const opening = isNew || !f.hasTxns
+      ? 'The starting balance comes from the bank: its current balance less the transactions brought in, dated the day before the start date.'
+      : 'This account already has transactions, so no starting balance is added. If it differs from the bank, the account page shows the gap and the next reconcile settles it. Transactions entered by hand that the bank also sends will show twice.';
+    below = `<div>${figs}</div>
+      <div class="field sm"><label for="af-feedStart">Start date</label><input id="af-feedStart" type="date" data-af="feedStart" value="${esc(f.feedStart || '2026-12-01')}">
+        <small>Transactions the bank posted from this date come in, waiting for approval.</small></div>
+      <p class="note">${opening}</p>`;
+  } else if (!listed.length && !own) below = `<p class="note">No bank accounts to choose yet. Connect a bank to list its accounts.</p>`;
+  const mocks = [['list', 'Two bank accounts'], ['empty', 'None yet'], ['connected', 'Back: connected'], ['declined', 'Back: refused'], ['notsetup', 'Not set up'], ['nobalance', 'No balance']];
+  /* Mock only, so styled inline: nothing here is ported. */
+  const mockLine = own && !lost ? '' : `<div class="setting later" style="padding:10px 0 0">Mock only, what the server answers: <span class="seg" role="group" aria-label="What the server answers" style="flex-wrap:wrap;margin-top:4px">${mocks.map(([v, t]) =>
+    `<button type="button" data-af-go="mock:${v}" aria-pressed="${v === mode}" style="white-space:nowrap;padding:3px 9px;font-size:13px">${t}</button>`).join('')}</span></div>`;
+  return `<fieldset class="feedbox"><legend>Bank feed</legend>${notice}
+    <div class="field sm"><label for="af-feedPick">Bank account</label><select id="af-feedPick" data-af="feedPick">${options}</select></div>
+    ${f.feedErr ? `<p class="err" role="alert">${esc(f.feedErr)}</p>` : ''}${below}${mockLine}</fieldset>`;
+}
 function acctFormHtml() {
   const f = acctForm; if (!f) return '';
   const isNew = !f.id, kind = kindOf(f), locked = !isNew && f.hasTxns;
   const inp = (key, label, attrs = '') => `<div class="field sm"><label for="af-${key}">${label}</label><input id="af-${key}" data-af="${key}" value="${esc(f[key] || '')}" ${attrs}></div>`;
   const sections = ['In the budget', 'Tracking only'].map(sec => `<optgroup label="${sec}">${KIND_OPTS.filter(k => k[2] === sec).map(k => `<option value="${k[0]}" ${k[0] === kind ? 'selected' : ''}>${k[1]}</option>`).join('')}</optgroup>`).join('');
   const amountLabel = { cash: 'Balance today', credit: 'Amount owing today', loan: 'Amount owing today' }[f.group] || 'Value today';
-  const opening = isNew
+  /* A new account with a bank account chosen takes its starting balance from the bank, so it asks for none. */
+  const opening = isNew && feedChosen(f) ? ''
+    : isNew
     ? `<div class="two">${inp('amount', amountLabel, 'inputmode="decimal" placeholder="0.00"')}${inp('asAt', 'As at', 'type="date"')}</div>
        <p class="note">${f.group === 'tracking' ? 'Saved as the first valuation. You update the value from time to time; it is never part of the budget.' : 'Saved as a starting transaction on that date, so the balance always comes from transactions.'}</p>`
     : `<p class="note">${f.group === 'tracking' ? `Valued at ${fmt(f.balance)}. Add a new valuation from the account page.` : `Balance ${fmt(f.balance)}. It comes from the transactions, so it is not edited here. If it is wrong, reconcile the account.`}</p>`;
@@ -289,7 +395,7 @@ function acctFormHtml() {
     ${inp('name', 'Name', 'placeholder="For example, Everyday"')}
     <div class="field sm"><label for="af-kind">Kind of account</label><select id="af-kind" data-af="kind" ${locked ? 'disabled' : ''}>${sections}</select></div>
     ${locked ? '<p class="note">The kind cannot change once the account has transactions.</p>' : ''}
-    ${opening}${extra}
+    ${opening}${extra}${feedBoxHtml(f)}
     ${!isNew && f.balance && !f.closed ? '<p class="note">An account closes once its balance is zero. It is hidden, not deleted, so its history stays.</p>' : ''}
     <div class="btnrow"><button class="btn blue" data-af-go="save">${isNew ? 'Add account' : 'Save changes'}</button><button class="btn ghost" data-af-go="cancel">Cancel</button><span style="margin-left:auto">${closeBtn}</span></div>
   </div></div>`;
@@ -302,17 +408,35 @@ function drawAcctForm(focus) {
     m.addEventListener('click', e => { e.stopPropagation(); const g = e.target.closest('[data-af-go]'); if (g) acctGo(g.dataset.afGo); else if (e.target.classList.contains('veil')) { acctForm = null; drawAcctForm(); } });
     m.addEventListener('change', e => { const k = e.target.dataset.af; if (!k) return;
       if (k === 'kind') { const v = e.target.value; if (['cash', 'credit', 'loan'].includes(v)) { acctForm.group = v; acctForm.sub = null; } else { acctForm.group = 'tracking'; acctForm.sub = v; } drawAcctForm(); }
+      else if (k === 'feedPick') { feedPicked(e.target.value); drawAcctForm(); $('#af-feedPick').focus(); }
       else acctForm[k] = e.target.value; });
     m.addEventListener('input', e => { const k = e.target.dataset.af; if (k && k !== 'kind') acctForm[k] = e.target.value; });
   }
   m.innerHTML = acctFormHtml();
   if (acctForm && focus) $('#af-name').focus();
 }
+/* Connect a bank… starts Connect (POST /bank-feed/connect with returnTo this page) and goes to openfeed; on return the
+   dialog opens again with the answer. The mock goes nowhere: it shows the return at once. */
+function feedPicked(v) {
+  const f = acctForm; f.feedErr = '';
+  if (v !== 'connect') { f.feedPick = v; return; }
+  f.feedPick = '';
+  if (f.feedMock === 'notsetup') { f.feedErr = BANK_FEED_NOT_SET_UP; return; }
+  f.feedMock = 'connected'; toast('Mock only: here the page goes to openfeed and comes back to this window');
+}
+function openAcctForm(id) { const a = ACCOUNTS.find(x => x.id === id); acctForm = { ...a, feedPick: a.feedLink || '', feedStart: '2026-12-01' }; drawAcctForm(true); }
 function acctGo(what) {
   const f = acctForm; if (!f) return;
+  if (what.startsWith('mock:')) { f.feedMock = what.slice(5); f.feedErr = ''; if (f.feedPick && !BANK_ACCOUNTS.concat(LINKED_BANK_ACCOUNTS).some(b => b.bankAccountId === f.feedPick)) f.feedPick = ''; if (['empty', 'declined', 'notsetup'].includes(f.feedMock) && f.feedPick !== f.feedLink) f.feedPick = ''; return drawAcctForm(); }
   if (what === 'save') {
     if (!f.name || !f.name.trim()) return toast('Give the account a name');
-    if (!f.id) {
+    const chosen = feedChosen(f);
+    /* POST /accounts with bankLink (one write), or PUT and DELETE /accounts/{id}/bank-link for an existing account. */
+    if (chosen && !f.id && f.feedMock === 'nobalance') { f.feedErr = BANK_FEED_NO_BALANCE; return drawAcctForm(); }
+    if (chosen) { f.feed = 'working'; f.feedLink = chosen.bankAccountId; if (f.id === 'everyday') setMockFeed('working'); }
+    else if (f.feedLink && takesFeed(f) && !f.feedPick) { f.feed = null; f.feedLink = null; if (f.id === 'everyday') setMockFeed('none'); }
+    if (chosen && !f.id) { f.id = 'new' + Date.now(); f.balance = chosen.currentCents; f.hasTxns = true; ACCOUNTS.push(f); acctOpen[f.group] = true; toast(f.name + ' added with its bank feed'); }
+    else if (!f.id) {
       const cents = applyEntry(f.amount || '0', 0); if (cents === null) return toast('Could not read that amount');
       f.id = 'new' + Date.now(); f.balance = f.group === 'credit' || f.group === 'loan' ? -Math.abs(cents) : cents; f.hasTxns = f.group !== 'tracking' && cents !== 0;
       ACCOUNTS.push(f); acctOpen[f.group] = true; toast(f.name + ' added');
@@ -323,8 +447,8 @@ function acctGo(what) {
 document.addEventListener('click', e => {
   const g = e.target.closest('[data-grp]'), ed = e.target.closest('[data-acct-edit]'), add = e.target.closest('[data-acct-add]');
   if (g) { acctOpen[g.dataset.grp] = !acctOpen[g.dataset.grp]; if (typeof render === 'function') render(); }
-  else if (ed) { e.preventDefault(); acctForm = { ...ACCOUNTS.find(a => a.id === ed.dataset.acctEdit) }; drawAcctForm(true); }
-  else if (add) { acctForm = { name: '', group: 'cash', asAt: '2026-12-10', every: 'Monthly' }; drawAcctForm(true); }
+  else if (ed) { e.preventDefault(); openAcctForm(ed.dataset.acctEdit); }
+  else if (add) { acctForm = { name: '', group: 'cash', asAt: '2026-12-10', every: 'Monthly', feedPick: '', feedStart: '2026-12-01' }; drawAcctForm(true); }
 });
 function segHtml(name, opts, cur) {
   return `<div class="seg" role="group" aria-label="${name}">${opts.map(([v, t]) =>

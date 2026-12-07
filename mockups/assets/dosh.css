@@ -981,6 +981,27 @@ tr.group .gnm:focus-visible { outline: 3px solid var(--mode); outline-offset: 2p
 .field.oneline { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; align-items: center; }
 .field.oneline label { margin: 0; }
 
+/* ---------- Bank feed (SPEC 4.18; mockups/register.html, assets/common.js, budget-settings.html) ---------- */
+/* A stopped feed's red: the overspent red, 5.5:1 on the side panel's white and 4.9:1 on a hovered or current row. */
+:root { --feed-stopped: var(--over); }
+/* The red dot sits after the account's name, where the teal dot (rows to approve) sits before it in the gutter, so the
+   two differ in place as well as colour. Like the teal dot it is aria-hidden; its words are the link's description. */
+.feedstop { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--feed-stopped); }
+.grp .feedstop { margin-left: 6px; }
+/* A fed account's panel, above the register: one heading row, the bank's figures, the last update. */
+.feed { padding: 12px 16px; display: grid; gap: 8px; }
+.feed.stopped { box-shadow: inset 4px 0 0 var(--feed-stopped); }
+.feedhead { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.feedhead h2 { font-size: 16px; }
+.feedhead .btnrow { margin: 0 0 0 auto; }
+.feedfigs { display: flex; flex-wrap: wrap; gap: 4px 28px; margin: 0; }
+.feedfigs div { display: grid; }
+.feedfigs dt { color: var(--muted); font-size: 12.5px; }
+.feedfigs dd { margin: 0; font-weight: 600; }
+/* The account dialog's Bank feed box. */
+.feedbox { border: 1px solid var(--line); border-radius: 10px; padding: 8px 14px 14px; margin: 0; display: grid; gap: 10px; min-width: 0; }
+.feedbox legend { font: 700 15px var(--display); padding: 0 4px; }
+
 /* A box you type in never takes the page's focus ring: a ring round a box that has its own border reads as a heavy double
    box (owner, 3 December 2026). Its border takes the colour instead; a box marked wrong keeps its red one. Buttons, links
    and rows keep the ring. These rules stay last in the file, so no later border or ring wins over them. */

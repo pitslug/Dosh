@@ -287,6 +287,48 @@ function impAct(what) {
   }
 }
 
+/* ---------- Bank feed connections (SPEC 4.18), administrators only ----------
+   GET /bank-feed/connections: each connection's state, its words and since when, the institutions it covers and the
+   accounts linked through it. c-1 follows the account page's mock-only state for Everyday (register.html); c-2 is the
+   Credit card's, always stopped. Remove connection asks first, then DELETE /bank-feed/connections/{id}. */
+const FC = { asking: null, removed: [] };
+function connections() {
+  const ev = mockFeed();
+  const c1 = ['reconnectNeeded', 'sharingStopped', 'creditsOut', 'notUpdating'].includes(ev) ? ev : 'working';
+  return [
+    { id: 'c-1', state: c1, stateWords: FEED_WORDS[c1], since: c1 === 'working' ? '2 Dec 2026' : '9 Dec 2026', institutions: ['Example Bank'], links: ev === 'none' ? [] : [{ accountId: 'everyday', accountName: 'Everyday' }] },
+    { id: 'c-2', state: 'sharingStopped', stateWords: FEED_WORDS.sharingStopped, since: '5 Dec 2026', institutions: ['Example Bank'], links: [{ accountId: 'card', accountName: 'Credit card' }] },
+  ].filter(c => !FC.removed.includes(c.id));
+}
+function connectionsSection() {
+  if (!isAdmin()) return '';
+  const list = connections();
+  const card = c => {
+    const ok = c.state === 'working', pill = ok ? 'on' : c.state === 'notUpdating' ? 'warn' : 'over';
+    const ask = FC.asking === c.id ? `<div class="warnbox" role="group" aria-labelledby="fc-q-${c.id}"><p id="fc-q-${c.id}"><b>Remove this connection?</b> ${c.links.length ? `The bank feed${c.links.length === 1 ? '' : 's'} of ${c.links.map(l => esc(l.accountName)).join(' and ')} stop${c.links.length === 1 ? 's' : ''}. ` : ''}Transactions already brought in stay. To stop the sharing at openfeed too, revoke it in openfeed's dashboard.</p>
+        <div class="btnrow" style="margin-top:0"><button type="button" class="btn blue sm" data-fc="remove" data-id="${c.id}">Remove connection</button><button type="button" class="btn ghost sm" data-fc="keep" data-id="${c.id}">Keep it</button></div></div>` : '';
+    return `<div class="bcard" id="fc-${c.id}"><header><h2>${esc(c.institutions.join(', '))}</h2><span class="pill ${pill}">${esc(c.stateWords)}</span></header>
+      <p class="note">Since ${c.since}. ${c.links.length ? `Linked: ${c.links.map(l => esc(l.accountName)).join(', ')}.` : 'No accounts linked.'}</p>
+      ${ask || `<div class="btnrow" style="margin-top:8px"><button type="button" class="btn ghost sm" id="fc-rm-${c.id}" data-fc="ask" data-id="${c.id}">Remove connection</button></div>`}</div>`;
+  };
+  return `<section aria-labelledby="fc-title"><div class="sechead"><h2 id="fc-title" tabindex="-1">Bank feed connections</h2>
+      <p>Each connection is one person's sharing at openfeed with this budget. Choose which bank account feeds an account in that account's settings, from the pencil beside it.</p></div>
+    ${list.length ? `<div class="blist">${list.map(card).join('')}</div>` : `<p class="note">No banks are connected. Connect one from an account's settings: choose Connect a bank… under Bank feed.</p>`}</section>`;
+}
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-fc]'); if (!t) return;
+  const id = t.dataset.id; let focus = null;
+  if (t.dataset.fc === 'ask') { FC.asking = id; focus = `[data-fc="keep"][data-id="${id}"]`; }
+  else if (t.dataset.fc === 'keep') { FC.asking = null; focus = '#fc-rm-' + id; }
+  else if (t.dataset.fc === 'remove') {
+    if (e.detail > 1) return;
+    FC.asking = null; FC.removed.push(id); focus = '#fc-title';
+    if (id === 'c-1') setMockFeed('none'); else { const a = ACCOUNTS.find(x => x.id === 'card'); a.feed = null; a.feedLink = null; }
+    toast('Connection removed. Transactions already brought in stay.');
+  }
+  render(); const el = focus && $(focus); if (el) el.focus();
+});
+
 function mockSwitch() {
   return `<div class="setting later">Mock only, view as: <span class="seg" role="group" aria-label="View as">${[['admin', 'Administrator'], ['member', 'Member']].map(([v, t]) =>
     `<button type="button" data-bsviewer="${v}" aria-pressed="${mockViewer() === v}">${t}</button>`).join('')}</span>
@@ -299,7 +341,7 @@ function render() {
     <section aria-labelledby="bs-title"><div class="sechead"><h1 id="bs-title" tabindex="-1">Budget settings</h1>
       <p>Settings for ${esc(b.name)}. They apply to everyone who uses it. Its categories, income and payees open from the budget menu. Who can sign in, and creating budgets, are in Settings.</p></div>
       ${nameSetting(b)}${weekdaySetting(b)}${mockSwitch()}</section>
-    ${importSection()}</div>`;
+    ${connectionsSection()}${importSection()}</div>`;
   /* The token field is redrawn with the dialog, so its value is carried across one redraw here and nowhere else. */
   const token = tokenNow();
   $('#app').innerHTML = navHtml('') + `<main class="shell side top"><aside class="pane accounts">${accountsHtml()}</aside>${budgetBarHtml()}${page}</main>` + importDialog();
