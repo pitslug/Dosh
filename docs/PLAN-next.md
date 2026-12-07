@@ -308,6 +308,10 @@ synced" and one action. SPEC 4.18 "Web client" is the record.
 - From package B's review (7 December 2026): the link write raises its connection's `Revision` (through `SetState` or a
   hold), so a Remove racing a new link answers 409 `bank_feed_busy`, never a foreign-key 500; and listing a connection's
   bank accounts fills `BankConnection.Institutions` (B leaves it empty), so the connections list names its banks.
+- From package C's review (7 December 2026): the link write takes `BankFeedLocks` for the connection before it raises
+  `Revision` (a pull renewing the token at the same moment must not lose a rotated token); an account PATCH refuses a change
+  of kind on a linked account (400 `bank_feed_account_kind`); linking loads `LoadFedLookupsAsync` once with the staged rows'
+  payee names and adds rows with `AddFedAsync`; the link view is `BankFeedLinkView.For` (C), reused for the account list.
 
 - [ ] **Write failing tests first.** Link a new account: one save holds the account, link, rows and starting balance; the
   account's balance equals the stub's current balance; the starting balance is dated the day before the start date. Link an
