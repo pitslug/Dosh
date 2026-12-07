@@ -1,5 +1,6 @@
 using System.Data.Common;
 using Budgeting.Api.Accounts;
+using Budgeting.Api.BankFeed;
 using Budgeting.Api.Categories;
 using Budgeting.Api.Data;
 using Budgeting.Api.Payees;
@@ -26,7 +27,8 @@ public sealed class BudgetRemoval(AppDbContext db, CurrentBudget current, ILogge
     /// </summary>
     public static readonly IReadOnlyList<Type> Deletes =
     [
-        typeof(Transaction), typeof(ImportTombstone), typeof(Reconciliation), typeof(Valuation), typeof(LoanRate),
+        typeof(Transaction), typeof(ImportTombstone), typeof(Reconciliation), typeof(Valuation), typeof(BankLink), typeof(BankConnection),
+        typeof(BankFeedStart), typeof(LoanRate),
         typeof(LoanTerms), typeof(ScheduledItem), typeof(Allocation), typeof(AllocationChange), typeof(Need), typeof(PayeeName), typeof(Payee), typeof(Account),
         typeof(CategoryAlias), typeof(Category), typeof(CategoryGroup), typeof(UndoStep),
     ];
@@ -48,6 +50,10 @@ public sealed class BudgetRemoval(AppDbContext db, CurrentBudget current, ILogge
             await db.Set<ImportTombstone>().ExecuteDeleteAsync(ct);
             await db.Set<Reconciliation>().ExecuteDeleteAsync(ct);
             await db.Set<Valuation>().ExecuteDeleteAsync(ct);
+            // Bank feed (docs/SPEC.md 4.18): links before their connections and the accounts they feed.
+            await db.Set<BankLink>().ExecuteDeleteAsync(ct);
+            await db.Set<BankConnection>().ExecuteDeleteAsync(ct);
+            await db.Set<BankFeedStart>().ExecuteDeleteAsync(ct);
             await db.Set<LoanRate>().ExecuteDeleteAsync(ct);
             await db.Set<LoanTerms>().ExecuteDeleteAsync(ct);
             await db.Set<ScheduledItem>().ExecuteDeleteAsync(ct);

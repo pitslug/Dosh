@@ -211,4 +211,28 @@ public static partial class AppEvents
     /// <summary>A bank feed address setting is not an absolute https address: the setting's name, never its value.</summary>
     [LoggerMessage(Level = LogLevel.Error, Message = "{Setting} must be an absolute https address with no query or fragment; start-up stopped")]
     public static partial void BankFeedSettingInvalid(ILogger logger, string setting);
+
+    // Bank feed connections (docs/SPEC.md 4.18). These events carry ids, fixed codes and type names only: never a token, the
+    // code, the state, a consent handle, a grant id, an institution or a return address. (The request log writes no query
+    // string, so neither the code nor the state reaches it, and it masks the consent handle in the path: RequestLog.MaskedSegments.)
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Bank feed connect started {By}")]
+    public static partial void BankFeedConnectStarted(ILogger logger, Guid? by);
+
+    /// <summary>A connect, callback or consent return that did not connect: its fixed refusal code (a problem or redirect code).</summary>
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Bank feed connect refused {Code} {By}")]
+    public static partial void BankFeedConnectRefused(ILogger logger, string code, Guid? by);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Bank feed connection waiting for consent {ConnectionId} {By}")]
+    public static partial void BankFeedConsentAwaited(ILogger logger, Guid connectionId, Guid? by);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Bank feed connected {ConnectionId} {By}")]
+    public static partial void BankFeedConnected(ILogger logger, Guid connectionId, Guid? by);
+
+    /// <summary>A bank feed save that lost a race (a row changed or removed meanwhile, or the same grant saved first): the exception's type name only.</summary>
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Bank feed save lost {FailureType}")]
+    public static partial void BankFeedSaveLost(ILogger logger, string failureType);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Bank feed connection removed {ConnectionId} {Links} {By}")]
+    public static partial void BankFeedConnectionRemoved(ILogger logger, Guid connectionId, int links, Guid? by);
 }

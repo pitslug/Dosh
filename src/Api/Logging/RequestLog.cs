@@ -74,7 +74,7 @@ public static partial class RequestLog
                 return;
             }
 
-            var path = Cap(fullPath.Value ?? "");
+            var path = Cap(Masked(fullPath.Value ?? ""));
             var started = time.GetTimestamp();
             try
             {
@@ -129,6 +129,28 @@ public static partial class RequestLog
         private long Ms(long started) => (long)time.GetElapsedTime(started).TotalMilliseconds;
 
         private static string Trace(HttpContext http) => http.Items[TraceItem] as string ?? TraceId(http);
+    }
+
+    /// <summary>
+    /// Path markers whose next segment is a one-time secret, written as <see cref="MaskText"/>: the bank feed's consent
+    /// handle (docs/SPEC.md 4.18), which openfeed's redirect carries in the path.
+    /// </summary>
+    public static readonly IReadOnlyList<string> MaskedSegments = ["/bank-feed/consent-return/"];
+
+    public const string MaskText = "***";
+
+    /// <summary>The path with the segment after each of <see cref="MaskedSegments"/> written as <see cref="MaskText"/>.</summary>
+    public static string Masked(string path)
+    {
+        foreach (var marker in MaskedSegments)
+        {
+            var at = path.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
+            if (at < 0) continue;
+            var start = at + marker.Length;
+            var end = path.IndexOf('/', start);
+            path = path[..start] + MaskText + (end < 0 ? "" : path[end..]);
+        }
+        return path;
     }
 
     /// <summary>A path longer than <see cref="MaxPath"/> characters, cut there and marked with an ellipsis.</summary>

@@ -99,6 +99,9 @@ public class BudgetDeletionTests
             await Check<Budgeting.Api.Undo.UndoStep>();
             await Check<Budgeting.Api.Budget.AllocationChange>();
             await Check<CategoryAlias>();
+            await Check<Budgeting.Api.BankFeed.BankConnection>();
+            await Check<Budgeting.Api.BankFeed.BankLink>();
+            await Check<Budgeting.Api.BankFeed.BankFeedStart>();
         });
         return any;
     }
@@ -125,6 +128,25 @@ public class BudgetDeletionTests
         await app.WithDbAsync(async db =>
         {
             db.Add(new CategoryAlias { CategoryId = (await db.Set<Category>().FirstAsync()).Id, ExternalId = "del-alias" });
+            await db.SaveChangesAsync();
+        }, doomed);
+        // A bank connection, a link to the doomed budget's first account and a connect attempt (docs/SPEC.md 4.18): the connect
+        // flow needs openfeed, so they are stored directly.
+        await app.WithDbAsync(async db =>
+        {
+            var connection = new Budgeting.Api.BankFeed.BankConnection
+            {
+                GrantId = "11111111-2222-4333-8444-555555555555", ClientId = "app-00000000-1111-4222-8333-444444444444", DpopThumbprint = "thumb",
+                RefreshTokenProtected = "protected", State = Budgeting.Api.BankFeed.BankConnectionState.Working, StateSince = DateTimeOffset.UtcNow,
+                CreatedAt = DateTimeOffset.UtcNow,
+            };
+            db.Add(connection);
+            db.Add(new Budgeting.Api.BankFeed.BankLink
+            {
+                AccountId = (await db.Set<Account>().FirstAsync()).Id, ConnectionId = connection.Id, BankAccountId = "acct-doomed", BankAccountName = "Invented",
+                StartDate = new DateOnly(2026, 11, 1), LinkedAt = DateTimeOffset.UtcNow,
+            });
+            db.Add(new Budgeting.Api.BankFeed.BankFeedStart { Id = "invented-start-handle", UserId = adminId, ReturnTo = "/b/x", CodeVerifier = "v", Nonce = "n", CreatedAt = DateTimeOffset.UtcNow });
             await db.SaveChangesAsync();
         }, doomed);
         var before = await FiguresAsync(app.Api, keepEveryday);

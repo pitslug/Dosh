@@ -73,7 +73,8 @@ public class CurrentBudgetTests(TestHost host) : IClassFixture<TestHost>
     {
         var owned = await InScopeAsync((db, _) => Task.FromResult(db.Model.GetEntityTypes()
             .Select(e => e.ClrType).Where(t => typeof(IBudgetOwned).IsAssignableFrom(t)).OrderBy(t => t.FullName).ToList()));
-        Assert.Equal(17, owned.Count); // the thirteen of 4.10, PayeeName (4.12), UndoStep (4.14), AllocationChange (4.6) and CategoryAlias (4.9)
+        Assert.Equal(20, owned.Count); // the thirteen of 4.10, PayeeName (4.12), UndoStep (4.14), AllocationChange (4.6), CategoryAlias (4.9),
+        // and BankConnection, BankLink and BankFeedStart (4.18)
         Assert.Equal(owned, Budgeting.Api.Budgets.BudgetRemoval.Deletes.OrderBy(t => t.FullName).ToList());
     }
 

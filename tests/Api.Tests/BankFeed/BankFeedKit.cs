@@ -40,6 +40,7 @@ internal sealed class BankFeedApp : IAsyncDisposable
         _dataDir = dataDir;
         _webRoot = webRoot;
         Host.Interceptors.Add(Queries);
+        Host.Interceptors.Add(BeforeSave);
         Factory = host.WithWebHostBuilder(b => b.ConfigureServices(s =>
         {
             s.AddSingleton<ILoggerProvider>(Logs);
@@ -56,6 +57,9 @@ internal sealed class BankFeedApp : IAsyncDisposable
     public LogCapture Logs { get; } = new();
     public UnprotectCounter Unprotects { get; } = new();
     public QueryCounter Queries { get; } = new();
+
+    /// <summary>Runs another request once, inside the first save that matches, for races interleaved by hand.</summary>
+    public OnceBeforeSave BeforeSave { get; } = new();
 
     /// <summary>openfeed, as the app sees it: every request to it lands here.</summary>
     public StubOpenfeed Openfeed { get; } = new();
@@ -175,6 +179,99 @@ internal sealed class BankFeedApp : IAsyncDisposable
         return rsa;
     }
 
+    // ---------- the connect flow (docs/SPEC.md 4.18, package B) ----------
+
+    /// <summary>The authorisation code the stub's callback carries: invented, and searched for in every answer and log line.</summary>
+    public const string AuthCode = "invented-auth-code-5c7d1e";
+
+    /// <summary>A bank feed path in a budget: <c>/api/budgets/{id}/bank-feed{rest}</c> (<c>bank-feed</c> is also an instance root, so not a <c>TestApi</c> budget root).</summary>
+    public static string FeedPath(Guid budgetId, string rest) => $"/api/budgets/{budgetId}/bank-feed{rest}";
+
+    public static string FeedPath(string rest) => FeedPath(TestHost.DefaultBudgetId, rest);
+
+    /// <summary>Keys ready and both app IDs stored: what Connect needs.</summary>
+    public async Task SetUpConnectAsync()
+    {
+        if (await RowAsync(BankFeedSettingKeys.ClientKey) is null) await SeedReadyKeysAsync();
+        await SetAppIdsAsync(StubOpenfeed.ClientId, StubOpenfeed.AppId);
+    }
+
+    /// <summary>Every answer a test kept with <see cref="Keep"/>: status, Location and body, for the search for tokens.</summary>
+    public List<string> Answers { get; } = [];
+
+    public async Task<HttpResponseMessage> Keep(Task<HttpResponseMessage> sending)
+    {
+        var response = await sending;
+        Answers.Add($"{(int)response.StatusCode} {response.Headers.Location} {await response.Content.ReadAsStringAsync()}");
+        return response;
+    }
+
+    /// <summary>POST connect; returns the response.</summary>
+    public Task<HttpResponseMessage> ConnectAsync(HttpClient client, string? returnTo, Guid? budgetId = null) =>
+        Keep(client.PostAsJsonAsync(FeedPath(budgetId ?? TestHost.DefaultBudgetId, "/connect"), new { returnTo }));
+
+    /// <summary>Connects and returns the state the PAR carried.</summary>
+    public async Task<string> StartAsync(HttpClient client, string? returnTo = null, Guid? budgetId = null)
+    {
+        var id = budgetId ?? TestHost.DefaultBudgetId;
+        var response = await ConnectAsync(client, returnTo ?? $"/b/{id}/accounts/x", id);
+        await Json(response);
+        return Openfeed.To(new Uri(StubOpenfeed.ParEndpoint).AbsolutePath).Last().Form["state"];
+    }
+
+    /// <summary>The callback as openfeed's redirect would make it.</summary>
+    public Task<HttpResponseMessage> CallbackAsync(HttpClient client, string? state, string? iss = StubOpenfeed.Issuer, string? code = AuthCode,
+        Guid? budgetId = null, string? error = null)
+    {
+        var query = new List<string>();
+        if (code is not null) query.Add("code=" + Uri.EscapeDataString(code));
+        if (state is not null) query.Add("state=" + Uri.EscapeDataString(state));
+        if (iss is not null) query.Add("iss=" + Uri.EscapeDataString(iss));
+        if (error is not null) query.Add("error=" + Uri.EscapeDataString(error));
+        return Keep(client.GetAsync(FeedPath(budgetId ?? TestHost.DefaultBudgetId, "/callback?" + string.Join("&", query))));
+    }
+
+    /// <summary>The consent return as openfeed's redirect would make it.</summary>
+    public Task<HttpResponseMessage> ConsentReturnAsync(HttpClient client, string handle, string query, Guid? budgetId = null) =>
+        Keep(client.GetAsync(FeedPath(budgetId ?? TestHost.DefaultBudgetId, "/consent-return/" + handle + "?" + query)));
+
+    /// <summary>Runs <paramref name="action"/> with a context whose current budget is set (the default budget if omitted), so budget data can be saved.</summary>
+    public Task DbIn(Func<AppDbContext, Task> action, Guid? budgetId = null) => TestHost.InBudgetAsync(Factory.Services, action, budgetId);
+
+    /// <summary>Every connection in every budget, read past the budget filter.</summary>
+    public async Task<List<BankConnection>> AllConnectionsAsync()
+    {
+        List<BankConnection> rows = [];
+        await Db(async db => rows = await db.Set<BankConnection>().IgnoreQueryFilters().AsNoTracking().ToListAsync());
+        return rows;
+    }
+
+    public async Task<List<BankFeedStart>> AllStartsAsync()
+    {
+        List<BankFeedStart> rows = [];
+        await Db(async db => rows = await db.Set<BankFeedStart>().IgnoreQueryFilters().AsNoTracking().ToListAsync());
+        return rows;
+    }
+
+    /// <summary>The handle at the end of a consent redirect's <c>redirectUri</c>.</summary>
+    public static string HandleIn(Uri consentRedirect)
+    {
+        var redirect = QueryHelpers.ParseQuery(consentRedirect.Query)["redirectUri"].ToString();
+        return redirect[(redirect.LastIndexOf('/') + 1)..];
+    }
+
+    /// <summary>Asserts no kept answer, no address the stub was sent to and no log line holds a token or the code.</summary>
+    public void AssertNoSecretsShown()
+    {
+        var addresses = string.Join(" ", Openfeed.Requests.Select(r => r.Uri.ToString()));
+        foreach (var secret in new[] { StubOpenfeed.RefreshToken, StubOpenfeed.RotatedRefreshToken, StubOpenfeed.AccessToken, AuthCode })
+        {
+            foreach (var answer in Answers) Assert.DoesNotContain(secret, answer);
+            Assert.DoesNotContain(secret, Logs.All);
+            Assert.DoesNotContain(secret, addresses);
+        }
+    }
+
     /// <summary>The repository root, found from the test binaries.</summary>
     public static string RepoRoot()
     {
@@ -267,6 +364,40 @@ internal sealed class CountingProtector(IDataProtector inner, UnprotectCounter c
         if (counter.Fail) throw new CryptographicException("Synthetic key ring failure.");
         return inner.Unprotect(protectedData);
     }
+}
+
+/// <summary>
+/// Once armed, runs its action inside the first save its test matches, before that save writes anything: the other request
+/// of a race interleaved by hand (AGENTS: never by timing). It disarms before the action, so the other request's own saves pass.
+/// </summary>
+internal sealed class OnceBeforeSave : SaveChangesInterceptor
+{
+    private Func<DbContext, bool>? _when;
+    private Func<Task>? _action;
+    private int _armed;
+
+    public bool Ran { get; private set; }
+
+    public void Arm(Func<DbContext, bool> when, Func<Task> action)
+    {
+        _when = when;
+        _action = action;
+        Interlocked.Exchange(ref _armed, 1);
+    }
+
+    public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData, InterceptionResult<int> result,
+        CancellationToken cancellationToken = default)
+    {
+        if (Volatile.Read(ref _armed) == 1 && eventData.Context is { } db && _when!(db) && Interlocked.Exchange(ref _armed, 0) == 1)
+        {
+            await _action!();
+            Ran = true;
+        }
+        return result;
+    }
+
+    /// <summary>A save that deletes a connect attempt.</summary>
+    public static bool DeletesAStart(DbContext db) => db.ChangeTracker.Entries<BankFeedStart>().Any(e => e.State == EntityState.Deleted);
 }
 
 /// <summary>Counts database commands while switched on.</summary>
