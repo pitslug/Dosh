@@ -13,8 +13,8 @@ dialog, and the server pulls posted transactions into it every four hours throug
 (`OpenfeedClient`) speaks PAR, `private_key_jwt`, DPoP and the Sharing API and returns typed outcomes, never throwing for an
 HTTP answer. Budget data holds connections, links and connect attempts. A pure mapper turns a bank transaction into an
 ingest row or a counted skip; a puller applies it per connection under a lock; a hosted service runs the puller every four
-hours. The web client adds a Bank feed box to the account dialog, a panel on the account page, a red dot and a connections
-list, from approved mock-ups.
+hours. The web client adds a Bank feed box to the account dialog, turns the side panel's dot red for a stopped feed and adds a
+connections list, from approved mock-ups (approved 7 December 2026; the account page does not change).
 
 **Tech stack:** ASP.NET Core 8, EF Core 8 (Postgres, sqlite in tests), `System.Security.Cryptography` (RSA PS256, no new
 package), React + TypeScript + TanStack Query + Vitest.
@@ -81,6 +81,10 @@ settings mock-up for Bank feed connections, and the Settings mock-up's Bank feed
 - [ ] Commit only after the owner approves; the words on the mock-ups become the words W ports.
 
 **Done when:** the owner has approved the panel, dialog box, dot, connections list and settings boxes.
+
+**Done (7 December 2026), as revised by the owner:** no panel; the account page does not change. A stopped feed turns the
+side panel's dot red in its place, and the account dialog's Bank feed box shows the state, the bank's figures, "Last
+synced" and one action. SPEC 4.18 "Web client" is the record.
 
 ---
 
@@ -183,8 +187,7 @@ settings mock-up for Bank feed connections, and the Settings mock-up's Bank feed
     code that writes the token or the state: never by the save override) }.
   - `BankLink : IBudgetOwned` { `Id`, `AccountId` (unique), `ConnectionId`, `BankAccountId` (unique with `ConnectionId`),
     `BankAccountName`, `MaskedNumber?`, `Institution?`, `StartDate`, `State` (`BankLinkState { Working, NoLongerShared,
-    NotUpdating }`), `NewestPostedDate?`, `LastPullAt?`, the counts (`NewCount`, `AlreadyInCount`, `PendingCount`,
-    `BeforeStartCount`, `PreviouslyDeletedCount`, `NoDateCount`, `BadAmountCount`, `NotAudCount`), `BankCurrentCents?`,
+    NotUpdating }`), `NewestPostedDate?`, `LastPullAt?` (the last successful pull; the counts are logged, never stored), `BankCurrentCents?`,
     `BankAvailableCents?`, `BankLimitCents?`, `BalanceReadAt?`, `BalanceUnavailable`, `LinkedAt` }. Created in B so the
     migration is one; only C and D write it.
   - `BankFeedStart : IBudgetOwned` { `Id` (the state handle: 32 random bytes base64url), `UserId`, `ReturnTo`,
@@ -244,7 +247,7 @@ settings mock-up for Bank feed connections, and the Settings mock-up's Bank feed
     `bankAccountId + "\n" + t.Id`; payee and memo rules; cut to `FieldLimits`).
   - `sealed class BankFeedPuller` (scoped): `Task<PullSummary> PullConnectionAsync(Guid connectionId, CancellationToken
     ct)` and `Task<BankLink> PullLinkNowAsync(Guid linkId, CancellationToken ct)` (Sync now: the whole connection, then the
-    link's view). `PullSummary` carries per link the counts.
+    link's view). `PullSummary` carries per link the counts, for the log event only.
   - `sealed class BankFeedLocks` (singleton): `bool TryEnter(Guid connectionId, out IDisposable release)`.
   - `BankFeedSchedule : BackgroundService`: first run 5 minutes after start, then every 4 hours, on the injected
     `TimeProvider`; for each budget with connections, a scope with `CurrentBudget.Set(budgetId)`; a failure in one
@@ -298,12 +301,9 @@ settings mock-up for Bank feed connections, and the Settings mock-up's Bank feed
     bankAccountId, DateOnly startDate, CancellationToken ct)`: reads from openfeed first, then stages the link, the rows
     (through `AddFedAsync`) and, only when the account holds no transactions, the starting balance row (the bank's current
     balance less the staged rows' total, dated the day before `startDate`); the caller saves once.
-  - The account view: `bankFeed: null | { state, words, stopped, institution, maskedNumber, linkedAt, startDate,
-    lastPull: { at, new, alreadyIn, pending, beforeStart, previouslyDeleted, skipped: { noDate, badAmount, notAud } },
-    bank: { currentCents, availableCents, limitCents, readAt, unavailable }, clearedCents, differenceCents }`, where
-    `stopped` is true when the connection or link is not working and `differenceCents` is cleared less the bank's current
-    (null without a current). Members get `{ state, words, stopped }` only. The account list carries `bankFeedStopped` per
-    account for the red dot.
+  - The link view (SPEC 4.18, after the endpoints table), also each account's `bankFeed` on the account list for admins:
+    `{ state, words, stopped, lastSyncAt, bank: { currentCents, availableCents, limitCents, unavailable } }`. Members get
+    `bankFeed: null`. Every account on the list carries `bankFeedStopped` for everyone, for the side panel's dot.
 
 - [ ] **Write failing tests first.** Link a new account: one save holds the account, link, rows and starting balance; the
   account's balance equals the stub's current balance; the starting balance is dated the day before the start date. Link an
@@ -311,7 +311,7 @@ settings mock-up for Bank feed connections, and the Settings mock-up's Bank feed
   account 400; a closed account refused; the same Dosh account or bank account twice 409; a bank account not listed for the
   grant refused (and never put in a request path); no current balance on a new account 409 and nothing saved; the start
   date outside `DateBounds` 400. Unlink keeps the rows. Bank accounts list leaves out linked ones and shows one failed
-  balance as unavailable without failing the list. The account view's figures and the member's reduced view;
+  balance as unavailable without failing the list. The link view's figures and words, and a member's `bankFeed: null`;
   `bankFeedStopped` follows the state. Isolation sweep cases for the new routes.
 - [ ] Build, run, watch them fail.
 - [ ] Implement; green; whole API suite once.
@@ -327,8 +327,8 @@ settings mock-up for Bank feed connections, and the Settings mock-up's Bank feed
 **Files:**
 - Modify `src/web/src/api/types.ts`, `api.ts`, `http.ts`, `queries.ts` (keys under `['b', budgetId]` for connections, bank
   accounts and the account feed view; `keys.bankFeed` already exists), `src/web/src/pages/settings/BankFeedSection.tsx`
-  (Client ID and App ID), `src/web/src/shell/AccountDialog.tsx` (Bank feed box), the account page header area (Bank feed
-  panel: create `src/web/src/pages/account/BankFeedPanel.tsx`), the side panel account row (red dot), budget settings
+  (Client ID and App ID), `src/web/src/shell/AccountDialog.tsx` (Bank feed box, including a linked account's state, figures,
+  last sync and actions), the side panel account row (the dot turns red; the account page does not change), budget settings
   (create `src/web/src/pages/budgetSettings/BankFeedConnections.tsx`), `src/web/src/api/fixtures/index.ts` and a new
   `fixtures/bankFeedLinks.ts`, `scripts/check-no-fixtures.mjs` (`MARKERS`), `styles/tokens-and-layout.css` (port M's
   changed lines only) and `app.css`.
@@ -339,15 +339,16 @@ settings mock-up for Bank feed connections, and the Settings mock-up's Bank feed
 - [ ] **Write failing tests first.** Dialog: the box lists bank accounts, None and "Connect a bank…"; choosing one shows the
   bank's figures as served and the start date; "Connect a bank…" posts connect with `returnTo` the current page and goes
   to the answer; on return `?bankFeed=connected` reopens the dialog and `?bankFeedError=<code>` shows that code's words
-  (only known codes get words); saving a new account sends `bankLink` in the same POST; members see no box. Panel: every
-  state's words from the server, admin actions (Reconnect, top-up link, Sync now and its `bank_feed_busy` words), the member
-  line, the difference. Red dot: shown only with `bankFeedStopped`, `aria-hidden`, words in the link's description. Settings:
+  (only known codes get words); saving a new account sends `bankLink` in the same POST; members see no box. A linked
+  account's box: every state's words from the server, "Last synced", one action per state (Reconnect, top-up link, Sync now
+  and its `bank_feed_busy` words). Dot: the same dot as the attention dot, red with `bankFeedStopped` (red wins),
+  `aria-hidden`, both descriptions kept. No "Mock only" control from the mock-ups is ported. Settings:
   the two ID boxes, their refusal words. Connections list: states, Remove asks first. Fixtures answer every route with the
   server's statuses, codes and words.
 - [ ] `npm run build`, `npm run lint`, `npm test`; watch the new tests fail, then implement until green.
 - [ ] Try it in fixtures mode (`npm run dev:fixtures`) on a free port from the worktree (`--strictPort --host 127.0.0.1`);
-  screenshot the dialog, panel and dot; stop the server.
-- [ ] Commit: `Web: bank feed box in the account dialog, the feed panel, the red dot and the connections list`.
+  screenshot the dialog and the dot; stop the server.
+- [ ] Commit: `Web: bank feed box in the account dialog, the red dot and the connections list`.
 
 **Done when:** every screen from M is in the client and pinned to the server's words.
 
