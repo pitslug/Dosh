@@ -1,0 +1,67 @@
+namespace Budgeting.Api.BankFeed;
+
+/// <summary>The endpoints from openfeed's discovery document, accepted only when its <c>issuer</c> is the configured one.</summary>
+public sealed record OpenfeedDiscovery(string Issuer, Uri Par, Uri Authorize, Uri Token);
+
+/// <summary>
+/// What an openfeed call came to (docs/SPEC.md 4.18 "When openfeed refuses"). Every HTTP answer, and no answer at all, is
+/// one of these: the client never throws for one.
+/// </summary>
+public enum OpenfeedOutcome
+{
+    /// <summary>Answered and read.</summary>
+    Ok,
+
+    /// <summary>401: the access or refresh token is no longer accepted (or the token endpoint refused the grant).</summary>
+    Unauthorised,
+
+    /// <summary>402 <c>credit_exhausted</c>: the developer's credits ran out; the consent stands.</summary>
+    CreditsOut,
+
+    /// <summary>403 <c>disclosure_grant_required</c>: the grant is absent or revoked; every call for it stops.</summary>
+    GrantRevoked,
+
+    /// <summary>A 403 on one account's own path that is not about the grant: that account is no longer shared.</summary>
+    NotShared,
+
+    /// <summary>403 <c>balance_unavailable</c>, or the data holder refusing a live balance: not a grant failure.</summary>
+    BalanceUnavailable,
+
+    /// <summary>An empty 403, 429, 5xx, no answer, an unreadable answer, or anything else: try again later.</summary>
+    Transient,
+}
+
+/// <summary>An outcome and, only when it is <see cref="OpenfeedOutcome.Ok"/>, the value read.</summary>
+public sealed record OpenfeedResult<T>(OpenfeedOutcome Outcome, T? Value)
+{
+    public static OpenfeedResult<T> Done(T value) => new(OpenfeedOutcome.Ok, value);
+
+    public static OpenfeedResult<T> Refused(OpenfeedOutcome outcome) => new(outcome, default);
+}
+
+/// <summary>
+/// A token answer. <see cref="GrantId"/> is <c>authorization_details[0].grant_id</c> as sent (null: no grant yet; an empty
+/// value is null, as is an empty refresh token). Printing it (<c>ToString</c>, and so a result holding it) never shows
+/// either token.
+/// </summary>
+public sealed record OpenfeedToken(string AccessToken, string? RefreshToken, DateTimeOffset ExpiresAt, string? GrantId)
+{
+    private bool PrintMembers(System.Text.StringBuilder builder)
+    {
+        builder.Append("AccessToken = (redacted), RefreshToken = ").Append(RefreshToken is null ? "null" : "(redacted)")
+            .Append(", ExpiresAt = ").Append(ExpiresAt.ToString("O", System.Globalization.CultureInfo.InvariantCulture))
+            .Append(", GrantId = ").Append(GrantId ?? "null");
+        return true;
+    }
+}
+
+/// <summary>A bank account as listed (<c>BankingAccount</c>): <see cref="Name"/> is <c>displayName</c>, <see cref="Institution"/> <c>providerName</c>.</summary>
+public sealed record OpenfeedAccount(string Id, string Name, string? MaskedNumber, string? Institution, string? Status, string? ProductCategory);
+
+/// <summary>A live balance (<c>BankingBalance</c>), its amounts as the strings sent.</summary>
+public sealed record OpenfeedBalance(string? Current, string? Available, string? Limit, string? Currency);
+
+/// <summary>A bank transaction (<c>BankingTransaction</c>). Only <see cref="Id"/> and <see cref="AccountId"/> are guaranteed; amounts and dates are the strings sent.</summary>
+public sealed record OpenfeedTransaction(string Id, string AccountId, string? Amount, string? Currency, string? Status,
+    string? PostedDateTime, string? ExecutionDateTime, string? ValueDateTime, string? TransactionDate,
+    string? Description, string? Reference, string? MerchantName);

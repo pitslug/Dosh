@@ -197,4 +197,18 @@ public static partial class AppEvents
     /// <summary>A stored bank feed key could not be read, written once per stored value: a type name or a fixed word only.</summary>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Bank feed key could not be read {FailureType}")]
     public static partial void BankFeedKeyUnreadable(ILogger logger, string failureType);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Bank feed app IDs changed {By}")]
+    public static partial void BankFeedAppChanged(ILogger logger, Guid? by);
+
+    /// <summary>
+    /// An openfeed call that did not come to Ok (docs/SPEC.md 4.18): the outcome and the HTTP status (none when no answer
+    /// came) only. Never a body, a header value, a token, an address or an exception message.
+    /// </summary>
+    [LoggerMessage(Level = LogLevel.Warning, Message = "openfeed call refused {Outcome} {Status}")]
+    public static partial void BankFeedOpenfeedRefused(ILogger logger, string outcome, int? status);
+
+    /// <summary>A bank feed address setting is not an absolute https address: the setting's name, never its value.</summary>
+    [LoggerMessage(Level = LogLevel.Error, Message = "{Setting} must be an absolute https address with no query or fragment; start-up stopped")]
+    public static partial void BankFeedSettingInvalid(ILogger logger, string setting);
 }

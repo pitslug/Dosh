@@ -83,6 +83,9 @@ public sealed class TestHost : WebApplicationFactory<Program>
                 foreach (var configure in ContextOptions) configure(o);
             });
 
+            // No test reaches openfeed: one that needs it swaps StubOpenfeed in through the factory (docs/SPEC.md 4.18).
+            services.AddSingleton<Budgeting.Api.BankFeed.BankFeedHttpHandlerFactory, BankFeed.NoOpenfeedFactory>();
+
             if (!UseTestAuth) return;
             services.AddHostedService<DefaultBudgetSeeder>();
             services.AddAuthentication().AddScheme<AuthenticationSchemeOptions, TestAuthHandler>(TestAuthHandler.SchemeName, _ => { });
