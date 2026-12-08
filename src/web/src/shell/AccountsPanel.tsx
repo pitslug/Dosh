@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type MouseEvent, type KeyboardEvent, type ReactNode, type TouchEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { ACCOUNT_GROUP_LABEL, attentionText, GROUP_ATTENTION_TEXT, L } from '../labels';
 import { formatMoney } from '../money';
@@ -32,6 +32,113 @@ const dotTitle = (parts: (string | false)[]) =>
   parts.filter((p): p is string => !!p).reduce((all, p) => (all ? `${all}${all.endsWith('.') ? ' ' : '. '}${p}` : p), '');
 const ids = (parts: (string | false)[]) => parts.filter((p): p is string => !!p).join(' ') || undefined;
 
+/** How long a touch must stay still on an account before its dialog opens. */
+export const LONG_PRESS_MS = 500;
+const MOVED_PX = 10;
+/** The browser's own contextmenu follows a long press within this long; it must not open the dialog again. */
+const CONTEXT_AFTER_PRESS_MS = 1000;
+/** How long after the Menu key comes up a browser's own contextmenu is still kept away. */
+const KEY_UP_GRACE_MS = 150;
+/** Read, hidden, as part of every account link's description: how to reach the edit dialog. */
+export const ACCOUNT_EDIT_HINT = 'Right-click, long-press or press Shift+F10 to edit the account';
+
+/**
+ * Editing an account from its row (owner, 8 December 2026; no menu): a right-click anywhere on the row, a long press on it
+ * (touch, 500 ms, still, one finger) or the Menu key or Shift+F10 on its link opens the account dialog at once, and so does
+ * the pencil that stands in the dot's place while the row is pointed at (a real button, out of the tab order: the keys
+ * above are the keyboard's way). A plain click or tap still opens the register. The focus is on the link when the dialog is
+ * asked for, so the dialog gives it back there. After a long press the finger's lift is stopped (`touchend` is prevented),
+ * so the tap that would follow opens nothing, and the browser's own contextmenu that follows is ignored (or, if it comes
+ * first, is the long press). The row's text is not selected nor the browser's callout shown on a touch screen (CSS).
+ */
+function useAccountEdit(onEdit: (id: string) => void) {
+  const press = useRef<{ x: number; y: number; timer: number; fired: boolean } | null>(null);
+  const firedAt = useRef(0);
+  /**
+   * The Menu key (or Shift+F10) is down, or came up a moment ago: the browser raises its own contextmenu with the key (on key down
+   * or just after key up, by system), over whatever has the focus by then (the dialog's Name box). It is kept away for as long as the key
+   * is held and for `KEY_UP_GRACE_MS` after, never longer, so a later real right-click is untouched.
+   */
+  const menuKey = useRef<{ held: Set<string>; upAt: number }>({ held: new Set(), upAt: 0 });
+  const linkOf = (row: HTMLElement) => row.querySelector<HTMLElement>('a');
+  const cancelPress = () => { if (press.current) window.clearTimeout(press.current.timer); press.current = null; };
+  useEffect(() => cancelPress, []);
+  useEffect(() => {
+    const swallow = (e: Event) => { const k = menuKey.current; if (k.held.size > 0 || Date.now() - k.upAt < KEY_UP_GRACE_MS) e.preventDefault(); };
+    // The held keys are tracked by `code` (a platform may report another `key` on the way up). A key up that is a tracked key leaves the
+    // others; one that is not (reported under a code nothing tracked) is taken to be the release, so nothing can stay swallowed.
+    const up = (e: globalThis.KeyboardEvent) => {
+      const k = menuKey.current;
+      if (k.held.size === 0) return;
+      if (!k.held.delete(e.code || e.key)) k.held.clear();
+      if (k.held.size === 0) k.upAt = Date.now();
+    };
+    // The window loses the focus with the key down: its key up will not come, so nothing stays swallowed.
+    const lost = () => { menuKey.current.held.clear(); };
+    document.addEventListener('contextmenu', swallow, true);
+    document.addEventListener('keyup', up, true);
+    window.addEventListener('blur', lost);
+    return () => { document.removeEventListener('contextmenu', swallow, true); document.removeEventListener('keyup', up, true); window.removeEventListener('blur', lost); };
+  }, []);
+  const edit = (id: string, row: HTMLElement | null) => {
+    linkOf(row ?? document.body)?.focus();   // the dialog hands the focus back here when it closes
+    onEdit(id);
+  };
+  const fire = (id: string, row: HTMLElement) => {
+    if (press.current) { window.clearTimeout(press.current.timer); press.current.fired = true; }
+    firedAt.current = Date.now();
+    edit(id, row);
+  };
+
+  /** The pointer and touch handlers, on the whole row (the balance too). */
+  const rowProps = (a: Account) => ({
+    onContextMenu: (e: MouseEvent<HTMLElement>) => {
+      e.preventDefault();
+      const row = e.currentTarget;
+      // Touch: the browser's own contextmenu is the long press if it comes first, and is ignored if it comes after.
+      if (press.current) { if (!press.current.fired) fire(a.id, row); return; }
+      if (Date.now() - firedAt.current < CONTEXT_AFTER_PRESS_MS) return;
+      edit(a.id, row);
+    },
+    onTouchStart: (e: TouchEvent<HTMLElement>) => {
+      cancelPress();
+      if (e.touches.length !== 1) return;
+      const t = e.touches[0], row = e.currentTarget;
+      if (!t) return;
+      const state = { x: t.clientX, y: t.clientY, fired: false, timer: 0 };
+      state.timer = window.setTimeout(() => fire(a.id, row), LONG_PRESS_MS);
+      press.current = state;
+    },
+    onTouchMove: (e: TouchEvent<HTMLElement>) => {
+      const p = press.current, t = e.touches[0];
+      if (e.touches.length > 1) { cancelPress(); return; }
+      if (p && !p.fired && t && Math.hypot(t.clientX - p.x, t.clientY - p.y) > MOVED_PX) cancelPress();
+    },
+    onTouchEnd: (e: TouchEvent<HTMLElement>) => {
+      const fired = press.current?.fired;
+      cancelPress();
+      if (fired) e.preventDefault();   // no click, no mouse events after a long press: nothing opens twice
+    },
+    onTouchCancel: cancelPress,
+  });
+
+  /** The link's: the keys, no dragging, and the dialog announced. */
+  const linkProps = (a: Account) => ({
+    draggable: false,
+    'aria-haspopup': 'dialog' as const,
+    onKeyDown: (e: KeyboardEvent<HTMLElement>) => {
+      if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey)) {
+        e.preventDefault();
+        menuKey.current.held.add(e.code || e.key);
+        if (e.repeat) return;
+        onEdit(a.id);
+      }
+    },
+  });
+
+  return { rowProps, linkProps, edit };
+}
+
 /**
  * The accounts side panel. `top` sits above the accounts: the budget menu, where the panel is beside the page. All accounts
  * (owner, 2 December 2026) is the first row under the heading, above the groups, with no figure; `allActive` while it is
@@ -45,10 +152,14 @@ export function AccountsPanel({ activeId, allActive = false, top, onAdd, onEdit 
   const { data: running } = useVersion();
   const [open, setOpen] = useState<Record<PanelGroup, boolean>>({ cash: true, credit: true, loan: true, tracking: true, closed: false });
   const uid = useId();
+  const menu = useAccountEdit(onEdit);
+  const hintId = `${uid}-menu`;
 
   return (
     <div className="acct-list">
+      <Described id={hintId} text={ACCOUNT_EDIT_HINT} />
       {top}
+      <div className="acct-scroll">
       <h2>{L.accounts}</h2>
       <div className={'acct all' + (allActive ? ' on' : '')}>
         <Link to={allAccountsPath(budgetId)} aria-current={allActive ? 'page' : undefined}>
@@ -77,15 +188,18 @@ export function AccountsPanel({ activeId, allActive = false, top, onAdd, onEdit 
               const feedNote = `${uid}-af-${a.id}`;
               const waits = a.attentionCount > 0;
               const stops = a.bankFeedStopped;
+              // The dot's words: its tooltip, and the pencil's while the pencil stands in its place.
+              const dotWords = waits || stops ? dotTitle([stops && stoppedText(a), waits && attentionText(a.attentionCount)]) : undefined;
               return (
-                <div key={a.id} className={'acct' + (a.id === activeId ? ' on' : '')}>
-                  <Link to={accountPath(a.budgetId, a.id)} aria-current={a.id === activeId ? 'page' : undefined} aria-describedby={ids([stops && feedNote, waits && note])}>
-                    {(waits || stops) && <AttentionDot label={dotTitle([stops && stoppedText(a), waits && attentionText(a.attentionCount)])} stop={stops} />}
+                <div key={a.id} className={'acct' + (a.id === activeId ? ' on' : '')} {...menu.rowProps(a)}>
+                  <Link to={accountPath(a.budgetId, a.id)} aria-current={a.id === activeId ? 'page' : undefined} aria-describedby={ids([stops && feedNote, waits && note, hintId])}
+                    {...menu.linkProps(a)}>
+                    {(waits || stops) && <AttentionDot label={dotWords ?? ''} stop={stops} />}
                     <span className="nm">{a.name}</span>
                   </Link>
                   {stops && <Described id={feedNote} text={stoppedText(a)} />}
                   {waits && <Described id={note} text={attentionText(a.attentionCount)} />}
-                  <button type="button" className="pen" aria-label={`Edit ${a.name}`} onClick={() => onEdit(a.id)}><PencilIcon /></button>
+                  <button type="button" className="pen" tabIndex={-1} aria-label={`Edit ${a.name}`} title={dotWords} onClick={(e) => menu.edit(a.id, e.currentTarget.parentElement)}><PencilIcon /></button>
                   <b className={neg(a.balanceCents)}>{formatMoney(a.balanceCents)}</b>
                 </div>
               );
@@ -95,6 +209,7 @@ export function AccountsPanel({ activeId, allActive = false, top, onAdd, onEdit 
       })}
       <button type="button" className="btn ghost addacct" disabled={!onAdd} onClick={() => onAdd?.()}>+ Add account</button>
       {running && <p className="version">{L.version(running.version)}</p>}
+      </div>
     </div>
   );
 }

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import type { Account } from '../api/types';
 
@@ -12,7 +12,8 @@ vi.mock('../queries', async (importOriginal) => ({
   useVersion: () => ({ data: served.version }),
 }));
 
-const { AccountsPanel } = await import('./AccountsPanel');
+const { AccountsPanel, ACCOUNT_EDIT_HINT } = await import('./AccountsPanel');
+const withHint = (d: string) => `${d} ${ACCOUNT_EDIT_HINT}`;
 const { BudgetScope } = await import('../budgets/scope');
 
 const account = (id: string, name: string, attentionCount: number, extra: Partial<Account> = {}): Account => ({
@@ -20,12 +21,13 @@ const account = (id: string, name: string, attentionCount: number, extra: Partia
   hasTransactions: true, attentionCount, paymentCategoryId: null, lastReconciledAt: null, loan: null, bankFeed: null, bankFeedStopped: false, ...extra,
 });
 
+const edited = vi.fn();
 function show(accounts: Account[]) {
   served.accounts = accounts;
   render(
     <MemoryRouter>
       <BudgetScope.Provider value="b1">
-        <AccountsPanel activeId={undefined} onAdd={null} onEdit={() => {}} />
+        <AccountsPanel activeId={undefined} onAdd={null} onEdit={edited} />
       </BudgetScope.Provider>
     </MemoryRouter>,
   );
@@ -38,14 +40,14 @@ const dotIn = (el: HTMLElement) => el.querySelector<HTMLElement>('.att');
 /** A group's heading button, by the group's label at the start of its name. */
 const heading = (label: string) => screen.getByRole('button', { name: new RegExp(`^. ${label}`) });
 
-afterEach(() => { cleanup(); served.version = undefined; });
+afterEach(() => { cleanup(); served.version = undefined; edited.mockClear(); vi.useRealTimers(); });
 
 describe('the attention dot in the accounts panel', () => {
   it('names each account link by the account alone, and describes it with how many wait, singular and plural', () => {
     show([account('a1', 'Everyday', 1), account('a2', 'Savings', 2), account('a3', 'Bills', 0)]);
-    expect(screen.getByRole('link', { name: 'Everyday', description: '1 transaction to approve or categorise' })).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'Savings', description: '2 transactions to approve or categorise' })).toBeTruthy();
-    expect(link('Bills').hasAttribute('aria-describedby')).toBe(false);
+    expect(screen.getByRole('link', { name: 'Everyday', description: withHint('1 transaction to approve or categorise') })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Savings', description: withHint('2 transactions to approve or categorise') })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Bills', description: ACCOUNT_EDIT_HINT })).toBeTruthy();
   });
 
   it('keeps the dot itself out of what is read, with the same words as its tooltip, and none beside an account with nothing waiting', () => {
@@ -56,7 +58,7 @@ describe('the attention dot in the accounts panel', () => {
     expect(within(row('Everyday')).queryByRole('img')).toBeNull();
     expect(dotIn(row('Bills'))).toBeNull();
     // The count is read from a description outside the link, never as part of its name.
-    const described = document.getElementById(link('Everyday').getAttribute('aria-describedby') ?? '');
+    const described = document.getElementById((link('Everyday').getAttribute('aria-describedby') ?? '').split(' ')[0] ?? '');
     expect(described?.textContent).toBe('7 transactions to approve or categorise');
     expect(described?.closest('a')).toBeNull();
   });
@@ -77,9 +79,10 @@ describe('the attention dot in the accounts panel', () => {
     expect(css).toMatch(/^\.att \{[^}]*background: var\(--now\)/m);
     expect(css).toMatch(/^\.acct-list \.acct \.att \{[^}]*position: absolute/m);
     expect(css).toMatch(/^\.acct-list \.acct \{[^}]*position: relative/m);
-    // The pencil sits in the same gutter, before the name, and takes the dot's place while the row is pointed at.
-    expect(css).toMatch(/^\.acct-list \.acct \.pen \{[^}]*position: absolute; left: 1px/m);
-    expect(css).toMatch(/^@media \(any-hover: hover\) \{ \.acct-list \.acct:hover \.att \{ visibility: hidden; \} \}/m);
+    // The edit pencil takes the dot's place while the row is pointed at or holds the focus: see 'the edit pencil' below.
+    expect(css).not.toMatch(/^\.acct-list \.acct:hover \.att/m);
+    // A long press on an account shows neither the browser's text selection nor its callout menu.
+    expect(css).toMatch(/^@media \(pointer: coarse\) \{ \.acct-list \.acct a \{[^}]*-webkit-touch-callout: none;[^}]*user-select: none/m);
   });
 
   it('keeps one link per account that wraps the name and the dot, so the row is clickable across the same width', () => {
@@ -113,7 +116,7 @@ describe('the attention dot in the accounts panel', () => {
     show([account('a1', 'Old savings', 1, { isClosed: true, balanceCents: 0 })]);
     expect(screen.getByRole('button', { name: /^. Closed/, description: ATTENTION })).toBeTruthy();
     fireEvent.click(heading('Closed'));
-    expect(screen.getByRole('link', { name: 'Old savings', description: '1 transaction to approve or categorise' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Old savings', description: withHint('1 transaction to approve or categorise') })).toBeTruthy();
   });
 });
 
@@ -134,7 +137,7 @@ describe('the red dot of a stopped bank feed (docs/SPEC.md 4.18)', () => {
     expect(dot?.getAttribute('aria-hidden')).toBe('true');
     expect(dot?.getAttribute('title')).toBe(STOPPED);
     expect(link('Everyday').firstElementChild).toBe(dot);
-    expect(screen.getByRole('link', { name: 'Everyday', description: STOPPED })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Everyday', description: withHint(STOPPED) })).toBeTruthy();
     // Teal while rows only wait.
     expect(dotIn(row('Bills'))?.className).toBe('att');
   });
@@ -144,13 +147,13 @@ describe('the red dot of a stopped bank feed (docs/SPEC.md 4.18)', () => {
     expect(row('Everyday').querySelectorAll('.att')).toHaveLength(1);
     expect(dotIn(row('Everyday'))?.className).toBe('att stop');
     expect(dotIn(row('Everyday'))?.getAttribute('title')).toBe(`${STOPPED}. 3 transactions to approve or categorise`);
-    expect(screen.getByRole('link', { name: 'Everyday', description: `${STOPPED} 3 transactions to approve or categorise` })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Everyday', description: withHint(`${STOPPED} 3 transactions to approve or categorise`) })).toBeTruthy();
   });
 
   it('tells a member that an admin can fix it', () => {
     show([account('a1', 'Everyday', 0, forMember)]);
     expect(dotIn(row('Everyday'))?.getAttribute('title')).toBe(MEMBER);
-    expect(screen.getByRole('link', { name: 'Everyday', description: MEMBER })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Everyday', description: withHint(MEMBER) })).toBeTruthy();
   });
 
   it('shows on a collapsed group’s heading the same way, red winning, with both descriptions', () => {
@@ -179,7 +182,7 @@ describe('the All accounts row', () => {
     render(
       <MemoryRouter>
         <BudgetScope.Provider value="b1">
-          <AccountsPanel activeId={undefined} allActive onAdd={null} onEdit={() => {}} />
+          <AccountsPanel activeId={undefined} allActive onAdd={null} onEdit={edited} />
         </BudgetScope.Provider>
       </MemoryRouter>,
     );
@@ -216,7 +219,7 @@ describe('the version at the bottom of the panel', () => {
     show([account('a1', 'Everyday', 0)]);
     const line = screen.getByText('Version 4.5.6-dev+0a1b2c3');
     expect(line.classList.contains('version')).toBe(true);
-    const panel = line.closest('.acct-list') as HTMLElement;
+    const panel = line.closest('.acct-scroll') as HTMLElement; // the list under the budget name (it scrolls, the menu floats)
     expect(panel.lastElementChild).toBe(line);
     expect(line.previousElementSibling).toBe(screen.getByRole('button', { name: '+ Add account' }));
   });
@@ -232,5 +235,309 @@ describe('the version at the bottom of the panel', () => {
     const mock = (await css('../../mockups/assets/dosh.css')).match(rule)?.[0];
     expect(mock).toBeTruthy();
     expect((await css('src/styles/tokens-and-layout.css')).match(rule)?.[0]).toBe(mock);
+  });
+});
+
+describe('editing an account from its row (no menu; owner, 8 December 2026)', () => {
+  const noMenu = () => expect(screen.queryByRole('menu')).toBeNull();
+  /** What had the focus the moment the dialog was asked for. */
+  let focusAt: Element | null = null;
+  const watch = () => edited.mockImplementation(() => { focusAt = document.activeElement; });
+
+  it('opens the account dialog on a right-click anywhere on the row, the balance included, with the browser\'s own menu prevented', () => {
+    watch();
+    show([account('a1', 'Everyday', 0), account('a2', 'Bills', 0)]);
+    expect(fireEvent.contextMenu(link('Bills'))).toBe(false);
+    expect(edited).toHaveBeenCalledTimes(1);
+    expect(edited).toHaveBeenCalledWith('a2');
+    // The focus is on the link when the dialog is asked for, so the dialog gives it back there.
+    expect(focusAt).toBe(link('Bills'));
+    expect(fireEvent.contextMenu(row('Everyday').querySelector('b') as HTMLElement)).toBe(false);
+    expect(edited).toHaveBeenLastCalledWith('a1');
+    expect(focusAt).toBe(link('Everyday'));
+    noMenu();
+    edited.mockReset();
+  });
+
+  it('opens it from the Menu key and from Shift+F10 on the link, and only from those; a held key does nothing but is still taken from the browser', () => {
+    show([account('a1', 'Everyday', 0)]);
+    expect(fireEvent.keyDown(link('Everyday'), { key: 'Enter' })).toBe(true);
+    expect(fireEvent.keyDown(link('Everyday'), { key: 'F10' })).toBe(true);
+    expect(edited).not.toHaveBeenCalled();
+    expect(fireEvent.keyDown(link('Everyday'), { key: 'ContextMenu', repeat: true })).toBe(false);
+    expect(edited).not.toHaveBeenCalled();
+    expect(fireEvent.keyDown(link('Everyday'), { key: 'ContextMenu' })).toBe(false);
+    expect(edited).toHaveBeenCalledTimes(1);
+    expect(fireEvent.keyDown(link('Everyday'), { key: 'F10', shiftKey: true })).toBe(false);
+    expect(edited).toHaveBeenCalledTimes(2);
+    expect(edited).toHaveBeenLastCalledWith('a1');
+    noMenu();
+  });
+
+  it('opens it after a still touch of 500 ms; the lift is stopped so nothing opens twice, and the browser\'s own contextmenu is ignored', () => {
+    vi.useFakeTimers();
+    show([account('a1', 'Everyday', 0)]);
+    const l = link('Everyday');
+    fireEvent.touchStart(l, { touches: [{ clientX: 20, clientY: 30 }] });
+    act(() => { vi.advanceTimersByTime(499); });
+    expect(edited).not.toHaveBeenCalled();
+    act(() => { vi.advanceTimersByTime(2); });
+    expect(edited).toHaveBeenCalledTimes(1);
+    expect(fireEvent.contextMenu(l)).toBe(false);   // the browser's own one, while the finger is down
+    expect(fireEvent.touchEnd(l)).toBe(false);       // no click, no mouse events
+    act(() => { vi.advanceTimersByTime(300); });
+    fireEvent.contextMenu(l);                         // and one just after the lift
+    expect(edited).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
+  });
+
+  it('takes a contextmenu that comes before the timer, while the finger is down, as the long press: once', () => {
+    vi.useFakeTimers();
+    show([account('a1', 'Everyday', 0)]);
+    const l = link('Everyday');
+    fireEvent.touchStart(l, { touches: [{ clientX: 20, clientY: 30 }] });
+    act(() => { vi.advanceTimersByTime(100); });
+    fireEvent.contextMenu(l);
+    expect(edited).toHaveBeenCalledTimes(1);
+    act(() => { vi.advanceTimersByTime(600); });
+    expect(edited).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
+  });
+
+  it('does nothing when the touch moves, is lifted early or is cancelled; a short tap lets the click through', () => {
+    vi.useFakeTimers();
+    show([account('a1', 'Everyday', 0)]);
+    const l = link('Everyday');
+    fireEvent.touchStart(l, { touches: [{ clientX: 20, clientY: 30 }] });
+    fireEvent.touchMove(l, { touches: [{ clientX: 20, clientY: 60 }] });
+    act(() => { vi.advanceTimersByTime(800); });
+    expect(edited).not.toHaveBeenCalled();
+    fireEvent.touchStart(l, { touches: [{ clientX: 20, clientY: 30 }] });
+    act(() => { vi.advanceTimersByTime(200); });
+    expect(fireEvent.touchEnd(l)).toBe(true);   // a tap: the click is not prevented
+    act(() => { vi.advanceTimersByTime(800); });
+    fireEvent.touchStart(l, { touches: [{ clientX: 20, clientY: 30 }] });
+    fireEvent.touchCancel(l);
+    act(() => { vi.advanceTimersByTime(800); });
+    expect(edited).not.toHaveBeenCalled();
+    expect(l.getAttribute('href')).toBe('/b/b1/accounts/a1');
+    fireEvent.click(l);
+    expect(edited).not.toHaveBeenCalled();
+    vi.useRealTimers();
+  });
+
+  it('clears the press timer when the panel goes away', () => {
+    vi.useFakeTimers();
+    show([account('a1', 'Everyday', 0)]);
+    fireEvent.touchStart(link('Everyday'), { touches: [{ clientX: 20, clientY: 30 }] });
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
+    cleanup();
+    expect(vi.getTimerCount()).toBe(0);
+    vi.useRealTimers();
+  });
+
+  it('cancels the press when a second finger lands', () => {
+    vi.useFakeTimers();
+    show([account('a1', 'Everyday', 0)]);
+    const l = link('Everyday');
+    fireEvent.touchStart(l, { touches: [{ clientX: 20, clientY: 30 }] });
+    fireEvent.touchStart(l, { touches: [{ clientX: 20, clientY: 30 }, { clientX: 90, clientY: 30 }] });
+    act(() => { vi.advanceTimersByTime(800); });
+    expect(edited).not.toHaveBeenCalled();
+    fireEvent.touchStart(l, { touches: [{ clientX: 20, clientY: 30 }] });
+    fireEvent.touchMove(l, { touches: [{ clientX: 20, clientY: 30 }, { clientX: 90, clientY: 30 }] });
+    act(() => { vi.advanceTimersByTime(800); });
+    expect(edited).not.toHaveBeenCalled();
+    vi.useRealTimers();
+  });
+
+  it('says what the link does: a dialog, described in words, and the link cannot be dragged', () => {
+    show([account('a1', 'Everyday', 2)]);
+    const l = link('Everyday');
+    expect(l.getAttribute('draggable')).toBe('false');
+    expect(l.getAttribute('aria-haspopup')).toBe('dialog');
+    expect(ACCOUNT_EDIT_HINT).toBe('Right-click, long-press or press Shift+F10 to edit the account');
+    expect(screen.getByRole('link', { name: 'Everyday', description: withHint('2 transactions to approve or categorise') })).toBeTruthy();
+  });
+});
+
+describe('the edit pencil in the account row', () => {
+  it('is a real button named for the account, out of the tab order, beside the link and not inside it', () => {
+    show([account('a1', 'Everyday', 3)]);
+    const pen = screen.getByRole('button', { name: 'Edit Everyday' });
+    expect(pen.getAttribute('tabindex')).toBe('-1');
+    expect(pen.classList.contains('pen')).toBe(true);
+    expect(pen.parentElement).toBe(row('Everyday'));
+    expect(link('Everyday').contains(pen)).toBe(false);
+    // The dot keeps its words and stays hidden from what is read.
+    expect(dotIn(row('Everyday'))?.getAttribute('aria-hidden')).toBe('true');
+  });
+
+  it('opens the account dialog when pressed, with the focus on the link first', () => {
+    let at: Element | null = null;
+    edited.mockImplementation(() => { at = document.activeElement; });
+    show([account('a1', 'Everyday', 0), account('a2', 'Bills', 0)]);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Bills' }));
+    expect(edited).toHaveBeenCalledTimes(1);
+    expect(edited).toHaveBeenCalledWith('a2');
+    expect(at).toBe(link('Bills'));
+    edited.mockReset();
+  });
+
+  it('is drawn in the dot\'s place only while the row is pointed at or holds the focus, only where hovering is possible, and never moves the row', async () => {
+    const nodeFs = 'node:fs';
+    const fs = (await import(/* @vite-ignore */ nodeFs)) as { readFileSync(path: string, encoding: string): string };
+    const cwd = (globalThis as unknown as { process: { cwd(): string } }).process.cwd();
+    for (const file of [`${cwd}/src/styles/tokens-and-layout.css`, `${cwd}/../../mockups/assets/dosh.css`]) {
+      const css = fs.readFileSync(file, 'utf8');
+      // Out of the flow in the left gutter, hidden by default, so the row's height and alignment never change.
+      expect(css).toMatch(/^\.acct-list \.acct \.pen \{[^}]*position: absolute; left: 1px; top: 50%; transform: translateY\(-50%\); visibility: hidden;/m);
+      const media = css.match(/@media \(hover: hover\) \{\s*\.acct-list \.acct:hover \.pen[\s\S]*?\n\}/);
+      expect(media).not.toBeNull();
+      // Pointed at, or the link has KEYBOARD focus (a sibling selector and the dot inside the link: no :has, no :focus-within, which a
+      // click would leave on, hiding the dot; the Edit dialog also returns focus with focusVisible false where the browser supports it).
+      expect(media?.[0]).toMatch(/\.acct-list \.acct:hover \.pen, \.acct-list \.acct a:focus-visible ~ \.pen \{ visibility: visible; \}/);
+      expect(media?.[0]).toMatch(/\.acct-list \.acct:hover \.att, \.acct-list \.acct a:focus-visible \.att \{ visibility: hidden; \}/);
+      expect(css).not.toMatch(/:focus-within/);
+      // Nothing outside that media shows the pencil or hides the dot on hover (a touch screen must never get it stuck).
+      expect(css).not.toMatch(/^\.acct-list \.acct:(hover|focus-within) \.(pen|att)/m);
+    }
+  });
+});
+
+describe('the side panel spacing and group headings', () => {
+  it('draws group headings in capitals through CSS alone, keeping the stored words, and gives rows a little more room', async () => {
+    show([account('a1', 'Everyday', 0)]);
+    // The words are unchanged for screen readers and for anything reading text.
+    expect(heading('Cash').textContent).toContain('Cash');
+    expect(screen.queryByText(/CASH/)).toBeNull();
+    const nodeFs = 'node:fs';
+    const fs = (await import(/* @vite-ignore */ nodeFs)) as { readFileSync(path: string, encoding: string): string };
+    const cwd = (globalThis as unknown as { process: { cwd(): string } }).process.cwd();
+    for (const file of [`${cwd}/src/styles/tokens-and-layout.css`, `${cwd}/../../mockups/assets/dosh.css`]) {
+      const css = fs.readFileSync(file, 'utf8');
+      expect(css).toMatch(/^\.acct-list \.grp > span \{[^}]*text-transform: uppercase;[^}]*letter-spacing: \.06em/m);
+      expect(css).toMatch(/^\.acct-list \.acct \{[^}]*padding: 7px 8px 7px 20px/m);
+    }
+  });
+});
+
+describe('the side panel stylesheet rules', () => {
+  it('keeps the shared rules in the stylesheets: callout and selection off only for coarse pointers, the menu inside the window, the panel never hidden above phone width, its width a custom property', async () => {
+    const nodeFs = 'node:fs';
+    const fs = (await import(/* @vite-ignore */ nodeFs)) as { readFileSync(path: string, encoding: string): string };
+    const cwd = (globalThis as unknown as { process: { cwd(): string } }).process.cwd();
+    for (const file of [`${cwd}/src/styles/tokens-and-layout.css`, `${cwd}/../../mockups/assets/dosh.css`]) {
+      const css = fs.readFileSync(file, 'utf8');
+      // Only a touch screen loses text selection and the callout.
+      expect(css).toMatch(/@media \(pointer: coarse\) \{ \.acct-list \.acct a \{[^}]*-webkit-touch-callout: none;[^}]*user-select: none/);
+      expect(css).not.toMatch(/^\.acct-list \.acct a \{[^}]*user-select: none/m);
+      // The floating menu scrolls inside the window.
+      expect(css).toMatch(/^\.budgetmenu \{[^}]*max-height: [^;]*100vh[^;]*; overflow-y: auto;/m);
+      // The panel never hides above phone width (owner, 8 December 2026): no 1100 px rule at all, and the only rules that name the
+      // pane with display: none (there are none) could sit in the phone block. The page-top menu bar is for the phone alone.
+      expect(css).not.toMatch(/max-width: 1100px/);
+      expect(css).not.toMatch(/\.accounts\s*\{[^}]*display: none/);
+      // Nothing left of the removed hide rules: the phone block no longer shows a pane that nothing hides.
+      expect(css).not.toMatch(/\.shell\.three > \.accounts \{ display: block/);
+      expect(css).not.toMatch(/\.shell\.budget > \.accounts/);
+      expect(css).not.toMatch(/\.shell\.budget \{ grid-template-columns: minmax\(0, 1fr\)/m);
+      expect(css).toMatch(/body\.app main\.shell > \.accounts \{ display: flex; flex-direction: column; overflow: visible; \}/);
+      // Its width: one custom property, with the default beside it, and a handle drawn only above phone width.
+      // One authority: the stylesheet only reads the property (the width shown is worked out in JS, usePanelWidth).
+      expect(css).toMatch(/^\.shell\.side \{ grid-template-columns: var\(--panel-w, 264px\) minmax\(0, 1fr\); \}/m);
+      expect(css).not.toMatch(/min\(var\(--(panel|detail)-w/);
+      expect(css).toMatch(/^\.panelgrip \{ display: none; \}/m);
+      expect(css).toMatch(/@media \(min-width: 761px\) \{[^@]*\.panelgrip \{ display: block; position: absolute;[^}]*cursor: col-resize;[^}]*touch-action: none;/);
+      expect(css).toMatch(/\.shell\.side > \.accounts \{ position: relative; \}/);
+    }
+  });
+});
+
+describe('the account row: review fixes', () => {
+  const pen = (name: string) => screen.getByRole('button', { name: `Edit ${name}` });
+
+  it('swallows the browser\'s own contextmenu for as long as the Menu key is held, and a moment after it comes up, never longer', () => {
+    vi.useFakeTimers();
+    show([account('a1', 'Everyday', 0)]);
+    fireEvent.keyDown(link('Everyday'), { key: 'ContextMenu' });
+    expect(edited).toHaveBeenCalledTimes(1);
+    // Held for seconds (key repeats are ignored for the dialog, not for the swallowing): the browser's menu is still kept away.
+    act(() => { vi.advanceTimersByTime(4000); });
+    fireEvent.keyDown(document.body, { key: 'ContextMenu', repeat: true });
+    expect(fireEvent.contextMenu(document.body)).toBe(false);
+    expect(edited).toHaveBeenCalledTimes(1);
+    // The key comes up; the contextmenu some browsers raise right after it is swallowed too.
+    fireEvent.keyUp(document.body, { key: 'ContextMenu' });
+    act(() => { vi.advanceTimersByTime(50); });
+    expect(fireEvent.contextMenu(document.body)).toBe(false);
+    // A later real right-click is never swallowed.
+    act(() => { vi.advanceTimersByTime(400); });
+    expect(fireEvent.contextMenu(document.body)).toBe(true);
+    // Shift+F10 the same: released by either key.
+    fireEvent.keyDown(link('Everyday'), { key: 'F10', shiftKey: true });
+    expect(fireEvent.contextMenu(document.body)).toBe(false);
+    act(() => { vi.advanceTimersByTime(3000); });
+    expect(fireEvent.contextMenu(document.body)).toBe(false);
+    fireEvent.keyUp(document.body, { key: 'F10' });
+    act(() => { vi.advanceTimersByTime(400); });
+    expect(fireEvent.contextMenu(document.body)).toBe(true);
+    expect(edited).toHaveBeenCalledTimes(2);
+    act(() => { vi.runAllTimers(); });
+    vi.useRealTimers();
+  });
+
+  it('tracks the held key by its code, and any key up that is not a tracked key held ends it, so no platform leaves right-clicks swallowed', () => {
+    vi.useFakeTimers();
+    show([account('a1', 'Everyday', 0)]);
+    // The key is reported as one thing on the way down and another on the way up: the code still pairs them, or the unknown release clears.
+    fireEvent.keyDown(link('Everyday'), { key: 'ContextMenu', code: 'ContextMenu' });
+    expect(fireEvent.contextMenu(document.body)).toBe(false);
+    fireEvent.keyUp(document.body, { key: 'Unidentified', code: 'ContextMenu' });
+    act(() => { vi.advanceTimersByTime(400); });
+    expect(fireEvent.contextMenu(document.body)).toBe(true);
+    fireEvent.keyDown(link('Everyday'), { key: 'ContextMenu', code: 'ContextMenu' });
+    expect(fireEvent.contextMenu(document.body)).toBe(false);
+    fireEvent.keyUp(document.body, { key: 'Whatever', code: 'SomethingElse' });   // released under a code nothing tracked
+    act(() => { vi.advanceTimersByTime(400); });
+    expect(fireEvent.contextMenu(document.body)).toBe(true);
+    // Shift+F10: Shift coming up first, then F10, ends it only with the last tracked key.
+    fireEvent.keyDown(link('Everyday'), { key: 'F10', code: 'F10', shiftKey: true });
+    expect(fireEvent.contextMenu(document.body)).toBe(false);
+    fireEvent.keyUp(document.body, { key: 'F10', code: 'F10' });
+    act(() => { vi.advanceTimersByTime(400); });
+    expect(fireEvent.contextMenu(document.body)).toBe(true);
+    act(() => { vi.runAllTimers(); });
+    vi.useRealTimers();
+  });
+
+  it('stops swallowing when the window loses the focus with the key down (its key up will never come)', () => {
+    show([account('a1', 'Everyday', 0)]);
+    fireEvent.keyDown(link('Everyday'), { key: 'ContextMenu' });
+    expect(fireEvent.contextMenu(document.body)).toBe(false);
+    fireEvent.blur(window);
+    expect(fireEvent.contextMenu(document.body)).toBe(true);
+  });
+
+  it('leaves the browser\'s menu alone when nothing key-opened the dialog, away from an account row', () => {
+    show([account('a1', 'Everyday', 0)]);
+    expect(fireEvent.contextMenu(document.body)).toBe(true);
+    expect(edited).not.toHaveBeenCalled();
+  });
+
+  it('gives the pencil the dot\'s words as its title, so they can still be read while it stands in; no title when there is no dot', () => {
+    show([account('a1', 'Everyday', 3), account('a2', 'Bills', 0), account('a3', 'Card', 2, { bankFeedStopped: true })]);
+    expect(pen('Everyday').getAttribute('title')).toBe('3 transactions to approve or categorise');
+    expect(pen('Everyday').getAttribute('title')).toBe(dotIn(row('Everyday'))?.getAttribute('title'));
+    expect(pen('Card').getAttribute('title')).toBe(dotIn(row('Card'))?.getAttribute('title'));
+    expect(pen('Card').getAttribute('title')).toContain('Bank feed stopped');
+    expect(pen('Bills').hasAttribute('title')).toBe(false);
+  });
+
+  it('opens the dialog once on a right-click on the pencil itself', () => {
+    show([account('a1', 'Everyday', 0)]);
+    expect(fireEvent.contextMenu(pen('Everyday'))).toBe(false);
+    expect(edited).toHaveBeenCalledTimes(1);
+    expect(edited).toHaveBeenCalledWith('a1');
   });
 });

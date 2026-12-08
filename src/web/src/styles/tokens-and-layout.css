@@ -60,7 +60,9 @@ small { color: var(--muted); font-size: 12.5px; }
 .shell { display: grid; gap: 16px; padding: 0 20px 40px; align-items: start; }
 .shell.three { grid-template-columns: 230px minmax(0, 1fr) 320px; }
 .shell.two { grid-template-columns: minmax(0, 1fr) 320px; }
-.shell.side { grid-template-columns: 264px minmax(0, 1fr); }
+/* The accounts panel's width is the one JS works out (usePanelWidth: the person's width limited by what the window leaves); the stylesheet
+   only reads it. */
+.shell.side { grid-template-columns: var(--panel-w, 264px) minmax(0, 1fr); }
 .pane { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
 .pane.pad { padding: 16px; }
 
@@ -89,7 +91,9 @@ tr.child td:first-child { padding-left: 40px; }
 .pill.ok { background: var(--now-bg); color: var(--ok); } .pill.short { background: var(--short-bg); color: var(--short); }
 .pill.over { background: var(--over-bg); color: var(--over); } .pill.none { color: var(--muted); }
 /* A category that holds nothing, with nothing wrong: grey, because $0.00 is neither good nor bad news (owner, 3 December 2026). */
-.pill.zero { background: #e3e9e7; color: #4a5a60; }
+/* Nothing held and nothing wrong (owner, 8 December 2026): clearly quieter than the coloured pills: no fill, a faint outline,
+   muted words (--muted on white is 5.5:1, AA) and a regular weight. */
+.pill.zero { background: none; box-shadow: inset 0 0 0 1px var(--line); color: var(--muted); font-weight: 400; }
 .tag { font-size: 12px; padding: 1px 7px; border-radius: 4px; background: var(--mode-bg); color: var(--mode); font-weight: 600; white-space: nowrap; }
 .tag.now { background: var(--now-bg); color: var(--now); } .tag.plan { background: var(--plan-bg); color: var(--plan); }
 
@@ -340,12 +344,9 @@ kbd { font: 600 12px var(--body); border: 1px solid var(--line); border-bottom-w
 #toast.show { opacity: 1; transform: translate(-50%, 0); }
 @media (prefers-reduced-motion: reduce) { #toast { transition: none; } }
 
-@media (max-width: 1100px) {
-  .shell.three { grid-template-columns: minmax(0, 1fr) 300px; } .shell.three > .accounts { display: none; }
-}
 @media (max-width: 760px) {
   .shell.three, .shell.two, .shell.side { grid-template-columns: minmax(0, 1fr); }
-  .shell.three > .accounts { display: block; order: 3; }
+  .shell.three > .accounts { order: 3; }
   .controls { margin-left: 0; } .fake { display: none; }
   .unalloc b { font-size: 36px; }
   .hide-s { display: none; }
@@ -370,7 +371,7 @@ kbd { font: 600 12px var(--body); border: 1px solid var(--line); border-bottom-w
 .reg .scroll { overflow: auto; }
 
 /* Budget page: side panel from the top, headline figures beside it. */
-.inner { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr) 320px; align-items: start; min-width: 0; }
+.inner { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr) var(--detail-w, 320px); align-items: start; min-width: 0; position: relative; }
 .col > .headline { padding: 0; }
 .col > .modebar { margin: 0; }
 .col > .coming { padding: 0; }
@@ -378,14 +379,9 @@ kbd { font: 600 12px var(--body); border: 1px solid var(--line); border-bottom-w
   body.app .col > .inner { flex: 1 1 0; min-height: 0; grid-template-rows: minmax(0, 1fr); }
   body.app .inner > * { min-height: 0; max-height: 100%; overflow: auto; }
 }
-@media (max-width: 1100px) {
-  .shell.budget { grid-template-columns: minmax(0, 1fr); }
-  .shell.budget > .accounts { display: none; }
-}
 @media (max-width: 760px) {
   .inner { grid-template-columns: minmax(0, 1fr); }
   .shell.side.top > .accounts { order: 3; }
-  .shell.budget > .accounts { display: block; }
 }
 
 /* Column headings stay above scrolling cells. */
@@ -395,16 +391,17 @@ th { z-index: 3; }
 .acct-list { padding: 12px 8px; }
 .grp { display: flex; justify-content: space-between; align-items: center; width: 100%; border: 0; background: none; padding: 9px 8px 4px; font-size: 12.5px; color: var(--muted); font-weight: 600; }
 .grp b { font-weight: 600; color: var(--ink); } .grp b.neg { color: var(--over); }
-.acct-list .acct { position: relative; display: flex; align-items: center; gap: 4px; padding: 5px 8px 5px 20px; border-radius: 6px; font-size: 14px; }
+.acct-list .acct { position: relative; display: flex; align-items: center; gap: 4px; padding: 7px 8px 7px 20px; border-radius: 6px; font-size: 14px; }
 .acct-list .acct a { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-decoration: none; }
 .acct-list .acct:hover, .acct-list .acct.on { background: var(--paper); }
 .acct-list .acct b { font-weight: 500; white-space: nowrap; }
-.pen { border: 0; background: none; padding: 2px; color: var(--muted); opacity: 0; border-radius: 4px; display: inline-flex; }
-.acct:hover .pen, .pen:focus-visible { opacity: 1; } .pen:hover { color: var(--ink); background: #fff; }
 .att { display: inline-block; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--now); vertical-align: middle; }
 /* The dot is teal (the Now colour) and sits inside the account's link, before the name, so the link still fills the
    row's flexible part. The name is its own box so a long one keeps its ellipsis. */
 .grp .att { margin-left: 6px; }
+/* Side panel group headings read in capitals through CSS alone (owner, 8 December 2026), so the stored words, what a screen reader says
+   and what tests read stay as they are; a collapsed group's heading too. The balance keeps its figures. */
+.acct-list .grp > span { text-transform: uppercase; letter-spacing: .06em; font-size: 12px; }
 .acct-list .acct a { display: flex; align-items: center; gap: 6px; }
 .acct-list .acct .nm { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* A row's dot sits in the row's left gutter, placed against the row and not the link, so every account name stays
@@ -413,7 +410,6 @@ th { z-index: 3; }
 .addacct { width: calc(100% - 16px); margin: 12px 8px 2px; padding: 6px 10px; }
 /* The running version, the side panel's last line: small and quiet. */
 .acct-list .version { margin: 14px 8px 0; font-size: 12px; color: var(--muted); }
-@media (any-hover: none) { .pen { opacity: 1; } }
 
 /* Floating window for adding and editing an account */
 .veil { position: fixed; inset: 0; background: rgba(20, 38, 45, .38); display: grid; place-items: center; z-index: 50; padding: 16px; }
@@ -612,13 +608,13 @@ details.more[open] { display: grid; gap: 10px; }
 
 /* The budget menu (SPEC 4.10): the current budget's name at the top of the side panel, opening a menu of this budget's
    settings and pay, the other budgets, and New budget. Where the side panel is not beside the page, the same menu sits
-   at the top of the page content (.budgetbar): on a phone, and on the budget page whenever its side panel is hidden. */
+   at the top of the page content (.budgetbar), on a phone only: above phone width the panel is always beside the page. */
 .budgetpick { position: relative; margin: 0 0 8px; padding: 0 0 10px; border-bottom: 1px solid var(--line); }
 .budgetname { display: flex; width: 100%; justify-content: space-between; align-items: center; gap: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--ink); font: 700 16px var(--display); text-align: left; }
 .budgetname span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .budgetname span[aria-hidden] { color: var(--muted); font-size: 13px; }
 .budgetname:hover, .budgetname[aria-expanded="true"] { border-color: var(--ink); }
-.budgetmenu { position: absolute; top: calc(100% - 6px); left: 0; right: 0; z-index: 30; display: grid; gap: 4px; padding: 6px; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(16, 37, 34, .18); }
+.budgetmenu { position: absolute; top: calc(100% - 6px); left: 0; right: 0; z-index: 30; display: grid; gap: 4px; padding: 6px; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(16, 37, 34, .18); max-height: max(160px, calc(100vh - 160px)); overflow-y: auto; }
 .budgetmenu h3 { font: 600 12px var(--body); color: var(--muted); text-transform: uppercase; letter-spacing: .05em; padding: 6px 10px 2px; }
 .budgetmenu a { display: block; padding: 7px 10px; border-radius: 6px; text-decoration: none; font-size: 14.5px; overflow-wrap: anywhere; }
 .budgetmenu a:hover { background: var(--paper); }
@@ -627,12 +623,28 @@ details.more[open] { display: grid; gap: 10px; }
 .budgetbar { display: none; }
 .budgetbar .budgetpick { max-width: 360px; margin: 0; padding: 0; border-bottom: 0; }
 body.app main.shell > .budgetbar { overflow: visible; max-height: none; position: relative; z-index: 5; }
-@media (max-width: 1100px) { .shell.budget > .budgetbar { display: block; } }
-/* In the fixed frame the bar is the budget page's first row, so the page keeps the rest of the height and scrolls inside it. */
-@media (min-width: 761px) and (max-width: 1100px) { body.app main.shell.budget { grid-template-rows: auto minmax(0, 1fr); } }
-/* In the side panel the open menu takes its place in the panel, pushing the accounts down, so a short panel (few or no
-   accounts) never clips it. Closed, the panel looks as it did. */
-.accounts .budgetmenu { position: static; margin-top: 6px; box-shadow: none; }
+/* In the side panel the open menu floats over the accounts, under the budget name and the panel's width, with the same
+   shadow as the page-top one. In the fixed frame the pane would clip it (every child of the frame scrolls), so there the
+   pane stops scrolling and its list scrolls instead (.acct-scroll, below the budget name): the menu belongs to the pane,
+   which clips nothing. */
+@media (min-width: 761px) {
+  body.app main.shell > .accounts { display: flex; flex-direction: column; overflow: visible; }
+  body.app .accounts > .acct-list { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+  body.app .accounts .acct-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; }
+}
+/* The accounts panel's width is the person's (owner, 8 December 2026): the handle on its right edge sets --panel-w, 200 to 420 px (the budget page's category panel has one on its left edge: --detail-w, 260 to 520 px),
+   kept per browser. The panel never hides above phone width. The handle sits in the gap beside the panel, above phone width only. */
+.shell.side > .accounts { position: relative; }
+.panelgrip { display: none; }
+@media (min-width: 761px) {
+  .panelgrip { display: block; position: absolute; top: 0; right: -12px; bottom: 0; width: 12px; cursor: col-resize; touch-action: none; user-select: none; z-index: 2; }
+  .panelgrip::after { content: ''; position: absolute; top: 6px; bottom: 6px; left: 5px; width: 2px; border-radius: 1px; }
+  .panelgrip:hover::after, .panelgrip:focus-visible::after { background: var(--muted); }
+  .panelgrip[aria-disabled="true"] { cursor: default; }
+  .panelgrip[aria-disabled="true"]:hover::after { background: none; }
+  /* The category panel's handle (owner, 8 December 2026) sits in the grid's gap, on the panel's left edge. */
+  .panelgrip.detailgrip { right: var(--detail-w, 320px); }
+}
 @media (max-width: 760px) {
   .budgetbar { display: block; }
   .shell.side.top > .accounts .budgetpick { display: none; }
@@ -761,14 +773,19 @@ details.igroup ul { margin: 0; padding: 8px 12px 10px 30px; display: grid; gap: 
    when there is no room: each box is the register's list box at a fixed width,
    tinted with its own clear button while it filters. The selection bar stays one line too; the reconciled note gives way first. */
 .acct-list .acct.all { padding-left: 20px; margin-bottom: 4px; font-weight: 600; }
-.acct-list .acct.all + .grp { border-top: 1px solid var(--line); padding-top: 10px; }
-/* The edit pencil sits in the row's left gutter, before the name, so the pencils line up and the name runs to the
-   balance (owner, 3 December 2026). Where anything can point (a mouse or trackpad, a touch laptop included) it shows
-   while the row is pointed at, in the dot's place; on a touch-only screen, where it is always shown, the gutter widens to hold the pencil and then the dot. */
-.acct-list .acct .pen { position: absolute; left: 1px; top: 50%; transform: translateY(-50%); }
-.acct-list .acct .pen:focus-visible { background: #fff; }
-@media (any-hover: hover) { .acct-list .acct:hover .att { visibility: hidden; } }
-@media (any-hover: none) { .acct-list .acct, .acct-list .acct.all { padding-left: 36px; } .acct-list .acct .pen { left: 2px; } .acct-list .acct .att { left: 24px; } }
+.acct-list .acct.all + .grp { border-top: 1px solid var(--line); padding-top: 12px; }
+/* Editing an account (owner, 8 December 2026): a right-click, a long press or the Menu key on an account opens its dialog, and an
+   edit pencil stands in the dot's place while the row is pointed at or its link has keyboard focus. The pencil is out of the flow, so the row's
+   height and alignment never change; it shows only where hovering is possible, so a touch screen never gets it stuck. On a touch
+   screen a long press keeps the browser's own text selection and callout menu out of the way. */
+.pen { border: 0; background: none; padding: 2px; color: var(--muted); border-radius: 4px; display: inline-flex; }
+.acct-list .acct .pen { position: absolute; left: 1px; top: 50%; transform: translateY(-50%); visibility: hidden; }
+@media (hover: hover) {
+  .acct-list .acct:hover .pen, .acct-list .acct a:focus-visible ~ .pen { visibility: visible; }
+  .acct-list .acct:hover .att, .acct-list .acct a:focus-visible .att { visibility: hidden; }
+  .acct-list .acct .pen:hover { color: var(--ink); background: #fff; }
+}
+@media (pointer: coarse) { .acct-list .acct a { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; } }
 .fbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0; }
 .fbar .fbox { position: relative; flex: none; display: block; }
 .fbar .fbox input { display: block; width: 100%; height: 32px; padding: 0 9px; border: 1px solid var(--line); border-radius: 8px; background: #fff; font-size: 13.5px; text-overflow: ellipsis; }

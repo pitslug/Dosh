@@ -74,8 +74,8 @@ describe('the register\'s to-do banner and filter', () => {
     const todo = await todoBanner();
     expect(todo.textContent).toContain('1 to approve');
     expect(todo.textContent).not.toContain('to categorise');
-    expect(await screen.findByRole('link', { name: 'Home loan', description: '1 transaction to approve or categorise' })).toBeTruthy();
-    expect(await screen.findByRole('link', { name: 'Bills account', description: '1 transaction to approve or categorise' })).toBeTruthy();
+    expect(await screen.findByRole('link', { name: 'Home loan', description: '1 transaction to approve or categorise Right-click, long-press or press Shift+F10 to edit the account' })).toBeTruthy();
+    expect(await screen.findByRole('link', { name: 'Bills account', description: '1 transaction to approve or categorise Right-click, long-press or press Shift+F10 to edit the account' })).toBeTruthy();
   });
 
   it('count the transfer once on the loan side when its loan leg is not waiting', async () => {
@@ -84,7 +84,8 @@ describe('the register\'s to-do banner and filter', () => {
 
     expect(await screen.findByRole('combobox', { name: /^Category for Payment from Bills account/ })).toBeTruthy();
     expect(document.querySelector('.todo')?.textContent ?? '').not.toContain('to categorise');
-    expect(screen.getByRole('link', { name: 'Home loan' }).getAttribute('aria-describedby')).toBeNull();
+    // Nothing waits: the link's only description is how to reach its menu.
+    expect(screen.getByRole('link', { name: 'Home loan', description: 'Right-click, long-press or press Shift+F10 to edit the account' })).toBeTruthy();
   });
 });
 

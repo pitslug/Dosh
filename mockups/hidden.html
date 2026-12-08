@@ -113,7 +113,7 @@ function tableHtml() {
 function detailHtml() {
   const it = find(state.sel); if (!it) return '';
   const f = sumOf(rowLeaves(it));
-  return `<aside class="pane pad detail"><h2>${esc(it.name)}</h2><p class="sub">${it.children ? it.children.length + ' line items' : cadence(it)}</p>
+  return `<aside class="pane pad detail" id="category-panel"><h2>${esc(it.name)}</h2><p class="sub">${it.children ? it.children.length + ' line items' : cadence(it)}</p>
     ${hiddenHere(it) ? `<p class="why">Hidden. Show it again from Hidden, under the table.</p>` : ''}
     <dl><dt>${LABELS.allocated} in December</dt><dd>${fmt(f.allocated)}</dd><dt>${LABELS.needed} in December</dt><dd>${fmt(f.need)}</dd>
       <dt>${LABELS.available} now</dt><dd class="${f.available < 0 ? 'neg' : ''}">${fmt(f.available)}</dd>
@@ -353,8 +353,8 @@ function stateBar() {
 /* ---------- wiring ---------- */
 function render() {
   const sc = $('.inner > section'), pos = sc ? sc.scrollTop : 0;
-  $('#app').innerHTML = stateBar() + navHtml('Budget') + `<main class="shell side top budget"><aside class="pane accounts">${accountsHtml()}</aside>${budgetBarHtml()}<div class="col">${headline()}
-    <p class="modebar"><b>Now: actual figures.</b> December 2026.</p><div class="inner">${tableHtml()}${detailHtml()}</div></div></main>`;
+  $('#app').innerHTML = stateBar() + navHtml('Budget') + `<main class="shell side top budget"><aside class="pane accounts" id="accounts-panel">${accountsHtml()}</aside>${budgetBarHtml()}<div class="col">${headline()}
+    <p class="modebar"><b>Now: actual figures.</b> December 2026.</p><div class="inner">${tableHtml()}${detailHtml()}${detailGripHtml()}</div></div></main>`;
   if ($('.inner > section')) $('.inner > section').scrollTop = pos;
   if (panel) { $('#app').insertAdjacentHTML('beforeend', panelHtml()); placePanel(); }
   if (gpanel) { $('#app').insertAdjacentHTML('beforeend', gpanelHtml()); placeGroupPanel(); }

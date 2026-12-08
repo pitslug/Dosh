@@ -17,6 +17,8 @@ export function ColumnGrip({ id, columns, layoutKey }: {
   const col = RESIZABLE.find((c) => c.id === id);
   const ref = useRef<HTMLSpanElement>(null);
   const drag = useRef<{ x: number; w: number } | null>(null);
+  /** A key changed the width and it is not yet stored: written once, when the key comes up (or the focus leaves). */
+  const unsaved = useRef(false);
   const [measured, setMeasured] = useState<number | null>(null);
   /** The cell's width on screen now, or null where there is no layout (tests). */
   const onScreen = useCallback(() => {
@@ -48,7 +50,13 @@ export function ColumnGrip({ id, columns, layoutKey }: {
     const step = keyStep(e.key, e.shiftKey);
     if (step === null) return;
     e.preventDefault();
-    columns.set(id, step === 'floor' ? floor : start() + step, true);
+    columns.set(id, step === 'floor' ? floor : start() + step, false);
+    unsaved.current = true;
+  }
+  function settle() {
+    if (!unsaved.current) return;
+    unsaved.current = false;
+    columns.commit();
   }
   function onPointerDown(e: PointerEvent<HTMLSpanElement>) {
     if (e.button > 0) return;
@@ -71,7 +79,7 @@ export function ColumnGrip({ id, columns, layoutKey }: {
   return (
     <span ref={ref} className="colgrip" role="separator" aria-orientation="vertical" tabIndex={0} aria-label={`Resize ${col.label} column`}
       aria-valuenow={now} aria-valuemin={col.floor} aria-valuemax={COLUMN_MAX}
-      onKeyDown={onKeyDown} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerEnd} onPointerCancel={onPointerEnd} onLostPointerCapture={onPointerEnd}
+      onKeyDown={onKeyDown} onKeyUp={settle} onBlur={settle} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerEnd} onPointerCancel={onPointerEnd} onLostPointerCapture={onPointerEnd}
       onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => { e.stopPropagation(); columns.reset(id); }} />
   );
 }

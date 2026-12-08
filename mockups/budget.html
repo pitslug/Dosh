@@ -368,7 +368,7 @@ function detail() {
   const perWeek = it.kind === 'weekly' && f.available > 0 ? `<dt>A week until pay (${WEEKS_TO_PAY} weeks)</dt><dd>${fmt(Math.floor(f.available / WEEKS_TO_PAY))}</dd>` : '';
   const txns = { groceries: [['Sat 5 Dec', 'Harvest Lane Grocer', 21840], ['Tue 8 Dec', 'Corner Fruit Shop', 3460], ['Wed 9 Dec', 'Harvest Lane Grocer', 17980]],
     eating: [['Fri 4 Dec', 'Saltbush Kitchen', 14200], ['Sun 6 Dec', 'Pier Fish and Chips', 5850], ['Wed 9 Dec', 'Laneway Dumplings', 16500]] }[it.id] || [];
-  return `<aside class="pane pad detail" aria-live="polite">
+  return `<aside class="pane pad detail" id="category-panel" aria-live="polite">
     <h2>${esc(it.name)}</h2>
     <p class="sub">${cadence(it)}${it.due ? '. ' + dueText(it) : ''}</p>
     <span class="pill ${st}" style="text-align:left">${STATUS_TEXT[st]}</span>
@@ -425,7 +425,7 @@ function viewA() {
     return `<tr class="group"><td>${groupTwist(g)}${esc(g.name)}</td>${tot}<td class="num">${fmt(t.available)}</td></tr>` + (groupShut(g.id) ? '' : shownOf(g.items).map(i => rowA(i)).join(''));
   }).join('');
   return `<div class="inner">
-    <section class="pane" style="overflow:auto"><table><thead><tr><th>Category</th>${head}</tr></thead><tbody>${body}</tbody></table>${emptyNote()}</section>${detail()}</div>`;
+    <section class="pane" style="overflow:auto"><table><thead><tr><th>Category</th>${head}</tr></thead><tbody>${body}</tbody></table>${emptyNote()}</section>${detail()}${detailGripHtml()}</div>`;
 }
 
 /* ---------- B: runway ----------
@@ -477,7 +477,7 @@ function viewB() {
        <span><i style="width:3px;background:var(--over)"></i>Funded-ahead line, ${day(edge)}</span>`
     : `<span><i style="background:var(--plan-bg)"></i>Every column is the same averaged amount. Switch to Now to see when money is really needed.</span>`;
   return `<div class="inner"><section class="pane runway"><table><thead><tr><th>Category</th><th class="num">${LABELS.available}</th>${head}</tr></thead>
-    <tbody>${payrow}${body}</tbody></table>${emptyNote()}<div class="legend">${legend}</div></section>${detail()}</div>`;
+    <tbody>${payrow}${body}</tbody></table>${emptyNote()}<div class="legend">${legend}</div></section>${detail()}${detailGripHtml()}</div>`;
 }
 
 /* ---------- C: board ---------- */
@@ -505,7 +505,7 @@ function viewC() {
   const groups = GROUPS.map(g => { const t = shownTotal(g.items);
     /* The heading is named by the group's name and total; the fold button has its own name. */
     return `<h2 aria-labelledby="bg-${g.id}-name bg-${g.id}-total"><span class="gname">${groupTwist(g)}<span id="bg-${g.id}-name">${esc(g.name)}</span></span><span id="bg-${g.id}-total">${fmt(t.available, true)} ${LABELS.available.toLowerCase()}</span></h2>${groupShut(g.id) ? '' : `<div class="tiles">${shownOf(g.items).map(tile).join('')}</div>`}`; }).join('');
-  return `${coming()}<div class="inner"><section class="board">${groups}${emptyNote()}</section>${detail()}</div>`;
+  return `${coming()}<div class="inner"><section class="board">${groups}${emptyNote()}</section>${detail()}${detailGripHtml()}</div>`;
 }
 
 /* ---------- The row menu (owner, 2 December 2026) ----------
@@ -670,7 +670,7 @@ function render() {
   document.body.classList.toggle('plan', state.mode === 'plan');
   const pos = ['.inner > section', '.inner > .detail'].map(q => $(q) ? [$(q).scrollTop, $(q).scrollLeft] : [0, 0]);
   render.busy = true;
-  $('#app').innerHTML = navHtml('Budget') + `<main class="shell side top budget"><aside class="pane accounts">${accountsHtml()}</aside>${budgetBarHtml()}<div class="col">${headline()}${modebar()}${{ a: viewA, b: viewB, c: viewC }[dir]()}</div></main>`;
+  $('#app').innerHTML = navHtml('Budget') + `<main class="shell side top budget"><aside class="pane accounts" id="accounts-panel">${accountsHtml()}</aside>${budgetBarHtml()}<div class="col">${headline()}${modebar()}${{ a: viewA, b: viewB, c: viewC }[dir]()}</div></main>`;
   render.busy = false;
   ['.inner > section', '.inner > .detail'].forEach((q, i) => { if ($(q)) { $(q).scrollTop = pos[i][0]; $(q).scrollLeft = pos[i][1]; } });
   const inp = $('input.alloc'); if (inp) { inp.focus(); inp.select(); }

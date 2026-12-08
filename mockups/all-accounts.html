@@ -701,7 +701,7 @@ function render() {
   const addRow = entry && !entry.at ? entryHtml(entry) : '';
   const n = all.length;
   $('#app').innerHTML = navHtml('Accounts') + `
-    <main class="shell side top"><aside class="pane accounts">${accountsHtml('all')}</aside>${budgetBarHtml()}
+    <main class="shell side top"><aside class="pane accounts" id="accounts-panel">${accountsHtml('all')}</aside>${budgetBarHtml()}
       <div class="col">
       <header class="acct-head">
         <div class="titlerow"><div><h1>All accounts</h1><small>Every open account, newest first. Filter, tick, and change many at once.</small></div></div>
