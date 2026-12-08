@@ -74,15 +74,15 @@ public sealed record TombstoneImage(Guid Id, Guid AccountId, string ImportId)
 
 /// <summary>Every stored column of a <see cref="BankMatch"/> except <c>BudgetId</c> (docs/SPEC.md 4.19): a match a register write made or removed.</summary>
 public sealed record BankMatchImage(Guid Id, Guid TransactionId, DateOnly TypedDate, TransactionState TypedState, bool TypedNeedsApproval,
-    DateOnly BankDate, long BankAmountCents, string BankPayeeName, string? BankMemo)
+    DateOnly BankDate, long BankAmountCents, string BankPayeeName, string? BankMemo, bool DateMoved = true)
 {
     public static BankMatchImage From(BankMatch m) =>
-        new(m.Id, m.TransactionId, m.TypedDate, m.TypedState, m.TypedNeedsApproval, m.BankDate, m.BankAmountCents, m.BankPayeeName, m.BankMemo);
+        new(m.Id, m.TransactionId, m.TypedDate, m.TypedState, m.TypedNeedsApproval, m.BankDate, m.BankAmountCents, m.BankPayeeName, m.BankMemo, m.DateMoved);
 
     public BankMatch ToMatch() => new()
     {
         Id = Id, TransactionId = TransactionId, TypedDate = TypedDate, TypedState = TypedState, TypedNeedsApproval = TypedNeedsApproval,
-        BankDate = BankDate, BankAmountCents = BankAmountCents, BankPayeeName = BankPayeeName, BankMemo = BankMemo,
+        BankDate = BankDate, BankAmountCents = BankAmountCents, BankPayeeName = BankPayeeName, BankMemo = BankMemo, DateMoved = DateMoved,
     };
 }
 

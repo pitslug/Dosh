@@ -316,7 +316,10 @@ public sealed class TransactionQueries(AppDbContext db)
                 .Select(a => new { a.Id, a.Name, a.Group, a.PaymentCategoryId, a.IsClosed })
                 .ToDictionaryAsync(a => a.Id, a => new AccountFacts(a.Name, a.Group, a.PaymentCategoryId, a.IsClosed));
             var payeeNames = await db.Set<Payee>().ToDictionaryAsync(p => p.Id, p => p.Name);
-            var matched = (await db.Set<BankFeed.BankMatch>().Select(m => m.TransactionId).ToListAsync()).ToHashSet();
+            // Only a row waiting for approval reads its match (proposedMatch, matchRole): only theirs are loaded.
+            var waiting = rows.Where(t => t.NeedsApproval && t.SplitParentId is null).Select(t => t.Id).ToList();
+            var matched = waiting.Count == 0 ? []
+                : (await db.Set<BankFeed.BankMatch>().Where(m => waiting.Contains(m.TransactionId)).Select(m => m.TransactionId).ToListAsync()).ToHashSet();
             return new Loaded(lines, accounts, payeeNames, matched);
         }
 

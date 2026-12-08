@@ -12,7 +12,7 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 namespace Budgeting.Api.Data.Migrations
 {
     [DbContext(typeof(AppDbContext))]
-    [Migration("20261208043543_BankMatches")]
+    [Migration("20261208053340_BankMatches")]
     partial class BankMatches
     {
         /// <inheritdoc />
@@ -606,6 +606,9 @@ namespace Budgeting.Api.Data.Migrations
 
                     b.Property<Guid>("BudgetId")
                         .HasColumnType("uuid");
+
+                    b.Property<bool>("DateMoved")
+                        .HasColumnType("boolean");
 
                     b.Property<Guid>("TransactionId")
                         .HasColumnType("uuid");

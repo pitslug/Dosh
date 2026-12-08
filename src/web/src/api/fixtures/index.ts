@@ -64,6 +64,8 @@ const BEYOND_LARGEST = 'That amount is beyond the largest amount the app can hol
 /** BankMatchWriter's words and codes (SPEC 4.19), copied exactly; `bankMatch.test.ts` reads the server's source to keep them so. */
 export const MERGE_CODE = 'merge_not_possible';
 export const UNMATCH_CODE = 'unmatch_not_possible';
+/** TransactionRules.OtherLegReconciled, copied exactly. */
+export const OTHER_LEG_RECONCILED = 'The other side of this transfer is reconciled. Unlock it before changing the transfer.';
 export const UNMATCH_TEXT = 'Only a matched row still waiting for approval can be unmatched.';
 /** IngestService's refusal of a bank-feed: import id on the ingest endpoint (SPEC 4.5), copied exactly. */
 export const INGEST_BANK_FEED_REFUSAL = 'import IDs starting bank-feed: are kept for the bank feed.';
@@ -76,6 +78,7 @@ export const MERGE_TEXT = {
   typedReconciled: 'The typed transaction is reconciled. Unlock it before merging.',
   accounts: 'The two transactions are on different accounts.',
   amounts: 'The two transactions have different amounts.',
+  bankLegImported: 'The bank transaction is now a transfer with a row from a bank feed or an import, so it cannot be merged. Change it back to an ordinary transaction first.',
 };
 /** The monthly buffer's refusal codes (SPEC 4.9). */
 const BUFFER_NOT_ALLOWED = 'buffer_not_allowed';
@@ -3333,14 +3336,18 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         if (typed.accountId !== bank.accountId) throw notPossible(MERGE_TEXT.accounts);
         if (typed.amountCents !== bank.amountCents) throw notPossible(MERGE_TEXT.amounts);
         const leg = typed.transferAccountId ? otherLeg(typed) : undefined;
+        // As BankMatching.KeepsDates and DateLocked: an other leg holding an import id moves no date; a reconciled one never moves.
+        const moves = !(leg && importIdOf(leg.id));
+        if (moves && leg?.state === 'reconciled' && typed.date !== bank.date) throw new ApiError(409, OTHER_LEG_RECONCILED);
         const bankLeg = bank.transferAccountId ? otherLeg(bank) : undefined;
-        if (bankLeg?.state === 'reconciled') throw new ApiError(409, 'The other side of this transfer is reconciled. Unlock it before changing the transfer.');
+        if (bankLeg && importIdOf(bankLeg.id)) throw new ApiError(409, MERGE_TEXT.bankLegImported);
+        if (bankLeg?.state === 'reconciled') throw new ApiError(409, OTHER_LEG_RECONCILED);
         const { undoStepId } = recordRegister(() => {
           // As BankMatching.Apply: the typed row keeps what was typed, takes the bank's import id and date, and waits.
           typed.match = { date: typed.date, state: typed.state, needsApproval: typed.needsApproval, bankDate: bank.date, amountCents: bank.amountCents,
-            payeeName: bank.payeeName ?? '', memo: bank.memo };
-          if (leg) leg.date = bank.date;
-          Object.assign(typed, { date: bank.date, state: 'uncleared', needsApproval: true });
+            payeeName: bank.payeeName ?? '', memo: bank.memo, dateMoved: moves };
+          if (leg && moves) leg.date = bank.date;
+          Object.assign(typed, { date: moves ? bank.date : typed.date, state: 'uncleared', needsApproval: true });
           // The bank row goes without a tombstone: its import id lives on in the typed row.
           txns = txns.filter((x) => x !== bank && x !== bankLeg);
           imported.set(bankKey, typed.id);
@@ -3353,9 +3360,13 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         const key = importIdOf(t.id);
         if (!m || !t.needsApproval || !key) throw new ApiError(409, UNMATCH_TEXT, null, UNMATCH_CODE);
         const leg = t.transferAccountId ? otherLeg(t) : undefined;
+        // As BankMatchWriter.UnmatchAsync: the typed date comes back only where the match moved it and the row still holds the
+        // bank's date; a reconciled other leg never moves.
+        const restoreDate = m.dateMoved && t.date === m.bankDate;
+        if (restoreDate && leg?.state === 'reconciled' && leg.date !== m.date) throw new ApiError(409, OTHER_LEG_RECONCILED);
         const { undoStepId } = recordRegister(() => {
-          if (leg) leg.date = m.date;
-          Object.assign(t, { date: m.date, state: m.state, needsApproval: m.needsApproval });
+          if (leg && restoreDate) leg.date = m.date;
+          Object.assign(t, { date: restoreDate ? m.date : t.date, state: m.state, needsApproval: m.needsApproval });
           delete t.match;
           // As IngestService.AddUnmatchedAsync, the fed path: a payee rule decides the payee, else one found, else a new provisional one.
           const rule = m.payeeName ? matchRule(m.payeeName) : undefined;

@@ -38,6 +38,12 @@ public sealed class BankMatch : IBudgetOwned
     public string BankPayeeName { get; set; } = "";
 
     public string? BankMemo { get; set; }
+
+    /// <summary>
+    /// Whether the match moved the typed row's date (and its other leg's) to the bank's. False when the other leg already held an
+    /// import id (a bank row or a match of its own), so nothing moved, and Unmatch moves nothing back.
+    /// </summary>
+    public bool DateMoved { get; set; }
 }
 
 public sealed class BankMatchConfiguration : IEntityTypeConfiguration<BankMatch>
@@ -91,9 +97,12 @@ public static class BankMatching
     /// nearest has a nearer partner of its own. The order the rows arrive in decides nothing. Answers the typed row each paired bank
     /// row's import id takes.
     /// </summary>
-    public static Dictionary<string, Transaction> Pair(IReadOnlyCollection<Transaction> typed, IReadOnlyCollection<BankSide> bank, Guid accountId)
+    /// <param name="dateLocked">A typed row that may pair only with a bank row on its own date (<see cref="DateLocked"/>).</param>
+    public static Dictionary<string, Transaction> Pair(IReadOnlyCollection<Transaction> typed, IReadOnlyCollection<BankSide> bank, Guid accountId,
+        Func<Transaction, bool>? dateLocked = null)
     {
         var open = typed.Where(t => t.AccountId == accountId && IsTyped(t)).ToList();
+        bool Fits(Transaction t, BankSide b) => BankMatching.Fits(t, b) && (dateLocked?.Invoke(t) != true || t.Date == b.Date);
         var bankRows = bank.DistinctBy(b => b.ImportId).Select(b => new BankBox(b)).ToList();
         var pairs = new Dictionary<string, Transaction>(StringComparer.Ordinal);
         foreach (var b in bankRows)
@@ -149,6 +158,7 @@ public static class BankMatching
     public static BankMatch Apply(AppDbContext db, Transaction typed, Transaction? otherLeg, IEnumerable<Transaction> lines,
         string importId, DateOnly bankDate, long bankAmountCents, string bankPayeeName, string? bankMemo)
     {
+        var moves = !KeepsDates(otherLeg);
         var record = new BankMatch
         {
             TransactionId = typed.Id,
@@ -159,16 +169,29 @@ public static class BankMatching
             BankAmountCents = bankAmountCents,
             BankPayeeName = bankPayeeName,
             BankMemo = bankMemo,
+            DateMoved = moves,
         };
         db.Add(record);
         typed.ImportId = importId;
         foreach (var t in lines.Prepend(typed))
         {
-            t.Date = bankDate;
+            if (moves) t.Date = bankDate;
             t.State = TransactionState.Uncleared;
             t.NeedsApproval = true;
         }
-        if (otherLeg is not null) otherLeg.Date = bankDate;
+        if (moves && otherLeg is not null) otherLeg.Date = bankDate;
         return record;
     }
+
+    /// <summary>
+    /// A match changes no date when the typed leg's other leg already holds an import id (a bank row, or a match of its own): the
+    /// other account's bank has dated it, and both legs keep one date (owner, 8 December 2026).
+    /// </summary>
+    public static bool KeepsDates(Transaction? otherLeg) => otherLeg?.ImportId is not null;
+
+    /// <summary>
+    /// A typed leg whose reconciled other leg a match would move: it may take only a bank row on its own date, which moves nothing
+    /// (a reconciled row's date never changes).
+    /// </summary>
+    public static bool DateLocked(Transaction? otherLeg) => otherLeg is { State: TransactionState.Reconciled } && !KeepsDates(otherLeg);
 }

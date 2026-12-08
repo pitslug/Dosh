@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createFixtureApi, FIXTURE_SECOND_BUDGET_ID, INGEST_BANK_FEED_REFUSAL, MERGE_CODE, MERGE_TEXT, UNMATCH_CODE, UNMATCH_TEXT } from '.';
+import { createFixtureApi, FIXTURE_SECOND_BUDGET_ID, INGEST_BANK_FEED_REFUSAL, OTHER_LEG_RECONCILED, MERGE_CODE, MERGE_TEXT, UNMATCH_CODE, UNMATCH_TEXT } from '.';
 
 // Matching bank rows with typed ones (SPEC 4.19) in the invented server: the trial budget's Spending account holds a proposed
 // match (Kingfisher Craft Supplies) and a pair Merge joins (Paperbark Bakery, typed, and the bank's PAPERBARK BAKERY 7).
@@ -24,6 +24,7 @@ describe('fixture bank matches', () => {
   it('copies every word and code from the server’s own source, as one whole string literal there', async () => {
     const source = await serverSource();
     for (const words of [...Object.values(MERGE_TEXT), UNMATCH_TEXT]) expect(source, words).toContain(`"${words}"`);
+    expect(await serverSource('Transactions/TransactionRules.cs')).toContain(`"${OTHER_LEG_RECONCILED}"`);
     for (const code of [MERGE_CODE, UNMATCH_CODE]) expect(source, code).toContain(`"${code}"`);
   });
 
@@ -79,6 +80,37 @@ describe('fixture bank matches', () => {
     await api.undoStep(answer.undoStepId ?? '');
     expect(await named(api, 'PAPERBARK BAKERY 7')).toMatchObject({ id: bank.id, matchRole: 'bank' });
     expect(await named(api, 'Paperbark Bakery')).toMatchObject({ proposedMatch: false, date: '2026-12-05', state: 'cleared' });
+  });
+
+  it('refuses a merge or an unmatch that would move a reconciled other leg’s date', async () => {
+    const api = trial();
+    const bank = await named(api, 'PAPERBARK BAKERY 7');
+    // A payment to the store card typed long before, its card side then cleared and reconciled.
+    const typed = await api.createTransaction({ accountId: 'tr-spending', date: '2026-11-20', amountCents: -1850, transferAccountId: 'tr-card', cleared: true });
+    const card = (await api.getRegister('tr-card', {})).transactions.find((t) => t.amountCents === 1850);
+    if (!card) throw new Error('no card side');
+    await api.updateTransaction(card.id, { state: 'cleared' });
+    const cleared = (await api.listAccounts()).find((a) => a.id === 'tr-card')?.clearedBalanceCents ?? 0;
+    await api.reconcileAccount('tr-card', { bankBalanceCents: cleared, addBalancingTransaction: false });
+    await expect(api.mergeTransactions({ bankId: bank.id, typedId: typed.id })).rejects.toMatchObject({ status: 409, message: OTHER_LEG_RECONCILED });
+
+    // Kingfisher's match, made a transfer's leg by hand for the test, its other side reconciled: Unmatch refuses too.
+    const fresh = trial();
+    const k = await named(fresh, 'Kingfisher Craft Supplies');
+    await fresh.updateTransaction(k.id, { transferAccountId: 'tr-card', categoryId: null });
+    const side = (await fresh.getRegister('tr-card', {})).transactions.find((t) => t.amountCents === 1890);
+    if (!side) throw new Error('no card side');
+    await fresh.updateTransaction(side.id, { state: 'cleared' });
+    const balance = (await fresh.listAccounts()).find((a) => a.id === 'tr-card')?.clearedBalanceCents ?? 0;
+    await fresh.reconcileAccount('tr-card', { bankBalanceCents: balance, addBalancingTransaction: false });
+    await expect(fresh.unmatchTransaction(k.id)).rejects.toMatchObject({ status: 409, message: OTHER_LEG_RECONCILED });
+  });
+
+  it('unmatch keeps a date the person changed after the match', async () => {
+    const api = trial();
+    const k = await named(api, 'Kingfisher Craft Supplies');
+    await api.updateTransaction(k.id, { date: '2026-12-09' });
+    expect(await api.unmatchTransaction(k.id)).toMatchObject({ date: '2026-12-09', needsApproval: false, proposedMatch: false });
   });
 
   it('refuses a pair that does not qualify with the server’s words, the first rule broken', async () => {

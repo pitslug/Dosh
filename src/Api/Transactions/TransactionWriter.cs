@@ -21,7 +21,7 @@ namespace Budgeting.Api.Transactions;
 /// <see cref="MovePayeeAsync"/>, which a payee merge saves with the rest of the merge.
 /// </summary>
 public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, UndoJournal journal, TransactionQueries queries,
-    BudgetService budget, CategoryChangeAllocations follow)
+    BudgetService budget, CategoryChangeAllocations follow, TimeProvider time)
 {
     /// <summary>What a transaction should look like once the request is applied, before it is checked.</summary>
     private sealed class Draft
@@ -363,7 +363,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
             rule = new PayeeRule
             {
                 Kind = PayeeRuleKind.Equals, Text = from.Name, NormalisedText = key, PayeeId = to.Id,
-                CreatedAt = Timestamps.ToMicroseconds(DateTimeOffset.UtcNow),
+                CreatedAt = Timestamps.ToMicroseconds(time.GetUtcNow()),
             };
             db.Add(rule);
         }

@@ -604,6 +604,9 @@ namespace Budgeting.Api.Data.Migrations
                     b.Property<Guid>("BudgetId")
                         .HasColumnType("uuid");
 
+                    b.Property<bool>("DateMoved")
+                        .HasColumnType("boolean");
+
                     b.Property<Guid>("TransactionId")
                         .HasColumnType("uuid");
 

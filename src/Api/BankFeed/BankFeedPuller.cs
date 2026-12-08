@@ -297,7 +297,7 @@ public sealed class BankFeedPuller(AppDbContext db, CurrentBudget current, IServ
         SetLinkState(link, BankLinkState.Working);
         if (!await SaveLinkAsync(linkDb, link, ct)) return await FailedAsync(linkId, now, ct);
         pulled[link.Id] = counts;
-        AppEvents.BankFeedLinkPulled(_logger, link.Id, counts.Created, counts.AlreadyIn, counts.PreviouslyDeleted, counts.Pending, counts.BeforeStart,
+        AppEvents.BankFeedLinkPulled(_logger, link.Id, counts.Created, counts.Matched, counts.AlreadyIn, counts.PreviouslyDeleted, counts.Pending, counts.BeforeStart,
             counts.NoDate, counts.BadAmount, counts.NotAud, counts.NoId);
         return OpenfeedOutcome.Ok;
     }

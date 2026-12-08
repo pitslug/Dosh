@@ -19,7 +19,7 @@ public sealed record MergeInput(Guid? BankId, Guid? TypedId);
 /// tombstone: its import id lives on in the typed row. Unmatch puts the typed row back as it was and adds the bank row again
 /// through the fed path (<see cref="IngestService.AddUnmatchedAsync"/>).
 /// </summary>
-public sealed class BankMatchWriter(AppDbContext db, IngestService ingest, UndoJournal journal)
+public sealed class BankMatchWriter(AppDbContext db, IngestService ingest, UndoJournal journal, TimeProvider time)
 {
     public const string MergeCode = "merge_not_possible";
     public const string UnmatchCode = "unmatch_not_possible";
@@ -34,6 +34,7 @@ public sealed class BankMatchWriter(AppDbContext db, IngestService ingest, UndoJ
     public const string TypedReconciledText = "The typed transaction is reconciled. Unlock it before merging.";
     public const string AccountsText = "The two transactions are on different accounts.";
     public const string AmountsText = "The two transactions have different amounts.";
+    public const string BankLegImportedText = "The bank transaction is now a transfer with a row from a bank feed or an import, so it cannot be merged. Change it back to an ordinary transaction first.";
 
     private static ApiProblem NotPossible(string words) => ApiProblem.BadInput(words, MergeCode);
 
@@ -56,12 +57,17 @@ public sealed class BankMatchWriter(AppDbContext db, IngestService ingest, UndoJ
         if (typed.AmountCents != bank.AmountCents) throw NotPossible(AmountsText);
 
         var (leg, lone) = await LegsAsync(typed);
+        // A reconciled other leg's date never changes.
+        if (BankMatching.DateLocked(leg) && typed.Date != bank.Date) throw ApiProblem.Conflict(TransactionRules.OtherLegReconciled);
         var lines = await LinesAsync(typed.Id);
         await RequireShapeAsync(typed, leg, lone, lines, TransactionState.Uncleared);
 
         // The bank row goes whole, as a person's delete would take it (its lines, and the other leg if it was made a transfer
-        // while waiting), but without a tombstone: its import id lives on in the typed row.
+        // while waiting), but without a tombstone: its import id lives on in the typed row. An other leg holding an import id of
+        // its own (a bank row, an imported row, a match) is never removed this way.
         var (bankLeg, _) = await LegsAsync(bank);
+        if (bankLeg is not null && (bankLeg.ImportId is not null || await db.Set<BankMatch>().AnyAsync(m => m.TransactionId == bankLeg.Id)))
+            throw ApiProblem.Conflict(BankLegImportedText);
         if (bankLeg is not null) TransactionRules.RequireNotReconciled(bankLeg, TransactionRules.OtherLegReconciled);
         var payeeName = bank.PayeeId is Guid payeeId ? (await db.Set<Payee>().FindAsync(payeeId))?.Name ?? "" : "";
         foreach (var gone in (await LinesAsync(bank.Id)).Append(bank).Concat(bankLeg is null ? [] : [bankLeg])) db.Remove(gone);
@@ -85,19 +91,24 @@ public sealed class BankMatchWriter(AppDbContext db, IngestService ingest, UndoJ
         var lines = await LinesAsync(row.Id);
         await RequireShapeAsync(row, leg, lone, lines, match.TypedState);
 
+        // The typed date comes back only where the match moved it and the row still holds the bank's date: a date the person
+        // changed since is theirs. Both legs keep one date, so the other leg follows the row.
+        var restoreDate = match.DateMoved && row.Date == match.BankDate;
+        if (restoreDate && leg is { State: TransactionState.Reconciled } && leg.Date != match.TypedDate)
+            throw ApiProblem.Conflict(TransactionRules.OtherLegReconciled);
         var importId = row.ImportId!;
         row.ImportId = null;
         foreach (var t in lines.Prepend(row))
         {
-            t.Date = match.TypedDate;
+            if (restoreDate) t.Date = match.TypedDate;
             t.State = match.TypedState;
             t.NeedsApproval = match.TypedNeedsApproval;
         }
-        if (leg is not null) leg.Date = match.TypedDate;
+        if (restoreDate && leg is not null) leg.Date = match.TypedDate;
         db.Remove(match);
 
         await ingest.AddUnmatchedAsync(account, new FeedRow(importId, match.BankDate, match.BankAmountCents, match.BankPayeeName, match.BankMemo),
-            Timestamps.ToMicroseconds(DateTimeOffset.UtcNow), ct);
+            Timestamps.ToMicroseconds(time.GetUtcNow()), ct);
         await SaveRecordedAsync();
         return row.Id;
     }

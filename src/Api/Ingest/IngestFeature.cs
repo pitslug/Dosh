@@ -241,7 +241,9 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
             var fitting = candidates.Where(t => Fits(t, lines, sharing, accounts, categories)).ToList();
             var arriving = rows.Where(r => !stored.Contains(r.ImportId) && !deleted.Contains(r.ImportId))
                 .Select(r => new BankMatching.BankSide(r.ImportId, r.Date, r.AmountCents)).ToList();
-            typed = new FedCandidates(BankMatching.Pair(fitting, arriving, accountId), lines, sharing);
+            // A leg whose reconciled other leg would move takes only a bank row on its own date.
+            var locked = fitting.Where(t => BankMatching.DateLocked(LegOf(t, sharing).Leg)).ToHashSet();
+            typed = new FedCandidates(BankMatching.Pair(fitting, arriving, accountId, locked.Contains), lines, sharing);
         }
         return new FedLookups(accountId, stored.ToHashSet(StringComparer.Ordinal), deleted.ToHashSet(StringComparer.Ordinal), found, withItems, ruled) { Typed = typed };
     }

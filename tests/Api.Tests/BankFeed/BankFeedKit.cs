@@ -441,6 +441,7 @@ internal sealed class QueryCounter : DbCommandInterceptor
     {
         Interlocked.Exchange(ref _count, 0);
         Interlocked.Exchange(ref _reads, 0);
+        _texts.Clear();
         On = true;
     }
 
@@ -449,9 +450,16 @@ internal sealed class QueryCounter : DbCommandInterceptor
         if (On) Interlocked.Increment(ref _count);
     }
 
+    private readonly System.Collections.Concurrent.ConcurrentQueue<string> _texts = new();
+
+    /// <summary>The text of every read since <see cref="Start"/>, for a test of what a read asks for.</summary>
+    public IReadOnlyList<string> Texts => _texts.ToList();
+
     private void NoteRead(DbCommand command)
     {
-        if (On && command.CommandText.TrimStart().StartsWith("SELECT", StringComparison.OrdinalIgnoreCase)) Interlocked.Increment(ref _reads);
+        if (!On || !command.CommandText.TrimStart().StartsWith("SELECT", StringComparison.OrdinalIgnoreCase)) return;
+        Interlocked.Increment(ref _reads);
+        _texts.Enqueue(command.CommandText);
     }
 
     public override InterceptionResult<DbDataReader> ReaderExecuting(DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result)

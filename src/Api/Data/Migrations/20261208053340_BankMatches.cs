@@ -24,7 +24,8 @@ namespace Budgeting.Api.Data.Migrations
                     BankDate = table.Column<DateOnly>(type: "date", nullable: false),
                     BankAmountCents = table.Column<long>(type: "bigint", nullable: false),
                     BankPayeeName = table.Column<string>(type: "character varying(200)", maxLength: 200, nullable: false),
-                    BankMemo = table.Column<string>(type: "character varying(1000)", maxLength: 1000, nullable: true)
+                    BankMemo = table.Column<string>(type: "character varying(1000)", maxLength: 1000, nullable: true),
+                    DateMoved = table.Column<bool>(type: "boolean", nullable: false)
                 },
                 constraints: table =>
                 {
