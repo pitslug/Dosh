@@ -540,7 +540,7 @@ let press = null;   /* a long press on an account row: 500 ms still, then the me
 document.addEventListener('touchstart', e => {
   const row = e.target.closest('[data-acct-row]'); if (!row || e.touches.length !== 1) return;
   const t = e.touches[0]; clearTimeout(press && press.timer);
-  press = { x: t.clientX, y: t.clientY, fired: false, timer: setTimeout(() => { press.fired = true; openAcctMenu(row, t.clientX, t.clientY); }, 500) };
+  press = { x: t.clientX, y: t.clientY, fired: false, timer: setTimeout(() => { press.fired = true; openAcctMenu(row, t.clientX, row.getBoundingClientRect().bottom); }, 500) };
 }, { passive: true });
 document.addEventListener('touchmove', e => { if (press && !press.fired) { const t = e.touches[0]; if (Math.hypot(t.clientX - press.x, t.clientY - press.y) > 10) { clearTimeout(press.timer); press = null; } } }, { passive: true });
 document.addEventListener('touchend', e => { if (!press) return; clearTimeout(press.timer); const fired = press.fired; press = null; if (fired) e.preventDefault(); });

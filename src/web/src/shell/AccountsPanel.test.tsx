@@ -273,6 +273,21 @@ describe('the account menu (replaces the edit pencil)', () => {
     expect(edited).toHaveBeenCalledWith('a1');
   });
 
+  it('does not open from a held Menu key, though the key is still taken from the browser', () => {
+    show([account('a1', 'Everyday', 0)]);
+    expect(fireEvent.keyDown(link('Everyday'), { key: 'ContextMenu', repeat: true })).toBe(false);
+    expect(menu()).toBeNull();
+  });
+
+  it('chooses with E, the letter its item shows, once', () => {
+    show([account('a1', 'Everyday', 0)]);
+    fireEvent.keyDown(link('Everyday'), { key: 'ContextMenu' });
+    expect(editItem().getAttribute('aria-keyshortcuts')).toBe('E');
+    fireEvent.keyDown(editItem(), { key: 'e' });
+    expect(edited).toHaveBeenCalledTimes(1);
+    expect(edited).toHaveBeenCalledWith('a1');
+  });
+
   it('chooses nothing on a held Enter or letter, and Escape closes it', () => {
     show([account('a1', 'Everyday', 0)]);
     fireEvent.keyDown(link('Everyday'), { key: 'ContextMenu' });
@@ -292,6 +307,8 @@ describe('the account menu (replaces the edit pencil)', () => {
     expect(menu()).toBeNull();
     act(() => { vi.advanceTimersByTime(2); });
     expect(menu()).not.toBeNull();
+    // It sits just below the row (the row's own box is all zero in jsdom, so its bottom is 0), not at the finger.
+    expect((menu() as HTMLElement).style.top).toBe('8px');
     // The finger lifting is prevented, so no click (no navigation) and no mouse events follow.
     expect(fireEvent.touchEnd(l)).toBe(false);
     expect(menu()).not.toBeNull();

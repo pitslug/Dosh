@@ -72,7 +72,7 @@ function useAccountMenu(accounts: Account[], onEdit: (id: string) => void) {
       const t = e.touches[0], el = e.currentTarget;
       if (!t) return;
       const state = { x: t.clientX, y: t.clientY, fired: false, timer: 0 };
-      state.timer = window.setTimeout(() => { state.fired = true; show(a.id, el, state.x, state.y); }, LONG_PRESS_MS);
+      state.timer = window.setTimeout(() => { state.fired = true; show(a.id, el, state.x, el.getBoundingClientRect().bottom); }, LONG_PRESS_MS);   // just below the row, so the finger and the menu leave it showing
       press.current = state;
     },
     onTouchMove: (e: TouchEvent<HTMLElement>) => {
