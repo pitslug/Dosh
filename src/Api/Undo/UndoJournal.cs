@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Budgeting.Api.Accounts;
 using Budgeting.Api.Auth;
+using Budgeting.Api.BankFeed;
 using Budgeting.Api.Budget;
 using Budgeting.Api.Categories;
 using Budgeting.Api.Data;
@@ -140,6 +141,8 @@ public sealed class UndoJournal(AppDbContext db, TimeProvider time, IHttpContext
                 Transaction or ImportTombstone or Reconciliation => kind == UndoKind.Register,
                 // The payee rule a hand edit makes automatically (docs/SPEC.md 4.12, "Made automatically"), undone with the rows.
                 PayeeRule => kind == UndoKind.Register,
+                // A bank match a merge makes, or an unmatch or delete removes (docs/SPEC.md 4.19), undone with the rows.
+                BankMatch => kind == UndoKind.Register,
                 Allocation => allocationsAllowed,
                 // The moves list's rows, written in the same save as the allocations they describe.
                 AllocationChange when entry.State == EntityState.Added => allocationsAllowed,
@@ -230,6 +233,17 @@ public sealed class UndoJournal(AppDbContext db, TimeProvider time, IHttpContext
             .Where(r => r.Before != r.After)
             .ToList();
 
+        var bankMatches = db.ChangeTracker.Entries<BankMatch>()
+            .Where(e => e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted)
+            .Select(e => new BankMatchEntry
+            {
+                Id = e.Entity.Id,
+                Before = e.State == EntityState.Added ? null : BankMatchImage.From((BankMatch)e.OriginalValues.ToObject()),
+                After = e.State == EntityState.Deleted ? null : BankMatchImage.From(e.Entity),
+            })
+            .Where(m => m.Before != m.After)
+            .ToList();
+
         var step = new Dictionary<Guid, Imaged>();
         foreach (var (id, entry) in tracked)
         {
@@ -237,7 +251,7 @@ public sealed class UndoJournal(AppDbContext db, TimeProvider time, IHttpContext
             var imaged = FromTracker(entry);
             if (imaged.Changed) step[id] = imaged;
         }
-        if (step.Count == 0 && tombstones.Count == 0 && reconciliations.Count == 0 && payeeRules.Count == 0) return null;
+        if (step.Count == 0 && tombstones.Count == 0 && reconciliations.Count == 0 && payeeRules.Count == 0 && bankMatches.Count == 0) return null;
 
         // Widen to whole transactions: a split's parent and every line, a transfer's other leg and every line under it.
         HashSet<Guid> parents = [], pairs = [], ids = [];
@@ -261,7 +275,7 @@ public sealed class UndoJournal(AppDbContext db, TimeProvider time, IHttpContext
             if (step.Count > MaxRows) return null;
         }
 
-        var count = step.Count + tombstones.Count + reconciliations.Count + payeeRules.Count;
+        var count = step.Count + tombstones.Count + reconciliations.Count + payeeRules.Count + bankMatches.Count;
         if (count > MaxRows) return null;
 
         var context = ContextRows(step);
@@ -280,6 +294,7 @@ public sealed class UndoJournal(AppDbContext db, TimeProvider time, IHttpContext
             Tombstones = tombstones,
             Reconciliations = reconciliations,
             PayeeRules = payeeRules,
+            BankMatches = bankMatches,
         };
     }
 

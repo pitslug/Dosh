@@ -62,6 +62,11 @@ public class BudgetDeletionTests
         var imported = (await api.Ingest(everyday, new { importId = "del:1", date = "2026-11-06", amountCents = -1500, payeeName = "Bakery" }))
             .GetProperty("results")[0].GetProperty("transactionId").GetGuid();
         Assert.Equal(HttpStatusCode.OK, (await api.Delete($"/api/transactions/{imported}")).StatusCode);
+        // A bank match (4.19): budget data, removed with the budget.
+        var typed = (await api.CreateTransaction(new { accountId = everyday, date = "2026-11-07", amountCents = -2500, payeeName = "Corner Store", categoryId = food })).Id();
+        var fed = (await api.Ingest(everyday, new { importId = "bank-feed:del-2", date = "2026-11-07", amountCents = -2500, payeeName = "Corner" }))
+            .GetProperty("results")[0].GetProperty("transactionId").GetGuid();
+        await api.Ok(api.Post("/api/transactions/merge", new { bankId = fed, typedId = typed }));
 
         var cleared = (await api.Account(everyday)).Cents("clearedBalanceCents");
         var reconciled = await api.Ok(api.Post($"/api/accounts/{everyday}/reconcile", new { bankBalanceCents = cleared, addBalancingTransaction = false }));
@@ -105,6 +110,7 @@ public class BudgetDeletionTests
             await Check<Budgeting.Api.BankFeed.BankConnection>();
             await Check<Budgeting.Api.BankFeed.BankLink>();
             await Check<Budgeting.Api.BankFeed.BankFeedStart>();
+            await Check<Budgeting.Api.BankFeed.BankMatch>();
         });
         return any;
     }

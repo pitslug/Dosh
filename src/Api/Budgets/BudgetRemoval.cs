@@ -27,7 +27,7 @@ public sealed class BudgetRemoval(AppDbContext db, CurrentBudget current, ILogge
     /// </summary>
     public static readonly IReadOnlyList<Type> Deletes =
     [
-        typeof(Transaction), typeof(ImportTombstone), typeof(Reconciliation), typeof(Valuation), typeof(BankLink), typeof(BankConnection),
+        typeof(BankMatch), typeof(Transaction), typeof(ImportTombstone), typeof(Reconciliation), typeof(Valuation), typeof(BankLink), typeof(BankConnection),
         typeof(BankFeedStart), typeof(LoanRate),
         typeof(LoanTerms), typeof(ScheduledItem), typeof(Allocation), typeof(AllocationChange), typeof(Need), typeof(PayeeRule), typeof(PayeeName), typeof(Payee), typeof(Account),
         typeof(CategoryAlias), typeof(Category), typeof(CategoryGroup), typeof(UndoStep),
@@ -45,6 +45,8 @@ public sealed class BudgetRemoval(AppDbContext db, CurrentBudget current, ILogge
         {
             // Transactions go first: they hold the links (scheduled item, transfer account, payee, category) that would
             // otherwise block the order. Split lines before the rows they belong to.
+            // A bank match (docs/SPEC.md 4.19) before the row it belongs to.
+            await db.Set<BankMatch>().ExecuteDeleteAsync(ct);
             await db.Set<Transaction>().Where(t => t.SplitParentId != null).ExecuteDeleteAsync(ct);
             await db.Set<Transaction>().ExecuteDeleteAsync(ct);
             await db.Set<ImportTombstone>().ExecuteDeleteAsync(ct);

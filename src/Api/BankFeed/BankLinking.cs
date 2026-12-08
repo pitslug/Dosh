@@ -299,7 +299,7 @@ public sealed class BankLinking(AppDbContext db, BankFeedKeys keys, BankFeedPull
             if (tracked.StartDate != oldStart) throw ApiProblem.Conflict(BankFeedConnectEndpoints.BusyText, BankFeedConnectEndpoints.BusyCode);
             var opening = await StartingBalanceBeforeAsync(account.Id, oldStart, track: true, ct);
 
-            var known = await ingest.LoadFedLookupsAsync(account.Id, rows.Select(r => r.PayeeName), ct);
+            var known = await ingest.LoadFedLookupsAsync(account.Id, rows, ct);
             var createdAt = Timestamps.ToMicroseconds(read.Now);
             var order = 1;
             long added = 0;
@@ -313,6 +313,7 @@ public sealed class BankLinking(AppDbContext db, BankFeedKeys keys, BankFeedPull
                         break;
                     case IngestStatus.Duplicate: counts.AlreadyIn++; break;
                     case IngestStatus.PreviouslyDeleted: counts.PreviouslyDeleted++; break;
+                    case IngestStatus.Matched: counts.Matched++; break;
                 }
             }
 
@@ -398,7 +399,7 @@ public sealed class BankLinking(AppDbContext db, BankFeedKeys keys, BankFeedPull
         db.Add(link);
 
         // Read once for every row: the import ids already here, the payees the rows name and their last categories.
-        var known = await ingest.LoadFedLookupsAsync(account.Id, prepared.Rows.Select(r => r.PayeeName), ct);
+        var known = await ingest.LoadFedLookupsAsync(account.Id, prepared.Rows, ct);
         var createdAt = Timestamps.ToMicroseconds(now);
         var order = 1;
         long created = 0;
@@ -414,6 +415,7 @@ public sealed class BankLinking(AppDbContext db, BankFeedKeys keys, BankFeedPull
                     break;
                 case IngestStatus.Duplicate: prepared.Counts.AlreadyIn++; break;
                 case IngestStatus.PreviouslyDeleted: prepared.Counts.PreviouslyDeleted++; break;
+                case IngestStatus.Matched: prepared.Counts.Matched++; break;
             }
         }
         // The next pull starts from the newest posted date brought in, never later than today.

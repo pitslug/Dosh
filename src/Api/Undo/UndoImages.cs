@@ -1,4 +1,5 @@
 using Budgeting.Api.Accounts;
+using Budgeting.Api.BankFeed;
 using Budgeting.Api.Data;
 using Budgeting.Api.Payees;
 using Budgeting.Api.Transactions;
@@ -71,6 +72,20 @@ public sealed record TombstoneImage(Guid Id, Guid AccountId, string ImportId)
     public static TombstoneImage From(ImportTombstone t) => new(t.Id, t.AccountId, t.ImportId);
 }
 
+/// <summary>Every stored column of a <see cref="BankMatch"/> except <c>BudgetId</c> (docs/SPEC.md 4.19): a match a register write made or removed.</summary>
+public sealed record BankMatchImage(Guid Id, Guid TransactionId, DateOnly TypedDate, TransactionState TypedState, bool TypedNeedsApproval,
+    DateOnly BankDate, long BankAmountCents, string BankPayeeName, string? BankMemo)
+{
+    public static BankMatchImage From(BankMatch m) =>
+        new(m.Id, m.TransactionId, m.TypedDate, m.TypedState, m.TypedNeedsApproval, m.BankDate, m.BankAmountCents, m.BankPayeeName, m.BankMemo);
+
+    public BankMatch ToMatch() => new()
+    {
+        Id = Id, TransactionId = TransactionId, TypedDate = TypedDate, TypedState = TypedState, TypedNeedsApproval = TypedNeedsApproval,
+        BankDate = BankDate, BankAmountCents = BankAmountCents, BankPayeeName = BankPayeeName, BankMemo = BankMemo,
+    };
+}
+
 /// <summary>
 /// Every stored column of a <see cref="PayeeRule"/> except <c>BudgetId</c> (docs/SPEC.md 4.12, "Payee rules"): the rule a register
 /// write made or changed automatically. <see cref="CreatedAt"/> is held to the microsecond, as Postgres keeps it.
@@ -113,6 +128,14 @@ public sealed class TransactionEntry
     public bool Context { get; set; }
 }
 
+/// <summary>A bank match a register write made (merge) or removed (unmatch, delete): its image before and after (null where it did not exist).</summary>
+public sealed class BankMatchEntry
+{
+    public Guid Id { get; set; }
+    public BankMatchImage? Before { get; set; }
+    public BankMatchImage? After { get; set; }
+}
+
 public sealed class TombstoneEntry
 {
     public Guid Id { get; set; }
@@ -151,4 +174,7 @@ public sealed class StepRows
 
     /// <summary>The payee rules the write made or changed automatically (docs/SPEC.md 4.12); a step from before has none.</summary>
     public List<PayeeRuleEntry> PayeeRules { get; set; } = [];
+
+    /// <summary>The bank matches the write made or removed (docs/SPEC.md 4.19); a step from before has none.</summary>
+    public List<BankMatchEntry> BankMatches { get; set; } = [];
 }
