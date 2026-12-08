@@ -69,7 +69,7 @@ describe('Bank feed connections in budget settings', () => {
     const s = await section();
     await waitFor(() => expect(s.getAllByRole('heading', { name: 'Example Bank' })).toHaveLength(2));
     // The card's stopped feed shows red in the side panel until its connection goes.
-    const cardLink = await screen.findByRole('link', { name: 'Credit card', description: 'Bank feed stopped Right-click, long-press or press Shift+F10 for Edit account' });
+    const cardLink = await screen.findByRole('link', { name: 'Credit card', description: 'Bank feed stopped Right-click, long-press or press Shift+F10 to edit the account' });
     let c = within(card(s, 'Credit card'));
     fireEvent.click(c.getByRole('button', { name: 'Remove connection' }));
     const ask = c.getByRole('group', { name: /^Remove this connection\?/ });

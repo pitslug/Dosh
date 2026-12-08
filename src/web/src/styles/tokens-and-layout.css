@@ -773,8 +773,17 @@ details.igroup ul { margin: 0; padding: 8px 12px 10px 30px; display: grid; gap: 
    tinted with its own clear button while it filters. The selection bar stays one line too; the reconciled note gives way first. */
 .acct-list .acct.all { padding-left: 20px; margin-bottom: 4px; font-weight: 600; }
 .acct-list .acct.all + .grp { border-top: 1px solid var(--line); padding-top: 12px; }
-/* The account menu (owner, 8 December 2026) replaced the edit pencil: a right-click, a long press or the Menu key on an account
-   opens it. On a touch screen a long press keeps the browser's own text selection and callout menu out of the way. */
+/* Editing an account (owner, 8 December 2026): a right-click, a long press or the Menu key on an account opens its dialog, and an
+   edit pencil stands in the dot's place while the row is pointed at or holds the focus. The pencil is out of the flow, so the row's
+   height and alignment never change; it shows only where hovering is possible, so a touch screen never gets it stuck. On a touch
+   screen a long press keeps the browser's own text selection and callout menu out of the way. */
+.pen { border: 0; background: none; padding: 2px; color: var(--muted); border-radius: 4px; display: inline-flex; }
+.acct-list .acct .pen { position: absolute; left: 1px; top: 50%; transform: translateY(-50%); visibility: hidden; }
+@media (hover: hover) {
+  .acct-list .acct:hover .pen, .acct-list .acct:focus-within .pen { visibility: visible; }
+  .acct-list .acct:hover .att, .acct-list .acct:focus-within .att { visibility: hidden; }
+  .acct-list .acct .pen:hover { color: var(--ink); background: #fff; }
+}
 @media (pointer: coarse) { .acct-list .acct a { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; } }
 .fbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0; }
 .fbar .fbox { position: relative; flex: none; display: block; }

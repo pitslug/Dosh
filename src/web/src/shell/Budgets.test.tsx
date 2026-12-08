@@ -507,7 +507,6 @@ describe('the account dialog', () => {
     const update = vi.spyOn(server.api.forBudget(FIXTURE_BUDGET_ID), 'updateAccount');
     open(`/b/${FIXTURE_BUDGET_ID}/accounts/${created.id}`);
     fireEvent.contextMenu(await within(await screen.findByRole('complementary', { name: 'Accounts' })).findByRole('link', { name: 'Car' }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: /Edit account/ }));
     const kind = screen.getByLabelText('Kind of account') as HTMLSelectElement;
     expect(kind.value).toBe('other');
     expect(kind.selectedOptions[0]?.textContent).toBe('Other');
@@ -523,7 +522,6 @@ describe('the account dialog', () => {
     const update = vi.spyOn(server.api.forBudget(FIXTURE_BUDGET_ID), 'updateAccount');
     open(`/b/${FIXTURE_BUDGET_ID}/accounts/mortgage`);
     fireEvent.contextMenu(await within(await screen.findByRole('complementary', { name: 'Accounts' })).findByRole('link', { name: 'Home loan' }));
-    fireEvent.click(await screen.findByRole('menuitem', { name: /Edit account/ }));
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'House loan' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(update).toHaveBeenCalledTimes(1));

@@ -12,8 +12,8 @@ vi.mock('../queries', async (importOriginal) => ({
   useVersion: () => ({ data: served.version }),
 }));
 
-const { AccountsPanel, ACCOUNT_MENU_HINT } = await import('./AccountsPanel');
-const withHint = (d: string) => `${d} ${ACCOUNT_MENU_HINT}`;
+const { AccountsPanel, ACCOUNT_EDIT_HINT } = await import('./AccountsPanel');
+const withHint = (d: string) => `${d} ${ACCOUNT_EDIT_HINT}`;
 const { BudgetScope } = await import('../budgets/scope');
 
 const account = (id: string, name: string, attentionCount: number, extra: Partial<Account> = {}): Account => ({
@@ -47,7 +47,7 @@ describe('the attention dot in the accounts panel', () => {
     show([account('a1', 'Everyday', 1), account('a2', 'Savings', 2), account('a3', 'Bills', 0)]);
     expect(screen.getByRole('link', { name: 'Everyday', description: withHint('1 transaction to approve or categorise') })).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Savings', description: withHint('2 transactions to approve or categorise') })).toBeTruthy();
-    expect(screen.getByRole('link', { name: 'Bills', description: ACCOUNT_MENU_HINT })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Bills', description: ACCOUNT_EDIT_HINT })).toBeTruthy();
   });
 
   it('keeps the dot itself out of what is read, with the same words as its tooltip, and none beside an account with nothing waiting', () => {
@@ -79,9 +79,8 @@ describe('the attention dot in the accounts panel', () => {
     expect(css).toMatch(/^\.att \{[^}]*background: var\(--now\)/m);
     expect(css).toMatch(/^\.acct-list \.acct \.att \{[^}]*position: absolute/m);
     expect(css).toMatch(/^\.acct-list \.acct \{[^}]*position: relative/m);
-    // The pencil is gone (the account menu replaced it): no rule for it, and the dot stays put on every device.
-    expect(css).not.toMatch(/\.pen\b/);
-    expect(css).not.toMatch(/\.acct:hover \.att \{ visibility: hidden/);
+    // The edit pencil takes the dot's place while the row is pointed at or holds the focus: see 'the edit pencil' below.
+    expect(css).not.toMatch(/^\.acct-list \.acct:hover \.att/m);
     // A long press on an account shows neither the browser's text selection nor its callout menu.
     expect(css).toMatch(/^@media \(pointer: coarse\) \{ \.acct-list \.acct a \{[^}]*-webkit-touch-callout: none;[^}]*user-select: none/m);
   });
@@ -239,188 +238,91 @@ describe('the version at the bottom of the panel', () => {
   });
 });
 
-describe('the account menu (replaces the edit pencil)', () => {
-  const menu = () => screen.queryByRole('menu');
-  const editItem = () => screen.getByRole('menuitem', { name: /Edit account/ });
+describe('editing an account from its row (no menu; owner, 8 December 2026)', () => {
+  const noMenu = () => expect(screen.queryByRole('menu')).toBeNull();
+  /** What had the focus the moment the dialog was asked for. */
+  let focusAt: Element | null = null;
+  const watch = () => edited.mockImplementation(() => { focusAt = document.activeElement; });
 
-  it('has no pencil button', () => {
-    show([account('a1', 'Everyday', 0)]);
-    expect(screen.queryByRole('button', { name: 'Edit Everyday' })).toBeNull();
-    expect(menu()).toBeNull();
-  });
-
-  it('opens on a right-click with one item, Edit account..., that opens the account dialog', () => {
+  it('opens the account dialog on a right-click anywhere on the row, the balance included, with the browser\'s own menu prevented', () => {
+    watch();
     show([account('a1', 'Everyday', 0), account('a2', 'Bills', 0)]);
-    expect(fireEvent.contextMenu(link('Bills'))).toBe(false); // the browser's own menu is prevented
-    expect(screen.getByRole('menu', { name: 'Actions for Bills' })).toBeTruthy();
-    expect(screen.getAllByRole('menuitem')).toHaveLength(1);
-    fireEvent.click(editItem());
+    expect(fireEvent.contextMenu(link('Bills'))).toBe(false);
+    expect(edited).toHaveBeenCalledTimes(1);
     expect(edited).toHaveBeenCalledWith('a2');
-    expect(menu()).toBeNull();
+    // The focus is on the link when the dialog is asked for, so the dialog gives it back there.
+    expect(focusAt).toBe(link('Bills'));
+    expect(fireEvent.contextMenu(row('Everyday').querySelector('b') as HTMLElement)).toBe(false);
+    expect(edited).toHaveBeenLastCalledWith('a1');
+    expect(focusAt).toBe(link('Everyday'));
+    noMenu();
+    edited.mockReset();
   });
 
-  it('opens from the Menu key and from Shift+F10 on a focused link, and only from those', () => {
+  it('opens it from the Menu key and from Shift+F10 on the link, and only from those; a held key does nothing but is still taken from the browser', () => {
     show([account('a1', 'Everyday', 0)]);
     expect(fireEvent.keyDown(link('Everyday'), { key: 'Enter' })).toBe(true);
     expect(fireEvent.keyDown(link('Everyday'), { key: 'F10' })).toBe(true);
-    expect(menu()).toBeNull();
-    expect(fireEvent.keyDown(link('Everyday'), { key: 'ContextMenu' })).toBe(false);
-    expect(menu()).not.toBeNull();
-    cleanup();
-    show([account('a1', 'Everyday', 0)]);
-    expect(fireEvent.keyDown(link('Everyday'), { key: 'F10', shiftKey: true })).toBe(false);
-    expect(menu()).not.toBeNull();
-    fireEvent.keyDown(editItem(), { key: 'Enter' });
-    expect(edited).toHaveBeenCalledWith('a1');
-  });
-
-  it('does not open from a held Menu key, though the key is still taken from the browser', () => {
-    show([account('a1', 'Everyday', 0)]);
-    expect(fireEvent.keyDown(link('Everyday'), { key: 'ContextMenu', repeat: true })).toBe(false);
-    expect(menu()).toBeNull();
-  });
-
-  it('chooses with E, the letter its item shows, once', () => {
-    show([account('a1', 'Everyday', 0)]);
-    fireEvent.keyDown(link('Everyday'), { key: 'ContextMenu' });
-    expect(editItem().getAttribute('aria-keyshortcuts')).toBe('E');
-    fireEvent.keyDown(editItem(), { key: 'e' });
-    expect(edited).toHaveBeenCalledTimes(1);
-    expect(edited).toHaveBeenCalledWith('a1');
-  });
-
-  it('chooses nothing on a held Enter or letter, and Escape closes it', () => {
-    show([account('a1', 'Everyday', 0)]);
-    fireEvent.keyDown(link('Everyday'), { key: 'ContextMenu' });
-    expect(fireEvent.keyDown(editItem(), { key: 'Enter', repeat: true })).toBe(false);
-    expect(fireEvent.keyDown(editItem(), { key: 'e', repeat: true })).toBe(false);
     expect(edited).not.toHaveBeenCalled();
-    fireEvent.keyDown(editItem(), { key: 'Escape' });
-    expect(menu()).toBeNull();
+    expect(fireEvent.keyDown(link('Everyday'), { key: 'ContextMenu', repeat: true })).toBe(false);
+    expect(edited).not.toHaveBeenCalled();
+    expect(fireEvent.keyDown(link('Everyday'), { key: 'ContextMenu' })).toBe(false);
+    expect(edited).toHaveBeenCalledTimes(1);
+    expect(fireEvent.keyDown(link('Everyday'), { key: 'F10', shiftKey: true })).toBe(false);
+    expect(edited).toHaveBeenCalledTimes(2);
+    expect(edited).toHaveBeenLastCalledWith('a1');
+    noMenu();
   });
 
-  it('opens after a still touch of 500 ms, and the lift that follows is stopped so nothing opens twice', () => {
+  it('opens it after a still touch of 500 ms; the lift is stopped so nothing opens twice, and the browser\'s own contextmenu is ignored', () => {
     vi.useFakeTimers();
     show([account('a1', 'Everyday', 0)]);
     const l = link('Everyday');
     fireEvent.touchStart(l, { touches: [{ clientX: 20, clientY: 30 }] });
     act(() => { vi.advanceTimersByTime(499); });
-    expect(menu()).toBeNull();
+    expect(edited).not.toHaveBeenCalled();
     act(() => { vi.advanceTimersByTime(2); });
-    expect(menu()).not.toBeNull();
-    // It sits just below the row (the row's own box is all zero in jsdom, so its bottom is 0), not at the finger.
-    expect((menu() as HTMLElement).style.top).toBe('8px');
-    // The finger lifting is prevented, so no click (no navigation) and no mouse events follow.
-    expect(fireEvent.touchEnd(l)).toBe(false);
-    expect(menu()).not.toBeNull();
-    act(() => { vi.runAllTimers(); });
+    expect(edited).toHaveBeenCalledTimes(1);
+    expect(fireEvent.contextMenu(l)).toBe(false);   // the browser's own one, while the finger is down
+    expect(fireEvent.touchEnd(l)).toBe(false);       // no click, no mouse events
+    act(() => { vi.advanceTimersByTime(300); });
+    fireEvent.contextMenu(l);                         // and one just after the lift
+    expect(edited).toHaveBeenCalledTimes(1);
     vi.useRealTimers();
   });
 
-  it('does not open when the touch moves, is lifted early or is cancelled; a short tap lets the click through', () => {
+  it('takes a contextmenu that comes before the timer, while the finger is down, as the long press: once', () => {
+    vi.useFakeTimers();
+    show([account('a1', 'Everyday', 0)]);
+    const l = link('Everyday');
+    fireEvent.touchStart(l, { touches: [{ clientX: 20, clientY: 30 }] });
+    act(() => { vi.advanceTimersByTime(100); });
+    fireEvent.contextMenu(l);
+    expect(edited).toHaveBeenCalledTimes(1);
+    act(() => { vi.advanceTimersByTime(600); });
+    expect(edited).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
+  });
+
+  it('does nothing when the touch moves, is lifted early or is cancelled; a short tap lets the click through', () => {
     vi.useFakeTimers();
     show([account('a1', 'Everyday', 0)]);
     const l = link('Everyday');
     fireEvent.touchStart(l, { touches: [{ clientX: 20, clientY: 30 }] });
     fireEvent.touchMove(l, { touches: [{ clientX: 20, clientY: 60 }] });
     act(() => { vi.advanceTimersByTime(800); });
-    expect(menu()).toBeNull();
+    expect(edited).not.toHaveBeenCalled();
     fireEvent.touchStart(l, { touches: [{ clientX: 20, clientY: 30 }] });
     act(() => { vi.advanceTimersByTime(200); });
-    expect(fireEvent.touchEnd(l)).toBe(true); // a tap: the click is not prevented
+    expect(fireEvent.touchEnd(l)).toBe(true);   // a tap: the click is not prevented
     act(() => { vi.advanceTimersByTime(800); });
-    expect(menu()).toBeNull();
     fireEvent.touchStart(l, { touches: [{ clientX: 20, clientY: 30 }] });
     fireEvent.touchCancel(l);
     act(() => { vi.advanceTimersByTime(800); });
-    expect(menu()).toBeNull();
-    expect(link('Everyday').getAttribute('href')).toBe('/b/b1/accounts/a1');
-    fireEvent.click(l);
-    expect(menu()).toBeNull();
     expect(edited).not.toHaveBeenCalled();
-    vi.useRealTimers();
-  });
-});
-
-describe('the side panel spacing and group headings', () => {
-  it('draws group headings in capitals through CSS alone, keeping the stored words, and gives rows a little more room', async () => {
-    show([account('a1', 'Everyday', 0)]);
-    // The words are unchanged for screen readers and for anything reading text.
-    expect(heading('Cash').textContent).toContain('Cash');
-    expect(screen.queryByText(/CASH/)).toBeNull();
-    const nodeFs = 'node:fs';
-    const fs = (await import(/* @vite-ignore */ nodeFs)) as { readFileSync(path: string, encoding: string): string };
-    const cwd = (globalThis as unknown as { process: { cwd(): string } }).process.cwd();
-    for (const file of [`${cwd}/src/styles/tokens-and-layout.css`, `${cwd}/../../mockups/assets/dosh.css`]) {
-      const css = fs.readFileSync(file, 'utf8');
-      expect(css).toMatch(/^\.acct-list \.grp > span \{[^}]*text-transform: uppercase;[^}]*letter-spacing: \.06em/m);
-      expect(css).toMatch(/^\.acct-list \.acct \{[^}]*padding: 7px 8px 7px 20px/m);
-    }
-  });
-});
-
-describe('the account menu: review fixes', () => {
-  const menu = () => screen.queryByRole('menu') as HTMLElement | null;
-
-  it('puts the focus back on the account link before the dialog opens, so closing the dialog returns there', () => {
-    let at: Element | null = null;
-    edited.mockImplementation(() => { at = document.activeElement; });
-    show([account('a1', 'Everyday', 0)]);
-    fireEvent.contextMenu(link('Everyday'));
-    fireEvent.click(screen.getByRole('menuitem', { name: /Edit account/ }));
-    expect(edited).toHaveBeenCalledWith('a1');
-    expect(at).toBe(link('Everyday'));
-    edited.mockReset();
-  });
-
-  it('says the menu exists: every account link is a menu button with a hidden description of how to open it', () => {
-    show([account('a1', 'Everyday', 2)]);
-    const l = link('Everyday');
-    expect(l.getAttribute('aria-haspopup')).toBe('menu');
-    expect(ACCOUNT_MENU_HINT).toBe('Right-click, long-press or press Shift+F10 for Edit account');
-    expect(screen.getByRole('link', { name: 'Everyday', description: withHint('2 transactions to approve or categorise') })).toBeTruthy();
-  });
-
-  it('opens on a right-click anywhere on the row, the balance included, and the link cannot be dragged', () => {
-    show([account('a1', 'Everyday', 0)]);
-    expect(link('Everyday').getAttribute('draggable')).toBe('false');
-    expect(fireEvent.contextMenu(row('Everyday').querySelector('b') as HTMLElement)).toBe(false);
-    expect(screen.getByRole('menu', { name: 'Actions for Everyday' })).toBeTruthy();
-  });
-
-  it('ignores the browser\'s own contextmenu after a long press: it neither reopens nor moves the menu', () => {
-    vi.useFakeTimers();
-    show([account('a1', 'Everyday', 0)]);
-    const l = link('Everyday');
-    fireEvent.touchStart(l, { touches: [{ clientX: 20, clientY: 30 }] });
-    act(() => { vi.advanceTimersByTime(501); });
-    expect(menu()?.style.top).toBe('8px');
-    expect(fireEvent.contextMenu(l, { clientX: 40, clientY: 300 })).toBe(false);
-    expect(menu()?.style.top).toBe('8px');
-    // A contextmenu that comes first, while the finger is still down, is the long press: it opens below the row, once.
-    fireEvent.keyDown(menu() as HTMLElement, { key: 'Escape' });
-    expect(menu()).toBeNull();
-    act(() => { vi.advanceTimersByTime(2000); });
-    fireEvent.touchStart(l, { touches: [{ clientX: 20, clientY: 30 }] });
-    act(() => { vi.advanceTimersByTime(100); });
-    fireEvent.contextMenu(l, { clientX: 40, clientY: 300 });
-    expect(menu()?.style.top).toBe('8px');
-    act(() => { vi.advanceTimersByTime(600); });
-    expect(menu()?.style.top).toBe('8px');
-    expect(screen.getAllByRole('menu')).toHaveLength(1);
-    vi.useRealTimers();
-  });
-
-  it('ignores a contextmenu that arrives just after the finger lifted from a long press', () => {
-    vi.useFakeTimers();
-    show([account('a1', 'Everyday', 0)]);
-    const l = link('Everyday');
-    fireEvent.touchStart(l, { touches: [{ clientX: 20, clientY: 30 }] });
-    act(() => { vi.advanceTimersByTime(501); });
-    fireEvent.touchEnd(l);
-    act(() => { vi.advanceTimersByTime(300); });
-    fireEvent.contextMenu(l, { clientX: 40, clientY: 300 });
-    expect(menu()?.style.top).toBe('8px');
+    expect(l.getAttribute('href')).toBe('/b/b1/accounts/a1');
+    fireEvent.click(l);
+    expect(edited).not.toHaveBeenCalled();
     vi.useRealTimers();
   });
 
@@ -441,14 +343,83 @@ describe('the account menu: review fixes', () => {
     fireEvent.touchStart(l, { touches: [{ clientX: 20, clientY: 30 }] });
     fireEvent.touchStart(l, { touches: [{ clientX: 20, clientY: 30 }, { clientX: 90, clientY: 30 }] });
     act(() => { vi.advanceTimersByTime(800); });
-    expect(menu()).toBeNull();
+    expect(edited).not.toHaveBeenCalled();
     fireEvent.touchStart(l, { touches: [{ clientX: 20, clientY: 30 }] });
     fireEvent.touchMove(l, { touches: [{ clientX: 20, clientY: 30 }, { clientX: 90, clientY: 30 }] });
     act(() => { vi.advanceTimersByTime(800); });
-    expect(menu()).toBeNull();
+    expect(edited).not.toHaveBeenCalled();
     vi.useRealTimers();
   });
 
+  it('says what the link does: a dialog, described in words, and the link cannot be dragged', () => {
+    show([account('a1', 'Everyday', 2)]);
+    const l = link('Everyday');
+    expect(l.getAttribute('draggable')).toBe('false');
+    expect(l.getAttribute('aria-haspopup')).toBe('dialog');
+    expect(ACCOUNT_EDIT_HINT).toBe('Right-click, long-press or press Shift+F10 to edit the account');
+    expect(screen.getByRole('link', { name: 'Everyday', description: withHint('2 transactions to approve or categorise') })).toBeTruthy();
+  });
+});
+
+describe('the edit pencil in the account row', () => {
+  it('is a real button named for the account, out of the tab order, beside the link and not inside it', () => {
+    show([account('a1', 'Everyday', 3)]);
+    const pen = screen.getByRole('button', { name: 'Edit Everyday' });
+    expect(pen.getAttribute('tabindex')).toBe('-1');
+    expect(pen.classList.contains('pen')).toBe(true);
+    expect(pen.parentElement).toBe(row('Everyday'));
+    expect(link('Everyday').contains(pen)).toBe(false);
+    // The dot keeps its words and stays hidden from what is read.
+    expect(dotIn(row('Everyday'))?.getAttribute('aria-hidden')).toBe('true');
+  });
+
+  it('opens the account dialog when pressed, with the focus on the link first', () => {
+    let at: Element | null = null;
+    edited.mockImplementation(() => { at = document.activeElement; });
+    show([account('a1', 'Everyday', 0), account('a2', 'Bills', 0)]);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Bills' }));
+    expect(edited).toHaveBeenCalledTimes(1);
+    expect(edited).toHaveBeenCalledWith('a2');
+    expect(at).toBe(link('Bills'));
+    edited.mockReset();
+  });
+
+  it('is drawn in the dot\'s place only while the row is pointed at or holds the focus, only where hovering is possible, and never moves the row', async () => {
+    const nodeFs = 'node:fs';
+    const fs = (await import(/* @vite-ignore */ nodeFs)) as { readFileSync(path: string, encoding: string): string };
+    const cwd = (globalThis as unknown as { process: { cwd(): string } }).process.cwd();
+    for (const file of [`${cwd}/src/styles/tokens-and-layout.css`, `${cwd}/../../mockups/assets/dosh.css`]) {
+      const css = fs.readFileSync(file, 'utf8');
+      // Out of the flow in the left gutter, hidden by default, so the row's height and alignment never change.
+      expect(css).toMatch(/^\.acct-list \.acct \.pen \{[^}]*position: absolute; left: 1px; top: 50%; transform: translateY\(-50%\); visibility: hidden;/m);
+      const media = css.match(/@media \(hover: hover\) \{\s*\.acct-list \.acct:hover \.pen[\s\S]*?\n\}/);
+      expect(media).not.toBeNull();
+      expect(media?.[0]).toMatch(/\.acct-list \.acct:hover \.pen, \.acct-list \.acct:focus-within \.pen \{ visibility: visible; \}/);
+      expect(media?.[0]).toMatch(/\.acct-list \.acct:hover \.att, \.acct-list \.acct:focus-within \.att \{ visibility: hidden; \}/);
+      // Nothing outside that media shows the pencil or hides the dot on hover (a touch screen must never get it stuck).
+      expect(css).not.toMatch(/^\.acct-list \.acct:(hover|focus-within) \.(pen|att)/m);
+    }
+  });
+});
+
+describe('the side panel spacing and group headings', () => {
+  it('draws group headings in capitals through CSS alone, keeping the stored words, and gives rows a little more room', async () => {
+    show([account('a1', 'Everyday', 0)]);
+    // The words are unchanged for screen readers and for anything reading text.
+    expect(heading('Cash').textContent).toContain('Cash');
+    expect(screen.queryByText(/CASH/)).toBeNull();
+    const nodeFs = 'node:fs';
+    const fs = (await import(/* @vite-ignore */ nodeFs)) as { readFileSync(path: string, encoding: string): string };
+    const cwd = (globalThis as unknown as { process: { cwd(): string } }).process.cwd();
+    for (const file of [`${cwd}/src/styles/tokens-and-layout.css`, `${cwd}/../../mockups/assets/dosh.css`]) {
+      const css = fs.readFileSync(file, 'utf8');
+      expect(css).toMatch(/^\.acct-list \.grp > span \{[^}]*text-transform: uppercase;[^}]*letter-spacing: \.06em/m);
+      expect(css).toMatch(/^\.acct-list \.acct \{[^}]*padding: 7px 8px 7px 20px/m);
+    }
+  });
+});
+
+describe('the side panel stylesheet rules', () => {
   it('keeps the shared rules in the stylesheets: callout and selection off only for coarse pointers, the menu inside the window, the pane hidden on the budget page', async () => {
     const nodeFs = 'node:fs';
     const fs = (await import(/* @vite-ignore */ nodeFs)) as { readFileSync(path: string, encoding: string): string };

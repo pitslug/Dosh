@@ -5,7 +5,7 @@ import { formatMoney } from '../money';
 import { useAccounts, useVersion } from '../queries';
 import { accountPath, allAccountsPath } from '../budgets/paths';
 import { useBudgetId } from '../budgets/scope';
-import { ContextMenu, type MenuEntry } from '../ui/ContextMenu';
+import { PencilIcon } from '../ui/icons';
 import { groupAccounts, type PanelGroup } from './accountGroups';
 import { FEED_STOPPED_MEMBER_TEXT, FEED_STOPPED_TEXT, GROUP_FEED_TEXT } from '../bankFeed/logic';
 import type { Account } from '../api/types';
@@ -32,41 +32,38 @@ const dotTitle = (parts: (string | false)[]) =>
   parts.filter((p): p is string => !!p).reduce((all, p) => (all ? `${all}${all.endsWith('.') ? ' ' : '. '}${p}` : p), '');
 const ids = (parts: (string | false)[]) => parts.filter((p): p is string => !!p).join(' ') || undefined;
 
-/** How long a touch must stay still on an account before its menu opens. */
+/** How long a touch must stay still on an account before its dialog opens. */
 export const LONG_PRESS_MS = 500;
 const MOVED_PX = 10;
-/** The browser's own contextmenu follows a long press within this long; it must not move or reopen the menu. */
+/** The browser's own contextmenu follows a long press within this long; it must not open the dialog again. */
 const CONTEXT_AFTER_PRESS_MS = 1000;
-/** Read, hidden, as part of every account link's description: how to reach the menu. */
-export const ACCOUNT_MENU_HINT = 'Right-click, long-press or press Shift+F10 for Edit account';
-interface OpenMenu { id: string; x: number; y: number; back: HTMLElement }
+/** Read, hidden, as part of every account link's description: how to reach the edit dialog. */
+export const ACCOUNT_EDIT_HINT = 'Right-click, long-press or press Shift+F10 to edit the account';
 
 /**
- * The account menu (owner, 8 December 2026; replaces the edit pencil): a right-click anywhere on an account's row, a long
- * press on it (touch, 500 ms, still, one finger) or the Menu key or Shift+F10 on its link opens a menu with one item,
- * "Edit account...", which opens the account dialog (the focus first goes back to the link, so closing the dialog returns
- * there). A plain click or tap still opens the register. After a long press the finger's lift is stopped (`touchend` is
- * prevented), so the tap that would follow opens nothing, and the browser's own contextmenu that follows is ignored (or,
- * if it comes first, is the long press). The row's text is not selected nor the browser's callout shown on a touch screen
- * (CSS).
+ * Editing an account from its row (owner, 8 December 2026; no menu): a right-click anywhere on the row, a long press on it
+ * (touch, 500 ms, still, one finger) or the Menu key or Shift+F10 on its link opens the account dialog at once, and so does
+ * the pencil that stands in the dot's place while the row is pointed at (a real button, out of the tab order: the keys
+ * above are the keyboard's way). A plain click or tap still opens the register. The focus is on the link when the dialog is
+ * asked for, so the dialog gives it back there. After a long press the finger's lift is stopped (`touchend` is prevented),
+ * so the tap that would follow opens nothing, and the browser's own contextmenu that follows is ignored (or, if it comes
+ * first, is the long press). The row's text is not selected nor the browser's callout shown on a touch screen (CSS).
  */
-function useAccountMenu(accounts: Account[], onEdit: (id: string) => void) {
-  const [open, setOpen] = useState<OpenMenu | null>(null);
+function useAccountEdit(onEdit: (id: string) => void) {
   const press = useRef<{ x: number; y: number; timer: number; fired: boolean } | null>(null);
   const firedAt = useRef(0);
-  const linkOf = (row: HTMLElement) => row.querySelector<HTMLElement>('a') ?? row;
-  const show = (id: string, back: HTMLElement, x: number, y: number) => setOpen({ id, x, y, back });
+  const linkOf = (row: HTMLElement) => row.querySelector<HTMLElement>('a');
   const cancelPress = () => { if (press.current) window.clearTimeout(press.current.timer); press.current = null; };
   useEffect(() => cancelPress, []);
-  /** A long press: the menu just below the row, once. */
-  const fire = (id: string, row: HTMLElement, x: number) => {
+  const edit = (id: string, row: HTMLElement | null) => {
+    linkOf(row ?? document.body)?.focus();   // the dialog hands the focus back here when it closes
+    onEdit(id);
+  };
+  const fire = (id: string, row: HTMLElement) => {
     if (press.current) { window.clearTimeout(press.current.timer); press.current.fired = true; }
     firedAt.current = Date.now();
-    show(id, linkOf(row), x, row.getBoundingClientRect().bottom);
+    edit(id, row);
   };
-  const close = (refocus: boolean) => { const back = open?.back; setOpen(null); if (refocus && back?.isConnected) back.focus(); };
-  const shown = open && accounts.find((a) => a.id === open.id);
-  const items: MenuEntry<'edit'>[] = [{ go: 'edit', label: 'Edit account\u2026', key: 'E', off: '' }];
 
   /** The pointer and touch handlers, on the whole row (the balance too). */
   const rowProps = (a: Account) => ({
@@ -74,9 +71,9 @@ function useAccountMenu(accounts: Account[], onEdit: (id: string) => void) {
       e.preventDefault();
       const row = e.currentTarget;
       // Touch: the browser's own contextmenu is the long press if it comes first, and is ignored if it comes after.
-      if (press.current) { if (!press.current.fired) fire(a.id, row, press.current.x); return; }
+      if (press.current) { if (!press.current.fired) fire(a.id, row); return; }
       if (Date.now() - firedAt.current < CONTEXT_AFTER_PRESS_MS) return;
-      show(a.id, linkOf(row), e.clientX, e.clientY);
+      edit(a.id, row);
     },
     onTouchStart: (e: TouchEvent<HTMLElement>) => {
       cancelPress();
@@ -84,7 +81,7 @@ function useAccountMenu(accounts: Account[], onEdit: (id: string) => void) {
       const t = e.touches[0], row = e.currentTarget;
       if (!t) return;
       const state = { x: t.clientX, y: t.clientY, fired: false, timer: 0 };
-      state.timer = window.setTimeout(() => fire(a.id, row, state.x), LONG_PRESS_MS);
+      state.timer = window.setTimeout(() => fire(a.id, row), LONG_PRESS_MS);
       press.current = state;
     },
     onTouchMove: (e: TouchEvent<HTMLElement>) => {
@@ -100,30 +97,20 @@ function useAccountMenu(accounts: Account[], onEdit: (id: string) => void) {
     onTouchCancel: cancelPress,
   });
 
-  /** The link's: the keys, no dragging, and the menu announced. */
+  /** The link's: the keys, no dragging, and the dialog announced. */
   const linkProps = (a: Account) => ({
     draggable: false,
-    'aria-haspopup': 'menu' as const,
+    'aria-haspopup': 'dialog' as const,
     onKeyDown: (e: KeyboardEvent<HTMLElement>) => {
       if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey)) {
         e.preventDefault();
         if (e.repeat) return;
-        const r = e.currentTarget.getBoundingClientRect();
-        show(a.id, e.currentTarget, r.left + 8, r.bottom);
+        onEdit(a.id);
       }
     },
   });
 
-  const element = shown && open ? (
-    <ContextMenu items={items} label={`Actions for ${shown.name}`} x={open.x} y={open.y}
-      onAction={() => {
-        const id = shown.id, back = open.back;
-        setOpen(null);
-        if (back.isConnected) back.focus();   // the dialog hands the focus back here when it closes
-        onEdit(id);
-      }} onRefused={() => undefined} onClose={close} />
-  ) : null;
-  return { rowProps, linkProps, element };
+  return { rowProps, linkProps, edit };
 }
 
 /**
@@ -139,13 +126,12 @@ export function AccountsPanel({ activeId, allActive = false, top, onAdd, onEdit 
   const { data: running } = useVersion();
   const [open, setOpen] = useState<Record<PanelGroup, boolean>>({ cash: true, credit: true, loan: true, tracking: true, closed: false });
   const uid = useId();
-  const menu = useAccountMenu(accounts ?? [], onEdit);
+  const menu = useAccountEdit(onEdit);
   const hintId = `${uid}-menu`;
 
   return (
     <div className="acct-list">
-      {menu.element}
-      <Described id={hintId} text={ACCOUNT_MENU_HINT} />
+      <Described id={hintId} text={ACCOUNT_EDIT_HINT} />
       {top}
       <div className="acct-scroll">
       <h2>{L.accounts}</h2>
@@ -185,6 +171,7 @@ export function AccountsPanel({ activeId, allActive = false, top, onAdd, onEdit 
                   </Link>
                   {stops && <Described id={feedNote} text={stoppedText(a)} />}
                   {waits && <Described id={note} text={attentionText(a.attentionCount)} />}
+                  <button type="button" className="pen" tabIndex={-1} aria-label={`Edit ${a.name}`} onClick={(e) => menu.edit(a.id, e.currentTarget.parentElement)}><PencilIcon /></button>
                   <b className={neg(a.balanceCents)}>{formatMoney(a.balanceCents)}</b>
                 </div>
               );
