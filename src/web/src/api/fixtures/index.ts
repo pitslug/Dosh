@@ -584,7 +584,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     const applyRulesToWaiting = () => {
       let applied = 0;
       for (const t of txns) {
-        const p = t.needsApproval && t.payeeId ? payees.find((x) => x.id === t.payeeId) : undefined;
+        // A row on a closed account is left where it is, as on the server.
+        const p = t.needsApproval && t.payeeId && !accounts.find((a) => a.id === t.accountId)?.isClosed ? payees.find((x) => x.id === t.payeeId) : undefined;
         if (!p?.provisional) continue;
         const rule = matchRule(p.name);
         if (!rule || rule.payeeId === t.payeeId) continue;
@@ -2649,7 +2650,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       else payeeRules.push(rule = { id: newId('pr'), kind: 'equals', text: from.name, payeeId: to.id });
       let moved = 0;
       for (const t of txns) {
-        if (t === row || t.payeeId !== from.id || !t.needsApproval) continue;
+        if (t === row || t.payeeId !== from.id || !t.needsApproval || accounts.find((a) => a.id === t.accountId)?.isClosed) continue;
         t.payeeId = to.id; t.payeeName = to.name; moved++;
       }
       return { kind: rule.kind, text: rule.text, payeeName: to.name, moved };
@@ -3324,7 +3325,12 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       }),
       deletePayee: (id) => requireSignIn(() => {
         const p = findPayee(id);
-        if (!payeeUnused(p)) throw new ApiError(409, `${p.name} is used by transactions, so it cannot be deleted. Merge it into another payee instead.`);
+        // As PayeeService.DeleteAsync: the words name rules whenever a rule points to the payee.
+        if (!payeeUnused(p)) {
+          throw new ApiError(409, payeeRules.some((r) => r.payeeId === p.id)
+            ? `${p.name} is used by transactions or rules, so it cannot be deleted. Merge it into another payee instead.`
+            : `${p.name} is used by transactions, so it cannot be deleted. Merge it into another payee instead.`);
+        }
         payees = payees.filter((x) => x !== p);
       }),
       deleteUnusedPayees: (expectedCount) => requireSignIn(() => {

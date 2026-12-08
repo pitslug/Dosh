@@ -38,6 +38,8 @@ describe('fixture payee rules', () => {
     expect(source).toContain('"kind cannot be empty: equals or contains."');
     expect(source).toContain('"text cannot be empty."');
     expect(source).toContain('"payeeId cannot be empty."');
+    expect(source).toContain('$"{payee.Name} is used by transactions or rules, so it cannot be deleted. Merge it into another payee instead."');
+    expect(source).toContain('$"{payee.Name} is used by transactions, so it cannot be deleted. Merge it into another payee instead."');
     expect(source).toContain('$"There is no payee rule with id {id}."');
   });
 
@@ -108,5 +110,23 @@ describe('fixture payee rules', () => {
     const unused = must((await b.listAllPayees()).find((p) => p.unused));
     await b.addPayeeRule(unused.id, 'equals', 'Some Bank Name');
     expect((await listed(api, unused.name)).unused).toBe(false);
+    expect(await refusal(b.deletePayee(unused.id))).toMatchObject({
+      status: 409, message: `${unused.name} is used by transactions or rules, so it cannot be deleted. Merge it into another payee instead.`,
+    });
+  });
+
+  it('leave waiting rows on a closed account where they are, for the automatic rule and for a rule added', async () => {
+    const closedRow = { ...fed('2026-12-06'), accountId: 'oldsave' };
+    const api = serve([fed('2026-12-07'), fed('2026-12-08'), closedRow]);
+    const b = api.forBudget(FIXTURE_BUDGET_ID);
+    const onClosed = async () => (await b.getRegister('oldsave', {})).transactions.find((t) => t.date === closedRow.date);
+    const [first] = await rowsNamed(api, RAW);
+
+    expect((await b.updateTransaction(must(first).id, { payeeName: 'Invented Mart' })).ruleMade?.moved).toBe(1);
+    expect((await onClosed())?.payeeName).toBe(RAW);
+
+    const grocer = await listed(api, 'Harvest Lane Grocer');
+    expect((await b.addPayeeRule(grocer.id, 'contains', 'INVENTED')).applied).toBe(0);
+    expect((await onClosed())?.payeeName).toBe(RAW);
   });
 });

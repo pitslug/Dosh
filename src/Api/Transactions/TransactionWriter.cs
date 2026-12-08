@@ -346,7 +346,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
     /// bank feed row that was waiting for approval, moved from a provisional payee to another payee, the rule equals the
     /// provisional payee's name is saved pointing to the new payee (a rule with that kind and text is changed to point there),
     /// and every other row still waiting for approval whose payee is the provisional payee moves to the new payee, with its split
-    /// lines. Changes the unit of work only, so the rule and the rows land in the edit's own save and undo step. Null, changing
+    /// lines, unless it is on a closed account (undo never meets a closed account). Changes the unit of work only, so the rule and the rows land in the edit's own save and undo step. Null, changing
     /// nothing, when the old payee is not provisional.
     /// </summary>
     private async Task<RuleMadeView?> MakePayeeRuleAsync(Transaction row, Guid fromPayeeId, Guid toPayeeId)
@@ -373,7 +373,8 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         }
 
         var moved = await db.Set<Transaction>()
-            .Where(t => t.PayeeId == fromPayeeId && t.SplitParentId == null && t.NeedsApproval && t.Id != row.Id)
+            .Where(t => t.PayeeId == fromPayeeId && t.SplitParentId == null && t.NeedsApproval && t.Id != row.Id
+                && db.Set<Account>().Any(a => a.Id == t.AccountId && !a.IsClosed))
             .ToListAsync();
         var movedIds = moved.Select(t => t.Id).ToList();
         var lines = movedIds.Count == 0 ? []

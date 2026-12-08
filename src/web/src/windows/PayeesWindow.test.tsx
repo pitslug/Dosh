@@ -708,7 +708,7 @@ describe('Payees', () => {
     const refresh = vi.spyOn(qc, 'invalidateQueries');
     expect(unusedButton().textContent).toBe('Delete unused (2)');
     fireEvent.click(unusedButton());
-    expect(question().getByText('Delete 2 payees that no transaction uses?')).toBeTruthy();
+    expect(question().getByText('Delete 2 payees that no transaction or rule uses?')).toBeTruthy();
     expect(sent).not.toHaveBeenCalled();
     const yes = question().getByRole('button', { name: 'Delete' }) as HTMLButtonElement;
     act(() => { yes.click(); yes.click(); });
@@ -723,7 +723,7 @@ describe('Payees', () => {
     // Nothing is left to delete: the button says so and is disabled, and the focus has moved on to the search box.
     await waitFor(() => expect(unusedButton().disabled).toBe(true));
     expect(unusedButton().textContent).toBe('Delete unused (0)');
-    expect(side().getByText('Every payee is used by a transaction.')).toBeTruthy();
+    expect(side().getByText('Every payee is used by a transaction or a rule.')).toBeTruthy();
     expect(document.activeElement?.id).toBe('py-filter');
   });
 
@@ -747,10 +747,10 @@ describe('Payees', () => {
     open();
     await loaded();
     fireEvent.click(unusedButton());
-    expect(question().getByText('Delete 1 payee that no transaction uses?')).toBeTruthy();
+    expect(question().getByText('Delete 1 payee that no transaction or rule uses?')).toBeTruthy();
     // Set-up payees go too (owner, 3 December 2026): the question says what goes with them.
-    expect(question().getByText('Delete 1 payee that no transaction uses?').closest('p')?.textContent).toBe(
-      'Delete 1 payee that no transaction uses? They are removed, and their other names and suggested categories go with them. This cannot be undone.');
+    expect(question().getByText('Delete 1 payee that no transaction or rule uses?').closest('p')?.textContent).toBe(
+      'Delete 1 payee that no transaction or rule uses? They are removed, and their other names and suggested categories go with them. This cannot be undone.');
     fireEvent.click(question().getByRole('button', { name: 'Cancel' }));
     expect(side().queryByRole('group', { name: 'Confirm deleting unused payees' })).toBeNull();
     expect(document.activeElement).toBe(unusedButton());
@@ -783,7 +783,7 @@ describe('Payees', () => {
     fireEvent.click(yes, { detail: 2 });
     await new Promise((r) => setTimeout(r, 50));
     expect(sent).not.toHaveBeenCalled();
-    expect(question().getByText('Delete 1 payee that no transaction uses?')).toBeTruthy();
+    expect(question().getByText('Delete 1 payee that no transaction or rule uses?')).toBeTruthy();
   });
 
   it('shows Delete unused refused in the server’s words and reads the list again', async () => {
@@ -808,7 +808,7 @@ describe('Payees', () => {
     expect((await side().findByRole('alert')).textContent).toBe(
       'The unused payees changed since the list was read: 2 are unused now, not 1. Nothing was deleted; check the list and try again.');
     // The list read again, the question asks about the number unused now.
-    await waitFor(() => expect(question().getByText('Delete 2 payees that no transaction uses?')).toBeTruthy());
+    await waitFor(() => expect(question().getByText('Delete 2 payees that no transaction or rule uses?')).toBeTruthy());
     expect((await home().listAllPayees()).filter((p) => p.unused).length).toBe(2);
   });
 

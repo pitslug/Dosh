@@ -196,7 +196,7 @@ function DeleteUnused({ budget, payees, onDeleted }: { budget: Budget; payees: P
       {problem && <p className="err" role="alert">{problem}</p>}
       {asking ? (
         <div className="warnbox" role="group" aria-label="Confirm deleting unused payees" onKeyDown={questionKeys}>
-          <p><b>Delete {payeeWords(count)} that no transaction uses?</b> They are removed, and their other names and suggested categories go with them. This cannot be undone.</p>
+          <p><b>Delete {payeeWords(count)} that no transaction or rule uses?</b> They are removed, and their other names and suggested categories go with them. This cannot be undone.</p>
           <div className="btnrow">
             <button type="button" ref={yes} className="btn blue sm" disabled={busy} onClick={(e) => void send(e)}>Delete</button>
             <button type="button" className="btn ghost sm" disabled={busy} onClick={close}>Cancel</button>
@@ -208,7 +208,7 @@ function DeleteUnused({ budget, payees, onDeleted }: { budget: Budget; payees: P
             <button type="button" ref={opener} className="btn ghost sm" disabled={count === 0} aria-describedby={count === 0 ? 'py-unused-none' : undefined}
               onClick={() => { setProblem(''); setAsking(true); }}>Delete unused ({count})</button>
           </div>
-          {count === 0 && <small id="py-unused-none">Every payee is used by a transaction.</small>}
+          {count === 0 && <small id="py-unused-none">Every payee is used by a transaction or a rule.</small>}
         </>
       )}
     </div>

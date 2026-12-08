@@ -144,6 +144,22 @@ public class PayeeRuleAutomaticTests
         Assert.Equal((existing.Id, await PayeeIdNamedAsync(app, "Invented Mart")), (rule.Id, (Guid?)rule.PayeeId));
     }
 
+    [Fact]
+    public async Task The_provisional_payees_waiting_rows_on_a_closed_account_are_not_moved_so_undo_never_meets_one()
+    {
+        using var app = new UndoApp();
+        var seeded = await SeedAsync(app, count: 2);
+        var closed = await SeedAsync(app, count: 1);
+        await PayeeRuleWindowTests.CloseAsync(app, closed.Account);
+
+        var answer = await RenamePayee(app, seeded.Rows[0], "Invented Mart");
+
+        Assert.Equal(1, answer.GetProperty("ruleMade").GetProperty("moved").GetInt32());
+        Assert.Equal(closed.Provisional, (await RowAsync(app, closed.Rows[0])).PayeeId);
+        await app.Undo(UndoApp.StepOf(answer));
+        Assert.Equal(seeded.Provisional, (await RowAsync(app, seeded.Rows[1])).PayeeId);
+    }
+
     // ---------------------------------------------------------------- not made (each clause alone)
 
     [Fact]

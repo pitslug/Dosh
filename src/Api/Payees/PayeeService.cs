@@ -118,7 +118,9 @@ public sealed class PayeeService(AppDbContext db, TransactionWriter writer)
     {
         var payee = await FindAsync(id);
         if (!await Unused().AnyAsync(p => p.Id == id))
-            throw ApiProblem.Conflict($"{payee.Name} is used by transactions, so it cannot be deleted. Merge it into another payee instead.");
+            throw ApiProblem.Conflict(await db.Set<PayeeRule>().AnyAsync(r => r.PayeeId == id)
+                ? $"{payee.Name} is used by transactions or rules, so it cannot be deleted. Merge it into another payee instead."
+                : $"{payee.Name} is used by transactions, so it cannot be deleted. Merge it into another payee instead.");
         await RemoveAsync([payee]);
         await db.SaveChangesAsync();
     }
@@ -225,7 +227,8 @@ public sealed class PayeeService(AppDbContext db, TransactionWriter writer)
     /// <summary>
     /// Applies every rule (<see cref="PayeeRules.Match"/>, the rules as this unit of work leaves them) to the rows still waiting for
     /// approval whose payee is provisional, judged on that payee's name, and moves each one a rule now matches to the matched payee,
-    /// with its split lines. Answers how many rows moved. Changes the unit of work only; the caller saves once.
+    /// with its split lines. A row on a closed account is left where it is (undo never meets a closed account). Answers how many
+    /// rows moved. Changes the unit of work only; the caller saves once.
     /// </summary>
     private async Task<int> ApplyRulesToWaitingAsync()
     {
@@ -233,7 +236,8 @@ public sealed class PayeeService(AppDbContext db, TransactionWriter writer)
         var rules = db.Set<PayeeRule>().Local.Where(r => db.Entry(r).State != EntityState.Deleted).ToList();
         if (rules.Count == 0) return 0;
         var waiting = await db.Set<Transaction>()
-            .Where(t => t.SplitParentId == null && t.NeedsApproval && t.PayeeId != null)
+            .Where(t => t.SplitParentId == null && t.NeedsApproval && t.PayeeId != null
+                && db.Set<Account>().Any(a => a.Id == t.AccountId && !a.IsClosed))
             .Join(db.Set<Payee>().Where(p => p.IsProvisional), t => t.PayeeId, p => p.Id, (t, p) => new { Row = t, p.Name })
             .ToListAsync();
         var moved = new List<(Transaction Row, Guid PayeeId)>();

@@ -291,7 +291,42 @@ public class PayeeRuleWindowTests
         Assert.False((await PayeeListed(app, mart)).GetProperty("unused").GetBoolean());
         await TestApi.Problem(await app.Api.Post("/api/payees/delete-unused", new { expectedCount = 1 }), HttpStatusCode.Conflict);
         Assert.Equal(0, (await app.Api.Ok(app.Api.Post("/api/payees/delete-unused", new { expectedCount = 0 }))).GetProperty("deletedCount").GetInt32());
-        await TestApi.Problem(await app.Api.Delete($"/api/payees/{mart}"), HttpStatusCode.Conflict);
+        Assert.Equal("Invented Mart is used by transactions or rules, so it cannot be deleted. Merge it into another payee instead.",
+            await UndoApp.Refused(await app.Api.Delete($"/api/payees/{mart}"), HttpStatusCode.Conflict, null));
         Assert.Single(await RulesAsync(app));
     }
+
+    [Fact]
+    public async Task A_payee_used_only_by_transactions_keeps_its_own_refusal_words()
+    {
+        using var app = new UndoApp();
+        var mart = await PayeeAsync(app, "Invented Mart");
+
+        Assert.Equal("Invented Mart is used by transactions, so it cannot be deleted. Merge it into another payee instead.",
+            await UndoApp.Refused(await app.Api.Delete($"/api/payees/{mart}"), HttpStatusCode.Conflict, null));
+    }
+
+    [Fact]
+    public async Task Applying_the_rules_leaves_waiting_rows_on_a_closed_account_where_they_are()
+    {
+        using var app = new UndoApp();
+        var mart = await PayeeAsync(app, "Invented Mart");
+        var open = await SeedAsync(app);
+        var closed = await SeedAsync(app);
+        await CloseAsync(app, closed.Account);
+
+        var answer = await app.Api.Ok(AddRule(app, mart, "contains", "Invented Mart"));
+
+        Assert.Equal(1, answer.GetProperty("applied").GetInt32());
+        Assert.Equal(mart, (await RowAsync(app, open.Rows[0])).PayeeId);
+        Assert.Equal(closed.Provisional, (await RowAsync(app, closed.Rows[0])).PayeeId);
+    }
+
+    /// <summary>Closes an account straight in the database: a close by hand refuses an account with waiting rows' balance.</summary>
+    internal static async Task CloseAsync(UndoApp app, Guid account) => await app.WithDbAsync(async db =>
+    {
+        var row = await db.Set<Budgeting.Api.Accounts.Account>().SingleAsync(a => a.Id == account);
+        row.IsClosed = true;
+        await db.SaveChangesAsync();
+    });
 }
