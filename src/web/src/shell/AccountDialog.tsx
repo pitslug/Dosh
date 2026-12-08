@@ -228,7 +228,7 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
   const offsets = accounts.filter((a) => a.group === 'cash' && !a.isClosed);
 
   return (
-    <Dialog label={isNew ? 'Add an account' : `Edit ${account.name}`} onClose={onClose}>
+    <Dialog label={isNew ? 'Add an account' : `Edit ${account.name}`} onClose={onClose} returnFocusQuietly={!isNew}>
       <form onSubmit={save} style={{ display: 'contents' }}>
         <h2>{isNew ? 'Add an account' : 'Edit account'}</h2>
         <Input id="af-name" label="Name" value={f.name} onChange={set('name')} placeholder="For example, Everyday" />

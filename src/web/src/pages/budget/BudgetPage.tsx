@@ -29,7 +29,7 @@ import { useBudgetRowMenu } from './BudgetRowMenu';
 import { useCollapsedGroups } from './useCollapsedGroups';
 import { useGroupPanel } from './GroupPanel';
 import { PanelGrip } from '../../shell/PanelGrip';
-import { DETAIL_PANEL, widthStyle } from '../../shell/panelWidth';
+import { DETAIL_PANEL, detailCap, widthStyle } from '../../shell/panelWidth';
 import { usePanelWidth } from '../../shell/usePanelWidth';
 
 /** The window open over the page. Categories are edited in the Categories window; the row menu offers Rename and Hide. */
@@ -57,7 +57,7 @@ export function BudgetPage() {
   const [shutGroups, onToggleGroup] = useCollapsedGroups(budgetId);
   const [open, setOpen] = useState<Open>(null);
   // The category panel's width (owner, 8 December 2026), kept per browser, the same at every budget.
-  const detail = usePanelWidth(DETAIL_PANEL);
+  const detail = usePanelWidth(DETAIL_PANEL, detailCap);
 
   const data = budget.data;
   // Every write goes to the month on screen, and none while another month is loading behind it.

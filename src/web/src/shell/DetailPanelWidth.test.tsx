@@ -210,10 +210,11 @@ describe('the detail panel in the stylesheets', () => {
     const cwd = (globalThis as unknown as { process: { cwd(): string } }).process.cwd();
     for (const file of [`${cwd}/src/styles/tokens-and-layout.css`, `${cwd}/../../mockups/assets/dosh.css`]) {
       const css = fs.readFileSync(file, 'utf8');
-      // The width is the custom property (320 px by default), clamped to a share of the viewport (see PanelClamp.test.tsx).
-      expect(css).toMatch(/^\.inner \{[^}]*grid-template-columns: minmax\(0, 1fr\) min\(var\(--detail-w, 320px\), max\(200px, calc\(\(100vw - 532px\) \* \.55\)\)\);[^}]*position: relative; \}/m);
+      // The width is the custom property (320 px by default); what is shown is worked out in JS (see PanelCap.test.tsx).
+      expect(css).toMatch(/^\.inner \{[^}]*grid-template-columns: minmax\(0, 1fr\) var\(--detail-w, 320px\);[^}]*position: relative; \}/m);
       // The handle sits at the panel's left edge, by the same width.
-      expect(css).toMatch(/\.panelgrip\.detailgrip \{ right: min\(var\(--detail-w, 320px\), max\(200px, calc\(\(100vw - 532px\) \* \.55\)\)\); \}/);
+      expect(css).toMatch(/\.panelgrip\.detailgrip \{ right: var\(--detail-w, 320px\); \}/);
+      expect(css).not.toMatch(/min\(var\(--(panel|detail)-w/);
     }
   });
 });

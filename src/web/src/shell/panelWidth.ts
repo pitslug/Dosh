@@ -10,6 +10,18 @@ export const ACCOUNTS_PANEL: WidthSpec = { prop: '--panel-w', key: 'accounts-pan
 /** The category panel beside the budget table: 320 px by default (`var(--detail-w, 320px)`), 260 to 520 so its funding boxes and sentences still fit. */
 export const DETAIL_PANEL: WidthSpec = { prop: '--detail-w', key: 'detail-panel-width', min: 260, usual: 320, max: 520 };
 
+/**
+ * What the window leaves a panel (its cap), in whole pixels; `usePanelWidth` shows the stored width limited by it, and the
+ * stylesheet only reads the result. A cap under the range's least leaves the panel at the cap with its handle disabled.
+ * On the budget page the table keeps 460 px (its own least is 447) beside the two panels, which share what is left, 45% to the
+ * accounts panel and 55% to the category panel; the page's padding and gaps are 40 + 32 px. On every other page the content keeps
+ * a plain 600 px, so the accounts panel is not narrowed for a category panel that is not there.
+ */
+const BUDGET_KEPT = 40 + 32 + 460;
+export const accountsCapBudget = (vw: number): number => Math.max(170, Math.floor((vw - BUDGET_KEPT) * 0.45));
+export const detailCap = (vw: number): number => Math.max(200, Math.floor((vw - BUDGET_KEPT) * 0.55));
+export const accountsCapPlain = (vw: number): number => Math.max(170, vw - 40 - 16 - 600);
+
 /** A width in whole pixels, never below the least or above the most. */
 export const clampWidth = (spec: WidthSpec, px: number): number => Math.min(spec.max, Math.max(spec.min, Math.round(px)));
 

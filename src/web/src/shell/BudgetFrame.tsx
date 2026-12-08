@@ -11,7 +11,7 @@ import { PHONE_QUERY, useMediaQuery } from '../ui/useMediaQuery';
 import { AccountDialog, type DialogTarget } from './AccountDialog';
 import { AccountsPanel } from './AccountsPanel';
 import { PanelGrip } from './PanelGrip';
-import { panelStyle } from './panelWidth';
+import { accountsCapBudget, accountsCapPlain, panelStyle } from './panelWidth';
 import { usePanelWidth } from './usePanelWidth';
 import { BudgetMenu } from './BudgetMenu';
 import { BudgetWindows } from '../windows/BudgetWindows';
@@ -41,7 +41,8 @@ function OneBudget({ budgetId }: { budgetId: string }) {
   // The side panel is always beside the page above phone width (owner, 8 December 2026), its width the person's (`--panel-w`);
   // only on a phone the stylesheet puts it under the page and the budget menu moves to the top of the page.
   const menuInPage = useMediaQuery(PHONE_QUERY);
-  const panel = usePanelWidth();
+  // The accounts panel's cap: on the budget page the table and the category panel keep their room; elsewhere a plain content minimum.
+  const panel = usePanelWidth(undefined, onBudget ? accountsCapBudget : accountsCapPlain);
 
   useEffect(() => { rememberBudget(budgetId); dropUnscopedViewKeys(); }, [budgetId]);
 

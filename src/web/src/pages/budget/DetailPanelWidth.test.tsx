@@ -16,8 +16,10 @@ vi.mock('../../api', async (importOriginal) => {
 const { createFixtureApi, FIXTURE_BUDGET_ID } = await import('../../api/fixtures');
 const { App } = await import('../../App');
 
-beforeEach(() => { sessionStorage.clear(); localStorage.clear(); server.api = createFixtureApi({ signedIn: true }); });
-afterEach(() => { cleanup(); localStorage.clear(); });
+const innerWidth = window.innerWidth;
+// A wide window, so the viewport cap (usePanelWidth) leaves the stored widths as they are.
+beforeEach(() => { sessionStorage.clear(); localStorage.clear(); Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1800 }); server.api = createFixtureApi({ signedIn: true }); });
+afterEach(() => { cleanup(); localStorage.clear(); Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: innerWidth }); });
 
 function open(layout: 'list' | 'runway' | 'board') {
   localStorage.setItem(budgetViewKey(FIXTURE_BUDGET_ID), JSON.stringify({ scale: 'month', mode: 'now', layout }));
@@ -55,6 +57,17 @@ describe.each(['list', 'runway', 'board'] as const)('the category panel\'s width
     open(layout);
     await screen.findByRole('complementary', { name: /^About / });
     expect(inner().style.getPropertyValue('--detail-w')).toBe('');
+  });
+
+  it('shows the stored width limited by what the window leaves, and keeps what was stored', async () => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1100 });
+    localStorage.setItem('detail-panel-width', '520');
+    open(layout);
+    await screen.findByRole('complementary', { name: /^About / });
+    expect(inner().style.getPropertyValue('--detail-w')).toBe('312px');   // (1100 - 532) * .55
+    expect(grip().getAttribute('aria-valuenow')).toBe('312');
+    expect(grip().getAttribute('aria-valuemax')).toBe('312');
+    expect(localStorage.getItem('detail-panel-width')).toBe('520');
   });
 
   it('starts a change from the category panel\'s width on screen', async () => {

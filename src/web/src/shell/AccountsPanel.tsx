@@ -37,6 +37,8 @@ export const LONG_PRESS_MS = 500;
 const MOVED_PX = 10;
 /** The browser's own contextmenu follows a long press within this long; it must not open the dialog again. */
 const CONTEXT_AFTER_PRESS_MS = 1000;
+/** How long after the Menu key comes up a browser's own contextmenu is still kept away. */
+const KEY_UP_GRACE_MS = 150;
 /** Read, hidden, as part of every account link's description: how to reach the edit dialog. */
 export const ACCOUNT_EDIT_HINT = 'Right-click, long-press or press Shift+F10 to edit the account';
 
@@ -52,15 +54,27 @@ export const ACCOUNT_EDIT_HINT = 'Right-click, long-press or press Shift+F10 to 
 function useAccountEdit(onEdit: (id: string) => void) {
   const press = useRef<{ x: number; y: number; timer: number; fired: boolean } | null>(null);
   const firedAt = useRef(0);
-  /** When a key last opened the dialog: its key up raises the browser's own contextmenu, over whatever has the focus by then. */
-  const keyOpenedAt = useRef(0);
+  /**
+   * The Menu key (or Shift+F10) is down, or came up a moment ago: the browser raises its own contextmenu with the key (on key down
+   * or just after key up, by system), over whatever has the focus by then (the dialog's Name box). It is kept away for as long as the key
+   * is held and for `KEY_UP_GRACE_MS` after, never longer, so a later real right-click is untouched.
+   */
+  const menuKey = useRef<{ down: boolean; upAt: number }>({ down: false, upAt: 0 });
   const linkOf = (row: HTMLElement) => row.querySelector<HTMLElement>('a');
   const cancelPress = () => { if (press.current) window.clearTimeout(press.current.timer); press.current = null; };
   useEffect(() => cancelPress, []);
   useEffect(() => {
-    const swallow = (e: Event) => { if (Date.now() - keyOpenedAt.current < CONTEXT_AFTER_PRESS_MS) e.preventDefault(); };
+    const swallow = (e: Event) => { const k = menuKey.current; if (k.down || Date.now() - k.upAt < KEY_UP_GRACE_MS) e.preventDefault(); };
+    const up = (e: globalThis.KeyboardEvent) => {
+      const k = menuKey.current;
+      if (k.down && (e.key === 'ContextMenu' || e.key === 'F10' || e.key === 'Shift')) { k.down = false; k.upAt = Date.now(); }
+    };
+    // The window loses the focus with the key down: its key up will not come, so nothing stays swallowed.
+    const lost = () => { menuKey.current.down = false; };
     document.addEventListener('contextmenu', swallow, true);
-    return () => document.removeEventListener('contextmenu', swallow, true);
+    document.addEventListener('keyup', up, true);
+    window.addEventListener('blur', lost);
+    return () => { document.removeEventListener('contextmenu', swallow, true); document.removeEventListener('keyup', up, true); window.removeEventListener('blur', lost); };
   }, []);
   const edit = (id: string, row: HTMLElement | null) => {
     linkOf(row ?? document.body)?.focus();   // the dialog hands the focus back here when it closes
@@ -111,8 +125,8 @@ function useAccountEdit(onEdit: (id: string) => void) {
     onKeyDown: (e: KeyboardEvent<HTMLElement>) => {
       if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey)) {
         e.preventDefault();
+        menuKey.current.down = true;
         if (e.repeat) return;
-        keyOpenedAt.current = Date.now();
         onEdit(a.id);
       }
     },

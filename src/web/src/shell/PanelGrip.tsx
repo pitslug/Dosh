@@ -12,18 +12,20 @@ import type { PanelWidth } from './usePanelWidth';
 export function PanelGrip({ panel, side = 'right', label = 'Resize the accounts panel', controls, panelOf = (g) => g.parentElement }: {
   panel: PanelWidth; side?: 'left' | 'right'; label?: string; /** The id of the panel it sizes (`aria-controls`). */ controls?: string; panelOf?: (grip: HTMLElement) => HTMLElement | null;
 }) {
-  const { min, max, usual } = panel.spec;
+  const { min } = panel.spec;
+  const { max, disabled, shown } = panel;
   const ref = useRef<HTMLDivElement>(null);
   const drag = useRef<{ x: number; w: number } | null>(null);
   /** A key changed the width and it is not yet stored: it is written once, when the key comes up (or the focus leaves). */
   const unsaved = useRef(false);
-  const now = panel.width ?? usual;
+  const now = shown;
   // A left-edge handle's edge moves left as the panel widens.
   const toward = side === 'left' ? -1 : 1;
   /** The panel's width on screen now, or the one in force where there is no layout (tests). */
   const start = () => { const w = ref.current ? panelOf(ref.current)?.getBoundingClientRect().width : 0; return w ? Math.round(w) : now; };
 
   function onKeyDown(e: KeyboardEvent) {
+    if (disabled) return;
     // Tab moves on; a Ctrl, Meta or Alt combination is not the handle's (undo and redo still work from here).
     if (e.key === 'Tab' || e.ctrlKey || e.metaKey || e.altKey) return;
     e.stopPropagation();
@@ -34,8 +36,8 @@ export function PanelGrip({ panel, side = 'right', label = 'Resize the accounts 
     if (next === null) return;
     e.preventDefault();
     // The page follows at once, however long the key is held; the one write comes with the key up.
-    panel.set(next, false);
-    unsaved.current = true;
+    // A request that is not a width shown (wider at the cap) changes nothing, and so leaves nothing to write.
+    if (panel.set(next, false)) unsaved.current = true;
   }
   function settle() {
     if (!unsaved.current) return;
@@ -43,7 +45,7 @@ export function PanelGrip({ panel, side = 'right', label = 'Resize the accounts 
     panel.commit();
   }
   function onPointerDown(e: PointerEvent<HTMLDivElement>) {
-    if (e.button > 0) return;
+    if (e.button > 0 || disabled) return;
     e.preventDefault();
     e.stopPropagation();
     e.currentTarget.setPointerCapture?.(e.pointerId);
@@ -61,8 +63,8 @@ export function PanelGrip({ panel, side = 'right', label = 'Resize the accounts 
 
   return (
     <div ref={ref} className={'panelgrip' + (side === 'left' ? ' detailgrip' : '')} role="separator" aria-orientation="vertical" tabIndex={0} aria-label={label}
-      aria-controls={controls} aria-valuenow={now} aria-valuemin={min} aria-valuemax={max}
+      aria-controls={controls} aria-disabled={disabled ? true : undefined} aria-valuenow={now} aria-valuemin={min} aria-valuemax={max}
       onKeyDown={onKeyDown} onKeyUp={settle} onBlur={settle} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerEnd} onPointerCancel={onPointerEnd} onLostPointerCapture={onPointerEnd}
-      onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => { e.stopPropagation(); panel.reset(); }} />
+      onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => { e.stopPropagation(); if (!disabled) panel.reset(); }} />
   );
 }

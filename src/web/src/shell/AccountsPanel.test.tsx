@@ -395,7 +395,7 @@ describe('the edit pencil in the account row', () => {
       const media = css.match(/@media \(hover: hover\) \{\s*\.acct-list \.acct:hover \.pen[\s\S]*?\n\}/);
       expect(media).not.toBeNull();
       // Pointed at, or the link has KEYBOARD focus (a sibling selector and the dot inside the link: no :has, no :focus-within, which a
-      // click or a closed dialog would leave on, hiding the dot).
+      // click would leave on, hiding the dot; the Edit dialog also returns focus with focusVisible false where the browser supports it).
       expect(media?.[0]).toMatch(/\.acct-list \.acct:hover \.pen, \.acct-list \.acct a:focus-visible ~ \.pen \{ visibility: visible; \}/);
       expect(media?.[0]).toMatch(/\.acct-list \.acct:hover \.att, \.acct-list \.acct a:focus-visible \.att \{ visibility: hidden; \}/);
       expect(css).not.toMatch(/:focus-within/);
@@ -444,7 +444,9 @@ describe('the side panel stylesheet rules', () => {
       expect(css).not.toMatch(/\.shell\.budget \{ grid-template-columns: minmax\(0, 1fr\)/m);
       expect(css).toMatch(/body\.app main\.shell > \.accounts \{ display: flex; flex-direction: column; overflow: visible; \}/);
       // Its width: one custom property, with the default beside it, and a handle drawn only above phone width.
-      expect(css).toMatch(/^\.shell\.side \{ grid-template-columns: min\(var\(--panel-w, 264px\), max\(170px, calc\(\(100vw - 532px\) \* \.45\)\)\) minmax\(0, 1fr\); \}/m);
+      // One authority: the stylesheet only reads the property (the width shown is worked out in JS, usePanelWidth).
+      expect(css).toMatch(/^\.shell\.side \{ grid-template-columns: var\(--panel-w, 264px\) minmax\(0, 1fr\); \}/m);
+      expect(css).not.toMatch(/min\(var\(--(panel|detail)-w/);
       expect(css).toMatch(/^\.panelgrip \{ display: none; \}/m);
       expect(css).toMatch(/@media \(min-width: 761px\) \{[^@]*\.panelgrip \{ display: block; position: absolute;[^}]*cursor: col-resize;[^}]*touch-action: none;/);
       expect(css).toMatch(/\.shell\.side > \.accounts \{ position: relative; \}/);
@@ -455,22 +457,42 @@ describe('the side panel stylesheet rules', () => {
 describe('the account row: review fixes', () => {
   const pen = (name: string) => screen.getByRole('button', { name: `Edit ${name}` });
 
-  it('swallows the browser\'s own contextmenu that the Menu key\'s key up raises after the dialog opened, for a moment only', () => {
+  it('swallows the browser\'s own contextmenu for as long as the Menu key is held, and a moment after it comes up, never longer', () => {
     vi.useFakeTimers();
     show([account('a1', 'Everyday', 0)]);
     fireEvent.keyDown(link('Everyday'), { key: 'ContextMenu' });
     expect(edited).toHaveBeenCalledTimes(1);
-    // The key up raises it on whatever has the focus by then: the dialog's Name box, not the row.
+    // Held for seconds (key repeats are ignored for the dialog, not for the swallowing): the browser's menu is still kept away.
+    act(() => { vi.advanceTimersByTime(4000); });
+    fireEvent.keyDown(document.body, { key: 'ContextMenu', repeat: true });
     expect(fireEvent.contextMenu(document.body)).toBe(false);
     expect(edited).toHaveBeenCalledTimes(1);
-    act(() => { vi.advanceTimersByTime(1100); });
-    expect(fireEvent.contextMenu(document.body)).toBe(true);   // the browser's own again
-    // Shift+F10 the same.
+    // The key comes up; the contextmenu some browsers raise right after it is swallowed too.
+    fireEvent.keyUp(document.body, { key: 'ContextMenu' });
+    act(() => { vi.advanceTimersByTime(50); });
+    expect(fireEvent.contextMenu(document.body)).toBe(false);
+    // A later real right-click is never swallowed.
+    act(() => { vi.advanceTimersByTime(400); });
+    expect(fireEvent.contextMenu(document.body)).toBe(true);
+    // Shift+F10 the same: released by either key.
     fireEvent.keyDown(link('Everyday'), { key: 'F10', shiftKey: true });
     expect(fireEvent.contextMenu(document.body)).toBe(false);
+    act(() => { vi.advanceTimersByTime(3000); });
+    expect(fireEvent.contextMenu(document.body)).toBe(false);
+    fireEvent.keyUp(document.body, { key: 'F10' });
+    act(() => { vi.advanceTimersByTime(400); });
+    expect(fireEvent.contextMenu(document.body)).toBe(true);
     expect(edited).toHaveBeenCalledTimes(2);
     act(() => { vi.runAllTimers(); });
     vi.useRealTimers();
+  });
+
+  it('stops swallowing when the window loses the focus with the key down (its key up will never come)', () => {
+    show([account('a1', 'Everyday', 0)]);
+    fireEvent.keyDown(link('Everyday'), { key: 'ContextMenu' });
+    expect(fireEvent.contextMenu(document.body)).toBe(false);
+    fireEvent.blur(window);
+    expect(fireEvent.contextMenu(document.body)).toBe(true);
   });
 
   it('leaves the browser\'s menu alone when nothing key-opened the dialog, away from an account row', () => {

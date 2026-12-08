@@ -307,7 +307,29 @@ describe('the budget menu: in the panel, and at the top of the page only on a ph
     expect((await screen.findByRole('button', { name: 'Household: budget menu' })).closest('.budgetbar')).toBeNull();
   });
 
+  it('on a register the accounts panel is capped by a plain content minimum; on the budget page by the table and the category panel too', async () => {
+    const was = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 960 });
+    try {
+      localStorage.setItem('accounts-panel-width', '420');
+      open(`/b/${FIXTURE_BUDGET_ID}/accounts/everyday`);
+      await screen.findByRole('heading', { name: 'Everyday' });
+      // 960 - 40 - 16 - 600: nothing is kept back for a category panel that is not there.
+      expect((document.querySelector('main.shell') as HTMLElement).style.getPropertyValue('--panel-w')).toBe('304px');
+      cleanup();
+      open(`/b/${FIXTURE_BUDGET_ID}/budget`);
+      await screen.findByRole('region', { name: 'Headline figures' });
+      expect((document.querySelector('main.shell') as HTMLElement).style.getPropertyValue('--panel-w')).toBe('192px');
+      // What was stored is kept as it was.
+      expect(localStorage.getItem('accounts-panel-width')).toBe('420');
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: was });
+      localStorage.removeItem('accounts-panel-width');
+    }
+  });
+
   it('takes the stored panel width into the layout as --panel-w, and ignores an invalid stored one', async () => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1800 });
     localStorage.setItem('accounts-panel-width', '333');
     open(`/b/${FIXTURE_BUDGET_ID}/accounts/everyday`);
     await screen.findByRole('heading', { name: 'Everyday' });

@@ -87,3 +87,32 @@ describe('the account window’s next repayment', () => {
     expect(served.sent[0]?.loan).toMatchObject({ nextDue: '2027-01-05' });
   });
 });
+
+describe('the account window\'s return of the focus', () => {
+  const closeFrom = (target: { mode: 'edit'; id: string } | { mode: 'add'; budgetId: string }) => {
+    served.accounts = [loanAccount(terms(null))];
+    const opener = document.createElement('a');
+    opener.href = '#';
+    document.body.appendChild(opener);
+    opener.focus();
+    const calls: unknown[][] = [];
+    const spy = vi.spyOn(HTMLElement.prototype, 'focus').mockImplementation(function (this: HTMLElement, ...args: unknown[]) { if (this === opener) calls.push(args); });
+    try {
+      const view = render(
+        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 0 } } })}>
+          <MemoryRouter><BudgetScope.Provider value="b1"><AccountDialog target={target} onClose={() => {}} /></BudgetScope.Provider></MemoryRouter>
+        </QueryClientProvider>,
+      );
+      view.unmount();
+    } finally { spy.mockRestore(); opener.remove(); }
+    return calls;
+  };
+
+  it('goes back to the account link quietly, so a keyboard close leaves no pencil standing in for the dot', () => {
+    expect(closeFrom({ mode: 'edit', id: 'loan1' })).toEqual([[{ focusVisible: false }]]);
+  });
+
+  it('goes back to the Add account button as any dialog does', () => {
+    expect(closeFrom({ mode: 'add', budgetId: 'b1' })).toEqual([[]]);
+  });
+});
