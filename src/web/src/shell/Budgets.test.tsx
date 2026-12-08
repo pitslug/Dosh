@@ -281,7 +281,7 @@ describe('the budget menu where the side panel is not beside the page', () => {
     const buttons = await screen.findAllByRole('button', { name: 'Household: budget menu' });
     expect(buttons).toHaveLength(1);
     const button = must(buttons[0]);
-    expect(within(screen.getByRole('complementary', { name: 'Accounts' })).queryByRole('button', { name: /budget menu/ })).toBeNull();
+    expect(within(await screen.findByRole('complementary', { name: 'Accounts' })).queryByRole('button', { name: /budget menu/ })).toBeNull();
     expect(button.compareDocumentPosition(headline) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     const { links } = await openMenu('Household');
     expect(links).toContain('Budget settings');
@@ -506,7 +506,8 @@ describe('the account dialog', () => {
     expect(created.trackingKind).toBe('other');
     const update = vi.spyOn(server.api.forBudget(FIXTURE_BUDGET_ID), 'updateAccount');
     open(`/b/${FIXTURE_BUDGET_ID}/accounts/${created.id}`);
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit Car' }));
+    fireEvent.contextMenu(await within(await screen.findByRole('complementary', { name: 'Accounts' })).findByRole('link', { name: 'Car' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Edit account/ }));
     const kind = screen.getByLabelText('Kind of account') as HTMLSelectElement;
     expect(kind.value).toBe('other');
     expect(kind.selectedOptions[0]?.textContent).toBe('Other');
@@ -521,7 +522,8 @@ describe('the account dialog', () => {
   it('renames a loan with its name alone, sending no loan terms', async () => {
     const update = vi.spyOn(server.api.forBudget(FIXTURE_BUDGET_ID), 'updateAccount');
     open(`/b/${FIXTURE_BUDGET_ID}/accounts/mortgage`);
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit Home loan' }));
+    fireEvent.contextMenu(await within(await screen.findByRole('complementary', { name: 'Accounts' })).findByRole('link', { name: 'Home loan' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: /Edit account/ }));
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'House loan' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(update).toHaveBeenCalledTimes(1));

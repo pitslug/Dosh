@@ -396,8 +396,6 @@ th { z-index: 3; }
 .acct-list .acct a { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-decoration: none; }
 .acct-list .acct:hover, .acct-list .acct.on { background: var(--paper); }
 .acct-list .acct b { font-weight: 500; white-space: nowrap; }
-.pen { border: 0; background: none; padding: 2px; color: var(--muted); opacity: 0; border-radius: 4px; display: inline-flex; }
-.acct:hover .pen, .pen:focus-visible { opacity: 1; } .pen:hover { color: var(--ink); background: #fff; }
 .att { display: inline-block; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--now); vertical-align: middle; }
 /* The dot is teal (the Now colour) and sits inside the account's link, before the name, so the link still fills the
    row's flexible part. The name is its own box so a long one keeps its ellipsis. */
@@ -410,7 +408,6 @@ th { z-index: 3; }
 .addacct { width: calc(100% - 16px); margin: 12px 8px 2px; padding: 6px 10px; }
 /* The running version, the side panel's last line: small and quiet. */
 .acct-list .version { margin: 14px 8px 0; font-size: 12px; color: var(--muted); }
-@media (any-hover: none) { .pen { opacity: 1; } }
 
 /* Floating window for adding and editing an account */
 .veil { position: fixed; inset: 0; background: rgba(20, 38, 45, .38); display: grid; place-items: center; z-index: 50; padding: 16px; }
@@ -765,13 +762,9 @@ details.igroup ul { margin: 0; padding: 8px 12px 10px 30px; display: grid; gap: 
    tinted with its own clear button while it filters. The selection bar stays one line too; the reconciled note gives way first. */
 .acct-list .acct.all { padding-left: 20px; margin-bottom: 4px; font-weight: 600; }
 .acct-list .acct.all + .grp { border-top: 1px solid var(--line); padding-top: 10px; }
-/* The edit pencil sits in the row's left gutter, before the name, so the pencils line up and the name runs to the
-   balance (owner, 3 December 2026). Where anything can point (a mouse or trackpad, a touch laptop included) it shows
-   while the row is pointed at, in the dot's place; on a touch-only screen, where it is always shown, the gutter widens to hold the pencil and then the dot. */
-.acct-list .acct .pen { position: absolute; left: 1px; top: 50%; transform: translateY(-50%); }
-.acct-list .acct .pen:focus-visible { background: #fff; }
-@media (any-hover: hover) { .acct-list .acct:hover .att { visibility: hidden; } }
-@media (any-hover: none) { .acct-list .acct, .acct-list .acct.all { padding-left: 36px; } .acct-list .acct .pen { left: 2px; } .acct-list .acct .att { left: 24px; } }
+/* The account menu (owner, 8 December 2026) replaced the edit pencil: a right-click, a long press or the Menu key on an account
+   opens it. On a long press the browser's own text selection and callout menu stay out of the way. */
+.acct-list .acct a { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 .fbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0; }
 .fbar .fbox { position: relative; flex: none; display: block; }
 .fbar .fbox input { display: block; width: 100%; height: 32px; padding: 0 9px; border: 1px solid var(--line); border-radius: 8px; background: #fff; font-size: 13.5px; text-overflow: ellipsis; }

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import type { Account } from '../api/types';
 
@@ -20,12 +20,13 @@ const account = (id: string, name: string, attentionCount: number, extra: Partia
   hasTransactions: true, attentionCount, paymentCategoryId: null, lastReconciledAt: null, loan: null, bankFeed: null, bankFeedStopped: false, ...extra,
 });
 
+const edited = vi.fn();
 function show(accounts: Account[]) {
   served.accounts = accounts;
   render(
     <MemoryRouter>
       <BudgetScope.Provider value="b1">
-        <AccountsPanel activeId={undefined} onAdd={null} onEdit={() => {}} />
+        <AccountsPanel activeId={undefined} onAdd={null} onEdit={edited} />
       </BudgetScope.Provider>
     </MemoryRouter>,
   );
@@ -38,7 +39,7 @@ const dotIn = (el: HTMLElement) => el.querySelector<HTMLElement>('.att');
 /** A group's heading button, by the group's label at the start of its name. */
 const heading = (label: string) => screen.getByRole('button', { name: new RegExp(`^. ${label}`) });
 
-afterEach(() => { cleanup(); served.version = undefined; });
+afterEach(() => { cleanup(); served.version = undefined; edited.mockClear(); vi.useRealTimers(); });
 
 describe('the attention dot in the accounts panel', () => {
   it('names each account link by the account alone, and describes it with how many wait, singular and plural', () => {
@@ -77,9 +78,11 @@ describe('the attention dot in the accounts panel', () => {
     expect(css).toMatch(/^\.att \{[^}]*background: var\(--now\)/m);
     expect(css).toMatch(/^\.acct-list \.acct \.att \{[^}]*position: absolute/m);
     expect(css).toMatch(/^\.acct-list \.acct \{[^}]*position: relative/m);
-    // The pencil sits in the same gutter, before the name, and takes the dot's place while the row is pointed at.
-    expect(css).toMatch(/^\.acct-list \.acct \.pen \{[^}]*position: absolute; left: 1px/m);
-    expect(css).toMatch(/^@media \(any-hover: hover\) \{ \.acct-list \.acct:hover \.att \{ visibility: hidden; \} \}/m);
+    // The pencil is gone (the account menu replaced it): no rule for it, and the dot stays put on every device.
+    expect(css).not.toMatch(/\.pen\b/);
+    expect(css).not.toMatch(/\.acct:hover \.att \{ visibility: hidden/);
+    // A long press on an account shows neither the browser's text selection nor its callout menu.
+    expect(css).toMatch(/^\.acct-list \.acct a \{[^}]*-webkit-touch-callout: none;[^}]*user-select: none/m);
   });
 
   it('keeps one link per account that wraps the name and the dot, so the row is clickable across the same width', () => {
@@ -179,7 +182,7 @@ describe('the All accounts row', () => {
     render(
       <MemoryRouter>
         <BudgetScope.Provider value="b1">
-          <AccountsPanel activeId={undefined} allActive onAdd={null} onEdit={() => {}} />
+          <AccountsPanel activeId={undefined} allActive onAdd={null} onEdit={edited} />
         </BudgetScope.Provider>
       </MemoryRouter>,
     );
@@ -232,5 +235,91 @@ describe('the version at the bottom of the panel', () => {
     const mock = (await css('../../mockups/assets/dosh.css')).match(rule)?.[0];
     expect(mock).toBeTruthy();
     expect((await css('src/styles/tokens-and-layout.css')).match(rule)?.[0]).toBe(mock);
+  });
+});
+
+describe('the account menu (replaces the edit pencil)', () => {
+  const menu = () => screen.queryByRole('menu');
+  const editItem = () => screen.getByRole('menuitem', { name: /Edit account/ });
+
+  it('has no pencil button', () => {
+    show([account('a1', 'Everyday', 0)]);
+    expect(screen.queryByRole('button', { name: 'Edit Everyday' })).toBeNull();
+    expect(menu()).toBeNull();
+  });
+
+  it('opens on a right-click with one item, Edit account..., that opens the account dialog', () => {
+    show([account('a1', 'Everyday', 0), account('a2', 'Bills', 0)]);
+    expect(fireEvent.contextMenu(link('Bills'))).toBe(false); // the browser's own menu is prevented
+    expect(screen.getByRole('menu', { name: 'Actions for Bills' })).toBeTruthy();
+    expect(screen.getAllByRole('menuitem')).toHaveLength(1);
+    fireEvent.click(editItem());
+    expect(edited).toHaveBeenCalledWith('a2');
+    expect(menu()).toBeNull();
+  });
+
+  it('opens from the Menu key and from Shift+F10 on a focused link, and only from those', () => {
+    show([account('a1', 'Everyday', 0)]);
+    expect(fireEvent.keyDown(link('Everyday'), { key: 'Enter' })).toBe(true);
+    expect(fireEvent.keyDown(link('Everyday'), { key: 'F10' })).toBe(true);
+    expect(menu()).toBeNull();
+    expect(fireEvent.keyDown(link('Everyday'), { key: 'ContextMenu' })).toBe(false);
+    expect(menu()).not.toBeNull();
+    cleanup();
+    show([account('a1', 'Everyday', 0)]);
+    expect(fireEvent.keyDown(link('Everyday'), { key: 'F10', shiftKey: true })).toBe(false);
+    expect(menu()).not.toBeNull();
+    fireEvent.keyDown(editItem(), { key: 'Enter' });
+    expect(edited).toHaveBeenCalledWith('a1');
+  });
+
+  it('chooses nothing on a held Enter or letter, and Escape closes it', () => {
+    show([account('a1', 'Everyday', 0)]);
+    fireEvent.keyDown(link('Everyday'), { key: 'ContextMenu' });
+    expect(fireEvent.keyDown(editItem(), { key: 'Enter', repeat: true })).toBe(false);
+    expect(fireEvent.keyDown(editItem(), { key: 'e', repeat: true })).toBe(false);
+    expect(edited).not.toHaveBeenCalled();
+    fireEvent.keyDown(editItem(), { key: 'Escape' });
+    expect(menu()).toBeNull();
+  });
+
+  it('opens after a still touch of 500 ms, and the lift that follows is stopped so nothing opens twice', () => {
+    vi.useFakeTimers();
+    show([account('a1', 'Everyday', 0)]);
+    const l = link('Everyday');
+    fireEvent.touchStart(l, { touches: [{ clientX: 20, clientY: 30 }] });
+    act(() => { vi.advanceTimersByTime(499); });
+    expect(menu()).toBeNull();
+    act(() => { vi.advanceTimersByTime(2); });
+    expect(menu()).not.toBeNull();
+    // The finger lifting is prevented, so no click (no navigation) and no mouse events follow.
+    expect(fireEvent.touchEnd(l)).toBe(false);
+    expect(menu()).not.toBeNull();
+    act(() => { vi.runAllTimers(); });
+    vi.useRealTimers();
+  });
+
+  it('does not open when the touch moves, is lifted early or is cancelled; a short tap lets the click through', () => {
+    vi.useFakeTimers();
+    show([account('a1', 'Everyday', 0)]);
+    const l = link('Everyday');
+    fireEvent.touchStart(l, { touches: [{ clientX: 20, clientY: 30 }] });
+    fireEvent.touchMove(l, { touches: [{ clientX: 20, clientY: 60 }] });
+    act(() => { vi.advanceTimersByTime(800); });
+    expect(menu()).toBeNull();
+    fireEvent.touchStart(l, { touches: [{ clientX: 20, clientY: 30 }] });
+    act(() => { vi.advanceTimersByTime(200); });
+    expect(fireEvent.touchEnd(l)).toBe(true); // a tap: the click is not prevented
+    act(() => { vi.advanceTimersByTime(800); });
+    expect(menu()).toBeNull();
+    fireEvent.touchStart(l, { touches: [{ clientX: 20, clientY: 30 }] });
+    fireEvent.touchCancel(l);
+    act(() => { vi.advanceTimersByTime(800); });
+    expect(menu()).toBeNull();
+    expect(link('Everyday').getAttribute('href')).toBe('/b/b1/accounts/a1');
+    fireEvent.click(l);
+    expect(menu()).toBeNull();
+    expect(edited).not.toHaveBeenCalled();
+    vi.useRealTimers();
   });
 });

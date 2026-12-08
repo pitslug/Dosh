@@ -1,11 +1,11 @@
-import { useId, useState, type ReactNode } from 'react';
+import { useId, useRef, useState, type MouseEvent, type KeyboardEvent, type ReactNode, type TouchEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { ACCOUNT_GROUP_LABEL, attentionText, GROUP_ATTENTION_TEXT, L } from '../labels';
 import { formatMoney } from '../money';
 import { useAccounts, useVersion } from '../queries';
 import { accountPath, allAccountsPath } from '../budgets/paths';
 import { useBudgetId } from '../budgets/scope';
-import { PencilIcon } from '../ui/icons';
+import { ContextMenu, type MenuEntry } from '../ui/ContextMenu';
 import { groupAccounts, type PanelGroup } from './accountGroups';
 import { FEED_STOPPED_MEMBER_TEXT, FEED_STOPPED_TEXT, GROUP_FEED_TEXT } from '../bankFeed/logic';
 import type { Account } from '../api/types';
@@ -32,6 +32,68 @@ const dotTitle = (parts: (string | false)[]) =>
   parts.filter((p): p is string => !!p).reduce((all, p) => (all ? `${all}${all.endsWith('.') ? ' ' : '. '}${p}` : p), '');
 const ids = (parts: (string | false)[]) => parts.filter((p): p is string => !!p).join(' ') || undefined;
 
+/** How long a touch must stay still on an account before its menu opens. */
+export const LONG_PRESS_MS = 500;
+const MOVED_PX = 10;
+interface OpenMenu { id: string; x: number; y: number; back: HTMLElement }
+
+/**
+ * The account menu (owner, 8 December 2026; replaces the edit pencil): a right-click, a long press (touch, 500 ms, still)
+ * or the Menu key or Shift+F10 on an account's link opens a menu with one item, "Edit account...", which opens the account
+ * dialog. A plain click or tap still opens the register. After a long press the finger's lift is stopped (`touchend`
+ * is prevented), so the tap that would follow opens nothing, and the row's text is not selected nor the browser's own callout
+ * shown (CSS).
+ */
+function useAccountMenu(accounts: Account[], onEdit: (id: string) => void) {
+  const [open, setOpen] = useState<OpenMenu | null>(null);
+  const press = useRef<{ x: number; y: number; timer: number; fired: boolean } | null>(null);
+  const show = (id: string, back: HTMLElement, x: number, y: number) => setOpen({ id, x, y, back });
+  const cancelPress = () => { if (press.current) window.clearTimeout(press.current.timer); press.current = null; };
+  const close = (refocus: boolean) => { const back = open?.back; setOpen(null); if (refocus && back?.isConnected) back.focus(); };
+  const shown = open && accounts.find((a) => a.id === open.id);
+  const items: MenuEntry<'edit'>[] = [{ go: 'edit', label: 'Edit account…', key: 'E', off: '' }];
+
+  const linkProps = (a: Account) => ({
+    onContextMenu: (e: MouseEvent<HTMLElement>) => {
+      e.preventDefault();
+      show(a.id, e.currentTarget, e.clientX, e.clientY);
+    },
+    onKeyDown: (e: KeyboardEvent<HTMLElement>) => {
+      if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey)) {
+        e.preventDefault();
+        if (e.repeat) return;
+        const r = e.currentTarget.getBoundingClientRect();
+        show(a.id, e.currentTarget, r.left + 8, r.bottom);
+      }
+    },
+    onTouchStart: (e: TouchEvent<HTMLElement>) => {
+      cancelPress();
+      if (e.touches.length !== 1) return;
+      const t = e.touches[0], el = e.currentTarget;
+      if (!t) return;
+      const state = { x: t.clientX, y: t.clientY, fired: false, timer: 0 };
+      state.timer = window.setTimeout(() => { state.fired = true; show(a.id, el, state.x, state.y); }, LONG_PRESS_MS);
+      press.current = state;
+    },
+    onTouchMove: (e: TouchEvent<HTMLElement>) => {
+      const p = press.current, t = e.touches[0];
+      if (p && !p.fired && t && Math.hypot(t.clientX - p.x, t.clientY - p.y) > MOVED_PX) cancelPress();
+    },
+    onTouchEnd: (e: TouchEvent<HTMLElement>) => {
+      const fired = press.current?.fired;
+      cancelPress();
+      if (fired) e.preventDefault();   // no click, no mouse events after a long press: nothing opens twice
+    },
+    onTouchCancel: cancelPress,
+  });
+
+  const element = shown && open ? (
+    <ContextMenu items={items} label={`Actions for ${shown.name}`} x={open.x} y={open.y}
+      onAction={() => { const id = shown.id; setOpen(null); onEdit(id); }} onRefused={() => undefined} onClose={close} />
+  ) : null;
+  return { linkProps, element };
+}
+
 /**
  * The accounts side panel. `top` sits above the accounts: the budget menu, where the panel is beside the page. All accounts
  * (owner, 2 December 2026) is the first row under the heading, above the groups, with no figure; `allActive` while it is
@@ -45,9 +107,11 @@ export function AccountsPanel({ activeId, allActive = false, top, onAdd, onEdit 
   const { data: running } = useVersion();
   const [open, setOpen] = useState<Record<PanelGroup, boolean>>({ cash: true, credit: true, loan: true, tracking: true, closed: false });
   const uid = useId();
+  const menu = useAccountMenu(accounts ?? [], onEdit);
 
   return (
     <div className="acct-list">
+      {menu.element}
       {top}
       <div className="acct-scroll">
       <h2>{L.accounts}</h2>
@@ -80,13 +144,13 @@ export function AccountsPanel({ activeId, allActive = false, top, onAdd, onEdit 
               const stops = a.bankFeedStopped;
               return (
                 <div key={a.id} className={'acct' + (a.id === activeId ? ' on' : '')}>
-                  <Link to={accountPath(a.budgetId, a.id)} aria-current={a.id === activeId ? 'page' : undefined} aria-describedby={ids([stops && feedNote, waits && note])}>
+                  <Link to={accountPath(a.budgetId, a.id)} aria-current={a.id === activeId ? 'page' : undefined} aria-describedby={ids([stops && feedNote, waits && note])}
+                    {...menu.linkProps(a)}>
                     {(waits || stops) && <AttentionDot label={dotTitle([stops && stoppedText(a), waits && attentionText(a.attentionCount)])} stop={stops} />}
                     <span className="nm">{a.name}</span>
                   </Link>
                   {stops && <Described id={feedNote} text={stoppedText(a)} />}
                   {waits && <Described id={note} text={attentionText(a.attentionCount)} />}
-                  <button type="button" className="pen" aria-label={`Edit ${a.name}`} onClick={() => onEdit(a.id)}><PencilIcon /></button>
                   <b className={neg(a.balanceCents)}>{formatMoney(a.balanceCents)}</b>
                 </div>
               );

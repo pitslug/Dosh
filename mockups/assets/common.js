@@ -318,8 +318,7 @@ function accountsHtml(activeId) {
       (open ? list.map(a => {
         const stop = feedStopped(a), desc = [stop ? `feed-a-${a.id}` : '', a.attention ? `att-a-${a.id}` : ''].filter(Boolean).join(' ');
         const title = [stop ? feedText() : '', a.attention ? attText(a.attention) : ''].filter(Boolean).join('. ');
-        return `<div class="acct${a.id === activeId ? ' on' : ''}"><a href="register.html"${desc ? ` aria-describedby="${desc}"` : ''}>${title ? attDot(title, stop) : ''}<span class="nm">${esc(a.name)}</span></a>${stop ? attNote(`feed-a-${a.id}`, feedText()) : ''}${a.attention ? attNote(`att-a-${a.id}`, attText(a.attention)) : ''}
-        <button class="pen" data-acct-edit="${a.id}" aria-label="Edit ${esc(a.name)}">${PENCIL}</button><b class="${a.balance < 0 ? 'neg' : ''}">${fmt(a.balance)}</b></div>`;
+        return `<div class="acct${a.id === activeId ? ' on' : ''}" data-acct-row="${a.id}"><a href="register.html"${desc ? ` aria-describedby="${desc}"` : ''}>${title ? attDot(title, stop) : ''}<span class="nm">${esc(a.name)}</span></a>${stop ? attNote(`feed-a-${a.id}`, feedText()) : ''}${a.attention ? attNote(`att-a-${a.id}`, attText(a.attention)) : ''}<b class="${a.balance < 0 ? 'neg' : ''}">${fmt(a.balance)}</b></div>`;
       }).join('') : '');
   }).join('');
   /* All accounts (owner, 2 December 2026): one register across every open account, the first row under the heading, above the
@@ -495,11 +494,57 @@ function acctGo(what) {
   acctForm = null; drawAcctForm(); if (typeof render === 'function') render();
 }
 document.addEventListener('click', e => {
-  const g = e.target.closest('[data-grp]'), ed = e.target.closest('[data-acct-edit]'), add = e.target.closest('[data-acct-add]');
+  const g = e.target.closest('[data-grp]'), add = e.target.closest('[data-acct-add]');
   if (g) { acctOpen[g.dataset.grp] = !acctOpen[g.dataset.grp]; if (typeof render === 'function') render(); }
-  else if (ed) { e.preventDefault(); openAcctForm(ed.dataset.acctEdit); }
   else if (add) { acctForm = { name: '', group: 'cash', asAt: '2026-12-10', every: 'Monthly', feedPick: '', feedStart: '2026-12-01' }; drawAcctForm(true); }
 });
+/* The account menu (owner, 8 December 2026): the edit pencil is gone. A right-click, a long press (about 500 ms, touch), or the
+   Menu key or Shift+F10 on a focused account link opens a menu with one item, Edit account..., the shared .ctx look. A plain
+   click or tap still opens the register. */
+let acctMenu = null;
+function closeAcctMenu(refocus) { if (!acctMenu) return; const { el, back } = acctMenu; acctMenu = null; el.remove(); if (refocus && back && back.isConnected) back.focus(); }
+function openAcctMenu(row, x, y) {
+  closeAcctMenu(false);
+  const name = row.querySelector('.nm').textContent, el = document.createElement('div');
+  el.className = 'ctx'; el.setAttribute('role', 'menu'); el.setAttribute('aria-label', 'Actions for ' + name);
+  el.innerHTML = '<button type="button" role="menuitem" tabindex="-1" data-ctx="edit" aria-keyshortcuts="E"><span>Edit account\u2026</span><span class="ctxkey" aria-hidden="true">E</span></button>';
+  document.body.appendChild(el);
+  const w = el.offsetWidth, h = el.offsetHeight;
+  el.style.left = Math.max(8, Math.min(x, innerWidth - w - 8)) + 'px';
+  el.style.top = Math.max(8, y + h > innerHeight - 8 ? y - h : y) + 'px';
+  acctMenu = { el, id: row.dataset.acctRow, back: row.querySelector('a'), at: Date.now() };
+  el.querySelector('[role=menuitem]').focus();
+}
+document.addEventListener('contextmenu', e => {
+  if (acctMenu && (e.target.closest('.ctx') || Date.now() - acctMenu.at < 800)) return e.preventDefault();
+  const row = e.target.closest('[data-acct-row]'); if (!row) return;
+  e.preventDefault(); openAcctMenu(row, e.clientX, e.clientY);
+});
+document.addEventListener('keydown', e => {
+  if (acctMenu && e.target.closest('.ctx')) {
+    e.stopPropagation();
+    if (e.key === 'Escape' || e.key === 'Tab') closeAcctMenu(true);
+    else if ((e.key === 'Enter' || e.key === ' ' || e.key.toUpperCase() === 'E') && !e.ctrlKey && !e.metaKey && !e.altKey) { if (!e.repeat) { const id = acctMenu.id; closeAcctMenu(false); openAcctForm(id); } }
+    else return;
+    e.preventDefault(); return;
+  }
+  const link = e.target.closest('[data-acct-row] > a');
+  if (link && (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey))) {
+    e.preventDefault(); if (e.repeat) return;
+    const r = link.getBoundingClientRect(); openAcctMenu(link.parentElement, r.left + 8, r.bottom);
+  }
+}, true);
+document.addEventListener('mousedown', e => { if (acctMenu && !e.target.closest('.ctx')) closeAcctMenu(false); }, true);
+document.addEventListener('click', e => { const b = acctMenu && e.target.closest('.ctx [data-ctx]'); if (b) { const id = acctMenu.id; closeAcctMenu(false); openAcctForm(id); } });
+let press = null;   /* a long press on an account row: 500 ms still, then the menu; the lifting finger opens nothing */
+document.addEventListener('touchstart', e => {
+  const row = e.target.closest('[data-acct-row]'); if (!row || e.touches.length !== 1) return;
+  const t = e.touches[0]; clearTimeout(press && press.timer);
+  press = { x: t.clientX, y: t.clientY, fired: false, timer: setTimeout(() => { press.fired = true; openAcctMenu(row, t.clientX, t.clientY); }, 500) };
+}, { passive: true });
+document.addEventListener('touchmove', e => { if (press && !press.fired) { const t = e.touches[0]; if (Math.hypot(t.clientX - press.x, t.clientY - press.y) > 10) { clearTimeout(press.timer); press = null; } } }, { passive: true });
+document.addEventListener('touchend', e => { if (!press) return; clearTimeout(press.timer); const fired = press.fired; press = null; if (fired) e.preventDefault(); });
+document.addEventListener('touchcancel', () => { if (press) clearTimeout(press.timer); press = null; });
 function segHtml(name, opts, cur) {
   return `<div class="seg" role="group" aria-label="${name}">${opts.map(([v, t]) =>
     `<button data-${name}="${v}" aria-pressed="${v === cur}">${t}</button>`).join('')}</div>`;
