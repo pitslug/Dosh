@@ -132,6 +132,14 @@ public class FeedRowsTests
         Assert.Equal(string.Join(' ', Enumerable.Repeat("word", FieldLimits.Memo / 10)), Kept(Tx(description: words)).Memo);
     }
 
+    [Fact]
+    public void A_payee_that_fits_once_its_gaps_are_closed_is_kept_whole()
+    {
+        var name = string.Join(new string(' ', 40), Enumerable.Repeat("shop", FieldLimits.Name / 10));
+        Assert.True(name.Length > FieldLimits.Name);
+        Assert.Equal(string.Join(' ', Enumerable.Repeat("shop", FieldLimits.Name / 10)), Kept(Tx(merchant: name)).PayeeName);
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("   ")]

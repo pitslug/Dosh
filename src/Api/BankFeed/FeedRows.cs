@@ -72,11 +72,11 @@ public static class FeedRows
         return DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(moment, zone).DateTime);
     }
 
-    /// <summary>At most <paramref name="max"/> characters, never ending half way through a surrogate pair.</summary>
     /// <summary>Trimmed, with every run of white space (banks pad fields with dozens of spaces) closed to one space, before any cut.</summary>
     private static string? Squeeze(string? text) =>
         text is null ? null : string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
+    /// <summary>At most <paramref name="max"/> characters, never ending half way through a surrogate pair.</summary>
     private static string Cut(string text, int max)
     {
         if (text.Length <= max) return text;
