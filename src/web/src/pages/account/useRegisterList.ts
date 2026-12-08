@@ -77,7 +77,8 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [lastPick, setLastPick] = useState<string | null>(null);
   // The row menu (owner, 1 December 2026): the rows it acts on, where it opened, and where the focus was.
-  const [menu, setMenu] = useState<{ list: T[]; x: number; y: number; back: HTMLElement | null } | null>(null);
+  // `only`: the link icon's own menu, which offers Unmatch alone (SPEC 4.19).
+  const [menu, setMenu] = useState<{ list: T[]; x: number; y: number; back: HTMLElement | null; only?: 'unmatch' } | null>(null);
   // Delete's one question, in the bar above the list: the rows to delete and how many reconciled ones were left alone.
   const [deleting, setDeleting] = useState<{ list: T[]; skipped: number } | null>(null);
   // The row Duplicate copies into the add row, while it is open.
@@ -320,6 +321,13 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
     if (list.length === 1) select(t.id);
     setMenu({ list, x, y, back: document.activeElement instanceof HTMLElement ? document.activeElement : null });
   }
+  /** The link icon of a proposed match (SPEC 4.19): a menu beneath it offering Unmatch, for that row alone. */
+  function matchMenu(t: T, e: ReactMouseEvent<HTMLElement>) {
+    if (adding || editing || askingNow() || inertRef.current) return;
+    const r = e.currentTarget.getBoundingClientRect();
+    select(t.id);
+    setMenu({ list: [t], x: r.left, y: r.bottom, back: e.currentTarget, only: 'unmatch' });
+  }
   function rowMenu(t: T, e: ReactMouseEvent) {
     // No menu while a row is being edited or a question is asked in the bar above the list: the browser's own menu.
     if (adding || editing || deleting || asking || categoryAsk || moveAsk || inertRef.current) return;
@@ -340,6 +348,8 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
       if (list.length === 1) actions.toggle(one);
       else void actions.bulk(list.map((t) => t.id), go);
     } else if (go === 'duplicate') duplicate(one);
+    else if (go === 'merge') void actions.merge(list);
+    else if (go === 'unmatch') void actions.unmatch(one);
     else askDelete(list);
   }
   function closeMenu(refocus: boolean) {
@@ -518,6 +528,6 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
     unlockOffersCategory, editCategory, categoryAsk, pickCategory, setCategoryOf, keepCategory, confirmCategory, dropQuestions,
     moveAsk, askMoves, answerMoves, cancelMoves,
     pick, pickAll, clearPicks, edit, askUnlock, rowClick, targetsFor, askDelete, keepDelete, confirmDelete, deleting, toggleRows, duplicate, template, setTemplate,
-    startAdding, menu, openMenu, rowMenu, menuAction, closeMenu, unlockAndEdit, openedRow, undo,
+    startAdding, menu, openMenu, rowMenu, matchMenu, menuAction, closeMenu, unlockAndEdit, openedRow, undo,
   };
 }

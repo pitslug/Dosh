@@ -147,6 +147,9 @@ export const UNDO_TEXT = {
   markedCleared: (about: string) => `marked ${about} cleared`,
   markedNotCleared: (about: string) => `marked ${about} not cleared`,
   unlocked: (about: string) => `unlocked ${about}`,
+  /** Merge and Unmatch (SPEC 4.19), named after the typed row. */
+  merged: (about: string) => `merged ${about} with the bank's`,
+  unmatched: (about: string) => `unmatched ${about}`,
   gaveCategory: (about: string) => `gave ${about} a category`,
   /** Unallocated chosen in the register's list: the row became income, not a category. */
   markedIncome: (about: string) => `marked ${about} as income`,

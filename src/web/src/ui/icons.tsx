@@ -16,6 +16,13 @@ export const PadlockIcon = () => (
   </svg>
 );
 
+/** Two links of a chain: a typed row matched with a bank transaction (SPEC 4.19; mockups/register.html). */
+export const LinkIcon = () => (
+  <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+    <path d="M6.5 9.5l3-3M7.2 4.6l1.1-1.1a2.6 2.6 0 0 1 3.7 3.7l-1.1 1.1M8.8 11.4l-1.1 1.1a2.6 2.6 0 0 1-3.7-3.7l1.1-1.1" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+  </svg>
+);
+
 export const FilterIcon = () => <svg {...svg}><path d="M2 3.5h12M4.5 8h7M7 12.5h2" {...stroke} /></svg>;
 export const ImportIcon = () => <svg {...svg}><path d="M8 2v8M4.8 7 8 10.2 11.2 7M2.5 13.5h11" {...stroke} /></svg>;
 export const UndoIcon = () => <svg {...svg}><path d="M5.5 3 2.5 6l3 3M2.5 6h6.5a3.5 3.5 0 0 1 0 7H6" {...stroke} /></svg>;

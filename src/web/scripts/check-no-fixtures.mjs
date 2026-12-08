@@ -30,6 +30,9 @@ const MARKERS = ['has been reconciled again since, so this cannot be','Harvest L
   'the whole number the settings were read with.', 'while you were editing them. Reload and try again.',
   // The version the fixtures answer for GET /version.
   '9.9.9-fixtures',
+  // Matching bank rows with typed ones (SPEC 4.19): the trial budget's bank words, and the merge refusals the client only shows
+  // from the server's answer.
+  'KINGFISHER CRAFT 042', 'PAPERBARK BAKERY 7', 'did not come from a bank feed.', 'it came from an import or a bank feed.',
   // Payee rules (SPEC 4.12): the clash refusal the fixtures answer as the server does; the client only shows a refusal's words.
   'Another rule already uses this text.',
   // The bank feed: the preview state's storage key and a label, the invented address, and the server's words the client

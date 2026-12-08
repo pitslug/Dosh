@@ -166,7 +166,7 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
                   onCategory={list.unlockOffersCategory ? () => list.editCategory(t) : undefined}>
                   <TransactionRow inert={inert} t={t} current={cur === t.id} picked={picked.has(t.id)} accountName={accountName} accountGroup={accountGroup} categories={categories} nameOf={nameOf}
                     onRow={() => list.select(t.id)} onRowClick={(field) => list.rowClick(t, field)} onPick={(shift) => list.pick(t.id, shift)} onTick={() => actions.toggle(t)}
-                    onCategory={(value, label) => list.pickCategory(t, value, label)} onEdit={() => list.edit(t)} onMenu={(e) => list.rowMenu(t, e)} />
+                    onCategory={(value, label) => list.pickCategory(t, value, label)} onEdit={() => list.edit(t)} onMenu={(e) => list.rowMenu(t, e)} onMatch={(e) => list.matchMenu(t, e)} />
                 </RowWithUnlock>
               ))}
             </tbody>
@@ -176,7 +176,7 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
         <KeysLegend editing={adding || editing !== null} />
       </section>
       {menu && (
-        <RowMenu list={menu.list} label={menu.list[0] ? actions.about(menu.list[0]) : ''} x={menu.x} y={menu.y}
+        <RowMenu list={menu.list} label={menu.list[0] ? actions.about(menu.list[0]) : ''} x={menu.x} y={menu.y} only={menu.only}
           onAction={(go) => list.menuAction(go)} onRefused={(why) => actions.toast(why)} onClose={list.closeMenu} />
       )}
     </div>

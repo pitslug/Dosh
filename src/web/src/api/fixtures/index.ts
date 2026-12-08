@@ -61,6 +61,20 @@ const MAX_CENTS = 1_000_000_000_000;
 /** As the server's BudgetComputation.UntilPayMaxMonths (SPEC 2.3): a period ending further after today's month is no next pay. */
 const UNTIL_PAY_MAX_MONTHS = 12;
 const BEYOND_LARGEST = 'That amount is beyond the largest amount the app can hold.';
+/** BankMatchWriter's words and codes (SPEC 4.19), copied exactly; `bankMatch.test.ts` reads the server's source to keep them so. */
+export const MERGE_CODE = 'merge_not_possible';
+export const UNMATCH_CODE = 'unmatch_not_possible';
+export const UNMATCH_TEXT = 'Only a matched row still waiting for approval can be unmatched.';
+export const MERGE_TEXT = {
+  notBank: 'The bank transaction did not come from a bank feed.',
+  bankApproved: 'The bank transaction has already been approved.',
+  bankIsMatch: 'The bank transaction is already matched with one typed by hand.',
+  typedImported: 'The other transaction was not typed by hand: it came from an import or a bank feed.',
+  typedSystem: "A starting balance or a reconcile's balancing transaction cannot be merged.",
+  typedReconciled: 'The typed transaction is reconciled. Unlock it before merging.',
+  accounts: 'The two transactions are on different accounts.',
+  amounts: 'The two transactions have different amounts.',
+};
 /** The monthly buffer's refusal codes (SPEC 4.9). */
 const BUFFER_NOT_ALLOWED = 'buffer_not_allowed';
 const BUFFER_TAKES_NO_NEED = 'buffer_takes_no_need';
@@ -615,6 +629,19 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     };
     const imported = new Map<string, string>();
     const tombstones = new Set<string>();
+    // Seed rows that hold a bank feed import id (a proposed match, a bank row on its own): the note becomes the import id.
+    for (const t of txns) if (t.bankImportId) { imported.set(t.bankImportId, t.id); delete t.bankImportId; }
+    /** The import id a row holds, if any. */
+    const importIdOf = (id: string) => [...imported].find(([, v]) => v === id)?.[0];
+    /**
+     * As the server's register rows (SPEC 4.19): `bank` for a bank feed row still waiting that is not a match; `typed` for a row typed
+     * by hand (no import id, not waiting, not reconciled, not a starting balance or balancing row); otherwise null.
+     */
+    const matchRoleOf = (t: SeedTransaction): 'bank' | 'typed' | null => {
+      const key = importIdOf(t.id);
+      if (key) return key.startsWith('bank-feed:') && t.needsApproval && !t.match ? 'bank' : null;
+      return !t.needsApproval && !t.isStartingBalance && !t.isBalancing && t.state !== 'reconciled' ? 'typed' : null;
+    };
     // ---------- bank feed connections and links (docs/SPEC.md 4.18) ----------
     const atDay = (offset: number, h: number, m: number): Date => { const d = addDays(parseIso(FIXTURE_TODAY), offset); d.setHours(h, m); return d; };
     const feeds = fixtureBankFeedLinks({
@@ -714,6 +741,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const t = { ...stored };
       delete t.isBalancing;
       delete t.lone;
+      delete t.match;
       return {
         ...t, budgetId, categoryName: categoryName(t.categoryId), needsAttention: needsAttention(stored), needsCategory: needsCategory(stored),
         countsToCategorise: countsToCategorise(stored), countsForAttention: countsForAttention(stored), undoStepId: null,
@@ -721,6 +749,9 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         // As the server's TickGivesCategory (review A2): waits for a category that a tick gives it.
         tickGivesCategory: needsCategory(stored) && !!transferCategory(stored)?.onWriteCategoryId,
         loneLeg: isLone(stored),
+        // As the server: a match still waiting for approval (SPEC 4.19); approving it accepts the match.
+        proposedMatch: !!stored.match && stored.needsApproval,
+        matchRole: matchRoleOf(stored),
         splits: t.splits.map((s) => ({ ...s, categoryName: categoryName(s.categoryId) ?? s.categoryName })),
       };
     };
@@ -3283,6 +3314,57 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       previewBulkMoves: (body) => requireSignIn(() => {
         if (body.action !== 'setCategory') throw new ApiError(400, 'Only setCategory moves allocations with it.');
         return previewMoves(() => bulkNow({ ...body, moveAllocations: undefined }));
+      }),
+      // ---------- 4.19 matching bank rows with typed ones ----------
+      mergeTransactions: (body) => requireSignIn(() => {
+        const bank = findTx(body.bankId), typed = findTx(body.typedId);
+        // In BankMatchWriter.MergeAsync's order, with its words (the fixtures hold no split line ids, so a line is never named).
+        const notPossible = (words: string) => new ApiError(400, words, null, MERGE_CODE);
+        const bankKey = importIdOf(bank.id);
+        if (!bankKey?.startsWith('bank-feed:')) throw notPossible(MERGE_TEXT.notBank);
+        if (!bank.needsApproval) throw notPossible(MERGE_TEXT.bankApproved);
+        if (bank.match) throw notPossible(MERGE_TEXT.bankIsMatch);
+        // A row waiting with no import id is the fixtures' stand-in for a row from the bank; the server has none.
+        if (importIdOf(typed.id) || typed.needsApproval) throw notPossible(MERGE_TEXT.typedImported);
+        if (typed.isStartingBalance || typed.isBalancing) throw notPossible(MERGE_TEXT.typedSystem);
+        if (typed.state === 'reconciled') throw notPossible(MERGE_TEXT.typedReconciled);
+        if (typed.accountId !== bank.accountId) throw notPossible(MERGE_TEXT.accounts);
+        if (typed.amountCents !== bank.amountCents) throw notPossible(MERGE_TEXT.amounts);
+        const leg = typed.transferAccountId ? otherLeg(typed) : undefined;
+        const bankLeg = bank.transferAccountId ? otherLeg(bank) : undefined;
+        if (bankLeg?.state === 'reconciled') throw new ApiError(409, 'The other side of this transfer is reconciled. Unlock it before changing the transfer.');
+        const { undoStepId } = recordRegister(() => {
+          // As BankMatching.Apply: the typed row keeps what was typed, takes the bank's import id and date, and waits.
+          typed.match = { date: typed.date, state: typed.state, needsApproval: typed.needsApproval, bankDate: bank.date, amountCents: bank.amountCents,
+            payeeName: bank.payeeName ?? '', memo: bank.memo };
+          if (leg) leg.date = bank.date;
+          Object.assign(typed, { date: bank.date, state: 'uncleared', needsApproval: true });
+          // The bank row goes without a tombstone: its import id lives on in the typed row.
+          txns = txns.filter((x) => x !== bank && x !== bankLeg);
+          imported.set(bankKey, typed.id);
+        });
+        return { ...withRunning(typed), undoStepId };
+      }),
+      unmatchTransaction: (id) => requireSignIn(() => {
+        const t = findTx(id);
+        const m = t.match;
+        const key = importIdOf(t.id);
+        if (!m || !t.needsApproval || !key) throw new ApiError(409, UNMATCH_TEXT, null, UNMATCH_CODE);
+        const leg = t.transferAccountId ? otherLeg(t) : undefined;
+        const { undoStepId } = recordRegister(() => {
+          if (leg) leg.date = m.date;
+          Object.assign(t, { date: m.date, state: m.state, needsApproval: m.needsApproval });
+          delete t.match;
+          // As IngestService.AddUnmatchedAsync, the fed path: a payee rule decides the payee, else one found, else a new provisional one.
+          const rule = m.payeeName ? matchRule(m.payeeName) : undefined;
+          let p = rule ? payees.find((x) => x.id === rule.payeeId) : m.payeeName ? payeeFor(m.payeeName) : undefined;
+          if (!p && m.payeeName) { p = rememberPayee(m.payeeName, null); p.provisional = true; }
+          const back: SeedTransaction = { ...blankTx(t.accountId, m.bankDate, m.amountCents), payeeId: p?.id ?? null, payeeName: p?.name ?? null,
+            categoryId: p?.lastCategoryId ?? null, memo: m.memo, needsApproval: true };
+          txns.push(back);
+          imported.set(key, back.id);
+        });
+        return { ...withRunning(t), undoStepId };
       }),
       undoStep: (id) => undoEndpoint(id, 'undo'),
       redoStep: (id) => undoEndpoint(id, 'redo'),

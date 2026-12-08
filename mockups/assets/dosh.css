@@ -295,6 +295,10 @@ body.plan .runway tr.payrow td { background: var(--plan-bg); color: var(--plan);
 .st { display: inline-flex; align-items: center; justify-content: center; vertical-align: middle; width: 18px; height: 18px; line-height: 1; text-align: center; border-radius: 50%; border: 1.5px solid #b9c5c2; font-size: 10px; font-weight: 700; color: transparent; background: none; padding: 0; }
 .st.c { border-color: var(--ok); color: var(--ok); } .st.r { border: 1.5px solid var(--ok); color: var(--ok); line-height: 13px; }
 .reg .st svg { width: 12px; height: 12px; }
+/* A typed row matched with a bank transaction and still waiting (SPEC 4.19): a link icon beside its tick box, in the first column's
+   right padding so no column widens; a click offers Unmatch. */
+.reg .matched { display: inline-flex; align-items: center; justify-content: center; width: 12px; height: 16px; padding: 0; margin: 0 -12px 0 1px; border: 0; border-radius: 3px; background: none; color: var(--now); vertical-align: middle; cursor: pointer; }
+.reg .matched svg { width: 12px; height: 12px; }
 .keys > span, .tipset > span { display: inline-flex; align-items: center; gap: 4px; }
 /* The register's keyboard tips (owner, 1 December 2026): one line, for the register or for the row being edited, never both.
    Both sets sit in the same grid cell and the one not in use is hidden but keeps its place, so opening a row never changes the
