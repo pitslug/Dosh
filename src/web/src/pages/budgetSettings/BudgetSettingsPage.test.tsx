@@ -46,7 +46,7 @@ function widthMatches(...queries: string[]) {
     addEventListener: () => undefined, removeEventListener: () => undefined, addListener: () => undefined, removeListener: () => undefined, dispatchEvent: () => false,
   })) as unknown as typeof window.matchMedia;
 }
-const PHONE = ['(max-width: 760px)', '(max-width: 1100px)'];
+const PHONE = ['(max-width: 760px)'];
 const fixtures = (viewer: 'admin' | 'member' = 'admin') => createFixtureApi({ signedIn: true, viewer, onBudgetNotFound: reportBudgetGone });
 const page = () => screen.findByRole('heading', { name: 'Budget settings', level: 1 });
 const weekday = () => screen.getByLabelText('Weekday used to count weeks') as HTMLSelectElement;

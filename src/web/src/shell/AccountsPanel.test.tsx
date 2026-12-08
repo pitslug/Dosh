@@ -420,23 +420,28 @@ describe('the side panel spacing and group headings', () => {
 });
 
 describe('the side panel stylesheet rules', () => {
-  it('keeps the shared rules in the stylesheets: callout and selection off only for coarse pointers, the menu inside the window, the pane hidden on the budget page', async () => {
+  it('keeps the shared rules in the stylesheets: callout and selection off only for coarse pointers, the menu inside the window, the panel never hidden above phone width, its width a custom property', async () => {
     const nodeFs = 'node:fs';
     const fs = (await import(/* @vite-ignore */ nodeFs)) as { readFileSync(path: string, encoding: string): string };
     const cwd = (globalThis as unknown as { process: { cwd(): string } }).process.cwd();
     for (const file of [`${cwd}/src/styles/tokens-and-layout.css`, `${cwd}/../../mockups/assets/dosh.css`]) {
       const css = fs.readFileSync(file, 'utf8');
-      // 7: only a touch screen loses text selection and the callout.
+      // Only a touch screen loses text selection and the callout.
       expect(css).toMatch(/@media \(pointer: coarse\) \{ \.acct-list \.acct a \{[^}]*-webkit-touch-callout: none;[^}]*user-select: none/);
       expect(css).not.toMatch(/^\.acct-list \.acct a \{[^}]*user-select: none/m);
-      // 6: the floating menu scrolls inside the window.
+      // The floating menu scrolls inside the window.
       expect(css).toMatch(/^\.budgetmenu \{[^}]*max-height: [^;]*100vh[^;]*; overflow-y: auto;/m);
-      // 1: no rule that names the pane in the fixed frame may set display (it would outrank the hide rules); the flex column
-      // that holds the menu is at zero specificity, and the hide rules stay for the budget page and the three-column pages.
-      for (const m of css.matchAll(/body\.app main\.shell > \.accounts \{([^}]*)\}/g)) expect(m[1]).not.toMatch(/display/);
-      expect(css).toMatch(/:where\(body\.app main\.shell\) > \.accounts \{ display: flex; flex-direction: column; \}/);
-      expect(css).toMatch(/@media \(max-width: 1100px\) \{\s*\.shell\.budget \{[^}]*\}\s*\.shell\.budget > \.accounts \{ display: none; \}/);
-      expect(css).toMatch(/\.shell\.three > \.accounts \{ display: none; \}/);
+      // The panel never hides above phone width (owner, 8 December 2026): no 1100 px rule at all, and the only rules that name the
+      // pane with display: none (there are none) could sit in the phone block. The page-top menu bar is for the phone alone.
+      expect(css).not.toMatch(/max-width: 1100px/);
+      expect(css).not.toMatch(/\.accounts\s*\{[^}]*display: none/);
+      expect(css).not.toMatch(/\.shell\.budget \{ grid-template-columns: minmax\(0, 1fr\)/m);
+      expect(css).toMatch(/body\.app main\.shell > \.accounts \{ display: flex; flex-direction: column; overflow: visible; \}/);
+      // Its width: one custom property, with the default beside it, and a handle drawn only above phone width.
+      expect(css).toMatch(/^\.shell\.side \{ grid-template-columns: var\(--panel-w, 264px\) minmax\(0, 1fr\); \}/m);
+      expect(css).toMatch(/^\.panelgrip \{ display: none; \}/m);
+      expect(css).toMatch(/@media \(min-width: 761px\) \{[^@]*\.panelgrip \{ display: block; position: absolute;[^}]*cursor: col-resize;[^}]*touch-action: none;/);
+      expect(css).toMatch(/\.shell\.side > \.accounts \{ position: relative; \}/);
     }
   });
 });

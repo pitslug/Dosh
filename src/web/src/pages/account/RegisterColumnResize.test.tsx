@@ -69,7 +69,8 @@ describe('a column handle', () => {
     expect(date.getAttribute('aria-valuemin')).toBe('96');
     expect(date.getAttribute('aria-valuemax')).toBe('640');
     expect(date.getAttribute('aria-valuenow')).toBe('100');
-    expect(screen.getAllByRole('separator').map((s) => s.getAttribute('aria-label')))
+    // The accounts panel's own handle is the page's, not the header's: only the header's are counted here.
+    expect(screen.getAllByRole('separator').map((s) => s.getAttribute('aria-label')).filter((l) => l !== 'Resize the accounts panel'))
       .toEqual(['Resize Date column', 'Resize Payee column', 'Resize Category column', 'Resize Out column', 'Resize In column', 'Resize Running total column']);
   });
 

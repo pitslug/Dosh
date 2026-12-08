@@ -327,7 +327,7 @@ function accountsHtml(activeId) {
   const all = `<div class="acct all${allOn ? ' on' : ''}"><a href="all-accounts.html"${allOn ? ' aria-current="page"' : ''}><span class="nm">All accounts</span></a></div>`;
   /* The running version (owner, 5 December 2026), the panel's last line: the app reads it from the server
      (GET /api/version, SPEC 4.16); nothing else is said about it. */
-  return `<div class="acct-list">${budgetMenuHtml('side')}${attNote('acct-menu-hint', 'Right-click, long-press or press Shift+F10 to edit the account')}<div class="acct-scroll"><h2>Accounts</h2>${all}${groups}<button class="btn ghost addacct" data-acct-add="1">+ Add account</button><p class="version">Version ${RUNNING_VERSION}</p></div></div>`;
+  return `<div class="acct-list"><div class="panelgrip" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize the accounts panel" aria-valuemin="200" aria-valuemax="420" aria-valuenow="${panelW()}" data-panel-grip="1"></div>${budgetMenuHtml('side')}${attNote('acct-menu-hint', 'Right-click, long-press or press Shift+F10 to edit the account')}<div class="acct-scroll"><h2>Accounts</h2>${all}${groups}<button class="btn ghost addacct" data-acct-add="1">+ Add account</button><p class="version">Version ${RUNNING_VERSION}</p></div></div>`;
 }
 
 /* The add and edit window. form: null, or the account being added or edited. */
@@ -530,6 +530,36 @@ document.addEventListener('touchmove', e => {
 }, { passive: true });
 document.addEventListener('touchend', e => { if (!press) return; clearTimeout(press.timer); const fired = press.fired; press = null; if (fired) e.preventDefault(); });
 document.addEventListener('touchcancel', () => { if (press) clearTimeout(press.timer); press = null; });
+/* The panel's width (owner, 8 December 2026): the handle on its right edge sets --panel-w, 200 to 420 px, kept in this browser. */
+const PANEL = { min: 200, max: 420, usual: 264, key: 'accounts-panel-width' };
+const panelClamp = v => Math.min(PANEL.max, Math.max(PANEL.min, Math.round(v)));
+function panelRead() { try { const v = JSON.parse(localStorage.getItem(PANEL.key)); return typeof v === 'number' && isFinite(v) && v >= PANEL.min && v <= PANEL.max ? Math.round(v) : null; } catch (e) { return null; } }
+let panelNow = panelRead();
+const panelW = () => panelNow === null ? PANEL.usual : panelNow;
+function panelSet(px, store) {
+  const w = panelClamp(px); panelNow = w === PANEL.usual ? null : w;
+  if (panelNow === null) document.documentElement.style.removeProperty('--panel-w'); else document.documentElement.style.setProperty('--panel-w', panelNow + 'px');
+  const g = document.querySelector('[data-panel-grip]'); if (g) g.setAttribute('aria-valuenow', panelW());
+  if (store) { try { if (panelNow === null) localStorage.removeItem(PANEL.key); else localStorage.setItem(PANEL.key, JSON.stringify(panelNow)); } catch (e) { /* private mode */ } }
+}
+if (panelNow !== null) document.documentElement.style.setProperty('--panel-w', panelNow + 'px');
+let panelDrag = null;
+document.addEventListener('pointerdown', e => {
+  const g = e.target.closest('[data-panel-grip]'); if (!g || e.button > 0) return;
+  e.preventDefault(); g.setPointerCapture && g.setPointerCapture(e.pointerId);
+  panelDrag = { x: e.clientX, w: Math.round(g.closest('.accounts').getBoundingClientRect().width) || panelW() };
+});
+document.addEventListener('pointermove', e => { if (panelDrag) panelSet(panelDrag.w + e.clientX - panelDrag.x, false); });
+const panelEnd = () => { if (panelDrag) { panelDrag = null; panelSet(panelW(), true); } };
+document.addEventListener('pointerup', panelEnd); document.addEventListener('pointercancel', panelEnd);
+document.addEventListener('dblclick', e => { if (e.target.closest('[data-panel-grip]')) panelSet(PANEL.usual, true); });
+document.addEventListener('keydown', e => {
+  const g = e.target.closest && e.target.closest('[data-panel-grip]'); if (!g || e.key === 'Tab') return;
+  e.stopPropagation();
+  const big = e.shiftKey ? 32 : 8, w = Math.round(g.closest('.accounts').getBoundingClientRect().width) || panelW();
+  const next = e.key === 'ArrowRight' ? w + big : e.key === 'ArrowLeft' ? w - big : e.key === 'Home' ? PANEL.min : e.key === 'End' ? PANEL.max : null;
+  if (next !== null) { e.preventDefault(); panelSet(next, true); }
+}, true);
 function segHtml(name, opts, cur) {
   return `<div class="seg" role="group" aria-label="${name}">${opts.map(([v, t]) =>
     `<button data-${name}="${v}" aria-pressed="${v === cur}">${t}</button>`).join('')}</div>`;

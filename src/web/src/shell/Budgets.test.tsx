@@ -270,12 +270,12 @@ function widthMatches(...queries: string[]) {
   })) as unknown as typeof window.matchMedia;
 }
 
-describe('the budget menu where the side panel is not beside the page', () => {
+describe('the budget menu: in the panel, and at the top of the page only on a phone', () => {
   const original = window.matchMedia;
   afterEach(() => { window.matchMedia = original; });
 
   it('on a phone, sits at the top of the page, above the headline, and not in the side panel', async () => {
-    widthMatches('(max-width: 760px)', '(max-width: 1100px)');
+    widthMatches('(max-width: 760px)');
     open(`/b/${FIXTURE_BUDGET_ID}/budget`);
     const headline = await screen.findByRole('region', { name: 'Headline figures' });
     const buttons = await screen.findAllByRole('button', { name: 'Household: budget menu' });
@@ -288,22 +288,36 @@ describe('the budget menu where the side panel is not beside the page', () => {
   });
 
   it('on an account page at phone width too', async () => {
-    widthMatches('(max-width: 760px)', '(max-width: 1100px)');
+    widthMatches('(max-width: 760px)');
     open(`/b/${FIXTURE_BUDGET_ID}/accounts/everyday`);
     expect(await screen.findByRole('heading', { name: 'Everyday' })).toBeTruthy();
     const button = await screen.findByRole('button', { name: 'Household: budget menu' });
     expect(button.closest('.budgetbar')).not.toBeNull();
   });
 
-  it('on the budget page where the side panel is hidden but an account page keeps it in the panel', async () => {
+  it('at 1100 px and below the panel stays beside the page: the budget menu is in the panel on the budget page and on an account page', async () => {
     widthMatches('(max-width: 1100px)');
     open(`/b/${FIXTURE_BUDGET_ID}/budget`);
     await screen.findByRole('region', { name: 'Headline figures' });
-    expect((await screen.findByRole('button', { name: 'Household: budget menu' })).closest('.budgetbar')).not.toBeNull();
+    expect((await screen.findByRole('button', { name: 'Household: budget menu' })).closest('.budgetbar')).toBeNull();
+    expect(within(await screen.findByRole('complementary', { name: 'Accounts' })).getByRole('button', { name: 'Household: budget menu' })).toBeTruthy();
     cleanup();
     open(`/b/${FIXTURE_BUDGET_ID}/accounts/everyday`);
     await screen.findByRole('heading', { name: 'Everyday' });
     expect((await screen.findByRole('button', { name: 'Household: budget menu' })).closest('.budgetbar')).toBeNull();
+  });
+
+  it('takes the stored panel width into the layout as --panel-w, and ignores an invalid stored one', async () => {
+    localStorage.setItem('accounts-panel-width', '333');
+    open(`/b/${FIXTURE_BUDGET_ID}/accounts/everyday`);
+    await screen.findByRole('heading', { name: 'Everyday' });
+    expect((document.querySelector('main.shell') as HTMLElement).style.getPropertyValue('--panel-w')).toBe('333px');
+    cleanup();
+    localStorage.setItem('accounts-panel-width', '5');
+    open(`/b/${FIXTURE_BUDGET_ID}/budget`);
+    await screen.findByRole('region', { name: 'Headline figures' });
+    expect((document.querySelector('main.shell') as HTMLElement).style.getPropertyValue('--panel-w')).toBe('');
+    localStorage.removeItem('accounts-panel-width');
   });
 });
 
