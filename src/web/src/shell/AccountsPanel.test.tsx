@@ -323,3 +323,20 @@ describe('the account menu (replaces the edit pencil)', () => {
     vi.useRealTimers();
   });
 });
+
+describe('the side panel spacing and group headings', () => {
+  it('draws group headings in capitals through CSS alone, keeping the stored words, and gives rows a little more room', async () => {
+    show([account('a1', 'Everyday', 0)]);
+    // The words are unchanged for screen readers and for anything reading text.
+    expect(heading('Cash').textContent).toContain('Cash');
+    expect(screen.queryByText(/CASH/)).toBeNull();
+    const nodeFs = 'node:fs';
+    const fs = (await import(/* @vite-ignore */ nodeFs)) as { readFileSync(path: string, encoding: string): string };
+    const cwd = (globalThis as unknown as { process: { cwd(): string } }).process.cwd();
+    for (const file of [`${cwd}/src/styles/tokens-and-layout.css`, `${cwd}/../../mockups/assets/dosh.css`]) {
+      const css = fs.readFileSync(file, 'utf8');
+      expect(css).toMatch(/^\.acct-list \.grp > span \{[^}]*text-transform: uppercase;[^}]*letter-spacing: \.06em/m);
+      expect(css).toMatch(/^\.acct-list \.acct \{[^}]*padding: 7px 8px 7px 20px/m);
+    }
+  });
+});

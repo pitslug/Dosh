@@ -395,7 +395,7 @@ th { z-index: 3; }
 .acct-list { padding: 12px 8px; }
 .grp { display: flex; justify-content: space-between; align-items: center; width: 100%; border: 0; background: none; padding: 9px 8px 4px; font-size: 12.5px; color: var(--muted); font-weight: 600; }
 .grp b { font-weight: 600; color: var(--ink); } .grp b.neg { color: var(--over); }
-.acct-list .acct { position: relative; display: flex; align-items: center; gap: 4px; padding: 5px 8px 5px 20px; border-radius: 6px; font-size: 14px; }
+.acct-list .acct { position: relative; display: flex; align-items: center; gap: 4px; padding: 7px 8px 7px 20px; border-radius: 6px; font-size: 14px; }
 .acct-list .acct a { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-decoration: none; }
 .acct-list .acct:hover, .acct-list .acct.on { background: var(--paper); }
 .acct-list .acct b { font-weight: 500; white-space: nowrap; }
@@ -403,6 +403,9 @@ th { z-index: 3; }
 /* The dot is teal (the Now colour) and sits inside the account's link, before the name, so the link still fills the
    row's flexible part. The name is its own box so a long one keeps its ellipsis. */
 .grp .att { margin-left: 6px; }
+/* Side panel group headings read in capitals through CSS alone (owner, 8 December 2026), so the stored words, what a screen reader says
+   and what tests read stay as they are; a collapsed group's heading too. The balance keeps its figures. */
+.acct-list .grp > span { text-transform: uppercase; letter-spacing: .06em; font-size: 12px; }
 .acct-list .acct a { display: flex; align-items: center; gap: 6px; }
 .acct-list .acct .nm { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* A row's dot sits in the row's left gutter, placed against the row and not the link, so every account name stays
@@ -764,7 +767,7 @@ details.igroup ul { margin: 0; padding: 8px 12px 10px 30px; display: grid; gap: 
    when there is no room: each box is the register's list box at a fixed width,
    tinted with its own clear button while it filters. The selection bar stays one line too; the reconciled note gives way first. */
 .acct-list .acct.all { padding-left: 20px; margin-bottom: 4px; font-weight: 600; }
-.acct-list .acct.all + .grp { border-top: 1px solid var(--line); padding-top: 10px; }
+.acct-list .acct.all + .grp { border-top: 1px solid var(--line); padding-top: 12px; }
 /* The account menu (owner, 8 December 2026) replaced the edit pencil: a right-click, a long press or the Menu key on an account
    opens it. On a long press the browser's own text selection and callout menu stay out of the way. */
 .acct-list .acct a { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
