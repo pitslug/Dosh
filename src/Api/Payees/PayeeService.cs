@@ -34,7 +34,8 @@ public sealed class PayeeService(AppDbContext db, TransactionWriter writer)
 {
     public async Task<List<PayeeDetail>> AllAsync()
     {
-        var payees = await db.Set<Payee>().AsNoTracking().ToListAsync();
+        // A provisional payee (SPEC 4.12) is not listed: the Payees window never offers it.
+        var payees = await db.Set<Payee>().AsNoTracking().Where(p => !p.IsProvisional).ToListAsync();
         var names = (await db.Set<PayeeName>().AsNoTracking().ToListAsync()).ToLookup(n => n.PayeeId);
         var counts = await CountsAsync(null);
         var unused = (await Unused().Select(p => p.Id).ToListAsync()).ToHashSet();
@@ -91,7 +92,8 @@ public sealed class PayeeService(AppDbContext db, TransactionWriter writer)
     }
 
     /// <summary>
-    /// Deletes every payee nothing uses, with their names, in one save, by the rule the single delete uses. A row that
+    /// Deletes every payee nothing uses, with their names, in one save, by the rule the single delete uses, leaving out provisional
+    /// payees (SPEC 4.12), which are never listed and never deleted automatically, so undo can always point a row back at one. A row that
     /// names one of them meanwhile makes the save fail on the Restrict foreign key, and a rename or merge of one on its
     /// <see cref="Payee.Revision"/>: either way a 409 and nothing is deleted. The person was asked about the list's count, so a
     /// different number unused now (a row deleted on another device meanwhile) is refused before anything is deleted.
@@ -99,7 +101,7 @@ public sealed class PayeeService(AppDbContext db, TransactionWriter writer)
     public async Task<DeleteUnusedResult> DeleteUnusedAsync(DeleteUnusedInput? input)
     {
         var expected = input?.ExpectedCount ?? throw ApiProblem.BadInput("Send the number of unused payees the list showed (expectedCount).");
-        var payees = await Unused().ToListAsync();
+        var payees = await Unused().Where(p => !p.IsProvisional).ToListAsync();
         if (payees.Count != expected)
             throw ApiProblem.Conflict(
                 $"The unused payees changed since the list was read: {payees.Count} are unused now, not {expected}. Nothing was deleted; check the list and try again.",

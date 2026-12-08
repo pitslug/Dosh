@@ -36,6 +36,12 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         /// <summary><see cref="PayeeName"/> names a new payee, created without looking the name up (an import's plan).</summary>
         public bool CreatesPayee { get; set; }
 
+        /// <summary>
+        /// The request named the payee (a hand write's <c>payeeName</c>): a provisional payee it resolves to is confirmed
+        /// (docs/SPEC.md 4.12). A payee carried over from the stored row is not named.
+        /// </summary>
+        public bool NamesPayee { get; set; }
+
         /// <summary>The budget effect of the whole transaction; for a transfer it lands on whichever leg carries it.</summary>
         public Guid? CategoryId { get; set; }
 
@@ -84,6 +90,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
             Date = input.Date ?? throw ApiProblem.BadInput("date is required."),
             AmountCents = input.AmountCents ?? throw ApiProblem.BadInput("amountCents is required."),
             PayeeName = CleanName(input.PayeeName),
+            NamesPayee = true,
             CategoryId = input.CategoryId,
             IsIncome = input.IsIncome ?? false,
             Memo = CleanMemo(input.Memo),
@@ -234,7 +241,11 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         if (patch.Has("accountId")) draft.AccountId = input.AccountId ?? throw ApiProblem.BadInput("accountId cannot be empty.");
         if (patch.Has("date")) draft.Date = input.Date ?? throw ApiProblem.BadInput("date cannot be empty.");
         if (patch.Has("amountCents")) draft.AmountCents = input.AmountCents ?? throw ApiProblem.BadInput("amountCents cannot be empty.");
-        if (patch.Has("payeeName")) draft.PayeeName = CleanName(input.PayeeName);
+        if (patch.Has("payeeName"))
+        {
+            draft.PayeeName = CleanName(input.PayeeName);
+            draft.NamesPayee = true;
+        }
         if (patch.Has("memo")) draft.Memo = CleanMemo(input.Memo);
         if (patch.Has("transferAccountId")) draft.TransferAccountId = input.TransferAccountId;
         if (patch.Has("splits")) draft.Splits = NormaliseSplits(input.Splits);
@@ -503,6 +514,8 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         var deletedIds = new List<Guid>();
         // The payees of the rows setCategory changes, to remember the category on once after the loop (one query for all).
         var remembered = new HashSet<Guid>();
+        // The payees of the rows a clear approves, confirmed once after the loop if provisional (SPEC 4.12; one query for all).
+        var approvedPayees = new HashSet<Guid>();
 
         foreach (var row in rows)
         {
@@ -529,6 +542,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
                     }
                     // The decision read the other leg (its category and state), so the save holds it at the revision read.
                     if (OtherLegIn(row, facts!) is { } leg) Revisions.HoldUnchanged(db, leg, leg.Revision);
+                    if (row.NeedsApproval && row.PayeeId is Guid approvedPayee) approvedPayees.Add(approvedPayee);
                     SetState(row, children, TransactionState.Cleared);
                     changed++;
                     break;
@@ -588,6 +602,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         }
 
         if (category is not null) await RememberCategoryAsync(remembered, category.Id);
+        await ProvisionalPayees.ConfirmAsync(db, approvedPayees);
         return new BulkApplied(matched is not null, changed, skippedReconciled, skippedNoCategory, deletedIds, unchanged, skippedTransfers, skippedSplits,
             skippedStarts, skippedNoIncome);
     }
@@ -1054,7 +1069,13 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
             line.Date = row.Date;
             line.PayeeId = row.PayeeId;
         }
-        if (import is null) SetState(row, lines, draft.State);
+        if (import is null)
+        {
+            // A provisional payee is confirmed when a person names it, or when this write approves a row naming it (SPEC 4.12).
+            var approves = row.NeedsApproval && draft.State != TransactionState.Uncleared;
+            if (draft.NamesPayee || approves) ProvisionalPayees.Confirm(payee);
+            SetState(row, lines, draft.State);
+        }
         else
         {
             // An import sets approval as the source has it: there a row can be approved and still uncleared.

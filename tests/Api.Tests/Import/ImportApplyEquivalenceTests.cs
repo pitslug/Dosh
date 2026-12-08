@@ -16,7 +16,9 @@ namespace Budgeting.Api.Tests.Import;
 /// stored row's fields and revision, every report, and its counts, for a first import of a few hundred invented rows and
 /// a re-run with changes on both sides. Record again only for a change that is meant to change what an import writes.
 /// One such change was made by hand (1 December 2026): the payment category of the card the import closes is hidden
-/// (<c>IsHidden=true</c> on "Card C", once per stage), and nothing else differs.
+/// (<c>IsHidden=true</c> on "Card C", once per stage), and nothing else differs. Recorded again on 8 December 2026 for the new
+/// stored column <c>Payee.IsProvisional</c>: every payee gains <c>IsProvisional=false</c>, and stripping it gives back the old
+/// file exactly.
 /// </summary>
 public class ImportApplyEquivalenceTests
 {

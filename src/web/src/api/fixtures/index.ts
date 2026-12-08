@@ -159,6 +159,11 @@ export interface FixtureOptions {
    */
   loneLegs?: { budgetId: string; accountId: string; transferAccountId: string; date: string; amountCents: number; state?: TransactionState }[];
   /**
+   * Tests only: rows the bank feed brought in (docs/SPEC.md 4.18), as `IngestService.AddFedAsync` stores them: uncleared and
+   * waiting for approval, with the payee's last category. A payee such a row makes is provisional (SPEC 4.12).
+   */
+  fedRows?: { budgetId: string; accountId: string; date: string; amountCents: number; payeeName: string; memo?: string }[];
+  /**
    * Tests only: given a reader of the date a loan's terms hold (`LoanTerms.OwnNextDue`) for each budget made, so a test can
    * check the one-holder rule (`keepOneLoanDate`), which no read shows while a need by a date holds the date.
    */
@@ -518,7 +523,9 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       .map((a) => ({ id: `v-${a.id}`, accountId: a.id, date: '2026-11-01', amountCents: a.valuation ?? 0 }));
     let unallocated = seed.unallocated;
     // Payees (SPEC 4.12): each answers to every name in `names`, its own included; a name means one payee in a budget.
-    type FixturePayee = { id: string; name: string; lastCategoryId: string | null; names: PayeeOtherName[] };
+    // `provisional` (SPEC 4.12, "Provisional payees"): made by a bank feed row, left out of both lists and Delete unused until
+    // a row naming it is approved or a person or ingest names it (`confirmPayee`), once and for good.
+    type FixturePayee = { id: string; name: string; lastCategoryId: string | null; names: PayeeOtherName[]; provisional?: boolean };
     let payees: FixturePayee[] = [];
     const normName = (s: string) => s.split(' ').filter(Boolean).join(' ').toUpperCase();
     const payeeFor = (name: string) => payees.find((p) => p.names.some((n) => normName(n.name) === normName(name)));
@@ -532,6 +539,19 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       if (categoryId) p.lastCategoryId = categoryId;
       return p;
     };
+    /** As ProvisionalPayees.Confirm: a provisional payee stops being one; nothing else about it changes. */
+    const confirmPayee = (id: string | null | undefined) => {
+      const p = id ? payees.find((x) => x.id === id) : undefined;
+      if (p?.provisional) p.provisional = false;
+    };
+    /** A payee a person or ingest names (TransactionWriter, IngestService): found or made, and confirmed. */
+    const namePayee = (name: string, categoryId: string | null) => {
+      const p = rememberPayee(name, categoryId);
+      confirmPayee(p.id);
+      return p;
+    };
+    /** The payees Budget settings and the Payee box offer: never a provisional one (PayeeService.AllAsync, PayeeDirectory.SearchAsync). */
+    const listedPayees = () => payees.filter((p) => !p.provisional);
     const imported = new Map<string, string>();
     const tombstones = new Set<string>();
     // ---------- bank feed connections and links (docs/SPEC.md 4.18) ----------
@@ -1976,6 +1996,18 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       if (t.budgetId !== budgetId) continue;
       txns.push({ ...blankTx(t.accountId, t.date, t.amountCents), transferAccountId: t.transferAccountId, state: t.state ?? 'uncleared', lone: true });
     }
+    // Rows the bank feed brought in (FixtureOptions.fedRows), as IngestService.AddFedAsync stores them: uncleared, waiting for
+    // approval, the payee's last category; a payee the row makes is provisional, one it finds is left as it is.
+    for (const [i, r] of (options.fedRows ?? []).entries()) {
+      if (r.budgetId !== budgetId) continue;
+      const found = payeeFor(r.payeeName);
+      const p = found ?? rememberPayee(r.payeeName, null);
+      if (!found) p.provisional = true;
+      const t: SeedTransaction = { ...blankTx(r.accountId, r.date, r.amountCents), payeeId: p.id, payeeName: p.name, categoryId: p.lastCategoryId,
+        memo: r.memo ?? '', needsApproval: true };
+      txns.push(t);
+      imported.set(`bank-feed:${budgetId}:${i}`, t.id);
+    }
     options.peekLoanDates?.(budgetId, (accountId) => accounts.find((a) => a.id === accountId)?.loan?.ownNextDue);
     // Transfers an import brought across with no category (FixtureOptions.importedTransfers): both legs, as one pair.
     for (const t of options.importedTransfers ?? []) {
@@ -2534,6 +2566,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           giveLoanPaymentCategory(t);
           refuseUncategorised(t, body.state, t.transferAccountId ? otherLeg(t) : undefined, storedShapeHasCategory(t));
           t.state = body.state;
+          if (body.state !== 'uncleared' && t.needsApproval) confirmPayee(t.payeeId);
           if (body.state !== 'uncleared') t.needsApproval = false;
         } else {
           // What the row would be, worked out as the server's PATCH does (TransactionWriter.EditAsync), checked before
@@ -2587,6 +2620,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           if (body.date !== undefined) t.date = body.date;
           if (body.amountCents !== undefined) t.amountCents = body.amountCents;
           if (body.memo !== undefined) t.memo = body.memo;
+          // Approving the row confirms the payee it names once the edit is applied (TransactionWriter.ApplyAsync).
+          const approves = t.needsApproval && state !== 'uncleared';
           t.state = state;
           if (state !== 'uncleared') t.needsApproval = false;
           t.categoryId = categoryId;
@@ -2609,8 +2644,9 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
             if (!rowCarries) { t.categoryId = null; t.isIncome = false; }
           }
           if (payeeName !== undefined) {
-            if (payeeName) { const p = rememberPayee(payeeName, t.categoryId); t.payeeId = p.id; t.payeeName = p.name; } else { t.payeeId = null; t.payeeName = null; }
+            if (payeeName) { const p = namePayee(payeeName, t.categoryId); t.payeeId = p.id; t.payeeName = p.name; } else { t.payeeId = null; t.payeeName = null; }
           } else if (t.payeeName && t.categoryId) rememberPayee(t.payeeName, t.categoryId);
+          if (approves) confirmPayee(t.payeeId);
           if (body.splits !== undefined) {
             t.splits = body.splits.map((s) => ({ id: newId('s'), categoryId: s.categoryId, categoryName: null, amountCents: s.amountCents, memo: s.memo ?? '' }));
             if (t.splits.length) t.categoryId = null;
@@ -2653,6 +2689,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
               // A tick is a hand write: a loan payment takes its payment category first (TransactionWriter.BulkAsync).
               giveLoanPaymentCategory(t);
               if (!storedShapeHasCategory(t) && !t.isStartingBalance && !t.isBalancing) { skippedNoCategory++; continue; }
+              if (t.needsApproval) confirmPayee(t.payeeId);
               t.state = 'cleared'; t.needsApproval = false; break;
             case 'unclear': if (t.state === 'uncleared') continue; giveLoanPaymentCategory(t); t.state = 'uncleared'; break;
             case 'setCategory':
@@ -3091,7 +3128,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         if (!plainRowTakesNone(body.accountId, null) && !body.categoryId && !body.isIncome && !(body.splits?.length && body.splits.every((x) => x.categoryId))) {
           throw new ApiError(400, 'Choose a category for this transaction.');
         }
-        const payee = body.payeeName ? rememberPayee(body.payeeName, body.categoryId ?? null) : null;
+        const payee = body.payeeName ? namePayee(body.payeeName, body.categoryId ?? null) : null;
         const t: SeedTransaction = {
           ...blankTx(body.accountId, body.date, body.amountCents), payeeId: payee?.id ?? null, payeeName: payee?.name ?? null,
           categoryId: body.splits?.length ? null : body.categoryId ?? null, memo: body.memo ?? '', state: body.cleared ? 'cleared' : 'uncleared',
@@ -3129,14 +3166,14 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       searchPayees: (query) => requireSignIn(() => {
         // Like the server: any name a payee answers to matches, and the payee it belongs to is returned.
         const q = normName(query);
-        const list = payees.filter((p) => p.names.some((n) => normName(n.name).includes(q)));
+        const list = listedPayees().filter((p) => p.names.some((n) => normName(n.name).includes(q)));
         const starts = (p: FixturePayee) => (p.names.some((n) => normName(n.name).startsWith(q)) ? 0 : 1);
         return list.sort((a, b) => starts(a) - starts(b) || a.name.localeCompare(b.name)).map(payeeView);
       }),
 
       // ---------- 4.12 ----------
       listAllPayees: () => requireSignIn(() =>
-        [...payees].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.id.localeCompare(b.id)).map(payeeDetail)),
+        listedPayees().sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.id.localeCompare(b.id)).map(payeeDetail)),
       updatePayee: (id, body) => requireSignIn(() => {
         const p = findPayee(id);
         let categoryId = p.lastCategoryId;
@@ -3171,12 +3208,13 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       }),
       deleteUnusedPayees: (expectedCount) => requireSignIn(() => {
         // As PayeeService.DeleteUnusedAsync: the question named the list's count, so a different number unused now deletes nothing.
-        const unused = payees.filter(payeeUnused).length;
+        // Provisional payees are never counted or deleted (SPEC 4.12).
+        const unused = listedPayees().filter(payeeUnused).length;
         if (unused !== expectedCount) {
           throw new ApiError(409, `The unused payees changed since the list was read: ${unused} are unused now, not ${expectedCount}. Nothing was deleted; check the list and try again.`,
             null, 'unused_count_changed');
         }
-        payees = payees.filter((p) => !payeeUnused(p));
+        payees = payees.filter((p) => p.provisional || !payeeUnused(p));
         return { deletedCount: unused };
       }),
       removePayeeName: (id, nameId) => requireSignIn(() => {
@@ -3196,7 +3234,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           if (tombstones.has(`${accountId}|${row.importId}`)) { duplicates++; return { importId: row.importId, status: 'previouslyDeleted' as const, transactionId: null }; }
           const existing = imported.get(row.importId);
           if (existing) { duplicates++; return { importId: row.importId, status: 'duplicate' as const, transactionId: existing }; }
-          const p = rememberPayee(row.payeeName, null);
+          const p = namePayee(row.payeeName, null);
           const t: SeedTransaction = { ...blankTx(accountId, row.date, row.amountCents), payeeId: p.id, payeeName: p.name,
             categoryId: p.lastCategoryId, memo: row.memo ?? '', needsApproval: true };
           txns.push(t);
