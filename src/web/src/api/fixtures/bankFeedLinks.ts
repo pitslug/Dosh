@@ -51,7 +51,7 @@ const BUSY = 'This bank feed is already being updated.';
 const NO_LINK = 'That account has no bank feed.';
 const KIND_CHANGE = 'This account has a bank feed. Stop the feed before changing its kind.';
 const START_LATER = 'The start date can only move earlier.';
-const START_HISTORY = 'This account has transactions from before its bank feed started, so the start date cannot move earlier.';
+const START_HISTORY = 'This account has its own starting balance or transactions from before its bank feed started, so the start date cannot move earlier.';
 const START_LOCKED = 'The starting balance is reconciled, so the start date cannot move earlier. Unlock it first.';
 /** As BankFeedOptions.TopUpText with the default consent address. */
 const TOP_UP = 'https://app.openfeed.au/';
@@ -88,8 +88,11 @@ export interface BankFeedDeps {
   hasTransactions: (id: string) => boolean;
   /** Writes a starting balance row on the account. */
   addStartingBalance: (accountId: string, date: string, cents: number) => void;
-  /** The account's stored rows dated before `date` (the objects themselves, so a starting balance can be re-dated). */
-  rowsBefore: (accountId: string, date: string) => { date: string; isStartingBalance: boolean; state: string }[];
+  /**
+   * The account's stored rows dated before `date` and its starting balances wherever they are dated (the objects
+   * themselves, so a starting balance can be re-dated).
+   */
+  rowsToJudge: (accountId: string, date: string) => { date: string; isStartingBalance: boolean; state: string }[];
 }
 
 /** As the server's BankFeedReturn.IsInBudget: a path of this budget, no fragment, backslash, `//`, dot segment or `%`. */
@@ -294,7 +297,7 @@ export function fixtureBankFeedLinks(deps: BankFeedDeps) {
       if (!link) throw new ApiError(404, NO_LINK);
       if (body.startDate === link.startDate) return { link: view(link), added: 0, startingBalance: 'unchanged' };
       if (body.startDate > link.startDate) throw new ApiError(400, START_LATER, null, 'bank_feed_start_later');
-      const before = deps.rowsBefore(accountId, link.startDate);
+      const before = deps.rowsToJudge(accountId, link.startDate);
       const opening = before[0];
       if (before.length > 1 || (opening && (!opening.isStartingBalance || opening.date !== dayBefore(link.startDate)))) {
         throw new ApiError(409, START_HISTORY, null, 'bank_feed_start_has_history');

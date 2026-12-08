@@ -143,10 +143,12 @@ public class BankFeedMoveStartTests
     }
 
     [Fact]
-    public async Task With_no_starting_balance_before_the_start_a_non_zero_result_writes_one()
+    public async Task With_no_starting_balance_at_all_a_non_zero_result_writes_one()
     {
         await using var app = BankFeedApp.Start();
-        var account = await PullKit.AccountAsync(app); // its own opening row is dated on the start date, not before it
+        var api = new TestApi(app.Client());
+        var account = await api.CreateAccount(BudgetKit.Name("No opening")); // no starting balance anywhere
+        await api.CreateTransaction(new { accountId = account, date = "2026-11-05", amountCents = -100, payeeName = "Typed Shop", categoryId = await api.Spending() });
         var connection = await PullKit.SeedConnectionAsync(app);
         await PullKit.LinkAsync(app, connection, account, Bank);
         var before = Balance(await RowsAsync(app, account));
@@ -159,6 +161,26 @@ public class BankFeedMoveStartTests
         Assert.Equal(before, Balance(rows));
         var written = Assert.Single(rows, r => r.IsStartingBalance && r.Date == new DateOnly(2026, 9, 30));
         Assert.Equal(2000, written.AmountCents);
+    }
+
+    [Fact]
+    public async Task An_own_starting_balance_on_or_after_the_start_is_409_has_history_and_sends_nothing()
+    {
+        await using var app = BankFeedApp.Start();
+        var account = await PullKit.AccountAsync(app); // its own opening row is dated on the start date: nothing is before it
+        var connection = await PullKit.SeedConnectionAsync(app);
+        await PullKit.LinkAsync(app, connection, account, Bank);
+        var sent = app.Openfeed.Requests.Count;
+        Pages(app, On("tx-0", "2026-10-15", "-20.00"));
+
+        var response = await Move(app, app.Client(), account, "2026-10-01");
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal("bank_feed_start_has_history", await BankFeedApp.Code(response));
+        Assert.Equal("This account has its own starting balance or transactions from before its bank feed started, so the start date cannot move earlier.", await BankFeedApp.Detail(response));
+        Assert.Equal(sent, app.Openfeed.Requests.Count);
+        Assert.Single(await RowsAsync(app, account), r => r.IsStartingBalance);
+        Assert.Equal(PullKit.Start, (await LinkOfAsync(app, account)).StartDate);
     }
 
     [Fact]
@@ -225,7 +247,7 @@ public class BankFeedMoveStartTests
 
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
         Assert.Equal("bank_feed_start_has_history", await BankFeedApp.Code(response));
-        Assert.Equal("This account has transactions from before its bank feed started, so the start date cannot move earlier.", await BankFeedApp.Detail(response));
+        Assert.Equal("This account has its own starting balance or transactions from before its bank feed started, so the start date cannot move earlier.", await BankFeedApp.Detail(response));
         Assert.Equal(sent, app.Openfeed.Requests.Count);
         Assert.DoesNotContain(await RowsAsync(app, account), r => r.ImportId == FeedRows.ImportIdFor(Bank, "tx-0"));
     }
@@ -278,10 +300,10 @@ public class BankFeedMoveStartTests
     public async Task A_connection_that_is_not_working_or_a_bank_account_no_longer_listed_is_409_unavailable()
     {
         await using var app = BankFeedApp.Start();
-        var stopped = await PullKit.AccountAsync(app);
+        var stopped = await new TestApi(app.Client()).CreateAccount(BudgetKit.Name("Stopped")); // no starting balance: only the connection refuses
         var stoppedConnection = await PullKit.SeedConnectionAsync(app, BankConnectionState.ReconnectNeeded, grant: "4d5e6f7a-8b9c-4d0e-a1f2-b3c4d5e6f7a8");
         await PullKit.LinkAsync(app, stoppedConnection, stopped, "acct-move-stopped");
-        var unlisted = await PullKit.AccountAsync(app);
+        var unlisted = await new TestApi(app.Client()).CreateAccount(BudgetKit.Name("Unlisted"));
         var connection = await PullKit.SeedConnectionAsync(app);
         await PullKit.LinkAsync(app, connection, unlisted, "acct-move-gone", listed: false);
         PullKit.List(app, "acct-move-other");

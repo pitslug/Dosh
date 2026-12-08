@@ -438,7 +438,7 @@ describe('moving a linked account’s start date earlier', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     // The household's Everyday holds rows from before its feed started: the invented server refuses as the real one does.
     expect((await box().findByRole('alert')).textContent)
-      .toBe('Everyday saved, but the start date was not moved: This account has transactions from before its bank feed started, so the start date cannot move earlier.');
+      .toBe('Everyday saved, but the start date was not moved: This account has its own starting balance or transactions from before its bank feed started, so the start date cannot move earlier.');
     expect(closed).not.toHaveBeenCalled();
     expect(startBox()?.value).toBe('2026-11-15');
   });

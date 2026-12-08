@@ -66,7 +66,7 @@ public sealed class BankLinking(AppDbContext db, BankFeedKeys keys, BankFeedPull
     public const string StartLaterCode = "bank_feed_start_later";
     public const string StartLaterText = "The start date can only move earlier.";
     public const string StartHistoryCode = "bank_feed_start_has_history";
-    public const string StartHistoryText = "This account has transactions from before its bank feed started, so the start date cannot move earlier.";
+    public const string StartHistoryText = "This account has its own starting balance or transactions from before its bank feed started, so the start date cannot move earlier.";
     public const string StartLockedCode = "bank_feed_start_locked";
     public const string StartLockedText = "The starting balance is reconciled, so the start date cannot move earlier. Unlock it first.";
 
@@ -342,13 +342,14 @@ public sealed class BankLinking(AppDbContext db, BankFeedKeys keys, BankFeedPull
     }
 
     /// <summary>
-    /// The one row the account may hold before <paramref name="start"/>: a starting balance dated the day before it, not
-    /// reconciled (null when there is none). Any other row is 409 <c>bank_feed_start_has_history</c>; a reconciled starting
-    /// balance is 409 <c>bank_feed_start_locked</c>. <paramref name="track"/>: loaded to be changed.
+    /// The account's one starting balance, which must be dated the day before <paramref name="start"/> and not reconciled
+    /// (null when there is none). Another starting balance anywhere, or any other row before the start, is 409
+    /// <c>bank_feed_start_has_history</c>, so moving never writes a second starting balance; a reconciled one is 409
+    /// <c>bank_feed_start_locked</c>. <paramref name="track"/>: loaded to be changed.
     /// </summary>
     private async Task<Transaction?> StartingBalanceBeforeAsync(Guid accountId, DateOnly start, bool track, CancellationToken ct)
     {
-        var query = db.Set<Transaction>().Where(t => t.AccountId == accountId && t.Date < start);
+        var query = db.Set<Transaction>().Where(t => t.AccountId == accountId && (t.Date < start || t.IsStartingBalance));
         var before = await (track ? query : query.AsNoTracking()).Take(2).ToListAsync(ct);
         if (before.Count == 0) return null;
         if (before.Count > 1 || before[0] is not { IsStartingBalance: true } opening || opening.Date != start.AddDays(-1))

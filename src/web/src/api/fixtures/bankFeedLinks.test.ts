@@ -26,7 +26,7 @@ const NO_LINK = 'That account has no bank feed.';
 const APP_MISSING = 'Send both the client ID and the App ID. To clear them, send both empty.';
 const KIND_CHANGE = 'This account has a bank feed. Stop the feed before changing its kind.';
 const START_LATER = 'The start date can only move earlier.';
-const START_HISTORY = 'This account has transactions from before its bank feed started, so the start date cannot move earlier.';
+const START_HISTORY = 'This account has its own starting balance or transactions from before its bank feed started, so the start date cannot move earlier.';
 const START_LOCKED = 'The starting balance is reconciled, so the start date cannot move earlier. Unlock it first.';
 const APP_SHAPE = "The client ID starts with app- and the App ID is the plain ID openfeed showed beside it. Copy both from openfeed's developer portal.";
 
@@ -235,6 +235,12 @@ describe('fixture bank feed links', () => {
     await expect(b.moveBankStart(made.id, { startDate: '1900-01-01' })).rejects.toMatchObject({ status: 400, code: 'bank_feed_start_invalid' });
     await expect(home({ bankFeedLinks: { busy: true } }).moveBankStart('everyday', { startDate: '2026-11-01' }))
       .rejects.toMatchObject(problem(409, 'bank_feed_start_has_history', START_HISTORY));
+
+    // An account's own opening row on the start date: nothing is before it, but moving would make a second starting balance.
+    const own = await b.createAccount({ name: 'Own opening', group: 'cash', openingCents: 5000, asAt: '2026-12-01' });
+    const card = must((await b.listBankAccounts()).find((c) => c.name === 'Low Rate Card'));
+    await b.linkBank(own.id, { connectionId: card.connectionId, bankAccountId: card.bankAccountId, startDate: '2026-12-01' });
+    await expect(b.moveBankStart(own.id, { startDate: '2026-11-20' })).rejects.toMatchObject(problem(409, 'bank_feed_start_has_history', START_HISTORY));
 
     expect(await b.moveBankStart(made.id, { startDate: '2026-11-20' })).toMatchObject({ added: 0, startingBalance: 'unchanged', link: { startDate: '2026-11-20' } });
     const rows = (await b.getRegister(made.id, { includeReconciled: true })).transactions;
