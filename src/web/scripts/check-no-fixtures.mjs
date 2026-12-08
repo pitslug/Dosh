@@ -30,6 +30,8 @@ const MARKERS = ['has been reconciled again since, so this cannot be','Harvest L
   'the whole number the settings were read with.', 'while you were editing them. Reload and try again.',
   // The version the fixtures answer for GET /version.
   '9.9.9-fixtures',
+  // Payee rules (SPEC 4.12): the clash refusal the fixtures answer as the server does; the client only shows a refusal's words.
+  'Another rule already uses this text.',
   // The bank feed: the preview state's storage key and a label, the invented address, and the server's words the client
   // only ever shows from the GET or a refusal, so a copy in the build means the client kept one.
   'fixtures-bank-feed', 'Address not public', 'budget.example.net', 'Set DATA_DIR to a kept volume first.',

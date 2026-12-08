@@ -51,6 +51,10 @@ describe('http api client', () => {
     f.mockResolvedValueOnce(new Response(null, { status: 204 }));
     await api.deletePayee('p1');
     await api.removePayeeName('p1', 'n1');
+    await api.addPayeeRule('p1', 'contains', 'INVENTED MART');
+    await api.updatePayeeRule('r 1', { kind: 'equals' });
+    f.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    await api.deletePayeeRule('r1');
     const sent = f.mock.calls.map(([url, init]) => [url, init?.method ?? 'GET', init?.body]);
     expect(sent).toEqual([
       ['/api/budgets/b1/payees/all', 'GET', undefined],
@@ -58,6 +62,9 @@ describe('http api client', () => {
       ['/api/budgets/b1/payees/p1/merge', 'POST', '{"intoId":"p2"}'],
       ['/api/budgets/b1/payees/p1', 'DELETE', undefined],
       ['/api/budgets/b1/payees/p1/names/n1', 'DELETE', undefined],
+      ['/api/budgets/b1/payees/p1/rules', 'POST', '{"kind":"contains","text":"INVENTED MART"}'],
+      ['/api/budgets/b1/payee-rules/r%201', 'PATCH', '{"kind":"equals"}'],
+      ['/api/budgets/b1/payee-rules/r1', 'DELETE', undefined],
     ]);
   });
 

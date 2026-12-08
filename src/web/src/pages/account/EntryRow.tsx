@@ -18,7 +18,7 @@ import { categoryNames, categorySections, matchesQuery, payeeSections, type List
 import { keys as queryKeys } from '../../queries';
 import { categoryOnly, isWholeTransfer, type EntryField, type EntryFocus } from '../../register/logic';
 import { MOVE_ALLOCATIONS_TEXT, UNDO_TEXT } from '../../labels';
-import { appliedWords, withWords } from './useRegisterActions';
+import { appliedWords, ruleMadeWords, withWords } from './useRegisterActions';
 import { DateBox } from './DateBox';
 import { EntryCombo } from './EntryCombo';
 import { SplitLines, type LineField } from './SplitLines';
@@ -405,7 +405,7 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
     saving.current = true;
     const approved = (t: TransactionBase) => t.approvedNow === true;
     const saved = await actions.run(() => actions.api.updateTransaction(transaction.id, { ...edited, ...(move !== undefined && { moveAllocations: move }) }),
-      (t) => withWords(locked ? 'Category changed. The row stays reconciled.' : approved(t) ? 'Saved and approved' : 'Saved', ...appliedWords(t.allocationMoves, MOVE_ALLOCATIONS_TEXT.movedOne)),
+      (t) => withWords(locked ? 'Category changed. The row stays reconciled.' : approved(t) ? 'Saved and approved' : 'Saved', ...appliedWords(t.allocationMoves, MOVE_ALLOCATIONS_TEXT.movedOne), ...ruleMadeWords(t.ruleMade)),
       (text) => setProblem({ text }),
       actions.stepNamed((t) => (approved(t) ? UNDO_TEXT.changedAndApproved : UNDO_TEXT.changed)(actions.about(t))));
     saving.current = false;

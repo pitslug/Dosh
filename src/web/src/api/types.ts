@@ -589,7 +589,15 @@ export interface TransactionBase {
    * the months moved (none for No) and the months left out. Toasts are worded only from this, never from a preview.
    */
   allocationMoves?: AllocationMoves | null;
+  /**
+   * On a PATCH's answer: the payee rule the edit made automatically (SPEC 4.12, "Payee rules", "Made automatically"), null when it
+   * made none and always in lists. The toast is worded only from this.
+   */
+  ruleMade?: RuleMade | null;
 }
+
+/** A payee rule an edit made (SPEC 4.12): its kind and text, the payee it points to, and how many other waiting rows moved there. */
+export interface RuleMade { kind: PayeeRuleKind; text: string; payeeName: string; moved: number }
 
 /** A row of an account's register: with its running total. */
 export interface Transaction extends TransactionBase { runningBalanceCents: Cents }
@@ -741,7 +749,19 @@ export interface PayeeOtherName { id: Id; name: string }
  * GET /payees/all: a payee as Budget settings shows it. A split counts once in `transactionCount`. `unused` is the server's
  * rule for delete (no row of any kind names it, split lines included), never worked out from `transactionCount`.
  */
-export interface PayeeDetail { id: Id; name: string; lastCategoryId: Id | null; transactionCount: number; unused: boolean; otherNames: PayeeOtherName[] }
+export interface PayeeDetail {
+  id: Id; name: string; lastCategoryId: Id | null; transactionCount: number; unused: boolean; otherNames: PayeeOtherName[];
+  /** The payee rules pointing to it (SPEC 4.12, "Payee rules"), by kind (equals first), then text. A rule keeps a payee from being unused. */
+  rules: PayeeRuleView[];
+}
+/** How a payee rule's text is compared with the name a bank sends: the whole name, or anywhere in it. */
+export type PayeeRuleKind = 'equals' | 'contains';
+/** A payee rule as the Payees window shows it. */
+export interface PayeeRuleView { id: Id; kind: PayeeRuleKind; text: string }
+/** What adding or changing a rule answers: the rule's payee, and how many rows waiting for approval the rules moved. */
+export interface PayeeRuleAnswer { payee: PayeeDetail; applied: number }
+/** PATCH /payee-rules/{id}: an omitted field is left as it is. */
+export interface UpdatePayeeRuleRequest { kind?: PayeeRuleKind; text?: string; payeeId?: Id }
 
 /** POST /payees/delete-unused: how many payees were deleted. */
 export interface DeleteUnusedPayeesResult { deletedCount: number }

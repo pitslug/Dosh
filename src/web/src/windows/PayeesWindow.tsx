@@ -1,15 +1,26 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, errorText } from '../api';
-import type { Budget, CategoryGroup, PayeeDetail, PayeeOtherName } from '../api/types';
+import type { Budget, CategoryGroup, PayeeDetail, PayeeOtherName, PayeeRuleKind, PayeeRuleView } from '../api/types';
 import { L } from '../labels';
 import { keys, useCategories, useInvalidatePayees } from '../queries';
 import { useToast } from '../ui/Toast';
 import { categoryOptions } from '../pages/account/categoryOptions';
 import { useSaveOnBlur, WAITING_TEXT } from './useSaveOnBlur';
+import { withWords } from '../pages/account/useRegisterActions';
 
 const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' });
 const txWords = (n: number) => (n === 1 ? '1 transaction' : `${n} transactions`);
+/** How a payee rule reads (SPEC 4.12, "Payee rules", "Web"): "Equals …" or "Contains …". */
+const KIND_WORDS: Record<PayeeRuleKind, string> = { equals: 'Equals', contains: 'Contains' };
+const ruleWords = (r: PayeeRuleView) => `${KIND_WORDS[r.kind]} ${r.text}`;
+const waitingRowsWords = (n: number) => (n === 1 ? '1 waiting row' : `${n} waiting rows`);
+/**
+ * What uses a payee, from the server's figures: its transactions, else its rules (a rule keeps a payee from being unused), else
+ * split lines alone. Only for a payee the server says is used (`unused` false).
+ */
+const usedWords = (p: PayeeDetail) =>
+  p.transactionCount > 0 ? `Used by ${txWords(p.transactionCount)}` : p.rules.length > 0 ? 'Used by its rules' : 'Used only by split lines';
 
 /** Display filtering only: the shown name or any other name contains the text, ignoring case. */
 function payeeMatches(p: PayeeDetail, text: string): boolean {
@@ -87,7 +98,7 @@ export function PayeesWindow({ budget }: { budget: Budget }) {
                       <b id={`py-${p.id}-n`}>{p.name}</b>
                       {/* A refusal that arrived after the person moved on to another payee: marked here, shown in full when chosen. */}
                       {refused?.payeeId === p.id && p.id !== sel && <small className="neg" id={`py-${p.id}-r`}>{refused.text}</small>}
-                      <small id={`py-${p.id}-d`}>{p.transactionCount ? txWords(p.transactionCount) : p.unused ? 'Not used' : 'Used only by split lines'}{cat ? `, suggests ${cat}` : ''}</small>
+                      <small id={`py-${p.id}-d`}>{p.transactionCount ? txWords(p.transactionCount) : p.unused ? 'Not used' : p.rules.length ? 'Used by its rules' : 'Used only by split lines'}{cat ? `, suggests ${cat}` : ''}</small>
                       {p.otherNames.length > 0 && <small id={`py-${p.id}-o`}>Also {p.otherNames.map((n) => n.name).join(', ')}</small>}
                     </button>
                   </li>
@@ -231,6 +242,9 @@ function PayeePanel({ budget, p, payees, groups, names, initial, onGone, onRefus
   const [intoId, setIntoId] = useState('');
   const [confirm, setConfirm] = useState<Confirm>(null);
   const [problem, setProblem] = useState(initial?.text ?? '');
+  // The add row of the rules (SPEC 4.12, "Payee rules"): kept when the server refuses, emptied once it says yes.
+  const [ruleKind, setRuleKind] = useState<PayeeRuleKind>('equals');
+  const [ruleText, setRuleText] = useState('');
   // Buttons wait while a request the person pressed for is answered; not while a name left in its box is saved.
   const [busy, setBusy] = useState(false);
   // Set as a request starts and cleared when it ends, so a second click before React re-renders sends nothing.
@@ -368,18 +382,36 @@ function PayeePanel({ budget, p, payees, groups, names, initial, onGone, onRefus
     });
   }
   function ask(next: Confirm) { setProblem(''); setConfirm(next); }
+  /** Adds the rule the add row holds; the server cleans the text and says how many waiting rows the rules then moved. */
+  function addRule() {
+    const kind = ruleKind, text = ruleText, before = new Set(p.rules.map((r) => r.id));
+    void send(() => b.addPayeeRule(p.id, kind, text), (r) => {
+      put(r.payee);
+      setRuleText('');
+      const added = r.payee.rules.find((x) => !before.has(x.id));
+      return withWords(added ? `Rule added: ${ruleWords(added)}` : 'Rule added',
+        r.applied > 0 ? `${waitingRowsWords(r.applied)} moved to ${r.payee.name}.` : '');
+    });
+  }
+  function removeRule(rule: PayeeRuleView) {
+    void send(() => b.deletePayeeRule(rule.id), () => {
+      qc.setQueryData<PayeeDetail[]>(keys.payeeList(budget.id), (old) => old?.map((x) => (x.id === p.id ? { ...x, rules: x.rules.filter((y) => y.id !== rule.id) } : x)));
+      // The button that had the focus is gone with the rule.
+      document.getElementById('py-rule-text')?.focus();
+      return `Rule removed: ${ruleWords(rule)}`;
+    });
+  }
 
   const into = others.find((x) => x.id === intoId);
-  // The server's flag (SPEC 4.12), which counts split lines too; `transactionCount` counts whole transactions only.
+  // The server's flag (SPEC 4.12), which counts split lines and rules too; `transactionCount` counts whole transactions only.
   const used = !p.unused;
-  const usedWords = p.transactionCount > 0 ? `Used by ${txWords(p.transactionCount)}` : 'Used only by split lines';
 
   return (
     <>
       <div className="ptitle">
         <div>
           <h3 id="py-title" tabIndex={-1}>{p.name}</h3>
-          <small>{used ? usedWords : 'Not used by any transaction'}</small>
+          <small>{used ? usedWords(p) : 'Not used by any transaction'}</small>
         </div>
       </div>
       {problem && <p className="err" role="alert">{problem}</p>}
@@ -472,10 +504,38 @@ function PayeePanel({ budget, p, payees, groups, names, initial, onGone, onRefus
       </div>
 
       <div className="prow">
+        <span className="lbl">Rules</span>
+        <div>
+          {p.rules.length === 0 ? <p className="note">No rules.</p> : (
+            <ul className="mlist" aria-label={`Rules of ${p.name}`}>
+              {p.rules.map((r) => (
+                <li key={r.id}>
+                  <span className="mmain">{ruleWords(r)}</span>
+                  <span className="acts">
+                    <button type="button" className="btn ghost sm" aria-label={`Remove ${ruleWords(r)}`} disabled={busy} onClick={() => removeRule(r)}>Remove</button>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+          <form className="inline field sm pyrule" onSubmit={(e) => { e.preventDefault(); addRule(); }}>
+            <label className="sr-only" htmlFor="py-rule-kind">Kind of rule</label>
+            <select id="py-rule-kind" value={ruleKind} onChange={(e) => setRuleKind(e.target.value as PayeeRuleKind)}>
+              {(Object.keys(KIND_WORDS) as PayeeRuleKind[]).map((k) => <option key={k} value={k}>{KIND_WORDS[k]}</option>)}
+            </select>
+            <label className="sr-only" htmlFor="py-rule-text">Rule text</label>
+            <input id="py-rule-text" value={ruleText} placeholder="Name from the bank" autoComplete="off" onChange={(e) => setRuleText(e.target.value)} />
+            <button type="submit" className="btn ghost sm" aria-label="Add rule" disabled={busy}>Add</button>
+          </form>
+          <small>A row from a bank feed whose name matches a rule arrives with this payee. Equals matches the whole name; Contains matches it anywhere in the name. Changing a payee on a waiting bank row adds an Equals rule by itself.</small>
+        </div>
+      </div>
+
+      <div className="prow">
         <span className="lbl">Delete</span>
         <div>
           {used ? (
-            <p className="note">{usedWords}, so it cannot be deleted. Merge it into another payee instead.</p>
+            <p className="note">{usedWords(p)}, so it cannot be deleted. Merge it into another payee instead.</p>
           ) : confirm?.kind === 'delete' ? (
             <div className="warnbox" role="group" aria-label="Confirm delete">
               <p><b>Delete {confirm.payee.name}?</b> It and its names are removed. This cannot be undone.</p>

@@ -826,3 +826,72 @@ describe('Payees', () => {
     expect(panel().getByText(/^Choose a payee/)).toBeTruthy();
   });
 });
+
+// Payee rules (SPEC 4.12, "Payee rules", "Web"): each rule as "Equals …" or "Contains …" with Remove, and an add row; the server's
+// words on a refusal. Mirrors mockups/assets/windows.js.
+describe('Payee rules in the Payees window', () => {
+  const rules = () => panel().queryByRole('list', { name: /^Rules of / });
+  const ruleWords = () => [...(rules()?.querySelectorAll('li .mmain') ?? [])].map((n) => n.textContent);
+  function addRule(kind: 'Equals' | 'Contains', text: string) {
+    fireEvent.change(panel().getByLabelText('Kind of rule'), { target: { value: kind.toLowerCase() } });
+    fireEvent.change(panel().getByLabelText('Rule text'), { target: { value: text } });
+    fireEvent.click(panel().getByRole('button', { name: 'Add rule' }));
+  }
+  const toastText = () => document.getElementById('toast')?.textContent;
+
+  it('shows a payee’s rules as Equals or Contains, adds one from the add row and removes one', async () => {
+    const grocer = await payee('Harvest Lane Grocer');
+    await home().addPayeeRule(grocer.id, 'equals', 'HARVEST LANE GROCER 0417 BAYSIDE');
+    open();
+    await loaded();
+    await pick('Harvest Lane Grocer');
+    expect(ruleWords()).toEqual(['Equals HARVEST LANE GROCER 0417 BAYSIDE']);
+
+    addRule('Contains', '  harvest   lane ');
+    await waitFor(() => expect(ruleWords()).toEqual(['Equals HARVEST LANE GROCER 0417 BAYSIDE', 'Contains harvest lane']));
+    await waitFor(() => expect(toastText()).toBe('Rule added: Contains harvest lane'));
+    expect((panel().getByLabelText('Rule text') as HTMLInputElement).value).toBe('');
+    expect((await payee('Harvest Lane Grocer')).rules.map((r) => r.text)).toEqual(['HARVEST LANE GROCER 0417 BAYSIDE', 'harvest lane']);
+
+    fireEvent.click(panel().getByRole('button', { name: 'Remove Equals HARVEST LANE GROCER 0417 BAYSIDE' }));
+    await waitFor(() => expect(ruleWords()).toEqual(['Contains harvest lane']));
+    await waitFor(() => expect(toastText()).toBe('Rule removed: Equals HARVEST LANE GROCER 0417 BAYSIDE'));
+    // The button that had the focus went with the rule: the focus moves to the add row's text box.
+    expect(document.activeElement).toBe(panel().getByLabelText('Rule text'));
+  });
+
+  it('says No rules for a payee without any', async () => {
+    open();
+    await loaded();
+    await pick('Harvest Lane Grocer');
+    expect(rules()).toBeNull();
+    expect(panel().getByText('No rules.')).toBeTruthy();
+  });
+
+  it('shows the server’s words when a rule’s kind and text are taken, and keeps what was typed', async () => {
+    const other = (await home().listAllPayees()).find((p) => p.name !== 'Harvest Lane Grocer');
+    if (!other) throw new Error('no second fixture payee');
+    await home().addPayeeRule(other.id, 'contains', 'HARVEST');
+    open();
+    await loaded();
+    await pick('Harvest Lane Grocer');
+
+    addRule('Contains', 'harvest');
+
+    expect(await problem()).toBe('Another rule already uses this text.');
+    expect((panel().getByLabelText('Rule text') as HTMLInputElement).value).toBe('harvest');
+    expect(ruleWords()).toEqual([]);
+  });
+
+  it('a payee with only a rule reads as used, and cannot be deleted', async () => {
+    open();
+    await loaded();
+    const unused = (await home().listAllPayees()).find((p) => p.unused);
+    if (!unused) throw new Error('no unused fixture payee');
+    await pick(unused.name);
+    addRule('Equals', 'SOME BANK NAME');
+    await waitFor(() => expect(panel().getByText('Used by its rules')).toBeTruthy());
+    expect(panel().queryByRole('button', { name: 'Delete payee' })).toBeNull();
+    expect(panel().getByText('Used by its rules, so it cannot be deleted. Merge it into another payee instead.')).toBeTruthy();
+  });
+});
