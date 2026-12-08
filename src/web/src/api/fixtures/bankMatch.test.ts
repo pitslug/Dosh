@@ -1,15 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { createFixtureApi, FIXTURE_SECOND_BUDGET_ID, MERGE_CODE, MERGE_TEXT, UNMATCH_CODE, UNMATCH_TEXT } from '.';
+import { createFixtureApi, FIXTURE_SECOND_BUDGET_ID, INGEST_BANK_FEED_REFUSAL, MERGE_CODE, MERGE_TEXT, UNMATCH_CODE, UNMATCH_TEXT } from '.';
 
 // Matching bank rows with typed ones (SPEC 4.19) in the invented server: the trial budget's Spending account holds a proposed
 // match (Kingfisher Craft Supplies) and a pair Merge joins (Paperbark Bakery, typed, and the bank's PAPERBARK BAKERY 7).
 
 /** The server's words (src/Api/Transactions/BankMatchWriter.cs), read from disk (Node's types are not in the client's build). */
-async function serverSource(): Promise<string> {
+async function serverSource(file = 'Transactions/BankMatchWriter.cs'): Promise<string> {
   const nodeFs = 'node:fs';
   const fs = (await import(/* @vite-ignore */ nodeFs)) as { readFileSync(path: string, encoding: string): string };
   const cwd = (globalThis as unknown as { process: { cwd(): string } }).process.cwd();
-  return fs.readFileSync(`${cwd}/../Api/Transactions/BankMatchWriter.cs`, 'utf8');
+  return fs.readFileSync(`${cwd}/../Api/${file}`, 'utf8');
 }
 
 const trial = () => createFixtureApi({ signedIn: true }).forBudget(FIXTURE_SECOND_BUDGET_ID);
@@ -25,6 +25,17 @@ describe('fixture bank matches', () => {
     const source = await serverSource();
     for (const words of [...Object.values(MERGE_TEXT), UNMATCH_TEXT]) expect(source, words).toContain(`"${words}"`);
     for (const code of [MERGE_CODE, UNMATCH_CODE]) expect(source, code).toContain(`"${code}"`);
+  });
+
+  it('refuses a bank-feed: import id on the ingest endpoint with the server’s words, and imports nothing', async () => {
+    expect(await serverSource('Ingest/IngestFeature.cs')).toContain(`"${INGEST_BANK_FEED_REFUSAL}"`);
+    const api = trial();
+    const before = (await rows(api)).length;
+    await expect(api.ingest('tr-spending', { source: 'testbank', transactions: [
+      { importId: 'plain-1', date: '2026-12-09', amountCents: -100, payeeName: 'Invented Shop' },
+      { importId: 'bank-feed:forged', date: '2026-12-09', amountCents: -100, payeeName: 'Invented Shop' },
+    ] })).rejects.toMatchObject({ status: 400, message: `Transaction 2: ${INGEST_BANK_FEED_REFUSAL} Nothing was imported.` });
+    expect((await rows(api)).length).toBe(before);
   });
 
   it('marks a match still waiting as proposed and names each row’s part in a merge', async () => {

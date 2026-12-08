@@ -247,6 +247,53 @@ public class BankMatchArrivalTests
     }
 
     [Fact]
+    public async Task A_typed_row_pairs_with_its_nearest_bank_row_even_when_a_farther_one_arrives_first()
+    {
+        await using var app = BankFeedApp.Start();
+        var api = new TestApi(app.Client());
+        var (account, connection, link) = await MatchKit.LinkedAsync(app, Bank,
+            MatchKit.Bank("tx-far", "2026-11-15", "-42.50"), MatchKit.Bank("tx-near", "2026-11-12", "-42.50"));
+        var typed = await MatchKit.TypedAsync(api, account, "2026-11-12", -4250);
+
+        var summary = await PullKit.PullAsync(app, connection);
+
+        Assert.Equal((1, 1), (summary.Links[link].Created, summary.Links[link].Matched));
+        Assert.Equal(MatchKit.ImportIdOf(Bank, "tx-near"), (await MatchKit.RowAsync(app, typed))!.ImportId);
+    }
+
+    [Fact]
+    public async Task A_typed_row_equally_near_two_bank_rows_matches_nothing()
+    {
+        await using var app = BankFeedApp.Start();
+        var api = new TestApi(app.Client());
+        var (account, connection, link) = await MatchKit.LinkedAsync(app, Bank,
+            MatchKit.Bank("tx-1", "2026-11-10", "-42.50"), MatchKit.Bank("tx-2", "2026-11-14", "-42.50"));
+        var typed = await MatchKit.TypedAsync(api, account, "2026-11-12", -4250);
+
+        var summary = await PullKit.PullAsync(app, connection);
+
+        Assert.Equal((2, 0), (summary.Links[link].Created, summary.Links[link].Matched));
+        Assert.Null((await MatchKit.RowAsync(app, typed))!.ImportId);
+    }
+
+    [Fact]
+    public async Task Two_typed_rows_each_pair_with_their_own_nearest_bank_row_in_one_pull()
+    {
+        await using var app = BankFeedApp.Start();
+        var api = new TestApi(app.Client());
+        var (account, connection, link) = await MatchKit.LinkedAsync(app, Bank,
+            MatchKit.Bank("tx-1", "2026-11-12", "-42.50"), MatchKit.Bank("tx-2", "2026-11-20", "-42.50"));
+        var first = await MatchKit.TypedAsync(api, account, "2026-11-11", -4250);
+        var second = await MatchKit.TypedAsync(api, account, "2026-11-19", -4250);
+
+        var summary = await PullKit.PullAsync(app, connection);
+
+        Assert.Equal((0, 2), (summary.Links[link].Created, summary.Links[link].Matched));
+        Assert.Equal(MatchKit.ImportIdOf(Bank, "tx-1"), (await MatchKit.RowAsync(app, first))!.ImportId);
+        Assert.Equal(MatchKit.ImportIdOf(Bank, "tx-2"), (await MatchKit.RowAsync(app, second))!.ImportId);
+    }
+
+    [Fact]
     public async Task A_second_pull_after_a_match_counts_the_bank_row_as_already_in()
     {
         await using var app = BankFeedApp.Start();

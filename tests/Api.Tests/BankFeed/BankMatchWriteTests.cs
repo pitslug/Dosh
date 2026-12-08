@@ -300,6 +300,28 @@ public class BankMatchWriteTests
     }
 
     [Fact]
+    public async Task Http_ingest_refuses_an_import_id_kept_for_the_bank_feed_and_imports_nothing()
+    {
+        await using var app = BankFeedApp.Start();
+        var api = new TestApi(app.Client());
+        var account = await PullKit.AccountAsync(app);
+
+        var response = await api.Post($"/api/ingest/accounts/{account}/transactions", new
+        {
+            source = "testbank",
+            transactions = new object[]
+            {
+                new { importId = "plain-1", date = "2026-11-12", amountCents = -100 },
+                new { importId = "bank-feed:forged", date = "2026-11-12", amountCents = -4250 },
+            },
+        });
+
+        Assert.Equal("Transaction 2: import IDs starting bank-feed: are kept for the bank feed. Nothing was imported.",
+            await TestApi.Problem(response, HttpStatusCode.BadRequest));
+        Assert.DoesNotContain(await MatchKit.AllOnAsync(app, account), t => t.ImportId is not null);
+    }
+
+    [Fact]
     public async Task Register_rows_name_their_part_in_a_merge()
     {
         await using var app = BankFeedApp.Start();

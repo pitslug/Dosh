@@ -81,18 +81,44 @@ public static class BankMatching
     public static bool InWindow(DateOnly typedDate, DateOnly bankDate) =>
         typedDate >= bankDate.AddDays(-DaysBefore) && typedDate <= bankDate.AddDays(DaysAfter);
 
+    /// <summary>One bank row of a pull as matching reads it.</summary>
+    public readonly record struct BankSide(string ImportId, DateOnly Date, long AmountCents);
+
     /// <summary>
-    /// The candidate a bank row on <paramref name="accountId"/> matches: same account, exactly the same amount, in the window; the
-    /// one nearest by date. Null when there is none or two are equally near.
+    /// Pairs the typed rows on <paramref name="accountId"/> with one link's new bank rows of a pull (owner, 8 December 2026): a typed
+    /// row and a bank row of exactly the same amount, the typed date in the window, are a pair when each is the other's one nearest by
+    /// date. A typed row equally near two bank rows, or a bank row equally near two typed rows, matches nothing; so does a row whose
+    /// nearest has a nearer partner of its own. The order the rows arrive in decides nothing. Answers the typed row each paired bank
+    /// row's import id takes.
     /// </summary>
-    public static Transaction? Pick(IEnumerable<Transaction> candidates, Guid accountId, DateOnly bankDate, long amountCents)
+    public static Dictionary<string, Transaction> Pair(IReadOnlyCollection<Transaction> typed, IReadOnlyCollection<BankSide> bank, Guid accountId)
     {
-        var near = candidates
-            .Where(t => t.AccountId == accountId && t.AmountCents == amountCents && IsTyped(t) && InWindow(t.Date, bankDate))
-            .GroupBy(t => Math.Abs(t.Date.DayNumber - bankDate.DayNumber))
-            .OrderBy(g => g.Key)
-            .FirstOrDefault()?.ToList();
-        return near is { Count: 1 } ? near[0] : null;
+        var open = typed.Where(t => t.AccountId == accountId && IsTyped(t)).ToList();
+        var bankRows = bank.DistinctBy(b => b.ImportId).Select(b => new BankBox(b)).ToList();
+        var pairs = new Dictionary<string, Transaction>(StringComparer.Ordinal);
+        foreach (var b in bankRows)
+        {
+            if (OnlyNearest(open.Where(t => Fits(t, b.Side)).Select(t => (t, Distance(t, b.Side)))) is not { } t) continue;
+            if (OnlyNearest(bankRows.Where(o => Fits(t, o.Side)).Select(o => (o, Distance(t, o.Side)))) == b) pairs[b.Side.ImportId] = t;
+        }
+        return pairs;
+    }
+
+    private static bool Fits(Transaction t, BankSide b) => t.AmountCents == b.AmountCents && InWindow(t.Date, b.Date);
+
+    private static int Distance(Transaction t, BankSide b) => Math.Abs(t.Date.DayNumber - b.Date.DayNumber);
+
+    /// <summary>The one item nearest by date, or null when there is none or two are equally near.</summary>
+    private static T? OnlyNearest<T>(IEnumerable<(T Item, int Distance)> near) where T : class
+    {
+        var nearest = near.GroupBy(x => x.Distance).OrderBy(g => g.Key).FirstOrDefault()?.ToList();
+        return nearest is { Count: 1 } ? nearest[0].Item : null;
+    }
+
+    /// <summary>A bank row as a reference, so "the one nearest" is told apart from an equal row by identity.</summary>
+    private sealed class BankBox(BankSide side)
+    {
+        public BankSide Side { get; } = side;
     }
 
     /// <summary>

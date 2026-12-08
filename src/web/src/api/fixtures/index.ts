@@ -65,6 +65,8 @@ const BEYOND_LARGEST = 'That amount is beyond the largest amount the app can hol
 export const MERGE_CODE = 'merge_not_possible';
 export const UNMATCH_CODE = 'unmatch_not_possible';
 export const UNMATCH_TEXT = 'Only a matched row still waiting for approval can be unmatched.';
+/** IngestService's refusal of a bank-feed: import id on the ingest endpoint (SPEC 4.5), copied exactly. */
+export const INGEST_BANK_FEED_REFUSAL = 'import IDs starting bank-feed: are kept for the bank feed.';
 export const MERGE_TEXT = {
   notBank: 'The bank transaction did not come from a bank feed.',
   bankApproved: 'The bank transaction has already been approved.',
@@ -3466,6 +3468,9 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       // ---------- 4.5 ----------
       ingest: (accountId, body) => requireSignIn(() => {
         accountView(accountId);
+        // As the server: a bank-feed: import id is the bank feed's alone, and one such row refuses the whole batch.
+        const forged = body.transactions.findIndex((row) => row.importId.startsWith('bank-feed:'));
+        if (forged >= 0) throw new ApiError(400, `Transaction ${forged + 1}: ${INGEST_BANK_FEED_REFUSAL} Nothing was imported.`);
         let created = 0, duplicates = 0;
         const results = body.transactions.map((row) => {
           if (tombstones.has(`${accountId}|${row.importId}`)) { duplicates++; return { importId: row.importId, status: 'previouslyDeleted' as const, transactionId: null }; }

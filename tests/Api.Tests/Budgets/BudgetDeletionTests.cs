@@ -25,7 +25,7 @@ public class BudgetDeletionTests
     /// Every awkward shape: a split, a line item, a transfer, a loan with an offset account and its repayment bill, a
     /// tombstone, a valuation, a reconciled row, an allocation, a need and a payee with an other name. Returns the everyday account.
     /// </summary>
-    private static async Task<Guid> PopulateAsync(TestApi api)
+    private static async Task<Guid> PopulateAsync(TestApi api, IServiceProvider services)
     {
         var everyday = await api.CreateAccount("Everyday", openingCents: 300000);
         var saver = await api.CreateAccount("Saver", openingCents: 50000);
@@ -64,8 +64,9 @@ public class BudgetDeletionTests
         Assert.Equal(HttpStatusCode.OK, (await api.Delete($"/api/transactions/{imported}")).StatusCode);
         // A bank match (4.19): budget data, removed with the budget.
         var typed = (await api.CreateTransaction(new { accountId = everyday, date = "2026-11-07", amountCents = -2500, payeeName = "Corner Store", categoryId = food })).Id();
-        var fed = (await api.Ingest(everyday, new { importId = "bank-feed:del-2", date = "2026-11-07", amountCents = -2500, payeeName = "Corner" }))
-            .GetProperty("results")[0].GetProperty("transactionId").GetGuid();
+        // The bank row is stored as an importer stores one (HTTP ingest refuses a bank-feed: import id).
+        var fed = (await Ingest.ImportKit.AddAsync(services, Ingest.ImportKit.Plain(everyday, "bank-feed:del-2", date: "2026-11-07", payeeName: "Corner"),
+            budgetId: api.BudgetId)).TransactionId!.Value;
         await api.Ok(api.Post("/api/transactions/merge", new { bankId = fed, typedId = typed }));
 
         var cleared = (await api.Account(everyday)).Cents("clearedBalanceCents");
@@ -119,9 +120,9 @@ public class BudgetDeletionTests
     public async Task Deleting_a_budget_removes_every_row_it_holds_and_leaves_the_other_budget_unchanged()
     {
         using var app = new FixedDateApp(Today);
-        var keepEveryday = await PopulateAsync(app.Api);
+        var keepEveryday = await PopulateAsync(app.Api, app.Services);
         var doomed = await BudgetKit.CreateBudgetAsync(app.Api.Client, "Doomed");
-        await PopulateAsync(app.Api.ForBudget(doomed));
+        await PopulateAsync(app.Api.ForBudget(doomed), app.Services);
 
         var adminId = await BudgetKit.AddUserAsync(app.Services, "deleting.admin", isAdmin: true, password: BudgetKit.Password);
         var memberId = await BudgetKit.AddUserAsync(app.Services, "deleting.member", password: BudgetKit.Password);
@@ -191,7 +192,7 @@ public class BudgetDeletionTests
         using var app = new FixedDateApp(Today);
         var doomed = await BudgetKit.CreateBudgetAsync(app.Api.Client, "Stuck");
         var doomedApi = app.Api.ForBudget(doomed);
-        var everyday = await PopulateAsync(doomedApi);
+        var everyday = await PopulateAsync(doomedApi, app.Services);
         var before = await FiguresAsync(doomedApi, everyday);
         // A row in another budget that still points at this budget's account, as a write racing the deletion could leave.
         await app.WithDbAsync(async db =>
