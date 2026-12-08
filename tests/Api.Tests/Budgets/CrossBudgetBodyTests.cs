@@ -62,6 +62,8 @@ public class CrossBudgetBodyTests(TestHost host) : IClassFixture<TestHost>
             (w, x) => new { action = "setCategory", categoryId = w.BSpare, filter = new { payeeId = x.ToString() }, expectedCount = 0, fingerprint = "none" }, w => w.APayee),
         ["bulk filter accountId"] = ("POST", _ => "/api/transactions/bulk",
             (w, x) => new { action = "setCategory", categoryId = w.BSpare, filter = new { accountId = x.ToString() }, expectedCount = 0, fingerprint = "none" }, w => w.ACash),
+        ["bankId on a merge"] = ("POST", _ => "/api/transactions/merge", (w, x) => new { bankId = x, typedId = w.BTransaction }, w => w.ATransaction),
+        ["typedId on a merge"] = ("POST", _ => "/api/transactions/merge", (w, x) => new { bankId = w.BTransaction, typedId = x }, w => w.ATransaction),
         ["fund-underfunded categoryIds"] = ("POST", _ => "/api/budget/2026-11/fund-underfunded", (_, x) => new { categoryIds = new[] { x } }, w => w.ACategory),
         ["fund-underfunded fromCategoryId"] = ("POST", _ => "/api/budget/2026-11/fund-underfunded", (_, x) => new { fromCategoryId = x }, w => w.ACategory),
         ["move fromCategoryId"] = ("POST", _ => "/api/budget/2026-11/moves",

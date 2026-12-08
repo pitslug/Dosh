@@ -1,4 +1,5 @@
 using Budgeting.Api.Accounts;
+using Budgeting.Api.BankFeed;
 using Budgeting.Api.Budget;
 using Budgeting.Api.Categories;
 using Budgeting.Api.Data;
@@ -20,7 +21,7 @@ namespace Budgeting.Api.Transactions;
 /// <see cref="MovePayeeAsync"/>, which a payee merge saves with the rest of the merge.
 /// </summary>
 public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, UndoJournal journal, TransactionQueries queries,
-    BudgetService budget, CategoryChangeAllocations follow)
+    BudgetService budget, CategoryChangeAllocations follow, TimeProvider time)
 {
     /// <summary>What a transaction should look like once the request is applied, before it is checked.</summary>
     private sealed class Draft
@@ -362,7 +363,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
             rule = new PayeeRule
             {
                 Kind = PayeeRuleKind.Equals, Text = from.Name, NormalisedText = key, PayeeId = to.Id,
-                CreatedAt = Timestamps.ToMicroseconds(DateTimeOffset.UtcNow),
+                CreatedAt = Timestamps.ToMicroseconds(time.GetUtcNow()),
             };
             db.Add(rule);
         }
@@ -1265,6 +1266,10 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         if (row.ImportId is string importId
             && !await db.Set<ImportTombstone>().AnyAsync(t => t.AccountId == row.AccountId && t.ImportId == importId))
             db.Add(new ImportTombstone { AccountId = row.AccountId, ImportId = importId });
+        // A matched row's record goes with it in this save, so the undo step holds it and undoing the delete puts it back
+        // (docs/SPEC.md 4.19). Only a bank feed row can be a match.
+        if (BankMatching.IsBankRow(row))
+            foreach (var match in await db.Set<BankMatch>().Where(m => m.TransactionId == row.Id).ToListAsync()) db.Remove(match);
         db.Remove(row);
     }
 

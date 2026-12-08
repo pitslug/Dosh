@@ -138,7 +138,19 @@ export const SEED_ACCOUNTS: SeedAccount[] = [
  * transfers keep only one leg, so a lone transfer leg (the server's loneLeg, TransferPairs) is one stored as `lone`: seeded so
  * (FixtureOptions.loneLegs), until a write makes it an ordinary row or a whole transfer.
  */
-export type SeedTransaction = Omit<Transaction, 'runningBalanceCents' | 'budgetId' | 'needsAttention' | 'needsCategory' | 'countsToCategorise' | 'countsForAttention' | 'tickGivesCategory' | 'undoStepId' | 'transferCategory' | 'loneLeg'> & { isBalancing?: boolean; lone?: boolean };
+export type SeedTransaction = Omit<Transaction, 'runningBalanceCents' | 'budgetId' | 'needsAttention' | 'needsCategory' | 'countsToCategorise' | 'countsForAttention' | 'tickGivesCategory' | 'undoStepId' | 'transferCategory' | 'loneLeg' | 'proposedMatch' | 'matchRole'>
+  & { isBalancing?: boolean; lone?: boolean; match?: SeedMatch; bankImportId?: string };
+
+/**
+ * A typed row a bank row was matched with (SPEC 4.19), as the server's BankMatch keeps it: the typed date, state and approval
+ * before the match, and the bank row's date, amount, payee words and memo, for Unmatch. A fixture note, never sent. A seed row's
+ * `bankImportId` is the bank feed import id it holds (a matched row, or a bank row still on its own).
+ */
+export interface SeedMatch {
+  date: string; state: TransactionState; needsApproval: boolean; bankDate: string; amountCents: number; payeeName: string; memo: string;
+  /** False when the other leg already held an import id, so the match moved no date and Unmatch moves none back. */
+  dateMoved: boolean;
+}
 
 let n = 0;
 const t = (accountId: string, date: string, payeeName: string | null, amountCents: number, state: TransactionState, over: Partial<SeedTransaction> = {}): SeedTransaction => ({
@@ -255,7 +267,12 @@ export function trialSeed(): BudgetSeed {
       tx('tr-card', '2026-11-01', 'Starting balance', -15000, 'reconciled', { isStartingBalance: true }),
       tx('tr-spending', '2026-12-04', 'Casual work', 180000, 'cleared', { isIncome: true }),
       tx('tr-spending', '2026-12-05', 'Paperbark Bakery', -1850, 'cleared', c('tr-food', 'Food and drink')),
-      tx('tr-spending', '2026-12-08', 'Kingfisher Craft Supplies', -1890, 'uncleared', c('tr-hobbies', 'Hobbies')),
+      // Typed on 7 December; the bank's row came on 8 December and was matched with it (SPEC 4.19): a proposed match, waiting.
+      tx('tr-spending', '2026-12-08', 'Kingfisher Craft Supplies', -1890, 'uncleared', { ...c('tr-hobbies', 'Hobbies'), needsApproval: true,
+        bankImportId: 'bank-feed:trial-kingfisher',
+        match: { date: '2026-12-07', state: 'uncleared', needsApproval: false, bankDate: '2026-12-08', amountCents: -1890, payeeName: 'KINGFISHER CRAFT 042', memo: 'EFTPOS 0042', dateMoved: true } }),
+      // The bank's row for the bakery on 5 December arrived dated 9 December, too far apart to match on arrival: Merge joins them.
+      tx('tr-spending', '2026-12-09', 'PAPERBARK BAKERY 7', -1850, 'uncleared', { needsApproval: true, bankImportId: 'bank-feed:trial-paperbark', memo: 'EFTPOS 0007' }),
       tx('tr-card', '2026-12-09', 'Paperbark Bakery', -2400, 'uncleared', c('tr-food', 'Food and drink')),
     ],
     accounts: [

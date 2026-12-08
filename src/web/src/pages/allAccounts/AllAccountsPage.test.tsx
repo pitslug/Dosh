@@ -112,10 +112,10 @@ describe('All accounts', () => {
     open();
     await screen.findAllByRole('checkbox', { name: /^Select Bayside Aquatic Centre/ });
     const head = [...document.querySelectorAll('.reg thead th')].map((th) => th.textContent?.replace(/\s+/g, ' ').trim());
-    expect(head.slice(1, 8)).toEqual(['Date', 'Account', 'Payee', 'Category', 'Note', 'Out', 'In']);
+    expect(head.slice(1, 9)).toEqual(['', 'Date', 'Account', 'Payee', 'Category', 'Note', 'Out', 'In']);
     expect(document.querySelector('.reg table')?.classList.contains('allacc')).toBe(true);
     expect(head).not.toContain('Running total');
-    const accounts = new Set(rowsShown().map((r) => r.cells[2]?.textContent));
+    const accounts = new Set(rowsShown().map((r) => r.cells[3]?.textContent));
     expect([...accounts]).toEqual(expect.arrayContaining(['Everyday', 'Credit card']));
     expect(lastList()).toEqual({ offset: 0, limit: 100 });
   });
@@ -218,7 +218,7 @@ describe('All accounts', () => {
     await screen.findAllByRole('checkbox', { name: /^Select Bayside Aquatic Centre/ });
     fireEvent.click(screen.getByRole('checkbox', { name: /^Select Pier Fish and Chips/ }));
     fireEvent.click(screen.getByRole('checkbox', { name: /^Select Corner Fruit Shop/ }));
-    fireEvent.click(rowOf(/^Select Coastline Fuel/).cells[1] as HTMLElement);
+    fireEvent.click(rowOf(/^Select Coastline Fuel/).cells[2] as HTMLElement);
     fireEvent.keyDown(window, { key: 'g' });
     expect(await screen.findByRole('combobox', { name: /^Category, Coastline Fuel/ })).toBeTruthy();
     expect(document.activeElement?.getAttribute('aria-label')).not.toBe('Change the category of the selected transactions');
@@ -309,7 +309,7 @@ describe('All accounts', () => {
     await act(async () => { read.open(); });
     await settled();
     await waitFor(() => expect(rowsShown()).toHaveLength(8));
-    expect(rowOf(/^Select Southern Mobile/).cells[4]?.textContent).toBe('Living: Groceries');
+    expect(rowOf(/^Select Southern Mobile/).cells[5]?.textContent).toBe('Living: Groceries');
   });
 
   it('ends a write made as a filter changes with the written value on screen, though the new read began before it', async () => {
@@ -329,8 +329,8 @@ describe('All accounts', () => {
     await new Promise((r) => setTimeout(r, 150));
     await act(async () => { read.open(); });
     await settled();
-    await waitFor(() => expect(rowsShown().every((r) => r.cells[2]?.textContent === 'Everyday')).toBe(true));
-    expect(rowOf(/^Select Southern Mobile/).cells[4]?.textContent).toBe('Living: Groceries');
+    await waitFor(() => expect(rowsShown().every((r) => r.cells[3]?.textContent === 'Everyday')).toBe(true));
+    expect(rowOf(/^Select Southern Mobile/).cells[5]?.textContent).toBe('Living: Groceries');
   });
 
   it('opens a row fully editable after Unlock and edit, though a bigger read began before the unlock', async () => {
@@ -342,7 +342,7 @@ describe('All accounts', () => {
     const scroll = document.querySelector('.reg .scroll') as HTMLElement;
     layoutOf(scroll);
     const recRow = () => rowsShown().find((r) => r.querySelector('.st.r') && r.textContent?.includes('Bayside Aquatic Centre')) as HTMLTableRowElement;
-    const payee = recRow().cells[3] as HTMLElement;
+    const payee = recRow().cells[4] as HTMLElement;
     act(() => { fireEvent.click(payee); fireEvent.click(payee); });
     writeHold = write.p;
     fireEvent.click(await screen.findByRole('button', { name: 'Unlock and edit' }));
@@ -374,7 +374,7 @@ describe('All accounts', () => {
     fireEvent.click(tick());
     fireEvent.click(screen.getByRole('checkbox', { name: /^Select all/ }));
     expect(screen.getByRole('toolbar', { name: 'Actions for selected transactions' }).textContent).toContain('1 selected');
-    fireEvent.click(rowOf(/^Select Southern Mobile/).cells[1] as HTMLElement);
+    fireEvent.click(rowOf(/^Select Southern Mobile/).cells[2] as HTMLElement);
     fireEvent.keyDown(window, { key: 'c' });
     fireEvent.click(screen.getByRole('button', { name: 'Mark cleared' }));
     await new Promise((r) => setTimeout(r, 150));
@@ -415,7 +415,7 @@ describe('All accounts', () => {
     await waitFor(() => expect(rowsShown()).toHaveLength(4));
     await settled();
     const mobile = rowOf(/^Select Southern Mobile/);
-    act(() => { fireEvent.click(mobile.cells[5] as HTMLElement); fireEvent.click(mobile.cells[5] as HTMLElement); });
+    act(() => { fireEvent.click(mobile.cells[6] as HTMLElement); fireEvent.click(mobile.cells[6] as HTMLElement); });
     const note = await screen.findByRole('textbox', { name: /^Note, Southern Mobile/ });
     fireEvent.change(note, { target: { value: 'Two phones' } });
     const scroll = document.querySelector('.reg .scroll') as HTMLElement;
@@ -433,7 +433,7 @@ describe('All accounts', () => {
     await screen.findAllByRole('checkbox', { name: /^Select Pier Fish and Chips/ });
     await settled();
     const pier = rowOf(/^Select Pier Fish and Chips/);
-    act(() => { fireEvent.click(pier.cells[4] as HTMLElement); fireEvent.click(pier.cells[4] as HTMLElement); });
+    act(() => { fireEvent.click(pier.cells[5] as HTMLElement); fireEvent.click(pier.cells[5] as HTMLElement); });
     fireEvent.change(await screen.findByRole('combobox', { name: /^Category, Pier Fish and Chips/ }), { target: { value: 'Living: Groceries' } });
     answer = async () => { throw new ApiError(500, 'The server could not answer.'); };
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -448,7 +448,7 @@ describe('All accounts', () => {
     await screen.findAllByRole('checkbox', { name: /^Select Pier Fish and Chips/ });
     await settled();
     const pier = rowOf(/^Select Pier Fish and Chips/);
-    act(() => { fireEvent.click(pier.cells[5] as HTMLElement); fireEvent.click(pier.cells[5] as HTMLElement); });
+    act(() => { fireEvent.click(pier.cells[6] as HTMLElement); fireEvent.click(pier.cells[6] as HTMLElement); });
     const note = await screen.findByRole('textbox', { name: /^Note, Pier Fish and Chips/ });
     // Elsewhere the amount changes from $58.50 to $45.00, and a refresh brings it under the open row.
     const id = (await unrecorded.forBudget(FIXTURE_BUDGET_ID).listAllTransactions({ search: 'Pier Fish' })).transactions[0]?.id ?? '';
@@ -467,7 +467,7 @@ describe('All accounts', () => {
     await screen.findAllByRole('checkbox', { name: /^Select Bayside Aquatic Centre/ });
     await settled();
     const recRow = () => rowsShown().find((r) => r.querySelector('.st.r') && r.textContent?.includes('Bayside Aquatic Centre')) as HTMLTableRowElement;
-    const payee = recRow().cells[3] as HTMLElement;
+    const payee = recRow().cells[4] as HTMLElement;
     act(() => { fireEvent.click(payee); fireEvent.click(payee); });
     const unlock = await screen.findByRole('button', { name: 'Unlock and edit' });
     // The unlock's refresh is held; a tick on another row is a second write, whose refresh cuts the first one short.
@@ -489,13 +489,13 @@ describe('All accounts', () => {
     await screen.findAllByRole('checkbox', { name: /^Select Pier Fish and Chips/ });
     await settled();
     const pier = rowOf(/^Select Pier Fish and Chips/);
-    act(() => { fireEvent.click(pier.cells[5] as HTMLElement); fireEvent.click(pier.cells[5] as HTMLElement); });
+    act(() => { fireEvent.click(pier.cells[6] as HTMLElement); fireEvent.click(pier.cells[6] as HTMLElement); });
     await screen.findByRole('textbox', { name: /^Note, Pier Fish and Chips/ });
     choose(within(filterBar()).getByRole('combobox', { name: 'Account' }), 'Credit card');
-    await waitFor(() => expect(rowsShown().every((r) => r.cells[2]?.textContent === 'Credit card')).toBe(true));
+    await waitFor(() => expect(rowsShown().every((r) => r.cells[3]?.textContent === 'Credit card')).toBe(true));
     await settled();
     await waitFor(() => expect(screen.queryByRole('textbox', { name: /^Note, Pier Fish and Chips/ })).toBeNull());
-    fireEvent.click(rowOf(/^Select Saltbush Kitchen/).cells[1] as HTMLElement);
+    fireEvent.click(rowOf(/^Select Saltbush Kitchen/).cells[2] as HTMLElement);
     fireEvent.keyDown(window, { key: 'c' });
     await waitFor(() => expect(writes('updateTransaction')).toHaveLength(1));
   });
@@ -536,7 +536,7 @@ describe('All accounts', () => {
     open();
     await screen.findAllByRole('checkbox', { name: /^Select Bayside Aquatic Centre/ });
     const recRow = () => rowsShown().find((r) => r.querySelector('.st.r') && r.textContent?.includes('Bayside Aquatic Centre')) as HTMLTableRowElement;
-    const payee = recRow().cells[3] as HTMLElement;
+    const payee = recRow().cells[4] as HTMLElement;
     act(() => { fireEvent.click(payee); fireEvent.click(payee); });
     fireEvent.click(await screen.findByRole('button', { name: 'Unlock and edit' }));
     const box = await screen.findByRole('combobox', { name: /^Payee, Bayside Aquatic Centre/ });
@@ -553,7 +553,7 @@ describe('All accounts', () => {
     await screen.findAllByRole('checkbox', { name: /^Select Pier Fish and Chips/ });
     await settled();
     const pier = () => rowOf(/^Select Pier Fish and Chips/);
-    act(() => { fireEvent.click(pier().cells[4] as HTMLElement); fireEvent.click(pier().cells[4] as HTMLElement); });
+    act(() => { fireEvent.click(pier().cells[5] as HTMLElement); fireEvent.click(pier().cells[5] as HTMLElement); });
     fireEvent.change(await screen.findByRole('combobox', { name: /^Category, Pier Fish and Chips/ }), { target: { value: 'Living: Groceries' } });
     let release = () => {};
     let held: Promise<void> | null = new Promise<void>((r) => { release = r; });
@@ -565,14 +565,14 @@ describe('All accounts', () => {
     expect(screen.getByRole('combobox', { name: /^Category, Pier Fish and Chips/ })).toBeTruthy();
     await act(async () => { release(); });
     await waitFor(() => expect(screen.queryByRole('combobox', { name: /^Category, Pier Fish and Chips/ })).toBeNull());
-    expect(pier().cells[4]?.textContent).toBe('Living: Groceries');
-    act(() => { fireEvent.click(pier().cells[5] as HTMLElement); fireEvent.click(pier().cells[5] as HTMLElement); });
+    expect(pier().cells[5]?.textContent).toBe('Living: Groceries');
+    act(() => { fireEvent.click(pier().cells[6] as HTMLElement); fireEvent.click(pier().cells[6] as HTMLElement); });
     fireEvent.change(await screen.findByRole('textbox', { name: /^Note, Pier Fish and Chips/ }), { target: { value: 'Friday tea' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(writes('updateTransaction')).toHaveLength(2));
     expect(writes('updateTransaction')[1]?.args[1]).toEqual({ memo: 'Friday tea' });
-    await waitFor(() => expect(pier().cells[5]?.textContent).toBe('Friday tea'));
-    expect(pier().cells[4]?.textContent).toBe('Living: Groceries');
+    await waitFor(() => expect(pier().cells[6]?.textContent).toBe('Friday tea'));
+    expect(pier().cells[5]?.textContent).toBe('Living: Groceries');
   });
 
   it('adds a row on the account chosen in its Account box', async () => {
@@ -611,7 +611,7 @@ describe('All accounts', () => {
     open();
     await screen.findAllByRole('checkbox', { name: /^Select Bayside Aquatic Centre/ });
     const recRow = () => rowsShown().find((r) => r.querySelector('.st.r') && r.textContent?.includes('Bayside Aquatic Centre')) as HTMLTableRowElement;
-    const category = recRow().cells[4] as HTMLElement;
+    const category = recRow().cells[5] as HTMLElement;
     act(() => { fireEvent.click(category); fireEvent.click(category); });
     // Edit asks first (owner, 4 December 2026): Change category, Unlock and edit, Keep it locked.
     fireEvent.click(await screen.findByRole('button', { name: 'Change category' }));
@@ -627,7 +627,7 @@ describe('All accounts', () => {
     expect(writes('updateTransaction')[0]?.args[1]).toEqual({ categoryId: 'groceries', moveAllocations: false });
     // A click on its Payee asks to unlock, as before.
     await waitFor(() => expect(screen.queryByRole('combobox', { name: /^Category, Bayside/ })).toBeNull());
-    const payee = recRow().cells[3] as HTMLElement;
+    const payee = recRow().cells[4] as HTMLElement;
     act(() => { fireEvent.click(payee); fireEvent.click(payee); });
     expect(await screen.findByRole('button', { name: 'Unlock and edit' })).toBeTruthy();
   });
@@ -682,7 +682,7 @@ describe('All accounts', () => {
     await idle();
     // Back to every account: the first read is cached, so its rows show at once, never borrowed.
     fireEvent.click(within(filterBar()).getByRole('button', { name: /^Clear filters/ }));
-    await waitFor(() => expect(rowsShown().some((r) => r.cells[2]?.textContent !== 'Everyday')).toBe(true));
+    await waitFor(() => expect(rowsShown().some((r) => r.cells[3]?.textContent !== 'Everyday')).toBe(true));
     await idle();
     // Both ticked rows are on Everyday, so they still show under its filter.
     fireEvent.click(screen.getByRole('checkbox', { name: /^Select Pier Fish and Chips/ }));
@@ -700,7 +700,7 @@ describe('All accounts', () => {
     open();
     await screen.findAllByRole('checkbox', { name: /^Select Bayside Aquatic Centre/ });
     const rec = rowsShown().find((r) => r.querySelector('.st.r') && r.textContent?.includes('Bayside Aquatic Centre')) as HTMLTableRowElement;
-    fireEvent.click(rec.cells[1] as HTMLElement);
+    fireEvent.click(rec.cells[2] as HTMLElement);
     fireEvent.keyDown(window, { key: 'g' });
     fireEvent.click(await screen.findByRole('button', { name: 'Change category' }));
     expect(await screen.findByRole('combobox', { name: /^Category, Bayside Aquatic Centre/ })).toBeTruthy();
@@ -715,7 +715,7 @@ describe('All accounts', () => {
     const undo = screen.getByRole('button', { name: 'Undo' });
     await waitFor(() => expect(undo.getAttribute('aria-disabled')).not.toBe('true'));
     await act(async () => { fireEvent.click(undo); });
-    await waitFor(() => expect(rowOf(/^Select Pier Fish and Chips/).cells[4]?.textContent).toBe('Living: Eating out'));
+    await waitFor(() => expect(rowOf(/^Select Pier Fish and Chips/).cells[5]?.textContent).toBe('Living: Eating out'));
   });
 });
 
@@ -909,7 +909,7 @@ describe('All accounts, everything matching', () => {
       fireEvent.click(button);
     }
     // The register's keys that act on ticked rows do nothing either.
-    fireEvent.click(rowsShown()[0]?.cells[1] as HTMLElement);
+    fireEvent.click(rowsShown()[0]?.cells[2] as HTMLElement);
     fireEvent.keyDown(window, { key: 'c' });
     fireEvent.keyDown(window, { key: 'Delete' });
     await new Promise((r) => setTimeout(r, 100));
@@ -951,10 +951,10 @@ describe('All accounts, everything matching', () => {
   it('A and the row menu act on nothing while everything matching is selected, and say why', async () => {
     await openLoaded(3);
     await selectEverything();
-    fireEvent.click(rowsShown()[1]?.cells[1] as HTMLElement);
+    fireEvent.click(rowsShown()[1]?.cells[2] as HTMLElement);
     fireEvent.keyDown(window, { key: 'a' });
     expect(document.getElementById('toast')?.textContent).toBe('Works on ticked rows only');
-    fireEvent.contextMenu(rowsShown()[1]?.cells[3] as HTMLElement);
+    fireEvent.contextMenu(rowsShown()[1]?.cells[4] as HTMLElement);
     expect(screen.queryByRole('menu')).toBeNull();
     await new Promise((r) => setTimeout(r, 100));
     expect(writes('bulkTransactions')).toHaveLength(0);
@@ -1038,7 +1038,7 @@ describe('All accounts, changing ticked rows to Unallocated', () => {
     expect({ action: body.action, isIncome: body.isIncome, categoryId: body.categoryId, count: body.ids.length })
       .toEqual({ action: 'setCategory', isIncome: true, categoryId: undefined, count: 2 });
     await waitFor(() => expect(document.getElementById('toast')?.textContent).toBe('1 marked as income; left alone: 1 on an account that takes no income'));
-    await waitFor(() => expect(rowOf(/^Select Coastline Fuel/).cells[4]?.textContent).toBe('Unallocated'));
+    await waitFor(() => expect(rowOf(/^Select Coastline Fuel/).cells[5]?.textContent).toBe('Unallocated'));
     const undo = screen.getByRole('button', { name: 'Undo' });
     await waitFor(() => expect(undo.getAttribute('title')).toMatch(/^Undo marked 1 as income/));
   });

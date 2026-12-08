@@ -246,8 +246,8 @@ const picked = new Set();   /* transaction objects, any state, drawn or not */
    As the register's, with an Account box after Date. On a new row it is where the focus starts, its list open, unless the
    Account filter names one, which it starts with. A stored row keeps its account (its Account cell is words).
    A reconciled row opens with only its Category box (rec: true); the rest of the row is words and stays locked. */
-const BOX_AT = [null, '#nd', '#np', '#np', '#nc', '[data-e="memo"]', '#na', '[data-e="inn"]', '#np'];
-const LINE_BOX_AT = [null, null, null, null, 'cat', 'memo', 'out', 'inn', null];
+const BOX_AT = [null, null, '#nd', '#np', '#np', '#nc', '[data-e="memo"]', '#na', '[data-e="inn"]', '#np'];
+const LINE_BOX_AT = [null, null, null, null, null, 'cat', 'memo', 'out', 'inn', null];
 function targetsFrom(id) { const own = ACCT(id); return own ? OPEN.filter(a => a.id !== id && pairOk(own, a)) : []; }
 function payeeOptions(e) {
   /* A closed account is offered only for a stored row's own transfer, as the app's payeeOptions (`include`) does. */
@@ -303,10 +303,10 @@ function entryHtml(e) {
   const was = e.at ? byId(e.at) : null, same = was && isLoanPayment(was) && to && to.id === pairOf(was).acct;
   const line = same && writeGives(was) ? changeLine(was) : was && was.lone && !to ? loneLine(was) : '';
   const payWords = !to ? '' : same && !writeGives(was) ? fullCat(cashLegOf(was).cat) : payCatOf(ACCT(e.acct), to);
-  const problem = e.problem ? `<tr class="editing problem cur"><td></td><td colspan="8"><span class="neg" role="alert" id="entry-problem">${esc(e.problem)}</span></td></tr>`
-    : line ? `<tr class="editing problem cur"><td></td><td colspan="8"><small>${esc(line)}</small></td></tr>` : '';
+  const problem = e.problem ? `<tr class="editing problem cur"><td colspan="2"></td><td colspan="8"><span class="neg" role="alert" id="entry-problem">${esc(e.problem)}</span></td></tr>`
+    : line ? `<tr class="editing problem cur"><td colspan="2"></td><td colspan="8"><small>${esc(line)}</small></td></tr>` : '';
   const acctCell = e.at ? words(esc(e.acctText), e.acctText) : inp(`id="nac" data-e="acctText" ${LIST}`, e.acctText, 'Account', 'Account');
-  let h = `<tr class="editing cur"><td></td><td>${inp('id="nd" data-e="date" role="combobox" aria-haspopup="dialog" aria-expanded="false" aria-controls="pop"', e.date, 'dd/mm/yyyy', 'Date')}</td>
+  let h = `<tr class="editing cur"><td></td><td class="mk"></td><td>${inp('id="nd" data-e="date" role="combobox" aria-haspopup="dialog" aria-expanded="false" aria-controls="pop"', e.date, 'dd/mm/yyyy', 'Date')}</td>
     <td>${acctCell}</td>
     <td>${inp(`id="np" data-e="payee" ${LIST}`, e.payee, 'Payee or transfer', 'Payee')}</td>
     <td>${shape === 'transfer' ? words('<small>No category on a transfer</small>', 'No category on a transfer') : shape === 'payment' ? words(esc(payWords), payWords)
@@ -316,13 +316,13 @@ function entryHtml(e) {
     <td>${inp('class="ring" data-e="inn" inputmode="decimal"', e.inn, '0.00', 'Amount in')}</td>
     <td>${split ? '' : acts}</td></tr>`;
   if (!split) return h + problem;
-  h += e.lines.map((l, k) => `<tr class="editing split cur"><td></td><td></td><td></td><td></td>
+  h += e.lines.map((l, k) => `<tr class="editing split cur"><td></td><td class="mk"></td><td></td><td></td><td></td>
     <td>${inp(`data-l="${k}" data-f="cat" ${LIST}${e.problemLine === k ? ' aria-invalid="true" aria-describedby="entry-problem"' : ''}`, l.cat, 'Category', `Category, line ${k + 1}`)}</td>
     <td class="hide-s">${inp(`class="ring" data-l="${k}" data-f="memo"`, l.memo, 'Note', `Note, line ${k + 1}`)}</td>
     <td>${inp(`class="ring" data-l="${k}" data-f="out" inputmode="decimal"`, l.out, '0.00', `Amount out, line ${k + 1}`)}</td>
     <td>${inp(`class="ring" data-l="${k}" data-f="inn" inputmode="decimal"`, l.inn, '0.00', `Amount in, line ${k + 1}`)}</td>
     <td><button class="btn ghost" data-remove="${k}" aria-label="Remove line ${k + 1}">Remove</button></td></tr>`).join('');
-  return h + `<tr class="editing split cur"><td></td><td></td><td></td><td></td><td><button class="btn ghost" data-go="addline">Add line</button></td>
+  return h + `<tr class="editing split cur"><td></td><td class="mk"></td><td></td><td></td><td></td><td><button class="btn ghost" data-go="addline">Add line</button></td>
     <td class="hide-s"></td><td colspan="2" class="still"><small id="still">${stillText(e)}</small></td><td>${acts}</td></tr>` + problem;
 }
 /* A reconciled row: only Category (or a split's line categories) can be typed in. The padlock line beneath says why. */
@@ -331,14 +331,14 @@ function recEntryHtml(e) {
   const w = text => words(esc(text), text), outT = t.amt < 0 ? fmt(-t.amt) : '', inT = t.amt > 0 ? fmt(t.amt) : '';
   const split = !!t.splits, loan = isLoanPayment(t);
   /* A reconciled loan payment: its one change is to the loan's payment category, shown as words, with the line beneath. */
-  let h = `<tr class="editing cur locked"><td></td><td>${w(numDate(t.d))}</td><td>${w(e.acctText)}</td><td>${w(t.payee)}</td>
+  let h = `<tr class="editing cur locked"><td></td><td class="mk"></td><td>${w(numDate(t.d))}</td><td>${w(e.acctText)}</td><td>${w(t.payee)}</td>
     <td>${split ? w('Split') : loan ? w(loanPayCat(t)) : inp(`id="nc" data-e="cat" ${LIST}`, e.cat, 'Category', 'Category')}</td><td class="hide-s">${w(t.memo || '')}</td>
     <td class="num">${w(outT)}</td><td class="num">${w(inT)}</td><td>${split ? '' : acts}</td></tr>`;
-  if (split) h += e.lines.map((l, k) => `<tr class="editing split cur locked"><td></td><td></td><td></td><td></td>
+  if (split) h += e.lines.map((l, k) => `<tr class="editing split cur locked"><td></td><td class="mk"></td><td></td><td></td><td></td>
     <td>${inp(`data-l="${k}" data-f="cat" ${LIST}`, l.cat, 'Category', `Category, line ${k + 1}`)}</td><td class="hide-s">${w(l.memo)}</td>
     <td class="num">${w(l.out ? fmt(applyEntry(l.out, 0)) : '')}</td><td class="num">${w(l.inn ? fmt(applyEntry(l.inn, 0)) : '')}</td><td>${k === e.lines.length - 1 ? acts : ''}</td></tr>`).join('');
   const say = e.problem ? `<span class="neg" role="alert" id="entry-problem">${esc(e.problem)}</span>` : `${loan ? `<small>${esc(changeLine(t))}</small> ` : ''}<small class="lockline">${PADLOCK} Reconciled: only the category can change. Unlock it to change the rest.</small>`;
-  return h + `<tr class="editing problem cur"><td></td><td colspan="8">${say}</td></tr>`;
+  return h + `<tr class="editing problem cur"><td colspan="2"></td><td colspan="8">${say}</td></tr>`;
 }
 function saveRec() {
   const e = entry, t = byId(e.at); e.problem = '';
@@ -431,7 +431,7 @@ function lockRow(t) {
   const cat = catOnly(t);
   const words = cat ? 'This transaction is reconciled with the bank. Its category can change and it stays reconciled. To change anything else, unlock it: it goes back to cleared, and the account will need reconciling again.'
     : 'This transaction is reconciled with the bank. Unlock it to change it? It goes back to cleared, and the account will need reconciling again.';
-  return `<tr class="unlock"><td></td><td colspan="8"><span role="alert">${words}</span>
+  return `<tr class="unlock"><td colspan="2"></td><td colspan="8"><span role="alert">${words}</span>
     ${cat ? '<button class="btn ghost" id="lock-cat" data-lock="cat">Change category</button>' : ''}<button class="btn ghost" id="lock-unlock" data-lock="unlock">Unlock and edit</button><button class="btn ghost" data-lock="keep">Keep it locked</button></td></tr>`;
 }
 function lockAnswer(go) {
@@ -509,7 +509,7 @@ const colW = (() => { try { const s = JSON.parse(localStorage.getItem('mock-regi
 const saveCols = () => { try { localStorage.setItem('mock-register-columns', JSON.stringify({ ...JSON.parse(localStorage.getItem('mock-register-columns') || '{}'), ...colW })); } catch { /* private mode */ } };
 function colStyle() {
   if (!Object.keys(colW).length) return '';
-  let fixed = 40 + 132 + 80;
+  let fixed = 40 + 28 + 132 + 80;   /* the box, the link icon (28 px), the state and Note's floor */
   for (const [id] of COLS) if (!(id === 'payee' && colW.payee === undefined)) fixed += colW[id] ?? COL_USUAL[id] ?? 80;
   const least = Math.max(960, Math.ceil(colW.payee === undefined ? fixed / 0.82 : fixed));
   return Object.entries(colW).map(([id, w]) => `--col-${id}:${w}px`).concat(`--reg-min:${least}px`).join(';');
@@ -685,10 +685,10 @@ function rowHtml(t) {
   const shownCat = wholeTransfer(t) && t.cat === 'Transfer' && pairShape(a, ACCT(pairOf(t).acct)) !== 'transfer' ? cashLegOf(t).cat || 'Transfer' : t.cat;
   const cat = needsCat(t) ? `<select class="catpick" data-cat="${i}" aria-label="Category for ${esc(t.payee)}"><option value="">Choose a category</option>${picks}</select>` : esc(fullCat(shownCat));
   let h = `<tr class="${t.fresh ? 'fresh' : ''}${picked.has(t) ? ' picked' : ''}${i === cur ? ' cur' : ''}" data-row="${i}">
-    <td>${box}</td><td>${numDate(t.d)}</td><td${titled(a.name)}>${esc(a.name)}</td><td${titled(shownPayee(t))}>${esc(shownPayee(t))}</td><td${needsCat(t) ? '' : titled(fullCat(shownCat))}>${cat}</td><td class="hide-s"${titled(t.memo)}>${esc(t.memo || '')}</td>
+    <td>${box}</td><td class="mk"></td><td>${numDate(t.d)}</td><td${titled(a.name)}>${esc(a.name)}</td><td${titled(shownPayee(t))}>${esc(shownPayee(t))}</td><td${needsCat(t) ? '' : titled(fullCat(shownCat))}>${cat}</td><td class="hide-s"${titled(t.memo)}>${esc(t.memo || '')}</td>
     ${moneyCell(t.amt < 0 ? fmt(-t.amt) : '')}${moneyCell(t.amt > 0 ? fmt(t.amt) : '')}<td>${st}</td></tr>`;
   if (lockAsk && lockAsk.id === i) h += lockRow(t);
-  if (t.splits) h += t.splits.map((s, k) => `<tr class="split${picked.has(t) ? ' picked' : ''}" data-row="${i}" data-line="${k}"><td></td><td></td><td></td><td></td><td${titled(fullCat(s[0]))}>${esc(fullCat(s[0]))}</td><td class="hide-s"${titled(s[2])}>${esc(s[2] || '')}</td>${moneyCell(s[1] < 0 ? fmt(-s[1]) : '')}${moneyCell(s[1] > 0 ? fmt(s[1]) : '')}<td></td></tr>`).join('');
+  if (t.splits) h += t.splits.map((s, k) => `<tr class="split${picked.has(t) ? ' picked' : ''}" data-row="${i}" data-line="${k}"><td></td><td class="mk"></td><td></td><td></td><td></td><td${titled(fullCat(s[0]))}>${esc(fullCat(s[0]))}</td><td class="hide-s"${titled(s[2])}>${esc(s[2] || '')}</td>${moneyCell(s[1] < 0 ? fmt(-s[1]) : '')}${moneyCell(s[1] > 0 ? fmt(s[1]) : '')}<td></td></tr>`).join('');
   return h;
 }
 function render() {
@@ -696,8 +696,8 @@ function render() {
   const all = list(), rs = all.slice(0, drawn), sum = tally(all), allPicked = all.length > 0 && all.every(t => picked.has(t));
   if (cur === null && rs.length) cur = rs[0].id;
   const body = rs.map(t => entry && entry.at === t.id ? entryHtml(entry) : rowHtml(t)).join('');
-  const more = all.length > rs.length ? `<tr class="more"><td></td><td colspan="8"><small>Showing ${rs.length} of ${all.length}. More appear as you scroll.</small></td></tr>` : '';
-  const empty = !all.length ? `<tr class="more"><td></td><td colspan="8"><small>Nothing matches these filters.</small></td></tr>` : '';
+  const more = all.length > rs.length ? `<tr class="more"><td colspan="2"></td><td colspan="8"><small>Showing ${rs.length} of ${all.length}. More appear as you scroll.</small></td></tr>` : '';
+  const empty = !all.length ? `<tr class="more"><td colspan="2"></td><td colspan="8"><small>Nothing matches these filters.</small></td></tr>` : '';
   const addRow = entry && !entry.at ? entryHtml(entry) : '';
   const n = all.length;
   $('#app').innerHTML = navHtml('Accounts') + `
@@ -713,7 +713,7 @@ function render() {
             <input id="q" type="search" placeholder="Search payee, category, account" value="${esc(query)}" aria-label="Search"></span></div>
       </header>
       <section class="pane reg">${todoBanner()}${selBar()}<div class="scroll"><table class="allacc" style="${colStyle()}">
-        <thead><tr><th><input type="checkbox" data-pick="all" ${allPicked ? 'checked' : ''} aria-label="${allPicked ? 'Clear the selection' : `Select all ${n} the filters show`}" title="${allPicked ? 'Clear the selection' : `Select all ${n}`}"></th><th>Date${grip('date')}</th><th>Account${grip('account')}</th><th>Payee${grip('payee')}</th><th>Category${grip('category')}</th><th class="hide-s">Note</th><th class="num">Out${grip('out')}</th><th class="num">In${grip('in')}</th><th></th></tr></thead>
+        <thead><tr><th><input type="checkbox" data-pick="all" ${allPicked ? 'checked' : ''} aria-label="${allPicked ? 'Clear the selection' : `Select all ${n} the filters show`}" title="${allPicked ? 'Clear the selection' : `Select all ${n}`}"></th><th class="mk"></th><th>Date${grip('date')}</th><th>Account${grip('account')}</th><th>Payee${grip('payee')}</th><th>Category${grip('category')}</th><th class="hide-s">Note</th><th class="num">Out${grip('out')}</th><th class="num">In${grip('in')}</th><th></th></tr></thead>
         <tbody>${addRow}${body}${more}${empty}</tbody></table></div>
         <div class="keys"><span><span class="st u"></span>Entered, not at the bank yet</span><span><span class="st c">&#10003;</span>Cleared by the bank</span><span><span class="st r">${PADLOCK}</span>Reconciled: only its category can change here</span><span>Bold rows came from the bank: tick or save one to approve it.</span></div>
         <div class="keys tips">${tips()}</div></section></div></main>`;

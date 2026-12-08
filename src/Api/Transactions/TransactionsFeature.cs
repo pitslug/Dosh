@@ -11,6 +11,7 @@ public sealed class TransactionsFeature : IFeature
         services.AddScoped<TransactionWriter>();
         services.AddScoped<TransactionQueries>();
         services.AddScoped<CategoryChangeAllocations>();
+        services.AddScoped<BankMatchWriter>();
     }
 
     public void MapEndpoints(IEndpointRouteBuilder api)
@@ -46,6 +47,18 @@ public sealed class TransactionsFeature : IFeature
         });
 
         group.MapPost("/transactions/bulk", (BulkInput input, TransactionWriter writer) => writer.BulkAsync(input));
+
+        // Matching bank rows with typed ones by hand (docs/SPEC.md 4.19): each answers the typed row as it now stands.
+        group.MapPost("/transactions/merge", async (MergeInput input, BankMatchWriter writer, TransactionQueries queries, UndoJournal journal) =>
+        {
+            var id = await writer.MergeAsync(input);
+            return await queries.GetAsync(id) with { UndoStepId = journal.LastStepId };
+        });
+        group.MapPost("/transactions/{id:guid}/unmatch", async (Guid id, BankMatchWriter writer, TransactionQueries queries, UndoJournal journal, CancellationToken ct) =>
+        {
+            await writer.UnmatchAsync(id, ct);
+            return await queries.GetAsync(id) with { UndoStepId = journal.LastStepId };
+        });
 
         // What a category change would move of past months' allocations (docs/SPEC.md 4.4, "Moving the allocations too"): the
         // write's own code with nothing saved, so the question shows the server's figures.

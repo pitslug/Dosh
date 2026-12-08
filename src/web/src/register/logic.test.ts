@@ -4,7 +4,7 @@ import type { Account, Transaction } from '../api/types';
 
 const tx = (over: Partial<Transaction>): Transaction => ({
   id: 'x', budgetId: 'b1', accountId: 'a', date: '2026-12-01', amountCents: -100, payeeId: null, payeeName: 'Shop', categoryId: 'groceries', categoryName: 'Groceries',
-  memo: '', state: 'uncleared', needsApproval: false, needsAttention: false, needsCategory: false, countsToCategorise: false, countsForAttention: false, tickGivesCategory: false, loneLeg: false, isIncome: false, isStartingBalance: false, transferAccountId: null, splits: [], runningBalanceCents: 0,
+  memo: '', state: 'uncleared', needsApproval: false, needsAttention: false, needsCategory: false, countsToCategorise: false, countsForAttention: false, tickGivesCategory: false, loneLeg: false, proposedMatch: false, matchRole: null, isIncome: false, isStartingBalance: false, transferAccountId: null, splits: [], runningBalanceCents: 0,
   undoStepId: null, transferCategory: null, ...over,
 });
 const names = (id: string) => ({ bills: 'Bills account', loan: 'Home loan', card: 'Credit card', a: 'Everyday', other: 'Other card', home: 'Home' }[id]);
@@ -119,14 +119,14 @@ describe('row text', () => {
 
 describe('fieldAtColumn', () => {
   it('names the edit row box under each register column, and none for a column with no box', () => {
-    expect([0, 1, 2, 3, 4, 5, 6, 7, 8, -1, 9].map((i) => fieldAtColumn(i))).toEqual([null, 'date', 'payee', 'category', 'memo', 'out', 'in', null, null, null, null]);
+    expect([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, -1, 10].map((i) => fieldAtColumn(i))).toEqual([null, null, 'date', 'payee', 'category', 'memo', 'out', 'in', null, null, null, null]);
   });
 });
 
 describe('fieldAtColumn on All accounts', () => {
   it('reads an Account column after Date, and no running total', () => {
-    expect([0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => fieldAtColumn(i, 'all'))).toEqual([null, 'date', 'account', 'payee', 'category', 'memo', 'out', 'in', null]);
-    expect([0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => lineFieldAtColumn(i, 'all'))).toEqual([null, null, null, null, 'category', 'memo', 'out', 'in', null]);
+    expect([0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => fieldAtColumn(i, 'all'))).toEqual([null, null, 'date', 'account', 'payee', 'category', 'memo', 'out', 'in', null]);
+    expect([0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => lineFieldAtColumn(i, 'all'))).toEqual([null, null, null, null, null, 'category', 'memo', 'out', 'in', null]);
   });
 });
 
@@ -216,7 +216,7 @@ describe('takesBulkIncome and reconciledReached for a change to Unallocated', ()
 
 describe('lineFieldAtColumn', () => {
   it("maps a split line's Category, Note, Out and In cells to that line's boxes, and nothing else", () => {
-    expect([0, 1, 2, 3, 4, 5, 6, 7, 8, -1].map((i) => lineFieldAtColumn(i))).toEqual([null, null, null, 'category', 'memo', 'out', 'in', null, null, null]);
+    expect([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, -1].map((i) => lineFieldAtColumn(i))).toEqual([null, null, null, null, 'category', 'memo', 'out', 'in', null, null, null]);
   });
 });
 

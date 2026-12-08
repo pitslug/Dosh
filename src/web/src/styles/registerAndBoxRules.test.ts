@@ -25,8 +25,9 @@ describe('the register\'s rules', () => {
   it('keep the Date column on one line but let the unlock prompt\'s spanning cell wrap', async () => {
     const { client, mockup } = await read();
     for (const [file, css] of [['tokens-and-layout.css', client], ['dosh.css', mockup]] as const) {
-      // The unlock prompt's words and buttons sit in the row's second cell, which spans the rest of the row.
-      const nowrapSecond = selectors(css).filter(({ selector, body }) => /td:nth-child\(2\)$/.test(selector) && /white-space: nowrap/.test(body));
+      // Date is the third cell (after the tick box and the link icon's); the unlock prompt's words and buttons sit in a cell that
+      // spans the rest of the row.
+      const nowrapSecond = selectors(css).filter(({ selector, body }) => /td:nth-child\(3\)$/.test(selector) && /white-space: nowrap/.test(body));
       expect(nowrapSecond.length, file).toBeGreaterThan(0);
       for (const { selector } of nowrapSecond) expect(selector, file).toMatch(/:not\(\.unlock\)/);
     }

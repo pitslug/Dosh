@@ -34,7 +34,7 @@ function entryBoxes(body: Element | null | undefined): HTMLInputElement[] {
   return [...(body?.querySelectorAll<HTMLInputElement>('tr.editing input:not([type=checkbox])') ?? [])].filter((el) => {
     const cell = el.closest('td');
     if (!cell) return true;
-    if (cell.cellIndex === 4 && el.closest('table')?.classList.contains('no-note')) return false;
+    if (cell.cellIndex === 5 && el.closest('table')?.classList.contains('no-note')) return false;
     return getComputedStyle(cell).display !== 'none';
   });
 }
@@ -423,7 +423,7 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
   // The question beneath the row: the server's figures, Yes and No. Enter or Space on a button presses it; Escape cancels the row.
   const moveRow = moveAsk && (
     <tr className="editing problem cur">
-      <td></td>
+      <td colSpan={2}></td>
       <td colSpan={all || showNote ? 8 : 7}>
         <span role="group" aria-labelledby={`${id}-moves`} aria-describedby={`${id}-moves-figures`}>
           <b id={`${id}-moves`}>{MOVE_ALLOCATIONS_TEXT.question}</b>{' '}<small id={`${id}-moves-figures`}>{movesWords(moveAsk.moves)}</small>{' '}
@@ -523,12 +523,12 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
   const wide = all || showNote ? 8 : 7;
   const problemRow = moveRow || (problem ? (
     <tr className="editing problem cur">
-      <td></td>
+      <td colSpan={2}></td>
       <td colSpan={wide}><span id={`${id}-problem`} className="neg" role="alert">{problem.text}</span></td>
     </tr>
   ) : (fixedNote ?? loneNote) && (
     <tr className="editing problem cur">
-      <td></td>
+      <td colSpan={2}></td>
       <td colSpan={wide}><small>{fixedNote ?? loneNote}</small></td>
     </tr>
   ));
@@ -552,7 +552,7 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
     return (
       <>
         <tr className="editing cur locked" onKeyDown={keys}>
-          <td></td><td>{wordsOf(numericDate(transaction.date))}</td>{accountCell}<td>{wordsOf(f.payee)}</td>
+          <td></td><td className="mk"></td><td>{wordsOf(numericDate(transaction.date))}</td>{accountCell}<td>{wordsOf(f.payee)}</td>
           <td>{split ? wordsOf(L.split) : lockedPayment ? wordsOf(lockedPayment.paymentCategoryName ?? '') : categoryBox}</td>
           <td className="hide-s">{wordsOf(transaction.memo)}</td>
           <td className="num">{wordsOf(money(transaction.amountCents, 'out'))}</td><td className="num">{wordsOf(money(transaction.amountCents, 'in'))}</td>
@@ -562,7 +562,7 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
           const s = transaction.splits[i];
           return (
             <tr key={l.key} className="editing split cur locked" onKeyDown={keys}>
-              <td></td><td></td><td></td>{all && <td></td>}
+              <td></td><td className="mk"></td><td></td><td></td>{all && <td></td>}
               <td>
                 <EntryCombo placeholder="Category" aria-label={`Category, line ${i + 1}`} data-line={l.key} listLabel="Categories" minWidth={300}
                   value={l.category} onType={(v) => setLine(i, 'category', v)} onChoose={(v) => {
@@ -582,7 +582,7 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
           );
         })}
         {moveRow || <tr className="editing problem cur">
-          <td></td>
+          <td colSpan={2}></td>
           <td colSpan={wide}>
             {problem ? <span id={`${id}-problem`} className="neg" role="alert">{problem.text}</span> : (<>
               {paymentNote && <><small>{paymentNote}</small>{' '}</>}
@@ -598,7 +598,7 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
   return (
     <>
       <tr className="editing cur" onKeyDown={keys}>
-        <td></td>
+        <td></td><td className="mk"></td>
         <td><DateBox ref={dateRef} aria-label={`Date, ${label}`} placeholder="dd/mm/yyyy" value={f.date} today={today()} onType={set('date')} onPicked={() => setFocusTo('payee')}
           onUnreadable={() => setProblem({ text: DATE_ENTRY_HELP, field: 'date' })}
           aria-invalid={problem?.field === 'date' ? true : undefined} aria-describedby={problem ? `${id}-problem` : undefined} /></td>

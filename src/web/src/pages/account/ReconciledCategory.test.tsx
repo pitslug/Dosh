@@ -62,7 +62,7 @@ const changeCategory = async () => fireEvent.click(await screen.findByRole('butt
 describe('a reconciled row in the account register', () => {
   it('opens on its Category alone from the Category cell after Change category, and saves the category without an unlock', async () => {
     open();
-    clickTwice((await grocer()).cells[3] as HTMLElement);
+    clickTwice((await grocer()).cells[4] as HTMLElement);
     await changeCategory();
     const box = await screen.findByRole('combobox', { name: /^Category, Harvest Lane Grocer/ });
     expect(screen.queryByRole('button', { name: 'Unlock and edit' })).toBeNull();
@@ -75,13 +75,13 @@ describe('a reconciled row in the account register', () => {
     fireEvent.click(within(await moves()).getByRole('button', { name: 'No, only the category' }));
     await waitFor(() => expect(updates).toHaveLength(1));
     expect(updates[0]?.[1]).toEqual({ categoryId: 'household', moveAllocations: false });
-    await waitFor(async () => expect((await grocer()).cells[3]?.textContent).toBe('Living: Household'));
+    await waitFor(async () => expect((await grocer()).cells[4]?.textContent).toBe('Living: Household'));
     expect((await grocer()).querySelector('.st.r')).toBeTruthy();
   });
 
   it('asks beneath the row whether to move a past month’s allocations, in the server’s figures, and sends them with Yes', async () => {
     open();
-    clickTwice((await grocer()).cells[3] as HTMLElement);
+    clickTwice((await grocer()).cells[4] as HTMLElement);
     await changeCategory();
     fireEvent.change(await screen.findByRole('combobox', { name: /^Category, Harvest Lane Grocer/ }), { target: { value: 'Living: Household' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -97,7 +97,7 @@ describe('a reconciled row in the account register', () => {
 
   it('takes the question away when the row is changed, and asks again on Save; a double click answers nothing, and Cancel sends nothing', async () => {
     open();
-    clickTwice((await grocer()).cells[3] as HTMLElement);
+    clickTwice((await grocer()).cells[4] as HTMLElement);
     await changeCategory();
     const box = await screen.findByRole('combobox', { name: /^Category, Harvest Lane Grocer/ });
     fireEvent.change(box, { target: { value: 'Living: Household' } });
@@ -121,7 +121,7 @@ describe('a reconciled row in the account register', () => {
   it('asks the server on every Save of an edit, a category named or not, and sends at once when nothing moves', async () => {
     open();
     const row = (await screen.findByRole('checkbox', { name: /^Select Saltbush Kitchen/ })).closest('tr') as HTMLTableRowElement;
-    clickTwice(row.cells[4] as HTMLElement);
+    clickTwice(row.cells[5] as HTMLElement);
     fireEvent.change(await screen.findByRole('textbox', { name: /^Note, Saltbush Kitchen/ }), { target: { value: 'Birthday' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(updates).toHaveLength(1));
@@ -134,7 +134,7 @@ describe('a reconciled row in the account register', () => {
   it('saves at once when the preview only leaves a month out, and ends the toast with the server’s words for it', async () => {
     open('card');
     const november = (await screen.findAllByRole('checkbox', { name: /^Select Bayside Aquatic Centre/ })).find((b) => b.closest('tr')?.querySelector('.st.r'));
-    clickTwice((november?.closest('tr') as HTMLTableRowElement).cells[3] as HTMLElement);
+    clickTwice((november?.closest('tr') as HTMLTableRowElement).cells[4] as HTMLElement);
     await changeCategory();
     fireEvent.change(await screen.findByRole('combobox', { name: /^Category, Bayside Aquatic Centre/ }), { target: { value: 'Living: Fuel' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -155,7 +155,7 @@ describe('a reconciled row in the account register', () => {
         ? async (...args: Parameters<BudgetApi['updateTransaction']>) => ({ ...(await b.updateTransaction(...args)), allocationMoves: { months: [], leftOut: [leftOut] } })
         : (b as unknown as Record<string, unknown>)[m]) })) }) as typeof real;
     open();
-    clickTwice((await grocer()).cells[3] as HTMLElement);
+    clickTwice((await grocer()).cells[4] as HTMLElement);
     await changeCategory();
     fireEvent.change(await screen.findByRole('combobox', { name: /^Category, Harvest Lane Grocer/ }), { target: { value: 'Living: Household' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -166,7 +166,7 @@ describe('a reconciled row in the account register', () => {
 
   it('opens on its Category from the keyboard too', async () => {
     open();
-    fireEvent.click((await grocer()).cells[1] as HTMLElement);
+    fireEvent.click((await grocer()).cells[2] as HTMLElement);
     fireEvent.keyDown(window, { key: 'e' });
     await changeCategory();
     expect(await screen.findByRole('combobox', { name: /^Category, Harvest Lane Grocer/ })).toBeTruthy();
@@ -175,7 +175,7 @@ describe('a reconciled row in the account register', () => {
 
   it('asks to unlock it from any other cell too', async () => {
     open();
-    clickTwice((await grocer()).cells[2] as HTMLElement);
+    clickTwice((await grocer()).cells[3] as HTMLElement);
     expect(await screen.findByRole('button', { name: 'Unlock and edit' })).toBeTruthy();
     expect(screen.queryByRole('combobox', { name: /^Category, Harvest Lane Grocer/ })).toBeNull();
   });
@@ -183,12 +183,12 @@ describe('a reconciled row in the account register', () => {
   it('still asks to unlock a reconciled transfer with no category, and a starting balance', async () => {
     open();
     const transfer = (await screen.findByRole('checkbox', { name: /^Select Transfer to Bills account/ })).closest('tr') as HTMLTableRowElement;
-    clickTwice(transfer.cells[3] as HTMLElement);
+    clickTwice(transfer.cells[4] as HTMLElement);
     expect(await screen.findByRole('button', { name: 'Unlock and edit' })).toBeTruthy();
     expect(screen.queryByRole('combobox', { name: /^Category, / })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Keep it locked' }));
     const start = (await screen.findByRole('checkbox', { name: /^Select Starting balance/ })).closest('tr') as HTMLTableRowElement;
-    clickTwice(start.cells[3] as HTMLElement);
+    clickTwice(start.cells[4] as HTMLElement);
     expect(await screen.findByRole('button', { name: 'Unlock and edit' })).toBeTruthy();
     expect(screen.queryByRole('combobox', { name: /^Category, / })).toBeNull();
   });
@@ -201,7 +201,7 @@ describe('a reconciled row in the account register', () => {
     open();
     const row = (await screen.findByRole('checkbox', { name: /^Select Harvest Lane Grocer, −\$257\.40/ })).closest('tr') as HTMLTableRowElement;
     expect(row.querySelector('.st.r')).toBeTruthy();
-    clickTwice(row.cells[3] as HTMLElement);
+    clickTwice(row.cells[4] as HTMLElement);
     await changeCategory();
     const line2 = await screen.findByRole('combobox', { name: 'Category, line 2' });
     expect(screen.queryByRole('textbox', { name: /^Amount out, line/ })).toBeNull();
@@ -221,7 +221,7 @@ describe('a reconciled row in the account register', () => {
         ? () => Promise.reject(new ApiError(409, 'This transaction is reconciled. Unlock it before changing it.'))
         : (b as unknown as Record<string, unknown>)[m]) })) }) as typeof real;
     open();
-    clickTwice((await grocer()).cells[3] as HTMLElement);
+    clickTwice((await grocer()).cells[4] as HTMLElement);
     await changeCategory();
     fireEvent.change(await screen.findByRole('combobox', { name: /^Category, Harvest Lane Grocer/ }), { target: { value: 'Living: Household' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));

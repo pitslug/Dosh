@@ -31,6 +31,19 @@ export function tickCheck(t: TransactionBase): TickCheck {
  * Why the row menu's Split cannot act on these rows, or '' (owner, 2 December 2026): one row at a time, never a reconciled
  * row, a transfer or payment, a starting balance, or a row that is already a split (Edit is the way in there).
  */
+/**
+ * Whether the row menu offers Merge for these rows (SPEC 4.19): exactly two, one the server names a bank row and one a typed row
+ * (`matchRole`), on one account with one amount. The server judges the rest and its words show if it refuses.
+ */
+export const mergeable = (list: TransactionBase[]): boolean =>
+  list.length === 2 && list[0]?.accountId === list[1]?.accountId && list[0]?.amountCents === list[1]?.amountCents
+  && list.some((t) => t.matchRole === 'bank') && list.some((t) => t.matchRole === 'typed');
+
+/** The bank row and the typed row of a pair `mergeable` accepts. */
+export const mergePair = (list: TransactionBase[]) => ({
+  bankId: list.find((t) => t.matchRole === 'bank')?.id ?? '', typedId: list.find((t) => t.matchRole === 'typed')?.id ?? '',
+});
+
 export function splitOff(list: TransactionBase[]): string {
   const t = list[0];
   if (list.length !== 1 || !t) return 'Split one transaction at a time';
@@ -95,8 +108,8 @@ export function payeeText(t: TransactionBase, accountName: (id: string) => strin
 export type EntryField = 'date' | 'account' | 'payee' | 'category' | 'memo' | 'out' | 'in';
 
 const FIELD_AT: Record<RegisterLayout, readonly (EntryField | null)[]> = {
-  account: [null, 'date', 'payee', 'category', 'memo', 'out', 'in'],
-  all: [null, 'date', 'account', 'payee', 'category', 'memo', 'out', 'in'],
+  account: [null, null, 'date', 'payee', 'category', 'memo', 'out', 'in'],
+  all: [null, null, 'date', 'account', 'payee', 'category', 'memo', 'out', 'in'],
 };
 
 /**
@@ -113,8 +126,8 @@ export type LineField = 'category' | 'memo' | 'out' | 'in';
 export type EntryFocus = EntryField | { line: number; field: LineField };
 
 const LINE_FIELD_AT: Record<RegisterLayout, readonly (LineField | null)[]> = {
-  account: [null, null, null, 'category', 'memo', 'out', 'in'],
-  all: [null, null, null, null, 'category', 'memo', 'out', 'in'],
+  account: [null, null, null, null, 'category', 'memo', 'out', 'in'],
+  all: [null, null, null, null, null, 'category', 'memo', 'out', 'in'],
 };
 
 /**

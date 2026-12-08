@@ -81,7 +81,7 @@ const onlyTheCategoryInRow = async () => fireEvent.click(within(await screen.fin
 describe('Edit on a reconciled row', () => {
   it('asks first, from the Category cell, the keyboard and the row menu, offering Change category, Unlock and edit and Keep it locked', async () => {
     open();
-    clickTwice((await grocer()).cells[3] as HTMLElement);
+    clickTwice((await grocer()).cells[4] as HTMLElement);
     await waitFor(() => expect(prompt()).toBeTruthy());
     expect([...(prompt() as HTMLElement).querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Change category', 'Unlock and edit', 'Keep it locked']);
     expect(prompt()?.textContent).toContain('Its category can change and it stays reconciled.');
@@ -90,14 +90,14 @@ describe('Edit on a reconciled row', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Keep it locked' }));
     expect(prompt()).toBeNull();
 
-    fireEvent.click((await grocer()).cells[1] as HTMLElement);
+    fireEvent.click((await grocer()).cells[2] as HTMLElement);
     fireEvent.keyDown(window, { key: 'e' });
     await waitFor(() => expect(prompt()).toBeTruthy());
     expect(screen.getByRole('button', { name: 'Change category' })).toBeTruthy();
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(prompt()).toBeNull();
 
-    fireEvent.contextMenu((await grocer()).cells[2] as HTMLElement);
+    fireEvent.contextMenu((await grocer()).cells[3] as HTMLElement);
     fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: /^Edit/ }));
     await waitFor(() => expect(prompt()).toBeTruthy());
     expect(screen.getByRole('button', { name: 'Change category' })).toBeTruthy();
@@ -106,7 +106,7 @@ describe('Edit on a reconciled row', () => {
 
   it('opens on its category alone after Change category, saves it without an unlock, and the row stays reconciled', async () => {
     open();
-    clickTwice((await grocer()).cells[2] as HTMLElement);
+    clickTwice((await grocer()).cells[3] as HTMLElement);
     fireEvent.click(await screen.findByRole('button', { name: 'Change category' }));
     const box = await screen.findByRole('combobox', { name: /^Category, Harvest Lane Grocer/ });
     expect(screen.queryByRole('combobox', { name: /^Payee, Harvest Lane Grocer/ })).toBeNull();
@@ -116,13 +116,13 @@ describe('Edit on a reconciled row', () => {
     await onlyTheCategoryInRow();
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(writes[0]?.args[1]).toEqual({ categoryId: 'household', moveAllocations: false });
-    await waitFor(async () => expect((await grocer()).cells[3]?.textContent).toBe('Living: Household'));
+    await waitFor(async () => expect((await grocer()).cells[4]?.textContent).toBe('Living: Household'));
     expect((await grocer()).querySelector('.st.r')).toBeTruthy();
   });
 
   it('offers only Unlock and edit on a row whose category cannot change here', async () => {
     open();
-    clickTwice((await rowOf(/^Select Starting balance/)).cells[3] as HTMLElement);
+    clickTwice((await rowOf(/^Select Starting balance/)).cells[4] as HTMLElement);
     await waitFor(() => expect(prompt()).toBeTruthy());
     expect([...(prompt() as HTMLElement).querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Unlock and edit', 'Keep it locked']);
     expect(prompt()?.textContent).not.toContain('Its category can change');
@@ -130,7 +130,7 @@ describe('Edit on a reconciled row', () => {
 
   it('a held Enter or Space reaching the prompt’s buttons presses nothing', async () => {
     open();
-    fireEvent.click((await grocer()).cells[1] as HTMLElement);
+    fireEvent.click((await grocer()).cells[2] as HTMLElement);
     fireEvent.keyDown(window, { key: 'Enter' });
     const change = await screen.findByRole('button', { name: 'Change category' });
     expect(fireEvent.keyDown(change, { key: 'Enter', repeat: true })).toBe(false);
@@ -140,7 +140,7 @@ describe('Edit on a reconciled row', () => {
 
   it('a second click of a double click on Change category opens nothing more and changes nothing', async () => {
     open();
-    clickTwice((await grocer()).cells[2] as HTMLElement);
+    clickTwice((await grocer()).cells[3] as HTMLElement);
     const change = await screen.findByRole('button', { name: 'Change category' });
     fireEvent.click(change, { detail: 2 });
     expect(screen.queryByRole('combobox', { name: /^Category, Harvest Lane Grocer/ })).toBeNull();
@@ -152,8 +152,8 @@ describe('Edit on a reconciled row', () => {
     await api.reconcileAccount('everyday', { bankBalanceCents: (await api.listAccounts()).find((a) => a.id === 'everyday')?.clearedBalanceCents ?? 0, addBalancingTransaction: false });
     open();
     const row = await rowOf(/^Select Harvest Lane Grocer, −\$257\.40/);
-    fireEvent.click(row.cells[1] as HTMLElement);
-    fireEvent.click((row.nextElementSibling?.nextElementSibling as HTMLTableRowElement).cells[3] as HTMLElement);
+    fireEvent.click(row.cells[2] as HTMLElement);
+    fireEvent.click((row.nextElementSibling?.nextElementSibling as HTMLTableRowElement).cells[4] as HTMLElement);
     fireEvent.click(await screen.findByRole('button', { name: 'Change category' }));
     const line2 = await screen.findByRole('combobox', { name: 'Category, line 2' });
     await waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toBe(line2.getAttribute('aria-label')));
@@ -233,7 +233,7 @@ describe('the quick category pick on a reconciled row', () => {
     expect(ask()).toBeTruthy();
     expect(undo.getAttribute('aria-disabled')).toBe('true');
     expect(undo.getAttribute('title')).toContain('Answer the question above the list first');
-    expect(fireEvent.contextMenu((await grocer()).cells[2] as HTMLElement)).toBe(true);
+    expect(fireEvent.contextMenu((await grocer()).cells[3] as HTMLElement)).toBe(true);
     expect(screen.queryByRole('menu')).toBeNull();
   });
 
@@ -367,16 +367,16 @@ describe('a question in the bar above the list (review, 4 December 2026)', () =>
     const pick = await pickRec();
     fireEvent.change(pick, { target: { value: 'household' } });
     expect(ask()).toBeTruthy();
-    clickTwice((await rowOf(/^Select Coastline Fuel/)).cells[2] as HTMLElement);
+    clickTwice((await rowOf(/^Select Coastline Fuel/)).cells[3] as HTMLElement);
     fireEvent.click(screen.getByRole('button', { name: 'Add transaction' }));
     expect(document.querySelectorAll('tr.editing')).toHaveLength(0);
     expect(prompt()).toBeNull();
     fireEvent.click(within(ask()).getByRole('button', { name: 'Keep' }));
 
-    fireEvent.click((await rowOf(/^Select Pier Fish and Chips/)).cells[1] as HTMLElement);
+    fireEvent.click((await rowOf(/^Select Pier Fish and Chips/)).cells[2] as HTMLElement);
     fireEvent.keyDown(window, { key: 'Delete' });
     expect(ask().textContent).toContain('Delete Pier Fish and Chips');
-    clickTwice((await rowOf(/^Select Coastline Fuel/)).cells[2] as HTMLElement);
+    clickTwice((await rowOf(/^Select Coastline Fuel/)).cells[3] as HTMLElement);
     fireEvent.click(screen.getByRole('button', { name: 'Add transaction' }));
     expect(document.querySelectorAll('tr.editing')).toHaveLength(0);
   });
@@ -390,7 +390,7 @@ describe('a question in the bar above the list (review, 4 December 2026)', () =>
     expect(writes).toHaveLength(0);
     expect(ask()).toBeTruthy();
     fireEvent.click(within(ask()).getByRole('button', { name: 'Keep' }));
-    fireEvent.click((await rowOf(/^Select Pier Fish and Chips/)).cells[1] as HTMLElement);
+    fireEvent.click((await rowOf(/^Select Pier Fish and Chips/)).cells[2] as HTMLElement);
     fireEvent.keyDown(window, { key: 'Delete' });
     handled();
     await idle();
@@ -400,13 +400,13 @@ describe('a question in the bar above the list (review, 4 December 2026)', () =>
 
   it('opens no edit row or duplicate from a row menu left open under it, nor from a row’s Edit control', async () => {
     const pick = await pickRec();
-    fireEvent.contextMenu((await rowOf(/^Select Coastline Fuel/)).cells[2] as HTMLElement);
+    fireEvent.contextMenu((await rowOf(/^Select Coastline Fuel/)).cells[3] as HTMLElement);
     const menu = screen.getByRole('menu');
     fireEvent.change(pick, { target: { value: 'household' } });
     expect(ask()).toBeTruthy();
     fireEvent.click(within(menu).getByRole('menuitem', { name: /Duplicate/ }));
     expect(document.querySelectorAll('tr.editing')).toHaveLength(0);
-    fireEvent.contextMenu((await rowOf(/^Select Coastline Fuel/)).cells[2] as HTMLElement);
+    fireEvent.contextMenu((await rowOf(/^Select Coastline Fuel/)).cells[3] as HTMLElement);
     expect(screen.queryByRole('menu')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /^Edit Coastline Fuel/ }));
     expect(document.querySelectorAll('tr.editing')).toHaveLength(0);
@@ -415,7 +415,7 @@ describe('a question in the bar above the list (review, 4 December 2026)', () =>
 
   it('opens no edit row from a row menu left open under Delete’s question', async () => {
     open();
-    fireEvent.contextMenu((await rowOf(/^Select Coastline Fuel/)).cells[2] as HTMLElement);
+    fireEvent.contextMenu((await rowOf(/^Select Coastline Fuel/)).cells[3] as HTMLElement);
     const menu = screen.getByRole('menu');
     fireEvent.click(screen.getByRole('checkbox', { name: /^Select Pier Fish and Chips/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
@@ -426,7 +426,7 @@ describe('a question in the bar above the list (review, 4 December 2026)', () =>
 
   it('asks no second question while one is asked: the quick pick under Delete’s question sends nothing', async () => {
     const pick = await pickRec();
-    fireEvent.click((await rowOf(/^Select Pier Fish and Chips/)).cells[1] as HTMLElement);
+    fireEvent.click((await rowOf(/^Select Pier Fish and Chips/)).cells[2] as HTMLElement);
     fireEvent.keyDown(window, { key: 'Delete' });
     fireEvent.change(pick, { target: { value: 'household' } });
     await idle();
@@ -459,7 +459,7 @@ describe('a question in the bar above the list (review, 4 December 2026)', () =>
 
   it('after the quick pick’s question closes the focus is on that row’s tick box', async () => {
     const pick = await pickRec();
-    fireEvent.click((await rowOf(/^Select Coastline Fuel/)).cells[1] as HTMLElement);
+    fireEvent.click((await rowOf(/^Select Coastline Fuel/)).cells[2] as HTMLElement);
     fireEvent.change(pick, { target: { value: 'household' } });
     fireEvent.click(within(ask()).getByRole('button', { name: 'Keep' }));
     await waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toMatch(/^Select Harvest Lane Grocer, −\$184\.20/));
@@ -567,7 +567,7 @@ describe('what the toast says about past months\u2019 allocations', () => {
     ] }));
     open();
     const row = await rowOf(/^Select Payment to Home loan, −\$500\.00/);
-    fireEvent.click(row.cells[1] as HTMLElement);
+    fireEvent.click(row.cells[2] as HTMLElement);
     fireEvent.keyDown(document.body, { key: 'c' });
     await waitFor(() => expect(toast()).toBe('Marked cleared. Its allocations stayed where they were.'));
   });

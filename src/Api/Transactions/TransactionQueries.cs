@@ -259,8 +259,12 @@ public sealed class TransactionQueries(AppDbContext db)
     {
         protected sealed record AccountFacts(string Name, AccountGroup Group, Guid? PaymentCategoryId, bool IsClosed);
 
-        /// <summary>What every register read loads besides the categories: split lines, every account and every payee name.</summary>
-        protected sealed record Loaded(ILookup<Guid, Transaction> Lines, Dictionary<Guid, AccountFacts> Accounts, Dictionary<Guid, string> PayeeNames);
+        /// <summary>
+        /// What every register read loads besides the categories: split lines, every account, every payee name and the rows that
+        /// are bank matches (docs/SPEC.md 4.19).
+        /// </summary>
+        protected sealed record Loaded(ILookup<Guid, Transaction> Lines, Dictionary<Guid, AccountFacts> Accounts, Dictionary<Guid, string> PayeeNames,
+            HashSet<Guid> Matched);
 
         protected readonly Dictionary<Guid, AccountFacts> _accounts;
         private readonly Dictionary<Guid, string> _payeeNames;
@@ -268,6 +272,7 @@ public sealed class TransactionQueries(AppDbContext db)
         private readonly HashSet<Guid> _hiddenCategories;
         protected readonly ILookup<Guid, Transaction> _linesByParent;
         private readonly Func<Transaction, IEnumerable<Transaction>> _sharing;
+        private readonly HashSet<Guid> _matched;
 
         private IReadOnlyDictionary<Guid, ShapeAccount>? _shapeAccounts;
 
@@ -283,6 +288,7 @@ public sealed class TransactionQueries(AppDbContext db)
             _hiddenCategories = hiddenCategories;
             _linesByParent = loaded.Lines;
             _sharing = sharing;
+            _matched = loaded.Matched;
         }
 
         /// <summary>A transfer leg's other leg (<see cref="TransferLegs.PartnerOf"/>), or null for a lone leg or a plain row.</summary>
@@ -310,7 +316,11 @@ public sealed class TransactionQueries(AppDbContext db)
                 .Select(a => new { a.Id, a.Name, a.Group, a.PaymentCategoryId, a.IsClosed })
                 .ToDictionaryAsync(a => a.Id, a => new AccountFacts(a.Name, a.Group, a.PaymentCategoryId, a.IsClosed));
             var payeeNames = await db.Set<Payee>().ToDictionaryAsync(p => p.Id, p => p.Name);
-            return new Loaded(lines, accounts, payeeNames);
+            // Only a row waiting for approval reads its match (proposedMatch, matchRole): only theirs are loaded.
+            var waiting = rows.Where(t => t.NeedsApproval && t.SplitParentId is null).Select(t => t.Id).ToList();
+            var matched = waiting.Count == 0 ? []
+                : (await db.Set<BankFeed.BankMatch>().Where(m => waiting.Contains(m.TransactionId)).Select(m => m.TransactionId).ToListAsync()).ToHashSet();
+            return new Loaded(lines, accounts, payeeNames, matched);
         }
 
         public bool IsOpen(Guid accountId) => _accounts.TryGetValue(accountId, out var a) && !a.IsClosed;
@@ -403,6 +413,19 @@ public sealed class TransactionQueries(AppDbContext db)
         /// </summary>
         public long TransferEffectCents(Transaction t) => _accounts[t.AccountId].Group == AccountGroup.Cash ? t.AmountCents : -t.AmountCents;
 
+        /// <summary>A bank match still waiting for approval (docs/SPEC.md 4.19): approving it accepts the match.</summary>
+        private bool ProposedMatch(Transaction t) => t.NeedsApproval && _matched.Contains(t.Id);
+
+        /// <summary>
+        /// The part a row may play in Merge (docs/SPEC.md 4.19): <c>bank</c> for a bank feed row still waiting that is not itself a
+        /// match, <c>typed</c> for a typed row (<see cref="Budgeting.Api.BankFeed.BankMatching.IsTyped"/>), otherwise null. The
+        /// client offers Merge for two ticked rows, one of each, on one account with one amount.
+        /// </summary>
+        private string? MatchRole(Transaction t) =>
+            Budgeting.Api.BankFeed.BankMatching.IsBankRow(t) ? (t.NeedsApproval && !_matched.Contains(t.Id) ? "bank" : null)
+            : Budgeting.Api.BankFeed.BankMatching.IsTyped(t) ? "typed"
+            : null;
+
         public TransactionView View(Transaction t, long runningBalanceCents)
         {
             var facts = Facts(t);
@@ -420,6 +443,8 @@ public sealed class TransactionQueries(AppDbContext db)
                 CountsForAttention = TransactionRules.CountsForAttention(t.NeedsApproval, facts),
                 TickGivesCategory = needsCategory && transferCategory?.OnWriteCategoryId is not null,
                 LoneLeg = facts.IsLoneLeg,
+                ProposedMatch = ProposedMatch(t),
+                MatchRole = MatchRole(t),
             };
         }
 

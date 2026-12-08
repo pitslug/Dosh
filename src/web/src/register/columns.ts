@@ -33,6 +33,9 @@ export const TABLE_MIN = 960;
 /** No column is ever wider than this; a stored width past it is not read. */
 export const COLUMN_MAX = 640;
 
+/** The link icon's column (SPEC 4.19): a fixed 28 px, never stored or resized. */
+const LINK_COLUMN = 28;
+
 export type ColumnWidths = Partial<Record<ColumnId, number>>;
 
 const columnOf = (id: ColumnId) => RESIZABLE.find((c) => c.id === id);
@@ -73,7 +76,7 @@ export function columnStyle(widths: ColumnWidths, showRun = true, layout: Regist
   const style: Record<string, string> = {};
   if (!Object.keys(widths).length) return style;
   if (layout === 'all') return allAccountsStyle(widths);
-  let fixed = 40 + NOTE_FLOOR + (showRun ? 40 : 152);
+  let fixed = 40 + LINK_COLUMN + NOTE_FLOOR + (showRun ? 40 : 152);
   for (const c of RESIZABLE) {
     const w = widths[c.id];
     if (c.id === 'account') continue;
@@ -96,7 +99,7 @@ const ALL_USUAL: Partial<Record<ColumnId, number>> = { date: 100, account: 116, 
  */
 function allAccountsStyle(widths: ColumnWidths): Record<string, string> {
   const style: Record<string, string> = {};
-  let fixed = 40 + 132 + NOTE_FLOOR;
+  let fixed = 40 + LINK_COLUMN + 132 + NOTE_FLOOR;
   for (const c of RESIZABLE) {
     if (c.id === 'run') continue;
     const w = widths[c.id];
