@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../api';
@@ -18,9 +18,9 @@ import { UndoButtons } from '../../ui/UndoButtons';
 import { categoryOptions } from '../account/categoryOptions';
 import { ColumnGrip } from '../account/ColumnGrip';
 import { EntryRow } from '../account/EntryRow';
-import { KeysLegend, TransactionRow, UnlockRow } from '../account/RegisterRows';
+import { KeysLegend, TransactionRow } from '../account/RegisterRows';
 import { RowMenu } from '../account/RowMenu';
-import { CategoryAskBar, ChangeMatchingBar, DeleteBar, HELD_MANY, ManySelectionBar, MoveAllocationsBar } from '../account/SelectionBar';
+import { ChangeMatchingBar, DeleteBar, HELD_MANY, ManySelectionBar, MoveAllocationsBar, UnlockBar } from '../account/SelectionBar';
 import { useColumnWidths } from '../account/useColumnWidths';
 import { matchingBody, UNALLOCATED_OPTION, useRegisterActions } from '../account/useRegisterActions';
 import { KEPT, useRegisterList } from '../account/useRegisterList';
@@ -131,7 +131,7 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
   // server's count and fingerprint, and how many rows were loaded). Only Change category acts on it, after asking once
   // (`confirming`).
   const [everything, setEverything] = useState<{ filterKey: string; total: number; fingerprint: string; loaded: number } | null>(null);
-  const [confirming, setConfirming] = useState<{ categoryId: string; label: string; count: number; reconciled: number } | null>(null);
+  const [confirming, setConfirming] = useState<{ categoryId: string; label: string; count: number } | null>(null);
   const changeMatchingRef = useRef<() => Promise<void>>(async () => {});
   const reg = useRegisterList({
     rows, inert, actions, undoPage, scrollRef, searchRef, heldMany: everything ? HELD_MANY : null,
@@ -139,7 +139,7 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
     pageKey: (e, _t, targets, rowKey) => { if (e.key.toLowerCase() !== 'g' || !rowKey || e.repeat) return false; changeCategory(targets()); return true; },
     onEscape: () => setSearchText(''),
   });
-  const { adding, editing, unlocking, cur, picked, menu, deleting, template } = reg;
+  const { adding, editing, cur, picked, menu, deleting, template } = reg;
 
   // A new filter starts a new selection, at the top of the list.
   const clearPicks = reg.clearPicks;
@@ -179,13 +179,6 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
     if (everything.filterKey !== filterKey || inert || rows.length !== everything.loaded) { setEverything(null); setConfirming(null); clearPicks(); }
     else if (total !== everything.total || fingerprint !== everything.fingerprint || !allPicked) { setEverything(null); setConfirming(null); }
   }, [everything, filterKey, inert, rows.length, total, fingerprint, allPicked]); // eslint-disable-line react-hooks/exhaustive-deps
-  // The question names the server's count of reconciled rows the chosen change reaches (a change to Unallocated reaches only
-  // those that take income): when a read brings another count it closes, to be asked again.
-  const reconciledFor = (categoryId: string) => (categoryId === UNALLOCATED_OPTION ? head?.reconciledIncomeCount : head?.reconciledCount) ?? 0;
-  const reconciledNow = confirming ? reconciledFor(confirming.categoryId) : 0;
-  useEffect(() => {
-    if (confirming && confirming.reconciled !== reconciledNow) setConfirming(null);
-  }, [confirming, reconciledNow]);
   const sending = useRef(false);
   async function changeMatching() {
     const c = confirming;
@@ -198,8 +191,6 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
       setEverything(null);
       return;
     }
-    // A reconciled count other than the one shown: ask again rather than send (the selection stands).
-    if (c.reconciled !== reconciledNow) return;
     sending.current = true;
     try {
       // The filters of the read on screen, and the count and fingerprint it showed: the server refuses if either no longer holds.
@@ -217,9 +208,8 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
     total, offer: allPicked && total > rows.length && !inert, on: !!everything && allPicked,
     onSelectAll: () => { if (!inert) setEverything({ filterKey, total, fingerprint, loaded: rows.length }); },
     onLoadedOnly: () => { setEverything(null); setConfirming(null); },
-    // How many of them are reconciled rows the change reaches: the server's count, from the read on screen, as the total is.
     onChooseMatching: (categoryId: string, label: string) => {
-      if (everything) setConfirming({ categoryId, label, count: everything.total, reconciled: reconciledFor(categoryId) });
+      if (everything) setConfirming({ categoryId, label, count: everything.total });
     },
   };
   const openAccount = accounts.find((a) => a.id === filters.accountId && !a.isClosed)?.id ?? '';
@@ -259,13 +249,13 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
           ? <DeleteBar list={deleting.list} skipped={deleting.skipped} payeeOf={(t) => payeeText(t, accountName, accountGroup)}
             onYes={() => void reg.confirmDelete()} onKeep={reg.keepDelete} />
           : confirming
-            ? <ChangeMatchingBar count={confirming.count} reconciled={confirming.reconciled} label={confirming.label} income={confirming.categoryId === UNALLOCATED_OPTION} onYes={() => void changeMatching()} onKeep={() => setConfirming(null)} />
+            ? <ChangeMatchingBar count={confirming.count} label={confirming.label} income={confirming.categoryId === UNALLOCATED_OPTION} onYes={() => void changeMatching()} onKeep={() => setConfirming(null)} />
             : <>
-              {reg.categoryAsk && <CategoryAskBar question={reg.categoryAsk} onYes={reg.confirmCategory} onKeep={reg.keepCategory} />}
+              {reg.unlockAsk && <UnlockBar title={reg.unlockAsk.title} yes={reg.unlockAsk.yes} words={reg.unlockAsk.words} onYes={reg.confirmUnlock} onKeep={reg.keepUnlock} />}
               {reg.moveAsk && <MoveAllocationsBar moves={reg.moveAsk.moves} onYes={() => reg.answerMoves(true)} onNo={() => reg.answerMoves(false)} onCancel={reg.cancelMoves} />}
               {/* Kept, out of sight, while a question about its change of category asks, so its chosen category survives Keep. */}
               <ManySelectionBar ref={bulkRef} picked={reg.pickedRows} onClear={() => reg.setPicked(new Set())} onDelete={reg.askDelete} onSetCategory={reg.setCategoryOf}
-                actions={actions} groups={categoryGroups} options={options} inert={inert} matching={matching} hidden={!!reg.categoryAsk || !!reg.moveAsk} />
+                actions={actions} groups={categoryGroups} options={options} inert={inert} matching={matching} hidden={!!reg.unlockAsk || !!reg.moveAsk} />
             </>}
         <div className="scroll" ref={scrollRef} onScroll={onScroll} aria-busy={list.isFetching || undefined}>
           <table className={inert ? 'allacc inert' : 'allacc'} style={columnStyle(columns.widths, false, 'all') as CSSProperties}>
@@ -284,15 +274,13 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
                   onDone={(created) => { reg.setAdding(false); reg.setTemplate(null); if (created) reg.setCur(created.id); }} />
               )}
               {rows.map((t) => editing === t.id ? (
-                <EntryRow key={t.id} layout="all" inert={inert} inertNote={fallback ? WAITING_NOTE : undefined} accountId={t.accountId} accounts={accounts} groups={categoryGroups} options={options} actions={actions} transaction={reg.openedRow(t)}
-                  focusField={reg.editField} startSplit={reg.editSplit} onDone={() => { reg.setEditing(null); reg.setCur(t.id); }} onUnlock={() => reg.askUnlock(t)} />
+                <EntryRow key={t.id} layout="all" inert={inert} inertNote={fallback ? WAITING_NOTE : undefined} accountId={t.accountId} accounts={accounts} groups={categoryGroups} options={options} actions={actions} transaction={t}
+                  focusField={reg.editField} startSplit={reg.editSplit} onDone={() => { reg.setEditing(null); reg.setCur(t.id); }}
+                  onLocked={(words, send, onKeep) => reg.askUnlockSave(t.id, words, send, onKeep)} onLockedGone={() => reg.dropUnlockSave(t.id)} />
               ) : (
-                <RowWithUnlock key={t.id} unlocking={unlocking === t.id} onUnlock={() => void reg.unlockAndEdit(t)} onKeep={() => reg.setUnlocking(null)}
-                  onCategory={reg.unlockOffersCategory ? () => reg.editCategory(t) : undefined}>
-                  <TransactionRow layout="all" inert={inert} t={t} current={cur === t.id} picked={picked.has(t.id)} accountName={accountName} accountGroup={accountGroup} categories={categories} nameOf={nameOf}
-                    onRow={() => reg.select(t.id)} onRowClick={(field) => reg.rowClick(t, field)} onPick={(shift) => reg.pick(t.id, shift)} onTick={() => actions.toggle(t)}
+                  <TransactionRow key={t.id} layout="all" inert={inert} t={t} current={cur === t.id} picked={picked.has(t.id)} accountName={accountName} accountGroup={accountGroup} categories={categories} nameOf={nameOf}
+                    onRow={() => reg.select(t.id)} onRowClick={(field) => reg.rowClick(t, field)} onPick={(shift) => reg.pick(t.id, shift)} onTick={() => reg.tick(t)}
                     onCategory={(value, label) => reg.pickCategory(t, value, label)} onEdit={() => reg.edit(t)} onMenu={(e) => reg.rowMenu(t, e)} onMatch={(e) => reg.matchMenu(t, e)} />
-                </RowWithUnlock>
               ))}
               {more && (
                 <tr className="more"><td colSpan={2}></td><td colSpan={8}><small>{capped
@@ -312,12 +300,6 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
       )}
     </div>
   );
-}
-
-function RowWithUnlock({ unlocking, onUnlock, onKeep, onCategory, children }: {
-  unlocking: boolean; onUnlock: () => void; onKeep: () => void; onCategory?: () => void; children: ReactNode;
-}) {
-  return <>{children}{unlocking && <UnlockRow onUnlock={onUnlock} onKeep={onKeep} onCategory={onCategory} showNote />}</>;
 }
 
 /** What waits across every open account, whatever the filters (the server's counts). Show only these is `attention=true`. */

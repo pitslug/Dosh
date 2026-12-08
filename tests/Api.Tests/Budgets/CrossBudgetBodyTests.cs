@@ -77,7 +77,6 @@ public class CrossBudgetBodyTests(TestHost host) : IClassFixture<TestHost>
         ["intoId on a category merge"] = ("POST", w => $"/api/categories/{w.BCategory}/merge", (_, x) => new { intoId = x }, w => w.ACategory),
         ["intoId on a category merge preview"] = ("POST", w => $"/api/categories/{w.BCategory}/merge/preview", (_, x) => new { intoId = x }, w => w.ACategory),
         ["intoId on a payee merge"] = ("POST", w => $"/api/payees/{w.BPayee}/merge", (_, x) => new { intoId = x }, w => w.APayee),
-        ["lastCategoryId on an edited payee"] = ("PATCH", w => $"/api/payees/{w.BPayee}", (_, x) => new { lastCategoryId = x }, w => w.ACategory),
         ["payeeId on an edited payee rule"] = ("PATCH", w => $"/api/payee-rules/{w.BRule}", (_, x) => new { payeeId = x }, w => w.APayee),
     };
 

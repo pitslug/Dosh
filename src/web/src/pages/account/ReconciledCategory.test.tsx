@@ -56,19 +56,19 @@ const grocer = async () => (await screen.findByRole('checkbox', { name: /^Select
 const clickTwice = (el: HTMLElement) => act(() => { fireEvent.click(el); fireEvent.click(el); });
 /** "Move the allocations too?" beneath the edit row (SPEC 4.4). */
 const moves = () => screen.findByRole('group', { name: 'Move the allocations too?' });
-/** Change category in the prompt Edit opens on a reconciled row. */
-const changeCategory = async () => fireEvent.click(await screen.findByRole('button', { name: 'Change category' }));
+/** Edit on a reconciled row opens at once (owner, 8 December 2026): there is no prompt to answer first. */
+const changeCategory = async () => { expect(screen.queryByRole('button', { name: 'Change category' })).toBeNull(); };
 
 describe('a reconciled row in the account register', () => {
-  it('opens on its Category alone from the Category cell after Change category, and saves the category without an unlock', async () => {
+  it('opens from the Category cell at once, fully editable, and saves the category without an unlock', async () => {
     open();
     clickTwice((await grocer()).cells[4] as HTMLElement);
     await changeCategory();
     const box = await screen.findByRole('combobox', { name: /^Category, Harvest Lane Grocer/ });
     expect(screen.queryByRole('button', { name: 'Unlock and edit' })).toBeNull();
-    expect(screen.queryByRole('combobox', { name: /^Payee, Harvest Lane Grocer/ })).toBeNull();
-    expect(screen.queryByRole('textbox', { name: /^Note, Harvest Lane Grocer/ })).toBeNull();
-    expect(screen.getByText(/only the category can change/)).toBeTruthy();
+    expect(screen.getByRole('combobox', { name: /^Payee, Harvest Lane Grocer/ })).toBeTruthy();
+    expect(screen.getByRole('textbox', { name: /^Note, Harvest Lane Grocer/ })).toBeTruthy();
+    expect(screen.queryByText(/only the category can change/)).toBeNull();
     fireEvent.change(box, { target: { value: 'Living: Household' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     // A November row (the fixtures' month is December): Save asks about its allocations first (SPEC 4.4); No sends the change alone.
@@ -92,7 +92,7 @@ describe('a reconciled row in the account register', () => {
     fireEvent.click(within(question).getByRole('button', { name: 'Yes, move them' }));
     await waitFor(() => expect(updates).toHaveLength(1));
     expect(updates[0]?.[1]).toEqual({ categoryId: 'household', moveAllocations: true });
-    await waitFor(() => expect(document.getElementById('toast')?.textContent).toBe('Category changed. The row stays reconciled. Its allocations moved with it.'));
+    await waitFor(() => expect(document.getElementById('toast')?.textContent).toBe('Saved. Its allocations moved with it.'));
   });
 
   it('takes the question away when the row is changed, and asks again on Save; a double click answers nothing, and Cancel sends nothing', async () => {
@@ -142,7 +142,7 @@ describe('a reconciled row in the account register', () => {
     expect(updates[0]?.[1]).toEqual({ categoryId: 'fuel', moveAllocations: false });
     expect(screen.queryByRole('group', { name: 'Move the allocations too?' })).toBeNull();
     await waitFor(() => expect(document.getElementById('toast')?.textContent).toBe(
-      'Category changed. The row stays reconciled. November 2026\'s allocations were left where they were: moving them would change other figures there, such as what a card payment holds.'));
+      'Saved. November 2026\'s allocations were left where they were: moving them would change other figures there, such as what a card payment holds.'));
   });
 
   it('words the toast from what the write’s answer says it applied, never from the preview or the Yes', async () => {
@@ -160,37 +160,37 @@ describe('a reconciled row in the account register', () => {
     fireEvent.change(await screen.findByRole('combobox', { name: /^Category, Harvest Lane Grocer/ }), { target: { value: 'Living: Household' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     fireEvent.click(within(await moves()).getByRole('button', { name: 'Yes, move them' }));
-    await waitFor(() => expect(document.getElementById('toast')?.textContent).toBe(`Category changed. The row stays reconciled. ${leftOut.words}`));
+    await waitFor(() => expect(document.getElementById('toast')?.textContent).toBe(`Saved. ${leftOut.words}`));
     expect(document.getElementById('toast')?.textContent).not.toContain('moved');
   });
 
-  it('opens on its Category from the keyboard too', async () => {
+  it('opens from the keyboard too, at once', async () => {
     open();
     fireEvent.click((await grocer()).cells[2] as HTMLElement);
     fireEvent.keyDown(window, { key: 'e' });
-    await changeCategory();
     expect(await screen.findByRole('combobox', { name: /^Category, Harvest Lane Grocer/ })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Unlock and edit' })).toBeNull();
   });
 
-  it('asks to unlock it from any other cell too', async () => {
+  it('opens from any other cell too, on that cell’s box', async () => {
     open();
     clickTwice((await grocer()).cells[3] as HTMLElement);
-    expect(await screen.findByRole('button', { name: 'Unlock and edit' })).toBeTruthy();
-    expect(screen.queryByRole('combobox', { name: /^Category, Harvest Lane Grocer/ })).toBeNull();
+    const payee = await screen.findByRole('combobox', { name: /^Payee, Harvest Lane Grocer/ });
+    await waitFor(() => expect(document.activeElement).toBe(payee));
+    expect(screen.queryByRole('button', { name: 'Unlock and edit' })).toBeNull();
   });
 
-  it('still asks to unlock a reconciled transfer with no category, and a starting balance', async () => {
+  it('opens a reconciled transfer with no category and a starting balance at once too', async () => {
     open();
     const transfer = (await screen.findByRole('checkbox', { name: /^Select Transfer to Bills account/ })).closest('tr') as HTMLTableRowElement;
     clickTwice(transfer.cells[4] as HTMLElement);
-    expect(await screen.findByRole('button', { name: 'Unlock and edit' })).toBeTruthy();
-    expect(screen.queryByRole('combobox', { name: /^Category, / })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Keep it locked' }));
+    expect(await screen.findByRole('combobox', { name: /^Payee, / })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Unlock and edit' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     const start = (await screen.findByRole('checkbox', { name: /^Select Starting balance/ })).closest('tr') as HTMLTableRowElement;
     clickTwice(start.cells[4] as HTMLElement);
-    expect(await screen.findByRole('button', { name: 'Unlock and edit' })).toBeTruthy();
-    expect(screen.queryByRole('combobox', { name: /^Category, / })).toBeNull();
+    expect(await screen.findByRole('button', { name: 'Save' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Unlock and edit' })).toBeNull();
   });
 
   it('saves a reconciled split’s line categories, its amounts and notes as they were', async () => {
@@ -204,7 +204,6 @@ describe('a reconciled row in the account register', () => {
     clickTwice(row.cells[4] as HTMLElement);
     await changeCategory();
     const line2 = await screen.findByRole('combobox', { name: 'Category, line 2' });
-    expect(screen.queryByRole('textbox', { name: /^Amount out, line/ })).toBeNull();
     fireEvent.change(line2, { target: { value: 'Living: Fuel' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(updates).toHaveLength(1));
@@ -214,7 +213,7 @@ describe('a reconciled row in the account register', () => {
     ] });
   });
 
-  it('shows the server’s words in the locked row when it refuses', async () => {
+  it('shows the server’s words in the edit row when it refuses for another reason', async () => {
     const real = server.api;
     server.api = new Proxy(real, { get: (t, k: string) => (k !== 'forBudget' ? (t as unknown as Record<string, unknown>)[k]
       : (id: string) => new Proxy(real.forBudget(id), { get: (b, m: string) => (m === 'updateTransaction'

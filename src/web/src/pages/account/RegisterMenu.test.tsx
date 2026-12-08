@@ -116,26 +116,27 @@ describe('the row menu', () => {
     expect((writes[0]?.args[0] as { ids: string[] }).ids).toHaveLength(2);
   });
 
-  it('on a reconciled row offers Edit, which asks first and opens on its category alone after Change category, and no state change or Delete', async () => {
+  it('on a reconciled row offers Edit, which opens the edit row at once, and Mark not cleared and Delete, which ask to unlock first', async () => {
     open();
     fireEvent.contextMenu((await rowOf(/^Select Harvest Lane Grocer, −\$184\.20/)).cells[2] as HTMLElement);
-    expect(items()).toEqual(['Edit', 'Split (off)', 'Mark not cleared (off)', 'Duplicate', 'Delete (off)']);
+    expect(items()).toEqual(['Edit', 'Split (off)', 'Mark not cleared', 'Duplicate', 'Delete']);
     fireEvent.click(within(menu()).getByRole('menuitem', { name: /Delete/ }));
+    expect(await screen.findByRole('alertdialog', { name: 'Unlock and delete?' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(writes).toHaveLength(0);
     fireEvent.contextMenu((await rowOf(/^Select Harvest Lane Grocer, −\$184\.20/)).cells[2] as HTMLElement);
     key('e');
-    expect(await screen.findByRole('button', { name: 'Unlock and edit' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Change category' }));
-    expect(await screen.findByRole('combobox', { name: /^Category, Harvest Lane Grocer/ })).toBeTruthy();
+    expect(await screen.findByRole('combobox', { name: /^Payee, Harvest Lane Grocer/ })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Unlock and edit' })).toBeNull();
   });
 
-  it('on a reconciled row whose category cannot change here (a starting balance) leads Edit to the unlock prompt', async () => {
+  it('on a reconciled starting balance leads Edit to the edit row at once', async () => {
     open();
     fireEvent.contextMenu((await rowOf(/^Select Starting balance/)).cells[2] as HTMLElement);
     expect(items()[0]).toBe('Edit');
     key('e');
-    expect(await screen.findByRole('button', { name: 'Unlock and edit' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'Save' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Unlock and edit' })).toBeNull();
   });
 
   it('Split chosen before the categories have arrived fills line 1 with the row\'s category when they do', async () => {

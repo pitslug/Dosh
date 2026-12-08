@@ -72,10 +72,10 @@ describe('every register row has as many columns as the header', () => {
   for (const view of [{ showNote: false, showRun: true }, { showNote: true, showRun: false }, { showNote: false, showRun: false }, { showNote: true, showRun: true }]) {
     const name = `notes ${view.showNote ? 'shown' : 'hidden'}, running total ${view.showRun ? 'shown' : 'hidden'}`;
 
-    it(`${name}: idle rows, a split's lines and the unlock prompt`, async () => {
+    it(`${name}: idle rows, a split's lines and a reconciled row being edited`, async () => {
       open(view);
       fireEvent.click(await screen.findByRole('button', { name: /^Edit Starting balance/ }));
-      await screen.findByRole('button', { name: 'Unlock and edit' });
+      await screen.findByRole('button', { name: 'Save' });
       expectEveryRowFits(view.showNote);
       // A split's lines carry their category in full in the Category column (owner, 2 December 2026); the Payee cell is empty.
       await waitFor(() => expect(document.querySelector('td[title="Living: Household"]')).toBeTruthy());
@@ -124,7 +124,7 @@ describe('every All accounts row has as many columns as the header', () => {
   }
   const rowOf = async (name: RegExp) => (await screen.findAllByRole('checkbox', { name }))[0]?.closest('tr') as HTMLTableRowElement;
 
-  it('idle rows, a split’s lines, the unlock prompt and a reconciled row open on its category', async () => {
+  it('idle rows, a split’s lines and reconciled rows being edited', async () => {
     openAll();
     await rowOf(/^Select Bayside Aquatic Centre/);
     const header = document.querySelector('.reg table.allacc thead tr') as HTMLTableRowElement;
@@ -132,11 +132,11 @@ describe('every All accounts row has as many columns as the header', () => {
     expectEveryRowFits(true);
     const start = await rowOf(/^Select Starting balance/);
     act(() => { fireEvent.click(start.cells[3] as HTMLElement); fireEvent.click(start.cells[3] as HTMLElement); });
-    await screen.findByRole('button', { name: 'Unlock and edit' });
+    await screen.findByRole('button', { name: 'Save' });
     expectEveryRowFits(true);
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Escape' });
     const grocer = await rowOf(/^Select Harvest Lane Grocer, −\$184\.20/);
     act(() => { fireEvent.click(grocer.cells[4] as HTMLElement); fireEvent.click(grocer.cells[4] as HTMLElement); });
-    fireEvent.click(await screen.findByRole('button', { name: 'Change category' }));
     await screen.findByRole('combobox', { name: /^Category, Harvest Lane Grocer/ });
     expectEveryRowFits(true);
   });

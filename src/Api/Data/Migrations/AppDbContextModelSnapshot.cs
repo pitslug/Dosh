@@ -987,11 +987,13 @@ namespace Budgeting.Api.Data.Migrations
                     b.Property<Guid>("BudgetId")
                         .HasColumnType("uuid");
 
+                    b.Property<string>("CategoryChoice")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
                     b.Property<bool>("IsProvisional")
                         .HasColumnType("boolean");
-
-                    b.Property<Guid?>("LastCategoryId")
-                        .HasColumnType("uuid");
 
                     b.Property<string>("Name")
                         .IsRequired()
@@ -1005,8 +1007,6 @@ namespace Budgeting.Api.Data.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("BudgetId");
-
-                    b.HasIndex("LastCategoryId");
 
                     b.ToTable("Payees", (string)null);
                 });
@@ -1614,11 +1614,6 @@ namespace Budgeting.Api.Data.Migrations
                         .HasForeignKey("BudgetId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
-
-                    b.HasOne("Budgeting.Api.Categories.Category", null)
-                        .WithMany()
-                        .HasForeignKey("LastCategoryId")
-                        .OnDelete(DeleteBehavior.SetNull);
                 });
 
             modelBuilder.Entity("Budgeting.Api.Payees.PayeeName", b =>

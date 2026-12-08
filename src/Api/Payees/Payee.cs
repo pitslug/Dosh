@@ -16,14 +16,17 @@ public sealed class Payee : IBudgetOwned
     public Guid BudgetId { get; set; }
     public required string Name { get; set; }
 
-    /// <summary>The category this payee was last given, offered when the payee is chosen again.</summary>
-    public Guid? LastCategoryId { get; set; }
+    /// <summary>
+    /// How the payee's category is read from its history (docs/SPEC.md 4.12, "The payee's category"): the category on most of its
+    /// rows, or the one on its most recently dated row. Only the Payees window's PATCH sets it. No category is stored on a payee.
+    /// </summary>
+    public CategoryChoice CategoryChoice { get; set; } = CategoryChoice.MostUsed;
 
     /// <summary>
     /// A concurrency token that only a rename, a merge (both payees) and a delete increase, in <c>PayeeService</c>.
-    /// It is not <see cref="IRevisioned"/>: the save override never moves it. Every other write to a payee (the suggested
-    /// category every entry updates) carries it unchanged, so such writes never clash with each other, only with a
-    /// rename, merge or delete of the payee.
+    /// It is not <see cref="IRevisioned"/>: the save override never moves it. Every other write to a payee (confirming it,
+    /// its category choice) carries it unchanged, so such writes never clash with each other, only with a rename, merge or
+    /// delete of the payee.
     /// </summary>
     public int Revision { get; set; }
 
@@ -39,6 +42,16 @@ public sealed class Payee : IBudgetOwned
 
     public static string Normalise(string name) =>
         string.Join(' ', name.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)).ToUpperInvariant();
+}
+
+/// <summary>How a payee's category is read from its history (docs/SPEC.md 4.12): most used (the default) or last used.</summary>
+public enum CategoryChoice { MostUsed, LastUsed }
+
+/// <summary>The one default for a stored choice the app cannot read (<c>StoredWordConverter</c>'s unknown value): most used.</summary>
+public static class CategoryChoices
+{
+    /// <summary>Last used only when stored as last used; anything else, an unknown value included, is most used.</summary>
+    public static CategoryChoice Effective(CategoryChoice stored) => stored == CategoryChoice.LastUsed ? CategoryChoice.LastUsed : CategoryChoice.MostUsed;
 }
 
 /// <summary>
@@ -62,7 +75,7 @@ public sealed class PayeeConfiguration : IEntityTypeConfiguration<Payee>
         builder.HasKey(p => p.Id);
         builder.Property(p => p.Name).HasMaxLength(200);
         builder.Property(p => p.Revision).IsConcurrencyToken();
-        builder.HasOne<Category>().WithMany().HasForeignKey(p => p.LastCategoryId).OnDelete(DeleteBehavior.SetNull);
+        builder.Property(p => p.CategoryChoice).HasConversion(new StoredWordConverter<CategoryChoice>()).HasMaxLength(20);
     }
 }
 

@@ -196,7 +196,7 @@ public class TransactionsTests(TestHost host) : IClassFixture<TestHost>
     }
 
     [Fact]
-    public async Task Posting_with_a_payee_name_finds_or_creates_the_payee_and_remembers_the_category()
+    public async Task Posting_with_a_payee_name_finds_or_creates_the_payee()
     {
         var account = await _api.CreateAccount("Payee Cash");
         var first = await _api.NewCategory("Payee first");
@@ -208,7 +208,6 @@ public class TransactionsTests(TestHost host) : IClassFixture<TestHost>
         Assert.Equal(a.GetProperty("payeeId").GetGuid(), b.GetProperty("payeeId").GetGuid());
         var payee = (await _api.Get("/api/payees?query=quokka")).EnumerateArray().Single();
         Assert.Equal("Quokka Books", payee.Str("name"));
-        Assert.Equal(second, payee.GetProperty("lastCategoryId").GetGuid());
     }
 
     [Fact]
@@ -229,21 +228,6 @@ public class TransactionsTests(TestHost host) : IClassFixture<TestHost>
         await _api.Ok(_api.Post($"/api/accounts/{account}/close", null));
         var response = await _api.Post("/api/transactions", new { accountId = account, date = "2026-11-05", amountCents = -100 });
         await TestApi.Problem(response, HttpStatusCode.Conflict);
-    }
-
-    [Fact]
-    public async Task Editing_an_older_rows_memo_does_not_rewrite_the_payees_last_category()
-    {
-        var account = await _api.CreateAccount("Last Category Edit Cash");
-        var first = await _api.NewCategory("Last edit first");
-        var second = await _api.NewCategory("Last edit second");
-        var older = await _api.CreateTransaction(new { accountId = account, date = "2026-11-01", amountCents = -100, payeeName = "Echidna Electrics", categoryId = first });
-        await _api.CreateTransaction(new { accountId = account, date = "2026-11-02", amountCents = -100, payeeName = "Echidna Electrics", categoryId = second });
-
-        await _api.Ok(_api.Patch($"/api/transactions/{older.Id()}", new { memo = "Light globes" }));
-
-        var payee = (await _api.Get("/api/payees?query=echidna")).EnumerateArray().Single();
-        Assert.Equal(second, payee.GetProperty("lastCategoryId").GetGuid());
     }
 
     [Fact]

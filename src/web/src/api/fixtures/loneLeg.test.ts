@@ -83,16 +83,14 @@ describe('the fixtures on a lone transfer leg', () => {
     await api.updateTransaction(must(row).id, { categoryId: 'groceries' });
     expect(await loneIn(api)).toMatchObject({ transferAccountId: 'bills', categoryId: 'groceries', state: 'reconciled' });
     const e = await refusal(api.updateTransaction(must(row).id, { transferAccountId: null }));
-    expect([e.status, e.message]).toEqual([409, 'This transaction is reconciled. Unlock it before changing it.']);
+    expect([e.status, e.message]).toEqual([409, 'This transaction is reconciled. Saving changes its transfer, so it will be unlocked and go back to cleared, and the account will need reconciling again.']);
   });
 
-  it('reach it with bulk setCategory and count a reconciled one, as the plain row it is', async () => {
+  it('reach it with bulk setCategory, a reconciled one included, as the plain row it is', async () => {
     const api = serve({ state: 'reconciled' });
     const row = must(await loneIn(api));
     const list = await api.listAllTransactions({ category: 'none' });
     expect(list.transactions.some((t) => t.id === row.id)).toBe(true);
-    expect(list.reconciledCount).toBeGreaterThanOrEqual(1);
-    expect(list.reconciledIncomeCount).toBeGreaterThanOrEqual(1);
     const result = await api.bulkTransactions({ ids: [row.id], action: 'setCategory', categoryId: 'groceries' });
     expect(result).toMatchObject({ changed: 1, skippedTransfers: 0 });
     expect(await loneIn(api)).toMatchObject({ transferAccountId: 'bills', categoryId: 'groceries', state: 'reconciled' });

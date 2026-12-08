@@ -36,7 +36,7 @@ describe('past months’ allocations in the fixtures', () => {
     expect(await home.previewTransactionMoves(must(december).id, { categoryId: 'groceries' })).toEqual({ months: [], leftOut: [] });
     const t = await novemberGrocer(home);
     // The row is reconciled: an amount change is refused by the write, so its preview refuses in the same words.
-    await expect(home.previewTransactionMoves(t.id, { categoryId: 'eating', amountCents: -100 })).rejects.toMatchObject({ status: 409, message: 'This transaction is reconciled. Unlock it before changing it.' });
+    await expect(home.previewTransactionMoves(t.id, { categoryId: 'eating', amountCents: -100 })).rejects.toMatchObject({ status: 409, code: 'reconciled_locked', message: 'Harvest Lane Grocer is reconciled. Saving changes its amount, so it will be unlocked and go back to cleared, and the account will need reconciling again.' });
     expect((await novemberGrocer(home)).amountCents).toBe(-18420);
     await expect(home.previewBulkMoves({ ids: [t.id], action: 'clear' })).rejects.toMatchObject({ status: 400, message: 'Only setCategory moves allocations with it.' });
   });

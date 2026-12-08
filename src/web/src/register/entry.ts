@@ -32,12 +32,12 @@ export const choosesCategory = (t: TransferTarget): boolean => t.carriesEffect &
 
 /**
  * An answer in the Payee box: a transfer to another account, or a saved payee (by its own name) with the categories used
- * with it (`usedCategories`, the server's Suggested list, SPEC 4.12) and the category set for it (`lastCategoryId`).
+ * with it (`usedCategories`, the server's Suggested list in the order of the payee's choice, SPEC 4.12).
  */
-export interface PayeeOption { label: string; transfer?: TransferTarget; payee?: { name: string; lastCategoryId: string | null; usedCategories: UsedCategory[] } }
+export interface PayeeOption { label: string; transfer?: TransferTarget; payee?: { name: string; usedCategories: UsedCategory[] } }
 
 /** A saved payee as the Payee box is given it. */
-export interface PayeeSource { name: string; lastCategoryId?: string | null; usedCategories?: UsedCategory[] }
+export interface PayeeSource { name: string; usedCategories?: UsedCategory[] }
 
 const lower = (s: string) => s.toLowerCase();
 
@@ -125,21 +125,20 @@ export function payeeOptions(
   const transferLabels = new Set(used);
   const saved = payees.map((p): PayeeOption => ({
     label: claimLabel(used, p.name, 'payee', transferLabels.has(lower(p.name))),
-    payee: { name: p.name, lastCategoryId: p.lastCategoryId ?? null, usedCategories: p.usedCategories ?? [] },
+    payee: { name: p.name, usedCategories: p.usedCategories ?? [] },
   }));
   return [...transfers, ...saved];
 }
 
 /**
  * The Category box's Suggested answers for a saved payee (owner, 1 December 2026): the categories used with it, in the
- * server's order (most used, then most recent), income as Unallocated; then the category set for it in Budget settings
- * (`lastCategoryId`) if it is not among them. Only answers the box offers (`options`) are kept, so a hidden category is
- * never suggested. The first is what choosing the payee fills in.
+ * server's order (the payee's choice: most used or last used; SPEC 4.12), income as Unallocated. Only answers the box offers
+ * (`options`) are kept, so a hidden category is never suggested. The first is what choosing the payee fills in; a payee with
+ * no history suggests nothing.
  */
 export function suggestedOptions(payee: PayeeOption['payee'] | undefined, options: EntryOption[]): EntryOption[] {
   if (!payee) return [];
   const choices: Choice[] = payee.usedCategories.map((u): Choice => (u.categoryId === null ? { kind: 'income' } : { kind: 'category', id: u.categoryId }));
-  if (payee.lastCategoryId) choices.push({ kind: 'category', id: payee.lastCategoryId });
   const out: EntryOption[] = [];
   for (const c of choices) {
     const o = options.find((x) => sameChoice(x.choice, c));

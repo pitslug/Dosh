@@ -4,8 +4,8 @@ namespace Budgeting.Api.Tests.Transactions;
 
 /// <summary>
 /// The one rule for which rows bulk <c>setCategory</c> leaves alone (<see cref="TransactionRules.SkipForBulkCategory"/>):
-/// a transfer, a starting balance and a split, in that order, whatever their state. The bulk write counts its skips by it and
-/// the All accounts read's <c>reconciledCount</c> counts the rows it reaches, so the two cannot drift apart.
+/// a transfer, a starting balance and a split, in that order, whatever their state. The bulk write counts its skips by it, and
+/// the client's copy (<c>bulkCategorySkip</c>) drives the fixtures' bulk write.
 /// </summary>
 public class BulkCategorySkipTests
 {

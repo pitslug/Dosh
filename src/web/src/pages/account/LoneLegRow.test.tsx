@@ -154,16 +154,17 @@ describe('a transfer arriving as one leg only', () => {
     expect(await screen.findByRole('combobox', { name: 'Category, line 2' })).toBeTruthy();
   });
 
-  it('when reconciled, its quick pick asks first and the row stays reconciled; Edit offers Change category', async () => {
+  it('when reconciled, its quick pick changes the category without asking and the row stays reconciled; Edit opens the edit row', async () => {
     serve([{ ...LONE, state: 'reconciled' }]);
     open('everyday');
     const pick = await screen.findByRole('combobox', { name: /^Category for Transfer to Bills account/ });
     await waitFor(() => expect(optionsOf(pick)).toContain('Living: Groceries'));
     fireEvent.change(pick, { target: { value: 'groceries' } });
-    fireEvent.click(await screen.findByRole('button', { name: 'Yes, change' }));
     await waitFor(() => expect(writes).toHaveLength(1));
+    expect(screen.queryByRole('button', { name: 'Yes, change' })).toBeNull();
     expect(await loneRow()).toMatchObject({ state: 'reconciled', categoryId: 'groceries', transferAccountId: 'bills' });
     fireEvent.click(screen.getByRole('button', { name: /^Edit Transfer to Bills account \(other side missing\)/ }));
-    expect(await screen.findByRole('button', { name: 'Change category' })).toBeTruthy();
+    expect(await screen.findByRole('combobox', { name: /^Payee, / })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Change category' })).toBeNull();
   });
 });

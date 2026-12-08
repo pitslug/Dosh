@@ -87,21 +87,30 @@ describe('the Category list\'s Suggested section', () => {
     expect(items.slice(0, 5)).toEqual(['# Suggested', 'Living: Groceries', 'Living: Household', '# Income', 'Unallocated']);
   });
 
-  it('fills the box with the top suggestion, not the category last used', async () => {
-    const b = plain.forBudget(FIXTURE_BUDGET_ID);
-    const grocer = (await b.searchPayees('Harvest Lane Grocer'))[0];
-    await b.updatePayee(grocer?.id ?? '', { lastCategoryId: 'gifts' });
+  it('fills the box with the most used category by default', async () => {
     open();
     await addRow();
     await choosePayee('Harvest Lane Grocer');
     expect((screen.getByRole('combobox', { name: /^Category, new transaction/ }) as HTMLInputElement).value).toBe('Living: Groceries');
   });
 
-  it('for a payee with no history fills the category set for it, if any', async () => {
+  it('fills the box with the last used category for a payee set to it, in the order the server gives', async () => {
+    const b = plain.forBudget(FIXTURE_BUDGET_ID);
+    const grocer = (await b.searchPayees('Harvest Lane Grocer'))[0];
+    await b.updatePayee(grocer?.id ?? '', { categoryChoice: 'lastUsed' });
+    const order = (await b.searchPayees('Harvest Lane Grocer'))[0]?.usedCategories.map((u) => u.categoryId) ?? [];
+    open();
+    await addRow();
+    await choosePayee('Harvest Lane Grocer');
+    const category = screen.getByRole('combobox', { name: /^Category, new transaction/ });
+    expect((category as HTMLInputElement).value).toBe(order[0] === 'household' ? 'Living: Household' : 'Living: Groceries');
+  });
+
+  it('fills nothing for a payee with no history', async () => {
     open();
     await addRow();
     await choosePayee('Driftwood Picture Framers');
-    expect((screen.getByRole('combobox', { name: /^Category, new transaction/ }) as HTMLInputElement).value).toBe('Living: Household');
+    expect((screen.getByRole('combobox', { name: /^Category, new transaction/ }) as HTMLInputElement).value).toBe('');
   });
 
   it('leaves a hidden category out', async () => {

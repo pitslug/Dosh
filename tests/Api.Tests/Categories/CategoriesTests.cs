@@ -85,7 +85,7 @@ public class CategoriesTests(TestHost host) : IClassFixture<TestHost>
     }
 
     [Fact]
-    public async Task Unused_category_can_be_deleted_and_its_payees_forget_it()
+    public async Task Unused_category_can_be_deleted()
     {
         var account = await _api.CreateAccount("Forget Cash");
         var spare = await _api.NewCategory("Spare");
@@ -94,8 +94,6 @@ public class CategoriesTests(TestHost host) : IClassFixture<TestHost>
 
         var response = await _api.Delete($"/api/categories/{spare}");
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
-        var payee = (await _api.Get("/api/payees?query=Forgetful")).EnumerateArray().Single();
-        Assert.Equal(JsonValueKind.Null, payee.GetProperty("lastCategoryId").ValueKind);
     }
 
     [Fact]

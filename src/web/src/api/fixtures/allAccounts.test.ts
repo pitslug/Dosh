@@ -8,7 +8,7 @@ const home = () => createFixtureApi({ signedIn: true }).forBudget(FIXTURE_BUDGET
 describe('the fixtures All accounts list', () => {
   it('lists every open account’s rows newest first, each with its account’s name and no running total', async () => {
     const r = await home().listAllTransactions({});
-    expect(Object.keys(r).sort()).toEqual(['fingerprint', 'inCents', 'nextOffset', 'outCents', 'reconciledCount', 'reconciledIncomeCount', 'toApproveCount', 'toCategoriseCount', 'totalCount', 'transactions']);
+    expect(Object.keys(r).sort()).toEqual(['fingerprint', 'inCents', 'nextOffset', 'outCents', 'toApproveCount', 'toCategoriseCount', 'totalCount', 'transactions']);
     const dates = r.transactions.map((t) => t.date);
     expect(dates).toEqual([...dates].sort().reverse());
     expect(new Set(r.transactions.map((t) => t.accountName))).toEqual(new Set(['Everyday', 'Bills account', 'Offset', 'Credit card', 'Home loan']));
@@ -113,38 +113,6 @@ describe('the fixtures All accounts list', () => {
   });
 });
 
-describe('the fixtures count of matched reconciled rows', () => {
-  // As TransactionQueries.ReconciledAndReachedByChangeOfCategory (owner, 4 December 2026): reconciled rows among those
-  // matched that a change of category reaches (not a transfer, a split or a starting balance), whatever the page.
-  const reached = (t: { state: string; transferAccountId: string | null; isStartingBalance: boolean; splits: unknown[] }) =>
-    t.state === 'reconciled' && !t.transferAccountId && !t.isStartingBalance && !t.splits.length;
-  it('counts by the rule applied to every matched row, for every filter and page', async () => {
-    const api = home();
-    let some = 0;
-    for (const q of [{}, { accountId: 'everyday' }, { accountId: 'card' }, { category: 'groceries' }, { search: 'harvest' }, { transfers: 'hide' as const }, { limit: 1 }]) {
-      const page = await api.listAllTransactions(q);
-      const whole = await api.listAllTransactions({ ...q, limit: 5000 });
-      expect(whole.transactions).toHaveLength(page.totalCount);
-      const expected = whole.transactions.filter(reached).length;
-      expect(page.reconciledCount).toBe(expected);
-      if (expected) some++;
-    }
-    expect(some).toBeGreaterThan(2);
-    // The seed holds reconciled rows this rule leaves out: a transfer and a starting balance.
-    const all = (await api.listAllTransactions({ limit: 5000 })).transactions;
-    expect(all.some((t) => t.state === 'reconciled' && t.transferAccountId)).toBe(true);
-    expect(all.some((t) => t.state === 'reconciled' && t.isStartingBalance)).toBe(true);
-  });
-  it('leaves a reconciled split out of the count', async () => {
-    const api = home();
-    const cleared = (await api.listAccounts()).find((a) => a.id === 'everyday')?.clearedBalanceCents ?? 0;
-    await api.reconcileAccount('everyday', { bankBalanceCents: cleared, addBalancingTransaction: false });
-    const whole = await api.listAllTransactions({ accountId: 'everyday', limit: 5000 });
-    expect(whole.transactions.some((t) => t.state === 'reconciled' && t.splits.length)).toBe(true);
-    expect((await api.listAllTransactions({ accountId: 'everyday', limit: 1 })).reconciledCount).toBe(whole.transactions.filter(reached).length);
-  });
-});
-
 describe('a reconciled row’s category in the fixtures', () => {
   it('changes without an unlock, and stays reconciled', async () => {
     const api = home();
@@ -160,8 +128,14 @@ describe('a reconciled row’s category in the fixtures', () => {
     const api = home();
     const { transactions } = await api.getRegister('everyday', {});
     const grocer = transactions.find((t) => t.state === 'reconciled' && t.payeeName === 'Harvest Lane Grocer');
-    await expect(api.updateTransaction(grocer?.id ?? '', { memo: 'changed' }))
-      .rejects.toMatchObject({ status: 409, message: 'This transaction is reconciled. Unlock it before changing it.' });
+    await expect(api.updateTransaction(grocer?.id ?? '', { memo: 'changed' })).rejects.toMatchObject({
+      status: 409, code: 'reconciled_locked',
+      message: 'Harvest Lane Grocer is reconciled. Saving changes its memo, so it will be unlocked and go back to cleared, and the account will need reconciling again.',
+    });
+    await expect(api.updateTransaction(grocer?.id ?? '', { memo: 'changed', amountCents: -1, date: '2026-11-30' })).rejects.toMatchObject({
+      status: 409, code: 'reconciled_locked',
+      message: 'Harvest Lane Grocer is reconciled. Saving changes its amount, date and memo, so it will be unlocked and go back to cleared, and the account will need reconciling again.',
+    });
     // A locked field sent with the value it already has is no change.
     await expect(api.updateTransaction(grocer?.id ?? '', { categoryId: 'fuel', date: grocer?.date })).resolves.toMatchObject({ categoryId: 'fuel' });
   });
