@@ -55,6 +55,8 @@ function Input({ id, label, value, onChange, type = 'text', placeholder, inputMo
   );
 }
 const Two = ({ children }: { children: ReactNode }) => <div className="two">{children}</div>;
+/** How long after a connected return an empty bank accounts list is read again. */
+const WAIT_FOR_ACCOUNTS_MS = 30_000;
 
 /**
  * `feedReturn`: what a return from openfeed said, when this dialog was reopened by it (docs/SPEC.md 4.18, "Connect").
@@ -78,6 +80,14 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
   // The bank accounts are read live from openfeed, so only when wanted: at once for a new account or on return from
   // openfeed, otherwise once the Bank account box is used. Renaming an account reads nothing.
   const [wantList, setWantList] = useState(() => target.mode === 'add' || !!feedReturn);
+  // Back from a connect, openfeed may not list the new grant's accounts at once: while the list is empty it is read again,
+  // for up to 30 seconds from the return (docs/SPEC.md 4.18 "Web client").
+  const [waitingForBank, setWaitingForBank] = useState(() => !!feedReturn?.connected);
+  useEffect(() => {
+    if (!waitingForBank) return;
+    const t = setTimeout(() => setWaitingForBank(false), WAIT_FOR_ACCOUNTS_MS);
+    return () => clearTimeout(t);
+  }, [waitingForBank]);
   const [busy, setBusy] = useState(false);
   const qc = useQueryClient();
   const toast = useToast();
@@ -91,7 +101,8 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
   // Admins only, cash accounts and cards, open accounts (docs/SPEC.md 4.18).
   const takesFeed = isAdmin && (group === 'cash' || group === 'credit') && !account?.isClosed && !(target.mode === 'edit' && !account);
   const listsChoices = takesFeed && (!account?.bankFeed || account.bankFeed.state === 'noLongerShared');
-  const { data: choices, error: listError } = useBankAccounts(budgetId || scope, listsChoices && wantList);
+  const { data: choices, error: listError } = useBankAccounts(budgetId || scope, listsChoices && wantList, waitingForBank);
+  const waiting = waitingForBank && !listError && choices?.length === 0;
   const chosen = takesFeed ? choices?.find((c) => choiceKey(c) === feedPick) : undefined;
 
   if (target.mode === 'edit' && !account) return null;
@@ -271,7 +282,7 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
         {takesFeed && (
           <BankFeedBox budgetId={budgetId} choices={choices} listError={listError} onWantList={() => setWantList(true)} account={account} isNew={isNew} target={account ? { mode: 'edit', id: account.id } : { mode: 'add', kind: group === 'credit' ? 'credit' : 'cash' }}
             pick={feedPick} onPick={setFeedPick} start={feedStart} onStart={setFeedStart} error={feedError} onError={setFeedError}
-            feedReturn={feedReturn} chosen={chosen} />
+            feedReturn={feedReturn} chosen={chosen} waiting={waiting} />
         )}
 
         {!isNew && group !== 'tracking' && account.balanceCents !== 0 && !account.isClosed && (

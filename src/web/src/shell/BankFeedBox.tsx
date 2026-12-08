@@ -24,7 +24,7 @@ export interface FeedReturn { connected: boolean; error: string | null }
  * needed, `onWantList`) and saves them with the rest of the form; the box's own actions (Connect a bank…, Reconnect, Sync now)
  * act at once. Every state's words and figures are the server's. `budgetId` is the dialog's, from the data on screen.
  */
-export function BankFeedBox({ budgetId, account, isNew, target, pick, onPick, start, onStart, error, onError, feedReturn, chosen, choices, listError, onWantList }: {
+export function BankFeedBox({ budgetId, account, isNew, target, pick, onPick, start, onStart, error, onError, feedReturn, chosen, choices, listError, onWantList, waiting = false }: {
   budgetId: string;
   account: Account | undefined;
   isNew: boolean;
@@ -44,6 +44,8 @@ export function BankFeedBox({ budgetId, account, isNew, target, pick, onPick, st
   listError: Error | null;
   /** The box was used: the bank accounts are wanted. */
   onWantList: () => void;
+  /** Back from a connect, the list is empty and is being read again. */
+  waiting?: boolean;
 }) {
   const { pathname } = useLocation();
   const view = account?.bankFeed ?? null;
@@ -123,7 +125,9 @@ export function BankFeedBox({ budgetId, account, isNew, target, pick, onPick, st
       </>
     );
   } else if (!view && choices && choices.length === 0) {
-    below = <p className="note">No bank accounts to choose yet. Connect a bank to list its accounts.</p>;
+    below = waiting
+      ? <p className="note" aria-live="polite">Waiting for the bank to list its accounts…</p>
+      : <p className="note">No bank accounts to choose yet. Connect a bank to list its accounts.</p>;
   }
 
   return (

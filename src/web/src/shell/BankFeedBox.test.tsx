@@ -370,6 +370,87 @@ describe('the Bank feed box on a linked account', () => {
   });
 });
 
+describe('after a return that says connected, while the bank lists no accounts', () => {
+  const WAITING = 'Waiting for the bank to list its accounts…';
+  const EMPTY = 'No bank accounts to choose yet. Connect a bank to list its accounts.';
+  const reads = () => server.calls.filter((c) => c === 'listBankAccounts').length;
+  /** Fake timers that still let the fixture server answer; always run before switching back (AGENTS). */
+  async function withFakeTimers(body: () => Promise<void>) {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await body();
+    } finally {
+      await vi.advanceTimersByTimeAsync(60_000);
+      vi.useRealTimers();
+    }
+  }
+
+  it('reads the list again every 3 seconds, saying it is waiting, until the accounts come', async () => {
+    start({ bankFeedLinks: { emptyListReads: 2 } });
+    await withFakeTimers(async () => {
+      await open({ mode: 'add', budgetId: B }, { connected: true, error: null });
+      await screen.findByRole('group', { name: 'Bank feed' });
+      expect(await box().findByText(WAITING)).toBeTruthy();
+      expect(box().queryByText(EMPTY)).toBeNull();
+      expect(reads()).toBe(1);
+      await vi.advanceTimersByTimeAsync(3000);
+      await waitFor(() => expect(reads()).toBe(2));
+      expect(box().getByText(WAITING)).toBeTruthy();
+      await vi.advanceTimersByTimeAsync(3000);
+      await waitFor(() => expect(optionTexts()).toContain('Example Bank · Bills Saver · ••4410'));
+      expect(box().queryByText(WAITING)).toBeNull();
+      const settled = reads();
+      await vi.advanceTimersByTimeAsync(9000);
+      expect(reads()).toBe(settled);
+    });
+  });
+
+  it('stops after 30 seconds and shows the empty-list note', async () => {
+    start({ bankFeedLinks: { emptyListReads: 1000 } });
+    await withFakeTimers(async () => {
+      await open({ mode: 'add', budgetId: B }, { connected: true, error: null });
+      await screen.findByRole('group', { name: 'Bank feed' });
+      expect(await box().findByText(WAITING)).toBeTruthy();
+      await vi.advanceTimersByTimeAsync(31_000);
+      expect(await box().findByText(EMPTY)).toBeTruthy();
+      expect(box().queryByText(WAITING)).toBeNull();
+      const atEnd = reads();
+      expect(atEnd).toBeGreaterThanOrEqual(10);
+      expect(atEnd).toBeLessThanOrEqual(12);
+      await vi.advanceTimersByTimeAsync(9000);
+      expect(reads()).toBe(atEnd);
+    });
+  });
+
+  it('a refused read ends the waiting and shows its words', async () => {
+    let n = 0;
+    server.budget.listBankAccounts = () => (n++ === 0 ? Promise.resolve([]) : Promise.reject(new ApiError(409, BUSY, null, 'bank_feed_busy')));
+    await withFakeTimers(async () => {
+      await open({ mode: 'add', budgetId: B }, { connected: true, error: null });
+      await screen.findByRole('group', { name: 'Bank feed' });
+      expect(await box().findByText(WAITING)).toBeTruthy();
+      await vi.advanceTimersByTimeAsync(3000);
+      expect((await box().findByText(BUSY)).getAttribute('role')).toBe('alert');
+      expect(box().queryByText(WAITING)).toBeNull();
+      const after = reads();
+      await vi.advanceTimersByTimeAsync(9000);
+      expect(reads()).toBe(after);
+    });
+  });
+
+  it('does not read again without a connected return', async () => {
+    start({ bankFeedLinks: { emptyListReads: 1000 } });
+    await withFakeTimers(async () => {
+      await open({ mode: 'add', budgetId: B });
+      await screen.findByRole('group', { name: 'Bank feed' });
+      expect(await box().findByText(EMPTY)).toBeTruthy();
+      await vi.advanceTimersByTimeAsync(9000);
+      expect(reads()).toBe(1);
+      expect(box().queryByText(WAITING)).toBeNull();
+    });
+  });
+});
+
 describe('saving an edit with a bank feed change', () => {
   /** An account fed from the bank that holds no transactions, so its kind may change. */
   async function linkedAndEmpty(): Promise<string> {

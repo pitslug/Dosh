@@ -22,6 +22,8 @@ export interface FixtureBankFeedLinksSeed {
   openfeedDown?: boolean;
   /** Sync now's pull finds the connection refused: it stops in this state, the last sync unchanged. */
   syncStops?: FixtureConnectionState;
+  /** The first this many bank accounts reads answer an empty list, as openfeed may just after a connect. */
+  emptyListReads?: number;
 }
 
 // The server's words (BankFeedConnections.cs, BankLinking.cs, BankFeedConnectEndpoints.cs, BankFeedSyncEndpoint.cs).
@@ -131,6 +133,7 @@ export function fixtureBankFeedLinks(deps: BankFeedDeps) {
       lastPullAt: deps.at(-1, 16, 2), currentCents: -64220, availableCents: 935780, limitCents: 1000000, unavailable: false },
   ] : [];
   let readAt = deps.at(0, 9, 14);
+  let emptyReadsLeft = s.emptyListReads ?? 0;
 
   const requireAdmin = () => { if (!deps.isAdmin()) throw new ApiError(403, BANK_FEED_ADMIN_ONLY); };
   const connectionOf = (link: Link) => connections.find((c) => c.id === link.connectionId);
@@ -242,6 +245,7 @@ export function fixtureBankFeedLinks(deps: BankFeedDeps) {
     listBankAccounts(): BankAccountChoice[] {
       requireAdmin();
       if (!deps.connectReady()) return [];
+      if (emptyReadsLeft > 0) { emptyReadsLeft--; return []; }
       readAt = deps.now();
       return connections.filter((c) => c.state === 'working').flatMap((c) => c.banks
         .filter((b) => !links.some((l) => l.bankAccountId === b.id))
