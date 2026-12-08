@@ -357,8 +357,8 @@ describe('the row\'s buttons and alert with the running total hidden', () => {
     const fs = (await import(/* @vite-ignore */ nodeFs)) as { readFileSync(path: string, encoding: string): string };
     const cwd = (globalThis as unknown as { process: { cwd(): string } }).process.cwd();
     const css = fs.readFileSync(`${cwd}/src/styles/tokens-and-layout.css`, 'utf8');
-    expect(css).toContain('.reg table.no-run tr:not(.editing) td:nth-child(8)');
-    expect(css).not.toMatch(/table\.no-run td:nth-child\(8\)/);
+    expect(css).toContain('.reg table.no-run tr:not(.editing) td:nth-child(9)');
+    expect(css).not.toMatch(/table\.no-run td:nth-child\(9\)/);
     const inEditingRow = (el: HTMLElement) => expect(el.closest('tr')?.classList.contains('editing'), el.textContent ?? '').toBe(true);
 
     const { category } = await startAdding();

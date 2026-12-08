@@ -561,6 +561,17 @@ export interface TransactionBase {
    * makes it an ordinary row. The register says so and offers a category; the client works none of it out.
    */
   loneLeg: boolean;
+  /**
+   * A bank row matched with this typed row, still waiting for approval (SPEC 4.19): the register shows the link icon ("Matched with
+   * a bank transaction") and offers Unmatch. Approving it by any path accepts the match.
+   */
+  proposedMatch: boolean;
+  /**
+   * The part the row may play in Merge (SPEC 4.19): `bank` (a bank feed row still waiting, not itself a match), `typed` (typed by
+   * hand, not reconciled, not a starting balance or balancing row) or null. Merge is offered for two ticked rows, one of each, on one
+   * account with one amount; the server judges the rest.
+   */
+  matchRole: 'bank' | 'typed' | null;
   isIncome: boolean;
   isStartingBalance: boolean;
   transferAccountId: Id | null;
@@ -635,6 +646,9 @@ export interface Register { transactions: Transaction[] }
 export interface RegisterQuery { from?: IsoDate; to?: IsoDate; includeReconciled?: boolean }
 
 export interface SplitRequest { categoryId: Id; amountCents: Cents; memo?: string }
+
+/** POST /transactions/merge (SPEC 4.19): the bank row and the typed row it becomes. */
+export interface MergeTransactionsRequest { bankId: Id; typedId: Id }
 
 export interface CreateTransactionRequest {
   accountId: Id;

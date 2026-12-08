@@ -271,7 +271,7 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
           <table className={inert ? 'allacc inert' : 'allacc'} style={columnStyle(columns.widths, false, 'all') as CSSProperties}>
             <thead>
               <tr>
-                <th><input type="checkbox" checked={reg.allPicked} aria-label={reg.allPicked ? 'Clear the selection' : `Select all ${rows.length} shown`} onChange={reg.pickAll} /></th>
+                <th><input type="checkbox" checked={reg.allPicked} aria-label={reg.allPicked ? 'Clear the selection' : `Select all ${rows.length} shown`} onChange={reg.pickAll} /></th><th className="mk"></th>
                 <th>Date{grip('date')}</th><th>Account{grip('account')}</th><th>Payee{grip('payee')}</th><th>{L.category}{grip('category')}</th><th className="hide-s">Note</th>
                 <th className="num">Out{grip('out')}</th><th className="num">In{grip('in')}</th>
                 <th><span className="sr-only">State</span></th>
@@ -291,15 +291,15 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
                   onCategory={reg.unlockOffersCategory ? () => reg.editCategory(t) : undefined}>
                   <TransactionRow layout="all" inert={inert} t={t} current={cur === t.id} picked={picked.has(t.id)} accountName={accountName} accountGroup={accountGroup} categories={categories} nameOf={nameOf}
                     onRow={() => reg.select(t.id)} onRowClick={(field) => reg.rowClick(t, field)} onPick={(shift) => reg.pick(t.id, shift)} onTick={() => actions.toggle(t)}
-                    onCategory={(value, label) => reg.pickCategory(t, value, label)} onEdit={() => reg.edit(t)} onMenu={(e) => reg.rowMenu(t, e)} />
+                    onCategory={(value, label) => reg.pickCategory(t, value, label)} onEdit={() => reg.edit(t)} onMenu={(e) => reg.rowMenu(t, e)} onMatch={(e) => reg.matchMenu(t, e)} />
                 </RowWithUnlock>
               ))}
               {more && (
-                <tr className="more"><td></td><td colSpan={8}><small>{capped
+                <tr className="more"><td colSpan={2}></td><td colSpan={8}><small>{capped
                   ? `Showing the first ${MAX_ROWS.toLocaleString('en-AU')}. Filter to see older ones.`
                   : `Showing ${rows.length.toLocaleString('en-AU')} of ${total.toLocaleString('en-AU')}. More appear as you scroll.`}</small></td></tr>
               )}
-              {head && !rows.length && <tr className="more"><td></td><td colSpan={8}><small>Nothing matches these filters.</small></td></tr>}
+              {head && !rows.length && <tr className="more"><td colSpan={2}></td><td colSpan={8}><small>Nothing matches these filters.</small></td></tr>}
             </tbody>
           </table>
           {list.isPending && <p className="pane pad" aria-busy="true">Loading transactions</p>}
@@ -307,7 +307,7 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
         <KeysLegend editing={adding || editing !== null} layout="all" />
       </section>
       {menu && (
-        <RowMenu list={menu.list} label={menu.list[0] ? actions.about(menu.list[0]) : ''} x={menu.x} y={menu.y} changeCategory
+        <RowMenu list={menu.list} label={menu.list[0] ? actions.about(menu.list[0]) : ''} x={menu.x} y={menu.y} only={menu.only} changeCategory
           onAction={(go) => reg.menuAction(go, changeCategory)} onRefused={(why) => actions.toast(why)} onClose={reg.closeMenu} />
       )}
     </div>

@@ -9,7 +9,7 @@ import { registerViewKey } from '../../budgets/paths';
  * Under `table-layout: fixed` (above phone width) the header decides the columns, and a row whose cells and colspans
  * add up to more than the header's adds a column that takes width from the others. jsdom applies no stylesheet, so
  * the view settings' hiding rules are applied here as the CSS states them: with notes hidden the fifth cell of every
- * row and of the header is not drawn (`.reg table.no-note td:nth-child(5)`); with the running total hidden its column
+ * row and of the header is not drawn (`.reg table.no-note td:nth-child(6)`); with the running total hidden its column
  * stays, with no width, so it still counts.
  */
 const server = vi.hoisted(() => ({ api: null as unknown as Api }));
@@ -39,16 +39,23 @@ afterEach(() => { cleanup(); localStorage.clear(); });
 
 const type = (el: HTMLElement, value: string) => fireEvent.change(el, { target: { value } });
 
-/** Columns a row takes as drawn: its cells' colspans, leaving out the fifth cell when notes are hidden. */
+/** Columns a row takes as drawn: its cells' colspans, leaving out the sixth cell when notes are hidden. */
 const columnsOf = (row: HTMLTableRowElement, showNote: boolean) =>
-  [...row.cells].reduce((n, cell, i) => n + (!showNote && i === 4 ? 0 : cell.colSpan), 0);
+  [...row.cells].reduce((n, cell, i) => n + (!showNote && i === 5 ? 0 : cell.colSpan), 0);
 
 function expectEveryRowFits(showNote: boolean) {
   const header = document.querySelector('.reg thead tr') as HTMLTableRowElement;
   const width = columnsOf(header, showNote);
+  // The link icon's column (SPEC 4.19): right after the tick box's, unlabelled, with no handle.
+  expect(header.cells[1]?.className).toBe('mk');
+  expect(header.cells[1]?.textContent).toBe('');
   const rows = [...document.querySelectorAll<HTMLTableRowElement>('.reg tbody tr')];
   expect(rows.length).toBeGreaterThan(0);
-  for (const row of rows) expect(columnsOf(row, showNote), `${row.className}: ${row.textContent}`).toBe(width);
+  for (const row of rows) {
+    expect(columnsOf(row, showNote), `${row.className}: ${row.textContent}`).toBe(width);
+    // Every row has a cell of its own under the icon's column, or its first cell spans it (a row with a Note cell keeps it the sixth).
+    expect((row.cells[0]?.colSpan ?? 0) >= 2 || row.cells[1]?.className === 'mk', `${row.className}: ${row.textContent}`).toBe(true);
+  }
 }
 
 describe('a money cell in the register', () => {
@@ -73,10 +80,10 @@ describe('every register row has as many columns as the header', () => {
       // A split's lines carry their category in full in the Category column (owner, 2 December 2026); the Payee cell is empty.
       await waitFor(() => expect(document.querySelector('td[title="Living: Household"]')).toBeTruthy());
       const lines = [...document.querySelectorAll<HTMLTableRowElement>('.reg tbody tr.split')];
-      expect(lines.map((l) => l.cells[3]?.textContent)).toEqual(['Living: Groceries', 'Living: Household']);
+      expect(lines.map((l) => l.cells[4]?.textContent)).toEqual(['Living: Groceries', 'Living: Household']);
       for (const l of lines) {
-        expect(l.cells[2]?.textContent).toBe('');
-        expect(l.cells[3]?.title).toBe(l.cells[3]?.textContent);
+        expect(l.cells[3]?.textContent).toBe('');
+        expect(l.cells[4]?.title).toBe(l.cells[4]?.textContent);
       }
     });
 
@@ -87,9 +94,9 @@ describe('every register row has as many columns as the header', () => {
       await waitFor(() => expect(screen.getAllByRole('combobox', { name: /^Category, line \d+$/ })).toHaveLength(2));
       expectEveryRowFits(view.showNote);
       const column = (name: string) => (screen.getByRole(name.startsWith('Category') ? 'combobox' : 'textbox', { name }).closest('td') as HTMLTableCellElement).cellIndex;
-      expect(['Category, line 1', 'Note, line 1', 'Amount out, line 1', 'Amount in, line 2'].map(column)).toEqual([3, 4, 5, 6]);
-      expect((screen.getByRole('combobox', { name: /^Category, Harvest Lane Grocer/ }).closest('td') as HTMLTableCellElement).cellIndex).toBe(3);
-      expect((screen.getByRole('button', { name: 'Add line' }).closest('td') as HTMLTableCellElement).cellIndex).toBe(3);
+      expect(['Category, line 1', 'Note, line 1', 'Amount out, line 1', 'Amount in, line 2'].map(column)).toEqual([4, 5, 6, 7]);
+      expect((screen.getByRole('combobox', { name: /^Category, Harvest Lane Grocer/ }).closest('td') as HTMLTableCellElement).cellIndex).toBe(4);
+      expect((screen.getByRole('button', { name: 'Add line' }).closest('td') as HTMLTableCellElement).cellIndex).toBe(4);
     });
 
     it(`${name}: the add row, a new split's lines and its closing row`, async () => {
@@ -121,7 +128,7 @@ describe('every All accounts row has as many columns as the header', () => {
     openAll();
     await rowOf(/^Select Bayside Aquatic Centre/);
     const header = document.querySelector('.reg table.allacc thead tr') as HTMLTableRowElement;
-    expect(header.cells).toHaveLength(9);
+    expect(header.cells).toHaveLength(10);
     expectEveryRowFits(true);
     const start = await rowOf(/^Select Starting balance/);
     act(() => { fireEvent.click(start.cells[3] as HTMLElement); fireEvent.click(start.cells[3] as HTMLElement); });
@@ -138,11 +145,11 @@ describe('every All accounts row has as many columns as the header', () => {
     openAll();
     fireEvent.click(await screen.findByRole('button', { name: 'Add transaction' }));
     const category = await screen.findByRole('combobox', { name: /^Category, new transaction/ });
-    expect((screen.getByRole('combobox', { name: /^Account, new transaction/ }).closest('td') as HTMLTableCellElement).cellIndex).toBe(2);
+    expect((screen.getByRole('combobox', { name: /^Account, new transaction/ }).closest('td') as HTMLTableCellElement).cellIndex).toBe(3);
     expectEveryRowFits(true);
     type(category, 'Split');
     await waitFor(() => expect(screen.getAllByRole('combobox', { name: /^Category, line \d+$/ })).toHaveLength(2));
     expectEveryRowFits(true);
-    expect((screen.getByRole('combobox', { name: 'Category, line 1' }).closest('td') as HTMLTableCellElement).cellIndex).toBe(4);
+    expect((screen.getByRole('combobox', { name: 'Category, line 1' }).closest('td') as HTMLTableCellElement).cellIndex).toBe(5);
   });
 });

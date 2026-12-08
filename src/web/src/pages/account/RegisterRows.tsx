@@ -6,7 +6,7 @@ import { isMac, modKeyName } from '../../register/undo';
 import { formatMoney } from '../../money';
 import { numericDate } from '../../dates';
 import { categoryText, fieldAtColumn, lineFieldAtColumn, payeeText, type CategoryNameOf, type EntryFocus } from '../../register/logic';
-import { PadlockIcon } from '../../ui/icons';
+import { LinkIcon, PadlockIcon } from '../../ui/icons';
 import type { CategoryOption } from './categoryOptions';
 
 /** A money cell. A figure wider than its column is cut short with an ellipsis, so the whole figure is its title. */
@@ -44,12 +44,14 @@ const approvalHint = (t: TransactionBase) =>
  * double click is those two clicks. On All accounts (`layout` 'all') an Account cell follows Date and there is no running total,
  * so the row keeps the header's nine columns.
  */
-export function TransactionRow({ t, current, picked, accountName, accountGroup, categories, nameOf, onRow, onRowClick, onPick, onTick, onCategory, onEdit, onMenu, layout = 'account', inert = false }: {
+export function TransactionRow({ t, current, picked, accountName, accountGroup, categories, nameOf, onRow, onRowClick, onPick, onTick, onCategory, onEdit, onMenu, onMatch, layout = 'account', inert = false }: {
   t: TransactionBase & { runningBalanceCents?: number; accountName?: string }; layout?: RegisterLayout;
   /** Borrowed from the last read while a new one loads: its tick, box and category pick do nothing (`aria-disabled`). */
   inert?: boolean; current: boolean; picked: boolean; accountName: (id: string) => string | undefined; accountGroup: (id: string) => Account['group'] | undefined;
   categories: CategoryOption[]; nameOf: CategoryNameOf; onRow: () => void; onRowClick: (field: EntryFocus | null) => void; onPick: (shift: boolean) => void; onTick: () => void; onCategory: (value: string, label: string) => void;
   onEdit: () => void; onMenu: (e: MouseEvent) => void;
+  /** The link icon of a proposed match (SPEC 4.19) was pressed: offer Unmatch beneath it. */
+  onMatch: (e: MouseEvent<HTMLButtonElement>) => void;
 }) {
   const payee = payeeText(t, accountName, accountGroup);
   const state = STATE_TEXT[t.state];
@@ -74,6 +76,13 @@ export function TransactionRow({ t, current, picked, accountName, accountGroup, 
           <input type="checkbox" checked={picked} aria-label={`Select ${payee}, ${formatMoney(t.amountCents)}`}
             aria-disabled={inert || undefined} onFocus={() => { if (!inert) onRow(); }}
             onClick={(e: MouseEvent<HTMLInputElement>) => { e.stopPropagation(); if (inert) { e.preventDefault(); return; } onRow(); onPick(e.shiftKey); }} onChange={() => undefined} />
+        </td>
+        <td className="mk">
+          {/* A proposed match (SPEC 4.19; mockups/register.html): a link icon in its own column; a click offers Unmatch. */}
+          {t.proposedMatch && (
+            <button type="button" className="matched" aria-label="Matched with a bank transaction" title="Matched with a bank transaction"
+              aria-disabled={inert || undefined} onClick={(e) => { e.stopPropagation(); onRow(); if (!inert) onMatch(e); }}><LinkIcon /></button>
+          )}
         </td>
         <td>{numericDate(t.date)}</td>
         {all && <td title={titled(account)}>{account}</td>}
@@ -111,7 +120,7 @@ export function TransactionRow({ t, current, picked, accountName, accountGroup, 
         const name = (s.categoryId ? nameOf(s.categoryId) : undefined) ?? s.categoryName ?? 'No category';
         return (
         <tr key={s.id} className="split" onClick={(e) => onRowClick(clickedLineField(e, i, layout))} onContextMenu={onMenu}>
-          <td></td><td></td><td></td>{all && <td></td>}<td title={name}>{name}</td><td className="hide-s" title={titled(s.memo)}>{s.memo}</td>
+          <td></td><td className="mk"></td><td></td><td></td>{all && <td></td>}<td title={name}>{name}</td><td className="hide-s" title={titled(s.memo)}>{s.memo}</td>
           {outCell(s.amountCents)}
           {inCell(s.amountCents)}
           {!all && <td className="hide-s"></td>}<td></td>
@@ -136,7 +145,7 @@ export function UnlockRow({ onUnlock, onKeep, onCategory, showNote }: { onUnlock
   const once = (go: () => void) => (e: MouseEvent) => { if (e.detail > 1) return; go(); };
   return (
     <tr className="unlock">
-      <td></td>
+      <td colSpan={2}></td>
       <td colSpan={showNote ? 8 : 7}>
         <span role="alert">{onCategory
           ? 'This transaction is reconciled with the bank. Its category can change and it stays reconciled. To change anything else, unlock it: it goes back to cleared, and the account will need reconciling again.'

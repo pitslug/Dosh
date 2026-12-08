@@ -106,6 +106,8 @@ public class IsolationSweepTests
         ["POST /transactions"] = new(Shape.Neither, Why: "Creates in the current budget; every id in the body is checked in CrossBudgetBodyTests."),
         ["PATCH /transactions/{id:guid}"] = new(Shape.IdInPath, "/transactions/{id}", w => w.Transaction, new { memo = "changed" }),
         ["DELETE /transactions/{id:guid}"] = new(Shape.IdInPath, "/transactions/{id}", w => w.Transaction),
+        ["POST /transactions/merge"] = new(Shape.Neither, Why: "Loads both ids through the budget filter; bankId and typedId are checked in CrossBudgetBodyTests."),
+        ["POST /transactions/{id:guid}/unmatch"] = new(Shape.IdInPath, "/transactions/{id}/unmatch", w => w.Transaction),
         ["POST /transactions/bulk"] = new(Shape.Neither, Why: "Acts only on rows found in the current budget; ids and categoryId are checked in CrossBudgetBodyTests."),
         ["POST /transactions/{id:guid}/allocation-moves"] = new(Shape.IdInPath, "/transactions/{id}/allocation-moves", w => w.Transaction, new { memo = "changed" }),
         ["POST /transactions/bulk/allocation-moves"] = new(Shape.Neither, Why: "The bulk write's own code, saving nothing; ids and categoryId are checked in CrossBudgetBodyTests."),

@@ -18,8 +18,8 @@ describe('the register\'s resizable columns', () => {
     const all = columnStyle({ account: 200, payee: 300, run: 500 }, false, 'all');
     expect(all['--col-account']).toBe('200px');
     expect(all['--col-run']).toBeUndefined();
-    // Check box 40, state 132, Note's floor 80, Date 100, Account 200, Payee 300, Category's floor 80, Out and In 104 each.
-    expect(all['--reg-min']).toBe(`${40 + 132 + 80 + 100 + 200 + 300 + 80 + 104 + 104}px`);
+    // Check box 40, link icon 28, state 132, Note's floor 80, Date 100, Account 200, Payee 300, Category's floor 80, Out and In 104 each.
+    expect(all['--reg-min']).toBe(`${40 + 28 + 132 + 80 + 100 + 200 + 300 + 80 + 104 + 104}px`);
   });
   it('never go below what the edit row needs: the date box, and about 80 px for the rest', () => {
     expect(floor('date')).toBe(96);
@@ -45,14 +45,14 @@ describe('the register\'s resizable columns', () => {
     expect(columnStyle({})).toEqual({});
   });
   it('make the table at least wide enough that Note keeps its 80 px, so it scrolls sideways rather than crushing Note', () => {
-    // Box 40 + Note 80 + state 40 + Date 150 + Payee 300 + Category (unset, its floor) 80 + Out 112 + In 112 + Running total 120.
-    expect(columnStyle({ date: 150, payee: 300 })['--reg-min']).toBe('1034px');
+    // Box 40 + link icon 28 + Note 80 + state 40 + Date 150 + Payee 300 + Category (unset, its floor) 80 + Out 112 + In 112 + Running total 120.
+    expect(columnStyle({ date: 150, payee: 300 })['--reg-min']).toBe('1062px');
     // Payee left as it was is 22% of the table: the rest is 78% of it.
     expect(columnStyle({ category: 102 })['--reg-min']).toBe('960px');
-    expect(columnStyle({ category: 400, out: 300 })['--reg-min']).toBe(`${Math.ceil((40 + 80 + 40 + 100 + 400 + 300 + 112 + 120) / 0.78)}px`);
+    expect(columnStyle({ category: 400, out: 300 })['--reg-min']).toBe(`${Math.ceil((40 + 28 + 80 + 40 + 100 + 400 + 300 + 112 + 120) / 0.78)}px`);
     // With the running total hidden it takes nothing and the state column takes 152 px.
-    expect(columnStyle({ payee: 300, run: 80 }, false)['--reg-min']).toBe(`${40 + 80 + 152 + 100 + 300 + 80 + 112 + 112}px`);
-    expect(columnStyle({ payee: 600, category: 300 }, false)['--reg-min']).toBe(`${40 + 80 + 152 + 100 + 600 + 300 + 112 + 112}px`);
+    expect(columnStyle({ payee: 300, run: 80 }, false)['--reg-min']).toBe(`${40 + 28 + 80 + 152 + 100 + 300 + 80 + 112 + 112}px`);
+    expect(columnStyle({ payee: 600, category: 300 }, false)['--reg-min']).toBe(`${40 + 28 + 80 + 152 + 100 + 600 + 300 + 112 + 112}px`);
   });
   it('leave a column out once it is set back to its usual fixed width, so nothing differs from the defaults', () => {
     expect(withWidth({}, 'date', 140)).toEqual({ date: 140 });

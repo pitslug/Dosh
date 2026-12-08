@@ -2,7 +2,7 @@ import { api, errorText } from '../../api';
 import type { Account, AllocationMoves, Id, RuleMade } from '../../api/types';
 import type { BulkAction, BulkFilter, BulkResult, BulkTarget, TransactionBase } from '../../api/types';
 import { MOVE_ALLOCATIONS_TEXT, PAYEE_RULE_TEXT, UNDO_TEXT } from '../../labels';
-import { tickCheck } from '../../register/logic';
+import { mergePair, tickCheck } from '../../register/logic';
 import { aboutTransaction, registerUndoPage, type UndoPage } from '../../register/undo';
 import { useInvalidateMoney } from '../../queries';
 import { useUndoHistory, type StepOf } from '../../shell/UndoProvider';
@@ -151,6 +151,18 @@ export function useRegisterActions(
       void run(() => b.updateTransaction(t.id, { ...categoryBody(value), ...(moveAllocations !== undefined && { moveAllocations }) }),
         (r) => withWords(`${t.payeeName ?? 'It'} is now ${label}`, ...appliedWords(r.allocationMoves, MOVE_ALLOCATIONS_TEXT.movedOne)), undefined,
         stepNamed(() => (value === UNALLOCATED_OPTION ? UNDO_TEXT.markedIncome : UNDO_TEXT.gaveCategory)(about(t))));
+    },
+    /** Merge (SPEC 4.19): the typed row becomes the bank row's match. A refusal shows the server's words. */
+    merge(list: TransactionBase[]) {
+      const pair = mergePair(list);
+      const typed = list.find((t) => t.id === pair.typedId);
+      return run(() => b.mergeTransactions(pair), () => 'Merged. Approve it when it looks right.', undefined,
+        stepNamed(() => UNDO_TEXT.merged(typed ? about(typed) : UNDO_TEXT.aTransaction)));
+    },
+    /** Unmatch (SPEC 4.19): the typed row as it was, the bank row back on its own. A refusal shows the server's words. */
+    unmatch(t: TransactionBase) {
+      return run(() => b.unmatchTransaction(t.id), () => 'Unmatched. The bank transaction is back on its own.', undefined,
+        stepNamed(() => UNDO_TEXT.unmatched(about(t))));
     },
     run,
     /** Reads the budget's money again (balances, registers, the budget), as every write's refresh does. */

@@ -580,6 +580,57 @@ namespace Budgeting.Api.Data.Migrations
                     b.ToTable("BankLinks", (string)null);
                 });
 
+            modelBuilder.Entity("Budgeting.Api.BankFeed.BankMatch", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<long>("BankAmountCents")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateOnly>("BankDate")
+                        .HasColumnType("date");
+
+                    b.Property<string>("BankMemo")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)");
+
+                    b.Property<string>("BankPayeeName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<Guid>("BudgetId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("DateMoved")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid>("TransactionId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateOnly>("TypedDate")
+                        .HasColumnType("date");
+
+                    b.Property<bool>("TypedNeedsApproval")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("TypedState")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BudgetId");
+
+                    b.HasIndex("TransactionId")
+                        .IsUnique();
+
+                    b.ToTable("BankMatches", (string)null);
+                });
+
             modelBuilder.Entity("Budgeting.Api.Budget.AllocationChange", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1419,6 +1470,21 @@ namespace Budgeting.Api.Data.Migrations
                         .WithMany()
                         .HasForeignKey("ConnectionId")
                         .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Budgeting.Api.BankFeed.BankMatch", b =>
+                {
+                    b.HasOne("Budgeting.Api.Budgets.Budget", null)
+                        .WithMany()
+                        .HasForeignKey("BudgetId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Budgeting.Api.Transactions.Transaction", null)
+                        .WithMany()
+                        .HasForeignKey("TransactionId")
+                        .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
 

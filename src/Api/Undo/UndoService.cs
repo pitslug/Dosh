@@ -1,4 +1,5 @@
 using Budgeting.Api.Accounts;
+using Budgeting.Api.BankFeed;
 using Budgeting.Api.Budget;
 using Budgeting.Api.Categories;
 using Budgeting.Api.Data;
@@ -86,6 +87,8 @@ public sealed class UndoService(AppDbContext db, UndoJournal journal, BudgetServ
         var reconciliations = (await db.Set<Reconciliation>().Where(r => reconciliationIds.Contains(r.Id)).ToListAsync()).ToDictionary(r => r.Id);
         var ruleIds = rows.PayeeRules.Select(r => r.Id).ToList();
         var payeeRules = (await db.Set<PayeeRule>().Where(r => ruleIds.Contains(r.Id)).ToListAsync()).ToDictionary(r => r.Id);
+        var matchIds = rows.BankMatches.Select(m => m.Id).ToList();
+        var bankMatches = (await db.Set<BankMatch>().Where(m => matchIds.Contains(m.Id)).ToListAsync()).ToDictionary(m => m.Id);
 
         // 4. A step holding a reconciliation runs only while its account has no later one, and raises the account's token.
         await HoldReconciledAccountsAsync(rows, undo);
@@ -120,6 +123,12 @@ public sealed class UndoService(AppDbContext db, UndoJournal journal, BudgetServ
             if (expected != (stored is null ? null : PayeeRuleImage.From(stored))) throw Stale(undo);
         }
         await RequirePayeeRulesCanBeWrittenAsync(rows, payeeRules, undo);
+        foreach (var e in rows.BankMatches)
+        {
+            var expected = undo ? e.After : e.Before;
+            bankMatches.TryGetValue(e.Id, out var stored);
+            if (expected != (stored is null ? null : BankMatchImage.From(stored))) throw Stale(undo);
+        }
 
         // The allocations the write moved with its rows, if any: each as the step expects it, in a leaf that still exists.
         var allocations = await PresentAllocationsAsync(rows, undo);
@@ -176,6 +185,16 @@ public sealed class UndoService(AppDbContext db, UndoJournal journal, BudgetServ
             if (image is null && stored is not null) db.Remove(stored);
             else if (image is not null && stored is null) db.Add(image.ToRule());
             else if (image is not null && stored is not null) image.WriteFieldsTo(stored);
+        }
+
+        // A match is put back or removed with the rows it belongs to (docs/SPEC.md 4.19); a match whose row the step removes
+        // goes before it, a match whose row it adds back is added after it (the save orders them by their key).
+        foreach (var e in rows.BankMatches)
+        {
+            var image = undo ? e.Before : e.After;
+            bankMatches.TryGetValue(e.Id, out var stored);
+            if (image is null && stored is not null) db.Remove(stored);
+            else if (image is not null && stored is null) db.Add(image.ToMatch());
         }
 
         await WriteAllocationsAsync(allocations, rows, undo);

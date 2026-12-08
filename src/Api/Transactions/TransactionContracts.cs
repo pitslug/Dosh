@@ -185,6 +185,15 @@ public sealed record TransactionView(
     /// automatically"), null when it made none and always in lists. The client words its toast only from this.
     /// </summary>
     public RuleMadeView? RuleMade { get; init; }
+
+    /// <summary>
+    /// A bank row matched with this typed row, still waiting for approval (docs/SPEC.md 4.19): the register shows the link icon and
+    /// offers Unmatch. Approving it by any path accepts the match.
+    /// </summary>
+    public bool ProposedMatch { get; init; }
+
+    /// <summary>The part the row may play in Merge (docs/SPEC.md 4.19): <c>bank</c>, <c>typed</c> or null. The client works nothing out.</summary>
+    public string? MatchRole { get; init; }
 }
 
 /// <summary>
@@ -246,11 +255,18 @@ public sealed record AllAccountsRow(
     /// <summary>As on <see cref="TransactionView"/>.</summary>
     public bool LoneLeg { get; init; }
 
+    /// <summary>As on <see cref="TransactionView"/>.</summary>
+    public bool ProposedMatch { get; init; }
+
+    /// <summary>As on <see cref="TransactionView"/>.</summary>
+    public string? MatchRole { get; init; }
+
     public static AllAccountsRow From(TransactionView v, string accountName) => new(
         v.Id, v.BudgetId, v.AccountId, accountName, v.Date, v.AmountCents, v.PayeeId, v.PayeeName, v.CategoryId, v.CategoryName, v.Memo, v.State,
         v.NeedsApproval, v.NeedsAttention, v.NeedsCategory, v.IsIncome, v.IsStartingBalance, v.TransferAccountId, v.TransferCategory, v.Splits)
     {
         CountsToCategorise = v.CountsToCategorise, CountsForAttention = v.CountsForAttention, TickGivesCategory = v.TickGivesCategory, LoneLeg = v.LoneLeg,
+        ProposedMatch = v.ProposedMatch, MatchRole = v.MatchRole,
     };
 }
 

@@ -3,7 +3,7 @@
 // budget-data endpoints (under /api/budgets/{budgetId}, SPEC 4.10) are on the
 // `BudgetApi` that `forBudget(id)` returns.
 import type {
-  Account, AllAccountsList, AllAccountsQuery, AllocationMoves, AppVersion, AuthConfig, Budget, BudgetMonth, BulkRequest, BulkResult, CategoryGroup, CategoryGroupRequest, CategoryGroupSummary,
+  Account, AllAccountsList, AllAccountsQuery, AllocationMoves, AppVersion, AuthConfig, Budget, BudgetMonth, BulkRequest, BulkResult, MergeTransactionsRequest, CategoryGroup, CategoryGroupRequest, CategoryGroupSummary,
   CategorySummary, CategoryTransaction, CreateAccountRequest, CreateCategoryRequest, CreateTransactionRequest,
   CreateUserRequest, DeleteResult, FundUnderfundedResult, FundUntilPayResult, HideResult, MoveRequest, UndoResult, Id, IngestRequest, IngestResult, IsoMonth, LoginRequest, Me, Mode, NeedRequest,
   Payee, PayeeDetail, DeleteUnusedPayeesResult, UpdatePayeeRequest, PayeeRuleKind, PayeeRuleAnswer, UpdatePayeeRuleRequest, ProviderTest, ReconcileRequest, SchedulePreview, SchedulePreviewRequest, SignInSettings, SignInSettingsUpdate, ReconcileResult, Register, RegisterQuery, Runway, Scale, ScheduledItem, ScheduledItemRequest,
@@ -148,6 +148,13 @@ export interface BudgetApi {
   updateTransaction(id: Id, body: UpdateTransactionRequest): Promise<Transaction>;
   deleteTransaction(id: Id): Promise<DeleteResult>;
   bulkTransactions(body: BulkRequest): Promise<BulkResult>;
+  /**
+   * Merge (SPEC 4.19): the typed row becomes the match of the bank row, which goes; answers the typed row with its undo step.
+   * A pair that does not qualify is a 400 `merge_not_possible` naming the first rule broken.
+   */
+  mergeTransactions(body: MergeTransactionsRequest): Promise<Transaction>;
+  /** Unmatch (SPEC 4.19): the typed row as it was, the bank row back on its own; anything but a proposed match is a 409 `unmatch_not_possible`. */
+  unmatchTransaction(id: Id): Promise<Transaction>;
   /** What a PATCH would move of past months' allocations (SPEC 4.4): the write's own code, nothing saved; its refusals too. */
   previewTransactionMoves(id: Id, body: EditTransactionRequest): Promise<AllocationMoves>;
   /** What a bulk setCategory would move of past months' allocations (SPEC 4.4), nothing saved; its refusals too. */

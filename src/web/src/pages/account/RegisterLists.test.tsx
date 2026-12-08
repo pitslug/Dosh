@@ -285,16 +285,16 @@ describe('the register', () => {
   it('shows categories in full in the Category column, a split\'s lines too', async () => {
     open();
     const fuel = await rowOf(/^Select Coastline Fuel/);
-    expect(fuel.cells[3]?.textContent).toBe('Living: Fuel');
-    expect(fuel.cells[3]?.title).toBe('Living: Fuel');
+    expect(fuel.cells[4]?.textContent).toBe('Living: Fuel');
+    expect(fuel.cells[4]?.title).toBe('Living: Fuel');
     const pay = await rowOf(/^Select Pay, Alex/);
-    expect(pay.cells[3]?.textContent).toBe('Unallocated');
+    expect(pay.cells[4]?.textContent).toBe('Unallocated');
     const split = await rowOf(/^Select Harvest Lane Grocer, −\$257\.40/);
-    expect(split.cells[3]?.textContent).toBe('Split');
+    expect(split.cells[4]?.textContent).toBe('Split');
     // A line's category is in the Category column, its Payee cell empty (owner, 2 December 2026).
     const line = split.nextElementSibling as HTMLTableRowElement;
-    expect(line.cells[3]?.textContent).toBe('Living: Groceries');
-    expect(line.cells[2]?.textContent).toBe('');
+    expect(line.cells[4]?.textContent).toBe('Living: Groceries');
+    expect(line.cells[3]?.textContent).toBe('');
   });
 
   it('the quick category pick and the bulk bar name categories in full', async () => {

@@ -33,7 +33,7 @@ export function SplitLines({ lines, sections, left, invalidLine, problemId, onLi
         const invalid = invalidLine === i;
         return (
           <tr key={l.key} className="editing split cur" onKeyDown={onKeyDown}>
-            <td></td><td></td><td></td>{all && <td></td>}
+            <td></td><td className="mk"></td><td></td><td></td>{all && <td></td>}
             <td>
               <EntryCombo placeholder="Category" aria-label={`Category, line ${n}`} data-line={l.key} listLabel="Categories" minWidth={300}
                 value={l.category} onType={(v) => onLine(i, 'category', v)} onChoose={(v) => onChooseLine(i, v)} onTake={onTakeLine && ((v) => onTakeLine(i, v))} sections={sections}
@@ -47,7 +47,7 @@ export function SplitLines({ lines, sections, left, invalidLine, problemId, onLi
         );
       })}
       <tr className="editing split cur" onKeyDown={onKeyDown}>
-        <td></td><td></td><td></td>{all && <td></td>}
+        <td></td><td className="mk"></td><td></td><td></td>{all && <td></td>}
         <td>
           <button type="button" className="btn ghost" data-add-line onClick={onAdd}>Add line</button>
         </td>

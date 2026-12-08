@@ -1,8 +1,8 @@
 import type { TransactionBase } from '../../api/types';
-import { splitOff, takesCategory } from '../../register/logic';
+import { mergeable, splitOff, takesCategory } from '../../register/logic';
 import { ContextMenu, type MenuEntry } from '../../ui/ContextMenu';
 
-export type MenuAction = 'edit' | 'category' | 'split' | 'approve' | 'clear' | 'unclear' | 'duplicate' | 'delete';
+export type MenuAction = 'edit' | 'category' | 'split' | 'approve' | 'clear' | 'unclear' | 'duplicate' | 'merge' | 'unmatch' | 'delete';
 type MenuItem = MenuEntry<MenuAction>;
 
 const LOCKED = 'Reconciled. Unlock it first.';
@@ -26,6 +26,9 @@ function menuItems(list: TransactionBase[], changeCategory: boolean): MenuItem[]
   if (toClear) items.push({ go: 'clear', label: 'Mark cleared', key: 'C', off: '' });
   if (toUnclear || !toClear) items.push({ go: 'unclear', label: 'Mark not cleared', key: toClear ? '' : 'C', off: toUnclear ? '' : LOCKED });
   items.push({ go: 'duplicate', label: 'Duplicate', key: 'D', off: one ? '' : 'Duplicate one transaction at a time' });
+  // Matching with the bank (SPEC 4.19): Merge for two ticked rows that qualify, Unmatch on a proposed match.
+  if (mergeable(list)) items.push({ go: 'merge', label: 'Merge', key: '', off: '' });
+  if (one && list[0]?.proposedMatch) items.push({ go: 'unmatch', label: 'Unmatch', key: '', off: '' });
   items.push({ go: 'delete', label: 'Delete', key: 'Delete', off: open.length ? '' : LOCKED, separatorBefore: true });
   return items;
 }
@@ -34,15 +37,17 @@ function menuItems(list: TransactionBase[], changeCategory: boolean): MenuItem[]
  * The register's row menu (owner, 1 December 2026; `ContextMenu`): at the pointer (or under the current row's date), for
  * the ticked rows or the one row. Delete sits under a separator.
  */
-export function RowMenu({ list, label, x, y, onAction, onRefused, onClose, changeCategory = false }: {
+export function RowMenu({ list, label, x, y, onAction, onRefused, onClose, changeCategory = false, only }: {
   list: TransactionBase[]; label: string; x: number; y: number;
   /** Offer Change category (G): All accounts. */
   changeCategory?: boolean;
+  /** The link icon's own menu (SPEC 4.19): Unmatch alone. */
+  only?: 'unmatch';
   onAction: (go: MenuAction) => void; onRefused: (why: string) => void; onClose: (refocus: boolean) => void;
 }) {
   const many = list.length > 1;
   return (
-    <ContextMenu items={menuItems(list, changeCategory)} x={x} y={y} onAction={onAction} onRefused={onRefused} onClose={onClose}
+    <ContextMenu items={only ? [{ go: 'unmatch', label: 'Unmatch', key: '', off: '' }] : menuItems(list, changeCategory)} x={x} y={y} onAction={onAction} onRefused={onRefused} onClose={onClose}
       label={many ? `Actions for ${list.length} selected transactions` : `Actions for ${label}`}
       head={many ? <div className="ctxhead" role="presentation">{list.length} selected</div> : undefined} />
   );

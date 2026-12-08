@@ -14,7 +14,8 @@ public sealed record IngestRow(string? ImportId, DateOnly? Date, long? AmountCen
 
 public sealed record IngestBatch(string? Source, List<IngestRow>? Transactions);
 
-public enum IngestStatus { Created, Duplicate, PreviouslyDeleted }
+/// <summary>What became of one arriving row. <see cref="Matched"/>: a bank feed row matched with a typed one (docs/SPEC.md 4.19); nothing was added.</summary>
+public enum IngestStatus { Created, Duplicate, PreviouslyDeleted, Matched }
 
 public sealed record IngestRowResult(string ImportId, IngestStatus Status, Guid? TransactionId);
 
@@ -46,6 +47,26 @@ public sealed class FedLookups(Guid accountId, HashSet<string> stored, HashSet<s
 
     /// <summary>The payee the winning rule (<see cref="PayeeRules.Match"/>) gives each name a rule matches, by normalised name.</summary>
     public IReadOnlyDictionary<string, Payee> RuledPayees { get; } = ruledPayees ?? new Dictionary<string, Payee>();
+
+    /// <summary>
+    /// The typed rows a bank row may be matched with (docs/SPEC.md 4.19), read with the rest, or null when the caller matches
+    /// nothing (Unmatch adding its bank row back).
+    /// </summary>
+    public FedCandidates? Typed { get; init; }
+}
+
+/// <summary>
+/// The typed rows on the account stored before the pull that a bank row of it could match (docs/SPEC.md 4.19), tracked, with
+/// what judging and changing them needs: their split lines, every top-level row sharing a transfer leg's pair id, and the
+/// pairs <see cref="BankMatching.Pair"/> makes of them and the pull's new bank rows, judged once over all of them so the order
+/// rows arrive in decides nothing. A typed row is in at most one pair.
+/// </summary>
+public sealed class FedCandidates(Dictionary<string, Transaction> pairs, ILookup<Guid, Transaction> lines, ILookup<Guid, Transaction> sharing)
+{
+    /// <summary>The typed row each bank row of the pull takes, by import id (<see cref="BankMatching.Pair"/>), worked out before the first row.</summary>
+    public Dictionary<string, Transaction> Pairs { get; } = pairs;
+    public ILookup<Guid, Transaction> Lines { get; } = lines;
+    public ILookup<Guid, Transaction> Sharing { get; } = sharing;
 }
 
 public sealed class IngestFeature : IFeature
@@ -182,11 +203,13 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
     /// <paramref name="payeeNames"/> that exist (<see cref="PayeeDirectory.PreloadAsync"/>), the budget's payee rules with their
     /// payees, judged once per name (<see cref="PayeeRules.Match"/>; docs/SPEC.md 4.12, "Payee rules"), the last categories of
     /// all those payees (tracked, read before the line-item check, as a leaf hold needs) and which of those hold line items.
-    /// Six queries at most, however many rows or rules.
+    /// With <paramref name="matchTyped"/>, also the typed rows the rows could be matched with (docs/SPEC.md 4.19,
+    /// <see cref="FedCandidates"/>): those on the account in the window of any row's date with any row's amount, their split
+    /// lines and other legs, and the accounts they name. Nine queries at most, however many rows, rules or candidates.
     /// </summary>
-    internal async Task<FedLookups> LoadFedLookupsAsync(Guid accountId, IEnumerable<string> payeeNames, CancellationToken ct)
+    internal async Task<FedLookups> LoadFedLookupsAsync(Guid accountId, IReadOnlyCollection<FeedRow> rows, CancellationToken ct, bool matchTyped = true)
     {
-        var names = payeeNames.ToList();
+        var names = rows.Select(r => r.PayeeName).ToList();
         var stored = await db.Set<Transaction>()
             .Where(t => t.AccountId == accountId && t.ImportId != null && t.ImportId.StartsWith(FeedRows.ImportIdPrefix))
             .Select(t => t.ImportId!).ToListAsync(ct);
@@ -195,7 +218,9 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
             .Select(t => t.ImportId).ToListAsync(ct);
         var found = await payees.PreloadAsync(names, ct);
         var ruled = await RuledPayeesAsync(names, ct);
-        var lastIds = found.Values.Concat(ruled.Values).Select(p => p.LastCategoryId).OfType<Guid>().Distinct().ToList();
+        var (candidates, related) = matchTyped ? await CandidatesAsync(accountId, rows, ct) : ([], []);
+        var lastIds = found.Values.Concat(ruled.Values).Select(p => p.LastCategoryId)
+            .Concat(candidates.Concat(related).Select(t => t.CategoryId)).OfType<Guid>().Distinct().ToList();
         var withItems = new HashSet<Guid>();
         if (lastIds.Count > 0)
         {
@@ -203,7 +228,52 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
             withItems = (await db.Set<Category>().Where(c => c.ParentId != null && lastIds.Contains(c.ParentId.Value))
                 .Select(c => c.ParentId!.Value).Distinct().ToListAsync(ct)).ToHashSet();
         }
-        return new FedLookups(accountId, stored.ToHashSet(StringComparer.Ordinal), deleted.ToHashSet(StringComparer.Ordinal), found, withItems, ruled);
+        FedCandidates? typed = null;
+        if (matchTyped)
+        {
+            // Everything the shape check reads is tracked by now: no query per row.
+            var accountIds = candidates.Concat(related).Select(t => t.TransferAccountId).OfType<Guid>().Append(accountId).ToHashSet();
+            var accounts = db.Set<Account>().Local.Where(a => accountIds.Contains(a.Id)).ToDictionary(a => a.Id, ShapeAccount.From);
+            var categories = db.Set<Category>().Local.Where(c => lastIds.Contains(c.Id)).ToDictionary(c => c.Id, c => ShapeCategory.From(c, withItems.Contains(c.Id)));
+            var lines = related.Where(t => t.SplitParentId is not null).OrderBy(t => t.CreatedAt).ThenBy(t => t.Id).ToLookup(t => t.SplitParentId!.Value);
+            var sharing = candidates.Concat(related).Where(t => t.SplitParentId is null && t.TransferPairId is not null).DistinctBy(t => t.Id).ToLookup(t => t.TransferPairId!.Value);
+            // Only a candidate whose shape the match allows, and only bank rows that will be new, take part in the pairing.
+            var fitting = candidates.Where(t => Fits(t, lines, sharing, accounts, categories)).ToList();
+            var arriving = rows.Where(r => !stored.Contains(r.ImportId) && !deleted.Contains(r.ImportId))
+                .Select(r => new BankMatching.BankSide(r.ImportId, r.Date, r.AmountCents)).ToList();
+            // A leg whose reconciled other leg would move takes only a bank row on its own date.
+            var locked = fitting.Where(t => BankMatching.DateLocked(LegOf(t, sharing).Leg)).ToHashSet();
+            typed = new FedCandidates(BankMatching.Pair(fitting, arriving, accountId, locked.Contains), lines, sharing);
+        }
+        return new FedLookups(accountId, stored.ToHashSet(StringComparer.Ordinal), deleted.ToHashSet(StringComparer.Ordinal), found, withItems, ruled) { Typed = typed };
+    }
+
+    /// <summary>
+    /// The typed rows (<see cref="BankMatching.IsTyped"/>) on the account that any of <paramref name="rows"/> could match: in the
+    /// window of some row's date and with some row's amount, tracked. Then, when there are any, their split lines and every
+    /// top-level row sharing a transfer leg's pair id (tracked), and the accounts those are on or name (loaded into the unit of
+    /// work). Three queries at most. Only rows stored now are candidates, so a row typed after this read is never matched.
+    /// </summary>
+    private async Task<(List<Transaction> Candidates, List<Transaction> Related)> CandidatesAsync(Guid accountId, IReadOnlyCollection<FeedRow> rows, CancellationToken ct)
+    {
+        if (rows.Count == 0) return ([], []);
+        var from = rows.Min(r => r.Date).AddDays(-BankMatching.DaysBefore);
+        var to = rows.Max(r => r.Date).AddDays(BankMatching.DaysAfter);
+        var amounts = rows.Select(r => r.AmountCents).Distinct().ToList();
+        var candidates = await db.Set<Transaction>()
+            .Where(t => t.AccountId == accountId && t.SplitParentId == null && t.ImportId == null && !t.IsStartingBalance && !t.IsBalancing
+                && t.State != TransactionState.Reconciled && t.Date >= from && t.Date <= to && amounts.Contains(t.AmountCents))
+            .ToListAsync(ct);
+        if (candidates.Count == 0) return ([], []);
+        var ids = candidates.Select(t => t.Id).ToList();
+        var pairIds = candidates.Select(t => t.TransferPairId).OfType<Guid>().Distinct().ToList();
+        var related = await db.Set<Transaction>()
+            .Where(t => (t.SplitParentId != null && ids.Contains(t.SplitParentId.Value))
+                || (t.SplitParentId == null && t.TransferPairId != null && pairIds.Contains(t.TransferPairId.Value)))
+            .ToListAsync(ct);
+        var accountIds = candidates.Concat(related).Select(t => t.TransferAccountId).OfType<Guid>().Concat(related.Select(t => t.AccountId)).Distinct().ToList();
+        if (accountIds.Count > 0) await db.Set<Account>().Where(a => accountIds.Contains(a.Id)).LoadAsync(ct);
+        return (candidates, related);
     }
 
     /// <summary>
@@ -249,9 +319,55 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
 
         if (known.Deleted.Contains(row.ImportId)) return IngestStatus.PreviouslyDeleted;
         if (known.Stored.Contains(row.ImportId)) return IngestStatus.Duplicate;
+        if (known.Typed is { } typed && Match(row, typed))
+        {
+            known.Stored.Add(row.ImportId);
+            return IngestStatus.Matched;
+        }
         await CreateAsync(account, new IngestRow(row.ImportId, row.Date, row.AmountCents, row.PayeeName, row.Memo), createdAt, known);
         known.Stored.Add(row.ImportId);
         return IngestStatus.Created;
+    }
+
+    /// <summary>
+    /// Matches the bank row with the typed row it was paired with (docs/SPEC.md 4.19, "On arrival, automatically";
+    /// <see cref="BankMatching.Pair"/>), if any. Changes the unit of work only; reads nothing from the database.
+    /// </summary>
+    private bool Match(FeedRow row, FedCandidates typed)
+    {
+        if (!typed.Pairs.Remove(row.ImportId, out var chosen) || chosen.ImportId is not null) return false;
+        BankMatching.Apply(db, chosen, LegOf(chosen, typed.Sharing).Leg, typed.Lines[chosen.Id], row.ImportId, row.Date, row.AmountCents, row.PayeeName, row.Memo);
+        return true;
+    }
+
+    /// <summary>Whether the match allows the candidate's shape (<see cref="BankMatching.Check"/>), judged in memory.</summary>
+    private static bool Fits(Transaction t, ILookup<Guid, Transaction> lines, ILookup<Guid, Transaction> sharing,
+        IReadOnlyDictionary<Guid, ShapeAccount> accounts, IReadOnlyDictionary<Guid, ShapeCategory> categories)
+    {
+        var (leg, lone) = LegOf(t, sharing);
+        return BankMatching.Check(t, leg, lone, lines[t.Id].ToList(), accounts, categories) is null;
+    }
+
+    /// <summary>A candidate's other leg and whether it is lone, by the one rule (<see cref="TransferLegs"/>).</summary>
+    private static (Transaction? Leg, bool Lone) LegOf(Transaction t, ILookup<Guid, Transaction> sharingByPair)
+    {
+        if (t.TransferPairId is not Guid pair) return (null, t.TransferAccountId is not null);
+        var sharing = sharingByPair[pair].ToList();
+        return (TransferLegs.PartnerOf(t, sharing), TransferLegs.IsLone(t, sharing));
+    }
+
+    /// <summary>
+    /// Unmatch's bank row (docs/SPEC.md 4.19, "Unmatch"): added through the fed path, waiting for approval, a payee rule deciding
+    /// its payee or else a provisional payee, matching nothing. The import id was freed earlier in the unit of work by the row
+    /// that held it. Never saves.
+    /// </summary>
+    internal async Task AddUnmatchedAsync(Account account, FeedRow row, DateTimeOffset createdAt, CancellationToken ct)
+    {
+        var known = await LoadFedLookupsAsync(account.Id, [row], ct, matchTyped: false);
+        // Read as stored under the row that held it; the save frees it in the same unit of work.
+        known.Stored.Remove(row.ImportId);
+        if (await AddFedAsync(account, row, createdAt, known) != IngestStatus.Created)
+            throw new InvalidOperationException("Unmatch adds its bank row back.");
     }
 
     /// <summary>A closed account takes nothing; a tracking account takes only the legs of transfers.</summary>
@@ -262,6 +378,9 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
             throw ApiProblem.Conflict($"{account.Name} is a tracking account; it holds valuations, not transactions.");
     }
 
+    /// <summary>Why the ingest endpoint refuses a <c>bank-feed:</c> import id (docs/SPEC.md 4.5).</summary>
+    public const string BankFeedPrefixRefusal = "import IDs starting bank-feed: are kept for the bank feed.";
+
     /// <summary>Checks every row before anything is added, so a bad row refuses the whole batch.</summary>
     private static void RequireComplete(List<IngestRow> rows)
     {
@@ -269,6 +388,9 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
         {
             var row = rows[i];
             if (string.IsNullOrWhiteSpace(row.ImportId)) throw ApiProblem.BadInput($"Transaction {i + 1} has no importId. Nothing was imported.");
+            // The prefix is what makes a row a bank row (docs/SPEC.md 4.5, 4.19): only the bank feed writes one.
+            if (row.ImportId.StartsWith(FeedRows.ImportIdPrefix, StringComparison.Ordinal))
+                throw ApiProblem.BadInput($"Transaction {i + 1}: {BankFeedPrefixRefusal} Nothing was imported.");
             if (row.Date is null) throw ApiProblem.BadInput($"Transaction {i + 1} ({row.ImportId}) has no date. Nothing was imported.");
             if (row.AmountCents is null) throw ApiProblem.BadInput($"Transaction {i + 1} ({row.ImportId}) has no amountCents. Nothing was imported.");
             DateBounds.Check(row.Date.Value, $"Transaction {i + 1}'s date");
