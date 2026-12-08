@@ -49,6 +49,7 @@ export function AccountsPanel({ activeId, allActive = false, top, onAdd, onEdit 
   return (
     <div className="acct-list">
       {top}
+      <div className="acct-scroll">
       <h2>{L.accounts}</h2>
       <div className={'acct all' + (allActive ? ' on' : '')}>
         <Link to={allAccountsPath(budgetId)} aria-current={allActive ? 'page' : undefined}>
@@ -95,6 +96,7 @@ export function AccountsPanel({ activeId, allActive = false, top, onAdd, onEdit 
       })}
       <button type="button" className="btn ghost addacct" disabled={!onAdd} onClick={() => onAdd?.()}>+ Add account</button>
       {running && <p className="version">{L.version(running.version)}</p>}
+      </div>
     </div>
   );
 }

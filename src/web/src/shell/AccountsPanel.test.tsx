@@ -216,7 +216,7 @@ describe('the version at the bottom of the panel', () => {
     show([account('a1', 'Everyday', 0)]);
     const line = screen.getByText('Version 4.5.6-dev+0a1b2c3');
     expect(line.classList.contains('version')).toBe(true);
-    const panel = line.closest('.acct-list') as HTMLElement;
+    const panel = line.closest('.acct-scroll') as HTMLElement; // the list under the budget name (it scrolls, the menu floats)
     expect(panel.lastElementChild).toBe(line);
     expect(line.previousElementSibling).toBe(screen.getByRole('button', { name: '+ Add account' }));
   });
