@@ -5,7 +5,7 @@ import { availableClass } from './pill';
 const fig = (availableCents: number, status: Figures['status']) => ({ availableCents, status }) as Figures;
 
 describe('the Available box', () => {
-  it('is grey when a category holds nothing and nothing is wrong: $0.00 is not good news (owner, 3 December 2026)', () => {
+  it('is the quiet pill when a category holds nothing and nothing is wrong: $0.00 is not good news (owner, 3 December 2026)', () => {
     expect(availableClass(fig(0, 'covered'))).toBe('zero');
   });
 
@@ -19,13 +19,17 @@ describe('the Available box', () => {
     expect(availableClass(fig(-1, 'overspent'))).toBe('over');
   });
 
-  it('is a light grey box with dark grey words, in the app and the mock-up alike', async () => {
+  it('is a quiet outline with muted, regular-weight words, clearly apart from the coloured pills, in the app and the mock-up alike', async () => {
     // Node's types are not in the client's build, hence the casts.
     const nodeFs = 'node:fs';
     const fs = (await import(/* @vite-ignore */ nodeFs)) as { readFileSync(path: string, encoding: string): string };
     const cwd = (globalThis as unknown as { process: { cwd(): string } }).process.cwd();
     for (const file of [`${cwd}/src/styles/tokens-and-layout.css`, `${cwd}/../../mockups/assets/dosh.css`]) {
-      expect(fs.readFileSync(file, 'utf8')).toContain('.pill.zero { background: #e3e9e7; color: #4a5a60; }');
+      const css = fs.readFileSync(file, 'utf8');
+      expect(css).toContain('.pill.zero { background: none; box-shadow: inset 0 0 0 1px var(--line); color: var(--muted); font-weight: 400; }');
+      // The coloured pills keep their fill and their bold.
+      expect(css).toContain('.pill { display: inline-block; min-width: 92px; text-align: right; padding: 3px 10px; border-radius: 999px; font-weight: 600; }');
+      expect(css).toContain('.pill.ok { background: var(--now-bg); color: var(--ok); }');
     }
   });
 });

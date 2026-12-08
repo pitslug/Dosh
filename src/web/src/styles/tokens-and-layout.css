@@ -89,7 +89,9 @@ tr.child td:first-child { padding-left: 40px; }
 .pill.ok { background: var(--now-bg); color: var(--ok); } .pill.short { background: var(--short-bg); color: var(--short); }
 .pill.over { background: var(--over-bg); color: var(--over); } .pill.none { color: var(--muted); }
 /* A category that holds nothing, with nothing wrong: grey, because $0.00 is neither good nor bad news (owner, 3 December 2026). */
-.pill.zero { background: #e3e9e7; color: #4a5a60; }
+/* Nothing held and nothing wrong (owner, 8 December 2026): clearly quieter than the coloured pills: no fill, a faint outline,
+   muted words (--muted on white is 5.5:1, AA) and a regular weight. */
+.pill.zero { background: none; box-shadow: inset 0 0 0 1px var(--line); color: var(--muted); font-weight: 400; }
 .tag { font-size: 12px; padding: 1px 7px; border-radius: 4px; background: var(--mode-bg); color: var(--mode); font-weight: 600; white-space: nowrap; }
 .tag.now { background: var(--now-bg); color: var(--now); } .tag.plan { background: var(--plan-bg); color: var(--plan); }
 
