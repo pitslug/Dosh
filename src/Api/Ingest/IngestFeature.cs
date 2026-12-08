@@ -72,6 +72,12 @@ public sealed class FedCandidates(Dictionary<string, Transaction> pairs, ILookup
     public ILookup<Guid, Transaction> Sharing { get; } = sharing;
 }
 
+/// <summary>
+/// What an HTTP ingest batch reads once, before its first row (docs/SPEC.md 4.5): the payees its rows name that exist (tracked, by
+/// normalised name) and the payee's category for all of them (<see cref="Payees.PayeeCategory"/>).
+/// </summary>
+public sealed record IngestBatchLookups(IReadOnlyDictionary<string, Payee> PayeesFound, PayeeCategory PayeeCategory);
+
 public sealed class IngestFeature : IFeature
 {
     public void AddServices(IServiceCollection services, IConfiguration configuration) =>
@@ -115,6 +121,11 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
             .Select(t => t.ImportId)
             .ToListAsync()).ToHashSet();
 
+        // The batch's payees that exist, and the payee's category for all of them, read once: a batch's reads do not grow with the
+        // payees it names (docs/SPEC.md 4.5, 4.12).
+        var found = await payees.PreloadAsync(rows.Where(r => !string.IsNullOrWhiteSpace(r.PayeeName)).Select(r => r.PayeeName!));
+        var lookups = new IngestBatchLookups(found, await PayeeCategory.LoadAsync(db, [.. found.Values.DistinctBy(p => p.Id)]));
+
         var now = Timestamps.ToMicroseconds(DateTimeOffset.UtcNow);
         var results = new List<IngestRowResult>();
         for (var i = 0; i < rows.Count; i++)
@@ -131,7 +142,7 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
             }
             else
             {
-                var created = await CreateAsync(account, row, now.AddMicroseconds(i));
+                var created = await CreateAsync(account, row, now.AddMicroseconds(i), batch: lookups);
                 existing[importId] = created.Id;
                 results.Add(new IngestRowResult(importId, IngestStatus.Created, created.Id));
             }
@@ -436,26 +447,29 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
     /// An endpoint row waits for approval, uncleared, with the payee's category (<see cref="PayeeCategory"/>) if it has one.
     /// <paramref name="createdAt"/> steps by a microsecond per row so rows on one day keep the batch order.
     /// </summary>
-    private async Task<Transaction> CreateAsync(Account account, IngestRow row, DateTimeOffset createdAt, FedLookups? fed = null)
+    private async Task<Transaction> CreateAsync(Account account, IngestRow row, DateTimeOffset createdAt, FedLookups? fed = null, IngestBatchLookups? batch = null)
     {
+        if ((fed is null) == (batch is null)) throw new ArgumentException("A row is created from a pull's lookups or a batch's, never both or neither.");
         // A payee the bank feed creates is provisional; one it finds is left as it is. HTTP ingest naming a provisional payee
         // confirms it (docs/SPEC.md 4.12, "Provisional payees").
         Payee? payee = string.IsNullOrWhiteSpace(row.PayeeName) ? null
-            : fed is null ? await payees.FindOrCreateAsync(row.PayeeName)
+            // A name the batch read finds its tracked payee with no query; any other is new (one added earlier in the batch is reused).
+            : batch is not null ? (batch.PayeesFound.ContainsKey(Payee.Normalise(row.PayeeName)) ? await payees.FindAsync(row.PayeeName) : null)
+                ?? payees.CreateNew(row.PayeeName)
+            : fed!.RuledPayees.TryGetValue(Payee.Normalise(row.PayeeName), out var ruledPayee) ? ruledPayee
             // A payee rule decides a bank feed row's payee (SPEC 4.12, "Payee rules"); HTTP ingest never reads one.
-            : fed.RuledPayees.TryGetValue(Payee.Normalise(row.PayeeName), out var ruledPayee) ? ruledPayee
             : fed.PayeesFound.ContainsKey(Payee.Normalise(row.PayeeName)) ? await payees.FindAsync(row.PayeeName) ?? payees.CreateNew(row.PayeeName, provisional: true)
             : payees.CreateNew(row.PayeeName, provisional: true);
         if (fed is null) ProvisionalPayees.Confirm(payee);
-        // The payee's category (docs/SPEC.md 4.12): a payee made here has none.
-        var pick = payee is null || db.Entry(payee).State == EntityState.Added ? null
-            : fed is not null ? fed.PayeeCategory.For(payee, account.Group)
-            : (await PayeeCategoryOfAsync(payee)).For(payee, account.Group);
+        // The payee's category (docs/SPEC.md 4.12), from the facts read once: a payee made here has none.
+        var facts = fed?.PayeeCategory ?? batch!.PayeeCategory;
+        var pick = payee is null || db.Entry(payee).State == EntityState.Added ? null : facts.For(payee, account.Group);
         var categoryId = pick?.CategoryId;
         var isIncome = pick?.IsIncome ?? false;
 
         var shape = new ShapeDraft(account.Id, null, row.AmountCents!.Value, categoryId, isIncome, TransactionState.Uncleared, null) { OtherLeg = OtherLeg.None };
-        (await ShapeFacts.LoadAsync(db, shape, fed?.CategoriesWithItems, holdLeaves: true)).Require(shape, ShapeMode.Ingest, existing: null);
+        (await ShapeFacts.LoadAsync(db, shape, fed?.CategoriesWithItems ?? batch!.PayeeCategory.CategoriesWithItems, holdLeaves: true))
+            .Require(shape, ShapeMode.Ingest, existing: null);
 
         var transaction = new Transaction
         {

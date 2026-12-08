@@ -49,6 +49,30 @@ describe('the payee’s category in the fixtures', () => {
     expect([moved.payeeName, moved.categoryId]).toEqual([GROCER, 'groceries']);
   });
 
+  it('a rule made by an edit that creates the payee gives the moved rows the category the edit gave', async () => {
+    const api = serve();
+    const b = api.forBudget(FIXTURE_BUDGET_ID);
+    const [first, second] = await waiting(api);
+
+    await b.updateTransaction(must(first).id, { payeeName: 'Invented Brand New Shop', categoryId: 'fuel' });
+
+    const moved = must((await b.getRegister('everyday', {})).transactions.find((t) => t.id === must(second).id));
+    expect([moved.payeeName, moved.categoryId]).toEqual(['Invented Brand New Shop', 'fuel']);
+  });
+
+  it('counts the edit that makes the rule as the payee’s most recent use, so it wins a tie', async () => {
+    // Dated before the grocer's history, so only counting the edit as the latest use breaks the tie its way.
+    const api = serve([fed('2026-11-01'), fed('2026-11-02')]);
+    const b = api.forBudget(FIXTURE_BUDGET_ID);
+    const rows = (await b.getRegister('everyday', {})).transactions.filter((t) => t.payeeName === RAW);
+    const [first, second] = rows;
+    // Groceries twice and Household once before; the edit makes it two each.
+    await b.updateTransaction(must(first).id, { payeeName: GROCER, categoryId: 'household' });
+
+    const moved = must((await b.getRegister('everyday', {})).transactions.find((t) => t.id === must(second).id));
+    expect([moved.payeeName, moved.categoryId]).toEqual([GROCER, 'household']);
+  });
+
   it('is given to waiting rows a rule added in the Payees window moves, and a row with a category keeps it', async () => {
     const api = serve();
     const b = api.forBudget(FIXTURE_BUDGET_ID);

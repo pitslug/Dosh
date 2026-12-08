@@ -1101,7 +1101,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     };
     // As the server counts them (SPEC 4.12): a payee's rows and split lines by category, income as null, hidden categories
     // and starting balances left out; most used first, then the most recently used, then by id.
-    const usedCategories = (p: FixturePayee): UsedCategory[] => {
+    // `latest`: a row a write is giving the payee (the edit that made a rule), counted as its most recent use (PayeeCategory.WithPending).
+    const usedCategories = (p: FixturePayee, latest?: SeedTransaction): UsedCategory[] => {
       const seen = new Map<string | null, { count: number; last: string }>();
       for (const t of txns) {
         if (t.payeeId !== p.id || t.isStartingBalance) continue;
@@ -1109,7 +1110,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         for (const c of uses) {
           if (c !== null && hidden.has(c)) continue;
           const u = seen.get(c) ?? { count: 0, last: '' };
-          seen.set(c, { count: u.count + 1, last: t.date > u.last ? t.date : u.last });
+          const date = t === latest ? '\uffff' : t.date;
+          seen.set(c, { count: u.count + 1, last: date > u.last ? date : u.last });
         }
       }
       return [...seen].sort(([a, x], [b, y]) => y.count - x.count || y.last.localeCompare(x.last) || (a ?? '').localeCompare(b ?? ''))
@@ -1121,10 +1123,10 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
      * then its set category if not among them) that the account takes: a shown leaf usable there (a card takes a normal one
      * only), or income on a cash account. Null for nothing.
      */
-    const payeeCategoryOf = (p: FixturePayee | undefined, accountId: string): { categoryId: string | null; isIncome: boolean } | null => {
+    const payeeCategoryOf = (p: FixturePayee | undefined, accountId: string, latest?: SeedTransaction): { categoryId: string | null; isIncome: boolean } | null => {
       if (!p) return null;
       const group = accounts.find((a) => a.id === accountId)?.group;
-      const answers: (string | null)[] = usedCategories(p).map((u) => u.categoryId);
+      const answers: (string | null)[] = usedCategories(p, latest).map((u) => u.categoryId);
       if (p.lastCategoryId && !answers.includes(p.lastCategoryId)) answers.push(p.lastCategoryId);
       for (const id of answers) {
         if (id === null) { if (group === 'cash') return { categoryId: null, isIncome: true }; continue; }
@@ -1137,9 +1139,9 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
      * As PayeeCategory.GiveToMovedAsync: a row a payee rule just moved that has no budget effect of its own (no category, not
      * income, no split lines, not a transfer or starting balance) takes its new payee's category; one that has one keeps it.
      */
-    const giveMovedPayeeCategory = (t: SeedTransaction) => {
+    const giveMovedPayeeCategory = (t: SeedTransaction, edited?: SeedTransaction) => {
       if (t.categoryId || t.isIncome || t.splits.length || t.transferAccountId || t.isStartingBalance) return;
-      const pick = payeeCategoryOf(payees.find((x) => x.id === t.payeeId), t.accountId);
+      const pick = payeeCategoryOf(payees.find((x) => x.id === t.payeeId), t.accountId, edited);
       if (pick) { t.categoryId = pick.categoryId; t.isIncome = pick.isIncome; }
     };
     /** As the server's one rule for delete: no row names the payee (the fixtures keep a split's payee on its parent). */
@@ -2717,7 +2719,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       for (const t of txns) {
         if (t === row || t.payeeId !== from.id || !t.needsApproval || accounts.find((a) => a.id === t.accountId)?.isClosed) continue;
         t.payeeId = to.id; t.payeeName = to.name; moved++;
-        giveMovedPayeeCategory(t);
+        // The edit's own row counts as the payee's most recent use, as on the server.
+        giveMovedPayeeCategory(t, row);
       }
       return { kind: rule.kind, text: rule.text, payeeName: to.name, moved };
     };

@@ -382,8 +382,10 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         var lines = movedIds.Count == 0 ? []
             : await db.Set<Transaction>().Where(t => t.SplitParentId != null && movedIds.Contains(t.SplitParentId.Value)).ToListAsync();
         foreach (var t in moved.Concat(lines)) t.PayeeId = to.Id;
-        // A moved row with no budget effect of its own takes the new payee's category, as a row arriving on it would.
-        await PayeeCategory.GiveToMovedAsync(db, moved, lines.ToLookup(t => t.SplitParentId!.Value));
+        // A moved row with no budget effect of its own takes the new payee's category, as a row arriving on it would; the edit's own
+        // row counts as the payee's most recent use (it is not saved yet), so a payee the edit creates gives what the edit gave it.
+        var editedLines = db.Set<Transaction>().Local.Where(t => t.SplitParentId == row.Id && db.Entry(t).State != EntityState.Deleted);
+        await PayeeCategory.GiveToMovedAsync(db, moved, lines.ToLookup(t => t.SplitParentId!.Value), (to.Id, PayeeCategory.UsesOf(row, editedLines)));
         return new RuleMadeView(rule.Kind, rule.Text, to.Name, moved.Count);
     }
 

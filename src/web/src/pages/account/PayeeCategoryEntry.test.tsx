@@ -17,8 +17,10 @@ vi.mock('../../api', async (importOriginal) => {
 const { createFixtureApi, FIXTURE_BUDGET_ID } = await import('../../api/fixtures');
 const { App } = await import('../../App');
 
-/** Payee searches wait for `release` while `held` is set. */
+/** Payee searches wait for `release` while `held` is set; the categories read waits while `categoriesHeld` is set. */
 let held: Promise<void> | null = null;
+let categoriesHeld: Promise<void> | null = null;
+let writes: { method: string; args: unknown[] }[] = [];
 function holding(api: Api): Api {
   return new Proxy(api, {
     get(target, key: string) {
@@ -29,8 +31,12 @@ function holding(api: Api): Api {
         return new Proxy(scoped, {
           get(t, k: string) {
             const fn = (t as unknown as Record<string, unknown>)[k];
-            if (k !== 'searchPayees' || typeof fn !== 'function') return fn;
-            return async (...args: unknown[]) => { const answer = await (fn as (...a: unknown[]) => Promise<unknown>).apply(t, args); if (held) await held; return answer; };
+            if (typeof fn !== 'function') return fn;
+            const call = (args: unknown[]) => (fn as (...a: unknown[]) => Promise<unknown>).apply(t, args);
+            if (k === 'searchPayees') return async (...args: unknown[]) => { const answer = await call(args); if (held) await held; return answer; };
+            if (k === 'listCategories') return async (...args: unknown[]) => { const answer = await call(args); if (categoriesHeld) await categoriesHeld; return answer; };
+            if (k === 'updateTransaction') return (...args: unknown[]) => { writes.push({ method: k, args }); return call(args); };
+            return fn;
           },
         });
       };
@@ -54,7 +60,7 @@ const GROCER = 'Harvest Lane Grocer';
 const fed = (date: string, amountCents: number, payeeName = RAW) => ({ budgetId: FIXTURE_BUDGET_ID, accountId: 'everyday', date, amountCents, payeeName });
 let plain: Api;
 const serve = (rows: ReturnType<typeof fed>[]) => { plain = createFixtureApi({ signedIn: true, fedRows: rows }); server.api = holding(plain); };
-beforeEach(() => { sessionStorage.clear(); held = null; });
+beforeEach(() => { sessionStorage.clear(); held = null; categoriesHeld = null; writes = []; });
 afterEach(() => { cleanup(); localStorage.clear(); });
 
 const type = (el: HTMLElement, value: string) => fireEvent.change(el, { target: { value } });
@@ -108,5 +114,46 @@ describe('The edit row on a waiting bank row and the payee’s category', () => 
 
     const moved = await rowOf(/^Select Harvest Lane Grocer, −\$20\.00/);
     await waitFor(() => expect(moved.querySelector('td[title="Living: Groceries"]')).toBeTruthy());
+  });
+
+  it('never fills over a stored row’s own category when the categories answer after the payee search', async () => {
+    serve([]);
+    let release: () => void = () => undefined;
+    categoriesHeld = new Promise<void>((r) => { release = r; });
+    try {
+      open();
+      await clickTwice(/^Select Saltbush Kitchen, −\$142\.00/);
+      const payee = await screen.findByRole('combobox', { name: /^Payee, / });
+      type(payee, GROCER);
+      // The search answers with the payee and its suggestions before the categories do.
+      await waitFor(() => expect(listOf(payee)).toContain(GROCER));
+    } finally { release(); }
+
+    const category = await screen.findByRole('combobox', { name: /^Category, / });
+    await waitFor(() => expect(valueOf(category)).toBe('Living: Eating out'));
+    // Nothing later fills over it.
+    await waitFor(() => expect(listOf(category).slice(0, 3)).toEqual(['# Suggested', 'Living: Groceries', 'Living: Household']));
+    expect(valueOf(category)).toBe('Living: Eating out');
+  });
+
+  it('never lets a late search answer replace the category Save sent', async () => {
+    serve([fed('2026-12-08', -1234)]);
+    open();
+    await clickTwice(/^Select INVENTED MART 5434 NOWHERE, −\$12\.34/);
+    const payee = await screen.findByRole('combobox', { name: /^Payee, / });
+    const category = await screen.findByRole('combobox', { name: /^Category, / });
+    await waitFor(() => expect(listOf(category)).toContain('Living: Fuel'));
+    let release: () => void = () => undefined;
+    held = new Promise<void>((r) => { release = r; });
+    try {
+      type(payee, GROCER);
+      type(category, 'Living: Fuel');
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(writes).toHaveLength(1));
+    } finally { release(); }
+
+    expect(writes[0]?.args[1]).toMatchObject({ payeeName: GROCER, categoryId: 'fuel' });
+    const moved = await rowOf(/^Select Harvest Lane Grocer, −\$12\.34/);
+    await waitFor(() => expect(moved.querySelector('td[title="Living: Fuel"]')).toBeTruthy());
   });
 });

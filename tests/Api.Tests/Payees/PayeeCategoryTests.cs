@@ -245,6 +245,39 @@ public class PayeeCategoryTests
     }
 
     [Fact]
+    public async Task A_rule_made_by_an_edit_that_creates_the_payee_gives_the_moved_rows_the_category_the_edit_gave()
+    {
+        await using var app = BankFeedApp.Start();
+        var f = await StartAsync(app);
+        var groceries = await f.Api.NewCategory(BudgetKit.Name("Groceries"));
+        await PullAsync(f, Fed("tx-1", "INVENTED BRANDNEW 0042"), Fed("tx-2", "INVENTED BRANDNEW 0042", amount: "-3.00"));
+        var edited = await FedRowAsync(f, "tx-1");
+
+        var answer = await f.Api.Ok(f.Api.Patch($"/api/transactions/{edited.Id}", new { payeeName = "Invented Brand New Shop", categoryId = groceries }));
+
+        Assert.Equal(1, answer.GetProperty("ruleMade").GetProperty("moved").GetInt32());
+        var moved = await FedRowAsync(f, "tx-2");
+        Assert.Equal((answer.GetProperty("payeeId").GetGuid(), groceries), (moved.PayeeId!.Value, moved.CategoryId));
+    }
+
+    [Fact]
+    public async Task The_edit_that_makes_a_rule_counts_as_the_payees_most_recent_use_so_it_wins_a_tie()
+    {
+        await using var app = BankFeedApp.Start();
+        var f = await StartAsync(app);
+        var groceries = await f.Api.NewCategory(BudgetKit.Name("Groceries"));
+        var household = await f.Api.NewCategory(BudgetKit.Name("Household"));
+        var target = await HistoryPayeeAsync(app, f.Account, "Invented Target", [household]);
+        await PullAsync(f, Fed("tx-1", "INVENTED TARGET 0042"), Fed("tx-2", "INVENTED TARGET 0042", amount: "-3.00"));
+        var edited = await FedRowAsync(f, "tx-1");
+
+        await f.Api.Ok(f.Api.Patch($"/api/transactions/{edited.Id}", new { payeeName = "Invented Target", categoryId = groceries }));
+
+        var moved = await FedRowAsync(f, "tx-2");
+        Assert.Equal((target, groceries), (moved.PayeeId, moved.CategoryId));
+    }
+
+    [Fact]
     public async Task Waiting_rows_a_rule_added_in_the_payees_window_moves_take_the_payees_category()
     {
         await using var app = BankFeedApp.Start();
@@ -305,5 +338,86 @@ public class PayeeCategoryTests
         var many = await ReadsAsync(30, "many");
 
         Assert.Equal(few, many);
+    }
+
+    [Fact]
+    public async Task An_ingest_batch_reads_the_same_number_of_times_however_many_known_payees_it_names()
+    {
+        await using var app = BankFeedApp.Start();
+        var f = await StartAsync(app);
+        var groceries = await f.Api.NewCategory(BudgetKit.Name("Groceries"));
+        async Task<int> ReadsAsync(int payees, string tag)
+        {
+            for (var i = 0; i < payees; i++) await HistoryPayeeAsync(app, f.Account, $"Invented Shop {tag} {i}", [groceries]);
+            var rows = Enumerable.Range(0, payees)
+                .Select(i => (object)new { importId = $"http:{tag}:{i}", date = "2026-11-06", amountCents = -100 - i, payeeName = $"Invented Shop {tag} {i}" }).ToArray();
+            app.Queries.Start();
+            var answer = await f.Api.Ingest(f.Account, rows);
+            var reads = app.Queries.Reads;
+            app.Queries.On = false;
+            Assert.Equal(payees, answer.GetProperty("created").GetInt32());
+            foreach (var r in answer.GetProperty("results").EnumerateArray())
+                Assert.Equal(groceries, (await RowAsync(app, r.GetProperty("transactionId").GetGuid())).CategoryId);
+            return reads;
+        }
+
+        var few = await ReadsAsync(3, "few");
+        var many = await ReadsAsync(30, "many");
+
+        Assert.Equal(few, many);
+    }
+
+    /// <summary>
+    /// A hand-made rule whose moved rows are dated in a past month, on an edit sent with <c>moveAllocations: true</c> (docs/SPEC.md
+    /// 4.4, 4.12): only the edited row's change is the person's, so only it moves allocations; the moved rows take the payee's
+    /// category and move none. Today is 20 November 2026 (<see cref="Budgeting.Api.Tests.Undo.UndoApp"/>), so October is past.
+    /// </summary>
+    [Fact]
+    public async Task A_rules_moved_rows_in_a_past_month_move_no_allocations_when_the_edit_moves_its_own()
+    {
+        using var app = new Budgeting.Api.Tests.Undo.UndoApp();
+        var cash = await app.Api.CreateAccount(BudgetKit.Name("Everyday"), openingCents: 0, asAt: "2026-09-01");
+        var groceries = await app.Api.NewCategory(BudgetKit.Name("Groceries"));
+        var dining = await app.Api.NewCategory(BudgetKit.Name("Dining"));
+        await app.Api.CreateTransaction(new { accountId = cash, date = "2026-09-02", amountCents = 200_000, isIncome = true, cleared = true });
+        await app.Api.Ok(app.Api.Put($"/api/budget/2026-10/categories/{groceries}", new { allocatedCents = 30_000 }));
+        await app.Api.Ok(app.Api.Put($"/api/budget/2026-10/categories/{dining}", new { allocatedCents = 5_000 }));
+        var raw = new Payee { Name = "INVENTED DINER 0042", IsProvisional = true };
+        Transaction Waiting(long cents, Guid? category, int day) => new()
+        {
+            AccountId = cash, Date = new DateOnly(2026, 10, day), AmountCents = -cents, PayeeId = raw.Id, CategoryId = category, Memo = "",
+            State = TransactionState.Uncleared, NeedsApproval = true, ImportId = Budgeting.Api.BankFeed.FeedRows.ImportIdFor("acct-past", Guid.NewGuid().ToString()),
+            CreatedAt = Budgeting.Api.Data.Timestamps.ToMicroseconds(DateTimeOffset.UtcNow),
+        };
+        var edited = Waiting(8_000, groceries, 15);
+        var moved = Waiting(2_000, null, 20);
+        await app.WithDbAsync(async db =>
+        {
+            db.Add(raw);
+            db.Add(new PayeeName { PayeeId = raw.Id, Name = raw.Name, NormalisedName = Payee.Normalise(raw.Name) });
+            db.AddRange(edited, moved);
+            await db.SaveChangesAsync();
+        });
+
+        var answer = await app.Api.Ok(app.Api.Patch($"/api/transactions/{edited.Id}",
+            new { payeeName = "Invented Diner", categoryId = dining, moveAllocations = true }));
+
+        Assert.Equal(1, answer.GetProperty("ruleMade").GetProperty("moved").GetInt32());
+        Assert.Equal(dining, (await RowAsync(app, moved.Id)).CategoryId);
+        var month = Assert.Single(answer.GetProperty("allocationMoves").GetProperty("months").EnumerateArray());
+        Assert.Equal("2026-10", month.Str("month"));
+        Assert.Equal([(groceries, -8_000L), (dining, 8_000L)],
+            month.GetProperty("changes").EnumerateArray().Select(c => (c.GetProperty("categoryId").GetGuid(), c.GetProperty("changeCents").GetInt64())).OrderBy(c => c.Item2));
+        long Allocated(List<Budgeting.Api.Categories.Allocation> all, Guid c) => all.Where(a => a.Month == 202610 && a.CategoryId == c).Sum(a => a.AmountCents);
+        List<Budgeting.Api.Categories.Allocation> allocations = [];
+        await app.WithDbAsync(async db => allocations = await db.Set<Budgeting.Api.Categories.Allocation>().AsNoTracking().ToListAsync());
+        Assert.Equal((22_000L, 13_000L), (Allocated(allocations, groceries), Allocated(allocations, dining)));
+    }
+
+    private static async Task<Transaction> RowAsync(Budgeting.Api.Tests.Undo.UndoApp app, Guid id)
+    {
+        Transaction? row = null;
+        await app.WithDbAsync(async db => row = await db.Set<Transaction>().AsNoTracking().SingleAsync(t => t.Id == id));
+        return row!;
     }
 }

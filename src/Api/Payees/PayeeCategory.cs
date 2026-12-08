@@ -34,12 +34,46 @@ public sealed class PayeeCategory
         _withItems = withItems;
     }
 
+    /// <summary>
+    /// What a row stored or about to be stored counts as uses of its payee (<see cref="UsedCategory"/>): its category, income (null),
+    /// or each split line's category; nothing for a transfer or a row with none.
+    /// </summary>
+    public static IReadOnlyList<Guid?> UsesOf(Transaction row, IEnumerable<Transaction> lines)
+    {
+        if (row.TransferAccountId is not null || row.IsStartingBalance) return [];
+        var own = lines.Select(l => l.CategoryId).OfType<Guid>().Select(id => (Guid?)id).ToList();
+        if (own.Count > 0) return own;
+        return row.CategoryId is Guid id ? [id] : row.IsIncome ? [null] : [];
+    }
+
     /// <summary>The payee's Suggested answers in order (docs/SPEC.md 4.12): its used categories, then its set category if not among them; null is income.</summary>
     public static IReadOnlyList<Guid?> Answers(Payee payee, IReadOnlyDictionary<Guid, List<UsedCategory>> used)
     {
         var answers = (used.GetValueOrDefault(payee.Id) ?? []).Select(u => u.CategoryId).ToList();
         if (payee.LastCategoryId is Guid set && !answers.Contains(set)) answers.Add(set);
         return answers;
+    }
+
+    /// <summary>Which of the categories the facts loaded hold line items (an ingest row's shape check reads it, so it asks no query).</summary>
+    public IReadOnlySet<Guid> CategoriesWithItems => _withItems;
+
+    /// <summary>
+    /// <paramref name="stored"/> (one payee's used categories, in order) with <paramref name="pending"/> counted too: uses a write in
+    /// this unit of work is giving the payee that the database does not hold yet (the edit that made a rule; docs/SPEC.md 4.12),
+    /// each one use of its category (null is income), and counted as the most recent, so on a tie they come first.
+    /// </summary>
+    internal static List<UsedCategory> WithPending(IReadOnlyList<UsedCategory>? stored, IReadOnlyList<Guid?> pending)
+    {
+        var list = (stored ?? []).ToList();
+        foreach (var use in pending)
+        {
+            var at = list.FindIndex(u => u.CategoryId == use);
+            if (at >= 0) list[at] = list[at] with { Count = list[at].Count + 1 };
+            else list.Add(new UsedCategory(use, 1));
+        }
+        // A stable sort: count first, then what the pending write uses, then the stored order (latest use, then id).
+        return list.Select((u, i) => (u, i)).OrderByDescending(x => x.u.Count).ThenBy(x => pending.Contains(x.u.CategoryId) ? 0 : 1).ThenBy(x => x.i)
+            .Select(x => x.u).ToList();
     }
 
     /// <summary>Every category any of <paramref name="payees"/>' answers names: the categories the facts must have loaded.</summary>
@@ -65,14 +99,17 @@ public sealed class PayeeCategory
     }
 
     /// <summary>
-    /// The facts for <paramref name="payees"/>, in three queries at most (none when no payee is stored): their used categories,
-    /// the categories their answers name (tracked, read before the line-item check, as a leaf hold needs) and which hold line items.
+    /// The facts for <paramref name="payees"/>, in three queries at most (none when no payee is stored and nothing is pending): their
+    /// used categories (<see cref="WithPending"/>: with <paramref name="pending"/>'s uses for its payee), the categories their answers
+    /// name (tracked, read before the line-item check, as a leaf hold needs) and which hold line items.
     /// </summary>
-    public static async Task<PayeeCategory> LoadAsync(AppDbContext db, IReadOnlyCollection<Payee> payees, CancellationToken ct = default)
+    public static async Task<PayeeCategory> LoadAsync(AppDbContext db, IReadOnlyCollection<Payee> payees, CancellationToken ct = default,
+        (Guid PayeeId, IReadOnlyList<Guid?> Uses)? pending = null)
     {
         var stored = payees.Where(p => db.Entry(p).State != EntityState.Added).ToList();
         var used = await PayeeDirectory.UsedCategoriesAsync(db, stored.Select(p => p.Id).Distinct().ToList(), ct);
-        var ids = CategoryIds(stored, used).ToList();
+        if (pending is { } p0 && p0.Uses.Count > 0) used[p0.PayeeId] = WithPending(used.GetValueOrDefault(p0.PayeeId), p0.Uses);
+        var ids = CategoryIds(payees, used).ToList();
         var withItems = new HashSet<Guid>();
         if (ids.Count > 0)
         {
@@ -88,19 +125,26 @@ public sealed class PayeeCategory
     /// own (no category, not income, no split lines in <paramref name="lines"/>, not a transfer, starting balance or balancing
     /// row), the payee's category by <see cref="For"/>, as a newly arrived bank row takes it (docs/SPEC.md 4.12, "Payee rules"),
     /// when <see cref="TransactionShape.Check"/> accepts it as an ingest row; a row that has one is left alone. Each category given
-    /// is held as a leaf (<see cref="CategoryRules.HoldAsLeaf"/>). Changes the unit of work only; a fixed number of queries
-    /// however many rows. Answers how many rows took one.
+    /// is held as a leaf (<see cref="CategoryRules.HoldAsLeaf"/>). <paramref name="pending"/> is the edit that made the rule: its row's
+    /// category, income or lines count as uses of its payee (<see cref="WithPending"/>), so a payee that edit creates or names gives
+    /// what the edit gave it. A payee new in the unit of work is read from it. Changes the unit of work only; a fixed number of
+    /// queries however many rows. Answers how many rows took one.
     /// </summary>
-    public static async Task<int> GiveToMovedAsync(AppDbContext db, IReadOnlyCollection<Transaction> moved, ILookup<Guid, Transaction> lines, CancellationToken ct = default)
+    public static async Task<int> GiveToMovedAsync(AppDbContext db, IReadOnlyCollection<Transaction> moved, ILookup<Guid, Transaction> lines,
+        (Guid PayeeId, IReadOnlyList<Guid?> Uses)? pending = null, CancellationToken ct = default)
     {
         var bare = moved.Where(t => t.PayeeId is not null && t.SplitParentId is null && t.CategoryId is null && !t.IsIncome && t.TransferAccountId is null
             && !t.IsStartingBalance && !t.IsBalancing && !lines[t.Id].Any()).ToList();
         if (bare.Count == 0) return 0;
         var payeeIds = bare.Select(t => t.PayeeId!.Value).Distinct().ToList();
         var accountIds = bare.Select(t => t.AccountId).Distinct().ToList();
-        var payees = (await db.Set<Payee>().Where(p => payeeIds.Contains(p.Id)).ToListAsync(ct)).ToDictionary(p => p.Id);
+        // A payee the edit just created is in the unit of work only.
+        var payees = db.Set<Payee>().Local.Where(p => payeeIds.Contains(p.Id) && db.Entry(p).State != EntityState.Deleted).ToDictionary(p => p.Id);
+        var unread = payeeIds.Where(id => !payees.ContainsKey(id)).ToList();
+        if (unread.Count > 0)
+            foreach (var p in await db.Set<Payee>().Where(p => unread.Contains(p.Id)).ToListAsync(ct)) payees[p.Id] = p;
         var accounts = (await db.Set<Account>().Where(a => accountIds.Contains(a.Id)).ToListAsync(ct)).ToDictionary(a => a.Id);
-        var facts = await LoadAsync(db, [.. payees.Values], ct);
+        var facts = await LoadAsync(db, [.. payees.Values], ct, pending);
         var shapeAccounts = accounts.ToDictionary(a => a.Key, a => ShapeAccount.From(a.Value));
         var given = 0;
         foreach (var row in bare)
