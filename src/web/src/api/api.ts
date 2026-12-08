@@ -6,7 +6,7 @@ import type {
   Account, AllAccountsList, AllAccountsQuery, AllocationMoves, AppVersion, AuthConfig, Budget, BudgetMonth, BulkRequest, BulkResult, CategoryGroup, CategoryGroupRequest, CategoryGroupSummary,
   CategorySummary, CategoryTransaction, CreateAccountRequest, CreateCategoryRequest, CreateTransactionRequest,
   CreateUserRequest, DeleteResult, FundUnderfundedResult, FundUntilPayResult, HideResult, MoveRequest, UndoResult, Id, IngestRequest, IngestResult, IsoMonth, LoginRequest, Me, Mode, NeedRequest,
-  Payee, PayeeDetail, DeleteUnusedPayeesResult, UpdatePayeeRequest, ProviderTest, ReconcileRequest, SchedulePreview, SchedulePreviewRequest, SignInSettings, SignInSettingsUpdate, ReconcileResult, Register, RegisterQuery, Runway, Scale, ScheduledItem, ScheduledItemRequest,
+  Payee, PayeeDetail, DeleteUnusedPayeesResult, UpdatePayeeRequest, PayeeRuleKind, PayeeRuleAnswer, UpdatePayeeRuleRequest, ProviderTest, ReconcileRequest, SchedulePreview, SchedulePreviewRequest, SignInSettings, SignInSettingsUpdate, ReconcileResult, Register, RegisterQuery, Runway, Scale, ScheduledItem, ScheduledItemRequest,
   Settings, SetupRequest, Transaction, UpdateAccountRequest, UpdateCategoryRequest, UpdateTransactionRequest, EditTransactionRequest,
   UpdateUserRequest, UserSummary, Valuation, ValuationRequest,
   FundPeriodRequest, FundPeriodResult, CategoryMoves,
@@ -170,6 +170,11 @@ export interface BudgetApi {
   deleteUnusedPayees(expectedCount: number): Promise<DeleteUnusedPayeesResult>;
   /** Refused (409) for the payee's own name. */
   removePayeeName(id: Id, nameId: Id): Promise<PayeeDetail>;
+  /** Adds a payee rule (SPEC 4.12, "Payee rules"); a kind and text another rule has is 409 `payee_rule_exists`. Applies the rules to waiting rows. */
+  addPayeeRule(payeeId: Id, kind: PayeeRuleKind, text: string): Promise<PayeeRuleAnswer>;
+  updatePayeeRule(id: Id, body: UpdatePayeeRuleRequest): Promise<PayeeRuleAnswer>;
+  /** Removes a rule; moves no row. */
+  deletePayeeRule(id: Id): Promise<void>;
 
   // 4.5 Ingest
   ingest(accountId: Id, body: IngestRequest): Promise<IngestResult>;

@@ -179,7 +179,19 @@ public sealed record TransactionView(
     /// category (or income) makes it an ordinary row (docs/SPEC.md 2.4, 4.4). The client reads it and works nothing out.
     /// </summary>
     public bool LoneLeg { get; init; }
+
+    /// <summary>
+    /// On the answer to a PATCH: the payee rule the edit made automatically (docs/SPEC.md 4.12, "Payee rules", "Made
+    /// automatically"), null when it made none and always in lists. The client words its toast only from this.
+    /// </summary>
+    public RuleMadeView? RuleMade { get; init; }
 }
+
+/// <summary>
+/// A payee rule an edit made (docs/SPEC.md 4.12): its kind and text, the name of the payee it points to, and how many other
+/// rows still waiting for approval moved to that payee in the same save.
+/// </summary>
+public sealed record RuleMadeView(Budgeting.Api.Payees.PayeeRuleKind Kind, string Text, string PayeeName, int Moved);
 
 /// <summary>What a delete answers: the undo step it recorded.</summary>
 public sealed record UndoStepAnswer(Guid? UndoStepId);

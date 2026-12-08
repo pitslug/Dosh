@@ -412,6 +412,15 @@ export function signInErrorText(code: string | null): string {
 }
 
 /**
+ * The payee rule an edit of a waiting bank row's payee made (SPEC 4.12, "Made automatically"), worded only from the answer's
+ * `ruleMade`.
+ */
+export const PAYEE_RULE_TEXT = {
+  made: (text: string, payeeName: string) => `Rows named ${text} will use ${payeeName}.`,
+  moved: (n: number) => (n === 1 ? '1 more waiting row moved.' : `${n} more waiting rows moved.`),
+};
+
+/**
  * "Move the allocations too?" (owner, 5 December 2026; SPEC 4.4): asked when a change of category reaches a row dated before this
  * month. The figures beside it are the server's preview (`movesWords`); nothing here adds up.
  */

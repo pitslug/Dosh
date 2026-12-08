@@ -9,11 +9,25 @@ namespace Budgeting.Api.Payees;
 
 public sealed record PayeeOtherName(Guid Id, string Name);
 
+/// <summary>A payee rule as the Payees window shows it (docs/SPEC.md 4.12, "Payee rules").</summary>
+public sealed record PayeeRuleView(Guid Id, PayeeRuleKind Kind, string Text);
+
 /// <summary>
 /// A payee as Budget settings shows it: <see cref="TransactionCount"/> counts a split once and its lines not at all.
-/// <see cref="Unused"/> is the rule delete goes by (<see cref="PayeeService"/>): no row of any kind names the payee.
+/// <see cref="Unused"/> is the rule delete goes by (<see cref="PayeeService"/>): no row of any kind names the payee and no payee
+/// rule points to it. <see cref="Rules"/> are the rules pointing to it, by kind (equals first), then text.
 /// </summary>
-public sealed record PayeeDetail(Guid Id, string Name, Guid? LastCategoryId, int TransactionCount, bool Unused, IReadOnlyList<PayeeOtherName> OtherNames);
+public sealed record PayeeDetail(Guid Id, string Name, Guid? LastCategoryId, int TransactionCount, bool Unused, IReadOnlyList<PayeeOtherName> OtherNames,
+    IReadOnlyList<PayeeRuleView> Rules);
+
+/// <summary>What a rule's add or change answers (docs/SPEC.md 4.12): the rule's payee, and how many waiting rows the rules moved.</summary>
+public sealed record PayeeRuleAnswer(PayeeDetail Payee, int Applied);
+
+/// <summary>A rule to add to a payee: its kind and its text.</summary>
+public sealed record AddPayeeRuleInput(PayeeRuleKind? Kind, string? Text);
+
+/// <summary>A change to a rule: any of its kind, its text and the payee it points to.</summary>
+public sealed record PatchPayeeRuleInput(PayeeRuleKind? Kind, string? Text, Guid? PayeeId);
 
 /// <summary>What Delete unused removed: how many payees.</summary>
 public sealed record DeleteUnusedResult(int DeletedCount);
@@ -26,7 +40,7 @@ public sealed record PatchPayeeInput(string? Name, Guid? LastCategoryId);
 public sealed record MergePayeeInput(Guid? IntoId);
 
 /// <summary>
-/// Managing payees (docs/SPEC.md 4.12): rename, merge, delete, the suggested category and other names. Every write ends in
+/// Managing payees (docs/SPEC.md 4.12): rename, merge, delete, the suggested category, other names and payee rules. Every write ends in
 /// one SaveChanges. A rename, a merge (both payees) and a delete increase <see cref="Payee.Revision"/>, so they clash with
 /// each other and with any write that carries the payee's token; nothing else moves it.
 /// </summary>
@@ -39,11 +53,12 @@ public sealed class PayeeService(AppDbContext db, TransactionWriter writer)
         var names = (await db.Set<PayeeName>().AsNoTracking().ToListAsync()).ToLookup(n => n.PayeeId);
         var counts = await CountsAsync(null);
         var unused = (await Unused().Select(p => p.Id).ToListAsync()).ToHashSet();
+        var rules = (await db.Set<PayeeRule>().AsNoTracking().ToListAsync()).ToLookup(r => r.PayeeId);
         return payees
             .OrderBy(p => p.Name, StringComparer.OrdinalIgnoreCase)
             .ThenBy(p => p.Name, StringComparer.Ordinal)
             .ThenBy(p => p.Id)
-            .Select(p => Detail(p, names[p.Id], counts.GetValueOrDefault(p.Id), unused.Contains(p.Id)))
+            .Select(p => Detail(p, names[p.Id], counts.GetValueOrDefault(p.Id), unused.Contains(p.Id), rules[p.Id]))
             .ToList();
     }
 
@@ -85,6 +100,9 @@ public sealed class PayeeService(AppDbContext db, TransactionWriter writer)
     {
         await writer.MovePayeeAsync(first.Id, into.Id);
         foreach (var name in await db.Set<PayeeName>().Where(n => n.PayeeId == first.Id).ToListAsync()) name.PayeeId = into.Id;
+        // Its rules point to the payee merged into (SPEC 4.12, "Payee rules"). One rule per kind and text in a budget, so none
+        // of them can clash with one the payee merged into already has.
+        foreach (var rule in await db.Set<PayeeRule>().Where(r => r.PayeeId == first.Id).ToListAsync()) rule.PayeeId = into.Id;
         into.LastCategoryId ??= first.LastCategoryId;
         // The payee merged into is named by a person (SPEC 4.12).
         ProvisionalPayees.Confirm(into);
@@ -100,7 +118,9 @@ public sealed class PayeeService(AppDbContext db, TransactionWriter writer)
     {
         var payee = await FindAsync(id);
         if (!await Unused().AnyAsync(p => p.Id == id))
-            throw ApiProblem.Conflict($"{payee.Name} is used by transactions, so it cannot be deleted. Merge it into another payee instead.");
+            throw ApiProblem.Conflict(await db.Set<PayeeRule>().AnyAsync(r => r.PayeeId == id)
+                ? $"{payee.Name} is used by transactions or rules, so it cannot be deleted. Merge it into another payee instead."
+                : $"{payee.Name} is used by transactions, so it cannot be deleted. Merge it into another payee instead.");
         await RemoveAsync([payee]);
         await db.SaveChangesAsync();
     }
@@ -142,8 +162,113 @@ public sealed class PayeeService(AppDbContext db, TransactionWriter writer)
         }
     }
 
-    /// <summary>The one rule for "nothing uses this payee": no transaction row names it (top-level, split line, any state or account).</summary>
-    private IQueryable<Payee> Unused() => db.Set<Payee>().Where(p => !db.Set<Transaction>().Any(t => t.PayeeId == p.Id));
+    /// <summary>
+    /// The one rule for "nothing uses this payee": no transaction row names it (top-level, split line, any state or account) and
+    /// no payee rule points to it (SPEC 4.12, "Payee rules"), so Delete unused never removes a rule's payee.
+    /// </summary>
+    private IQueryable<Payee> Unused() => db.Set<Payee>().Where(p =>
+        !db.Set<Transaction>().Any(t => t.PayeeId == p.Id) && !db.Set<PayeeRule>().Any(r => r.PayeeId == p.Id));
+
+    public const string RuleExistsCode = "payee_rule_exists";
+    public const string RuleExistsDetail = "Another rule already uses this text.";
+
+    /// <summary>
+    /// Adds a rule to a payee (SPEC 4.12, "Payee rules", "Payees window"), confirms the payee (a person named it), and applies every
+    /// rule to the rows still waiting for approval (<see cref="ApplyRulesToWaitingAsync"/>), in one save. Records no undo step.
+    /// </summary>
+    public async Task<PayeeRuleAnswer> AddRuleAsync(Guid payeeId, AddPayeeRuleInput input)
+    {
+        var payee = await FindAsync(payeeId);
+        var kind = input.Kind ?? throw ApiProblem.BadInput("kind is required: equals or contains.");
+        var text = RuleText(input.Text);
+        await RequireRuleFreeAsync(kind, text, null);
+        ProvisionalPayees.Confirm(payee);
+        db.Add(new PayeeRule
+        {
+            Kind = kind, Text = text, NormalisedText = Payee.Normalise(text), PayeeId = payee.Id,
+            CreatedAt = Timestamps.ToMicroseconds(DateTimeOffset.UtcNow),
+        });
+        var applied = await ApplyRulesToWaitingAsync();
+        await db.SaveChangesAsync();
+        return new PayeeRuleAnswer(await DetailAsync(payee), applied);
+    }
+
+    /// <summary>
+    /// Changes a rule's kind, text or payee (SPEC 4.12), confirms the payee it then points to, and applies every rule to the rows
+    /// still waiting for approval, in one save. Answers the payee it then points to. Records no undo step.
+    /// </summary>
+    public async Task<PayeeRuleAnswer> UpdateRuleAsync(Guid id, PatchBody<PatchPayeeRuleInput> patch)
+    {
+        var rule = await FindRuleAsync(id);
+        var input = patch.Value;
+        var kind = patch.Has("kind") ? input.Kind ?? throw ApiProblem.BadInput("kind cannot be empty: equals or contains.") : rule.Kind;
+        var text = patch.Has("text") ? RuleText(input.Text) : rule.Text;
+        var payee = patch.Has("payeeId")
+            ? await FindAsync(input.PayeeId ?? throw ApiProblem.BadInput("payeeId cannot be empty."))
+            : await FindAsync(rule.PayeeId);
+        await RequireRuleFreeAsync(kind, text, rule.Id);
+        ProvisionalPayees.Confirm(payee);
+        rule.Kind = kind;
+        rule.Text = text;
+        rule.NormalisedText = Payee.Normalise(text);
+        rule.PayeeId = payee.Id;
+        var applied = await ApplyRulesToWaitingAsync();
+        await db.SaveChangesAsync();
+        return new PayeeRuleAnswer(await DetailAsync(payee), applied);
+    }
+
+    /// <summary>Removes a rule. Moves no row (SPEC 4.12) and records no undo step.</summary>
+    public async Task DeleteRuleAsync(Guid id)
+    {
+        db.Remove(await FindRuleAsync(id));
+        await db.SaveChangesAsync();
+    }
+
+    /// <summary>
+    /// Applies every rule (<see cref="PayeeRules.Match"/>, the rules as this unit of work leaves them) to the rows still waiting for
+    /// approval whose payee is provisional, judged on that payee's name, and moves each one a rule now matches to the matched payee,
+    /// with its split lines. A row on a closed account is left where it is (undo never meets a closed account). Answers how many
+    /// rows moved. Changes the unit of work only; the caller saves once.
+    /// </summary>
+    private async Task<int> ApplyRulesToWaitingAsync()
+    {
+        await db.Set<PayeeRule>().LoadAsync();
+        var rules = db.Set<PayeeRule>().Local.Where(r => db.Entry(r).State != EntityState.Deleted).ToList();
+        if (rules.Count == 0) return 0;
+        var waiting = await db.Set<Transaction>()
+            .Where(t => t.SplitParentId == null && t.NeedsApproval && t.PayeeId != null
+                && db.Set<Account>().Any(a => a.Id == t.AccountId && !a.IsClosed))
+            .Join(db.Set<Payee>().Where(p => p.IsProvisional), t => t.PayeeId, p => p.Id, (t, p) => new { Row = t, p.Name })
+            .ToListAsync();
+        var moved = new List<(Transaction Row, Guid PayeeId)>();
+        foreach (var w in waiting)
+            if (PayeeRules.Match(w.Name, rules) is { } rule && rule.PayeeId != w.Row.PayeeId) moved.Add((w.Row, rule.PayeeId));
+        if (moved.Count == 0) return 0;
+        var ids = moved.Select(m => m.Row.Id).ToList();
+        var lines = (await db.Set<Transaction>().Where(t => t.SplitParentId != null && ids.Contains(t.SplitParentId.Value)).ToListAsync())
+            .ToLookup(t => t.SplitParentId!.Value);
+        foreach (var (row, payeeId) in moved)
+            foreach (var t in lines[row.Id].Prepend(row)) t.PayeeId = payeeId;
+        return moved.Count;
+    }
+
+    /// <summary>A rule's text, cleaned as a payee name is: trimmed, runs of spaces closed to one, 1 to the name limit.</summary>
+    private static string RuleText(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) throw ApiProblem.BadInput("text cannot be empty.");
+        return PayeeDirectory.Clean(text, "text");
+    }
+
+    /// <summary>One rule per kind and text in a budget: another rule (not <paramref name="self"/>) with them is refused.</summary>
+    private async Task RequireRuleFreeAsync(PayeeRuleKind kind, string text, Guid? self)
+    {
+        var key = Payee.Normalise(text);
+        if (await db.Set<PayeeRule>().AnyAsync(r => r.Kind == kind && r.NormalisedText == key && r.Id != self))
+            throw ApiProblem.Conflict(RuleExistsDetail, RuleExistsCode);
+    }
+
+    private async Task<PayeeRule> FindRuleAsync(Guid id) =>
+        await db.Set<PayeeRule>().FindAsync(id) ?? throw ApiProblem.NotFound($"There is no payee rule with id {id}.");
 
     /// <summary>Removes one of a payee's other names, so a later row arriving with it makes a new payee. Its own name stays.</summary>
     public async Task<PayeeDetail> RemoveNameAsync(Guid id, Guid nameId)
@@ -199,7 +324,8 @@ public sealed class PayeeService(AppDbContext db, TransactionWriter writer)
         var names = db.Set<PayeeName>().Local.Where(n => n.PayeeId == payee.Id && db.Entry(n).State != EntityState.Deleted).ToList();
         var stored = await db.Set<PayeeName>().AsNoTracking().Where(n => n.PayeeId == payee.Id).ToListAsync();
         var all = names.Concat(stored.Where(s => names.All(n => n.Id != s.Id))).ToList();
-        return Detail(payee, all, (await CountsAsync(payee.Id)).GetValueOrDefault(payee.Id), await Unused().AnyAsync(p => p.Id == payee.Id));
+        var rules = await db.Set<PayeeRule>().AsNoTracking().Where(r => r.PayeeId == payee.Id).ToListAsync();
+        return Detail(payee, all, (await CountsAsync(payee.Id)).GetValueOrDefault(payee.Id), await Unused().AnyAsync(p => p.Id == payee.Id), rules);
     }
 
     /// <summary>Transactions per payee, counting rows that are not split lines: a split counts once.</summary>
@@ -210,8 +336,15 @@ public sealed class PayeeService(AppDbContext db, TransactionWriter writer)
             .Select(g => new { g.Key, Count = g.Count() })
             .ToDictionaryAsync(g => g.Key, g => g.Count);
 
-    private static PayeeDetail Detail(Payee payee, IEnumerable<PayeeName> names, int count, bool unused)
+    private static PayeeDetail Detail(Payee payee, IEnumerable<PayeeName> names, int count, bool unused, IEnumerable<PayeeRule> rules)
     {
+        var ruleViews = rules
+            .OrderBy(r => r.Kind)
+            .ThenBy(r => r.Text, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(r => r.Text, StringComparer.Ordinal)
+            .ThenBy(r => r.Id)
+            .Select(r => new PayeeRuleView(r.Id, r.Kind, r.Text))
+            .ToList();
         var own = Payee.Normalise(payee.Name);
         var others = names
             .Where(n => n.NormalisedName != own)
@@ -219,6 +352,6 @@ public sealed class PayeeService(AppDbContext db, TransactionWriter writer)
             .ThenBy(n => n.Id)
             .Select(n => new PayeeOtherName(n.Id, n.Name))
             .ToList();
-        return new PayeeDetail(payee.Id, payee.Name, payee.LastCategoryId, count, unused, others);
+        return new PayeeDetail(payee.Id, payee.Name, payee.LastCategoryId, count, unused, others, ruleViews);
     }
 }

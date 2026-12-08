@@ -22,9 +22,9 @@ public class IsolationSweepTests
     private sealed record Case(Shape Shape, string? Path = null, Func<World, Guid>? Target = null, object? Body = null, string? Why = null);
 
     private sealed record World(Guid Cash, Guid Tracking, Guid Valuation, Guid Group, Guid Category, Guid BillCategory, Guid Transaction, Guid Bill,
-        Guid Payee, Guid OtherName, Guid UndoStep, Guid Connection)
+        Guid Payee, Guid OtherName, Guid UndoStep, Guid Connection, Guid Rule)
     {
-        public IEnumerable<Guid> All => [Cash, Tracking, Valuation, Group, Category, BillCategory, Transaction, Bill, Payee, OtherName, UndoStep, Connection];
+        public IEnumerable<Guid> All => [Cash, Tracking, Valuation, Group, Category, BillCategory, Transaction, Bill, Payee, OtherName, UndoStep, Connection, Rule];
     }
 
     private const string Month = "2026-11";
@@ -92,6 +92,9 @@ public class IsolationSweepTests
         ["POST /payees/delete-unused"] = new(Shape.Neither, Why: "Deletes only the current budget's payees and takes no id; another budget's unused payee stays: PayeeManagementTests."),
         // The payee in the path is budget B's own, so the answer is about the name id alone.
         ["DELETE /payees/{id:guid}/names/{nameId:guid}"] = new(Shape.IdInPath, "/payees/{bPayee}/names/{id}", w => w.OtherName),
+        ["POST /payees/{id:guid}/rules"] = new(Shape.IdInPath, "/payees/{id}/rules", w => w.Payee, new { kind = "equals", text = "Sweep Rule" }),
+        ["PATCH /payee-rules/{id:guid}"] = new(Shape.IdInPath, "/payee-rules/{id}", w => w.Rule, new { text = "Renamed" }),
+        ["DELETE /payee-rules/{id:guid}"] = new(Shape.IdInPath, "/payee-rules/{id}", w => w.Rule),
         ["GET /scheduled-items"] = new(Shape.List, "/scheduled-items"),
         ["POST /scheduled-items"] = new(Shape.Neither, Why: "Creates in the current budget; categoryId and accountId are checked in CrossBudgetBodyTests."),
         ["POST /scheduled-items/preview"] = new(Shape.Neither, Why: "Works out dates from the body and reads no data."),
@@ -178,6 +181,8 @@ public class IsolationSweepTests
         Assert.Contains(tree.GetProperty("categories").EnumerateArray(), x => x.Id() == world.Category && x.Str("name") == "Alpha Food");
         var payee = Assert.Single((await a.Get("/api/payees/all")).EnumerateArray(), p => p.Id() == world.Payee);
         Assert.Equal(("Alpha Store", world.OtherName), (payee.Str("name"), payee.GetProperty("otherNames")[0].Id()));
+        var rules = payee.GetProperty("rules").EnumerateArray().ToList();
+        Assert.Equal((world.Rule, "Alpha Rule"), (Assert.Single(rules).Id(), rules[0].Str("text")));
     }
 
     private static string Key(string rawText)
@@ -216,6 +221,7 @@ public class IsolationSweepTests
         }))).Id();
         var payee = (await a.Get("/api/payees?query=alpha")).EnumerateArray().Single().Id();
         var otherName = (await a.Ok(a.Patch($"/api/payees/{payee}", new { name = "Alpha Store" }))).GetProperty("otherNames")[0].Id();
+        var rule = (await a.Ok(a.Post($"/api/payees/{payee}/rules", new { kind = "contains", text = "Alpha Rule" }))).GetProperty("payee").GetProperty("rules")[0].Id();
         // A bank connection (docs/SPEC.md 4.18): only the connect flow makes one, which needs openfeed, so it is stored directly.
         var connection = new Budgeting.Api.BankFeed.BankConnection
         {
@@ -228,6 +234,6 @@ public class IsolationSweepTests
             db.Add(connection);
             await db.SaveChangesAsync();
         }, a.BudgetId);
-        return new World(cash, tracking, valuation, group, category, billCategory, transaction, bill, payee, otherName, undoStep, connection.Id);
+        return new World(cash, tracking, valuation, group, category, billCategory, transaction, bill, payee, otherName, undoStep, connection.Id, rule);
     }
 }

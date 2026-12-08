@@ -1,5 +1,6 @@
 using Budgeting.Api.Accounts;
 using Budgeting.Api.Data;
+using Budgeting.Api.Payees;
 using Budgeting.Api.Transactions;
 
 namespace Budgeting.Api.Undo;
@@ -70,6 +71,27 @@ public sealed record TombstoneImage(Guid Id, Guid AccountId, string ImportId)
     public static TombstoneImage From(ImportTombstone t) => new(t.Id, t.AccountId, t.ImportId);
 }
 
+/// <summary>
+/// Every stored column of a <see cref="PayeeRule"/> except <c>BudgetId</c> (docs/SPEC.md 4.12, "Payee rules"): the rule a register
+/// write made or changed automatically. <see cref="CreatedAt"/> is held to the microsecond, as Postgres keeps it.
+/// </summary>
+public sealed record PayeeRuleImage(Guid Id, PayeeRuleKind Kind, string Text, string NormalisedText, Guid PayeeId, DateTimeOffset CreatedAt)
+{
+    public static PayeeRuleImage From(PayeeRule r) => new(r.Id, r.Kind, r.Text, r.NormalisedText, r.PayeeId, Timestamps.ToMicroseconds(r.CreatedAt));
+
+    /// <summary>Writes every field onto a rule with this id.</summary>
+    public void WriteFieldsTo(PayeeRule r)
+    {
+        r.Kind = Kind;
+        r.Text = Text;
+        r.NormalisedText = NormalisedText;
+        r.PayeeId = PayeeId;
+        r.CreatedAt = CreatedAt;
+    }
+
+    public PayeeRule ToRule() => new() { Id = Id, Kind = Kind, Text = Text, NormalisedText = NormalisedText, PayeeId = PayeeId, CreatedAt = CreatedAt };
+}
+
 public sealed record ReconciliationImage(Guid Id, Guid AccountId, DateTimeOffset At, long BalanceCents)
 {
     public static ReconciliationImage From(Reconciliation r) => new(r.Id, r.AccountId, Timestamps.ToMicroseconds(r.At), r.BalanceCents);
@@ -98,6 +120,14 @@ public sealed class TombstoneEntry
     public TombstoneImage? After { get; set; }
 }
 
+/// <summary>A payee rule a register write made, changed or removed: its image before and after (null where it did not exist).</summary>
+public sealed class PayeeRuleEntry
+{
+    public Guid Id { get; set; }
+    public PayeeRuleImage? Before { get; set; }
+    public PayeeRuleImage? After { get; set; }
+}
+
 public sealed class ReconciliationEntry
 {
     public Guid Id { get; set; }
@@ -118,4 +148,7 @@ public sealed class StepRows
     public List<TombstoneEntry> Tombstones { get; set; } = [];
     public List<ReconciliationEntry> Reconciliations { get; set; } = [];
     public List<AllocationEntry> Allocations { get; set; } = [];
+
+    /// <summary>The payee rules the write made or changed automatically (docs/SPEC.md 4.12); a step from before has none.</summary>
+    public List<PayeeRuleEntry> PayeeRules { get; set; } = [];
 }
