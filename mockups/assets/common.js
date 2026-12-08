@@ -318,7 +318,7 @@ function accountsHtml(activeId) {
       (open ? list.map(a => {
         const stop = feedStopped(a), desc = [stop ? `feed-a-${a.id}` : '', a.attention ? `att-a-${a.id}` : ''].filter(Boolean).join(' ');
         const title = [stop ? feedText() : '', a.attention ? attText(a.attention) : ''].filter(Boolean).join('. ');
-        return `<div class="acct${a.id === activeId ? ' on' : ''}" data-acct-row="${a.id}"><a href="register.html"${desc ? ` aria-describedby="${desc}"` : ''}>${title ? attDot(title, stop) : ''}<span class="nm">${esc(a.name)}</span></a>${stop ? attNote(`feed-a-${a.id}`, feedText()) : ''}${a.attention ? attNote(`att-a-${a.id}`, attText(a.attention)) : ''}<b class="${a.balance < 0 ? 'neg' : ''}">${fmt(a.balance)}</b></div>`;
+        return `<div class="acct${a.id === activeId ? ' on' : ''}" data-acct-row="${a.id}"><a href="register.html" draggable="false" aria-haspopup="menu" aria-describedby="${desc ? desc + ' ' : ''}acct-menu-hint">${title ? attDot(title, stop) : ''}<span class="nm">${esc(a.name)}</span></a>${stop ? attNote(`feed-a-${a.id}`, feedText()) : ''}${a.attention ? attNote(`att-a-${a.id}`, attText(a.attention)) : ''}<b class="${a.balance < 0 ? 'neg' : ''}">${fmt(a.balance)}</b></div>`;
       }).join('') : '');
   }).join('');
   /* All accounts (owner, 2 December 2026): one register across every open account, the first row under the heading, above the
@@ -327,7 +327,7 @@ function accountsHtml(activeId) {
   const all = `<div class="acct all${allOn ? ' on' : ''}"><a href="all-accounts.html"${allOn ? ' aria-current="page"' : ''}><span class="nm">All accounts</span></a></div>`;
   /* The running version (owner, 5 December 2026), the panel's last line: the app reads it from the server
      (GET /api/version, SPEC 4.16); nothing else is said about it. */
-  return `<div class="acct-list">${budgetMenuHtml('side')}<div class="acct-scroll"><h2>Accounts</h2>${all}${groups}<button class="btn ghost addacct" data-acct-add="1">+ Add account</button><p class="version">Version ${RUNNING_VERSION}</p></div></div>`;
+  return `<div class="acct-list">${budgetMenuHtml('side')}${attNote('acct-menu-hint', 'Right-click, long-press or press Shift+F10 for Edit account')}<div class="acct-scroll"><h2>Accounts</h2>${all}${groups}<button class="btn ghost addacct" data-acct-add="1">+ Add account</button><p class="version">Version ${RUNNING_VERSION}</p></div></div>`;
 }
 
 /* The add and edit window. form: null, or the account being added or edited. */
@@ -524,7 +524,7 @@ document.addEventListener('keydown', e => {
   if (acctMenu && e.target.closest('.ctx')) {
     e.stopPropagation();
     if (e.key === 'Escape' || e.key === 'Tab') closeAcctMenu(true);
-    else if ((e.key === 'Enter' || e.key === ' ' || e.key.toUpperCase() === 'E') && !e.ctrlKey && !e.metaKey && !e.altKey) { if (!e.repeat) { const id = acctMenu.id; closeAcctMenu(false); openAcctForm(id); } }
+    else if ((e.key === 'Enter' || e.key === ' ' || e.key.toUpperCase() === 'E') && !e.ctrlKey && !e.metaKey && !e.altKey) { if (!e.repeat) { const id = acctMenu.id; closeAcctMenu(true); openAcctForm(id); } }
     else return;
     e.preventDefault(); return;
   }
@@ -535,7 +535,7 @@ document.addEventListener('keydown', e => {
   }
 }, true);
 document.addEventListener('mousedown', e => { if (acctMenu && !e.target.closest('.ctx')) closeAcctMenu(false); }, true);
-document.addEventListener('click', e => { const b = acctMenu && e.target.closest('.ctx [data-ctx]'); if (b) { const id = acctMenu.id; closeAcctMenu(false); openAcctForm(id); } });
+document.addEventListener('click', e => { const b = acctMenu && e.target.closest('.ctx [data-ctx]'); if (b) { const id = acctMenu.id; closeAcctMenu(true); openAcctForm(id); } });
 let press = null;   /* a long press on an account row: 500 ms still, then the menu; the lifting finger opens nothing */
 document.addEventListener('touchstart', e => {
   const row = e.target.closest('[data-acct-row]'); if (!row || e.touches.length !== 1) return;

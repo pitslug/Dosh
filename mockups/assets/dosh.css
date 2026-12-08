@@ -617,7 +617,7 @@ details.more[open] { display: grid; gap: 10px; }
 .budgetname span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .budgetname span[aria-hidden] { color: var(--muted); font-size: 13px; }
 .budgetname:hover, .budgetname[aria-expanded="true"] { border-color: var(--ink); }
-.budgetmenu { position: absolute; top: calc(100% - 6px); left: 0; right: 0; z-index: 30; display: grid; gap: 4px; padding: 6px; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(16, 37, 34, .18); }
+.budgetmenu { position: absolute; top: calc(100% - 6px); left: 0; right: 0; z-index: 30; display: grid; gap: 4px; padding: 6px; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(16, 37, 34, .18); max-height: max(160px, calc(100vh - 160px)); overflow-y: auto; }
 .budgetmenu h3 { font: 600 12px var(--body); color: var(--muted); text-transform: uppercase; letter-spacing: .05em; padding: 6px 10px 2px; }
 .budgetmenu a { display: block; padding: 7px 10px; border-radius: 6px; text-decoration: none; font-size: 14.5px; overflow-wrap: anywhere; }
 .budgetmenu a:hover { background: var(--paper); }
@@ -634,7 +634,10 @@ body.app main.shell > .budgetbar { overflow: visible; max-height: none; position
    pane stops scrolling and its list scrolls instead (.acct-scroll, below the budget name): the menu belongs to the pane,
    which clips nothing. */
 @media (min-width: 761px) {
-  body.app main.shell > .accounts { display: flex; flex-direction: column; overflow: visible; }
+  body.app main.shell > .accounts { overflow: visible; }
+  /* The pane's flex column is at zero specificity (:where): a rule here that sets display on the pane would outrank the hide
+     rules (.shell.budget and .shell.three at 1100 px and below) and bring it back beside the budget page. */
+  :where(body.app main.shell) > .accounts { display: flex; flex-direction: column; }
   body.app .accounts > .acct-list { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
   body.app .accounts .acct-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; }
 }
@@ -768,8 +771,8 @@ details.igroup ul { margin: 0; padding: 8px 12px 10px 30px; display: grid; gap: 
 .acct-list .acct.all { padding-left: 20px; margin-bottom: 4px; font-weight: 600; }
 .acct-list .acct.all + .grp { border-top: 1px solid var(--line); padding-top: 12px; }
 /* The account menu (owner, 8 December 2026) replaced the edit pencil: a right-click, a long press or the Menu key on an account
-   opens it. On a long press the browser's own text selection and callout menu stay out of the way. */
-.acct-list .acct a { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+   opens it. On a touch screen a long press keeps the browser's own text selection and callout menu out of the way. */
+@media (pointer: coarse) { .acct-list .acct a { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; } }
 .fbar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0; }
 .fbar .fbox { position: relative; flex: none; display: block; }
 .fbar .fbox input { display: block; width: 100%; height: 32px; padding: 0 9px; border: 1px solid var(--line); border-radius: 8px; background: #fff; font-size: 13.5px; text-overflow: ellipsis; }

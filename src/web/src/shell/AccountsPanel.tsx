@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type MouseEvent, type KeyboardEvent, type ReactNode, type TouchEvent } from 'react';
+import { useEffect, useId, useRef, useState, type MouseEvent, type KeyboardEvent, type ReactNode, type TouchEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { ACCOUNT_GROUP_LABEL, attentionText, GROUP_ATTENTION_TEXT, L } from '../labels';
 import { formatMoney } from '../money';
@@ -35,48 +35,61 @@ const ids = (parts: (string | false)[]) => parts.filter((p): p is string => !!p)
 /** How long a touch must stay still on an account before its menu opens. */
 export const LONG_PRESS_MS = 500;
 const MOVED_PX = 10;
+/** The browser's own contextmenu follows a long press within this long; it must not move or reopen the menu. */
+const CONTEXT_AFTER_PRESS_MS = 1000;
+/** Read, hidden, as part of every account link's description: how to reach the menu. */
+export const ACCOUNT_MENU_HINT = 'Right-click, long-press or press Shift+F10 for Edit account';
 interface OpenMenu { id: string; x: number; y: number; back: HTMLElement }
 
 /**
- * The account menu (owner, 8 December 2026; replaces the edit pencil): a right-click, a long press (touch, 500 ms, still)
- * or the Menu key or Shift+F10 on an account's link opens a menu with one item, "Edit account...", which opens the account
- * dialog. A plain click or tap still opens the register. After a long press the finger's lift is stopped (`touchend`
- * is prevented), so the tap that would follow opens nothing, and the row's text is not selected nor the browser's own callout
- * shown (CSS).
+ * The account menu (owner, 8 December 2026; replaces the edit pencil): a right-click anywhere on an account's row, a long
+ * press on it (touch, 500 ms, still, one finger) or the Menu key or Shift+F10 on its link opens a menu with one item,
+ * "Edit account...", which opens the account dialog (the focus first goes back to the link, so closing the dialog returns
+ * there). A plain click or tap still opens the register. After a long press the finger's lift is stopped (`touchend` is
+ * prevented), so the tap that would follow opens nothing, and the browser's own contextmenu that follows is ignored (or,
+ * if it comes first, is the long press). The row's text is not selected nor the browser's callout shown on a touch screen
+ * (CSS).
  */
 function useAccountMenu(accounts: Account[], onEdit: (id: string) => void) {
   const [open, setOpen] = useState<OpenMenu | null>(null);
   const press = useRef<{ x: number; y: number; timer: number; fired: boolean } | null>(null);
+  const firedAt = useRef(0);
+  const linkOf = (row: HTMLElement) => row.querySelector<HTMLElement>('a') ?? row;
   const show = (id: string, back: HTMLElement, x: number, y: number) => setOpen({ id, x, y, back });
   const cancelPress = () => { if (press.current) window.clearTimeout(press.current.timer); press.current = null; };
+  useEffect(() => cancelPress, []);
+  /** A long press: the menu just below the row, once. */
+  const fire = (id: string, row: HTMLElement, x: number) => {
+    if (press.current) { window.clearTimeout(press.current.timer); press.current.fired = true; }
+    firedAt.current = Date.now();
+    show(id, linkOf(row), x, row.getBoundingClientRect().bottom);
+  };
   const close = (refocus: boolean) => { const back = open?.back; setOpen(null); if (refocus && back?.isConnected) back.focus(); };
   const shown = open && accounts.find((a) => a.id === open.id);
-  const items: MenuEntry<'edit'>[] = [{ go: 'edit', label: 'Edit account…', key: 'E', off: '' }];
+  const items: MenuEntry<'edit'>[] = [{ go: 'edit', label: 'Edit account\u2026', key: 'E', off: '' }];
 
-  const linkProps = (a: Account) => ({
+  /** The pointer and touch handlers, on the whole row (the balance too). */
+  const rowProps = (a: Account) => ({
     onContextMenu: (e: MouseEvent<HTMLElement>) => {
       e.preventDefault();
-      show(a.id, e.currentTarget, e.clientX, e.clientY);
-    },
-    onKeyDown: (e: KeyboardEvent<HTMLElement>) => {
-      if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey)) {
-        e.preventDefault();
-        if (e.repeat) return;
-        const r = e.currentTarget.getBoundingClientRect();
-        show(a.id, e.currentTarget, r.left + 8, r.bottom);
-      }
+      const row = e.currentTarget;
+      // Touch: the browser's own contextmenu is the long press if it comes first, and is ignored if it comes after.
+      if (press.current) { if (!press.current.fired) fire(a.id, row, press.current.x); return; }
+      if (Date.now() - firedAt.current < CONTEXT_AFTER_PRESS_MS) return;
+      show(a.id, linkOf(row), e.clientX, e.clientY);
     },
     onTouchStart: (e: TouchEvent<HTMLElement>) => {
       cancelPress();
       if (e.touches.length !== 1) return;
-      const t = e.touches[0], el = e.currentTarget;
+      const t = e.touches[0], row = e.currentTarget;
       if (!t) return;
       const state = { x: t.clientX, y: t.clientY, fired: false, timer: 0 };
-      state.timer = window.setTimeout(() => { state.fired = true; show(a.id, el, state.x, el.getBoundingClientRect().bottom); }, LONG_PRESS_MS);   // just below the row, so the finger and the menu leave it showing
+      state.timer = window.setTimeout(() => fire(a.id, row, state.x), LONG_PRESS_MS);
       press.current = state;
     },
     onTouchMove: (e: TouchEvent<HTMLElement>) => {
       const p = press.current, t = e.touches[0];
+      if (e.touches.length > 1) { cancelPress(); return; }
       if (p && !p.fired && t && Math.hypot(t.clientX - p.x, t.clientY - p.y) > MOVED_PX) cancelPress();
     },
     onTouchEnd: (e: TouchEvent<HTMLElement>) => {
@@ -87,11 +100,30 @@ function useAccountMenu(accounts: Account[], onEdit: (id: string) => void) {
     onTouchCancel: cancelPress,
   });
 
+  /** The link's: the keys, no dragging, and the menu announced. */
+  const linkProps = (a: Account) => ({
+    draggable: false,
+    'aria-haspopup': 'menu' as const,
+    onKeyDown: (e: KeyboardEvent<HTMLElement>) => {
+      if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey)) {
+        e.preventDefault();
+        if (e.repeat) return;
+        const r = e.currentTarget.getBoundingClientRect();
+        show(a.id, e.currentTarget, r.left + 8, r.bottom);
+      }
+    },
+  });
+
   const element = shown && open ? (
     <ContextMenu items={items} label={`Actions for ${shown.name}`} x={open.x} y={open.y}
-      onAction={() => { const id = shown.id; setOpen(null); onEdit(id); }} onRefused={() => undefined} onClose={close} />
+      onAction={() => {
+        const id = shown.id, back = open.back;
+        setOpen(null);
+        if (back.isConnected) back.focus();   // the dialog hands the focus back here when it closes
+        onEdit(id);
+      }} onRefused={() => undefined} onClose={close} />
   ) : null;
-  return { linkProps, element };
+  return { rowProps, linkProps, element };
 }
 
 /**
@@ -108,10 +140,12 @@ export function AccountsPanel({ activeId, allActive = false, top, onAdd, onEdit 
   const [open, setOpen] = useState<Record<PanelGroup, boolean>>({ cash: true, credit: true, loan: true, tracking: true, closed: false });
   const uid = useId();
   const menu = useAccountMenu(accounts ?? [], onEdit);
+  const hintId = `${uid}-menu`;
 
   return (
     <div className="acct-list">
       {menu.element}
+      <Described id={hintId} text={ACCOUNT_MENU_HINT} />
       {top}
       <div className="acct-scroll">
       <h2>{L.accounts}</h2>
@@ -143,8 +177,8 @@ export function AccountsPanel({ activeId, allActive = false, top, onAdd, onEdit 
               const waits = a.attentionCount > 0;
               const stops = a.bankFeedStopped;
               return (
-                <div key={a.id} className={'acct' + (a.id === activeId ? ' on' : '')}>
-                  <Link to={accountPath(a.budgetId, a.id)} aria-current={a.id === activeId ? 'page' : undefined} aria-describedby={ids([stops && feedNote, waits && note])}
+                <div key={a.id} className={'acct' + (a.id === activeId ? ' on' : '')} {...menu.rowProps(a)}>
+                  <Link to={accountPath(a.budgetId, a.id)} aria-current={a.id === activeId ? 'page' : undefined} aria-describedby={ids([stops && feedNote, waits && note, hintId])}
                     {...menu.linkProps(a)}>
                     {(waits || stops) && <AttentionDot label={dotTitle([stops && stoppedText(a), waits && attentionText(a.attentionCount)])} stop={stops} />}
                     <span className="nm">{a.name}</span>
