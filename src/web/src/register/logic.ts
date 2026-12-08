@@ -108,8 +108,8 @@ export function payeeText(t: TransactionBase, accountName: (id: string) => strin
 export type EntryField = 'date' | 'account' | 'payee' | 'category' | 'memo' | 'out' | 'in';
 
 const FIELD_AT: Record<RegisterLayout, readonly (EntryField | null)[]> = {
-  account: [null, 'date', 'payee', 'category', 'memo', 'out', 'in'],
-  all: [null, 'date', 'account', 'payee', 'category', 'memo', 'out', 'in'],
+  account: [null, null, 'date', 'payee', 'category', 'memo', 'out', 'in'],
+  all: [null, null, 'date', 'account', 'payee', 'category', 'memo', 'out', 'in'],
 };
 
 /**
@@ -126,8 +126,8 @@ export type LineField = 'category' | 'memo' | 'out' | 'in';
 export type EntryFocus = EntryField | { line: number; field: LineField };
 
 const LINE_FIELD_AT: Record<RegisterLayout, readonly (LineField | null)[]> = {
-  account: [null, null, null, 'category', 'memo', 'out', 'in'],
-  all: [null, null, null, null, 'category', 'memo', 'out', 'in'],
+  account: [null, null, null, null, 'category', 'memo', 'out', 'in'],
+  all: [null, null, null, null, null, 'category', 'memo', 'out', 'in'],
 };
 
 /**

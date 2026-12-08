@@ -146,7 +146,7 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
           <table className={[!view.showRun && 'no-run', !view.showNote && 'no-note', inert && 'inert'].filter(Boolean).join(' ')} style={columnStyle(columns.widths, view.showRun) as CSSProperties}>
             <thead>
               <tr>
-                <th><input type="checkbox" checked={list.allPicked} aria-label="Select all" onChange={list.pickAll} /></th>
+                <th><input type="checkbox" checked={list.allPicked} aria-label="Select all" onChange={list.pickAll} /></th><th className="mk"></th>
                 <th>Date{grip('date')}</th><th>Payee{grip('payee')}</th><th>{L.category}{grip('category')}</th><th className="hide-s">Note</th>
                 <th className="num">Out{grip('out')}</th><th className="num">In{grip('in')}</th><th className="num hide-s">{L.runningTotal}{grip('run')}</th>
                 <th><span className="sr-only">State</span></th>

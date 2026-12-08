@@ -53,9 +53,9 @@ const numDate = d => d.split('-').reverse().join('/');
 const titled = text => (text ? ` title="${esc(text)}"` : '');
 /* The edit row's box under each column, by cell index; a click on the current row opens it with that box's text selected.
    The select box, running total and state open on Payee. */
-const BOX_AT = [null, '#nd', '#np', '#nc', '[data-e="memo"]', '#na', '[data-e="inn"]'];
+const BOX_AT = [null, null, '#nd', '#np', '#nc', '[data-e="memo"]', '#na', '[data-e="inn"]'];
 /* The same for a split's line (owner, 2 December 2026): its Category, Note, Out and In open on that line's box. */
-const LINE_BOX_AT = [null, null, null, 'cat', 'memo', 'out', 'inn'];
+const LINE_BOX_AT = [null, null, null, null, 'cat', 'memo', 'out', 'inn'];
 /* Dates in the Date box: dd/mm/yyyy, or dd/mm for this year, with /, - or . between the parts (the same one throughout).
    A two-digit year is refused, not guessed. A plain text box, with its own calendar (owner, 1 December 2026). */
 const TODAY_ISO = '2026-12-10';
@@ -181,7 +181,7 @@ const shownPayee = t => t.lone ? `${t.payee} (other side missing)` : t.payee;
 /* Matching bank rows with typed ones (owner, 8 December 2026; SPEC 4.19). Southern Mobile was typed by hand on 8 December and the
    bank's row for it arrived on 9 December, so the two became one row: it keeps what was typed, takes the bank's date and waits for
    approval. match: what the match replaced, for Unmatch (the typed date and state, the bank's payee words). While it waits it shows a
-   link icon beside its tick box; approving it accepts the match and the icon goes. A click on the icon offers Unmatch, as the row menu does.
+   link icon in a column of its own, unlabelled, right after the tick box's (every other row has an empty cell there, or spans it); approving it accepts the match and the icon goes. A click on the icon offers Unmatch, as the row menu does.
    A second Harvest Lane Grocer row, typed long before the bank's row arrived (too far apart to match on arrival), can be merged with
    the bank's 167.30 row by hand: tick both and choose Merge in the row menu. */
 const LINK = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M6.5 9.5l3-3M7.2 4.6l1.1-1.1a2.6 2.6 0 0 1 3.7 3.7l-1.1 1.1M8.8 11.4l-1.1 1.1a2.6 2.6 0 0 1-3.7-3.7l1.1-1.1" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
@@ -273,12 +273,12 @@ function entryHtml(e) {
   const payWords = same && !writeGives(t) ? fullCat(t.cat) : (transferOf(e) || {}).payCat;
   /* Save on a change of category that reaches a past month asks beneath the row (the server's preview, in the port): Yes or No saves;
      changing anything in the row takes the question away, and Save asks again. */
-  const problem = e.problem ? `<tr class="editing problem cur"><td></td><td colspan="8"><span class="neg" role="alert" id="entry-problem">${esc(e.problem)}</span></td></tr>`
-    : e.moveAsk ? `<tr class="editing problem cur"><td></td><td colspan="8"><span role="group" aria-labelledby="emove-q"><b id="emove-q">Move the allocations too?</b> <small>${movesWords(e.moveAsk)}</small>
+  const problem = e.problem ? `<tr class="editing problem cur"><td colspan="2"></td><td colspan="8"><span class="neg" role="alert" id="entry-problem">${esc(e.problem)}</span></td></tr>`
+    : e.moveAsk ? `<tr class="editing problem cur"><td colspan="2"></td><td colspan="8"><span role="group" aria-labelledby="emove-q"><b id="emove-q">Move the allocations too?</b> <small>${movesWords(e.moveAsk)}</small>
         <button class="btn" id="emove-yes" data-emove="yes">Yes, move them</button><button class="btn ghost" data-emove="no">No, only the category</button></span></td></tr>`
-    : line ? `<tr class="editing problem cur"><td></td><td colspan="8"><small>${esc(line)}</small></td></tr>` : '';
+    : line ? `<tr class="editing problem cur"><td colspan="2"></td><td colspan="8"><small>${esc(line)}</small></td></tr>` : '';
   const words = (html, text) => `<span class="words"${titled(text)}>${html}</span>`;
-  let h = `<tr class="editing cur"><td></td><td>${inp('id="nd" data-e="date" role="combobox" aria-haspopup="dialog" aria-expanded="false" aria-controls="pop"', e.date, 'dd/mm/yyyy', 'Date')}</td>
+  let h = `<tr class="editing cur"><td></td><td class="mk"></td><td>${inp('id="nd" data-e="date" role="combobox" aria-haspopup="dialog" aria-expanded="false" aria-controls="pop"', e.date, 'dd/mm/yyyy', 'Date')}</td>
     <td>${inp(`id="np" data-e="payee" ${LIST}`, e.payee, 'Payee or transfer', 'Payee')}</td>
     <td>${shape === 'transfer' ? words('<small>No category on a transfer</small>', 'No category on a transfer') : shape === 'payment' ? words(esc(payWords), payWords)
       : inp(`id="nc" data-e="cat" ${LIST}`, e.cat, 'Category', 'Category')}</td>
@@ -291,13 +291,13 @@ function entryHtml(e) {
      Each line's boxes sit under the row's own (owner, 2 December 2026): Category under Category, Note under Note, Out and In under
      Out and In; the Payee cell is empty. The closing row puts Add line under the lines' Category boxes and what is left to split
      under Out and In. Every row of the add or edit row is tr.editing, so hiding the running total never hides its buttons or its alert. */
-  h += e.lines.map((l, k) => `<tr class="editing split cur"><td></td><td></td><td></td>
+  h += e.lines.map((l, k) => `<tr class="editing split cur"><td></td><td class="mk"></td><td></td><td></td>
     <td>${inp(`data-l="${k}" data-f="cat" ${LIST}${e.problemLine === k ? ' aria-invalid="true" aria-describedby="entry-problem"' : ''}`, l.cat, 'Category', `Category, line ${k + 1}`)}</td>
     <td class="hide-s">${inp(`class="ring" data-l="${k}" data-f="memo"`, l.memo, 'Note', `Note, line ${k + 1}`)}</td>
     <td>${inp(`class="ring" data-l="${k}" data-f="out" inputmode="decimal"`, l.out, '0.00', `Amount out, line ${k + 1}`)}</td>
     <td>${inp(`class="ring" data-l="${k}" data-f="inn" inputmode="decimal"`, l.inn, '0.00', `Amount in, line ${k + 1}`)}</td>
     <td colspan="2"><button class="btn ghost" data-remove="${k}" aria-label="Remove line ${k + 1}">Remove</button></td></tr>`).join('');
-  return h + `<tr class="editing split cur"><td></td><td></td><td></td><td><button class="btn ghost" data-go="addline">Add line</button></td>
+  return h + `<tr class="editing split cur"><td></td><td class="mk"></td><td></td><td></td><td><button class="btn ghost" data-go="addline">Add line</button></td>
     <td class="hide-s"></td><td colspan="2" class="still"><small id="still">${stillText(e)}</small></td><td colspan="2">${acts}</td></tr>` + problem;
 }
 /* Saving: what the client refuses before the round trip, then what the server would say. */
@@ -376,7 +376,7 @@ function lockRow(t) {
   const cat = catOnly(t);
   const words = cat ? 'This transaction is reconciled with the bank. Its category can change and it stays reconciled. To change anything else, unlock it: it goes back to cleared, and the account will need reconciling again.'
     : 'This transaction is reconciled with the bank. Unlock it to change it? It goes back to cleared, and the account will need reconciling again.';
-  return `<tr class="unlock"><td></td><td colspan="${view.showNote ? 8 : 7}"><span role="alert">${words}</span>
+  return `<tr class="unlock"><td colspan="2"></td><td colspan="${view.showNote ? 8 : 7}"><span role="alert">${words}</span>
     ${cat ? '<button class="btn ghost" id="lock-cat" data-lock="cat">Change category</button>' : ''}<button class="btn ghost" id="lock-unlock" data-lock="unlock">Unlock and edit</button><button class="btn ghost" data-lock="keep">Keep it locked</button></td></tr>`;
 }
 function lockAnswer(go) {
@@ -448,7 +448,7 @@ const saveCols = () => { try { localStorage.setItem('mock-register-columns', JSO
 function colStyle() {
   if (!Object.keys(colW).length) return '';
   const usual = { date: 100, category: 80, out: 112, in: 112, run: 120 };
-  let fixed = 40 + 80 + (view.showRun ? 40 : 152);
+  let fixed = 40 + 28 + 80 + (view.showRun ? 40 : 152);   /* the box, the link icon (28 px), Note's floor and the state */
   for (const [id] of COLS) if (!(id === 'run' && !view.showRun) && !(id === 'payee' && colW.payee === undefined)) fixed += colW[id] ?? usual[id];
   const least = Math.max(960, Math.ceil(colW.payee === undefined ? fixed / 0.78 : fixed));
   return Object.entries(colW).map(([id, w]) => `--col-${id}:${w}px`).concat(`--reg-min:${least}px`).join(';');
@@ -582,13 +582,13 @@ function render() {
       : CAT_NAMES.map(c => `<option value="${esc(c)}">${esc(fullCat(c))}</option>`).join('');
     const cat = needsCat(t) ? `<select class="catpick" data-cat="${i}" aria-label="Category for ${esc(t.payee)}"><option value="">Choose a category</option>${picks}</select>` : esc(fullCat(t.cat));
     let h = `<tr class="${t.fresh ? 'fresh' : ''}${picked.has(t) ? ' picked' : ''}${i === cur ? ' cur' : ''}" data-row="${i}">
-      <td>${pick}${linkButton(t, i)}</td><td>${numDate(t.d)}</td><td${titled(shownPayee(t))}>${esc(shownPayee(t))}</td><td${needsCat(t) ? '' : titled(fullCat(t.cat))}>${cat}</td><td class="hide-s"${titled(t.memo)}>${memo}</td>
+      <td>${pick}</td><td class="mk">${linkButton(t, i)}</td><td>${numDate(t.d)}</td><td${titled(shownPayee(t))}>${esc(shownPayee(t))}</td><td${needsCat(t) ? '' : titled(fullCat(t.cat))}>${cat}</td><td class="hide-s"${titled(t.memo)}>${memo}</td>
       ${moneyCell(t.amt < 0 ? fmt(-t.amt) : '')}${moneyCell(t.amt > 0 ? fmt(t.amt) : '')}${moneyCell(fmt(bal), 'num hide-s')}<td>${st}</td></tr>`;
     /* A split's lines always show beneath it (owner, 2 December 2026): each line's category in full in the Category column, its own
        note and amount, an empty Payee cell, no running total. They act on the parent; a click on the current split's line opens it
        on that line's box under the clicked cell. */
     if (lockAsk && lockAsk.i === i) h += lockRow(t);
-    if (t.splits) h += t.splits.map((s, k) => `<tr class="split" data-row="${i}" data-line="${k}"><td></td><td></td><td></td><td${titled(fullCat(s[0]))}>${esc(fullCat(s[0]))}</td><td class="hide-s"${titled(s[2])}>${esc(s[2] || '')}</td>${moneyCell(s[1] < 0 ? fmt(-s[1]) : '')}${moneyCell(s[1] > 0 ? fmt(s[1]) : '')}<td class="hide-s"></td><td></td></tr>`).join('');
+    if (t.splits) h += t.splits.map((s, k) => `<tr class="split" data-row="${i}" data-line="${k}"><td></td><td class="mk"></td><td></td><td></td><td${titled(fullCat(s[0]))}>${esc(fullCat(s[0]))}</td><td class="hide-s"${titled(s[2])}>${esc(s[2] || '')}</td>${moneyCell(s[1] < 0 ? fmt(-s[1]) : '')}${moneyCell(s[1] > 0 ? fmt(s[1]) : '')}<td class="hide-s"></td><td></td></tr>`).join('');
     return h;
   }).join('');
   const addRow = entry && entry.at < 0 ? entryHtml(entry) : '';
@@ -610,7 +610,7 @@ function render() {
             <button class="btn ghost ic" data-act="import" title="Import a bank file">${ICON.import}Import</button></span></div>
       </header>
       ${recPanel()}<section class="pane reg">${todoBanner()}${selBar()}<div class="scroll"><table class="${view.showRun ? '' : 'no-run'} ${view.showNote ? '' : 'no-note'}" style="${colStyle()}">
-        <thead><tr><th><input type="checkbox" data-pick="all" ${allPicked ? 'checked' : ''} aria-label="Select all"></th><th>Date${grip('date')}</th><th>Payee${grip('payee')}</th><th>Category${grip('category')}</th><th class="hide-s">Note</th><th class="num">Out${grip('out')}</th><th class="num">In${grip('in')}</th><th class="num hide-s">Running total${grip('run')}</th><th></th></tr></thead>
+        <thead><tr><th><input type="checkbox" data-pick="all" ${allPicked ? 'checked' : ''} aria-label="Select all"></th><th class="mk"></th><th>Date${grip('date')}</th><th>Payee${grip('payee')}</th><th>Category${grip('category')}</th><th class="hide-s">Note</th><th class="num">Out${grip('out')}</th><th class="num">In${grip('in')}</th><th class="num hide-s">Running total${grip('run')}</th><th></th></tr></thead>
         <tbody>${addRow}${body}</tbody></table></div>
         <div class="keys"><span><span class="st u"></span>Entered, not at the bank yet</span><span><span class="st c">&#10003;</span>Cleared by the bank</span><span><span class="st r">${PADLOCK}</span>Reconciled</span><span>Bold rows came from the bank: tick or save one to approve it.</span></div>
         <div class="keys tips">${tips(!!entry)}</div></section></div></main>`;

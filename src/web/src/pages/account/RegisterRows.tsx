@@ -76,7 +76,9 @@ export function TransactionRow({ t, current, picked, accountName, accountGroup, 
           <input type="checkbox" checked={picked} aria-label={`Select ${payee}, ${formatMoney(t.amountCents)}`}
             aria-disabled={inert || undefined} onFocus={() => { if (!inert) onRow(); }}
             onClick={(e: MouseEvent<HTMLInputElement>) => { e.stopPropagation(); if (inert) { e.preventDefault(); return; } onRow(); onPick(e.shiftKey); }} onChange={() => undefined} />
-          {/* A proposed match (SPEC 4.19; mockups/register.html): a link icon beside the tick box; a click offers Unmatch. */}
+        </td>
+        <td className="mk">
+          {/* A proposed match (SPEC 4.19; mockups/register.html): a link icon in its own column; a click offers Unmatch. */}
           {t.proposedMatch && (
             <button type="button" className="matched" aria-label="Matched with a bank transaction" title="Matched with a bank transaction"
               aria-disabled={inert || undefined} onClick={(e) => { e.stopPropagation(); onRow(); if (!inert) onMatch(e); }}><LinkIcon /></button>
@@ -118,7 +120,7 @@ export function TransactionRow({ t, current, picked, accountName, accountGroup, 
         const name = (s.categoryId ? nameOf(s.categoryId) : undefined) ?? s.categoryName ?? 'No category';
         return (
         <tr key={s.id} className="split" onClick={(e) => onRowClick(clickedLineField(e, i, layout))} onContextMenu={onMenu}>
-          <td></td><td></td><td></td>{all && <td></td>}<td title={name}>{name}</td><td className="hide-s" title={titled(s.memo)}>{s.memo}</td>
+          <td></td><td className="mk"></td><td></td><td></td>{all && <td></td>}<td title={name}>{name}</td><td className="hide-s" title={titled(s.memo)}>{s.memo}</td>
           {outCell(s.amountCents)}
           {inCell(s.amountCents)}
           {!all && <td className="hide-s"></td>}<td></td>
@@ -143,7 +145,7 @@ export function UnlockRow({ onUnlock, onKeep, onCategory, showNote }: { onUnlock
   const once = (go: () => void) => (e: MouseEvent) => { if (e.detail > 1) return; go(); };
   return (
     <tr className="unlock">
-      <td></td>
+      <td colSpan={2}></td>
       <td colSpan={showNote ? 8 : 7}>
         <span role="alert">{onCategory
           ? 'This transaction is reconciled with the bank. Its category can change and it stays reconciled. To change anything else, unlock it: it goes back to cleared, and the account will need reconciling again.'

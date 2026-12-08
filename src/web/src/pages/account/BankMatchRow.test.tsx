@@ -39,13 +39,14 @@ const items = () => within(menu()).getAllByRole('menuitem').map((m) => m.querySe
 const stored = async (payee: string) => (await budget().getRegister('tr-spending', {})).transactions.find((t) => t.payeeName === payee);
 
 describe('a proposed match', () => {
-  it('shows the link icon beside its tick box; no other row has one', async () => {
+  it('shows the link icon in its own column after the tick box; no other row has one', async () => {
     open();
     const row = await rowOf(/^Select Kingfisher Craft Supplies/);
     const icon = within(row).getByRole('button', { name: 'Matched with a bank transaction' });
-    // Beside the tick box, so the Date column keeps its width and the whole date.
-    expect(icon.closest('td')).toBe(row.cells[0]);
-    expect(row.cells[1]?.textContent).toBe('08/12/2026');
+    // In its own column, right after the tick box's, so the Date column keeps its width and the whole date.
+    expect(icon.closest('td')).toBe(row.cells[1]);
+    expect(row.cells[1]?.className).toBe('mk');
+    expect(row.cells[2]?.textContent).toBe('08/12/2026');
     expect(screen.getAllByRole('button', { name: 'Matched with a bank transaction' })).toHaveLength(1);
   });
 

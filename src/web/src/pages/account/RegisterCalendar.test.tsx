@@ -63,8 +63,8 @@ const active = (box: HTMLElement) => document.getElementById(box.getAttribute('a
 async function openOnDate() {
   open();
   const row = await rowOf(/^Select Corner Fruit Shop/);
-  fireEvent.click(row.cells[1] as HTMLElement);
-  fireEvent.click(row.cells[1] as HTMLElement);
+  fireEvent.click(row.cells[2] as HTMLElement);
+  fireEvent.click(row.cells[2] as HTMLElement);
   const date = await screen.findByRole('combobox', { name: /^Date, Corner Fruit Shop/ });
   await waitFor(() => expect(document.activeElement).toBe(date));
   return date as HTMLInputElement;

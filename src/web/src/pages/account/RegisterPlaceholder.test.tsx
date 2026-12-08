@@ -87,7 +87,7 @@ const elsewhere = async () => {
   writes = [];
 };
 const openNote = async () => {
-  const cell = rowOf(/^Select Pier Fish and Chips/).cells[4] as HTMLElement;
+  const cell = rowOf(/^Select Pier Fish and Chips/).cells[5] as HTMLElement;
   act(() => { fireEvent.click(cell); fireEvent.click(cell); });
   return screen.findByRole('textbox', { name: /^Note, Pier Fish and Chips/ });
 };
@@ -98,7 +98,7 @@ describe('the account register after a write', () => {
     open();
     await screen.findByRole('checkbox', { name: /^Select Pier Fish and Chips/ });
     await settled();
-    const cell = rowOf(/^Select Pier Fish and Chips/).cells[3] as HTMLElement;
+    const cell = rowOf(/^Select Pier Fish and Chips/).cells[4] as HTMLElement;
     act(() => { fireEvent.click(cell); fireEvent.click(cell); });
     fireEvent.change(await screen.findByRole('combobox', { name: /^Category, Pier Fish and Chips/ }), { target: { value: 'Living: Groceries' } });
     writeHold = write.p;
@@ -111,7 +111,7 @@ describe('the account register after a write', () => {
     await new Promise((r) => setTimeout(r, 150));
     await act(async () => { read.open(); });
     await settled();
-    await waitFor(() => expect(rowOf(/^Select Pier Fish and Chips/).cells[3]?.textContent).toBe('Living: Groceries'));
+    await waitFor(() => expect(rowOf(/^Select Pier Fish and Chips/).cells[4]?.textContent).toBe('Living: Groceries'));
   });
 
   it('keeps borrowed rows inert while a new range loads, and live once it lands', async () => {
@@ -125,7 +125,7 @@ describe('the account register after a write', () => {
     const tick = () => within(rowOf(/^Select Corner Fruit Shop/)).getByRole('button', { name: /^Entered, not at the bank yet/ });
     fireEvent.click(tick());
     fireEvent.keyDown(window, { key: 'Escape' });
-    fireEvent.click(rowOf(/^Select Corner Fruit Shop/).cells[1] as HTMLElement);
+    fireEvent.click(rowOf(/^Select Corner Fruit Shop/).cells[2] as HTMLElement);
     fireEvent.keyDown(window, { key: 'c' });
     await new Promise((r) => setTimeout(r, 150));
     expect(writes).toHaveLength(0);
@@ -196,7 +196,7 @@ describe('Unlock and edit', () => {
     open();
     const grocer = (await screen.findByRole('checkbox', { name: /^Select Harvest Lane Grocer, −\$184\.20/ })).closest('tr') as HTMLTableRowElement;
     await settled();
-    act(() => { fireEvent.click(grocer.cells[5] as HTMLElement); fireEvent.click(grocer.cells[5] as HTMLElement); });
+    act(() => { fireEvent.click(grocer.cells[6] as HTMLElement); fireEvent.click(grocer.cells[6] as HTMLElement); });
     fireEvent.click(await screen.findByRole('button', { name: 'Unlock and edit' }));
     const out = await screen.findByRole('textbox', { name: /^Amount out, Harvest Lane Grocer/ });
     await waitFor(() => expect(document.activeElement).toBe(out));
@@ -206,7 +206,7 @@ describe('Unlock and edit', () => {
     open();
     const grocer = (await screen.findByRole('checkbox', { name: /^Select Harvest Lane Grocer, −\$184\.20/ })).closest('tr') as HTMLTableRowElement;
     await settled();
-    act(() => { fireEvent.click(grocer.cells[2] as HTMLElement); fireEvent.click(grocer.cells[2] as HTMLElement); });
+    act(() => { fireEvent.click(grocer.cells[3] as HTMLElement); fireEvent.click(grocer.cells[3] as HTMLElement); });
     const unlock = await screen.findByRole('button', { name: 'Unlock and edit' });
     register = async () => { throw new ApiError(500, 'The server could not answer.'); };
     fireEvent.click(unlock);
@@ -230,6 +230,6 @@ describe('a refresh after a write that fails', () => {
     register = (_a, _q, real) => real();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
-    expect(rowOf(/^Select Pier Fish and Chips/).cells[4]?.textContent).toBe('Friday tea');
+    expect(rowOf(/^Select Pier Fish and Chips/).cells[5]?.textContent).toBe('Friday tea');
   });
 });

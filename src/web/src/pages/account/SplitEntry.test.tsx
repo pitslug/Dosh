@@ -153,7 +153,7 @@ describe('the Split button pinned under the Category list', () => {
 describe('Split in the row menu', () => {
   it('comes after Edit, with the letter S', async () => {
     open();
-    fireEvent.contextMenu((await rowOf(/^Select Coastline Fuel/)).cells[2] as HTMLElement);
+    fireEvent.contextMenu((await rowOf(/^Select Coastline Fuel/)).cells[3] as HTMLElement);
     expect(menuItems().map((m) => m.querySelector('span')?.textContent).slice(0, 2)).toEqual(['Edit', 'Split']);
     expect(menuItem('Split').getAttribute('aria-keyshortcuts')).toBe('S');
   });
@@ -161,7 +161,7 @@ describe('Split in the row menu', () => {
   it('opens the row as a split: its category and whole amount on line 1, line 2 empty, the focus in line 2\'s Category with its list open', async () => {
     open();
     await ready();
-    fireEvent.contextMenu((await rowOf(/^Select Coastline Fuel/)).cells[2] as HTMLElement);
+    fireEvent.contextMenu((await rowOf(/^Select Coastline Fuel/)).cells[3] as HTMLElement);
     key('s');
     await waitFor(() => expect(lineBoxes()).toHaveLength(2));
     expect(box(/^Category, Coastline Fuel/).value).toBe('Split');
@@ -180,7 +180,7 @@ describe('Split in the row menu', () => {
     open();
     await ready();
     const offOn = async (row: RegExp) => {
-      fireEvent.contextMenu((await rowOf(row)).cells[2] as HTMLElement);
+      fireEvent.contextMenu((await rowOf(row)).cells[3] as HTMLElement);
       const off = menuItem('Split').getAttribute('aria-disabled') === 'true' ? menuItem('Split').title : '';
       key('Escape');
       return off;
@@ -194,7 +194,7 @@ describe('Split in the row menu', () => {
     fireEvent.click(await screen.findByRole('checkbox', { name: /^Select Corner Fruit Shop/ }));
     expect(await offOn(/^Select Corner Fruit Shop/)).toBe('Split one transaction at a time');
     // Choosing it while unavailable opens nothing.
-    fireEvent.contextMenu((await rowOf(/^Select Transfer to Offset/)).cells[2] as HTMLElement);
+    fireEvent.contextMenu((await rowOf(/^Select Transfer to Offset/)).cells[3] as HTMLElement);
     key('s');
     expect(lineBoxes()).toHaveLength(0);
     expect(document.querySelector('tr.editing')).toBeNull();
@@ -206,7 +206,7 @@ describe('Enter in a split', () => {
   async function splitFuel() {
     open();
     await ready();
-    fireEvent.contextMenu((await rowOf(/^Select Coastline Fuel/)).cells[2] as HTMLElement);
+    fireEvent.contextMenu((await rowOf(/^Select Coastline Fuel/)).cells[3] as HTMLElement);
     key('s');
     await waitFor(() => expect(name()).toBe('Category, line 2'));
   }
@@ -269,7 +269,7 @@ describe('Enter in a split', () => {
   it('saves a waiting row once its lines add up, leaving an empty last line out, and approves it', async () => {
     open();
     await ready();
-    fireEvent.contextMenu((await rowOf(/^Select Evergas/)).cells[2] as HTMLElement);
+    fireEvent.contextMenu((await rowOf(/^Select Evergas/)).cells[3] as HTMLElement);
     key('s');
     await waitFor(() => expect(name()).toBe('Category, line 2'));
     key('Escape');
@@ -363,7 +363,7 @@ describe('choosing a category with notes hidden', () => {
   it('moves from a line\'s Category to that line\'s Out', async () => {
     open();
     await ready();
-    fireEvent.contextMenu((await rowOf(/^Select Coastline Fuel/)).cells[2] as HTMLElement);
+    fireEvent.contextMenu((await rowOf(/^Select Coastline Fuel/)).cells[3] as HTMLElement);
     key('s');
     await waitFor(() => expect(name()).toBe('Category, line 2'));
     await waitFor(() => expect(focused().getAttribute('aria-expanded')).toBe('true'));
@@ -374,7 +374,7 @@ describe('choosing a category with notes hidden', () => {
 });
 
 describe('a click on a line of the current split', () => {
-  for (const [cell, label] of [[3, 'Category, line 2'], [4, 'Note, line 2'], [5, 'Amount out, line 2'], [6, 'Amount in, line 2']] as const) {
+  for (const [cell, label] of [[4, 'Category, line 2'], [5, 'Note, line 2'], [6, 'Amount out, line 2'], [7, 'Amount in, line 2']] as const) {
     it(`opens the split with line 2's box under the clicked cell focused and its text selected (cell ${cell})`, async () => {
       open();
       await ready();
@@ -393,7 +393,7 @@ describe('a click on a line of the current split', () => {
     const parent = await rowOf(/^Select Harvest Lane Grocer, −\$257\.40/);
     const line = parent.nextElementSibling as HTMLTableRowElement;
     fireEvent.click(parent);
-    fireEvent.click(line.cells[2] as HTMLElement);
+    fireEvent.click(line.cells[3] as HTMLElement);
     await waitFor(() => expect(name()).toMatch(/^Payee, Harvest Lane Grocer/));
   });
 });

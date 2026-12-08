@@ -119,14 +119,14 @@ describe('row text', () => {
 
 describe('fieldAtColumn', () => {
   it('names the edit row box under each register column, and none for a column with no box', () => {
-    expect([0, 1, 2, 3, 4, 5, 6, 7, 8, -1, 9].map((i) => fieldAtColumn(i))).toEqual([null, 'date', 'payee', 'category', 'memo', 'out', 'in', null, null, null, null]);
+    expect([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, -1, 10].map((i) => fieldAtColumn(i))).toEqual([null, null, 'date', 'payee', 'category', 'memo', 'out', 'in', null, null, null, null]);
   });
 });
 
 describe('fieldAtColumn on All accounts', () => {
   it('reads an Account column after Date, and no running total', () => {
-    expect([0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => fieldAtColumn(i, 'all'))).toEqual([null, 'date', 'account', 'payee', 'category', 'memo', 'out', 'in', null]);
-    expect([0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => lineFieldAtColumn(i, 'all'))).toEqual([null, null, null, null, 'category', 'memo', 'out', 'in', null]);
+    expect([0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => fieldAtColumn(i, 'all'))).toEqual([null, null, 'date', 'account', 'payee', 'category', 'memo', 'out', 'in', null]);
+    expect([0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => lineFieldAtColumn(i, 'all'))).toEqual([null, null, null, null, null, 'category', 'memo', 'out', 'in', null]);
   });
 });
 
@@ -216,7 +216,7 @@ describe('takesBulkIncome and reconciledReached for a change to Unallocated', ()
 
 describe('lineFieldAtColumn', () => {
   it("maps a split line's Category, Note, Out and In cells to that line's boxes, and nothing else", () => {
-    expect([0, 1, 2, 3, 4, 5, 6, 7, 8, -1].map((i) => lineFieldAtColumn(i))).toEqual([null, null, null, 'category', 'memo', 'out', 'in', null, null, null]);
+    expect([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, -1].map((i) => lineFieldAtColumn(i))).toEqual([null, null, null, null, 'category', 'memo', 'out', 'in', null, null, null]);
   });
 });
 

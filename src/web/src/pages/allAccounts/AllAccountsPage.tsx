@@ -271,7 +271,7 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
           <table className={inert ? 'allacc inert' : 'allacc'} style={columnStyle(columns.widths, false, 'all') as CSSProperties}>
             <thead>
               <tr>
-                <th><input type="checkbox" checked={reg.allPicked} aria-label={reg.allPicked ? 'Clear the selection' : `Select all ${rows.length} shown`} onChange={reg.pickAll} /></th>
+                <th><input type="checkbox" checked={reg.allPicked} aria-label={reg.allPicked ? 'Clear the selection' : `Select all ${rows.length} shown`} onChange={reg.pickAll} /></th><th className="mk"></th>
                 <th>Date{grip('date')}</th><th>Account{grip('account')}</th><th>Payee{grip('payee')}</th><th>{L.category}{grip('category')}</th><th className="hide-s">Note</th>
                 <th className="num">Out{grip('out')}</th><th className="num">In{grip('in')}</th>
                 <th><span className="sr-only">State</span></th>
@@ -295,11 +295,11 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
                 </RowWithUnlock>
               ))}
               {more && (
-                <tr className="more"><td></td><td colSpan={8}><small>{capped
+                <tr className="more"><td colSpan={2}></td><td colSpan={8}><small>{capped
                   ? `Showing the first ${MAX_ROWS.toLocaleString('en-AU')}. Filter to see older ones.`
                   : `Showing ${rows.length.toLocaleString('en-AU')} of ${total.toLocaleString('en-AU')}. More appear as you scroll.`}</small></td></tr>
               )}
-              {head && !rows.length && <tr className="more"><td></td><td colSpan={8}><small>Nothing matches these filters.</small></td></tr>}
+              {head && !rows.length && <tr className="more"><td colSpan={2}></td><td colSpan={8}><small>Nothing matches these filters.</small></td></tr>}
             </tbody>
           </table>
           {list.isPending && <p className="pane pad" aria-busy="true">Loading transactions</p>}

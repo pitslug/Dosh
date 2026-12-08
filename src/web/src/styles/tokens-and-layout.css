@@ -215,7 +215,7 @@ body.plan .runway tr.payrow td { background: var(--plan-bg); color: var(--plan);
 .reg tr.split td { font-size: 12.5px; }
 .reg td, .reg th { padding: 6px 10px; }
 .reg th { font-size: 12.5px; }
-.reg tr:not(.unlock) td:nth-child(2) { white-space: nowrap; }
+.reg tr:not(.unlock) td:nth-child(3) { white-space: nowrap; }
 .shell.top { padding-top: 16px; }
 .acct-head { display: grid; gap: 12px; }
 .titlerow { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
@@ -237,24 +237,25 @@ body.plan .runway tr.payrow td { background: var(--plan-bg); color: var(--plan);
 .vrow { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; font-size: 14px; }
 .vrow input[type=month] { padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; margin-left: 4px; }
 .vrow .btn { padding: 4px 12px; }
-.reg table.no-note td:nth-child(5), .reg table.no-note th:nth-child(5), .reg table.no-run tr:not(.editing) td:nth-child(8), .reg table.no-run th:nth-child(8) { display: none; }
+.reg table.no-note td:nth-child(6), .reg table.no-note th:nth-child(6), .reg table.no-run tr:not(.editing) td:nth-child(9), .reg table.no-run th:nth-child(9) { display: none; }
 /* column handles in the register's header: drawn only where its columns are fixed (below), each column's width the person's (--col-*) or the usual one */
 .colgrip { display: none; }
 /* the register keeps its column widths in edit mode (owner, 1 December 2026): the header fixes every column, so no editor, button or row's text can move one; editors fill their cells. The running total, when hidden, keeps a column of no width, so an edit row's buttons always span the same two columns */
 @media (min-width: 761px) {
   .reg table { table-layout: fixed; min-width: var(--reg-min, 960px); }
-  .reg thead th:nth-child(1), .reg thead th:nth-child(9) { width: 40px; }
-  .reg thead th:nth-child(2) { width: var(--col-date, 100px); }
-  .reg thead th:nth-child(3) { width: var(--col-payee, 22%); }
-  .reg thead th:nth-child(4) { width: var(--col-category, auto); }
-  .reg thead th:nth-child(6) { width: var(--col-out, 112px); }
-  .reg thead th:nth-child(7) { width: var(--col-in, 112px); }
-  .reg thead th:nth-child(8) { width: var(--col-run, 120px); }
+  .reg thead th:nth-child(1), .reg thead th:nth-child(10) { width: 40px; }
+  .reg thead th:nth-child(2) { width: 28px; }
+  .reg thead th:nth-child(3) { width: var(--col-date, 100px); }
+  .reg thead th:nth-child(4) { width: var(--col-payee, 22%); }
+  .reg thead th:nth-child(5) { width: var(--col-category, auto); }
+  .reg thead th:nth-child(7) { width: var(--col-out, 112px); }
+  .reg thead th:nth-child(8) { width: var(--col-in, 112px); }
+  .reg thead th:nth-child(9) { width: var(--col-run, 120px); }
   .colgrip { display: block; position: absolute; top: 0; right: 0; bottom: 0; width: 9px; cursor: col-resize; touch-action: none; user-select: none; z-index: 1; }
   .colgrip::after { content: ''; position: absolute; top: 6px; bottom: 6px; right: 0; width: 1px; }
   .colgrip:hover::after, .colgrip:focus-visible::after { background: currentColor; }
-  .reg table.no-run tr:not(.editing) td:nth-child(8), .reg table.no-run th:nth-child(8) { display: table-cell; width: 0; padding: 0; overflow: hidden; visibility: hidden; }
-  .reg table.no-run thead th:nth-child(9) { width: 152px; }
+  .reg table.no-run tr:not(.editing) td:nth-child(9), .reg table.no-run th:nth-child(9) { display: table-cell; width: 0; padding: 0; overflow: hidden; visibility: hidden; }
+  .reg table.no-run thead th:nth-child(10) { width: 152px; }
 }
 /* every idle register row is one line (owner, 1 December 2026): text that does not fit its column ends in an ellipsis, never wraps and keeps the whole text as the cell's title; every idle row, a split's lines and a row with the category chooser included, is the same height. The edit row and the unlock prompt keep their own */
 @media (min-width: 761px) {
@@ -298,10 +299,12 @@ body.plan .runway tr.payrow td { background: var(--plan-bg); color: var(--plan);
 .st { display: inline-flex; align-items: center; justify-content: center; vertical-align: middle; width: 18px; height: 18px; line-height: 1; text-align: center; border-radius: 50%; border: 1.5px solid #b9c5c2; font-size: 10px; font-weight: 700; color: transparent; background: none; padding: 0; }
 .st.c { border-color: var(--ok); color: var(--ok); } .st.r { border: 1.5px solid var(--ok); color: var(--ok); line-height: 13px; }
 .reg .st svg { width: 12px; height: 12px; }
-/* A typed row matched with a bank transaction and still waiting (SPEC 4.19): a link icon beside its tick box, in the first column's
-   right padding so no column widens; a click offers Unmatch. */
-.reg .matched { display: inline-flex; align-items: center; justify-content: center; width: 12px; height: 16px; padding: 0; margin: 0 -12px 0 1px; border: 0; border-radius: 3px; background: none; color: var(--now); vertical-align: middle; cursor: pointer; }
-.reg .matched svg { width: 12px; height: 12px; }
+/* A typed row matched with a bank transaction and still waiting (SPEC 4.19): a link icon in a column of its own, unlabelled, right
+   after the tick box's (fixed at 28 px above phone width, no stored width and no handle), clear of the box; a click offers Unmatch.
+   Every row has a cell under it (.mk), or spans it from its first cell. */
+.reg th.mk, .reg td.mk { padding-left: 4px; padding-right: 4px; }
+.reg .matched { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; padding: 0; margin: 0; border: 0; border-radius: 3px; background: none; color: var(--now); vertical-align: middle; cursor: pointer; }
+.reg .matched svg { width: 13px; height: 13px; }
 .keys > span, .tipset > span { display: inline-flex; align-items: center; gap: 4px; }
 /* The register's keyboard tips (owner, 1 December 2026): one line, for the register or for the row being edited, never both.
    Both sets sit in the same grid cell and the one not in use is hidden but keeps its place, so opening a row never changes the
@@ -800,13 +803,13 @@ details.igroup ul { margin: 0; padding: 8px 12px 10px 30px; display: grid; gap: 
 .reg tr.editing.locked td.num .words { padding-left: 0; padding-right: 6px; }
 @media (min-width: 761px) {
   /* Category is what this view is for, so it takes a share of its own; Note takes what is left. */
-  .reg table.allacc thead th:nth-child(3) { width: var(--col-account, 116px); }
-  .reg table.allacc thead th:nth-child(4) { width: var(--col-payee, 17%); }
-  .reg table.allacc thead th:nth-child(5) { width: var(--col-category, 20%); }
-  .reg table.allacc thead th:nth-child(6) { width: auto; }
-  .reg table.allacc thead th:nth-child(7) { width: var(--col-out, 104px); }
-  .reg table.allacc thead th:nth-child(8) { width: var(--col-in, 104px); }
-  .reg table.allacc thead th:nth-child(9) { width: 132px; }
+  .reg table.allacc thead th:nth-child(4) { width: var(--col-account, 116px); }
+  .reg table.allacc thead th:nth-child(5) { width: var(--col-payee, 17%); }
+  .reg table.allacc thead th:nth-child(6) { width: var(--col-category, 20%); }
+  .reg table.allacc thead th:nth-child(7) { width: auto; }
+  .reg table.allacc thead th:nth-child(8) { width: var(--col-out, 104px); }
+  .reg table.allacc thead th:nth-child(9) { width: var(--col-in, 104px); }
+  .reg table.allacc thead th:nth-child(10) { width: 132px; }
 }
 
 /* Category, Income and Payees windows (owner, 2 December 2026). Each opens from the budget menu over whatever page is

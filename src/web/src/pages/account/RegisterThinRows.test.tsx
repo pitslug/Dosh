@@ -41,10 +41,10 @@ describe('a row waiting for approval', () => {
     open();
     const evergas = await rowOf(/^Select Evergas/);
     expect(evergas.className).toContain('fresh');
-    expect(evergas.cells[4]?.textContent).toBe('Quarter to 30 November');
+    expect(evergas.cells[5]?.textContent).toBe('Quarter to 30 November');
     const waiting = await rowOf(/^Select Harvest Lane Grocer, −\$167\.30/);
-    expect(waiting.cells[4]?.textContent).toBe('');
-    for (const row of document.querySelectorAll<HTMLTableRowElement>('.reg tbody tr')) expect(row.cells[4]?.textContent ?? '').not.toMatch(FILLER);
+    expect(waiting.cells[5]?.textContent).toBe('');
+    for (const row of document.querySelectorAll<HTMLTableRowElement>('.reg tbody tr')) expect(row.cells[5]?.textContent ?? '').not.toMatch(FILLER);
   });
 
   it('keeps the words as the description of its state control, not its name, and on hover', async () => {
@@ -74,9 +74,9 @@ describe('dates in the register', () => {
   it('show the year, dd/mm/yyyy, the same shape the date box shows', async () => {
     open();
     const fruit = await rowOf(/^Select Corner Fruit Shop/);
-    expect(fruit.cells[1]?.textContent).toBe('08/12/2026');
+    expect(fruit.cells[2]?.textContent).toBe('08/12/2026');
     const reconciled = await rowOf(/^Select Starting balance/);
-    expect(reconciled.cells[1]?.textContent).toBe('01/11/2026');
+    expect(reconciled.cells[2]?.textContent).toBe('01/11/2026');
   });
 });
 
@@ -86,15 +86,15 @@ describe('idle rows are one line', () => {
     await home().updateTransaction(t?.id ?? '', { memo: 'Two phones on one plan, invented account ending 0000, December' });
     open();
     const mobile = await rowOf(/^Select Southern Mobile/);
-    expect(mobile.cells[2]?.title).toBe('Southern Mobile');
+    expect(mobile.cells[3]?.title).toBe('Southern Mobile');
     // Rows draw before the categories arrive; the full name follows them.
-    await waitFor(() => expect(mobile.cells[3]?.title).toBe('Bills: Phones'));
-    expect(mobile.cells[4]?.title).toBe('Two phones on one plan, invented account ending 0000, December');
+    await waitFor(() => expect(mobile.cells[4]?.title).toBe('Bills: Phones'));
+    expect(mobile.cells[5]?.title).toBe('Two phones on one plan, invented account ending 0000, December');
     // The words are whole in the page for screen readers; only the drawing cuts them short.
-    expect(mobile.cells[4]?.textContent).toBe('Two phones on one plan, invented account ending 0000, December');
+    expect(mobile.cells[5]?.textContent).toBe('Two phones on one plan, invented account ending 0000, December');
     // A cell holding the category chooser has no title: the chooser names itself.
     const waiting = await rowOf(/^Select Harvest Lane Grocer, −\$167\.30/);
-    expect(waiting.cells[3]?.getAttribute('title')).toBeNull();
+    expect(waiting.cells[4]?.getAttribute('title')).toBeNull();
   });
 });
 
@@ -106,14 +106,16 @@ describe('the second click on a row opens it with the clicked cell\'s box ready 
     expect([input.selectionStart, input.selectionEnd]).toEqual([0, input.value.length]);
   };
   for (const [cell, name, value] of [
-    [2, /^Payee, Corner Fruit Shop/, 'Corner Fruit Shop'],
-    [3, /^Category, Corner Fruit Shop/, 'Living: Groceries'],
-    [4, /^Note, Corner Fruit Shop/, ''],
-    [5, /^Amount out, Corner Fruit Shop/, '34.60'],
-    [6, /^Amount in, Corner Fruit Shop/, ''],
-    [7, /^Payee, Corner Fruit Shop/, 'Corner Fruit Shop'],
+    [3, /^Payee, Corner Fruit Shop/, 'Corner Fruit Shop'],
+    [4, /^Category, Corner Fruit Shop/, 'Living: Groceries'],
+    [5, /^Note, Corner Fruit Shop/, ''],
+    [6, /^Amount out, Corner Fruit Shop/, '34.60'],
+    [7, /^Amount in, Corner Fruit Shop/, ''],
     [8, /^Payee, Corner Fruit Shop/, 'Corner Fruit Shop'],
+    [9, /^Payee, Corner Fruit Shop/, 'Corner Fruit Shop'],
     [0, /^Payee, Corner Fruit Shop/, 'Corner Fruit Shop'],
+    // The link icon's column (SPEC 4.19) has no box of its own.
+    [1, /^Payee, Corner Fruit Shop/, 'Corner Fruit Shop'],
   ] as const) {
     it(`cell ${cell} focuses ${name.source}, its text selected`, async () => {
       open();
@@ -129,8 +131,8 @@ describe('the second click on a row opens it with the clicked cell\'s box ready 
   it('the Date cell focuses the date box', async () => {
     open();
     const row = await rowOf(/^Select Corner Fruit Shop/);
-    fireEvent.click(row.cells[1] as HTMLElement);
-    fireEvent.click(row.cells[1] as HTMLElement);
+    fireEvent.click(row.cells[2] as HTMLElement);
+    fireEvent.click(row.cells[2] as HTMLElement);
     const date = await screen.findByLabelText(/^Date, Corner Fruit Shop/);
     expect(document.activeElement).toBe(date);
   });
@@ -138,7 +140,7 @@ describe('the second click on a row opens it with the clicked cell\'s box ready 
   it('keeps the focus where it landed when the payee search answers', async () => {
     open();
     const row = await rowOf(/^Select Corner Fruit Shop/);
-    act(() => { fireEvent.click(row.cells[4] as HTMLElement); fireEvent.click(row.cells[4] as HTMLElement); });
+    act(() => { fireEvent.click(row.cells[5] as HTMLElement); fireEvent.click(row.cells[5] as HTMLElement); });
     const note = await box(/^Note, Corner Fruit Shop/);
     expect(document.activeElement).toBe(note);
     // The payee search for the row's own payee answers after the row is drawn.
@@ -149,7 +151,7 @@ describe('the second click on a row opens it with the clicked cell\'s box ready 
   it('opens with Payee focused and selected from the keyboard', async () => {
     open();
     const row = await rowOf(/^Select Corner Fruit Shop/);
-    fireEvent.click(row.cells[5] as HTMLElement);
+    fireEvent.click(row.cells[6] as HTMLElement);
     fireEvent.keyDown(window, { key: 'e' });
     expectSelected(await box(/^Payee, Corner Fruit Shop/));
   });
@@ -158,8 +160,8 @@ describe('the second click on a row opens it with the clicked cell\'s box ready 
     await home().createTransaction({ accountId: 'everyday', date: '2026-12-11', amountCents: -40000, transferAccountId: 'card' });
     open();
     const payment = await rowOf(/^Select Payment to Credit card/);
-    fireEvent.click(payment.cells[3] as HTMLElement);
-    fireEvent.click(payment.cells[3] as HTMLElement);
+    fireEvent.click(payment.cells[4] as HTMLElement);
+    fireEvent.click(payment.cells[4] as HTMLElement);
     const payee = await box(/^Payee, /);
     expect((payee as HTMLInputElement).value).toBe('Payment: Credit card');
     expectSelected(payee);
@@ -168,8 +170,8 @@ describe('the second click on a row opens it with the clicked cell\'s box ready 
   it('falls back to Payee on a transfer with no budget effect, where Category is a quiet note', async () => {
     open();
     const transfer = await rowOf(/^Select Transfer to Offset/);
-    fireEvent.click(transfer.cells[3] as HTMLElement);
-    fireEvent.click(transfer.cells[3] as HTMLElement);
+    fireEvent.click(transfer.cells[4] as HTMLElement);
+    fireEvent.click(transfer.cells[4] as HTMLElement);
     await screen.findByText('No category on a transfer');
     expectSelected(await box(/^Payee, /));
   });

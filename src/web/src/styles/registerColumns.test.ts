@@ -53,13 +53,13 @@ describe('the register\'s columns', () => {
     expect(block).toContain('.reg table { table-layout: fixed;');
     // The hidden running total keeps a column of no width, so an edit row (whose buttons span it and the state
     // column) has as many columns as the header.
-    expect(block).toMatch(/\.reg table\.no-run th:nth-child\(8\) \{ display: table-cell; width: 0;/);
+    expect(block).toMatch(/\.reg table\.no-run th:nth-child\(9\) \{ display: table-cell; width: 0;/);
   });
 
   it('give the Payee column room for "Transfer: Home loan" even at the table\'s narrowest', async () => {
     const block = columnsBlock((await read()).client) ?? '';
     const minWidth = Number(block.match(/\.reg table \{ table-layout: fixed; min-width: var\(--reg-min, (\d+)px\); \}/)?.[1]);
-    const payeeShare = Number(block.match(/\.reg thead th:nth-child\(3\) \{ width: var\(--col-payee, (\d+)%\); \}/)?.[1]);
+    const payeeShare = Number(block.match(/\.reg thead th:nth-child\(4\) \{ width: var\(--col-payee, (\d+)%\); \}/)?.[1]);
     // Measured in Chrome at 13.5 px: the edit row's Payee box shows "Transfer: Home loan" and its list arrow whole
     // in a cell of 200 px (text about 135 px, the box's padding and border 14 px, the arrow about 20 px, the cell's
     // padding 20 px).
@@ -89,14 +89,17 @@ describe('the register\'s columns', () => {
   it('take a stored width from the table\'s custom property, each with the default it had, and have handles only above phone width', async () => {
     const { client, mockup } = await read();
     const block = columnsBlock(client) ?? '';
-    for (const [nth, prop, fallback] of [[2, 'date', '100px'], [3, 'payee', '22%'], [4, 'category', 'auto'], [6, 'out', '112px'], [7, 'in', '112px'], [8, 'run', '120px']] as const) {
+    for (const [nth, prop, fallback] of [[3, 'date', '100px'], [4, 'payee', '22%'], [5, 'category', 'auto'], [7, 'out', '112px'], [8, 'in', '112px'], [9, 'run', '120px']] as const) {
       expect(block, prop).toContain(`.reg thead th:nth-child(${nth}) { width: var(--col-${prop}, ${fallback}); }`);
     }
     // All accounts' block exists in both, above phone width, and gives its Account column a width.
-    expect(allAccountsColumnsBlock(client)).toContain('.reg table.allacc thead th:nth-child(3) { width: var(--col-account, 116px); }');
+    expect(allAccountsColumnsBlock(client)).toContain('.reg table.allacc thead th:nth-child(4) { width: var(--col-account, 116px); }');
     expect(allAccountsColumnsBlock(client)).toBe(allAccountsColumnsBlock(mockup));
-    // Note (the fifth) never gets a width: it takes what is left.
-    expect(block).not.toMatch(/th:nth-child\(5\) \{ width/);
+    // Note (the sixth) never gets a width: it takes what is left.
+    expect(block).not.toMatch(/th:nth-child\(6\) \{ width/);
+    // The link icon's column (SPEC 4.19), right after the tick box's: a fixed narrow width, no stored width and no handle.
+    expect(block).toContain('.reg thead th:nth-child(2) { width: 28px; }');
+    expect(block).not.toMatch(/th:nth-child\(2\) \{ width: var/);
     expect(block).toMatch(/\.colgrip \{ display: block;/);
     for (const css of [client, mockup]) {
       // Outside the block the handles are not drawn, so at phone width there are none and stored widths do nothing.
