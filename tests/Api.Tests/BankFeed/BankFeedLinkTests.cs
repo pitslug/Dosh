@@ -135,6 +135,35 @@ public class BankFeedLinkTests
     }
 
     [Fact]
+    public async Task Unlinking_and_linking_the_same_pair_again_with_an_earlier_start_date_brings_in_the_older_rows()
+    {
+        await using var app = BankFeedApp.Start();
+        var api = new TestApi(app.Client());
+        var account = await api.CreateAccount(BudgetKit.Name("Relinked"));
+        var connection = await PullKit.SeedConnectionAsync(app);
+        PullKit.List(app, "acct-re-2");
+        app.Openfeed.TransactionPages.Add([StubOpenfeed.Transaction("tx-1", "acct-re-2")]);
+        await BankFeedApp.Json(await PutLink(app, app.Client(), account, connection, "acct-re-2"));
+        Assert.Equal(HttpStatusCode.NoContent, (await Unlink(app, app.Client(), account)).StatusCode);
+        var older = StubOpenfeed.Transaction("tx-0", "acct-re-2", "-20.00");
+        older["postedDateTime"] = "2026-10-15T03:04:05Z";
+        app.Openfeed.TransactionPages.Clear();
+        app.Openfeed.TransactionPages.Add([older, StubOpenfeed.Transaction("tx-1", "acct-re-2")]);
+
+        var view = await BankFeedApp.Json(await PutLink(app, app.Client(), account, connection, "acct-re-2", "2026-10-01"));
+
+        Assert.Equal("2026-10-01", (string?)view["startDate"]);
+        Assert.Contains(PullKit.DataCalls(app), r => r.Uri.PathAndQuery.Contains("/transactions?oldestDate=2026-10-01", StringComparison.Ordinal));
+        var rows = await AllRowsAsync(app, account);
+        Assert.Single(rows, r => r.ImportId == FeedRows.ImportIdFor("acct-re-2", "tx-0"));
+        Assert.Single(rows, r => r.ImportId == FeedRows.ImportIdFor("acct-re-2", "tx-1"));
+        // The account holds transactions, so Link writes no second starting balance and leaves the first where it was:
+        // the older row changes the balance (SPEC 4.18 "Unlink": linking again resumes; "Move the start date earlier" keeps it).
+        Assert.Single(rows, r => r.IsStartingBalance && r.Date == new DateOnly(2026, 10, 31));
+        Assert.Equal(-12050 - 2000, (await api.Account(account)).Cents("balanceCents"));
+    }
+
+    [Fact]
     public async Task A_posted_date_past_today_is_stored_as_today_so_the_next_pull_window_is_not_in_the_future()
     {
         await using var app = BankFeedApp.Start();

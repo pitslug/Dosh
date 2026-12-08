@@ -173,6 +173,15 @@ public static partial class AppEvents
     [LoggerMessage(Level = LogLevel.Error, Message = "Balancing rows not marked at start-up for a budget {BudgetId} {ExceptionType}")]
     public static partial void BalancingBackfillFailed(ILogger logger, Guid budgetId, string exceptionType);
 
+    [LoggerMessage(Level = LogLevel.Information, Message = "Provisional payees marked at start-up {Count}")]
+    public static partial void ProvisionalPayeesBackfilled(ILogger logger, int count);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Provisional payees not marked at start-up for a budget {BudgetId} {ExceptionType}")]
+    public static partial void ProvisionalPayeesBackfillFailed(ILogger logger, Guid budgetId, string exceptionType);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "The provisional payees step could not record that it ran {ExceptionType}; start-up stopped")]
+    public static partial void ProvisionalPayeesNotRecorded(ILogger logger, string exceptionType);
+
     [LoggerMessage(Level = LogLevel.Error, Message = "Stored row could not be read and was left out {Type} {Id}")]
     public static partial void UnreadableStoredRow(ILogger logger, string type, Guid id);
 
@@ -274,6 +283,10 @@ public static partial class AppEvents
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Bank feed unlinked {LinkId} {AccountId} {By}")]
     public static partial void BankFeedUnlinked(ILogger logger, Guid linkId, Guid accountId, Guid? by);
+
+    /// <summary>A link's start date moved earlier (docs/SPEC.md 4.18): its counts and the starting balance's word.</summary>
+    [LoggerMessage(Level = LogLevel.Information, Message = "Bank feed start moved {LinkId} {Created} {AlreadyIn} {PreviouslyDeleted} {StartingBalance}")]
+    public static partial void BankFeedStartMoved(ILogger logger, Guid linkId, int created, int alreadyIn, int previouslyDeleted, string startingBalance);
     [LoggerMessage(Level = LogLevel.Information, Message = "Bank feed scheduled run finished {Budgets} {Connections}")]
     public static partial void BankFeedRunFinished(ILogger logger, int budgets, int connections);
 }

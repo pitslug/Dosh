@@ -111,7 +111,8 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
   // A stored split line on a hidden category opens showing it, as an extra answer for the lines only.
   const extras = useMemo(() => (source ? hiddenLineOptions(source, options, (c) => names.get(c)) : []), [source, options, names]);
   // Every saved payee the box has been given while the row is open, the row's own first, so an answer stays an answer
-  // after the search moves on (a "Name (payee)" label searches for nothing).
+  // after the search moves on (a "Name (payee)" label searches for nothing). A provisional payee (SPEC 4.12) is an answer
+  // only this way, since no search offers it: so a waiting row from the bank feed never reads its payee as new.
   const [known, setKnown] = useState<Payee[]>(() =>
     source?.payeeName && source.payeeId ? [{ id: source.payeeId, name: source.payeeName, lastCategoryId: null, usedCategories: [] }] : []);
   const payeeOpts = useMemo(() => payeeOptions(accounts, accountId, known, { include: source?.transferAccountId, offerTransfers: !!accountId && !source?.isStartingBalance }),

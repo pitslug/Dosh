@@ -143,6 +143,8 @@ export interface BankFeedLinkView {
   stopped: boolean;
   /** The last successful pull, or null before one. */
   lastSyncAt: string | null;
+  /** The first date the feed brings in; it can only move earlier (PATCH /accounts/{id}/bank-link). */
+  startDate: IsoDate;
   /** The bank account, as the stored link names it (never its id). */
   institution: string | null;
   name: string;
@@ -180,6 +182,12 @@ export interface BankAccountChoice {
 
 /** PUT /accounts/{id}/bank-link, and `bankLink` on POST /accounts. */
 export interface BankLinkRequest { connectionId: Id; bankAccountId: string; startDate: IsoDate }
+
+/**
+ * PATCH /accounts/{id}/bank-link's answer (move the start date earlier): the link view, how many rows came in, and what
+ * happened to the starting balance so the account's balance stays as it was.
+ */
+export interface BankLinkMoved { link: BankFeedLinkView; added: number; startingBalance: 'moved' | 'removed' | 'written' | 'unchanged' }
 
 /** POST /bank-feed/keys: `replace` must be true when readable keys exist. Needs a fresh sign-in. */
 export interface BankFeedKeysRequest { replace: boolean; currentPassword?: string }

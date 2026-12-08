@@ -74,7 +74,11 @@ public sealed class PayeeDirectory(AppDbContext db)
     /// database is not asked again. A payee added for the same name earlier in this unit of work is reused; if someone
     /// added the name meanwhile, the unique index refuses the save and nothing lands on a payee the owner did not see.
     /// </summary>
-    public Payee CreateNew(string name)
+    /// <remarks>
+    /// <paramref name="provisional"/> is set only by the bank feed (<c>IngestService.AddFedAsync</c>): a payee this call creates
+    /// is then provisional (docs/SPEC.md 4.12, "Provisional payees"); one reused from earlier in the unit of work is left as it is.
+    /// </remarks>
+    public Payee CreateNew(string name, bool provisional = false)
     {
         var shown = Clean(name);
         var key = Payee.Normalise(shown);
@@ -84,19 +88,22 @@ public sealed class PayeeDirectory(AppDbContext db)
         if (added is not null)
             return db.Set<Payee>().Local.FindEntry(added.PayeeId)?.Entity
                 ?? throw new InvalidOperationException("A payee name added in this unit of work has its payee tracked.");
-        return Add(shown);
+        var created = Add(shown);
+        created.IsProvisional = provisional;
+        return created;
     }
 
     /// <summary>
     /// Payees any of whose names contain the query: those with a name that starts with it first, then the rest, each by name.
-    /// Each carries the categories used with it (<see cref="UsedCategoriesAsync"/>), read in one query for all of them.
+    /// A provisional payee is left out (SPEC 4.12), so the Payee box never suggests it. Each carries the categories used with it (<see cref="UsedCategoriesAsync"/>), read in one query for all of them.
     /// </summary>
     public async Task<List<PayeeView>> SearchAsync(string? query)
     {
         var key = Payee.Normalise(query ?? "");
         var names = await db.Set<PayeeName>().Where(n => n.NormalisedName.Contains(key)).ToListAsync();
         var ids = names.Select(n => n.PayeeId).Distinct().ToList();
-        var payees = await db.Set<Payee>().Where(p => ids.Contains(p.Id)).ToListAsync();
+        var payees = await db.Set<Payee>().Where(p => ids.Contains(p.Id) && !p.IsProvisional).ToListAsync();
+        ids = payees.Select(p => p.Id).ToList();
         var used = await UsedCategoriesAsync(ids);
         var rank = names.GroupBy(n => n.PayeeId)
             .ToDictionary(g => g.Key, g => g.Any(n => n.NormalisedName.StartsWith(key, StringComparison.Ordinal)) ? 0 : 1);

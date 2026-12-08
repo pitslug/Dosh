@@ -3,7 +3,7 @@
 // an address back to the page it was asked from, as if openfeed had connected at once. Every bank, account and figure is
 // invented ("Example Bank").
 import { ApiError } from '../api';
-import type { AccountGroup, BankAccountChoice, BankConnection, BankFeedLinkView, BankLinkRequest } from '../types';
+import type { AccountGroup, BankAccountChoice, BankConnection, BankFeedLinkView, BankLinkMoved, BankLinkRequest } from '../types';
 
 export type FixtureConnectionState = 'working' | 'reconnectNeeded' | 'sharingStopped' | 'creditsOut';
 export type FixtureLinkState = 'working' | 'notUpdating' | 'noLongerShared';
@@ -22,6 +22,8 @@ export interface FixtureBankFeedLinksSeed {
   openfeedDown?: boolean;
   /** Sync now's pull finds the connection refused: it stops in this state, the last sync unchanged. */
   syncStops?: FixtureConnectionState;
+  /** The first this many bank accounts reads answer an empty list, as openfeed may just after a connect. */
+  emptyListReads?: number;
 }
 
 // The server's words (BankFeedConnections.cs, BankLinking.cs, BankFeedConnectEndpoints.cs, BankFeedSyncEndpoint.cs).
@@ -48,6 +50,10 @@ const RETURN_INVALID = 'Return to a page of this budget.';
 const BUSY = 'This bank feed is already being updated.';
 const NO_LINK = 'That account has no bank feed.';
 const KIND_CHANGE = 'This account has a bank feed. Stop the feed before changing its kind.';
+const START_LATER = 'The start date can only move earlier.';
+const START_HISTORY = 'This account has its own starting balance or transactions from before its bank feed started, so the start date cannot move earlier.';
+const MOVE_UNAVAILABLE = "This account's bank feed cannot reach its bank account just now. Try again later, or connect the bank again.";
+const START_LOCKED = 'The starting balance is reconciled, so the start date cannot move earlier. Unlock it first.';
 /** As BankFeedOptions.TopUpText with the default consent address. */
 const TOP_UP = 'https://app.openfeed.au/';
 
@@ -62,7 +68,7 @@ interface Bank { id: string; name: string; maskedNumber: string; institution: st
 interface Connection { id: string; state: FixtureConnectionState; since: Date; createdAt: Date; institutions: string[]; banks: Bank[] }
 interface Link {
   accountId: string; connectionId: string; bankAccountId: string; name: string; maskedNumber: string; institution: string;
-  state: FixtureLinkState; linkedAt: Date; lastPullAt: Date | null;
+  state: FixtureLinkState; linkedAt: Date; lastPullAt: Date | null; startDate: string;
   currentCents: number | null; availableCents: number | null; limitCents: number | null; unavailable: boolean;
 }
 
@@ -83,6 +89,11 @@ export interface BankFeedDeps {
   hasTransactions: (id: string) => boolean;
   /** Writes a starting balance row on the account. */
   addStartingBalance: (accountId: string, date: string, cents: number) => void;
+  /**
+   * The account's stored rows dated before `date` and its starting balances wherever they are dated (the objects
+   * themselves, so a starting balance can be re-dated).
+   */
+  rowsToJudge: (accountId: string, date: string) => { date: string; isStartingBalance: boolean; state: string }[];
 }
 
 /** As the server's BankFeedReturn.IsInBudget: a path of this budget, no fragment, backslash, `//`, dot segment or `%`. */
@@ -124,13 +135,16 @@ export function fixtureBankFeedLinks(deps: BankFeedDeps) {
       banks: [{ id: 'ba-7781', name: 'Rewards Card', maskedNumber: '••7781', institution: 'Example Bank', currentCents: -64220, availableCents: 935780, limitCents: 1000000 }],
     },
   ] : [];
+  // The seeded links started on the first of this month.
+  const seedStart = `${deps.today.slice(0, 8)}01`;
   let links: Link[] = deps.seeded ? [
-    { accountId: 'everyday', connectionId: 'bc-1', bankAccountId: 'ba-1234', name: 'Everyday', maskedNumber: '••1234', institution: 'Example Bank', state: s.everydayLink ?? 'working', linkedAt: deps.at(-8, 9, 12),
+    { accountId: 'everyday', connectionId: 'bc-1', bankAccountId: 'ba-1234', name: 'Everyday', maskedNumber: '••1234', institution: 'Example Bank', state: s.everydayLink ?? 'working', linkedAt: deps.at(-8, 9, 12), startDate: seedStart,
       lastPullAt: s.everydayLink === 'notUpdating' ? deps.at(-1, 16, 2) : deps.at(0, 8, 2), currentCents: 482310, availableCents: 471285, limitCents: null, unavailable: false },
-    { accountId: 'card', connectionId: 'bc-2', bankAccountId: 'ba-7781', name: 'Rewards Card', maskedNumber: '••7781', institution: 'Example Bank', state: 'working', linkedAt: deps.at(-5, 11, 2),
+    { accountId: 'card', connectionId: 'bc-2', bankAccountId: 'ba-7781', name: 'Rewards Card', maskedNumber: '••7781', institution: 'Example Bank', state: 'working', linkedAt: deps.at(-5, 11, 2), startDate: seedStart,
       lastPullAt: deps.at(-1, 16, 2), currentCents: -64220, availableCents: 935780, limitCents: 1000000, unavailable: false },
   ] : [];
   let readAt = deps.at(0, 9, 14);
+  let emptyReadsLeft = s.emptyListReads ?? 0;
 
   const requireAdmin = () => { if (!deps.isAdmin()) throw new ApiError(403, BANK_FEED_ADMIN_ONLY); };
   const connectionOf = (link: Link) => connections.find((c) => c.id === link.connectionId);
@@ -144,7 +158,7 @@ export function fixtureBankFeedLinks(deps: BankFeedDeps) {
       : link.state === 'notUpdating' ? ['notUpdating' as const, `Not updating since ${when(link.lastPullAt ?? link.linkedAt)}.`]
       : [link.state, WORDS[link.state]];
     return {
-      state, words, stopped, lastSyncAt: link.lastPullAt?.toISOString() ?? null,
+      state, words, stopped, lastSyncAt: link.lastPullAt?.toISOString() ?? null, startDate: link.startDate,
       institution: link.institution, name: link.name, maskedNumber: link.maskedNumber, topUpUrl: shown === 'creditsOut' ? TOP_UP : null,
       bank: { currentCents: link.currentCents, availableCents: link.availableCents, limitCents: link.limitCents, unavailable: link.unavailable },
     };
@@ -186,7 +200,7 @@ export function fixtureBankFeedLinks(deps: BankFeedDeps) {
     const now = deps.now();
     const link: Link = {
       accountId, connectionId: p.c.id, bankAccountId: p.bank.id, name: p.bank.name, maskedNumber: p.bank.maskedNumber, institution: p.bank.institution,
-      state: 'working', linkedAt: now, lastPullAt: now,
+      state: 'working', linkedAt: now, lastPullAt: now, startDate: p.startDate,
       currentCents: s.noBalance ? null : p.bank.currentCents, availableCents: s.noBalance ? null : p.bank.availableCents,
       limitCents: s.noBalance ? null : p.bank.limitCents, unavailable: !!s.noBalance,
     };
@@ -242,6 +256,7 @@ export function fixtureBankFeedLinks(deps: BankFeedDeps) {
     listBankAccounts(): BankAccountChoice[] {
       requireAdmin();
       if (!deps.connectReady()) return [];
+      if (emptyReadsLeft > 0) { emptyReadsLeft--; return []; }
       readAt = deps.now();
       return connections.filter((c) => c.state === 'working').flatMap((c) => c.banks
         .filter((b) => !links.some((l) => l.bankAccountId === b.id))
@@ -265,6 +280,40 @@ export function fixtureBankFeedLinks(deps: BankFeedDeps) {
       if (!deps.account(accountId)) throw new ApiError(404, `There is no account with id ${accountId}.`);
       if (!links.some((l) => l.accountId === accountId)) throw new ApiError(404, NO_LINK);
       links = links.filter((l) => l.accountId !== accountId);
+    },
+
+    /**
+     * As BankLinking.MoveStartAsync, in its order: the date, no link, the same date (nothing changes), a later date, history
+     * before the start or a reconciled starting balance, a closed account, then the lock and the connection (in the move's
+     * own words). The invented bank has nothing in the gap, so no rows come in and a starting balance is only re-dated,
+     * which answers moved.
+     */
+    moveStart(accountId: string, body: { startDate: string }): BankLinkMoved {
+      requireAdmin();
+      if (!deps.account(accountId)) throw new ApiError(404, `There is no account with id ${accountId}.`);
+      if (!body.startDate) throw new ApiError(400, 'startDate is required.');
+      if (body.startDate <= '1900-01-01' || body.startDate > '2999-12-31') {
+        throw new ApiError(400, 'startDate must be between 1900-01-02 and 2999-12-31.', null, 'bank_feed_start_invalid');
+      }
+      const link = links.find((l) => l.accountId === accountId);
+      if (!link) throw new ApiError(404, NO_LINK);
+      if (body.startDate === link.startDate) return { link: view(link), added: 0, startingBalance: 'unchanged' };
+      if (body.startDate > link.startDate) throw new ApiError(400, START_LATER, null, 'bank_feed_start_later');
+      const before = deps.rowsToJudge(accountId, link.startDate);
+      const opening = before[0];
+      if (before.length > 1 || (opening && (!opening.isStartingBalance || opening.date !== dayBefore(link.startDate)))) {
+        throw new ApiError(409, START_HISTORY, null, 'bank_feed_start_has_history');
+      }
+      if (opening?.state === 'reconciled') throw new ApiError(409, START_LOCKED, null, 'bank_feed_start_locked');
+      if (deps.account(accountId)?.isClosed) throw new ApiError(400, CLOSED, null, 'bank_feed_account_kind');
+      if (s.busy) throw new ApiError(409, BUSY, null, 'bank_feed_busy');
+      const c = connectionOf(link);
+      if (!c || c.state !== 'working' || !c.banks.some((b) => b.id === link.bankAccountId)) {
+        throw new ApiError(409, MOVE_UNAVAILABLE, null, 'bank_feed_account_unavailable');
+      }
+      if (opening) opening.date = dayBefore(body.startDate);
+      link.startDate = body.startDate;
+      return { link: view(link), added: 0, startingBalance: opening ? 'moved' : 'unchanged' };
     },
 
     sync(accountId: string): BankFeedLinkView {

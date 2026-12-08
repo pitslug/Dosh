@@ -370,6 +370,186 @@ describe('the Bank feed box on a linked account', () => {
   });
 });
 
+describe('moving a linked account’s start date earlier', () => {
+  const startBox = () => box().queryByLabelText('Start date') as HTMLInputElement | null;
+  const ownBox = () => box().getByLabelText('Start date') as HTMLInputElement;
+  /** The server's answer to the move, with the link as the account list has it. */
+  const answer = (added: number, startDate: string) => async () => {
+    const view = (await account('everyday'))?.bankFeed;
+    return { link: { ...view, startDate }, added, startingBalance: added ? 'moved' : 'unchanged' };
+  };
+
+  it('shows the link’s start date while working or not updating, and not on a stopped feed', async () => {
+    await open({ mode: 'edit', id: 'everyday' });
+    await screen.findByRole('group', { name: 'Bank feed' });
+    expect(startBox()?.value).toBe(`${toIso(today()).slice(0, 8)}01`);
+    cleanup();
+    start({ bankFeedLinks: { everydayLink: 'notUpdating' } });
+    await open({ mode: 'edit', id: 'everyday' });
+    await screen.findByRole('group', { name: 'Bank feed' });
+    expect(startBox()).not.toBeNull();
+    cleanup();
+    start({ bankFeedLinks: { everydayConnection: 'reconnectNeeded' } });
+    await open({ mode: 'edit', id: 'everyday' });
+    await screen.findByRole('group', { name: 'Bank feed' });
+    expect(startBox()).toBeNull();
+  });
+
+  it('sends the move after the account’s own change when the date was changed, and words the toast from the answer', async () => {
+    server.budget.moveBankStart = answer(3, '2026-11-15');
+    const closed = await open({ mode: 'edit', id: 'everyday' });
+    await screen.findByRole('group', { name: 'Bank feed' });
+    fireEvent.change(ownBox(), { target: { value: '2026-11-15' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(closed).toHaveBeenCalled());
+    expect(server.calls.filter((c) => c === 'updateAccount' || c === 'moveBankStart')).toEqual(['updateAccount', 'moveBankStart']);
+    expect((await screen.findByText('3 transactions brought in from 15 November 2026.')).id).toBe('toast');
+  });
+
+  it('says when there was nothing to bring in, and one transaction in the singular', async () => {
+    server.budget.moveBankStart = answer(0, '2026-11-15');
+    const closed = await open({ mode: 'edit', id: 'everyday' });
+    await screen.findByRole('group', { name: 'Bank feed' });
+    fireEvent.change(ownBox(), { target: { value: '2026-11-15' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(closed).toHaveBeenCalled());
+    expect(await screen.findByText('No transactions to bring in from 15 November 2026.')).toBeTruthy();
+    cleanup();
+    server.budget.moveBankStart = answer(1, '2026-11-20');
+    await open({ mode: 'edit', id: 'everyday' });
+    await screen.findByRole('group', { name: 'Bank feed' });
+    fireEvent.change(ownBox(), { target: { value: '2026-11-20' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByText('1 transaction brought in from 20 November 2026.')).toBeTruthy();
+  });
+
+  it('sends no move when the date was not changed', async () => {
+    const closed = await open({ mode: 'edit', id: 'everyday' });
+    await screen.findByRole('group', { name: 'Bank feed' });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(closed).toHaveBeenCalled());
+    expect(server.calls).not.toContain('moveBankStart');
+  });
+
+  it('a refused move says the account was saved, shows the server’s words in the box and keeps the date', async () => {
+    const closed = await open({ mode: 'edit', id: 'everyday' });
+    await screen.findByRole('group', { name: 'Bank feed' });
+    fireEvent.change(ownBox(), { target: { value: '2026-11-15' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    // The household's Everyday holds rows from before its feed started: the invented server refuses as the real one does.
+    expect((await box().findByRole('alert')).textContent)
+      .toBe('Everyday saved, but the start date was not moved: This account has its own starting balance or transactions from before its bank feed started, so the start date cannot move earlier.');
+    expect(closed).not.toHaveBeenCalled();
+    expect(startBox()?.value).toBe('2026-11-15');
+  });
+});
+
+describe('a bank feed step with no answer', () => {
+  it('a move that gets no answer says the start date may not have moved, and keeps the dialog open', async () => {
+    server.budget.moveBankStart = () => Promise.reject(new TypeError('Failed to fetch'));
+    const closed = await open({ mode: 'edit', id: 'everyday' });
+    await screen.findByRole('group', { name: 'Bank feed' });
+    fireEvent.change(box().getByLabelText('Start date'), { target: { value: '2026-11-15' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect((await box().findByRole('alert')).textContent)
+      .toBe('Everyday saved, but the start date may not have moved: Could not reach the server. Try again.');
+    expect(closed).not.toHaveBeenCalled();
+  });
+
+  it('a link that gets no answer says the new bank account may not have been linked', async () => {
+    server.budget.linkBank = () => Promise.reject(new TypeError('Failed to fetch'));
+    await open({ mode: 'edit', id: 'bills' });
+    await screen.findByRole('group', { name: 'Bank feed' });
+    fireEvent.focus(picker());
+    await waitFor(() => expect(optionTexts()).toContain('Example Bank · Bills Saver · ••4410'));
+    choose('Example Bank · Bills Saver · ••4410');
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect((await box().findByRole('alert')).textContent)
+      .toBe('Bills account saved, but the new bank account may not have been linked: Could not reach the server. Try again.');
+  });
+});
+
+describe('after a return that says connected, while the bank lists no accounts', () => {
+  const WAITING = 'Waiting for the bank to list its accounts…';
+  const EMPTY = 'No bank accounts to choose yet. Connect a bank to list its accounts.';
+  const reads = () => server.calls.filter((c) => c === 'listBankAccounts').length;
+  /** Fake timers that still let the fixture server answer; always run before switching back (AGENTS). */
+  async function withFakeTimers(body: () => Promise<void>) {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await body();
+    } finally {
+      await vi.advanceTimersByTimeAsync(60_000);
+      vi.useRealTimers();
+    }
+  }
+
+  it('reads the list again every 3 seconds, saying it is waiting, until the accounts come', async () => {
+    start({ bankFeedLinks: { emptyListReads: 2 } });
+    await withFakeTimers(async () => {
+      await open({ mode: 'add', budgetId: B }, { connected: true, error: null });
+      await screen.findByRole('group', { name: 'Bank feed' });
+      expect(await box().findByText(WAITING)).toBeTruthy();
+      expect(box().queryByText(EMPTY)).toBeNull();
+      expect(reads()).toBe(1);
+      await vi.advanceTimersByTimeAsync(3000);
+      await waitFor(() => expect(reads()).toBe(2));
+      expect(box().getByText(WAITING)).toBeTruthy();
+      await vi.advanceTimersByTimeAsync(3000);
+      await waitFor(() => expect(optionTexts()).toContain('Example Bank · Bills Saver · ••4410'));
+      expect(box().queryByText(WAITING)).toBeNull();
+      const settled = reads();
+      await vi.advanceTimersByTimeAsync(9000);
+      expect(reads()).toBe(settled);
+    });
+  });
+
+  it('stops after 30 seconds and shows the empty-list note', async () => {
+    start({ bankFeedLinks: { emptyListReads: 1000 } });
+    await withFakeTimers(async () => {
+      await open({ mode: 'add', budgetId: B }, { connected: true, error: null });
+      await screen.findByRole('group', { name: 'Bank feed' });
+      expect(await box().findByText(WAITING)).toBeTruthy();
+      await vi.advanceTimersByTimeAsync(31_000);
+      expect(await box().findByText(EMPTY)).toBeTruthy();
+      expect(box().queryByText(WAITING)).toBeNull();
+      const atEnd = reads();
+      expect(atEnd).toBeGreaterThanOrEqual(10);
+      expect(atEnd).toBeLessThanOrEqual(12);
+      await vi.advanceTimersByTimeAsync(9000);
+      expect(reads()).toBe(atEnd);
+    });
+  });
+
+  it('a refused read ends the waiting and shows its words', async () => {
+    let n = 0;
+    server.budget.listBankAccounts = () => (n++ === 0 ? Promise.resolve([]) : Promise.reject(new ApiError(409, BUSY, null, 'bank_feed_busy')));
+    await withFakeTimers(async () => {
+      await open({ mode: 'add', budgetId: B }, { connected: true, error: null });
+      await screen.findByRole('group', { name: 'Bank feed' });
+      expect(await box().findByText(WAITING)).toBeTruthy();
+      await vi.advanceTimersByTimeAsync(3000);
+      expect((await box().findByText(BUSY)).getAttribute('role')).toBe('alert');
+      expect(box().queryByText(WAITING)).toBeNull();
+      const after = reads();
+      await vi.advanceTimersByTimeAsync(9000);
+      expect(reads()).toBe(after);
+    });
+  });
+
+  it('does not read again without a connected return', async () => {
+    start({ bankFeedLinks: { emptyListReads: 1000 } });
+    await withFakeTimers(async () => {
+      await open({ mode: 'add', budgetId: B });
+      await screen.findByRole('group', { name: 'Bank feed' });
+      expect(await box().findByText(EMPTY)).toBeTruthy();
+      await vi.advanceTimersByTimeAsync(9000);
+      expect(reads()).toBe(1);
+      expect(box().queryByText(WAITING)).toBeNull();
+    });
+  });
+});
+
 describe('saving an edit with a bank feed change', () => {
   /** An account fed from the bank that holds no transactions, so its kind may change. */
   async function linkedAndEmpty(): Promise<string> {

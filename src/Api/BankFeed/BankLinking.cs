@@ -13,6 +13,12 @@ namespace Budgeting.Api.BankFeed;
 /// <summary>What links a bank account to a Dosh account (docs/SPEC.md 4.18 "Link"): the body of <c>PUT /accounts/{id}/bank-link</c> and <c>bankLink</c> on <c>POST /accounts</c>.</summary>
 public sealed record BankLinkInput(Guid? ConnectionId, string? BankAccountId, DateOnly? StartDate);
 
+/// <summary>The body of <c>PATCH /accounts/{id}/bank-link</c> (docs/SPEC.md 4.18 "Move the start date earlier").</summary>
+public sealed record BankLinkStartInput(DateOnly? StartDate);
+
+/// <summary>Move the start date earlier's answer: the link view, the rows added and what happened to the starting balance.</summary>
+public sealed record BankLinkMoved(BankFeedLinkView Link, int Added, string StartingBalance);
+
 /// <summary>
 /// Linking a bank account to a Dosh account (docs/SPEC.md 4.18 "Link"), on a new account (<c>POST /accounts</c> with
 /// <c>bankLink</c>) or an existing one (<c>PUT /accounts/{id}/bank-link</c>), in three steps the caller runs in order:
@@ -57,6 +63,19 @@ public sealed class BankLinking(AppDbContext db, BankFeedKeys keys, BankFeedPull
     public const string StartInvalidCode = "bank_feed_start_invalid";
     public const string StartInvalidText = "The start date cannot be after today.";
 
+    public const string StartLaterCode = "bank_feed_start_later";
+    public const string StartLaterText = "The start date can only move earlier.";
+    public const string StartHistoryCode = "bank_feed_start_has_history";
+    public const string StartHistoryText = "This account has its own starting balance or transactions from before its bank feed started, so the start date cannot move earlier.";
+    public const string StartLockedCode = "bank_feed_start_locked";
+    public const string StartLockedText = "The starting balance is reconciled, so the start date cannot move earlier. Unlock it first.";
+
+    public const string MoveUnavailableText = "This account's bank feed cannot reach its bank account just now. Try again later, or connect the bank again.";
+    public const string MoveTooLargeText = "The starting balance would be too large, so the start date cannot move earlier.";
+
+    /// <summary>What Move the start date earlier did with the starting balance (the answer's <c>startingBalance</c>).</summary>
+    public const string MovedMoved = "moved", MovedRemoved = "removed", MovedWritten = "written", MovedUnchanged = "unchanged";
+
     public const string UnavailableCode = "bank_feed_account_unavailable";
     public const string UnavailableText = "That bank account cannot be linked now. Choose it again from the list, or connect the bank again.";
 
@@ -98,52 +117,77 @@ public sealed class BankLinking(AppDbContext db, BankFeedKeys keys, BankFeedPull
         var bankAccountId = input.BankAccountId;
         if (!BankFeedIds.IsBankAccountId(bankAccountId)) throw Unavailable();
 
-        if (!locks.TryEnter(connectionId, out var release))
-            throw ApiProblem.Conflict(BankFeedConnectEndpoints.BusyText, BankFeedConnectEndpoints.BusyCode);
-        BankFeedSetup? setup = null;
+        var read = await ReadBankAsync(connectionId, bankAccountId, startDate, readBalance: true, UnavailableText, async () =>
+        {
+            if (await db.Set<BankLink>().AnyAsync(l => l.BankAccountId == bankAccountId, ct)) throw ApiProblem.Conflict(BankLinkedText, AlreadyLinkedCode);
+        }, ct);
         try
         {
-            // Read under the lock, through the budget filter: another budget's connection is not found.
-            var connection = await db.Set<BankConnection>().SingleOrDefaultAsync(c => c.Id == connectionId, ct) ?? throw Unavailable();
-            setup = await BankFeedSetup.ReadAsync(db, keys, ct);
-            if (connection.State != BankConnectionState.Working || !setup.Made(connection)) throw Unavailable();
-            if (await db.Set<BankLink>().AnyAsync(l => l.BankAccountId == bankAccountId, ct)) throw ApiProblem.Conflict(BankLinkedText, AlreadyLinkedCode);
-
-            var now = Timestamps.ToMicroseconds(time.GetUtcNow());
-            var renewal = await puller.RenewAsync(connection, setup, now, ct);
-            if (renewal.Lost) throw ApiProblem.Conflict(BankFeedConnectEndpoints.BusyText, BankFeedConnectEndpoints.BusyCode);
-            if (renewal.AccessToken is not { } accessToken) throw RefusedOrUnreachable(connection);
-
-            var listed = await client.AccountsAsync(setup.Signing!, accessToken, ct);
-            if (listed.Value is not { } accounts)
-            {
-                await puller.RefusedAsync(connection, listed.Outcome, now, ct);
-                throw RefusedOrUnreachable(connection);
-            }
-            connection.Institutions = InstitutionsOf(accounts);
-            var bank = accounts.FirstOrDefault(a => string.Equals(a.Id, bankAccountId, StringComparison.Ordinal)) ?? throw Unavailable();
-
-            var balance = await client.BalanceAsync(setup.Signing!, accessToken, bank.Id, ct);
-            await StopIfConnectionRefusedAsync(connection, balance.Outcome, now, ct);
-            var read = await client.TransactionsAsync(setup.Signing!, accessToken, bank.Id, startDate, ct);
-            await StopIfConnectionRefusedAsync(connection, read.Outcome, now, ct);
-            if (read.Value is not { } transactions)
-                throw read.Outcome == OpenfeedOutcome.NotShared ? Unavailable()
-                    : ApiProblem.BadGateway(BankFeedConnectEndpoints.UnreachableText, BankFeedConnectEndpoints.UnreachableCode);
-
+            var balance = read.Balance!;
             long? current = balance.Value is { } b && (b.Currency is null || string.Equals(b.Currency, "AUD", StringComparison.Ordinal))
                 && FeedAmounts.TryParseCents(b.Current, out var cents) ? cents : null;
             if (needsBalance && current is null) throw ApiProblem.Conflict(newAccount ? NoBalanceText : NoBalanceExistingText, NoBalanceCode);
 
             var counts = new PullCounts();
-            var rows = new List<FeedRow>();
-            foreach (var t in transactions)
+            var rows = MapRows(read, startDate, counts);
+            return new PreparedLink(read, balance, current, rows, counts, startDate, needsBalance);
+        }
+        catch
+        {
+            read.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// What Link and Move the start date earlier read from openfeed, in this order: takes the connection's lock (held until
+    /// the answer is disposed); reads the connection under it, through the budget filter (another budget's is not found);
+    /// refuses one that is not working or was made with other keys; runs <paramref name="underLock"/>, the caller's own checks
+    /// of what the lock now holds still; renews the access token (<see cref="BankFeedPuller.RenewAsync"/>: a rotated refresh
+    /// token is saved there at once, and a refusal sets the connection's state as a pull would); lists the grant's accounts
+    /// (the bank account must be listed, and only a listed id is ever put in a request path); reads the bank's balance (when
+    /// <paramref name="readBalance"/>) and every posted transaction from <paramref name="oldest"/>. It stages nothing.
+    /// <paramref name="unavailableText"/> is the caller's words for 409 <c>bank_feed_account_unavailable</c>.
+    /// </summary>
+    private async Task<BankRead> ReadBankAsync(Guid connectionId, string bankAccountId, DateOnly oldest, bool readBalance, string unavailableText,
+        Func<Task> underLock, CancellationToken ct)
+    {
+        if (!locks.TryEnter(connectionId, out var release))
+            throw ApiProblem.Conflict(BankFeedConnectEndpoints.BusyText, BankFeedConnectEndpoints.BusyCode);
+        BankFeedSetup? setup = null;
+        try
+        {
+            var connection = await db.Set<BankConnection>().SingleOrDefaultAsync(c => c.Id == connectionId, ct) ?? throw Unavailable(unavailableText);
+            setup = await BankFeedSetup.ReadAsync(db, keys, ct);
+            if (connection.State != BankConnectionState.Working || !setup.Made(connection)) throw Unavailable(unavailableText);
+            await underLock();
+
+            var now = Timestamps.ToMicroseconds(time.GetUtcNow());
+            var renewal = await puller.RenewAsync(connection, setup, now, ct);
+            if (renewal.Lost) throw ApiProblem.Conflict(BankFeedConnectEndpoints.BusyText, BankFeedConnectEndpoints.BusyCode);
+            if (renewal.AccessToken is not { } accessToken) throw RefusedOrUnreachable(connection, unavailableText);
+
+            var listed = await client.AccountsAsync(setup.Signing!, accessToken, ct);
+            if (listed.Value is not { } accounts)
             {
-                var (row, skip) = FeedRows.Map(t, bank.Id, startDate, time.LocalTimeZone);
-                if (row is null) BankFeedPuller.Count(counts, skip!.Value);
-                else rows.Add(row);
+                await puller.RefusedAsync(connection, listed.Outcome, now, ct);
+                throw RefusedOrUnreachable(connection, unavailableText);
             }
-            return new PreparedLink(release, setup, connection, bank, balance, current, rows, counts, startDate, now, needsBalance);
+            connection.Institutions = InstitutionsOf(accounts);
+            var bank = accounts.FirstOrDefault(a => string.Equals(a.Id, bankAccountId, StringComparison.Ordinal)) ?? throw Unavailable(unavailableText);
+
+            OpenfeedResult<OpenfeedBalance>? balance = null;
+            if (readBalance)
+            {
+                balance = await client.BalanceAsync(setup.Signing!, accessToken, bank.Id, ct);
+                await StopIfConnectionRefusedAsync(connection, balance.Outcome, now, unavailableText, ct);
+            }
+            var read = await client.TransactionsAsync(setup.Signing!, accessToken, bank.Id, oldest, ct);
+            await StopIfConnectionRefusedAsync(connection, read.Outcome, now, unavailableText, ct);
+            if (read.Value is not { } transactions)
+                throw read.Outcome == OpenfeedOutcome.NotShared ? Unavailable(unavailableText)
+                    : ApiProblem.BadGateway(BankFeedConnectEndpoints.UnreachableText, BankFeedConnectEndpoints.UnreachableCode);
+            return new BankRead(release, setup, connection, bank, balance, transactions, now);
         }
         catch
         {
@@ -153,13 +197,40 @@ public sealed class BankLinking(AppDbContext db, BankFeedKeys keys, BankFeedPull
         }
     }
 
+    /// <summary>The bank's transactions as a pull maps them (<see cref="FeedRows.Map"/> from <paramref name="startDate"/>), the skipped ones counted.</summary>
+    private List<FeedRow> MapRows(BankRead read, DateOnly startDate, PullCounts counts)
+    {
+        var rows = new List<FeedRow>();
+        foreach (var t in read.Transactions)
+        {
+            var (row, skip) = FeedRows.Map(t, read.Bank.Id, startDate, time.LocalTimeZone);
+            if (row is null) BankFeedPuller.Count(counts, skip!.Value);
+            else rows.Add(row);
+        }
+        return rows;
+    }
+
     /// <summary>
-    /// Steps 2 and 3 in one serialisable transaction: an existing account's kind and state are read again inside it first
-    /// (a kind change or close that landed while the bank was read refuses the link as the first check would have), then the
-    /// link is staged and saved, and the log written only once it is committed. A serialisation clash with a concurrent write
-    /// (a kind-change PATCH is serialisable too) is 409 <c>bank_feed_busy</c>, with nothing saved.
+    /// Steps 2 and 3 in one serialisable transaction (<see cref="InSerialisableAsync"/>): the link is staged and saved, and
+    /// the log written only once it is committed.
     /// </summary>
     internal async Task CommitAsync(PreparedLink prepared, Account account, bool accountIsNew, CancellationToken ct)
+    {
+        await InSerialisableAsync(account, accountIsNew, () => StageAsync(prepared, account, accountIsNew, ct), ct);
+        var link = prepared.Link!;
+        var counts = prepared.Counts;
+        AppEvents.BankFeedLinked(_logger, link.Id, link.ConnectionId, link.AccountId, prepared.WroteStartingBalance);
+        AppEvents.BankFeedLinkPulled(_logger, link.Id, counts.Created, counts.AlreadyIn, counts.PreviouslyDeleted, counts.Pending, counts.BeforeStart,
+            counts.NoDate, counts.BadAmount, counts.NotAud, counts.NoId);
+    }
+
+    /// <summary>
+    /// Runs <paramref name="stage"/> and the one save in one serialisable transaction, which first reads an existing
+    /// account's kind and state again (a kind change or close that landed while the bank was read refuses as the first check
+    /// would have). A serialisation clash with a concurrent write (a kind-change PATCH is serialisable too) is 409
+    /// <c>bank_feed_busy</c>, with nothing saved. Link and Move the start date earlier both commit through it.
+    /// </summary>
+    private async Task InSerialisableAsync(Account account, bool accountIsNew, Func<Task> stage, CancellationToken ct)
     {
         try
         {
@@ -171,7 +242,7 @@ public sealed class BankLinking(AppDbContext db, BankFeedKeys keys, BankFeedPull
                 if (!TakesFeed(fresh.Group)) throw ApiProblem.BadInput(KindText, KindCode);
                 if (fresh.IsClosed) throw ApiProblem.BadInput(ClosedText, KindCode);
             }
-            await StageAsync(prepared, account, accountIsNew, ct);
+            await stage();
             await SaveAsync(ct);
             await transaction.CommitAsync(ct);
         }
@@ -180,11 +251,127 @@ public sealed class BankLinking(AppDbContext db, BankFeedKeys keys, BankFeedPull
             AppEvents.BankFeedSaveLost(_logger, e.GetType().Name);
             throw ApiProblem.Conflict(BankFeedConnectEndpoints.BusyText, BankFeedConnectEndpoints.BusyCode);
         }
-        var link = prepared.Link!;
-        var counts = prepared.Counts;
-        AppEvents.BankFeedLinked(_logger, link.Id, link.ConnectionId, link.AccountId, prepared.WroteStartingBalance);
-        AppEvents.BankFeedLinkPulled(_logger, link.Id, counts.Created, counts.AlreadyIn, counts.PreviouslyDeleted, counts.Pending, counts.BeforeStart,
-            counts.NoDate, counts.BadAmount, counts.NotAud, counts.NoId);
+    }
+
+    /// <summary>
+    /// Move the start date earlier (docs/SPEC.md 4.18): brings in the bank's posted transactions from
+    /// <paramref name="requested"/> up to the day before the link's current start date and moves the start date there, keeping
+    /// the account's balance by moving its starting balance. Same date: the link as it stands, nothing sent. Refusals, in
+    /// order: the date (400), no link (404), a later date (400), history before the start or a reconciled starting balance
+    /// (409), a closed account (400, Link's words), all judged before the lock and anything sent, then Link's own lock,
+    /// renewal and listing refusals in the move's own words. The history check runs again inside the transaction, but that
+    /// is a courtesy against serialisable writers only: a hand write is not serialisable, so a typed row racing the move
+    /// lands beside the gap's rows, and the balance is still the sum of the rows. The lock, renewal and serialisable transaction are Link's (<see cref="ReadBankAsync"/>,
+    /// <see cref="InSerialisableAsync"/>). No undo step is recorded.
+    /// </summary>
+    internal async Task<BankLinkMoved> MoveStartAsync(Account account, DateOnly? requested, CancellationToken ct)
+    {
+        var startDate = requested ?? throw ApiProblem.BadInput("startDate is required.");
+        // The starting balance is dated the day before the start date, which must be a date the app accepts too.
+        if (startDate <= DateBounds.Min || startDate > DateBounds.Max)
+            throw ApiProblem.BadInput($"startDate must be between {DateBounds.Min.AddDays(1):yyyy-MM-dd} and {DateBounds.Max:yyyy-MM-dd}.", StartInvalidCode);
+        var link = await db.Set<BankLink>().AsNoTracking().SingleOrDefaultAsync(l => l.AccountId == account.Id, ct)
+            ?? throw ApiProblem.NotFound(BankFeedSyncEndpoint.NoLinkText);
+        var oldStart = link.StartDate;
+        if (startDate == oldStart) return new BankLinkMoved(await ViewAsync(link, ct), 0, MovedUnchanged);
+        if (startDate > oldStart) throw ApiProblem.BadInput(StartLaterText, StartLaterCode);
+        // Everything the database can judge comes before the lock and the renewal, which rotates the stored token even when the
+        // move is then refused. The history check runs again inside the transaction.
+        await StartingBalanceBeforeAsync(account.Id, oldStart, track: false, ct);
+        if (account.IsClosed) throw ApiProblem.BadInput(ClosedText, KindCode);
+
+        using var read = await ReadBankAsync(link.ConnectionId, link.BankAccountId, startDate, readBalance: false, MoveUnavailableText, async () =>
+        {
+            // Read again under the lock: what a pull or unlink saved before it let go.
+            var held = await db.Set<BankLink>().AsNoTracking().Where(l => l.Id == link.Id).Select(l => (DateOnly?)l.StartDate).SingleOrDefaultAsync(ct)
+                ?? throw ApiProblem.NotFound(BankFeedSyncEndpoint.NoLinkText);
+            if (held != oldStart) throw ApiProblem.Conflict(BankFeedConnectEndpoints.BusyText, BankFeedConnectEndpoints.BusyCode);
+        }, ct);
+        var counts = new PullCounts();
+        // On or after the current start date is the pull's to bring.
+        var rows = MapRows(read, startDate, counts).Where(r => r.Date < oldStart).ToList();
+
+        BankLink? saved = null;
+        var outcome = MovedUnchanged;
+        await InSerialisableAsync(account, accountIsNew: false, async () =>
+        {
+            var tracked = await db.Set<BankLink>().SingleOrDefaultAsync(l => l.Id == link.Id, ct) ?? throw ApiProblem.NotFound(BankFeedSyncEndpoint.NoLinkText);
+            if (tracked.StartDate != oldStart) throw ApiProblem.Conflict(BankFeedConnectEndpoints.BusyText, BankFeedConnectEndpoints.BusyCode);
+            var opening = await StartingBalanceBeforeAsync(account.Id, oldStart, track: true, ct);
+
+            var known = await ingest.LoadFedLookupsAsync(account.Id, rows.Select(r => r.PayeeName), ct);
+            var createdAt = Timestamps.ToMicroseconds(read.Now);
+            var order = 1;
+            long added = 0;
+            foreach (var row in rows)
+            {
+                switch (await ingest.AddFedAsync(account, row, createdAt.AddMicroseconds(order++), known))
+                {
+                    case IngestStatus.Created:
+                        counts.Created++;
+                        added = checked(added + row.AmountCents);
+                        break;
+                    case IngestStatus.Duplicate: counts.AlreadyIn++; break;
+                    case IngestStatus.PreviouslyDeleted: counts.PreviouslyDeleted++; break;
+                }
+            }
+
+            // The balance does not change: the starting balance gives back what the rows added.
+            var result = checked((opening?.AmountCents ?? 0) - added);
+            if (result > Import.ImportPlanner.MaxCents || result < -Import.ImportPlanner.MaxCents) throw Unavailable(MoveTooLargeText);
+            var day = startDate.AddDays(-1);
+            if (opening is not null && result == 0)
+            {
+                db.Remove(opening);
+                outcome = MovedRemoved;
+            }
+            else if (opening is not null)
+            {
+                // Re-dated even when nothing came in (amount kept), so it stays where Link would have put it for this start date.
+                opening.Date = day;
+                opening.AmountCents = result;
+                outcome = MovedMoved;
+            }
+            else if (result != 0)
+            {
+                AccountCreation.AddStartingBalance(db, account, day, result, createdAt);
+                outcome = MovedWritten;
+            }
+
+            tracked.StartDate = startDate;
+            // A close landing meanwhile fails this save, and so does a Remove of the connection: the write raises its revision.
+            db.Entry(account).Property(a => a.IsClosed).IsModified = true;
+            read.Connection.SetState(read.Connection.State, read.Now);
+            saved = tracked;
+        }, ct);
+
+        AppEvents.BankFeedStartMoved(_logger, link.Id, counts.Created, counts.AlreadyIn, counts.PreviouslyDeleted, outcome);
+        return new BankLinkMoved(BankFeedLinkView.For(saved!, read.Connection, read.Setup, time.LocalTimeZone, options), counts.Created, outcome);
+    }
+
+    /// <summary>
+    /// The account's one starting balance, which must be dated the day before <paramref name="start"/> and not reconciled
+    /// (null when there is none). Another starting balance anywhere, or any other row before the start, is 409
+    /// <c>bank_feed_start_has_history</c>, so moving never writes a second starting balance; a reconciled one is 409
+    /// <c>bank_feed_start_locked</c>. <paramref name="track"/>: loaded to be changed.
+    /// </summary>
+    private async Task<Transaction?> StartingBalanceBeforeAsync(Guid accountId, DateOnly start, bool track, CancellationToken ct)
+    {
+        var query = db.Set<Transaction>().Where(t => t.AccountId == accountId && (t.Date < start || t.IsStartingBalance));
+        var before = await (track ? query : query.AsNoTracking()).Take(2).ToListAsync(ct);
+        if (before.Count == 0) return null;
+        if (before.Count > 1 || before[0] is not { IsStartingBalance: true } opening || opening.Date != start.AddDays(-1))
+            throw ApiProblem.Conflict(StartHistoryText, StartHistoryCode);
+        if (opening.State == TransactionState.Reconciled) throw ApiProblem.Conflict(StartLockedText, StartLockedCode);
+        return opening;
+    }
+
+    /// <summary>The link view of a stored link, read afresh (the settings for the view only: no private key is unprotected).</summary>
+    private async Task<BankFeedLinkView> ViewAsync(BankLink link, CancellationToken ct)
+    {
+        var connection = await db.Set<BankConnection>().AsNoTracking().SingleAsync(c => c.Id == link.ConnectionId, ct);
+        using var setup = await BankFeedSetup.ReadForViewAsync(db, keys, ct);
+        return BankFeedLinkView.For(link, connection, setup, time.LocalTimeZone, options);
     }
 
     /// <summary>Stages the link, its rows and (when the account holds no transactions) its starting balance (step 2 above). Saves nothing.</summary>
@@ -316,19 +503,20 @@ public sealed class BankLinking(AppDbContext db, BankFeedKeys keys, BankFeedPull
     }
 
     /// <summary>A grant revoked or credits run out on a data call stops the connection, as a pull would, and refuses the link.</summary>
-    private async Task StopIfConnectionRefusedAsync(BankConnection connection, OpenfeedOutcome outcome, DateTimeOffset now, CancellationToken ct)
+    private async Task StopIfConnectionRefusedAsync(BankConnection connection, OpenfeedOutcome outcome, DateTimeOffset now, string unavailableText,
+        CancellationToken ct)
     {
         if (outcome is not (OpenfeedOutcome.GrantRevoked or OpenfeedOutcome.CreditsOut)) return;
         await puller.RefusedAsync(connection, outcome, now, ct);
-        throw Unavailable();
+        throw Unavailable(unavailableText);
     }
 
     /// <summary>After a refusal the connection's state was set from: not working is unavailable; still working was trouble (no answer).</summary>
-    private static ApiProblem RefusedOrUnreachable(BankConnection connection) => connection.State != BankConnectionState.Working
-        ? Unavailable()
+    private static ApiProblem RefusedOrUnreachable(BankConnection connection, string unavailableText) => connection.State != BankConnectionState.Working
+        ? Unavailable(unavailableText)
         : ApiProblem.BadGateway(BankFeedConnectEndpoints.UnreachableText, BankFeedConnectEndpoints.UnreachableCode);
 
-    private static ApiProblem Unavailable() => ApiProblem.Conflict(UnavailableText, UnavailableCode);
+    private static ApiProblem Unavailable(string text = UnavailableText) => ApiProblem.Conflict(text, UnavailableCode);
 
     private static string? Cut(string? text, int max)
     {
@@ -355,22 +543,38 @@ public sealed class BankLinking(AppDbContext db, BankFeedKeys keys, BankFeedPull
 /// What <see cref="BankLinking.PrepareAsync"/> read, holding the connection's lock until disposed. The access token is not
 /// kept: everything the link needs from openfeed has been read.
 /// </summary>
-internal sealed class PreparedLink(IDisposable release, BankFeedSetup setup, BankConnection connection, OpenfeedAccount bank,
-    OpenfeedResult<OpenfeedBalance> balance, long? currentCents, List<FeedRow> rows, PullCounts counts, DateOnly startDate, DateTimeOffset now,
-    bool needsBalance) : IDisposable
+internal sealed class PreparedLink(BankRead read, OpenfeedResult<OpenfeedBalance> balance, long? currentCents, List<FeedRow> rows, PullCounts counts,
+    DateOnly startDate, bool needsBalance) : IDisposable
 {
-    public BankFeedSetup Setup { get; } = setup;
-    public BankConnection Connection { get; } = connection;
-    public OpenfeedAccount Bank { get; } = bank;
+    public BankFeedSetup Setup => read.Setup;
+    public BankConnection Connection => read.Connection;
+    public OpenfeedAccount Bank => read.Bank;
     public OpenfeedResult<OpenfeedBalance> Balance { get; } = balance;
     public long? CurrentCents { get; } = currentCents;
     public List<FeedRow> Rows { get; } = rows;
     public PullCounts Counts { get; } = counts;
     public DateOnly StartDate { get; } = startDate;
-    public DateTimeOffset Now { get; } = now;
+    public DateTimeOffset Now => read.Now;
     public bool NeedsBalance { get; } = needsBalance;
     public BankLink? Link { get; set; }
     public bool WroteStartingBalance { get; set; }
+
+    public void Dispose() => read.Dispose();
+}
+
+/// <summary>
+/// What <see cref="BankLinking"/> read from openfeed for one bank account, holding the connection's lock until disposed. The
+/// access token is not kept: everything needed from openfeed has been read. <see cref="Balance"/> is null when it was not read.
+/// </summary>
+internal sealed class BankRead(IDisposable release, BankFeedSetup setup, BankConnection connection, OpenfeedAccount bank,
+    OpenfeedResult<OpenfeedBalance>? balance, List<OpenfeedTransaction> transactions, DateTimeOffset now) : IDisposable
+{
+    public BankFeedSetup Setup { get; } = setup;
+    public BankConnection Connection { get; } = connection;
+    public OpenfeedAccount Bank { get; } = bank;
+    public OpenfeedResult<OpenfeedBalance>? Balance { get; } = balance;
+    public List<OpenfeedTransaction> Transactions { get; } = transactions;
+    public DateTimeOffset Now { get; } = now;
 
     public void Dispose()
     {
