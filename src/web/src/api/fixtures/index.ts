@@ -598,7 +598,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     const isFedRow = (id: string) => [...imported].some(([k, v]) => v === id && k.startsWith('bank-feed:'));
     /**
      * As PayeeService.ApplyRulesToWaitingAsync: every row still waiting for approval whose payee is provisional moves to the payee
-     * the rules give its payee's name; answers how many moved.
+     * the rules give its payee's name, taking its category if it has no budget effect of its own; answers how many moved.
      */
     const applyRulesToWaiting = () => {
       let applied = 0;
@@ -610,6 +610,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         if (!rule || rule.payeeId === t.payeeId) continue;
         t.payeeId = rule.payeeId;
         t.payeeName = payees.find((x) => x.id === rule.payeeId)?.name ?? null;
+        giveMovedPayeeCategory(t);
         applied++;
       }
       return applied;
@@ -1115,6 +1116,32 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         .map(([categoryId, u]) => ({ categoryId, count: u.count }));
     };
     const payeeView = (p: FixturePayee): Payee => ({ id: p.id, name: p.name, lastCategoryId: p.lastCategoryId, usedCategories: usedCategories(p) });
+    /**
+     * As PayeeCategory.For (SPEC 4.12, "The payee's category"): the first of the payee's Suggested answers (its used categories,
+     * then its set category if not among them) that the account takes: a shown leaf usable there (a card takes a normal one
+     * only), or income on a cash account. Null for nothing.
+     */
+    const payeeCategoryOf = (p: FixturePayee | undefined, accountId: string): { categoryId: string | null; isIncome: boolean } | null => {
+      if (!p) return null;
+      const group = accounts.find((a) => a.id === accountId)?.group;
+      const answers: (string | null)[] = usedCategories(p).map((u) => u.categoryId);
+      if (p.lastCategoryId && !answers.includes(p.lastCategoryId)) answers.push(p.lastCategoryId);
+      for (const id of answers) {
+        if (id === null) { if (group === 'cash') return { categoryId: null, isIncome: true }; continue; }
+        const leaf = leafById(id);
+        if (leaf && !hidden.has(id) && (group !== 'credit' || leaf.kind === 'normal')) return { categoryId: id, isIncome: false };
+      }
+      return null;
+    };
+    /**
+     * As PayeeCategory.GiveToMovedAsync: a row a payee rule just moved that has no budget effect of its own (no category, not
+     * income, no split lines, not a transfer or starting balance) takes its new payee's category; one that has one keeps it.
+     */
+    const giveMovedPayeeCategory = (t: SeedTransaction) => {
+      if (t.categoryId || t.isIncome || t.splits.length || t.transferAccountId || t.isStartingBalance) return;
+      const pick = payeeCategoryOf(payees.find((x) => x.id === t.payeeId), t.accountId);
+      if (pick) { t.categoryId = pick.categoryId; t.isIncome = pick.isIncome; }
+    };
     /** As the server's one rule for delete: no row names the payee (the fixtures keep a split's payee on its parent). */
     const payeeUnused = (p: FixturePayee) => !txns.some((t) => t.payeeId === p.id) && !payeeRules.some((r) => r.payeeId === p.id);
     const payeeDetail = (p: FixturePayee): PayeeDetail => ({
@@ -2115,14 +2142,15 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       txns.push({ ...blankTx(t.accountId, t.date, t.amountCents), transferAccountId: t.transferAccountId, state: t.state ?? 'uncleared', lone: true });
     }
     // Rows the bank feed brought in (FixtureOptions.fedRows), as IngestService.AddFedAsync stores them: uncleared, waiting for
-    // approval, the payee's last category; a payee the row makes is provisional, one it finds is left as it is.
+    // approval, the payee's category (payeeCategoryOf); a payee the row makes is provisional, one it finds is left as it is.
     for (const [i, r] of (options.fedRows ?? []).entries()) {
       if (r.budgetId !== budgetId) continue;
       const found = payeeFor(r.payeeName);
       const p = found ?? rememberPayee(r.payeeName, null);
       if (!found) p.provisional = true;
-      const t: SeedTransaction = { ...blankTx(r.accountId, r.date, r.amountCents), payeeId: p.id, payeeName: p.name, categoryId: p.lastCategoryId,
-        memo: r.memo ?? '', needsApproval: true };
+      const pick = found ? payeeCategoryOf(p, r.accountId) : null;
+      const t: SeedTransaction = { ...blankTx(r.accountId, r.date, r.amountCents), payeeId: p.id, payeeName: p.name, categoryId: pick?.categoryId ?? null,
+        isIncome: pick?.isIncome ?? false, memo: r.memo ?? '', needsApproval: true };
       txns.push(t);
       imported.set(`bank-feed:${budgetId}:${i}`, t.id);
     }
@@ -2676,7 +2704,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     /** PATCH /transactions/{id}, the endpoint's own work: the previews (SPEC 4.4) run it too. */
     /**
      * As TransactionWriter.MakePayeeRuleAsync (SPEC 4.12, "Made automatically"): the rule equals the provisional payee's name, pointing
-     * to the new payee (one with that kind and text is changed), and every other waiting row of the provisional payee moved there.
+     * to the new payee (one with that kind and text is changed), and every other waiting row of the provisional payee moved there,
+     * taking the new payee's category if it has no budget effect of its own.
      */
     const makePayeeRule = (row: SeedTransaction, fromId: string, toId: string): RuleMade | null => {
       const from = payees.find((p) => p.id === fromId), to = payees.find((p) => p.id === toId);
@@ -2688,6 +2717,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       for (const t of txns) {
         if (t === row || t.payeeId !== from.id || !t.needsApproval || accounts.find((a) => a.id === t.accountId)?.isClosed) continue;
         t.payeeId = to.id; t.payeeName = to.name; moved++;
+        giveMovedPayeeCategory(t);
       }
       return { kind: rule.kind, text: rule.text, payeeName: to.name, moved };
     };
@@ -3371,9 +3401,11 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           // As IngestService.AddUnmatchedAsync, the fed path: a payee rule decides the payee, else one found, else a new provisional one.
           const rule = m.payeeName ? matchRule(m.payeeName) : undefined;
           let p = rule ? payees.find((x) => x.id === rule.payeeId) : m.payeeName ? payeeFor(m.payeeName) : undefined;
+          const made = !p && !!m.payeeName;
           if (!p && m.payeeName) { p = rememberPayee(m.payeeName, null); p.provisional = true; }
+          const pick = made ? null : payeeCategoryOf(p, t.accountId);
           const back: SeedTransaction = { ...blankTx(t.accountId, m.bankDate, m.amountCents), payeeId: p?.id ?? null, payeeName: p?.name ?? null,
-            categoryId: p?.lastCategoryId ?? null, memo: m.memo, needsApproval: true };
+            categoryId: pick?.categoryId ?? null, isIncome: pick?.isIncome ?? false, memo: m.memo, needsApproval: true };
           txns.push(back);
           imported.set(key, back.id);
         });
@@ -3487,9 +3519,12 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           if (tombstones.has(`${accountId}|${row.importId}`)) { duplicates++; return { importId: row.importId, status: 'previouslyDeleted' as const, transactionId: null }; }
           const existing = imported.get(row.importId);
           if (existing) { duplicates++; return { importId: row.importId, status: 'duplicate' as const, transactionId: existing }; }
+          // The payee's category (payeeCategoryOf); a payee the row makes has none.
+          const found = payeeFor(row.payeeName);
           const p = namePayee(row.payeeName, null);
+          const pick = found ? payeeCategoryOf(p, accountId) : null;
           const t: SeedTransaction = { ...blankTx(accountId, row.date, row.amountCents), payeeId: p.id, payeeName: p.name,
-            categoryId: p.lastCategoryId, memo: row.memo ?? '', needsApproval: true };
+            categoryId: pick?.categoryId ?? null, isIncome: pick?.isIncome ?? false, memo: row.memo ?? '', needsApproval: true };
           txns.push(t);
           imported.set(row.importId, t.id);
           created++;

@@ -104,7 +104,7 @@ public sealed class PayeeDirectory(AppDbContext db)
         var ids = names.Select(n => n.PayeeId).Distinct().ToList();
         var payees = await db.Set<Payee>().Where(p => ids.Contains(p.Id) && !p.IsProvisional).ToListAsync();
         ids = payees.Select(p => p.Id).ToList();
-        var used = await UsedCategoriesAsync(ids);
+        var used = await UsedCategoriesAsync(db, ids);
         var rank = names.GroupBy(n => n.PayeeId)
             .ToDictionary(g => g.Key, g => g.Any(n => n.NormalisedName.StartsWith(key, StringComparison.Ordinal)) ? 0 : 1);
         return payees
@@ -119,9 +119,10 @@ public sealed class PayeeDirectory(AppDbContext db)
     /// The Suggested list for each payee (docs/SPEC.md 4.12): every category its rows and split lines use, counted per
     /// category, income as a null id. A split's parent has no category of its own, so it is not counted; transfers carry no
     /// payee; starting balances are left out, as are hidden categories. Most used first, then the most recently used,
-    /// then by id (in memory, so every database orders alike). One grouped query for all the payees.
+    /// then by id (in memory, so every database orders alike). One grouped query for all the payees, none for none. The payee's
+    /// category (<see cref="PayeeCategory"/>) reads the same list, so the register's fill and the rows a payee gives agree.
     /// </summary>
-    private async Task<Dictionary<Guid, List<UsedCategory>>> UsedCategoriesAsync(List<Guid> payeeIds)
+    internal static async Task<Dictionary<Guid, List<UsedCategory>>> UsedCategoriesAsync(AppDbContext db, List<Guid> payeeIds, CancellationToken ct = default)
     {
         if (payeeIds.Count == 0) return [];
         var hidden = db.Set<Category>().Where(c => c.IsHidden).Select(c => (Guid?)c.Id);
@@ -130,7 +131,7 @@ public sealed class PayeeDirectory(AppDbContext db)
                 && (t.CategoryId != null || t.IsIncome) && !hidden.Contains(t.CategoryId))
             .GroupBy(t => new { PayeeId = t.PayeeId!.Value, t.CategoryId })
             .Select(g => new { g.Key.PayeeId, g.Key.CategoryId, Count = g.Count(), Last = g.Max(t => t.Date) })
-            .ToListAsync();
+            .ToListAsync(ct);
         return rows
             .GroupBy(r => r.PayeeId)
             .ToDictionary(g => g.Key, g => g

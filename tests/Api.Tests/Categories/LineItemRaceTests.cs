@@ -191,12 +191,14 @@ public sealed class LineItemRaceTests : IDisposable
     public async Task An_ingested_row_given_its_payees_category_that_gains_a_line_item_before_the_save_answers_409()
     {
         var (cash, target, group, other) = await ArrangeAsync();
-        // The payee remembers the target without any row on it, so the target can still take line items.
+        // The payee's set category is the target, without any row on it, so the target can still take line items; its one row is
+        // on a category hidden since, which the payee's category passes over (docs/SPEC.md 4.12), so the target is what it gives.
         var first = await Api.CreateTransaction(new { accountId = cash, date = "2026-11-01", amountCents = -100, payeeName = "Hobby Shop", categoryId = other });
         await _app.WithDbAsync(async db =>
         {
             var payee = await db.Set<Payee>().SingleAsync(p => p.Id == first.GetProperty("payeeId").GetGuid());
             payee.LastCategoryId = target;
+            (await db.Set<Category>().SingleAsync(c => c.Id == other)).IsHidden = true;
             await db.SaveChangesAsync();
         });
         HttpStatusCode? added = null;
@@ -209,6 +211,29 @@ public sealed class LineItemRaceTests : IDisposable
         });
 
         await AssertRefusedAndNothingLandedAsync(response, added, target);
+    }
+
+    [Fact]
+    public async Task A_waiting_row_a_new_rule_gives_its_payees_category_that_gains_a_line_item_before_the_save_answers_409()
+    {
+        var (cash, target, group, _) = await ArrangeAsync();
+        // The payee's set category is the target, with no row on it, so the target can still take line items.
+        var payee = new Payee { Name = "Hobby Shop", LastCategoryId = target };
+        await _app.WithDbAsync(async db =>
+        {
+            db.Add(payee);
+            db.Add(new PayeeName { PayeeId = payee.Id, Name = payee.Name, NormalisedName = Payee.Normalise(payee.Name) });
+            await db.SaveChangesAsync();
+        });
+        var payeeId = payee.Id;
+        var waiting = await Budgeting.Api.Tests.Payees.PayeeRuleAutomaticTests.SeedAsync(_app, name: "HOBBY SHOP 0042", account: cash);
+        HttpStatusCode? added = null;
+        AddLineItemAtTheSave(target, group, s => added = s);
+
+        var response = await Api.Post($"/api/payees/{payeeId}/rules", new { kind = "contains", text = "HOBBY SHOP" });
+
+        await AssertRefusedAndNothingLandedAsync(response, added, target);
+        Assert.Equal(waiting.Provisional, (await Budgeting.Api.Tests.Payees.PayeeRuleAutomaticTests.RowAsync(_app, waiting.Rows[0])).PayeeId);
     }
 
     [Fact]

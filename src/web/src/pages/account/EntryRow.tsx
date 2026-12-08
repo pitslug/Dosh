@@ -164,6 +164,8 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
   const autoFilled = useRef<string | null>(null);
   // The Payee answer (its label) that made the auto-fill, while there is one.
   const filledBy = useRef<string | null>(null);
+  // Payee text the person gave that has no fill yet, until the payee search's answer gives it one (`fillFrom`).
+  const fillWaits = useRef<string | null>(null);
   const untouched = (form: EntryForm) => autoFilled.current !== null && form.category === autoFilled.current;
   // The labels the row's category was given as the row opened, which may be before the categories have arrived (when it
   // has no full name yet): in the Category box, or on line 1 when it opened as a split (the row menu's Split). While a box
@@ -298,6 +300,14 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
 
   function choosePayee(value: string) {
     set('payee')(value);
+    fillFrom(value);
+  }
+
+  // The Category box's fill for Payee text the person typed or chose (SPEC 4.12). Text that has no fill yet may get one when
+  // the payee search answers (a name typed whole or pasted before its search came back, or the row's own payee, seeded with
+  // no suggestions), so it waits for the answer (`fillWaits`) while the box still holds that text.
+  function fillFrom(value: string) {
+    fillWaits.current = null;
     // A category the person typed or chose stays, whatever Payee says.
     const auto = untouched(f);
     if (f.category.trim() && !auto) return;
@@ -312,12 +322,25 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
       setCategory(fill);
       autoFilled.current = fill;
       filledBy.current = match.label;
-    } else if (auto) {
+      return;
+    }
+    if (!match?.transfer && value.trim()) fillWaits.current = value;
+    if (auto) {
       autoFilled.current = null;
       filledBy.current = null;
       setCategory('');
     }
   }
+
+  // The search's answer gave the waiting text a fill: take it, by the same rule as when the text was typed. Moves no focus.
+  useEffect(() => {
+    const waiting = fillWaits.current;
+    if (waiting === null || waiting !== f.payee) return;
+    const match = findOption(payeeOpts, waiting);
+    if (match?.payee && suggestedOptions(match.payee, offered).length) fillFrom(waiting);
+    // Only a new answer (the payee list) or new categories can give the waiting text a fill.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [payeeOpts, offered]);
 
   const setLine = (i: number, k: LineField, v: string) =>
     edit((prev) => ({ ...prev, lines: prev.lines.map((l, j) => (j === i ? { ...l, [k]: v } : l)) }));

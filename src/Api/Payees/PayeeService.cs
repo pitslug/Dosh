@@ -227,8 +227,9 @@ public sealed class PayeeService(AppDbContext db, TransactionWriter writer)
     /// <summary>
     /// Applies every rule (<see cref="PayeeRules.Match"/>, the rules as this unit of work leaves them) to the rows still waiting for
     /// approval whose payee is provisional, judged on that payee's name, and moves each one a rule now matches to the matched payee,
-    /// with its split lines. A row on a closed account is left where it is (undo never meets a closed account). Answers how many
-    /// rows moved. Changes the unit of work only; the caller saves once.
+    /// with its split lines, and a moved row with no budget effect of its own takes the payee's category
+    /// (<see cref="PayeeCategory.GiveToMovedAsync"/>). A row on a closed account is left where it is (undo never meets a closed
+    /// account). Answers how many rows moved. Changes the unit of work only; the caller saves once.
     /// </summary>
     private async Task<int> ApplyRulesToWaitingAsync()
     {
@@ -249,6 +250,8 @@ public sealed class PayeeService(AppDbContext db, TransactionWriter writer)
             .ToLookup(t => t.SplitParentId!.Value);
         foreach (var (row, payeeId) in moved)
             foreach (var t in lines[row.Id].Prepend(row)) t.PayeeId = payeeId;
+        // A moved row with no budget effect of its own takes its new payee's category, as a row arriving on it would.
+        await PayeeCategory.GiveToMovedAsync(db, moved.Select(m => m.Row).ToList(), lines);
         return moved.Count;
     }
 
