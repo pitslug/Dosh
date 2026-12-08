@@ -936,6 +936,9 @@ namespace Budgeting.Api.Data.Migrations
                     b.Property<Guid>("BudgetId")
                         .HasColumnType("uuid");
 
+                    b.Property<bool>("IsProvisional")
+                        .HasColumnType("boolean");
+
                     b.Property<Guid?>("LastCategoryId")
                         .HasColumnType("uuid");
 

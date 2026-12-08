@@ -276,10 +276,13 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
     /// </summary>
     private async Task<Transaction> CreateAsync(Account account, IngestRow row, DateTimeOffset createdAt, FedLookups? fed = null)
     {
+        // A payee the bank feed creates is provisional; one it finds is left as it is. HTTP ingest naming a provisional payee
+        // confirms it (docs/SPEC.md 4.12, "Provisional payees").
         Payee? payee = string.IsNullOrWhiteSpace(row.PayeeName) ? null
             : fed is null ? await payees.FindOrCreateAsync(row.PayeeName)
-            : fed.PayeesFound.ContainsKey(Payee.Normalise(row.PayeeName)) ? await payees.FindAsync(row.PayeeName) ?? payees.CreateNew(row.PayeeName)
-            : payees.CreateNew(row.PayeeName);
+            : fed.PayeesFound.ContainsKey(Payee.Normalise(row.PayeeName)) ? await payees.FindAsync(row.PayeeName) ?? payees.CreateNew(row.PayeeName, provisional: true)
+            : payees.CreateNew(row.PayeeName, provisional: true);
+        if (fed is null) ProvisionalPayees.Confirm(payee);
         Guid? categoryId = null;
         if (payee?.LastCategoryId is Guid last && await LastCategoryFitsAsync(last, account, fed?.CategoriesWithItems)) categoryId = last;
 

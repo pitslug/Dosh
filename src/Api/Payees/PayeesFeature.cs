@@ -9,6 +9,7 @@ public sealed class PayeesFeature : IFeature
     {
         services.AddScoped<PayeeDirectory>();
         services.AddScoped<PayeeService>();
+        services.AddHostedService<ProvisionalPayeesStartup>();
     }
 
     public void MapEndpoints(IEndpointRouteBuilder api)

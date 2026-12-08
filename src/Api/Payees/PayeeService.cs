@@ -34,7 +34,8 @@ public sealed class PayeeService(AppDbContext db, TransactionWriter writer)
 {
     public async Task<List<PayeeDetail>> AllAsync()
     {
-        var payees = await db.Set<Payee>().AsNoTracking().ToListAsync();
+        // A provisional payee (SPEC 4.12) is not listed: the Payees window never offers it.
+        var payees = await db.Set<Payee>().AsNoTracking().Where(p => !p.IsProvisional).ToListAsync();
         var names = (await db.Set<PayeeName>().AsNoTracking().ToListAsync()).ToLookup(n => n.PayeeId);
         var counts = await CountsAsync(null);
         var unused = (await Unused().Select(p => p.Id).ToListAsync()).ToHashSet();
@@ -50,6 +51,8 @@ public sealed class PayeeService(AppDbContext db, TransactionWriter writer)
     {
         var payee = await FindAsync(id);
         var input = patch.Value;
+        // A Payees-window operation on a payee is a person naming it (SPEC 4.12).
+        ProvisionalPayees.Confirm(payee);
         if (patch.Has("name")) await RenameAsync(payee, input.Name);
         if (patch.Has("lastCategoryId"))
             payee.LastCategoryId = input.LastCategoryId is Guid categoryId ? (await CategoryRules.RequireLeafAsync(db, categoryId)).Id : null;
@@ -68,16 +71,28 @@ public sealed class PayeeService(AppDbContext db, TransactionWriter writer)
         if (intoId == id) throw ApiProblem.BadInput("A payee cannot be merged into itself. Choose another payee.");
         var into = await FindAsync(intoId);
 
+        await MergeIntoAsync(first, into);
+        await db.SaveChangesAsync();
+        return await DetailAsync(into);
+    }
+
+    /// <summary>
+    /// The merge's work, for <see cref="MergeAsync"/> and for a rename onto a provisional payee's name: every row and name of
+    /// <paramref name="first"/> moves to <paramref name="into"/>, which keeps its suggested category unless it has none, and
+    /// <paramref name="first"/> is removed. Both tokens rise. Changes the unit of work only; the caller saves once.
+    /// </summary>
+    private async Task MergeIntoAsync(Payee first, Payee into)
+    {
         await writer.MovePayeeAsync(first.Id, into.Id);
         foreach (var name in await db.Set<PayeeName>().Where(n => n.PayeeId == first.Id).ToListAsync()) name.PayeeId = into.Id;
         into.LastCategoryId ??= first.LastCategoryId;
+        // The payee merged into is named by a person (SPEC 4.12).
+        ProvisionalPayees.Confirm(into);
         first.Revision++;
         into.Revision++;
         // The moved rows and names must point at the second payee before the first is removed, or its cascade takes them.
         db.ChangeTracker.DetectChanges();
         db.Remove(first);
-        await db.SaveChangesAsync();
-        return await DetailAsync(into);
     }
 
     /// <summary>Deletes a payee nothing uses, with its names.</summary>
@@ -91,7 +106,8 @@ public sealed class PayeeService(AppDbContext db, TransactionWriter writer)
     }
 
     /// <summary>
-    /// Deletes every payee nothing uses, with their names, in one save, by the rule the single delete uses. A row that
+    /// Deletes every payee nothing uses, with their names, in one save, by the rule the single delete uses, leaving out provisional
+    /// payees (SPEC 4.12), which are never listed and never deleted automatically, so undo can always point a row back at one. A row that
     /// names one of them meanwhile makes the save fail on the Restrict foreign key, and a rename or merge of one on its
     /// <see cref="Payee.Revision"/>: either way a 409 and nothing is deleted. The person was asked about the list's count, so a
     /// different number unused now (a row deleted on another device meanwhile) is refused before anything is deleted.
@@ -99,7 +115,7 @@ public sealed class PayeeService(AppDbContext db, TransactionWriter writer)
     public async Task<DeleteUnusedResult> DeleteUnusedAsync(DeleteUnusedInput? input)
     {
         var expected = input?.ExpectedCount ?? throw ApiProblem.BadInput("Send the number of unused payees the list showed (expectedCount).");
-        var payees = await Unused().ToListAsync();
+        var payees = await Unused().Where(p => !p.IsProvisional).ToListAsync();
         if (payees.Count != expected)
             throw ApiProblem.Conflict(
                 $"The unused payees changed since the list was read: {payees.Count} are unused now, not {expected}. Nothing was deleted; check the list and try again.",
@@ -146,8 +162,9 @@ public sealed class PayeeService(AppDbContext db, TransactionWriter writer)
 
     /// <summary>
     /// SPEC 4.12, "Rename": a change of case or spacing changes only the shown name and its row; a name this payee already
-    /// answers to becomes the shown one; another payee's name is refused; otherwise the new name is added. The old name stays
-    /// as an other name and no transaction changes.
+    /// answers to becomes the shown one; another payee's name is refused, unless that payee is provisional, which is then merged
+    /// into this one first (its rows and names move, it is removed), in the same save; otherwise the new name is added. The old
+    /// name stays as an other name and no transaction changes but a merged payee's.
     /// </summary>
     private async Task RenameAsync(Payee payee, string? name)
     {
@@ -156,15 +173,22 @@ public sealed class PayeeService(AppDbContext db, TransactionWriter writer)
         if (shown == payee.Name) return;
 
         var key = Payee.Normalise(shown);
-        var names = await db.Set<PayeeName>().Where(n => n.PayeeId == payee.Id).ToListAsync();
-        var row = names.FirstOrDefault(n => n.NormalisedName == key);
+        // The unique index means at most one payee answers to the name: this one, another, or none.
+        var row = await db.Set<PayeeName>().FirstOrDefaultAsync(n => n.NormalisedName == key);
+        var merged = row is not null && row.PayeeId != payee.Id;
+        if (merged)
+        {
+            var holder = await db.Set<Payee>().FindAsync(row!.PayeeId);
+            if (holder is not { IsProvisional: true })
+                throw ApiProblem.Conflict($"Another payee already answers to {shown}. Merge this payee into it instead.");
+            await MergeIntoAsync(holder, payee);
+        }
         if (row is not null) row.Name = shown;
-        else if (await db.Set<PayeeName>().AnyAsync(n => n.NormalisedName == key))
-            throw ApiProblem.Conflict($"Another payee already answers to {shown}. Merge this payee into it instead.");
         else db.Add(new PayeeName { PayeeId = payee.Id, Name = shown, NormalisedName = key });
 
         payee.Name = shown;
-        payee.Revision++;
+        // A merge just above has raised it already: once per write.
+        if (!merged) payee.Revision++;
     }
 
     private async Task<Payee> FindAsync(Guid id) =>
