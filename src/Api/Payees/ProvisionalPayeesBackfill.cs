@@ -11,7 +11,7 @@ namespace Budgeting.Api.Payees;
 /// The one-off start-up step for the payees the bank feed made before <see cref="Payee.IsProvisional"/> existed (docs/SPEC.md
 /// 4.12, "Provisional payees"): a payee with at least one row, every one of them (top-level or split line) a bank feed row
 /// (<see cref="FeedRows.ImportIdPrefix"/>) still waiting for approval, is marked provisional; a payee with no rows is left as
-/// it is. A split line carries no import id, so a payee one names is never marked.
+/// it is. A split line carries no import id of its own, so it counts as a bank feed row through its parent's.
 /// <para>
 /// It runs once per instance, not on every start: afterwards a payee can meet the rule again after a person confirmed it (a
 /// typed row deleted, fed rows arriving under its name), and marking it then would undo the person's choice. Each budget is
@@ -67,12 +67,19 @@ public static class ProvisionalPayeesBackfill
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var transactions = db.Set<Transaction>();
         // One read of three columns for the budget, judged in memory by the ordinal prefix the feed writes (FeedRows).
+        // A split line has no import id of its own: it is a bank feed row when its parent is.
         var named = await transactions.Where(t => t.PayeeId != null)
-            .Select(t => new { PayeeId = t.PayeeId!.Value, t.ImportId, t.NeedsApproval })
+            .Select(t => new
+            {
+                PayeeId = t.PayeeId!.Value,
+                t.ImportId,
+                ParentImportId = t.SplitParentId == null ? null : transactions.Where(p => p.Id == t.SplitParentId).Select(p => p.ImportId).FirstOrDefault(),
+                t.NeedsApproval,
+            })
             .ToListAsync(cancellationToken);
         var payeeIds = named
             .GroupBy(t => t.PayeeId)
-            .Where(g => g.All(t => t.NeedsApproval && t.ImportId is not null && t.ImportId.StartsWith(FeedRows.ImportIdPrefix, StringComparison.Ordinal)))
+            .Where(g => g.All(t => t.NeedsApproval && (IsFed(t.ImportId) || IsFed(t.ParentImportId))))
             .Select(g => g.Key)
             .ToList();
 
@@ -89,6 +96,8 @@ public static class ProvisionalPayeesBackfill
         await db.SaveChangesAsync(cancellationToken);
         return marked;
     }
+
+    private static bool IsFed(string? importId) => importId is not null && importId.StartsWith(FeedRows.ImportIdPrefix, StringComparison.Ordinal);
 
     private static async Task RecordDoneAsync(IServiceProvider services, ILogger logger, CancellationToken cancellationToken)
     {

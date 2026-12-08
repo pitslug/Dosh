@@ -76,6 +76,19 @@ describe('the fixtures on a provisional payee', () => {
     expect(await listed(api)).not.toContain(other);
   });
 
+  it('merge it into a listed payee renamed to its name, its waiting rows moving across, and still refuse a listed name', async () => {
+    const api = serve([FED, { ...FED, amountCents: -500 }]);
+    const grocer = (await api.listAllPayees()).find((p) => p.name === 'Harvest Lane Grocer');
+    if (!grocer) throw new Error('no grocer');
+    const renamed = await api.updatePayee(grocer.id, { name: 'Invented Mart 5434 Nowhere' });
+    expect(renamed.name).toBe('Invented Mart 5434 Nowhere');
+    expect(renamed.otherNames.map((n) => n.name)).toContain('Harvest Lane Grocer');
+    const rows = (await api.getRegister('everyday', {})).transactions.filter((t) => t.date === FED.date && t.needsApproval);
+    expect(rows.map((t) => [t.payeeId, t.payeeName])).toEqual([[grocer.id, 'Invented Mart 5434 Nowhere'], [grocer.id, 'Invented Mart 5434 Nowhere']]);
+    expect((await api.listAllPayees()).filter((p) => p.name.toUpperCase() === RAW)).toHaveLength(1);
+    await expect(api.updatePayee(grocer.id, { name: 'Evergas' })).rejects.toMatchObject({ status: 409 });
+  });
+
   it('confirm it when a person types it on a new row or ingest names it', async () => {
     let api = serve();
     await api.createTransaction({ accountId: 'everyday', date: '2026-12-09', amountCents: -700, payeeName: 'invented mart 5434 nowhere', categoryId: 'groceries' });

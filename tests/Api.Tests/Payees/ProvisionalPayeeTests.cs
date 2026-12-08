@@ -67,6 +67,10 @@ public class ProvisionalPayeeTests
 
     private static async Task<Guid> FedPayeeIdAsync(Fixture f) => Assert.Single(await PullKit.RowsAsync(f.App, f.Account)).PayeeId!.Value;
 
+    /// <summary>The one payee every fed row on the account names.</summary>
+    private static async Task<Guid> FedPayeeIdAsync2(Fixture f) =>
+        Assert.Single((await PullKit.RowsAsync(f.App, f.Account)).Select(r => r.PayeeId!.Value).Distinct());
+
     // ---------------------------------------------------------------- set by the feed, hidden from the lists
 
     [Fact]
@@ -261,6 +265,54 @@ public class ProvisionalPayeeTests
         await f.Api.Ingest(f.Account, new { importId = "testbank:1", date = "2026-11-05", amountCents = -900, payeeName = Raw });
 
         Assert.False((await PayeeAsync(app, payee)).IsProvisional);
+    }
+
+    // ---------------------------------------------------------------- rename onto a provisional payee's name
+
+    [Fact]
+    public async Task Renaming_a_listed_payee_to_a_provisional_payees_name_merges_that_payee_into_it_and_renames_it()
+    {
+        await using var app = BankFeedApp.Start();
+        var f = await StartAsync(app);
+        await PullAsync(f, Fed("tx-1"), Fed("tx-2", amount: "-5.00"));
+        var raw = await FedPayeeIdAsync2(f);
+        var category = await f.Api.Spending();
+        var typed = (await f.Api.CreateTransaction(new { accountId = f.Account, date = "2026-11-04", amountCents = -700, payeeName = "Invented Mart", categoryId = category })).Id();
+        var mart = (await PayeeNamedAsync(app, "Invented Mart"))!.Id;
+
+        var renamed = await f.Api.Ok(f.Api.Patch($"/api/payees/{mart}", new { name = "Invented Mart 5434 Nowhere" }));
+
+        Assert.Equal("Invented Mart 5434 Nowhere", renamed.Str("name"));
+        Assert.Contains("Invented Mart", renamed.GetProperty("otherNames").EnumerateArray().Select(n => n.Str("name")));
+        Assert.Null(await PayeeNamedAsync(app, Raw));
+        var rows = await PullKit.RowsAsync(app, f.Account);
+        Assert.Equal(2, rows.Count);
+        Assert.All(rows, r =>
+        {
+            Assert.Equal(mart, r.PayeeId);
+            Assert.True(r.NeedsApproval);
+        });
+        Assert.False((await PayeeAsync(app, mart)).IsProvisional);
+        var gone = false;
+        await app.DbIn(async db => gone = !await db.Set<Payee>().AnyAsync(p => p.Id == raw));
+        Assert.True(gone);
+        Assert.Contains("Invented Mart 5434 Nowhere", await AllNamesAsync(f.Api));
+        Assert.Equal(mart, (await f.Api.Transaction(f.Account, typed)).GetProperty("payeeId").GetGuid());
+    }
+
+    [Fact]
+    public async Task Renaming_a_payee_to_a_listed_payees_name_is_still_refused()
+    {
+        await using var app = BankFeedApp.Start();
+        var f = await StartAsync(app);
+        var category = await f.Api.Spending();
+        await f.Api.CreateTransaction(new { accountId = f.Account, date = "2026-11-04", amountCents = -700, payeeName = "Invented Grocer", categoryId = category });
+        await f.Api.CreateTransaction(new { accountId = f.Account, date = "2026-11-04", amountCents = -800, payeeName = "Invented Baker", categoryId = category });
+        var baker = (await PayeeNamedAsync(app, "Invented Baker"))!.Id;
+
+        var refused = await f.Api.Patch($"/api/payees/{baker}", new { name = "invented grocer" });
+
+        Assert.Contains("Merge this payee into it instead", await TestApi.Problem(refused, System.Net.HttpStatusCode.Conflict), StringComparison.Ordinal);
     }
 
     // ---------------------------------------------------------------- undo

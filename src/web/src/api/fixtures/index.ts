@@ -1032,14 +1032,26 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     };
     /** Rows point at a payee by id; the fixtures also keep its name on each row, so they are kept in step here. */
     const showPayeeOnRows = (p: FixturePayee) => { for (const t of txns) if (t.payeeId === p.id) t.payeeName = p.name; };
+    /** The merge's work (PayeeService.MergeIntoAsync): every row and name of `first` moves to `into`, and `first` goes. */
+    const mergeInto = (first: FixturePayee, into: FixturePayee) => {
+      for (const t of txns) if (t.payeeId === first.id) t.payeeId = into.id;
+      into.names.push(...first.names);
+      into.lastCategoryId ??= first.lastCategoryId;
+      payees = payees.filter((x) => x !== first);
+    };
     const renamePayee = (p: FixturePayee, name: string | undefined) => {
       if (!name || !name.trim()) throw new ApiError(400, 'name cannot be empty.');
       if (name.trim().length > 200) throw new ApiError(400, 'name is too long: it can be at most 200 characters.');
       const shown = name.split(' ').filter(Boolean).join(' ');
       if (shown === p.name) return;
+      // As PayeeService.RenameAsync: a provisional payee holding the name is merged into this one first (SPEC 4.12).
+      const holder = payeeFor(shown);
+      if (holder && holder !== p) {
+        if (!holder.provisional) throw new ApiError(409, `Another payee already answers to ${shown}. Merge this payee into it instead.`);
+        mergeInto(holder, p);
+      }
       const row = p.names.find((n) => normName(n.name) === normName(shown));
       if (row) row.name = shown;
-      else if (payeeFor(shown)) throw new ApiError(409, `Another payee already answers to ${shown}. Merge this payee into it instead.`);
       else p.names.push({ id: newId('pn'), name: shown });
       p.name = shown;
       showPayeeOnRows(p);
@@ -3194,10 +3206,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         if (!intoId) throw new ApiError(400, 'intoId is required: the payee to merge this one into.');
         if (intoId === id) throw new ApiError(400, 'A payee cannot be merged into itself. Choose another payee.');
         const into = findPayee(intoId);
-        for (const t of txns) if (t.payeeId === first.id) t.payeeId = into.id;
-        into.names.push(...first.names);
-        into.lastCategoryId ??= first.lastCategoryId;
-        payees = payees.filter((p) => p !== first);
+        mergeInto(first, into);
         showPayeeOnRows(into);
         return payeeDetail(into);
       }),

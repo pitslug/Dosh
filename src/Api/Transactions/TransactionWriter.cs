@@ -1078,6 +1078,9 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         }
         else
         {
+            // The importer landing a row on a provisional payee confirms it (SPEC 4.12): only the bank feed, which never comes
+            // here, leaves one provisional. The payee is tracked (ImportLookups), so this costs no query.
+            ProvisionalPayees.Confirm(payee);
             // An import sets approval as the source has it: there a row can be approved and still uncleared.
             foreach (var t in lines.Prepend(row))
             {

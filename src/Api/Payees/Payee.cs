@@ -31,8 +31,9 @@ public sealed class Payee : IBudgetOwned
     /// A payee a bank feed row made (docs/SPEC.md 4.12, "Provisional payees"): rows point at it as at any payee, but the
     /// payee lists and Delete unused leave it out. Set only when <c>IngestService.AddFedAsync</c> makes
     /// <see cref="PayeeDirectory"/> create the payee (and once, at start-up, by <see cref="ProvisionalPayeesBackfill"/>);
-    /// cleared once and for good by <see cref="ProvisionalPayees.Confirm"/> when a row naming it is approved or a person or
-    /// HTTP ingest names it. Clearing it never raises <see cref="Revision"/>.
+    /// cleared once and for good by <see cref="ProvisionalPayees.Confirm"/> when a row naming it is approved, a person or HTTP
+    /// ingest names it, or the importer lands a row on it; a rename onto its name merges it away. Clearing it never raises
+    /// <see cref="Revision"/>.
     /// </summary>
     public bool IsProvisional { get; set; }
 

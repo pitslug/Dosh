@@ -5,7 +5,7 @@ namespace Budgeting.Api.Payees;
 
 /// <summary>
 /// Confirming a provisional payee (docs/SPEC.md 4.12, "Provisional payees"): the flag is cleared, once and for good, when a
-/// row naming the payee is approved or a person or HTTP ingest names it. Only the flag changes: <see cref="Payee.Revision"/> is
+/// row naming the payee is approved, a person or HTTP ingest names it, or the importer lands a row on it. Only the flag changes: <see cref="Payee.Revision"/> is
 /// left alone, so confirming never clashes with an entry and only with a rename, merge or delete of the payee. Changes the
 /// unit of work only; the caller saves once.
 /// </summary>

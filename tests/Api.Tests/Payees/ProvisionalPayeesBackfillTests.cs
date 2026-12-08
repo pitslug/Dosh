@@ -76,9 +76,13 @@ public class ProvisionalPayeesBackfillTests
         var otherImport = await PayeeAsync(app, "Pb Ingested Waiting");
         await RowAsync(app, account, otherImport, importId: "testbank:1");
         var noRows = await PayeeAsync(app, "Pb No Rows");
+        // A split line has no import id of its own: it counts as a bank feed row through its parent's.
         var split = await PayeeAsync(app, "Pb Fed Split");
         var parent = await RowAsync(app, account, split);
         await RowAsync(app, account, split, importId: null, splitParentId: parent);
+        var typedSplit = await PayeeAsync(app, "Pb Typed Split");
+        var typedParent = await RowAsync(app, account, typedSplit, importId: null);
+        await RowAsync(app, account, typedSplit, importId: null, splitParentId: typedParent);
         var otherBudget = await BudgetKit.CreateBudgetAsync(app.Api.Client, BudgetKit.Name("Pb Other"));
         var otherAccount = await app.Api.ForBudget(otherBudget).CreateAccount("Pb Other Everyday");
         var there = await PayeeAsync(app, "Pb Fed There", otherBudget);
@@ -87,12 +91,38 @@ public class ProvisionalPayeesBackfillTests
 
         var marked = await ProvisionalPayeesBackfill.RunAsync(app.Services, NullLogger.Instance);
 
-        Assert.Equal(2, marked);
+        Assert.Equal(3, marked);
         var flags = await FlagsAsync(app);
         Assert.True(flags[fed]);
         Assert.True(flags[there]);
-        foreach (var id in new[] { mixed, approved, otherImport, noRows, split })
+        Assert.True(flags[split]);
+        foreach (var id in new[] { mixed, approved, otherImport, noRows, typedSplit })
             Assert.False(flags[id], $"Payee {id} was marked provisional.");
+    }
+
+    [Fact]
+    public async Task A_split_line_counts_as_a_bank_feed_row_only_through_its_parents_import_id()
+    {
+        using var app = new FixedDateApp("2026-11-30");
+        var account = await app.Api.CreateAccount("Pb Lines Everyday");
+        // Only the split-line clause decides: the parent is a waiting bank feed row naming another payee, so this payee's one
+        // row is the line, with no import id of its own.
+        var lineOnly = await PayeeAsync(app, "Pb Line Only");
+        var other = await PayeeAsync(app, "Pb Line Parent");
+        var parent = await RowAsync(app, account, other);
+        await RowAsync(app, account, lineOnly, importId: null, splitParentId: parent);
+        // The same line under a waiting row that did not come from the bank feed.
+        var notFed = await PayeeAsync(app, "Pb Line Not Fed");
+        var ingested = await PayeeAsync(app, "Pb Line Ingested Parent");
+        var ingestedParent = await RowAsync(app, account, ingested, importId: "testbank:9");
+        await RowAsync(app, account, notFed, importId: null, splitParentId: ingestedParent);
+        await ForgetRunAsync(app);
+
+        await ProvisionalPayeesBackfill.RunAsync(app.Services, NullLogger.Instance);
+
+        var flags = await FlagsAsync(app);
+        Assert.True(flags[lineOnly]);
+        Assert.False(flags[notFed]);
     }
 
     [Fact]
