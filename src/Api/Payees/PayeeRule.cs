@@ -20,7 +20,7 @@ public enum PayeeRuleKind
 /// (<c>IngestService.AddFedAsync</c>) and to rows still waiting for approval when a rule is added or changed
 /// (<see cref="PayeeService"/>); HTTP ingest, the YNAB importer and approved rows are never touched by one.
 /// </summary>
-public sealed class PayeeRule : IBudgetOwned
+public sealed class PayeeRule : IBudgetOwned, IRevisioned
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid BudgetId { get; set; }
@@ -32,10 +32,20 @@ public sealed class PayeeRule : IBudgetOwned
     /// <summary><see cref="Text"/> as <see cref="Payee.Normalise"/> gives it: what matching compares, case and spacing ignored.</summary>
     public required string NormalisedText { get; set; }
 
-    /// <summary>The payee a matching name becomes. Deleting the payee deletes its rules.</summary>
+    /// <summary>
+    /// The payee a matching name becomes. The foreign key is Restrict: a rule keeps its payee used, so every path that removes a
+    /// payee removes or re-points its rules first, and a delete or merge racing a new rule fails rather than taking the rule.
+    /// </summary>
     public Guid PayeeId { get; set; }
 
     public DateTimeOffset CreatedAt { get; set; }
+
+    /// <summary>
+    /// A concurrency token the save override raises on every change (<see cref="IRevisioned"/>): every writer that read the rule
+    /// (a change or delete in the Payees window, the automatic rule's replace, undo and redo) writes with the revision it read,
+    /// and a clash is a 409.
+    /// </summary>
+    public int Revision { get; set; }
 }
 
 public sealed class PayeeRuleConfiguration : IEntityTypeConfiguration<PayeeRule>
@@ -52,7 +62,8 @@ public sealed class PayeeRuleConfiguration : IEntityTypeConfiguration<PayeeRule>
         builder.Property(r => r.NormalisedText).HasMaxLength(200);
         builder.HasIndex(r => new { r.BudgetId, r.Kind, r.NormalisedText }, KindAndTextIndex).IsUnique();
         builder.HasIndex(r => r.PayeeId);
-        builder.HasOne<Payee>().WithMany().HasForeignKey(r => r.PayeeId).OnDelete(DeleteBehavior.Cascade);
+        builder.Property(r => r.Revision).IsConcurrencyToken();
+        builder.HasOne<Payee>().WithMany().HasForeignKey(r => r.PayeeId).OnDelete(DeleteBehavior.Restrict);
     }
 }
 

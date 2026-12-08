@@ -894,4 +894,89 @@ describe('Payee rules in the Payees window', () => {
     expect(panel().queryByRole('button', { name: 'Delete payee' })).toBeNull();
     expect(panel().getByText('Used by its rules, so it cannot be deleted. Merge it into another payee instead.')).toBeTruthy();
   });
+
+  it('says how many waiting rows the rules moved without naming a payee, since they may have gone to any', async () => {
+    const raw = 'INVENTED MART 5434 NOWHERE';
+    server.api = createFixtureApi({
+      signedIn: true, viewer: 'admin', onBudgetNotFound: reportBudgetGone,
+      fedRows: ['2026-12-07', '2026-12-08'].map((date) => ({ budgetId: FIXTURE_BUDGET_ID, accountId: 'everyday', date, amountCents: -1234, payeeName: raw })),
+    });
+    open();
+    await loaded();
+    await pick('Harvest Lane Grocer');
+
+    addRule('Contains', 'INVENTED MART');
+
+    await waitFor(() => expect(toastText()).toBe('Rule added: Contains INVENTED MART. 2 waiting rows moved.'));
+  });
+
+  it('a held Enter in the rule box adds nothing, and a second press while an add is on its way sends nothing', async () => {
+    open();
+    await loaded();
+    await pick('Harvest Lane Grocer');
+    let release: () => void = () => {};
+    const real = home().addPayeeRule.bind(home());
+    const spy = vi.spyOn(home(), 'addPayeeRule').mockImplementation(async (...args) => {
+      await new Promise<void>((r) => { release = r; });
+      return real(...args);
+    });
+    fireEvent.change(panel().getByLabelText('Rule text'), { target: { value: 'HARVEST' } });
+
+    expect(fireEvent.keyDown(panel().getByLabelText('Rule text'), { key: 'Enter', repeat: true })).toBe(false);
+
+    fireEvent.click(panel().getByRole('button', { name: 'Add rule' }));
+    fireEvent.click(panel().getByRole('button', { name: 'Add rule' }));
+    try {
+      await waitFor(() => expect(spy).toHaveBeenCalledTimes(1));
+    } finally {
+      release();
+    }
+    await waitFor(() => expect(ruleWords()).toEqual(['Equals HARVEST']));
+    expect(spy).toHaveBeenCalledTimes(1);
+  });
+
+  it('a rule removed after the person moved to another payee does not take the focus there', async () => {
+    const grocer = await payee('Harvest Lane Grocer');
+    await home().addPayeeRule(grocer.id, 'equals', 'HARVEST LANE GROCER 0417 BAYSIDE');
+    open();
+    await loaded();
+    await pick('Harvest Lane Grocer');
+    let release: () => void = () => {};
+    const real = home().deletePayeeRule.bind(home());
+    vi.spyOn(home(), 'deletePayeeRule').mockImplementation(async (id) => {
+      await new Promise<void>((r) => { release = r; });
+      return real(id);
+    });
+    fireEvent.click(panel().getByRole('button', { name: 'Remove Equals HARVEST LANE GROCER 0417 BAYSIDE' }));
+    await pick('Evergas');
+    const search = section().getByLabelText('Search payees');
+    search.focus();
+
+    release();
+
+    await waitFor(() => expect(toastText()).toBe('Rule removed: Equals HARVEST LANE GROCER 0417 BAYSIDE'));
+    expect(document.activeElement).toBe(search);
+  });
+
+  it('a name removed after the person moved to another payee does not take the focus there', async () => {
+    open();
+    await loaded();
+    await pick('Harvest Lane Grocer');
+    let release: () => void = () => {};
+    const real = home().removePayeeName.bind(home());
+    vi.spyOn(home(), 'removePayeeName').mockImplementation(async (id, nameId) => {
+      await new Promise<void>((r) => { release = r; });
+      return real(id, nameId);
+    });
+    fireEvent.click(panel().getByRole('button', { name: 'Remove HARVEST LANE GROCER 0417' }));
+    fireEvent.click(panel().getByRole('button', { name: 'Yes, remove' }));
+    await pick('Evergas');
+    const search = section().getByLabelText('Search payees');
+    search.focus();
+
+    release();
+
+    await waitFor(() => expect(toastText()).toBe('HARVEST LANE GROCER 0417 removed'));
+    expect(document.activeElement).toBe(search);
+  });
 });

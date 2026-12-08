@@ -55,6 +55,30 @@ public class PayeeRuleAutomaticTests
         return new Seeded(accountId, payee.Id, ids);
     }
 
+    /// <summary>A waiting bank feed split row naming <paramref name="payee"/>: its lines carry the parent's payee and no import id.</summary>
+    internal static async Task<(Guid Parent, List<Guid> Lines)> SeedSplitAsync(UndoApp app, Guid account, Guid payee)
+    {
+        var category = await app.Api.Spending();
+        var parent = new Transaction
+        {
+            AccountId = account, Date = new DateOnly(2026, 11, 9), AmountCents = -3000, PayeeId = payee, Memo = "", State = TransactionState.Uncleared,
+            NeedsApproval = true, ImportId = FeedRows.ImportIdFor("acct-auto", Guid.NewGuid().ToString()),
+            CreatedAt = Budgeting.Api.Data.Timestamps.ToMicroseconds(DateTimeOffset.UtcNow),
+        };
+        var lines = Enumerable.Range(0, 2).Select(i => new Transaction
+        {
+            AccountId = account, Date = parent.Date, AmountCents = -1500, PayeeId = payee, CategoryId = category, Memo = "", SplitParentId = parent.Id,
+            State = TransactionState.Uncleared, NeedsApproval = true, CreatedAt = parent.CreatedAt.AddMicroseconds(i + 1),
+        }).ToList();
+        await app.WithDbAsync(async db =>
+        {
+            db.Add(parent);
+            db.AddRange(lines);
+            await db.SaveChangesAsync();
+        });
+        return (parent.Id, lines.Select(l => l.Id).ToList());
+    }
+
     private static string BudgetKitName(string prefix) => Budgeting.Api.Tests.Budgets.BudgetKit.Name(prefix);
 
     internal static async Task<List<PayeeRule>> RulesAsync(UndoApp app)
@@ -158,6 +182,34 @@ public class PayeeRuleAutomaticTests
         Assert.Equal(closed.Provisional, (await RowAsync(app, closed.Rows[0])).PayeeId);
         await app.Undo(UndoApp.StepOf(answer));
         Assert.Equal(seeded.Provisional, (await RowAsync(app, seeded.Rows[1])).PayeeId);
+    }
+
+    [Fact]
+    public async Task A_waiting_split_rows_lines_move_with_it()
+    {
+        using var app = new UndoApp();
+        var seeded = await SeedAsync(app, count: 1);
+        var split = await SeedSplitAsync(app, seeded.Account, seeded.Provisional);
+
+        var answer = await RenamePayee(app, seeded.Rows[0], "Invented Mart");
+
+        var mart = (await PayeeIdNamedAsync(app, "Invented Mart"))!.Value;
+        Assert.Equal(1, answer.GetProperty("ruleMade").GetProperty("moved").GetInt32());
+        foreach (var id in split.Lines.Prepend(split.Parent)) Assert.Equal(mart, (await RowAsync(app, id)).PayeeId);
+    }
+
+    [Fact]
+    public async Task Undo_is_refused_as_changed_afterwards_when_a_moved_row_was_approved_since()
+    {
+        using var app = new UndoApp();
+        var category = await app.Api.Spending();
+        var seeded = await SeedAsync(app, count: 2);
+        var step = UndoApp.StepOf(await RenamePayee(app, seeded.Rows[0], "Invented Mart"));
+        await app.Api.Ok(app.Api.Patch($"/api/transactions/{seeded.Rows[1]}", new { categoryId = category, approveIfReady = true }));
+
+        await UndoApp.Refused(await app.UndoResponse(step), HttpStatusCode.Conflict, Budgeting.Api.Undo.UndoService.StaleCode);
+
+        Assert.Single(await RulesAsync(app));
     }
 
     // ---------------------------------------------------------------- not made (each clause alone)

@@ -12,7 +12,7 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 namespace Budgeting.Api.Data.Migrations
 {
     [DbContext(typeof(AppDbContext))]
-    [Migration("20261208015458_PayeeRules")]
+    [Migration("20261208024850_PayeeRules")]
     partial class PayeeRules
     {
         /// <inheritdoc />
@@ -1022,6 +1022,10 @@ namespace Budgeting.Api.Data.Migrations
                     b.Property<Guid>("PayeeId")
                         .HasColumnType("uuid");
 
+                    b.Property<int>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer");
+
                     b.Property<string>("Text")
                         .IsRequired()
                         .HasMaxLength(200)
@@ -1580,7 +1584,7 @@ namespace Budgeting.Api.Data.Migrations
                     b.HasOne("Budgeting.Api.Payees.Payee", null)
                         .WithMany()
                         .HasForeignKey("PayeeId")
-                        .OnDelete(DeleteBehavior.Cascade)
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
 

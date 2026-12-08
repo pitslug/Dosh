@@ -369,8 +369,8 @@ function PayeePanel({ budget, p, payees, groups, names, initial, onGone, onRefus
     void send(() => b.removePayeeName(p.id, n.id), (r) => {
       if (r) put(r);
       setConfirm(null);
-      // The button that had the focus is gone with the name.
-      document.getElementById('py-title')?.focus();
+      // The button that had the focus is gone with the name; a panel already gone (another payee chosen) takes nothing.
+      if (mounted.current) document.getElementById('py-title')?.focus();
       return `${n.name} removed`;
     });
   }
@@ -390,14 +390,15 @@ function PayeePanel({ budget, p, payees, groups, names, initial, onGone, onRefus
       setRuleText('');
       const added = r.payee.rules.find((x) => !before.has(x.id));
       return withWords(added ? `Rule added: ${ruleWords(added)}` : 'Rule added',
-        r.applied > 0 ? `${waitingRowsWords(r.applied)} moved to ${r.payee.name}.` : '');
+        // `applied` counts rows moved to whichever payee the rules gave them, so it is never worded as this payee's.
+        r.applied > 0 ? `${waitingRowsWords(r.applied)} moved.` : '');
     });
   }
   function removeRule(rule: PayeeRuleView) {
     void send(() => b.deletePayeeRule(rule.id), () => {
       qc.setQueryData<PayeeDetail[]>(keys.payeeList(budget.id), (old) => old?.map((x) => (x.id === p.id ? { ...x, rules: x.rules.filter((y) => y.id !== rule.id) } : x)));
-      // The button that had the focus is gone with the rule.
-      document.getElementById('py-rule-text')?.focus();
+      // The button that had the focus is gone with the rule; a panel already gone (another payee chosen) takes nothing.
+      if (mounted.current) document.getElementById('py-rule-text')?.focus();
       return `Rule removed: ${ruleWords(rule)}`;
     });
   }
@@ -524,7 +525,9 @@ function PayeePanel({ budget, p, payees, groups, names, initial, onGone, onRefus
               {(Object.keys(KIND_WORDS) as PayeeRuleKind[]).map((k) => <option key={k} value={k}>{KIND_WORDS[k]}</option>)}
             </select>
             <label className="sr-only" htmlFor="py-rule-text">Rule text</label>
-            <input id="py-rule-text" value={ruleText} placeholder="Name from the bank" autoComplete="off" onChange={(e) => setRuleText(e.target.value)} />
+            <input id="py-rule-text" value={ruleText} placeholder="Name from the bank" autoComplete="off" onChange={(e) => setRuleText(e.target.value)}
+              // A held Enter adds nothing; a press while an add is on its way sends nothing (`send`).
+              onKeyDown={(e) => { if (e.key === 'Enter' && e.repeat) e.preventDefault(); }} />
             <button type="submit" className="btn ghost sm" aria-label="Add rule" disabled={busy}>Add</button>
           </form>
           <small>A row from a bank feed whose name matches a rule arrives with this payee. Equals matches the whole name; Contains matches it anywhere in the name. Changing a payee on a waiting bank row adds an Equals rule by itself.</small>

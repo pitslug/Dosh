@@ -500,7 +500,9 @@
       const text = Y.ruleText.trim().replace(/\s+/g, ' ');
       if (!text) { Y.problem = 'text cannot be empty.'; return; }
       if (PAYEES.some(x => x.rules.some(r => r.kind === Y.ruleKind && norm(r.text) === norm(text)))) { Y.problem = 'Another rule already uses this text.'; return; }
-      p.rules.push({ id: 'r' + Date.now(), kind: Y.ruleKind, text }); Y.ruleText = ''; toast(`Rule added: ${KIND_WORDS[Y.ruleKind]} ${text}`);
+      p.rules.push({ id: 'r' + Date.now(), kind: Y.ruleKind, text }); Y.ruleText = '';
+      /* The real server says how many waiting rows the rules moved (to whichever payee each rule gave): never this payee's count. */
+      toast(`Rule added: ${KIND_WORDS[Y.ruleKind]} ${text}`);
     } else if (what === 'rule-remove') {
       const r = p.rules.find(x => x.id === arg); p.rules = p.rules.filter(x => x.id !== arg); if (r) toast(`Rule removed: ${KIND_WORDS[r.kind]} ${r.text}`);
     }

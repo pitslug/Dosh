@@ -307,6 +307,20 @@ public class PayeeRuleWindowTests
     }
 
     [Fact]
+    public async Task Applying_the_rules_moves_a_waiting_split_rows_lines_with_it()
+    {
+        using var app = new UndoApp();
+        var mart = await PayeeAsync(app, "Invented Mart");
+        var seeded = await SeedAsync(app, count: 0);
+        var split = await SeedSplitAsync(app, seeded.Account, seeded.Provisional);
+
+        var answer = await app.Api.Ok(AddRule(app, mart, "contains", "Invented Mart"));
+
+        Assert.Equal(1, answer.GetProperty("applied").GetInt32());
+        foreach (var id in split.Lines.Prepend(split.Parent)) Assert.Equal(mart, (await RowAsync(app, id)).PayeeId);
+    }
+
+    [Fact]
     public async Task Applying_the_rules_leaves_waiting_rows_on_a_closed_account_where_they_are()
     {
         using var app = new UndoApp();

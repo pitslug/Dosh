@@ -7,7 +7,7 @@ namespace Budgeting.Api.Data;
 /// in <see cref="AppDbContext"/> increases it on every changed row, and EF Core sends the value the row was loaded
 /// with in the update or delete, so of two writers that loaded the same row the second to save fails with a
 /// <see cref="Microsoft.EntityFrameworkCore.DbUpdateConcurrencyException"/>, answered as 409 "try again".
-/// Only transactions carry one.
+/// Transactions and payee rules carry one.
 /// </summary>
 public interface IRevisioned
 {

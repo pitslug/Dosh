@@ -21,7 +21,8 @@ namespace Budgeting.Api.Data.Migrations
                     Text = table.Column<string>(type: "character varying(200)", maxLength: 200, nullable: false),
                     NormalisedText = table.Column<string>(type: "character varying(200)", maxLength: 200, nullable: false),
                     PayeeId = table.Column<Guid>(type: "uuid", nullable: false),
-                    CreatedAt = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: false)
+                    CreatedAt = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: false),
+                    Revision = table.Column<int>(type: "integer", nullable: false)
                 },
                 constraints: table =>
                 {
@@ -37,7 +38,7 @@ namespace Budgeting.Api.Data.Migrations
                         column: x => x.PayeeId,
                         principalTable: "Payees",
                         principalColumn: "Id",
-                        onDelete: ReferentialAction.Cascade);
+                        onDelete: ReferentialAction.Restrict);
                 });
 
             migrationBuilder.CreateIndex(

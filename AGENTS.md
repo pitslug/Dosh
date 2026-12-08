@@ -180,6 +180,8 @@ Copied from `docs/BRIEF.md` section 12. If the two differ, the brief wins and th
 - `ImportHash` covers the payee by id; a planned row names its payee as an existing id or a new name, and `ImportWriter` never looks a planned payee's name up again.
 - Payee rules (`docs/SPEC.md` 4.12): `PayeeRule` is budget data. A rule decides a payee only in `IngestService.AddFedAsync` (rules read once in `LoadFedLookupsAsync`) and `PayeeService.ApplyRulesToWaitingAsync`; which rule wins only `PayeeRules.Match` (fixtures `matchRule`). Neither move touches a row on a closed account.
 - Register undo steps hold the payee rules a write made or changed (`StepRows.PayeeRules`, by id); a `PayeeRule` changed in a register write is captured automatically. Payees-window rule operations record no undo step.
+- A count for a whole operation (`applied`) is never worded as belonging to one target.
+- A child of `Payee` that keeps it used (transactions, payee rules) has a Restrict foreign key: every path that removes a payee removes or re-points them first, and a race is a 409. `PayeeRule` is `IRevisioned`.
 - A new budget route root joins `TestApi.BudgetRoots` (`payee-rules` did), or its tests get a bare 404.
 - A budget-data entity the importer never writes is left out of `ImportStateText`'s dump, so the import equivalence file is not re-recorded for it.
 - The web app is not optimised for phone (owner, 5 December 2026: a phone app will be built separately). Build no phone-width layout, patch no phone-width rough edges, and raise none as review findings; what already exists stays as it is. A fault that loses data or shows a wrong figure at any width is still a finding.
