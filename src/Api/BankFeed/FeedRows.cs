@@ -31,10 +31,10 @@ public static class FeedRows
         if (!FeedAmounts.TryParseCents(t.Amount, out var cents)) return (null, FeedSkip.BadAmount);
         if (t.Currency is not null && !string.Equals(t.Currency, "AUD", StringComparison.Ordinal)) return (null, FeedSkip.NotAud);
 
-        var merchant = t.MerchantName?.Trim();
+        var merchant = Squeeze(t.MerchantName);
         var fromMerchant = !string.IsNullOrEmpty(merchant);
-        var payee = fromMerchant ? merchant! : t.Description?.Trim() ?? "";
-        var memo = fromMerchant ? t.Description?.Trim() : t.Reference?.Trim();
+        var payee = fromMerchant ? merchant! : Squeeze(t.Description) ?? "";
+        var memo = fromMerchant ? Squeeze(t.Description) : Squeeze(t.Reference);
         return (new FeedRow(ImportIdFor(bankAccountId, t.Id), date, cents, Cut(payee, FieldLimits.Name), memo is null ? null : Cut(memo, FieldLimits.Memo)), null);
     }
 
@@ -73,6 +73,10 @@ public static class FeedRows
     }
 
     /// <summary>At most <paramref name="max"/> characters, never ending half way through a surrogate pair.</summary>
+    /// <summary>Trimmed, with every run of white space (banks pad fields with dozens of spaces) closed to one space, before any cut.</summary>
+    private static string? Squeeze(string? text) =>
+        text is null ? null : string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+
     private static string Cut(string text, int max)
     {
         if (text.Length <= max) return text;

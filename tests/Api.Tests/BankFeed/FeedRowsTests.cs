@@ -114,6 +114,24 @@ public class FeedRowsTests
         Assert.Equal(("Invented Shop", "INVENTED SHOP 0001"), (row.PayeeName, row.Memo));
     }
 
+    [Fact]
+    public void Runs_of_spaces_tabs_and_line_breaks_in_the_payee_and_memo_become_one_space()
+    {
+        var gap = new string(' ', 33);
+        var fromMerchant = Kept(Tx(merchant: "Invented" + gap + "Shop", description: "PAYMENT" + gap + "TO INVENTED PLACE\t\tX0P0"));
+        Assert.Equal(("Invented Shop", "PAYMENT TO INVENTED PLACE X0P0"), (fromMerchant.PayeeName, fromMerchant.Memo));
+        var fromDescription = Kept(Tx(merchant: null, description: "INVENTED" + gap + "SHOP", reference: "REF\r\n   0001"));
+        Assert.Equal(("INVENTED SHOP", "REF 0001"), (fromDescription.PayeeName, fromDescription.Memo));
+    }
+
+    [Fact]
+    public void A_memo_that_fits_once_its_gaps_are_closed_is_kept_whole()
+    {
+        var words = string.Join(new string(' ', 40), Enumerable.Repeat("word", FieldLimits.Memo / 10));
+        Assert.True(words.Length > FieldLimits.Memo);
+        Assert.Equal(string.Join(' ', Enumerable.Repeat("word", FieldLimits.Memo / 10)), Kept(Tx(description: words)).Memo);
+    }
+
     [Theory]
     [InlineData(null)]
     [InlineData("   ")]
