@@ -1,11 +1,9 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { errorText } from '../../api';
+import { ApiError, errorText } from '../../api';
 import type { Account, AllocationMoves, CategoryGroup, EditTransactionRequest, Payee, TransactionBase } from '../../api/types';
 import type { RegisterLayout } from '../../register/columns';
-import { ACCOUNT_GROUP_LABEL, L } from '../../labels';
-import { formatMoney } from '../../money';
-import { PadlockIcon } from '../../ui/icons';
+import { ACCOUNT_GROUP_LABEL } from '../../labels';
 import { today } from '../../clock';
 import { DATE_ENTRY_HELP, numericDate, toIsoMonth } from '../../dates';
 import {
@@ -16,7 +14,7 @@ import {
 import { movesWords } from '../../register/allocationMoves';
 import { categoryNames, categorySections, matchesQuery, payeeSections, type ListSection } from '../../register/lists';
 import { keys as queryKeys } from '../../queries';
-import { categoryOnly, isWholeTransfer, type EntryField, type EntryFocus } from '../../register/logic';
+import { isWholeTransfer, RECONCILED_LOCKED, reconciledPaymentChanges, type EntryField, type EntryFocus } from '../../register/logic';
 import { MOVE_ALLOCATIONS_TEXT, UNDO_TEXT } from '../../labels';
 import { appliedWords, ruleMadeWords, withWords } from './useRegisterActions';
 import { DateBox } from './DateBox';
@@ -71,13 +69,19 @@ const wordsOf = (text: string) => <span className="words" title={text || undefin
  *
  * On All accounts (`layout` 'all', owner 2 December 2026; mockups/all-accounts.html) an Account cell follows Date: a new
  * row's is an Account box (`accountId` is where it starts, '' for none, and the focus starts there while it is empty), a
- * stored row's names its account in words. A reconciled row whose category may change (`categoryOnly`) opens with only
- * its Category box, or its lines' Category boxes, to type in; the rest is words, and `onUnlock` asks to unlock it.
+ * stored row's names its account in words. A reconciled row opens like any other (owner, 8 December 2026): Save sends its
+ * change, and when the server refuses it because it changes a field the reconcile locks (`reconciled_locked`), `onLocked`
+ * asks in the bar above the list whether to unlock and save; its yes sends the same change with `unlock: true`.
  */
-export function EntryRow({ accountId: givenAccountId, accounts, groups, options: allOptions, transaction: openedFrom, template, actions, focusField = null, startSplit = false, showNote = true, onDone, layout = 'account', onUnlock, inert = false, inertNote }: {
+export function EntryRow({ accountId: givenAccountId, accounts, groups, options: allOptions, transaction: openedFrom, template, actions, focusField = null, startSplit = false, showNote = true, onDone, layout = 'account', onLocked, inert = false, inertNote }: {
   accountId: string; accounts: Account[]; groups: CategoryGroup[]; options: EntryOption[]; transaction?: TransactionBase; template?: TransactionBase;
   actions: ReturnType<typeof useRegisterActions>; focusField?: EntryFocus | null; startSplit?: boolean; showNote?: boolean; onDone: (saved?: TransactionBase) => void;
-  layout?: RegisterLayout; onUnlock?: () => void;
+  layout?: RegisterLayout;
+  /**
+   * Save was refused with `reconciled_locked`: `words` are the server's; `send` saves the same change with `unlock: true`;
+   * `onKeep` is called when the question closes unanswered (Cancel), the row staying open with what was typed.
+   */
+  onLocked?: (words: string, send: () => Promise<unknown>, onKeep: () => void) => void;
   /** The list's rows are borrowed while a new read loads: Save waits until they land (`aria-disabled`). */
   inert?: boolean;
   /** Why Save waits, said beside it once Save is pressed while inert; without it Save does nothing silently. */
@@ -93,12 +97,6 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
   const [chosenAccount, setChosenAccount] = useState(givenAccountId);
   const accountId = choosesAccount ? chosenAccount : givenAccountId;
   const accountGroup = accounts.find((a) => a.id === accountId)?.group;
-  // Decided once, when the row opens: a row reconciled elsewhere meanwhile keeps the boxes that were typed in, and the
-  // server refuses the save in its own words.
-  const [locked] = useState(() => !!transaction && categoryOnly(transaction));
-  // A reconciled loan payment opened by Change category (review A3): its only change is to the loan's payment category, shown
-  // as words, and Save names it.
-  const lockedPayment = locked && transaction?.transferCategory?.fixed ? transaction.transferCategory : null;
   // A starting balance has only a date, an amount and a memo, so it is not offered Split or a transfer.
   const offered = useMemo(
     () => (transaction?.isStartingBalance ? allOptions.filter((o) => o.choice.kind !== 'split') : allOptions), [allOptions, transaction?.isStartingBalance]);
@@ -152,8 +150,7 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
   // line's, else its first line's); a new row on All accounts with no account yet, its Account box.
   const openWith = useRef<EntryFocus | null>(
     openAsSplit ? { line: 1, field: 'category' }
-      : locked ? (transaction?.splits.length ? (typeof focusField === 'object' && focusField?.field === 'category' ? focusField : { line: 0, field: 'category' }) : 'category')
-        : choosesAccount && !givenAccountId ? 'account' : focusField);
+      : choosesAccount && !givenAccountId ? 'account' : focusField);
   const saving = useRef(false);
   // The row's own category as the Category box holds it: none for a payment, whose category is fixed words (a loan payment's
   // cash leg stores the loan's payment category, which is never the box's).
@@ -194,14 +191,18 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
   const categoryShown = !transfer || choosesCategory(transfer);
   const isSplit = !transfer && findOption(options, f.category)?.choice.kind === 'split';
   // A transfer is never a split, so its Category box does not offer Split.
-  // A reconciled row keeps its shape, so it is not offered Split either (mockups/all-accounts.html).
-  const categoryOpts = useMemo(() => (transfer || locked ? options.filter((o) => o.choice.kind !== 'split') : options), [transfer, locked, options]);
+  const categoryOpts = useMemo(() => (transfer ? options.filter((o) => o.choice.kind !== 'split') : options), [transfer, options]);
   const existing = transaction ? columnsOf(transaction) : null;
   // A payment's category is fixed (a card's or a loan's payment category): shown greyed as words, never chosen or sent.
   // A stored payment to the same account shows what the server reports it holds (`fixedCategoryText`).
-  const fixedCategory = fixedCategoryText(transfer, transaction, (c) => labelFor(options, c));
+  // A reconciled loan payment holding anything but the loan's payment category (review A3), still paying that loan: Save names the
+  // payment category, the one change its lock takes, with no question first (owner, 8 December 2026); a line beneath says so.
+  const reconciledPayment = transaction?.state === 'reconciled' && transaction.transferCategory?.fixed && reconciledPaymentChanges(transaction.transferCategory)
+    && transfer?.accountId === transaction.transferAccountId ? transaction.transferCategory : null;
+  const paymentNote = reconciledPayment && transaction ? reconciledPaymentNote(transaction, (c) => labelFor(options, c)) : null;
+  const fixedCategory = reconciledPayment?.paymentCategoryName ?? fixedCategoryText(transfer, transaction, (c) => labelFor(options, c));
   // When Save changes a stored loan payment's category, a line beneath says so (review B2).
-  const fixedNote = fixedCategoryNote(transfer, transaction, (c) => labelFor(options, c));
+  const fixedNote = paymentNote ?? fixedCategoryNote(transfer, transaction, (c) => labelFor(options, c));
   // A lone leg says what it is and what answers it, until a transfer is chosen in Payee (owner, 5 December 2026).
   const loneAnswer = transaction?.loneLeg ? payeeOpts.find((o) => o.transfer?.accountId === transaction.transferAccountId)?.label : undefined;
   const loneNote = loneAnswer && !transfer ? loneLegNote(loneAnswer) : null;
@@ -376,7 +377,8 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
    */
   const [moveAsk, setMoveAsk] = useState<{ moves: AllocationMoves; body: EditTransactionRequest } | null>(null);
   useEffect(() => { setMoveAsk(null); }, [f]);
-  async function save() {
+  /** Save; `unlock`: Unlock and save's yes, the same change with `unlock: true` (owner, 8 December 2026). */
+  async function save(unlock = false) {
     if (inert) { setWaited(true); return; }
     if (saving.current) return;
     if (!accountId) return setProblem({ text: 'Choose an account from the list.', field: 'account' });
@@ -393,9 +395,10 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
     // Save on a row waiting for approval also asks the server to approve it if it then has a category (it decides), and
     // its answer says whether this request approved it (`approvedNow`): a row approved elsewhere first is only saved.
     const waiting = !!transaction?.needsApproval;
-    const body = lockedPayment?.paymentCategoryId ? { categoryId: lockedPayment.paymentCategoryId } : transaction ? editBody(transaction, entry) : null;
+    const edits = transaction ? editBody(transaction, entry) : null;
+    const body = reconciledPayment?.paymentCategoryId ? { ...edits, categoryId: reconciledPayment.paymentCategoryId } : edits;
     if (transaction) {
-      const edited: EditTransactionRequest = { ...body, ...(waiting && { approveIfReady: true }) };
+      const edited: EditTransactionRequest & { unlock?: true } = { ...body, ...(waiting && { approveIfReady: true }), ...(unlock && { unlock: true as const }) };
       // Every edit asks the server first what it would move of past months' allocations: a category named in the request, and a
       // loan payment that a hand write gives its payment category with none named (it decides; the client sends no figure and
       // judges nothing). A refused preview is the edit's own refusal, in its words.
@@ -404,6 +407,11 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
         moves = await actions.api.previewTransactionMoves(transaction.id, edited);
       } catch (e) {
         saving.current = false;
+        // A change to a field the reconcile locks: asked in the bar above the list, in the server's words (owner, 8 December 2026).
+        if (!unlock && onLocked && e instanceof ApiError && e.code === RECONCILED_LOCKED) {
+          onLocked(e.message, () => save(true), () => amountRef.current?.focus());
+          return;
+        }
         return refused(errorText(e));
       }
       if (moves.months.length) {
@@ -428,7 +436,7 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
     saving.current = true;
     const approved = (t: TransactionBase) => t.approvedNow === true;
     const saved = await actions.run(() => actions.api.updateTransaction(transaction.id, { ...edited, ...(move !== undefined && { moveAllocations: move }) }),
-      (t) => withWords(locked ? 'Category changed. The row stays reconciled.' : approved(t) ? 'Saved and approved' : 'Saved', ...appliedWords(t.allocationMoves, MOVE_ALLOCATIONS_TEXT.movedOne), ...ruleMadeWords(t.ruleMade)),
+      (t) => withWords(approved(t) ? 'Saved and approved' : 'Saved', ...appliedWords(t.allocationMoves, MOVE_ALLOCATIONS_TEXT.movedOne), ...ruleMadeWords(t.ruleMade)),
       (text) => setProblem({ text }),
       actions.stepNamed((t) => (approved(t) ? UNDO_TEXT.changedAndApproved : UNDO_TEXT.changed)(actions.about(t))));
     saving.current = false;
@@ -477,8 +485,6 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
     const body = e.currentTarget.parentElement;
     const moveTo = (el: HTMLInputElement | null | undefined) => { if (el) { el.focus(); el.select(); } };
     const amount = e.target === amountRef.current || e.target === inRef.current;
-    // A reconciled row has only its category boxes: Enter there saves (mockups/all-accounts.html).
-    if (locked) { if (!e.repeat) void save(); return; }
     if (!isSplit && amount) { if (!e.repeat) void save(); return; }
     if (isSplit) {
       const lineKey = e.target.dataset.lineOut ?? e.target.dataset.lineIn;
@@ -565,58 +571,6 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
       sections={(q) => categorySections({ groups, options: categoryOpts, suggested, q, figure })}
       aria-invalid={problem?.field === 'category' && problem.line === undefined ? true : undefined} aria-describedby={problem ? `${id}-problem` : undefined} />
   );
-
-  const paymentNote = lockedPayment && transaction ? reconciledPaymentNote(transaction, (c) => labelFor(options, c)) : null;
-  if (locked && transaction) {
-    // A reconciled row (owner, 2 December 2026; mockups/all-accounts.html): only its category, or its lines' categories,
-    // can change; everything else is words. The line beneath says why, or gives the server's refusal.
-    const money = (c: number, side: 'out' | 'in') => (side === 'out' ? (c < 0 ? formatMoney(-c) : '') : c > 0 ? formatMoney(c) : '');
-    const split = transaction.splits.length > 0;
-    return (
-      <>
-        <tr className="editing cur locked" onKeyDown={keys}>
-          <td></td><td className="mk"></td><td>{wordsOf(numericDate(transaction.date))}</td>{accountCell}<td>{wordsOf(f.payee)}</td>
-          <td>{split ? wordsOf(L.split) : lockedPayment ? wordsOf(lockedPayment.paymentCategoryName ?? '') : categoryBox}</td>
-          <td className="hide-s">{wordsOf(transaction.memo)}</td>
-          <td className="num">{wordsOf(money(transaction.amountCents, 'out'))}</td><td className="num">{wordsOf(money(transaction.amountCents, 'in'))}</td>
-          <td colSpan={lastSpan}>{!split && rowActions}</td>
-        </tr>
-        {split && f.lines.map((l, i) => {
-          const s = transaction.splits[i];
-          return (
-            <tr key={l.key} className="editing split cur locked" onKeyDown={keys}>
-              <td></td><td className="mk"></td><td></td><td></td>{all && <td></td>}
-              <td>
-                <EntryCombo placeholder="Category" aria-label={`Category, line ${i + 1}`} data-line={l.key} listLabel="Categories" minWidth={300}
-                  value={l.category} onType={(v) => setLine(i, 'category', v)} onChoose={(v) => {
-                    setLine(i, 'category', v);
-                    // On to the next line's Category; from the last, to Save.
-                    const next = f.lines[i + 1];
-                    setFocusTo(next ? lineBox(next.key, 'category') : '.reg tr.editing .acts button');
-                  }}
-                  onTake={(v) => setLine(i, 'category', v)}
-                  sections={(q) => categorySections({ groups, options: [...lineOptions(options), ...extras], q, line: true, figure })}
-                  aria-invalid={problem?.line === i ? true : undefined} aria-describedby={problem?.line === i ? `${id}-problem` : undefined} />
-              </td>
-              <td className="hide-s">{wordsOf(l.memo)}</td>
-              <td className="num">{wordsOf(s ? money(s.amountCents, 'out') : '')}</td><td className="num">{wordsOf(s ? money(s.amountCents, 'in') : '')}</td>
-              <td colSpan={lastSpan}>{i === f.lines.length - 1 && rowActions}</td>
-            </tr>
-          );
-        })}
-        {moveRow || <tr className="editing problem cur">
-          <td colSpan={2}></td>
-          <td colSpan={wide}>
-            {problem ? <span id={`${id}-problem`} className="neg" role="alert">{problem.text}</span> : (<>
-              {paymentNote && <><small>{paymentNote}</small>{' '}</>}
-              <small className="lockline"><PadlockIcon /> Reconciled: only the category can change. Unlock it to change the rest.
-                {onUnlock && <> <button type="button" className="btn ghost" onClick={onUnlock}>Unlock</button></>}</small>
-            </>)}
-          </td>
-        </tr>}
-      </>
-    );
-  }
 
   return (
     <>

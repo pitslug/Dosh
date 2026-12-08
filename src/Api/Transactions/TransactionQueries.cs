@@ -73,27 +73,15 @@ public sealed class TransactionQueries(AppDbContext db)
 
         var page = matched.Skip(query.Offset).Take(query.Limit).Select(t => rowsOf.LedgerRow(t)).ToList();
         var next = query.Offset + query.Limit < matched.Count ? query.Offset + query.Limit : (int?)null;
-        var reached = matched.Where(t => ReconciledAndReachedByChangeOfCategory(t, rowsOf)).ToList();
         return new AllAccountsList(
-            page, matched.Count, reached.Count, outCents, inCents,
+            page, matched.Count, outCents, inCents,
             open.Count(t => t.NeedsApproval && rowsOf.NeedsAttention(t)),
             open.Count(rowsOf.CountsToCategorise),
             next)
         {
-            // Of those, the ones a change to Unallocated reaches: the bulk write's own income rule.
-            ReconciledIncomeCount = reached.Count(t => TransactionShape.AcceptsIncome(t, rowsOf.ShapeAccounts)),
             Fingerprint = Fingerprint(matched.Select(t => (t.Id, t.Revision))),
         };
     }
-
-    /// <summary>
-    /// A reconciled row that bulk <c>setCategory</c> changes (docs/SPEC.md 4.4): one <see cref="TransactionRules.SkipForBulkCategory"/>
-    /// does not leave alone, the rule the bulk write counts its skips by. The read counts these among the
-    /// rows matched (<c>reconciledCount</c>) so the confirm can say how many reconciled rows the change reaches (owner,
-    /// 4 December 2026); a row already in the chosen category is among them, as it is in <c>totalCount</c>.
-    /// </summary>
-    private static bool ReconciledAndReachedByChangeOfCategory(Transaction t, RegisterRows rowsOf) =>
-        t.State == TransactionState.Reconciled && TransactionRules.SkipForBulkCategory(t, rowsOf.LinesOf(t).Count > 0, rowsOf.IsLone(t)) is null;
 
     /// <summary>
     /// The ids, with the revision read, of every row the All accounts read matches with these filters, now, in its order: the bulk endpoint's filter form

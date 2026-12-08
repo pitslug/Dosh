@@ -12,7 +12,7 @@ import type {
 import { fixtureYnabImport } from './ynabImport';
 import { fixtureBankFeedLinks, type FixtureBankFeedLinksSeed } from './bankFeedLinks';
 import { datesFrom, isOccurrence, needEndpoints, type FixtureBill } from './needs';
-import { bulkCategorySkip, orderRegister, takesBulkCategory, takesBulkIncome } from '../../register/logic';
+import { bulkCategorySkip, orderRegister, takesBulkIncome } from '../../register/logic';
 import { plainRowTakesNoCategory } from '../../register/entry';
 import { addDays, countWeekday, monthTitle, parseIso, shortDate, startOfWeek, toIso } from '../../dates';
 import { formatMoney } from '../../money';
@@ -770,15 +770,32 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
      * existing split lines' categories (same lines, amounts and notes, in order). A locked field sent with the value it
      * already has is no change.
      */
-    const onlyBudgetEffect = (t: SeedTransaction, body: UpdateTransactionRequest): boolean => {
-      if ('state' in body || 'cleared' in body) return false;
+    /**
+     * As ReconciledLock.ChangedFields: the locked fields an edit changes, in words, in the order the question names them; none when
+     * it changes only the budget effect (its category, income or its lines' categories). Another name of the same payee is no change.
+     */
+    const lockedFieldsChanged = (t: SeedTransaction, body: UpdateTransactionRequest): string[] => {
       const b = body as Record<string, unknown>;
-      const same = (k: string, now: unknown) => !(k in b) || (b[k] ?? null) === (now ?? null);
-      if (!same('date', t.date) || !same('amountCents', t.amountCents) || !same('memo', t.memo) || !same('payeeName', t.payeeName)
-        || !same('transferAccountId', t.transferAccountId)) return false;
-      const lines = (body as { splits?: { amountCents: number; memo?: string }[] }).splits;
-      return lines === undefined || (lines.length === t.splits.length && lines.every((l, i) => l.amountCents === t.splits[i]?.amountCents && (l.memo ?? '') === t.splits[i]?.memo));
+      const differs = (k: string, now: unknown) => k in b && (b[k] ?? null) !== (now ?? null);
+      const fields: string[] = [];
+      if (differs('amountCents', t.amountCents)) fields.push('amount');
+      if (differs('date', t.date)) fields.push('date');
+      if (differs('accountId', t.accountId)) fields.push('account');
+      if (('state' in b && b.state !== t.state) || ('cleared' in b && (b.cleared ? 'cleared' : 'uncleared') !== t.state)) fields.push('cleared state');
+      if ('payeeName' in b) {
+        const name = typeof b.payeeName === 'string' && b.payeeName.trim() ? b.payeeName : null;
+        if ((name ? payeeFor(name)?.id ?? `new:${name}` : null) !== (t.payeeId ?? null)) fields.push('payee');
+      }
+      if (differs('memo', t.memo)) fields.push('memo');
+      if (differs('transferAccountId', t.transferAccountId)) fields.push('transfer');
+      const lines = (body as { splits?: { amountCents: number; memo?: string }[] | null }).splits;
+      if ('splits' in b && !(lines ? lines.length === t.splits.length && lines.every((l, i) => l.amountCents === t.splits[i]?.amountCents && (l.memo ?? '') === t.splits[i]?.memo)
+        : t.splits.length === 0)) fields.push('split lines');
+      return fields;
     };
+    /** As ReconciledLock.SaveWords, pinned by reconciledSave.test.ts. */
+    const reconciledSaveWords = (payeeName: string | null | undefined, fields: string[]) =>
+      `${payeeName ? payeeName : 'This transaction'} is reconciled. Saving changes its ${fields.length <= 1 ? fields.join('') : `${fields.slice(0, -1).join(', ')} and ${fields[fields.length - 1]}`}, so it will be unlocked and go back to cleared, and the account will need reconciling again.`;
     /** A date in a list query, as the server's ParseDate reads it: yyyy-MM-dd within DateBounds, otherwise 400 bad_query. */
     const queryDate = (v: string | undefined, name: string): string | null => {
       if (!v) return null;
@@ -848,10 +865,6 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const list: AllAccountsList = {
         transactions: matched.slice(offset, offset + limit).map((t) => ({ ...txView(t), accountName: nameOfAccount(t.accountId) })),
         totalCount: matched.length,
-        // As TransactionQueries.ReconciledAndReachedByChangeOfCategory: matched reconciled rows that setCategory changes.
-        reconciledCount: matched.filter((t) => t.state === 'reconciled' && takesBulkCategory({ ...t, loneLeg: isLone(t) })).length,
-        // As the server's reconciledIncomeCount (TransactionShape.AcceptsIncome): of those, the rows that take income.
-        reconciledIncomeCount: matched.filter((t) => t.state === 'reconciled' && takesBulkIncome({ ...t, loneLeg: isLone(t) }, seedAccount(t.accountId).group)).length,
         fingerprint: fingerprintOf(matched),
         outCents, inCents,
         toApproveCount: open.filter((t) => t.needsApproval && needsAttention(t)).length,
@@ -2734,24 +2747,30 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         // As the server's PATCH answer: true when approveIfReady approved the row, false when it was sent and did not, null otherwise.
         let approvedNow: boolean | null = null;
         let ruleMade: RuleMade | null = null;
+        // A row Unlock and save unlocked before its edit: put back as it was if the edit is refused (one write, as on the server).
+        let unlockedForEdit: SeedTransaction | null = null;
+        try {
         const { result, undoStepId } = recordRegister(() => withMoves((body as EditTransactionRequest).moveAllocations, (): Transaction => {
         const t = findTx(id);
         // As TransactionWriter.UpdateAsync: unlock is read first, on its own, before any other field is looked at. A key
         // left undefined is not sent (JSON drops it), so it is dropped here too before anything reads the body.
         if ('unlock' in body && (body as { unlock?: unknown }).unlock === undefined) delete (body as { unlock?: unknown }).unlock;
-        if ('unlock' in body) {
-          if ((body as { unlock?: unknown }).unlock !== true) throw new ApiError(400, 'unlock can only be true.');
-          // The fields a request sends: a key left undefined is not sent (JSON drops it).
-          if (Object.values(body).filter((v) => v !== undefined).length > 1) throw new ApiError(400, 'Send unlock on its own: unlock first, then make the change.');
-        }
+        if ('unlock' in body && (body as { unlock?: unknown }).unlock !== true) throw new ApiError(400, 'unlock can only be true.');
         if ('approveIfReady' in body && body.approveIfReady && ('state' in body || 'cleared' in body)) {
           throw new ApiError(400, 'Send approveIfReady without cleared or state: it decides the state itself.');
         }
-        if ('unlock' in body) {
-          if (t.state === 'reconciled') t.state = 'cleared';
-        } else if (t.state === 'reconciled' && !onlyBudgetEffect(t, body)) {
-          // As ReconciledLock: a reconciled row takes a change to its category, income or its lines' categories only.
-          throw new ApiError(409, 'This transaction is reconciled. Unlock it before changing it.');
+        // As TransactionWriter.UpdateAsync: unlock alone unlocks; with other fields (Unlock and save, owner 8 December 2026) the row
+        // is unlocked and the edit applied in the same write, a refusal leaving it reconciled (the whole write is undone below).
+        const fields = Object.keys(body).filter((k) => k !== 'unlock' && (body as Record<string, unknown>)[k] !== undefined);
+        const unlocks = 'unlock' in body && t.state === 'reconciled';
+        if (t.state === 'reconciled' && !('unlock' in body)) {
+          // As ReconciledLock.RequireForEdit: a reconciled row takes a change to its category, income or its lines' categories only.
+          const changed = lockedFieldsChanged(t, body);
+          if (changed.length) throw new ApiError(409, reconciledSaveWords(t.payeeName, changed), null, 'reconciled_locked');
+        }
+        if (unlocks) { t.state = 'cleared'; if (fields.length) unlockedForEdit = t; }
+        if ('unlock' in body && !fields.length) {
+          // Unlocked above; nothing else to do.
         } else if ('state' in body) {
           // The state asked for is judged with the stored other leg, as for any other edit, by the shape rule on the stored
           // row (TransactionShape), never by the flag: a plain tracking row needs a category to clear.
@@ -2852,6 +2871,10 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         return withRunning(t);
         }));
         return { ...result, undoStepId, approvedNow, ruleMade };
+        } catch (e) {
+          if (unlockedForEdit) (unlockedForEdit as SeedTransaction).state = 'reconciled';
+          throw e;
+        }
     };
     /** POST /transactions/bulk, the endpoint's own work: the bulk preview (SPEC 4.4) runs it too. */
     const bulkNow = (body: BulkRequest): BulkResult => {

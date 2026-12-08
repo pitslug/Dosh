@@ -52,6 +52,50 @@ public static class ReconciledLock
 {
     public const string Refusal = "This transaction is reconciled. Unlock it before changing it.";
 
+    /// <summary>
+    /// The code a hand edit's refusal carries (docs/SPEC.md 4.4, owner 8 December 2026): the register asks then, in the bar above
+    /// the list, whether to unlock and save, and Unlock and save sends the same PATCH with <c>unlock: true</c>.
+    /// </summary>
+    public const string Code = "reconciled_locked";
+
+    /// <summary>
+    /// The hand edit's lock (docs/SPEC.md 4.4): refuses with <see cref="Code"/> and words naming the locked fields the edit changes
+    /// (<see cref="SaveWords"/>), unless every locked field is unchanged. <paramref name="payeeName"/> is the stored row's payee.
+    /// </summary>
+    public static void RequireForEdit(ReconciledFields before, ReconciledFields after, string? payeeName)
+    {
+        if (!before.SameAs(after)) throw ApiProblem.Conflict(SaveWords(payeeName, ChangedFields(before, after)), Code);
+    }
+
+    /// <summary>The locked fields that differ, in words, in the order the question names them.</summary>
+    public static IReadOnlyList<string> ChangedFields(ReconciledFields before, ReconciledFields after)
+    {
+        var fields = new List<string>();
+        if (before.AmountCents != after.AmountCents) fields.Add("amount");
+        if (before.Date != after.Date) fields.Add("date");
+        if (before.AccountId != after.AccountId) fields.Add("account");
+        if (before.State != after.State || before.NeedsApproval != after.NeedsApproval) fields.Add("cleared state");
+        if (before.PayeeId != after.PayeeId || before.NewPayeeName != after.NewPayeeName) fields.Add("payee");
+        if (before.Memo != after.Memo) fields.Add("memo");
+        if (before.TransferAccountId != after.TransferAccountId) fields.Add("transfer");
+        if (before.IsStartingBalance != after.IsStartingBalance) fields.Add("starting balance");
+        if (!(before with { AccountId = after.AccountId, Date = after.Date, AmountCents = after.AmountCents, PayeeId = after.PayeeId, NewPayeeName = after.NewPayeeName,
+                Memo = after.Memo, State = after.State, NeedsApproval = after.NeedsApproval, TransferAccountId = after.TransferAccountId,
+                IsStartingBalance = after.IsStartingBalance }).SameAs(after)) fields.Add("split lines");
+        return fields;
+    }
+
+    /// <summary>
+    /// "{payee} is reconciled. Saving changes its {fields}, so it will be unlocked and go back to cleared, and the account will need
+    /// reconciling again." ("This transaction" with no payee.) The web fixtures copy these words.
+    /// </summary>
+    public static string SaveWords(string? payeeName, IReadOnlyList<string> fields)
+    {
+        var who = string.IsNullOrWhiteSpace(payeeName) ? "This transaction" : payeeName;
+        var list = fields.Count <= 1 ? string.Join("", fields) : $"{string.Join(", ", fields.Take(fields.Count - 1))} and {fields[^1]}";
+        return $"{who} is reconciled. Saving changes its {list}, so it will be unlocked and go back to cleared, and the account will need reconciling again.";
+    }
+
     /// <summary>Refuses, with <paramref name="because"/> or the lock's own words, unless every locked field is unchanged.</summary>
     public static void Require(ReconciledFields before, ReconciledFields after, string? because = null)
     {

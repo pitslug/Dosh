@@ -154,33 +154,22 @@ export interface MatchingSelection {
   onSelectAll: () => void; onLoadedOnly: () => void; onChooseMatching: (categoryId: string, label: string) => void;
 }
 
-/**
- * What the bar says about the reconciled rows a change of category reaches (owner, 4 December 2026): "1 of these 3 is
- * reconciled: its category changes and it stays reconciled.", or "of them" where the whole is "up to" a count.
- */
-function reconciledWords(reconciled: number, of: number | null): string {
-  const one = reconciled === 1;
-  return `${reconciled.toLocaleString('en-AU')} of ${of === null ? 'them' : `these ${of.toLocaleString('en-AU')}`} ${one ? 'is' : 'are'} reconciled: `
-    + `${one ? 'its' : 'their'} category changes and ${one ? 'it stays' : 'they stay'} reconciled.`;
-}
-
 /** Yes on a question asked after a warning: a click that is the second of a double click answers nothing. */
 const onlyFirstClick = (go: () => void) => (e: MouseEvent) => { if (e.detail > 1) return; go(); };
 
 /**
  * What changing the category of everything matching asks, once, in the bar above the list (the page's confirm, as Delete
- * asks). Its words say only what is known before the press: the server's count of rows matching, how many of them are
- * reconciled rows the change reaches (the server's `reconciledCount`, owner 4 December 2026), and that transfers, splits and
- * starting balances keep theirs (the answer counts them), and for Unallocated (`income`) that only cash rows take income. Its
- * keys are the register's, as Delete's are (`useRegisterList`'s `asking`).
+ * asks). Its words say only what is known before the press: the server's count of rows matching, and that transfers, splits
+ * and starting balances keep theirs (the answer counts them), and for Unallocated (`income`) that only cash rows take income.
+ * Reconciled rows are not counted: their category changes like any other (owner, 8 December 2026). Its keys are the register's,
+ * as Delete's are (`useRegisterList`'s `asking`).
  */
-export function ChangeMatchingBar({ count, reconciled, label, income = false, onYes, onKeep }: {
-  count: number; reconciled: number; label: string; income?: boolean; onYes: () => void; onKeep: () => void;
+export function ChangeMatchingBar({ count, label, income = false, onYes, onKeep }: {
+  count: number; label: string; income?: boolean; onYes: () => void; onKeep: () => void;
 }) {
   return (
     <div className="selbar" role="alertdialog" aria-labelledby="change-matching-question">
       <b id="change-matching-question">Change the category of up to {count.toLocaleString('en-AU')} transaction{count === 1 ? '' : 's'} to {label}?</b>
-      {reconciled > 0 && <span>{reconciledWords(reconciled, null)}</span>}
       <span>Transfers, splits and starting balances are left as they are.</span>
       {income && <span>{ONLY_CASH_TAKES_INCOME}</span>}
       <button type="button" className="btn" autoFocus onClick={onlyFirstClick(onYes)}>Yes, change</button>
@@ -189,32 +178,22 @@ export function ChangeMatchingBar({ count, reconciled, label, income = false, on
   );
 }
 
-/** A change of category that asks first because it reaches reconciled rows (`useRegisterList`'s `changeCategoryOf`). */
-export interface CategoryQuestion { count: number; reconciled: number; leftAlone: boolean; label: string; income?: boolean }
-
 /** What a change to Unallocated says of the rows it leaves alone (SPEC 4.4: income only on a cash account). */
 export const ONLY_CASH_TAKES_INCOME = 'Only rows on a cash account take income; the rest are left as they are.';
 
 /**
- * What a change of category asks, in the bar above the list, when it reaches a reconciled row (owner, 4 December 2026): the
- * quick category pick on a reconciled row, or Change category on ticked rows of which one it reaches is reconciled. One row:
- * "Change the category of this reconciled transaction to Living: Household?"; several by count, saying how many are
- * reconciled. The rows stay reconciled. Yes, change and Keep; the focus starts on Yes; its keys are Delete's
- * (`useRegisterList`).
+ * "Unlock and save?" in the bar above the list (owner, 8 December 2026; SPEC 4.4): Save on a reconciled row changes a field the
+ * reconcile locks, and the server refused it with `reconciled_locked`. `words` are the server's ("{payee} is reconciled. Saving
+ * changes its amount, so it will be unlocked ..."); Unlock and save sends the same change with `unlock: true`, Cancel keeps the
+ * edit row open with what was typed. The focus starts on Unlock and save; its keys are Delete's (`useRegisterList`).
  */
-export function CategoryAskBar({ question, onYes, onKeep }: { question: CategoryQuestion; onYes: () => void; onKeep: () => void }) {
-  const { count, reconciled, leftAlone, label, income = false } = question;
-  const one = count === 1;
+export function UnlockSaveBar({ words, onYes, onKeep }: { words: string; onYes: () => void; onKeep: () => void }) {
   return (
-    <div className="selbar" role="alertdialog" aria-labelledby="change-category-question">
-      <b id="change-category-question">{one
-        ? `Change the category of this reconciled transaction to ${label}?`
-        : `Change the category of ${count.toLocaleString('en-AU')} transactions to ${label}?`}</b>
-      <span>{one ? 'It stays reconciled. Nothing else on it changes.' : reconciledWords(reconciled, count)}</span>
-      {leftAlone && <span>Transfers, splits and starting balances are left as they are.</span>}
-      {income && <span>{ONLY_CASH_TAKES_INCOME}</span>}
-      <button type="button" className="btn" autoFocus onClick={onlyFirstClick(onYes)}>Yes, change</button>
-      <button type="button" className="btn ghost" onClick={onKeep}>Keep</button>
+    <div className="selbar" role="alertdialog" aria-labelledby="unlock-save-question" aria-describedby="unlock-save-words">
+      <b id="unlock-save-question">Unlock and save?</b>
+      <span id="unlock-save-words">{words}</span>
+      <button type="button" className="btn" autoFocus onClick={onlyFirstClick(onYes)}>Unlock and save</button>
+      <button type="button" className="btn ghost" onClick={onKeep}>Cancel</button>
     </div>
   );
 }

@@ -42,6 +42,20 @@ public class ReconciledCategoryTests(TestHost host) : IClassFixture<TestHost>
 
     private Task<HttpResponseMessage> Patch(Guid row, object body) => _api.Patch($"/api/transactions/{row}", body);
 
+    /// <summary>
+    /// A hand edit the reconcile's lock refuses (docs/SPEC.md 4.4): 409 with code <c>reconciled_locked</c> and the question's words,
+    /// which name the payee and the locked fields the edit changes (<c>ReconciledSaveTests</c> checks the words themselves).
+    /// </summary>
+    private static async Task AssertLockedAsync(Task<HttpResponseMessage> request)
+    {
+        var response = await request;
+        var text = await response.Content.ReadAsStringAsync();
+        Assert.True(response.StatusCode == HttpStatusCode.Conflict, $"Expected 409, got {(int)response.StatusCode}: {text}");
+        var root = System.Text.Json.JsonDocument.Parse(text).RootElement;
+        Assert.Equal(ReconciledLock.Code, root.GetProperty("code").GetString());
+        Assert.Contains(" is reconciled. Saving changes its ", root.GetProperty("detail").GetString());
+    }
+
     /// <summary>Everything a reconcile protects on an account: both balances, the reconciliations and the lock's token.</summary>
     private async Task<string> Lock(Guid account)
     {
@@ -268,7 +282,7 @@ public class ReconciledCategoryTests(TestHost host) : IClassFixture<TestHost>
             new { payeeName = (string?)null }, new { transferAccountId = other, categoryId = (Guid?)null },
             new { categoryId = fuel, amountCents = -4001 },
         })
-            Assert.Equal(Locked, await TestApi.Problem(await Patch(row, change), HttpStatusCode.Conflict));
+            await AssertLockedAsync(Patch(row, change));
         Assert.Equal(Locked, await TestApi.Problem(await _api.Delete($"/api/transactions/{row}"), HttpStatusCode.Conflict));
 
         var after = await Stored(row);
@@ -325,8 +339,8 @@ public class ReconciledCategoryTests(TestHost host) : IClassFixture<TestHost>
             new[] { new { categoryId = fuel, amountCents = -3000, memo = "snacks" }, new { categoryId = fuel, amountCents = -6000, memo = "" } },
             new[] { new { categoryId = fuel, amountCents = -2000, memo = "treats" }, new { categoryId = fuel, amountCents = -7000, memo = "" } },
         })
-            Assert.Equal(Locked, await TestApi.Problem(await Patch(row, new { splits }), HttpStatusCode.Conflict));
-        Assert.Equal(Locked, await TestApi.Problem(await Patch(row, new { splits = (object?)null, categoryId = food }), HttpStatusCode.Conflict));
+            await AssertLockedAsync(Patch(row, new { splits }));
+        await AssertLockedAsync(Patch(row, new { splits = (object?)null, categoryId = food }));
 
         Assert.Equal(linesBefore, (await LinesOf(row)).Select(l => (l.Id, l.CategoryId, l.AmountCents, l.Memo)).ToList());
     }
@@ -339,7 +353,7 @@ public class ReconciledCategoryTests(TestHost host) : IClassFixture<TestHost>
         var (_, row) = await ReconciledPurchase("Rc Into Split Cash", food);
 
         var splits = new[] { new { categoryId = food, amountCents = -1000, memo = "" }, new { categoryId = fuel, amountCents = -3000, memo = "" } };
-        Assert.Equal(Locked, await TestApi.Problem(await Patch(row, new { splits, categoryId = (Guid?)null }), HttpStatusCode.Conflict));
+        await AssertLockedAsync(Patch(row, new { splits, categoryId = (Guid?)null }));
         Assert.Empty(await LinesOf(row));
     }
 
@@ -352,7 +366,7 @@ public class ReconciledCategoryTests(TestHost host) : IClassFixture<TestHost>
         var cashLeg = (await _api.CreateTransaction(new { accountId = cash, date = "2026-11-12", amountCents = -5000, transferAccountId = loan, cleared = true })).Id();
         await Reconcile(_api, cash);
 
-        Assert.Equal(Locked, await TestApi.Problem(await Patch(cashLeg, new { transferAccountId = (Guid?)null, categoryId = food }), HttpStatusCode.Conflict));
+        await AssertLockedAsync(Patch(cashLeg, new { transferAccountId = (Guid?)null, categoryId = food }));
         Assert.Equal(loan, (await Stored(cashLeg)).TransferAccountId);
     }
 
@@ -611,7 +625,7 @@ public class ReconciledCategoryTests(TestHost host) : IClassFixture<TestHost>
             await db.SaveChangesAsync();
         });
 
-        Assert.Equal(Locked, await TestApi.Problem(await Patch(cashLeg, new { categoryId = fuel }), HttpStatusCode.Conflict));
+        await AssertLockedAsync(Patch(cashLeg, new { categoryId = fuel }));
         var stored = await Stored(cashLeg);
         Assert.Equal((food, payee), (stored.CategoryId!.Value, stored.PayeeId!.Value));
     }
@@ -632,9 +646,9 @@ public class ReconciledCategoryTests(TestHost host) : IClassFixture<TestHost>
         await own.WithDbAsync(async db => steps = await db.Set<Budgeting.Api.Undo.UndoStep>().CountAsync());
         Assert.True(steps > 0);
 
-        Assert.Equal(Locked, await TestApi.Problem(await api.Patch($"/api/transactions/{row}", new { categoryId = fuel, payeeName = "Brand New Payee" }), HttpStatusCode.Conflict));
-        Assert.Equal(Locked, await TestApi.Problem(await api.Patch($"/api/transactions/{row}", new { transferAccountId = savings, categoryId = (Guid?)null }), HttpStatusCode.Conflict));
-        Assert.Equal(Locked, await TestApi.Problem(await api.Patch($"/api/transactions/{row}", new { categoryId = fuel, amountCents = -1 }), HttpStatusCode.Conflict));
+        await AssertLockedAsync(api.Patch($"/api/transactions/{row}", new { categoryId = fuel, payeeName = "Brand New Payee" }));
+        await AssertLockedAsync(api.Patch($"/api/transactions/{row}", new { transferAccountId = savings, categoryId = (Guid?)null }));
+        await AssertLockedAsync(api.Patch($"/api/transactions/{row}", new { categoryId = fuel, amountCents = -1 }));
 
         Assert.Empty((await api.Get("/api/payees?query=Brand")).EnumerateArray());
         Assert.Equal(0, (await api.Transactions(savings)).GetArrayLength());
@@ -662,7 +676,7 @@ public class ReconciledCategoryTests(TestHost host) : IClassFixture<TestHost>
             new { accountId = closed },
             new { date = "3001-01-01" },
         })
-            Assert.Equal(Locked, await TestApi.Problem(await Patch(row, change), HttpStatusCode.Conflict));
+            await AssertLockedAsync(Patch(row, change));
         Assert.Equal(food, (await Stored(row)).CategoryId);
     }
 

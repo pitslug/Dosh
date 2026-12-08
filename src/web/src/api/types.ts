@@ -628,10 +628,6 @@ export interface AllAccountsQuery {
 /** One page; the totals cover every row the filters match, the two banner counts every open account whatever the filters. */
 export interface AllAccountsList {
   transactions: AllAccountsRow[]; totalCount: number;
-  /** How many matched rows are reconciled rows a change of category reaches (not a leg of a whole transfer, a split or a starting balance; a lone leg is reached). */
-  reconciledCount: number;
-  /** Of `reconciledCount`, the rows a change to Unallocated reaches: those on a cash account (SPEC 4.4). */
-  reconciledIncomeCount: number;
   /**
    * The server's fingerprint of every row the filters match, not the page (SPEC 4.4): opaque, sent back unchanged with
    * `expectedCount` by the filter form of the bulk change, so a row leaving and another joining since this read refuses.
@@ -699,8 +695,11 @@ export interface AllocationMoves {
   leftOut: { month: IsoMonth; words: string }[];
 }
 
-/** PATCH takes field edits, or { state }, or { unlock: true } on its own. */
-export type UpdateTransactionRequest = EditTransactionRequest | { state: 'uncleared' | 'cleared' } | { unlock: true };
+/**
+ * PATCH takes field edits, or { state }, or { unlock: true } on its own; `unlock: true` with field edits is Unlock and save (owner,
+ * 8 December 2026): the reconciled row is unlocked and the edit saved in one write.
+ */
+export type UpdateTransactionRequest = (EditTransactionRequest & { unlock?: true }) | { state: 'uncleared' | 'cleared' };
 
 export type BulkAction = 'clear' | 'unclear' | 'setCategory' | 'delete';
 /**

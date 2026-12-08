@@ -288,7 +288,7 @@ public class LoneTransferLegTests
         Assert.Equal(other, row.GetProperty("transferAccountId").GetGuid());
 
         var refusal = await TestApi.Problem(await app.Api.Patch($"/api/transactions/{lone}", new { transferAccountId = (Guid?)null }), HttpStatusCode.Conflict);
-        Assert.Contains(ReconciledLock.Refusal, refusal);
+        Assert.Equal(ReconciledLock.SaveWords(null, ["transfer"]), refusal);
     }
 
     [Fact]
@@ -512,10 +512,10 @@ public class LoneTransferLegTests
     }
 
     [Fact]
-    public async Task Everything_matching_no_category_reaches_lone_legs_and_counts_a_reconciled_one()
+    public async Task Everything_matching_no_category_reaches_lone_legs_a_reconciled_one_included()
     {
-        // All accounts' category=none, everything matching: a reconciled lone leg is counted in reconciledCount (and in
-        // reconciledIncomeCount, on a cash account), and the filter-form write gives both lone legs the category.
+        // All accounts' category=none, everything matching: the filter-form write gives both lone legs the category, the
+        // reconciled one included.
         var (app, cash, _, lone) = await LoneLegAsync("cash");
         using var _ = app;
         var far = await app.Api.CreateAccount("Far side", openingCents: 0, asAt: "2026-12-01");
@@ -530,8 +530,6 @@ public class LoneTransferLegTests
 
         var list = await app.Api.Get("/api/transactions?category=none");
         Assert.Equal(2, list.GetProperty("totalCount").GetInt32());
-        Assert.Equal(1, list.GetProperty("reconciledCount").GetInt32());
-        Assert.Equal(1, list.GetProperty("reconciledIncomeCount").GetInt32());
 
         var result = await app.Api.Ok(app.Api.Post("/api/transactions/bulk", new { filter = new { category = "none" }, expectedCount = 2, fingerprint = list.GetProperty("fingerprint").GetString(), action = "setCategory", categoryId = spending }));
         Assert.Equal(2, result.GetProperty("changed").GetInt32());

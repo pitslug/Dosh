@@ -180,9 +180,10 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         if (patch.Has("unlock"))
         {
             if (input.Unlock != true) throw ApiProblem.BadInput("unlock can only be true.");
-            if (patch.Fields.Count > 1) throw ApiProblem.BadInput("Send unlock on its own: unlock first, then make the change.");
             if (row.State == TransactionState.Reconciled) SetState(row, children, TransactionState.Cleared);
-            return null;
+            if (patch.Fields.Count == 1) return null;
+            // Unlock and save (docs/SPEC.md 4.4, owner 8 December 2026): the row, unlocked above, takes the edit in the same save
+            // and the same undo step; a refusal throws the whole unit of work away, so it stays reconciled.
         }
         return await EditAsync(row, children, patch);
     }
@@ -242,6 +243,8 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         if (pair is not null) Revisions.HoldUnchanged(db, pair, pair.Revision);
         var draft = await DraftFromRowAsync(row, pair, children);
         var locked = reconciled ? ReconciledFields.Of(row, children) : null;
+        // The stored row's payee, which the lock's words name (read before the edit can change it).
+        var lockedPayee = locked is not null && row.PayeeId is Guid lockedPayeeId ? (await db.Set<Payee>().FindAsync(lockedPayeeId))?.Name : null;
 
         if (patch.Has("accountId")) draft.AccountId = input.AccountId ?? throw ApiProblem.BadInput("accountId cannot be empty.");
         if (patch.Has("date")) draft.Date = input.Date ?? throw ApiProblem.BadInput("date cannot be empty.");
@@ -291,7 +294,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         // payment category, or the stored effect where the write would not give it.
         if (!patch.Has("categoryId") && !(patch.Has("isIncome") && input.IsIncome == true)) await GiveLoanPaymentCategoryAsync(judged, row, pair);
         // A reconciled row takes only a change to its budget effect: its category, income, or its existing lines' categories.
-        if (locked is not null) ReconciledLock.Require(locked, await LockedFieldsOfAsync(draft, row));
+        if (locked is not null) ReconciledLock.RequireForEdit(locked, await LockedFieldsOfAsync(draft, row), lockedPayee);
         if (row.ImportId is not null && draft.AccountId != row.AccountId)
             throw ApiProblem.Conflict("An imported transaction stays on the account it was imported into.");
 
@@ -327,7 +330,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         // The lock's decision: what the save would store, compared before it runs. The check on the draft above only answers
         // the lock's words before any other rule and before a payee is created. A refusal here throws the whole unit of
         // work away: nothing has been saved and no undo step recorded.
-        if (locked is not null) ReconciledLock.Require(locked, ReconciledFields.Of(row, await SplitLinesOfAsync(row.Id)));
+        if (locked is not null) ReconciledLock.RequireForEdit(locked, ReconciledFields.Of(row, await SplitLinesOfAsync(row.Id)), lockedPayee);
         if (waitingFeedPayee is Guid fromPayee && row.PayeeId is Guid toPayee && toPayee != fromPayee)
             RuleMade = await MakePayeeRuleAsync(row, fromPayee, toPayee);
         return approveIfReady ? approvedNow : null;
