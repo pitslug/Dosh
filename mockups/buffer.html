@@ -232,7 +232,7 @@ function bufferPanel(it) {
       ${rows.map(r => `<tr class="${r.long ? 'long' : 'put'}"><td>${r.name}</td><td class="num">${signedFmt(r.change)}</td><td class="num${r.bal < 0 ? ' neg' : ''}">${fmt(r.bal)}</td></tr>`).join('')}
     </tbody></table>${verdict}
     ${years.map(y => `<small class="hint" style="margin-top:6px">${y} has 53 Fridays, so it draws a week more than it puts in.</small>`).join('')}`;
-  return `<aside class="pane pad detail" aria-live="polite">
+  return `<aside class="pane pad detail" id="category-panel" aria-live="polite">
     <h2>${esc(it.name)}${BUFMARK}</h2>
     <p class="sub">This budget’s monthly buffer. It takes the difference between Plan and ${LABELS.needed} for weekly and fortnightly categories, so they keep round figures.</p>
     ${top}${table}${outlookHtml}
@@ -259,7 +259,7 @@ function categoryPanel(it) {
     ? `${fmt(it.per, true)} a week × ${W} Fridays = ${fmt(need, true)}.`
     : it.kind === 'fortnightly' ? `Half of ${fmt(it.per, true)} a fortnight × ${W} Fridays = ${fmt(need)}.`
     : `A flat ${fmt(need, true)} every month.`;
-  return `<aside class="pane pad detail" aria-live="polite">
+  return `<aside class="pane pad detail" id="category-panel" aria-live="polite">
     <h2>${esc(it.name)}</h2>
     <p class="sub">${esc(cadenceOf(it))}</p>
     <span class="pill ${st}" style="text-align:left">${STATUS_TEXT[st]}</span>
@@ -335,8 +335,8 @@ function render() {
   /* Folded parts stay as the person left them across a redraw. */
   const open = [...document.querySelectorAll('details.bufmore[open] summary span:first-child, details.fundmore[open] summary')].map(s => s.textContent);
   const main = settings
-    ? `<main class="shell side top"><aside class="pane accounts">${accountsHtml()}</aside>${budgetBarHtml()}${settingsPage()}</main>`
-    : `<main class="shell side top budget"><aside class="pane accounts">${accountsHtml()}</aside>${budgetBarHtml()}<div class="col">${headline()}${modebar()}
+    ? `<main class="shell side top"><aside class="pane accounts" id="accounts-panel">${accountsHtml()}</aside>${budgetBarHtml()}${settingsPage()}</main>`
+    : `<main class="shell side top budget"><aside class="pane accounts" id="accounts-panel">${accountsHtml()}</aside>${budgetBarHtml()}<div class="col">${headline()}${modebar()}
         <div class="inner">${tableHtml()}${sel === 'buffer' ? bufferPanel(findIt('buffer')) : categoryPanel(findIt(sel))}${detailGripHtml()}</div></div></main>`;
   $('#app').innerHTML = stateBar() + navHtml(settings ? '' : 'Budget') + main;
   document.querySelectorAll('details.bufmore, details.fundmore').forEach(d => { const s = d.querySelector('summary span:first-child') || d.querySelector('summary'); if (open.includes(s.textContent)) d.open = true; });

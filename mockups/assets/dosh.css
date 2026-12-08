@@ -57,7 +57,10 @@ small { color: var(--muted); font-size: 12.5px; }
 .shell { display: grid; gap: 16px; padding: 0 20px 40px; align-items: start; }
 .shell.three { grid-template-columns: 230px minmax(0, 1fr) 320px; }
 .shell.two { grid-template-columns: minmax(0, 1fr) 320px; }
-.shell.side { grid-template-columns: var(--panel-w, 264px) minmax(0, 1fr); }
+/* Both panels' widths are clamped here, where the layout reads them, to a share of what the viewport leaves after the page's own
+   padding and gaps and 460 px for the table (its least width, 447 px with the scrollbar): 45% of it for the accounts panel, 55% for the category panel (never under 170 and 200 px). A width
+   kept on a wide screen therefore never empties the budget page on a narrow one; wide enough, it is the person's own. */
+.shell.side { grid-template-columns: min(var(--panel-w, 264px), max(170px, calc((100vw - 532px) * .45))) minmax(0, 1fr); }
 .pane { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
 .pane.pad { padding: 16px; }
 
@@ -341,7 +344,7 @@ kbd { font: 600 12px var(--body); border: 1px solid var(--line); border-bottom-w
 
 @media (max-width: 760px) {
   .shell.three, .shell.two, .shell.side { grid-template-columns: minmax(0, 1fr); }
-  .shell.three > .accounts { display: block; order: 3; }
+  .shell.three > .accounts { order: 3; }
   .controls { margin-left: 0; } .fake { display: none; }
   .unalloc b { font-size: 36px; }
   .hide-s { display: none; }
@@ -366,7 +369,7 @@ kbd { font: 600 12px var(--body); border: 1px solid var(--line); border-bottom-w
 .reg .scroll { overflow: auto; }
 
 /* Budget page: side panel from the top, headline figures beside it. */
-.inner { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr) var(--detail-w, 320px); align-items: start; min-width: 0; position: relative; }
+.inner { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr) min(var(--detail-w, 320px), max(200px, calc((100vw - 532px) * .55))); align-items: start; min-width: 0; position: relative; }
 .col > .headline { padding: 0; }
 .col > .modebar { margin: 0; }
 .col > .coming { padding: 0; }
@@ -377,7 +380,6 @@ kbd { font: 600 12px var(--body); border: 1px solid var(--line); border-bottom-w
 @media (max-width: 760px) {
   .inner { grid-template-columns: minmax(0, 1fr); }
   .shell.side.top > .accounts { order: 3; }
-  .shell.budget > .accounts { display: block; }
 }
 
 /* Column headings stay above scrolling cells. */
@@ -637,7 +639,7 @@ body.app main.shell > .budgetbar { overflow: visible; max-height: none; position
   .panelgrip::after { content: ''; position: absolute; top: 6px; bottom: 6px; left: 5px; width: 2px; border-radius: 1px; }
   .panelgrip:hover::after, .panelgrip:focus-visible::after { background: var(--muted); }
   /* The category panel's handle (owner, 8 December 2026) sits in the grid's gap, on the panel's left edge. */
-  .panelgrip.detailgrip { right: var(--detail-w, 320px); }
+  .panelgrip.detailgrip { right: min(var(--detail-w, 320px), max(200px, calc((100vw - 532px) * .55))); }
 }
 @media (max-width: 760px) {
   .budgetbar { display: block; }
@@ -769,14 +771,14 @@ details.igroup ul { margin: 0; padding: 8px 12px 10px 30px; display: grid; gap: 
 .acct-list .acct.all { padding-left: 20px; margin-bottom: 4px; font-weight: 600; }
 .acct-list .acct.all + .grp { border-top: 1px solid var(--line); padding-top: 12px; }
 /* Editing an account (owner, 8 December 2026): a right-click, a long press or the Menu key on an account opens its dialog, and an
-   edit pencil stands in the dot's place while the row is pointed at or holds the focus. The pencil is out of the flow, so the row's
+   edit pencil stands in the dot's place while the row is pointed at or its link has keyboard focus. The pencil is out of the flow, so the row's
    height and alignment never change; it shows only where hovering is possible, so a touch screen never gets it stuck. On a touch
    screen a long press keeps the browser's own text selection and callout menu out of the way. */
 .pen { border: 0; background: none; padding: 2px; color: var(--muted); border-radius: 4px; display: inline-flex; }
 .acct-list .acct .pen { position: absolute; left: 1px; top: 50%; transform: translateY(-50%); visibility: hidden; }
 @media (hover: hover) {
-  .acct-list .acct:hover .pen, .acct-list .acct:focus-within .pen { visibility: visible; }
-  .acct-list .acct:hover .att, .acct-list .acct:focus-within .att { visibility: hidden; }
+  .acct-list .acct:hover .pen, .acct-list .acct a:focus-visible ~ .pen { visibility: visible; }
+  .acct-list .acct:hover .att, .acct-list .acct a:focus-visible .att { visibility: hidden; }
   .acct-list .acct .pen:hover { color: var(--ink); background: #fff; }
 }
 @media (pointer: coarse) { .acct-list .acct a { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; } }

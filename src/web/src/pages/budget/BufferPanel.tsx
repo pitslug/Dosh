@@ -98,7 +98,7 @@ export function BufferPanel({ category: c, buffer: b, data, allocate, mover }: {
 
   const first = b.outlook[0], last = b.outlook[b.outlook.length - 1];
   return (
-    <aside className="pane pad detail" aria-live="polite" aria-label={`About ${c.name}`}>
+    <aside className="pane pad detail" id="category-panel" aria-live="polite" aria-label={`About ${c.name}`}>
       <h2>{c.name}<BufferMark /></h2>
       <p className="sub">{BUFFER_TEXT.about}</p>
       {top}

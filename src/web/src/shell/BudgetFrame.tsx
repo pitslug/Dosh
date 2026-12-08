@@ -50,11 +50,11 @@ function OneBudget({ budgetId }: { budgetId: string }) {
       {/* The Categories, Income and Payees windows open over any page of the budget (owner, 2 December 2026). */}
       <BudgetWindows budget={shown}>
       <main className={'shell side top' + (onBudget ? ' budget' : '')} style={panelStyle(panel.width)}>
-        <aside className="pane accounts" aria-label="Accounts">
+        <aside className="pane accounts" id="accounts-panel" aria-label="Accounts">
           <AccountsPanel activeId={onAll ? undefined : accountMatch?.params.accountId} allActive={onAll} top={menuInPage ? null : <BudgetMenu />}
             onAdd={shown ? () => { setFeedReturn(undefined); setDialog({ mode: 'add', budgetId: shown.id }); } : null}
             onEdit={(id) => { setFeedReturn(undefined); setDialog({ mode: 'edit', id }); }} />
-          <PanelGrip panel={panel} />
+          <PanelGrip panel={panel} controls="accounts-panel" />
         </aside>
         {/* Exactly one budget menu on every page of the budget, whatever state the page is in. */}
         {menuInPage && <div className="budgetbar"><BudgetMenu /></div>}

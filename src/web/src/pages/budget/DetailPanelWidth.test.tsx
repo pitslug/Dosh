@@ -40,6 +40,8 @@ describe.each(['list', 'runway', 'board'] as const)('the category panel\'s width
     expect(grip().parentElement).toBe(inner());
     // Beside the panel, in the page's own grid, ahead of nothing else: the panel is the handle's previous sibling.
     expect((grip().previousElementSibling as HTMLElement).classList.contains('detail')).toBe(true);
+    // It names the panel it sizes, by an id the panel really has.
+    expect(document.getElementById(grip().getAttribute('aria-controls') ?? '')).toBe(grip().previousElementSibling);
   });
 
   it('takes the stored width into the page as --detail-w, and ignores an invalid stored one', async () => {
@@ -64,6 +66,7 @@ describe.each(['list', 'runway', 'board'] as const)('the category panel\'s width
       open(layout);
       await screen.findByRole('complementary', { name: /^About / });
       fireEvent.keyDown(grip(), { key: 'ArrowLeft' });
+      fireEvent.keyUp(grip(), { key: 'ArrowLeft' });
       expect(inner().style.getPropertyValue('--detail-w')).toBe('408px');
     } finally { spy.mockRestore(); }
   });
@@ -72,6 +75,7 @@ describe.each(['list', 'runway', 'board'] as const)('the category panel\'s width
     open(layout);
     await screen.findByRole('complementary', { name: /^About / });
     fireEvent.keyDown(grip(), { key: 'ArrowLeft', shiftKey: true });
+    fireEvent.keyUp(grip(), { key: 'ArrowLeft', shiftKey: true });
     expect(inner().style.getPropertyValue('--detail-w')).toBe('352px');
     expect(localStorage.getItem('detail-panel-width')).toBe('352');
     expect(localStorage.getItem('accounts-panel-width')).toBeNull();

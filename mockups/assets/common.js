@@ -318,7 +318,7 @@ function accountsHtml(activeId) {
       (open ? list.map(a => {
         const stop = feedStopped(a), desc = [stop ? `feed-a-${a.id}` : '', a.attention ? `att-a-${a.id}` : ''].filter(Boolean).join(' ');
         const title = [stop ? feedText() : '', a.attention ? attText(a.attention) : ''].filter(Boolean).join('. ');
-        return `<div class="acct${a.id === activeId ? ' on' : ''}" data-acct-row="${a.id}"><a href="register.html" draggable="false" aria-haspopup="dialog" aria-describedby="${desc ? desc + ' ' : ''}acct-menu-hint">${title ? attDot(title, stop) : ''}<span class="nm">${esc(a.name)}</span></a>${stop ? attNote(`feed-a-${a.id}`, feedText()) : ''}${a.attention ? attNote(`att-a-${a.id}`, attText(a.attention)) : ''}<button class="pen" tabindex="-1" aria-label="Edit ${esc(a.name)}">${PENCIL}</button><b class="${a.balance < 0 ? 'neg' : ''}">${fmt(a.balance)}</b></div>`;
+        return `<div class="acct${a.id === activeId ? ' on' : ''}" data-acct-row="${a.id}"><a href="register.html" draggable="false" aria-haspopup="dialog" aria-describedby="${desc ? desc + ' ' : ''}acct-menu-hint">${title ? attDot(title, stop) : ''}<span class="nm">${esc(a.name)}</span></a>${stop ? attNote(`feed-a-${a.id}`, feedText()) : ''}${a.attention ? attNote(`att-a-${a.id}`, attText(a.attention)) : ''}<button class="pen" tabindex="-1" aria-label="Edit ${esc(a.name)}"${title ? ` title="${title}"` : ''}>${PENCIL}</button><b class="${a.balance < 0 ? 'neg' : ''}">${fmt(a.balance)}</b></div>`;
       }).join('') : '');
   }).join('');
   /* All accounts (owner, 2 December 2026): one register across every open account, the first row under the heading, above the
@@ -327,7 +327,7 @@ function accountsHtml(activeId) {
   const all = `<div class="acct all${allOn ? ' on' : ''}"><a href="all-accounts.html"${allOn ? ' aria-current="page"' : ''}><span class="nm">All accounts</span></a></div>`;
   /* The running version (owner, 5 December 2026), the panel's last line: the app reads it from the server
      (GET /api/version, SPEC 4.16); nothing else is said about it. */
-  return `<div class="acct-list"><div class="panelgrip" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize the accounts panel" aria-valuemin="200" aria-valuemax="420" aria-valuenow="${panelW()}" data-grip="--panel-w"></div>${budgetMenuHtml('side')}${attNote('acct-menu-hint', 'Right-click, long-press or press Shift+F10 to edit the account')}<div class="acct-scroll"><h2>Accounts</h2>${all}${groups}<button class="btn ghost addacct" data-acct-add="1">+ Add account</button><p class="version">Version ${RUNNING_VERSION}</p></div></div>`;
+  return `<div class="acct-list"><div class="panelgrip" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize the accounts panel" aria-controls="accounts-panel" aria-valuemin="200" aria-valuemax="420" aria-valuenow="${panelW()}" data-grip="--panel-w"></div>${budgetMenuHtml('side')}${attNote('acct-menu-hint', 'Right-click, long-press or press Shift+F10 to edit the account')}<div class="acct-scroll"><h2>Accounts</h2>${all}${groups}<button class="btn ghost addacct" data-acct-add="1">+ Add account</button><p class="version">Version ${RUNNING_VERSION}</p></div></div>`;
 }
 
 /* The add and edit window. form: null, or the account being added or edited. */
@@ -503,6 +503,8 @@ document.addEventListener('click', e => {
    once. A plain click or tap still opens the register. The focus goes to the link first, so the dialog gives it back there. */
 function editAcctFromRow(row) { const a = row.querySelector('a'); if (a) a.focus(); openAcctForm(row.dataset.acctRow); }
 let pressAt = 0;   /* when a long press last opened the dialog: the browser's own contextmenu just after it is ignored */
+let keyAt = 0;     /* when the Menu key or Shift+F10 last opened it: its key up raises a contextmenu over whatever has the focus by then */
+document.addEventListener('contextmenu', e => { if (Date.now() - keyAt < 1000) e.preventDefault(); }, true);
 document.addEventListener('contextmenu', e => {
   const row = e.target.closest('[data-acct-row]'); if (!row) return;
   e.preventDefault();
@@ -512,7 +514,7 @@ document.addEventListener('contextmenu', e => {
 document.addEventListener('keydown', e => {
   const link = e.target.closest('[data-acct-row] > a');
   if (link && (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey))) {
-    e.preventDefault(); if (!e.repeat) editAcctFromRow(link.parentElement);
+    e.preventDefault(); if (!e.repeat) { keyAt = Date.now(); editAcctFromRow(link.parentElement); }
   }
 }, true);
 document.addEventListener('click', e => { const b = e.target.closest('[data-acct-row] > .pen'); if (b) editAcctFromRow(b.parentElement); });
@@ -549,7 +551,7 @@ function gripSet(G, px, store) {
 const gripOf = e => { const g = e.target.closest && e.target.closest('[data-grip]'); return g ? [g, Object.values(GRIPS).find(G => G.prop === g.dataset.grip)] : [null, null]; };
 const gripStart = (g, G) => { const b = G.box(g); return (b && Math.round(b.getBoundingClientRect().width)) || gripW(G); };
 /* The detail panel's handle, drawn in the budget page's grid after the panel. */
-const detailGripHtml = () => `<div class="panelgrip detailgrip" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize the category panel" aria-valuemin="260" aria-valuemax="520" aria-valuenow="${gripW(GRIPS.detail)}" data-grip="--detail-w"></div>`;
+const detailGripHtml = () => `<div class="panelgrip detailgrip" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize the category panel" aria-controls="category-panel" aria-valuemin="260" aria-valuemax="520" aria-valuenow="${gripW(GRIPS.detail)}" data-grip="--detail-w"></div>`;
 let gripDrag = null;
 document.addEventListener('pointerdown', e => {
   const [g, G] = gripOf(e); if (!g || e.button > 0) return;
@@ -560,13 +562,17 @@ document.addEventListener('pointermove', e => { if (gripDrag) gripSet(gripDrag.G
 const gripEnd = () => { if (gripDrag) { const G = gripDrag.G; gripDrag = null; gripSet(G, gripW(G), true); } };
 document.addEventListener('pointerup', gripEnd); document.addEventListener('pointercancel', gripEnd);
 document.addEventListener('dblclick', e => { const [g, G] = gripOf(e); if (g) gripSet(G, G.usual, true); });
+let gripUnsaved = null;   /* the grip a key changed and that is not stored yet: written once, when the key comes up or the focus leaves */
 document.addEventListener('keydown', e => {
-  const [g, G] = gripOf(e); if (!g || e.key === 'Tab') return;
+  const [g, G] = gripOf(e); if (!g || e.key === 'Tab' || e.ctrlKey || e.metaKey || e.altKey) return;
   e.stopPropagation();
   const big = e.shiftKey ? 32 : 8, w = gripStart(g, G), widen = G.toward > 0 ? 'ArrowRight' : 'ArrowLeft', narrow = G.toward > 0 ? 'ArrowLeft' : 'ArrowRight';
   const next = e.key === widen ? w + big : e.key === narrow ? w - big : e.key === 'Home' ? G.min : e.key === 'End' ? G.max : null;
-  if (next !== null) { e.preventDefault(); gripSet(G, next, true); }
+  if (next !== null) { e.preventDefault(); gripSet(G, next, false); gripUnsaved = G; }
 }, true);
+const gripSettle = () => { if (gripUnsaved) { const G = gripUnsaved; gripUnsaved = null; gripSet(G, gripW(G), true); } };
+document.addEventListener('keyup', e => { if (gripOf(e)[0]) gripSettle(); });
+document.addEventListener('focusout', e => { if (gripOf(e)[0]) gripSettle(); });
 function segHtml(name, opts, cur) {
   return `<div class="seg" role="group" aria-label="${name}">${opts.map(([v, t]) =>
     `<button data-${name}="${v}" aria-pressed="${v === cur}">${t}</button>`).join('')}</div>`;

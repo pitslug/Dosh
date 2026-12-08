@@ -14,8 +14,8 @@ function Harness() {
   const detail = usePanelWidth(DETAIL_PANEL);
   return (
     <main data-testid="main" style={{ ...widthStyle(ACCOUNTS_PANEL, accounts.width), ...widthStyle(DETAIL_PANEL, detail.width) }}>
-      <aside><PanelGrip panel={accounts} /></aside>
-      <div className="inner"><aside className="detail" /><PanelGrip panel={detail} side="left" label="Resize the category panel" panelOf={(g) => g.previousElementSibling as HTMLElement | null} /></div>
+      <aside id="accounts-panel"><PanelGrip panel={accounts} controls="accounts-panel" /></aside>
+      <div className="inner"><aside className="detail" id="category-panel" /><PanelGrip panel={detail} side="left" label="Resize the category panel" controls="category-panel" panelOf={(g) => g.previousElementSibling as HTMLElement | null} /></div>
     </main>
   );
 }
@@ -27,7 +27,11 @@ const panelProp = () => main().style.getPropertyValue('--panel-w');
 const stored = () => localStorage.getItem(DETAIL_PANEL.key);
 // jsdom has no PointerEvent, so pointer events are sent as mouse events of the pointer types (React reads clientX).
 const pointer = (el: HTMLElement, type: string, clientX: number) => fireEvent(el, new MouseEvent(type, { bubbles: true, cancelable: true, clientX, button: 0 }));
-const key = (el: HTMLElement, k: string, extra: KeyboardEventInit = {}) => fireEvent.keyDown(el, { key: k, ...extra });
+const key = (el: HTMLElement, k: string, extra: KeyboardEventInit = {}) => {
+  const r = fireEvent.keyDown(el, { key: k, ...extra });
+  fireEvent.keyUp(el, { key: k, ...extra });
+  return r;
+};
 
 beforeEach(() => localStorage.clear());
 afterEach(cleanup);
@@ -118,6 +122,11 @@ describe('the detail panel\'s handle', () => {
     expect(detailProp()).toBe('520px');
   });
 
+  it('names the category panel it controls', () => {
+    render(<Harness />);
+    expect(detailGrip().getAttribute('aria-controls')).toBe('category-panel');
+  });
+
   it('goes back to the default on a double-click and forgets the stored width', () => {
     localStorage.setItem(DETAIL_PANEL.key, '450');
     render(<Harness />);
@@ -201,8 +210,10 @@ describe('the detail panel in the stylesheets', () => {
     const cwd = (globalThis as unknown as { process: { cwd(): string } }).process.cwd();
     for (const file of [`${cwd}/src/styles/tokens-and-layout.css`, `${cwd}/../../mockups/assets/dosh.css`]) {
       const css = fs.readFileSync(file, 'utf8');
-      expect(css).toMatch(/^\.inner \{[^}]*grid-template-columns: minmax\(0, 1fr\) var\(--detail-w, 320px\);[^}]*position: relative; \}/m);
-      expect(css).toMatch(/\.panelgrip\.detailgrip \{ right: var\(--detail-w, 320px\); \}/);
+      // The width is the custom property (320 px by default), clamped to a share of the viewport (see PanelClamp.test.tsx).
+      expect(css).toMatch(/^\.inner \{[^}]*grid-template-columns: minmax\(0, 1fr\) min\(var\(--detail-w, 320px\), max\(200px, calc\(\(100vw - 532px\) \* \.55\)\)\);[^}]*position: relative; \}/m);
+      // The handle sits at the panel's left edge, by the same width.
+      expect(css).toMatch(/\.panelgrip\.detailgrip \{ right: min\(var\(--detail-w, 320px\), max\(200px, calc\(\(100vw - 532px\) \* \.55\)\)\); \}/);
     }
   });
 });

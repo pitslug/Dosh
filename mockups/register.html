@@ -593,7 +593,7 @@ function render() {
   }).join('');
   const addRow = entry && entry.at < 0 ? entryHtml(entry) : '';
   $('#app').innerHTML = navHtml('Accounts') + `
-    <main class="shell side top"><aside class="pane accounts">${accountsHtml('everyday')}</aside>${budgetBarHtml()}
+    <main class="shell side top"><aside class="pane accounts" id="accounts-panel">${accountsHtml('everyday')}</aside>${budgetBarHtml()}
       <div class="col">
       <header class="acct-head">
         <div class="titlerow"><div><h1>Everyday</h1><small>Cash account. Last reconciled ${lastRec}</small></div>

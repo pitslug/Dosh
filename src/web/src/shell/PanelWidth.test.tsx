@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { clampPanel, PANEL_DEFAULT, PANEL_KEY, PANEL_MAX, PANEL_MIN, panelStyle, readPanelWidth } from './panelWidth';
 import { PanelGrip } from './PanelGrip';
@@ -14,7 +14,7 @@ function Harness() {
   const panel = usePanelWidth();
   return (
     <main data-testid="main" style={panelStyle(panel.width)} onKeyDown={(e) => reached.push(e.key)}>
-      <aside><PanelGrip panel={panel} /></aside>
+      <aside id="accounts-panel"><PanelGrip panel={panel} controls="accounts-panel" /></aside>
     </main>
   );
 }
@@ -24,7 +24,12 @@ const prop = () => main().style.getPropertyValue('--panel-w');
 const stored = () => localStorage.getItem(PANEL_KEY);
 // jsdom has no PointerEvent, so pointer events are sent as mouse events of the pointer types (React reads clientX).
 const pointer = (type: string, clientX: number) => fireEvent(grip(), new MouseEvent(type, { bubbles: true, cancelable: true, clientX, button: 0 }));
-const key = (k: string, extra: KeyboardEventInit = {}) => fireEvent.keyDown(grip(), { key: k, ...extra });
+/** A key press: down, then up (a held key is `repeat` downs and one up, sent by the test). Returns whether the down was left alone. */
+const key = (k: string, extra: KeyboardEventInit = {}) => {
+  const r = fireEvent.keyDown(grip(), { key: k, ...extra });
+  if (!extra.repeat) fireEvent.keyUp(grip(), { key: k, ...extra });
+  return r;
+};
 
 beforeEach(() => { localStorage.clear(); reached.length = 0; });
 afterEach(cleanup);
@@ -161,5 +166,62 @@ describe('the panel handle', () => {
     render(<Harness />);
     key('ArrowRight');
     expect(Object.keys(localStorage)).toEqual([PANEL_KEY]);
+  });
+});
+
+describe('the panel handle: held keys, modifiers, mouse buttons and its name', () => {
+  it('writes the width once, on key up, however long an arrow is held; the page follows it live', () => {
+    const write = vi.spyOn(Storage.prototype, 'setItem');
+    try {
+      render(<Harness />);
+      for (let i = 0; i < 6; i++) expect(fireEvent.keyDown(grip(), { key: 'ArrowRight', repeat: i > 0 })).toBe(false);
+      expect(prop()).toBe('312px');   // six steps of 8
+      expect(write).not.toHaveBeenCalled();
+      expect(stored()).toBeNull();
+      fireEvent.keyUp(grip(), { key: 'ArrowRight' });
+      expect(write).toHaveBeenCalledTimes(1);
+      expect(stored()).toBe('312');
+    } finally { write.mockRestore(); }
+  });
+
+  it('writes a width a key left when the focus leaves before the key comes up, and nothing when no key changed it', () => {
+    render(<Harness />);
+    fireEvent.keyDown(grip(), { key: 'ArrowRight' });
+    expect(stored()).toBeNull();
+    fireEvent.blur(grip());
+    expect(stored()).toBe('272');
+    localStorage.clear();
+    fireEvent.blur(grip());
+    fireEvent.keyUp(grip(), { key: 'ArrowRight' });
+    expect(stored()).toBeNull();
+  });
+
+  it('lets Ctrl, Meta and Alt combinations through, so undo and redo still work with the focus on it, and they change no width', () => {
+    render(<Harness />);
+    for (const extra of [{ ctrlKey: true }, { metaKey: true }, { altKey: true }]) {
+      expect(fireEvent.keyDown(grip(), { key: 'z', ...extra })).toBe(true);
+      expect(fireEvent.keyDown(grip(), { key: 'ArrowRight', ...extra })).toBe(true);
+      expect(fireEvent.keyDown(grip(), { key: 'Home', ...extra })).toBe(true);
+    }
+    expect(reached.filter((k) => k === 'z')).toHaveLength(3);   // the page's own handler saw Ctrl+Z, Meta+Z and Alt+Z
+    expect(prop()).toBe('');
+    expect(stored()).toBeNull();
+  });
+
+  it('names the panel it controls', () => {
+    render(<Harness />);
+    expect(grip().getAttribute('aria-controls')).toBe('accounts-panel');
+    expect(document.getElementById('accounts-panel')).not.toBeNull();
+  });
+
+  it('does nothing on a press of a non-primary mouse button', () => {
+    render(<Harness />);
+    for (const button of [1, 2]) {
+      fireEvent(grip(), new MouseEvent('pointerdown', { bubbles: true, cancelable: true, clientX: 300, button }));
+      pointer('pointermove', 340);
+      fireEvent(grip(), new MouseEvent('pointerup', { bubbles: true, cancelable: true, clientX: 340, button }));
+    }
+    expect(prop()).toBe('');
+    expect(stored()).toBeNull();
   });
 });

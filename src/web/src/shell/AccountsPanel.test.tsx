@@ -394,8 +394,11 @@ describe('the edit pencil in the account row', () => {
       expect(css).toMatch(/^\.acct-list \.acct \.pen \{[^}]*position: absolute; left: 1px; top: 50%; transform: translateY\(-50%\); visibility: hidden;/m);
       const media = css.match(/@media \(hover: hover\) \{\s*\.acct-list \.acct:hover \.pen[\s\S]*?\n\}/);
       expect(media).not.toBeNull();
-      expect(media?.[0]).toMatch(/\.acct-list \.acct:hover \.pen, \.acct-list \.acct:focus-within \.pen \{ visibility: visible; \}/);
-      expect(media?.[0]).toMatch(/\.acct-list \.acct:hover \.att, \.acct-list \.acct:focus-within \.att \{ visibility: hidden; \}/);
+      // Pointed at, or the link has KEYBOARD focus (a sibling selector and the dot inside the link: no :has, no :focus-within, which a
+      // click or a closed dialog would leave on, hiding the dot).
+      expect(media?.[0]).toMatch(/\.acct-list \.acct:hover \.pen, \.acct-list \.acct a:focus-visible ~ \.pen \{ visibility: visible; \}/);
+      expect(media?.[0]).toMatch(/\.acct-list \.acct:hover \.att, \.acct-list \.acct a:focus-visible \.att \{ visibility: hidden; \}/);
+      expect(css).not.toMatch(/:focus-within/);
       // Nothing outside that media shows the pencil or hides the dot on hover (a touch screen must never get it stuck).
       expect(css).not.toMatch(/^\.acct-list \.acct:(hover|focus-within) \.(pen|att)/m);
     }
@@ -435,13 +438,60 @@ describe('the side panel stylesheet rules', () => {
       // pane with display: none (there are none) could sit in the phone block. The page-top menu bar is for the phone alone.
       expect(css).not.toMatch(/max-width: 1100px/);
       expect(css).not.toMatch(/\.accounts\s*\{[^}]*display: none/);
+      // Nothing left of the removed hide rules: the phone block no longer shows a pane that nothing hides.
+      expect(css).not.toMatch(/\.shell\.three > \.accounts \{ display: block/);
+      expect(css).not.toMatch(/\.shell\.budget > \.accounts/);
       expect(css).not.toMatch(/\.shell\.budget \{ grid-template-columns: minmax\(0, 1fr\)/m);
       expect(css).toMatch(/body\.app main\.shell > \.accounts \{ display: flex; flex-direction: column; overflow: visible; \}/);
       // Its width: one custom property, with the default beside it, and a handle drawn only above phone width.
-      expect(css).toMatch(/^\.shell\.side \{ grid-template-columns: var\(--panel-w, 264px\) minmax\(0, 1fr\); \}/m);
+      expect(css).toMatch(/^\.shell\.side \{ grid-template-columns: min\(var\(--panel-w, 264px\), max\(170px, calc\(\(100vw - 532px\) \* \.45\)\)\) minmax\(0, 1fr\); \}/m);
       expect(css).toMatch(/^\.panelgrip \{ display: none; \}/m);
       expect(css).toMatch(/@media \(min-width: 761px\) \{[^@]*\.panelgrip \{ display: block; position: absolute;[^}]*cursor: col-resize;[^}]*touch-action: none;/);
       expect(css).toMatch(/\.shell\.side > \.accounts \{ position: relative; \}/);
     }
+  });
+});
+
+describe('the account row: review fixes', () => {
+  const pen = (name: string) => screen.getByRole('button', { name: `Edit ${name}` });
+
+  it('swallows the browser\'s own contextmenu that the Menu key\'s key up raises after the dialog opened, for a moment only', () => {
+    vi.useFakeTimers();
+    show([account('a1', 'Everyday', 0)]);
+    fireEvent.keyDown(link('Everyday'), { key: 'ContextMenu' });
+    expect(edited).toHaveBeenCalledTimes(1);
+    // The key up raises it on whatever has the focus by then: the dialog's Name box, not the row.
+    expect(fireEvent.contextMenu(document.body)).toBe(false);
+    expect(edited).toHaveBeenCalledTimes(1);
+    act(() => { vi.advanceTimersByTime(1100); });
+    expect(fireEvent.contextMenu(document.body)).toBe(true);   // the browser's own again
+    // Shift+F10 the same.
+    fireEvent.keyDown(link('Everyday'), { key: 'F10', shiftKey: true });
+    expect(fireEvent.contextMenu(document.body)).toBe(false);
+    expect(edited).toHaveBeenCalledTimes(2);
+    act(() => { vi.runAllTimers(); });
+    vi.useRealTimers();
+  });
+
+  it('leaves the browser\'s menu alone when nothing key-opened the dialog, away from an account row', () => {
+    show([account('a1', 'Everyday', 0)]);
+    expect(fireEvent.contextMenu(document.body)).toBe(true);
+    expect(edited).not.toHaveBeenCalled();
+  });
+
+  it('gives the pencil the dot\'s words as its title, so they can still be read while it stands in; no title when there is no dot', () => {
+    show([account('a1', 'Everyday', 3), account('a2', 'Bills', 0), account('a3', 'Card', 2, { bankFeedStopped: true })]);
+    expect(pen('Everyday').getAttribute('title')).toBe('3 transactions to approve or categorise');
+    expect(pen('Everyday').getAttribute('title')).toBe(dotIn(row('Everyday'))?.getAttribute('title'));
+    expect(pen('Card').getAttribute('title')).toBe(dotIn(row('Card'))?.getAttribute('title'));
+    expect(pen('Card').getAttribute('title')).toContain('Bank feed stopped');
+    expect(pen('Bills').hasAttribute('title')).toBe(false);
+  });
+
+  it('opens the dialog once on a right-click on the pencil itself', () => {
+    show([account('a1', 'Everyday', 0)]);
+    expect(fireEvent.contextMenu(pen('Everyday'))).toBe(false);
+    expect(edited).toHaveBeenCalledTimes(1);
+    expect(edited).toHaveBeenCalledWith('a1');
   });
 });

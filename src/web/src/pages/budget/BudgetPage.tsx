@@ -123,7 +123,7 @@ export function BudgetPage() {
             onEditNeed={() => setOpen({ kind: 'need', categoryId: selectedCat.id })} />
         )}
         {/* The category panel's width is the person's (owner, 8 December 2026): the handle on its left edge, in the grid's gap. */}
-        {selectedCat && <PanelGrip panel={detail} side="left" label="Resize the category panel" panelOf={(g) => g.previousElementSibling as HTMLElement | null} />}
+        {selectedCat && <PanelGrip panel={detail} side="left" label="Resize the category panel" controls="category-panel" panelOf={(g) => g.previousElementSibling as HTMLElement | null} />}
       </div>
       {/* The budget as sent: the move box leaves hidden categories out itself, either way (SPEC 4.6). */}
       <MoveBox data={data ?? shown} mover={mover} />

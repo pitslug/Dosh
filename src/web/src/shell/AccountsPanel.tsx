@@ -52,9 +52,16 @@ export const ACCOUNT_EDIT_HINT = 'Right-click, long-press or press Shift+F10 to 
 function useAccountEdit(onEdit: (id: string) => void) {
   const press = useRef<{ x: number; y: number; timer: number; fired: boolean } | null>(null);
   const firedAt = useRef(0);
+  /** When a key last opened the dialog: its key up raises the browser's own contextmenu, over whatever has the focus by then. */
+  const keyOpenedAt = useRef(0);
   const linkOf = (row: HTMLElement) => row.querySelector<HTMLElement>('a');
   const cancelPress = () => { if (press.current) window.clearTimeout(press.current.timer); press.current = null; };
   useEffect(() => cancelPress, []);
+  useEffect(() => {
+    const swallow = (e: Event) => { if (Date.now() - keyOpenedAt.current < CONTEXT_AFTER_PRESS_MS) e.preventDefault(); };
+    document.addEventListener('contextmenu', swallow, true);
+    return () => document.removeEventListener('contextmenu', swallow, true);
+  }, []);
   const edit = (id: string, row: HTMLElement | null) => {
     linkOf(row ?? document.body)?.focus();   // the dialog hands the focus back here when it closes
     onEdit(id);
@@ -105,6 +112,7 @@ function useAccountEdit(onEdit: (id: string) => void) {
       if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey)) {
         e.preventDefault();
         if (e.repeat) return;
+        keyOpenedAt.current = Date.now();
         onEdit(a.id);
       }
     },
@@ -162,16 +170,18 @@ export function AccountsPanel({ activeId, allActive = false, top, onAdd, onEdit 
               const feedNote = `${uid}-af-${a.id}`;
               const waits = a.attentionCount > 0;
               const stops = a.bankFeedStopped;
+              // The dot's words: its tooltip, and the pencil's while the pencil stands in its place.
+              const dotWords = waits || stops ? dotTitle([stops && stoppedText(a), waits && attentionText(a.attentionCount)]) : undefined;
               return (
                 <div key={a.id} className={'acct' + (a.id === activeId ? ' on' : '')} {...menu.rowProps(a)}>
                   <Link to={accountPath(a.budgetId, a.id)} aria-current={a.id === activeId ? 'page' : undefined} aria-describedby={ids([stops && feedNote, waits && note, hintId])}
                     {...menu.linkProps(a)}>
-                    {(waits || stops) && <AttentionDot label={dotTitle([stops && stoppedText(a), waits && attentionText(a.attentionCount)])} stop={stops} />}
+                    {(waits || stops) && <AttentionDot label={dotWords ?? ''} stop={stops} />}
                     <span className="nm">{a.name}</span>
                   </Link>
                   {stops && <Described id={feedNote} text={stoppedText(a)} />}
                   {waits && <Described id={note} text={attentionText(a.attentionCount)} />}
-                  <button type="button" className="pen" tabIndex={-1} aria-label={`Edit ${a.name}`} onClick={(e) => menu.edit(a.id, e.currentTarget.parentElement)}><PencilIcon /></button>
+                  <button type="button" className="pen" tabIndex={-1} aria-label={`Edit ${a.name}`} title={dotWords} onClick={(e) => menu.edit(a.id, e.currentTarget.parentElement)}><PencilIcon /></button>
                   <b className={neg(a.balanceCents)}>{formatMoney(a.balanceCents)}</b>
                 </div>
               );

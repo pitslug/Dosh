@@ -9,12 +9,14 @@ import type { PanelWidth } from './usePanelWidth';
  * is lost. Keys pressed on it never reach the page's shortcuts. Shown only above phone width (CSS). `panelOf` finds the panel
  * it sizes (its parent, the accounts `aside`, unless told otherwise).
  */
-export function PanelGrip({ panel, side = 'right', label = 'Resize the accounts panel', panelOf = (g) => g.parentElement }: {
-  panel: PanelWidth; side?: 'left' | 'right'; label?: string; panelOf?: (grip: HTMLElement) => HTMLElement | null;
+export function PanelGrip({ panel, side = 'right', label = 'Resize the accounts panel', controls, panelOf = (g) => g.parentElement }: {
+  panel: PanelWidth; side?: 'left' | 'right'; label?: string; /** The id of the panel it sizes (`aria-controls`). */ controls?: string; panelOf?: (grip: HTMLElement) => HTMLElement | null;
 }) {
   const { min, max, usual } = panel.spec;
   const ref = useRef<HTMLDivElement>(null);
   const drag = useRef<{ x: number; w: number } | null>(null);
+  /** A key changed the width and it is not yet stored: it is written once, when the key comes up (or the focus leaves). */
+  const unsaved = useRef(false);
   const now = panel.width ?? usual;
   // A left-edge handle's edge moves left as the panel widens.
   const toward = side === 'left' ? -1 : 1;
@@ -22,7 +24,8 @@ export function PanelGrip({ panel, side = 'right', label = 'Resize the accounts 
   const start = () => { const w = ref.current ? panelOf(ref.current)?.getBoundingClientRect().width : 0; return w ? Math.round(w) : now; };
 
   function onKeyDown(e: KeyboardEvent) {
-    if (e.key === 'Tab') return;
+    // Tab moves on; a Ctrl, Meta or Alt combination is not the handle's (undo and redo still work from here).
+    if (e.key === 'Tab' || e.ctrlKey || e.metaKey || e.altKey) return;
     e.stopPropagation();
     const big = e.shiftKey ? 32 : 8;
     const widen = side === 'left' ? 'ArrowLeft' : 'ArrowRight';
@@ -30,7 +33,14 @@ export function PanelGrip({ panel, side = 'right', label = 'Resize the accounts 
     const next = e.key === widen ? start() + big : e.key === narrow ? start() - big : e.key === 'Home' ? min : e.key === 'End' ? max : null;
     if (next === null) return;
     e.preventDefault();
-    panel.set(next, true);
+    // The page follows at once, however long the key is held; the one write comes with the key up.
+    panel.set(next, false);
+    unsaved.current = true;
+  }
+  function settle() {
+    if (!unsaved.current) return;
+    unsaved.current = false;
+    panel.commit();
   }
   function onPointerDown(e: PointerEvent<HTMLDivElement>) {
     if (e.button > 0) return;
@@ -51,8 +61,8 @@ export function PanelGrip({ panel, side = 'right', label = 'Resize the accounts 
 
   return (
     <div ref={ref} className={'panelgrip' + (side === 'left' ? ' detailgrip' : '')} role="separator" aria-orientation="vertical" tabIndex={0} aria-label={label}
-      aria-valuenow={now} aria-valuemin={min} aria-valuemax={max}
-      onKeyDown={onKeyDown} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerEnd} onPointerCancel={onPointerEnd} onLostPointerCapture={onPointerEnd}
+      aria-controls={controls} aria-valuenow={now} aria-valuemin={min} aria-valuemax={max}
+      onKeyDown={onKeyDown} onKeyUp={settle} onBlur={settle} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerEnd} onPointerCancel={onPointerEnd} onLostPointerCapture={onPointerEnd}
       onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => { e.stopPropagation(); panel.reset(); }} />
   );
 }
