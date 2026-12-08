@@ -30,18 +30,22 @@ public sealed record ImportedIngestResult(IngestStatus Status, Guid? Transaction
 /// <summary>
 /// What one pull of a link reads once, before its first row (<see cref="IngestService.LoadFedLookupsAsync"/>), so its rows
 /// cost no query each: the account's bank feed import ids stored and deleted (tombstones), the payees its rows name that
-/// already exist (tracked, by normalised name), and which of those payees' last categories hold line items.
+/// already exist (tracked, by normalised name), the payee a payee rule gives each name a rule matches (docs/SPEC.md 4.12,
+/// "Payee rules"; tracked, by normalised name), and which of those payees' last categories hold line items.
 /// <see cref="IngestService.AddFedAsync"/> adds each row it creates to <see cref="Stored"/>, so the same id twice in one
 /// pull is created once.
 /// </summary>
 public sealed class FedLookups(Guid accountId, HashSet<string> stored, HashSet<string> deleted, IReadOnlyDictionary<string, Payee> payeesFound,
-    IReadOnlySet<Guid> categoriesWithItems)
+    IReadOnlySet<Guid> categoriesWithItems, IReadOnlyDictionary<string, Payee>? ruledPayees = null)
 {
     public Guid AccountId { get; } = accountId;
     public HashSet<string> Stored { get; } = stored;
     public HashSet<string> Deleted { get; } = deleted;
     public IReadOnlyDictionary<string, Payee> PayeesFound { get; } = payeesFound;
     public IReadOnlySet<Guid> CategoriesWithItems { get; } = categoriesWithItems;
+
+    /// <summary>The payee the winning rule (<see cref="PayeeRules.Match"/>) gives each name a rule matches, by normalised name.</summary>
+    public IReadOnlyDictionary<string, Payee> RuledPayees { get; } = ruledPayees ?? new Dictionary<string, Payee>();
 }
 
 public sealed class IngestFeature : IFeature
@@ -175,20 +179,23 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
     /// <summary>
     /// What a pull's rows on <paramref name="accountId"/> need to know, read once (SPEC 4.18 "Pulling"): the bank feed import
     /// ids stored and deleted (narrowed to the account and the <c>bank-feed:</c> prefix), the payees named by
-    /// <paramref name="payeeNames"/> that exist (<see cref="PayeeDirectory.PreloadAsync"/>), their last categories (tracked,
-    /// read before the line-item check, as a leaf hold needs) and which of those hold line items. Five queries at most,
-    /// however many rows.
+    /// <paramref name="payeeNames"/> that exist (<see cref="PayeeDirectory.PreloadAsync"/>), the budget's payee rules with their
+    /// payees, judged once per name (<see cref="PayeeRules.Match"/>; docs/SPEC.md 4.12, "Payee rules"), the last categories of
+    /// all those payees (tracked, read before the line-item check, as a leaf hold needs) and which of those hold line items.
+    /// Six queries at most, however many rows or rules.
     /// </summary>
     internal async Task<FedLookups> LoadFedLookupsAsync(Guid accountId, IEnumerable<string> payeeNames, CancellationToken ct)
     {
+        var names = payeeNames.ToList();
         var stored = await db.Set<Transaction>()
             .Where(t => t.AccountId == accountId && t.ImportId != null && t.ImportId.StartsWith(FeedRows.ImportIdPrefix))
             .Select(t => t.ImportId!).ToListAsync(ct);
         var deleted = await db.Set<ImportTombstone>()
             .Where(t => t.AccountId == accountId && t.ImportId.StartsWith(FeedRows.ImportIdPrefix))
             .Select(t => t.ImportId).ToListAsync(ct);
-        var found = await payees.PreloadAsync(payeeNames, ct);
-        var lastIds = found.Values.Select(p => p.LastCategoryId).OfType<Guid>().Distinct().ToList();
+        var found = await payees.PreloadAsync(names, ct);
+        var ruled = await RuledPayeesAsync(names, ct);
+        var lastIds = found.Values.Concat(ruled.Values).Select(p => p.LastCategoryId).OfType<Guid>().Distinct().ToList();
         var withItems = new HashSet<Guid>();
         if (lastIds.Count > 0)
         {
@@ -196,7 +203,25 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
             withItems = (await db.Set<Category>().Where(c => c.ParentId != null && lastIds.Contains(c.ParentId.Value))
                 .Select(c => c.ParentId!.Value).Distinct().ToListAsync(ct)).ToHashSet();
         }
-        return new FedLookups(accountId, stored.ToHashSet(StringComparer.Ordinal), deleted.ToHashSet(StringComparer.Ordinal), found, withItems);
+        return new FedLookups(accountId, stored.ToHashSet(StringComparer.Ordinal), deleted.ToHashSet(StringComparer.Ordinal), found, withItems, ruled);
+    }
+
+    /// <summary>
+    /// The payee the winning rule gives each of <paramref name="names"/> that a rule matches, by normalised name: every rule and
+    /// its payee read in one query (tracked, so the row's payee is the one the unit of work holds), then judged in memory.
+    /// </summary>
+    private async Task<Dictionary<string, Payee>> RuledPayeesAsync(List<string> names, CancellationToken ct)
+    {
+        var ruled = new Dictionary<string, Payee>(StringComparer.Ordinal);
+        if (names.Count == 0) return ruled;
+        var rules = await db.Set<PayeeRule>()
+            .Join(db.Set<Payee>(), r => r.PayeeId, p => p.Id, (r, p) => new { Rule = r, Payee = p })
+            .ToListAsync(ct);
+        if (rules.Count == 0) return ruled;
+        var payeeOf = rules.ToDictionary(r => r.Rule.Id, r => r.Payee);
+        foreach (var key in names.Select(Payee.Normalise).Where(k => k.Length > 0).Distinct())
+            if (PayeeRules.Match(key, rules.Select(r => r.Rule)) is { } rule) ruled[key] = payeeOf[rule.Id];
+        return ruled;
     }
 
     /// <summary>
@@ -205,7 +230,8 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
     /// already on the account is <see cref="IngestStatus.Duplicate"/> and one the person deleted is
     /// <see cref="IngestStatus.PreviouslyDeleted"/>, never created again, judged from <paramref name="known"/>
     /// (<see cref="LoadFedLookupsAsync"/>, read in the same unit of work before its first row, with this row's payee name among
-    /// those it was given). A payee it found is used; any other name becomes a new payee through
+    /// those it was given). A payee rule matching the name decides the payee (docs/SPEC.md 4.12, "Payee rules"), and no payee is
+    /// made; otherwise a payee it found is used; any other name becomes a new payee through
     /// <see cref="PayeeDirectory.CreateNew"/> (one added earlier in the unit of work is reused). The same contract as
     /// <see cref="AddImportedAsync"/>: it changes the unit of work only and never saves; rows added earlier in the unit of
     /// work count as existing; a refusal throws <see cref="ApiProblem"/> before anything is added for the row, and the caller
@@ -280,6 +306,8 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
         // confirms it (docs/SPEC.md 4.12, "Provisional payees").
         Payee? payee = string.IsNullOrWhiteSpace(row.PayeeName) ? null
             : fed is null ? await payees.FindOrCreateAsync(row.PayeeName)
+            // A payee rule decides a bank feed row's payee (SPEC 4.12, "Payee rules"); HTTP ingest never reads one.
+            : fed.RuledPayees.TryGetValue(Payee.Normalise(row.PayeeName), out var ruledPayee) ? ruledPayee
             : fed.PayeesFound.ContainsKey(Payee.Normalise(row.PayeeName)) ? await payees.FindAsync(row.PayeeName) ?? payees.CreateNew(row.PayeeName, provisional: true)
             : payees.CreateNew(row.PayeeName, provisional: true);
         if (fed is null) ProvisionalPayees.Confirm(payee);

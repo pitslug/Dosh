@@ -84,6 +84,8 @@ public sealed class UndoService(AppDbContext db, UndoJournal journal, BudgetServ
         var tombstones = (await db.Set<ImportTombstone>().Where(t => tombstoneIds.Contains(t.Id)).ToListAsync()).ToDictionary(t => t.Id);
         var reconciliationIds = rows.Reconciliations.Select(r => r.Id).ToList();
         var reconciliations = (await db.Set<Reconciliation>().Where(r => reconciliationIds.Contains(r.Id)).ToListAsync()).ToDictionary(r => r.Id);
+        var ruleIds = rows.PayeeRules.Select(r => r.Id).ToList();
+        var payeeRules = (await db.Set<PayeeRule>().Where(r => ruleIds.Contains(r.Id)).ToListAsync()).ToDictionary(r => r.Id);
 
         // 4. A step holding a reconciliation runs only while its account has no later one, and raises the account's token.
         await HoldReconciledAccountsAsync(rows, undo);
@@ -110,6 +112,14 @@ public sealed class UndoService(AppDbContext db, UndoJournal journal, BudgetServ
             reconciliations.TryGetValue(e.Id, out var stored);
             if (expected != (stored is null ? null : ReconciliationImage.From(stored))) throw Stale(undo);
         }
+
+        foreach (var e in rows.PayeeRules)
+        {
+            var expected = undo ? e.After : e.Before;
+            payeeRules.TryGetValue(e.Id, out var stored);
+            if (expected != (stored is null ? null : PayeeRuleImage.From(stored))) throw Stale(undo);
+        }
+        await RequirePayeeRulesCanBeWrittenAsync(rows, payeeRules, undo);
 
         // The allocations the write moved with its rows, if any: each as the step expects it, in a leaf that still exists.
         var allocations = await PresentAllocationsAsync(rows, undo);
@@ -159,6 +169,15 @@ public sealed class UndoService(AppDbContext db, UndoJournal journal, BudgetServ
                 db.Add(new Reconciliation { Id = image.Id, AccountId = image.AccountId, At = image.At, BalanceCents = image.BalanceCents });
         }
 
+        foreach (var e in rows.PayeeRules)
+        {
+            var image = undo ? e.Before : e.After;
+            payeeRules.TryGetValue(e.Id, out var stored);
+            if (image is null && stored is not null) db.Remove(stored);
+            else if (image is not null && stored is null) db.Add(image.ToRule());
+            else if (image is not null && stored is not null) image.WriteFieldsTo(stored);
+        }
+
         await WriteAllocationsAsync(allocations, rows, undo);
         // A row this leaves approved confirms its payee, as the write that approved it did (docs/SPEC.md 4.12), so nothing
         // relies on a provisional flag never being set again. One query, in this save.
@@ -196,6 +215,24 @@ public sealed class UndoService(AppDbContext db, UndoJournal journal, BudgetServ
             if (others.Any(r => r.At >= since))
                 throw ApiProblem.Conflict($"{account.Name} has been reconciled again since, so this cannot be {Verb(undo)}.", StaleCode);
             account.ReconcileRevision++;
+        }
+    }
+
+    /// <summary>
+    /// The payee rules the step puts back (docs/SPEC.md 4.12, "Made automatically"): each one's payee must still exist, and a rule
+    /// it adds back must not clash with another rule given the same kind and text since, which is a change made afterwards.
+    /// </summary>
+    private async Task RequirePayeeRulesCanBeWrittenAsync(StepRows rows, Dictionary<Guid, PayeeRule> present, bool undo)
+    {
+        var targets = rows.PayeeRules.Select(e => undo ? e.Before : e.After).OfType<PayeeRuleImage>().ToList();
+        if (targets.Count == 0) return;
+        var payeeIds = targets.Select(t => t.PayeeId).Distinct().ToList();
+        if (await db.Set<Payee>().CountAsync(p => payeeIds.Contains(p.Id)) != payeeIds.Count) throw Refused(undo, SomethingDeleted);
+        var stepIds = rows.PayeeRules.Select(e => e.Id).ToList();
+        foreach (var target in targets.Where(t => !present.ContainsKey(t.Id)))
+        {
+            if (await db.Set<PayeeRule>().AnyAsync(r => !stepIds.Contains(r.Id) && r.Kind == target.Kind && r.NormalisedText == target.NormalisedText))
+                throw Stale(undo);
         }
     }
 

@@ -134,6 +134,11 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
     public AllocationMovesView? AllocationMoves { get; private set; }
 
     /// <summary>
+    /// The payee rule the last edit made automatically (docs/SPEC.md 4.12, "Payee rules", "Made automatically"), or null.
+    /// </summary>
+    public RuleMadeView? RuleMade { get; private set; }
+
+    /// <summary>
     /// The answer for No: the plan's left-out months, and no month moved. A month the Yes write would have refused is not named:
     /// No moves nothing anyway, and its words offer No.
     /// </summary>
@@ -290,6 +295,10 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         if (row.ImportId is not null && draft.AccountId != row.AccountId)
             throw ApiProblem.Conflict("An imported transaction stays on the account it was imported into.");
 
+        // A hand edit of a waiting bank feed row's payee may make a payee rule (SPEC 4.12, "Made automatically"): judged on the
+        // row as stored, before the edit approves it.
+        var waitingFeedPayee = patch.Has("payeeName") && row.NeedsApproval && IsBankFeedRow(row) ? row.PayeeId : null;
+
         // Only an edit that changes the category or the payee says anything new about the payee's category. Whether the
         // payee changed is judged on the payee the name resolves to, so typing another name of the same payee is no change.
         var rememberCategory = draft.CategoryId != originalCategoryId;
@@ -323,7 +332,54 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         // the lock's words before any other rule and before a payee is created. A refusal here throws the whole unit of
         // work away: nothing has been saved and no undo step recorded.
         if (locked is not null) ReconciledLock.Require(locked, ReconciledFields.Of(row, await SplitLinesOfAsync(row.Id)));
+        if (waitingFeedPayee is Guid fromPayee && row.PayeeId is Guid toPayee && toPayee != fromPayee)
+            RuleMade = await MakePayeeRuleAsync(row, fromPayee, toPayee);
         return approveIfReady ? approvedNow : null;
+    }
+
+    /// <summary>A bank feed row: a top-level row whose import id the feed gave it (docs/SPEC.md 4.18). Edits reach top-level rows only.</summary>
+    private static bool IsBankFeedRow(Transaction row) =>
+        row.ImportId?.StartsWith(Budgeting.Api.BankFeed.FeedRows.ImportIdPrefix, StringComparison.Ordinal) == true;
+
+    /// <summary>
+    /// The payee rule a hand edit makes (docs/SPEC.md 4.12, "Payee rules", "Made automatically"): when <paramref name="row"/>, a
+    /// bank feed row that was waiting for approval, moved from a provisional payee to another payee, the rule equals the
+    /// provisional payee's name is saved pointing to the new payee (a rule with that kind and text is changed to point there),
+    /// and every other row still waiting for approval whose payee is the provisional payee moves to the new payee, with its split
+    /// lines. Changes the unit of work only, so the rule and the rows land in the edit's own save and undo step. Null, changing
+    /// nothing, when the old payee is not provisional.
+    /// </summary>
+    private async Task<RuleMadeView?> MakePayeeRuleAsync(Transaction row, Guid fromPayeeId, Guid toPayeeId)
+    {
+        var from = await db.Set<Payee>().FindAsync(fromPayeeId);
+        var to = await db.Set<Payee>().FindAsync(toPayeeId);
+        if (from is not { IsProvisional: true } || to is null) return null;
+
+        var key = Payee.Normalise(from.Name);
+        var rule = await db.Set<PayeeRule>().FirstOrDefaultAsync(r => r.Kind == PayeeRuleKind.Equals && r.NormalisedText == key);
+        if (rule is null)
+        {
+            rule = new PayeeRule
+            {
+                Kind = PayeeRuleKind.Equals, Text = from.Name, NormalisedText = key, PayeeId = to.Id,
+                CreatedAt = Timestamps.ToMicroseconds(DateTimeOffset.UtcNow),
+            };
+            db.Add(rule);
+        }
+        else
+        {
+            rule.Text = from.Name;
+            rule.PayeeId = to.Id;
+        }
+
+        var moved = await db.Set<Transaction>()
+            .Where(t => t.PayeeId == fromPayeeId && t.SplitParentId == null && t.NeedsApproval && t.Id != row.Id)
+            .ToListAsync();
+        var movedIds = moved.Select(t => t.Id).ToList();
+        var lines = movedIds.Count == 0 ? []
+            : await db.Set<Transaction>().Where(t => t.SplitParentId != null && movedIds.Contains(t.SplitParentId.Value)).ToListAsync();
+        foreach (var t in moved.Concat(lines)) t.PayeeId = to.Id;
+        return new RuleMadeView(rule.Kind, rule.Text, to.Name, moved.Count);
     }
 
     public const string LoneLegMoveRefusal =

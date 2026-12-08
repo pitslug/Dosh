@@ -466,11 +466,24 @@ public class BankFeedPullTests
             var connection = await PullKit.SeedConnectionAsync(app, grant: grant);
             var bank = "acct-cost-" + rows;
             await PullKit.LinkAsync(app, connection, account, bank);
-            // Every row has a payee of its own: the even rows a payee already known with a last category (two categories in
-            // turn), the odd rows a new one.
-            string Merchant(int i) => i % 2 == 0 ? $"Known {bank} {i}" : $"New {bank} {i}";
+            // Every row has a name of its own: the even rows a payee already known with a last category (two categories in
+            // turn), every other odd row a name a payee rule (docs/SPEC.md 4.12) turns into one known payee with a last category,
+            // and the rest a new one.
+            string Merchant(int i) => i % 2 == 0 ? $"Known {bank} {i}" : i % 4 == 1 ? $"Ruled {bank} {i}" : $"New {bank} {i}";
             for (var i = 0; i < rows; i += 2)
                 await api.CreateTransaction(new { accountId = typed, date = "2026-11-01", amountCents = -100, payeeName = Merchant(i), categoryId = i % 4 == 0 ? food : fuel });
+            await api.CreateTransaction(new { accountId = typed, date = "2026-11-01", amountCents = -100, payeeName = $"Rule target {bank}", categoryId = food });
+            var target = (await api.Get("/api/payees?query=" + Uri.EscapeDataString($"Rule target {bank}"))).EnumerateArray().Single().Id();
+            await app.DbIn(async db =>
+            {
+                db.Add(new Budgeting.Api.Payees.PayeeRule
+                {
+                    Kind = Budgeting.Api.Payees.PayeeRuleKind.Contains, Text = $"Ruled {bank}", NormalisedText = Budgeting.Api.Payees.Payee.Normalise($"Ruled {bank}"),
+                    PayeeId = target, CreatedAt = DateTimeOffset.UtcNow,
+                });
+                await db.SaveChangesAsync();
+            });
+            var ruled = Enumerable.Range(0, rows).Count(i => i % 4 == 1);
             var path = PullKit.DataPath(bank, "transactions");
             app.Openfeed.Answer(path, HttpStatusCode.OK, Page(bank, rows, Merchant));
             app.Openfeed.Answer(path, HttpStatusCode.OK, Page(bank, rows, Merchant));
@@ -483,9 +496,10 @@ public class BankFeedPullTests
             app.Queries.On = false;
             var pulled = await PullKit.RowsAsync(app, account);
             Assert.Equal(rows, pulled.Count);
-            Assert.Equal(rows / 2, pulled.Count(r => r.CategoryId == food || r.CategoryId == fuel));
-            Assert.Equal(rows / 2, pulled.Count(r => r.CategoryId is null));
-            Assert.Equal(rows, pulled.Select(r => r.PayeeId).Distinct().Count());
+            Assert.Equal(rows / 2 + ruled, pulled.Count(r => r.CategoryId == food || r.CategoryId == fuel));
+            Assert.Equal(rows / 2 - ruled, pulled.Count(r => r.CategoryId is null));
+            Assert.Equal(ruled, pulled.Count(r => r.PayeeId == target));
+            Assert.Equal(rows - ruled + 1, pulled.Select(r => r.PayeeId).Distinct().Count());
             return (first, again);
         }
 

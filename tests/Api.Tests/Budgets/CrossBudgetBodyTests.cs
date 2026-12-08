@@ -12,7 +12,7 @@ public class CrossBudgetBodyTests(TestHost host) : IClassFixture<TestHost>
     /// <summary>Budget A's rows (the ids aimed at) and budget B's (the rows the requests act on).</summary>
     private sealed record World(TestApi B,
         Guid ACash, Guid AGroup, Guid ACategory, Guid ABill, Guid ATransaction, Guid APayee,
-        Guid BCash, Guid BLoan, Guid BGroup, Guid BCategory, Guid BSpare, Guid BTransaction, Guid BBill, Guid BPayee, Guid BHousing);
+        Guid BCash, Guid BLoan, Guid BGroup, Guid BCategory, Guid BSpare, Guid BTransaction, Guid BBill, Guid BPayee, Guid BHousing, Guid BRule);
 
     private static object Loan(Guid? offset) =>
         new { rateBasisPoints = 500, repaymentCents = 1000, frequency = "monthly", nextDue = "2026-12-01", offsetAccountId = offset };
@@ -76,6 +76,7 @@ public class CrossBudgetBodyTests(TestHost host) : IClassFixture<TestHost>
         ["intoId on a category merge preview"] = ("POST", w => $"/api/categories/{w.BCategory}/merge/preview", (_, x) => new { intoId = x }, w => w.ACategory),
         ["intoId on a payee merge"] = ("POST", w => $"/api/payees/{w.BPayee}/merge", (_, x) => new { intoId = x }, w => w.APayee),
         ["lastCategoryId on an edited payee"] = ("PATCH", w => $"/api/payees/{w.BPayee}", (_, x) => new { lastCategoryId = x }, w => w.ACategory),
+        ["payeeId on an edited payee rule"] = ("PATCH", w => $"/api/payee-rules/{w.BRule}", (_, x) => new { payeeId = x }, w => w.APayee),
     };
 
     private static object Bill(Guid categoryId) => new
@@ -163,6 +164,8 @@ public class CrossBudgetBodyTests(TestHost host) : IClassFixture<TestHost>
         }))).Id();
         await b.CreateTransaction(new { accountId = bCash, date = "2026-11-21", amountCents = -100, categoryId = bCategory, payeeName = "Beta Payee" });
         var bPayee = (await b.Get("/api/payees?query=beta payee")).EnumerateArray().Single().Id();
-        return new World(b, aCash, aGroup, aCategory, aBill, aTransaction, aPayee, bCash, bLoan, bGroup, bCategory, bSpare, bTransaction, bBill, bPayee, bHousing);
+        var bRule = (await b.Ok(b.Post($"/api/payees/{bPayee}/rules", new { kind = "contains", text = BudgetKit.Name("Beta Rule") })))
+            .GetProperty("payee").GetProperty("rules")[0].Id();
+        return new World(b, aCash, aGroup, aCategory, aBill, aTransaction, aPayee, bCash, bLoan, bGroup, bCategory, bSpare, bTransaction, bBill, bPayee, bHousing, bRule);
     }
 }

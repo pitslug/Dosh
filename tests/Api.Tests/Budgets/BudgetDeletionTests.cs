@@ -54,6 +54,8 @@ public class BudgetDeletionTests
         // A payee with an other name, so the budget holds more than one name row per payee.
         var corner = (await api.Get("/api/payees?query=corner")).EnumerateArray().Single().Id();
         await api.Ok(api.Patch($"/api/payees/{corner}", new { name = "Corner Store" }));
+        // A payee rule (4.12, "Payee rules"): budget data, removed with the budget.
+        await api.Ok(api.Post($"/api/payees/{corner}/rules", new { kind = "contains", text = "CORNER" }));
         await api.CreateTransaction(new { accountId = everyday, date = "2026-11-04", amountCents = -20000, transferAccountId = saver });
         await api.Ok(api.Put($"/api/budget/2026-11/categories/{food}", new { allocatedCents = 50000 }));
 
@@ -93,6 +95,7 @@ public class BudgetDeletionTests
             await Check<Need>();
             await Check<Payee>();
             await Check<PayeeName>();
+            await Check<PayeeRule>();
             await Check<ScheduledItem>();
             await Check<Transaction>();
             await Check<ImportTombstone>();

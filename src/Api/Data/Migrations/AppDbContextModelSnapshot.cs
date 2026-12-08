@@ -994,6 +994,48 @@ namespace Budgeting.Api.Data.Migrations
                     b.ToTable("PayeeNames", (string)null);
                 });
 
+            modelBuilder.Entity("Budgeting.Api.Payees.PayeeRule", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("BudgetId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<string>("NormalisedText")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<Guid>("PayeeId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Text")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BudgetId");
+
+                    b.HasIndex("PayeeId");
+
+                    b.HasIndex(new[] { "BudgetId", "Kind", "NormalisedText" }, "IX_PayeeRules_BudgetId_Kind_NormalisedText")
+                        .IsUnique();
+
+                    b.ToTable("PayeeRules", (string)null);
+                });
+
             modelBuilder.Entity("Budgeting.Api.Scheduled.ScheduledItem", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1510,6 +1552,21 @@ namespace Budgeting.Api.Data.Migrations
                 });
 
             modelBuilder.Entity("Budgeting.Api.Payees.PayeeName", b =>
+                {
+                    b.HasOne("Budgeting.Api.Budgets.Budget", null)
+                        .WithMany()
+                        .HasForeignKey("BudgetId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Budgeting.Api.Payees.Payee", null)
+                        .WithMany()
+                        .HasForeignKey("PayeeId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Budgeting.Api.Payees.PayeeRule", b =>
                 {
                     b.HasOne("Budgeting.Api.Budgets.Budget", null)
                         .WithMany()
