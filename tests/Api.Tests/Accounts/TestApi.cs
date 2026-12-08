@@ -19,7 +19,7 @@ public sealed class TestApi(HttpClient client, Guid? budgetId = null)
 {
     /// <summary>The first path segments under <c>/api</c> that are budget data (docs/SPEC.md 4.10).</summary>
     public static readonly string[] BudgetRoots =
-        ["accounts", "transactions", "valuations", "categories", "category-groups", "budget", "payees", "scheduled-items", "ingest", "settings", "undo-steps"];
+        ["accounts", "transactions", "valuations", "categories", "category-groups", "budget", "payees", "payee-rules", "scheduled-items", "ingest", "settings", "undo-steps"];
 
     public HttpClient Client { get; } = client;
 

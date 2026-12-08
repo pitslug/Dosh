@@ -32,5 +32,15 @@ public sealed class PayeesFeature : IFeature
             return Results.NoContent();
         });
         group.MapDelete("/{id:guid}/names/{nameId:guid}", (Guid id, Guid nameId, PayeeService payees) => payees.RemoveNameAsync(id, nameId));
+        // Payee rules (docs/SPEC.md 4.12, "Payee rules", "Payees window").
+        group.MapPost("/{id:guid}/rules", (Guid id, AddPayeeRuleInput input, PayeeService payees) => payees.AddRuleAsync(id, input));
+        var rules = budget.MapGroup("/payee-rules").AddEndpointFilter<ApiErrorFilter>();
+        rules.MapPatch("/{id:guid}", async (Guid id, HttpRequest request, PayeeService payees) =>
+            await payees.UpdateRuleAsync(id, await PatchBody.ReadAsync<PatchPayeeRuleInput>(request)));
+        rules.MapDelete("/{id:guid}", async (Guid id, PayeeService payees) =>
+        {
+            await payees.DeleteRuleAsync(id);
+            return Results.NoContent();
+        });
     }
 }

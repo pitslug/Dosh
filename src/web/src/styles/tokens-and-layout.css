@@ -853,6 +853,8 @@ details.igroup ul { margin: 0; padding: 8px 12px 10px 30px; display: grid; gap: 
 .pylist button:hover { background: #f6f9f8; }
 .pylist button[aria-current="true"] { background: var(--mode-bg); box-shadow: inset 4px 0 0 var(--mode); }
 .pylist b { display: block; font-weight: 600; overflow-wrap: anywhere; }
+.pyrule { margin-top: 8px; }
+.field.sm.pyrule select { width: auto; flex: none; }
 .pylist small { display: block; overflow-wrap: anywhere; }
 /* Delete unused, under the payee list. */
 .pyfoot { display: grid; gap: 6px; padding: 10px 16px 12px; border-top: 1px solid var(--line); }

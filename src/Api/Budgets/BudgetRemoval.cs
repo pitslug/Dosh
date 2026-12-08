@@ -29,7 +29,7 @@ public sealed class BudgetRemoval(AppDbContext db, CurrentBudget current, ILogge
     [
         typeof(Transaction), typeof(ImportTombstone), typeof(Reconciliation), typeof(Valuation), typeof(BankLink), typeof(BankConnection),
         typeof(BankFeedStart), typeof(LoanRate),
-        typeof(LoanTerms), typeof(ScheduledItem), typeof(Allocation), typeof(AllocationChange), typeof(Need), typeof(PayeeName), typeof(Payee), typeof(Account),
+        typeof(LoanTerms), typeof(ScheduledItem), typeof(Allocation), typeof(AllocationChange), typeof(Need), typeof(PayeeRule), typeof(PayeeName), typeof(Payee), typeof(Account),
         typeof(CategoryAlias), typeof(Category), typeof(CategoryGroup), typeof(UndoStep),
     ];
 
@@ -60,6 +60,7 @@ public sealed class BudgetRemoval(AppDbContext db, CurrentBudget current, ILogge
             await db.Set<Allocation>().ExecuteDeleteAsync(ct);
             await db.Set<AllocationChange>().ExecuteDeleteAsync(ct);
             await db.Set<Need>().ExecuteDeleteAsync(ct);
+            await db.Set<PayeeRule>().ExecuteDeleteAsync(ct);
             await db.Set<PayeeName>().ExecuteDeleteAsync(ct);
             await db.Set<Payee>().ExecuteDeleteAsync(ct);
             await db.Set<Account>().ExecuteDeleteAsync(ct);

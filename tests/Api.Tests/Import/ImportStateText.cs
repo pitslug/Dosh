@@ -30,6 +30,8 @@ internal static partial class ImportStateText
         var types = db.Model.GetEntityTypes()
             .Where(e => typeof(IBudgetOwned).IsAssignableFrom(e.ClrType) && e.ClrType != typeof(UndoStep) && e.ClrType != typeof(Budgeting.Api.Budget.AllocationChange)
                 && e.ClrType != typeof(Budgeting.Api.Categories.CategoryAlias)
+                // An import never reads or writes a payee rule (docs/SPEC.md 4.12, "Payee rules").
+                && e.ClrType != typeof(Budgeting.Api.Payees.PayeeRule)
                 && e.ClrType.Namespace != typeof(Budgeting.Api.BankFeed.BankConnection).Namespace)
             .ToList();
         var rows = new Dictionary<Type, List<object>>();

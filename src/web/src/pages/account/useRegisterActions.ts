@@ -1,7 +1,7 @@
 import { api, errorText } from '../../api';
-import type { Account, AllocationMoves, Id } from '../../api/types';
+import type { Account, AllocationMoves, Id, RuleMade } from '../../api/types';
 import type { BulkAction, BulkFilter, BulkResult, BulkTarget, TransactionBase } from '../../api/types';
-import { MOVE_ALLOCATIONS_TEXT, UNDO_TEXT } from '../../labels';
+import { MOVE_ALLOCATIONS_TEXT, PAYEE_RULE_TEXT, UNDO_TEXT } from '../../labels';
 import { tickCheck } from '../../register/logic';
 import { aboutTransaction, registerUndoPage, type UndoPage } from '../../register/undo';
 import { useInvalidateMoney } from '../../queries';
@@ -47,6 +47,10 @@ const stayed = (r: BulkResult) => (r.allocationsStayed ? (r.changed === 1 ? MOVE
  */
 export const appliedWords = (applied: AllocationMoves | null | undefined, moved: string): string[] =>
   !applied ? [] : [applied.months.length ? moved : '', ...applied.leftOut.map((l) => l.words)];
+
+/** The payee rule a write's answer says it made (SPEC 4.12), in words: the rule, then how many more waiting rows moved. */
+export const ruleMadeWords = (made: RuleMade | null | undefined): string[] =>
+  !made ? [] : [PAYEE_RULE_TEXT.made(made.text, made.payeeName), made.moved > 0 ? PAYEE_RULE_TEXT.moved(made.moved) : ''];
 
 /**
  * A toast's words with more sentences after them (the allocations moved or stayed, the months the server left out): the first

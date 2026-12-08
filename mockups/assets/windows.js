@@ -387,7 +387,8 @@
 
   /* ================= Payees ================= */
   const PAYEES = [
-    { id: 'p1', name: 'Harvest Lane Grocer', cat: 'groceries', count: 14, other: [{ id: 'n1', name: 'HARVEST LANE GROCER 0417' }, { id: 'n2', name: 'Harvest Lane Gr Bayside' }] },
+    { id: 'p1', name: 'Harvest Lane Grocer', cat: 'groceries', count: 14, other: [{ id: 'n1', name: 'HARVEST LANE GROCER 0417' }, { id: 'n2', name: 'Harvest Lane Gr Bayside' }],
+      rules: [{ id: 'r1', kind: 'equals', text: 'HARVEST LANE GROCER 0417 BAYSIDE' }, { id: 'r2', kind: 'contains', text: 'HARVEST LANE' }] },
     { id: 'p2', name: 'Saltbush Kitchen', cat: 'eating', count: 3, other: [] },
     { id: 'p3', name: 'Coastline Fuel', cat: 'fuel', count: 9, other: [{ id: 'n3', name: 'COASTLINE FUEL 22' }] },
     { id: 'p4', name: 'Corner Fruit Shop', cat: 'groceries', count: 4, other: [] },
@@ -396,7 +397,11 @@
     { id: 'p7', name: 'Southern Mobile', cat: 'phones', count: 12, other: [{ id: 'n4', name: 'STHN MOBILE PTY' }] },
     { id: 'p8', name: 'Driftwood Picture Framers', cat: 'household', count: 0, other: [] },
   ];
-  const Y = { sel: null, filter: '', draft: null, into: '', confirm: null, problem: '', unusedAsk: false };
+  /* Payee rules (docs/SPEC.md 4.12, "Payee rules"): a bank feed row whose name matches one arrives with the rule's payee. */
+  for (const p of PAYEES) p.rules = p.rules || [];
+  const Y = { sel: null, filter: '', draft: null, into: '', confirm: null, problem: '', unusedAsk: false, ruleKind: 'equals', ruleText: '' };
+  const KIND_WORDS = { equals: 'Equals', contains: 'Contains' };
+  const usedBy = p => p.count ? `Used by ${txWords(p.count)}` : p.rules.length ? 'Used by its rules' : '';
   const norm = s => s.trim().replace(/\s+/g, ' ').toUpperCase();
   const txWords = n => n === 1 ? '1 transaction' : `${n} transactions`;
   const byName = (a, b) => a.name.localeCompare(b.name, 'en-AU', { sensitivity: 'base' });
@@ -407,7 +412,7 @@
     if (!PAYEES.length) return '<p class="emptynote">No payees yet. They are added as transactions are entered or imported.</p>';
     const shown = [...PAYEES].sort(byName).filter(p => matches(p, Y.filter));
     return `<ul class="pylist" aria-label="Payees">${shown.map(p => `<li><button type="button" id="py-${p.id}" data-w="py-pick" data-id="${p.id}" ${Y.sel === p.id ? 'aria-current="true"' : ''}>
-        <b>${esc(p.name)}</b><small>${p.count ? txWords(p.count) : 'Not used'}${p.cat ? `, suggests ${esc(catName(p.cat))}` : ''}</small>${p.other.length ? `<small>Also ${p.other.map(n => esc(n.name)).join(', ')}</small>` : ''}</button></li>`).join('')}</ul>
+        <b>${esc(p.name)}</b><small>${p.count ? txWords(p.count) : p.rules.length ? 'Used by its rules' : 'Not used'}${p.cat ? `, suggests ${esc(catName(p.cat))}` : ''}</small>${p.other.length ? `<small>Also ${p.other.map(n => esc(n.name)).join(', ')}</small>` : ''}</button></li>`).join('')}</ul>
       ${shown.length ? '' : '<p class="emptynote">No payee matches that search.</p>'}`;
   }
   function pyDetailHtml() {
@@ -434,24 +439,32 @@
     const removeBox = !ask ? '' : `<div class="warnbox" role="group" aria-label="Confirm removing a name"><p><b>Remove ${esc(ask.name)}?</b></p>
         <p>A transaction that arrives with this name will make a new payee again. The next time an import is run again, imported rows that came in under ${esc(ask.name)} and have not been changed here will move to whatever ${esc(ask.name)} means then.</p>
         <div class="btnrow"><button type="button" class="btn blue sm" data-w="py-name-yes" data-id="${ask.id}">Yes, remove</button><button type="button" class="btn ghost sm" data-w="py-cancel">Keep it</button></div></div>`;
-    const delRow = `<div class="prow"><span class="lbl">Delete</span><div>${p.count
-        ? `<p class="note">Used by ${txWords(p.count)}, so it cannot be deleted. Merge it into another payee instead.</p>`
+    const sorted = [...p.rules].sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'equals' ? -1 : 1) || a.text.localeCompare(b.text, 'en-AU', { sensitivity: 'base' }));
+    const ruleList = !sorted.length ? '<p class="note">No rules.</p>'
+      : `<ul class="mlist" aria-label="Rules of ${esc(p.name)}">${sorted.map(r => `<li><span class="mmain">${KIND_WORDS[r.kind]} ${esc(r.text)}</span><span class="acts"><button type="button" class="btn ghost sm" data-w="py-rule-remove" data-id="${r.id}" aria-label="Remove ${KIND_WORDS[r.kind]} ${esc(r.text)}">Remove</button></span></li>`).join('')}</ul>`;
+    const ruleAdd = `<form class="inline field sm pyrule" data-py-rule="1"><label class="sr-only" for="py-rule-kind">Kind of rule</label><select id="py-rule-kind" data-py-rule-kind="1">${Object.entries(KIND_WORDS).map(([k, w]) => `<option value="${k}" ${Y.ruleKind === k ? 'selected' : ''}>${w}</option>`).join('')}</select>
+        <label class="sr-only" for="py-rule-text">Rule text</label><input id="py-rule-text" data-py-rule-text="1" value="${esc(Y.ruleText)}" placeholder="Name from the bank" autocomplete="off">
+        <button type="submit" class="btn ghost sm" aria-label="Add rule">Add</button></form>`;
+    const rulesRow = `<div class="prow"><span class="lbl">Rules</span><div>${ruleList}${ruleAdd}
+        <small>A row from a bank feed whose name matches a rule arrives with this payee. Equals matches the whole name; Contains matches it anywhere in the name. Changing a payee on a waiting bank row adds an Equals rule by itself.</small></div></div>`;
+    const delRow = `<div class="prow"><span class="lbl">Delete</span><div>${usedBy(p)
+        ? `<p class="note">${usedBy(p)}, so it cannot be deleted. Merge it into another payee instead.</p>`
         : c === 'delete'
           ? `<div class="warnbox" role="group" aria-label="Confirm delete"><p><b>Delete ${esc(p.name)}?</b> It and its names are removed. This cannot be undone.</p>
               <div class="btnrow"><button type="button" class="btn blue sm" data-w="py-delete-yes">Yes, delete</button><button type="button" class="btn ghost sm" data-w="py-cancel">Keep</button></div></div>`
           : `<p>Not used by any transaction.</p><div class="btnrow"><button type="button" class="btn ghost sm" data-w="py-delete">Delete payee</button></div>`}</div></div>`;
-    return `<div class="ptitle"><div><h3 id="py-title" tabindex="-1">${esc(p.name)}</h3><small>${p.count ? `Used by ${txWords(p.count)}` : 'Not used by any transaction'}</small></div></div>
+    return `<div class="ptitle"><div><h3 id="py-title" tabindex="-1">${esc(p.name)}</h3><small>${usedBy(p) || 'Not used by any transaction'}</small></div></div>
       ${Y.problem ? `<p class="err" role="alert">${esc(Y.problem)}</p>` : ''}${nameRow}${catRow}
       <div class="prow"><span class="lbl"><label for="py-into">Merge into</label></span><div>${mergeBody}</div></div>
-      <div class="prow"><span class="lbl">Other names</span><div>${nameList}${removeBox}<small>Other names are names this payee also answers to, such as the one on a bank statement.</small></div></div>${delRow}`;
+      <div class="prow"><span class="lbl">Other names</span><div>${nameList}${removeBox}<small>Other names are names this payee also answers to, such as the one on a bank statement.</small></div></div>${rulesRow}${delRow}`;
   }
-  /* Delete unused: every payee no transaction uses, after one question. */
+  /* Delete unused: every payee no transaction or rule uses, after one question. */
   function pyFootHtml() {
-    const n = PAYEES.filter(p => !p.count).length, words = n === 1 ? '1 payee' : `${n} payees`;
+    const n = PAYEES.filter(p => !usedBy(p)).length, words = n === 1 ? '1 payee' : `${n} payees`;
     return `<div class="pyfoot">${Y.unusedAsk
-      ? `<div class="warnbox" role="group" aria-label="Confirm deleting unused payees"><p><b>Delete ${words} that no transaction uses?</b> They are removed, and their other names and suggested categories go with them. This cannot be undone.</p>
+      ? `<div class="warnbox" role="group" aria-label="Confirm deleting unused payees"><p><b>Delete ${words} that no transaction or rule uses?</b> They are removed, and their other names and suggested categories go with them. This cannot be undone.</p>
           <div class="btnrow"><button type="button" class="btn blue sm" data-w="py-unused-yes">Delete</button><button type="button" class="btn ghost sm" data-w="py-unused-no">Cancel</button></div></div>`
-      : `<div class="btnrow"><button type="button" class="btn ghost sm" data-w="py-unused" ${n ? '' : 'disabled aria-describedby="py-unused-none"'}>Delete unused (${n})</button></div>${n ? '' : '<small id="py-unused-none">Every payee is used by a transaction.</small>'}`}</div>`;
+      : `<div class="btnrow"><button type="button" class="btn ghost sm" data-w="py-unused" ${n ? '' : 'disabled aria-describedby="py-unused-none"'}>Delete unused (${n})</button></div>${n ? '' : '<small id="py-unused-none">Every payee is used by a transaction or a rule.</small>'}`}</div>`;
   }
   function pyBody() {
     return `<div class="pyside"><div class="field sm pyfilter"><label for="py-filter">Search payees</label><input id="py-filter" type="search" placeholder="Name or other name" value="${esc(Y.filter)}" data-py-filter="1" autocomplete="off"></div>
@@ -476,12 +489,22 @@
     } else if (what === 'merge') {
       const into = payeeById(Y.into); if (!into) return;
       into.count += p.count; into.other.push({ id: 'n' + Date.now(), name: p.name }, ...p.other); into.cat = into.cat ?? p.cat; into.other.sort(byName);
+      into.rules.push(...p.rules);
       PAYEES.splice(PAYEES.indexOf(p), 1);
       Object.assign(Y, { sel: into.id, into: '', confirm: null, draft: null }); toast(`${p.name} merged into ${into.name}`);
     } else if (what === 'name') {
       p.other = p.other.filter(n => n.id !== arg); Y.confirm = null; toast('Name removed');
     } else if (what === 'delete') {
       PAYEES.splice(PAYEES.indexOf(p), 1); Object.assign(Y, { sel: null, confirm: null }); toast(`${p.name} deleted`);
+    } else if (what === 'rule-add') {
+      const text = Y.ruleText.trim().replace(/\s+/g, ' ');
+      if (!text) { Y.problem = 'text cannot be empty.'; return; }
+      if (PAYEES.some(x => x.rules.some(r => r.kind === Y.ruleKind && norm(r.text) === norm(text)))) { Y.problem = 'Another rule already uses this text.'; return; }
+      p.rules.push({ id: 'r' + Date.now(), kind: Y.ruleKind, text }); Y.ruleText = '';
+      /* The real server says how many waiting rows the rules moved (to whichever payee each rule gave): never this payee's count. */
+      toast(`Rule added: ${KIND_WORDS[Y.ruleKind]} ${text}`);
+    } else if (what === 'rule-remove') {
+      const r = p.rules.find(x => x.id === arg); p.rules = p.rules.filter(x => x.id !== arg); if (r) toast(`Rule removed: ${KIND_WORDS[r.kind]} ${r.text}`);
     }
   }
 
@@ -571,7 +594,7 @@
       case 'pay-keep': P.confirm = null; focus = `[data-w="pay-ask"][data-i="${i}"]`; break;
       case 'pay-delete': { const who = PAYS[i].who; PAYS.splice(i, 1); P.confirm = null; toast(who + ' deleted'); pageRefresh(); focus = '#win-title'; break; }
       /* payees */
-      case 'py-pick': if (Y.draft !== null) pyAct('rename'); Object.assign(Y, { sel: id, draft: null, into: '', confirm: null, problem: '' }); draw(t.matches(':focus-visible') ? '#py-title' : `#py-${id}`); return;
+      case 'py-pick': if (Y.draft !== null) pyAct('rename'); Object.assign(Y, { sel: id, draft: null, into: '', confirm: null, problem: '', ruleText: '' }); draw(t.matches(':focus-visible') ? '#py-title' : `#py-${id}`); return;
       case 'py-merge': Y.confirm = 'merge'; Y.problem = ''; focus = '[data-w="py-merge-yes"]'; break;
       case 'py-merge-yes': pyAct('merge'); focus = '#py-title'; break;
       case 'py-delete': Y.confirm = 'delete'; Y.problem = ''; focus = '[data-w="py-delete-yes"]'; break;
@@ -579,6 +602,7 @@
       case 'py-name-ask': Y.confirm = { name: id }; Y.problem = ''; focus = `[data-w="py-name-yes"][data-id="${id}"]`; break;
       case 'py-name-yes': pyAct('name', id); focus = '#py-title'; break;
       case 'py-cancel': Y.confirm = null; focus = '#py-title'; break;
+      case 'py-rule-remove': pyAct('rule-remove', id); focus = '#py-rule-text'; break;
       case 'py-unused': Y.unusedAsk = true; focus = '[data-w="py-unused-yes"]'; break;
       case 'py-unused-no': Y.unusedAsk = false; focus = '[data-w="py-unused"]'; break;
       case 'py-unused-yes': {
@@ -676,12 +700,14 @@
       else if (t.id === 'mg-q') { C.merge.q = t.value; C.merge.active = 0; draw('#mg-q'); }
       else if (t.dataset.pyFilter) { Y.filter = t.value; $('#py-listwrap').innerHTML = pyListHtml(); }
       else if (t.dataset.pyName) Y.draft = t.value;
+      else if (t.dataset.pyRuleText) Y.ruleText = t.value;
       else if (t.dataset.pf) P.draft[t.dataset.pf] = t.value;
     });
     m.addEventListener('change', e => {
       const t = e.target, p = payeeById(Y.sel);
       if (t.dataset.pyCat && p) { p.cat = t.value || null; toast(p.cat ? `${p.name} now suggests ${catName(p.cat)}` : `${p.name} suggests no category`); draw('#py-cat'); }
       else if (t.dataset.pyInto) { Y.into = t.value; Y.confirm = null; draw('#py-into'); }
+      else if (t.dataset.pyRuleKind) Y.ruleKind = t.value;
       else if (t.dataset.pf === 'rule' && P.edit !== 'new') { P.draft.rule = t.value; savePayField('rule'); draw('#pf-often'); }
       else if (t.dataset.pf === 'rule') P.draft.rule = t.value;
     });
@@ -698,6 +724,7 @@
       e.preventDefault();
       const f = e.target;
       if (f.dataset.cwForm === 'ask') return draw(submitAsk());
+      if (f.dataset.pyRule) { pyAct('rule-add'); return draw('#py-rule-text'); }
       if (f.dataset.cwForm) { const key = f.querySelector('input').dataset.cwAdd; submitAdd(f); return draw(C.ask ? '#cw-hold' : f.dataset.cwForm === 'cat-additem' && !C.addingTo ? `[data-w="cat-additem"][data-id="${f.dataset.id}"]` : `[data-cw-add="${key}"]`); }
       if (f.dataset.pwForm === 'add') {
         const who = (P.draft.who || '').trim(), cents = applyEntry(P.draft.amount || '', 0), rule = P.draft.rule || HOW_OFTEN[0][0];

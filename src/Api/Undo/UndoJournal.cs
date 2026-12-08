@@ -49,7 +49,7 @@ public sealed class UndoJournal(AppDbContext db, TimeProvider time, IHttpContext
 
     /// <summary>
     /// Reads the change tracker (after <c>DetectChanges</c>) and adds the step the coming save records. A register step takes
-    /// the added, changed and deleted transactions, tombstones and reconciliations, widened to whole transactions; an
+    /// the added, changed and deleted transactions, tombstones, reconciliations and payee rules, widened to whole transactions; an
     /// allocation step takes allocations. <paramref name="withAllocations"/> (a register write that moves past months' allocations
     /// with a category change, owner 5 December 2026): a register step that also holds the allocations and moves-list rows the
     /// save changes, so the rows and the allocations are one step, undone and redone together. Any other budget-data change is a
@@ -138,6 +138,8 @@ public sealed class UndoJournal(AppDbContext db, TimeProvider time, IHttpContext
             var allowed = entry.Entity switch
             {
                 Transaction or ImportTombstone or Reconciliation => kind == UndoKind.Register,
+                // The payee rule a hand edit makes automatically (docs/SPEC.md 4.12, "Made automatically"), undone with the rows.
+                PayeeRule => kind == UndoKind.Register,
                 Allocation => allocationsAllowed,
                 // The moves list's rows, written in the same save as the allocations they describe.
                 AllocationChange when entry.State == EntityState.Added => allocationsAllowed,
@@ -217,6 +219,17 @@ public sealed class UndoJournal(AppDbContext db, TimeProvider time, IHttpContext
                 After = e.State == EntityState.Deleted ? null : ReconciliationImage.From(e.Entity),
             }).ToList();
 
+        var payeeRules = db.ChangeTracker.Entries<PayeeRule>()
+            .Where(e => e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted)
+            .Select(e => new PayeeRuleEntry
+            {
+                Id = e.Entity.Id,
+                Before = e.State == EntityState.Added ? null : PayeeRuleImage.From((PayeeRule)e.OriginalValues.ToObject()),
+                After = e.State == EntityState.Deleted ? null : PayeeRuleImage.From(e.Entity),
+            })
+            .Where(r => r.Before != r.After)
+            .ToList();
+
         var step = new Dictionary<Guid, Imaged>();
         foreach (var (id, entry) in tracked)
         {
@@ -224,7 +237,7 @@ public sealed class UndoJournal(AppDbContext db, TimeProvider time, IHttpContext
             var imaged = FromTracker(entry);
             if (imaged.Changed) step[id] = imaged;
         }
-        if (step.Count == 0 && tombstones.Count == 0 && reconciliations.Count == 0) return null;
+        if (step.Count == 0 && tombstones.Count == 0 && reconciliations.Count == 0 && payeeRules.Count == 0) return null;
 
         // Widen to whole transactions: a split's parent and every line, a transfer's other leg and every line under it.
         HashSet<Guid> parents = [], pairs = [], ids = [];
@@ -248,7 +261,7 @@ public sealed class UndoJournal(AppDbContext db, TimeProvider time, IHttpContext
             if (step.Count > MaxRows) return null;
         }
 
-        var count = step.Count + tombstones.Count + reconciliations.Count;
+        var count = step.Count + tombstones.Count + reconciliations.Count + payeeRules.Count;
         if (count > MaxRows) return null;
 
         var context = ContextRows(step);
@@ -266,6 +279,7 @@ public sealed class UndoJournal(AppDbContext db, TimeProvider time, IHttpContext
                 }).ToList(),
             Tombstones = tombstones,
             Reconciliations = reconciliations,
+            PayeeRules = payeeRules,
         };
     }
 
