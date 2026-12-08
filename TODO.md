@@ -5,7 +5,6 @@ Open items found during the build that were not fixed in the slice that found th
 - An import's Apply is tied to its request: it runs only while the request is open, and the person sees nothing (no progress, and no outcome if the answer is lost) until it answers. A separate later piece: progress and outcome, without changing what the apply writes. `src/Api/Import/ImportFeature.cs`, `src/web`.
 - Needs by a date, top up: a payment still outstanding when the next cycle begins leaves its money counted towards the new cycle, so that month asks too little (for a cycle longer than a month, the whole cycle asks nothing and shows covered) and the line goes short when both land; the forward figures do not show it. Cannot be fixed without tying payments to occurrences, which `docs/SPEC.md` 4.15 removed. Watch it in the parallel-run month. (owner, 5 December 2026: keep watching.)
 
-- The register mock-ups (`mockups/register.html`, `mockups/all-accounts.html`) still show the reconciled-row prompt (Change category, Unlock and edit, Keep it locked) and the reconciled category questions that the owner removed on 8 December 2026 (SPEC 4.13: Edit opens at once; only a save that changes a locked field asks "Unlock and save?" in the bar above the list). Bring them into line with the client.
 
 ## Undo and redo (4.14), left after review
 - Undo by hand not yet tried for a reconcile against the real server (desktop).

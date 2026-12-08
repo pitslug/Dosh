@@ -16,7 +16,6 @@ namespace Budgeting.Api.Tests.Transactions;
 /// </summary>
 public class ReconciledCategoryTests(TestHost host) : IClassFixture<TestHost>
 {
-    private const string Locked = "This transaction is reconciled. Unlock it before changing it.";
     private static readonly object Loan = new { rateBasisPoints = 600, repaymentCents = 150000, frequency = "monthly", nextDue = "2026-12-01" };
 
     private readonly TestApi _api = new(host.CreateClient());
@@ -53,7 +52,7 @@ public class ReconciledCategoryTests(TestHost host) : IClassFixture<TestHost>
         Assert.True(response.StatusCode == HttpStatusCode.Conflict, $"Expected 409, got {(int)response.StatusCode}: {text}");
         var root = System.Text.Json.JsonDocument.Parse(text).RootElement;
         Assert.Equal(ReconciledLock.Code, root.GetProperty("code").GetString());
-        Assert.Contains(" is reconciled. Saving changes its ", root.GetProperty("detail").GetString());
+        Assert.Contains(" is reconciled. ", root.GetProperty("detail").GetString());
     }
 
     /// <summary>Everything a reconcile protects on an account: both balances, the reconciliations and the lock's token.</summary>
@@ -283,7 +282,7 @@ public class ReconciledCategoryTests(TestHost host) : IClassFixture<TestHost>
             new { categoryId = fuel, amountCents = -4001 },
         })
             await AssertLockedAsync(Patch(row, change));
-        Assert.Equal(Locked, await TestApi.Problem(await _api.Delete($"/api/transactions/{row}"), HttpStatusCode.Conflict));
+        Assert.Equal(ReconciledLock.DeleteWords("Rc Corner Shop"), await TestApi.Problem(await _api.Delete($"/api/transactions/{row}"), HttpStatusCode.Conflict));
 
         var after = await Stored(row);
         Assert.Equal((before.CategoryId, before.Revision, before.Memo, before.PayeeId), (after.CategoryId, after.Revision, after.Memo, after.PayeeId));

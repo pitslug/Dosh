@@ -2,7 +2,7 @@ import { api, errorText } from '../../api';
 import type { Account, AllocationMoves, Id, RuleMade } from '../../api/types';
 import type { BulkAction, BulkFilter, BulkResult, BulkTarget, TransactionBase } from '../../api/types';
 import { MOVE_ALLOCATIONS_TEXT, PAYEE_RULE_TEXT, UNDO_TEXT } from '../../labels';
-import { mergePair, tickCheck } from '../../register/logic';
+import { mergePair } from '../../register/logic';
 import { aboutTransaction, registerUndoPage, type UndoPage } from '../../register/undo';
 import { useInvalidateMoney } from '../../queries';
 import { useUndoHistory, type StepOf } from '../../shell/UndoProvider';
@@ -85,7 +85,7 @@ export function useRegisterActions(
    * Runs a write. A refusal is shown in its own words: in the toast, or through `onRefused` where the form shows it.
    * `stepOf` names the undo step its answer carries.
    */
-  const run = async <T>(work: () => Promise<T>, message: (r: T) => string, onRefused?: (text: string) => void, stepOf: StepOf<T> = () => null) => {
+  const run = async <T>(work: () => Promise<T>, message: (r: T) => string, onRefused?: (text: string, error: unknown) => void, stepOf: StepOf<T> = () => null) => {
     try {
       const r = await history.track(page, work, stepOf);
       // Every write waits for the refresh, which first cancels any register read begun before it, so nothing opens on
@@ -94,24 +94,29 @@ export function useRegisterActions(
       toast(message(r));
       return r;
     } catch (e) {
-      (onRefused ?? toast)(errorText(e));
+      if (onRefused) onRefused(errorText(e), e);
+      else toast(errorText(e));
       return undefined;
     }
   };
 
   return {
     /**
-     * The row's tick: approve and clear, or untick. A reconciled row needs an
-     * unlock first. The approve-needs-a-category rule is the server's: the
-     * request is sent and its refusal shown in its own words.
+     * The row's tick: approve and clear, or untick. A reconciled row's tick asks to unlock it first, in the bar above the list
+     * (`useRegisterList`'s `tick`), so it never comes here; if it did, the server's refusal is shown in its own words. The
+     * approve-needs-a-category rule is the server's too.
      */
     toggle(t: TransactionBase) {
-      if (tickCheck(t) === 'reconciled') return toast('Reconciled. Edit it to unlock it first.');
       const state = t.state === 'uncleared' ? 'cleared' : 'uncleared';
       const step = state === 'uncleared' ? UNDO_TEXT.markedNotCleared : t.needsApproval ? UNDO_TEXT.approved : UNDO_TEXT.markedCleared;
       void run(() => b.updateTransaction(t.id, { state }), (r) =>
         withWords(state === 'cleared' ? (t.needsApproval ? 'Approved and cleared' : 'Marked cleared') : 'Marked not cleared', r.allocationsStayed ? MOVE_ALLOCATIONS_TEXT.stayedOne : ''),
         undefined, stepNamed(() => step(about(t))));
+    },
+    /** Unlock and mark not cleared on a reconciled row (owner, 8 December 2026): the unlock and the change are one write and one step. */
+    unlockAndUnclear(t: TransactionBase) {
+      return run(() => b.updateTransaction(t.id, { unlock: true, state: 'uncleared' }), () => 'Unlocked and marked not cleared', undefined,
+        stepNamed(() => UNDO_TEXT.markedNotCleared(about(t))));
     },
     approve(list: TransactionBase[]) {
       const waiting = list.filter((t) => t.needsApproval);

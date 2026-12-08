@@ -182,17 +182,17 @@ export function ChangeMatchingBar({ count, label, income = false, onYes, onKeep 
 export const ONLY_CASH_TAKES_INCOME = 'Only rows on a cash account take income; the rest are left as they are.';
 
 /**
- * "Unlock and save?" in the bar above the list (owner, 8 December 2026; SPEC 4.4): Save on a reconciled row changes a field the
- * reconcile locks, and the server refused it with `reconciled_locked`. `words` are the server's ("{payee} is reconciled. Saving
- * changes its amount, so it will be unlocked ..."); Unlock and save sends the same change with `unlock: true`, Cancel keeps the
- * edit row open with what was typed. The focus starts on Unlock and save; its keys are Delete's (`useRegisterList`).
+ * A question about unlocking a reconciled row, in the bar above the list (owner, 8 December 2026; SPEC 4.4): "Unlock and save?"
+ * (Save changed a field the reconcile locks, refused with `reconciled_locked`), "Unlock and delete?" or "Unlock and mark not
+ * cleared?", with the server's words. Its yes does the action with the unlock in one write; Cancel sends nothing (Unlock and
+ * save's keeps the edit row open with what was typed). The focus starts on the yes; its keys are Delete's (`useRegisterList`).
  */
-export function UnlockSaveBar({ words, onYes, onKeep }: { words: string; onYes: () => void; onKeep: () => void }) {
+export function UnlockBar({ title, yes, words, onYes, onKeep }: { title: string; yes: string; words: string; onYes: () => void; onKeep: () => void }) {
   return (
-    <div className="selbar" role="alertdialog" aria-labelledby="unlock-save-question" aria-describedby="unlock-save-words">
-      <b id="unlock-save-question">Unlock and save?</b>
-      <span id="unlock-save-words">{words}</span>
-      <button type="button" className="btn" autoFocus onClick={onlyFirstClick(onYes)}>Unlock and save</button>
+    <div className="selbar" role="alertdialog" aria-labelledby="unlock-question" aria-describedby="unlock-words">
+      <b id="unlock-question">{title}</b>
+      <span id="unlock-words">{words}</span>
+      <button type="button" className="btn" autoFocus onClick={onlyFirstClick(onYes)}>{yes}</button>
       <button type="button" className="btn ghost" onClick={onKeep}>Cancel</button>
     </div>
   );

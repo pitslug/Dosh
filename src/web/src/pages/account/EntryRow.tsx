@@ -73,7 +73,7 @@ const wordsOf = (text: string) => <span className="words" title={text || undefin
  * change, and when the server refuses it because it changes a field the reconcile locks (`reconciled_locked`), `onLocked`
  * asks in the bar above the list whether to unlock and save; its yes sends the same change with `unlock: true`.
  */
-export function EntryRow({ accountId: givenAccountId, accounts, groups, options: allOptions, transaction: openedFrom, template, actions, focusField = null, startSplit = false, showNote = true, onDone, layout = 'account', onLocked, inert = false, inertNote }: {
+export function EntryRow({ accountId: givenAccountId, accounts, groups, options: allOptions, transaction: openedFrom, template, actions, focusField = null, startSplit = false, showNote = true, onDone, layout = 'account', onLocked, onLockedGone, inert = false, inertNote }: {
   accountId: string; accounts: Account[]; groups: CategoryGroup[]; options: EntryOption[]; transaction?: TransactionBase; template?: TransactionBase;
   actions: ReturnType<typeof useRegisterActions>; focusField?: EntryFocus | null; startSplit?: boolean; showNote?: boolean; onDone: (saved?: TransactionBase) => void;
   layout?: RegisterLayout;
@@ -82,6 +82,8 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
    * `onKeep` is called when the question closes unanswered (Cancel), the row staying open with what was typed.
    */
   onLocked?: (words: string, send: () => Promise<unknown>, onKeep: () => void) => void;
+  /** The form changed or the row closed after `onLocked` asked: the question is about values no longer shown, so it goes. */
+  onLockedGone?: () => void;
   /** The list's rows are borrowed while a new read loads: Save waits until they land (`aria-disabled`). */
   inert?: boolean;
   /** Why Save waits, said beside it once Save is pressed while inert; without it Save does nothing silently. */
@@ -365,7 +367,7 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
 
   // Ctrl+Enter saves once the row is drawn again, so a list answer it took first (`onTake`) is in the form it saves.
   const [saveSoon, setSaveSoon] = useState(0);
-  const saveRef = useRef<() => Promise<void>>(async () => undefined);
+  const saveRef = useRef<(unlock?: boolean) => Promise<void>>(async () => undefined);
   useEffect(() => { if (saveSoon) void saveRef.current(); }, [saveSoon]);
 
   // Save pressed while it must wait, so the note beside it says why.
@@ -377,9 +379,26 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
    */
   const [moveAsk, setMoveAsk] = useState<{ moves: AllocationMoves; body: EditTransactionRequest } | null>(null);
   useEffect(() => { setMoveAsk(null); }, [f]);
+  // Unlock and save asked in the bar above the list (`onLocked`) is about the form as it was when Save was pressed: an edit to the
+  // form, or the row closing, takes the question away. Its yes reads the form as it is then (`saveRef`), never a copy.
+  const lockedAsked = useRef(false);
+  const goneRef = useRef(onLockedGone);
+  goneRef.current = onLockedGone;
+  useEffect(() => { if (lockedAsked.current) { lockedAsked.current = false; goneRef.current?.(); } }, [f]);
+  useEffect(() => () => { if (lockedAsked.current) goneRef.current?.(); }, []);
+  /** Asks Unlock and save in the bar above the list, in the server's words; its yes saves the form as it is when pressed. */
+  function askUnlock(words: string) {
+    if (!onLocked) return false;
+    lockedAsked.current = true;
+    onLocked(words, () => saveRef.current(true), () => amountRef.current?.focus());
+    return true;
+  }
+  const isLocked = (e: unknown) => e instanceof ApiError && e.code === RECONCILED_LOCKED;
   /** Save; `unlock`: Unlock and save's yes, the same change with `unlock: true` (owner, 8 December 2026). */
   async function save(unlock = false) {
     if (inert) { setWaited(true); return; }
+    // A fresh Save takes away an Unlock and save still asking, so its yes cannot be pressed while this Save is on its way.
+    if (!unlock && lockedAsked.current) { lockedAsked.current = false; goneRef.current?.(); }
     if (saving.current) return;
     if (!accountId) return setProblem({ text: 'Choose an account from the list.', field: 'account' });
     // Everything needs a category, except what the server lets stand without one: a starting balance, and a plain row
@@ -408,10 +427,7 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
       } catch (e) {
         saving.current = false;
         // A change to a field the reconcile locks: asked in the bar above the list, in the server's words (owner, 8 December 2026).
-        if (!unlock && onLocked && e instanceof ApiError && e.code === RECONCILED_LOCKED) {
-          onLocked(e.message, () => save(true), () => amountRef.current?.focus());
-          return;
-        }
+        if (!unlock && isLocked(e) && askUnlock(errorText(e))) return;
         return refused(errorText(e));
       }
       if (moves.months.length) {
@@ -431,13 +447,14 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
 
   /** Sends the edit, with the allocations when `move` is the person's Yes (SPEC 4.4). */
   /** Sends the edit with the person's answer (`moveAllocations`), and words its toast from what the answer says it applied. */
-  async function sendEdit(edited: EditTransactionRequest, move: boolean | undefined) {
+  async function sendEdit(edited: EditTransactionRequest & { unlock?: true }, move: boolean | undefined) {
     if (!transaction) return;
     saving.current = true;
     const approved = (t: TransactionBase) => t.approvedNow === true;
     const saved = await actions.run(() => actions.api.updateTransaction(transaction.id, { ...edited, ...(move !== undefined && { moveAllocations: move }) }),
       (t) => withWords(approved(t) ? 'Saved and approved' : 'Saved', ...appliedWords(t.allocationMoves, MOVE_ALLOCATIONS_TEXT.movedOne), ...ruleMadeWords(t.ruleMade)),
-      (text) => setProblem({ text }),
+      // The write itself refused as locked (a row reconciled since its preview): asked like the preview's refusal.
+      (text, e) => { if (edited.unlock || !isLocked(e) || !askUnlock(text)) setProblem({ text }); },
       actions.stepNamed((t) => (approved(t) ? UNDO_TEXT.changedAndApproved : UNDO_TEXT.changed)(actions.about(t))));
     saving.current = false;
     if (saved) onDone(saved);

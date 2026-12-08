@@ -109,4 +109,38 @@ public class ReconciledSaveTests
         Assert.False(read.TryGetProperty("reconciledCount", out _), "reconciledCount is still read.");
         Assert.False(read.TryGetProperty("reconciledIncomeCount", out _), "reconciledIncomeCount is still read.");
     }
+
+    [Fact]
+    public async Task Delete_on_a_reconciled_row_is_refused_in_the_questions_words_and_unlock_deletes_it_in_one_undo_step()
+    {
+        using var app = new UndoApp();
+        var (account, row, _) = await ReconciledAsync(app);
+
+        Assert.Equal(("reconciled_locked", "Invented Corner Shop is reconciled. Deleting it unlocks it, and the account will need reconciling again."),
+            await RefusalAsync(await app.Api.Delete($"/api/transactions/{row}")));
+        Assert.Equal(TransactionState.Reconciled, (await app.RowAsync(row))!.State);
+
+        var answer = await app.Api.Ok(app.Api.Delete($"/api/transactions/{row}?unlock=true"));
+
+        Assert.Null(await app.RowAsync(row));
+        Assert.Equal(100_000, (await app.Api.Account(account)).Cents("balanceCents"));
+        await app.Undo(UndoApp.StepOf(answer));
+        Assert.Equal(TransactionState.Reconciled, (await app.RowAsync(row))!.State);
+    }
+
+    [Fact]
+    public async Task Mark_not_cleared_on_a_reconciled_row_is_refused_in_the_questions_words_and_unlock_does_it_in_one_undo_step()
+    {
+        using var app = new UndoApp();
+        var (_, row, _) = await ReconciledAsync(app);
+
+        Assert.Equal(("reconciled_locked", "Invented Corner Shop is reconciled. Marking it not cleared unlocks it, and the account will need reconciling again."),
+            await RefusalAsync(await app.Api.Patch($"/api/transactions/{row}", new { state = "uncleared" })));
+
+        var answer = await app.Api.Ok(app.Api.Patch($"/api/transactions/{row}", new { unlock = true, state = "uncleared" }));
+
+        Assert.Equal(TransactionState.Uncleared, (await app.RowAsync(row))!.State);
+        await app.Undo(UndoApp.StepOf(answer));
+        Assert.Equal(TransactionState.Reconciled, (await app.RowAsync(row))!.State);
+    }
 }

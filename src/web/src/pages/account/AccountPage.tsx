@@ -22,7 +22,7 @@ import { categoryOptions } from './categoryOptions';
 import { ReconcilePanel, type ReconcileStep } from './ReconcilePanel';
 import { KeysLegend, TransactionRow } from './RegisterRows';
 import { RowMenu } from './RowMenu';
-import { DeleteBar, MoveAllocationsBar, SelectionBar, UnlockSaveBar } from './SelectionBar';
+import { DeleteBar, MoveAllocationsBar, SelectionBar, UnlockBar } from './SelectionBar';
 import { TrackingAccount } from './TrackingAccount';
 import { useRegisterActions } from './useRegisterActions';
 import { useRegisterView } from './useRegisterView';
@@ -136,7 +136,7 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
           ? <DeleteBar list={deleting.list} skipped={deleting.skipped} payeeOf={(t) => payeeText(t, accountName, accountGroup)}
             onYes={() => void list.confirmDelete()} onKeep={list.keepDelete} />
           : <>
-            {list.unlockAsk && <UnlockSaveBar words={list.unlockAsk.words} onYes={list.confirmUnlock} onKeep={list.keepUnlock} />}
+            {list.unlockAsk && <UnlockBar title={list.unlockAsk.title} yes={list.unlockAsk.yes} words={list.unlockAsk.words} onYes={list.confirmUnlock} onKeep={list.keepUnlock} />}
             {list.moveAsk && <MoveAllocationsBar moves={list.moveAsk.moves} onYes={() => list.answerMoves(true)} onNo={() => list.answerMoves(false)} onCancel={list.cancelMoves} />}
             {/* Kept, out of sight, while a question about its change of category asks, so its chosen category survives Keep. */}
             <SelectionBar picked={list.pickedRows} onClear={() => list.setPicked(new Set())} onDelete={list.askDelete} onSetCategory={list.setCategoryOf}
@@ -161,10 +161,10 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
               {rows.map((t) => editing === t.id ? (
                 <EntryRow key={t.id} accountId={account.id} accounts={accounts} groups={categoryGroups} options={options} actions={actions} transaction={t} showNote={view.showNote} inert={inert}
                   focusField={list.editField} startSplit={list.editSplit} onDone={() => { list.setEditing(null); list.setCur(t.id); }}
-                  onLocked={(words, send, onKeep) => list.askUnlockSave(t.id, words, send, onKeep)} />
+                  onLocked={(words, send, onKeep) => list.askUnlockSave(t.id, words, send, onKeep)} onLockedGone={() => list.dropUnlockSave(t.id)} />
               ) : (
                   <TransactionRow key={t.id} inert={inert} t={t} current={cur === t.id} picked={picked.has(t.id)} accountName={accountName} accountGroup={accountGroup} categories={categories} nameOf={nameOf}
-                    onRow={() => list.select(t.id)} onRowClick={(field) => list.rowClick(t, field)} onPick={(shift) => list.pick(t.id, shift)} onTick={() => actions.toggle(t)}
+                    onRow={() => list.select(t.id)} onRowClick={(field) => list.rowClick(t, field)} onPick={(shift) => list.pick(t.id, shift)} onTick={() => list.tick(t)}
                     onCategory={(value, label) => list.pickCategory(t, value, label)} onEdit={() => list.edit(t)} onMenu={(e) => list.rowMenu(t, e)} onMatch={(e) => list.matchMenu(t, e)} />
               ))}
             </tbody>

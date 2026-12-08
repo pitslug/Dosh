@@ -146,7 +146,8 @@ export interface BudgetApi {
   listAllTransactions(query: AllAccountsQuery): Promise<AllAccountsList>;
   createTransaction(body: CreateTransactionRequest): Promise<Transaction>;
   updateTransaction(id: Id, body: UpdateTransactionRequest): Promise<Transaction>;
-  deleteTransaction(id: Id): Promise<DeleteResult>;
+  /** `unlock`: Unlock and delete on a reconciled row (owner, 8 December 2026): the unlock and the delete are one write. */
+  deleteTransaction(id: Id, unlock?: boolean): Promise<DeleteResult>;
   bulkTransactions(body: BulkRequest): Promise<BulkResult>;
   /**
    * Merge (SPEC 4.19): the typed row becomes the match of the bank row, which goes; answers the typed row with its undo step.

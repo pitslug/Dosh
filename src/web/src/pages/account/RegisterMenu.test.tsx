@@ -116,11 +116,13 @@ describe('the row menu', () => {
     expect((writes[0]?.args[0] as { ids: string[] }).ids).toHaveLength(2);
   });
 
-  it('on a reconciled row offers Edit, which opens the edit row at once, and no state change or Delete', async () => {
+  it('on a reconciled row offers Edit, which opens the edit row at once, and Mark not cleared and Delete, which ask to unlock first', async () => {
     open();
     fireEvent.contextMenu((await rowOf(/^Select Harvest Lane Grocer, −\$184\.20/)).cells[2] as HTMLElement);
-    expect(items()).toEqual(['Edit', 'Split (off)', 'Mark not cleared (off)', 'Duplicate', 'Delete (off)']);
+    expect(items()).toEqual(['Edit', 'Split (off)', 'Mark not cleared', 'Duplicate', 'Delete']);
     fireEvent.click(within(menu()).getByRole('menuitem', { name: /Delete/ }));
+    expect(await screen.findByRole('alertdialog', { name: 'Unlock and delete?' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(writes).toHaveLength(0);
     fireEvent.contextMenu((await rowOf(/^Select Harvest Lane Grocer, −\$184\.20/)).cells[2] as HTMLElement);
     key('e');

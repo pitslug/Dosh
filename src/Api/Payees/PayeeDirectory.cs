@@ -111,7 +111,7 @@ public sealed class PayeeDirectory(AppDbContext db)
             .OrderBy(p => rank[p.Id])
             .ThenBy(p => Payee.Normalise(p.Name), StringComparer.Ordinal)
             .ThenBy(p => p.Id)
-            .Select(p => new PayeeView(p.Id, p.Name, p.CategoryChoice, used.GetValueOrDefault(p.Id) ?? []))
+            .Select(p => new PayeeView(p.Id, p.Name, CategoryChoices.Effective(p.CategoryChoice), used.GetValueOrDefault(p.Id) ?? []))
             .ToList();
     }
 
@@ -136,19 +136,21 @@ public sealed class PayeeDirectory(AppDbContext db)
             .GroupBy(t => new { PayeeId = t.PayeeId!.Value, t.CategoryId })
             .Select(g => new { g.Key.PayeeId, g.Key.CategoryId, Count = g.Count(), Last = g.Max(t => t.Date) })
             .ToListAsync(ct);
-        var lastUsed = payees.Where(p => p.CategoryChoice == CategoryChoice.LastUsed).Select(p => p.Id).ToHashSet();
+        var lastUsed = payees.Where(p => CategoryChoices.Effective(p.CategoryChoice) == CategoryChoice.LastUsed).Select(p => p.Id).ToHashSet();
 
         // A last used payee with two categories last used on one day: the row made last that day decides (then the row's id),
         // read for those payees and days only.
         var tied = rows.Where(r => lastUsed.Contains(r.PayeeId)).GroupBy(r => (r.PayeeId, r.Last)).Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet();
         var latestRow = new Dictionary<(Guid, Guid?), (DateTimeOffset CreatedAt, Guid Id)>();
+        // Each category is judged by its rows on its own last day only (a payee may have several tied days).
+        var lastDay = rows.ToDictionary(r => (r.PayeeId, r.CategoryId), r => r.Last);
         if (tied.Count > 0)
         {
             var tiedPayees = tied.Select(k => k.PayeeId).Distinct().ToList();
             var tiedDays = tied.Select(k => k.Last).Distinct().ToList();
             var candidates = await used.Where(t => tiedPayees.Contains(t.PayeeId!.Value) && tiedDays.Contains(t.Date))
                 .Select(t => new { PayeeId = t.PayeeId!.Value, t.CategoryId, t.Date, t.CreatedAt, t.Id }).ToListAsync(ct);
-            foreach (var c in candidates.Where(c => tied.Contains((c.PayeeId, c.Date))))
+            foreach (var c in candidates.Where(c => tied.Contains((c.PayeeId, c.Date)) && lastDay.GetValueOrDefault((c.PayeeId, c.CategoryId)) == c.Date))
             {
                 var key = (c.PayeeId, c.CategoryId);
                 // DateTimeOffset is compared in memory (sqlite cannot sort it in SQL).

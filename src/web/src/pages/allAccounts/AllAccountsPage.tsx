@@ -20,7 +20,7 @@ import { ColumnGrip } from '../account/ColumnGrip';
 import { EntryRow } from '../account/EntryRow';
 import { KeysLegend, TransactionRow } from '../account/RegisterRows';
 import { RowMenu } from '../account/RowMenu';
-import { ChangeMatchingBar, DeleteBar, HELD_MANY, ManySelectionBar, MoveAllocationsBar, UnlockSaveBar } from '../account/SelectionBar';
+import { ChangeMatchingBar, DeleteBar, HELD_MANY, ManySelectionBar, MoveAllocationsBar, UnlockBar } from '../account/SelectionBar';
 import { useColumnWidths } from '../account/useColumnWidths';
 import { matchingBody, UNALLOCATED_OPTION, useRegisterActions } from '../account/useRegisterActions';
 import { KEPT, useRegisterList } from '../account/useRegisterList';
@@ -251,7 +251,7 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
           : confirming
             ? <ChangeMatchingBar count={confirming.count} label={confirming.label} income={confirming.categoryId === UNALLOCATED_OPTION} onYes={() => void changeMatching()} onKeep={() => setConfirming(null)} />
             : <>
-              {reg.unlockAsk && <UnlockSaveBar words={reg.unlockAsk.words} onYes={reg.confirmUnlock} onKeep={reg.keepUnlock} />}
+              {reg.unlockAsk && <UnlockBar title={reg.unlockAsk.title} yes={reg.unlockAsk.yes} words={reg.unlockAsk.words} onYes={reg.confirmUnlock} onKeep={reg.keepUnlock} />}
               {reg.moveAsk && <MoveAllocationsBar moves={reg.moveAsk.moves} onYes={() => reg.answerMoves(true)} onNo={() => reg.answerMoves(false)} onCancel={reg.cancelMoves} />}
               {/* Kept, out of sight, while a question about its change of category asks, so its chosen category survives Keep. */}
               <ManySelectionBar ref={bulkRef} picked={reg.pickedRows} onClear={() => reg.setPicked(new Set())} onDelete={reg.askDelete} onSetCategory={reg.setCategoryOf}
@@ -276,10 +276,10 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
               {rows.map((t) => editing === t.id ? (
                 <EntryRow key={t.id} layout="all" inert={inert} inertNote={fallback ? WAITING_NOTE : undefined} accountId={t.accountId} accounts={accounts} groups={categoryGroups} options={options} actions={actions} transaction={t}
                   focusField={reg.editField} startSplit={reg.editSplit} onDone={() => { reg.setEditing(null); reg.setCur(t.id); }}
-                  onLocked={(words, send, onKeep) => reg.askUnlockSave(t.id, words, send, onKeep)} />
+                  onLocked={(words, send, onKeep) => reg.askUnlockSave(t.id, words, send, onKeep)} onLockedGone={() => reg.dropUnlockSave(t.id)} />
               ) : (
                   <TransactionRow key={t.id} layout="all" inert={inert} t={t} current={cur === t.id} picked={picked.has(t.id)} accountName={accountName} accountGroup={accountGroup} categories={categories} nameOf={nameOf}
-                    onRow={() => reg.select(t.id)} onRowClick={(field) => reg.rowClick(t, field)} onPick={(shift) => reg.pick(t.id, shift)} onTick={() => actions.toggle(t)}
+                    onRow={() => reg.select(t.id)} onRowClick={(field) => reg.rowClick(t, field)} onPick={(shift) => reg.pick(t.id, shift)} onTick={() => reg.tick(t)}
                     onCategory={(value, label) => reg.pickCategory(t, value, label)} onEdit={() => reg.edit(t)} onMenu={(e) => reg.rowMenu(t, e)} onMatch={(e) => reg.matchMenu(t, e)} />
               ))}
               {more && (

@@ -70,8 +70,9 @@ public sealed class PayeeCategory
         }
         // A stable sort: for most used the count first; then what the pending write uses (the latest); then the stored order.
         var ordered = list.Select((u, i) => (u, i));
-        var sorted = choice == CategoryChoice.MostUsed ? ordered.OrderByDescending(x => x.u.Count).ThenBy(x => pending.Contains(x.u.CategoryId) ? 0 : 1)
-            : ordered.OrderBy(x => pending.Contains(x.u.CategoryId) ? 0 : 1);
+        // An unknown stored choice is most used (CategoryChoices.Effective).
+        var sorted = CategoryChoices.Effective(choice) == CategoryChoice.LastUsed ? ordered.OrderBy(x => pending.Contains(x.u.CategoryId) ? 0 : 1)
+            : ordered.OrderByDescending(x => x.u.Count).ThenBy(x => pending.Contains(x.u.CategoryId) ? 0 : 1);
         return sorted.ThenBy(x => x.i).Select(x => x.u).ToList();
     }
 

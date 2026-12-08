@@ -64,8 +64,19 @@ public static class ReconciledLock
     /// </summary>
     public static void RequireForEdit(ReconciledFields before, ReconciledFields after, string? payeeName)
     {
-        if (!before.SameAs(after)) throw ApiProblem.Conflict(SaveWords(payeeName, ChangedFields(before, after)), Code);
+        if (before.SameAs(after)) return;
+        var fields = ChangedFields(before, after);
+        // Mark not cleared on a reconciled row (owner, 8 December 2026) asks in its own words.
+        throw ApiProblem.Conflict(fields is ["cleared state"] && after.State == TransactionState.Uncleared ? UnclearWords(payeeName) : SaveWords(payeeName, fields), Code);
     }
+
+    private static string Who(string? payeeName) => string.IsNullOrWhiteSpace(payeeName) ? "This transaction" : payeeName;
+
+    /// <summary>"{payee} is reconciled. Deleting it unlocks it, and the account will need reconciling again." The web fixtures copy these words.</summary>
+    public static string DeleteWords(string? payeeName) => $"{Who(payeeName)} is reconciled. Deleting it unlocks it, and the account will need reconciling again.";
+
+    /// <summary>"{payee} is reconciled. Marking it not cleared unlocks it, and the account will need reconciling again." The web fixtures copy these words.</summary>
+    public static string UnclearWords(string? payeeName) => $"{Who(payeeName)} is reconciled. Marking it not cleared unlocks it, and the account will need reconciling again.";
 
     /// <summary>The locked fields that differ, in words, in the order the question names them.</summary>
     public static IReadOnlyList<string> ChangedFields(ReconciledFields before, ReconciledFields after)
@@ -91,7 +102,7 @@ public static class ReconciledLock
     /// </summary>
     public static string SaveWords(string? payeeName, IReadOnlyList<string> fields)
     {
-        var who = string.IsNullOrWhiteSpace(payeeName) ? "This transaction" : payeeName;
+        var who = Who(payeeName);
         var list = fields.Count <= 1 ? string.Join("", fields) : $"{string.Join(", ", fields.Take(fields.Count - 1))} and {fields[^1]}";
         return $"{who} is reconciled. Saving changes its {list}, so it will be unlocked and go back to cleared, and the account will need reconciling again.";
     }

@@ -16,6 +16,7 @@ import { bulkCategorySkip, orderRegister, takesBulkIncome } from '../../register
 import { plainRowTakesNoCategory } from '../../register/entry';
 import { addDays, countWeekday, monthTitle, parseIso, shortDate, startOfWeek, toIso } from '../../dates';
 import { formatMoney } from '../../money';
+import { RECONCILED_TEXT } from '../../labels';
 import {
   emptySeed, FIXTURE_FUNDED_WEEKS, FIXTURE_MONTH, FIXTURE_TODAY, FIXTURE_WEEKS_IN_MONTH, householdSeed, trialSeed,
   type BudgetSeed, type SeedAccount, type SeedCategory, type SeedGroup, type SeedLeaf, type SeedLoan, type SeedTransaction,
@@ -2766,7 +2767,9 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         if (t.state === 'reconciled' && !('unlock' in body)) {
           // As ReconciledLock.RequireForEdit: a reconciled row takes a change to its category, income or its lines' categories only.
           const changed = lockedFieldsChanged(t, body);
-          if (changed.length) throw new ApiError(409, reconciledSaveWords(t.payeeName, changed), null, 'reconciled_locked');
+          // Mark not cleared alone asks in its own words (ReconciledLock.UnclearWords).
+          if (changed.length) throw new ApiError(409, changed.length === 1 && changed[0] === 'cleared state' && ('state' in body ? body.state === 'uncleared' : !(body as { cleared?: boolean }).cleared)
+            ? RECONCILED_TEXT.unclear(t.payeeName) : reconciledSaveWords(t.payeeName, changed), null, 'reconciled_locked');
         }
         if (unlocks) { t.state = 'cleared'; if (fields.length) unlockedForEdit = t; }
         if ('unlock' in body && !fields.length) {
@@ -3362,9 +3365,11 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         return { ...result, undoStepId };
       }),
       updateTransaction: (id, body) => requireSignIn(() => withStayed(Object.entries(body).every(([k, v]) => v === undefined || k === 'state' || k === 'cleared'), () => updateNow(id, body))),
-      deleteTransaction: (id) => requireSignIn(() => {
+      deleteTransaction: (id, unlock) => requireSignIn(() => {
         const t = findTx(id);
-        if (t.state === 'reconciled') throw new ApiError(409, 'This transaction is reconciled. Unlock it before deleting it.');
+        // As TransactionWriter.DeleteAsync: a reconciled row is refused in the question's words unless the unlock comes with it
+        // (Unlock and delete, owner 8 December 2026), one write whose undo puts it back reconciled.
+        if (t.state === 'reconciled' && !unlock) throw new ApiError(409, RECONCILED_TEXT.delete(t.payeeName), null, 'reconciled_locked');
         // As TransactionWriter.DeleteAsync: a whole transfer's other leg goes with it; a lone leg has none.
         const pair = t.transferAccountId ? otherLeg(t) : undefined;
         if (pair?.state === 'reconciled') throw new ApiError(409, 'The other side of this transfer is reconciled. Unlock it before changing the transfer.');

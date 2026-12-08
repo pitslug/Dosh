@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type RefObject } from 'react';
 import { errorText } from '../../api';
 import type { AllocationMoves, TransactionBase } from '../../api/types';
-import { UNDO_TEXT } from '../../labels';
+import { RECONCILED_TEXT, UNDO_TEXT } from '../../labels';
 import { rangeBetween, type EntryFocus } from '../../register/logic';
 import type { UndoPage } from '../../register/undo';
 import { useUndoControls } from '../../shell/useUndoControls';
@@ -50,11 +50,12 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
   // The edit row opens already turned into a split (the row menu's Split).
   const [editSplit, setEditSplit] = useState(false);
   /**
-   * "Unlock and save?" in the bar above the list (owner, 8 December 2026; SPEC 4.4): Save on a reconciled row that changes a field
-   * the reconcile locks was refused with `reconciled_locked`. `words` are the server's; `send` saves the same change with
-   * `unlock: true`; `ids` the row it names (it closes when that row leaves the list).
+   * A question about unlocking a reconciled row, in the bar above the list (owner, 8 December 2026; SPEC 4.4): "Unlock and save?"
+   * (the edit row's Save was refused with `reconciled_locked`; `edit`), "Unlock and delete?" or "Unlock and mark not cleared?".
+   * `words` are the server's; `send` does the action with the unlock, reading what is current when pressed (the edit row's form
+   * through its ref, never a copy taken when it asked); `ids` the row it names (it closes when that row leaves the list).
    */
-  const [unlockAsk, setUnlockAsk] = useState<{ ids: string[]; words: string; send: () => Promise<unknown>; onKeep: () => void } | null>(null);
+  const [unlockAsk, setUnlockAsk] = useState<{ ids: string[]; title: string; yes: string; words: string; send: () => Promise<unknown>; onKeep?: () => void; edit?: boolean } | null>(null);
   /**
    * "Move the allocations too?" (owner, 5 December 2026; SPEC 4.4), asked in the bar above the list after any reconciled question
    * when the server's preview of the change moves something: `moves` is that preview, `send` the change with or without the moves,
@@ -192,15 +193,32 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
    * which stays open with what was typed.
    */
   function askUnlockSave(id: string, words: string, send: () => Promise<unknown>, onKeep: () => void) {
-    if (inertRef.current || askingNow()) return;
-    setUnlockAsk({ ids: [id], words, send, onKeep });
+    if (inertRef.current) return;
+    // A fresh Save replaces whatever the bar was asking: its own earlier question, the allocations question or Delete's.
+    closeMoves(false);
+    setDeleting(null);
+    setUnlockAsk({ ids: [id], title: RECONCILED_TEXT.saveTitle, yes: RECONCILED_TEXT.saveYes, words, send, onKeep, edit: true });
+  }
+  /** The edit row's form changed, or the row closed: its Unlock and save is no longer about what it shows, so it goes. */
+  function dropUnlockSave(id: string) {
+    setUnlockAsk((ask) => (ask?.edit && ask.ids[0] === id ? null : ask));
+  }
+  /** The tick on a row: a reconciled one asks "Unlock and mark not cleared?" first (owner, 8 December 2026). */
+  function tick(t: T) {
+    if (inertRef.current) return;
+    if (t.state !== 'reconciled') return actions.toggle(t);
+    if (askingNow()) return;
+    select(t.id);
+    setUnlockAsk({ ids: [t.id], title: RECONCILED_TEXT.unclearTitle, yes: RECONCILED_TEXT.unclearYes, words: RECONCILED_TEXT.unclear(t.payeeName),
+      send: () => actions.unlockAndUnclear(t) });
   }
   /** Closes Unlock and save unanswered (Cancel, or its row gone): nothing is sent and the edit row stays open. */
   function closeUnlock(handBack: boolean) {
     const ask = unlockAsk;
     if (!ask) return;
     setUnlockAsk(null);
-    if (handBack) ask.onKeep();
+    if (handBack && ask.onKeep) ask.onKeep();
+    else if (handBack) setBackToRow((n) => n + 1);
   }
   function keepUnlock() { closeUnlock(true); }
   function confirmUnlock() {
@@ -240,7 +258,14 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
   function askDelete(list: T[]) {
     if (inertRef.current) return;
     const open = list.filter((t) => t.state !== 'reconciled');
-    if (!open.length) return actions.toast('Reconciled. Unlock it first to delete it.');
+    const only = list.length === 1 ? list[0] : undefined;
+    // One reconciled row asks to unlock and delete it (owner, 8 December 2026); several are left to be unlocked one at a time.
+    if (!open.length && only) {
+      setUnlockAsk({ ids: [only.id], title: RECONCILED_TEXT.deleteTitle, yes: RECONCILED_TEXT.deleteYes, words: RECONCILED_TEXT.delete(only.payeeName),
+        send: () => removeRows([only], true) });
+      return;
+    }
+    if (!open.length) return actions.toast(RECONCILED_TEXT.severalLocked);
     setDeleting({ list: open, skipped: list.length - open.length });
   }
   // When the Delete bar closes, the focus goes back to the current row's tick box, where Space ticks the row (as it does
@@ -262,6 +287,10 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
     if (!deleting || inertRef.current) return;
     const { list } = deleting;
     setDeleting(null);
+    await removeRows(list, false);
+  }
+  /** Deletes `list` (one row with `unlock`: Unlock and delete), moving the current row on to the next one still listed. */
+  async function removeRows(list: T[], unlock: boolean) {
     setBackToRow((n) => n + 1);
     // The current row moves to the next row still listed.
     const gone = new Set(list.map((t) => t.id));
@@ -269,7 +298,8 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
     const next = order.slice(Math.max(0, at)).find((id) => !gone.has(id)) ?? order.slice(0, Math.max(0, at)).reverse().find((id) => !gone.has(id)) ?? null;
     const one = list.length === 1 ? list[0] : undefined;
     const done = one
-      ? await actions.run(() => actions.api.deleteTransaction(one.id), () => 'Deleted', undefined, actions.stepNamed(() => UNDO_TEXT.deleted(actions.about(one))))
+      ? await actions.run(() => (unlock ? actions.api.deleteTransaction(one.id, true) : actions.api.deleteTransaction(one.id)), () => (unlock ? 'Unlocked and deleted' : 'Deleted'), undefined,
+        actions.stepNamed(() => UNDO_TEXT.deleted(actions.about(one))))
       : await actions.bulk(list.map((t) => t.id), 'delete', undefined, list);
     if (!done) return;
     setPicked((prev) => new Set([...prev].filter((id) => !gone.has(id))));
@@ -280,7 +310,7 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
   function toggleRows(list: T[]) {
     if (inertRef.current) return;
     const one = list.length === 1 ? list[0] : undefined;
-    if (one) return actions.toggle(one);
+    if (one) return tick(one);
     if (!list.length) return;
     const toClear = list.some((t) => t.state === 'uncleared');
     void actions.bulk(list.map((t) => t.id), toClear ? 'clear' : 'unclear');
@@ -324,7 +354,7 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
     else if (go === 'split') edit(one, null, true);
     else if (go === 'approve') actions.approve(list);
     else if (go === 'clear' || go === 'unclear') {
-      if (list.length === 1) actions.toggle(one);
+      if (list.length === 1) tick(one);
       else void actions.bulk(list.map((t) => t.id), go);
     } else if (go === 'duplicate') duplicate(one);
     else if (go === 'merge') void actions.merge(list);
@@ -345,6 +375,8 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
     const shown = new Set(rowIds.split(' '));
     if (editing && !shown.has(editing)) setEditing(null);
   }, [rowIds, inert, editing]);
+  // Unlock and save is about the row being edited: another row opened, or none, takes it away.
+  useEffect(() => { setUnlockAsk((ask) => (ask?.edit && ask.ids[0] !== editing ? null : ask)); }, [editing]);
   // A question in the bar above the list is about rows on screen: it closes unanswered when one of them leaves the list or
   // the rows become borrowed (a new read loading), so Yes never reaches rows the person no longer sees (review, 4 December 2026).
   const closeUnlockRef = useRef(closeUnlock);
@@ -472,7 +504,7 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
 
   return {
     adding, setAdding, editing, setEditing, editField, editSplit, cur, setCur, select, picked, setPicked, pickedRows, allPicked,
-    unlockAsk, askUnlockSave, keepUnlock, confirmUnlock, pickCategory, setCategoryOf, dropQuestions,
+    unlockAsk, askUnlockSave, dropUnlockSave, tick, keepUnlock, confirmUnlock, pickCategory, setCategoryOf, dropQuestions,
     moveAsk, askMoves, answerMoves, cancelMoves,
     pick, pickAll, clearPicks, edit, rowClick, targetsFor, askDelete, keepDelete, confirmDelete, deleting, toggleRows, duplicate, template, setTemplate,
     startAdding, menu, openMenu, rowMenu, matchMenu, menuAction, closeMenu, undo,

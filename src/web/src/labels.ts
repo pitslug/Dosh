@@ -81,6 +81,24 @@ export const attentionText = (count: number): string => `${count} transaction${c
 /** The same dot on a collapsed group heading, which says no number: the client adds up no counts. */
 export const GROUP_ATTENTION_TEXT = 'Holds transactions to approve or categorise';
 
+/**
+ * The questions a reconciled row's Delete and Mark not cleared ask in the bar above the list (owner, 8 December 2026; SPEC 4.4):
+ * the server's own words (`ReconciledLock.DeleteWords`, `UnclearWords`), pinned by `reconciledWords.test.ts`. `who` is the
+ * row's payee, or none.
+ */
+export const RECONCILED_TEXT = {
+  deleteTitle: 'Unlock and delete?',
+  deleteYes: 'Unlock and delete',
+  unclearTitle: 'Unlock and mark not cleared?',
+  unclearYes: 'Unlock and mark not cleared',
+  saveTitle: 'Unlock and save?',
+  saveYes: 'Unlock and save',
+  delete: (who: string | null | undefined) => `${who || 'This transaction'} is reconciled. Deleting it unlocks it, and the account will need reconciling again.`,
+  unclear: (who: string | null | undefined) => `${who || 'This transaction'} is reconciled. Marking it not cleared unlocks it, and the account will need reconciling again.`,
+  /** A row menu choice that cannot unlock several rows at once. */
+  severalLocked: 'Reconciled. Unlock them one at a time.',
+} as const;
+
 export const STATE_TEXT = {
   uncleared: 'Entered, not at the bank yet',
   cleared: 'Cleared by the bank',
@@ -146,7 +164,6 @@ export const UNDO_TEXT = {
   approved: (about: string) => `approved ${about}`,
   markedCleared: (about: string) => `marked ${about} cleared`,
   markedNotCleared: (about: string) => `marked ${about} not cleared`,
-  unlocked: (about: string) => `unlocked ${about}`,
   /** Merge and Unmatch (SPEC 4.19), named after the typed row. */
   merged: (about: string) => `merged ${about} with the bank's`,
   unmatched: (about: string) => `unmatched ${about}`,

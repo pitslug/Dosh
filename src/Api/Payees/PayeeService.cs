@@ -356,6 +356,6 @@ public sealed class PayeeService(AppDbContext db, TransactionWriter writer)
             .ThenBy(n => n.Id)
             .Select(n => new PayeeOtherName(n.Id, n.Name))
             .ToList();
-        return new PayeeDetail(payee.Id, payee.Name, payee.CategoryChoice, count, unused, others, ruleViews);
+        return new PayeeDetail(payee.Id, payee.Name, CategoryChoices.Effective(payee.CategoryChoice), count, unused, others, ruleViews);
     }
 }

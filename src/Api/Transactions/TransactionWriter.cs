@@ -428,10 +428,16 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         if (changed) db.Entry(row).Property(r => r.Revision).IsModified = true;
     }
 
-    public async Task DeleteAsync(Guid id)
+    /// <summary>
+    /// Deletes a row and its other leg. A reconciled row is refused with <see cref="ReconciledLock.Code"/> and the question's words
+    /// (<see cref="ReconciledLock.DeleteWords"/>) unless <paramref name="unlock"/> (Unlock and delete, owner 8 December 2026): the
+    /// unlock and the delete are one write and one undo step, whose undo puts the row back reconciled.
+    /// </summary>
+    public async Task DeleteAsync(Guid id, bool unlock = false)
     {
         var row = await FindTopLevelAsync(id);
-        TransactionRules.RequireNotReconciled(row);
+        if (row.State == TransactionState.Reconciled && !unlock)
+            throw ApiProblem.Conflict(ReconciledLock.DeleteWords(row.PayeeId is Guid payeeId ? (await db.Set<Payee>().FindAsync(payeeId))?.Name : null), ReconciledLock.Code);
         // A lone leg has no other leg: a row sharing its pair id that does not mirror it is a lone leg of its own, kept.
         var (pair, _) = await HandLegsAsync(row);
         if (pair is not null) TransactionRules.RequireNotReconciled(pair, TransactionRules.OtherLegReconciled);

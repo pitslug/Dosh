@@ -556,4 +556,60 @@ public class PayeeCategoryTests
         var added = Assert.Single(up.OfType<Microsoft.EntityFrameworkCore.Migrations.Operations.AddColumnOperation>(), a => a.Table == "Payees");
         Assert.Equal(("CategoryChoice", (object?)"MostUsed"), (added.Name, added.DefaultValue));
     }
+
+    [Fact]
+    public async Task Last_used_judges_each_category_by_its_own_last_day_when_a_payee_has_two_tied_days()
+    {
+        await using var app = BankFeedApp.Start();
+        var f = await StartAsync(app);
+        var a = await f.Api.NewCategory(BudgetKit.Name("Alpha"));
+        var b = await f.Api.NewCategory(BudgetKit.Name("Bravo"));
+        var c = await f.Api.NewCategory(BudgetKit.Name("Charlie"));
+        var d = await f.Api.NewCategory(BudgetKit.Name("Delta"));
+        var grocer = await HistoryPayeeAsync(app, f.Account, "Invented Grocer", []);
+        var made = Budgeting.Api.Data.Timestamps.ToMicroseconds(DateTimeOffset.UtcNow);
+        await app.DbIn(async db =>
+        {
+            void Row(Guid category, int day, double seconds) => db.Add(new Transaction
+            {
+                AccountId = f.Account, Date = new DateOnly(2026, 10, day), AmountCents = -700, PayeeId = grocer, CategoryId = category,
+                Memo = "", State = TransactionState.Cleared, CreatedAt = made.AddSeconds(seconds),
+            });
+            // 20 October: Alpha and Bravo both last used, Bravo made later, so Bravo is the last used.
+            Row(a, 20, 1);
+            Row(b, 20, 2);
+            // 10 October, another tied day (Charlie and Delta), where an older Alpha row was made latest of all: it must not count.
+            Row(c, 10, 3);
+            Row(d, 10, 4);
+            Row(a, 10, 99);
+            await db.SaveChangesAsync();
+        });
+        await f.Api.Ok(f.Api.Patch($"/api/payees/{grocer}", new { categoryChoice = "lastUsed" }));
+
+        await PullAsync(f, Fed("tx-1", "Invented Grocer"));
+
+        Assert.Equal(b, (await FedRowAsync(f, "tx-1")).CategoryId);
+    }
+
+    [Fact]
+    public async Task An_unknown_stored_choice_reads_as_most_used_everywhere()
+    {
+        await using var app = BankFeedApp.Start();
+        var f = await StartAsync(app);
+        var groceries = await f.Api.NewCategory(BudgetKit.Name("Groceries"));
+        var household = await f.Api.NewCategory(BudgetKit.Name("Household"));
+        var target = await HistoryPayeeAsync(app, f.Account, "Invented Target", [groceries, groceries]);
+        await app.DbIn(db => db.Database.ExecuteSqlRawAsync("UPDATE \"Payees\" SET \"CategoryChoice\" = {0} WHERE \"Id\" = {1}", "Sometimes", target));
+        await PullAsync(f, Fed("tx-1", "INVENTED TARGET 0042"), Fed("tx-2", "INVENTED TARGET 0042", amount: "-3.00"));
+        var edited = await FedRowAsync(f, "tx-1");
+
+        // The edit gives Household: last used would give the moved row Household, most used keeps Groceries (two uses to one).
+        await f.Api.Ok(f.Api.Patch($"/api/transactions/{edited.Id}", new { payeeName = "Invented Target", categoryId = household }));
+
+        Assert.Equal(groceries, (await FedRowAsync(f, "tx-2")).CategoryId);
+        var listed = (await f.Api.Get("/api/payees/all")).EnumerateArray().Single(p => p.Id() == target);
+        Assert.Equal("mostUsed", listed.Str("categoryChoice"));
+        var found = (await f.Api.Get("/api/payees?query=Invented%20Target")).EnumerateArray().Single();
+        Assert.Equal("mostUsed", found.Str("categoryChoice"));
+    }
 }

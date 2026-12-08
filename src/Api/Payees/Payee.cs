@@ -47,6 +47,13 @@ public sealed class Payee : IBudgetOwned
 /// <summary>How a payee's category is read from its history (docs/SPEC.md 4.12): most used (the default) or last used.</summary>
 public enum CategoryChoice { MostUsed, LastUsed }
 
+/// <summary>The one default for a stored choice the app cannot read (<c>StoredWordConverter</c>'s unknown value): most used.</summary>
+public static class CategoryChoices
+{
+    /// <summary>Last used only when stored as last used; anything else, an unknown value included, is most used.</summary>
+    public static CategoryChoice Effective(CategoryChoice stored) => stored == CategoryChoice.LastUsed ? CategoryChoice.LastUsed : CategoryChoice.MostUsed;
+}
+
 /// <summary>
 /// One name a payee answers to: its own (the one whose <see cref="NormalisedName"/> is that of <see cref="Payee.Name"/>)
 /// or an other name. Unique within a budget, ignoring case and surrounding or repeated spaces.

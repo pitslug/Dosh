@@ -40,9 +40,9 @@ public sealed class TransactionsFeature : IFeature
             return await queries.GetAsync(id) with { UndoStepId = journal.LastStepId, ApprovedNow = approvedNow, AllocationsStayed = writer.AllocationsStayed, AllocationMoves = writer.AllocationMoves, RuleMade = writer.RuleMade };
         });
 
-        group.MapDelete("/transactions/{id:guid}", async (Guid id, TransactionWriter writer, UndoJournal journal) =>
+        group.MapDelete("/transactions/{id:guid}", async (Guid id, bool? unlock, TransactionWriter writer, UndoJournal journal) =>
         {
-            await writer.DeleteAsync(id);
+            await writer.DeleteAsync(id, unlock == true);
             return new UndoStepAnswer(journal.LastStepId);
         });
 
