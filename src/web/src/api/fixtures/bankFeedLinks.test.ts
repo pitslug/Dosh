@@ -25,6 +25,9 @@ const BUSY = 'This bank feed is already being updated.';
 const NO_LINK = 'That account has no bank feed.';
 const APP_MISSING = 'Send both the client ID and the App ID. To clear them, send both empty.';
 const KIND_CHANGE = 'This account has a bank feed. Stop the feed before changing its kind.';
+const START_LATER = 'The start date can only move earlier.';
+const START_HISTORY = 'This account has transactions from before its bank feed started, so the start date cannot move earlier.';
+const START_LOCKED = 'The starting balance is reconciled, so the start date cannot move earlier. Unlock it first.';
 const APP_SHAPE = "The client ID starts with app- and the App ID is the plain ID openfeed showed beside it. Copy both from openfeed's developer portal.";
 
 /** The server's bank feed files, read from disk (Node's types are not in the client's build, hence the casts). */
@@ -53,12 +56,13 @@ describe('fixture bank feed links', () => {
     const source = await serverSource();
     for (const words of [WORKING, AWAITING, RECONNECT, SHARING_STOPPED, CREDITS_OUT, NO_LONGER_SHARED, NO_CONNECTION, KIND, CLOSED,
       ACCOUNT_LINKED, BANK_LINKED, NO_BALANCE_NEW, NO_BALANCE, START_INVALID, UNAVAILABLE, ADMIN_ONLY, NOT_SET_UP, RETURN_INVALID, BUSY,
-      NO_LINK, APP_MISSING, APP_SHAPE, KIND_CHANGE]) {
+      NO_LINK, APP_MISSING, APP_SHAPE, KIND_CHANGE, START_LATER, START_HISTORY, START_LOCKED]) {
       expect(source, words).toContain(`"${words}"`);
     }
     expect(source).toContain('$"Not updating since {');
     for (const code of ['bank_feed_account_kind', 'bank_feed_already_linked', 'bank_feed_no_balance', 'bank_feed_start_invalid',
-      'bank_feed_account_unavailable', 'bank_feed_not_set_up', 'bank_feed_return_invalid', 'bank_feed_busy', 'bank_feed_app_invalid']) {
+      'bank_feed_account_unavailable', 'bank_feed_not_set_up', 'bank_feed_return_invalid', 'bank_feed_busy', 'bank_feed_app_invalid',
+      'bank_feed_start_later', 'bank_feed_start_has_history', 'bank_feed_start_locked']) {
       expect(source, code).toContain(`"${code}"`);
     }
   });
@@ -218,6 +222,28 @@ describe('fixture bank feed links', () => {
     expect((await b.getRegister('everyday', { includeReconciled: true })).transactions.length).toBe(before);
     await expect(b.unlinkBank('everyday')).rejects.toMatchObject(problem(404, null, NO_LINK));
     await expect(b.syncBank('everyday')).rejects.toMatchObject(problem(404, null, NO_LINK));
+  });
+
+  it('moves a link’s start date earlier, re-dating its starting balance, and refuses as the server does', async () => {
+    const b = home();
+    const made = await b.createAccount({ name: 'Moved', group: 'cash', openingCents: 0, asAt: '2026-12-01' });
+    const saver = must((await b.listBankAccounts()).find((c) => c.name === 'Bills Saver'));
+    expect(await b.linkBank(made.id, { connectionId: saver.connectionId, bankAccountId: saver.bankAccountId, startDate: '2026-12-01' }))
+      .toMatchObject({ startDate: '2026-12-01' });
+    expect(await b.moveBankStart(made.id, { startDate: '2026-12-01' })).toMatchObject({ added: 0, startingBalance: 'unchanged', link: { startDate: '2026-12-01' } });
+    await expect(b.moveBankStart(made.id, { startDate: '2026-12-02' })).rejects.toMatchObject(problem(400, 'bank_feed_start_later', START_LATER));
+    await expect(b.moveBankStart(made.id, { startDate: '1900-01-01' })).rejects.toMatchObject({ status: 400, code: 'bank_feed_start_invalid' });
+    await expect(home({ bankFeedLinks: { busy: true } }).moveBankStart('everyday', { startDate: '2026-11-01' }))
+      .rejects.toMatchObject(problem(409, 'bank_feed_start_has_history', START_HISTORY));
+
+    expect(await b.moveBankStart(made.id, { startDate: '2026-11-20' })).toMatchObject({ added: 0, startingBalance: 'unchanged', link: { startDate: '2026-11-20' } });
+    const rows = (await b.getRegister(made.id, { includeReconciled: true })).transactions;
+    expect(rows.map((t) => t.date)).toEqual(['2026-11-19']);
+    await b.reconcileAccount(made.id, { bankBalanceCents: (await b.listAccounts()).find((a) => a.id === made.id)?.balanceCents ?? 0, addBalancingTransaction: false });
+    await expect(b.moveBankStart(made.id, { startDate: '2026-11-10' })).rejects.toMatchObject(problem(409, 'bank_feed_start_locked', START_LOCKED));
+    await expect(b.moveBankStart('bills', { startDate: '2026-11-10' })).rejects.toMatchObject(problem(404, null, NO_LINK));
+    await expect(admin({ viewer: 'member' }).forBudget(FIXTURE_BUDGET_ID).moveBankStart(made.id, { startDate: '2026-11-10' }))
+      .rejects.toMatchObject({ status: 403 });
   });
 
   it('saves the app IDs lower-cased and says when connecting is ready, refusing a bad pair with the server’s words', async () => {

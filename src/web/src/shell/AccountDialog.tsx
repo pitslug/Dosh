@@ -2,19 +2,19 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import { useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, errorText } from '../api';
-import type { Account, AccountGroup, BankLinkRequest, CreateAccountRequest, LoanFrequency, LoanTermsRequest, TrackingKind, UpdateAccountRequest } from '../api/types';
+import type { Account, AccountGroup, BankLinkMoved, BankLinkRequest, CreateAccountRequest, LoanFrequency, LoanTermsRequest, TrackingKind, UpdateAccountRequest } from '../api/types';
 import { ACCOUNT_KIND_OPTIONS, LOAN_FREQUENCY_LABEL } from '../labels';
 import { centsToEntry, formatMoney, parseAmountEntry } from '../money';
 import { keys, refreshAfterWrite, useAccounts, useBankAccounts, useMe } from '../queries';
 import { accountPath } from '../budgets/paths';
 import { useBudgetId } from '../budgets/scope';
 import { today } from '../clock';
-import { toIso } from '../dates';
+import { longDate, toIso } from '../dates';
 import { Dialog } from '../ui/Dialog';
 import { loanTermsBody, openingCents } from './accountForm';
 import { useToast } from '../ui/Toast';
 import { BankFeedBox, type FeedReturn } from './BankFeedBox';
-import { choiceKey, FEED_NONE, FEED_OWN, firstOfMonth } from '../bankFeed/logic';
+import { canPull, choiceKey, FEED_NONE, FEED_OWN, firstOfMonth } from '../bankFeed/logic';
 
 /**
  * Adding goes to the budget named in the navigation bar (from GET /budgets, the data on screen); editing goes to the
@@ -57,6 +57,10 @@ function Input({ id, label, value, onChange, type = 'text', placeholder, inputMo
 const Two = ({ children }: { children: ReactNode }) => <div className="two">{children}</div>;
 /** How long after a connected return an empty bank accounts list is read again. */
 const WAIT_FOR_ACCOUNTS_MS = 30_000;
+/** The toast after moving a start date earlier, worded only from the server's answer. */
+const movedText = (moved: BankLinkMoved): string => moved.added === 0
+  ? `No transactions to bring in from ${longDate(moved.link.startDate)}.`
+  : `${moved.added} ${moved.added === 1 ? 'transaction' : 'transactions'} brought in from ${longDate(moved.link.startDate)}.`;
 
 /**
  * `feedReturn`: what a return from openfeed said, when this dialog was reopened by it (docs/SPEC.md 4.18, "Connect").
@@ -76,6 +80,8 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
   const [pickedFeed, setFeedPick] = useState<string | null>(null);
   const feedPick = pickedFeed ?? (account?.bankFeed ? FEED_OWN : FEED_NONE);
   const [feedStart, setFeedStart] = useState(() => firstOfMonth(today()));
+  // A linked account's own start date, which Save moves earlier when it was changed (docs/SPEC.md 4.18).
+  const [ownStart, setOwnStart] = useState(() => account?.bankFeed?.startDate ?? '');
   const [feedError, setFeedError] = useState('');
   // The bank accounts are read live from openfeed, so only when wanted: at once for a new account or on return from
   // openfeed, otherwise once the Bank account box is used. Renaming an account reads nothing.
@@ -184,20 +190,24 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
     setBusy(true);
     setFeedError('');
     const stopping = takesFeed && !!acc.bankFeed && feedPick !== FEED_OWN;
+    // The link's start date, moved earlier after the account's own change when the box was changed.
+    const moving = takesFeed && !!acc.bankFeed && feedPick === FEED_OWN && canPull(acc.bankFeed) && !!ownStart && ownStart !== acc.bankFeed.startDate;
     let stopped = false;
     let saved: Account | null = null;
     try {
       if (stopping) { await b.unlinkBank(acc.id); stopped = true; }
       saved = await b.updateAccount(acc.id, body);
       if (takesFeed && bankLink) await b.linkBank(acc.id, bankLink);
+      const moved = moving ? await b.moveBankStart(acc.id, { startDate: ownStart }) : null;
       await refresh(saved);
-      toast(`${saved.name} saved`);
+      toast(moved ? movedText(moved) : `${saved.name} saved`);
       onClose();
     } catch (e) {
       if (!stopped && !saved) { refused(e); return; }
       await refresh(saved ?? acc);
       const detail = errorText(e);
       setFeedError(saved && stopped ? `${saved.name} saved and its bank feed stopped, but the new bank account was not linked: ${detail}`
+        : saved && moving ? `${saved.name} saved, but the start date was not moved: ${detail}`
         : saved ? `${saved.name} saved, but the bank feed was not changed: ${detail}`
         : `The bank feed was stopped, but ${acc.name} was not saved: ${detail}`);
     } finally {
@@ -282,7 +292,7 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
         {takesFeed && (
           <BankFeedBox budgetId={budgetId} choices={choices} listError={listError} onWantList={() => setWantList(true)} account={account} isNew={isNew} target={account ? { mode: 'edit', id: account.id } : { mode: 'add', kind: group === 'credit' ? 'credit' : 'cash' }}
             pick={feedPick} onPick={setFeedPick} start={feedStart} onStart={setFeedStart} error={feedError} onError={setFeedError}
-            feedReturn={feedReturn} chosen={chosen} waiting={waiting} />
+            feedReturn={feedReturn} chosen={chosen} waiting={waiting} ownStart={ownStart} onOwnStart={setOwnStart} />
         )}
 
         {!isNew && group !== 'tracking' && account.balanceCents !== 0 && !account.isClosed && (

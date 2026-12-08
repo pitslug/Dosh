@@ -121,6 +121,7 @@ export function createHttpApi(options: HttpOptions = {}): Api {
       removeBankConnection: (id) => del(`/bank-feed/connections/${enc(id)}`).then(() => undefined),
       listBankAccounts: () => get('/bank-feed/bank-accounts'),
       linkBank: (id, body) => put(`/accounts/${enc(id)}/bank-link`, body),
+      moveBankStart: (id, body) => patch(`/accounts/${enc(id)}/bank-link`, body),
       unlinkBank: (id) => del(`/accounts/${enc(id)}/bank-link`).then(() => undefined),
       syncBank: (id) => post(`/accounts/${enc(id)}/bank-link/sync`),
 

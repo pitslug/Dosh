@@ -370,6 +370,80 @@ describe('the Bank feed box on a linked account', () => {
   });
 });
 
+describe('moving a linked account’s start date earlier', () => {
+  const startBox = () => box().queryByLabelText('Start date') as HTMLInputElement | null;
+  const ownBox = () => box().getByLabelText('Start date') as HTMLInputElement;
+  /** The server's answer to the move, with the link as the account list has it. */
+  const answer = (added: number, startDate: string) => async () => {
+    const view = (await account('everyday'))?.bankFeed;
+    return { link: { ...view, startDate }, added, startingBalance: added ? 'moved' : 'unchanged' };
+  };
+
+  it('shows the link’s start date while working or not updating, and not on a stopped feed', async () => {
+    await open({ mode: 'edit', id: 'everyday' });
+    await screen.findByRole('group', { name: 'Bank feed' });
+    expect(startBox()?.value).toBe(`${toIso(today()).slice(0, 8)}01`);
+    cleanup();
+    start({ bankFeedLinks: { everydayLink: 'notUpdating' } });
+    await open({ mode: 'edit', id: 'everyday' });
+    await screen.findByRole('group', { name: 'Bank feed' });
+    expect(startBox()).not.toBeNull();
+    cleanup();
+    start({ bankFeedLinks: { everydayConnection: 'reconnectNeeded' } });
+    await open({ mode: 'edit', id: 'everyday' });
+    await screen.findByRole('group', { name: 'Bank feed' });
+    expect(startBox()).toBeNull();
+  });
+
+  it('sends the move after the account’s own change when the date was changed, and words the toast from the answer', async () => {
+    server.budget.moveBankStart = answer(3, '2026-11-15');
+    const closed = await open({ mode: 'edit', id: 'everyday' });
+    await screen.findByRole('group', { name: 'Bank feed' });
+    fireEvent.change(ownBox(), { target: { value: '2026-11-15' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(closed).toHaveBeenCalled());
+    expect(server.calls.filter((c) => c === 'updateAccount' || c === 'moveBankStart')).toEqual(['updateAccount', 'moveBankStart']);
+    expect((await screen.findByText('3 transactions brought in from 15 November 2026.')).id).toBe('toast');
+  });
+
+  it('says when there was nothing to bring in, and one transaction in the singular', async () => {
+    server.budget.moveBankStart = answer(0, '2026-11-15');
+    const closed = await open({ mode: 'edit', id: 'everyday' });
+    await screen.findByRole('group', { name: 'Bank feed' });
+    fireEvent.change(ownBox(), { target: { value: '2026-11-15' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(closed).toHaveBeenCalled());
+    expect(await screen.findByText('No transactions to bring in from 15 November 2026.')).toBeTruthy();
+    cleanup();
+    server.budget.moveBankStart = answer(1, '2026-11-20');
+    await open({ mode: 'edit', id: 'everyday' });
+    await screen.findByRole('group', { name: 'Bank feed' });
+    fireEvent.change(ownBox(), { target: { value: '2026-11-20' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByText('1 transaction brought in from 20 November 2026.')).toBeTruthy();
+  });
+
+  it('sends no move when the date was not changed', async () => {
+    const closed = await open({ mode: 'edit', id: 'everyday' });
+    await screen.findByRole('group', { name: 'Bank feed' });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(closed).toHaveBeenCalled());
+    expect(server.calls).not.toContain('moveBankStart');
+  });
+
+  it('a refused move says the account was saved, shows the server’s words in the box and keeps the date', async () => {
+    const closed = await open({ mode: 'edit', id: 'everyday' });
+    await screen.findByRole('group', { name: 'Bank feed' });
+    fireEvent.change(ownBox(), { target: { value: '2026-11-15' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    // The household's Everyday holds rows from before its feed started: the invented server refuses as the real one does.
+    expect((await box().findByRole('alert')).textContent)
+      .toBe('Everyday saved, but the start date was not moved: This account has transactions from before its bank feed started, so the start date cannot move earlier.');
+    expect(closed).not.toHaveBeenCalled();
+    expect(startBox()?.value).toBe('2026-11-15');
+  });
+});
+
 describe('after a return that says connected, while the bank lists no accounts', () => {
   const WAITING = 'Waiting for the bank to list its accounts…';
   const EMPTY = 'No bank accounts to choose yet. Connect a bank to list its accounts.';

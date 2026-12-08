@@ -43,6 +43,7 @@ public class IsolationSweepTests
         ["GET /bank-feed/bank-accounts"] = new(Shape.List, "/bank-feed/bank-accounts"),
         ["PUT /accounts/{id:guid}/bank-link"] = new(Shape.IdInPath, "/accounts/{id}/bank-link", w => w.Cash,
             new { connectionId = Guid.Parse("00000000-0000-0000-0000-00000000abcf"), bankAccountId = "acct-sweep", startDate = "2026-11-01" }),
+        ["PATCH /accounts/{id:guid}/bank-link"] = new(Shape.IdInPath, "/accounts/{id}/bank-link", w => w.Cash, new { startDate = "2026-10-01" }),
         ["DELETE /accounts/{id:guid}/bank-link"] = new(Shape.IdInPath, "/accounts/{id}/bank-link", w => w.Cash),
         ["POST /accounts"] = new(Shape.Neither, Why: "Creates in the current budget; loan.offsetAccountId is checked in CrossBudgetBodyTests."),
         ["PATCH /accounts/{id:guid}"] = new(Shape.IdInPath, "/accounts/{id}", w => w.Cash, new { name = "Renamed" }),
