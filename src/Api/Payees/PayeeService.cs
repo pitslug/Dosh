@@ -51,6 +51,8 @@ public sealed class PayeeService(AppDbContext db, TransactionWriter writer)
     {
         var payee = await FindAsync(id);
         var input = patch.Value;
+        // A Payees-window operation on a payee is a person naming it (SPEC 4.12).
+        ProvisionalPayees.Confirm(payee);
         if (patch.Has("name")) await RenameAsync(payee, input.Name);
         if (patch.Has("lastCategoryId"))
             payee.LastCategoryId = input.LastCategoryId is Guid categoryId ? (await CategoryRules.RequireLeafAsync(db, categoryId)).Id : null;
@@ -84,6 +86,8 @@ public sealed class PayeeService(AppDbContext db, TransactionWriter writer)
         await writer.MovePayeeAsync(first.Id, into.Id);
         foreach (var name in await db.Set<PayeeName>().Where(n => n.PayeeId == first.Id).ToListAsync()) name.PayeeId = into.Id;
         into.LastCategoryId ??= first.LastCategoryId;
+        // The payee merged into is named by a person (SPEC 4.12).
+        ProvisionalPayees.Confirm(into);
         first.Revision++;
         into.Revision++;
         // The moved rows and names must point at the second payee before the first is removed, or its cascade takes them.
@@ -171,9 +175,10 @@ public sealed class PayeeService(AppDbContext db, TransactionWriter writer)
         var key = Payee.Normalise(shown);
         // The unique index means at most one payee answers to the name: this one, another, or none.
         var row = await db.Set<PayeeName>().FirstOrDefaultAsync(n => n.NormalisedName == key);
-        if (row is not null && row.PayeeId != payee.Id)
+        var merged = row is not null && row.PayeeId != payee.Id;
+        if (merged)
         {
-            var holder = await db.Set<Payee>().FindAsync(row.PayeeId);
+            var holder = await db.Set<Payee>().FindAsync(row!.PayeeId);
             if (holder is not { IsProvisional: true })
                 throw ApiProblem.Conflict($"Another payee already answers to {shown}. Merge this payee into it instead.");
             await MergeIntoAsync(holder, payee);
@@ -182,7 +187,8 @@ public sealed class PayeeService(AppDbContext db, TransactionWriter writer)
         else db.Add(new PayeeName { PayeeId = payee.Id, Name = shown, NormalisedName = key });
 
         payee.Name = shown;
-        payee.Revision++;
+        // A merge just above has raised it already: once per write.
+        if (!merged) payee.Revision++;
     }
 
     private async Task<Payee> FindAsync(Guid id) =>

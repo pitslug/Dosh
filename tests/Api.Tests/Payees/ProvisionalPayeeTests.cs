@@ -292,7 +292,10 @@ public class ProvisionalPayeeTests
             Assert.Equal(mart, r.PayeeId);
             Assert.True(r.NeedsApproval);
         });
-        Assert.False((await PayeeAsync(app, mart)).IsProvisional);
+        var survivor = await PayeeAsync(app, mart);
+        Assert.False(survivor.IsProvisional);
+        // One write, one rise of the token: the merge raises it and the rename does not again.
+        Assert.Equal(1, survivor.Revision);
         var gone = false;
         await app.DbIn(async db => gone = !await db.Set<Payee>().AnyAsync(p => p.Id == raw));
         Assert.True(gone);
@@ -315,7 +318,66 @@ public class ProvisionalPayeeTests
         Assert.Contains("Merge this payee into it instead", await TestApi.Problem(refused, System.Net.HttpStatusCode.Conflict), StringComparison.Ordinal);
     }
 
+    // ---------------------------------------------------------------- the Payees window naming it by id
+
+    [Fact]
+    public async Task Merging_a_payee_into_a_provisional_payee_confirms_it()
+    {
+        await using var app = BankFeedApp.Start();
+        var f = await StartAsync(app);
+        await PullAsync(f, Fed("tx-1"));
+        var raw = await FedPayeeIdAsync(f);
+        await f.Api.CreateTransaction(new { accountId = f.Account, date = "2026-11-04", amountCents = -700, payeeName = "Invented Other", categoryId = await f.Api.Spending() });
+        var other = (await PayeeNamedAsync(app, "Invented Other"))!.Id;
+
+        await f.Api.Ok(f.Api.Post($"/api/payees/{other}/merge", new { intoId = raw }));
+
+        Assert.False((await PayeeAsync(app, raw)).IsProvisional);
+        Assert.Contains(Raw, await AllNamesAsync(f.Api));
+    }
+
+    [Fact]
+    public async Task A_patch_of_a_provisional_payee_by_id_confirms_it()
+    {
+        await using var app = BankFeedApp.Start();
+        var f = await StartAsync(app);
+        await PullAsync(f, Fed("tx-1"));
+        var raw = await FedPayeeIdAsync(f);
+
+        await f.Api.Ok(f.Api.Patch($"/api/payees/{raw}", new { lastCategoryId = await f.Api.Spending() }));
+
+        Assert.False((await PayeeAsync(app, raw)).IsProvisional);
+        Assert.Contains(Raw, await AllNamesAsync(f.Api));
+    }
+
     // ---------------------------------------------------------------- undo
+
+    [Fact]
+    public async Task Redoing_an_approval_confirms_the_payee_again_if_it_was_marked_provisional_since()
+    {
+        await using var app = BankFeedApp.Start();
+        var f = await StartAsync(app);
+        await PullAsync(f, Fed("tx-1"));
+        var row = await OnlyFedRowAsync(f);
+        var payee = await FedPayeeIdAsync(f);
+        var approved = await f.Api.Ok(f.Api.Patch($"/api/transactions/{row}", new { categoryId = await f.Api.Spending(), approveIfReady = true }));
+        var step = approved.GetProperty("undoStepId").GetGuid();
+        await f.Api.Ok(f.Api.Post($"/api/undo-steps/{step}/undo", null));
+        Assert.True(Assert.Single(await PullKit.RowsAsync(app, f.Account)).NeedsApproval);
+        // As the start-up step could leave it: the payee marked provisional again while its only row waits.
+        await app.DbIn(async db =>
+        {
+            (await db.Set<Payee>().SingleAsync(p => p.Id == payee)).IsProvisional = true;
+            await db.SaveChangesAsync();
+        });
+
+        await f.Api.Ok(f.Api.Post($"/api/undo-steps/{step}/redo", null));
+
+        Assert.False(Assert.Single(await PullKit.RowsAsync(app, f.Account)).NeedsApproval);
+        var stored = await PayeeAsync(app, payee);
+        Assert.False(stored.IsProvisional);
+        Assert.Equal(0, stored.Revision);
+    }
 
     [Fact]
     public async Task Undoing_a_payee_change_on_a_waiting_row_points_it_back_at_its_provisional_payee()

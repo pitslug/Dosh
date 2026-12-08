@@ -160,6 +160,10 @@ public sealed class UndoService(AppDbContext db, UndoJournal journal, BudgetServ
         }
 
         await WriteAllocationsAsync(allocations, rows, undo);
+        // A row this leaves approved confirms its payee, as the write that approved it did (docs/SPEC.md 4.12), so nothing
+        // relies on a provisional flag never being set again. One query, in this save.
+        await ProvisionalPayees.ConfirmAsync(db, written.Select(Target)
+            .Where(i => i is { NeedsApproval: false, PayeeId: not null }).Select(i => i!.PayeeId!.Value).ToHashSet());
 
         // 8. Flip, keep beside each removed row's image the revision it had, and save once.
         foreach (var e in written.Where(e => removedRevisions.ContainsKey(e.Id)))

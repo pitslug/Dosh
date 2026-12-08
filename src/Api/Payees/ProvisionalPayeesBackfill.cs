@@ -11,7 +11,8 @@ namespace Budgeting.Api.Payees;
 /// The one-off start-up step for the payees the bank feed made before <see cref="Payee.IsProvisional"/> existed (docs/SPEC.md
 /// 4.12, "Provisional payees"): a payee with at least one row, every one of them (top-level or split line) a bank feed row
 /// (<see cref="FeedRows.ImportIdPrefix"/>) still waiting for approval, is marked provisional; a payee with no rows is left as
-/// it is. A split line carries no import id of its own, so it counts as a bank feed row through its parent's.
+/// it is. A split line carries no import id of its own, so it counts as a bank feed row through its parent's. A payee a person
+/// renamed or merged (<see cref="Payee.Revision"/> above zero, or more than one <see cref="PayeeName"/>) is never marked.
 /// <para>
 /// It runs once per instance, not on every start: afterwards a payee can meet the rule again after a person confirmed it (a
 /// typed row deleted, fed rows arriving under its name), and marking it then would undo the person's choice. Each budget is
@@ -66,16 +67,14 @@ public static class ProvisionalPayeesBackfill
         scope.ServiceProvider.GetRequiredService<CurrentBudget>().Set(budgetId);
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var transactions = db.Set<Transaction>();
-        // One read of three columns for the budget, judged in memory by the ordinal prefix the feed writes (FeedRows).
-        // A split line has no import id of its own: it is a bank feed row when its parent is.
-        var named = await transactions.Where(t => t.PayeeId != null)
-            .Select(t => new
-            {
-                PayeeId = t.PayeeId!.Value,
-                t.ImportId,
-                ParentImportId = t.SplitParentId == null ? null : transactions.Where(p => p.Id == t.SplitParentId).Select(p => p.ImportId).FirstOrDefault(),
-                t.NeedsApproval,
-            })
+        // One read for the budget, judged in memory by the ordinal prefix the feed writes (FeedRows). A split line has no
+        // import id of its own: it is a bank feed row when its parent is, found by a left join on its parent.
+        var named = await (
+                from t in transactions
+                where t.PayeeId != null
+                join p in transactions on t.SplitParentId equals (Guid?)p.Id into parents
+                from parent in parents.DefaultIfEmpty()
+                select new { PayeeId = t.PayeeId!.Value, t.ImportId, ParentImportId = parent == null ? null : parent.ImportId, t.NeedsApproval })
             .ToListAsync(cancellationToken);
         var payeeIds = named
             .GroupBy(t => t.PayeeId)
@@ -86,7 +85,11 @@ public static class ProvisionalPayeesBackfill
         var marked = 0;
         if (payeeIds.Count > 0)
         {
-            foreach (var payee in await db.Set<Payee>().Where(p => !p.IsProvisional && payeeIds.Contains(p.Id)).ToListAsync(cancellationToken))
+            // A payee a person renamed or merged (its Revision raised, or a second name) is theirs: never marked.
+            var names = db.Set<PayeeName>();
+            foreach (var payee in await db.Set<Payee>()
+                         .Where(p => !p.IsProvisional && payeeIds.Contains(p.Id) && p.Revision == 0 && names.Count(n => n.PayeeId == p.Id) <= 1)
+                         .ToListAsync(cancellationToken))
             {
                 payee.IsProvisional = true;
                 marked++;

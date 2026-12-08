@@ -1037,6 +1037,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       for (const t of txns) if (t.payeeId === first.id) t.payeeId = into.id;
       into.names.push(...first.names);
       into.lastCategoryId ??= first.lastCategoryId;
+      // The payee merged into is named by a person (SPEC 4.12).
+      into.provisional = false;
       payees = payees.filter((x) => x !== first);
     };
     const renamePayee = (p: FixturePayee, name: string | undefined) => {
@@ -3188,6 +3190,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         listedPayees().sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.id.localeCompare(b.id)).map(payeeDetail)),
       updatePayee: (id, body) => requireSignIn(() => {
         const p = findPayee(id);
+        // A Payees-window operation on a payee is a person naming it (PayeeService.UpdateAsync).
+        confirmPayee(p.id);
         let categoryId = p.lastCategoryId;
         if ('lastCategoryId' in body) {
           const wanted = body.lastCategoryId ?? null;

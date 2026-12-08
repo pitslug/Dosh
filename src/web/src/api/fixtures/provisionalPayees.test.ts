@@ -12,6 +12,7 @@ const fedRow = async (api: Api, payeeName = RAW) => {
   if (!row) throw new Error('no fed row');
   return row;
 };
+const must = <T,>(v: T | null | undefined): T => { if (v === null || v === undefined) throw new Error('missing'); return v; };
 const searched = async (api: Api, query: string) => (await api.searchPayees(query)).map((p) => p.name);
 const listed = async (api: Api) => (await api.listAllPayees()).map((p) => p.name);
 const unusedCount = async (api: Api) => (await api.listAllPayees()).filter((p) => p.unused).length;
@@ -86,7 +87,20 @@ describe('the fixtures on a provisional payee', () => {
     const rows = (await api.getRegister('everyday', {})).transactions.filter((t) => t.date === FED.date && t.needsApproval);
     expect(rows.map((t) => [t.payeeId, t.payeeName])).toEqual([[grocer.id, 'Invented Mart 5434 Nowhere'], [grocer.id, 'Invented Mart 5434 Nowhere']]);
     expect((await api.listAllPayees()).filter((p) => p.name.toUpperCase() === RAW)).toHaveLength(1);
-    await expect(api.updatePayee(grocer.id, { name: 'Evergas' })).rejects.toMatchObject({ status: 409 });
+    await expect(api.updatePayee(grocer.id, { name: 'Evergas' }))
+      .rejects.toMatchObject({ status: 409, message: 'Another payee already answers to Evergas. Merge this payee into it instead.' });
+  });
+
+  it('confirm it when the Payees window acts on it by id: a merge into it, or a change to it', async () => {
+    let api = serve();
+    const raw = must((await fedRow(api)).payeeId);
+    const grocer = must((await api.listAllPayees()).find((p) => p.name === 'Harvest Lane Grocer'));
+    await api.mergePayee(grocer.id, raw);
+    expect(await listed(api)).toContain(RAW);
+
+    api = serve();
+    await api.updatePayee(must((await fedRow(api)).payeeId), { lastCategoryId: 'groceries' });
+    expect(await listed(api)).toContain(RAW);
   });
 
   it('confirm it when a person types it on a new row or ingest names it', async () => {
