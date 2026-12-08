@@ -1,11 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, errorText } from '../api';
-import type { Budget, CategoryGroup, PayeeDetail, PayeeOtherName, PayeeRuleKind, PayeeRuleView } from '../api/types';
+import type { Budget, CategoryChoice, PayeeDetail, PayeeOtherName, PayeeRuleKind, PayeeRuleView } from '../api/types';
 import { L } from '../labels';
-import { keys, useCategories, useInvalidatePayees } from '../queries';
+import { keys, useInvalidatePayees } from '../queries';
 import { useToast } from '../ui/Toast';
-import { categoryOptions } from '../pages/account/categoryOptions';
 import { useSaveOnBlur, WAITING_TEXT } from './useSaveOnBlur';
 import { withWords } from '../pages/account/useRegisterActions';
 
@@ -28,10 +27,8 @@ function payeeMatches(p: PayeeDetail, text: string): boolean {
   return !q || p.name.toLowerCase().includes(q) || p.otherNames.some((n) => n.name.toLowerCase().includes(q));
 }
 
-/** Every category in the tree by id, hidden ones included, for naming a payee's current suggestion. */
-function categoryNames(groups: CategoryGroup[]): Map<string, string> {
-  return new Map(groups.flatMap((g) => g.categories.flatMap((c) => [c, ...c.items])).map((c) => [c.id, c.name]));
-}
+/** The words for each category choice (SPEC 4.12, "The payee's category"; mockups/assets/windows.js). */
+const CHOICE_WORDS: Record<CategoryChoice, string> = { mostUsed: 'Most used', lastUsed: 'Last used' };
 
 /**
  * The Payees window (SPEC 4.12; mockups/assets/windows.js): a search and the list of this budget's payees on the left, the
@@ -41,7 +38,6 @@ function categoryNames(groups: CategoryGroup[]): Map<string, string> {
 export function PayeesWindow({ budget }: { budget: Budget }) {
   const budgetId = budget.id;
   const list = useQuery({ queryKey: keys.payeeList(budgetId), queryFn: () => api.forBudget(budgetId).listAllPayees() });
-  const groups = useCategories(budgetId).data;
   const [text, setText] = useState('');
   const [sel, setSel] = useState<string | null>(null);
   // The last refusal for the chosen payee, kept here so it stays on screen if the refreshed list shows the payee gone.
@@ -53,7 +49,6 @@ export function PayeesWindow({ budget }: { budget: Budget }) {
   const payees = useMemo(() => [...(list.data ?? [])].sort(byName), [list.data]);
   const shown = payees.filter((p) => payeeMatches(p, text));
   const selected = payees.find((p) => p.id === sel);
-  const names = useMemo(() => categoryNames(groups ?? []), [groups]);
 
   function pick(id: string, byKeyboard: boolean) {
     setSel(id);
@@ -89,7 +84,6 @@ export function PayeesWindow({ budget }: { budget: Budget }) {
           {payees.length > 0 && (
             <ul className="pylist" aria-label={L.payees}>
               {shown.map((p) => {
-                const cat = p.lastCategoryId ? names.get(p.lastCategoryId) : undefined;
                 return (
                   <li key={p.id}>
                     <button type="button" id={`py-${p.id}`} aria-current={p.id === sel ? 'true' : undefined}
@@ -98,7 +92,7 @@ export function PayeesWindow({ budget }: { budget: Budget }) {
                       <b id={`py-${p.id}-n`}>{p.name}</b>
                       {/* A refusal that arrived after the person moved on to another payee: marked here, shown in full when chosen. */}
                       {refused?.payeeId === p.id && p.id !== sel && <small className="neg" id={`py-${p.id}-r`}>{refused.text}</small>}
-                      <small id={`py-${p.id}-d`}>{p.transactionCount ? txWords(p.transactionCount) : p.unused ? 'Not used' : p.rules.length ? 'Used by its rules' : 'Used only by split lines'}{cat ? `, suggests ${cat}` : ''}</small>
+                      <small id={`py-${p.id}-d`}>{p.transactionCount ? txWords(p.transactionCount) : p.unused ? 'Not used' : p.rules.length ? 'Used by its rules' : 'Used only by split lines'}</small>
                       {p.otherNames.length > 0 && <small id={`py-${p.id}-o`}>Also {p.otherNames.map((n) => n.name).join(', ')}</small>}
                     </button>
                   </li>
@@ -112,7 +106,7 @@ export function PayeesWindow({ budget }: { budget: Budget }) {
       </div>
       <section className="pydetail" id="py-panel" ref={panelRef} aria-label="Chosen payee">
         {selected
-          ? <PayeePanel key={selected.id} budget={budget} p={selected} payees={payees} groups={groups} names={names}
+          ? <PayeePanel key={selected.id} budget={budget} p={selected} payees={payees}
               initial={refused?.payeeId === selected.id ? refused : null}
               onGone={(next) => { if (next) focusTitle.current = true; setSel(next); if (!next) document.getElementById('py-filter')?.focus(); }}
               onConsumed={() => setRefused(null)}
@@ -124,7 +118,7 @@ export function PayeesWindow({ budget }: { budget: Budget }) {
               }} />
           : <>
             {refused && refused.payeeId === sel && <p className="err" role="alert">{refused.text}</p>}
-            <p className="note">Choose a payee to rename it, merge it, change its suggested category or remove a name it answers to.</p>
+            <p className="note">Choose a payee to rename it, merge it, choose how it picks its category or remove a name it answers to.</p>
           </>}
       </section>
     </>
@@ -196,7 +190,7 @@ function DeleteUnused({ budget, payees, onDeleted }: { budget: Budget; payees: P
       {problem && <p className="err" role="alert">{problem}</p>}
       {asking ? (
         <div className="warnbox" role="group" aria-label="Confirm deleting unused payees" onKeyDown={questionKeys}>
-          <p><b>Delete {payeeWords(count)} that no transaction or rule uses?</b> They are removed, and their other names and suggested categories go with them. This cannot be undone.</p>
+          <p><b>Delete {payeeWords(count)} that no transaction or rule uses?</b> They are removed, and their other names go with them. This cannot be undone.</p>
           <div className="btnrow">
             <button type="button" ref={yes} className="btn blue sm" disabled={busy} onClick={(e) => void send(e)}>Delete</button>
             <button type="button" className="btn ghost sm" disabled={busy} onClick={close}>Cancel</button>
@@ -221,8 +215,8 @@ type Confirm =
   | { kind: 'delete'; payee: PayeeDetail }
   | null;
 
-function PayeePanel({ budget, p, payees, groups, names, initial, onGone, onRefused, onConsumed }: {
-  budget: Budget; p: PayeeDetail; payees: PayeeDetail[]; groups: CategoryGroup[] | undefined; names: Map<string, string>;
+function PayeePanel({ budget, p, payees, initial, onGone, onRefused, onConsumed }: {
+  budget: Budget; p: PayeeDetail; payees: PayeeDetail[];
   /** A refusal this payee had while its panel was not shown, and the name that was typed for a refused rename. */
   initial: { text: string; draft?: string } | null;
   /** The payee shown is gone: show `next` (the payee merged into, with the focus on its title), or nothing. */
@@ -301,9 +295,6 @@ function PayeePanel({ budget, p, payees, groups, names, initial, onGone, onRefus
   }, [p.name]);
 
   const others = payees.filter((x) => x.id !== p.id).sort(byName);
-  const options = useMemo(() => categoryOptions(groups ?? []).filter((o) => !o.unallocated), [groups]);
-  const current = p.lastCategoryId ?? '';
-  const currentListed = !current || options.some((o) => o.value === current);
   const b = api.forBudget(budget.id);
 
   /**
@@ -350,11 +341,10 @@ function PayeePanel({ budget, p, payees, groups, names, initial, onGone, onRefus
     // Escape puts the name back; with nothing typed it closes the window.
     else if (e.key === 'Escape' && draft !== p.name) { e.preventDefault(); setDraft(p.name); setProblem(''); }
   }
-  function suggest(value: string) {
-    const lastCategoryId = value || null;
-    void send(() => b.updatePayee(p.id, { lastCategoryId }), (r) => {
+  function choose(categoryChoice: CategoryChoice) {
+    void send(() => b.updatePayee(p.id, { categoryChoice }), (r) => {
       if (r) put(r);
-      return lastCategoryId ? `${nameRef.current} now suggests ${names.get(lastCategoryId) ?? 'that category'}` : `${nameRef.current} suggests no category`;
+      return `${nameRef.current} now takes its ${CHOICE_WORDS[categoryChoice].toLowerCase()} category`;
     });
   }
   function merge(c: { from: PayeeDetail; into: PayeeDetail }) {
@@ -431,14 +421,12 @@ function PayeePanel({ budget, p, payees, groups, names, initial, onGone, onRefus
       </div>
 
       <div className="prow">
-        <span className="lbl"><label htmlFor="py-cat">Suggested category</label></span>
+        <span className="lbl"><label htmlFor="py-cat">Category</label></span>
         <div className="field sm">
-          <select id="py-cat" value={current} disabled={busy || !groups} onChange={(e) => suggest(e.target.value)}>
-            <option value="">No suggestion</option>
-            {!currentListed && <option value={current}>{names.get(current) ?? 'A category not listed'}</option>}
-            {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+          <select id="py-cat" value={p.categoryChoice} disabled={busy} onChange={(e) => choose(e.target.value as CategoryChoice)}>
+            {(Object.keys(CHOICE_WORDS) as CategoryChoice[]).map((c) => <option key={c} value={c}>{CHOICE_WORDS[c]}</option>)}
           </select>
-          <small>Filled in when a new transaction is entered for this payee.</small>
+          <small>A row that arrives for this payee, and a row you enter for it, takes the category on most of its rows, or on its latest row.</small>
         </div>
       </div>
 

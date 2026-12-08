@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { categoryOnly, categoryText, fieldAtColumn, splitOff, takesCategory, isTodo, lineFieldAtColumn, matchesSearch, orderRegister, payeeText, rangeBetween, reconciledReached, bulkCategorySkip, takesBulkCategory, takesBulkIncome, tickCheck } from './logic';
+import { categoryText, fieldAtColumn, splitOff, takesCategory, isTodo, lineFieldAtColumn, matchesSearch, orderRegister, payeeText, rangeBetween, bulkCategorySkip, takesBulkCategory, takesBulkIncome, tickCheck } from './logic';
 import type { Account, Transaction } from '../api/types';
 
 const tx = (over: Partial<Transaction>): Transaction => ({
@@ -130,33 +130,6 @@ describe('fieldAtColumn on All accounts', () => {
   });
 });
 
-/**
- * Which reconciled rows open with only their category to change. This mirrors the server's ReconciledLock (SPEC 4.4,
- * src/Api/Transactions/ReconciledLock.cs): a row's category or income, its existing split lines' categories, and a
- * transfer's category where the transfer carries one chosen in the box (cash with a tracking account), change without an
- * unlock; a card payment's category is the card's and a loan payment's the loan's (fixed, owner 4 December 2026: the lock
- * would take only that one, which a hand write already gives it), a transfer with no budget effect has none, and a starting
- * balance takes none.
- */
-describe('categoryOnly', () => {
-  const rec = (over: Partial<Transaction>) => tx({ state: 'reconciled', ...over });
-  const cases: [string, Transaction, boolean][] = [
-    ['a plain row', rec({}), true],
-    ['a split', rec({ categoryId: null, splits: [{ id: 's1', categoryId: 'groceries', categoryName: 'Groceries', amountCents: -100, memo: '' }] }), true],
-    // A reconciled loan payment may take only the loan's payment category (ReconciledLock with TransactionShape.LoanPaymentOnWrite):
-    // Change category is offered while it holds anything else, and a row already holding it can only be unlocked (review A3).
-    ['a loan payment holding its payment category', rec({ transferAccountId: 'loan', categoryId: 'homeloan', transferCategory: { categoryId: 'homeloan', categoryName: 'Home loan repayment', isIncome: false, fixed: true, onWriteCategoryId: null, onWriteCategoryName: null, paymentCategoryId: 'homeloan', paymentCategoryName: 'Home loan repayment', paymentCategoryHidden: false } }), false],
-    ['a loan payment stored in another category', rec({ transferAccountId: 'loan', categoryId: 'holiday', transferCategory: { categoryId: 'holiday', categoryName: 'Holiday', isIncome: false, fixed: true, onWriteCategoryId: null, onWriteCategoryName: null, paymentCategoryId: 'homeloan', paymentCategoryName: 'Home loan repayment', paymentCategoryHidden: false } }), true],
-    ['a loan payment stored as income', rec({ transferAccountId: 'loan', categoryId: null, isIncome: true, transferCategory: { categoryId: null, categoryName: null, isIncome: true, fixed: true, onWriteCategoryId: null, onWriteCategoryName: null, paymentCategoryId: 'homeloan', paymentCategoryName: 'Home loan repayment', paymentCategoryHidden: false } }), true],
-    ['a tracking transfer with a category', rec({ transferAccountId: 'home', categoryId: 'holiday', transferCategory: { categoryId: 'holiday', categoryName: 'Holiday', isIncome: false, fixed: false, onWriteCategoryId: null, onWriteCategoryName: null, paymentCategoryId: null, paymentCategoryName: null, paymentCategoryHidden: false } }), true],
-    ['a card payment', rec({ transferAccountId: 'card', categoryId: null, transferCategory: { categoryId: 'cardpay', categoryName: 'Credit card payment', isIncome: false, fixed: true, onWriteCategoryId: null, onWriteCategoryName: null, paymentCategoryId: null, paymentCategoryName: null, paymentCategoryHidden: false } }), false],
-    ['a transfer with no budget effect', rec({ transferAccountId: 'bills', categoryId: null, transferCategory: null }), false],
-    ['a starting balance', rec({ isStartingBalance: true, categoryId: null }), false],
-    ['a row that is not reconciled', tx({}), false],
-  ];
-  for (const [name, t, want] of cases) it(`${want ? 'opens' : 'does not open'} ${name} on its category alone`, () => expect(categoryOnly(t)).toBe(want));
-});
-
 describe('bulkCategorySkip and takesBulkCategory: what bulk setCategory leaves alone', () => {
   // Mirrors TransactionRules.SkipForBulkCategory: a transfer, a starting balance, a split, in that order, whatever the state.
   const line = { id: 's1', categoryId: 'groceries', categoryName: 'Groceries', amountCents: -100, memo: '' };
@@ -178,26 +151,8 @@ describe('bulkCategorySkip and takesBulkCategory: what bulk setCategory leaves a
   }
 });
 
-describe('reconciledReached: what the change of category on ticked rows warns about', () => {
-  // Mirrors bulk setCategory's skips (TransactionWriter) and TransactionQueries.ReconciledAndReachedByChangeOfCategory:
-  // a reconciled row is counted only when the change reaches it.
-  const rec = (over: Partial<Transaction>) => tx({ state: 'reconciled', ...over });
-  const cases: [string, Transaction, boolean][] = [
-    ['a reconciled plain row', rec({}), true],
-    ['a reconciled row with no category', rec({ categoryId: null, categoryName: null, needsCategory: true }), true],
-    ['a reconciled split', rec({ categoryId: null, splits: [{ id: 's1', categoryId: 'groceries', categoryName: 'Groceries', amountCents: -100, memo: '' }] }), false],
-    ['a reconciled loan transfer with a category', rec({ transferAccountId: 'loan', categoryId: 'homeloan', transferCategory: { categoryId: 'homeloan', categoryName: 'Home loan repayment', isIncome: false, fixed: true, onWriteCategoryId: null, onWriteCategoryName: null, paymentCategoryId: null, paymentCategoryName: null, paymentCategoryHidden: false } }), false],
-    ['a reconciled starting balance', rec({ isStartingBalance: true, categoryId: null }), false],
-    ['a cleared plain row', tx({ state: 'cleared' }), false],
-    ['an uncleared plain row', tx({}), false],
-  ];
-  for (const [name, t, want] of cases) it(`${want ? 'counts' : 'does not count'} ${name}`, () => expect(reconciledReached([t])).toBe(want ? 1 : 0));
-  it('adds them up', () => expect(reconciledReached([rec({}), rec({}), tx({}), rec({ isStartingBalance: true })])).toBe(2));
-});
-
-describe('takesBulkIncome and reconciledReached for a change to Unallocated', () => {
+describe('takesBulkIncome for a change to Unallocated', () => {
   // Mirrors TransactionShape.AcceptsIncome over the rows bulk setCategory reaches: income only on a cash account.
-  const rec = (over: Partial<Transaction>) => tx({ state: 'reconciled', ...over });
   const groups: Record<string, Account['group']> = { everyday: 'cash', card: 'credit', loan: 'loan', super: 'tracking' };
   const groupOf = (id: string) => groups[id];
   const cases: [string, Transaction, boolean][] = [
@@ -210,8 +165,6 @@ describe('takesBulkIncome and reconciledReached for a change to Unallocated', ()
     ['a starting balance on a cash account', tx({ accountId: 'everyday', isStartingBalance: true }), false],
   ];
   for (const [name, t, want] of cases) it(`${want ? 'takes' : 'does not take'} income: ${name}`, () => expect(takesBulkIncome(t, groupOf(t.accountId))).toBe(want));
-  it('counts only the reconciled rows that may take income', () =>
-    expect(reconciledReached([rec({ accountId: 'card' }), rec({ accountId: 'card' }), rec({ accountId: 'everyday' }), tx({ accountId: 'everyday' })], groupOf)).toBe(1));
 });
 
 describe('lineFieldAtColumn', () => {
@@ -234,11 +187,6 @@ describe('a lone transfer leg (owner, 5 December 2026)', () => {
     expect(takesCategory(lone())).toBe(true);
     expect(splitOff([lone()])).toBe('');
     expect(splitOff([tx({ transferAccountId: 'bills' })])).toBe('A transfer cannot be split.');
-  });
-
-  it('when reconciled offers Change category: its category is simply its own, which the lock leaves open', () => {
-    expect(categoryOnly(lone({ state: 'reconciled' }))).toBe(true);
-    expect(categoryOnly(tx({ state: 'reconciled', transferAccountId: 'bills' }))).toBe(false);
   });
 
   it('is reached by a change of category on ticked rows, as the plain row it is; a whole transfer leg is skipped', () => {

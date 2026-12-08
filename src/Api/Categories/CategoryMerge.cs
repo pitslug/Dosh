@@ -197,8 +197,6 @@ public sealed class CategoryMerge(AppDbContext db, TimeProvider clock)
             else row.AmountCents = sum;
         }
 
-        foreach (var payee in await db.Set<Payee>().Where(x => x.LastCategoryId == source.Id).ToListAsync()) payee.LastCategoryId = target.Id;
-
         // The need: moved to a target with none that may hold one (the Need row wins, as every read shows it), else removed.
         var needRow = await db.Set<Need>().FirstOrDefaultAsync(n => n.CategoryId == source.Id);
         var bills = await db.Set<ScheduledItem>().Where(s => s.Kind == ScheduledKind.Bill && s.CategoryId == source.Id).ToListAsync();

@@ -284,7 +284,6 @@ describe('editing a split', () => {
     open();
     const edits = await screen.findAllByRole('button', { name: /^Edit Starting balance/ });
     fireEvent.click(at(edits, 0));
-    fireEvent.click(await screen.findByRole('button', { name: 'Unlock and edit' }));
     const category = await screen.findByRole('combobox', { name: /^Category, Starting balance|^Category, transaction/ });
     expect(listOf(category)).not.toContain('Split');
     expect(listOf(category)).toContain('Living: Groceries');

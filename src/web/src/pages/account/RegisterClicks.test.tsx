@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Api } from '../../api/api';
@@ -131,14 +131,14 @@ describe('clicking a row in the register', () => {
     expect(await screen.findByRole('combobox', { name: /^Category, Harvest Lane Grocer/ })).toBeTruthy();
   });
 
-  it('asks to unlock a reconciled row when the current row is clicked again', async () => {
+  it('opens a reconciled row when the current row is clicked again, with no prompt (owner, 8 December 2026)', async () => {
     open();
     const row = await rowOf(/^Select Starting balance/);
     fireEvent.click(row);
-    expect(screen.queryByRole('button', { name: 'Unlock and edit' })).toBeNull();
-    fireEvent.click(row);
-    expect(await screen.findByRole('button', { name: 'Unlock and edit' })).toBeTruthy();
     expect(openRows()).toBe(0);
+    fireEvent.click(row);
+    await waitFor(() => expect(openRows()).toBe(1));
+    expect(screen.queryByRole('button', { name: 'Unlock and edit' })).toBeNull();
   });
 
   it('keeps an open edit row open when another row is clicked once, and switches to that row on a second click', async () => {

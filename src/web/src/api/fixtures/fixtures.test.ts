@@ -159,7 +159,7 @@ describe('fixture api', () => {
   it('offers remembered payees, prefix matches first', async () => {
     const payees = await home().searchPayees('har');
     expect(payees[0]?.name).toBe('Harvest Lane Grocer');
-    expect(payees[0]?.lastCategoryId).toBe('groceries');
+    expect(payees[0]?.categoryChoice).toBe('mostUsed');
   });
 
   it('ingests idempotently and never brings back a deleted import', async () => {
@@ -827,8 +827,6 @@ describe('fixture payees (SPEC 4.12)', () => {
     const back = await api.updatePayee(ownId, { name: 'Harvest Lane Grocer' });
     expect(back.otherNames.map((n) => n.name)).toContain('HARVEST LANE GROCER 0417');
     await expect(api.removePayeeName(ownId, old.id)).rejects.toMatchObject({ status: 409, message: "Harvest Lane Grocer is the payee's own name, so it cannot be removed. Rename the payee first." });
-    await expect(api.updatePayee(ownId, { lastCategoryId: 'utilities' })).rejects.toMatchObject({ status: 400 });
-    await expect(api.updatePayee(ownId, { lastCategoryId: 'no-such' })).rejects.toMatchObject({ status: 400, message: 'There is no category with id no-such.' });
   });
 
   it('refuses a name over 200 characters in the server’s words, and takes one of exactly 200', async () => {

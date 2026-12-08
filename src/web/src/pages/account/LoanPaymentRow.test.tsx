@@ -97,26 +97,27 @@ describe('the category pick on a loan payment waiting for one (review A2)', () =
 });
 
 describe('a reconciled loan payment (review A3)', () => {
-  it('offers Change category while it holds another, opening on the payment category with a line, and Save sends it', async () => {
+  it('opens at once while it holds another category, saying Save gives it the payment category, and Save sends it with no question', async () => {
     serve([{ budgetId: FIXTURE_BUDGET_ID, accountId: 'bills', transferAccountId: 'mortgage', date: '2026-12-02', amountCents: 20000, isIncome: true, state: 'reconciled' }]);
     open('bills');
     fireEvent.click(await screen.findByRole('button', { name: /^Edit Payment from Home loan, \$200\.00$/ }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Change category' }));
     await waitFor(() => expect(screen.getByText('Was Unallocated. Save gives it Home loan repayment.')).toBeTruthy());
     expect(screen.queryByRole('combobox', { name: /^Category, / })).toBeNull();
-    expect(document.querySelector('.reg tr.editing.locked .words')).toBeTruthy();
-    expect([...document.querySelectorAll('.reg tr.editing.locked .words')].map((w) => w.textContent)).toContain('Home loan repayment');
+    expect([...document.querySelectorAll('.reg tr.editing .words')].map((w) => w.textContent)).toContain('Home loan repayment');
+    expect(screen.queryByRole('button', { name: 'Change category' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(at(writes, 0).args[1]).toEqual({ categoryId: 'homeloan' });
     expect(await cashLeg('2026-12-02')).toMatchObject({ categoryId: 'homeloan', isIncome: false, state: 'reconciled' });
   });
 
-  it('offers only Unlock and edit when it already holds the payment category', async () => {
+  it('sends nothing about its category when it already holds the payment category, and the server refuses another', async () => {
     serve([{ budgetId: FIXTURE_BUDGET_ID, accountId: 'bills', transferAccountId: 'mortgage', date: '2026-12-02', amountCents: -20000, categoryId: 'homeloan', state: 'reconciled' }]);
     open('bills');
     fireEvent.click(await screen.findByRole('button', { name: /^Edit Payment to Home loan, −\$200\.00$/ }));
-    await screen.findByRole('button', { name: 'Unlock and edit' });
-    expect(screen.queryByRole('button', { name: 'Change category' })).toBeNull();
+    await screen.findByRole('button', { name: 'Save' });
+    expect(screen.queryByText(/Save gives it/)).toBeNull();
+    const leg = await cashLeg('2026-12-02');
+    await expect(budget().updateTransaction(leg?.id ?? '', { categoryId: 'groceries' })).rejects.toMatchObject({ status: 400, code: 'loan_payment_category' });
   });
 });

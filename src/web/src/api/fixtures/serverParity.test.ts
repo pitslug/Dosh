@@ -160,18 +160,54 @@ describe('the fixtures answer as the server does, round two', () => {
     return t;
   };
 
-  // TransactionWriter.UpdateAsync: unlock is read before anything else, so it is refused beside any other field in its own
-  // words, ahead of approveIfReady's refusal.
-  it.each([
-    ['beside approveIfReady and cleared', { unlock: true, approveIfReady: true, cleared: true }],
-    ['beside a memo', { unlock: true, memo: 'later' }],
-  ])('refuses unlock sent %s with the server’s words, and changes nothing', async (_, body) => {
+  // TransactionWriter.UpdateAsync: unlock with other fields is Unlock and save (owner, 8 December 2026): the row is unlocked and the
+  // edit saved in one write, and a refusal of the edit leaves it reconciled.
+  const reconciledGrocer = async (api: ReturnType<typeof home>) => {
+    const t = (await api.getRegister('everyday', {})).transactions.find((x) => x.payeeName === 'Harvest Lane Grocer' && x.state === 'reconciled');
+    if (!t) throw new Error('missing');
+    return t;
+  };
+
+  it('unlocks and saves an unlock sent beside a memo', async () => {
+    const api = home();
+    const before = await reconciledGrocer(api);
+    expect(before.state).toBe('reconciled');
+    const after = await api.updateTransaction(before.id, { unlock: true, memo: 'later' });
+    expect([after.state, after.memo]).toEqual(['cleared', 'later']);
+  });
+
+  it('refuses an unlock beside approveIfReady and cleared in the edit’s words, and leaves the row reconciled', async () => {
     const api = home();
     const before = await grocerRow(api);
-    await expect(api.updateTransaction(before.id, body as unknown as UpdateTransactionRequest))
-      .rejects.toMatchObject({ status: 400, message: 'Send unlock on its own: unlock first, then make the change.' });
+    await expect(api.updateTransaction(before.id, { unlock: true, approveIfReady: true, cleared: true } as unknown as UpdateTransactionRequest))
+      .rejects.toMatchObject({ status: 400, message: 'Send approveIfReady without cleared or state: it decides the state itself.' });
     const after = await grocerRow(api);
     expect([after.state, after.memo, after.needsApproval]).toEqual([before.state, before.memo, before.needsApproval]);
+  });
+
+  it('leaves the row reconciled when Unlock and save’s edit is refused after the unlock', async () => {
+    const api = home();
+    const before = await reconciledGrocer(api);
+    await expect(api.updateTransaction(before.id, { unlock: true, splits: [{ categoryId: 'groceries', amountCents: -1 }] })).rejects.toMatchObject({ status: 400 });
+    const after = (await api.getRegister('everyday', {})).transactions.find((x) => x.id === before.id);
+    expect([after?.state, after?.date]).toEqual(['reconciled', before.date]);
+  });
+
+  // ReconciledLock.RequireForEdit: a change to a locked field is refused with its code and words naming the fields.
+  it('words the lock’s refusal as the server does', async () => {
+    const nodeFs = 'node:fs';
+    const fs = (await import(/* @vite-ignore */ nodeFs)) as { readFileSync(path: string, encoding: string): string };
+    const cwd = (globalThis as unknown as { process: { cwd(): string } }).process.cwd();
+    const source = fs.readFileSync(`${cwd}/../Api/Transactions/ReconciledLock.cs`, 'utf8');
+    expect(source).toContain('public const string Code = "reconciled_locked";');
+    expect(source).toContain('is reconciled. Saving changes its {list}, so it will be unlocked and go back to cleared, and the account will need reconciling again.');
+    expect(source).toContain('"This transaction"');
+    const api = home();
+    const row = await reconciledGrocer(api);
+    await expect(api.updateTransaction(row.id, { amountCents: -1 })).rejects.toMatchObject({
+      status: 409, code: 'reconciled_locked',
+      message: 'Harvest Lane Grocer is reconciled. Saving changes its amount, so it will be unlocked and go back to cleared, and the account will need reconciling again.',
+    });
   });
 
   it('refuses an unlock that is not true with the server’s words', async () => {

@@ -65,7 +65,7 @@ function CategoryPanel({ category: c, data, ctx, allocate, mover, onEditNeed }: 
   const fundable = leaf;
 
   return (
-    <aside className="pane pad detail" aria-live="polite" aria-label={`About ${c.name}`}>
+    <aside className="pane pad detail" id="category-panel" aria-live="polite" aria-label={`About ${c.name}`}>
       <h2>{c.name}</h2>
       <p className="sub">{cadenceText(c, ctx)}{due ? '. ' + due : ''}</p>
       <span className={'pill ' + PILL[f.status]} style={{ textAlign: 'left' }}>{STATUS_TEXT[f.status]}</span>

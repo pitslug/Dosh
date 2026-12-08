@@ -152,7 +152,7 @@ export function createHttpApi(options: HttpOptions = {}): Api {
       })),
       createTransaction: (body) => post('/transactions', body),
       updateTransaction: (id, body) => patch(`/transactions/${enc(id)}`, body),
-      deleteTransaction: (id) => r('DELETE', `/transactions/${enc(id)}`),
+      deleteTransaction: (id, unlock) => r('DELETE', `/transactions/${enc(id)}${unlock ? '?unlock=true' : ''}`),
       bulkTransactions: (body) => post('/transactions/bulk', body),
       mergeTransactions: (body) => post('/transactions/merge', body),
       unmatchTransaction: (id) => post(`/transactions/${enc(id)}/unmatch`),

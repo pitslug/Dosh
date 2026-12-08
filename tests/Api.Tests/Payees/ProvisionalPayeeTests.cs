@@ -344,7 +344,7 @@ public class ProvisionalPayeeTests
         await PullAsync(f, Fed("tx-1"));
         var raw = await FedPayeeIdAsync(f);
 
-        await f.Api.Ok(f.Api.Patch($"/api/payees/{raw}", new { lastCategoryId = await f.Api.Spending() }));
+        await f.Api.Ok(f.Api.Patch($"/api/payees/{raw}", new { categoryChoice = "lastUsed" }));
 
         Assert.False((await PayeeAsync(app, raw)).IsProvisional);
         Assert.Contains(Raw, await AllNamesAsync(f.Api));

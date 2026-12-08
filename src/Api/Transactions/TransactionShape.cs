@@ -220,8 +220,7 @@ public static class TransactionShape
     /// <summary>
     /// Whether bulk setCategory to Unallocated may make this stored plain row income (docs/SPEC.md 4.4): <see cref="Check"/> on
     /// the row as it would be (income, no category, its own state), as a hand edit of the stored row. The bulk write skips a
-    /// row it refuses, and the All accounts read's <c>reconciledIncomeCount</c> counts the reconciled rows it accepts, so the
-    /// question and the write agree. Call it only for a row bulk setCategory reaches (<see cref="TransactionRules.SkipForBulkCategory"/>).
+    /// row it refuses. Call it only for a row bulk setCategory reaches (<see cref="TransactionRules.SkipForBulkCategory"/>).
     /// </summary>
     public static bool AcceptsIncome(Transaction row, IReadOnlyDictionary<Guid, ShapeAccount> accounts) =>
         Check(new ShapeDraft(row.AccountId, null, row.AmountCents, null, IsIncome: true, row.State, null) { OtherLeg = OtherLeg.None },

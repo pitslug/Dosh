@@ -116,28 +116,6 @@ public class BulkIncomeTests(TestHost host) : IClassFixture<TestHost>
     }
 
     [Fact]
-    public async Task The_read_counts_the_reconciled_rows_a_change_to_Unallocated_reaches_apart_from_those_a_category_reaches()
-    {
-        var api = await NewBudget();
-        var food = await api.NewCategory("Bi Count Food");
-        var cash = await api.CreateAccount("Bi Count Cash", openingCents: 100000);
-        var card = await api.CreateAccount("Bi Count Card", group: "credit");
-        await api.CreateTransaction(new { accountId = cash, date = "2026-11-05", amountCents = -4000, categoryId = food, payeeName = "Bi Market", cleared = true });
-        await api.CreateTransaction(new { accountId = card, date = "2026-11-05", amountCents = -1500, categoryId = food, payeeName = "Bi Market", cleared = true });
-        await api.CreateTransaction(new { accountId = card, date = "2026-11-06", amountCents = -1700, categoryId = food, payeeName = "Bi Market", cleared = true });
-        await Reconcile(api, cash);
-        await Reconcile(api, card);
-        await api.CreateTransaction(new { accountId = cash, date = "2026-11-07", amountCents = -900, categoryId = food, payeeName = "Bi Market" });
-
-        var read = await api.Get("/api/transactions?limit=5000");
-
-        // Three reconciled plain rows a category reaches; of them only the cash row may take income.
-        Assert.Equal(3, read.GetProperty("reconciledCount").GetInt32());
-        Assert.Equal(1, read.GetProperty("reconciledIncomeCount").GetInt32());
-        Assert.Equal(0, (await api.Get($"/api/transactions?accountId={card}&limit=5000")).GetProperty("reconciledIncomeCount").GetInt32());
-    }
-
-    [Fact]
     public async Task A_change_to_Unallocated_undoes_to_each_category_and_redoes_to_income()
     {
         using var app = new UndoApp();

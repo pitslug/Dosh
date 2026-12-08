@@ -57,7 +57,11 @@ const stored = () => JSON.parse(localStorage.getItem(KEY) ?? 'null') as unknown;
 const table = () => document.querySelector('.reg table') as HTMLTableElement;
 const width = (id: string) => table().style.getPropertyValue(`--col-${id}`);
 const handle = (name: string) => screen.findByRole('separator', { name: `Resize ${name} column` });
-const key = (el: HTMLElement, k: string, shiftKey = false) => fireEvent.keyDown(el, { key: k, shiftKey });
+const key = (el: HTMLElement, k: string, shiftKey = false) => {
+  const r = fireEvent.keyDown(el, { key: k, shiftKey });
+  fireEvent.keyUp(el, { key: k, shiftKey });
+  return r;
+};
 
 describe('a column handle', () => {
   it('is a focusable vertical separator in the header for each resizable column, and none for Note, the box or the state', async () => {
@@ -69,7 +73,8 @@ describe('a column handle', () => {
     expect(date.getAttribute('aria-valuemin')).toBe('96');
     expect(date.getAttribute('aria-valuemax')).toBe('640');
     expect(date.getAttribute('aria-valuenow')).toBe('100');
-    expect(screen.getAllByRole('separator').map((s) => s.getAttribute('aria-label')))
+    // The accounts panel's own handle is the page's, not the header's: only the header's are counted here.
+    expect(screen.getAllByRole('separator').map((s) => s.getAttribute('aria-label')).filter((l) => l !== 'Resize the accounts panel'))
       .toEqual(['Resize Date column', 'Resize Payee column', 'Resize Category column', 'Resize Out column', 'Resize In column', 'Resize Running total column']);
   });
 
@@ -145,6 +150,20 @@ describe('a column handle', () => {
     // The probe is live: the same key from the page itself asks for the undo at once.
     fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true });
     expect(undoCalls).toHaveLength(1);
+  });
+
+  it('writes the width once, on key up, however long an arrow is held', async () => {
+    open();
+    const date = await handle('Date');
+    const write = vi.spyOn(Storage.prototype, 'setItem');
+    try {
+      for (let i = 0; i < 5; i++) fireEvent.keyDown(date, { key: 'ArrowRight', repeat: i > 0 });
+      expect(width('date')).toBe('140px');
+      expect(write).not.toHaveBeenCalled();
+      fireEvent.keyUp(date, { key: 'ArrowRight' });
+      expect(write).toHaveBeenCalledTimes(1);
+      expect(stored()).toEqual({ date: 140 });
+    } finally { write.mockRestore(); }
   });
 
   it('ends a drag when the pointer capture is lost, so a later move without a press resizes nothing', async () => {

@@ -318,8 +318,7 @@ function accountsHtml(activeId) {
       (open ? list.map(a => {
         const stop = feedStopped(a), desc = [stop ? `feed-a-${a.id}` : '', a.attention ? `att-a-${a.id}` : ''].filter(Boolean).join(' ');
         const title = [stop ? feedText() : '', a.attention ? attText(a.attention) : ''].filter(Boolean).join('. ');
-        return `<div class="acct${a.id === activeId ? ' on' : ''}"><a href="register.html"${desc ? ` aria-describedby="${desc}"` : ''}>${title ? attDot(title, stop) : ''}<span class="nm">${esc(a.name)}</span></a>${stop ? attNote(`feed-a-${a.id}`, feedText()) : ''}${a.attention ? attNote(`att-a-${a.id}`, attText(a.attention)) : ''}
-        <button class="pen" data-acct-edit="${a.id}" aria-label="Edit ${esc(a.name)}">${PENCIL}</button><b class="${a.balance < 0 ? 'neg' : ''}">${fmt(a.balance)}</b></div>`;
+        return `<div class="acct${a.id === activeId ? ' on' : ''}" data-acct-row="${a.id}"><a href="register.html" draggable="false" aria-haspopup="dialog" aria-describedby="${desc ? desc + ' ' : ''}acct-menu-hint">${title ? attDot(title, stop) : ''}<span class="nm">${esc(a.name)}</span></a>${stop ? attNote(`feed-a-${a.id}`, feedText()) : ''}${a.attention ? attNote(`att-a-${a.id}`, attText(a.attention)) : ''}<button class="pen" tabindex="-1" aria-label="Edit ${esc(a.name)}"${title ? ` title="${title}"` : ''}>${PENCIL}</button><b class="${a.balance < 0 ? 'neg' : ''}">${fmt(a.balance)}</b></div>`;
       }).join('') : '');
   }).join('');
   /* All accounts (owner, 2 December 2026): one register across every open account, the first row under the heading, above the
@@ -328,7 +327,7 @@ function accountsHtml(activeId) {
   const all = `<div class="acct all${allOn ? ' on' : ''}"><a href="all-accounts.html"${allOn ? ' aria-current="page"' : ''}><span class="nm">All accounts</span></a></div>`;
   /* The running version (owner, 5 December 2026), the panel's last line: the app reads it from the server
      (GET /api/version, SPEC 4.16); nothing else is said about it. */
-  return `<div class="acct-list">${budgetMenuHtml('side')}<h2>Accounts</h2>${all}${groups}<button class="btn ghost addacct" data-acct-add="1">+ Add account</button><p class="version">Version ${RUNNING_VERSION}</p></div>`;
+  return `<div class="acct-list"><div class="panelgrip" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize the accounts panel" aria-controls="accounts-panel" ${gripAttrs(GRIPS.panel)} data-grip="--panel-w"></div>${budgetMenuHtml('side')}${attNote('acct-menu-hint', 'Right-click, long-press or press Shift+F10 to edit the account')}<div class="acct-scroll"><h2>Accounts</h2>${all}${groups}<button class="btn ghost addacct" data-acct-add="1">+ Add account</button><p class="version">Version ${RUNNING_VERSION}</p></div></div>`;
 }
 
 /* The add and edit window. form: null, or the account being added or edited. */
@@ -495,11 +494,113 @@ function acctGo(what) {
   acctForm = null; drawAcctForm(); if (typeof render === 'function') render();
 }
 document.addEventListener('click', e => {
-  const g = e.target.closest('[data-grp]'), ed = e.target.closest('[data-acct-edit]'), add = e.target.closest('[data-acct-add]');
+  const g = e.target.closest('[data-grp]'), add = e.target.closest('[data-acct-add]');
   if (g) { acctOpen[g.dataset.grp] = !acctOpen[g.dataset.grp]; if (typeof render === 'function') render(); }
-  else if (ed) { e.preventDefault(); openAcctForm(ed.dataset.acctEdit); }
   else if (add) { acctForm = { name: '', group: 'cash', asAt: '2026-12-10', every: 'Monthly', feedPick: '', feedStart: '2026-12-01' }; drawAcctForm(true); }
 });
+/* Editing an account (owner, 8 December 2026; no menu): a right-click anywhere on the row, a long press (about 500 ms, touch), the
+   Menu key or Shift+F10 on the link, or the pencil that stands in the dot's place on hover, opens the Edit account dialog at
+   once. A plain click or tap still opens the register. The focus goes to the link first, so the dialog gives it back there. */
+function editAcctFromRow(row) { const a = row.querySelector('a'); if (a) a.focus(); openAcctForm(row.dataset.acctRow); }
+let pressAt = 0;   /* when a long press last opened the dialog: the browser's own contextmenu just after it is ignored */
+let menuKey = { held: new Set(), upAt: 0 };   /* the Menu key (or Shift+F10), tracked by code: the browser's own contextmenu is kept away while one is held and 150 ms after the last comes up, never longer; a key up under a code nothing tracked is taken to be the release */
+document.addEventListener('contextmenu', e => { if (menuKey.held.size > 0 || Date.now() - menuKey.upAt < 150) e.preventDefault(); }, true);
+document.addEventListener('keyup', e => { if (menuKey.held.size === 0) return; if (!menuKey.held.delete(e.code || e.key)) menuKey.held.clear(); if (menuKey.held.size === 0) menuKey.upAt = Date.now(); }, true);
+window.addEventListener('blur', () => { menuKey.held.clear(); });
+document.addEventListener('contextmenu', e => {
+  const row = e.target.closest('[data-acct-row]'); if (!row) return;
+  e.preventDefault();
+  if (press || Date.now() - pressAt < 1000) return;
+  editAcctFromRow(row);
+});
+document.addEventListener('keydown', e => {
+  const link = e.target.closest('[data-acct-row] > a');
+  if (link && (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey))) {
+    e.preventDefault(); menuKey.held.add(e.code || e.key); if (!e.repeat) editAcctFromRow(link.parentElement);
+  }
+}, true);
+document.addEventListener('click', e => { const b = e.target.closest('[data-acct-row] > .pen'); if (b) editAcctFromRow(b.parentElement); });
+let press = null;   /* a long press on an account row: 500 ms still, one finger, then the dialog; the lifting finger opens nothing */
+document.addEventListener('touchstart', e => {
+  clearTimeout(press && press.timer); press = null;
+  const row = e.target.closest('[data-acct-row]'); if (!row || e.touches.length !== 1) return;
+  const t = e.touches[0];
+  press = { x: t.clientX, y: t.clientY, fired: false, timer: setTimeout(() => { press.fired = true; pressAt = Date.now(); editAcctFromRow(row); }, 500) };
+}, { passive: true });
+document.addEventListener('touchmove', e => {
+  if (!press || press.fired) return;
+  const t = e.touches[0];
+  if (e.touches.length > 1 || Math.hypot(t.clientX - press.x, t.clientY - press.y) > 10) { clearTimeout(press.timer); press = null; }
+}, { passive: true });
+document.addEventListener('touchend', e => { if (!press) return; clearTimeout(press.timer); const fired = press.fired; press = null; if (fired) e.preventDefault(); });
+document.addEventListener('touchcancel', () => { if (press) clearTimeout(press.timer); press = null; });
+/* The side panels' widths (owner, 8 December 2026): the handle on the accounts panel's right edge sets --panel-w (200 to 420 px), and the one
+   on the budget page's category panel's left edge sets --detail-w (260 to 520 px); each is kept in this browser under its own key. ONE authority:
+   the width SHOWN is the stored (or usual) width limited by what the window leaves (the cap), worked out here and set as the property; the
+   stylesheet only reads it. The handle works on the width shown: a change is kept only if it is a width shown (wider at the cap does nothing and
+   writes nothing), a stored width above the cap is never touched, and under the range's least the handle is aria-disabled. */
+const GRIPS = {
+  panel: { min: 200, max: 420, usual: 264, key: 'accounts-panel-width', prop: '--panel-w', toward: 1, box: g => g.closest('.accounts'),
+    cap: vw => document.querySelector('main.shell.budget') ? Math.max(170, Math.floor((vw - 532) * .45)) : Math.max(170, vw - 40 - 16 - 600) },
+  detail: { min: 260, max: 520, usual: 320, key: 'detail-panel-width', prop: '--detail-w', toward: -1, box: g => g.previousElementSibling,
+    cap: vw => Math.max(200, Math.floor((vw - 532) * .55)) },
+};
+const gripRead = G => { try { const v = JSON.parse(localStorage.getItem(G.key)); return typeof v === 'number' && isFinite(v) && v >= G.min && v <= G.max ? Math.round(v) : null; } catch (e) { return null; } };
+for (const G of Object.values(GRIPS)) G.stored = gripRead(G);
+const gripCap = G => G.cap(innerWidth);
+const gripShown = G => Math.round(Math.min(G.stored === null ? G.usual : G.stored, gripCap(G)));
+const gripMax = G => Math.min(G.max, gripCap(G));
+const gripOff = G => gripCap(G) < G.min;
+const panelW = () => gripShown(GRIPS.panel);
+/* The property and every handle's attributes follow the width shown; run on load, on resize and after a change. */
+function gripApply() {
+  for (const G of Object.values(GRIPS)) {
+    const w = gripShown(G);
+    if (G.stored === null && w === G.usual) document.documentElement.style.removeProperty(G.prop); else document.documentElement.style.setProperty(G.prop, w + 'px');
+    document.querySelectorAll('[data-grip="' + G.prop + '"]').forEach(g => {
+      g.setAttribute('aria-valuenow', w); g.setAttribute('aria-valuemax', gripMax(G)); g.setAttribute('aria-valuemin', gripOff(G) ? w : G.min);
+      if (gripOff(G)) g.setAttribute('aria-disabled', 'true'); else g.removeAttribute('aria-disabled');
+    });
+  }
+}
+gripApply(); addEventListener('resize', gripApply);
+/* The pages draw themselves: whether the page is the budget page (a different cap) is known only once drawn, so the widths follow every draw. */
+new MutationObserver(gripApply).observe(document.documentElement, { childList: true, subtree: true });
+let gripDirty = null;   /* the grip whose width changed and is not stored yet: written once, on release, key up or blur */
+function gripSet(G, px, store) {
+  if (gripOff(G)) return false;
+  const w = Math.round(Math.min(gripMax(G), Math.max(G.min, px)));
+  if (w === gripShown(G)) return false;
+  G.stored = w === G.usual ? null : w; gripDirty = G; gripApply();
+  if (store) gripWrite(G);
+  return true;
+}
+function gripWrite(G) { gripDirty = null; try { if (G.stored === null) localStorage.removeItem(G.key); else localStorage.setItem(G.key, JSON.stringify(G.stored)); } catch (e) { /* private mode */ } }
+const gripOf = e => { const g = e.target.closest && e.target.closest('[data-grip]'); return g ? [g, Object.values(GRIPS).find(G => G.prop === g.dataset.grip)] : [null, null]; };
+const gripStart = (g, G) => { const b = G.box(g); return (b && Math.round(b.getBoundingClientRect().width)) || gripShown(G); };
+const gripAttrs = G => `aria-valuemin="${gripOff(G) ? gripShown(G) : G.min}" aria-valuemax="${gripMax(G)}" aria-valuenow="${gripShown(G)}"${gripOff(G) ? ' aria-disabled="true"' : ''}`;
+/* The detail panel's handle, drawn in the budget page's grid after the panel. */
+const detailGripHtml = () => `<div class="panelgrip detailgrip" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize the category panel" aria-controls="category-panel" ${gripAttrs(GRIPS.detail)} data-grip="--detail-w"></div>`;
+let gripDrag = null;
+document.addEventListener('pointerdown', e => {
+  const [g, G] = gripOf(e); if (!g || e.button > 0 || gripOff(G)) return;
+  e.preventDefault(); g.setPointerCapture && g.setPointerCapture(e.pointerId);
+  gripDrag = { G, x: e.clientX, w: gripStart(g, G) };
+});
+document.addEventListener('pointermove', e => { if (gripDrag) gripSet(gripDrag.G, gripDrag.w + gripDrag.G.toward * (e.clientX - gripDrag.x), false); });
+const gripEnd = () => { if (gripDrag) { const G = gripDrag.G; gripDrag = null; if (gripDirty === G) gripWrite(G); } };
+document.addEventListener('pointerup', gripEnd); document.addEventListener('pointercancel', gripEnd);
+document.addEventListener('dblclick', e => { const [g, G] = gripOf(e); if (g && !gripOff(G)) { G.stored = null; gripApply(); gripWrite(G); } });
+document.addEventListener('keydown', e => {
+  const [g, G] = gripOf(e); if (!g || e.key === 'Tab' || e.ctrlKey || e.metaKey || e.altKey || gripOff(G)) return;
+  e.stopPropagation();
+  const big = e.shiftKey ? 32 : 8, w = gripStart(g, G), widen = G.toward > 0 ? 'ArrowRight' : 'ArrowLeft', narrow = G.toward > 0 ? 'ArrowLeft' : 'ArrowRight';
+  const next = e.key === widen ? w + big : e.key === narrow ? w - big : e.key === 'Home' ? G.min : e.key === 'End' ? G.max : null;
+  if (next !== null) { e.preventDefault(); gripSet(G, next, false); }
+}, true);
+const gripSettle = () => { if (gripDirty) gripWrite(gripDirty); };
+document.addEventListener('keyup', e => { if (gripOf(e)[0]) gripSettle(); });
+document.addEventListener('focusout', e => { if (gripOf(e)[0]) gripSettle(); });
 function segHtml(name, opts, cur) {
   return `<div class="seg" role="group" aria-label="${name}">${opts.map(([v, t]) =>
     `<button data-${name}="${v}" aria-pressed="${v === cur}">${t}</button>`).join('')}</div>`;

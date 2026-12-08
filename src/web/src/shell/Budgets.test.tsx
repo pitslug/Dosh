@@ -270,40 +270,76 @@ function widthMatches(...queries: string[]) {
   })) as unknown as typeof window.matchMedia;
 }
 
-describe('the budget menu where the side panel is not beside the page', () => {
+describe('the budget menu: in the panel, and at the top of the page only on a phone', () => {
   const original = window.matchMedia;
   afterEach(() => { window.matchMedia = original; });
 
   it('on a phone, sits at the top of the page, above the headline, and not in the side panel', async () => {
-    widthMatches('(max-width: 760px)', '(max-width: 1100px)');
+    widthMatches('(max-width: 760px)');
     open(`/b/${FIXTURE_BUDGET_ID}/budget`);
     const headline = await screen.findByRole('region', { name: 'Headline figures' });
     const buttons = await screen.findAllByRole('button', { name: 'Household: budget menu' });
     expect(buttons).toHaveLength(1);
     const button = must(buttons[0]);
-    expect(within(screen.getByRole('complementary', { name: 'Accounts' })).queryByRole('button', { name: /budget menu/ })).toBeNull();
+    expect(within(await screen.findByRole('complementary', { name: 'Accounts' })).queryByRole('button', { name: /budget menu/ })).toBeNull();
     expect(button.compareDocumentPosition(headline) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     const { links } = await openMenu('Household');
     expect(links).toContain('Budget settings');
   });
 
   it('on an account page at phone width too', async () => {
-    widthMatches('(max-width: 760px)', '(max-width: 1100px)');
+    widthMatches('(max-width: 760px)');
     open(`/b/${FIXTURE_BUDGET_ID}/accounts/everyday`);
     expect(await screen.findByRole('heading', { name: 'Everyday' })).toBeTruthy();
     const button = await screen.findByRole('button', { name: 'Household: budget menu' });
     expect(button.closest('.budgetbar')).not.toBeNull();
   });
 
-  it('on the budget page where the side panel is hidden but an account page keeps it in the panel', async () => {
+  it('at 1100 px and below the panel stays beside the page: the budget menu is in the panel on the budget page and on an account page', async () => {
     widthMatches('(max-width: 1100px)');
     open(`/b/${FIXTURE_BUDGET_ID}/budget`);
     await screen.findByRole('region', { name: 'Headline figures' });
-    expect((await screen.findByRole('button', { name: 'Household: budget menu' })).closest('.budgetbar')).not.toBeNull();
+    expect((await screen.findByRole('button', { name: 'Household: budget menu' })).closest('.budgetbar')).toBeNull();
+    expect(within(await screen.findByRole('complementary', { name: 'Accounts' })).getByRole('button', { name: 'Household: budget menu' })).toBeTruthy();
     cleanup();
     open(`/b/${FIXTURE_BUDGET_ID}/accounts/everyday`);
     await screen.findByRole('heading', { name: 'Everyday' });
     expect((await screen.findByRole('button', { name: 'Household: budget menu' })).closest('.budgetbar')).toBeNull();
+  });
+
+  it('on a register the accounts panel is capped by a plain content minimum; on the budget page by the table and the category panel too', async () => {
+    const was = window.innerWidth;
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 960 });
+    try {
+      localStorage.setItem('accounts-panel-width', '420');
+      open(`/b/${FIXTURE_BUDGET_ID}/accounts/everyday`);
+      await screen.findByRole('heading', { name: 'Everyday' });
+      // 960 - 40 - 16 - 600: nothing is kept back for a category panel that is not there.
+      expect((document.querySelector('main.shell') as HTMLElement).style.getPropertyValue('--panel-w')).toBe('304px');
+      cleanup();
+      open(`/b/${FIXTURE_BUDGET_ID}/budget`);
+      await screen.findByRole('region', { name: 'Headline figures' });
+      expect((document.querySelector('main.shell') as HTMLElement).style.getPropertyValue('--panel-w')).toBe('192px');
+      // What was stored is kept as it was.
+      expect(localStorage.getItem('accounts-panel-width')).toBe('420');
+    } finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: was });
+      localStorage.removeItem('accounts-panel-width');
+    }
+  });
+
+  it('takes the stored panel width into the layout as --panel-w, and ignores an invalid stored one', async () => {
+    Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1800 });
+    localStorage.setItem('accounts-panel-width', '333');
+    open(`/b/${FIXTURE_BUDGET_ID}/accounts/everyday`);
+    await screen.findByRole('heading', { name: 'Everyday' });
+    expect((document.querySelector('main.shell') as HTMLElement).style.getPropertyValue('--panel-w')).toBe('333px');
+    cleanup();
+    localStorage.setItem('accounts-panel-width', '5');
+    open(`/b/${FIXTURE_BUDGET_ID}/budget`);
+    await screen.findByRole('region', { name: 'Headline figures' });
+    expect((document.querySelector('main.shell') as HTMLElement).style.getPropertyValue('--panel-w')).toBe('');
+    localStorage.removeItem('accounts-panel-width');
   });
 });
 
@@ -506,7 +542,7 @@ describe('the account dialog', () => {
     expect(created.trackingKind).toBe('other');
     const update = vi.spyOn(server.api.forBudget(FIXTURE_BUDGET_ID), 'updateAccount');
     open(`/b/${FIXTURE_BUDGET_ID}/accounts/${created.id}`);
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit Car' }));
+    fireEvent.contextMenu(await within(await screen.findByRole('complementary', { name: 'Accounts' })).findByRole('link', { name: 'Car' }));
     const kind = screen.getByLabelText('Kind of account') as HTMLSelectElement;
     expect(kind.value).toBe('other');
     expect(kind.selectedOptions[0]?.textContent).toBe('Other');
@@ -521,7 +557,7 @@ describe('the account dialog', () => {
   it('renames a loan with its name alone, sending no loan terms', async () => {
     const update = vi.spyOn(server.api.forBudget(FIXTURE_BUDGET_ID), 'updateAccount');
     open(`/b/${FIXTURE_BUDGET_ID}/accounts/mortgage`);
-    fireEvent.click(await screen.findByRole('button', { name: 'Edit Home loan' }));
+    fireEvent.contextMenu(await within(await screen.findByRole('complementary', { name: 'Accounts' })).findByRole('link', { name: 'Home loan' }));
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'House loan' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(update).toHaveBeenCalledTimes(1));

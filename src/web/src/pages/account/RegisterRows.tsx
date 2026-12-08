@@ -1,4 +1,4 @@
-import { useId, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
+import { useId, type MouseEvent, type ReactNode } from 'react';
 import type { Account, TransactionBase } from '../../api/types';
 import type { RegisterLayout } from '../../register/columns';
 import { STATE_TEXT, UNDO_TEXT } from '../../labels';
@@ -132,33 +132,6 @@ export function TransactionRow({ t, current, picked, accountName, accountGroup, 
 }
 
 /** A key still held from whatever opened the prompt (E or Enter on the row) must not press the button the focus lands on. */
-const heldKey = (e: KeyboardEvent<HTMLButtonElement>) => { if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault(); };
-
-/**
- * Asked before editing a reconciled row: reconciliation is a lock (brief 5.3). Where its category may change (`onCategory`,
- * `categoryOnly`; owner, 4 December 2026) it offers Change category first, which opens the edit row on the category alone and
- * keeps the row reconciled; Unlock and edit unlocks it; Keep it locked closes the prompt. The focus starts on the first
- * choice. A click that is the second of a double click presses nothing, and a held key nothing either.
- */
-export function UnlockRow({ onUnlock, onKeep, onCategory, showNote }: { onUnlock: () => void; onKeep: () => void; onCategory?: () => void; showNote: boolean }) {
-  // Spans every column after the first, as the header has them: with notes hidden there is one fewer (`no-note`).
-  const once = (go: () => void) => (e: MouseEvent) => { if (e.detail > 1) return; go(); };
-  return (
-    <tr className="unlock">
-      <td colSpan={2}></td>
-      <td colSpan={showNote ? 8 : 7}>
-        <span role="alert">{onCategory
-          ? 'This transaction is reconciled with the bank. Its category can change and it stays reconciled. To change anything else, unlock it: it goes back to cleared, and the account will need reconciling again.'
-          : 'This transaction is reconciled with the bank. Unlock it to change it? It goes back to cleared, and the account will need reconciling again.'}</span>
-        {' '}
-        {onCategory && <><button type="button" className="btn ghost" autoFocus onKeyDown={heldKey} onClick={once(onCategory)}>Change category</button>{' '}</>}
-        <button type="button" className="btn ghost" autoFocus={!onCategory} onKeyDown={heldKey} onClick={once(onUnlock)}>Unlock and edit</button>
-        {' '}
-        <button type="button" className="btn ghost" onClick={onKeep}>Keep it locked</button>
-      </td>
-    </tr>
-  );
-}
 
 /** Key caps: "Ctrl Z" as two keys. */
 const caps = (...keys: string[]) => keys.map((k, i) => <kbd key={i}>{k}</kbd>);

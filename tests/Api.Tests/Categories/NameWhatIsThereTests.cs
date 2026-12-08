@@ -186,7 +186,6 @@ public class NameWhatIsThereTests
             Assert.Equal(0, await db.Set<Allocation>().CountAsync(a => a.CategoryId == parentId));
             Assert.Equal(30_000, (await db.Set<Need>().SingleAsync(n => n.CategoryId == s.Car)).AmountCents);
             Assert.False(await db.Set<Need>().AnyAsync(n => n.CategoryId == parentId));
-            Assert.Equal(s.Car, (await db.Set<Payee>().SingleAsync(p => p.Name == "Servo")).LastCategoryId);
         });
     }
 

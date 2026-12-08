@@ -161,7 +161,7 @@ const giveOnTick = t => { if (tickGives(t)) t.cat = accountIn(t.payee).payCat; }
 const changeLine = t => { const to = accountIn(t.payee).payCat; if (t.cat === to) return '';
   return `${t.cat ? `Was ${fullCat(t.cat)}.` : 'Had no category.'} Save gives it ${to}.`; };
 /* Two loan payments for the mock-up (invented, round amounts, netting to nothing): a redraw entered before 4 December 2026 and
-   reconciled, still in Unallocated (Change category gives it the loan's payment category), and a repayment from the bank with no
+   reconciled, still in Unallocated (Save in its edit row gives it the loan's payment category), and a repayment from the bank with no
    category yet (its quick pick offers the loan's payment category alone, and the tick gives it). */
 TXNS.push({ d: '2026-11-24', payee: 'Payment from Home loan', cat: 'Unallocated', amt: 50000, state: 'r', transfer: true },
   { d: '2026-12-09', payee: 'Payment to Home loan', cat: '', amt: -50000, state: 'u', transfer: true, fresh: true },
@@ -348,6 +348,14 @@ function saveEntry() {
   if (was && was.lone && !transfer && !e.payee.trim()) Object.assign(t, { payee: was.payee, transfer: true, lone: true });
   if (split) t.splits = lines;
   /* A change of category alone (same date and amount) on a past row asks first; the answer comes back through moveAnswer. */
+  /* A reconciled row whose Save changes what the reconcile locks asks "Unlock and save?" first; its yes saves it cleared. */
+  const changed = was && was.state === 'r' && !e.unlocked ? lockedChanged(was, t) : [];
+  if (changed.length) {
+    unlockAsk = { title: 'Unlock and save?', yes: 'Unlock and save', then: () => { e.unlocked = true; saveEntry(); },
+      words: `${whoOf(was)} is reconciled. Saving changes its ${listWords(changed)}, so it will be unlocked and go back to cleared, and the account will need reconciling again.` };
+    focusAfter = '#unlock-yes'; return;
+  }
+  if (e.unlocked) t.state = 'c';
   const moves = was && !split && was.d === t.d && was.amt === t.amt ? pastMoves([was], t.cat) : [];
   if (moves.length && !e.moveAnswer) { e.moveAsk = moves; focusAfter = '#emove-yes'; return; }
   const moved = moves.length > 0 && e.moveAnswer === 'yes';
@@ -358,36 +366,27 @@ function saveEntry() {
 }
 function openEdit(i, box) {
   const t = TXNS[i]; if (!t) return;
-  /* A reconciled row asks first, beneath it (owner, 4 December 2026): Change category where its category may change, Unlock and edit, Keep it locked. */
-  if (t.state === 'r') { lockAsk = { i, box }; cur = i; focusAfter = catOnly(t) ? '#lock-cat' : '#lock-unlock'; return; }
+  /* A reconciled row opens at once (owner, 8 December 2026): only a Save that changes what the reconcile locks asks, above the list. */
   entry = editEntry(i); cur = i; focusAfter = box || '#np'; selectAfter = true;
 }
-/* The prompt beneath a reconciled row: lockAsk: null | { i: the row, box: the box asked for }. A row whose category may change (a plain
-   row or a split; not a transfer with no category of its own, a card payment or a starting balance) offers Change category, which opens
-   the row with only its category to change (the mock-up opens the whole row) and leaves it reconciled; Unlock and edit puts it back to
-   cleared first. The focus starts on the first choice. */
-let lockAsk = null;
-/* As categoryOnly: a plain row, a split, a transfer carrying a category of its own, or a loan payment holding anything but the
-   loan's payment category (its one change is to that category; review A3); not a starting balance, a card payment or a loan
-   payment already holding its own. */
-const catOnly = t => t.state === 'r' && !t.start && (!wholeTransfer(t) || (loanRow(t) ? t.cat !== accountIn(t.payee).payCat
-  : !!t.cat && t.cat !== 'Transfer' && !TRANSFER_TO.some(a => a.group === 'credit' && a.payCat === t.cat)));
-function lockRow(t) {
-  const cat = catOnly(t);
-  const words = cat ? 'This transaction is reconciled with the bank. Its category can change and it stays reconciled. To change anything else, unlock it: it goes back to cleared, and the account will need reconciling again.'
-    : 'This transaction is reconciled with the bank. Unlock it to change it? It goes back to cleared, and the account will need reconciling again.';
-  return `<tr class="unlock"><td colspan="2"></td><td colspan="${view.showNote ? 8 : 7}"><span role="alert">${words}</span>
-    ${cat ? '<button class="btn ghost" id="lock-cat" data-lock="cat">Change category</button>' : ''}<button class="btn ghost" id="lock-unlock" data-lock="unlock">Unlock and edit</button><button class="btn ghost" data-lock="keep">Keep it locked</button></td></tr>`;
+/* A question about unlocking a reconciled row, in the bar above the list (owner, 8 December 2026), with Delete's keys: "Unlock and
+   save?" (Save changed its amount, date, payee, note or splits), "Unlock and delete?" or "Unlock and mark not cleared?", in the
+   server's words. Its yes does the action with the unlock (the row goes back to cleared first); Cancel does nothing, and Unlock and
+   save's keeps the edit row open. A category change on a reconciled row never asks. unlockAsk: null | { title, yes, words, then }. */
+let unlockAsk = null;
+const whoOf = t => (t.transfer ? '' : t.payee) || 'This transaction';
+const LOCKED_FIELDS = [['amt', 'amount'], ['d', 'date'], ['payee', 'payee'], ['memo', 'memo']];
+function lockedChanged(was, t) {
+  const f = LOCKED_FIELDS.filter(([k]) => was[k] !== t[k]).map(([, w]) => w);
+  if (JSON.stringify((was.splits || []).map(l => [l[1], l[2]])) !== JSON.stringify((t.splits || []).map(l => [l[1], l[2]]))) f.push('split lines');
+  return f;
 }
-function lockAnswer(go) {
-  const { i, box } = lockAsk; lockAsk = null; const t = TXNS[i];
-  if (go === 'keep' || !t) return;
-  if (go === 'unlock') { remember('unlocked ' + about(t)); t.state = 'c'; toast('Unlocked. It is cleared again.'); }
-  entry = editEntry(i); cur = i; focusAfter = go === 'cat' ? '#nc' : box || '#np'; selectAfter = true;
+const listWords = f => f.length <= 1 ? f.join('') : `${f.slice(0, -1).join(', ')} and ${f[f.length - 1]}`;
+function unlockBar() {
+  return `<div class="selbar" role="alertdialog" aria-labelledby="unlock-q"><b id="unlock-q">${unlockAsk.title}</b><span>${esc(unlockAsk.words)}</span>
+    <button class="btn" id="unlock-yes" data-unlockask="yes">${unlockAsk.yes}</button><button class="btn ghost" data-unlockask="no">Cancel</button></div>`;
 }
-/* The quick category pick on a reconciled row asks first, in the bar above the list, as Delete does; nothing changes until Yes, change,
-   and Keep puts the pick back. catAsk: null | { t: the row, cat: the category chosen }. Change category on ticked rows asks the same way
-   when any reconciled plain row is among them ("1 of these 3 is reconciled: its category changes and it stays reconciled."). */
+function unlockAnswer(a) { const ask = unlockAsk; unlockAsk = null; if (ask && a === 'yes') ask.then(); }
 /* Past months' allocations follow a category change (owner, 5 December 2026). A change of category that reaches a row dated before
    this month asks "Move the allocations too?", naming for each past month what moves: an allocation equal to the spending moved,
    taken from the old category and given to the new one (only taken, back to Unallocated, when the new answer is Unallocated), so every
@@ -423,11 +422,6 @@ function moveBar() {
     <button class="btn" id="move-yes" data-moveask="yes">Yes, move them</button><button class="btn ghost" data-moveask="no">No, only the category</button><button class="btn ghost" data-moveask="cancel">Cancel</button></div>`;
 }
 function moveAnswer(a) { const ask = moveAsk; moveAsk = null; if (ask && a !== 'cancel') ask.then(a === 'yes'); }
-let catAsk = null;
-function catBar() {
-  return `<div class="selbar" role="alertdialog" aria-labelledby="cat-q"><b id="cat-q">Change the category of this reconciled transaction to ${esc(fullCat(catAsk.cat))}?</b><span>It stays reconciled. Nothing else on it changes.</span>
-    <button class="btn" id="cat-yes" data-catask="yes">Yes, change</button><button class="btn ghost" data-catask="no">Keep</button></div>`;
-}
 function setCat(t, cat, moved = false) {
   remember(`gave ${about(t)} a category${moved ? ', moving its allocations' : ''}`); t.cat = cat;
   toast(t.payee + ' is now ' + fullCat(cat) + (moved ? '. Its allocations moved with it.' : ''));
@@ -522,7 +516,14 @@ function rows() {
 let delAsk = null;
 function askDelete(ts) {
   const open = ts.filter(t => t.state !== 'r');
-  if (!open.length) return toast('Reconciled. Unlock it first to delete it.');
+  /* One reconciled row asks to unlock and delete it (owner, 8 December 2026); several are unlocked one at a time. */
+  if (!open.length && ts.length === 1) {
+    const t = ts[0];
+    unlockAsk = { title: 'Unlock and delete?', yes: 'Unlock and delete', words: `${whoOf(t)} is reconciled. Deleting it unlocks it, and the account will need reconciling again.`,
+      then: () => { delAsk = { list: [t], skipped: 0 }; doDelete(); } };
+    focusAfter = '#unlock-yes'; return;
+  }
+  if (!open.length) return toast('Reconciled. Unlock them one at a time.');
   delAsk = { list: open, skipped: ts.length - open.length }; focusAfter = '#del-yes';
 }
 /* The question names what goes: one row by its payee (or "this transaction") and amount, a transfer adding its other side;
@@ -547,7 +548,7 @@ function doDelete() {
 function selBar() {
   if (delAsk) return delBar();
   if (moveAsk) return moveBar();
-  if (catAsk) return catBar();
+  if (unlockAsk) return unlockBar();
   if (!picked.size) return '';
   const list = [...picked], net = list.reduce((s, t) => s + t.amt, 0), fresh = list.filter(t => t.fresh).length;
   return `<div class="selbar" role="toolbar" aria-label="Actions for selected transactions"><b>${picked.size} selected</b><span>adds up to ${fmt(net)}</span>
@@ -587,13 +588,12 @@ function render() {
     /* A split's lines always show beneath it (owner, 2 December 2026): each line's category in full in the Category column, its own
        note and amount, an empty Payee cell, no running total. They act on the parent; a click on the current split's line opens it
        on that line's box under the clicked cell. */
-    if (lockAsk && lockAsk.i === i) h += lockRow(t);
     if (t.splits) h += t.splits.map((s, k) => `<tr class="split" data-row="${i}" data-line="${k}"><td></td><td class="mk"></td><td></td><td></td><td${titled(fullCat(s[0]))}>${esc(fullCat(s[0]))}</td><td class="hide-s"${titled(s[2])}>${esc(s[2] || '')}</td>${moneyCell(s[1] < 0 ? fmt(-s[1]) : '')}${moneyCell(s[1] > 0 ? fmt(s[1]) : '')}<td class="hide-s"></td><td></td></tr>`).join('');
     return h;
   }).join('');
   const addRow = entry && entry.at < 0 ? entryHtml(entry) : '';
   $('#app').innerHTML = navHtml('Accounts') + `
-    <main class="shell side top"><aside class="pane accounts">${accountsHtml('everyday')}</aside>${budgetBarHtml()}
+    <main class="shell side top"><aside class="pane accounts" id="accounts-panel">${accountsHtml('everyday')}</aside>${budgetBarHtml()}
       <div class="col">
       <header class="acct-head">
         <div class="titlerow"><div><h1>Everyday</h1><small>Cash account. Last reconciled ${lastRec}</small></div>
@@ -624,7 +624,12 @@ function render() {
 function afterChange() { if (rec === 'dig' && bank === clearedBal()) { lockAll(); toast('Everyday is reconciled'); } }
 function toggle(i) {
   const t = TXNS[i]; if (!t) return;
-  if (t.state === 'r') return toast('Reconciled. Unlock it first to change it.');
+  if (t.state === 'r') {
+    unlockAsk = { title: 'Unlock and mark not cleared?', yes: 'Unlock and mark not cleared',
+      words: `${whoOf(t)} is reconciled. Marking it not cleared unlocks it, and the account will need reconciling again.`,
+      then: () => { remember(`marked ${about(t)} not cleared`); t.state = 'u'; toast('Unlocked and marked not cleared'); } };
+    focusAfter = '#unlock-yes'; return render();
+  }
   if (t.state === 'u' && !t.cat && !tickGives(t)) return toast('Choose a category first. It cannot be approved without one.');
   remember(`marked ${about(t)} ${t.state === 'u' ? 'cleared' : 'not cleared'}`);
   giveOnTick(t); t.state = t.state === 'u' ? 'c' : 'u'; if (t.state === 'c') t.fresh = false;
@@ -920,6 +925,7 @@ document.addEventListener('focusout', () => setTimeout(() => { if (pop && docume
    Escape closes; a click outside or a scroll closes it. ctx: null | { list: transactions, x, y, back: where the focus was } */
 let ctx = null, ctxByKey = 0;
 const LOCKED = 'Reconciled. Unlock it first.';
+const SEVERAL_LOCKED = 'Reconciled. Unlock them one at a time.';
 /* The one rule for the menu and the A, C and Delete keys: the ticked rows when the row is one of them, otherwise the row alone. */
 const targetsFor = i => picked.has(TXNS[i]) ? [...picked] : [TXNS[i]];
 function ctxItems() {
@@ -932,12 +938,14 @@ function ctxItems() {
   const toClear = open.some(t => t.state === 'u'), toUnclear = open.some(t => t.state === 'c');
   /* C does what the register's C key does for these rows: cleared while any is left to clear, else not cleared. */
   if (toClear) items.push({ go: 'clear', label: 'Mark cleared', key: 'C' });
-  if (toUnclear || !toClear) items.push({ go: 'unclear', label: 'Mark not cleared', key: toClear ? '' : 'C', off: toUnclear ? '' : LOCKED });
+  /* On one reconciled row Mark not cleared and Delete ask to unlock it first (owner, 8 December 2026). */
+  const oneLocked = one && !open.length;
+  if (toUnclear || !toClear) items.push({ go: 'unclear', label: 'Mark not cleared', key: toClear ? '' : 'C', off: toUnclear || oneLocked ? '' : SEVERAL_LOCKED });
   items.push({ go: 'dup', label: 'Duplicate', key: 'D', off: one ? '' : 'Duplicate one transaction at a time' });
   if (mergeable(ts)) items.push({ go: 'merge', label: 'Merge' });
   if (one && proposed(ts[0])) items.push({ go: 'unmatch', label: 'Unmatch' });
   items.push({ sep: true });
-  items.push({ go: 'delete', label: 'Delete', key: 'Delete', off: open.length ? '' : LOCKED });
+  items.push({ go: 'delete', label: 'Delete', key: 'Delete', off: open.length || oneLocked ? '' : SEVERAL_LOCKED });
   return items;
 }
 /* Why Split cannot act on these rows, or '' (owner, 2 December 2026): one row only, not reconciled, not a transfer or payment, not
@@ -1004,7 +1012,7 @@ function duplicate(i) { if (entry || !TXNS[i]) return; entry = { ...editEntry(i)
 document.addEventListener('contextmenu', e => {
   if (e.target.closest('#ctx') || Date.now() - ctxByKey < 800) return e.preventDefault();   /* the Menu key or Shift+F10 opened it already */
   const r = e.target.closest('.reg tbody tr[data-row]');
-  if (!r || entry || delAsk || catAsk || moveAsk || e.target.closest('input[type=text], select')) return;   /* anywhere else: the browser's own menu */
+  if (!r || entry || delAsk || unlockAsk || moveAsk || e.target.closest('input[type=text], select')) return;   /* anywhere else: the browser's own menu */
   e.preventDefault();
   const i = +r.dataset.row;
   if (!(picked.has(TXNS[i]) && picked.size > 1)) { cur = i; render(); }
@@ -1034,10 +1042,9 @@ document.addEventListener('click', e => {
   const p = e.target.closest('[data-pick]'), ap = e.target.closest('[data-approve]'), bk = e.target.closest('[data-bulk]'), rm = e.target.closest('[data-remove]');
   const dl = e.target.closest('[data-del]');
   if (dl) { if (dl.dataset.del === 'yes') doDelete(); else delAsk = null; return render(); }
-  const lk = e.target.closest('[data-lock]'), ca = e.target.closest('[data-catask]');
+  const ua = e.target.closest('[data-unlockask]');
   /* A click that is the second of a double click answers nothing. */
-  if (lk) { if (e.detail > 1 && lk.dataset.lock !== 'keep') return; lockAnswer(lk.dataset.lock); return render(); }
-  if (ca) { if (e.detail > 1 && ca.dataset.catask === 'yes') return; const ask = catAsk; catAsk = null; if (ca.dataset.catask === 'yes') pickCat(ask.t, ask.cat); return render(); }
+  if (ua) { if (e.detail > 1 && ua.dataset.unlockask === 'yes') return; unlockAnswer(ua.dataset.unlockask); return render(); }
   const ma = e.target.closest('[data-moveask]');
   if (ma) { if (e.detail > 1 && ma.dataset.moveask !== 'cancel') return; moveAnswer(ma.dataset.moveask); return render(); }
   const em = e.target.closest('[data-emove]');
@@ -1087,7 +1094,7 @@ document.addEventListener('change', e => { const v = e.target.closest('[data-vie
   const k = v.dataset.view; if (v.type === 'checkbox') view[k] = v.checked; else if (v.value) { view[k] = v.value; view.range = 'custom'; if (view.from > view.to) view[k === 'from' ? 'to' : 'from'] = v.value; }
   render(); });
 document.addEventListener('change', e => { const c = e.target.closest('[data-cat]'); if (c && c.value) { const t = TXNS[+c.dataset.cat];
-  if (t.state === 'r') { catAsk = { t, cat: c.value }; focusAfter = '#cat-yes'; } else pickCat(t, c.value); render(); } });
+  pickCat(t, c.value); render(); } });
 /* Typing in the add or edit row. The page is drawn again only when the row changes shape (split, a transfer with or without a category). */
 document.addEventListener('input', e => {
   if (!entry) return;
@@ -1135,11 +1142,11 @@ document.addEventListener('keydown', e => {
     else if (e.key === 'Enter' && !e.target.matches('button')) { e.preventDefault(); doDelete(); render(); }
     return;
   }
-  /* The category question: Delete's keys. A held Enter or Space never answers it, nor presses a prompt's button. */
-  if (catAsk) {
+  /* An unlock question: Delete's keys. A held Enter or Space never answers it. */
+  if (unlockAsk) {
     if (e.repeat && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); return; }
-    if (e.key === 'Escape') { catAsk = null; render(); }
-    else if (e.key === 'Enter' && !e.target.matches('button')) { e.preventDefault(); const ask = catAsk; catAsk = null; pickCat(ask.t, ask.cat); render(); }
+    if (e.key === 'Escape') { unlockAnswer('no'); render(); }
+    else if (e.key === 'Enter' && !e.target.matches('button')) { e.preventDefault(); unlockAnswer('yes'); render(); }
     return;
   }
   /* The allocations question: Delete's keys too; Escape is Cancel. */
@@ -1149,9 +1156,8 @@ document.addEventListener('keydown', e => {
     else if (e.key === 'Enter' && !e.target.matches('button')) { e.preventDefault(); moveAnswer('yes'); render(); }
     return;
   }
-  if (lockAsk && e.repeat && e.target.matches('[data-lock]') && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); return; }
   if (e.key === 'Escape' && viewOpen) { viewOpen = false; render(); return; }
-  if (e.key === 'Escape') { entry = null; lockAsk = null; query = ''; picked.clear(); render(); return; }
+  if (e.key === 'Escape') { entry = null; unlockAsk = null; query = ''; picked.clear(); render(); return; }
   /* Enter or Space on a button presses it (Add line, Remove, Save); they never save by themselves. */
   if (e.target.matches('button') && (e.key === 'Enter' || e.key === ' ')) return;
   if (entry) return;

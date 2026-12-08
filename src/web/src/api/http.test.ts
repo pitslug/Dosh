@@ -42,11 +42,11 @@ describe('http api client', () => {
     expect(remove?.[1]?.body).toBeUndefined();
   });
 
-  it('sends the payee management requests under the budget’s own prefix, clearing a suggested category with null', async () => {
+  it('sends the payee management requests under the budget’s own prefix, with the category choice as a word', async () => {
     const f = fakeFetch(200, {});
     const api = createHttpApi({ fetch: f }).forBudget('b1');
     await api.listAllPayees();
-    await api.updatePayee('p 1', { lastCategoryId: null });
+    await api.updatePayee('p 1', { categoryChoice: 'lastUsed' });
     await api.mergePayee('p1', 'p2');
     f.mockResolvedValueOnce(new Response(null, { status: 204 }));
     await api.deletePayee('p1');
@@ -58,7 +58,7 @@ describe('http api client', () => {
     const sent = f.mock.calls.map(([url, init]) => [url, init?.method ?? 'GET', init?.body]);
     expect(sent).toEqual([
       ['/api/budgets/b1/payees/all', 'GET', undefined],
-      ['/api/budgets/b1/payees/p%201', 'PATCH', '{"lastCategoryId":null}'],
+      ['/api/budgets/b1/payees/p%201', 'PATCH', '{"categoryChoice":"lastUsed"}'],
       ['/api/budgets/b1/payees/p1/merge', 'POST', '{"intoId":"p2"}'],
       ['/api/budgets/b1/payees/p1', 'DELETE', undefined],
       ['/api/budgets/b1/payees/p1/names/n1', 'DELETE', undefined],

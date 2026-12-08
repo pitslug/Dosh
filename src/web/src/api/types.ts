@@ -628,10 +628,6 @@ export interface AllAccountsQuery {
 /** One page; the totals cover every row the filters match, the two banner counts every open account whatever the filters. */
 export interface AllAccountsList {
   transactions: AllAccountsRow[]; totalCount: number;
-  /** How many matched rows are reconciled rows a change of category reaches (not a leg of a whole transfer, a split or a starting balance; a lone leg is reached). */
-  reconciledCount: number;
-  /** Of `reconciledCount`, the rows a change to Unallocated reaches: those on a cash account (SPEC 4.4). */
-  reconciledIncomeCount: number;
   /**
    * The server's fingerprint of every row the filters match, not the page (SPEC 4.4): opaque, sent back unchanged with
    * `expectedCount` by the filter form of the bulk change, so a row leaving and another joining since this read refuses.
@@ -699,8 +695,11 @@ export interface AllocationMoves {
   leftOut: { month: IsoMonth; words: string }[];
 }
 
-/** PATCH takes field edits, or { state }, or { unlock: true } on its own. */
-export type UpdateTransactionRequest = EditTransactionRequest | { state: 'uncleared' | 'cleared' } | { unlock: true };
+/**
+ * PATCH takes field edits, or { state }, or { unlock: true } on its own; `unlock: true` with field edits is Unlock and save (owner,
+ * 8 December 2026): the reconciled row is unlocked and the edit saved in one write.
+ */
+export type UpdateTransactionRequest = (EditTransactionRequest & { unlock?: true }) | { state: 'uncleared' | 'cleared' };
 
 export type BulkAction = 'clear' | 'unclear' | 'setCategory' | 'delete';
 /**
@@ -756,7 +755,10 @@ export interface UsedCategory { categoryId: Id | null; count: number }
  * GET /payees?query=: a payee and its `usedCategories`, the register's Suggested list (SPEC 4.12): every category used with
  * it in this budget, hidden ones left out, most used first, then the most recently used, then by id.
  */
-export interface Payee { id: Id; name: string; lastCategoryId: Id | null; usedCategories: UsedCategory[] }
+/** How a payee's category is read from its history (SPEC 4.12, "The payee's category"): the most used, or the last used. */
+export type CategoryChoice = 'mostUsed' | 'lastUsed';
+/** `usedCategories` comes in the order of the payee's `categoryChoice`, so the first the box offers is its category. */
+export interface Payee { id: Id; name: string; categoryChoice: CategoryChoice; usedCategories: UsedCategory[] }
 /** One of a payee's other names: a name it also answers to, besides the one shown (SPEC 4.12). */
 export interface PayeeOtherName { id: Id; name: string }
 /**
@@ -764,7 +766,7 @@ export interface PayeeOtherName { id: Id; name: string }
  * rule for delete (no row of any kind names it, split lines included), never worked out from `transactionCount`.
  */
 export interface PayeeDetail {
-  id: Id; name: string; lastCategoryId: Id | null; transactionCount: number; unused: boolean; otherNames: PayeeOtherName[];
+  id: Id; name: string; categoryChoice: CategoryChoice; transactionCount: number; unused: boolean; otherNames: PayeeOtherName[];
   /** The payee rules pointing to it (SPEC 4.12, "Payee rules"), by kind (equals first), then text. A rule keeps a payee from being unused. */
   rules: PayeeRuleView[];
 }
@@ -779,8 +781,8 @@ export interface UpdatePayeeRuleRequest { kind?: PayeeRuleKind; text?: string; p
 
 /** POST /payees/delete-unused: how many payees were deleted. */
 export interface DeleteUnusedPayeesResult { deletedCount: number }
-/** PATCH /payees/{id}: an omitted field is left as it is; `lastCategoryId: null` clears the suggestion. */
-export interface UpdatePayeeRequest { name?: string; lastCategoryId?: Id | null }
+/** PATCH /payees/{id}: an omitted field is left as it is. */
+export interface UpdatePayeeRequest { name?: string; categoryChoice?: CategoryChoice }
 
 // ---------- 4.5 Ingest ----------
 

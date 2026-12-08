@@ -344,7 +344,7 @@ function render() {
     ${connectionsSection()}${importSection()}</div>`;
   /* The token field is redrawn with the dialog, so its value is carried across one redraw here and nowhere else. */
   const token = tokenNow();
-  $('#app').innerHTML = navHtml('') + `<main class="shell side top"><aside class="pane accounts">${accountsHtml()}</aside>${budgetBarHtml()}${page}</main>` + importDialog();
+  $('#app').innerHTML = navHtml('') + `<main class="shell side top"><aside class="pane accounts" id="accounts-panel">${accountsHtml()}</aside>${budgetBarHtml()}${page}</main>` + importDialog();
   if ($('#imp-token') && token) $('#imp-token').value = token;
   const el = B.focus && document.getElementById(B.focus); B.focus = null; if (el) el.focus();
 }

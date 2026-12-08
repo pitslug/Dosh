@@ -387,17 +387,19 @@
 
   /* ================= Payees ================= */
   const PAYEES = [
-    { id: 'p1', name: 'Harvest Lane Grocer', cat: 'groceries', count: 14, other: [{ id: 'n1', name: 'HARVEST LANE GROCER 0417' }, { id: 'n2', name: 'Harvest Lane Gr Bayside' }],
+    { id: 'p1', name: 'Harvest Lane Grocer', choice: 'mostUsed', count: 14, other: [{ id: 'n1', name: 'HARVEST LANE GROCER 0417' }, { id: 'n2', name: 'Harvest Lane Gr Bayside' }],
       rules: [{ id: 'r1', kind: 'equals', text: 'HARVEST LANE GROCER 0417 BAYSIDE' }, { id: 'r2', kind: 'contains', text: 'HARVEST LANE' }] },
-    { id: 'p2', name: 'Saltbush Kitchen', cat: 'eating', count: 3, other: [] },
-    { id: 'p3', name: 'Coastline Fuel', cat: 'fuel', count: 9, other: [{ id: 'n3', name: 'COASTLINE FUEL 22' }] },
-    { id: 'p4', name: 'Corner Fruit Shop', cat: 'groceries', count: 4, other: [] },
-    { id: 'p5', name: 'EFTPOS 4471 Bayside News', cat: null, count: 1, other: [] },
-    { id: 'p6', name: 'Evergas', cat: 'gas', count: 6, other: [] },
-    { id: 'p7', name: 'Southern Mobile', cat: 'phones', count: 12, other: [{ id: 'n4', name: 'STHN MOBILE PTY' }] },
-    { id: 'p8', name: 'Driftwood Picture Framers', cat: 'household', count: 0, other: [] },
+    { id: 'p2', name: 'Saltbush Kitchen', choice: 'mostUsed', count: 3, other: [] },
+    { id: 'p3', name: 'Coastline Fuel', choice: 'lastUsed', count: 9, other: [{ id: 'n3', name: 'COASTLINE FUEL 22' }] },
+    { id: 'p4', name: 'Corner Fruit Shop', choice: 'mostUsed', count: 4, other: [] },
+    { id: 'p5', name: 'EFTPOS 4471 Bayside News', choice: 'mostUsed', count: 1, other: [] },
+    { id: 'p6', name: 'Evergas', choice: 'mostUsed', count: 6, other: [] },
+    { id: 'p7', name: 'Southern Mobile', choice: 'mostUsed', count: 12, other: [{ id: 'n4', name: 'STHN MOBILE PTY' }] },
+    { id: 'p8', name: 'Driftwood Picture Framers', choice: 'mostUsed', count: 0, other: [] },
   ];
-  /* Payee rules (docs/SPEC.md 4.12, "Payee rules"): a bank feed row whose name matches one arrives with the rule's payee. */
+  /* Payee rules (docs/SPEC.md 4.12, "Payee rules"): a bank feed row whose name matches one arrives with the rule's payee.
+     choice (4.12, "The payee's category"): which category from its history a row for the payee takes, most used or last used. */
+  const CHOICE_WORDS = { mostUsed: 'Most used', lastUsed: 'Last used' };
   for (const p of PAYEES) p.rules = p.rules || [];
   const Y = { sel: null, filter: '', draft: null, into: '', confirm: null, problem: '', unusedAsk: false, ruleKind: 'equals', ruleText: '' };
   const KIND_WORDS = { equals: 'Equals', contains: 'Contains' };
@@ -405,27 +407,25 @@
   const norm = s => s.trim().replace(/\s+/g, ' ').toUpperCase();
   const txWords = n => n === 1 ? '1 transaction' : `${n} transactions`;
   const byName = (a, b) => a.name.localeCompare(b.name, 'en-AU', { sensitivity: 'base' });
-  const catName = id => (id && find(id)?.name) || '';
   const payeeById = id => PAYEES.find(p => p.id === id);
   const matches = (p, f) => { const q = f.trim().toLowerCase(); return !q || p.name.toLowerCase().includes(q) || p.other.some(n => n.name.toLowerCase().includes(q)); };
   function pyListHtml() {
     if (!PAYEES.length) return '<p class="emptynote">No payees yet. They are added as transactions are entered or imported.</p>';
     const shown = [...PAYEES].sort(byName).filter(p => matches(p, Y.filter));
     return `<ul class="pylist" aria-label="Payees">${shown.map(p => `<li><button type="button" id="py-${p.id}" data-w="py-pick" data-id="${p.id}" ${Y.sel === p.id ? 'aria-current="true"' : ''}>
-        <b>${esc(p.name)}</b><small>${p.count ? txWords(p.count) : p.rules.length ? 'Used by its rules' : 'Not used'}${p.cat ? `, suggests ${esc(catName(p.cat))}` : ''}</small>${p.other.length ? `<small>Also ${p.other.map(n => esc(n.name)).join(', ')}</small>` : ''}</button></li>`).join('')}</ul>
+        <b>${esc(p.name)}</b><small>${p.count ? txWords(p.count) : p.rules.length ? 'Used by its rules' : 'Not used'}</small>${p.other.length ? `<small>Also ${p.other.map(n => esc(n.name)).join(', ')}</small>` : ''}</button></li>`).join('')}</ul>
       ${shown.length ? '' : '<p class="emptynote">No payee matches that search.</p>'}`;
   }
   function pyDetailHtml() {
     const p = payeeById(Y.sel);
-    if (!p) return '<p class="note">Choose a payee to rename it, merge it, change its suggested category or remove a name it answers to.</p>';
+    if (!p) return '<p class="note">Choose a payee to rename it, merge it, choose how it picks its category or remove a name it answers to.</p>';
     const into = payeeById(Y.into), others = PAYEES.filter(x => x.id !== p.id).sort(byName), c = Y.confirm;
-    const leaf = allItems().flatMap(leaves).filter(l => l.kind !== 'system' && !l.hidden);
     const nameRow = `<div class="prow"><span class="lbl"><label for="py-name">Name</label></span><div>
         <input id="py-name" class="field-in" data-py-name="1" value="${esc(Y.draft ?? p.name)}" autocomplete="off" style="font:500 15px var(--body);padding:7px 9px;border:1px solid var(--line);border-radius:8px;width:100%">
         <small>Saved when you press Enter or leave the box. The old name stays as an other name, so rows that arrive with it still come to this payee.</small></div></div>`;
-    const catRow = `<div class="prow"><span class="lbl"><label for="py-cat">Suggested category</label></span><div class="field sm">
-        <select id="py-cat" data-py-cat="1"><option value="">No suggestion</option>${leaf.map(l => `<option value="${l.id}" ${l.id === p.cat ? 'selected' : ''}>${esc(l.name)}</option>`).join('')}</select>
-        <small>Filled in when a new transaction is entered for this payee.</small></div></div>`;
+    const catRow = `<div class="prow"><span class="lbl"><label for="py-cat">Category</label></span><div class="field sm">
+        <select id="py-cat" data-py-cat="1">${Object.entries(CHOICE_WORDS).map(([k, w]) => `<option value="${k}" ${k === p.choice ? 'selected' : ''}>${w}</option>`).join('')}</select>
+        <small>A row that arrives for this payee, and a row you enter for it, takes the category on most of its rows, or on its latest row.</small></div></div>`;
     const mergeBody = c === 'merge' && into
       ? `<div class="warnbox" role="group" aria-label="Confirm merge"><p><b>Merge ${esc(p.name)} into ${esc(into.name)}?</b></p>
           <p>${txWords(p.count)} will move from ${esc(p.name)} to ${esc(into.name)}, and every name ${esc(p.name)} answers to will then mean ${esc(into.name)}. ${esc(p.name)} is then gone. This cannot be undone.</p>
@@ -462,7 +462,7 @@
   function pyFootHtml() {
     const n = PAYEES.filter(p => !usedBy(p)).length, words = n === 1 ? '1 payee' : `${n} payees`;
     return `<div class="pyfoot">${Y.unusedAsk
-      ? `<div class="warnbox" role="group" aria-label="Confirm deleting unused payees"><p><b>Delete ${words} that no transaction or rule uses?</b> They are removed, and their other names and suggested categories go with them. This cannot be undone.</p>
+      ? `<div class="warnbox" role="group" aria-label="Confirm deleting unused payees"><p><b>Delete ${words} that no transaction or rule uses?</b> They are removed, and their other names go with them. This cannot be undone.</p>
           <div class="btnrow"><button type="button" class="btn blue sm" data-w="py-unused-yes">Delete</button><button type="button" class="btn ghost sm" data-w="py-unused-no">Cancel</button></div></div>`
       : `<div class="btnrow"><button type="button" class="btn ghost sm" data-w="py-unused" ${n ? '' : 'disabled aria-describedby="py-unused-none"'}>Delete unused (${n})</button></div>${n ? '' : '<small id="py-unused-none">Every payee is used by a transaction or a rule.</small>'}`}</div>`;
   }
@@ -488,7 +488,7 @@
       p.other.sort(byName); p.name = shown; Y.draft = null; toast(`Renamed to ${shown}`);
     } else if (what === 'merge') {
       const into = payeeById(Y.into); if (!into) return;
-      into.count += p.count; into.other.push({ id: 'n' + Date.now(), name: p.name }, ...p.other); into.cat = into.cat ?? p.cat; into.other.sort(byName);
+      into.count += p.count; into.other.push({ id: 'n' + Date.now(), name: p.name }, ...p.other); into.other.sort(byName);
       into.rules.push(...p.rules);
       PAYEES.splice(PAYEES.indexOf(p), 1);
       Object.assign(Y, { sel: into.id, into: '', confirm: null, draft: null }); toast(`${p.name} merged into ${into.name}`);
@@ -705,7 +705,7 @@
     });
     m.addEventListener('change', e => {
       const t = e.target, p = payeeById(Y.sel);
-      if (t.dataset.pyCat && p) { p.cat = t.value || null; toast(p.cat ? `${p.name} now suggests ${catName(p.cat)}` : `${p.name} suggests no category`); draw('#py-cat'); }
+      if (t.dataset.pyCat && p) { p.choice = t.value; toast(`${p.name} now takes its ${CHOICE_WORDS[p.choice].toLowerCase()} category`); draw('#py-cat'); }
       else if (t.dataset.pyInto) { Y.into = t.value; Y.confirm = null; draw('#py-into'); }
       else if (t.dataset.pyRuleKind) Y.ruleKind = t.value;
       else if (t.dataset.pf === 'rule' && P.edit !== 'new') { P.draft.rule = t.value; savePayField('rule'); draw('#pf-often'); }

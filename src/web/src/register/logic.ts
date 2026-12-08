@@ -137,16 +137,11 @@ const LINE_FIELD_AT: Record<RegisterLayout, readonly (LineField | null)[]> = {
 export const lineFieldAtColumn = (index: number, layout: RegisterLayout = 'account'): LineField | null => LINE_FIELD_AT[layout][index] ?? null;
 
 /**
- * Whether a reconciled row opens with only its category to change (owner, 2 December 2026; SPEC 4.4, ReconciledLock): a
- * plain row or a split (its lines' categories), a transfer with a tracking account, or a loan payment holding anything but
- * the loan's payment category (`reconciledPaymentChanges`: it may take only that one, review A3). Not a starting balance, a
- * card payment (its category is the card's), a loan payment already holding its payment category or a transfer with no
- * budget effect: those ask to unlock. A lone leg (owner, 5 December 2026) is the plain row it is: its category is its own, which
- * the lock leaves open. Edit on a reconciled row always asks first (owner, 4 December 2026); this chooses whether that prompt
- * offers Change category and which boxes the edit row then offers; the server judges the write.
+ * The code of the server's refusal of a hand edit that changes a field a reconcile locks (SPEC 4.4, `ReconciledLock.Code`; owner,
+ * 8 December 2026): the edit row then asks in the bar above the list whether to unlock and save. Which fields are locked is the
+ * server's rule alone; the client restates none of it.
  */
-export const categoryOnly = (t: TransactionBase): boolean =>
-  t.state === 'reconciled' && !t.isStartingBalance && (!isWholeTransfer(t) || (!!t.transferCategory && (!t.transferCategory.fixed || reconciledPaymentChanges(t.transferCategory))));
+export const RECONCILED_LOCKED = 'reconciled_locked';
 
 /**
  * A reconciled loan payment whose stored effect is not the loan's payment category (review A3): the one change its lock takes
@@ -156,23 +151,13 @@ export const categoryOnly = (t: TransactionBase): boolean =>
 export const reconciledPaymentChanges = (c: TransferCategory): boolean =>
   !!c.paymentCategoryId && !(c.categoryId === c.paymentCategoryId && !c.isIncome);
 
-/**
- * How many of these rows are reconciled rows the change of category on ticked rows reaches (owner, 4 December 2026): bulk
- * setCategory leaves a leg of a whole transfer, a split and a starting balance alone whatever their state, so only a reconciled plain row (or lone leg)
- * changes. The same rule as the server's `reconciledCount` on All accounts (TransactionQueries); the bar asks first when
- * this is above zero. For a change to Unallocated (`incomeGroupOf`, each row's account group) it counts only the rows that
- * take income (`takesBulkIncome`), as the server's `reconciledIncomeCount` does.
- */
-export const reconciledReached = (rows: TransactionBase[], incomeGroupOf?: (accountId: string) => AccountGroup | undefined): number =>
-  rows.filter((t) => t.state === 'reconciled' && (incomeGroupOf ? takesBulkIncome(t, incomeGroupOf(t.accountId)) : takesBulkCategory(t))).length;
-
 /** The fields the bulk category rule reads, so the fixtures' stored rows can be judged by it too. */
 type BulkCategoryFacts = Pick<TransactionBase, 'transferAccountId' | 'isStartingBalance'> & { splits: readonly unknown[]; loneLeg?: boolean };
 
 /**
  * Why bulk setCategory leaves a row alone, whatever its state, or null for a row it reaches: a leg of a whole transfer (a lone leg
  * is reached as the plain row it is, owner 5 December 2026), a starting balance, a split, in that order. The client's copy of the server's one rule (`TransactionRules.SkipForBulkCategory`), used by
- * `reconciledReached`, the category question's note and the fixtures' bulk write and `reconciledCount`.
+ * the fixtures' bulk write.
  */
 export const bulkCategorySkip = (t: BulkCategoryFacts): 'transfer' | 'startingBalance' | 'split' | null =>
   t.transferAccountId && !t.loneLeg ? 'transfer' : t.isStartingBalance ? 'startingBalance' : t.splits.length ? 'split' : null;
@@ -183,8 +168,7 @@ export const takesBulkCategory = (t: BulkCategoryFacts): boolean => bulkCategory
 /**
  * Whether bulk setCategory to Unallocated makes the row income (SPEC 4.4): a row it reaches (`takesBulkCategory`) on a cash
  * account, `group` being the row's account's. The client's copy of the server's `TransactionShape.AcceptsIncome` (only a cash
- * account receives income), used by `reconciledReached` for an income target and by the fixtures' bulk write and
- * `reconciledIncomeCount`.
+ * account receives income), used by the fixtures' bulk write.
  */
 export const takesBulkIncome = (t: BulkCategoryFacts, group: AccountGroup | undefined): boolean => takesBulkCategory(t) && group === 'cash';
 

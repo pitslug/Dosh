@@ -72,14 +72,14 @@ beforeEach(() => { sessionStorage.clear(); server.api = fixtures(); });
 afterEach(() => { cleanup(); localStorage.clear(); });
 
 describe('Payees', () => {
-  it('lists this budget’s payees by name with their transactions, suggested category and other names', async () => {
+  it('lists this budget’s payees by name with their transactions and other names', async () => {
     open();
     await loaded();
     const names = rowNames();
     expect(names).toEqual([...names].sort((a, b) => (a ?? '').localeCompare(b ?? '', undefined, { sensitivity: 'base' })));
     const harvest = await payee('Harvest Lane Grocer');
     const row = within(rowOf('Harvest Lane Grocer'));
-    expect(row.getByText(`${harvest.transactionCount} transactions, suggests Groceries`)).toBeTruthy();
+    expect(row.getByText(`${harvest.transactionCount} transactions`)).toBeTruthy();
     expect(row.getByText(/^Also .*HARVEST LANE GROCER 0417/)).toBeTruthy();
     expect(rowOf('Harvest Lane Grocer').getAttribute('aria-describedby')).toBeTruthy();
     expect(names).not.toContain('Kingfisher Craft Supplies');
@@ -199,30 +199,29 @@ describe('Payees', () => {
     expect(update).toHaveBeenCalledTimes(1);
   });
 
-  it('sets the suggested category and clears it, sending null to clear', async () => {
+  it('offers Most used and Last used for the category, starting on the payee’s choice, and saves a change with its toast', async () => {
     const update = vi.spyOn(home(), 'updatePayee');
     const p = await payee('Evergas');
-    const groups = await home().listCategories();
-    const fuel = groups.flatMap((g) => g.categories.flatMap((c) => (c.items.length ? c.items : [c]))).find((c) => c.name === 'Fuel');
     open();
     await loaded();
     await pick('Evergas');
-    const select = panel().getByLabelText('Suggested category') as HTMLSelectElement;
-    fireEvent.change(select, { target: { value: fuel?.id } });
-    await waitFor(() => expect(update).toHaveBeenCalledWith(p.id, { lastCategoryId: fuel?.id }));
-    await waitFor(() => expect((panel().getByLabelText('Suggested category') as HTMLSelectElement).value).toBe(fuel?.id));
-    fireEvent.change(panel().getByLabelText('Suggested category'), { target: { value: '' } });
-    await waitFor(() => expect(update).toHaveBeenCalledWith(p.id, { lastCategoryId: null }));
-    await waitFor(() => expect(rowOf('Evergas').textContent).not.toContain('suggests'));
+    const select = panel().getByLabelText('Category') as HTMLSelectElement;
+    expect([...select.options].map((o) => [o.value, o.textContent])).toEqual([['mostUsed', 'Most used'], ['lastUsed', 'Last used']]);
+    expect(select.value).toBe('mostUsed');
+    fireEvent.change(select, { target: { value: 'lastUsed' } });
+    await waitFor(() => expect(update).toHaveBeenCalledWith(p.id, { categoryChoice: 'lastUsed' }));
+    await waitFor(() => expect((panel().getByLabelText('Category') as HTMLSelectElement).value).toBe('lastUsed'));
+    await waitFor(() => expect(document.getElementById('toast')?.textContent).toBe('Evergas now takes its last used category'));
+    expect(panel().queryByText(/suggest/i)).toBeNull();
   });
 
-  it('shows an unknown category refused in the server’s words', async () => {
-    vi.spyOn(home(), 'updatePayee').mockRejectedValue(new ApiError(400, 'There is no category with id c-gone.'));
+  it('shows a refused choice in the server’s words', async () => {
+    vi.spyOn(home(), 'updatePayee').mockRejectedValue(new ApiError(400, 'categoryChoice cannot be empty: mostUsed or lastUsed.'));
     open();
     await loaded();
     await pick('Evergas');
-    fireEvent.change(panel().getByLabelText('Suggested category'), { target: { value: '' } });
-    expect(await problem()).toBe('There is no category with id c-gone.');
+    fireEvent.change(panel().getByLabelText('Category'), { target: { value: 'lastUsed' } });
+    expect(await problem()).toBe('categoryChoice cannot be empty: mostUsed or lastUsed.');
   });
 
   it('merges only after a confirmation naming both payees and the transactions that move, and says it cannot be undone', async () => {
@@ -504,7 +503,7 @@ describe('Payees', () => {
       await pick('Evergas');
       typeAndLeave('Evergas Rural');
       expect(panel().queryByText('Waiting for the new name to be saved first.')).toBeNull();
-      fireEvent.change(panel().getByLabelText('Suggested category'), { target: { value: '' } });
+      fireEvent.change(panel().getByLabelText('Category'), { target: { value: 'lastUsed' } });
       expect(panel().getByText('Waiting for the new name to be saved first.')).toBeTruthy();
       await act(async () => { release(); });
       await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
@@ -512,20 +511,19 @@ describe('Payees', () => {
     } finally { release(); }
   });
 
-  it('a suggested category chosen while a left name box is saving is sent after it, not dropped', async () => {
+  it('a category choice made while a left name box is saving is sent after it, not dropped', async () => {
     const { update, release } = holdRename();
     const p = await payee('Evergas');
-    const fuel = (await home().listCategories()).flatMap((g) => g.categories).find((c) => c.name === 'Fuel');
     open();
     await loaded();
     await pick('Evergas');
     typeAndLeave('Evergas Rural');
-    const select = panel().getByLabelText('Suggested category') as HTMLSelectElement;
+    const select = panel().getByLabelText('Category') as HTMLSelectElement;
     expect(select.disabled).toBe(false);
-    fireEvent.change(select, { target: { value: fuel?.id } });
+    fireEvent.change(select, { target: { value: 'lastUsed' } });
     release();
-    await waitFor(() => expect(update).toHaveBeenCalledWith(p.id, { lastCategoryId: fuel?.id }));
-    expect(update.mock.calls.map((c) => Object.keys(c[1]))).toEqual([['name'], ['lastCategoryId']]);
+    await waitFor(() => expect(update).toHaveBeenCalledWith(p.id, { categoryChoice: 'lastUsed' }));
+    expect(update.mock.calls.map((c) => Object.keys(c[1]))).toEqual([['name'], ['categoryChoice']]);
   });
 
   it('Yes, merge pressed while a left name box is saving is not disabled, and the merge follows the rename', async () => {
@@ -553,7 +551,7 @@ describe('Payees', () => {
     await loaded();
     await pick('Evergas');
     typeAndLeave('HARVEST LANE GROCER 0417');
-    fireEvent.change(panel().getByLabelText('Suggested category'), { target: { value: '' } });
+    fireEvent.change(panel().getByLabelText('Category'), { target: { value: 'lastUsed' } });
     release();
     expect(await problem()).toBe('Another payee already answers to HARVEST LANE GROCER 0417. Merge this payee into it instead.');
     await new Promise((r) => setTimeout(r, 100));
@@ -660,9 +658,9 @@ describe('Payees', () => {
     await loaded();
     await pick('Evergas');
     typeAndLeave('Evergas Rural');
-    fireEvent.change(panel().getByLabelText('Suggested category'), { target: { value: '' } });
+    fireEvent.change(panel().getByLabelText('Category'), { target: { value: 'lastUsed' } });
     release();
-    await waitFor(() => expect(document.getElementById('toast')?.textContent).toBe('Evergas Rural suggests no category'));
+    await waitFor(() => expect(document.getElementById('toast')?.textContent).toBe('Evergas Rural now takes its last used category'));
   });
 
   it('puts the focus somewhere in the window after a delete or a merge removes the button that had it', async () => {
@@ -750,7 +748,7 @@ describe('Payees', () => {
     expect(question().getByText('Delete 1 payee that no transaction or rule uses?')).toBeTruthy();
     // Set-up payees go too (owner, 3 December 2026): the question says what goes with them.
     expect(question().getByText('Delete 1 payee that no transaction or rule uses?').closest('p')?.textContent).toBe(
-      'Delete 1 payee that no transaction or rule uses? They are removed, and their other names and suggested categories go with them. This cannot be undone.');
+      'Delete 1 payee that no transaction or rule uses? They are removed, and their other names go with them. This cannot be undone.');
     fireEvent.click(question().getByRole('button', { name: 'Cancel' }));
     expect(side().queryByRole('group', { name: 'Confirm deleting unused payees' })).toBeNull();
     expect(document.activeElement).toBe(unusedButton());

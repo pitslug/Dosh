@@ -99,7 +99,7 @@ describe('the fixtures on a provisional payee', () => {
     expect(await listed(api)).toContain(RAW);
 
     api = serve();
-    await api.updatePayee(must((await fedRow(api)).payeeId), { lastCategoryId: 'groceries' });
+    await api.updatePayee(must((await fedRow(api)).payeeId), { categoryChoice: 'lastUsed' });
     expect(await listed(api)).toContain(RAW);
   });
 

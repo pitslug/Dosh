@@ -32,8 +32,8 @@ public sealed record ImportedIngestResult(IngestStatus Status, Guid? Transaction
 /// What one pull of a link reads once, before its first row (<see cref="IngestService.LoadFedLookupsAsync"/>), so its rows
 /// cost no query each: the account's bank feed import ids stored and deleted (tombstones), the payees its rows name that
 /// already exist (tracked, by normalised name), the payee a payee rule gives each name a rule matches (docs/SPEC.md 4.12,
-/// "Payee rules"; tracked, by normalised name), and which of those payees' last categories hold line items.
-/// <see cref="IngestService.AddFedAsync"/> adds each row it creates to <see cref="Stored"/>, so the same id twice in one
+/// "Payee rules"; tracked, by normalised name), and what the payee's category (<see cref="Payees.PayeeCategory"/>) needs for
+/// all those payees. <see cref="IngestService.AddFedAsync"/> adds each row it creates to <see cref="Stored"/>, so the same id twice in one
 /// pull is created once.
 /// </summary>
 public sealed class FedLookups(Guid accountId, HashSet<string> stored, HashSet<string> deleted, IReadOnlyDictionary<string, Payee> payeesFound,
@@ -47,6 +47,9 @@ public sealed class FedLookups(Guid accountId, HashSet<string> stored, HashSet<s
 
     /// <summary>The payee the winning rule (<see cref="PayeeRules.Match"/>) gives each name a rule matches, by normalised name.</summary>
     public IReadOnlyDictionary<string, Payee> RuledPayees { get; } = ruledPayees ?? new Dictionary<string, Payee>();
+
+    /// <summary>The payee's category (docs/SPEC.md 4.12) for every payee in <see cref="PayeesFound"/> and <see cref="RuledPayees"/>.</summary>
+    public required PayeeCategory PayeeCategory { get; init; }
 
     /// <summary>
     /// The typed rows a bank row may be matched with (docs/SPEC.md 4.19), read with the rest, or null when the caller matches
@@ -68,6 +71,12 @@ public sealed class FedCandidates(Dictionary<string, Transaction> pairs, ILookup
     public ILookup<Guid, Transaction> Lines { get; } = lines;
     public ILookup<Guid, Transaction> Sharing { get; } = sharing;
 }
+
+/// <summary>
+/// What an HTTP ingest batch reads once, before its first row (docs/SPEC.md 4.5): the payees its rows name that exist (tracked, by
+/// normalised name) and the payee's category for all of them (<see cref="Payees.PayeeCategory"/>).
+/// </summary>
+public sealed record IngestBatchLookups(IReadOnlyDictionary<string, Payee> PayeesFound, PayeeCategory PayeeCategory);
 
 public sealed class IngestFeature : IFeature
 {
@@ -93,8 +102,8 @@ public sealed class IngestFeature : IFeature
 public sealed class IngestService(AppDbContext db, PayeeDirectory payees, TransactionWriter writer)
 {
     /// <summary>
-    /// The endpoint's batch (SPEC 4.5, unchanged): plain rows, uncleared and waiting for approval, taking the payee's
-    /// last category if it fits. Saved with one SaveChanges, so all of it lands or none.
+    /// The endpoint's batch (SPEC 4.5, unchanged): plain rows, uncleared and waiting for approval, taking the payee's category
+    /// (<see cref="PayeeCategory"/>) if any. Saved with one SaveChanges, so all of it lands or none.
     /// </summary>
     public async Task<IngestResult> IngestAsync(Guid accountId, IngestBatch batch)
     {
@@ -112,6 +121,11 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
             .Select(t => t.ImportId)
             .ToListAsync()).ToHashSet();
 
+        // The batch's payees that exist, and the payee's category for all of them, read once: a batch's reads do not grow with the
+        // payees it names (docs/SPEC.md 4.5, 4.12).
+        var found = await payees.PreloadAsync(rows.Where(r => !string.IsNullOrWhiteSpace(r.PayeeName)).Select(r => r.PayeeName!));
+        var lookups = new IngestBatchLookups(found, await PayeeCategory.LoadAsync(db, [.. found.Values.DistinctBy(p => p.Id)]));
+
         var now = Timestamps.ToMicroseconds(DateTimeOffset.UtcNow);
         var results = new List<IngestRowResult>();
         for (var i = 0; i < rows.Count; i++)
@@ -128,7 +142,7 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
             }
             else
             {
-                var created = await CreateAsync(account, row, now.AddMicroseconds(i));
+                var created = await CreateAsync(account, row, now.AddMicroseconds(i), batch: lookups);
                 existing[importId] = created.Id;
                 results.Add(new IngestRowResult(importId, IngestStatus.Created, created.Id));
             }
@@ -143,7 +157,7 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
     /// The importer's way in (SPEC 4.11, "Ingest"): one row, or one transfer as a pair, with what the endpoint's body
     /// can never carry: a category, the income flag, split lines, a transfer whose legs have their own import id,
     /// state, approval and memo, the state and approval, a starting balance, and a leg on a tracking account (a
-    /// tracking account takes only transfer legs). The payee's last category is applied, as the endpoint does, only to
+    /// tracking account takes only transfer legs). The payee's category (<see cref="PayeeCategory"/>) is applied, as the endpoint does, only to
     /// a plain row with no category, no income and no split, and never when <paramref name="skipPayeeLastCategory"/>.
     /// <para>
     /// A row whose (account, importId) already exists is a <see cref="IngestStatus.Duplicate"/>, and one deleted here
@@ -189,7 +203,7 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
             return new ImportedIngestResult(IngestStatus.Duplicate, here?.Id, there?.Id);
 
         if (!skipPayeeLastCategory && row is { CategoryId: null, IsIncome: false, Splits: null, Transfer: null, IsStartingBalance: false })
-            row = row with { CategoryId = await LastCategoryAsync(row, account) };
+            row = await PayeeCategoryAsync(row, account) is { } pick ? row with { CategoryId = pick.CategoryId, IsIncome = pick.IsIncome } : row;
 
         var created = await writer.ApplyImportedAsync(null, row, createdAt: createdAt);
         var otherLeg = created.TransferPairId is null ? null
@@ -201,11 +215,12 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
     /// What a pull's rows on <paramref name="accountId"/> need to know, read once (SPEC 4.18 "Pulling"): the bank feed import
     /// ids stored and deleted (narrowed to the account and the <c>bank-feed:</c> prefix), the payees named by
     /// <paramref name="payeeNames"/> that exist (<see cref="PayeeDirectory.PreloadAsync"/>), the budget's payee rules with their
-    /// payees, judged once per name (<see cref="PayeeRules.Match"/>; docs/SPEC.md 4.12, "Payee rules"), the last categories of
-    /// all those payees (tracked, read before the line-item check, as a leaf hold needs) and which of those hold line items.
+    /// payees, judged once per name (<see cref="PayeeRules.Match"/>; docs/SPEC.md 4.12, "Payee rules"), the categories used with
+    /// all those payees (<see cref="PayeeDirectory.UsedCategoriesAsync"/>), the categories their Suggested answers name
+    /// (<see cref="PayeeCategory"/>; tracked, read before the line-item check, as a leaf hold needs) and which of those hold line items.
     /// With <paramref name="matchTyped"/>, also the typed rows the rows could be matched with (docs/SPEC.md 4.19,
     /// <see cref="FedCandidates"/>): those on the account in the window of any row's date with any row's amount, their split
-    /// lines and other legs, and the accounts they name. Nine queries at most, however many rows, rules or candidates.
+    /// lines and other legs, and the accounts they name. Ten queries at most, however many rows, rules or candidates.
     /// </summary>
     internal async Task<FedLookups> LoadFedLookupsAsync(Guid accountId, IReadOnlyCollection<FeedRow> rows, CancellationToken ct, bool matchTyped = true)
     {
@@ -219,8 +234,10 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
         var found = await payees.PreloadAsync(names, ct);
         var ruled = await RuledPayeesAsync(names, ct);
         var (candidates, related) = matchTyped ? await CandidatesAsync(accountId, rows, ct) : ([], []);
-        var lastIds = found.Values.Concat(ruled.Values).Select(p => p.LastCategoryId)
-            .Concat(candidates.Concat(related).Select(t => t.CategoryId)).OfType<Guid>().Distinct().ToList();
+        var named = found.Values.Concat(ruled.Values).DistinctBy(p => p.Id).ToList();
+        var used = await PayeeDirectory.UsedCategoriesAsync(db, named, ct);
+        var lastIds = PayeeCategory.CategoryIds(named, used)
+            .Concat(candidates.Concat(related).Select(t => t.CategoryId).OfType<Guid>()).Distinct().ToList();
         var withItems = new HashSet<Guid>();
         if (lastIds.Count > 0)
         {
@@ -245,7 +262,11 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
             var locked = fitting.Where(t => BankMatching.DateLocked(LegOf(t, sharing).Leg)).ToHashSet();
             typed = new FedCandidates(BankMatching.Pair(fitting, arriving, accountId, locked.Contains), lines, sharing);
         }
-        return new FedLookups(accountId, stored.ToHashSet(StringComparer.Ordinal), deleted.ToHashSet(StringComparer.Ordinal), found, withItems, ruled) { Typed = typed };
+        var payeeCategory = new PayeeCategory(used, id => db.Set<Category>().Local.FindEntry(id)?.Entity, withItems);
+        return new FedLookups(accountId, stored.ToHashSet(StringComparer.Ordinal), deleted.ToHashSet(StringComparer.Ordinal), found, withItems, ruled)
+        {
+            Typed = typed, PayeeCategory = payeeCategory,
+        };
     }
 
     /// <summary>
@@ -296,7 +317,7 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
 
     /// <summary>
     /// The bank feed's way in (docs/SPEC.md 4.18 "Pulling", step 4): one plain row, as the endpoint makes it (Uncleared,
-    /// waiting for approval, the payee's last category if it fits), from a pull rather than an HTTP body. An import id
+    /// waiting for approval, the payee's category (<see cref="PayeeCategory"/>) if any), from a pull rather than an HTTP body. An import id
     /// already on the account is <see cref="IngestStatus.Duplicate"/> and one the person deleted is
     /// <see cref="IngestStatus.PreviouslyDeleted"/>, never created again, judged from <paramref name="known"/>
     /// (<see cref="LoadFedLookupsAsync"/>, read in the same unit of work before its first row, with this row's payee name among
@@ -401,43 +422,54 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
     }
 
     /// <summary>
-    /// The payee's last category, offered only if it is still a leaf and suits the account: a payment category never
-    /// lands on card spending. Finds the payee (by the id given, or by name through <see cref="PayeeDirectory"/>)
-    /// without creating it; a payee the row creates has none.
+    /// The payee's category (<see cref="PayeeCategory"/>; docs/SPEC.md 4.12) for an imported row. Finds the payee (by the id
+    /// given, or by name through <see cref="PayeeDirectory"/>) without creating it; a payee the row creates has none.
     /// </summary>
-    private async Task<Guid?> LastCategoryAsync(ImportedRow row, Account account)
+    private async Task<PayeeCategoryPick?> PayeeCategoryAsync(ImportedRow row, Account account)
     {
         var payee = row.PayeeId is Guid id ? await db.Set<Payee>().FindAsync(id)
             : row.CreatesPayee || string.IsNullOrWhiteSpace(row.PayeeName) ? null
             : await payees.FindAsync(row.PayeeName);
-        return payee?.LastCategoryId is Guid last && await LastCategoryFitsAsync(last, account) ? last : null;
+        return payee is null ? null : (await PayeeCategoryOfAsync(payee)).For(payee, account.Group);
     }
 
-    private async Task<bool> LastCategoryFitsAsync(Guid categoryId, Account account, IReadOnlySet<Guid>? categoriesWithItems = null) =>
-        await db.Set<Category>().FindAsync(categoryId) is Category category
-        && CategoryRules.CanBeUsedOn(category, account.Group)
-        && !(categoriesWithItems?.Contains(categoryId) ?? await CategoryRules.HasItemsAsync(db, categoryId));
+    /// <summary>The payee's category facts for one payee, read once per payee in this unit of work (an ingest batch names a payee many times).</summary>
+    private async Task<PayeeCategory> PayeeCategoryOfAsync(Payee payee)
+    {
+        if (!_payeeCategories.TryGetValue(payee.Id, out var facts))
+            _payeeCategories[payee.Id] = facts = await PayeeCategory.LoadAsync(db, [payee]);
+        return facts;
+    }
+
+    private readonly Dictionary<Guid, PayeeCategory> _payeeCategories = [];
 
     /// <summary>
-    /// An endpoint row waits for approval, uncleared, with the payee's last category if it has one.
+    /// An endpoint row waits for approval, uncleared, with the payee's category (<see cref="PayeeCategory"/>) if it has one.
     /// <paramref name="createdAt"/> steps by a microsecond per row so rows on one day keep the batch order.
     /// </summary>
-    private async Task<Transaction> CreateAsync(Account account, IngestRow row, DateTimeOffset createdAt, FedLookups? fed = null)
+    private async Task<Transaction> CreateAsync(Account account, IngestRow row, DateTimeOffset createdAt, FedLookups? fed = null, IngestBatchLookups? batch = null)
     {
+        if ((fed is null) == (batch is null)) throw new ArgumentException("A row is created from a pull's lookups or a batch's, never both or neither.");
         // A payee the bank feed creates is provisional; one it finds is left as it is. HTTP ingest naming a provisional payee
         // confirms it (docs/SPEC.md 4.12, "Provisional payees").
         Payee? payee = string.IsNullOrWhiteSpace(row.PayeeName) ? null
-            : fed is null ? await payees.FindOrCreateAsync(row.PayeeName)
+            // A name the batch read finds its tracked payee with no query; any other is new (one added earlier in the batch is reused).
+            : batch is not null ? (batch.PayeesFound.ContainsKey(Payee.Normalise(row.PayeeName)) ? await payees.FindAsync(row.PayeeName) : null)
+                ?? payees.CreateNew(row.PayeeName)
+            : fed!.RuledPayees.TryGetValue(Payee.Normalise(row.PayeeName), out var ruledPayee) ? ruledPayee
             // A payee rule decides a bank feed row's payee (SPEC 4.12, "Payee rules"); HTTP ingest never reads one.
-            : fed.RuledPayees.TryGetValue(Payee.Normalise(row.PayeeName), out var ruledPayee) ? ruledPayee
             : fed.PayeesFound.ContainsKey(Payee.Normalise(row.PayeeName)) ? await payees.FindAsync(row.PayeeName) ?? payees.CreateNew(row.PayeeName, provisional: true)
             : payees.CreateNew(row.PayeeName, provisional: true);
         if (fed is null) ProvisionalPayees.Confirm(payee);
-        Guid? categoryId = null;
-        if (payee?.LastCategoryId is Guid last && await LastCategoryFitsAsync(last, account, fed?.CategoriesWithItems)) categoryId = last;
+        // The payee's category (docs/SPEC.md 4.12), from the facts read once: a payee made here has none.
+        var facts = fed?.PayeeCategory ?? batch!.PayeeCategory;
+        var pick = payee is null || db.Entry(payee).State == EntityState.Added ? null : facts.For(payee, account.Group);
+        var categoryId = pick?.CategoryId;
+        var isIncome = pick?.IsIncome ?? false;
 
-        var shape = new ShapeDraft(account.Id, null, row.AmountCents!.Value, categoryId, false, TransactionState.Uncleared, null) { OtherLeg = OtherLeg.None };
-        (await ShapeFacts.LoadAsync(db, shape, fed?.CategoriesWithItems, holdLeaves: true)).Require(shape, ShapeMode.Ingest, existing: null);
+        var shape = new ShapeDraft(account.Id, null, row.AmountCents!.Value, categoryId, isIncome, TransactionState.Uncleared, null) { OtherLeg = OtherLeg.None };
+        (await ShapeFacts.LoadAsync(db, shape, fed?.CategoriesWithItems ?? batch!.PayeeCategory.CategoriesWithItems, holdLeaves: true))
+            .Require(shape, ShapeMode.Ingest, existing: null);
 
         var transaction = new Transaction
         {
@@ -446,6 +478,7 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
             AmountCents = row.AmountCents!.Value,
             PayeeId = payee?.Id,
             CategoryId = categoryId,
+            IsIncome = isIncome,
             Memo = row.Memo?.Trim() ?? "",
             State = TransactionState.Uncleared,
             NeedsApproval = true,

@@ -7,9 +7,12 @@ import { keys, refreshAfterWrite, useAccounts, useBudgets, useMe } from '../quer
 import { errorWords, readFeedReturn, withoutFeedReturn } from '../bankFeed/logic';
 import { useToast } from '../ui/Toast';
 import type { FeedReturn } from './BankFeedBox';
-import { NARROW_QUERY, PHONE_QUERY, useMediaQuery } from '../ui/useMediaQuery';
+import { PHONE_QUERY, useMediaQuery } from '../ui/useMediaQuery';
 import { AccountDialog, type DialogTarget } from './AccountDialog';
 import { AccountsPanel } from './AccountsPanel';
+import { PanelGrip } from './PanelGrip';
+import { accountsCapBudget, accountsCapPlain, panelStyle } from './panelWidth';
+import { usePanelWidth } from './usePanelWidth';
 import { BudgetMenu } from './BudgetMenu';
 import { BudgetWindows } from '../windows/BudgetWindows';
 
@@ -35,9 +38,11 @@ function OneBudget({ budgetId }: { budgetId: string }) {
   const [dialog, setDialog] = useState<DialogTarget | null>(null);
   const [feedReturn, setFeedReturn] = useState<FeedReturn | undefined>(undefined);
   useFeedReturn(budgetId, (target, said) => { setFeedReturn(said); setDialog(target); });
-  // Where the side panel is not beside the page, the budget menu moves to the top of the page: the stylesheet hides
-  // the panel on the budget page at 1100 px and below, and puts it under the page on a phone.
-  const menuInPage = useMediaQuery(onBudget ? NARROW_QUERY : PHONE_QUERY);
+  // The side panel is always beside the page above phone width (owner, 8 December 2026), its width the person's (`--panel-w`);
+  // only on a phone the stylesheet puts it under the page and the budget menu moves to the top of the page.
+  const menuInPage = useMediaQuery(PHONE_QUERY);
+  // The accounts panel's cap: on the budget page the table and the category panel keep their room; elsewhere a plain content minimum.
+  const panel = usePanelWidth(undefined, onBudget ? accountsCapBudget : accountsCapPlain);
 
   useEffect(() => { rememberBudget(budgetId); dropUnscopedViewKeys(); }, [budgetId]);
 
@@ -45,11 +50,12 @@ function OneBudget({ budgetId }: { budgetId: string }) {
     <BudgetScope.Provider value={budgetId}>
       {/* The Categories, Income and Payees windows open over any page of the budget (owner, 2 December 2026). */}
       <BudgetWindows budget={shown}>
-      <main className={'shell side top' + (onBudget ? ' budget' : '')}>
-        <aside className="pane accounts" aria-label="Accounts">
+      <main className={'shell side top' + (onBudget ? ' budget' : '')} style={panelStyle(panel.width)}>
+        <aside className="pane accounts" id="accounts-panel" aria-label="Accounts">
           <AccountsPanel activeId={onAll ? undefined : accountMatch?.params.accountId} allActive={onAll} top={menuInPage ? null : <BudgetMenu />}
             onAdd={shown ? () => { setFeedReturn(undefined); setDialog({ mode: 'add', budgetId: shown.id }); } : null}
             onEdit={(id) => { setFeedReturn(undefined); setDialog({ mode: 'edit', id }); }} />
+          <PanelGrip panel={panel} controls="accounts-panel" />
         </aside>
         {/* Exactly one budget menu on every page of the budget, whatever state the page is in. */}
         {menuInPage && <div className="budgetbar"><BudgetMenu /></div>}

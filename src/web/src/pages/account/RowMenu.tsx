@@ -5,18 +5,20 @@ import { ContextMenu, type MenuEntry } from '../../ui/ContextMenu';
 export type MenuAction = 'edit' | 'category' | 'split' | 'approve' | 'clear' | 'unclear' | 'duplicate' | 'merge' | 'unmatch' | 'delete';
 type MenuItem = MenuEntry<MenuAction>;
 
-const LOCKED = 'Reconciled. Unlock it first.';
+import { RECONCILED_TEXT } from '../../labels';
 
 /**
  * What the menu offers for these rows (mockups/register.html): Edit and Duplicate for one row only; Split as `splitOff`
  * allows; Approve while one waits
- * for approval; Mark cleared and Mark not cleared as their states allow, both when they differ; Delete unless every row
- * is reconciled. A choice that cannot act says why (`off`). Whether a waiting row can be approved is the server's to say.
+ * for approval; Mark cleared and Mark not cleared as their states allow, both when they differ; Delete. On one reconciled row
+ * Mark not cleared and Delete ask to unlock it first (owner, 8 December 2026); several reconciled rows are unlocked one at a time.
+ * A choice that cannot act says why (`off`). Whether a waiting row can be approved is the server's to say.
  */
 function menuItems(list: TransactionBase[], changeCategory: boolean): MenuItem[] {
   const one = list.length === 1;
   const open = list.filter((t) => t.state !== 'reconciled');
-  // On a reconciled row Edit asks first, offering Change category where its category may change (owner, 4 December 2026).
+  // One reconciled row: Mark not cleared and Delete ask to unlock it, in the bar above the list.
+  const oneLocked = one && !open.length;
   const items: MenuItem[] = [{ go: 'edit', label: 'Edit', key: 'E', off: one ? '' : 'Edit one transaction at a time' }];
   if (changeCategory) items.push({ go: 'category', label: 'Change category', key: 'G', off: list.some(takesCategory) ? '' : 'None of these can take a category here' });
   items.push({ go: 'split', label: 'Split', key: 'S', off: splitOff(list) });
@@ -24,12 +26,12 @@ function menuItems(list: TransactionBase[], changeCategory: boolean): MenuItem[]
   const toClear = open.some((t) => t.state === 'uncleared'), toUnclear = open.some((t) => t.state === 'cleared');
   // C does what the register's C key does for these rows: marks them cleared while any is left to clear, else not cleared.
   if (toClear) items.push({ go: 'clear', label: 'Mark cleared', key: 'C', off: '' });
-  if (toUnclear || !toClear) items.push({ go: 'unclear', label: 'Mark not cleared', key: toClear ? '' : 'C', off: toUnclear ? '' : LOCKED });
+  if (toUnclear || !toClear) items.push({ go: 'unclear', label: 'Mark not cleared', key: toClear ? '' : 'C', off: toUnclear || oneLocked ? '' : RECONCILED_TEXT.severalLocked });
   items.push({ go: 'duplicate', label: 'Duplicate', key: 'D', off: one ? '' : 'Duplicate one transaction at a time' });
   // Matching with the bank (SPEC 4.19): Merge for two ticked rows that qualify, Unmatch on a proposed match.
   if (mergeable(list)) items.push({ go: 'merge', label: 'Merge', key: '', off: '' });
   if (one && list[0]?.proposedMatch) items.push({ go: 'unmatch', label: 'Unmatch', key: '', off: '' });
-  items.push({ go: 'delete', label: 'Delete', key: 'Delete', off: open.length ? '' : LOCKED, separatorBefore: true });
+  items.push({ go: 'delete', label: 'Delete', key: 'Delete', off: open.length || oneLocked ? '' : RECONCILED_TEXT.severalLocked, separatorBefore: true });
   return items;
 }
 

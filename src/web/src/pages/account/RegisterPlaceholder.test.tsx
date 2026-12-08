@@ -192,27 +192,28 @@ describe('rows of a cached, fresh account', () => {
 });
 
 describe('Unlock and edit', () => {
-  it('opens the row on the box that was asked for', async () => {
+  it('opens a reconciled row at once on the box that was asked for', async () => {
     open();
     const grocer = (await screen.findByRole('checkbox', { name: /^Select Harvest Lane Grocer, −\$184\.20/ })).closest('tr') as HTMLTableRowElement;
     await settled();
     act(() => { fireEvent.click(grocer.cells[6] as HTMLElement); fireEvent.click(grocer.cells[6] as HTMLElement); });
-    fireEvent.click(await screen.findByRole('button', { name: 'Unlock and edit' }));
     const out = await screen.findByRole('textbox', { name: /^Amount out, Harvest Lane Grocer/ });
     await waitFor(() => expect(document.activeElement).toBe(out));
+    expect(screen.queryByRole('button', { name: 'Unlock and edit' })).toBeNull();
   });
 
-  it('opens the row fully editable from the unlock’s answer when the refresh after it fails', async () => {
+  it('after Unlock and save closes the row and says the list could not be refreshed when the refresh fails', async () => {
     open();
     const grocer = (await screen.findByRole('checkbox', { name: /^Select Harvest Lane Grocer, −\$184\.20/ })).closest('tr') as HTMLTableRowElement;
     await settled();
-    act(() => { fireEvent.click(grocer.cells[3] as HTMLElement); fireEvent.click(grocer.cells[3] as HTMLElement); });
-    const unlock = await screen.findByRole('button', { name: 'Unlock and edit' });
+    act(() => { fireEvent.click(grocer.cells[6] as HTMLElement); fireEvent.click(grocer.cells[6] as HTMLElement); });
+    fireEvent.change(await screen.findByRole('textbox', { name: /^Amount out, Harvest Lane Grocer/ }), { target: { value: '190.00' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    const yes = within(await screen.findByRole('alertdialog', { name: 'Unlock and save?' })).getByRole('button', { name: 'Unlock and save' });
     register = async () => { throw new ApiError(500, 'The server could not answer.'); };
-    fireEvent.click(unlock);
-    expect(await screen.findByRole('combobox', { name: /^Payee, Harvest Lane Grocer/ })).toBeTruthy();
-    expect(screen.queryByText(/only the category can change/)).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Unlock and edit' })).toBeNull();
+    fireEvent.click(yes);
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: /^Amount out, Harvest Lane Grocer/ })).toBeNull());
+    expect((await screen.findByRole('alert')).textContent).toBe('The server could not answer.');
   });
 });
 
