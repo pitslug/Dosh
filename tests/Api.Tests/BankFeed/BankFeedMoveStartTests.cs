@@ -184,7 +184,7 @@ public class BankFeedMoveStartTests
     }
 
     [Fact]
-    public async Task No_rows_in_the_gap_moves_the_start_date_and_leaves_the_amount()
+    public async Task No_rows_in_the_gap_moves_the_start_date_and_re_dates_the_starting_balance_keeping_its_amount()
     {
         await using var app = BankFeedApp.Start();
         var (account, _) = await LinkedAsync(app);
@@ -192,7 +192,8 @@ public class BankFeedMoveStartTests
 
         var answer = await BankFeedApp.Json(await Move(app, app.Client(), account, "2026-10-01"));
 
-        Assert.Equal((0, "unchanged"), (answer["added"]!.GetValue<int>(), (string?)answer["startingBalance"]));
+        // Re-dated is moved: unchanged means no starting balance was written, moved or removed.
+        Assert.Equal((0, "moved"), (answer["added"]!.GetValue<int>(), (string?)answer["startingBalance"]));
         var start = Assert.Single(await RowsAsync(app, account), r => r.IsStartingBalance);
         // Dated the day before the new start date, so a later move finds it where Link would have put it.
         Assert.Equal((new DateOnly(2026, 9, 30), -10816L), (start.Date, start.AmountCents));
@@ -313,11 +314,75 @@ public class BankFeedMoveStartTests
 
         Assert.Equal(HttpStatusCode.Conflict, fromStopped.StatusCode);
         Assert.Equal("bank_feed_account_unavailable", await BankFeedApp.Code(fromStopped));
+        Assert.Equal("This account's bank feed cannot reach its bank account just now. Try again later, or connect the bank again.", await BankFeedApp.Detail(fromStopped));
         Assert.Equal(HttpStatusCode.Conflict, fromUnlisted.StatusCode);
         Assert.Equal("bank_feed_account_unavailable", await BankFeedApp.Code(fromUnlisted));
+        Assert.Equal("This account's bank feed cannot reach its bank account just now. Try again later, or connect the bank again.", await BankFeedApp.Detail(fromUnlisted));
         Assert.DoesNotContain(PullKit.DataCalls(app), r => r.Uri.AbsolutePath.Contains("/transactions", StringComparison.Ordinal));
         Assert.Equal(PullKit.Start, (await LinkOfAsync(app, stopped)).StartDate);
         Assert.Equal(PullKit.Start, (await LinkOfAsync(app, unlisted)).StartDate);
+    }
+
+    [Fact]
+    public async Task Rows_with_no_starting_balance_that_net_to_zero_answer_unchanged()
+    {
+        await using var app = BankFeedApp.Start();
+        var api = new TestApi(app.Client());
+        var account = await api.CreateAccount(BudgetKit.Name("Netting"));
+        var connection = await PullKit.SeedConnectionAsync(app);
+        await PullKit.LinkAsync(app, connection, account, Bank);
+        Pages(app, On("tx-0", "2026-10-15", "-20.00"), On("tx-00", "2026-10-20", "20.00"));
+
+        var answer = await BankFeedApp.Json(await Move(app, app.Client(), account, "2026-10-01"));
+
+        Assert.Equal((2, "unchanged"), (answer["added"]!.GetValue<int>(), (string?)answer["startingBalance"]));
+        Assert.DoesNotContain(await RowsAsync(app, account), r => r.IsStartingBalance);
+    }
+
+    [Fact]
+    public async Task A_starting_balance_beyond_the_amounts_the_app_accepts_refuses_with_the_moves_own_words()
+    {
+        await using var app = BankFeedApp.Start();
+        var (account, _) = await LinkedAsync(app);
+        await app.DbIn(async db =>
+        {
+            var start = await db.Set<Transaction>().SingleAsync(t => t.AccountId == account && t.IsStartingBalance);
+            start.AmountCents = Budgeting.Api.Import.ImportPlanner.MaxCents;
+            await db.SaveChangesAsync();
+        });
+        Pages(app, On("tx-0", "2026-10-15", "-1.00"));
+
+        var response = await Move(app, app.Client(), account, "2026-10-01");
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Equal("bank_feed_account_unavailable", await BankFeedApp.Code(response));
+        Assert.Equal("The starting balance would be too large, so the start date cannot move earlier.", await BankFeedApp.Detail(response));
+        Assert.DoesNotContain(await RowsAsync(app, account), r => r.ImportId == FeedRows.ImportIdFor(Bank, "tx-0"));
+    }
+
+    [Fact]
+    public async Task A_closed_linked_account_is_refused_before_anything_is_sent_and_its_token_is_left_as_stored()
+    {
+        await using var app = BankFeedApp.Start();
+        var (account, connection) = await LinkedAsync(app);
+        await app.DbIn(async db =>
+        {
+            var row = await db.Set<Budgeting.Api.Accounts.Account>().SingleAsync(a => a.Id == account);
+            row.IsClosed = true;
+            await db.SaveChangesAsync();
+        });
+        // The next renewal would rotate the stored token: a refusal judged after it would leave a new token behind.
+        app.Openfeed.RotateOnRefresh = false;
+        var token = (await PullKit.ConnectionAsync(app, connection))!.RefreshTokenProtected;
+        var sent = app.Openfeed.Requests.Count;
+
+        var response = await Move(app, app.Client(), account, "2026-10-01");
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("bank_feed_account_kind", await BankFeedApp.Code(response));
+        Assert.Equal("Only an open account can take a bank feed. Reopen it first.", await BankFeedApp.Detail(response));
+        Assert.Equal(sent, app.Openfeed.Requests.Count);
+        Assert.Equal(token, (await PullKit.ConnectionAsync(app, connection))!.RefreshTokenProtected);
     }
 
     [Fact]

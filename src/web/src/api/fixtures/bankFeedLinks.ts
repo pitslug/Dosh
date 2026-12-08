@@ -52,6 +52,7 @@ const NO_LINK = 'That account has no bank feed.';
 const KIND_CHANGE = 'This account has a bank feed. Stop the feed before changing its kind.';
 const START_LATER = 'The start date can only move earlier.';
 const START_HISTORY = 'This account has its own starting balance or transactions from before its bank feed started, so the start date cannot move earlier.';
+const MOVE_UNAVAILABLE = "This account's bank feed cannot reach its bank account just now. Try again later, or connect the bank again.";
 const START_LOCKED = 'The starting balance is reconciled, so the start date cannot move earlier. Unlock it first.';
 /** As BankFeedOptions.TopUpText with the default consent address. */
 const TOP_UP = 'https://app.openfeed.au/';
@@ -283,8 +284,9 @@ export function fixtureBankFeedLinks(deps: BankFeedDeps) {
 
     /**
      * As BankLinking.MoveStartAsync, in its order: the date, no link, the same date (nothing changes), a later date, history
-     * before the start or a reconciled starting balance, then the lock and the connection. The invented bank has nothing in
-     * the gap, so no rows come in and the starting balance is only re-dated.
+     * before the start or a reconciled starting balance, a closed account, then the lock and the connection (in the move's
+     * own words). The invented bank has nothing in the gap, so no rows come in and a starting balance is only re-dated,
+     * which answers moved.
      */
     moveStart(accountId: string, body: { startDate: string }): BankLinkMoved {
       requireAdmin();
@@ -303,14 +305,15 @@ export function fixtureBankFeedLinks(deps: BankFeedDeps) {
         throw new ApiError(409, START_HISTORY, null, 'bank_feed_start_has_history');
       }
       if (opening?.state === 'reconciled') throw new ApiError(409, START_LOCKED, null, 'bank_feed_start_locked');
+      if (deps.account(accountId)?.isClosed) throw new ApiError(400, CLOSED, null, 'bank_feed_account_kind');
       if (s.busy) throw new ApiError(409, BUSY, null, 'bank_feed_busy');
       const c = connectionOf(link);
       if (!c || c.state !== 'working' || !c.banks.some((b) => b.id === link.bankAccountId)) {
-        throw new ApiError(409, UNAVAILABLE, null, 'bank_feed_account_unavailable');
+        throw new ApiError(409, MOVE_UNAVAILABLE, null, 'bank_feed_account_unavailable');
       }
       if (opening) opening.date = dayBefore(body.startDate);
       link.startDate = body.startDate;
-      return { link: view(link), added: 0, startingBalance: 'unchanged' };
+      return { link: view(link), added: 0, startingBalance: opening ? 'moved' : 'unchanged' };
     },
 
     sync(accountId: string): BankFeedLinkView {

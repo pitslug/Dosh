@@ -444,6 +444,31 @@ describe('moving a linked account’s start date earlier', () => {
   });
 });
 
+describe('a bank feed step with no answer', () => {
+  it('a move that gets no answer says the start date may not have moved, and keeps the dialog open', async () => {
+    server.budget.moveBankStart = () => Promise.reject(new TypeError('Failed to fetch'));
+    const closed = await open({ mode: 'edit', id: 'everyday' });
+    await screen.findByRole('group', { name: 'Bank feed' });
+    fireEvent.change(box().getByLabelText('Start date'), { target: { value: '2026-11-15' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect((await box().findByRole('alert')).textContent)
+      .toBe('Everyday saved, but the start date may not have moved: Could not reach the server. Try again.');
+    expect(closed).not.toHaveBeenCalled();
+  });
+
+  it('a link that gets no answer says the new bank account may not have been linked', async () => {
+    server.budget.linkBank = () => Promise.reject(new TypeError('Failed to fetch'));
+    await open({ mode: 'edit', id: 'bills' });
+    await screen.findByRole('group', { name: 'Bank feed' });
+    fireEvent.focus(picker());
+    await waitFor(() => expect(optionTexts()).toContain('Example Bank · Bills Saver · ••4410'));
+    choose('Example Bank · Bills Saver · ••4410');
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect((await box().findByRole('alert')).textContent)
+      .toBe('Bills account saved, but the new bank account may not have been linked: Could not reach the server. Try again.');
+  });
+});
+
 describe('after a return that says connected, while the bank lists no accounts', () => {
   const WAITING = 'Waiting for the bank to list its accounts…';
   const EMPTY = 'No bank accounts to choose yet. Connect a bank to list its accounts.';

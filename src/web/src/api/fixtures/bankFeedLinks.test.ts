@@ -27,6 +27,8 @@ const APP_MISSING = 'Send both the client ID and the App ID. To clear them, send
 const KIND_CHANGE = 'This account has a bank feed. Stop the feed before changing its kind.';
 const START_LATER = 'The start date can only move earlier.';
 const START_HISTORY = 'This account has its own starting balance or transactions from before its bank feed started, so the start date cannot move earlier.';
+const MOVE_UNAVAILABLE = "This account's bank feed cannot reach its bank account just now. Try again later, or connect the bank again.";
+const MOVE_TOO_LARGE = 'The starting balance would be too large, so the start date cannot move earlier.';
 const START_LOCKED = 'The starting balance is reconciled, so the start date cannot move earlier. Unlock it first.';
 const APP_SHAPE = "The client ID starts with app- and the App ID is the plain ID openfeed showed beside it. Copy both from openfeed's developer portal.";
 
@@ -56,7 +58,7 @@ describe('fixture bank feed links', () => {
     const source = await serverSource();
     for (const words of [WORKING, AWAITING, RECONNECT, SHARING_STOPPED, CREDITS_OUT, NO_LONGER_SHARED, NO_CONNECTION, KIND, CLOSED,
       ACCOUNT_LINKED, BANK_LINKED, NO_BALANCE_NEW, NO_BALANCE, START_INVALID, UNAVAILABLE, ADMIN_ONLY, NOT_SET_UP, RETURN_INVALID, BUSY,
-      NO_LINK, APP_MISSING, APP_SHAPE, KIND_CHANGE, START_LATER, START_HISTORY, START_LOCKED]) {
+      NO_LINK, APP_MISSING, APP_SHAPE, KIND_CHANGE, START_LATER, START_HISTORY, START_LOCKED, MOVE_UNAVAILABLE, MOVE_TOO_LARGE]) {
       expect(source, words).toContain(`"${words}"`);
     }
     expect(source).toContain('$"Not updating since {');
@@ -242,7 +244,8 @@ describe('fixture bank feed links', () => {
     await b.linkBank(own.id, { connectionId: card.connectionId, bankAccountId: card.bankAccountId, startDate: '2026-12-01' });
     await expect(b.moveBankStart(own.id, { startDate: '2026-11-20' })).rejects.toMatchObject(problem(409, 'bank_feed_start_has_history', START_HISTORY));
 
-    expect(await b.moveBankStart(made.id, { startDate: '2026-11-20' })).toMatchObject({ added: 0, startingBalance: 'unchanged', link: { startDate: '2026-11-20' } });
+    // A re-dated starting balance answers moved.
+    expect(await b.moveBankStart(made.id, { startDate: '2026-11-20' })).toMatchObject({ added: 0, startingBalance: 'moved', link: { startDate: '2026-11-20' } });
     const rows = (await b.getRegister(made.id, { includeReconciled: true })).transactions;
     expect(rows.map((t) => t.date)).toEqual(['2026-11-19']);
     await b.reconcileAccount(made.id, { bankBalanceCents: (await b.listAccounts()).find((a) => a.id === made.id)?.balanceCents ?? 0, addBalancingTransaction: false });
@@ -250,6 +253,26 @@ describe('fixture bank feed links', () => {
     await expect(b.moveBankStart('bills', { startDate: '2026-11-10' })).rejects.toMatchObject(problem(404, null, NO_LINK));
     await expect(admin({ viewer: 'member' }).forBudget(FIXTURE_BUDGET_ID).moveBankStart(made.id, { startDate: '2026-11-10' }))
       .rejects.toMatchObject({ status: 403 });
+  });
+
+  it('refuses a move on a closed account or a connection that stopped, with the move’s own words', async () => {
+    // A fed account with no rows at all (its starting balance deleted), so only the clause tested is true.
+    const fedAndEmpty = async (b: ReturnType<typeof home>, name: string) => {
+      const made = await b.createAccount({ name, group: 'cash', openingCents: 0, asAt: '2026-12-01' });
+      const saver = must((await b.listBankAccounts()).find((c) => c.name === 'Bills Saver'));
+      await b.linkBank(made.id, { connectionId: saver.connectionId, bankAccountId: saver.bankAccountId, startDate: '2026-12-01' });
+      for (const t of (await b.getRegister(made.id, { includeReconciled: true })).transactions) await b.deleteTransaction(t.id);
+      return made.id;
+    };
+    const b = home();
+    const closed = await fedAndEmpty(b, 'Closed fed');
+    await b.closeAccount(closed);
+    await expect(b.moveBankStart(closed, { startDate: '2026-11-10' })).rejects.toMatchObject(problem(400, 'bank_feed_account_kind', CLOSED));
+
+    const stopping = home({ bankFeedLinks: { syncStops: 'reconnectNeeded' } });
+    const stopped = await fedAndEmpty(stopping, 'Stopped fed');
+    await stopping.syncBank(stopped);
+    await expect(stopping.moveBankStart(stopped, { startDate: '2026-11-10' })).rejects.toMatchObject(problem(409, 'bank_feed_account_unavailable', MOVE_UNAVAILABLE));
   });
 
   it('saves the app IDs lower-cased and says when connecting is ready, refusing a bad pair with the server’s words', async () => {

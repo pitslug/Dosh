@@ -206,8 +206,12 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
       if (!stopped && !saved) { refused(e); return; }
       await refresh(saved ?? acc);
       const detail = errorText(e);
-      setFeedError(saved && stopped ? `${saved.name} saved and its bank feed stopped, but the new bank account was not linked: ${detail}`
-        : saved && moving ? `${saved.name} saved, but the start date was not moved: ${detail}`
+      // A refusal says what did not happen; no answer at all (a dropped connection) only that it may not have: the refresh
+      // shows where it stands.
+      const answered = e instanceof ApiError;
+      setFeedError(saved && stopped ? `${saved.name} saved and its bank feed stopped, but the new bank account ${answered ? 'was not linked' : 'may not have been linked'}: ${detail}`
+        : saved && moving ? `${saved.name} saved, but the start date ${answered ? 'was not moved' : 'may not have moved'}: ${detail}`
+        : saved && !answered ? `${saved.name} saved, but the new bank account may not have been linked: ${detail}`
         : saved ? `${saved.name} saved, but the bank feed was not changed: ${detail}`
         : `The bank feed was stopped, but ${acc.name} was not saved: ${detail}`);
     } finally {
