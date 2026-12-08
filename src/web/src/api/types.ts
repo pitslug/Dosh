@@ -756,7 +756,10 @@ export interface UsedCategory { categoryId: Id | null; count: number }
  * GET /payees?query=: a payee and its `usedCategories`, the register's Suggested list (SPEC 4.12): every category used with
  * it in this budget, hidden ones left out, most used first, then the most recently used, then by id.
  */
-export interface Payee { id: Id; name: string; lastCategoryId: Id | null; usedCategories: UsedCategory[] }
+/** How a payee's category is read from its history (SPEC 4.12, "The payee's category"): the most used, or the last used. */
+export type CategoryChoice = 'mostUsed' | 'lastUsed';
+/** `usedCategories` comes in the order of the payee's `categoryChoice`, so the first the box offers is its category. */
+export interface Payee { id: Id; name: string; categoryChoice: CategoryChoice; usedCategories: UsedCategory[] }
 /** One of a payee's other names: a name it also answers to, besides the one shown (SPEC 4.12). */
 export interface PayeeOtherName { id: Id; name: string }
 /**
@@ -764,7 +767,7 @@ export interface PayeeOtherName { id: Id; name: string }
  * rule for delete (no row of any kind names it, split lines included), never worked out from `transactionCount`.
  */
 export interface PayeeDetail {
-  id: Id; name: string; lastCategoryId: Id | null; transactionCount: number; unused: boolean; otherNames: PayeeOtherName[];
+  id: Id; name: string; categoryChoice: CategoryChoice; transactionCount: number; unused: boolean; otherNames: PayeeOtherName[];
   /** The payee rules pointing to it (SPEC 4.12, "Payee rules"), by kind (equals first), then text. A rule keeps a payee from being unused. */
   rules: PayeeRuleView[];
 }
@@ -779,8 +782,8 @@ export interface UpdatePayeeRuleRequest { kind?: PayeeRuleKind; text?: string; p
 
 /** POST /payees/delete-unused: how many payees were deleted. */
 export interface DeleteUnusedPayeesResult { deletedCount: number }
-/** PATCH /payees/{id}: an omitted field is left as it is; `lastCategoryId: null` clears the suggestion. */
-export interface UpdatePayeeRequest { name?: string; lastCategoryId?: Id | null }
+/** PATCH /payees/{id}: an omitted field is left as it is. */
+export interface UpdatePayeeRequest { name?: string; categoryChoice?: CategoryChoice }
 
 // ---------- 4.5 Ingest ----------
 

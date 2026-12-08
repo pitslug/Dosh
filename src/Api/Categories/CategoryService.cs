@@ -197,7 +197,6 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
         if (await ScheduledRules.HasBillAsync(db, id))
             throw ApiProblem.Conflict($"{category.Name} has a need by a date. Delete it or move it to another category first.");
 
-        foreach (var payee in await db.Set<Payee>().Where(p => p.LastCategoryId == id).ToListAsync()) payee.LastCategoryId = null;
         var need = await db.Set<Need>().FirstOrDefaultAsync(n => n.CategoryId == id);
         if (need is not null) db.Remove(need);
         // A line item's parent loses it: the parent's version rises in the same save, so a line item created or moved under

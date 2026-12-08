@@ -11,9 +11,9 @@ namespace Budgeting.Api.Tests.Payees;
 /// <summary>
 /// The payee's category (docs/SPEC.md 4.12, "The payee's category"): one rule, <see cref="PayeeCategory"/>, for a bank feed row
 /// arriving on a payee, an HTTP ingest row, and a waiting row a payee rule moves to a payee: the first of the payee's Suggested
-/// answers (its used categories, most used first, then its set category) that the account takes. A payee whose history came
-/// from the YNAB importer has no set category (<see cref="Payee.LastCategoryId"/>), so its history is what counts. All names and
-/// figures are invented.
+/// answers (its used categories, in the order of the payee's choice: most used, the default, or last used) that the account
+/// takes. Only history counts: no category is stored on a payee, so a payee with no history gives nothing. All names and figures
+/// are invented.
 /// </summary>
 public class PayeeCategoryTests
 {
@@ -47,11 +47,11 @@ public class PayeeCategoryTests
 
     /// <summary>
     /// A confirmed payee with history as the YNAB importer leaves it: approved rows on <paramref name="account"/>, one per entry of
-    /// <paramref name="history"/> (a category, or null for income), and no set category unless <paramref name="set"/> is given.
+    /// <paramref name="history"/> (a category, or null for income), the later ones dated later.
     /// </summary>
-    private static async Task<Guid> HistoryPayeeAsync(BankFeedApp app, Guid account, string name, Guid?[] history, Guid? set = null)
+    private static async Task<Guid> HistoryPayeeAsync(BankFeedApp app, Guid account, string name, Guid?[] history)
     {
-        var payee = new Payee { Name = name, LastCategoryId = set };
+        var payee = new Payee { Name = name };
         await app.DbIn(async db =>
         {
             db.Add(payee);
@@ -102,7 +102,8 @@ public class PayeeCategoryTests
         // What the register's search says about the payee: Suggested starts with Groceries, the edit row's fill.
         var found = (await f.Api.Get("/api/payees?query=Invented%20Target")).EnumerateArray().Single();
         Assert.Equal(groceries, found.GetProperty("usedCategories")[0].GetProperty("categoryId").GetGuid());
-        Assert.Equal(JsonValueKind.Null, found.GetProperty("lastCategoryId").ValueKind);
+        Assert.Equal("mostUsed", found.Str("categoryChoice"));
+        Assert.False(found.TryGetProperty("lastCategoryId", out _), "The search still names a stored category.");
         var row = await FedRowAsync(f, "tx-1");
         Assert.Equal((target, groceries), (row.PayeeId, row.CategoryId));
         var shown = await f.Api.Transaction(f.Account, row.Id);
@@ -110,30 +111,138 @@ public class PayeeCategoryTests
     }
 
     [Fact]
-    public async Task A_fed_row_whose_name_a_payee_answers_to_takes_the_payees_most_used_category_over_its_set_one()
+    public async Task A_fed_row_takes_the_most_used_category_by_default_and_the_last_used_one_once_the_payee_is_set_to_it()
     {
         await using var app = BankFeedApp.Start();
         var f = await StartAsync(app);
         var groceries = await f.Api.NewCategory(BudgetKit.Name("Groceries"));
         var household = await f.Api.NewCategory(BudgetKit.Name("Household"));
-        await HistoryPayeeAsync(app, f.Account, "Invented Grocer", [groceries, groceries], set: household);
+        var grocer = await HistoryPayeeAsync(app, f.Account, "Invented Grocer", [groceries, groceries, household]);
 
         await PullAsync(f, Fed("tx-1", "Invented Grocer"));
+        var first = await FedRowAsync(f, "tx-1");
+        Assert.Equal(groceries, first.CategoryId);
+        // The waiting row would count as the latest use; it goes, so only the history decides the next arrival.
+        Assert.True((await f.Api.Delete($"/api/transactions/{first.Id}")).IsSuccessStatusCode);
 
-        Assert.Equal(groceries, (await FedRowAsync(f, "tx-1")).CategoryId);
+        var changed = await f.Api.Ok(f.Api.Patch($"/api/payees/{grocer}", new { categoryChoice = "lastUsed" }));
+        Assert.Equal("lastUsed", changed.Str("categoryChoice"));
+        await PullAsync(f, Fed("tx-2", "Invented Grocer", amount: "-3.00", posted: "2026-11-03T01:00:00Z"));
+
+        Assert.Equal(household, (await FedRowAsync(f, "tx-2")).CategoryId);
+        var listed = (await f.Api.Get("/api/payees/all")).EnumerateArray().Single(p => p.Id() == grocer);
+        Assert.Equal("lastUsed", listed.Str("categoryChoice"));
     }
 
     [Fact]
-    public async Task A_payee_with_no_history_gives_its_set_category()
+    public async Task Last_used_is_the_category_of_the_most_recently_dated_row_whatever_the_counts()
     {
         await using var app = BankFeedApp.Start();
         var f = await StartAsync(app);
+        var groceries = await f.Api.NewCategory(BudgetKit.Name("Groceries"));
         var household = await f.Api.NewCategory(BudgetKit.Name("Household"));
-        await HistoryPayeeAsync(app, f.Account, "Invented Hardware", [], set: household);
+        var grocer = await HistoryPayeeAsync(app, f.Account, "Invented Grocer", [groceries, groceries, household]);
+        await f.Api.Ok(f.Api.Patch($"/api/payees/{grocer}", new { categoryChoice = "lastUsed" }));
+
+        await PullAsync(f, Fed("tx-1", "Invented Grocer"));
+
+        Assert.Equal(household, (await FedRowAsync(f, "tx-1")).CategoryId);
+        var found = (await f.Api.Get("/api/payees?query=Invented%20Grocer")).EnumerateArray().Single();
+        Assert.Equal([household, groceries], found.GetProperty("usedCategories").EnumerateArray().Select(u => u.GetProperty("categoryId").GetGuid()));
+    }
+
+    [Theory]
+    [InlineData("household made later", 5, "00000000-0000-0000-0000-000000000001", "ffffffff-0000-0000-0000-000000000001", true)]
+    [InlineData("groceries made later", -5, "00000000-0000-0000-0000-000000000001", "ffffffff-0000-0000-0000-000000000001", false)]
+    [InlineData("made at once, household's row id larger", 0, "ffffffff-0000-0000-0000-000000000001", "00000000-0000-0000-0000-000000000001", true)]
+    [InlineData("made at once, groceries' row id larger", 0, "00000000-0000-0000-0000-000000000001", "ffffffff-0000-0000-0000-000000000001", false)]
+    public async Task Last_used_breaks_a_tie_of_dates_by_the_row_made_last_then_by_the_rows_id(string _, int householdLaterSeconds, string householdRow,
+        string groceriesRow, bool householdWins)
+    {
+        await using var app = BankFeedApp.Start();
+        var f = await StartAsync(app);
+        var groceries = await f.Api.NewCategory(BudgetKit.Name("Groceries"));
+        var household = await f.Api.NewCategory(BudgetKit.Name("Household"));
+        var grocer = await HistoryPayeeAsync(app, f.Account, "Invented Grocer", []);
+        var made = Budgeting.Api.Data.Timestamps.ToMicroseconds(DateTimeOffset.UtcNow);
+        await app.DbIn(async db =>
+        {
+            // One date for both rows: which was made last decides, then the row's id.
+            foreach (var (category, at, id) in new[] { (household, made.AddSeconds(householdLaterSeconds), Guid.Parse(householdRow)), (groceries, made, Guid.Parse(groceriesRow)) })
+                db.Add(new Transaction
+                {
+                    Id = id, AccountId = f.Account, Date = new DateOnly(2026, 10, 9), AmountCents = -700, PayeeId = grocer, CategoryId = category,
+                    Memo = "", State = TransactionState.Cleared, CreatedAt = at,
+                });
+            await db.SaveChangesAsync();
+        });
+        await f.Api.Ok(f.Api.Patch($"/api/payees/{grocer}", new { categoryChoice = "lastUsed" }));
+
+        await PullAsync(f, Fed("tx-1", "Invented Grocer"));
+
+        Assert.Equal(householdWins ? household : groceries, (await FedRowAsync(f, "tx-1")).CategoryId);
+    }
+
+    [Fact]
+    public async Task A_payee_with_no_history_gives_nothing()
+    {
+        await using var app = BankFeedApp.Start();
+        var f = await StartAsync(app);
+        await HistoryPayeeAsync(app, f.Account, "Invented Hardware", []);
 
         await PullAsync(f, Fed("tx-1", "Invented Hardware"));
 
-        Assert.Equal(household, (await FedRowAsync(f, "tx-1")).CategoryId);
+        Assert.Null((await FedRowAsync(f, "tx-1")).CategoryId);
+    }
+
+    [Fact]
+    public async Task HTTP_ingest_follows_the_payees_choice()
+    {
+        await using var app = BankFeedApp.Start();
+        var f = await StartAsync(app);
+        var groceries = await f.Api.NewCategory(BudgetKit.Name("Groceries"));
+        var household = await f.Api.NewCategory(BudgetKit.Name("Household"));
+        var grocer = await HistoryPayeeAsync(app, f.Account, "Invented Grocer", [groceries, groceries, household]);
+        await f.Api.Ok(f.Api.Patch($"/api/payees/{grocer}", new { categoryChoice = "lastUsed" }));
+
+        var id = (await f.Api.Ingest(f.Account, new { importId = "http:1", date = "2026-11-06", amountCents = -1500, payeeName = "Invented Grocer" }))
+            .GetProperty("results")[0].GetProperty("transactionId").GetGuid();
+
+        Assert.Equal(household, (await RowAsync(app, id)).CategoryId);
+    }
+
+    [Theory]
+    [InlineData("1")]
+    [InlineData("\"1\"")]
+    [InlineData("\"sometimes\"")]
+    [InlineData("null")]
+    public async Task The_choice_is_a_word_and_anything_else_is_refused(string value)
+    {
+        await using var app = BankFeedApp.Start();
+        var f = await StartAsync(app);
+        var grocer = await HistoryPayeeAsync(app, f.Account, "Invented Grocer", []);
+
+        var response = await f.App.Client().PatchAsync(f.Api.Url($"/api/payees/{grocer}"),
+            new StringContent($"{{\"categoryChoice\":{value}}}", System.Text.Encoding.UTF8, "application/json"));
+
+        Assert.Equal(System.Net.HttpStatusCode.BadRequest, response.StatusCode);
+        var listed = (await f.Api.Get("/api/payees/all")).EnumerateArray().Single(p => p.Id() == grocer);
+        Assert.Equal("mostUsed", listed.Str("categoryChoice"));
+    }
+
+    [Fact]
+    public async Task Setting_the_choice_confirms_a_provisional_payee()
+    {
+        await using var app = BankFeedApp.Start();
+        var f = await StartAsync(app);
+        await PullAsync(f, Fed("tx-1", "INVENTED RAW 0042"));
+        var raw = (await FedRowAsync(f, "tx-1")).PayeeId!.Value;
+
+        await f.Api.Ok(f.Api.Patch($"/api/payees/{raw}", new { categoryChoice = "lastUsed" }));
+
+        Payee? payee = null;
+        await app.DbIn(async db => payee = await db.Set<Payee>().AsNoTracking().SingleAsync(p => p.Id == raw));
+        Assert.False(payee!.IsProvisional);
     }
 
     [Fact]
@@ -157,24 +266,6 @@ public class PayeeCategoryTests
         await PullAsync(f, Fed("tx-1", "Invented Florist"));
 
         Assert.Equal(next, (await FedRowAsync(f, "tx-1")).CategoryId);
-    }
-
-    [Fact]
-    public async Task A_hidden_set_category_gives_nothing()
-    {
-        await using var app = BankFeedApp.Start();
-        var f = await StartAsync(app);
-        var old = await f.Api.NewCategory(BudgetKit.Name("Old"));
-        await HistoryPayeeAsync(app, f.Account, "Invented Antiques", [], set: old);
-        await app.DbIn(async db =>
-        {
-            (await db.Set<Budgeting.Api.Categories.Category>().SingleAsync(c => c.Id == old)).IsHidden = true;
-            await db.SaveChangesAsync();
-        });
-
-        await PullAsync(f, Fed("tx-1", "Invented Antiques"));
-
-        Assert.Null((await FedRowAsync(f, "tx-1")).CategoryId);
     }
 
     [Fact]
@@ -275,6 +366,39 @@ public class PayeeCategoryTests
 
         var moved = await FedRowAsync(f, "tx-2");
         Assert.Equal((target, groceries), (moved.PayeeId, moved.CategoryId));
+    }
+
+    [Fact]
+    public async Task With_last_used_the_edit_that_makes_a_rule_gives_the_moved_rows_its_own_category()
+    {
+        await using var app = BankFeedApp.Start();
+        var f = await StartAsync(app);
+        var groceries = await f.Api.NewCategory(BudgetKit.Name("Groceries"));
+        var household = await f.Api.NewCategory(BudgetKit.Name("Household"));
+        var target = await HistoryPayeeAsync(app, f.Account, "Invented Target", [groceries, groceries, groceries]);
+        await f.Api.Ok(f.Api.Patch($"/api/payees/{target}", new { categoryChoice = "lastUsed" }));
+        await PullAsync(f, Fed("tx-1", "INVENTED TARGET 0042"), Fed("tx-2", "INVENTED TARGET 0042", amount: "-3.00"));
+        var edited = await FedRowAsync(f, "tx-1");
+
+        await f.Api.Ok(f.Api.Patch($"/api/transactions/{edited.Id}", new { payeeName = "Invented Target", categoryId = household }));
+
+        Assert.Equal((target, household), ((await FedRowAsync(f, "tx-2")).PayeeId, (await FedRowAsync(f, "tx-2")).CategoryId));
+    }
+
+    [Fact]
+    public async Task With_last_used_rows_a_payees_window_rule_moves_take_the_last_used_category()
+    {
+        await using var app = BankFeedApp.Start();
+        var f = await StartAsync(app);
+        var groceries = await f.Api.NewCategory(BudgetKit.Name("Groceries"));
+        var household = await f.Api.NewCategory(BudgetKit.Name("Household"));
+        var target = await HistoryPayeeAsync(app, f.Account, "Invented Target", [groceries, groceries, household]);
+        await f.Api.Ok(f.Api.Patch($"/api/payees/{target}", new { categoryChoice = "lastUsed" }));
+        await PullAsync(f, Fed("tx-1", "INVENTED TARGET 0042"));
+
+        await f.Api.Ok(f.Api.Post($"/api/payees/{target}/rules", new { kind = "contains", text = "INVENTED TARGET" }));
+
+        Assert.Equal(household, (await FedRowAsync(f, "tx-1")).CategoryId);
     }
 
     [Fact]
@@ -419,5 +543,17 @@ public class PayeeCategoryTests
         Transaction? row = null;
         await app.WithDbAsync(async db => row = await db.Set<Transaction>().AsNoTracking().SingleAsync(t => t.Id == id));
         return row!;
+    }
+
+    [Fact]
+    public void The_migration_drops_the_stored_category_and_adds_the_choice_defaulting_to_most_used()
+    {
+        var type = typeof(Budgeting.Api.Data.AppDbContext).Assembly.GetTypes().SingleOrDefault(t => t.Name == "PayeeCategoryChoice");
+        Assert.NotNull(type);
+        var migration = (Microsoft.EntityFrameworkCore.Migrations.Migration)Activator.CreateInstance(type!)!;
+        var up = migration.UpOperations;
+        Assert.Contains(up, o => o is Microsoft.EntityFrameworkCore.Migrations.Operations.DropColumnOperation d && d.Table == "Payees" && d.Name == "LastCategoryId");
+        var added = Assert.Single(up.OfType<Microsoft.EntityFrameworkCore.Migrations.Operations.AddColumnOperation>(), a => a.Table == "Payees");
+        Assert.Equal(("CategoryChoice", (object?)"MostUsed"), (added.Name, added.DefaultValue));
     }
 }

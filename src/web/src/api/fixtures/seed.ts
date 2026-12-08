@@ -211,7 +211,7 @@ export interface BudgetSeed {
   /** Other names payees answer to (SPEC 4.12), as [payee's name, other name]. */
   otherPayeeNames?: [string, string][];
   /** Payees no transaction uses, with the category each suggests: something Budget settings can delete. */
-  unusedPayees?: [string, string | null][];
+  unusedPayees?: string[];
   /** Categories flagged as the monthly buffer (SPEC 4.9); more than one puts none in effect. */
   bufferIds?: string[];
   /** Categories that start hidden. */
@@ -224,7 +224,7 @@ export function householdSeed(): BudgetSeed {
     groups: seedGroups(), scheduled: seedScheduledItems(), txns: seedTransactions(), accounts: structuredClone(SEED_ACCOUNTS),
     unallocated: FIXTURE_UNALLOCATED, weekCountWeekday: 'friday', debtGroupId: 'debt', bufferIds: [FIXTURE_BUFFER_ID],
     otherPayeeNames: [['Harvest Lane Grocer', 'HARVEST LANE GROCER 0417'], ['Harvest Lane Grocer', 'Harvest Lane Gr Bayside'], ['Southern Mobile', 'STHN MOBILE PTY']],
-    unusedPayees: [['Driftwood Picture Framers', 'household']],
+    unusedPayees: ['Driftwood Picture Framers'],
     priorities: [['homeloan', 'critical'], ['insurance', 'critical'], ['streaming', 'flexible'], ['holiday', 'flexible']],
   };
 }

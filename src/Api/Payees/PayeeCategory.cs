@@ -13,10 +13,10 @@ public readonly record struct PayeeCategoryPick(Guid? CategoryId, bool IsIncome)
 /// The payee's category (docs/SPEC.md 4.12, "The payee's category"): the one rule for what a row with no budget effect of its
 /// own takes from its payee, read by a bank feed row arriving (<c>IngestService.AddFedAsync</c>), an HTTP ingest row, and a
 /// waiting row a payee rule moves to a payee (<see cref="GiveToMovedAsync"/>). It is the first of the payee's Suggested answers,
-/// the register's own list (<see cref="Answers"/>: its used categories in the search's order, then its set category if not
-/// among them), that the account takes: a shown leaf category usable on the account (<see cref="CategoryRules.CanBeUsedOn"/>),
-/// or income on a cash account. The register's edit row fills in the first Suggested answer it offers, read from the same
-/// <c>usedCategories</c> and <c>lastCategoryId</c>, so the two agree. Built for a set of payees with a fixed number of queries.
+/// the register's own list (<see cref="Answers"/>: its used categories, in the order of the payee's <see cref="CategoryChoice"/>),
+/// that the account takes: a shown leaf category usable on the account (<see cref="CategoryRules.CanBeUsedOn"/>),
+/// or income on a cash account. Only history counts: a payee with no history gives nothing. The register's edit row fills in
+/// the first Suggested answer it offers, read from the same <c>usedCategories</c>, so the two agree. Built for a set of payees with a fixed number of queries.
 /// </summary>
 public sealed class PayeeCategory
 {
@@ -46,23 +46,20 @@ public sealed class PayeeCategory
         return row.CategoryId is Guid id ? [id] : row.IsIncome ? [null] : [];
     }
 
-    /// <summary>The payee's Suggested answers in order (docs/SPEC.md 4.12): its used categories, then its set category if not among them; null is income.</summary>
-    public static IReadOnlyList<Guid?> Answers(Payee payee, IReadOnlyDictionary<Guid, List<UsedCategory>> used)
-    {
-        var answers = (used.GetValueOrDefault(payee.Id) ?? []).Select(u => u.CategoryId).ToList();
-        if (payee.LastCategoryId is Guid set && !answers.Contains(set)) answers.Add(set);
-        return answers;
-    }
+    /// <summary>The payee's Suggested answers in order (docs/SPEC.md 4.12): its used categories, in the order of its choice; null is income.</summary>
+    public static IReadOnlyList<Guid?> Answers(Payee payee, IReadOnlyDictionary<Guid, List<UsedCategory>> used) =>
+        (used.GetValueOrDefault(payee.Id) ?? []).Select(u => u.CategoryId).ToList();
 
     /// <summary>Which of the categories the facts loaded hold line items (an ingest row's shape check reads it, so it asks no query).</summary>
     public IReadOnlySet<Guid> CategoriesWithItems => _withItems;
 
     /// <summary>
-    /// <paramref name="stored"/> (one payee's used categories, in order) with <paramref name="pending"/> counted too: uses a write in
-    /// this unit of work is giving the payee that the database does not hold yet (the edit that made a rule; docs/SPEC.md 4.12),
-    /// each one use of its category (null is income), and counted as the most recent, so on a tie they come first.
+    /// <paramref name="stored"/> (one payee's used categories, in the order of <paramref name="choice"/>) with <paramref name="pending"/>
+    /// counted too: uses a write in this unit of work is giving the payee that the database does not hold yet (the edit that made
+    /// a rule; docs/SPEC.md 4.12), each one use of its category (null is income), counted as the most recent: for last used they
+    /// come first, for most used they win a tie.
     /// </summary>
-    internal static List<UsedCategory> WithPending(IReadOnlyList<UsedCategory>? stored, IReadOnlyList<Guid?> pending)
+    internal static List<UsedCategory> WithPending(IReadOnlyList<UsedCategory>? stored, IReadOnlyList<Guid?> pending, CategoryChoice choice)
     {
         var list = (stored ?? []).ToList();
         foreach (var use in pending)
@@ -71,9 +68,11 @@ public sealed class PayeeCategory
             if (at >= 0) list[at] = list[at] with { Count = list[at].Count + 1 };
             else list.Add(new UsedCategory(use, 1));
         }
-        // A stable sort: count first, then what the pending write uses, then the stored order (latest use, then id).
-        return list.Select((u, i) => (u, i)).OrderByDescending(x => x.u.Count).ThenBy(x => pending.Contains(x.u.CategoryId) ? 0 : 1).ThenBy(x => x.i)
-            .Select(x => x.u).ToList();
+        // A stable sort: for most used the count first; then what the pending write uses (the latest); then the stored order.
+        var ordered = list.Select((u, i) => (u, i));
+        var sorted = choice == CategoryChoice.MostUsed ? ordered.OrderByDescending(x => x.u.Count).ThenBy(x => pending.Contains(x.u.CategoryId) ? 0 : 1)
+            : ordered.OrderBy(x => pending.Contains(x.u.CategoryId) ? 0 : 1);
+        return sorted.ThenBy(x => x.i).Select(x => x.u).ToList();
     }
 
     /// <summary>Every category any of <paramref name="payees"/>' answers names: the categories the facts must have loaded.</summary>
@@ -107,8 +106,9 @@ public sealed class PayeeCategory
         (Guid PayeeId, IReadOnlyList<Guid?> Uses)? pending = null)
     {
         var stored = payees.Where(p => db.Entry(p).State != EntityState.Added).ToList();
-        var used = await PayeeDirectory.UsedCategoriesAsync(db, stored.Select(p => p.Id).Distinct().ToList(), ct);
-        if (pending is { } p0 && p0.Uses.Count > 0) used[p0.PayeeId] = WithPending(used.GetValueOrDefault(p0.PayeeId), p0.Uses);
+        var used = await PayeeDirectory.UsedCategoriesAsync(db, stored, ct);
+        if (pending is { } p0 && p0.Uses.Count > 0 && payees.FirstOrDefault(p => p.Id == p0.PayeeId) is { } pendingPayee)
+            used[p0.PayeeId] = WithPending(used.GetValueOrDefault(p0.PayeeId), p0.Uses, pendingPayee.CategoryChoice);
         var ids = CategoryIds(payees, used).ToList();
         var withItems = new HashSet<Guid>();
         if (ids.Count > 0)

@@ -105,7 +105,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
 
         var row = new Transaction { CreatedAt = Timestamps.ToMicroseconds(DateTimeOffset.UtcNow) };
         db.Add(row);
-        await ApplyAsync(row, pair: null, children: [], draft, checkedDraft, replaceSplits: true, rememberCategory: true);
+        await ApplyAsync(row, pair: null, children: [], draft, checkedDraft, replaceSplits: true);
         await SaveRecordedAsync();
         return row.Id;
     }
@@ -241,7 +241,6 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         // A leg the edit leaves alone keeps its revision.
         if (pair is not null) Revisions.HoldUnchanged(db, pair, pair.Revision);
         var draft = await DraftFromRowAsync(row, pair, children);
-        var originalCategoryId = draft.CategoryId;
         var locked = reconciled ? ReconciledFields.Of(row, children) : null;
 
         if (patch.Has("accountId")) draft.AccountId = input.AccountId ?? throw ApiProblem.BadInput("accountId cannot be empty.");
@@ -300,9 +299,6 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         // row as stored, before the edit approves it.
         var waitingFeedPayee = patch.Has("payeeName") && row.NeedsApproval && IsBankFeedRow(row) ? row.PayeeId : null;
 
-        // Only an edit that changes the category or the payee says anything new about the payee's category. Whether the
-        // payee changed is judged on the payee the name resolves to, so typing another name of the same payee is no change.
-        var rememberCategory = draft.CategoryId != originalCategoryId;
         // Save on a row waiting for approval approves it when the edited row may be cleared, exactly as the tick would; a
         // row that still may not stays waiting and is saved as an ordinary edit. Only this leg changes, as with the tick.
         // The facts are loaded once for both questions: they depend on the accounts and categories named, not on the state.
@@ -327,8 +323,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         }
         // A lone leg made a whole transfer again gets a pair id of its own, so a row still sharing its old one stays lone.
         if (madeWhole) row.TransferPairId = null;
-        await ApplyAsync(row, pair, children, draft, checkedDraft, replaceSplits, rememberCategory,
-            rememberOnPayeeChange: true);
+        await ApplyAsync(row, pair, children, draft, checkedDraft, replaceSplits);
         // The lock's decision: what the save would store, compared before it runs. The check on the draft above only answers
         // the lock's words before any other rule and before a payee is created. A refusal here throws the whole unit of
         // work away: nothing has been saved and no undo step recorded.
@@ -576,7 +571,6 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         var removed = new HashSet<Guid>();
         var deletedIds = new List<Guid>();
         // The payees of the rows setCategory changes, to remember the category on once after the loop (one query for all).
-        var remembered = new HashSet<Guid>();
         // The payees of the rows a clear approves, confirmed once after the loop if provisional (SPEC 4.12; one query for all).
         var approvedPayees = new HashSet<Guid>();
 
@@ -640,7 +634,6 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
                     // RequireLeafAsync (a leaf), RequireUsableOnEveryRowAsync (no payment category on a card) and the skips above.
                     row.CategoryId = category.Id;
                     row.IsIncome = false;
-                    if (row.PayeeId is Guid payeeId) remembered.Add(payeeId);
                     changed++;
                     break;
 
@@ -664,7 +657,6 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
             }
         }
 
-        if (category is not null) await RememberCategoryAsync(remembered, category.Id);
         await ProvisionalPayees.ConfirmAsync(db, approvedPayees);
         return new BulkApplied(matched is not null, changed, skippedReconciled, skippedNoCategory, deletedIds, unchanged, skippedTransfers, skippedSplits,
             skippedStarts, skippedNoIncome);
@@ -792,7 +784,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
             row = new Transaction { ImportId = fields.ImportId, IsStartingBalance = fields.IsStartingBalance, CreatedAt = Timestamps.ToMicroseconds(createdAt ?? DateTimeOffset.UtcNow) };
             db.Add(row);
         }
-        await ApplyAsync(row, pair, children, draft, checkedDraft, replaceSplits: !SameLines(children, draft.Splits), rememberCategory: false,
+        await ApplyAsync(row, pair, children, draft, checkedDraft, replaceSplits: !SameLines(children, draft.Splits),
             new ImportApply(fields, formerOtherSide, foundLeg));
         return row;
     }
@@ -1087,17 +1079,14 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
     private sealed record ImportApply(ImportedRow Fields, ImportedRow? FormerOtherSide, Transaction? FoundLeg);
 
     private async Task ApplyAsync(
-        Transaction row, Transaction? pair, List<Transaction> children, Draft draft, CheckedDraft checkedDraft, bool replaceSplits, bool rememberCategory,
-        ImportApply? import = null, bool rememberOnPayeeChange = false)
+        Transaction row, Transaction? pair, List<Transaction> children, Draft draft, CheckedDraft checkedDraft, bool replaceSplits,
+        ImportApply? import = null)
     {
         var isTransfer = checkedDraft.TransferAccount is not null;
         var mainLegCarries = !isTransfer || checkedDraft.MainLegCarriesEffect;
 
         // A transfer has no payee; nor does a lone leg kept lone (its draft still names the transfer, its check did not).
         Payee? payee = isTransfer || draft.TransferAccountId is not null ? null : await PayeeOfAsync(draft);
-        var payeeChanged = payee?.Id != row.PayeeId;
-        if ((rememberCategory || (rememberOnPayeeChange && payeeChanged)) && payee is not null && draft.CategoryId is not null)
-            payee.LastCategoryId = draft.CategoryId;
 
         row.AccountId = draft.AccountId;
         row.Date = draft.Date;
@@ -1333,17 +1322,6 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
 
         foreach (var row in rows) row.PayeeId = toPayeeId;
         foreach (var row in untouched) row.ImportHash = ImportHashing.Compute(row, lines[row.Id]);
-    }
-
-    /// <summary>
-    /// Remembers the category on every payee named (a payee gone meanwhile is passed over), read in one query: bulk setCategory
-    /// changes thousands of rows, and a lookup per row made it slow.
-    /// </summary>
-    private async Task RememberCategoryAsync(IReadOnlyCollection<Guid> payeeIds, Guid categoryId)
-    {
-        if (payeeIds.Count == 0) return;
-        var ids = payeeIds.ToList();
-        foreach (var payee in await db.Set<Payee>().Where(p => ids.Contains(p.Id)).ToListAsync()) payee.LastCategoryId = categoryId;
     }
 
     private async Task<Draft> DraftFromRowAsync(Transaction row, Transaction? pair, List<Transaction> children)

@@ -235,7 +235,7 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
         var ruled = await RuledPayeesAsync(names, ct);
         var (candidates, related) = matchTyped ? await CandidatesAsync(accountId, rows, ct) : ([], []);
         var named = found.Values.Concat(ruled.Values).DistinctBy(p => p.Id).ToList();
-        var used = await PayeeDirectory.UsedCategoriesAsync(db, named.Select(p => p.Id).ToList(), ct);
+        var used = await PayeeDirectory.UsedCategoriesAsync(db, named, ct);
         var lastIds = PayeeCategory.CategoryIds(named, used)
             .Concat(candidates.Concat(related).Select(t => t.CategoryId).OfType<Guid>()).Distinct().ToList();
         var withItems = new HashSet<Guid>();

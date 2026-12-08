@@ -114,7 +114,7 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
   // after the search moves on (a "Name (payee)" label searches for nothing). A provisional payee (SPEC 4.12) is an answer
   // only this way, since no search offers it: so a waiting row from the bank feed never reads its payee as new.
   const [known, setKnown] = useState<Payee[]>(() =>
-    source?.payeeName && source.payeeId ? [{ id: source.payeeId, name: source.payeeName, lastCategoryId: null, usedCategories: [] }] : []);
+    source?.payeeName && source.payeeId ? [{ id: source.payeeId, name: source.payeeName, categoryChoice: 'mostUsed', usedCategories: [] }] : []);
   const payeeOpts = useMemo(() => payeeOptions(accounts, accountId, known, { include: source?.transferAccountId, offerTransfers: !!accountId && !source?.isStartingBalance }),
     [accounts, accountId, known, source?.transferAccountId, source?.isStartingBalance]);
   // Opened as a split from the row menu: only where Split is an answer (the menu does not offer it on a transfer, a

@@ -75,7 +75,7 @@ public class PayeeManagementTests(TestHost host) : IClassFixture<TestHost>
         var payee = await PayeeAsync(_api, await PayeeIdAsync(_api, "Echidna Emporium"));
 
         Assert.Equal(2, payee.GetProperty("transactionCount").GetInt32());
-        Assert.Equal(food, payee.GetProperty("lastCategoryId").GetGuid());
+        Assert.Equal("mostUsed", payee.Str("categoryChoice"));
         Assert.Empty(OtherNames(payee));
     }
 
@@ -167,24 +167,6 @@ public class PayeeManagementTests(TestHost host) : IClassFixture<TestHost>
     }
 
     [Fact]
-    public async Task Typing_another_name_of_the_same_payee_on_a_row_is_not_a_payee_change_and_leaves_its_suggested_category()
-    {
-        var account = await _api.CreateAccount("Remember Cash");
-        var food = await _api.NewCategory("Remember Food");
-        var fuel = await _api.NewCategory("Remember Fuel");
-        var row = await EntryAsync(_api, account, "Wren Wholesale", categoryId: food);
-        var wren = await PayeeIdAsync(_api, "Wren Wholesale");
-        await _api.Ok(_api.Patch($"/api/payees/{wren}", new { name = "Wren Traders", lastCategoryId = fuel }));
-
-        await _api.Ok(_api.Patch($"/api/transactions/{row}", new { payeeName = "wren wholesale" }));
-        Assert.Equal(fuel, (await PayeeAsync(_api, wren)).GetProperty("lastCategoryId").GetGuid());
-
-        // A real change of payee still teaches the new payee the row's category.
-        await _api.Ok(_api.Patch($"/api/transactions/{row}", new { payeeName = "Robin Retail" }));
-        Assert.Equal(food, (await PayeeAsync(_api, await PayeeIdAsync(_api, "Robin Retail"))).GetProperty("lastCategoryId").GetGuid());
-    }
-
-    [Fact]
     public async Task Removing_a_name_that_belongs_to_another_payee_of_the_budget_answers_404()
     {
         var account = await _api.CreateAccount("Names Mixup Cash");
@@ -225,25 +207,6 @@ public class PayeeManagementTests(TestHost host) : IClassFixture<TestHost>
 
         await TestApi.Problem(await _api.Patch($"/api/payees/{emu}", new { name = "   " }), HttpStatusCode.BadRequest);
         await TestApi.Problem(await _api.Patch($"/api/payees/{emu}", new { name = new string('e', FieldLimits.Name + 1) }), HttpStatusCode.BadRequest);
-    }
-
-    // ---------------------------------------------------------------- suggested category
-
-    [Fact]
-    public async Task The_suggested_category_can_be_set_and_cleared_and_must_be_a_leaf_of_this_budget()
-    {
-        var account = await _api.CreateAccount("Suggest Cash");
-        await EntryAsync(_api, account, "Koala Kitchen");
-        var koala = await PayeeIdAsync(_api, "Koala Kitchen");
-        var food = await _api.NewCategory("Suggest Food");
-        var group = await _api.CreateGroup("Suggest Group");
-        var parent = await _api.CreateCategory(group, "Suggest Parent");
-        await _api.CreateCategory(group, "Suggest Item", parentId: parent);
-
-        Assert.Equal(food, (await _api.Ok(_api.Patch($"/api/payees/{koala}", new { lastCategoryId = food }))).GetProperty("lastCategoryId").GetGuid());
-        await TestApi.Problem(await _api.Patch($"/api/payees/{koala}", new { lastCategoryId = parent }), HttpStatusCode.BadRequest);
-        Assert.Equal(JsonValueKind.Null,
-            (await _api.Ok(_api.Patch($"/api/payees/{koala}", new { lastCategoryId = (Guid?)null }))).GetProperty("lastCategoryId").ValueKind);
     }
 
     // ---------------------------------------------------------------- merge
@@ -289,27 +252,6 @@ public class PayeeManagementTests(TestHost host) : IClassFixture<TestHost>
         }
         Assert.Equal(target, after[untouched].PayeeId);
         Assert.Equal("reconciled", (await _api.Transaction(account, reconciled)).Str("state"));
-    }
-
-    [Fact]
-    public async Task A_merge_keeps_the_second_payees_suggested_category_or_takes_the_firsts_if_it_has_none()
-    {
-        var account = await _api.CreateAccount("Merge Suggest Cash");
-        var food = await _api.NewCategory("Merge Suggest Food");
-        var fuel = await _api.NewCategory("Merge Suggest Fuel");
-        await EntryAsync(_api, account, "Ibis Inn", categoryId: food);
-        await EntryAsync(_api, account, "Ibis Hotel", categoryId: fuel);
-        await EntryAsync(_api, account, "Ibis Motel", categoryId: food);
-        var inn = await PayeeIdAsync(_api, "Ibis Inn");
-        var hotel = await PayeeIdAsync(_api, "Ibis Hotel");
-        var motel = await PayeeIdAsync(_api, "Ibis Motel");
-
-        var kept = await _api.Ok(_api.Post($"/api/payees/{inn}/merge", new { intoId = hotel }));
-        Assert.Equal(fuel, kept.GetProperty("lastCategoryId").GetGuid());
-
-        await _api.Ok(_api.Patch($"/api/payees/{hotel}", new { lastCategoryId = (Guid?)null }));
-        var taken = await _api.Ok(_api.Post($"/api/payees/{motel}/merge", new { intoId = hotel }));
-        Assert.Equal(food, taken.GetProperty("lastCategoryId").GetGuid());
     }
 
     [Fact]
@@ -563,7 +505,7 @@ public class PayeeManagementTests(TestHost host) : IClassFixture<TestHost>
     }
 
     [Fact]
-    public async Task Another_budgets_name_or_category_answers_as_an_unknown_id()
+    public async Task Another_budgets_name_answers_as_an_unknown_id()
     {
         var account = await _api.CreateAccount("Isolation Cash");
         await EntryAsync(_api, account, "Bandicoot Books");
@@ -573,12 +515,9 @@ public class PayeeManagementTests(TestHost host) : IClassFixture<TestHost>
         var theirs = await PayeeIdAsync(other, "Bandicoot Books");
         var renamed = await other.Ok(other.Patch($"/api/payees/{theirs}", new { name = "Bandicoot Bookshop" }));
         var theirName = renamed.GetProperty("otherNames")[0].Id();
-        var theirCategory = await other.NewCategory("Isolation Other Food");
 
         Assert.Equal(await BudgetKit.RefusalAsync(await _api.Delete($"/api/payees/{mine}/names/{Guid.NewGuid()}")),
             await BudgetKit.RefusalAsync(await _api.Delete($"/api/payees/{mine}/names/{theirName}")));
-        Assert.Equal(await BudgetKit.RefusalAsync(await _api.Patch($"/api/payees/{mine}", new { lastCategoryId = Guid.NewGuid() })),
-            await BudgetKit.RefusalAsync(await _api.Patch($"/api/payees/{mine}", new { lastCategoryId = theirCategory })));
         Assert.Equal(["Bandicoot Books"], OtherNames(await PayeeAsync(other, theirs)));
     }
 }

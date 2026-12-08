@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import { ApiError } from '../api';
 import { createFixtureApi, FIXTURE_BUDGET_ID } from '.';
 
 // The payee's category (SPEC 4.12, "The payee's category") as the fixtures answer it, following PayeeCategory and
-// PayeeCategoryTests: the first of the payee's Suggested answers (its used categories, most used first, then its set category)
-// that the account takes, for a bank row arriving on the payee and for a waiting row a payee rule moves to it.
+// PayeeCategoryTests: the first of the payee's Suggested answers (its used categories, in the order of its choice: most used, the
+// default, or last used) that the account takes, for a bank row arriving on the payee, an ingested row and a waiting row a payee
+// rule moves to it. No category is stored on a payee.
 const RAW = 'INVENTED MART 5434 NOWHERE';
 const GROCER = 'Harvest Lane Grocer';
 const fed = (date: string, payeeName = RAW, amountCents = -1234) => ({ budgetId: FIXTURE_BUDGET_ID, accountId: 'everyday', date, amountCents, payeeName });
@@ -14,6 +16,22 @@ const must = <T,>(v: T | null | undefined): T => { if (v === null || v === undef
 const waiting = async (api: Server) => (await api.forBudget(FIXTURE_BUDGET_ID).getRegister('everyday', {})).transactions
   .filter((t) => t.needsApproval && ['2026-12-07', '2026-12-08'].includes(t.date) && t.amountCents === -1234);
 const grocer = async (api: Server) => must((await api.forBudget(FIXTURE_BUDGET_ID).listAllPayees()).find((p) => p.name === GROCER));
+/** A later row for the grocer on Fuel, so its last used category (Fuel) is not its most used one (Groceries). */
+const fuelLast = async (api: Server) => {
+  await api.forBudget(FIXTURE_BUDGET_ID).createTransaction({ accountId: 'everyday', date: '2026-12-09', amountCents: -500, payeeName: GROCER, categoryId: 'fuel' });
+};
+const ingestGrocer = async (api: Server, importId: string) => {
+  const b = api.forBudget(FIXTURE_BUDGET_ID);
+  const answer = await b.ingest('everyday', { source: 'testbank', transactions: [{ importId, date: '2026-12-08', amountCents: -1234, payeeName: GROCER }] });
+  return must((await b.getRegister('everyday', {})).transactions.find((t) => t.id === answer.results[0]?.transactionId));
+};
+/** The server file the words come from, read from disk (Node's types are not in the client's build, hence the casts). */
+async function serverSource(): Promise<string> {
+  const nodeFs = 'node:fs';
+  const fs = (await import(/* @vite-ignore */ nodeFs)) as { readFileSync(path: string, encoding: string): string };
+  const cwd = (globalThis as unknown as { process: { cwd(): string } }).process.cwd();
+  return fs.readFileSync(`${cwd}/../Api/Payees/PayeeService.cs`, 'utf8');
+}
 
 describe('the payee’s category in the fixtures', () => {
   it('is what a bank row arriving on a known payee takes: its most used category', async () => {
@@ -25,28 +43,54 @@ describe('the payee’s category in the fixtures', () => {
     expect(must(row).categoryId).toBe(must(used[0]).categoryId);
   });
 
-  it('is what an ingested row on a known payee takes: its most used category over its set one', async () => {
+  it('is what an ingested row takes: the most used category by default, the last used once the payee is set to it', async () => {
     const api = serve([]);
-    const b = api.forBudget(FIXTURE_BUDGET_ID);
-    await b.updatePayee((await grocer(api)).id, { lastCategoryId: 'household' });
+    await fuelLast(api);
 
-    const answer = await b.ingest('everyday', { source: 'testbank', transactions: [{ importId: 'http:1', date: '2026-12-08', amountCents: -1234, payeeName: GROCER }] });
-
-    const row = (await b.getRegister('everyday', {})).transactions.find((t) => t.id === answer.results[0]?.transactionId);
-    expect(must(row).categoryId).toBe('groceries');
+    expect((await ingestGrocer(api, 'http:1')).categoryId).toBe('groceries');
+    const changed = await api.forBudget(FIXTURE_BUDGET_ID).updatePayee((await grocer(api)).id, { categoryChoice: 'lastUsed' });
+    expect(changed.categoryChoice).toBe('lastUsed');
+    expect((await ingestGrocer(api, 'http:2')).categoryId).toBe('fuel');
   });
 
-  it('is given to the other waiting rows a hand-made rule moves, its most used category over its set one', async () => {
+  it('gives nothing for a payee with no history', async () => {
+    const api = serve([fed('2026-12-07', 'Driftwood Picture Framers')]);
+
+    const [row] = await waiting(api);
+
+    expect(must(row).categoryId).toBeNull();
+  });
+
+  it('is given to the other waiting rows a hand-made rule moves, by the payee’s choice', async () => {
     const api = serve();
     const b = api.forBudget(FIXTURE_BUDGET_ID);
-    // The set category is not the most used one, so only the rule picks Groceries.
-    await b.updatePayee((await grocer(api)).id, { lastCategoryId: 'household' });
+    await fuelLast(api);
+    await b.updatePayee((await grocer(api)).id, { categoryChoice: 'lastUsed' });
     const [first, second] = await waiting(api);
 
     await b.updateTransaction(must(first).id, { payeeName: GROCER });
 
     const moved = must((await waiting(api)).find((t) => t.id === must(second).id));
-    expect([moved.payeeName, moved.categoryId]).toEqual([GROCER, 'groceries']);
+    expect([moved.payeeName, moved.categoryId]).toEqual([GROCER, 'fuel']);
+  });
+
+  it('takes the choice as a word, case ignored, and refuses anything else in the server’s words', async () => {
+    const api = serve([]);
+    const b = api.forBudget(FIXTURE_BUDGET_ID);
+    const id = (await grocer(api)).id;
+    const source = await serverSource();
+    expect(source).toContain('"categoryChoice cannot be empty: mostUsed or lastUsed."');
+    const refusal = async (body: unknown) => {
+      try { await b.updatePayee(id, body as { categoryChoice: 'mostUsed' }); } catch (e) { if (e instanceof ApiError) return [e.status, e.message]; throw e; }
+      throw new Error('not refused');
+    };
+    const unreadable = 'The request could not be read: something is missing, has the wrong type, or is not one of the choices its field takes. Field: $.categoryChoice.';
+
+    expect(await refusal({ categoryChoice: 1 })).toEqual([400, unreadable]);
+    expect(await refusal({ categoryChoice: 'sometimes' })).toEqual([400, unreadable]);
+    expect(await refusal({ categoryChoice: null })).toEqual([400, 'categoryChoice cannot be empty: mostUsed or lastUsed.']);
+    expect((await grocer(api)).categoryChoice).toBe('mostUsed');
+    expect((await b.updatePayee(id, { categoryChoice: 'LASTUSED' as 'lastUsed' })).categoryChoice).toBe('lastUsed');
   });
 
   it('a rule made by an edit that creates the payee gives the moved rows the category the edit gave', async () => {

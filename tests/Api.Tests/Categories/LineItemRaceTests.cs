@@ -187,22 +187,37 @@ public sealed class LineItemRaceTests : IDisposable
         Assert.False(await AnyRowOnAsync(target));
     }
 
+    /// <summary>
+    /// At the first save that writes a transaction with <paramref name="target"/>, adds a line item under it as
+    /// <c>CategoryService</c> does (raising its <see cref="Category.ItemsVersion"/>), straight into the database: the target has
+    /// history here (the payee's category comes only from history, docs/SPEC.md 4.12), which the endpoint would ask about first.
+    /// </summary>
+    private void AddLineItemDirectlyAtTheSave(Guid target, Guid group)
+    {
+        _app.Race.When = db => db.ChangeTracker.Entries<Transaction>().Any(e => e.Entity.CategoryId == target && e.State is EntityState.Added or EntityState.Modified);
+        _app.Race.Race = async () => await _app.WithDbAsync(async db =>
+        {
+            var parent = await db.Set<Category>().SingleAsync(c => c.Id == target);
+            CategoryRules.RaiseItemsVersion(parent);
+            db.Add(new Category { GroupId = group, ParentId = target, Name = "Model kits" });
+            await db.SaveChangesAsync();
+        });
+    }
+
+    private async Task<int> RowsOnAsync(Guid categoryId)
+    {
+        var count = 0;
+        await _app.WithDbAsync(async db => count = await db.Set<Transaction>().CountAsync(t => t.CategoryId == categoryId));
+        return count;
+    }
+
     [Fact]
     public async Task An_ingested_row_given_its_payees_category_that_gains_a_line_item_before_the_save_answers_409()
     {
-        var (cash, target, group, other) = await ArrangeAsync();
-        // The payee's set category is the target, without any row on it, so the target can still take line items; its one row is
-        // on a category hidden since, which the payee's category passes over (docs/SPEC.md 4.12), so the target is what it gives.
-        var first = await Api.CreateTransaction(new { accountId = cash, date = "2026-11-01", amountCents = -100, payeeName = "Hobby Shop", categoryId = other });
-        await _app.WithDbAsync(async db =>
-        {
-            var payee = await db.Set<Payee>().SingleAsync(p => p.Id == first.GetProperty("payeeId").GetGuid());
-            payee.LastCategoryId = target;
-            (await db.Set<Category>().SingleAsync(c => c.Id == other)).IsHidden = true;
-            await db.SaveChangesAsync();
-        });
-        HttpStatusCode? added = null;
-        AddLineItemAtTheSave(target, group, s => added = s);
+        var (cash, target, group, _) = await ArrangeAsync();
+        // The payee's history is on the target, so the target is its category.
+        await Api.CreateTransaction(new { accountId = cash, date = "2026-11-01", amountCents = -100, payeeName = "Hobby Shop", categoryId = target });
+        AddLineItemDirectlyAtTheSave(target, group);
 
         var response = await Api.Post($"/api/ingest/accounts/{cash}/transactions", new
         {
@@ -210,29 +225,26 @@ public sealed class LineItemRaceTests : IDisposable
             transactions = new[] { new { importId = "bank:hobby-1", date = "2026-11-12", amountCents = -2_500, payeeName = "Hobby Shop" } },
         });
 
-        await AssertRefusedAndNothingLandedAsync(response, added, target);
+        Assert.True(_app.Race.Ran);
+        await TestApi.Problem(response, HttpStatusCode.Conflict);
+        Assert.Equal(1, await RowsOnAsync(target));
     }
 
     [Fact]
     public async Task A_waiting_row_a_new_rule_gives_its_payees_category_that_gains_a_line_item_before_the_save_answers_409()
     {
         var (cash, target, group, _) = await ArrangeAsync();
-        // The payee's set category is the target, with no row on it, so the target can still take line items.
-        var payee = new Payee { Name = "Hobby Shop", LastCategoryId = target };
-        await _app.WithDbAsync(async db =>
-        {
-            db.Add(payee);
-            db.Add(new PayeeName { PayeeId = payee.Id, Name = payee.Name, NormalisedName = Payee.Normalise(payee.Name) });
-            await db.SaveChangesAsync();
-        });
-        var payeeId = payee.Id;
+        // The payee's history is on the target, so the target is its category.
+        var first = await Api.CreateTransaction(new { accountId = cash, date = "2026-11-01", amountCents = -100, payeeName = "Hobby Shop", categoryId = target });
+        var payeeId = first.GetProperty("payeeId").GetGuid();
         var waiting = await Budgeting.Api.Tests.Payees.PayeeRuleAutomaticTests.SeedAsync(_app, name: "HOBBY SHOP 0042", account: cash);
-        HttpStatusCode? added = null;
-        AddLineItemAtTheSave(target, group, s => added = s);
+        AddLineItemDirectlyAtTheSave(target, group);
 
         var response = await Api.Post($"/api/payees/{payeeId}/rules", new { kind = "contains", text = "HOBBY SHOP" });
 
-        await AssertRefusedAndNothingLandedAsync(response, added, target);
+        Assert.True(_app.Race.Ran);
+        await TestApi.Problem(response, HttpStatusCode.Conflict);
+        Assert.Equal(1, await RowsOnAsync(target));
         Assert.Equal(waiting.Provisional, (await Budgeting.Api.Tests.Payees.PayeeRuleAutomaticTests.RowAsync(_app, waiting.Rows[0])).PayeeId);
     }
 

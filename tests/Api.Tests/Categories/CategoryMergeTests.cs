@@ -158,20 +158,6 @@ public class CategoryMergeTests
     }
 
     [Fact]
-    public async Task Payees_that_remember_the_source_remember_the_target()
-    {
-        var (app, cash, _, takeaway, dining) = await HouseholdAsync();
-        using var _ = app;
-        await app.Api.CreateTransaction(new { accountId = cash, date = "2026-11-04", amountCents = -2_000, payeeName = "Noodle Bar", categoryId = takeaway });
-
-        await app.Api.Ok(Merge(app.Api, takeaway, new { intoId = dining }));
-
-        Guid? last = null;
-        await app.WithDbAsync(async db => last = await db.Set<Payee>().Where(p => p.Name == "Noodle Bar").Select(p => p.LastCategoryId).SingleAsync());
-        Assert.Equal(dining, last);
-    }
-
-    [Fact]
     public async Task The_sources_need_moves_to_a_target_with_none_and_goes_when_the_target_has_its_own()
     {
         var (app, _, group, takeaway, dining) = await HouseholdAsync();

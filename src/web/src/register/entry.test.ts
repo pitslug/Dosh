@@ -18,7 +18,7 @@ const options = entryOptions(
   [{ value: '__u', label: 'Unallocated', unallocated: true }, { value: 'g', label: 'Groceries' }, { value: 'f', label: 'Fuel' }],
 );
 const everydayAccounts = [acct('e', 'Everyday'), acct('s', 'Savings'), acct('old', 'Old', { isClosed: true })];
-const payees = payeeOptions(everydayAccounts, 'e', [{ name: 'Corner shop', lastCategoryId: 'g' }]);
+const payees = payeeOptions(everydayAccounts, 'e', [{ name: 'Corner shop' }]);
 const row: RowContext = { payees };
 const form = (over: Partial<EntryForm>): EntryForm => ({ date: '2026-12-10', payee: 'Corner shop', category: 'Groceries', memo: '', out: '12.50', in: '', lines: [], ...over });
 const read = (f: EntryForm): Entry => {
@@ -49,14 +49,14 @@ describe('payeeOptions', () => {
   it('offers a transfer to each other open account first, then the saved payees', () => {
     expect(payees.map((o) => o.label)).toEqual(['Transfer: Savings', 'Corner shop']);
     expect(findOption(payees, 'transfer: savings')?.transfer).toEqual(cashTransfer('s'));
-    expect(findOption(payees, 'CORNER SHOP')?.payee).toEqual({ name: 'Corner shop', lastCategoryId: 'g', usedCategories: [] });
+    expect(findOption(payees, 'CORNER SHOP')?.payee).toEqual({ name: 'Corner shop', usedCategories: [] });
   });
   it('offers a closed account only for the transfer being edited, and no transfer at all when asked not to', () => {
     expect(payeeOptions(everydayAccounts, 'e', [], { include: 'old' }).map((o) => o.label)).toEqual(['Transfer: Savings', 'Transfer: Old']);
     expect(payeeOptions(everydayAccounts, 'e', [{ name: 'Corner shop' }], { offerTransfers: false }).map((o) => o.label)).toEqual(['Corner shop']);
   });
   it('lists a saved payee named like a transfer as "(payee)", so no two answers read alike, case ignored', () => {
-    const clash = payeeOptions(everydayAccounts, 'e', [{ name: 'transfer: savings', lastCategoryId: 'g' }, { name: 'Market' }]);
+    const clash = payeeOptions(everydayAccounts, 'e', [{ name: 'transfer: savings' }, { name: 'Market' }]);
     expect(clash.map((o) => o.label)).toEqual(['Transfer: Savings', 'transfer: savings (payee)', 'Market']);
     expect(findOption(clash, 'Transfer: Savings')?.transfer?.accountId).toBe('s');
     expect(findOption(clash, 'transfer: savings (payee)')?.payee?.name).toBe('transfer: savings');
@@ -429,7 +429,7 @@ describe('which transfers carry a budget effect', () => {
 describe('a transfer chosen in Payee and its category', () => {
   const cats = entryOptions([{ value: '__u', label: 'Unallocated', unallocated: true }, { value: 'g', label: 'Groceries' }, { value: 'rp', label: 'Home loan repayment' }]);
   const accounts = [acct('e', 'Everyday'), acct('s', 'Savings'), acct('l', 'Home loan', { group: 'loan', paymentCategoryId: 'rp' }), acct('h', 'Home', { group: 'tracking' })];
-  const cashSide: RowContext = { payees: payeeOptions(accounts, 'e', [{ name: 'Corner shop', lastCategoryId: 'g' }]) };
+  const cashSide: RowContext = { payees: payeeOptions(accounts, 'e', [{ name: 'Corner shop' }]) };
   const loanSide: RowContext = { payees: payeeOptions(accounts, 'l', []) };
   const trackingSide: RowContext = { payees: payeeOptions(accounts, 'h', []) };
   /** Reads a row as the register would: a new row needs a payee; `requireCategory` is false for a plain row on a loan. */

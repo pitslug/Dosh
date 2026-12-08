@@ -5,7 +5,7 @@
 import { ApiError, BUDGET_NOT_FOUND, type Api, type BudgetApi } from '../api';
 import type {
   Account, AuthConfig, BankFeed, Budget, FreshSignIn, SignInSettings, SignInSettingsUpdate, BudgetBill, BudgetCategory, BudgetGroup, BudgetMonth, CategoryGroup, CategoryItem, CategorySummary, Figures, Funding, Mode,
-  BudgetBuffer, BufferNotInEffect, ComingUpEntry, Need, Payee, PayeeDetail, PayeeOtherName, UsedCategory, Priority, ProblemDetails, Runway, Scale, Schedule, ScheduledItem, Transaction, UndoResult, UpdateTransactionRequest, UserSummary, Valuation, Invite, Me, Weekday,
+  BudgetBuffer, BufferNotInEffect, CategoryChoice, ComingUpEntry, Need, Payee, PayeeDetail, PayeeOtherName, UsedCategory, Priority, ProblemDetails, Runway, Scale, Schedule, ScheduledItem, Transaction, UndoResult, UpdateTransactionRequest, UserSummary, Valuation, Invite, Me, Weekday,
   AllAccountsList, AllAccountsQuery, AllocationMoves, EditTransactionRequest, BulkFilter, BulkRequest, BulkResult, AllocationChangeKind, MoveLine, LoanFrequency, LoanTermsRequest, TransactionState, HideResult,
   HideGroupResult, MergeView, PayeeRuleKind, RuleMade,
 } from '../types';
@@ -544,18 +544,18 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     // Payees (SPEC 4.12): each answers to every name in `names`, its own included; a name means one payee in a budget.
     // `provisional` (SPEC 4.12, "Provisional payees"): made by a bank feed row, left out of both lists and Delete unused until
     // a row naming it is approved or a person or ingest names it (`confirmPayee`), once and for good.
-    type FixturePayee = { id: string; name: string; lastCategoryId: string | null; names: PayeeOtherName[]; provisional?: boolean };
+    // `categoryChoice` (SPEC 4.12, "The payee's category"): how its category is read from its history; no category is stored.
+    type FixturePayee = { id: string; name: string; categoryChoice: CategoryChoice; names: PayeeOtherName[]; provisional?: boolean };
     let payees: FixturePayee[] = [];
     const normName = (s: string) => s.split(' ').filter(Boolean).join(' ').toUpperCase();
     const payeeFor = (name: string) => payees.find((p) => p.names.some((n) => normName(n.name) === normName(name)));
-    const rememberPayee = (name: string, categoryId: string | null) => {
+    const rememberPayee = (name: string) => {
       let p = payeeFor(name);
       if (!p) {
         const shown = name.split(' ').filter(Boolean).join(' ');
-        p = { id: newId('p'), name: shown, lastCategoryId: null, names: [{ id: newId('pn'), name: shown }] };
+        p = { id: newId('p'), name: shown, categoryChoice: 'mostUsed', names: [{ id: newId('pn'), name: shown }] };
         payees.push(p);
       }
-      if (categoryId) p.lastCategoryId = categoryId;
       return p;
     };
     /** As ProvisionalPayees.Confirm: a provisional payee stops being one; nothing else about it changes. */
@@ -564,8 +564,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       if (p?.provisional) p.provisional = false;
     };
     /** A payee a person or ingest names (TransactionWriter, IngestService): found or made, and confirmed. */
-    const namePayee = (name: string, categoryId: string | null) => {
-      const p = rememberPayee(name, categoryId);
+    const namePayee = (name: string) => {
+      const p = rememberPayee(name);
       confirmPayee(p.id);
       return p;
     };
@@ -576,6 +576,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     /** The server's words (PayeeService.RuleExistsDetail and RequestLog.UnreadableDetail), pinned by payeeRules.test.ts. */
     const PAYEE_RULE_EXISTS = 'Another rule already uses this text.';
     const UNREADABLE_BODY = 'The request could not be read: something is missing, has the wrong type, or is not one of the choices its field takes.';
+    /** PayeeService.CategoryChoiceEmpty, pinned by payeeCategory.test.ts. */
+    const CATEGORY_CHOICE_EMPTY = 'categoryChoice cannot be empty: mostUsed or lastUsed.';
     let payeeRules: FixtureRule[] = [];
     /** As PayeeRules.Match: an equals rule naming the whole name, else the longest contains text in it, ties by text then id. */
     const matchRule = (name: string): FixtureRule | undefined => {
@@ -694,11 +696,11 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
 
     for (const tx of txns) {
       if (tx.payeeName && !tx.isStartingBalance && !tx.transferAccountId && !tx.isIncome) {
-        tx.payeeId = rememberPayee(tx.payeeName, tx.categoryId).id;
+        tx.payeeId = rememberPayee(tx.payeeName).id;
       }
     }
-    for (const [payeeName, otherName] of seed.otherPayeeNames ?? []) rememberPayee(payeeName, null).names.push({ id: newId('pn'), name: otherName });
-    for (const [payeeName, categoryId] of seed.unusedPayees ?? []) rememberPayee(payeeName, categoryId);
+    for (const [payeeName, otherName] of seed.otherPayeeNames ?? []) rememberPayee(payeeName).names.push({ id: newId('pn'), name: otherName });
+    for (const payeeName of seed.unusedPayees ?? []) rememberPayee(payeeName);
 
     // ---------- helpers ----------
     const allLeaves = (): SeedLeaf[] => groups.flatMap((g) => g.categories.flatMap((c) => c.items ?? (c.leaf ? [c.leaf] : [])));
@@ -1101,33 +1103,39 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     };
     // As the server counts them (SPEC 4.12): a payee's rows and split lines by category, income as null, hidden categories
     // and starting balances left out; most used first, then the most recently used, then by id.
-    // `latest`: a row a write is giving the payee (the edit that made a rule), counted as its most recent use (PayeeCategory.WithPending).
+    // In the order of the payee's choice (PayeeDirectory.UsedCategoriesAsync): most used, by count, then latest date, then id;
+    // last used, by its latest row (its date, then the row made last, which is later in `txns`), then id. `latest`: a row a write
+    // is giving the payee (the edit that made a rule), counted as its most recent use (PayeeCategory.WithPending).
     const usedCategories = (p: FixturePayee, latest?: SeedTransaction): UsedCategory[] => {
-      const seen = new Map<string | null, { count: number; last: string }>();
-      for (const t of txns) {
+      const seen = new Map<string | null, { count: number; last: string; made: number }>();
+      for (const [i, t] of txns.entries()) {
         if (t.payeeId !== p.id || t.isStartingBalance) continue;
         const uses = t.splits.length ? t.splits.map((s) => s.categoryId) : t.categoryId ? [t.categoryId] : t.isIncome ? [null] : [];
+        const made = t === latest ? Number.MAX_SAFE_INTEGER : i;
         for (const c of uses) {
           if (c !== null && hidden.has(c)) continue;
-          const u = seen.get(c) ?? { count: 0, last: '' };
+          const u = seen.get(c) ?? { count: 0, last: '', made: -1 };
           const date = t === latest ? '\uffff' : t.date;
-          seen.set(c, { count: u.count + 1, last: date > u.last ? date : u.last });
+          const later = date > u.last || (date === u.last && made > u.made);
+          seen.set(c, { count: u.count + 1, last: later ? date : u.last, made: later ? made : u.made });
         }
       }
-      return [...seen].sort(([a, x], [b, y]) => y.count - x.count || y.last.localeCompare(x.last) || (a ?? '').localeCompare(b ?? ''))
+      const byId = (a: string | null, b: string | null) => (a ?? '').localeCompare(b ?? '');
+      return [...seen].sort(([a, x], [b, y]) => (p.categoryChoice === 'lastUsed'
+        ? y.last.localeCompare(x.last) || y.made - x.made || byId(a, b)
+        : y.count - x.count || y.last.localeCompare(x.last) || byId(a, b)))
         .map(([categoryId, u]) => ({ categoryId, count: u.count }));
     };
-    const payeeView = (p: FixturePayee): Payee => ({ id: p.id, name: p.name, lastCategoryId: p.lastCategoryId, usedCategories: usedCategories(p) });
+    const payeeView = (p: FixturePayee): Payee => ({ id: p.id, name: p.name, categoryChoice: p.categoryChoice, usedCategories: usedCategories(p) });
     /**
      * As PayeeCategory.For (SPEC 4.12, "The payee's category"): the first of the payee's Suggested answers (its used categories,
-     * then its set category if not among them) that the account takes: a shown leaf usable there (a card takes a normal one
+     * in the order of its choice) that the account takes: a shown leaf usable there (a card takes a normal one
      * only), or income on a cash account. Null for nothing.
      */
     const payeeCategoryOf = (p: FixturePayee | undefined, accountId: string, latest?: SeedTransaction): { categoryId: string | null; isIncome: boolean } | null => {
       if (!p) return null;
       const group = accounts.find((a) => a.id === accountId)?.group;
       const answers: (string | null)[] = usedCategories(p, latest).map((u) => u.categoryId);
-      if (p.lastCategoryId && !answers.includes(p.lastCategoryId)) answers.push(p.lastCategoryId);
       for (const id of answers) {
         if (id === null) { if (group === 'cash') return { categoryId: null, isIncome: true }; continue; }
         const leaf = leafById(id);
@@ -1147,7 +1155,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     /** As the server's one rule for delete: no row names the payee (the fixtures keep a split's payee on its parent). */
     const payeeUnused = (p: FixturePayee) => !txns.some((t) => t.payeeId === p.id) && !payeeRules.some((r) => r.payeeId === p.id);
     const payeeDetail = (p: FixturePayee): PayeeDetail => ({
-      id: p.id, name: p.name, lastCategoryId: p.lastCategoryId,
+      id: p.id, name: p.name, categoryChoice: p.categoryChoice,
       transactionCount: txns.filter((t) => t.payeeId === p.id).length,
       unused: payeeUnused(p),
       otherNames: p.names.filter((n) => normName(n.name) !== normName(p.name)).sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })).map((n) => ({ ...n })),
@@ -1169,7 +1177,6 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       into.names.push(...first.names);
       // Its rules point to the payee merged into (SPEC 4.12, "Payee rules").
       for (const r of payeeRules) if (r.payeeId === first.id) r.payeeId = into.id;
-      into.lastCategoryId ??= first.lastCategoryId;
       // The payee merged into is named by a person (SPEC 4.12).
       into.provisional = false;
       payees = payees.filter((x) => x !== first);
@@ -2100,7 +2107,6 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         const bill = billOf(source);
         if (need === 'moves') { if (bill) bill.categoryId = target.id; else target.need = source.need; }
         else if (bill) scheduled.splice(scheduled.indexOf(bill), 1);
-        for (const p of payees) if (p.lastCategoryId === source.id) p.lastCategoryId = target.id;
         for (const g of groups) g.categories = g.categories.filter((c) => c.id !== source.id).map((c) => (c.items ? { ...c, items: c.items.filter((i) => i.id !== source.id) } : c));
         // A category left with no line items takes money again, as a move away leaves it.
         if (s.parent) { const p = findCat(s.parent.id); if (p && p.c.items && !p.c.items.length) { delete p.c.items; p.c.leaf = blankLeaf(p.c.id, p.c.name); } }
@@ -2148,7 +2154,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     for (const [i, r] of (options.fedRows ?? []).entries()) {
       if (r.budgetId !== budgetId) continue;
       const found = payeeFor(r.payeeName);
-      const p = found ?? rememberPayee(r.payeeName, null);
+      const p = found ?? rememberPayee(r.payeeName);
       if (!found) p.provisional = true;
       const pick = found ? payeeCategoryOf(p, r.accountId) : null;
       const t: SeedTransaction = { ...blankTx(r.accountId, r.date, r.amountCents), payeeId: p.id, payeeName: p.name, categoryId: pick?.categoryId ?? null,
@@ -2834,8 +2840,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
             if (!rowCarries) { t.categoryId = null; t.isIncome = false; }
           }
           if (payeeName !== undefined) {
-            if (payeeName) { const p = namePayee(payeeName, t.categoryId); t.payeeId = p.id; t.payeeName = p.name; } else { t.payeeId = null; t.payeeName = null; }
-          } else if (t.payeeName && t.categoryId) rememberPayee(t.payeeName, t.categoryId);
+            if (payeeName) { const p = namePayee(payeeName); t.payeeId = p.id; t.payeeName = p.name; } else { t.payeeId = null; t.payeeName = null; }
+          }
           if (approves) confirmPayee(t.payeeId);
           if (waitingFeedPayee && t.payeeId && t.payeeId !== waitingFeedPayee) ruleMade = makePayeeRule(t, waitingFeedPayee, t.payeeId);
           if (body.splits !== undefined) {
@@ -3320,7 +3326,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         if (!plainRowTakesNone(body.accountId, null) && !body.categoryId && !body.isIncome && !(body.splits?.length && body.splits.every((x) => x.categoryId))) {
           throw new ApiError(400, 'Choose a category for this transaction.');
         }
-        const payee = body.payeeName ? namePayee(body.payeeName, body.categoryId ?? null) : null;
+        const payee = body.payeeName ? namePayee(body.payeeName) : null;
         const t: SeedTransaction = {
           ...blankTx(body.accountId, body.date, body.amountCents), payeeId: payee?.id ?? null, payeeName: payee?.name ?? null,
           categoryId: body.splits?.length ? null : body.categoryId ?? null, memo: body.memo ?? '', state: body.cleared ? 'cleared' : 'uncleared',
@@ -3405,7 +3411,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           const rule = m.payeeName ? matchRule(m.payeeName) : undefined;
           let p = rule ? payees.find((x) => x.id === rule.payeeId) : m.payeeName ? payeeFor(m.payeeName) : undefined;
           const made = !p && !!m.payeeName;
-          if (!p && m.payeeName) { p = rememberPayee(m.payeeName, null); p.provisional = true; }
+          if (!p && m.payeeName) { p = rememberPayee(m.payeeName); p.provisional = true; }
           const pick = made ? null : payeeCategoryOf(p, t.accountId);
           const back: SeedTransaction = { ...blankTx(t.accountId, m.bankDate, m.amountCents), payeeId: p?.id ?? null, payeeName: p?.name ?? null,
             categoryId: pick?.categoryId ?? null, isIncome: pick?.isIncome ?? false, memo: m.memo, needsApproval: true };
@@ -3431,17 +3437,18 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         const p = findPayee(id);
         // A Payees-window operation on a payee is a person naming it (PayeeService.UpdateAsync).
         confirmPayee(p.id);
-        let categoryId = p.lastCategoryId;
-        if ('lastCategoryId' in body) {
-          const wanted = body.lastCategoryId ?? null;
-          if (wanted !== null && !leafById(wanted)) {
-            const found = findCat(wanted);
-            throw new ApiError(400, found ? `${found.c.name} holds line items. Choose one of its line items instead.` : `There is no category with id ${wanted}.`);
-          }
-          categoryId = wanted;
+        // As the server binds it (EnumWordsConverter, PatchBody): a word, case ignored; null is the endpoint's words; anything else
+        // is the bind refusal naming the field. Read before anything changes.
+        let choice = p.categoryChoice;
+        if ('categoryChoice' in body) {
+          const wanted: unknown = body.categoryChoice;
+          if (wanted === null || wanted === undefined) throw new ApiError(400, CATEGORY_CHOICE_EMPTY);
+          const word = typeof wanted === 'string' ? (['mostUsed', 'lastUsed'] as const).find((w) => w.toLowerCase() === wanted.toLowerCase()) : undefined;
+          if (!word) throw new ApiError(400, `${UNREADABLE_BODY} Field: $.categoryChoice.`);
+          choice = word;
         }
         if ('name' in body) renamePayee(p, body.name);
-        p.lastCategoryId = categoryId;
+        p.categoryChoice = choice;
         return payeeDetail(p);
       }),
       mergePayee: (id, intoId) => requireSignIn(() => {
@@ -3524,7 +3531,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           if (existing) { duplicates++; return { importId: row.importId, status: 'duplicate' as const, transactionId: existing }; }
           // The payee's category (payeeCategoryOf); a payee the row makes has none.
           const found = payeeFor(row.payeeName);
-          const p = namePayee(row.payeeName, null);
+          const p = namePayee(row.payeeName);
           const pick = found ? payeeCategoryOf(p, accountId) : null;
           const t: SeedTransaction = { ...blankTx(accountId, row.date, row.amountCents), payeeId: p.id, payeeName: p.name,
             categoryId: pick?.categoryId ?? null, isIncome: pick?.isIncome ?? false, memo: row.memo ?? '', needsApproval: true };

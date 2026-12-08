@@ -17,7 +17,7 @@ public sealed record PayeeRuleView(Guid Id, PayeeRuleKind Kind, string Text);
 /// <see cref="Unused"/> is the rule delete goes by (<see cref="PayeeService"/>): no row of any kind names the payee and no payee
 /// rule points to it. <see cref="Rules"/> are the rules pointing to it, by kind (equals first), then text.
 /// </summary>
-public sealed record PayeeDetail(Guid Id, string Name, Guid? LastCategoryId, int TransactionCount, bool Unused, IReadOnlyList<PayeeOtherName> OtherNames,
+public sealed record PayeeDetail(Guid Id, string Name, CategoryChoice CategoryChoice, int TransactionCount, bool Unused, IReadOnlyList<PayeeOtherName> OtherNames,
     IReadOnlyList<PayeeRuleView> Rules);
 
 /// <summary>What a rule's add or change answers (docs/SPEC.md 4.12): the rule's payee, and how many waiting rows the rules moved.</summary>
@@ -35,12 +35,12 @@ public sealed record DeleteUnusedResult(int DeletedCount);
 /// <summary>Delete unused (docs/SPEC.md 4.12): <c>expectedCount</c> is the number of unused payees the list showed.</summary>
 public sealed record DeleteUnusedInput(int? ExpectedCount);
 
-public sealed record PatchPayeeInput(string? Name, Guid? LastCategoryId);
+public sealed record PatchPayeeInput(string? Name, CategoryChoice? CategoryChoice);
 
 public sealed record MergePayeeInput(Guid? IntoId);
 
 /// <summary>
-/// Managing payees (docs/SPEC.md 4.12): rename, merge, delete, the suggested category, other names and payee rules. Every write ends in
+/// Managing payees (docs/SPEC.md 4.12): rename, merge, delete, the category choice, other names and payee rules. Every write ends in
 /// one SaveChanges. A rename, a merge (both payees) and a delete increase <see cref="Payee.Revision"/>, so they clash with
 /// each other and with any write that carries the payee's token; nothing else moves it.
 /// </summary>
@@ -69,15 +69,17 @@ public sealed class PayeeService(AppDbContext db, TransactionWriter writer)
         // A Payees-window operation on a payee is a person naming it (SPEC 4.12).
         ProvisionalPayees.Confirm(payee);
         if (patch.Has("name")) await RenameAsync(payee, input.Name);
-        if (patch.Has("lastCategoryId"))
-            payee.LastCategoryId = input.LastCategoryId is Guid categoryId ? (await CategoryRules.RequireLeafAsync(db, categoryId)).Id : null;
+        if (patch.Has("categoryChoice"))
+            payee.CategoryChoice = input.CategoryChoice ?? throw ApiProblem.BadInput(CategoryChoiceEmpty);
         await db.SaveChangesAsync();
         return await DetailAsync(payee);
     }
 
+    public const string CategoryChoiceEmpty = "categoryChoice cannot be empty: mostUsed or lastUsed.";
+
     /// <summary>
     /// Moves every transaction and split line, and every name, of one payee to another and deletes the first, in one save.
-    /// The second keeps its own name, and its suggested category unless it has none. There is no matching to run (docs/SPEC.md 4.15).
+    /// The second keeps its own name and category choice. There is no matching to run (docs/SPEC.md 4.15).
     /// </summary>
     public async Task<PayeeDetail> MergeAsync(Guid id, MergePayeeInput input)
     {
@@ -93,7 +95,7 @@ public sealed class PayeeService(AppDbContext db, TransactionWriter writer)
 
     /// <summary>
     /// The merge's work, for <see cref="MergeAsync"/> and for a rename onto a provisional payee's name: every row and name of
-    /// <paramref name="first"/> moves to <paramref name="into"/>, which keeps its suggested category unless it has none, and
+    /// <paramref name="first"/> moves to <paramref name="into"/>, which keeps its own category choice, and
     /// <paramref name="first"/> is removed. Both tokens rise. Changes the unit of work only; the caller saves once.
     /// </summary>
     private async Task MergeIntoAsync(Payee first, Payee into)
@@ -103,7 +105,6 @@ public sealed class PayeeService(AppDbContext db, TransactionWriter writer)
         // Its rules point to the payee merged into (SPEC 4.12, "Payee rules"). One rule per kind and text in a budget, so none
         // of them can clash with one the payee merged into already has.
         foreach (var rule in await db.Set<PayeeRule>().Where(r => r.PayeeId == first.Id).ToListAsync()) rule.PayeeId = into.Id;
-        into.LastCategoryId ??= first.LastCategoryId;
         // The payee merged into is named by a person (SPEC 4.12).
         ProvisionalPayees.Confirm(into);
         first.Revision++;
@@ -355,6 +356,6 @@ public sealed class PayeeService(AppDbContext db, TransactionWriter writer)
             .ThenBy(n => n.Id)
             .Select(n => new PayeeOtherName(n.Id, n.Name))
             .ToList();
-        return new PayeeDetail(payee.Id, payee.Name, payee.LastCategoryId, count, unused, others, ruleViews);
+        return new PayeeDetail(payee.Id, payee.Name, payee.CategoryChoice, count, unused, others, ruleViews);
     }
 }

@@ -81,49 +81,7 @@ public class PayeeRaceTests
     }
 
     [Fact]
-    public async Task Two_entries_for_one_payee_with_different_categories_at_once_both_succeed()
-    {
-        using var app = new App();
-        var account = await app.Api.CreateAccount("Race Cash");
-        var food = await app.Api.NewCategory("Race Food");
-        var fuel = await app.Api.NewCategory("Race Fuel");
-        var drinks = await app.Api.NewCategory("Race Drinks");
-        await EntryAsync(app.Api, account, "Shared Shop", food);
-        var shop = await app.PayeeIdAsync("Shared Shop");
-        app.BeforeSave(Changes<Payee>, async () => await EntryAsync(app.Api, account, "Shared Shop", drinks, "the other entry"));
-
-        await app.Api.Ok(app.Api.Post("/api/transactions",
-            new { accountId = account, date = "2026-11-06", amountCents = -1000, payeeName = "Shared Shop", categoryId = fuel, memo = "mine" }));
-
-        Assert.True(app.Race.Ran);
-        Assert.Equal(3, (await app.Api.Transactions(account)).GetArrayLength());
-        Assert.Equal(fuel, (await app.PayeeAsync(shop))!.LastCategoryId);
-        Assert.Equal(0, (await app.PayeeAsync(shop))!.Revision);
-    }
-
-    [Fact]
-    public async Task An_entry_changing_a_payees_category_after_a_rename_of_it_committed_is_refused()
-    {
-        using var app = new App();
-        var account = await app.Api.CreateAccount("Race Cash");
-        var food = await app.Api.NewCategory("Race Food");
-        var fuel = await app.Api.NewCategory("Race Fuel");
-        await EntryAsync(app.Api, account, "Renamed Shop", food);
-        var shop = await app.PayeeIdAsync("Renamed Shop");
-        app.BeforeSave(Changes<Payee>, async () => await app.Api.Ok(app.Api.Patch($"/api/payees/{shop}", new { name = "Renamed Store" })));
-
-        var response = await app.Api.Post("/api/transactions",
-            new { accountId = account, date = "2026-11-06", amountCents = -1000, payeeName = "Renamed Shop", categoryId = fuel });
-
-        Assert.True(app.Race.Ran);
-        await TestApi.Problem(response, HttpStatusCode.Conflict);
-        var payee = (await app.PayeeAsync(shop))!;
-        Assert.Equal(("Renamed Store", (Guid?)food), (payee.Name, payee.LastCategoryId));
-        Assert.Single((await app.Api.Transactions(account)).EnumerateArray());
-    }
-
-    [Fact]
-    public async Task A_rename_that_saves_after_an_entry_changed_the_payees_category_succeeds_and_both_stay()
+    public async Task A_rename_that_saves_after_an_entry_named_the_payee_succeeds_and_both_stay()
     {
         using var app = new App();
         var account = await app.Api.CreateAccount("Race Cash");
@@ -137,7 +95,7 @@ public class PayeeRaceTests
 
         Assert.True(app.Race.Ran);
         var payee = (await app.PayeeAsync(shop))!;
-        Assert.Equal(("Entry Second Shop", (Guid?)fuel), (payee.Name, payee.LastCategoryId));
+        Assert.Equal("Entry Second Shop", payee.Name);
         Assert.Equal(2, (await app.Api.Transactions(account)).GetArrayLength());
     }
 

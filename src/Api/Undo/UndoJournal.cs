@@ -147,8 +147,8 @@ public sealed class UndoJournal(AppDbContext db, TimeProvider time, IHttpContext
                 // The moves list's rows, written in the same save as the allocations they describe.
                 AllocationChange when entry.State == EntityState.Added => allocationsAllowed,
                 Payee or PayeeName when entry.State == EntityState.Added => kind == UndoKind.Register,
-                // A payee's remembered category, and confirming a provisional payee (docs/SPEC.md 4.12), which undo never puts back.
-                Payee when OnlyModified(entry, nameof(Payee.LastCategoryId), nameof(Payee.IsProvisional)) => kind == UndoKind.Register,
+                // Confirming a provisional payee (docs/SPEC.md 4.12), which undo never puts back.
+                Payee when OnlyModified(entry, nameof(Payee.IsProvisional)) => kind == UndoKind.Register,
                 Account when OnlyModified(entry, nameof(Account.ReconcileRevision)) => kind == UndoKind.Register,
                 // A category a register write gives a row, held as a leaf at its ItemsVersion (CategoryRules.HoldAsLeaf).
                 Category when OnlyModified(entry, nameof(Category.ItemsVersion)) => kind == UndoKind.Register,
