@@ -274,6 +274,10 @@ public static partial class AppEvents
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Bank feed unlinked {LinkId} {AccountId} {By}")]
     public static partial void BankFeedUnlinked(ILogger logger, Guid linkId, Guid accountId, Guid? by);
+
+    /// <summary>A link's start date moved earlier (docs/SPEC.md 4.18): its counts and the starting balance's word.</summary>
+    [LoggerMessage(Level = LogLevel.Information, Message = "Bank feed start moved {LinkId} {Created} {AlreadyIn} {PreviouslyDeleted} {StartingBalance}")]
+    public static partial void BankFeedStartMoved(ILogger logger, Guid linkId, int created, int alreadyIn, int previouslyDeleted, string startingBalance);
     [LoggerMessage(Level = LogLevel.Information, Message = "Bank feed scheduled run finished {Budgets} {Connections}")]
     public static partial void BankFeedRunFinished(ILogger logger, int budgets, int connections);
 }

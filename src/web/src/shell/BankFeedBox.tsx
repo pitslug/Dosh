@@ -4,7 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { api, errorText, useFixtures } from '../api';
 import type { Account, BankAccountChoice, BankFeedLinkView } from '../api/types';
 import {
-  BANK_FEED_CONNECTED, BANK_FEED_RECONNECTED, bankLabel, choiceKey, connectReturnTo, errorWords, FEED_NONE, FEED_OWN, feedTimeText,
+  BANK_FEED_CONNECTED, BANK_FEED_RECONNECTED, bankLabel, canPull, choiceKey, connectReturnTo, errorWords, FEED_NONE, FEED_OWN, feedTimeText,
   ignoreHeldEnter, safeToLeaveFor, SYNC_NOT_UPDATED, UNSAFE_ADDRESS, type FeedFor,
 } from '../bankFeed/logic';
 import { leaveFor } from '../bankFeed/leave';
@@ -24,7 +24,7 @@ export interface FeedReturn { connected: boolean; error: string | null }
  * needed, `onWantList`) and saves them with the rest of the form; the box's own actions (Connect a bank…, Reconnect, Sync now)
  * act at once. Every state's words and figures are the server's. `budgetId` is the dialog's, from the data on screen.
  */
-export function BankFeedBox({ budgetId, account, isNew, target, pick, onPick, start, onStart, error, onError, feedReturn, chosen, choices, listError, onWantList }: {
+export function BankFeedBox({ budgetId, account, isNew, target, pick, onPick, start, onStart, error, onError, feedReturn, chosen, choices, listError, onWantList, waiting = false, ownStart = '', onOwnStart }: {
   budgetId: string;
   account: Account | undefined;
   isNew: boolean;
@@ -44,6 +44,11 @@ export function BankFeedBox({ budgetId, account, isNew, target, pick, onPick, st
   listError: Error | null;
   /** The box was used: the bank accounts are wanted. */
   onWantList: () => void;
+  /** Back from a connect, the list is empty and is being read again. */
+  waiting?: boolean;
+  /** A linked account's start date, which Save moves earlier when it was changed. */
+  ownStart?: string;
+  onOwnStart?: (start: string) => void;
 }) {
   const { pathname } = useLocation();
   const view = account?.bankFeed ?? null;
@@ -96,7 +101,7 @@ export function BankFeedBox({ budgetId, account, isNew, target, pick, onPick, st
   if (view && lost && pick === FEED_OWN) {
     below = <p className="note">This account is no longer shared. Choose another bank account, connect the bank again, or choose None to stop the feed.</p>;
   } else if (view && account && pick === FEED_OWN) {
-    below = <FeedState account={account} view={view} onReconnect={() => void connect()} connecting={connecting} />;
+    below = <FeedState account={account} view={view} onReconnect={() => void connect()} connecting={connecting} start={ownStart} onStart={onOwnStart} />;
   } else if (view && pick === FEED_NONE) {
     below = <p className="note">Saving stops this account’s bank feed. The transactions it brought in stay.</p>;
   } else if (chosen) {
@@ -123,7 +128,9 @@ export function BankFeedBox({ budgetId, account, isNew, target, pick, onPick, st
       </>
     );
   } else if (!view && choices && choices.length === 0) {
-    below = <p className="note">No bank accounts to choose yet. Connect a bank to list its accounts.</p>;
+    below = waiting
+      ? <p className="note" aria-live="polite">Waiting for the bank to list its accounts…</p>
+      : <p className="note">No bank accounts to choose yet. Connect a bank to list its accounts.</p>;
   }
 
   return (
@@ -164,7 +171,9 @@ function Figures({ current, available, limit, currentLabel }: { current: number;
  * `feedStateHtml`): Reconnect, the server's link to top up openfeed credits, or Sync now while it can run. Not updating is
  * amber; any other state that is not working is red.
  */
-function FeedState({ account, view, onReconnect, connecting }: { account: Account; view: BankFeedLinkView; onReconnect: () => void; connecting: boolean }) {
+function FeedState({ account, view, onReconnect, connecting, start, onStart }: {
+  account: Account; view: BankFeedLinkView; onReconnect: () => void; connecting: boolean; start: string; onStart?: (start: string) => void;
+}) {
   const qc = useQueryClient();
   const toast = useToast();
   const [syncing, setSyncing] = useState(false);
@@ -194,7 +203,7 @@ function FeedState({ account, view, onReconnect, connecting }: { account: Accoun
   }
 
   const reconnect = view.state === 'reconnectNeeded' || view.state === 'sharingStopped';
-  const canSync = view.state === 'working' || view.state === 'notUpdating';
+  const canSync = canPull(view);
   const bank = view.bank;
   return (
     <>
@@ -217,6 +226,13 @@ function FeedState({ account, view, onReconnect, connecting }: { account: Accoun
         </div>
       )}
       {syncNote && <p className="err" role="alert">{syncNote}</p>}
+      {canSync && onStart && (
+        <div className="field sm">
+          <label htmlFor="af-feedOwnStart">Start date</label>
+          <input id="af-feedOwnStart" type="date" value={start} onChange={(e) => onStart(e.target.value)} />
+          <small>Move it earlier to bring in what the bank posted before it. The balance stays as it is.</small>
+        </div>
+      )}
     </>
   );
 }

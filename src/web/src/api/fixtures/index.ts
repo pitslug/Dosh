@@ -543,6 +543,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       addStartingBalance: (accountId, date, cents) => {
         txns.push({ ...blankTx(accountId, date, cents), payeeName: 'Starting balance', state: 'cleared', isStartingBalance: true });
       },
+      rowsToJudge: (accountId, date) => txns.filter((t) => t.accountId === accountId && (t.date < date || t.isStartingBalance)),
     });
     const ynab = fixtureYnabImport(() => me().isAdmin, {
       get: () => budgets.find((x) => x.id === budgetId)?.importSourceId ?? null,
@@ -2724,6 +2725,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       removeBankConnection: (id) => requireSignIn(() => { feeds.removeConnection(id); }),
       listBankAccounts: () => requireSignIn(() => feeds.listBankAccounts()),
       linkBank: (id, body) => requireSignIn(() => feeds.link(id, body)),
+      moveBankStart: (id, body) => requireSignIn(() => feeds.moveStart(id, body)),
       unlinkBank: (id) => requireSignIn(() => { feeds.unlink(id); }),
       syncBank: (id) => requireSignIn(() => feeds.sync(id)),
       updateAccount: (id, body) => requireSignIn(() => {

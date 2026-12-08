@@ -74,8 +74,17 @@ export const useBudgets = () => useQuery({ queryKey: keys.budgets, queryFn: () =
 export const useAccounts = (b: string) => useQuery({ queryKey: keys.accounts(b), queryFn: () => api.forBudget(b).listAccounts() });
 export const useBankConnections = (b: string, enabled = true) =>
   useQuery({ queryKey: keys.bankConnections(b), queryFn: () => api.forBudget(b).listBankConnections(), enabled });
-export const useBankAccounts = (b: string, enabled = true) =>
-  useQuery({ queryKey: keys.bankAccounts(b), queryFn: () => api.forBudget(b).listBankAccounts(), enabled });
+/**
+ * The bank accounts, read live from openfeed. `waitForAccounts`: just back from a connect, openfeed may not list the new
+ * grant's accounts yet (docs/SPEC.md 4.18 "Web client"), so while the list answers empty it is read again every 3 seconds;
+ * a refused read stops that. The caller bounds how long it waits by switching this off.
+ */
+export const BANK_ACCOUNTS_REREAD_MS = 3000;
+export const useBankAccounts = (b: string, enabled = true, waitForAccounts = false) =>
+  useQuery({
+    queryKey: keys.bankAccounts(b), queryFn: () => api.forBudget(b).listBankAccounts(), enabled,
+    refetchInterval: (q) => (waitForAccounts && q.state.data?.length === 0 && q.state.status !== 'error' ? BANK_ACCOUNTS_REREAD_MS : false),
+  });
 export const useCategories = (b: string) => useQuery({ queryKey: keys.categories(b), queryFn: () => api.forBudget(b).listCategories() });
 export const useScheduledItems = (b: string) => useQuery({ queryKey: keys.scheduled(b), queryFn: () => api.forBudget(b).listScheduledItems() });
 export const useSettings = (b: string) => useQuery({ queryKey: keys.settings(b), queryFn: () => api.forBudget(b).getSettings() });

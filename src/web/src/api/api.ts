@@ -11,7 +11,7 @@ import type {
   UpdateUserRequest, UserSummary, Valuation, ValuationRequest,
   FundPeriodRequest, FundPeriodResult, CategoryMoves,
   CategoryNeed, NeedPreview, HideGroupResult, MergeRequest, MergeView,
-  BankFeed, BankFeedKeysRequest, BankFeedOperator, BankFeedApp, BankAccountChoice, BankConnection, BankFeedLinkView, BankLinkRequest,
+  BankFeed, BankFeedKeysRequest, BankFeedOperator, BankFeedApp, BankAccountChoice, BankConnection, BankFeedLinkView, BankLinkMoved, BankLinkRequest,
   FreshSignIn, ImportApplyRequest, ImportPlanChoice, ImportPreviewRequest, ImportReport, ProblemDetails, AcceptInviteRequest, CreateInviteRequest, Invite, InviteLookup, InviteOidcStartRequest, InviteWithToken, UpdateMeRequest,
 } from './types';
 
@@ -107,6 +107,8 @@ export interface BudgetApi {
   /** The unlinked bank accounts of working connections, read live. */
   listBankAccounts(): Promise<BankAccountChoice[]>;
   linkBank(accountId: Id, body: BankLinkRequest): Promise<BankFeedLinkView>;
+  /** Moves a link's start date earlier, bringing in the bank's rows from the gap. */
+  moveBankStart(accountId: Id, body: { startDate: string }): Promise<BankLinkMoved>;
   /** Stops the account's feed; every imported row stays. */
   unlinkBank(accountId: Id): Promise<void>;
   /** Sync now. */

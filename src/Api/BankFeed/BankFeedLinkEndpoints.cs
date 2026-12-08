@@ -22,6 +22,7 @@ public static class BankFeedLinkEndpoints
         budget.MapGroup("/bank-feed").AddEndpointFilter<BankFeedAdminFilter>().MapGet("/bank-accounts", BankAccountsAsync);
         var account = budget.MapGroup("/accounts/{id:guid}/bank-link").AddEndpointFilter<BankFeedAdminFilter>().AddEndpointFilter<ApiErrorFilter>();
         account.MapPut("", LinkAsync);
+        account.MapPatch("", MoveStartAsync);
         account.MapDelete("", UnlinkAsync);
     }
 
@@ -123,6 +124,13 @@ public static class BankFeedLinkEndpoints
         using var prepared = await linking.PrepareAsync(body, needsBalance, newAccount: false, ct);
         await linking.CommitAsync(prepared, account, accountIsNew: false, ct);
         return Results.Ok(linking.View(prepared));
+    }
+
+    /// <summary>PATCH: moves the link's start date earlier (docs/SPEC.md 4.18 "Move the start date earlier") and answers <c>{ link, added, startingBalance }</c>.</summary>
+    private static async Task<IResult> MoveStartAsync(Guid id, BankLinkStartInput? body, AppDbContext db, BankLinking linking, CancellationToken ct)
+    {
+        var account = await db.Set<Account>().FindAsync([id], ct) ?? throw ApiProblem.NotFound($"There is no account with id {id}.");
+        return Results.Ok(await linking.MoveStartAsync(account, body?.StartDate, ct));
     }
 
     /// <summary>

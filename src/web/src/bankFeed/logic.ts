@@ -3,7 +3,7 @@
 // the side panel's descriptions.
 import { toIso } from '../dates';
 import type { KeyboardEvent } from 'react';
-import type { BankAccountChoice, IsoDate } from '../api/types';
+import type { BankAccountChoice, BankFeedLinkView, IsoDate } from '../api/types';
 
 /** Words for a refused connect, shown on return (`?bankFeedError=<code>`). Only these codes get words. */
 const BANK_FEED_ERRORS: Readonly<Record<string, string>> = {
@@ -56,6 +56,8 @@ export function bankLabel(b: { institution: string | null; name: string; maskedN
 export const FEED_NONE = '';
 export const FEED_OWN = 'own';
 export const choiceKey = (c: BankAccountChoice) => `${c.connectionId}|${c.bankAccountId}`;
+/** A link that can pull now (working, or not updating): it offers Sync now and its Start date box (docs/SPEC.md 4.18). */
+export const canPull = (view: BankFeedLinkView): boolean => view.state === 'working' || view.state === 'notUpdating';
 
 /** Which account dialog to reopen on return: an account's, or a new account of a kind that takes a feed. */
 export type FeedFor = { mode: 'edit'; id: string } | { mode: 'add'; kind: 'cash' | 'credit' };
