@@ -327,7 +327,7 @@ function accountsHtml(activeId) {
   const all = `<div class="acct all${allOn ? ' on' : ''}"><a href="all-accounts.html"${allOn ? ' aria-current="page"' : ''}><span class="nm">All accounts</span></a></div>`;
   /* The running version (owner, 5 December 2026), the panel's last line: the app reads it from the server
      (GET /api/version, SPEC 4.16); nothing else is said about it. */
-  return `<div class="acct-list"><div class="panelgrip" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize the accounts panel" aria-valuemin="200" aria-valuemax="420" aria-valuenow="${panelW()}" data-panel-grip="1"></div>${budgetMenuHtml('side')}${attNote('acct-menu-hint', 'Right-click, long-press or press Shift+F10 to edit the account')}<div class="acct-scroll"><h2>Accounts</h2>${all}${groups}<button class="btn ghost addacct" data-acct-add="1">+ Add account</button><p class="version">Version ${RUNNING_VERSION}</p></div></div>`;
+  return `<div class="acct-list"><div class="panelgrip" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize the accounts panel" aria-valuemin="200" aria-valuemax="420" aria-valuenow="${panelW()}" data-grip="--panel-w"></div>${budgetMenuHtml('side')}${attNote('acct-menu-hint', 'Right-click, long-press or press Shift+F10 to edit the account')}<div class="acct-scroll"><h2>Accounts</h2>${all}${groups}<button class="btn ghost addacct" data-acct-add="1">+ Add account</button><p class="version">Version ${RUNNING_VERSION}</p></div></div>`;
 }
 
 /* The add and edit window. form: null, or the account being added or edited. */
@@ -530,35 +530,42 @@ document.addEventListener('touchmove', e => {
 }, { passive: true });
 document.addEventListener('touchend', e => { if (!press) return; clearTimeout(press.timer); const fired = press.fired; press = null; if (fired) e.preventDefault(); });
 document.addEventListener('touchcancel', () => { if (press) clearTimeout(press.timer); press = null; });
-/* The panel's width (owner, 8 December 2026): the handle on its right edge sets --panel-w, 200 to 420 px, kept in this browser. */
-const PANEL = { min: 200, max: 420, usual: 264, key: 'accounts-panel-width' };
-const panelClamp = v => Math.min(PANEL.max, Math.max(PANEL.min, Math.round(v)));
-function panelRead() { try { const v = JSON.parse(localStorage.getItem(PANEL.key)); return typeof v === 'number' && isFinite(v) && v >= PANEL.min && v <= PANEL.max ? Math.round(v) : null; } catch (e) { return null; } }
-let panelNow = panelRead();
-const panelW = () => panelNow === null ? PANEL.usual : panelNow;
-function panelSet(px, store) {
-  const w = panelClamp(px); panelNow = w === PANEL.usual ? null : w;
-  if (panelNow === null) document.documentElement.style.removeProperty('--panel-w'); else document.documentElement.style.setProperty('--panel-w', panelNow + 'px');
-  const g = document.querySelector('[data-panel-grip]'); if (g) g.setAttribute('aria-valuenow', panelW());
-  if (store) { try { if (panelNow === null) localStorage.removeItem(PANEL.key); else localStorage.setItem(PANEL.key, JSON.stringify(panelNow)); } catch (e) { /* private mode */ } }
+/* The side panels' widths (owner, 8 December 2026): the handle on the accounts panel's right edge sets --panel-w (200 to 420 px), and the one
+   on the budget page's category panel's left edge sets --detail-w (260 to 520 px); each is kept in this browser under its own key. */
+const GRIPS = {
+  panel: { min: 200, max: 420, usual: 264, key: 'accounts-panel-width', prop: '--panel-w', toward: 1, box: g => g.closest('.accounts') },
+  detail: { min: 260, max: 520, usual: 320, key: 'detail-panel-width', prop: '--detail-w', toward: -1, box: g => g.previousElementSibling },
+};
+const gripRead = G => { try { const v = JSON.parse(localStorage.getItem(G.key)); return typeof v === 'number' && isFinite(v) && v >= G.min && v <= G.max ? Math.round(v) : null; } catch (e) { return null; } };
+for (const G of Object.values(GRIPS)) { G.now = gripRead(G); if (G.now !== null) document.documentElement.style.setProperty(G.prop, G.now + 'px'); }
+const gripW = G => G.now === null ? G.usual : G.now;
+const panelW = () => gripW(GRIPS.panel);
+function gripSet(G, px, store) {
+  const w = Math.min(G.max, Math.max(G.min, Math.round(px))); G.now = w === G.usual ? null : w;
+  if (G.now === null) document.documentElement.style.removeProperty(G.prop); else document.documentElement.style.setProperty(G.prop, G.now + 'px');
+  document.querySelectorAll('[data-grip="' + G.prop + '"]').forEach(g => g.setAttribute('aria-valuenow', gripW(G)));
+  if (store) { try { if (G.now === null) localStorage.removeItem(G.key); else localStorage.setItem(G.key, JSON.stringify(G.now)); } catch (e) { /* private mode */ } }
 }
-if (panelNow !== null) document.documentElement.style.setProperty('--panel-w', panelNow + 'px');
-let panelDrag = null;
+const gripOf = e => { const g = e.target.closest && e.target.closest('[data-grip]'); return g ? [g, Object.values(GRIPS).find(G => G.prop === g.dataset.grip)] : [null, null]; };
+const gripStart = (g, G) => { const b = G.box(g); return (b && Math.round(b.getBoundingClientRect().width)) || gripW(G); };
+/* The detail panel's handle, drawn in the budget page's grid after the panel. */
+const detailGripHtml = () => `<div class="panelgrip detailgrip" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize the category panel" aria-valuemin="260" aria-valuemax="520" aria-valuenow="${gripW(GRIPS.detail)}" data-grip="--detail-w"></div>`;
+let gripDrag = null;
 document.addEventListener('pointerdown', e => {
-  const g = e.target.closest('[data-panel-grip]'); if (!g || e.button > 0) return;
+  const [g, G] = gripOf(e); if (!g || e.button > 0) return;
   e.preventDefault(); g.setPointerCapture && g.setPointerCapture(e.pointerId);
-  panelDrag = { x: e.clientX, w: Math.round(g.closest('.accounts').getBoundingClientRect().width) || panelW() };
+  gripDrag = { G, x: e.clientX, w: gripStart(g, G) };
 });
-document.addEventListener('pointermove', e => { if (panelDrag) panelSet(panelDrag.w + e.clientX - panelDrag.x, false); });
-const panelEnd = () => { if (panelDrag) { panelDrag = null; panelSet(panelW(), true); } };
-document.addEventListener('pointerup', panelEnd); document.addEventListener('pointercancel', panelEnd);
-document.addEventListener('dblclick', e => { if (e.target.closest('[data-panel-grip]')) panelSet(PANEL.usual, true); });
+document.addEventListener('pointermove', e => { if (gripDrag) gripSet(gripDrag.G, gripDrag.w + gripDrag.G.toward * (e.clientX - gripDrag.x), false); });
+const gripEnd = () => { if (gripDrag) { const G = gripDrag.G; gripDrag = null; gripSet(G, gripW(G), true); } };
+document.addEventListener('pointerup', gripEnd); document.addEventListener('pointercancel', gripEnd);
+document.addEventListener('dblclick', e => { const [g, G] = gripOf(e); if (g) gripSet(G, G.usual, true); });
 document.addEventListener('keydown', e => {
-  const g = e.target.closest && e.target.closest('[data-panel-grip]'); if (!g || e.key === 'Tab') return;
+  const [g, G] = gripOf(e); if (!g || e.key === 'Tab') return;
   e.stopPropagation();
-  const big = e.shiftKey ? 32 : 8, w = Math.round(g.closest('.accounts').getBoundingClientRect().width) || panelW();
-  const next = e.key === 'ArrowRight' ? w + big : e.key === 'ArrowLeft' ? w - big : e.key === 'Home' ? PANEL.min : e.key === 'End' ? PANEL.max : null;
-  if (next !== null) { e.preventDefault(); panelSet(next, true); }
+  const big = e.shiftKey ? 32 : 8, w = gripStart(g, G), widen = G.toward > 0 ? 'ArrowRight' : 'ArrowLeft', narrow = G.toward > 0 ? 'ArrowLeft' : 'ArrowRight';
+  const next = e.key === widen ? w + big : e.key === narrow ? w - big : e.key === 'Home' ? G.min : e.key === 'End' ? G.max : null;
+  if (next !== null) { e.preventDefault(); gripSet(G, next, true); }
 }, true);
 function segHtml(name, opts, cur) {
   return `<div class="seg" role="group" aria-label="${name}">${opts.map(([v, t]) =>

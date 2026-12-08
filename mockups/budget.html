@@ -425,7 +425,7 @@ function viewA() {
     return `<tr class="group"><td>${groupTwist(g)}${esc(g.name)}</td>${tot}<td class="num">${fmt(t.available)}</td></tr>` + (groupShut(g.id) ? '' : shownOf(g.items).map(i => rowA(i)).join(''));
   }).join('');
   return `<div class="inner">
-    <section class="pane" style="overflow:auto"><table><thead><tr><th>Category</th>${head}</tr></thead><tbody>${body}</tbody></table>${emptyNote()}</section>${detail()}</div>`;
+    <section class="pane" style="overflow:auto"><table><thead><tr><th>Category</th>${head}</tr></thead><tbody>${body}</tbody></table>${emptyNote()}</section>${detail()}${detailGripHtml()}</div>`;
 }
 
 /* ---------- B: runway ----------
@@ -477,7 +477,7 @@ function viewB() {
        <span><i style="width:3px;background:var(--over)"></i>Funded-ahead line, ${day(edge)}</span>`
     : `<span><i style="background:var(--plan-bg)"></i>Every column is the same averaged amount. Switch to Now to see when money is really needed.</span>`;
   return `<div class="inner"><section class="pane runway"><table><thead><tr><th>Category</th><th class="num">${LABELS.available}</th>${head}</tr></thead>
-    <tbody>${payrow}${body}</tbody></table>${emptyNote()}<div class="legend">${legend}</div></section>${detail()}</div>`;
+    <tbody>${payrow}${body}</tbody></table>${emptyNote()}<div class="legend">${legend}</div></section>${detail()}${detailGripHtml()}</div>`;
 }
 
 /* ---------- C: board ---------- */
@@ -505,7 +505,7 @@ function viewC() {
   const groups = GROUPS.map(g => { const t = shownTotal(g.items);
     /* The heading is named by the group's name and total; the fold button has its own name. */
     return `<h2 aria-labelledby="bg-${g.id}-name bg-${g.id}-total"><span class="gname">${groupTwist(g)}<span id="bg-${g.id}-name">${esc(g.name)}</span></span><span id="bg-${g.id}-total">${fmt(t.available, true)} ${LABELS.available.toLowerCase()}</span></h2>${groupShut(g.id) ? '' : `<div class="tiles">${shownOf(g.items).map(tile).join('')}</div>`}`; }).join('');
-  return `${coming()}<div class="inner"><section class="board">${groups}${emptyNote()}</section>${detail()}</div>`;
+  return `${coming()}<div class="inner"><section class="board">${groups}${emptyNote()}</section>${detail()}${detailGripHtml()}</div>`;
 }
 
 /* ---------- The row menu (owner, 2 December 2026) ----------

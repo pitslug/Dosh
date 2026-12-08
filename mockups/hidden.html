@@ -354,7 +354,7 @@ function stateBar() {
 function render() {
   const sc = $('.inner > section'), pos = sc ? sc.scrollTop : 0;
   $('#app').innerHTML = stateBar() + navHtml('Budget') + `<main class="shell side top budget"><aside class="pane accounts">${accountsHtml()}</aside>${budgetBarHtml()}<div class="col">${headline()}
-    <p class="modebar"><b>Now: actual figures.</b> December 2026.</p><div class="inner">${tableHtml()}${detailHtml()}</div></div></main>`;
+    <p class="modebar"><b>Now: actual figures.</b> December 2026.</p><div class="inner">${tableHtml()}${detailHtml()}${detailGripHtml()}</div></div></main>`;
   if ($('.inner > section')) $('.inner > section').scrollTop = pos;
   if (panel) { $('#app').insertAdjacentHTML('beforeend', panelHtml()); placePanel(); }
   if (gpanel) { $('#app').insertAdjacentHTML('beforeend', gpanelHtml()); placeGroupPanel(); }

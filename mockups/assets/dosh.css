@@ -366,7 +366,7 @@ kbd { font: 600 12px var(--body); border: 1px solid var(--line); border-bottom-w
 .reg .scroll { overflow: auto; }
 
 /* Budget page: side panel from the top, headline figures beside it. */
-.inner { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr) 320px; align-items: start; min-width: 0; }
+.inner { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr) var(--detail-w, 320px); align-items: start; min-width: 0; position: relative; }
 .col > .headline { padding: 0; }
 .col > .modebar { margin: 0; }
 .col > .coming { padding: 0; }
@@ -628,7 +628,7 @@ body.app main.shell > .budgetbar { overflow: visible; max-height: none; position
   body.app .accounts > .acct-list { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
   body.app .accounts .acct-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; }
 }
-/* The accounts panel's width is the person's (owner, 8 December 2026): the handle on its right edge sets --panel-w, 200 to 420 px,
+/* The accounts panel's width is the person's (owner, 8 December 2026): the handle on its right edge sets --panel-w, 200 to 420 px (the budget page's category panel has one on its left edge: --detail-w, 260 to 520 px),
    kept per browser. The panel never hides above phone width. The handle sits in the gap beside the panel, above phone width only. */
 .shell.side > .accounts { position: relative; }
 .panelgrip { display: none; }
@@ -636,6 +636,8 @@ body.app main.shell > .budgetbar { overflow: visible; max-height: none; position
   .panelgrip { display: block; position: absolute; top: 0; right: -12px; bottom: 0; width: 12px; cursor: col-resize; touch-action: none; user-select: none; z-index: 2; }
   .panelgrip::after { content: ''; position: absolute; top: 6px; bottom: 6px; left: 5px; width: 2px; border-radius: 1px; }
   .panelgrip:hover::after, .panelgrip:focus-visible::after { background: var(--muted); }
+  /* The category panel's handle (owner, 8 December 2026) sits in the grid's gap, on the panel's left edge. */
+  .panelgrip.detailgrip { right: var(--detail-w, 320px); }
 }
 @media (max-width: 760px) {
   .budgetbar { display: block; }

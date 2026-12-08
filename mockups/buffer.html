@@ -337,7 +337,7 @@ function render() {
   const main = settings
     ? `<main class="shell side top"><aside class="pane accounts">${accountsHtml()}</aside>${budgetBarHtml()}${settingsPage()}</main>`
     : `<main class="shell side top budget"><aside class="pane accounts">${accountsHtml()}</aside>${budgetBarHtml()}<div class="col">${headline()}${modebar()}
-        <div class="inner">${tableHtml()}${sel === 'buffer' ? bufferPanel(findIt('buffer')) : categoryPanel(findIt(sel))}</div></div></main>`;
+        <div class="inner">${tableHtml()}${sel === 'buffer' ? bufferPanel(findIt('buffer')) : categoryPanel(findIt(sel))}${detailGripHtml()}</div></div></main>`;
   $('#app').innerHTML = stateBar() + navHtml(settings ? '' : 'Budget') + main;
   document.querySelectorAll('details.bufmore, details.fundmore').forEach(d => { const s = d.querySelector('summary span:first-child') || d.querySelector('summary'); if (open.includes(s.textContent)) d.open = true; });
 }

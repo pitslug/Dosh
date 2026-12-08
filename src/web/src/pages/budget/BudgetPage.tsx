@@ -28,6 +28,9 @@ import { useBudgetView } from './useBudgetView';
 import { useBudgetRowMenu } from './BudgetRowMenu';
 import { useCollapsedGroups } from './useCollapsedGroups';
 import { useGroupPanel } from './GroupPanel';
+import { PanelGrip } from '../../shell/PanelGrip';
+import { DETAIL_PANEL, widthStyle } from '../../shell/panelWidth';
+import { usePanelWidth } from '../../shell/usePanelWidth';
 
 /** The window open over the page. Categories are edited in the Categories window; the row menu offers Rename and Hide. */
 type Open = { kind: 'need'; categoryId: string } | null;
@@ -53,6 +56,8 @@ export function BudgetPage() {
   // Collapsed groups are display only: the selection, Fund it and every figure are untouched.
   const [shutGroups, onToggleGroup] = useCollapsedGroups(budgetId);
   const [open, setOpen] = useState<Open>(null);
+  // The category panel's width (owner, 8 December 2026), kept per browser, the same at every budget.
+  const detail = usePanelWidth(DETAIL_PANEL);
 
   const data = budget.data;
   // Every write goes to the month on screen, and none while another month is loading behind it.
@@ -99,7 +104,7 @@ export function BudgetPage() {
         <p className="pane pad" role="alert">{budget.error.message}{' '}<button type="button" className="btn sm" onClick={() => void budget.refetch()}>Try again</button></p>
       )}
       {layout === 'board' && <ComingUp data={shown} />}
-      <div className="inner">
+      <div className="inner" style={widthStyle(DETAIL_PANEL, detail.width)}>
         {layout === 'list' && (
           <ListLayout data={shown} empty={empty} view={view} ctx={ctx} selectedId={selectedId} onSelect={setSelected}
             collapsed={collapsed} onToggle={toggle} allocate={allocate} mover={mover} shutGroups={shutGroups} onToggleGroup={onToggleGroup} rowMenu={rowMenu.hooks}
@@ -117,6 +122,8 @@ export function BudgetPage() {
           <ExplainPanel category={selectedCat} data={shown} view={view} ctx={ctx} allocate={allocate} mover={mover}
             onEditNeed={() => setOpen({ kind: 'need', categoryId: selectedCat.id })} />
         )}
+        {/* The category panel's width is the person's (owner, 8 December 2026): the handle on its left edge, in the grid's gap. */}
+        {selectedCat && <PanelGrip panel={detail} side="left" label="Resize the category panel" panelOf={(g) => g.previousElementSibling as HTMLElement | null} />}
       </div>
       {/* The budget as sent: the move box leaves hidden categories out itself, either way (SPEC 4.6). */}
       <MoveBox data={data ?? shown} mover={mover} />

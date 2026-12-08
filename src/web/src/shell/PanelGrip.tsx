@@ -1,26 +1,33 @@
 import { useRef, type KeyboardEvent, type PointerEvent } from 'react';
-import { PANEL_DEFAULT, PANEL_MAX, PANEL_MIN } from './panelWidth';
 import type { PanelWidth } from './usePanelWidth';
 
 /**
- * The handle on the accounts panel's right edge (owner, 8 December 2026). A drag (pointer capture, no text selection) or
- * Left and Right (8 px, 32 with Shift; Home and End to the least and most) set the width, starting from the width on
- * screen; a double-click sets it back to the default. A drag ends on release, on cancel and when the capture is lost. Keys
- * pressed on it never reach the page's shortcuts. Shown only above phone width (CSS). It is a child of the panel's
- * `aside`, which is positioned, so the handle sits on the edge.
+ * The handle on a side panel's edge (owner, 8 December 2026): the accounts panel's right edge, or (`side="left"`) the budget
+ * page's category panel's left edge. A drag (pointer capture, no text selection) or the arrow keys (8 px, 32 with Shift)
+ * move the edge, so dragging or pressing away from the panel widens it; Home and End go to the least and the most; a
+ * double-click sets the default. All start from the width on screen. A drag ends on release, on cancel and when the capture
+ * is lost. Keys pressed on it never reach the page's shortcuts. Shown only above phone width (CSS). `panelOf` finds the panel
+ * it sizes (its parent, the accounts `aside`, unless told otherwise).
  */
-export function PanelGrip({ panel }: { panel: PanelWidth }) {
+export function PanelGrip({ panel, side = 'right', label = 'Resize the accounts panel', panelOf = (g) => g.parentElement }: {
+  panel: PanelWidth; side?: 'left' | 'right'; label?: string; panelOf?: (grip: HTMLElement) => HTMLElement | null;
+}) {
+  const { min, max, usual } = panel.spec;
   const ref = useRef<HTMLDivElement>(null);
   const drag = useRef<{ x: number; w: number } | null>(null);
-  const now = panel.width ?? PANEL_DEFAULT;
+  const now = panel.width ?? usual;
+  // A left-edge handle's edge moves left as the panel widens.
+  const toward = side === 'left' ? -1 : 1;
   /** The panel's width on screen now, or the one in force where there is no layout (tests). */
-  const start = () => { const w = ref.current?.parentElement?.getBoundingClientRect().width; return w ? Math.round(w) : now; };
+  const start = () => { const w = ref.current ? panelOf(ref.current)?.getBoundingClientRect().width : 0; return w ? Math.round(w) : now; };
 
   function onKeyDown(e: KeyboardEvent) {
     if (e.key === 'Tab') return;
     e.stopPropagation();
     const big = e.shiftKey ? 32 : 8;
-    const next = e.key === 'ArrowRight' ? start() + big : e.key === 'ArrowLeft' ? start() - big : e.key === 'Home' ? PANEL_MIN : e.key === 'End' ? PANEL_MAX : null;
+    const widen = side === 'left' ? 'ArrowLeft' : 'ArrowRight';
+    const narrow = side === 'left' ? 'ArrowRight' : 'ArrowLeft';
+    const next = e.key === widen ? start() + big : e.key === narrow ? start() - big : e.key === 'Home' ? min : e.key === 'End' ? max : null;
     if (next === null) return;
     e.preventDefault();
     panel.set(next, true);
@@ -33,7 +40,7 @@ export function PanelGrip({ panel }: { panel: PanelWidth }) {
     drag.current = { x: e.clientX, w: start() };
   }
   function onPointerMove(e: PointerEvent<HTMLDivElement>) {
-    if (drag.current) panel.set(drag.current.w + e.clientX - drag.current.x, false);
+    if (drag.current) panel.set(drag.current.w + toward * (e.clientX - drag.current.x), false);
   }
   function onPointerEnd(e: PointerEvent<HTMLDivElement>) {
     if (!drag.current) return;
@@ -43,8 +50,8 @@ export function PanelGrip({ panel }: { panel: PanelWidth }) {
   }
 
   return (
-    <div ref={ref} className="panelgrip" role="separator" aria-orientation="vertical" tabIndex={0} aria-label="Resize the accounts panel"
-      aria-valuenow={now} aria-valuemin={PANEL_MIN} aria-valuemax={PANEL_MAX}
+    <div ref={ref} className={'panelgrip' + (side === 'left' ? ' detailgrip' : '')} role="separator" aria-orientation="vertical" tabIndex={0} aria-label={label}
+      aria-valuenow={now} aria-valuemin={min} aria-valuemax={max}
       onKeyDown={onKeyDown} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerEnd} onPointerCancel={onPointerEnd} onLostPointerCapture={onPointerEnd}
       onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => { e.stopPropagation(); panel.reset(); }} />
   );
