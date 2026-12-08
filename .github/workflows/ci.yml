@@ -72,7 +72,9 @@ jobs:
           docker logs postgres
           exit 1
       - run: sudo sysctl -w fs.inotify.max_user_instances=1024
-      - run: dotnet test tests/Api.Tests --no-build -c Release
+      # A test that hangs is named and its host stopped after five quiet minutes, so the job fails with the test's name
+      # rather than being cancelled at its time limit with nothing said (8 December 2026).
+      - run: dotnet test tests/Api.Tests --no-build -c Release --blame-hang-timeout 5m
       - name: Postgres log
         if: failure()
         run: docker logs postgres
