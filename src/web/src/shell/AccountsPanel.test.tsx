@@ -487,6 +487,30 @@ describe('the account row: review fixes', () => {
     vi.useRealTimers();
   });
 
+  it('tracks the held key by its code, and any key up that is not a tracked key held ends it, so no platform leaves right-clicks swallowed', () => {
+    vi.useFakeTimers();
+    show([account('a1', 'Everyday', 0)]);
+    // The key is reported as one thing on the way down and another on the way up: the code still pairs them, or the unknown release clears.
+    fireEvent.keyDown(link('Everyday'), { key: 'ContextMenu', code: 'ContextMenu' });
+    expect(fireEvent.contextMenu(document.body)).toBe(false);
+    fireEvent.keyUp(document.body, { key: 'Unidentified', code: 'ContextMenu' });
+    act(() => { vi.advanceTimersByTime(400); });
+    expect(fireEvent.contextMenu(document.body)).toBe(true);
+    fireEvent.keyDown(link('Everyday'), { key: 'ContextMenu', code: 'ContextMenu' });
+    expect(fireEvent.contextMenu(document.body)).toBe(false);
+    fireEvent.keyUp(document.body, { key: 'Whatever', code: 'SomethingElse' });   // released under a code nothing tracked
+    act(() => { vi.advanceTimersByTime(400); });
+    expect(fireEvent.contextMenu(document.body)).toBe(true);
+    // Shift+F10: Shift coming up first, then F10, ends it only with the last tracked key.
+    fireEvent.keyDown(link('Everyday'), { key: 'F10', code: 'F10', shiftKey: true });
+    expect(fireEvent.contextMenu(document.body)).toBe(false);
+    fireEvent.keyUp(document.body, { key: 'F10', code: 'F10' });
+    act(() => { vi.advanceTimersByTime(400); });
+    expect(fireEvent.contextMenu(document.body)).toBe(true);
+    act(() => { vi.runAllTimers(); });
+    vi.useRealTimers();
+  });
+
   it('stops swallowing when the window loses the focus with the key down (its key up will never come)', () => {
     show([account('a1', 'Everyday', 0)]);
     fireEvent.keyDown(link('Everyday'), { key: 'ContextMenu' });

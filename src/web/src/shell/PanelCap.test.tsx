@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { useRef } from 'react';
 import { ACCOUNTS_PANEL, DETAIL_PANEL, accountsCapBudget, accountsCapPlain, detailCap, panelStyle, widthStyle, type WidthSpec } from './panelWidth';
 import { PanelGrip } from './PanelGrip';
 import { usePanelWidth } from './usePanelWidth';
@@ -31,6 +32,45 @@ const stored = (spec: WidthSpec) => localStorage.getItem(spec.key);
 
 beforeEach(() => localStorage.clear());
 afterEach(() => { cleanup(); Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: original }); });
+
+/** A harness that records what each render drew and how many there were. */
+function Counted({ log, cap = accountsCapBudget }: { log: { styles: string[]; renders: number }; cap?: (vw: number) => number }) {
+  const panel = usePanelWidth(ACCOUNTS_PANEL, cap);
+  const renders = useRef(0);
+  renders.current += 1;
+  log.renders = renders.current;
+  log.styles.push(String(panelStyle(panel.width)?.['--panel-w' as keyof React.CSSProperties] ?? ''));
+  return <main data-testid="main" style={panelStyle(panel.width)}><aside id="accounts-panel"><PanelGrip panel={panel} controls="accounts-panel" /></aside></main>;
+}
+
+describe('the first render and the renders after', () => {
+  it('already carries the capped width on the first render, not one drawn at the stored width and corrected after', () => {
+    setViewport(1000);
+    localStorage.setItem(ACCOUNTS_PANEL.key, '420');
+    const log = { styles: [] as string[], renders: 0 };
+    render(<Counted log={log} />);
+    expect(log.styles[0]).toBe('210px');
+    expect(log.styles.every((x) => x === '210px')).toBe(true);
+  });
+
+  it('re-renders only when a resize changes what is shown, not on every resize', () => {
+    setViewport(1700);
+    localStorage.setItem(ACCOUNTS_PANEL.key, '420');
+    const log = { styles: [] as string[], renders: 0 };
+    render(<Counted log={log} />);
+    const before = log.renders;
+    setViewport(1750);                      // the cap moves (525 to 548) but stays above the range's widest: nothing shown changes
+    setViewport(1800);
+    expect(log.renders).toBe(before);
+    setViewport(1000);                      // now the cap bites: 210
+    expect(log.renders).toBe(before + 1);
+    expect(log.styles.at(-1)).toBe('210px');
+    setViewport(1010);                      // 214: shown again
+    expect(log.renders).toBe(before + 2);
+    setViewport(1010);                      // the same width again: nothing
+    expect(log.renders).toBe(before + 2);
+  });
+});
 
 describe('what the window leaves a panel (the cap, per page)', () => {
   it('keeps room for the budget table (460 px) and the category panel on the budget page, 45% and 55% of the rest', () => {
@@ -121,6 +161,9 @@ describe('a handle on a clamped width', () => {
       expect(grip().getAttribute('aria-disabled')).toBe('true');
       expect(prop('--panel-w')).toBe('170px');
       expect(grip().getAttribute('aria-valuenow')).toBe('170');
+      // A valid range: with nothing to move, the least and the most are the width shown too.
+      expect(grip().getAttribute('aria-valuemin')).toBe('170');
+      expect(grip().getAttribute('aria-valuemax')).toBe('170');
       for (const k of ['ArrowLeft', 'ArrowRight', 'Home', 'End']) press(grip(), k);
       pointer(grip(), 'pointerdown', 300);
       pointer(grip(), 'pointermove', 250);

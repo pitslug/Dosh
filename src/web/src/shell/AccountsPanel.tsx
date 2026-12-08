@@ -59,18 +59,22 @@ function useAccountEdit(onEdit: (id: string) => void) {
    * or just after key up, by system), over whatever has the focus by then (the dialog's Name box). It is kept away for as long as the key
    * is held and for `KEY_UP_GRACE_MS` after, never longer, so a later real right-click is untouched.
    */
-  const menuKey = useRef<{ down: boolean; upAt: number }>({ down: false, upAt: 0 });
+  const menuKey = useRef<{ held: Set<string>; upAt: number }>({ held: new Set(), upAt: 0 });
   const linkOf = (row: HTMLElement) => row.querySelector<HTMLElement>('a');
   const cancelPress = () => { if (press.current) window.clearTimeout(press.current.timer); press.current = null; };
   useEffect(() => cancelPress, []);
   useEffect(() => {
-    const swallow = (e: Event) => { const k = menuKey.current; if (k.down || Date.now() - k.upAt < KEY_UP_GRACE_MS) e.preventDefault(); };
+    const swallow = (e: Event) => { const k = menuKey.current; if (k.held.size > 0 || Date.now() - k.upAt < KEY_UP_GRACE_MS) e.preventDefault(); };
+    // The held keys are tracked by `code` (a platform may report another `key` on the way up). A key up that is a tracked key leaves the
+    // others; one that is not (reported under a code nothing tracked) is taken to be the release, so nothing can stay swallowed.
     const up = (e: globalThis.KeyboardEvent) => {
       const k = menuKey.current;
-      if (k.down && (e.key === 'ContextMenu' || e.key === 'F10' || e.key === 'Shift')) { k.down = false; k.upAt = Date.now(); }
+      if (k.held.size === 0) return;
+      if (!k.held.delete(e.code || e.key)) k.held.clear();
+      if (k.held.size === 0) k.upAt = Date.now();
     };
     // The window loses the focus with the key down: its key up will not come, so nothing stays swallowed.
-    const lost = () => { menuKey.current.down = false; };
+    const lost = () => { menuKey.current.held.clear(); };
     document.addEventListener('contextmenu', swallow, true);
     document.addEventListener('keyup', up, true);
     window.addEventListener('blur', lost);
@@ -125,7 +129,7 @@ function useAccountEdit(onEdit: (id: string) => void) {
     onKeyDown: (e: KeyboardEvent<HTMLElement>) => {
       if (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey)) {
         e.preventDefault();
-        menuKey.current.down = true;
+        menuKey.current.held.add(e.code || e.key);
         if (e.repeat) return;
         onEdit(a.id);
       }

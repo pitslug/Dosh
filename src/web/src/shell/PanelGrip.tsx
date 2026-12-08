@@ -63,7 +63,7 @@ export function PanelGrip({ panel, side = 'right', label = 'Resize the accounts 
 
   return (
     <div ref={ref} className={'panelgrip' + (side === 'left' ? ' detailgrip' : '')} role="separator" aria-orientation="vertical" tabIndex={0} aria-label={label}
-      aria-controls={controls} aria-disabled={disabled ? true : undefined} aria-valuenow={now} aria-valuemin={min} aria-valuemax={max}
+      aria-controls={controls} aria-disabled={disabled ? true : undefined} aria-valuenow={now} aria-valuemin={disabled ? now : min} aria-valuemax={max}
       onKeyDown={onKeyDown} onKeyUp={settle} onBlur={settle} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerEnd} onPointerCancel={onPointerEnd} onLostPointerCapture={onPointerEnd}
       onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => { e.stopPropagation(); if (!disabled) panel.reset(); }} />
   );

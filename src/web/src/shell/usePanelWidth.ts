@@ -8,19 +8,30 @@ import { ACCOUNTS_PANEL, loadWidth, saveWidth, type WidthSpec } from './panelWid
  * capped panel wider does nothing and writes nothing, and making it narrower stores the new, smaller width. A stored width
  * bigger than the cap is never touched, so a wider window gets it back. Where the cap is under the range's least the panel stays
  * at the cap and `disabled` says the handle does nothing. `width` is what the layout reads: null while the width shown is the
- * stylesheet's default.
+ * stylesheet's default. A resize that does not change the cap that matters renders nothing.
  */
 export function usePanelWidth(spec: WidthSpec = ACCOUNTS_PANEL, capOf: (viewport: number) => number = () => Infinity) {
   const [stored, setStored] = useState<number | null>(() => loadWidth(spec));
-  const [viewport, setViewport] = useState(() => window.innerWidth);
+  // The window's width is read on the first render (so it already draws the capped width) and kept in a ref; only a change in the
+  // cap that matters re-renders. A cap above the range's widest never matters, so it is held at the widest.
+  const viewport = useRef(window.innerWidth);
+  const capNow = () => Math.min(capOf(viewport.current), spec.max);
+  const cap = capNow();
+  const [, rerender] = useState(0);
+  const shownCap = useRef(cap);
+  shownCap.current = cap;
+  const capOfRef = useRef(capOf);
+  capOfRef.current = capOf;
   useEffect(() => {
-    const onResize = () => setViewport(window.innerWidth);
+    const onResize = () => {
+      viewport.current = window.innerWidth;
+      if (Math.min(capOfRef.current(viewport.current), spec.max) !== shownCap.current) rerender((n) => n + 1);
+    };
     window.addEventListener('resize', onResize);
     onResize();
     return () => window.removeEventListener('resize', onResize);
-  }, []);
-  const cap = capOf(viewport);
-  const max = Math.min(spec.max, cap);
+  }, [spec.max]);
+  const max = cap;
   const disabled = cap < spec.min;
   const shown = Math.round(Math.min(stored ?? spec.usual, cap));
   const latest = useRef(stored);

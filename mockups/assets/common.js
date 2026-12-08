@@ -503,10 +503,10 @@ document.addEventListener('click', e => {
    once. A plain click or tap still opens the register. The focus goes to the link first, so the dialog gives it back there. */
 function editAcctFromRow(row) { const a = row.querySelector('a'); if (a) a.focus(); openAcctForm(row.dataset.acctRow); }
 let pressAt = 0;   /* when a long press last opened the dialog: the browser's own contextmenu just after it is ignored */
-let menuKey = { down: false, upAt: 0 };   /* the Menu key (or Shift+F10): the browser's own contextmenu is kept away while it is down and 150 ms after it comes up, never longer */
-document.addEventListener('contextmenu', e => { if (menuKey.down || Date.now() - menuKey.upAt < 150) e.preventDefault(); }, true);
-document.addEventListener('keyup', e => { if (menuKey.down && (e.key === 'ContextMenu' || e.key === 'F10' || e.key === 'Shift')) { menuKey.down = false; menuKey.upAt = Date.now(); } }, true);
-window.addEventListener('blur', () => { menuKey.down = false; });
+let menuKey = { held: new Set(), upAt: 0 };   /* the Menu key (or Shift+F10), tracked by code: the browser's own contextmenu is kept away while one is held and 150 ms after the last comes up, never longer; a key up under a code nothing tracked is taken to be the release */
+document.addEventListener('contextmenu', e => { if (menuKey.held.size > 0 || Date.now() - menuKey.upAt < 150) e.preventDefault(); }, true);
+document.addEventListener('keyup', e => { if (menuKey.held.size === 0) return; if (!menuKey.held.delete(e.code || e.key)) menuKey.held.clear(); if (menuKey.held.size === 0) menuKey.upAt = Date.now(); }, true);
+window.addEventListener('blur', () => { menuKey.held.clear(); });
 document.addEventListener('contextmenu', e => {
   const row = e.target.closest('[data-acct-row]'); if (!row) return;
   e.preventDefault();
@@ -516,7 +516,7 @@ document.addEventListener('contextmenu', e => {
 document.addEventListener('keydown', e => {
   const link = e.target.closest('[data-acct-row] > a');
   if (link && (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey))) {
-    e.preventDefault(); menuKey.down = true; if (!e.repeat) editAcctFromRow(link.parentElement);
+    e.preventDefault(); menuKey.held.add(e.code || e.key); if (!e.repeat) editAcctFromRow(link.parentElement);
   }
 }, true);
 document.addEventListener('click', e => { const b = e.target.closest('[data-acct-row] > .pen'); if (b) editAcctFromRow(b.parentElement); });
@@ -558,7 +558,7 @@ function gripApply() {
     const w = gripShown(G);
     if (G.stored === null && w === G.usual) document.documentElement.style.removeProperty(G.prop); else document.documentElement.style.setProperty(G.prop, w + 'px');
     document.querySelectorAll('[data-grip="' + G.prop + '"]').forEach(g => {
-      g.setAttribute('aria-valuenow', w); g.setAttribute('aria-valuemax', gripMax(G));
+      g.setAttribute('aria-valuenow', w); g.setAttribute('aria-valuemax', gripMax(G)); g.setAttribute('aria-valuemin', gripOff(G) ? w : G.min);
       if (gripOff(G)) g.setAttribute('aria-disabled', 'true'); else g.removeAttribute('aria-disabled');
     });
   }
@@ -578,7 +578,7 @@ function gripSet(G, px, store) {
 function gripWrite(G) { gripDirty = null; try { if (G.stored === null) localStorage.removeItem(G.key); else localStorage.setItem(G.key, JSON.stringify(G.stored)); } catch (e) { /* private mode */ } }
 const gripOf = e => { const g = e.target.closest && e.target.closest('[data-grip]'); return g ? [g, Object.values(GRIPS).find(G => G.prop === g.dataset.grip)] : [null, null]; };
 const gripStart = (g, G) => { const b = G.box(g); return (b && Math.round(b.getBoundingClientRect().width)) || gripShown(G); };
-const gripAttrs = G => `aria-valuemin="${G.min}" aria-valuemax="${gripMax(G)}" aria-valuenow="${gripShown(G)}"${gripOff(G) ? ' aria-disabled="true"' : ''}`;
+const gripAttrs = G => `aria-valuemin="${gripOff(G) ? gripShown(G) : G.min}" aria-valuemax="${gripMax(G)}" aria-valuenow="${gripShown(G)}"${gripOff(G) ? ' aria-disabled="true"' : ''}`;
 /* The detail panel's handle, drawn in the budget page's grid after the panel. */
 const detailGripHtml = () => `<div class="panelgrip detailgrip" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize the category panel" aria-controls="category-panel" ${gripAttrs(GRIPS.detail)} data-grip="--detail-w"></div>`;
 let gripDrag = null;
