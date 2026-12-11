@@ -61,7 +61,7 @@ describe('Loan details’ next repayment', () => {
     fireEvent.change(box('Repayment'), { target: { value: '3300.00' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(served.sent).toHaveLength(1));
-    expect(served.sent[0]?.loan).toEqual({ rateBasisPoints: 550, repaymentCents: 330000, frequency: 'monthly', offsetAccountId: null });
+    expect(served.sent[0]?.loan).toEqual({ repaymentCents: 330000, frequency: 'monthly', offsetAccountId: null });
   });
 
   it('is sent when the owner moves it', async () => {

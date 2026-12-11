@@ -21,12 +21,14 @@ export const FRAME = { W: 480, H: 190, L: 40, R: 14, T: 22, B: 24 };
 
 /**
  * Where to draw a loan's rates (oldest first, at least one): one line, stepped, since a rate holds until the next one starts,
- * from the first to today, or to the last when that starts later (mockups/loan-details.html).
+ * from the first to today, or to the last when that starts later (mockups/loan-details.html). `now` is the rate in force, with
+ * its `mark`; both are null while no rate has started.
  */
 export function rateChart(rates: readonly LoanRate[], today: IsoDate) {
   const { W, H, L, R, T, B } = FRAME;
   const at = (d: IsoDate) => parseIso(d).getTime();
-  const first = rates[0]!, last = rates[rates.length - 1]!;
+  const first = rates[0], last = rates[rates.length - 1];
+  if (!first || !last) throw new Error('A chart needs a rate.');
   const end = last.fromDate > today ? last.fromDate : today;
   const z = at(end);
   // A single rate starting today still draws a flat line.
@@ -47,6 +49,6 @@ export function rateChart(rates: readonly LoanRate[], today: IsoDate) {
   const years = Array.from({ length: to - from }, (_, i) => from + 1 + i).filter((_, i) => i % every === 0).map((year) => ({ x: x(`${year}-01-01`), label: String(year) }));
   /** The rate on the day a fraction of the way along the chart. */
   const rateAt = (fraction: number) => [...rates].reverse().find((r) => at(r.fromDate) <= a + fraction * (z - a)) ?? first;
-  const now = [...rates].reverse().find((r) => r.fromDate <= today) ?? first;
-  return { path, grid, years, rateAt, first, start: { x: xAt(a), y: y(first.rateBasisPoints) }, now, mark: { x: x(today), y: y(now.rateBasisPoints) } };
+  const now = [...rates].reverse().find((r) => r.fromDate <= today) ?? null;
+  return { path, grid, years, rateAt, first, start: { x: xAt(a), y: y(first.rateBasisPoints) }, now, mark: now && { x: x(today), y: y(now.rateBasisPoints) } };
 }

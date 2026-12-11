@@ -116,6 +116,37 @@ public class LoanRatesTests
         Assert.Equal(10000, await TodaysRate(app.Api, loan));
     }
 
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(10001)]
+    public async Task The_account_paths_hold_a_rate_to_the_same_bound(int rate)
+    {
+        using var app = new FixedDateApp(Today);
+        var loan = await LoanAsync(app.Api);
+        object Terms(int basisPoints) => new { rateBasisPoints = basisPoints, repaymentCents = 80000, frequency = "monthly", nextDue = "2026-12-21" };
+        const string bounds = "A loan rate must be between 0% and 100%.";
+
+        await Refused(app.Api.Patch($"/api/accounts/{loan}", new { loan = Terms(rate) }), HttpStatusCode.BadRequest, bounds);
+        await Refused(app.Api.Post("/api/accounts", new { name = "Bad loan", group = "loan", openingCents = 0, asAt = Today, loan = Terms(rate) }), HttpStatusCode.BadRequest, bounds);
+        Assert.Equal([("2026-11-01", 600)], Read(await app.Api.Get(Path(loan))));
+        Assert.DoesNotContain((await app.Api.Get("/api/accounts")).EnumerateArray(), a => a.Str("name") == "Bad loan");
+        await app.Api.Ok(app.Api.Patch($"/api/accounts/{loan}", new { loan = Terms(10000) }));
+    }
+
+    [Fact]
+    public async Task Adding_and_removing_each_run_serialisable()
+    {
+        var levels = new BankFeed.TransactionLevels();
+        using var app = new FixedDateApp(Today, levels);
+        var loan = await LoanAsync(app.Api);
+        levels.Clear();
+        await Set(app.Api, loan, "2026-12-01", 550);
+        Assert.Equal([System.Data.IsolationLevel.Serializable], levels.Seen);
+        levels.Clear();
+        await app.Api.Ok(app.Api.Delete($"{Path(loan)}/{(await app.Api.Get(Path(loan))).EnumerateArray().Last().Id()}"));
+        Assert.Equal([System.Data.IsolationLevel.Serializable], levels.Seen);
+    }
+
     [Fact]
     public async Task Another_budgets_loan_answers_as_one_that_does_not_exist()
     {

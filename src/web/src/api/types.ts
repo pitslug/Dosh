@@ -266,7 +266,8 @@ export interface LoanTerms {
   offsetAccountId: Id | null;
 }
 export interface LoanTermsRequest {
-  rateBasisPoints: number;
+  /** With a loan's first terms; otherwise sent only when the person changed it, and left out the rate stays. */
+  rateBasisPoints?: number;
   repaymentCents: Cents;
   frequency: LoanFrequency;
   /** Required with a loan's first terms; otherwise sent only when the owner moves the next repayment (SPEC 4.8). */

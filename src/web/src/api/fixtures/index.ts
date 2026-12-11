@@ -764,6 +764,10 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       else list.push({ id: newId('rate'), fromDate, rateBasisPoints });
       list.sort((x, y) => x.fromDate.localeCompare(y.fromDate));
     };
+    /** As LoanRate.Check. */
+    const refuseRate = (rate: number | undefined) => {
+      if (rate !== undefined && (rate < 0 || rate > 10000)) throw new ApiError(400, 'A loan rate must be between 0% and 100%.');
+    };
     const loanWithRates = (id: string) => {
       const a = accounts.find((x) => x.id === id);
       if (!a) throw new ApiError(404, `There is no account with id ${id}.`);
@@ -2763,7 +2767,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     };
     /** The stored terms from a request, keeping the date the terms hold (syncRepayment decides where a sent date goes). */
     const loanFrom = (t: LoanTermsRequest, ownNextDue: string | null): SeedLoan =>
-      ({ rateBasisPoints: t.rateBasisPoints, repaymentCents: t.repaymentCents, frequency: t.frequency, offsetAccountId: t.offsetAccountId, ownNextDue });
+      ({ rateBasisPoints: t.rateBasisPoints ?? null, repaymentCents: t.repaymentCents, frequency: t.frequency, offsetAccountId: t.offsetAccountId, ownNextDue });
     /** A card's or loan's payment category kind, as PaymentCategories.KindFor; none for cash or tracking. */
     const paymentKindFor = (group: string) => (group === 'credit' ? 'cardPayment' : group === 'loan' ? 'loanPayment' : null);
     /** As PaymentCategories.CreateForAsync: the account's payment category, under its name, in the debt group. */
@@ -3040,14 +3044,16 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         // before anything is added.
         const linkNew = body.bankLink ? feeds.prepareNewAccount(body.group, body.openingCents ?? 0, body.bankLink) : null;
         if (paymentKindFor(body.group)) refuseUsedName(body.name);
-        // As AccountCreation.ApplyLoanTermsAsync: a loan's first terms need the date its repayment need starts from.
+        // As AccountCreation.AddAsync and ApplyLoanTermsAsync: a loan's first terms need its rate and the date its repayment need starts from.
+        if (body.loan && body.loan.rateBasisPoints === undefined) throw new ApiError(400, 'loan.rateBasisPoints is required.');
+        refuseRate(body.loan?.rateBasisPoints);
         if (body.loan && !body.loan.nextDue) throw new ApiError(400, 'loan.nextDue is required.');
         const id = newId('acct');
         const paymentCategoryId = paymentKindFor(body.group) ? addPaymentCategory(body.name, body.group) : null;
         accounts.push({
           id, name: body.name, group: body.group, trackingKind: body.trackingKind ?? null, isClosed: false, paymentCategoryId,
           lastReconciledAt: null, loan: body.loan ? loanFrom(body.loan, null) : null,
-          ...(body.loan ? { pastRates: [{ fromDate: body.asAt, rateBasisPoints: body.loan.rateBasisPoints }] } : {}),
+          ...(body.loan?.rateBasisPoints !== undefined ? { pastRates: [{ fromDate: body.asAt, rateBasisPoints: body.loan.rateBasisPoints }] } : {}),
         });
         if (body.group === 'loan' && paymentCategoryId) {
           // As CategoryRules: a loan's payment category starts Critical.
@@ -3089,6 +3095,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         if (body.loan) {
           // As AccountCreation.ApplyLoanTermsAsync: a loan's first terms need a date.
           if (!a.loan && !body.loan.nextDue) throw new ApiError(400, 'loan.nextDue is required.');
+          refuseRate(body.loan.rateBasisPoints);
         }
         if (body.name !== undefined) {
           a.name = body.name;
@@ -3115,7 +3122,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           const before = a.loan ? { ...a.loan } : null;
           // As ChangeRateAsync: a rate already in force on that day adds nothing.
           const rateFrom = body.rateFrom ?? FIXTURE_TODAY;
-          if (rateOn(a, rateFrom) !== body.loan.rateBasisPoints) setRate(a, rateFrom, body.loan.rateBasisPoints);
+          // As the server: terms sent without a rate leave the rates as they are.
+          if (body.loan.rateBasisPoints !== undefined && rateOn(a, rateFrom) !== body.loan.rateBasisPoints) setRate(a, rateFrom, body.loan.rateBasisPoints);
           a.loan = loanFrom(body.loan, before?.ownNextDue ?? null);
           if (a.paymentCategoryId && !before) priorities.set(a.paymentCategoryId, 'critical');
           syncRepayment(a, before, a.loan, body.loan.nextDue);
@@ -3128,7 +3136,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         const a = loanWithRates(id);
         if (!body.fromDate) throw new ApiError(400, 'fromDate is required.');
         if (body.fromDate < '1900-01-01' || body.fromDate > '2999-12-31') throw new ApiError(400, 'fromDate must be between 1900-01-01 and 2999-12-31.');
-        if (body.rateBasisPoints < 0 || body.rateBasisPoints > 10000) throw new ApiError(400, 'A loan rate must be between 0% and 100%.');
+        refuseRate(body.rateBasisPoints);
         setRate(a, body.fromDate, body.rateBasisPoints);
         return clone(ratesOf(a));
       }),

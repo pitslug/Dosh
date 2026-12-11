@@ -39,16 +39,18 @@ export function loanChanged(before: LoanFields, after: LoanFields): boolean {
  * The loan terms to send (SPEC 4.8): null when a loan with terms was not touched. The repayment need is the only holder
  * of a loan's schedule, so the next repayment is sent only when the owner edited it, or with a loan's first terms
  * (`hasTerms` false), which need one. Left out, the server keeps the need's schedule as it is.
+ * The rate likewise goes only when it changed or with first terms, so a rate somebody else has just set is never sent back.
  */
 export function loanTermsBody(initial: LoanFields, f: LoanFields, hasTerms: boolean): LoanTermsRequest | null | 'invalid' {
   if (hasTerms && !loanChanged(initial, f)) return null;
   const rate = parseRateBasisPoints(f.rate);
   const repay = parseAmountEntry(f.repay, 0);
-  if (rate === null || repay === null || repay <= 0) return 'invalid';
+  const sendsRate = !hasTerms || (f.rate !== initial.rate && (rate === null || rate !== parseRateBasisPoints(initial.rate)));
+  if ((sendsRate && rate === null) || repay === null || repay <= 0) return 'invalid';
   const sendsDate = !hasTerms || f.nextDue !== initial.nextDue;
   if (sendsDate && !f.nextDue) return 'invalid';
   return {
-    rateBasisPoints: rate, repaymentCents: repay, frequency: f.every, offsetAccountId: f.offset || null,
+    ...(sendsRate && rate !== null ? { rateBasisPoints: rate } : {}), repaymentCents: repay, frequency: f.every, offsetAccountId: f.offset || null,
     ...(sendsDate ? { nextDue: f.nextDue } : {}),
   };
 }

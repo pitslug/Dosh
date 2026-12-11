@@ -27,6 +27,8 @@ export interface FixtureBankFeedLinksSeed {
   emptyListReads?: number;
   /** What the bank gives for a loan (Fill in from bank); without it, every figure. */
   loanAtBank?: LoanAtBank;
+  /** The home loan starts linked, through Everyday's connection. */
+  loanLinked?: boolean;
 }
 
 // The server's words (BankFeedConnections.cs, BankLinking.cs, BankFeedConnectEndpoints.cs, BankFeedSyncEndpoint.cs).
@@ -149,6 +151,10 @@ export function fixtureBankFeedLinks(deps: BankFeedDeps) {
     { accountId: 'card', connectionId: 'bc-2', bankAccountId: 'ba-7781', name: 'Rewards Card', maskedNumber: '••7781', institution: 'Example Bank', state: 'working', linkedAt: deps.at(-5, 11, 2), startDate: seedStart,
       lastPullAt: deps.at(-1, 16, 2), currentCents: -64220, availableCents: 935780, limitCents: 1000000, unavailable: false },
   ] : [];
+  if (deps.seeded && s.loanLinked) {
+    links.push({ accountId: 'mortgage', connectionId: 'bc-1', bankAccountId: 'ba-4410', name: 'Bills Saver', maskedNumber: '••4410', institution: 'Example Bank', state: 'working', linkedAt: deps.at(-8, 9, 12),
+      startDate: seedStart, lastPullAt: deps.at(0, 8, 2), currentCents: null, availableCents: null, limitCents: null, unavailable: true });
+  }
   let readAt = deps.at(0, 9, 14);
   let emptyReadsLeft = s.emptyListReads ?? 0;
 

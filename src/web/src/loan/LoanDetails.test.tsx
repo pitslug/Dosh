@@ -45,6 +45,11 @@ async function page(id = 'mortgage') {
   );
   await waitFor(() => { if (!document.querySelector('.acct-head h1')) throw new Error('no account yet'); });
 }
+/** The item, failing the test when it is missing. */
+function must<T>(v: T | null | undefined): T {
+  if (v === undefined || v === null) throw new Error('missing');
+  return v;
+}
 const press = (el: HTMLElement) => { el.focus(); fireEvent.click(el); };
 const button = (name: string | RegExp) => screen.getByRole('button', { name });
 const details = () => screen.findByRole('dialog', { name: 'Home loan details' });
@@ -96,7 +101,7 @@ describe('Loan details', () => {
     save();
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(toast()).toBe('Home loan saved');
-    expect(sent).toEqual([{ loan: { rateBasisPoints: 550, repaymentCents: 330000, frequency: 'monthly', offsetAccountId: 'offset' } }]);
+    expect(sent).toEqual([{ loan: { repaymentCents: 330000, frequency: 'monthly', offsetAccountId: 'offset' } }]);
 
     press(button('Loan details'));
     expect(box('Repayment').value).toBe('3300.00');
@@ -141,7 +146,7 @@ describe('Loan details', () => {
     const real = createFixtureApi({ signedIn: true }).forBudget(B);
     start({}, {
       listAccounts: async () => (await real.listAccounts()).map((a) => (a.id === 'mortgage' ? { ...a, loan: null } : a)),
-      updateAccount: (_id, body) => { sent.push(body); return real.listAccounts().then((l) => l.find((a) => a.id === 'mortgage')!); },
+      updateAccount: (_id, body) => { sent.push(body); return real.listAccounts().then((l) => must(l.find((a) => a.id === 'mortgage'))); },
     });
     await open();
     expect(box('Interest rate').value).toBe('');
@@ -165,10 +170,38 @@ describe('Loan details', () => {
     expect(box('Repayment').value).toBe('1234.56');
     save();
     await waitFor(() => expect(sent).toHaveLength(1));
-    expect(sent[0]?.loan).toEqual({ rateBasisPoints: 550, repaymentCents: 123456, frequency: 'weekly', offsetAccountId: null });
+    expect(sent[0]?.loan).toEqual({ repaymentCents: 123456, frequency: 'weekly', offsetAccountId: null });
   });
 
-  it('sends the rate the history now gives for a rate box left alone, never the one it opened with', async () => {
+  it('never sends back the rate of a box left alone, even one somebody else has changed since', async () => {
+    await open();
+    await b.addLoanRate('mortgage', { fromDate: '2026-12-10', rateBasisPoints: 510 });
+    type('Repayment', '3300');
+    save();
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toEqual({ loan: { repaymentCents: 330000, frequency: 'monthly', offsetAccountId: 'offset' } });
+    expect((await b.listAccounts()).find((a) => a.id === 'mortgage')?.loan?.rateBasisPoints).toBe(510);
+  });
+
+  it('says so when the rate saved is not today\'s', async () => {
+    const saveRate = async (rate: string, from: string) => {
+      type('Interest rate', rate);
+      type('New rate applies from', from);
+      save();
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      return toast();
+    };
+    await open();
+    expect(await saveRate('5.24', '2026-12-10')).toBe('Home loan saved');
+    // Yet to start, behind a later one, and nothing written because it was in force by then.
+    for (const [rate, from] of [['5.00', '2027-01-01'], ['5.90', '2025-05-01'], ['6.25', '2024-06-01']] as const) {
+      press(button('Loan details'));
+      expect(await saveRate(rate, from)).toBe('Home loan saved. Today’s rate is still 5.24%: see Rate history.');
+    }
+    expect((await b.listLoanRates('mortgage')).map((r) => r.fromDate)).not.toContain('2024-06-01');
+  });
+
+  it('follows the history in a rate box left alone', async () => {
     const win = await openRates();
     fireEvent.change(within(win).getByLabelText('Add a rate'), { target: { value: '5.10' } });
     fireEvent.change(within(win).getByLabelText('From'), { target: { value: '2026-12-10' } });
@@ -178,7 +211,7 @@ describe('Loan details', () => {
     type('Repayment', '3300');
     save();
     await waitFor(() => expect(sent).toHaveLength(1));
-    expect(sent[0]).toEqual({ loan: { rateBasisPoints: 510, repaymentCents: 330000, frequency: 'monthly', offsetAccountId: 'offset' } });
+    expect(sent[0]).toEqual({ loan: { repaymentCents: 330000, frequency: 'monthly', offsetAccountId: 'offset' } });
   });
 
   it('does nothing with a held Enter', async () => {
@@ -260,10 +293,18 @@ describe('Rate history', () => {
     expect(document.activeElement).toBe(box('Add a rate'));
   });
 
+  it('does not call a rate that has not started the rate now', async () => {
+    const real = createFixtureApi({ signedIn: true }).forBudget(B);
+    start({}, { listLoanRates: async (id) => (await real.listLoanRates(id)).slice(-1).map((r) => ({ ...r, fromDate: '2027-01-01' })) });
+    await openRates();
+    expect((await screen.findByRole('img')).getAttribute('aria-label')).toBe('Interest rate 5.50% from 1 Jan 2027');
+    expect(document.querySelector('.ratechart')?.textContent).not.toContain('now');
+  });
+
   it('names the rate and its start where it is pointed at', async () => {
     await openRates();
     await screen.findByRole('img');
-    const hit = document.querySelector('.ratechart .hit')!;
+    const hit = must(document.querySelector('.ratechart .hit'));
     hit.getBoundingClientRect = () => ({ left: 0, width: 1000, top: 0, height: 100, right: 1000, bottom: 100, x: 0, y: 0, toJSON: () => '' });
     const tip = () => document.querySelector('.ratechart .tip')?.textContent;
     fireEvent.mouseMove(hit, { clientX: 5, clientY: 10 });
@@ -318,6 +359,43 @@ describe('Rate history', () => {
     expect(box('Add a rate').value).toBe('4.99');
   });
 
+  it('reads the list again after a refusal, the focus moving on only from a rate that has gone', async () => {
+    await openRates();
+    await screen.findByRole('img');
+    const gone = must((await b.listLoanRates('mortgage'))[1]);
+    await b.removeLoanRate('mortgage', gone.id);
+    press(button('Remove 6.00% from 1 Mar 2025'));
+    await waitFor(() => expect(toast()).toBe('There is no such rate on this loan.'));
+    await waitFor(() => expect(rows()).toHaveLength(3));
+    expect(document.activeElement).toBe(box('Add a rate'));
+    type('Add a rate', '101');
+    type('From', '2026-12-01');
+    press(button('Add'));
+    await waitFor(() => expect(toast()).toBe('A loan rate must be between 0% and 100%.'));
+    await settled();
+    expect(document.activeElement).toBe(button('Add'));
+  });
+
+  it('is never disabled while a change is on its way, only said to be, and sends it once', async () => {
+    const real = createFixtureApi({ signedIn: true }).forBudget(B);
+    let release = () => {};
+    const held = vi.fn(async (id: string, rateId: string) => { await new Promise<void>((r) => { release = r; }); return real.removeLoanRate(id, rateId); });
+    start({}, { listLoanRates: real.listLoanRates, removeLoanRate: held });
+    await openRates();
+    await screen.findByRole('img');
+    const remove = button('Remove 5.50% from 1 Oct 2026') as HTMLButtonElement;
+    try {
+      press(remove);
+      fireEvent.click(remove);
+      await waitFor(() => expect(remove.getAttribute('aria-disabled')).toBe('true'));
+      expect([remove.disabled, (button('Add') as HTMLButtonElement).disabled, button('Add').getAttribute('aria-disabled')]).toEqual([false, false, 'true']);
+      expect(document.activeElement).toBe(remove);
+      fireEvent.click(remove);
+    } finally { release(); }
+    await waitFor(() => expect(rows()).toHaveLength(3));
+    expect(held).toHaveBeenCalledTimes(1);
+  });
+
   it('says so when the rates cannot be read', async () => {
     start({}, { listLoanRates: () => Promise.reject(new ApiError(500, 'No rates today.')) });
     const win = await openRates();
@@ -333,9 +411,16 @@ describe('Fill in from bank', () => {
     await open();
     expect(screen.queryByRole('button', { name: FILL })).toBeNull();
     cleanup();
-    await link();
+    const linked = { loanLinked: true, everydayConnection: 'sharingStopped' } as const;
+    start({ bankFeedLinks: linked });
     await open();
     expect(button(FILL)).toBeTruthy();
+    cleanup();
+    start({ viewer: 'member', bankFeedLinks: linked });
+    await open();
+    // The feed is there: a member is told it has stopped.
+    expect(document.querySelector('.feedstop')?.textContent).toContain('An admin can fix this.');
+    expect(screen.queryByRole('button', { name: FILL })).toBeNull();
   });
 
   it('lists the bank\'s figures: Use puts one in its box, Same says it is there already, and nothing is saved', async () => {

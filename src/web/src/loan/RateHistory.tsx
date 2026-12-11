@@ -22,26 +22,39 @@ export function RateHistory({ account, onClose }: { account: Account; onClose: (
   const toast = useToast();
   const [rate, setRate] = useState('');
   const [from, setFrom] = useState('');
+  // Said on the buttons rather than disabling them, which would lose the focus; the ref also stops a second press at once.
   const [busy, setBusy] = useState(false);
+  const sending = useRef(false);
   const rateBox = useRef<HTMLInputElement>(null);
   // The box to add one, not the first Remove, which the window would choose.
   useEffect(() => { rateBox.current?.focus(); }, []);
 
-  async function write(send: (b: BudgetApi) => Promise<LoanRate[]>, done?: () => void) {
-    if (busy) return;
+  async function write(send: (b: BudgetApi) => Promise<LoanRate[]>, done?: () => void, removing?: string) {
+    if (sending.current) return;
+    sending.current = true;
     setBusy(true);
-    let list: LoanRate[];
+    const stale = [keys.loanRates(budgetId, id), keys.accounts(budgetId)];
+    let list: LoanRate[] | undefined;
     try {
       list = await send(api.forBudget(budgetId));
     } catch (e) {
-      return toast(errorText(e));
+      toast(errorText(e));
     } finally {
+      // Before the refresh, so a press made while it runs is never dropped.
+      sending.current = false;
       setBusy(false);
     }
-    done?.();
-    // The control pressed may have gone with its rate.
-    rateBox.current?.focus();
-    await refreshAfterWrite(qc, budgetId, [keys.loanRates(budgetId, id), keys.accounts(budgetId)], () => qc.setQueryData(keys.loanRates(budgetId, id), list));
+    if (list) {
+      done?.();
+      // The control pressed may have gone with its rate.
+      rateBox.current?.focus();
+      await refreshAfterWrite(qc, budgetId, stale, () => qc.setQueryData(keys.loanRates(budgetId, id), list));
+      return;
+    }
+    // Refused, perhaps because the list on screen is out of date.
+    await refreshAfterWrite(qc, budgetId, stale);
+    const now = qc.getQueryData<LoanRate[]>(keys.loanRates(budgetId, id));
+    if (removing && now && !now.some((r) => r.id === removing)) rateBox.current?.focus();
   }
 
   function add(e: FormEvent) {
@@ -65,8 +78,8 @@ export function RateHistory({ account, onClose }: { account: Account; onClose: (
                 <tr key={r.id}>
                   <td><b>{rateText(r.rateBasisPoints)}</b></td>
                   <td>{start}</td>
-                  <td><button type="button" className="linkbtn" disabled={busy} aria-label={`Remove ${rateText(r.rateBasisPoints)} ${start}`} onKeyDown={ignoreHeldEnter}
-                    onClick={() => void write((b) => b.removeLoanRate(id, r.id))}>Remove</button></td>
+                  <td><button type="button" className="linkbtn" aria-disabled={busy || undefined} aria-label={`Remove ${rateText(r.rateBasisPoints)} ${start}`} onKeyDown={ignoreHeldEnter}
+                    onClick={() => void write((b) => b.removeLoanRate(id, r.id), undefined, r.id)}>Remove</button></td>
                 </tr>
               );
             })}
@@ -83,7 +96,7 @@ export function RateHistory({ account, onClose }: { account: Account; onClose: (
           <label htmlFor="r-from">From</label>
           <input id="r-from" type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
         </div>
-        <button className="btn ghost" type="submit" disabled={busy}>Add</button>
+        <button className="btn ghost" type="submit" aria-disabled={busy || undefined}>Add</button>
       </form>
       <div className="btnrow"><button type="button" className="btn blue" onClick={onClose}>Done</button></div>
     </Dialog>
@@ -97,19 +110,24 @@ function RateChart({ rates }: { rates: LoanRate[] }) {
   const wrap = useRef<HTMLDivElement>(null);
   const [tip, setTip] = useState<{ rate: LoanRate; left: number; top: number } | null>(null);
   // Near the left edge the label for now runs on from its mark rather than up to it.
-  const runsOn = c.mark.x < L + 80;
+  const runsOn = !!c.mark && c.mark.x < L + 80;
+  const first = rateText(c.first.rateBasisPoints), start = shortDateYear(c.first.fromDate);
   return (
     <div className="ratechart" ref={wrap}>
       <svg viewBox={`0 0 ${W} ${H}`} role="img"
-        aria-label={`Interest rate from ${rateText(c.first.rateBasisPoints)} on ${shortDateYear(c.first.fromDate)} to ${rateText(c.now.rateBasisPoints)} now`}>
+        aria-label={c.now ? `Interest rate from ${first} on ${start} to ${rateText(c.now.rateBasisPoints)} now` : `Interest rate ${first} from ${start}`}>
         {c.grid.map((g) => (
           <g key={g.label}><line x1={L} x2={W - R} y1={g.y} y2={g.y} stroke="var(--line)" /><text x={L - 8} y={g.y + 4} textAnchor="end">{g.label}</text></g>
         ))}
         {c.years.map((year) => <text key={year.label} x={year.x} y={H - 4} textAnchor="middle">{year.label}</text>)}
         <path d={c.path} fill="none" stroke="var(--now)" strokeWidth={2} strokeLinejoin="round" />
-        <circle cx={c.mark.x} cy={c.mark.y} r={5} fill="var(--now)" stroke="var(--surface)" strokeWidth={2} />
-        <text className="val" x={c.start.x + 4} y={c.start.y - 8}>{rateText(c.first.rateBasisPoints)}</text>
-        <text className="val" x={c.mark.x + (runsOn ? -4 : 4)} y={c.mark.y + 20} textAnchor={runsOn ? 'start' : 'end'}>{rateText(c.now.rateBasisPoints)} now</text>
+        <text className="val" x={c.start.x + 4} y={c.start.y - 8}>{first}</text>
+        {c.mark && c.now && (
+          <>
+            <circle cx={c.mark.x} cy={c.mark.y} r={5} fill="var(--now)" stroke="var(--surface)" strokeWidth={2} />
+            <text className="val" x={c.mark.x + (runsOn ? -4 : 4)} y={c.mark.y + 20} textAnchor={runsOn ? 'start' : 'end'}>{rateText(c.now.rateBasisPoints)} now</text>
+          </>
+        )}
         <rect className="hit" x={L} y={T} width={W - L - R} height={H - T - B} fill="transparent" onMouseLeave={() => setTip(null)}
           onMouseMove={(e) => {
             const hit = e.currentTarget.getBoundingClientRect(), box = wrap.current?.getBoundingClientRect();

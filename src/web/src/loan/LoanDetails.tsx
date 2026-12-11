@@ -16,8 +16,7 @@ import { rateText } from './rates';
 
 /**
  * A loan's terms (docs/SPEC.md 4.25; mockups/loan-details.html), opened from its page and from Edit account. `account` is the
- * account on screen: a box left alone follows it, so a rate changed in the history is never sent back as it was, and only
- * what was typed is kept through a refresh.
+ * account on screen: a box left alone follows it, and only what was typed is kept through a refresh.
  */
 export function LoanDetails({ account, onClose }: { account: Account; onClose: () => void }) {
   const { budgetId, id, loan } = account;
@@ -56,7 +55,9 @@ export function LoanDetails({ account, onClose }: { account: Account; onClose: (
       const saved = await api.forBudget(budgetId).updateAccount(id, { loan: terms, ...(newRate ? { rateFrom: f.rateFrom } : {}) });
       await refreshAfterWrite(qc, budgetId, [keys.accounts(budgetId), keys.loanRates(budgetId, id), keys.categories(budgetId), keys.scheduled(budgetId),
         keys.budgetAll(budgetId), keys.registerAll(budgetId)]);
-      toast(`${saved.name} saved`);
+      // The new rate may start later, or another of the history's be in force instead.
+      const now = saved.loan?.rateBasisPoints ?? null;
+      toast(newRate && now !== null && now !== rate ? `${saved.name} saved. Today’s rate is still ${rateText(now)}: see Rate history.` : `${saved.name} saved`);
       if (mounted.current) onClose();
     } catch (err) {
       toast(errorText(err));
