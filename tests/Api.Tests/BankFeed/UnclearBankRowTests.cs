@@ -88,6 +88,25 @@ public class UnclearBankRowTests
         foreach (var t in own) Assert.Equal((TransactionState.Uncleared, true), (t.State, t.NeedsApproval));
     }
 
+    [Fact]
+    public async Task A_bank_row_marked_not_cleared_and_split_in_one_write_waits_with_its_new_lines()
+    {
+        await using var app = BankFeedApp.Start();
+        var api = new TestApi(app.Client());
+        var (account, row) = await ApprovedAsync(app, api);
+
+        await api.Ok(api.Patch($"/api/transactions/{row}", new
+        {
+            state = "uncleared",
+            categoryId = (Guid?)null,
+            splits = new object[] { new { categoryId = await api.Spending(), amountCents = -4000 }, new { categoryId = await api.Spending(), amountCents = -250 } },
+        }));
+
+        var own = (await MatchKit.AllOnAsync(app, account)).Where(t => t.Id == row || t.SplitParentId == row).ToList();
+        Assert.Equal(3, own.Count);
+        foreach (var t in own) Assert.Equal((TransactionState.Uncleared, true), (t.State, t.NeedsApproval));
+    }
+
     [Theory]
     [InlineData("state")]
     [InlineData("bulk")]

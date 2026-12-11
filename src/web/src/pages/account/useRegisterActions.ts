@@ -18,6 +18,9 @@ export const categoryBody = (value: string) => (value === UNALLOCATED_OPTION ? {
 export const matchingBody = (filter: BulkFilter, shown: { count: number; fingerprint: string }, categoryId: string) =>
   ({ filter, expectedCount: shown.count, fingerprint: shown.fingerprint, action: 'setCategory' as const, ...bulkTarget(categoryId) });
 
+/** What marking a row not cleared came to, from the answer: a bank row waits for approval again (SPEC 4.20). */
+const unclearedWords = (words: string, r: { needsApproval: boolean }) => (r.needsApproval ? `${words}, so it waits for approval again` : words);
+
 function bulkMessage(action: BulkAction, r: BulkResult, income = false): string {
   const verb = { clear: 'marked cleared', unclear: 'marked not cleared', setCategory: income ? 'marked as income' : 'given the category', delete: 'deleted' }[action];
   const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
@@ -110,12 +113,12 @@ export function useRegisterActions(
       const state = t.state === 'uncleared' ? 'cleared' : 'uncleared';
       const step = state === 'uncleared' ? UNDO_TEXT.markedNotCleared : t.needsApproval ? UNDO_TEXT.approved : UNDO_TEXT.markedCleared;
       void run(() => b.updateTransaction(t.id, { state }), (r) =>
-        withWords(state === 'cleared' ? (t.needsApproval ? 'Approved and cleared' : 'Marked cleared') : 'Marked not cleared', r.allocationsStayed ? MOVE_ALLOCATIONS_TEXT.stayedOne : ''),
+        withWords(state === 'cleared' ? (t.needsApproval ? 'Approved and cleared' : 'Marked cleared') : unclearedWords('Marked not cleared', r), r.allocationsStayed ? MOVE_ALLOCATIONS_TEXT.stayedOne : ''),
         undefined, stepNamed(() => step(about(t))));
     },
     /** Unlock and mark not cleared on a reconciled row (owner, 8 December 2026): the unlock and the change are one write and one step. */
     unlockAndUnclear(t: TransactionBase) {
-      return run(() => b.updateTransaction(t.id, { unlock: true, state: 'uncleared' }), () => 'Unlocked and marked not cleared', undefined,
+      return run(() => b.updateTransaction(t.id, { unlock: true, state: 'uncleared' }), (r) => unclearedWords('Unlocked and marked not cleared', r), undefined,
         stepNamed(() => UNDO_TEXT.markedNotCleared(about(t))));
     },
     approve(list: TransactionBase[]) {

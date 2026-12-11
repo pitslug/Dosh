@@ -32,7 +32,7 @@ Copied from `docs/BRIEF.md` section 12. If the two differ, the brief wins and th
 - A budget someone may not see answers exactly as one that does not exist. (Otherwise a member could learn which budgets exist.)
 - Deleting a budget needs an admin, a fresh sign-in and the budget's name typed. It is the only operation that removes reconciled rows without an unlock or accounts with history.
 - A row waiting for approval is always Uncleared: approving is clearing.
-- A person marking a bank feed row not cleared makes it wait for approval (owner, 11 December 2026; `docs/SPEC.md` 4.20): every hand write sets a row's state only through `TransactionWriter.SetState`, and undo and redo restore their stored images.
+- A person marking a bank feed row not cleared makes it wait for approval (owner, 11 December 2026; `docs/SPEC.md` 4.20): every hand write that marks a row not cleared does it through `TransactionWriter.SetState`, and undo and redo restore their stored images.
 - Fields only an importer may set (state, approval, a leg on a tracking account) are parameters of an internal method, never part of the ingest HTTP body.
 - An outside id used in a URL path must match a fixed shape and come from the provider's own listing. Amounts from outside are bounded before they are saved, because the engine's arithmetic is checked.
 - A writer that decides on an earlier read writes with the `Revision` it read; it never reloads a row and saves it.

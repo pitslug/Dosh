@@ -112,6 +112,8 @@ it('ticking a cleared bank row puts it back to To approve', async () => {
   await tick('To approve');
   await tick('Cleared');
   await waitFor(async () => expect(stateOf(await rowOf(/^Select Kingfisher Craft Supplies/)).words).toBe('To approve'));
+  // The toast says what happened, from the answer.
+  await waitFor(() => expect(document.querySelector('#toast')?.textContent).toBe('Marked not cleared, so it waits for approval again'));
   // Still a match, so its link icon is back.
   expect(within(await rowOf(/^Select Kingfisher Craft Supplies/)).getByRole('button', { name: 'Matched with a bank transaction' })).toBeTruthy();
 });
