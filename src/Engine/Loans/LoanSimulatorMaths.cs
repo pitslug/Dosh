@@ -61,9 +61,12 @@ public static partial class LoanSimulator
         _ => first.AddMonths(k),
     };
 
-    /// <summary>One period after a date.</summary>
-    internal static DateOnly OnePeriodAfter(DateOnly date, LoanSimulationFrequency frequency) =>
-        RepaymentDate(date, frequency, 1);
+    /// <summary>
+    /// The latest a first repayment may be (SPEC 4.27, "The inputs"): one period after the start, 7 or 14 days or a calendar
+    /// month keeping the day. The first repayment when none is given, and the one rule the API's start from a loan reads.
+    /// </summary>
+    public static DateOnly LatestFirstRepayment(DateOnly startDate, LoanSimulationFrequency frequency) =>
+        RepaymentDate(startDate, frequency, 1);
 
     internal static LoanSimulationRefusedException TooLarge() => new(TooLargeWords);
 

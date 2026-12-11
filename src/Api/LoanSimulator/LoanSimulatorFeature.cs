@@ -1,0 +1,40 @@
+using Budgeting.Api.Infrastructure;
+
+namespace Budgeting.Api.LoanSimulator;
+
+/// <summary>
+/// The loan simulator (docs/SPEC.md 4.27): a projection that reads the budget's loans and writes only saved scenarios; no
+/// budget figure reads either. No handler binds <c>budgetId</c>: the budget is the request's <c>CurrentBudget</c>.
+/// </summary>
+public sealed class LoanSimulatorFeature : IFeature
+{
+    public void AddServices(IServiceCollection services, IConfiguration configuration)
+    {
+        services.AddScoped<LoanSimulatorStart>();
+        services.AddScoped<LoanScenarioService>();
+    }
+
+    public void MapEndpoints(IEndpointRouteBuilder api)
+    {
+    }
+
+    public void MapBudgetEndpoints(RouteGroupBuilder budget)
+    {
+        // A run reads and writes nothing; it runs in the budget only so that it answers only to a member.
+        budget.MapGroup("/loan-simulator").AddEndpointFilter<ApiErrorFilter>()
+            .MapPost("/run", (SimulationInputsBody inputs) => inputs.Run());
+        budget.MapGroup("/accounts").AddEndpointFilter<ApiErrorFilter>()
+            .MapGet("/{id:guid}/loan-simulator/start", (Guid id, LoanSimulatorStart start) => start.FromLoanAsync(id));
+
+        var scenarios = budget.MapGroup("/loan-scenarios").AddEndpointFilter<ApiErrorFilter>();
+        scenarios.MapGet("", (LoanScenarioService service) => service.ListAsync());
+        scenarios.MapGet("/{id:guid}", (Guid id, LoanScenarioService service) => service.GetAsync(id));
+        scenarios.MapPost("", (CreateLoanScenarioInput input, LoanScenarioService service) => service.CreateAsync(input));
+        scenarios.MapPut("/{id:guid}", (Guid id, ReplaceLoanScenarioInput input, LoanScenarioService service) => service.ReplaceAsync(id, input));
+        scenarios.MapDelete("/{id:guid}", async (Guid id, LoanScenarioService service) =>
+        {
+            await service.DeleteAsync(id);
+            return Results.NoContent();
+        });
+    }
+}

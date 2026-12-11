@@ -22,9 +22,9 @@ public class IsolationSweepTests
     private sealed record Case(Shape Shape, string? Path = null, Func<World, Guid>? Target = null, object? Body = null, string? Why = null);
 
     private sealed record World(Guid Cash, Guid Tracking, Guid Valuation, Guid Group, Guid Category, Guid BillCategory, Guid Transaction, Guid Bill,
-        Guid Payee, Guid OtherName, Guid UndoStep, Guid Connection, Guid Rule)
+        Guid Payee, Guid OtherName, Guid UndoStep, Guid Connection, Guid Rule, Guid Loan, Guid Scenario)
     {
-        public IEnumerable<Guid> All => [Cash, Tracking, Valuation, Group, Category, BillCategory, Transaction, Bill, Payee, OtherName, UndoStep, Connection, Rule];
+        public IEnumerable<Guid> All => [Cash, Tracking, Valuation, Group, Category, BillCategory, Transaction, Bill, Payee, OtherName, UndoStep, Connection, Rule, Loan, Scenario];
     }
 
     private const string Month = "2026-11";
@@ -46,6 +46,14 @@ public class IsolationSweepTests
         ["PATCH /accounts/{id:guid}/bank-link"] = new(Shape.IdInPath, "/accounts/{id}/bank-link", w => w.Cash, new { startDate = "2026-10-01" }),
         ["DELETE /accounts/{id:guid}/bank-link"] = new(Shape.IdInPath, "/accounts/{id}/bank-link", w => w.Cash),
         ["GET /accounts/{id:guid}/bank-link/loan"] = new(Shape.IdInPath, "/accounts/{id}/bank-link/loan", w => w.Cash),
+        ["GET /accounts/{id:guid}/loan-simulator/start"] = new(Shape.IdInPath, "/accounts/{id}/loan-simulator/start", w => w.Loan),
+        ["POST /loan-simulator/run"] = new(Shape.Neither, Why: "Works out a projection from the body and reads no data."),
+        ["GET /loan-scenarios"] = new(Shape.List, "/loan-scenarios"),
+        ["POST /loan-scenarios"] = new(Shape.Neither, Why: "Creates in the current budget; accountId is checked in LoanScenarioTests (another budget's loan answers as an unknown one)."),
+        ["GET /loan-scenarios/{id:guid}"] = new(Shape.IdInPath, "/loan-scenarios/{id}", w => w.Scenario),
+        ["PUT /loan-scenarios/{id:guid}"] = new(Shape.IdInPath, "/loan-scenarios/{id}", w => w.Scenario,
+            new { name = "Renamed", revision = 0, inputs = new { balanceCents = 100000, rateBasisPoints = 500, frequency = "monthly", startDate = "2026-11-01", termMonths = 12 } }),
+        ["DELETE /loan-scenarios/{id:guid}"] = new(Shape.IdInPath, "/loan-scenarios/{id}", w => w.Scenario),
         ["GET /accounts/{id:guid}/loan-rates"] = new(Shape.IdInPath, "/accounts/{id}/loan-rates", w => w.Cash),
         ["POST /accounts/{id:guid}/loan-rates"] = new(Shape.IdInPath, "/accounts/{id}/loan-rates", w => w.Cash, new { fromDate = "2026-11-01", rateBasisPoints = 500 }),
         ["DELETE /accounts/{id:guid}/loan-rates/{rateId:guid}"] = new(Shape.IdInPath, "/accounts/{id}/loan-rates/00000000-0000-0000-0000-00000000abcf", w => w.Cash),
@@ -189,6 +197,8 @@ public class IsolationSweepTests
         Assert.Equal(("Alpha Store", world.OtherName), (payee.Str("name"), payee.GetProperty("otherNames")[0].Id()));
         var rules = payee.GetProperty("rules").EnumerateArray().ToList();
         Assert.Equal((world.Rule, "Alpha Rule"), (Assert.Single(rules).Id(), rules[0].Str("text")));
+        var scenario = await a.Get($"/api/loan-scenarios/{world.Scenario}");
+        Assert.Equal(("Alpha Scenario", 0, world.Loan.ToString()), (scenario.Str("name"), scenario.GetProperty("revision").GetInt32(), scenario.Str("accountId")));
     }
 
     private static string Key(string rawText)
@@ -240,6 +250,16 @@ public class IsolationSweepTests
             db.Add(connection);
             await db.SaveChangesAsync();
         }, a.BudgetId);
-        return new World(cash, tracking, valuation, group, category, billCategory, transaction, bill, payee, otherName, undoStep, connection.Id, rule);
+        // A loan and a scenario started from it (docs/SPEC.md 4.27).
+        var loan = await a.CreateAccount("Alpha Loan", group: "loan", openingCents: -1000000, loan: new
+        {
+            rateBasisPoints = 500, repaymentCents = 10000, frequency = "monthly", nextDue = "2026-12-01",
+        });
+        var scenario = (await a.Ok(a.Post("/api/loan-scenarios", new
+        {
+            name = "Alpha Scenario", accountId = loan,
+            inputs = new { balanceCents = 1000000, rateBasisPoints = 500, frequency = "monthly", startDate = "2026-11-01", termMonths = 120 },
+        }))).Id();
+        return new World(cash, tracking, valuation, group, category, billCategory, transaction, bill, payee, otherName, undoStep, connection.Id, rule, loan, scenario);
     }
 }

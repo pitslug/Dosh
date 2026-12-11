@@ -32,6 +32,8 @@ internal static partial class ImportStateText
                 && e.ClrType != typeof(Budgeting.Api.Categories.CategoryAlias)
                 // An import never reads or writes a payee rule (docs/SPEC.md 4.12, "Payee rules").
                 && e.ClrType != typeof(Budgeting.Api.Payees.PayeeRule)
+                // Nor a loan simulator scenario (docs/SPEC.md 4.27).
+                && e.ClrType != typeof(Budgeting.Api.LoanSimulator.LoanScenario)
                 && e.ClrType.Namespace != typeof(Budgeting.Api.BankFeed.BankConnection).Namespace)
             .ToList();
         var rows = new Dictionary<Type, List<object>>();
