@@ -59,6 +59,10 @@ const invalid = (words: string) => new ApiError(400, words, null, SIMULATION_INV
 /** The refusals SimulationInputsBody.ToEngine and the engine's check give first, in their order. */
 function refuse(i: SimulationInputs | null) {
   if (!i) throw invalid("Enter the loan's figures.");
+  // Every list is held to 50 entries whatever the switch says.
+  if ((i.lumpSums?.length ?? 0) > 50) throw invalid('Enter at most 50 lump sums.');
+  if ((i.rateChanges?.length ?? 0) > 50) throw invalid('Enter at most 50 rate changes.');
+  if ((i.redraws?.length ?? 0) > 50) throw invalid('Enter at most 50 redraws.');
   if (i.rateBasisPoints === null) throw invalid('Enter the interest rate.');
   if (i.frequency === null) throw invalid('How often must be weekly, fortnightly or monthly.');
   if (i.startDate === null) throw invalid('Enter the start date.');
@@ -134,7 +138,7 @@ export function fixtureLoanSimulator(d: Deps) {
       const started = history.filter((r) => r.fromDate <= d.today);
       const rate = started.at(-1)?.rateBasisPoints ?? null;
       if (rate === null) missing.push('rate');
-      const changes = history.filter((r) => r.fromDate > d.today).map((r) => ({ date: r.fromDate, rateBasisPoints: r.rateBasisPoints, fromLoan: true }));
+      const changes = history.filter((r) => r.fromDate > d.today).slice(0, 50).map((r) => ({ date: r.fromDate, rateBasisPoints: r.rateBasisPoints, fromLoan: true }));
       const loan = a.loan;
       const hasRepayment = !!loan && loan.repaymentCents > 0;
       if (!hasRepayment) missing.push('repayment');

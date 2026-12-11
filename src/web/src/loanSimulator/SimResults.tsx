@@ -229,15 +229,17 @@ function Notes({ advanced }: { advanced: boolean }) {
 export function SimResults({ shown, form, set, onAddRedraw }: {
   shown: Shown; form: SimForm; set: <K extends keyof SimForm>(k: K, v: SimForm[K]) => void; onAddRedraw: (date: string, cents: number) => void;
 }) {
-  const adv = !!shown.body.advanced;
+  // Only these two, never the rest of what the page stores with an answer (its key among them).
+  const one: Shown = { body: shown.body, result: shown.result };
+  const adv = !!one.body.advanced;
   return (
     <>
-      <div className="out"><Tiles {...shown} /></div>
-      <BalanceChart {...shown} />
-      {adv && <div className="out"><PropertyCard shown={shown} form={form} set={set} onAddRedraw={onAddRedraw} /></div>}
-      {adv && shown.result.recycling && <div className="out"><RecyclingCard {...shown} /></div>}
-      <div className="out"><Milestones {...shown} /></div>
-      <div className="out"><Years {...shown} /></div>
+      <div className="out"><Tiles {...one} /></div>
+      <BalanceChart {...one} />
+      {adv && <div className="out"><PropertyCard shown={one} form={form} set={set} onAddRedraw={onAddRedraw} /></div>}
+      {adv && one.result.recycling && <div className="out"><RecyclingCard {...one} /></div>}
+      <div className="out"><Milestones {...one} /></div>
+      <div className="out"><Years {...one} /></div>
       <Notes advanced={adv} />
     </>
   );
