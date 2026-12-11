@@ -14,6 +14,7 @@ import { AccountsPanel } from './AccountsPanel';
 import { PanelGrip } from './PanelGrip';
 import { accountsCapBudget, accountsCapPlain, panelStyle } from './panelWidth';
 import { usePanelWidth } from './usePanelWidth';
+import { useReadAhead } from './useReadAhead';
 import { BudgetMenu } from './BudgetMenu';
 import { BudgetWindows } from '../windows/BudgetWindows';
 
@@ -45,6 +46,7 @@ function OneBudget({ budgetId }: { budgetId: string }) {
   // The accounts panel's cap: on the budget page the table and the category panel keep their room; elsewhere a plain content minimum.
   const panel = usePanelWidth(undefined, onBudget ? accountsCapBudget : accountsCapPlain);
 
+  useReadAhead(budgetId);
   useEffect(() => { rememberBudget(budgetId); dropUnscopedViewKeys(); }, [budgetId]);
 
   const editAccount = useCallback((id: string) => { setFeedReturn(undefined); setDialog({ mode: 'edit', id }); }, []);

@@ -278,7 +278,7 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
                   focusField={reg.editField} startSplit={reg.editSplit} onDone={() => { reg.setEditing(null); reg.setCur(t.id); }}
                   onLocked={(words, send, onKeep) => reg.askUnlockSave(t.id, words, send, onKeep)} onLockedGone={() => reg.dropUnlockSave(t.id)} />
               ) : (
-                  <TransactionRow key={t.id} layout="all" inert={inert} t={t} current={cur === t.id} picked={picked.has(t.id)} accountName={accountName} accountGroup={accountGroup} categories={categories} nameOf={nameOf}
+                  <TransactionRow key={t.id} layout="all" inert={inert} t={reg.shown(t)} current={cur === t.id} picked={picked.has(t.id)} accountName={accountName} accountGroup={accountGroup} categories={categories} nameOf={nameOf}
                     onRow={() => reg.select(t.id)} onRowClick={(field) => reg.rowClick(t, field)} onPick={(shift) => reg.pick(t.id, shift)} onTick={() => reg.tick(t)}
                     onCategory={(value, label) => reg.pickCategory(t, value, label)} onEdit={() => reg.edit(t)} onMenu={(e) => reg.rowMenu(t, e)} onMatch={(e) => reg.matchMenu(t, e)} />
               ))}

@@ -3,8 +3,6 @@ import { Navigate, useParams, useSearchParams } from 'react-router-dom';
 import { useQueries } from '@tanstack/react-query';
 import { api } from '../../api';
 import type { Account } from '../../api/types';
-import { today } from '../../clock';
-import { rangeDates } from '../../dates';
 import { L } from '../../labels';
 import { registerUndoPage } from '../../register/undo';
 import { entryOptions } from '../../register/entry';
@@ -25,7 +23,8 @@ import { RowMenu } from './RowMenu';
 import { DeleteBar, MoveAllocationsBar, SelectionBar, UnlockBar } from './SelectionBar';
 import { TrackingAccount } from './TrackingAccount';
 import { useRegisterActions } from './useRegisterActions';
-import { useRegisterView } from './useRegisterView';
+import { useDrawnRows } from './useDrawnRows';
+import { registerQueryOf, useRegisterView } from './useRegisterView';
 import { useRegisterList } from './useRegisterList';
 
 const inBudget = (a: Account) => !a.isClosed && (a.group === 'cash' || a.group === 'credit');
@@ -77,8 +76,8 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
   const layoutKey = `${JSON.stringify(columns.widths)} ${view.showNote} ${view.showRun}`;
   const grip = (id: Parameters<typeof columns.set>[0]) => <ColumnGrip id={id} columns={columns} layoutKey={layoutKey} />;
   const [params] = useSearchParams();
-  const query = useMemo(() => ({ ...rangeDates(view.range, today(), { from: view.from, to: view.to }), includeReconciled: view.showRec }),
-    [view.range, view.from, view.to, view.showRec]);
+  const query = useMemo(() => registerQueryOf(view),
+    [view.range, view.from, view.to, view.showRec]); // eslint-disable-line react-hooks/exhaustive-deps
   const register = useRegister(budgetId, account.id, query);
   const { data: categoryGroups = [] } = useCategories(budgetId);
   const accountName = (id: string) => accounts.find((a) => a.id === id)?.name;
@@ -107,13 +106,17 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
   // The rows, ticks, menu, Delete, edit and add rows, undo and keys both registers share; R opens Reconcile here.
   // Rows borrowed from the last read while a new range loads cannot be acted on until the real rows land.
   const inert = rowsInert(register);
+  const drawAll = useRef(() => {});
   const list = useRegisterList({
     rows, inert, actions, undoPage: registerUndoPage(budgetId, account.id), scrollRef, searchRef,
-    // R as it always was: with Shift too, and while a row is open with the focus outside its boxes.
-    pageKey: (e) => { if (e.key.toLowerCase() !== 'r') return false; setRec((r) => r ?? 'ask'); return true; },
+    // End goes to the last row. R as it always was: with Shift too, and while a row is open with the focus outside its boxes.
+    pageKey: (e) => { if (e.key === 'End') { drawAll.current(); return true; } if (e.key.toLowerCase() !== 'r') return false; setRec((r) => r ?? 'ask'); return true; },
     onEscape: () => setSearch(''), onUndone: () => setRec(null),
   });
   const { adding, editing, cur, picked, menu, deleting, template } = list;
+  // Only the rows near the screen are drawn; `rows` stays whole for everything that acts on it (SPEC 4.26).
+  const drawn = useDrawnRows({ ids: rows.map((t) => t.id), view: JSON.stringify([query, search, onlyTodo]), cur, placed: list.placed, editing, scrollRef });
+  drawAll.current = drawn.drawAll;
 
   // A new search or filter starts a new selection.
   const clearPicks = list.clearPicks;
@@ -142,7 +145,7 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
             <SelectionBar picked={list.pickedRows} onClear={() => list.setPicked(new Set())} onDelete={list.askDelete} onSetCategory={list.setCategoryOf}
               actions={actions} categories={categories} inert={inert} hidden={!!list.unlockAsk || !!list.moveAsk} />
           </>}
-        <div className="scroll" ref={scrollRef} aria-busy={register.isFetching || undefined}>
+        <div className="scroll" ref={scrollRef} onScroll={drawn.onScroll} aria-busy={register.isFetching || undefined}>
           <table className={[!view.showRun && 'no-run', !view.showNote && 'no-note', inert && 'inert'].filter(Boolean).join(' ')} style={columnStyle(columns.widths, view.showRun) as CSSProperties}>
             <thead>
               <tr>
@@ -158,15 +161,16 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
                   template={template ?? undefined} focusField={template ? 'date' : null}
                   onDone={(created) => { list.setAdding(false); list.setTemplate(null); if (created) list.setCur(created.id); }} />
               )}
-              {rows.map((t) => editing === t.id ? (
+              {rows.slice(0, drawn.count).map((t) => editing === t.id ? (
                 <EntryRow key={t.id} accountId={account.id} accounts={accounts} groups={categoryGroups} options={options} actions={actions} transaction={t} showNote={view.showNote} inert={inert}
                   focusField={list.editField} startSplit={list.editSplit} onDone={() => { list.setEditing(null); list.setCur(t.id); }}
                   onLocked={(words, send, onKeep) => list.askUnlockSave(t.id, words, send, onKeep)} onLockedGone={() => list.dropUnlockSave(t.id)} />
               ) : (
-                  <TransactionRow key={t.id} inert={inert} t={t} current={cur === t.id} picked={picked.has(t.id)} accountName={accountName} accountGroup={accountGroup} categories={categories} nameOf={nameOf}
+                  <TransactionRow key={t.id} inert={inert} t={list.shown(t)} current={cur === t.id} picked={picked.has(t.id)} accountName={accountName} accountGroup={accountGroup} categories={categories} nameOf={nameOf}
                     onRow={() => list.select(t.id)} onRowClick={(field) => list.rowClick(t, field)} onPick={(shift) => list.pick(t.id, shift)} onTick={() => list.tick(t)}
                     onCategory={(value, label) => list.pickCategory(t, value, label)} onEdit={() => list.edit(t)} onMenu={(e) => list.rowMenu(t, e)} onMatch={(e) => list.matchMenu(t, e)} />
               ))}
+              {drawn.more && <tr className="more"><td colSpan={2}></td><td colSpan={8}><small>More appear as you scroll.</small></td></tr>}
             </tbody>
           </table>
           {register.isPending && <p className="pane pad" aria-busy="true">Loading transactions</p>}
