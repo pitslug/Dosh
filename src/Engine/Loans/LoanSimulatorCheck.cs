@@ -12,6 +12,9 @@ internal sealed class SimulationPlan
     public required int PeriodsPerYear { get; init; }
     public required DateOnly Start { get; init; }
     public required DateOnly First { get; init; }
+    /// <summary>Repayment k (0 the first) is <see cref="Anchor"/> plus k + <see cref="AnchorOffset"/> periods.</summary>
+    public required DateOnly Anchor { get; init; }
+    public required int AnchorOffset { get; init; }
     public required int Periods { get; init; }
     public required DateOnly End { get; init; }
     public required DateOnly Stop { get; init; }
@@ -49,8 +52,30 @@ public static partial class LoanSimulator
     public static string? Check(LoanSimulationInputs inputs)
     {
         ArgumentNullException.ThrowIfNull(inputs);
-        return Plan(inputs, out _);
+        return SafePlan(inputs, out _);
     }
+
+    /// <summary><see cref="Plan"/>, with anything it finds too large given as words rather than thrown.</summary>
+    internal static string? SafePlan(LoanSimulationInputs inputs, out SimulationPlan? plan)
+    {
+        plan = null;
+        try
+        {
+            return Plan(inputs, out plan);
+        }
+        catch (LoanSimulationRefusedException refused)
+        {
+            return refused.Words;
+        }
+        catch (OverflowException)
+        {
+            return TooLargeWords;
+        }
+    }
+
+    /// <summary>The kth repayment date of a plan (0 is the first).</summary>
+    internal static DateOnly RepaymentDate(SimulationPlan plan, int k) =>
+        RepaymentDate(plan.Anchor, plan.Frequency, k + plan.AnchorOffset);
 
     /// <summary>Checks the inputs and, when they may be run, gives the plan the sums use.</summary>
     internal static string? Plan(LoanSimulationInputs i, out SimulationPlan? plan)
@@ -80,16 +105,16 @@ public static partial class LoanSimulator
         words =
             (i.MinimumCents is { } m ? Positive(m, "The minimum repayment") : null)
             ?? NotBelowZero(i.OffsetCents, "The offset balance")
-            ?? (Math.Abs(i.OffsetMonthlyCents) > MaxCents
+            ?? (i.OffsetMonthlyCents < -MaxCents || i.OffsetMonthlyCents > MaxCents
                 ? $"The offset money each month must be between {MoneyWords(-MaxCents)} and {MoneyWords(MaxCents)}."
                 : null)
             ?? (i.RepaymentCents is { } r && (r <= 0 || r > MaxCents)
                 ? r <= 0 ? "Your repayment must be more than $0.00, or empty to pay the minimum." : TooMuch("Your repayment")
                 : null)
             ?? Entries(lumps.Count, "lump sums")
-            ?? lumps.Select(e => InBounds(e.Date, "A lump sum's date") ?? Positive(e.Cents, "A lump sum")).FirstOrDefault(w => w is not null)
+            ?? lumps.Select(e => e is null ? "Each lump sum needs a date and an amount." : InBounds(e.Date, "A lump sum's date") ?? Positive(e.Cents, "A lump sum")).FirstOrDefault(w => w is not null)
             ?? Entries(rates.Count, "rate changes")
-            ?? rates.Select(e => InBounds(e.Date, "A rate change's date") ?? Between(e.RateBasisPoints, 0, 10_000, "A rate change")).FirstOrDefault(w => w is not null)
+            ?? rates.Select(e => e is null ? "Each rate change needs a date and a rate." : InBounds(e.Date, "A rate change's date") ?? Between(e.RateBasisPoints, 0, 10_000, "A rate change")).FirstOrDefault(w => w is not null)
             ?? rates.Where(e => e.Date > i.StartDate).GroupBy(e => e.Date).Where(g => g.Count() > 1).Select(g => $"Two rate changes are on {DateWords(g.Key)}.").FirstOrDefault();
         if (words is not null) return words;
 
@@ -110,7 +135,7 @@ public static partial class LoanSimulator
                       ?? (Enum.IsDefined(b.To) ? null : "The bonus goes to the loan or the offset account.")
                     : null)
                 ?? Entries(redraws.Count, "redraws")
-                ?? redraws.Select(e => InBounds(e.Date, "A redraw's date") ?? Positive(e.Cents, "A redraw")).FirstOrDefault(w => w is not null)
+                ?? redraws.Select(e => e is null ? "Each redraw needs a date and an amount." : InBounds(e.Date, "A redraw's date") ?? Positive(e.Cents, "A redraw")).FirstOrDefault(w => w is not null)
                 ?? (i.Property is { } p
                     ? Positive(p.ValueCents, "The property value") ?? Between(p.GrowthBp, -2_000, 2_000, "The property growth")
                     : null);
@@ -170,7 +195,9 @@ public static partial class LoanSimulator
             periods = lo;
         }
 
-        var end = RepaymentDate(first, i.Frequency, periods - 1);
+        var anchor = i.FirstRepayment is null ? i.StartDate : first;
+        var anchorOffset = i.FirstRepayment is null ? 1 : 0;
+        var end = RepaymentDate(anchor, i.Frequency, periods - 1 + anchorOffset);
         if (end.AddMonths(120) > MaxDate) return $"The start date is too late: the projection would run past {DateWords(MaxDate)}.";
 
         var ignored = new List<(LoanSimulationIgnored Item, int Order)>();
@@ -186,6 +213,8 @@ public static partial class LoanSimulator
             PeriodsPerYear = ppy,
             Start = i.StartDate,
             First = first,
+            Anchor = anchor,
+            AnchorOffset = anchorOffset,
             Periods = periods,
             End = end,
             Stop = end.AddMonths(120),

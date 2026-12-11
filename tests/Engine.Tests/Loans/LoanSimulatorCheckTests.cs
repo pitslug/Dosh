@@ -35,6 +35,14 @@ public class LoanSimulatorCheckTests
         { "The offset balance cannot be below $0.00.", i => i with { OffsetCents = -1 } },
         { "The offset balance must be no more than $10,000,000,000.00.", i => i with { OffsetCents = LoanSimulator.MaxCents + 1 } },
         { "The offset money each month must be between −$10,000,000,000.00 and $10,000,000,000.00.", i => i with { OffsetMonthlyCents = -LoanSimulator.MaxCents - 1 } },
+        { "The offset money each month must be between −$10,000,000,000.00 and $10,000,000,000.00.", i => i with { OffsetMonthlyCents = long.MinValue } },
+        { "The offset money each month must be between −$10,000,000,000.00 and $10,000,000,000.00.", i => i with { OffsetMonthlyCents = long.MaxValue } },
+        { "Each lump sum needs a date and an amount.", i => i with { LumpSums = [null!] } },
+        { "Each rate change needs a date and a rate.", i => i with { RateChanges = [new(Sim.D(2027, 5, 1), 500, false), null!] } },
+        { "Each redraw needs a date and an amount.", i => i with { Advanced = true, Redraws = [null!] } },
+        { "The balance owing must be more than $0.00.", i => i with { BalanceCents = long.MinValue } },
+        { "The minimum repayment must be more than $0.00.", i => i with { TermMonths = null, MinimumCents = long.MinValue } },
+        { "Your repayment must be more than $0.00, or empty to pay the minimum.", i => i with { RepaymentCents = long.MinValue } },
         { "Your repayment must be more than $0.00, or empty to pay the minimum.", i => i with { RepaymentCents = 0 } },
         { "A lump sum must be more than $0.00.", i => i with { LumpSums = [new(Sim.D(2027, 5, 1), 0)] } },
         { "A lump sum must be no more than $10,000,000,000.00.", i => i with { LumpSums = [new(Sim.D(2027, 5, 1), LoanSimulator.MaxCents + 1)] } },
@@ -97,28 +105,33 @@ public class LoanSimulatorCheckTests
         Assert.NotNull(what);
     }
 
-    public static TheoryData<string, Func<LoanSimulationInputs, LoanSimulationInputs>> AdvancedFiguresInSimple => new()
+    private static LoanSimulationInputs Same(LoanSimulationInputs i) => i;
+
+    private static LoanSimulationInputs WithProperty(LoanSimulationInputs i) => i with { Property = new(30_000_000, 400) };
+
+    /// <summary>Each row: what the baseline holds already, and the one Advanced input added to it.</summary>
+    public static TheoryData<string, Func<LoanSimulationInputs, LoanSimulationInputs>, Func<LoanSimulationInputs, LoanSimulationInputs>> AdvancedFiguresInSimple => new()
     {
-        { "repayment growth", i => i with { RepaymentGrowthBp = 1000 } },
-        { "offset money growth", i => i with { OffsetGrowthBp = 1000 } },
-        { "bonus", i => i with { Bonus = new(500_000, Sim.D(2027, 6, 1), 500, LoanSimulationBonusTo.Loan) } },
-        { "redraws", i => i with { Redraws = [new(Sim.D(2028, 1, 10), 2_000_000)] } },
-        { "property", i => i with { Property = new(100_000_000, 400) } },
-        { "headroom", i => i with { Property = new(100_000_000, 400), Headroom = new(1_000_000, 8000, Sim.D(2030, 1, 1)) } },
-        { "recycling", i => i with { Property = new(30_000_000, 400), Recycling = Recycling() } },
+        { "repayment growth", Same, i => i with { RepaymentGrowthBp = 1000 } },
+        { "offset money growth", Same, i => i with { OffsetGrowthBp = 1000 } },
+        { "bonus", Same, i => i with { Bonus = new(500_000, Sim.D(2027, 6, 1), 500, LoanSimulationBonusTo.Loan) } },
+        { "redraws", Same, i => i with { Redraws = [new(Sim.D(2028, 1, 10), 2_000_000)] } },
+        { "property", Same, i => i with { Property = new(100_000_000, 400) } },
+        { "headroom", WithProperty, i => i with { Headroom = new(1_000_000, 7000, Sim.D(2030, 1, 1)) } },
+        { "recycling", WithProperty, i => i with { Recycling = Recycling() } },
     };
 
     [Theory]
     [MemberData(nameof(AdvancedFiguresInSimple))]
-    public void Each_Advanced_input_is_left_out_of_every_figure_while_Simple_is_on(string what, Func<LoanSimulationInputs, LoanSimulationInputs> change)
+    public void Each_Advanced_input_is_left_out_of_every_figure_while_Simple_is_on(
+        string what, Func<LoanSimulationInputs, LoanSimulationInputs> holds, Func<LoanSimulationInputs, LoanSimulationInputs> change)
     {
-        var baseline = Valid with { OffsetCents = 500_000, OffsetMonthlyCents = 20_000, RepaymentCents = 150_000 };
+        var baseline = holds(Valid with { OffsetCents = 500_000, OffsetMonthlyCents = 20_000, RepaymentCents = 150_000 });
 
         var simple = LoanSimulator.Run(change(baseline));
-        var advanced = LoanSimulator.Run(change(baseline) with { Advanced = true });
 
         Assert.Equal(Json(LoanSimulator.Run(baseline)), Json(simple));
-        Assert.NotEqual(Json(simple), Json(advanced));
+        Assert.NotEqual(Json(LoanSimulator.Run(baseline with { Advanced = true })), Json(LoanSimulator.Run(change(baseline) with { Advanced = true })));
         Assert.Null(simple.Property);
         Assert.Null(simple.Headroom);
         Assert.Null(simple.Recycling);
@@ -145,6 +158,14 @@ public class LoanSimulatorCheckTests
             new[] { new LoanSimulationIgnored("redraw", Sim.D(2026, 6, 1)), new LoanSimulationIgnored("rateChange", Sim.D(2026, 12, 1)), new LoanSimulationIgnored("lumpSum", Sim.Start) },
             b.Ignored);
         Assert.Equal(Json(a with { Ignored = [] }), Json(b with { Ignored = [] }));
+    }
+
+    [Fact]
+    public void Null_lists_read_as_empty_and_a_null_redraw_is_not_read_in_Simple()
+    {
+        Assert.Null(LoanSimulator.Check(Valid with { LumpSums = null!, RateChanges = null!, Redraws = null! }));
+        Assert.Null(LoanSimulator.Check(Valid with { Redraws = [null!] }));
+        Assert.Null(LoanSimulator.Check(Valid with { Advanced = true, LumpSums = null!, RateChanges = null!, Redraws = null! }));
     }
 
     [Fact]

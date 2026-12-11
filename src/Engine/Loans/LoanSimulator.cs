@@ -24,7 +24,7 @@ public static partial class LoanSimulator
     public static LoanSimulationResult Run(LoanSimulationInputs inputs)
     {
         ArgumentNullException.ThrowIfNull(inputs);
-        if (Plan(inputs, out var plan) is { } words) throw new LoanSimulationRefusedException(words);
+        if (SafePlan(inputs, out var plan) is { } words) throw new LoanSimulationRefusedException(words);
         try
         {
             return Answer(plan!);

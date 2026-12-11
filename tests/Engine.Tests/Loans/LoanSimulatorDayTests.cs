@@ -52,6 +52,62 @@ public class LoanSimulatorDayTests
     }
 
     [Fact]
+    public void Every_event_on_one_day_happens_in_the_spec_order_before_that_days_interest_and_repayment()
+    {
+        // 1 January 2028 is an anniversary, a repayment date, an offset money date and the first recycling step. On it:
+        // the rate goes from 0% to 36.50% (a thousandth a day), offset money grows to 11,000 and is added, a lump sum of
+        // 100,000 and a bonus of 50,000 come off, a redraw of 30,000 goes on, the minimum is re-issued, and the step
+        // recycles the year's paydown above the minimum (only the lump sum and the bonus).
+        var day = Sim.D(2028, 1, 1);
+        var inputs = Sim.Monthly(12_000_000, 0, 120) with
+        {
+            OffsetMonthlyCents = 10_000,
+            LumpSums = [new(day, 100_000)],
+            RateChanges = [new(day, ThousandthADay, false)],
+            Advanced = true,
+            OffsetGrowthBp = 1000,
+            Bonus = new(50_000, day, 0, LoanSimulationBonusTo.Loan),
+            Redraws = [new(day, 30_000)],
+            Property = new(100_000_000, 0),
+            Recycling = new(true, 10_000, 0, 8000, 0, 0, 0, 0),
+        };
+
+        var s = LoanSimulator.Run(inputs).Series.Strategy;
+        var point = Sim.At(s, day);
+
+        // Eleven minimum payments of 100,000 leave 10,900,000; the lump sum, the bonus and the redraw make it 10,780,000.
+        const long balance = 10_780_000;
+        // The minimum re-issued at the new rate on that balance, over 109 dates (1 January 2028 is the twelfth of 120).
+        var minimum = LoanSimulator.Annuity(balance, ThousandthADay, 12, 109);
+        // The day's interest on the balance less the offset (110,000 + 11,000) at the new rate.
+        const long interest = (balance - 121_000) / 1000;
+        Assert.Equal(interest, point.InterestToDateCents);
+        Assert.Equal(100_000 + 50_000 + minimum, Sim.PaidOn(s, day));
+        Assert.Equal(balance + interest - minimum, point.BalanceCents);
+        Assert.Equal(121_000, point.OffsetCents);
+        Assert.Equal(150_000, point.SplitCents);
+    }
+
+    [Fact]
+    public void Two_lump_sums_or_two_redraws_on_one_day_each_count()
+    {
+        var day = Sim.D(2027, 4, 10);
+        var one = Sim.Monthly(12_000_000, 600) with { Advanced = true, LumpSums = [new(day, 300_000)], Redraws = [new(Sim.D(2027, 6, 10), 500_000)] };
+        var two = one with
+        {
+            LumpSums = [new(day, 100_000), new(day, 200_000)],
+            Redraws = [new(Sim.D(2027, 6, 10), 200_000), new(Sim.D(2027, 6, 10), 300_000)],
+        };
+
+        var a = LoanSimulator.Run(one);
+        var b = LoanSimulator.Run(two);
+
+        Assert.Equal(a.Series.Strategy, b.Series.Strategy);
+        Assert.Equal(a.Tiles, b.Tiles);
+        Assert.Equal(300_000, Sim.PaidOn(b.Series.Strategy, Sim.D(2027, 5, 1)) - Sim.PaidOn(b.Series.Minimum, Sim.D(2027, 5, 1)));
+    }
+
+    [Fact]
     public void An_offset_equal_to_the_balance_charges_no_interest()
     {
         var inputs = Sim.Monthly(1_000_000, 600, 12) with { OffsetCents = 1_000_000 };

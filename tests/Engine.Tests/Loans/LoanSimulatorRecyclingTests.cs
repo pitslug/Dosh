@@ -141,6 +141,35 @@ public class LoanSimulatorRecyclingTests
     }
 
     [Fact]
+    public void The_sell_down_date_and_the_net_position_against_no_recycling_are_worked_from_the_points()
+    {
+        // The first step (1 January 2028) buys 550,000 that grows 20% a year in a straight line. On 1 February 2028
+        // (31 days) its gain is 9,342, capital gains tax at half of 50% is 2,336, so after tax it is 557,006: at least the
+        // split (550,000) plus the home loan (10,050,000) less the offset (10,045,000). A lump sum clears the loan on
+        // 15 February, so both projections are paid off on 1 March 2028, and neither is ever effectively paid off.
+        var inputs = Paying(new(true, 10_000, 0, 8000, 0, 0, 2000, 5000)) with
+        {
+            OffsetCents = 10_045_000,
+            LumpSums = [new(Sim.D(2028, 2, 15), 10_050_000)],
+        };
+
+        var result = LoanSimulator.Run(inputs);
+
+        var r = Assert.IsType<LoanSimulationRecyclingResult>(result.Recycling);
+        Assert.Equal(
+            new LoanSimulationSellDown(
+                Sim.D(2028, 2, 1), new LoanSimulationDuration(1, 1), 559_342, 2_336, 550_000, 5_000,
+                Sim.D(2028, 3, 1), new LoanSimulationSellDownChange(0, 1, true)),
+            r.SellDown);
+        Assert.Equal(Sim.D(2028, 3, 1), result.Tiles.PaidOff);
+        Assert.Equal(Sim.D(2028, 3, 1), r.PaidOffWithout);
+        // At payoff the portfolio has grown 60 days: 550,000 x 20% x 60 / 365 = 18,082 more than the split. Property and
+        // offset are the same with and without recycling, and both home loans are cleared.
+        Assert.Equal(568_082, r.PortfolioCents);
+        Assert.Equal(18_082, r.NetPositionVsWithoutCents);
+    }
+
+    [Fact]
     public void The_finder_says_available_now_when_the_headroom_at_the_start_reaches_the_amount()
     {
         var inputs = Paying(null, 20_000_000) with { Headroom = new(3_000_000, null, null) };

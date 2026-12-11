@@ -249,11 +249,13 @@ internal sealed class Projection
                     net = income - splitInterest;
                 }
 
-                // A minimum of nothing (re-issued on a cleared balance) leaves what is still owing to be paid.
-                var want = _minimum == 0 ? _balance : _target is { } t ? Math.Max(t, _minimum) : _minimum;
+                // On the end date what is due is whatever is then owing, as a lender adjusts the final instalment; a
+                // minimum of nothing (re-issued on a cleared balance) leaves what is still owing to be paid too.
+                var due = day == p.End || _minimum == 0 ? Math.Max(_minimum, _balance) : _minimum;
+                var want = _target is { } t ? Math.Max(t, due) : due;
                 if (net < 0)
                 {
-                    var reduced = Math.Max(want + net, _minimum);
+                    var reduced = Math.Max(want + net, due);
                     OutOfPocket = Guard(OutOfPocket - net - (want - reduced));
                     want = reduced;
                 }
@@ -261,7 +263,7 @@ internal sealed class Projection
                 _balance -= pay;
                 TotalPaid = Guard(TotalPaid + pay);
                 fyRepaid += pay;
-                if (pay > _minimum) Above(pay - _minimum);
+                if (pay > due) Above(pay - due);
                 if (net > 0)
                 {
                     var onto = Math.Min(net, _balance);
@@ -273,7 +275,7 @@ internal sealed class Projection
                 Points.Add(Point(day, true));
                 if (_balance == 0) PaidOff = day;
                 k++;
-                nextRepayment = LoanSimulator.RepaymentDate(p.First, p.Frequency, k);
+                nextRepayment = LoanSimulator.RepaymentDate(p, k);
             }
 
             if (day.Month == 6 && day.Day == 30)

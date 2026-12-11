@@ -128,6 +128,37 @@ public class LoanSimulatorTermTests
     }
 
     [Fact]
+    public void On_the_end_date_minimum_only_pays_whatever_is_then_owing()
+    {
+        var result = LoanSimulator.Run(Sim.Monthly(50_000_000, 600, 360));
+
+        Assert.Equal(Sim.D(2057, 1, 1), result.Term.EndDate);
+        Assert.Equal(Sim.D(2057, 1, 1), result.Tiles.MinimumPaidOff);
+        Assert.Equal(0, result.Series.Minimum[^1].BalanceCents);
+    }
+
+    [Fact]
+    public void A_projection_that_clears_before_the_end_date_still_clears_then()
+    {
+        var result = LoanSimulator.Run(Sim.Monthly(50_000_000, 600, 360) with { Frequency = LoanSimulationFrequency.Fortnightly });
+
+        Assert.True(result.Tiles.MinimumPaidOff < result.Term.EndDate);
+    }
+
+    [Theory]
+    [InlineData(31, new[] { 28, 31, 30, 31 })]
+    [InlineData(29, new[] { 28, 29, 29, 29 })]
+    [InlineData(30, new[] { 28, 30, 30, 30 })]
+    public void With_no_first_repayment_a_monthly_start_late_in_the_month_keeps_its_day(int startDay, int[] days)
+    {
+        var inputs = Sim.Monthly(1_000_000, 600, 12) with { StartDate = Sim.D(2027, 1, startDay) };
+
+        var dates = LoanSimulator.Run(inputs).Series.Minimum.Skip(1).Take(4).Select(p => p.Date).ToArray();
+
+        Assert.Equal(days.Select((d, k) => Sim.D(2027, 2 + k, d)).ToArray(), dates);
+    }
+
+    [Fact]
     public void No_first_repayment_means_one_period_after_the_start()
     {
         var weekly = LoanSimulator.Run(Sim.Monthly(1_000_000, 600, 12) with { Frequency = LoanSimulationFrequency.Weekly });
