@@ -224,6 +224,7 @@ body.plan .runway tr.payrow td { background: var(--plan-bg); color: var(--plan);
 .acct-head { display: grid; gap: 12px; }
 .titlerow { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
 .titlerow h1 { font-size: 28px; }
+.titlerow h1:focus { outline: none; }
 .toolrow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .toolrow .right { margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .toolrow .btn { padding: 6px 12px; }
@@ -548,6 +549,9 @@ tr.row.off td.name b { color: var(--muted); }
 .failbox { background: var(--over-bg); color: #7d2516; }
 .warnbox { background: var(--short-bg); color: #6b4406; }
 .okbox p, .failbox p, .warnbox p, .warnbox ul { margin: 0; }
+/* the account page's strip while the account's bank feed has stopped: the words, and an admin's button beside them */
+.failbox.feedstop { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; }
+.feedstop .btn { padding: 4px 11px; background: #fff; }
 .warnbox ul { padding-left: 20px; }
 .linkout { display: grid; gap: 8px; padding: 12px; border-radius: 8px; background: var(--now-bg); }
 .linkout input { font: 500 14px ui-monospace, Consolas, monospace; }

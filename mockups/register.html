@@ -602,6 +602,7 @@ function render() {
           <div class="fact"><span>Cleared</span><b>${fmt(cleared)}</b></div><i>+</i>
           <div class="fact"><span>Not cleared</span><b>${fmt(balance - cleared)}</b></div><i>=</i>
           <div class="fact"><span>Balance</span><b>${fmt(balance)}</b></div></div>
+        ${feedBannerHtml('everyday')}
         <div class="toolrow"><button class="btn ic" data-go="add">${ICON.add}Add transaction</button>
           <button class="btn ghost ic" data-go="undo" ${undoStack.length && !entry ? '' : 'disabled'} title="${stepTitle('Undo', undoStack, 'Ctrl+Z')}">${ICON.undo}Undo</button>
           <button class="btn ghost ic" data-go="redo" ${redoStack.length && !entry ? '' : 'disabled'} title="${stepTitle('Redo', redoStack, 'Ctrl+Y')}">${ICON.redo}Redo</button>

@@ -6,6 +6,7 @@ import { today } from '../../clock';
 import { AddIcon, FilterIcon, ImportIcon } from '../../ui/icons';
 import { UndoButtons } from '../../ui/UndoButtons';
 import type { UndoControls } from '../../shell/useUndoControls';
+import { FeedBanner } from './FeedBanner';
 import { FilterPanel } from './FilterPanel';
 import { lastReconciledText } from './lastReconciled';
 import { isFiltered, viewLabel, type RegisterView } from './useRegisterView';
@@ -24,7 +25,8 @@ export function AccountHeader({ account, view, onView, query, onQuery, searchRef
   return (
     <header className="acct-head">
       <div className="titlerow">
-        <div><h1>{account.name}</h1><small>{ACCOUNT_KIND_TEXT[account.group]}. {lastReconciledText(account.lastReconciledAt, today())}</small></div>
+        {/* Focusable by the app, not by Tab: where the focus goes when the control that held it goes away (`FeedBanner`). */}
+        <div><h1 tabIndex={-1}>{account.name}</h1><small>{ACCOUNT_KIND_TEXT[account.group]}. {lastReconciledText(account.lastReconciledAt, today())}</small></div>
         <button type="button" className="btn blue" onClick={onReconcile}>{L.reconcile}</button>
       </div>
       <div className="sum" role="group" aria-label="Cleared plus not cleared equals balance">
@@ -32,6 +34,7 @@ export function AccountHeader({ account, view, onView, query, onQuery, searchRef
         <div className="fact"><span>{L.notCleared}</span><b>{formatMoney(balance - cleared)}</b></div><i aria-hidden="true">=</i>
         <div className="fact"><span>{L.balance}</span><b>{formatMoney(balance)}</b></div>
       </div>
+      <FeedBanner account={account} />
       <div className="toolrow">
         <button type="button" className="btn ic" onClick={onAdd}><AddIcon />Add transaction</button>
         <UndoButtons controls={undo} />

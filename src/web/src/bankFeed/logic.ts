@@ -24,6 +24,8 @@ export const UNSAFE_ADDRESS = 'The address to connect the bank was not secure, s
 /** The side panel's descriptions of a stopped feed: an admin's, and a member's. */
 export const FEED_STOPPED_TEXT = 'Bank feed stopped';
 export const FEED_STOPPED_MEMBER_TEXT = 'Bank feed stopped. An admin can fix this.';
+/** An account page's strip, for a member. */
+export const FEED_STOPPED_PAGE_MEMBER_TEXT = 'This account’s bank feed has stopped. An admin can fix this.';
 export const GROUP_FEED_TEXT = 'Holds an account whose bank feed stopped';
 
 

@@ -305,6 +305,16 @@ const GROUP_ATT = 'Holds transactions to approve or categorise';
 const attDot = (label, stop) => `<span class="att${stop ? ' stop' : ''}" aria-hidden="true" title="${label}"></span>`;
 const attNote = (id, label) => `<span id="${id}" class="sr-only">${label}</span>`;
 const feedText = () => mockViewer() === 'admin' ? FEED_STOPPED_TEXT : `${FEED_STOPPED_TEXT}. ${FEED_PAUSED}`;
+/* The strip at the top of an account's page while its bank feed has stopped (owner, 9 December 2026): an administrator gets
+   the server's words and a button to the account's dialog, a member that an admin can fix it. It cannot be dismissed, and
+   a closed account has none (its dialog has no Bank feed box). */
+function feedBannerHtml(id) {
+  const a = ACCOUNTS.find(x => x.id === id);
+  if (!feedStopped(a) || a.closed) return '';
+  return `<div class="failbox feedstop" role="status">` + (mockViewer() === 'admin'
+    ? `<span><b>${FEED_STOPPED_TEXT}.</b> ${esc(FEED_WORDS[a.feed])}</span><button type="button" class="btn ghost" data-feed-fix="${id}">Fix bank feed…</button>`
+    : `<span>This account’s bank feed has stopped. ${FEED_PAUSED}</span>`) + `</div>`;
+}
 function accountsHtml(activeId) {
   const groups = ACCT_GROUPS.map(([g, label]) => {
     const list = ACCOUNTS.filter(a => g === 'closed' ? a.closed : !a.closed && a.group === g);
@@ -520,6 +530,7 @@ document.addEventListener('keydown', e => {
   }
 }, true);
 document.addEventListener('click', e => { const b = e.target.closest('[data-acct-row] > .pen'); if (b) editAcctFromRow(b.parentElement); });
+document.addEventListener('click', e => { const b = e.target.closest('[data-feed-fix]'); if (b) openAcctForm(b.dataset.feedFix); });
 let press = null;   /* a long press on an account row: 500 ms still, one finger, then the dialog; the lifting finger opens nothing */
 document.addEventListener('touchstart', e => {
   clearTimeout(press && press.timer); press = null;

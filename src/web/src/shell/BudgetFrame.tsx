@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Outlet, useLocation, useMatch, useNavigate, useParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { ALL_ACCOUNTS_SEGMENT, dropUnscopedViewKeys, rememberBudget } from '../budgets/paths';
@@ -9,6 +9,7 @@ import { useToast } from '../ui/Toast';
 import type { FeedReturn } from './BankFeedBox';
 import { PHONE_QUERY, useMediaQuery } from '../ui/useMediaQuery';
 import { AccountDialog, type DialogTarget } from './AccountDialog';
+import { EditAccount } from './editAccount';
 import { AccountsPanel } from './AccountsPanel';
 import { PanelGrip } from './PanelGrip';
 import { accountsCapBudget, accountsCapPlain, panelStyle } from './panelWidth';
@@ -46,6 +47,15 @@ function OneBudget({ budgetId }: { budgetId: string }) {
 
   useEffect(() => { rememberBudget(budgetId); dropUnscopedViewKeys(); }, [budgetId]);
 
+  const editAccount = useCallback((id: string) => { setFeedReturn(undefined); setDialog({ mode: 'edit', id }); }, []);
+  // The dialog gives the focus back to what opened it, unless that has gone meanwhile (an account page's feed strip, once
+  // the feed works again): then the account's name on the page takes it.
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (wasOpen.current && !dialog && document.activeElement === document.body) document.querySelector<HTMLElement>('.acct-head h1')?.focus();
+    wasOpen.current = !!dialog;
+  }, [dialog]);
+
   return (
     <BudgetScope.Provider value={budgetId}>
       {/* The Categories, Income and Payees windows open over any page of the budget (owner, 2 December 2026). */}
@@ -54,12 +64,12 @@ function OneBudget({ budgetId }: { budgetId: string }) {
         <aside className="pane accounts" id="accounts-panel" aria-label="Accounts">
           <AccountsPanel activeId={onAll ? undefined : accountMatch?.params.accountId} allActive={onAll} top={menuInPage ? null : <BudgetMenu />}
             onAdd={shown ? () => { setFeedReturn(undefined); setDialog({ mode: 'add', budgetId: shown.id }); } : null}
-            onEdit={(id) => { setFeedReturn(undefined); setDialog({ mode: 'edit', id }); }} />
+            onEdit={editAccount} />
           <PanelGrip panel={panel} controls="accounts-panel" />
         </aside>
         {/* Exactly one budget menu on every page of the budget, whatever state the page is in. */}
         {menuInPage && <div className="budgetbar"><BudgetMenu /></div>}
-        <Outlet />
+        <EditAccount.Provider value={editAccount}><Outlet /></EditAccount.Provider>
       </main>
       {dialog && <AccountDialog key={JSON.stringify(dialog)} target={dialog} feedReturn={feedReturn}
         onClose={() => { setDialog(null); setFeedReturn(undefined); }} />}
