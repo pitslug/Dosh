@@ -87,6 +87,42 @@ describe('reading the accounts ahead', () => {
     expect(reads).toHaveLength(ids.length);
   });
 
+  it('does not read again what it read in the last five minutes, though a write has been made since', async () => {
+    open();
+    await ready();
+    const ids = await openAccounts();
+    await beIdleUntil(() => reads.length === ids.length);
+    await waitFor(() => expect(qc.isFetching()).toBe(0));
+    const again = async () => {
+      await act(() => qc.invalidateQueries({ queryKey: ['b', FIXTURE_BUDGET_ID, 'register'] }));
+      fireEvent.click(screen.getByRole('link', { name: 'Settings' }));
+      await waitFor(() => expect(document.querySelector('#accounts-panel')).toBeNull());
+      fireEvent.click(screen.getByRole('link', { name: 'Budget' }));
+      await ready();
+    };
+    await again();
+    await beIdleAWhile();
+    expect(reads).toHaveLength(ids.length);
+    // One read longer ago is read again.
+    const old = ['b', FIXTURE_BUDGET_ID, 'register', ids[0], { includeReconciled: true }];
+    expect(qc.getQueryData(old)).toBeTruthy();
+    qc.setQueryData(old, (d) => d, { updatedAt: Date.now() - 6 * 60_000 });
+    await again();
+    await beIdleUntil(() => reads.length === ids.length + 1);
+    await beIdleAWhile();
+    expect(reads.slice(ids.length).map((r) => r.id)).toEqual([ids[0]]);
+  });
+
+  it('a filter chosen on the page is not kept so long', async () => {
+    open(`/b/${FIXTURE_BUDGET_ID}/accounts/everyday`);
+    await ready();
+    fireEvent.click(await screen.findByRole('button', { name: /^Filter/ }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Show reconciled transactions' }));
+    await waitFor(() => expect(reads.map((r) => r.q.includeReconciled)).toEqual([true, false]));
+    const kept = qc.getQueryCache().findAll({ queryKey: ['b', FIXTURE_BUDGET_ID, 'register', 'everyday'] }).map((q) => q.gcTime);
+    expect(kept).toEqual([30 * 60_000, 5 * 60_000]);
+  });
+
   it('keeps a register for half an hour', async () => {
     open();
     await ready();

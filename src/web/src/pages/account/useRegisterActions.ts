@@ -1,5 +1,5 @@
 import { useReducer, useRef } from 'react';
-import { api, errorText } from '../../api';
+import { api, ApiError, errorText } from '../../api';
 import type { Account, AllocationMoves, Id, PaymentLearned, RuleMade } from '../../api/types';
 import type { BulkAction, BulkFilter, BulkResult, BulkTarget, TransactionBase, TransactionState } from '../../api/types';
 import { MOVE_ALLOCATIONS_TEXT, PAYEE_RULE_TEXT, PAYMENT_LEARNED, UNDO_TEXT } from '../../labels';
@@ -130,8 +130,8 @@ export function useRegisterActions(
   /**
    * Runs the write `work` that ticks `list` to `state`, showing it at once. It is sent once any tick on its way on those rows has
    * been answered, so the last press always wins; with `onlyAfter` (a second press on one row, which undoes the first) it is not
-   * sent at all if that one was refused. A write whose rows a later one has taken over says nothing: the later one's words are
-   * the truth.
+   * sent at all if that one was refused. A write says nothing once every one of its rows has been ticked again: the later words
+   * are the truth. One that got no answer may have been taken, so its rows are read again; the symbol goes back at once.
    */
   async function ticking<T>(list: TransactionBase[], state: TransactionState, work: () => Promise<T>, message: (r: T) => string, stepOf: StepOf<T>,
     { landed, onlyAfter }: { landed?: (r: T) => Pick<TickOnItsWay, 'state' | 'needsApproval'>; onlyAfter?: boolean } = {}) {
@@ -148,7 +148,10 @@ export function useRegisterActions(
         answer(true);
         if (landed) { Object.assign(mine, landed(r)); redraw(); }
         return r;
-      }, (r) => (ids.some((id) => ticks.current.get(id) !== mine) ? '' : message(r)), undefined, stepOf);
+      }, (r) => (ids.length === list.length && ids.every((id) => ticks.current.get(id) !== mine) ? '' : message(r)), (text, e) => {
+        toast(text);
+        if (!(e instanceof ApiError)) void invalidate(budgetId);
+      }, stepOf);
     } finally {
       // Refused, or never sent: what waits behind it goes on. (Already answered, this does nothing.)
       answer(false);
@@ -157,23 +160,26 @@ export function useRegisterActions(
     }
   }
 
+  /** Marks one row cleared or not. A cleared row waiting for approval is approved. */
+  function mark(t: TransactionBase, state: 'cleared' | 'uncleared', onlyAfter = false) {
+    const { needsApproval } = shown(t);
+    const step = state === 'uncleared' ? UNDO_TEXT.markedNotCleared : needsApproval ? UNDO_TEXT.approved : UNDO_TEXT.markedCleared;
+    void ticking([t], state, () => b.updateTransaction(t.id, { state }), (r) =>
+      withWords(state === 'cleared' ? (needsApproval ? 'Approved and cleared' : 'Marked cleared') : unclearedWords('Marked not cleared', r), r.allocationsStayed ? MOVE_ALLOCATIONS_TEXT.stayedOne : ''),
+      stepNamed(() => step(about(t))), { onlyAfter, landed: (r) => ({ state: r.state, needsApproval: r.needsApproval }) });
+  }
+
   return {
     shown,
+    mark,
     /**
-     * The row's tick: approve and clear, or untick. A reconciled row's tick asks to unlock it first, in the bar above the list
+     * The row's tick and the C key: approve and clear, or untick. A reconciled row's tick asks to unlock it first, in the bar above the list
      * (`useRegisterList`'s `tick`), so it never comes here; if it did, the server's refusal is shown in its own words. The
      * approve-needs-a-category rule is the server's too.
      */
-    toggle(row: TransactionBase) {
-      // What the row shows is what was pressed: a second press while the first is on its way takes it back.
-      const t = shown(row);
-      const state = t.state === 'uncleared' ? 'cleared' : 'uncleared';
-      const step = state === 'uncleared' ? UNDO_TEXT.markedNotCleared : t.needsApproval ? UNDO_TEXT.approved : UNDO_TEXT.markedCleared;
-      void ticking([row], state, () => b.updateTransaction(t.id, { state }), (r) =>
-        withWords(state === 'cleared' ? (t.needsApproval ? 'Approved and cleared' : 'Marked cleared') : unclearedWords('Marked not cleared', r), r.allocationsStayed ? MOVE_ALLOCATIONS_TEXT.stayedOne : ''),
-        stepNamed(() => step(about(t))), {
-        onlyAfter: true, landed: (r) => ({ state: r.state, needsApproval: r.needsApproval }),
-      });
+    toggle(t: TransactionBase) {
+      // Against what the row shows: a second press while the first is on its way takes it back.
+      mark(t, shown(t).state === 'uncleared' ? 'cleared' : 'uncleared', true);
     },
     /** Unlock and mark not cleared on a reconciled row (owner, 8 December 2026): the unlock and the change are one write and one step. */
     unlockAndUnclear(t: TransactionBase) {
@@ -181,7 +187,8 @@ export function useRegisterActions(
         stepNamed(() => UNDO_TEXT.markedNotCleared(about(t))));
     },
     approve(list: TransactionBase[]) {
-      const waiting = list.filter((t) => shown(t).needsApproval);
+      // What the list read, or a tick just answered, says is waiting: a tick still on its way hides nothing from the person's press.
+      const waiting = list.filter((t) => t.needsApproval || shown(t).needsApproval);
       const ids = waiting.map((t) => t.id);
       if (!ids.length) return toast('Nothing here needs approving');
       const one = waiting.length === 1 ? waiting[0] : undefined;

@@ -78,7 +78,9 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
   const [params] = useSearchParams();
   const query = useMemo(() => registerQueryOf(view),
     [view.range, view.from, view.to, view.showRec]); // eslint-disable-line react-hooks/exhaustive-deps
-  const register = useRegister(budgetId, account.id, query);
+  // The filter the account opened with is its stored one.
+  const [openedWith] = useState(query);
+  const register = useRegister(budgetId, account.id, query, query === openedWith);
   const { data: categoryGroups = [] } = useCategories(budgetId);
   const accountName = (id: string) => accounts.find((a) => a.id === id)?.name;
   const accountGroup = (id: string) => accounts.find((a) => a.id === id)?.group;
@@ -115,7 +117,7 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
   });
   const { adding, editing, cur, picked, menu, deleting, template } = list;
   // Only the rows near the screen are drawn; `rows` stays whole for everything that acts on it (SPEC 4.26).
-  const drawn = useDrawnRows({ ids: rows.map((t) => t.id), view: JSON.stringify([query, search, onlyTodo]), cur, placed: list.placed, editing, scrollRef });
+  const drawn = useDrawnRows({ ids: rows.map((t) => t.id), view: JSON.stringify([query, search, onlyTodo]), cur, placed: list.placed, editing, scrollRef, setCur: list.setCur });
   drawAll.current = drawn.drawAll;
 
   // A new search or filter starts a new selection.

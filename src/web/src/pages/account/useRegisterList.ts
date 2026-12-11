@@ -354,7 +354,9 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
     else if (go === 'split') edit(one, null, true);
     else if (go === 'approve') actions.approve(list);
     else if (go === 'clear' || go === 'unclear') {
-      if (list.length === 1) tick(one);
+      // The choice says the state it wants, whatever a tick on its way shows.
+      if (one.state === 'reconciled' && list.length === 1) tick(one);
+      else if (list.length === 1) actions.mark(one, go === 'clear' ? 'cleared' : 'uncleared');
       else void actions.bulk(list.map((t) => t.id), go, undefined, list);
     } else if (go === 'duplicate') duplicate(one);
     else if (go === 'merge') void actions.merge(list);

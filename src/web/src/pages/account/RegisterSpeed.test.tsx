@@ -40,6 +40,8 @@ const ids: Record<number, string> = {};
 
 beforeEach(() => {
   sessionStorage.clear();
+  // Never idle, so no account is read ahead and every register read counted here is the page's own.
+  window.requestIdleCallback = () => 0;
   calls = [];
   answer = (_c, real) => real();
   const real = createFixtureApi({ signedIn: true, fedRows });
@@ -56,7 +58,7 @@ beforeEach(() => {
     }),
   }) as Api;
 });
-afterEach(() => { cleanup(); localStorage.clear(); });
+afterEach(() => { cleanup(); localStorage.clear(); delete (window as Partial<Window>).requestIdleCallback; });
 
 let qc: QueryClient;
 async function open() {
@@ -166,6 +168,16 @@ describe('only the rows near the screen are drawn', () => {
     expect(drawn()).toBe(100);
   });
 
+  it('a new search leaves the current row current, and does not draw down to it', async () => {
+    await open();
+    key('End');
+    fireEvent.click(await rowOf(150));
+    fireEvent.change(screen.getByRole('searchbox', { name: /search/i }), { target: { value: 'bakery' } });
+    expect(drawn()).toBe(100);
+    key('ArrowDown');
+    expect(document.querySelector('tr.cur input')?.getAttribute('aria-label')).toBe(label(151));
+  });
+
   it('a row past 100 edits in place, stays through a refresh, and undo leaves it there', async () => {
     await open();
     key('End');
@@ -182,7 +194,7 @@ describe('only the rows near the screen are drawn', () => {
     await waitFor(() => expect(document.querySelector('tr.editing')).toBeNull());
     // Saved, so approved: it has gone to its place among the cleared rows.
     key('End');
-    await waitFor(() => expect(document.querySelector('tr.cur')?.textContent).toContain('invented'));
+    await waitFor(async () => expect((await rowOf(180)).textContent).toContain('invented'));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Undo' }).getAttribute('aria-disabled')).not.toBe('true'));
     fireEvent.keyDown(document.body, { key: 'z', ctrlKey: true });
     await waitFor(() => expect(toast()).toMatch(/^Undone/));
@@ -286,6 +298,9 @@ describe('a tick shows at once', () => {
       fireEvent.click(await tickOf(6));
       expect(await words(6)).toBe('Cleared');
       await waitFor(() => expect(sent('getRegister')).toHaveLength(2));
+      // The first's read is no longer wanted, so it stops downloading.
+      const [first, second] = sent('getRegister').map((c) => c.args[2] as AbortSignal | undefined);
+      expect([first?.aborted, second?.aborted]).toEqual([true, false]);
     } finally { g.open(); }
     await settled();
     await waitFor(() => expect(toast()).toBe('Approved and cleared'));
@@ -318,10 +333,106 @@ describe('a tick shows at once', () => {
       key('End');
       // The first has landed: the row is in its place among the cleared rows.
       await waitFor(async () => expect((await rowOf(5)).rowIndex).toBeGreaterThan(200));
-      await act(async () => { await settled(); await new Promise((r) => setTimeout(r, 100)); });
+      // A later tick on another row says so only once every refresh before it has ended, the first tick's included.
+      fireEvent.click(await tickOf(7));
+      await waitFor(() => expect(toast()).toBe('Approved and cleared'));
       expect(await words(5)).toBe('Not cleared');
     } finally { g.open(); }
     await waitFor(() => expect(toast()).toBe('Marked not cleared, so it waits for approval again'));
+  });
+
+  it('a double click is one tick', async () => {
+    await open();
+    fireEvent.click(await tickOf(5), { detail: 1 });
+    fireEvent.click(await tickOf(5), { detail: 2 });
+    expect(await words(5)).toBe('Cleared');
+    await waitFor(() => expect(toast()).toBe('Approved and cleared'));
+    expect(sent('updateTransaction')).toHaveLength(1);
+  });
+
+  it.each([['Mark cleared', 'updateTransaction', { state: 'cleared' }], ['Approve', 'bulkTransactions', 'clear']])('the row menu’s %s says what it wants, whatever the row shows', async (item, method, body) => {
+    await open();
+    const g = gate();
+    held('updateTransaction', g);
+    try {
+      fireEvent.click(await tickOf(5));
+      fireEvent.contextMenu(await rowOf(5));
+      fireEvent.click(screen.getByRole('menuitem', { name: new RegExp(`^${item}`) }));
+      expect(await words(5)).toBe('Cleared');
+    } finally { g.open(); }
+    await waitFor(() => expect(calls.filter((c) => /^(update|bulk)Transaction/.test(c.method))).toHaveLength(2));
+    const last = sent(method as keyof BudgetApi).at(-1);
+    expect(typeof body === 'string' ? (last?.args[0] as { action: string }).action : last?.args[1]).toEqual(body);
+    await settled();
+  });
+
+  it('a tick with no answer reads the account again, so one the server took is shown', async () => {
+    await open();
+    answer = async (c, real) => {
+      const r = await real();
+      if (c.method === 'updateTransaction') throw new TypeError('Failed to fetch');
+      return r;
+    };
+    fireEvent.click(await tickOf(5));
+    await waitFor(() => expect(sent('getRegister')).toHaveLength(1));
+    key('End');
+    await waitFor(async () => expect((await rowOf(5)).rowIndex).toBeGreaterThan(200));
+    expect(await words(5)).toBe('Cleared');
+  });
+
+  it('a tick with no answer shows nothing that was not read, even while it is being read again', async () => {
+    await open();
+    const g = gate();
+    answer = async (c, real) => {
+      if (c.method === 'updateTransaction') throw new TypeError('Failed to fetch');
+      if (c.method === 'getRegister') await g.p;
+      return real();
+    };
+    try {
+      fireEvent.click(await tickOf(5));
+      await waitFor(() => expect(sent('getRegister')).toHaveLength(1));
+      expect(await words(5)).toBe('To approve');
+    } finally { g.open(); }
+    await settled();
+  });
+
+  it('when its tick moves the current row past those drawn, the row now there becomes current and takes the focus', async () => {
+    await open();
+    const tick = await tickOf(5);
+    tick.focus();
+    fireEvent.click(tick);
+    await waitFor(() => expect(toast()).toBe('Approved and cleared'));
+    absent(5);
+    expect(document.querySelector('tr.cur input')?.getAttribute('aria-label')).toBe(label(6));
+    expect(document.activeElement?.getAttribute('aria-label')).toBe(label(6));
+    expect(drawn()).toBe(100);
+  });
+
+  it('then leaves the focus alone if it was elsewhere', async () => {
+    await open();
+    fireEvent.click(await tickOf(5));
+    const search = screen.getByRole('searchbox', { name: /search/i });
+    search.focus();
+    await waitFor(() => expect(toast()).toBe('Approved and cleared'));
+    expect(document.querySelector('tr.cur input')?.getAttribute('aria-label')).toBe(label(6));
+    expect(document.activeElement).toBe(search);
+  });
+
+  it('a bulk answer is still said when only some of its rows were ticked again', async () => {
+    await open();
+    const g = gate();
+    held('bulkTransactions', g);
+    const said: (string | null | undefined)[] = [];
+    const watch = new MutationObserver(() => said.push(toast()));
+    watch.observe(document.querySelector('#toast') as HTMLElement, { childList: true, characterData: true, subtree: true });
+    try {
+      for (const i of [5, 6]) fireEvent.click(await box(i));
+      fireEvent.click(within(screen.getByRole('toolbar')).getByRole('button', { name: 'Mark cleared' }));
+      fireEvent.click(await tickOf(5));
+    } finally { g.open(); }
+    await waitFor(() => expect(said).toContain('2 marked cleared'));
+    await settled();
+    watch.disconnect();
   });
 
   it('a second tick is not sent when the first was refused', async () => {

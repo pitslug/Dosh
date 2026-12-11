@@ -98,8 +98,8 @@ export function createHttpApi(options: HttpOptions = {}): Api {
     const existing = bound.get(budgetId);
     if (existing) return existing;
     const prefix = `/budgets/${enc(budgetId)}`;
-    const r = <T>(method: Method, path: string, body?: unknown) => request<T>(method, prefix + path, body, true, budgetId);
-    const get = <T>(path: string) => r<T>('GET', path);
+    const r = <T>(method: Method, path: string, body?: unknown, signal?: AbortSignal) => request<T>(method, prefix + path, body, true, budgetId, signal);
+    const get = <T>(path: string, signal?: AbortSignal) => r<T>('GET', path, undefined, signal);
     const post = <T>(path: string, body?: unknown) => r<T>('POST', path, body);
     const put = <T>(path: string, body: unknown) => r<T>('PUT', path, body);
     const patch = <T>(path: string, body: unknown) => r<T>('PATCH', path, body);
@@ -148,8 +148,8 @@ export function createHttpApi(options: HttpOptions = {}): Api {
       deleteScheduledItem: (id) => del(`/scheduled-items/${enc(id)}`),
       previewSchedule: (body) => post('/scheduled-items/preview', body),
 
-      getRegister: (accountId, q) =>
-        get(`/accounts/${enc(accountId)}/transactions` + qs({ from: q.from, to: q.to, includeReconciled: q.includeReconciled })),
+      getRegister: (accountId, q, signal) =>
+        get(`/accounts/${enc(accountId)}/transactions` + qs({ from: q.from, to: q.to, includeReconciled: q.includeReconciled }), signal),
       listAllTransactions: (q) => get('/transactions' + qs({
         category: q.category, payeeId: q.payeeId, accountId: q.accountId, from: q.from, to: q.to, search: q.search, attention: q.attention,
         transfers: q.transfers, offset: q.offset, limit: q.limit,

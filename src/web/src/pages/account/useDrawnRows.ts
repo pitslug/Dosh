@@ -5,10 +5,11 @@ import { ROWS_STEP } from '../../register/allAccounts';
  * How many of an account's rows are drawn (SPEC 4.26): the first 100, and 100 more as the list nears its end. Every row is in
  * `ids`, and everything that acts on the list acts on all of them; only drawing is held back. The row being edited is
  * always drawn, and a row is drawn when it becomes the current one (`cur`, or `placed` by an undo); one the server's order
- * then moves far down is not followed. Another `view` (the filter or search) starts again at 100.
+ * then moves past those drawn is not followed: the row now in its place becomes current, and takes the focus if it had it.
+ * Another `view` (the filter or search) starts again at 100.
  */
-export function useDrawnRows({ ids, view, cur, placed, editing, scrollRef }: {
-  ids: string[]; view: string; cur: string | null; placed: number; editing: string | null; scrollRef: RefObject<HTMLElement>;
+export function useDrawnRows({ ids, view, cur, placed, editing, scrollRef, setCur }: {
+  ids: string[]; view: string; cur: string | null; placed: number; editing: string | null; scrollRef: RefObject<HTMLElement>; setCur: (id: string) => void;
 }) {
   const [grown, setGrown] = useState({ view, count: ROWS_STEP });
   // The current row still to be drawn: it may become current a moment before it is in the list.
@@ -25,6 +26,24 @@ export function useDrawnRows({ ids, view, cur, placed, editing, scrollRef }: {
     setGrown({ view, count });
   } else if (grown.view !== view) setGrown({ view, count });
   const more = ids.length > count;
+
+  // Where the current row was last drawn. A write (its own tick) can move it past the rows drawn.
+  const was = useRef({ cur, view, placed, at: 0 });
+  const at = place(cur);
+  const sank = at > count && was.current.at > 0 && was.current.cur === cur && was.current.view === view && was.current.placed === placed;
+  // Asked before this render takes the row away.
+  const hadFocus = sank && !!scrollRef.current?.querySelector('tr.cur')?.contains(document.activeElement);
+  const [focusCur, setFocusCur] = useState(0);
+  useLayoutEffect(() => {
+    const next = sank ? ids[was.current.at - 1] : undefined;
+    was.current = { cur, view, placed, at: at <= count ? at : 0 };
+    if (!next) return;
+    setCur(next);
+    if (hadFocus) setFocusCur((n) => n + 1);
+  }, [sank, hadFocus, ids, cur, view, placed, at, count, setCur]);
+  useLayoutEffect(() => {
+    if (focusCur) scrollRef.current?.querySelector<HTMLElement>('tr.cur input[type=checkbox]')?.focus();
+  }, [focusCur, scrollRef]);
 
   const grow = () => {
     const el = scrollRef.current;
