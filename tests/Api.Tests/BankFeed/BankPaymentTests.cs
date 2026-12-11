@@ -449,7 +449,8 @@ public class BankPaymentTests
             : (object)new { transferAccountId = second }));
 
         var kept = (await MatchKit.RowAsync(app, other.Id))!;
-        Assert.Equal((w.Target, 8000L, new DateOnly(2026, 11, 12), (string?)MatchKit.ImportIdOf(CardBank, "tx-2"), (Guid?)null, (Guid?)null, (Guid?)null, false, TransactionState.Uncleared, true),
+        // Back on the bank's own date, not the payment's.
+        Assert.Equal((w.Target, 8000L, new DateOnly(2026, 11, 17), (string?)MatchKit.ImportIdOf(CardBank, "tx-2"), (Guid?)null, (Guid?)null, (Guid?)null, false, TransactionState.Uncleared, true),
             (kept.AccountId, kept.AmountCents, kept.Date, kept.ImportId, kept.TransferAccountId, kept.TransferPairId, kept.CategoryId, kept.IsIncome, kept.State, kept.NeedsApproval));
         Assert.Equal("INVENTED THANK YOU (provisional)", await NameOfAsync(app, kept.PayeeId));
         Assert.Contains("INVENTED DETAIL 42", kept.Memo);

@@ -1265,8 +1265,8 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
 
     /// <summary>
     /// A bank feed row that was the other leg of a transfer a hand edit dropped (docs/SPEC.md 4.24, "Getting out of it"): the bank
-    /// still has it, so it stays, as the bank's own plain row waiting for approval, its import id, date and amount kept. A match's
-    /// record goes with the match, and the row takes the bank's payee name (a payee rule's payee, or the name's, or a provisional
+    /// still has it, so it stays, as the bank's own plain row waiting for approval, its import id and amount kept. A match's
+    /// record goes with the match, and the row takes the bank's date, payee name (a payee rule's payee, or the name's, or a provisional
     /// one, as a row arriving does) and memo from it. No tombstone. Changes the unit of work only.
     /// </summary>
     private async Task KeepBankLegAsync(Transaction leg)
@@ -1279,6 +1279,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         leg.NeedsApproval = true;
         if (await db.Set<BankMatch>().SingleOrDefaultAsync(m => m.TransactionId == leg.Id) is not { } match) return;
         db.Remove(match);
+        leg.Date = match.BankDate;
         leg.Memo = match.BankMemo ?? "";
         if (string.IsNullOrWhiteSpace(match.BankPayeeName)) return;
         var payee = PayeeRules.Match(match.BankPayeeName, await db.Set<PayeeRule>().ToListAsync()) is { } rule
