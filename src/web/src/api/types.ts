@@ -274,6 +274,17 @@ export interface LoanTermsRequest {
   offsetAccountId: Id | null;
 }
 
+/** One of a loan's rates over time (SPEC 4.25), listed oldest first; it holds until the next one starts. */
+export interface LoanRate { id: Id; fromDate: IsoDate; rateBasisPoints: number }
+export type LoanRateRequest = Omit<LoanRate, 'id'>;
+/** GET /accounts/{id}/bank-link/loan: the loan's figures at its bank, each null or empty when the bank gives none. */
+export interface LoanAtBank {
+  rates: { rateBasisPoints: number; kind: 'fixed' | 'variable' | null }[];
+  minRepaymentCents: Cents | null;
+  frequency: LoanFrequency | null;
+  nextRepayment: IsoDate | null;
+}
+
 export interface Account {
   id: Id;
   /** The budget this account belongs to (SPEC 4.10). Writes about it go there. */

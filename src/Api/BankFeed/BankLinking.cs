@@ -72,6 +72,7 @@ public sealed class BankLinking(AppDbContext db, BankFeedKeys keys, BankFeedPull
     public const string StartLockedText = "The starting balance is reconciled, so the start date cannot move earlier. Unlock it first.";
 
     public const string MoveUnavailableText = "This account's bank feed cannot reach its bank account just now. Try again later, or connect the bank again.";
+    public const string NotLoanText = "Only a loan account has loan details.";
     public const string MoveTooLargeText = "The starting balance would be too large, so the start date cannot move earlier.";
 
     /// <summary>What Move the start date earlier did with the starting balance (the answer's <c>startingBalance</c>).</summary>
@@ -148,17 +149,67 @@ public sealed class BankLinking(AppDbContext db, BankFeedKeys keys, BankFeedPull
     }
 
     /// <summary>
-    /// What Link and Move the start date earlier read from openfeed, in this order: takes the connection's lock (held until
+    /// What Link and Move the start date earlier read from openfeed: <see cref="OpenAsync"/>, then the bank's balance (when
+    /// <paramref name="readBalance"/>) and every posted transaction from <paramref name="oldest"/>. It stages nothing.
+    /// </summary>
+    private async Task<BankRead> ReadBankAsync(Guid connectionId, string bankAccountId, DateOnly oldest, bool readBalance, string unavailableText,
+        Func<Task> underLock, CancellationToken ct)
+    {
+        var bank = await OpenAsync(connectionId, bankAccountId, unavailableText, underLock, ct);
+        try
+        {
+            OpenfeedResult<OpenfeedBalance>? balance = null;
+            if (readBalance)
+            {
+                balance = await client.BalanceAsync(bank.Setup.Signing!, bank.AccessToken, bank.Account.Id, ct);
+                await StopIfConnectionRefusedAsync(bank.Connection, balance.Outcome, bank.Now, unavailableText, ct);
+            }
+            var read = await client.TransactionsAsync(bank.Setup.Signing!, bank.AccessToken, bank.Account.Id, oldest, ct);
+            var transactions = await ValueOrRefuseAsync(bank, read, unavailableText, ct);
+            return new BankRead(bank, bank.Setup, bank.Connection, bank.Account, balance, transactions, bank.Now);
+        }
+        catch
+        {
+            bank.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// The loan's figures at its bank (docs/SPEC.md 4.25 "Fill in from bank"), in Move's refusal words. Nothing of it is stored.
+    /// </summary>
+    internal async Task<LoanAtBank> ReadLoanAsync(Account account, CancellationToken ct)
+    {
+        var link = await db.Set<BankLink>().AsNoTracking().SingleOrDefaultAsync(l => l.AccountId == account.Id, ct)
+            ?? throw ApiProblem.NotFound(BankFeedSyncEndpoint.NoLinkText);
+        if (account.Group != AccountGroup.Loan) throw ApiProblem.BadInput(NotLoanText);
+        using var bank = await OpenAsync(link.ConnectionId, link.BankAccountId, MoveUnavailableText, async () =>
+        {
+            // Read again under the lock: an unlink may have finished before it let go.
+            if (!await db.Set<BankLink>().AnyAsync(l => l.Id == link.Id, ct)) throw ApiProblem.NotFound(BankFeedSyncEndpoint.NoLinkText);
+        }, ct);
+        var read = await client.LoanAsync(bank.Setup.Signing!, bank.AccessToken, bank.Account.Id, ct);
+        return LoanAtBank.From(await ValueOrRefuseAsync(bank, read, MoveUnavailableText, ct));
+    }
+
+    /// <summary>The value of a read about the account, or Link's refusal: the connection stopped, the account not shared, or no answer.</summary>
+    private async Task<T> ValueOrRefuseAsync<T>(OpenBank bank, OpenfeedResult<T> read, string unavailableText, CancellationToken ct) where T : class
+    {
+        await StopIfConnectionRefusedAsync(bank.Connection, read.Outcome, bank.Now, unavailableText, ct);
+        return read.Value ?? throw (read.Outcome == OpenfeedOutcome.NotShared ? Unavailable(unavailableText)
+            : ApiProblem.BadGateway(BankFeedConnectEndpoints.UnreachableText, BankFeedConnectEndpoints.UnreachableCode));
+    }
+
+    /// <summary>
+    /// A bank account ready to be read, in this order: takes the connection's lock (held until
     /// the answer is disposed); reads the connection under it, through the budget filter (another budget's is not found);
     /// refuses one that is not working or was made with other keys; runs <paramref name="underLock"/>, the caller's own checks
     /// of what the lock now holds still; renews the access token (<see cref="BankFeedPuller.RenewAsync"/>: a rotated refresh
     /// token is saved there at once, and a refusal sets the connection's state as a pull would); lists the grant's accounts
-    /// (the bank account must be listed, and only a listed id is ever put in a request path); reads the bank's balance (when
-    /// <paramref name="readBalance"/>) and every posted transaction from <paramref name="oldest"/>. It stages nothing.
+    /// (the bank account must be listed, and only a listed id is ever put in a request path). It stages nothing.
     /// <paramref name="unavailableText"/> is the caller's words for 409 <c>bank_feed_account_unavailable</c>.
     /// </summary>
-    private async Task<BankRead> ReadBankAsync(Guid connectionId, string bankAccountId, DateOnly oldest, bool readBalance, string unavailableText,
-        Func<Task> underLock, CancellationToken ct)
+    private async Task<OpenBank> OpenAsync(Guid connectionId, string bankAccountId, string unavailableText, Func<Task> underLock, CancellationToken ct)
     {
         if (!locks.TryEnter(connectionId, out var release))
             throw ApiProblem.Conflict(BankFeedConnectEndpoints.BusyText, BankFeedConnectEndpoints.BusyCode);
@@ -183,19 +234,7 @@ public sealed class BankLinking(AppDbContext db, BankFeedKeys keys, BankFeedPull
             }
             connection.Institutions = InstitutionsOf(accounts);
             var bank = accounts.FirstOrDefault(a => string.Equals(a.Id, bankAccountId, StringComparison.Ordinal)) ?? throw Unavailable(unavailableText);
-
-            OpenfeedResult<OpenfeedBalance>? balance = null;
-            if (readBalance)
-            {
-                balance = await client.BalanceAsync(setup.Signing!, accessToken, bank.Id, ct);
-                await StopIfConnectionRefusedAsync(connection, balance.Outcome, now, unavailableText, ct);
-            }
-            var read = await client.TransactionsAsync(setup.Signing!, accessToken, bank.Id, oldest, ct);
-            await StopIfConnectionRefusedAsync(connection, read.Outcome, now, unavailableText, ct);
-            if (read.Value is not { } transactions)
-                throw read.Outcome == OpenfeedOutcome.NotShared ? Unavailable(unavailableText)
-                    : ApiProblem.BadGateway(BankFeedConnectEndpoints.UnreachableText, BankFeedConnectEndpoints.UnreachableCode);
-            return new BankRead(release, setup, connection, bank, balance, transactions, now);
+            return new OpenBank(release, setup, connection, bank, accessToken, now);
         }
         catch
         {
@@ -553,7 +592,7 @@ public sealed class BankLinking(AppDbContext db, BankFeedKeys keys, BankFeedPull
 
 /// <summary>
 /// What <see cref="BankLinking.PrepareAsync"/> read, holding the connection's lock until disposed. The access token is not
-/// kept: everything the link needs from openfeed has been read.
+/// used again: everything the link needs from openfeed has been read.
 /// </summary>
 internal sealed class PreparedLink(BankRead read, OpenfeedResult<OpenfeedBalance> balance, long? currentCents, List<FeedRow> rows, PullCounts counts,
     DateOnly startDate, bool needsBalance) : IDisposable
@@ -574,11 +613,28 @@ internal sealed class PreparedLink(BankRead read, OpenfeedResult<OpenfeedBalance
     public void Dispose() => read.Dispose();
 }
 
+/// <summary>A bank account ready to be read, holding the connection's lock until disposed. A class, so nothing prints the access token.</summary>
+internal sealed class OpenBank(IDisposable release, BankFeedSetup setup, BankConnection connection, OpenfeedAccount account, string accessToken,
+    DateTimeOffset now) : IDisposable
+{
+    public BankFeedSetup Setup { get; } = setup;
+    public BankConnection Connection { get; } = connection;
+    public OpenfeedAccount Account { get; } = account;
+    public string AccessToken { get; } = accessToken;
+    public DateTimeOffset Now { get; } = now;
+
+    public void Dispose()
+    {
+        Setup.Dispose();
+        release.Dispose();
+    }
+}
+
 /// <summary>
 /// What <see cref="BankLinking"/> read from openfeed for one bank account, holding the connection's lock until disposed. The
-/// access token is not kept: everything needed from openfeed has been read. <see cref="Balance"/> is null when it was not read.
+/// access token is not used again: everything needed from openfeed has been read. <see cref="Balance"/> is null when it was not read.
 /// </summary>
-internal sealed class BankRead(IDisposable release, BankFeedSetup setup, BankConnection connection, OpenfeedAccount bank,
+internal sealed class BankRead(IDisposable open, BankFeedSetup setup, BankConnection connection, OpenfeedAccount bank,
     OpenfeedResult<OpenfeedBalance>? balance, List<OpenfeedTransaction> transactions, DateTimeOffset now) : IDisposable
 {
     public BankFeedSetup Setup { get; } = setup;
@@ -588,9 +644,5 @@ internal sealed class BankRead(IDisposable release, BankFeedSetup setup, BankCon
     public List<OpenfeedTransaction> Transactions { get; } = transactions;
     public DateTimeOffset Now { get; } = now;
 
-    public void Dispose()
-    {
-        Setup.Dispose();
-        release.Dispose();
-    }
+    public void Dispose() => open.Dispose();
 }

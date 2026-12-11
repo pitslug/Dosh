@@ -4,7 +4,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Account, LoanTerms, UpdateAccountRequest } from '../api/types';
 
-// The account window sends a loan's next repayment only when the owner edits it: the repayment need is the only holder
+// Loan details (which took a loan's terms over from the account window, SPEC 4.25) sends a loan's next repayment only when the owner edits it: the repayment need is the only holder
 // of the schedule (SPEC 4.8). The accounts come from the server; the write is captured.
 const served = vi.hoisted(() => ({ accounts: [] as Account[], sent: [] as UpdateAccountRequest[] }));
 vi.mock('../queries', async (importOriginal) => ({
@@ -28,6 +28,7 @@ vi.mock('../api', async (importOriginal) => {
 });
 
 const { AccountDialog } = await import('./AccountDialog');
+const { LoanDetails } = await import('../loan/LoanDetails');
 const { BudgetScope } = await import('../budgets/scope');
 
 const loanAccount = (loan: LoanTerms): Account => ({
@@ -44,7 +45,7 @@ function open(account: Account) {
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 0 } } })}>
       <MemoryRouter>
         <BudgetScope.Provider value="b1">
-          <AccountDialog target={{ mode: 'edit', id: account.id }} onClose={() => {}} />
+          <LoanDetails account={account} onClose={() => {}} />
         </BudgetScope.Provider>
       </MemoryRouter>
     </QueryClientProvider>,
@@ -54,7 +55,7 @@ const box = (label: string) => screen.getByLabelText(label) as HTMLInputElement;
 
 afterEach(cleanup);
 
-describe('the account window’s next repayment', () => {
+describe('Loan details’ next repayment', () => {
   it('is left out of a save that did not touch it', async () => {
     open(loanAccount(terms('2026-12-21')));
     fireEvent.change(box('Repayment'), { target: { value: '3300.00' } });

@@ -1031,6 +1031,30 @@ tr.group .gnm:focus-visible { outline: 3px solid var(--mode); outline-offset: 2p
 .feedbox { border: 1px solid var(--line); border-radius: 10px; padding: 8px 14px 14px; margin: 0; display: grid; gap: 10px; min-width: 0; }
 .feedbox legend { font: 700 15px var(--display); padding: 0 4px; }
 
+/* ---------- Loan details (SPEC 4.25; loan-details.html): the loan window, its rate history and the button on the account page. ---------- */
+.titlerow .acts { display: flex; gap: 8px; flex: none; }
+.titlerow .acts .btn { padding: 8px 18px; }
+.ld .money { position: relative; }
+.ld .unit { position: absolute; right: 10px; bottom: 8px; color: var(--muted); font-size: 14px; pointer-events: none; }
+.ld .below { margin-top: -6px; font-size: 13.5px; }
+.ldline { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px; }
+.ldline span { color: var(--muted); font-size: 14px; }
+.ratechart { position: relative; }
+.ratechart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.ratechart text { font: 12px var(--body); fill: var(--muted); }
+.ratechart text.val { font-weight: 600; fill: var(--ink); }
+.ratechart .tip { position: absolute; pointer-events: none; padding: 5px 9px; border-radius: 7px; background: var(--ink); color: #fff; font-size: 12.5px; white-space: nowrap; transform: translate(-50%, -135%); }
+.ratelist { width: 100%; border-collapse: collapse; font-size: 14px; }
+.ratelist td { padding: 6px 0; border-top: 1px solid var(--line); }
+.ratelist td:nth-child(2) { color: var(--muted); }
+.ratelist td:last-child { text-align: right; }
+.rateadd { display: grid; grid-template-columns: 1fr 1fr auto; gap: 12px; align-items: end; }
+.bankfill { width: 100%; border-collapse: collapse; font-size: 14px; }
+.bankfill td { padding: 5px 0; border: 0; }
+.bankfill td:first-child { color: var(--muted); width: 38%; }
+.bankfill td:last-child { text-align: right; width: 74px; }
+.bankfill .same { color: var(--muted); font-size: 13px; }
+
 /* A box you type in never takes the page's focus ring: a ring round a box that has its own border reads as a heavy double
    box (owner, 3 December 2026). Its border takes the colour instead; a box marked wrong keeps its red one. Buttons, links
    and rows keep the ring. These rules stay last in the file, so no later border or ring wins over them. */

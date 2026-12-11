@@ -45,6 +45,9 @@ public sealed class LoanRate : IBudgetOwned
     public Guid AccountId { get; set; }
     public DateOnly FromDate { get; set; }
 
+    /// <summary>The highest rate taken: 100%.</summary>
+    public const int MaxBasisPoints = 10_000;
+
     /// <summary>Integer basis points: 5.50% is 550.</summary>
     public int RateBasisPoints { get; set; }
 }
