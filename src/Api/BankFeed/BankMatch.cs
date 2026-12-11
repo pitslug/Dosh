@@ -72,6 +72,9 @@ public static class BankMatching
     /// <summary>The typed date may be up to this many days after the bank's date.</summary>
     public const int DaysAfter = 7;
 
+    /// <summary>How far apart, either way, the two sides of a payment the bank sent one side of may be (docs/SPEC.md 4.24).</summary>
+    public const int PaymentDays = 7;
+
     /// <summary>
     /// A typed row: top level, no import id, not a starting balance or a balancing row, not reconciled. A plain row, a split
     /// (matched as a whole) or one leg of a transfer.
@@ -83,9 +86,9 @@ public static class BankMatching
     public static bool IsBankRow(Transaction t) =>
         t.SplitParentId is null && t.ImportId?.StartsWith(FeedRows.ImportIdPrefix, StringComparison.Ordinal) == true;
 
-    /// <summary>Whether a typed date falls in the window around the bank's date.</summary>
-    public static bool InWindow(DateOnly typedDate, DateOnly bankDate) =>
-        typedDate >= bankDate.AddDays(-DaysBefore) && typedDate <= bankDate.AddDays(DaysAfter);
+    /// <summary>Whether a typed date falls in the window around the bank's date; <paramref name="payment"/>: that of a leg whose other leg is a bank feed row.</summary>
+    public static bool InWindow(DateOnly typedDate, DateOnly bankDate, bool payment = false) =>
+        typedDate >= bankDate.AddDays(payment ? -PaymentDays : -DaysBefore) && typedDate <= bankDate.AddDays(payment ? PaymentDays : DaysAfter);
 
     /// <summary>One bank row of a pull as matching reads it.</summary>
     public readonly record struct BankSide(string ImportId, DateOnly Date, long AmountCents);
@@ -98,11 +101,13 @@ public static class BankMatching
     /// row's import id takes.
     /// </summary>
     /// <param name="dateLocked">A typed row that may pair only with a bank row on its own date (<see cref="DateLocked"/>).</param>
+    /// <param name="payment">A typed leg whose other leg is a bank feed row (docs/SPEC.md 4.24): its window is <see cref="PaymentDays"/> either way.</param>
     public static Dictionary<string, Transaction> Pair(IReadOnlyCollection<Transaction> typed, IReadOnlyCollection<BankSide> bank, Guid accountId,
-        Func<Transaction, bool>? dateLocked = null)
+        Func<Transaction, bool>? dateLocked = null, Func<Transaction, bool>? payment = null)
     {
         var open = typed.Where(t => t.AccountId == accountId && IsTyped(t)).ToList();
-        bool Fits(Transaction t, BankSide b) => BankMatching.Fits(t, b) && (dateLocked?.Invoke(t) != true || t.Date == b.Date);
+        bool Fits(Transaction t, BankSide b) =>
+            t.AmountCents == b.AmountCents && InWindow(t.Date, b.Date, payment?.Invoke(t) == true) && (dateLocked?.Invoke(t) != true || t.Date == b.Date);
         var bankRows = bank.DistinctBy(b => b.ImportId).Select(b => new BankBox(b)).ToList();
         var pairs = new Dictionary<string, Transaction>(StringComparer.Ordinal);
         foreach (var b in bankRows)
@@ -112,8 +117,6 @@ public static class BankMatching
         }
         return pairs;
     }
-
-    private static bool Fits(Transaction t, BankSide b) => t.AmountCents == b.AmountCents && InWindow(t.Date, b.Date);
 
     private static int Distance(Transaction t, BankSide b) => Math.Abs(t.Date.DayNumber - b.Date.DayNumber);
 

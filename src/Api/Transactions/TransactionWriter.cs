@@ -139,6 +139,9 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
     /// </summary>
     public RuleMadeView? RuleMade { get; private set; }
 
+    /// <summary>The payment the last edit taught its row's payee (docs/SPEC.md 4.24, "Learning it"), or null.</summary>
+    public PaymentLearnedView? PaymentLearned { get; private set; }
+
     /// <summary>
     /// The answer for No: the plan's left-out months, and no month moved. A month the Yes write would have refused is not named:
     /// No moves nothing anyway, and its words offer No.
@@ -301,6 +304,8 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         // A hand edit of a waiting bank feed row's payee may make a payee rule (SPEC 4.12, "Made automatically"): judged on the
         // row as stored, before the edit approves it.
         var waitingFeedPayee = patch.Has("payeeName") && row.NeedsApproval && IsBankFeedRow(row) ? row.PayeeId : null;
+        // Making a waiting bank row a payment may teach its payee (SPEC 4.24), judged on the row as stored likewise.
+        var payeeBeforePayment = row.NeedsApproval && IsBankFeedRow(row) && row.TransferAccountId is null ? row.PayeeId : null;
 
         // Save on a row waiting for approval approves it when the edited row may be cleared, exactly as the tick would; a
         // row that still may not stays waiting and is saved as an ordinary edit. Only this leg changes, as with the tick.
@@ -333,6 +338,8 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         if (locked is not null) ReconciledLock.RequireForEdit(locked, ReconciledFields.Of(row, await SplitLinesOfAsync(row.Id)), lockedPayee);
         if (waitingFeedPayee is Guid fromPayee && row.PayeeId is Guid toPayee && toPayee != fromPayee)
             RuleMade = await MakePayeeRuleAsync(row, fromPayee, toPayee);
+        if (payeeBeforePayment is Guid payingPayee && row.AmountCents < 0 && checkedDraft is { Account.Group: AccountGroup.Cash, TransferAccount: { Group: AccountGroup.Credit or AccountGroup.Loan } paid })
+            PaymentLearned = await LearnPaymentAsync(payingPayee, paid);
         return approveIfReady ? approvedNow : null;
     }
 
@@ -385,6 +392,18 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         var editedLines = db.Set<Transaction>().Local.Where(t => t.SplitParentId == row.Id && db.Entry(t).State != EntityState.Deleted);
         await PayeeCategory.GiveToMovedAsync(db, moved, lines.ToLookup(t => t.SplitParentId!.Value), (to.Id, PayeeCategory.UsesOf(row, editedLines)));
         return new RuleMadeView(rule.Kind, rule.Text, to.Name, moved.Count);
+    }
+
+    /// <summary>
+    /// Sets the provisional payee of a waiting bank row a person just made a payment to be that payment from now on, and confirms it
+    /// (docs/SPEC.md 4.24, "Learning it"), in the edit's own save and undo step. Null, changing nothing, for a confirmed payee.
+    /// </summary>
+    private async Task<PaymentLearnedView?> LearnPaymentAsync(Guid payeeId, Account paid)
+    {
+        if (await db.Set<Payee>().FindAsync(payeeId) is not { IsProvisional: true } payee) return null;
+        payee.PaymentAccountId = paid.Id;
+        ProvisionalPayees.Confirm(payee);
+        return new PaymentLearnedView(payee.Name, paid.Name);
     }
 
     public const string LoneLegMoveRefusal =
@@ -1155,7 +1174,8 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
 
     /// <summary>
     /// Keeps, moves, creates or removes the other leg so the pair always mirrors this row. By hand, a leg that goes is
-    /// deleted as a person's delete (with its tombstone) and a new leg starts uncleared. For an import the leg is the
+    /// deleted as a person's delete (with its tombstone), unless it is a bank feed row, which stays as the bank's own plain row
+    /// (<see cref="KeepBankLegAsync"/>), and a new leg starts uncleared. For an import the leg is the
     /// row with the other side's own import id (kept, found here, or created with it) and takes that side's own state,
     /// approval and memo; a former leg the source no longer has is removed without a tombstone, and one it still has
     /// becomes the plain row the caller describes.
@@ -1167,7 +1187,8 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         if (pair is not null && !keep)
         {
             TransactionRules.RequireNotReconciled(pair, TransactionRules.OtherLegReconciled);
-            if (import is null) await RemoveAsync(pair);
+            if (import is null && BankMatching.IsBankRow(pair)) await KeepBankLegAsync(pair);
+            else if (import is null) await RemoveAsync(pair);
             else await ReleaseFormerLegAsync(pair, import.FormerOtherSide);
         }
         if (!isTransfer)
@@ -1240,6 +1261,31 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         leg.TransferPairId = null;
         leg.TransferAccountId = null;
         await ApplyImportedAsync(leg, asPlain);
+    }
+
+    /// <summary>
+    /// A bank feed row that was the other leg of a transfer a hand edit dropped (docs/SPEC.md 4.24, "Getting out of it"): the bank
+    /// still has it, so it stays, as the bank's own plain row waiting for approval, its import id and amount kept. A match's
+    /// record goes with the match, and the row takes the bank's date, payee name (a payee rule's payee, or the name's, or a provisional
+    /// one, as a row arriving does) and memo from it. No tombstone. Changes the unit of work only.
+    /// </summary>
+    private async Task KeepBankLegAsync(Transaction leg)
+    {
+        leg.TransferAccountId = null;
+        leg.TransferPairId = null;
+        leg.CategoryId = null;
+        leg.IsIncome = false;
+        leg.State = TransactionState.Uncleared;
+        leg.NeedsApproval = true;
+        if (await db.Set<BankMatch>().SingleOrDefaultAsync(m => m.TransactionId == leg.Id) is not { } match) return;
+        db.Remove(match);
+        leg.Date = match.BankDate;
+        leg.Memo = match.BankMemo ?? "";
+        if (string.IsNullOrWhiteSpace(match.BankPayeeName)) return;
+        var payee = PayeeRules.Match(match.BankPayeeName, await db.Set<PayeeRule>().ToListAsync()) is { } rule
+            ? await db.Set<Payee>().FindAsync(rule.PayeeId)
+            : await payees.FindAsync(match.BankPayeeName) ?? payees.CreateNew(match.BankPayeeName, provisional: true);
+        leg.PayeeId = payee?.Id;
     }
 
     private Transaction NewLeg(Transaction row)

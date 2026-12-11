@@ -38,6 +38,8 @@ export const keys = {
   allTransactions: (budgetId: string, q: AllAccountsQuery) => ['b', budgetId, 'register', 'all', q] as const,
   categoryTransactions: (budgetId: string, id: string) => ['b', budgetId, 'category-transactions', id] as const,
   categoryTransactionsAll: (budgetId: string) => ['b', budgetId, 'category-transactions'] as const,
+  /** A loan's rates (SPEC 4.25). */
+  loanRates: (budgetId: string, accountId: string) => ['b', budgetId, 'loan-rates', accountId] as const,
   valuations: (budgetId: string, accountId: string) => ['b', budgetId, 'valuations', accountId] as const,
   payees: (budgetId: string, query: string) => ['b', budgetId, 'payees', query] as const,
   /** Every payee suggestion lookup of one budget (the register's), whatever its query. */
@@ -85,6 +87,8 @@ export const useBankAccounts = (b: string, enabled = true, waitForAccounts = fal
     queryKey: keys.bankAccounts(b), queryFn: () => api.forBudget(b).listBankAccounts(), enabled,
     refetchInterval: (q) => (waitForAccounts && q.state.data?.length === 0 && q.state.status !== 'error' ? BANK_ACCOUNTS_REREAD_MS : false),
   });
+export const useLoanRates = (b: string, accountId: string) =>
+  useQuery({ queryKey: keys.loanRates(b, accountId), queryFn: () => api.forBudget(b).listLoanRates(accountId) });
 export const useCategories = (b: string) => useQuery({ queryKey: keys.categories(b), queryFn: () => api.forBudget(b).listCategories() });
 export const useScheduledItems = (b: string) => useQuery({ queryKey: keys.scheduled(b), queryFn: () => api.forBudget(b).listScheduledItems() });
 export const useSettings = (b: string) => useQuery({ queryKey: keys.settings(b), queryFn: () => api.forBudget(b).getSettings() });

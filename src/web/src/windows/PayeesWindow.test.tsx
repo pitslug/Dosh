@@ -224,6 +224,60 @@ describe('Payees', () => {
     expect(await problem()).toBe('categoryChoice cannot be empty: mostUsed or lastUsed.');
   });
 
+  it('offers an ordinary transaction and a payment to each open card and loan, and saves a change with its toast', async () => {
+    const closed = await home().createAccount({ name: 'Old card', group: 'credit', openingCents: 0, asAt: '2026-12-01' });
+    await home().closeAccount(closed.id);
+    const update = vi.spyOn(home(), 'updatePayee');
+    const unused = (await home().listAllPayees()).find((p) => p.unused);
+    if (!unused) throw new Error('no unused fixture payee');
+    open();
+    await loaded();
+    await pick(unused.name);
+    const select = () => panel().getByLabelText('From the bank') as HTMLSelectElement;
+    await waitFor(() => expect(select().disabled).toBe(false));
+    const pays = (await home().listAccounts()).filter((a) => !a.isClosed && (a.group === 'credit' || a.group === 'loan'));
+    expect([...select().options].map((o) => [o.value, o.textContent])).toEqual([['', 'An ordinary transaction'], ...pays.map((a) => [a.id, `Payment: ${a.name}`])]);
+    expect(select().value).toBe('');
+    expect(panel().getByText('Money out of a cash account that arrives for this payee comes in as this payment.')).toBeTruthy();
+
+    fireEvent.change(select(), { target: { value: 'card' } });
+
+    await waitFor(() => expect(update).toHaveBeenCalledWith(unused.id, { paymentAccountId: 'card' }));
+    const card = pays.find((a) => a.id === 'card')?.name ?? '';
+    await waitFor(() => expect(document.getElementById('toast')?.textContent).toBe(`${unused.name} will come in as Payment: ${card}`));
+    // With no transactions it is used all the same, and says for what.
+    await waitFor(() => expect(panel().getByText(`Used for payments to ${card}`)).toBeTruthy());
+    expect(within(rowOf(unused.name)).getByText(`Used for payments to ${card}`)).toBeTruthy();
+    expect(panel().getByText(`Used for payments to ${card}, so it cannot be deleted. Merge it into another payee instead.`)).toBeTruthy();
+    expect(select().value).toBe('card');
+
+    fireEvent.change(select(), { target: { value: '' } });
+
+    await waitFor(() => expect(update).toHaveBeenLastCalledWith(unused.id, { paymentAccountId: null }));
+    await waitFor(() => expect(document.getElementById('toast')?.textContent).toBe(`${unused.name} will come in as an ordinary transaction`));
+  });
+
+  it('keeps showing the payment it is set to once that card has closed', async () => {
+    const p = await payee('Evergas');
+    const card = await home().createAccount({ name: 'Old card', group: 'credit', openingCents: 0, asAt: '2026-12-01' });
+    await home().updatePayee(p.id, { paymentAccountId: card.id });
+    await home().closeAccount(card.id);
+    open();
+    await loaded();
+    await pick('Evergas');
+    await waitFor(() => expect((panel().getByLabelText('From the bank') as HTMLSelectElement).selectedOptions[0]?.textContent).toBe('Payment: Old card'));
+  });
+
+  it('shows a refused payment in the server’s words', async () => {
+    vi.spyOn(home(), 'updatePayee').mockRejectedValue(new ApiError(400, 'Choose an open card or loan.'));
+    open();
+    await loaded();
+    await pick('Evergas');
+    await waitFor(() => expect((panel().getByLabelText('From the bank') as HTMLSelectElement).disabled).toBe(false));
+    fireEvent.change(panel().getByLabelText('From the bank'), { target: { value: 'card' } });
+    expect(await problem()).toBe('Choose an open card or loan.');
+  });
+
   it('merges only after a confirmation naming both payees and the transactions that move, and says it cannot be undone', async () => {
     const merge = vi.spyOn(home(), 'mergePayee');
     const from = await payee('Corner Fruit Shop');
@@ -721,7 +775,7 @@ describe('Payees', () => {
     // Nothing is left to delete: the button says so and is disabled, and the focus has moved on to the search box.
     await waitFor(() => expect(unusedButton().disabled).toBe(true));
     expect(unusedButton().textContent).toBe('Delete unused (0)');
-    expect(side().getByText('Every payee is used by a transaction or a rule.')).toBeTruthy();
+    expect(side().getByText('Every payee is used by a transaction, a rule or a payment.')).toBeTruthy();
     expect(document.activeElement?.id).toBe('py-filter');
   });
 

@@ -4,7 +4,7 @@
 // invented ("Example Bank").
 import { ApiError } from '../api';
 import { takesBankFeed } from '../../bankFeed/logic';
-import type { AccountGroup, BankAccountChoice, BankConnection, BankFeedLinkView, BankLinkMoved, BankLinkRequest } from '../types';
+import type { AccountGroup, BankAccountChoice, BankConnection, BankFeedLinkView, BankLinkMoved, BankLinkRequest, LoanAtBank } from '../types';
 
 export type FixtureConnectionState = 'working' | 'reconnectNeeded' | 'sharingStopped' | 'creditsOut';
 export type FixtureLinkState = 'working' | 'notUpdating' | 'noLongerShared';
@@ -25,6 +25,10 @@ export interface FixtureBankFeedLinksSeed {
   syncStops?: FixtureConnectionState;
   /** The first this many bank accounts reads answer an empty list, as openfeed may just after a connect. */
   emptyListReads?: number;
+  /** What the bank gives for a loan (Fill in from bank); without it, every figure. */
+  loanAtBank?: LoanAtBank;
+  /** The home loan starts linked, through Everyday's connection. */
+  loanLinked?: boolean;
 }
 
 // The server's words (BankFeedConnections.cs, BankLinking.cs, BankFeedConnectEndpoints.cs, BankFeedSyncEndpoint.cs).
@@ -55,6 +59,8 @@ const KIND_CHANGE = 'This account has a bank feed. Stop the feed before changing
 const START_LATER = 'The start date can only move earlier.';
 const START_HISTORY = 'This account has its own starting balance or transactions from before its bank feed started, so the start date cannot move earlier.';
 const MOVE_UNAVAILABLE = "This account's bank feed cannot reach its bank account just now. Try again later, or connect the bank again.";
+const NOT_LOAN = 'Only a loan account has loan details.';
+const UNREACHABLE = 'openfeed did not answer. Try again in a few minutes.';
 const START_LOCKED = 'The starting balance is reconciled, so the start date cannot move earlier. Unlock it first.';
 /** As BankFeedOptions.TopUpText with the default consent address. */
 const TOP_UP = 'https://app.openfeed.au/';
@@ -145,6 +151,10 @@ export function fixtureBankFeedLinks(deps: BankFeedDeps) {
     { accountId: 'card', connectionId: 'bc-2', bankAccountId: 'ba-7781', name: 'Rewards Card', maskedNumber: '••7781', institution: 'Example Bank', state: 'working', linkedAt: deps.at(-5, 11, 2), startDate: seedStart,
       lastPullAt: deps.at(-1, 16, 2), currentCents: -64220, availableCents: 935780, limitCents: 1000000, unavailable: false },
   ] : [];
+  if (deps.seeded && s.loanLinked) {
+    links.push({ accountId: 'mortgage', connectionId: 'bc-1', bankAccountId: 'ba-4410', name: 'Bills Saver', maskedNumber: '••4410', institution: 'Example Bank', state: 'working', linkedAt: deps.at(-8, 9, 12),
+      startDate: seedStart, lastPullAt: deps.at(0, 8, 2), currentCents: null, availableCents: null, limitCents: null, unavailable: true });
+  }
   let readAt = deps.at(0, 9, 14);
   let emptyReadsLeft = s.emptyListReads ?? 0;
 
@@ -319,6 +329,22 @@ export function fixtureBankFeedLinks(deps: BankFeedDeps) {
       if (opening) opening.date = dayBefore(body.startDate);
       link.startDate = body.startDate;
       return { link: view(link), added: 0, startingBalance: opening ? 'moved' : 'unchanged' };
+    },
+
+    /** As BankLinking.ReadLoanAsync: a refused connection stops in its state, in the move's own words. */
+    loanAtBank(accountId: string): LoanAtBank {
+      requireAdmin();
+      const a = deps.account(accountId);
+      if (!a) throw new ApiError(404, `There is no account with id ${accountId}.`);
+      const link = links.find((l) => l.accountId === accountId);
+      if (!link) throw new ApiError(404, NO_LINK);
+      if (a.group !== 'loan') throw new ApiError(400, NOT_LOAN);
+      if (s.busy) throw new ApiError(409, BUSY, null, 'bank_feed_busy');
+      const c = connectionOf(link);
+      if (c && c.state === 'working' && s.syncStops) { c.state = s.syncStops; c.since = deps.now(); }
+      if (c?.state !== 'working') throw new ApiError(409, MOVE_UNAVAILABLE, null, 'bank_feed_account_unavailable');
+      if (s.openfeedDown) throw new ApiError(502, UNREACHABLE, null, 'bank_feed_unreachable');
+      return structuredClone(s.loanAtBank ?? { rates: [{ rateBasisPoints: 524, kind: 'variable' }], minRepaymentCents: 298000, frequency: 'monthly', nextRepayment: '2026-12-21' });
     },
 
     sync(accountId: string): BankFeedLinkView {

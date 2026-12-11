@@ -62,6 +62,16 @@ public sealed record OpenfeedAccount(string Id, string Name, string? MaskedNumbe
 public sealed record OpenfeedBalance(string? Current, string? Available, string? Limit, string? Currency);
 
 /// <summary>
+/// What is taken of an account's detail (<c>BankingAccountDetail</c>, docs/SPEC.md 4.25): its lending rates and its loan's
+/// instalment, all optional and as the strings sent. The answer's account number, BSB and everything else are read into nothing.
+/// </summary>
+public sealed record OpenfeedLoan(IReadOnlyList<OpenfeedLendingRate> Rates, string? MinInstalment, string? Currency, string? RepaymentFrequency,
+    string? NextInstalmentDate);
+
+/// <summary>One lending rate (<c>BankingLendingRate</c>): <see cref="Type"/> is <c>rateType</c>.</summary>
+public sealed record OpenfeedLendingRate(string? Rate, string? Type);
+
+/// <summary>
 /// A bank transaction (<c>BankingTransaction</c>). Only <see cref="Id"/> and <see cref="AccountId"/> are guaranteed by openfeed;
 /// either is empty when it was missing all the same. Amounts and dates are the strings sent.
 /// </summary>

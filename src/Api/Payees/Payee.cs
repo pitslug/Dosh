@@ -1,3 +1,4 @@
+using Budgeting.Api.Accounts;
 using Budgeting.Api.Data;
 using Budgeting.Api.Categories;
 using Microsoft.EntityFrameworkCore;
@@ -21,6 +22,13 @@ public sealed class Payee : IBudgetOwned
     /// rows, or the one on its most recently dated row. Only the Payees window's PATCH sets it. No category is stored on a payee.
     /// </summary>
     public CategoryChoice CategoryChoice { get; set; } = CategoryChoice.MostUsed;
+
+    /// <summary>
+    /// The card or loan this payee pays (docs/SPEC.md 4.24, "Payments from the bank"), or null: money out of a cash account that
+    /// a pull brings in for the payee comes in as "Payment: {account}". Set by the Payees window's PATCH and learned from an edit
+    /// (<c>TransactionWriter</c>); undo takes a learned one back. A payee with it set is used.
+    /// </summary>
+    public Guid? PaymentAccountId { get; set; }
 
     /// <summary>
     /// A concurrency token that only a rename, a merge (both payees) and a delete increase, in <c>PayeeService</c>.
@@ -76,6 +84,7 @@ public sealed class PayeeConfiguration : IEntityTypeConfiguration<Payee>
         builder.Property(p => p.Name).HasMaxLength(200);
         builder.Property(p => p.Revision).IsConcurrencyToken();
         builder.Property(p => p.CategoryChoice).HasConversion(new StoredWordConverter<CategoryChoice>()).HasMaxLength(20);
+        builder.HasOne<Account>().WithMany().HasForeignKey(p => p.PaymentAccountId).OnDelete(DeleteBehavior.Restrict);
     }
 }
 

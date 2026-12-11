@@ -1,4 +1,5 @@
 using Budgeting.Api.Data;
+using Budgeting.Api.Infrastructure;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
@@ -45,8 +46,16 @@ public sealed class LoanRate : IBudgetOwned
     public Guid AccountId { get; set; }
     public DateOnly FromDate { get; set; }
 
+    /// <summary>The highest rate taken: 100%.</summary>
+    public const int MaxBasisPoints = 10_000;
+
     /// <summary>Integer basis points: 5.50% is 550.</summary>
     public int RateBasisPoints { get; set; }
+
+    /// <summary>Returns the rate, or refuses one outside 0 to 100% with a 400.</summary>
+    public static int Check(int basisPoints) => basisPoints is < 0 or > MaxBasisPoints
+        ? throw ApiProblem.BadInput("A loan rate must be between 0% and 100%.")
+        : basisPoints;
 }
 
 public sealed class LoanTermsConfiguration : IEntityTypeConfiguration<LoanTerms>

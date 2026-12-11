@@ -40,6 +40,8 @@ export function shortDate(d: Date | IsoDate): string {
   const x = asDate(d);
   return `${x.getDate()} ${MONTH_SHORT[x.getMonth()]}`;
 }
+/** "17 Dec 2026" */
+export const shortDateYear = (d: Date | IsoDate): string => `${shortDate(d)} ${asDate(d).getFullYear()}`;
 /** "30/11/2026": the register's dates, the shape its date box shows (en-AU), so a row keeps it on entering edit. */
 export function numericDate(d: Date | IsoDate): string {
   const x = asDate(d);

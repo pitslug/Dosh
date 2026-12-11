@@ -20,6 +20,12 @@ public sealed record CreateAccountInput(
 /// <summary><c>rateFrom</c> is the date a changed loan rate applies from; today if omitted.</summary>
 public sealed record UpdateAccountInput(string? Name, AccountGroup? Group, TrackingKind? TrackingKind, LoanInput? Loan, DateOnly? RateFrom);
 
+/// <summary>A rate and the date it starts (docs/SPEC.md 4.25).</summary>
+public sealed record LoanRateInput(DateOnly? FromDate, int? RateBasisPoints);
+
+/// <summary>One of a loan's rates, as the rate history lists them.</summary>
+public sealed record LoanRateView(Guid Id, DateOnly FromDate, int RateBasisPoints);
+
 public sealed record ReconcileInput(long? BankBalanceCents, bool? AddBalancingTransaction);
 
 /// <summary><c>UndoStepId</c>: the undo step the reconcile recorded (docs/SPEC.md 4.14), null when nothing was reconciled.</summary>

@@ -1,8 +1,8 @@
 import { useReducer, useRef } from 'react';
 import { api, errorText } from '../../api';
-import type { Account, AllocationMoves, Id, RuleMade } from '../../api/types';
+import type { Account, AllocationMoves, Id, PaymentLearned, RuleMade } from '../../api/types';
 import type { BulkAction, BulkFilter, BulkResult, BulkTarget, TransactionBase, TransactionState } from '../../api/types';
-import { MOVE_ALLOCATIONS_TEXT, PAYEE_RULE_TEXT, UNDO_TEXT } from '../../labels';
+import { MOVE_ALLOCATIONS_TEXT, PAYEE_RULE_TEXT, PAYMENT_LEARNED, UNDO_TEXT } from '../../labels';
 import { mergePair, tickCheck } from '../../register/logic';
 import { aboutTransaction, registerUndoPage, type UndoPage } from '../../register/undo';
 import { useInvalidateMoney } from '../../queries';
@@ -55,6 +55,9 @@ export const appliedWords = (applied: AllocationMoves | null | undefined, moved:
 /** The payee rule a write's answer says it made (SPEC 4.12), in words: the rule, then how many more waiting rows moved. */
 export const ruleMadeWords = (made: RuleMade | null | undefined): string[] =>
   !made ? [] : [PAYEE_RULE_TEXT.made(made.text, made.payeeName), made.moved > 0 ? PAYEE_RULE_TEXT.moved(made.moved) : ''];
+
+/** The payment a write's answer says it taught a payee (SPEC 4.24), in words. */
+export const paymentLearnedWords = (learned: PaymentLearned | null | undefined): string[] => (learned ? [PAYMENT_LEARNED(learned.payeeName, learned.accountName)] : []);
 
 /**
  * A toast's words with more sentences after them (the allocations moved or stayed, the months the server left out): the first
