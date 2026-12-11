@@ -1,10 +1,12 @@
 import { useState, type ReactNode, type RefObject } from 'react';
+import { Link } from 'react-router-dom';
 import type { Account } from '../../api/types';
 import { ACCOUNT_KIND_TEXT, COMING_LATER, L } from '../../labels';
 import { formatMoney } from '../../money';
 import { today } from '../../clock';
 import { AddIcon, FilterIcon, ImportIcon } from '../../ui/icons';
 import { LoanDetails } from '../../loan/LoanDetails';
+import { loanSimulatorPath } from '../../budgets/paths';
 import { UndoButtons } from '../../ui/UndoButtons';
 import type { UndoControls } from '../../shell/useUndoControls';
 import { FeedBanner } from './FeedBanner';
@@ -34,7 +36,9 @@ export function AccountHeader({ account, view, onView, query, onQuery, searchRef
         {/* Focusable by the app, not by Tab: where the focus goes when the control that held it goes away (`FeedBanner`). */}
         <div><h1 tabIndex={-1}>{account.name}</h1><small>{ACCOUNT_KIND_TEXT[account.group]}. {lastReconciledText(account.lastReconciledAt, today())}</small></div>
         {account.group === 'loan'
-          ? <div className="acts"><button type="button" className="btn ghost" onClick={() => setLoanOpen(true)}>Loan details</button>{reconcile}</div>
+          ? <div className="acts"><button type="button" className="btn ghost" onClick={() => setLoanOpen(true)}>Loan details</button>
+            {/* SPEC 4.27: the simulator started from this loan, as an unsaved scenario named after it. */}
+            <Link className="btn ghost" to={loanSimulatorPath(account.budgetId, account.id)}>Simulate</Link>{reconcile}</div>
           : reconcile}
       </div>
       <div className="sum" role="group" aria-label={`Cleared${toApprove ? ' plus to approve' : ''} plus not cleared equals balance`}>

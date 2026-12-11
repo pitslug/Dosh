@@ -1148,3 +1148,88 @@ export interface ImportReport {
 export interface ImportPaymentChoice { accountId: string; accountName: string; kind: 'card' | 'loan'; categoryId: string | null }
 /** `groupName` is the group it would have gone to here; `hidden` is whether YNAB hides it. */
 export interface ImportPaymentCandidate { categoryId: string; name: string; groupName: string; hidden: boolean }
+
+// ---------- 4.27 Loan simulator ----------
+// The inputs are one body for a run, a saved scenario and the start from a loan; every box may be empty (null).
+
+export type SimFrequency = 'weekly' | 'fortnightly' | 'monthly';
+export interface SimDatedAmount { date: IsoDate | null; cents: number | null }
+export interface SimRateChange { date: IsoDate | null; rateBasisPoints: number | null; fromLoan: boolean }
+export interface SimBonus { cents: number | null; firstDate: IsoDate | null; growthBp: number | null; to: 'loan' | 'offset' }
+export interface SimProperty { valueCents: number | null; growthBp: number | null }
+export interface SimHeadroom { cents: number | null; maxLvrBp: number | null; byDate: IsoDate | null }
+export interface SimRecycling {
+  on: boolean; shareBp: number | null; fixedYearCents: number | null; maxLvrBp: number | null; rateBasisPoints: number | null;
+  yieldBp: number | null; growthBp: number | null; taxBp: number | null;
+}
+export interface SimulationInputs {
+  balanceCents: number | null;
+  rateBasisPoints: number | null;
+  frequency: SimFrequency | null;
+  startDate: IsoDate | null;
+  firstRepayment: IsoDate | null;
+  termMonths: number | null;
+  minimumCents: number | null;
+  offsetCents: number | null;
+  offsetMonthlyCents: number | null;
+  repaymentCents: number | null;
+  lumpSums: SimDatedAmount[] | null;
+  rateChanges: SimRateChange[] | null;
+  advanced: boolean | null;
+  repaymentGrowthBp: number | null;
+  offsetGrowthBp: number | null;
+  bonus: SimBonus | null;
+  redraws: SimDatedAmount[] | null;
+  property: SimProperty | null;
+  headroom: SimHeadroom | null;
+  recycling: SimRecycling | null;
+}
+
+/** Whole months between two dates. */
+export interface SimDuration { years: number; months: number }
+export interface SimTerm { periods: number; endDate: IsoDate; minimumCents: number }
+export interface SimTiles {
+  paidOff: IsoDate | null; paidOffIn: SimDuration | null; effectivelyPaidOff: IsoDate | null; minimumPaidOff: IsoDate | null; cleared: boolean;
+  timeSaved: SimDuration; totalInterestCents: number; minimumTotalInterestCents: number; interestSavedCents: number;
+  repaymentNowCents: number; minimumNowCents: number; aboveMinimumCents: number;
+}
+export interface SimPoint {
+  date: IsoDate; balanceCents: number; offsetCents: number; netOwingCents: number; interestToDateCents: number; paidToDateCents: number;
+  propertyCents: number; splitCents: number; portfolioCents: number; lvrBp: number | null;
+}
+export interface SimSeries { minimum: SimPoint[]; strategy: SimPoint[]; withoutRecycling: SimPoint[] | null; holdingBack: SimPoint[] | null }
+export interface SimMilestones {
+  effectivelyPaidOff: IsoDate | null; paidOff: IsoDate | null; below75: IsoDate | null; below50: IsoDate | null; below25: IsoDate | null;
+  offsetHalf: IsoDate | null; totalRepaidCents: number; interestShareBp: number;
+}
+export interface SimYear {
+  fy: number; repaidCents: number; interestCents: number; principalCents: number; closingCents: number; offsetCents: number;
+  netOwingCents: number; propertyCents: number; lvrBp: number | null; splitCents: number; portfolioCents: number;
+}
+export interface SimPropertyAt { date: IsoDate; valueCents: number; lvrBp: number; equityCents: number }
+export interface SimPropertyResult { today: SimPropertyAt; in5Years: SimPropertyAt; atPayoff: SimPropertyAt; usableTodayCents: number; usableIn5YearsCents: number }
+export interface SimHeadroomResult {
+  fitsOn: IsoDate | null; fitsIn: SimDuration | null; headroomThenCents: number | null; lvrAfterBp: number | null; bestCents: number; bestOn: IsoDate;
+  byDate: IsoDate | null; byDateCents: number | null; byDateValueCents: number | null; byDateDebtCents: number | null; byDateLvrBp: number | null;
+  series: { date: IsoDate; headroomCents: number }[];
+}
+export interface SimSellDown {
+  date: IsoDate; in: SimDuration; portfolioCents: number; cgtCents: number; splitCents: number; netHomeLoanCents: number;
+  comparedWith: IsoDate; change: SimDuration & { earlier: boolean };
+}
+export interface SimRecyclingResult {
+  paidOffWithout: IsoDate | null; paidOffChange: SimDuration & { later: boolean }; portfolioCents: number; recycledCents: number; incomeCents: number;
+  splitCents: number; splitInterestCents: number; refundsCents: number; taxPaidCents: number; outOfPocketCents: number;
+  netPositionVsWithoutCents: number; sellDown: SimSellDown | null;
+}
+export interface SimIgnored { kind: 'lumpSum' | 'redraw' | 'rateChange'; date: IsoDate }
+/** Everything a run answers (SPEC 4.27, "What a run answers"): every figure the page draws. */
+export interface SimulationResult {
+  term: SimTerm; tiles: SimTiles; series: SimSeries; milestones: SimMilestones; years: SimYear[];
+  property: SimPropertyResult | null; headroom: SimHeadroomResult | null; recycling: SimRecyclingResult | null; ignored: SimIgnored[];
+}
+/** GET /accounts/{id}/loan-simulator/start: the Simple inputs from what the budget holds, and the boxes it could not fill. */
+export interface SimulationStart { inputs: SimulationInputs; missing: ('rate' | 'repayment' | 'offset')[] }
+export interface LoanScenarioListItem { id: Id; name: string; accountId: Id | null; accountName: string | null; updatedAt: string }
+/** `inputs` is null when the stored inputs no longer read. */
+export interface LoanScenario { id: Id; name: string; accountId: Id | null; revision: number; inputs: SimulationInputs | null }

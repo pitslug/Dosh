@@ -50,6 +50,8 @@ export const keys = {
   bankConnections: (budgetId: string) => ['b', budgetId, 'bank-feed', 'connections'] as const,
   /** The unlinked bank accounts of working connections, read live (admin). */
   bankAccounts: (budgetId: string) => ['b', budgetId, 'bank-feed', 'bank-accounts'] as const,
+  /** The loan simulator's saved scenarios (SPEC 4.27). */
+  loanScenarios: (budgetId: string) => ['b', budgetId, 'loan-scenarios'] as const,
   /** Everything bank feed of one budget. */
   bankFeedAll: (budgetId: string) => ['b', budgetId, 'bank-feed'] as const,
 };

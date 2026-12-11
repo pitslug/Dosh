@@ -12,6 +12,7 @@ import type {
   FundPeriodRequest, FundPeriodResult, CategoryMoves,
   CategoryNeed, NeedPreview, HideGroupResult, MergeRequest, MergeView,
   BankFeed, BankFeedKeysRequest, BankFeedOperator, BankFeedApp, BankAccountChoice, BankConnection, BankFeedLinkView, BankLinkMoved, LoanAtBank, LoanRate, LoanRateRequest, BankLinkRequest,
+  LoanScenario, LoanScenarioListItem, SimulationInputs, SimulationResult, SimulationStart,
   FreshSignIn, ImportApplyRequest, ImportPlanChoice, ImportPreviewRequest, ImportReport, ProblemDetails, AcceptInviteRequest, CreateInviteRequest, Invite, InviteLookup, InviteOidcStartRequest, InviteWithToken, UpdateMeRequest,
 } from './types';
 
@@ -119,6 +120,19 @@ export interface BudgetApi {
   readLoanAtBank(accountId: Id): Promise<LoanAtBank>;
   /** Sync now. */
   syncBank(accountId: Id): Promise<BankFeedLinkView>;
+
+  // 4.27 Loan simulator: a projection that reads loans and writes only scenarios.
+  /** Runs the inputs; reads and writes nothing. A refusal is a 400 `simulation_invalid` with words naming the box. */
+  runLoanSimulation(inputs: SimulationInputs, signal?: AbortSignal): Promise<SimulationResult>;
+  /** The Simple inputs from what the budget holds about one of its loans, and the boxes it could not fill. */
+  startLoanSimulation(accountId: Id): Promise<SimulationStart>;
+  listLoanScenarios(): Promise<LoanScenarioListItem[]>;
+  getLoanScenario(id: Id): Promise<LoanScenario>;
+  /** 409 `scenario_name_taken`, `scenario_limit` or `scenario_busy`; 400 for a name or account refused. */
+  createLoanScenario(body: { name: string; accountId: Id | null; inputs: SimulationInputs }): Promise<LoanScenario>;
+  /** Written with the revision it was opened at: 409 `scenario_changed` when stale, `scenario_name_taken` for a name in use. */
+  replaceLoanScenario(id: Id, body: { name: string; inputs: SimulationInputs; revision: number }): Promise<LoanScenario>;
+  deleteLoanScenario(id: Id): Promise<void>;
 
   // 4.3 Categories, needs and scheduled items
   listCategories(): Promise<CategoryGroup[]>;

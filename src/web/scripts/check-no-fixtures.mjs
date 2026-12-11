@@ -10,7 +10,12 @@ import { join } from 'node:path';
 // the invented payees' other names and unused payee, the undo journal's stale-reconcile words, and the import fixture's
 // unbalanced token and invented loan, the one-name refusal the fixture answers as the server does, the monthly buffer's
 // Needed-amount refusal (the client never shows it unprompted), and the fixture version.
-const MARKERS = ['has been reconciled again since, so this cannot be','Harvest Lane Grocer', 'fixtures-sign-in-case', 'fixtures-sign-in-setup', 'Fixed by the server', 'fixtures-viewer', 'fixture-invite-for-sam',
+const MARKERS = [
+  // The loan simulator (SPEC 4.27): the server's refusals the fixtures answer, which the client only ever shows from an answer.
+  'A budget keeps at most 50 scenarios.', 'Another scenario was being saved at the same moment.', 'This scenario was changed elsewhere.',
+  'There is already a scenario called', 'Only a loan can be simulated.', 'This loan has nothing owing.', 'A scenario starts from a loan in this budget.',
+  'The balance owing must be more than', "A scenario's name can be at most 80 characters.",
+'has been reconciled again since, so this cannot be','Harvest Lane Grocer', 'fixtures-sign-in-case', 'fixtures-sign-in-setup', 'Fixed by the server', 'fixtures-viewer', 'fixture-invite-for-sam',
   'Kingfisher Craft Supplies', 'b-trial', 'fake-token-stop', 'Pinecone Lane household',
   'fake-token-busy', 'fake-token-clash', 'fake-token-unreadable', 'fake-token-too-large', 'fake-token-no-answer', 'fake-token-other-account',
   'HARVEST LANE GROCER 0417', 'Harvest Lane Gr Bayside', 'STHN MOBILE PTY', 'Driftwood Picture Framers', 'Bayside Rewards card',

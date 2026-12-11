@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatMoney, parseAmountEntry, parseRateBasisPoints, centsToEntry } from './money';
+import { formatMoney, parseAmountEntry, parseRateBasisPoints, parseSignedRateBasisPoints, centsToEntry } from './money';
 
 const MINUS = '−';
 
@@ -140,5 +140,19 @@ describe('centsToEntry', () => {
     expect(centsToEntry(160000)).toBe('1600.00');
     expect(centsToEntry(-4550)).toBe('-45.50');
     expect(centsToEntry(5)).toBe('0.05');
+  });
+});
+
+describe('parseSignedRateBasisPoints', () => {
+  it('reads one leading minus, either sign, before a rate the unsigned parser reads, and nothing else', () => {
+    expect(parseSignedRateBasisPoints('2.5')).toBe(250);
+    expect(parseSignedRateBasisPoints('-2.5%')).toBe(-250);
+    expect(parseSignedRateBasisPoints('- 2.5')).toBe(-250);
+    expect(parseSignedRateBasisPoints('\u22121')).toBe(-100);
+    expect(parseSignedRateBasisPoints('--1')).toBeNull();
+    expect(parseSignedRateBasisPoints('-')).toBeNull();
+    expect(parseSignedRateBasisPoints('-abc')).toBeNull();
+    expect(parseSignedRateBasisPoints('\u22120')).toBe(0);
+    expect(Object.is(parseSignedRateBasisPoints('\u22120'), -0)).toBe(false);
   });
 });
