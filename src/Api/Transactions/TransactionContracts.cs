@@ -187,6 +187,12 @@ public sealed record TransactionView(
     public RuleMadeView? RuleMade { get; init; }
 
     /// <summary>
+    /// On the answer to a PATCH: the payment the edit taught the row's payee (docs/SPEC.md 4.24), null when it taught none and always
+    /// in lists. The client words its toast only from this.
+    /// </summary>
+    public PaymentLearnedView? PaymentLearned { get; init; }
+
+    /// <summary>
     /// A bank row matched with this typed row, still waiting for approval (docs/SPEC.md 4.19): the register shows the link icon and
     /// offers Unmatch. Approving it by any path accepts the match.
     /// </summary>
@@ -201,6 +207,9 @@ public sealed record TransactionView(
 /// rows still waiting for approval moved to that payee in the same save.
 /// </summary>
 public sealed record RuleMadeView(Budgeting.Api.Payees.PayeeRuleKind Kind, string Text, string PayeeName, int Moved);
+
+/// <summary>The payee an edit set to be a payment, and the card or loan it pays (docs/SPEC.md 4.24).</summary>
+public sealed record PaymentLearnedView(string PayeeName, string AccountName);
 
 /// <summary>What a delete answers: the undo step it recorded.</summary>
 public sealed record UndoStepAnswer(Guid? UndoStepId);

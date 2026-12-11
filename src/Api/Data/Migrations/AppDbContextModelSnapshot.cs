@@ -1000,6 +1000,9 @@ namespace Budgeting.Api.Data.Migrations
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)");
 
+                    b.Property<Guid?>("PaymentAccountId")
+                        .HasColumnType("uuid");
+
                     b.Property<int>("Revision")
                         .IsConcurrencyToken()
                         .HasColumnType("integer");
@@ -1007,6 +1010,8 @@ namespace Budgeting.Api.Data.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("BudgetId");
+
+                    b.HasIndex("PaymentAccountId");
 
                     b.ToTable("Payees", (string)null);
                 });
@@ -1614,6 +1619,11 @@ namespace Budgeting.Api.Data.Migrations
                         .HasForeignKey("BudgetId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.HasOne("Budgeting.Api.Accounts.Account", null)
+                        .WithMany()
+                        .HasForeignKey("PaymentAccountId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("Budgeting.Api.Payees.PayeeName", b =>

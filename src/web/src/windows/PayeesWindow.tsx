@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, errorText } from '../api';
-import type { Budget, CategoryChoice, PayeeDetail, PayeeOtherName, PayeeRuleKind, PayeeRuleView } from '../api/types';
+import type { Account, Budget, CategoryChoice, PayeeDetail, PayeeOtherName, PayeeRuleKind, PayeeRuleView } from '../api/types';
 import { L } from '../labels';
-import { keys, useInvalidatePayees } from '../queries';
+import { keys, useAccounts, useInvalidatePayees } from '../queries';
 import { useToast } from '../ui/Toast';
 import { useSaveOnBlur, WAITING_TEXT } from './useSaveOnBlur';
 import { withWords } from '../pages/account/useRegisterActions';
@@ -15,11 +15,16 @@ const KIND_WORDS: Record<PayeeRuleKind, string> = { equals: 'Equals', contains: 
 const ruleWords = (r: PayeeRuleView) => `${KIND_WORDS[r.kind]} ${r.text}`;
 const waitingRowsWords = (n: number) => (n === 1 ? '1 waiting row' : `${n} waiting rows`);
 /**
- * What uses a payee, from the server's figures: its transactions, else its rules (a rule keeps a payee from being unused), else
- * split lines alone. Only for a payee the server says is used (`unused` false).
+ * What uses a payee, from the server's figures: its transactions, else the payments it is set to be (SPEC 4.24), else its rules
+ * (either keeps a payee from being unused), else split lines alone. Only for a payee the server says is used (`unused` false).
  */
-const usedWords = (p: PayeeDetail) =>
-  p.transactionCount > 0 ? `Used by ${txWords(p.transactionCount)}` : p.rules.length > 0 ? 'Used by its rules' : 'Used only by split lines';
+const usedWords = (p: PayeeDetail, accounts: Account[] | undefined) =>
+  p.transactionCount > 0 ? `Used by ${txWords(p.transactionCount)}`
+    : p.paymentAccountId ? `Used for payments${toAccount(p.paymentAccountId, accounts)}`
+    : p.rules.length > 0 ? 'Used by its rules' : 'Used only by split lines';
+
+const nameOf = (id: string, accounts: Account[] | undefined) => accounts?.find((a) => a.id === id)?.name;
+const toAccount = (id: string, accounts: Account[] | undefined) => { const name = nameOf(id, accounts); return name ? ` to ${name}` : ''; };
 
 /** Display filtering only: the shown name or any other name contains the text, ignoring case. */
 function payeeMatches(p: PayeeDetail, text: string): boolean {
@@ -38,6 +43,7 @@ const CHOICE_WORDS: Record<CategoryChoice, string> = { mostUsed: 'Most used', la
 export function PayeesWindow({ budget }: { budget: Budget }) {
   const budgetId = budget.id;
   const list = useQuery({ queryKey: keys.payeeList(budgetId), queryFn: () => api.forBudget(budgetId).listAllPayees() });
+  const accounts = useAccounts(budgetId).data;
   const [text, setText] = useState('');
   const [sel, setSel] = useState<string | null>(null);
   // The last refusal for the chosen payee, kept here so it stays on screen if the refreshed list shows the payee gone.
@@ -92,7 +98,7 @@ export function PayeesWindow({ budget }: { budget: Budget }) {
                       <b id={`py-${p.id}-n`}>{p.name}</b>
                       {/* A refusal that arrived after the person moved on to another payee: marked here, shown in full when chosen. */}
                       {refused?.payeeId === p.id && p.id !== sel && <small className="neg" id={`py-${p.id}-r`}>{refused.text}</small>}
-                      <small id={`py-${p.id}-d`}>{p.transactionCount ? txWords(p.transactionCount) : p.unused ? 'Not used' : p.rules.length ? 'Used by its rules' : 'Used only by split lines'}</small>
+                      <small id={`py-${p.id}-d`}>{p.transactionCount ? txWords(p.transactionCount) : p.unused ? 'Not used' : usedWords(p, accounts)}</small>
                       {p.otherNames.length > 0 && <small id={`py-${p.id}-o`}>Also {p.otherNames.map((n) => n.name).join(', ')}</small>}
                     </button>
                   </li>
@@ -106,7 +112,7 @@ export function PayeesWindow({ budget }: { budget: Budget }) {
       </div>
       <section className="pydetail" id="py-panel" ref={panelRef} aria-label="Chosen payee">
         {selected
-          ? <PayeePanel key={selected.id} budget={budget} p={selected} payees={payees}
+          ? <PayeePanel key={selected.id} budget={budget} p={selected} payees={payees} accounts={accounts}
               initial={refused?.payeeId === selected.id ? refused : null}
               onGone={(next) => { if (next) focusTitle.current = true; setSel(next); if (!next) document.getElementById('py-filter')?.focus(); }}
               onConsumed={() => setRefused(null)}
@@ -202,7 +208,7 @@ function DeleteUnused({ budget, payees, onDeleted }: { budget: Budget; payees: P
             <button type="button" ref={opener} className="btn ghost sm" disabled={count === 0} aria-describedby={count === 0 ? 'py-unused-none' : undefined}
               onClick={() => { setProblem(''); setAsking(true); }}>Delete unused ({count})</button>
           </div>
-          {count === 0 && <small id="py-unused-none">Every payee is used by a transaction or a rule.</small>}
+          {count === 0 && <small id="py-unused-none">Every payee is used by a transaction, a rule or a payment.</small>}
         </>
       )}
     </div>
@@ -215,8 +221,10 @@ type Confirm =
   | { kind: 'delete'; payee: PayeeDetail }
   | null;
 
-function PayeePanel({ budget, p, payees, initial, onGone, onRefused, onConsumed }: {
+function PayeePanel({ budget, p, payees, accounts, initial, onGone, onRefused, onConsumed }: {
   budget: Budget; p: PayeeDetail; payees: PayeeDetail[];
+  /** The budget's accounts, or undefined until they are read. */
+  accounts: Account[] | undefined;
   /** A refusal this payee had while its panel was not shown, and the name that was typed for a refused rename. */
   initial: { text: string; draft?: string } | null;
   /** The payee shown is gone: show `next` (the payee merged into, with the focus on its title), or nothing. */
@@ -347,6 +355,13 @@ function PayeePanel({ budget, p, payees, initial, onGone, onRefused, onConsumed 
       return `${nameRef.current} now takes its ${CHOICE_WORDS[categoryChoice].toLowerCase()} category`;
     });
   }
+  /** Payments from the bank (SPEC 4.24): '' is an ordinary transaction. */
+  function choosePayment(accountId: string) {
+    void send(() => b.updatePayee(p.id, { paymentAccountId: accountId || null }), (r) => {
+      if (r) put(r);
+      return `${nameRef.current} will come in as ${accountId ? `Payment: ${nameOf(accountId, accounts) ?? ''}` : 'an ordinary transaction'}`;
+    });
+  }
   function merge(c: { from: PayeeDetail; into: PayeeDetail }) {
     // Exactly the two payees the confirmation names.
     void send(() => b.mergePayee(c.from.id, c.into.id), (r) => {
@@ -402,7 +417,7 @@ function PayeePanel({ budget, p, payees, initial, onGone, onRefused, onConsumed 
       <div className="ptitle">
         <div>
           <h3 id="py-title" tabIndex={-1}>{p.name}</h3>
-          <small>{used ? usedWords(p) : 'Not used by any transaction'}</small>
+          <small>{used ? usedWords(p, accounts) : 'Not used by any transaction'}</small>
         </div>
       </div>
       {problem && <p className="err" role="alert">{problem}</p>}
@@ -427,6 +442,19 @@ function PayeePanel({ budget, p, payees, initial, onGone, onRefused, onConsumed 
             {(Object.keys(CHOICE_WORDS) as CategoryChoice[]).map((c) => <option key={c} value={c}>{CHOICE_WORDS[c]}</option>)}
           </select>
           <small>A row that arrives for this payee, and a row you enter for it, takes the category on most of its rows, or on its latest row.</small>
+        </div>
+      </div>
+
+      <div className="prow">
+        <span className="lbl"><label htmlFor="py-pays">From the bank</label></span>
+        <div className="field sm">
+          <select id="py-pays" value={p.paymentAccountId ?? ''} disabled={busy || !accounts} onChange={(e) => choosePayment(e.target.value)}>
+            <option value="">An ordinary transaction</option>
+            {/* Each open card and loan, and the one set if it has closed since (4.24). */}
+            {accounts?.filter((a) => a.id === p.paymentAccountId || (!a.isClosed && (a.group === 'credit' || a.group === 'loan')))
+              .map((a) => <option key={a.id} value={a.id}>Payment: {a.name}</option>)}
+          </select>
+          <small>Money out of a cash account that arrives for this payee comes in as this payment.</small>
         </div>
       </div>
 
@@ -526,7 +554,7 @@ function PayeePanel({ budget, p, payees, initial, onGone, onRefused, onConsumed 
         <span className="lbl">Delete</span>
         <div>
           {used ? (
-            <p className="note">{usedWords(p)}, so it cannot be deleted. Merge it into another payee instead.</p>
+            <p className="note">{usedWords(p, accounts)}, so it cannot be deleted. Merge it into another payee instead.</p>
           ) : confirm?.kind === 'delete' ? (
             <div className="warnbox" role="group" aria-label="Confirm delete">
               <p><b>Delete {confirm.payee.name}?</b> It and its names are removed. This cannot be undone.</p>

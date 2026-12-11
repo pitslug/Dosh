@@ -619,7 +619,12 @@ export interface TransactionBase {
    * made none and always in lists. The toast is worded only from this.
    */
   ruleMade?: RuleMade | null;
+  /** On a PATCH's answer: the payment the edit taught the row's payee (SPEC 4.24), null when it taught none. The toast is worded only from this. */
+  paymentLearned?: PaymentLearned | null;
 }
+
+/** The payee an edit set to be a payment, and the card or loan it pays (SPEC 4.24). */
+export interface PaymentLearned { payeeName: string; accountName: string }
 
 /** A payee rule an edit made (SPEC 4.12): its kind and text, the payee it points to, and how many other waiting rows moved there. */
 export interface RuleMade { kind: PayeeRuleKind; text: string; payeeName: string; moved: number }
@@ -777,12 +782,14 @@ export interface Payee { id: Id; name: string; categoryChoice: CategoryChoice; u
 export interface PayeeOtherName { id: Id; name: string }
 /**
  * GET /payees/all: a payee as Budget settings shows it. A split counts once in `transactionCount`. `unused` is the server's
- * rule for delete (no row of any kind names it, split lines included), never worked out from `transactionCount`.
+ * rule for delete (no row of any kind names it, split lines included, no rule points to it and it is set to no payment), never worked out from `transactionCount`.
  */
 export interface PayeeDetail {
   id: Id; name: string; categoryChoice: CategoryChoice; transactionCount: number; unused: boolean; otherNames: PayeeOtherName[];
   /** The payee rules pointing to it (SPEC 4.12, "Payee rules"), by kind (equals first), then text. A rule keeps a payee from being unused. */
   rules: PayeeRuleView[];
+  /** The card or loan it is set to pay (SPEC 4.24, "Payments from the bank"), or null. Such a payee is never unused. */
+  paymentAccountId: Id | null;
 }
 /** How a payee rule's text is compared with the name a bank sends: the whole name, or anywhere in it. */
 export type PayeeRuleKind = 'equals' | 'contains';
@@ -796,7 +803,7 @@ export interface UpdatePayeeRuleRequest { kind?: PayeeRuleKind; text?: string; p
 /** POST /payees/delete-unused: how many payees were deleted. */
 export interface DeleteUnusedPayeesResult { deletedCount: number }
 /** PATCH /payees/{id}: an omitted field is left as it is. */
-export interface UpdatePayeeRequest { name?: string; categoryChoice?: CategoryChoice }
+export interface UpdatePayeeRequest { name?: string; categoryChoice?: CategoryChoice; paymentAccountId?: Id | null }
 
 // ---------- 4.5 Ingest ----------
 

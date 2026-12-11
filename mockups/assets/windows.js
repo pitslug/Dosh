@@ -396,6 +396,7 @@
     { id: 'p6', name: 'Evergas', choice: 'mostUsed', count: 6, other: [] },
     { id: 'p7', name: 'Southern Mobile', choice: 'mostUsed', count: 12, other: [{ id: 'n4', name: 'STHN MOBILE PTY' }] },
     { id: 'p8', name: 'Driftwood Picture Framers', choice: 'mostUsed', count: 0, other: [] },
+    { id: 'p9', name: 'Card autopay', choice: 'mostUsed', count: 0, other: [], pays: 'card' },
   ];
   /* Payee rules (docs/SPEC.md 4.12, "Payee rules"): a bank feed row whose name matches one arrives with the rule's payee.
      choice (4.12, "The payee's category"): which category from its history a row for the payee takes, most used or last used. */
@@ -403,7 +404,9 @@
   for (const p of PAYEES) p.rules = p.rules || [];
   const Y = { sel: null, filter: '', draft: null, into: '', confirm: null, problem: '', unusedAsk: false, ruleKind: 'equals', ruleText: '' };
   const KIND_WORDS = { equals: 'Equals', contains: 'Contains' };
-  const usedBy = p => p.count ? `Used by ${txWords(p.count)}` : p.rules.length ? 'Used by its rules' : '';
+  /* Payments from the bank (docs/SPEC.md 4.24): pays, the card or loan this payee pays; money out that arrives for it is that payment. */
+  const payName = id => ACCOUNTS.find(a => a.id === id)?.name ?? '';
+  const usedBy = p => p.count ? `Used by ${txWords(p.count)}` : p.pays ? `Used for payments to ${payName(p.pays)}` : p.rules.length ? 'Used by its rules' : '';
   const norm = s => s.trim().replace(/\s+/g, ' ').toUpperCase();
   const txWords = n => n === 1 ? '1 transaction' : `${n} transactions`;
   const byName = (a, b) => a.name.localeCompare(b.name, 'en-AU', { sensitivity: 'base' });
@@ -413,7 +416,7 @@
     if (!PAYEES.length) return '<p class="emptynote">No payees yet. They are added as transactions are entered or imported.</p>';
     const shown = [...PAYEES].sort(byName).filter(p => matches(p, Y.filter));
     return `<ul class="pylist" aria-label="Payees">${shown.map(p => `<li><button type="button" id="py-${p.id}" data-w="py-pick" data-id="${p.id}" ${Y.sel === p.id ? 'aria-current="true"' : ''}>
-        <b>${esc(p.name)}</b><small>${p.count ? txWords(p.count) : p.rules.length ? 'Used by its rules' : 'Not used'}</small>${p.other.length ? `<small>Also ${p.other.map(n => esc(n.name)).join(', ')}</small>` : ''}</button></li>`).join('')}</ul>
+        <b>${esc(p.name)}</b><small>${p.count ? txWords(p.count) : esc(usedBy(p)) || 'Not used'}</small>${p.other.length ? `<small>Also ${p.other.map(n => esc(n.name)).join(', ')}</small>` : ''}</button></li>`).join('')}</ul>
       ${shown.length ? '' : '<p class="emptynote">No payee matches that search.</p>'}`;
   }
   function pyDetailHtml() {
@@ -426,6 +429,9 @@
     const catRow = `<div class="prow"><span class="lbl"><label for="py-cat">Category</label></span><div class="field sm">
         <select id="py-cat" data-py-cat="1">${Object.entries(CHOICE_WORDS).map(([k, w]) => `<option value="${k}" ${k === p.choice ? 'selected' : ''}>${w}</option>`).join('')}</select>
         <small>A row that arrives for this payee, and a row you enter for it, takes the category on most of its rows, or on its latest row.</small></div></div>`;
+    const payRow = `<div class="prow"><span class="lbl"><label for="py-pays">From the bank</label></span><div class="field sm">
+        <select id="py-pays" data-py-pays="1"><option value="">An ordinary transaction</option>${ACCOUNTS.filter(a => (a.group === 'credit' || a.group === 'loan') && (!a.closed || a.id === p.pays)).map(a => `<option value="${a.id}" ${a.id === p.pays ? 'selected' : ''}>Payment: ${esc(a.name)}</option>`).join('')}</select>
+        <small>Money out of a cash account that arrives for this payee comes in as this payment.</small></div></div>`;
     const mergeBody = c === 'merge' && into
       ? `<div class="warnbox" role="group" aria-label="Confirm merge"><p><b>Merge ${esc(p.name)} into ${esc(into.name)}?</b></p>
           <p>${txWords(p.count)} will move from ${esc(p.name)} to ${esc(into.name)}, and every name ${esc(p.name)} answers to will then mean ${esc(into.name)}. ${esc(p.name)} is then gone. This cannot be undone.</p>
@@ -448,13 +454,13 @@
     const rulesRow = `<div class="prow"><span class="lbl">Rules</span><div>${ruleList}${ruleAdd}
         <small>A row from a bank feed whose name matches a rule arrives with this payee. Equals matches the whole name; Contains matches it anywhere in the name. Changing a payee on a waiting bank row adds an Equals rule by itself.</small></div></div>`;
     const delRow = `<div class="prow"><span class="lbl">Delete</span><div>${usedBy(p)
-        ? `<p class="note">${usedBy(p)}, so it cannot be deleted. Merge it into another payee instead.</p>`
+        ? `<p class="note">${esc(usedBy(p))}, so it cannot be deleted. Merge it into another payee instead.</p>`
         : c === 'delete'
           ? `<div class="warnbox" role="group" aria-label="Confirm delete"><p><b>Delete ${esc(p.name)}?</b> It and its names are removed. This cannot be undone.</p>
               <div class="btnrow"><button type="button" class="btn blue sm" data-w="py-delete-yes">Yes, delete</button><button type="button" class="btn ghost sm" data-w="py-cancel">Keep</button></div></div>`
           : `<p>Not used by any transaction.</p><div class="btnrow"><button type="button" class="btn ghost sm" data-w="py-delete">Delete payee</button></div>`}</div></div>`;
-    return `<div class="ptitle"><div><h3 id="py-title" tabindex="-1">${esc(p.name)}</h3><small>${usedBy(p) || 'Not used by any transaction'}</small></div></div>
-      ${Y.problem ? `<p class="err" role="alert">${esc(Y.problem)}</p>` : ''}${nameRow}${catRow}
+    return `<div class="ptitle"><div><h3 id="py-title" tabindex="-1">${esc(p.name)}</h3><small>${esc(usedBy(p)) || 'Not used by any transaction'}</small></div></div>
+      ${Y.problem ? `<p class="err" role="alert">${esc(Y.problem)}</p>` : ''}${nameRow}${catRow}${payRow}
       <div class="prow"><span class="lbl"><label for="py-into">Merge into</label></span><div>${mergeBody}</div></div>
       <div class="prow"><span class="lbl">Other names</span><div>${nameList}${removeBox}<small>Other names are names this payee also answers to, such as the one on a bank statement.</small></div></div>${rulesRow}${delRow}`;
   }
@@ -464,7 +470,7 @@
     return `<div class="pyfoot">${Y.unusedAsk
       ? `<div class="warnbox" role="group" aria-label="Confirm deleting unused payees"><p><b>Delete ${words} that no transaction or rule uses?</b> They are removed, and their other names go with them. This cannot be undone.</p>
           <div class="btnrow"><button type="button" class="btn blue sm" data-w="py-unused-yes">Delete</button><button type="button" class="btn ghost sm" data-w="py-unused-no">Cancel</button></div></div>`
-      : `<div class="btnrow"><button type="button" class="btn ghost sm" data-w="py-unused" ${n ? '' : 'disabled aria-describedby="py-unused-none"'}>Delete unused (${n})</button></div>${n ? '' : '<small id="py-unused-none">Every payee is used by a transaction or a rule.</small>'}`}</div>`;
+      : `<div class="btnrow"><button type="button" class="btn ghost sm" data-w="py-unused" ${n ? '' : 'disabled aria-describedby="py-unused-none"'}>Delete unused (${n})</button></div>${n ? '' : '<small id="py-unused-none">Every payee is used by a transaction, a rule or a payment.</small>'}`}</div>`;
   }
   function pyBody() {
     return `<div class="pyside"><div class="field sm pyfilter"><label for="py-filter">Search payees</label><input id="py-filter" type="search" placeholder="Name or other name" value="${esc(Y.filter)}" data-py-filter="1" autocomplete="off"></div>
@@ -706,6 +712,7 @@
     m.addEventListener('change', e => {
       const t = e.target, p = payeeById(Y.sel);
       if (t.dataset.pyCat && p) { p.choice = t.value; toast(`${p.name} now takes its ${CHOICE_WORDS[p.choice].toLowerCase()} category`); draw('#py-cat'); }
+      else if (t.dataset.pyPays && p) { p.pays = t.value || undefined; toast(p.pays ? `${p.name} will come in as Payment: ${payName(p.pays)}` : `${p.name} will come in as an ordinary transaction`); draw('#py-pays'); }
       else if (t.dataset.pyInto) { Y.into = t.value; Y.confirm = null; draw('#py-into'); }
       else if (t.dataset.pyRuleKind) Y.ruleKind = t.value;
       else if (t.dataset.pf === 'rule' && P.edit !== 'new') { P.draft.rule = t.value; savePayField('rule'); draw('#pf-often'); }

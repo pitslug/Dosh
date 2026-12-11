@@ -55,6 +55,20 @@ async function renameWaitingRow(payeeName: string) {
   fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 }
 
+describe('The register’s toast after making a waiting bank row a payment', () => {
+  it('says the payee will come in as that payment from now on, from the answer', async () => {
+    serve([fed('2026-12-08', -1234)]);
+    open();
+    await clickTwice(/^Select INVENTED MART 5434 NOWHERE, −\$12\.34/);
+    const payee = await screen.findByRole('combobox', { name: /^Payee, / });
+    await waitFor(() => expect(listOf(payee)).toContain('Payment: Credit card'));
+    type(payee, 'Payment: Credit card');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() => expect(toastText()).toBe('Saved and approved. INVENTED MART 5434 NOWHERE will come in as Payment: Credit card from now on.'));
+  });
+});
+
 describe('The register’s toast after a change of payee on a waiting bank row', () => {
   it('says the rule made and how many more waiting rows moved, from the answer', async () => {
     serve([fed('2026-12-07', -2000), fed('2026-12-08', -1234), fed('2026-12-06', -500)]);
