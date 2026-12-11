@@ -87,6 +87,8 @@ public sealed class UndoService(AppDbContext db, UndoJournal journal, BudgetServ
         var reconciliations = (await db.Set<Reconciliation>().Where(r => reconciliationIds.Contains(r.Id)).ToListAsync()).ToDictionary(r => r.Id);
         var ruleIds = rows.PayeeRules.Select(r => r.Id).ToList();
         var payeeRules = (await db.Set<PayeeRule>().Where(r => ruleIds.Contains(r.Id)).ToListAsync()).ToDictionary(r => r.Id);
+        var payeeIds = rows.PayeePayments.Select(p => p.PayeeId).ToList();
+        var payingPayees = (await db.Set<Payee>().Where(p => payeeIds.Contains(p.Id)).ToListAsync()).ToDictionary(p => p.Id);
         var matchIds = rows.BankMatches.Select(m => m.Id).ToList();
         var bankMatches = (await db.Set<BankMatch>().Where(m => matchIds.Contains(m.Id)).ToListAsync()).ToDictionary(m => m.Id);
 
@@ -121,6 +123,11 @@ public sealed class UndoService(AppDbContext db, UndoJournal journal, BudgetServ
             var expected = undo ? e.After : e.Before;
             payeeRules.TryGetValue(e.Id, out var stored);
             if (expected != (stored is null ? null : PayeeRuleImage.From(stored))) throw Stale(undo);
+        }
+        foreach (var e in rows.PayeePayments)
+        {
+            if (!payingPayees.TryGetValue(e.PayeeId, out var stored)) throw Refused(undo, SomethingDeleted);
+            if (stored.PaymentAccountId != (undo ? e.After : e.Before)) throw Stale(undo);
         }
         await RequirePayeeRulesCanBeWrittenAsync(rows, payeeRules, undo);
         foreach (var e in rows.BankMatches)
@@ -186,6 +193,8 @@ public sealed class UndoService(AppDbContext db, UndoJournal journal, BudgetServ
             else if (image is not null && stored is null) db.Add(image.ToRule());
             else if (image is not null && stored is not null) image.WriteFieldsTo(stored);
         }
+
+        foreach (var e in rows.PayeePayments) payingPayees[e.PayeeId].PaymentAccountId = undo ? e.Before : e.After;
 
         // A match is put back or removed with the rows it belongs to (docs/SPEC.md 4.19); a match whose row the step removes
         // goes before it, a match whose row it adds back is added after it (the save orders them by their key).

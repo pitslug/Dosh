@@ -35,6 +35,8 @@ const MARKERS = ['has been reconciled again since, so this cannot be','Harvest L
   'KINGFISHER CRAFT 042', 'PAPERBARK BAKERY 7', 'did not come from a bank feed.', 'it came from an import or a bank feed.',
   // Payee rules (SPEC 4.12): the clash refusal the fixtures answer as the server does; the client only shows a refusal's words.
   'Another rule already uses this text.',
+  // Payments from the bank (SPEC 4.24): the setting's refusal, shown only from the server's answer.
+  'Choose an open card or loan.',
   // The bank feed: the preview state's storage key and a label, the invented address, and the server's words the client
   // only ever shows from the GET or a refusal, so a copy in the build means the client kept one.
   'fixtures-bank-feed', 'Address not public', 'budget.example.net', 'Set DATA_DIR to a kept volume first.',
