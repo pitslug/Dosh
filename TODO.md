@@ -15,7 +15,6 @@ Open items found during the build that were not fixed in the slice that found th
 - An in-app "update available" notice for admins. Build just before the image goes public: a private image cannot be checked without a stored token. No update button inside the app: replacing its own container would need Docker access. Owner, 5 December 2026: wait until the image is public, then read the public tag list; no token. Owner, 5 December 2026: Dosh only notifies; the person updates the container however they like (no Docker access, no update button).
 
 ## Ideas from the owner (1 December 2026)
-- **Loan repayment simulator** (owner, 11 December 2026): a separate window, not inside Loan details (4.25), with "Start from" a loan's own terms or figures typed in to try.
 - **Update Payee Settings.** (owner, 2 December 2026) Once payees have their own window, decide what goes in it beyond today's rename, merge and delete: a category choice for each payee (follow its history, always use the owner's choice, or never fill), and renaming rules that turn text from the bank into a saved payee. Renaming rules have nothing to act on until bank sync or a bank file import brings raw text in. Dosh's own wording and look. Needs a mock-up. Owner, 4 December 2026: build the category choice and renaming rules together with bank sync or a bank file import. Renaming rules built in v0.6.0 (SPEC 4.12 "Payee rules", 8 December 2026); the category choice (most used or last used, no stored category) built 8 December 2026 (SPEC 4.12 "The payee's category").
 
 

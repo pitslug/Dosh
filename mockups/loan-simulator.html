@@ -1,0 +1,749 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Loan simulator mock-up</title>
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/dosh.css">
+<style>
+/* Loan simulator (SPEC 4.27). Page-only rules, scoped under .sim; colours come from dosh.css's custom properties. */
+.sim .simhead { display: grid; gap: 10px; }
+.sim .simhead .titlerow small { display: block; margin-top: 2px; }
+.sim .scenrow { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; }
+.sim .scenrow .acts { margin-left: auto; display: flex; flex-wrap: wrap; gap: 6px; }
+.sim .scenrow .acts .btn { padding: 6px 12px; }
+.sim .anchor { position: relative; display: inline-block; }
+.sim .picker { display: inline-flex; align-items: center; gap: 10px; padding: 6px 12px; background: var(--surface); }
+.sim .picker span { color: var(--muted); font: 500 13px var(--body); }
+.sim .picker b { font: 700 19px/1.2 var(--display); letter-spacing: -0.01em; }
+.sim .picker i { font-style: normal; color: var(--muted); }
+.sim .dirty { font-size: 12.5px; padding: 2px 8px; border-radius: 4px; background: var(--short-bg); color: var(--short); font-weight: 600; }
+.sim .from { font-size: 13px; color: var(--muted); }
+.sim .simmenu { position: absolute; left: 0; top: calc(100% + 6px); z-index: 30; width: 300px; padding: 6px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 14px 40px rgba(20, 38, 45, .22); display: grid; gap: 1px; }
+.sim .simmenu h3 { font: 600 12px var(--body); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); padding: 8px 8px 3px; }
+.sim .simmenu button { text-align: left; border: 0; background: none; padding: 7px 8px; border-radius: 6px; display: grid; gap: 1px; color: var(--ink); }
+.sim .simmenu button small { font-size: 12px; }
+.sim .simmenu button:hover, .sim .simmenu button[aria-current] { background: var(--paper); }
+.sim .simmenu button[aria-current] { font-weight: 600; }
+.sim .selbar { border-radius: 9px; position: static; }
+.sim .selbar label { color: #c9d6d4; font-size: 13.5px; }
+.sim .selbar input { padding: 5px 8px; border: 1px solid #fff; border-radius: 6px; color: var(--ink); background: #fff; width: 220px; }
+.sim .selbar .barerr { color: #ffd2c8; margin: 0; }
+
+.sim .simbody { display: grid; grid-template-columns: 330px minmax(0, 1fr); gap: 16px; align-items: start; min-width: 0; }
+@media (min-width: 761px) {
+  body.app .sim > .simbody { flex: 1 1 0; min-height: 0; grid-template-rows: minmax(0, 1fr); }
+  .sim .simbody > * { min-height: 0; max-height: 100%; overflow: auto; }
+}
+.sim .inputs { padding: 14px 16px 18px; overflow-x: hidden; }
+.sim .inputs .two > *, .sim .inputs .field.sm input { min-width: 0; }
+.sim .modeswitch { display: grid; gap: 6px; padding-bottom: 12px; }
+.sim .modeswitch .seg { width: fit-content; }
+.sim .sec { padding: 12px 0 2px; border-top: 1px solid var(--line); display: grid; gap: 10px; }
+.sim .sec h2 { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 28px; }
+.sim .sec .two { gap: 10px; }
+.sim .sec .note { font-size: 12.5px; }
+.sim .field.sm label { font-size: 12.5px; }
+.sim .field.sm input, .sim .field.sm select { padding: 6px 8px; font-size: 14.5px; }
+.sim .setby { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.sim .setby legend { color: var(--muted); font-size: 12.5px; margin-bottom: 4px; padding: 0; }
+.sim .setby .check { font-size: 14px; }
+.sim .onsw { display: inline-flex; align-items: center; gap: 6px; font: 500 13.5px var(--body); }
+.sim .onsw input { width: 16px; height: 16px; accent-color: var(--ink); margin: 0; }
+.sim .entries { display: grid; gap: 6px; }
+.sim .entry { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) auto; gap: 6px; align-items: center; }
+.sim .entry input { font: 500 14px var(--body); padding: 5px 7px; border: 1px solid var(--line); border-radius: 7px; width: 100%; min-width: 0; background: #fff; }
+.sim .entry .linkbtn { font-size: 13px; }
+.sim .entry .tag { grid-column: 1 / -1; justify-self: start; margin-top: -2px; }
+.sim .empty { font-size: 12.5px; color: var(--muted); margin: 0; }
+
+.sim .results { display: flex; flex-direction: column; gap: 14px; padding-bottom: 4px; }
+.sim .results > * { flex: none; }
+.sim .results.stale .out { opacity: .45; }
+.sim .simtiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.sim .simtile { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; display: grid; gap: 3px; align-content: start; }
+.sim .simtile .lbl { color: var(--muted); font-size: 13px; }
+.sim .simtile b { font: 700 24px/1.15 var(--display); letter-spacing: -0.02em; }
+.sim .simtile small { font-size: 12.5px; }
+.sim .simtile small.warn { color: var(--short); }
+.sim .card { padding: 14px 16px; min-width: 0; }
+.sim .card .simtiles { margin-bottom: 12px; }
+.sim .card .simtile { background: var(--paper); border-color: transparent; }
+.sim .cardhead { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 6px 16px; margin-bottom: 8px; }
+.sim .cardhead h2 { font-size: 17px; }
+.sim .simlegend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; color: var(--muted); }
+.sim .sw { display: inline-block; width: 18px; border-top: 2px solid; vertical-align: middle; margin-right: 6px; }
+.sim .sw.dash { border-top-style: dashed; }
+.sim .chart { position: relative; }
+.sim .chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.sim .chart text { font: 11.5px var(--body); fill: var(--muted); }
+.sim .chart text.mk { font-weight: 600; fill: var(--ink); paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round; }
+.sim .simtip { position: absolute; z-index: 4; pointer-events: none; display: none; min-width: 210px; padding: 8px 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(20, 38, 45, .16); font-size: 12.5px; }
+.sim .simtip .t { font-weight: 600; margin-bottom: 3px; }
+.sim .simtip div { display: flex; justify-content: space-between; gap: 14px; }
+.sim .simtip .k { color: var(--muted); }
+.sim .ms { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 0 22px; margin: 0; }
+.sim .ms div { display: flex; justify-content: space-between; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+.sim .ms dt { color: var(--muted); }
+.sim .ms dd { margin: 0; font-weight: 600; text-align: right; }
+.sim .finder { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-top: 14px; align-items: end; }
+.sim .finder-out { margin: 10px 0 0; font-size: 14px; }
+.sim .finder-row { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin: 10px 0 12px; }
+.sim .sell { margin: 12px 0 0; font-size: 14px; }
+.sim .tbl { overflow-x: auto; }
+.sim .tbl table { font-size: 13px; }
+.sim .tbl th, .sim .tbl td { padding: 6px 10px; white-space: nowrap; text-align: right; }
+.sim .tbl th:first-child, .sim .tbl td:first-child { text-align: left; }
+.sim .tbl tr.paid td { color: var(--ok); }
+.sim .notes h2 { font-size: 17px; }
+.sim .notes p { margin: 8px 0 0; font-size: 13.5px; color: var(--muted); max-width: 78ch; }
+.sim .notes p:last-child { color: var(--ink); font-weight: 600; }
+.sim .startnote { padding: 24px 16px; color: var(--muted); }
+</style>
+</head>
+<body class="app">
+<div id="app"></div>
+<script src="assets/common.js"></script>
+<script>
+/* Loan simulator (SPEC 4.27, owner 12 December 2026; not built). A projection of a loan: minimum repayments alone against the
+   person's own strategy. Ported from the owner's own simulator into Dosh's look. In the app every figure comes from
+   POST /loan-simulator/run; this mock-up works them out in the browser so they move as the boxes change (an illustration only,
+   in floating point). Invented figures throughout.
+   ?mode=advanced opens in Advanced, ?from=loan a scenario just started from the Home loan, ?scenarios=1 the picker. */
+(function () {
+const q = new URLSearchParams(location.search);
+const TODAY_ISO = '2026-12-10';
+
+/* ---------- dates as whole days ---------- */
+const DAY_MS = 864e5;
+const dnOf = s => { const [y, m, d] = s.split('-').map(Number); return Date.UTC(y, m - 1, d) / DAY_MS; };
+const ymd = n => { const t = new Date(n * DAY_MS); return [t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate()]; };
+const isoOf = n => { const [y, m, d] = ymd(n); return y + '-' + String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0'); };
+const daysIn = (y, m) => new Date(Date.UTC(y, m, 0)).getUTCDate();
+/* k calendar months on, keeping the day; the last day of a shorter month stands in. */
+const plusMonths = (n, k) => { const [y, m, d] = ymd(n); const t = m - 1 + k, Y = y + Math.floor(t / 12), M = ((t % 12) + 12) % 12 + 1; return Date.UTC(Y, M - 1, Math.min(d, daysIn(Y, M))) / DAY_MS; };
+const monthYear = n => new Date(n * DAY_MS).toLocaleDateString('en-AU', { month: 'short', year: 'numeric', timeZone: 'UTC' });
+const longDate = n => new Date(n * DAY_MS).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+function span(a, b) {
+  const [y1, m1, d1] = ymd(a), [y2, m2, d2] = ymd(b);
+  let mo = Math.max(0, (y2 - y1) * 12 + (m2 - m1) - (d2 < d1 ? 1 : 0));
+  const y = Math.floor(mo / 12); mo %= 12;
+  const ys = y ? y + (y === 1 ? ' year' : ' years') : '', ms = mo || !y ? mo + (mo === 1 ? ' month' : ' months') : '';
+  return [ys, ms].filter(Boolean).join(' ');
+}
+const PPY = { weekly: 52, fortnightly: 26, monthly: 12 };
+const PER = { weekly: 'week', fortnightly: 'fortnight', monthly: 'month' };
+const repDate = (first, freq, k) => freq === 'monthly' ? plusMonths(first, k) : first + k * (freq === 'weekly' ? 7 : 14);
+
+/* ---------- words for figures ---------- */
+const whole = c => fmt(Math.round(c / 100) * 100, true);
+const pct = bp => (bp / 100).toFixed(2) + '%';
+const pct1 = x => (x * 100).toFixed(1) + '%';
+const growthText = bp => (bp / 100).toLocaleString('en-AU', { maximumFractionDigits: 2 }) + '%';
+const asBox = c => (c / 100).toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+/* ---------- scenarios (in memory: the app keeps them with the budget) ---------- */
+const BLANK_ADV = { repGrowth: '0', offGrowth: '0', bonus: '', bonusDate: '', bonusGrowth: '0', bonusTo: 'loan', redraws: [], propValue: '', propGrowth: '4',
+  wdAmt: '', wdLvr: '80', wdDate: '', drOn: false, drShare: '100', drFixed: '0', drLvr: '80', drRate: '', drYield: '4', drGrowth: '4', drTax: '32.5' };
+/* The owner's example figures, dated from the mock-ups' pretend today. */
+const EXAMPLE = { balance: '650,000.00', rate: '6.10', freq: 'fortnightly', start: TODAY_ISO, first: '', by: 'term', termYears: '27', termMonths: '0', minimum: '',
+  offset: '40,000.00', offsetMonthly: '1,500.00', repayment: '2,100.00', lumps: [{ date: '2027-07-15', amount: '15,000.00' }], rates: [{ date: '2027-12-10', rate: '5.85', fromLoan: false }],
+  advanced: false, repGrowth: '5', offGrowth: '0', bonus: '10,000.00', bonusDate: '2027-09-15', bonusGrowth: '5', bonusTo: 'loan', redraws: [{ date: '2028-12-10', amount: '120,000.00' }],
+  propValue: '1,100,000.00', propGrowth: '4', wdAmt: '200,000.00', wdLvr: '80', wdDate: '', drOn: true, drShare: '100', drFixed: '0', drLvr: '80', drRate: '', drYield: '4', drGrowth: '4', drTax: '47' };
+const PERSONAL = { balance: '18,400.00', rate: '9.45', freq: 'monthly', start: TODAY_ISO, first: '', by: 'minimum', termYears: '', termMonths: '', minimum: '620.00',
+  offset: '0.00', offsetMonthly: '0.00', repayment: '750.00', lumps: [{ date: '2027-07-31', amount: '2,000.00' }], rates: [], advanced: false, ...BLANK_ADV };
+let scenarios = [
+  { id: 's1', name: 'Mortgage', accountId: 'mortgage', updated: '4 Dec', inputs: EXAMPLE },
+  { id: 's2', name: 'Personal loan', accountId: null, updated: '28 Nov', inputs: PERSONAL },
+];
+/* GET /accounts/{id}/loan-simulator/start: what Dosh holds about the loan (Loan details, its rate history, its offset account).
+   The Home loan's bank has announced a cut from 1 Feb 2027, so its rate history holds one rate after today. */
+const LOAN_START = { mortgage: { balance: '412,300.00', rate: '5.50', freq: 'monthly', start: TODAY_ISO, first: '2026-12-21', by: 'minimum', minimum: '3,200.00',
+  offset: '21,500.00', offsetMonthly: '850.00', rates: [{ date: '2027-02-01', rate: '5.35', fromLoan: true }] } };
+const MIN_NOTE = 'Your repayment in Loan details, taken as the minimum. If you pay more than the bank asks, put the bank’s minimum here.';
+const loans = () => ACCOUNTS.filter(a => a.group === 'loan' && !a.closed);
+const acctName = id => (ACCOUNTS.find(a => a.id === id) || {}).name || '';
+const copy = o => JSON.parse(JSON.stringify(o));
+
+/* cur: the scenario on screen. savedText: what was last saved (null for one never saved). */
+let cur = null, pickerOpen = q.get('scenarios') === '1', ask = null, lastGood = null, lastRun = null, refusal = '', timer = 0;
+const snap = () => JSON.stringify({ name: cur.name, inputs: cur.inputs });
+const dirty = () => cur.savedText === null || cur.savedText !== snap();
+function openSaved(s) { cur = { id: s.id, name: s.name, accountId: s.accountId, inputs: copy(s.inputs), savedText: null }; cur.savedText = snap(); }
+function startFromLoan(id) {
+  const L = LOAN_START[id];
+  cur = { id: null, name: acctName(id), accountId: id, savedText: null,
+    inputs: { ...copy(L), termYears: '', termMonths: '', repayment: '', lumps: [], advanced: false, ...copy(BLANK_ADV) } };
+}
+function startOwn() {
+  cur = { id: null, name: 'New scenario', accountId: null, savedText: null,
+    inputs: { balance: '', rate: '', freq: 'monthly', start: TODAY_ISO, first: '', by: 'term', termYears: '30', termMonths: '0', minimum: '',
+      offset: '0.00', offsetMonthly: '0.00', repayment: '', lumps: [], rates: [], advanced: false, ...copy(BLANK_ADV) } };
+}
+if (q.get('from') === 'loan') startFromLoan('mortgage'); else openSaved(scenarios[0]);
+if (q.get('mode') === 'advanced') { cur.inputs.advanced = true; if (cur.savedText !== null) cur.savedText = snap(); }
+
+/* ---------- reading the boxes (the app parses with parseAmountEntry and parseRateBasisPoints) ---------- */
+function moneyOf(t, box, empty) {
+  t = String(t || '').trim();
+  if (!t) { if (empty !== undefined) return empty; throw `Enter the ${box}.`; }
+  const c = applyEntry(t, 0);
+  if (c === null) throw `The ${box} could not be read.`;
+  return c;
+}
+function bpOf(t, box, lo, hi, empty) {
+  t = String(t || '').trim();
+  if (!t) { if (empty !== undefined) return empty; throw `Enter the ${box}.`; }
+  const m = /^(-)?(\d{1,4})(?:\.(\d{0,2}))?$/.exec(t);
+  if (!m) throw `The ${box} could not be read.`;
+  const bp = (m[1] ? -1 : 1) * (Number(m[2]) * 100 + Number((m[3] || '').padEnd(2, '0')));
+  if (bp < lo || bp > hi) throw `The ${box} must be between ${lo / 100}% and ${hi / 100}%.`;
+  return bp;
+}
+function dateOf(t, box, empty) { if (!t) { if (empty !== undefined) return empty; throw `Enter the ${box}.`; } return dnOf(t); }
+function parse(I) {
+  const v = { freq: I.freq, by: I.by, advanced: !!I.advanced };
+  v.bal = moneyOf(I.balance, 'balance owing'); if (v.bal <= 0) throw 'The balance owing must be more than $0.00.';
+  v.rate = bpOf(I.rate, 'interest rate', 0, 10000);
+  v.start = dateOf(I.start, 'start date');
+  const ppy = PPY[I.freq], oneOn = repDate(v.start, I.freq, 1);
+  v.first = I.first ? dnOf(I.first) : oneOn;
+  if (v.first <= v.start || v.first > oneOn) throw `The first repayment must be after the start date and no more than a ${PER[I.freq]} after it.`;
+  if (I.by === 'term') {
+    const y = Number(I.termYears || 0), mo = Number(I.termMonths || 0);
+    if (!/^\d*$/.test(I.termYears || '') || !/^\d*$/.test(I.termMonths || '')) throw 'The remaining term could not be read.';
+    v.termMonths = y * 12 + mo; if (v.termMonths < 1 || v.termMonths > 600) throw 'The remaining term must be between 1 month and 50 years.';
+  } else { v.minimum = moneyOf(I.minimum, 'minimum repayment'); if (v.minimum <= 0) throw 'The minimum repayment must be more than $0.00.'; }
+  v.offset = moneyOf(I.offset, 'offset balance', 0); if (v.offset < 0) throw 'The offset balance cannot be below $0.00.';
+  v.offsetMonthly = moneyOf(I.offsetMonthly, 'offset money each month', 0);
+  v.repayment = moneyOf(I.repayment, 'repayment', null); if (v.repayment !== null && v.repayment <= 0) throw 'Your repayment must be more than $0.00, or empty to pay the minimum.';
+  v.lumps = I.lumps.filter(e => e.date && e.amount).map(e => ({ dn: dnOf(e.date), cents: moneyOf(e.amount, 'lump sum') }));
+  v.rates = I.rates.filter(e => e.date && e.rate).map(e => ({ dn: dnOf(e.date), bp: bpOf(e.rate, 'rate change', 0, 10000), fromLoan: e.fromLoan }));
+  /* Simple: the Advanced boxes are kept but read by nothing. */
+  v.redraws = []; v.repGrowth = 0; v.offGrowth = 0; v.bonus = null; v.property = null; v.dr = { on: false }; v.wd = null;
+  if (v.advanced) {
+    v.repGrowth = bpOf(I.repGrowth, 'repayment growth', 0, 2000, 0);
+    v.offGrowth = bpOf(I.offGrowth, 'offset money growth', 0, 2000, 0);
+    const b = moneyOf(I.bonus, 'bonus', 0);
+    if (b > 0) v.bonus = { cents: b, first: dateOf(I.bonusDate, 'date the bonus is first paid'), growth: bpOf(I.bonusGrowth, 'bonus growth', 0, 2000, 0), to: I.bonusTo };
+    v.redraws = I.redraws.filter(e => e.date && e.amount).map(e => ({ dn: dnOf(e.date), cents: moneyOf(e.amount, 'redraw') }));
+    const pv = moneyOf(I.propValue, 'property value', 0);
+    if (pv > 0) v.property = { value: pv, growth: bpOf(I.propGrowth, 'property growth', -2000, 2000, 0) };
+    v.wd = { cents: moneyOf(I.wdAmt, 'amount to take out', 0), lvr: bpOf(I.wdLvr, 'max LVR', 1, 10000, 8000), by: I.wdDate ? dnOf(I.wdDate) : null };
+    v.dr = { on: !!I.drOn };
+    if (v.dr.on) Object.assign(v.dr, { share: bpOf(I.drShare, 'share recycled', 0, 10000, 0), fixed: moneyOf(I.drFixed, 'amount recycled each year', 0), lvr: bpOf(I.drLvr, 'recycling max LVR', 1, 10000, 8000),
+      rate: bpOf(I.drRate, 'investment split rate', 0, 10000, null), yield: bpOf(I.drYield, 'income yield', 0, 10000, 0), growth: bpOf(I.drGrowth, 'portfolio growth', -2000, 2000, 0), tax: bpOf(I.drTax, 'tax rate', 0, 6000, 0) });
+  }
+  return v;
+}
+
+/* ---------- the sums (the app's engine is LoanSimulator: integers, no floating point) ---------- */
+function annuity(P, bp, n, ppy) {
+  if (n <= 0) return P;
+  const r = bp / 10000 / ppy;
+  return Math.ceil(r === 0 ? P / n : P * r / (1 - Math.pow(1 + r, -n)));
+}
+function termOf(v) {
+  const ppy = PPY[v.freq]; let n, min0;
+  if (v.by === 'term') {
+    const lim = plusMonths(v.first, v.termMonths);
+    n = v.freq === 'monthly' ? v.termMonths : Math.max(1, Math.ceil((lim - v.first) / (v.freq === 'weekly' ? 7 : 14)));
+    min0 = annuity(v.bal, v.rate, n, ppy);
+  } else {
+    let lo = 1, hi = ppy * 50;
+    if (annuity(v.bal, v.rate, hi, ppy) > v.minimum) throw `At ${pct(v.rate)} a repayment of ${fmt(v.minimum)} a ${PER[v.freq]} never pays off ${fmt(v.bal)}.`;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (annuity(v.bal, v.rate, mid, ppy) <= v.minimum) hi = mid; else lo = mid + 1; }
+    n = lo; min0 = v.minimum;
+  }
+  return { n, min0, end: repDate(v.first, v.freq, n - 1) };
+}
+/* One projection, day by day. kind: 'minimum' (the minimum each period, no offset, lump sums, redraws or bonus; rate changes apply)
+   or 'strategy'. recycle: debt recycling counted. reserve: the headroom finder's amount, held back from recycling. */
+function project(v, T, o) {
+  const strat = o.kind === 'strategy', adv = strat && v.advanced, ppy = PPY[v.freq], Y = 3650000;
+  let bal = v.bal, offset = strat ? v.offset : 0, rate = v.rate, min = T.min0;
+  const repG = adv ? v.repGrowth : 0;
+  let target = strat ? (v.repayment !== null ? v.repayment : (repG > 0 ? T.min0 : null)) : null;
+  let offM = strat ? v.offsetMonthly : 0; const offG = adv ? v.offGrowth : 0;
+  let bonus = null;
+  if (adv && v.bonus) { bonus = { c: v.bonus.cents, i: 0, next: v.bonus.first }; while (bonus.next < v.start) bonus.next = plusMonths(v.bonus.first, 12 * ++bonus.i); }
+  const days = new Map(), slot = dn => days.get(dn) || (days.set(dn, { rate: null, lump: 0, redraw: 0 }), days.get(dn));
+  v.rates.forEach(r => { slot(r.dn).rate = r.bp; });
+  if (strat) v.lumps.forEach(l => { slot(l.dn).lump += l.cents; });
+  const redraws = adv ? v.redraws : [];
+  redraws.forEach(r => { slot(r.dn).redraw += r.cents; });
+  let prop = adv && v.property ? v.property.value : 0; const propG = adv && v.property ? v.property.growth : 0;
+  const R = adv && o.recycle && v.dr.on ? v.dr : null;
+  let inv = 0, port = 0, aboveY = 0, aboveCum = 0, recycled = 0, invIntY = 0, incomeY = 0, refunds = 0, taxPaid = 0, invIntCum = 0, incomeCum = 0, oop = 0;
+  let cumInt = 0, paid = 0, accrued = 0, eff = null, payoff = null, k = 0;
+  let nextRep = repDate(v.first, v.freq, 0), prevRep = v.start, offI = 1, nextOff = plusMonths(v.start, 1), annI = 1, nextAnn = plusMonths(v.start, 12);
+  const stop = plusMonths(T.end, 120);
+  const pts = [{ dn: v.start, bal, offset, int: 0, cumInt: 0, paid: 0, prop, inv, port, cost: 0 }];
+  for (let D = v.start; D <= stop; D++) {
+    if (D === nextRep) {
+      const d = D - prevRep; let net = 0;
+      if (R) {
+        const inc = port * R.yield * d / Y, ii = inv * (R.rate !== null ? R.rate : rate) * d / Y;
+        port += port * R.growth * d / Y; incomeY += inc; invIntY += ii; incomeCum += inc; invIntCum += ii; net = inc - ii;
+      }
+      if (prop) prop += prop * propG * d / Y;
+      const int = Math.round(accrued); accrued = 0; bal += int; cumInt += int;
+      let want = target === null ? min : Math.max(target, min);
+      if (net < 0) { const p2 = Math.max(want + net, min); oop += -net - (want - p2); want = p2; }
+      const pay = Math.min(Math.round(want), bal); bal -= pay; paid += pay;
+      if (pay > min) { aboveY += pay - min; aboveCum += pay - min; }
+      if (net > 0) { const a = Math.min(Math.round(net), bal); bal -= a; aboveY += a; aboveCum += a; }
+      if (eff === null && bal > 0 && offset >= bal) eff = D;
+      pts.push({ dn: D, bal, offset, int, cumInt, paid, prop: Math.round(prop), inv, port: Math.round(port), cost: recycled });
+      if (bal <= 0) { payoff = D; break; }
+      prevRep = D; nextRep = repDate(v.first, v.freq, ++k);
+    }
+    const s = days.get(D); let reissue = false;
+    if (s) {
+      if (s.rate !== null) { rate = s.rate; reissue = true; }
+      if (s.lump) { const a = Math.min(s.lump, bal); bal -= a; paid += a; aboveY += a; aboveCum += a; }
+      if (s.redraw) { bal += s.redraw; reissue = true; }
+    }
+    if (D === nextAnn) {
+      nextAnn = plusMonths(v.start, 12 * ++annI);
+      if (target !== null && repG) target = Math.round(target * (10000 + repG) / 10000);
+      if (offG) offM = Math.round(offM * (10000 + offG) / 10000);
+      if (bonus && v.bonus.growth) bonus.c = Math.round(bonus.c * (10000 + v.bonus.growth) / 10000);
+      if (R) {
+        const tax = (invIntY - incomeY) * R.tax / 10000; invIntY = 0; incomeY = 0;
+        if (tax > 0) { const a = Math.min(Math.round(tax), bal); bal -= a; refunds += a; aboveY += a; aboveCum += a; } else taxPaid += -tax;
+        const reserve = (o.reserve || 0) + redraws.filter(r => r.dn > D).reduce((t, r) => t + r.cents, 0);
+        const cap = Math.max(0, R.lvr * prop / 10000 - (bal + inv) - reserve);
+        const amt = Math.round(Math.max(0, Math.min(R.share * aboveY / 10000 + R.fixed, cap, aboveCum - recycled)));
+        inv += amt; port += amt; recycled += amt; aboveY = 0;
+      }
+    }
+    if (D === nextOff) { nextOff = plusMonths(v.start, ++offI); if (offM) offset = Math.max(0, offset + offM); }
+    if (bonus && D === bonus.next) {
+      if (v.bonus.to === 'offset') offset += bonus.c; else { const a = Math.min(bonus.c, bal); bal -= a; paid += a; aboveY += a; aboveCum += a; }
+      bonus.next = plusMonths(v.bonus.first, 12 * ++bonus.i);
+    }
+    if (reissue) min = annuity(bal, rate, Math.max(1, T.n - k), ppy);
+    accrued += Math.max(bal - offset, 0) * rate / Y;
+  }
+  const last = pts[pts.length - 1];
+  return { pts, cleared: payoff !== null, payoff: payoff !== null ? payoff : last.dn, totalInt: cumInt, eff, inv, port: Math.round(port), prop: Math.round(prop),
+    recycled, incomeCum, invIntCum, refunds, taxPaid, oop, paid };
+}
+const nearest = (pts, dn) => { let lo = 0, hi = pts.length - 1; while (lo < hi) { const mid = (lo + hi) >> 1; if (pts[mid].dn < dn) lo = mid + 1; else hi = mid; } return pts[lo]; };
+function runAll(v) {
+  const T = termOf(v);
+  const base = project(v, T, { kind: 'minimum' }), plain = project(v, T, { kind: 'strategy' });
+  const recOn = v.advanced && v.dr.on;
+  const strat = recOn ? project(v, T, { kind: 'strategy', recycle: true }) : plain;
+  let finder = null;
+  if (v.advanced && v.property && v.wd) finder = recOn && v.wd.cents > 0 ? project(v, T, { kind: 'strategy', recycle: true, reserve: v.wd.cents }) : strat;
+  return { v, T, base, plain, strat, recOn, finder };
+}
+
+/* ---------- drawing: the page ---------- */
+const PICK_NEW_OWN = 'own';
+function pickerHtml() {
+  if (!pickerOpen) return '';
+  const sv = scenarios.slice().sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || a.id.localeCompare(b.id));
+  return `<div class="simmenu" id="sc-menu">
+    <h3 id="sc-saved">Saved scenarios</h3><div role="group" aria-labelledby="sc-saved">${sv.length ? sv.map(s => `<button type="button" data-pick="${s.id}"${cur.id === s.id ? ' aria-current="true"' : ''}>${esc(s.name)}<small>${s.accountId ? 'From ' + esc(acctName(s.accountId)) : 'Your own figures'} · saved ${s.updated}</small></button>`).join('') : '<p class="empty" style="padding:4px 8px">None saved yet.</p>'}</div>
+    <h3 id="sc-loan">New from a loan</h3><div role="group" aria-labelledby="sc-loan">${loans().map(a => `<button type="button" data-pick="loan:${a.id}">${esc(a.name)}<small>Owing ${fmt(-a.balance)}</small></button>`).join('')}</div>
+    <h3 id="sc-new">New</h3><div role="group" aria-labelledby="sc-new"><button type="button" data-pick="${PICK_NEW_OWN}">New from your own figures</button></div>
+  </div>`;
+}
+function headHtml() {
+  const isNew = cur.id === null, from = cur.accountId ? acctName(cur.accountId) : '';
+  return `<header class="simhead" id="simhead">
+    <div class="titlerow"><div><h1>Loan simulator</h1><small>A projection. It reads your loans and changes nothing in them.</small></div></div>
+    <div class="scenrow">
+      <div class="anchor"><button type="button" class="btn ghost picker" id="picker" aria-haspopup="true" aria-expanded="${pickerOpen}" aria-controls="sc-menu"><span>Scenario</span><b>${esc(cur.name)}</b><i aria-hidden="true">▾</i></button>${pickerHtml()}</div>
+      ${dirty() ? '<span class="dirty">Not saved</span>' : ''}
+      <span class="from">${from ? 'Started from ' + esc(from) : 'Your own figures'}</span>
+      <span class="acts">
+        ${from ? `<button type="button" class="btn ghost" data-go="refresh">Refresh from ${esc(from)}</button>` : ''}
+        <button type="button" class="btn" data-go="save"${!isNew && !dirty() ? ' disabled' : ''}>Save</button>
+        <button type="button" class="btn ghost" data-go="saveas">Save as</button>
+        <button type="button" class="btn ghost" data-go="rename">Rename</button>
+        <button type="button" class="btn ghost" data-go="delete"${isNew ? ' disabled title="This scenario is not saved yet"' : ''}>Delete</button>
+      </span>
+    </div>
+  </header>`;
+}
+/* Rename, Save as and Delete ask in the bar above the inputs; Enter answers yes, Escape no. */
+function barHtml() {
+  if (!ask) return '';
+  if (ask.kind === 'delete') return `<div class="selbar" role="alertdialog" aria-labelledby="ask-q"><b id="ask-q">Delete the scenario ${esc(cur.name)}?</b><span>The loan itself is not changed.</span>
+    <button type="button" class="btn" id="ask-yes" data-ask="yes">Yes, delete</button><button type="button" class="btn ghost" data-ask="no">Keep</button></div>`;
+  const words = { rename: ['Rename the scenario', 'Rename'], saveas: ['Save as a new scenario', 'Save'] }[ask.kind];
+  return `<div class="selbar" role="group" aria-labelledby="ask-q"><b id="ask-q">${words[0]}</b><label for="ask-name">Name</label><input id="ask-name" maxlength="80" value="${esc(ask.name)}">
+    <button type="button" class="btn" data-ask="yes">${words[1]}</button><button type="button" class="btn ghost" data-ask="no">Cancel</button>${ask.err ? `<p class="barerr" role="alert">${esc(ask.err)}</p>` : ''}</div>`;
+}
+const box = (k, label, val, attrs = '') => `<div class="field sm"><label for="i-${k}">${label}</label><input id="i-${k}" data-k="${k}" value="${esc(val)}" ${attrs}></div>`;
+const moneyBox = (k, label, val, attrs = '') => box(k, label, val, 'inputmode="decimal" autocomplete="off" ' + attrs);
+const dateBox = (k, label, val) => box(k, label, val, 'type="date"');
+function entriesHtml(list, kind) {
+  const I = cur.inputs, rows = I[kind];
+  const what = { lumps: 'Lump sum', redraws: 'Redraw', rates: 'Rate change' }[kind];
+  if (!rows.length) return `<p class="empty">None.</p>`;
+  return `<div class="entries">${rows.map((e, i) => `<div class="entry">
+      <input type="date" data-l="${kind}" data-i="${i}" data-f="date" id="e-${kind}-${i}-d" value="${esc(e.date)}" aria-label="${what} ${i + 1}, date">
+      <input data-l="${kind}" data-i="${i}" data-f="${kind === 'rates' ? 'rate' : 'amount'}" id="e-${kind}-${i}-v" value="${esc(kind === 'rates' ? e.rate : e.amount)}" inputmode="decimal" autocomplete="off" placeholder="${kind === 'rates' ? '% a year' : '$'}" aria-label="${what} ${i + 1}, ${kind === 'rates' ? 'rate, % a year' : 'amount'}">
+      <button type="button" class="linkbtn" data-rm="${kind}:${i}" aria-label="Remove ${what.toLowerCase()} ${i + 1}">Remove</button>
+      ${e.fromLoan ? `<span class="tag now">From ${esc(acctName(cur.accountId) || 'the loan')}</span>` : ''}</div>`).join('')}</div>`;
+}
+const addBtn = (kind, what) => `<button type="button" class="btn ghost sm" data-add="${kind}" aria-label="Add a ${what}">+ Add</button>`;
+function inputsHtml() {
+  const I = cur.inputs, adv = I.advanced, per = PER[I.freq];
+  const freqSel = `<div class="field sm"><label for="i-freq">How often</label><select id="i-freq" data-k="freq" data-redraw="1">${['weekly', 'fortnightly', 'monthly'].map(f => `<option value="${f}"${f === I.freq ? ' selected' : ''}>${f[0].toUpperCase() + f.slice(1)}</option>`).join('')}</select></div>`;
+  const byTerm = I.by === 'term';
+  const termBoxes = byTerm
+    ? `<div class="two">${box('termYears', 'Remaining term, years', I.termYears, 'inputmode="numeric" autocomplete="off"')}${box('termMonths', 'and months', I.termMonths, 'inputmode="numeric" autocomplete="off"')}</div>
+       <div class="field sm"><label for="i-minout">Minimum repayment, worked out</label><input id="i-minout" readonly value=""></div>`
+    : `${moneyBox('minimum', `Minimum repayment, per ${per}`, I.minimum)}${cur.accountId ? `<p class="note">${MIN_NOTE}</p>` : ''}
+       <div class="field sm"><label for="i-termout">Remaining term, worked out</label><input id="i-termout" readonly value=""></div>`;
+  return `<section class="pane inputs" aria-label="Inputs">
+    <div class="modeswitch"><div class="seg" role="group" aria-label="Which settings are counted">
+      <button type="button" data-mode="simple" aria-pressed="${!adv}">Simple</button><button type="button" data-mode="advanced" aria-pressed="${adv}">Advanced</button></div>
+      ${adv ? '' : '<p class="note">Advanced settings are kept but not counted while Simple is on.</p>'}</div>
+    <div class="sec"><h2>Loan</h2>
+      ${moneyBox('balance', 'Balance owing', I.balance, 'placeholder="0.00"')}
+      <div class="two">${box('rate', 'Interest rate, % a year', I.rate, 'inputmode="decimal" autocomplete="off" placeholder="0.00"')}${freqSel}</div>
+      <div class="two">${dateBox('start', 'Start date', I.start)}${dateBox('first', 'First repayment', I.first)}</div>
+      <p class="note">Start date: the day the balance is as at. An empty first repayment is one ${per} after it.</p>
+      <fieldset class="setby"><legend>Set the loan by</legend>
+        <label class="check"><input type="radio" name="by" value="term" data-k="by" data-redraw="1"${byTerm ? ' checked' : ''}>Remaining term</label>
+        <label class="check"><input type="radio" name="by" value="minimum" data-k="by" data-redraw="1"${byTerm ? '' : ' checked'}>Minimum repayment</label></fieldset>
+      ${termBoxes}
+    </div>
+    <div class="sec"><h2>Offset account</h2>
+      <div class="two">${moneyBox('offset', 'Balance today', I.offset)}${moneyBox('offsetMonthly', 'Added each month', I.offsetMonthly)}</div>
+      ${adv ? box('offGrowth', 'Offset money growth, % a year', I.offGrowth, 'inputmode="decimal" autocomplete="off"') : ''}
+      <p class="note">Interest is charged on the balance less the offset. A negative amount each month takes money out.</p>
+    </div>
+    <div class="sec"><h2>Your repayment</h2>
+      ${moneyBox('repayment', `What you pay, per ${per}`, I.repayment, 'placeholder="The minimum"')}
+      ${adv ? box('repGrowth', 'Repayment growth, % a year', I.repGrowth, 'inputmode="decimal" autocomplete="off"') : ''}
+      <p class="note" id="minhint"></p>
+    </div>
+    ${adv ? `<div class="sec"><h2>Yearly bonus</h2>
+      <div class="two">${moneyBox('bonus', 'Amount', I.bonus, 'placeholder="None"')}${dateBox('bonusDate', 'First paid', I.bonusDate)}</div>
+      <div class="two">${box('bonusGrowth', 'Growth, % a year', I.bonusGrowth, 'inputmode="decimal" autocomplete="off"')}
+        <div class="field sm"><label for="i-bonusTo">Goes to</label><select id="i-bonusTo" data-k="bonusTo"><option value="loan"${I.bonusTo === 'loan' ? ' selected' : ''}>The loan</option><option value="offset"${I.bonusTo === 'offset' ? ' selected' : ''}>The offset account</option></select></div></div>
+      <p class="note">Paid every year on that date until the loan is paid off.</p></div>` : ''}
+    <div class="sec"><h2>Lump sums ${addBtn('lumps', 'lump sum')}</h2>${entriesHtml(I.lumps, 'lumps')}<p class="note">Straight off the loan on the day.</p></div>
+    ${adv ? `<div class="sec"><h2>Redraws ${addBtn('redraws', 'redraw')}</h2>${entriesHtml(I.redraws, 'redraws')}<p class="note">Money taken back out, a renovation for example. The minimum is worked out again over the time left.</p></div>` : ''}
+    <div class="sec"><h2>Rate changes ${addBtn('rates', 'rate change')}</h2>${entriesHtml(I.rates, 'rates')}<p class="note">The new rate from that date, for both lines. The minimum is worked out again over the time left, as a bank does.</p></div>
+    ${adv ? `<div class="sec"><h2>Property</h2>
+      <div class="two">${moneyBox('propValue', 'Value today', I.propValue, 'placeholder="None"')}${box('propGrowth', 'Growth, % a year', I.propGrowth, 'inputmode="decimal" autocomplete="off"')}</div>
+      <p class="note">For equity and LVR. LVR is all the debt against the property over its value, offset not taken off, as a lender judges it.</p></div>
+    <div class="sec"><h2>Debt recycling <label class="onsw"><input type="checkbox" id="i-drOn" data-k="drOn"${I.drOn ? ' checked' : ''}>On</label></h2>
+      <div class="two">${box('drShare', 'Share recycled, %', I.drShare, 'inputmode="decimal" autocomplete="off"')}${moneyBox('drFixed', 'Plus each year', I.drFixed)}</div>
+      <div class="two">${box('drLvr', 'Max LVR, %', I.drLvr, 'inputmode="decimal" autocomplete="off"')}${box('drRate', 'Split rate, % a year', I.drRate, 'inputmode="decimal" autocomplete="off" placeholder="Home loan rate"')}</div>
+      <div class="two">${box('drYield', 'Income yield, % a year', I.drYield, 'inputmode="decimal" autocomplete="off"')}${box('drGrowth', 'Portfolio growth, % a year', I.drGrowth, 'inputmode="decimal" autocomplete="off"')}</div>
+      ${box('drTax', 'Tax rate with the Medicare levy, %', I.drTax, 'inputmode="decimal" autocomplete="off"')}
+      <p class="note">Once a year, that share of what you paid off above the minimum is borrowed back as an interest-only investment split and invested, kept under the max LVR. Investment income and any tax refund go onto the home loan.</p></div>` : ''}
+  </section>`;
+}
+
+/* ---------- drawing: the results ---------- */
+const C = { min: 'var(--plan)', you: 'var(--now)', split: 'var(--plan)', port: 'var(--short)', target: 'var(--ink)' };
+const legend = items => `<div class="simlegend">${items.map(([c, t, dash]) => `<span><i class="sw${dash ? ' dash' : ''}" style="border-color:${c}"></i>${t}</span>`).join('')}</div>`;
+function tilesHtml(R) {
+  const { v, T, base, strat } = R, per = PER[v.freq];
+  const saved = strat.cleared && base.payoff > strat.payoff ? span(strat.payoff, base.payoff) : '0 months';
+  const now = Math.max(v.repayment !== null ? v.repayment : T.min0, T.min0);
+  const extras = [v.advanced && v.repGrowth ? `grows ${growthText(v.repGrowth)} a year` : '', v.advanced && v.bonus ? `plus a ${whole(v.bonus.cents)} bonus a year` : ''].filter(Boolean);
+  return `<div class="simtiles">
+    <div class="simtile"><span class="lbl">Paid off</span><b>${strat.cleared ? monthYear(strat.payoff) : 'Not paid off'}</b><small${strat.cleared ? '' : ' class="warn"'}>${strat.cleared ? `${span(v.start, strat.payoff)} from the start · minimum only: ${base.cleared ? monthYear(base.payoff) : 'not paid off'}` : 'Not paid off within the term plus 10 years.'}</small></div>
+    <div class="simtile"><span class="lbl">Time saved</span><b>${saved}</b><small>Against minimum repayments only</small></div>
+    <div class="simtile"><span class="lbl">Interest saved</span><b>${whole(base.totalInt - strat.totalInt)}</b><small>Total interest ${whole(strat.totalInt)} against ${whole(base.totalInt)}</small></div>
+    <div class="simtile"><span class="lbl">Repayment</span><b>${fmt(now)}</b><small>A ${per} now · minimum ${fmt(T.min0)}${now > T.min0 ? ` (+${whole(now - T.min0)})` : ''}${extras.length ? ' · ' + extras.join(' · ') : ''}</small></div>
+  </div>`;
+}
+function milestonesHtml(R) {
+  const p = R.strat.pts, P0 = R.v.bal, last = p[p.length - 1];
+  const below = f => { const x = p.find(q => q.bal <= P0 * f); return x ? monthYear(x.dn) : '–'; };
+  const half = p.find(q => q.bal > 0 && q.offset >= q.bal / 2);
+  const rows = [['Effectively paid off (offset reaches the balance)', R.strat.eff ? longDate(R.strat.eff) : '–'], ['Paid off', R.strat.cleared ? longDate(R.strat.payoff) : 'Not within the term plus 10 years'],
+    ['Balance under 75% of today’s', below(.75)], ['Balance under 50% of today’s', below(.5)], ['Balance under 25% of today’s', below(.25)],
+    ['Offset covers half the loan', half ? monthYear(half.dn) : '–'], ['Total repaid', whole(last.paid)], ['Interest as a share of repayments', last.paid ? pct1(R.strat.totalInt / last.paid) : '–']];
+  return `<section class="pane card"><div class="cardhead"><h2>Milestones</h2></div><dl class="ms">${rows.map(r => `<div><dt>${r[0]}</dt><dd>${r[1]}</dd></div>`).join('')}</dl></section>`;
+}
+function yearsHtml(R) {
+  const p = R.strat.pts, adv = R.v.advanced, fy = dn => { const [y, m] = ymd(dn); return m >= 7 ? y + 1 : y; };
+  const rows = new Map();
+  for (let i = 1; i < p.length; i++) {
+    const y = fy(p[i].dn), r = rows.get(y) || { int: 0, paid: 0 };
+    r.int += p[i].int; r.paid += p[i].paid - p[i - 1].paid; Object.assign(r, { close: p[i].bal, offset: p[i].offset, prop: p[i].prop, inv: p[i].inv, port: p[i].port }); rows.set(y, r);
+  }
+  const head = ['Year', 'Repaid', 'Interest', 'Principal', 'Closing balance', 'Offset', 'Net owing'].concat(adv ? ['Property', 'LVR', 'Investment split', 'Portfolio'] : []);
+  let body = '';
+  rows.forEach((r, y) => {
+    const cells = [`FY${String(y).slice(2)}`, whole(r.paid), whole(r.int), whole(r.paid - r.int), whole(r.close), whole(r.offset), whole(Math.max(r.close - r.offset, 0))]
+      .concat(adv ? [r.prop ? whole(r.prop) : '–', r.prop ? pct1((r.close + r.inv) / r.prop) : '–', whole(r.inv), whole(r.port)] : []);
+    body += `<tr${r.close <= 0 ? ' class="paid"' : ''}>${cells.map(c => `<td>${c}</td>`).join('')}</tr>`;
+  });
+  return `<section class="pane card"><div class="cardhead"><h2>Year by year, your strategy</h2><small>Financial years ending 30 June</small></div>
+    <div class="tbl"><table><thead><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table></div></section>`;
+}
+function propertyHtml(R) {
+  const { v, strat } = R;
+  if (!v.property) return `<section class="pane card"><div class="cardhead"><h2>Property and equity</h2></div><p class="note">Enter the property’s value under Property to see equity, LVR and how much you could borrow back.</p></section>`;
+  const p0 = strat.pts[0], pe = strat.pts[strat.pts.length - 1], y5 = nearest(strat.pts, plusMonths(v.start, 60));
+  const lvr = q => q.prop ? pct1((q.bal + q.inv) / q.prop) : '–', eq = q => whole(q.prop - q.bal - q.inv), usable = q => whole(Math.max(0, .8 * q.prop - q.bal - q.inv));
+  const rows = [['Value today → at payoff', whole(p0.prop) + ' → ' + whole(pe.prop)], ['LVR today → in 5 years → at payoff', lvr(p0) + ' → ' + lvr(y5) + ' → ' + lvr(pe)],
+    ['Equity today → at payoff', eq(p0) + ' → ' + eq(pe)], ['Usable equity at 80% LVR, today → in 5 years', usable(p0) + ' → ' + usable(y5)],
+    ['Growth assumed', growthText(v.property.growth) + ' a year'], ['Value at payoff against total interest', whole(pe.prop) + ' against ' + whole(strat.totalInt)]];
+  const I = cur.inputs;
+  return `<section class="pane card" id="propcard"><div class="cardhead"><h2>Property and equity</h2><small>80% LVR is the usual ceiling before mortgage insurance</small></div>
+    <dl class="ms">${rows.map(r => `<div><dt>${r[0]}</dt><dd>${r[1]}</dd></div>`).join('')}</dl>
+    <h3 style="font-size:15px;margin-top:16px">How much could you borrow back?</h3>
+    <div class="finder">${moneyBox('wdAmt', 'Amount to take out', I.wdAmt)}${box('wdLvr', 'Max LVR, %', I.wdLvr, 'inputmode="decimal" autocomplete="off"')}${dateBox('wdDate', '…or by this date', I.wdDate)}</div>
+    <p class="finder-out" id="wd-out"></p><p class="finder-out" id="wd-out2"></p>
+    <div class="finder-row"><button type="button" class="btn sm" id="wd-add" data-go="addredraw">Add as a redraw on that date</button><span class="note">It goes into Redraws, so the loan, LVR and recycling all count it.</span></div>
+    ${legend([[C.you, 'Headroom under the max LVR'], [C.target, 'Amount to take out', true]])}
+    <div class="chart" id="ch-head"><div class="simtip"></div></div>
+    <p class="note" style="margin-top:8px">Headroom is the max LVR times the value, less the home loan and the investment split. With recycling on, the amount is held back from recycling until it is taken out. Lenders also look at what you can repay, so headroom is needed but not enough on its own.</p></section>`;
+}
+function recyclingHtml(R) {
+  const { v, plain, strat: rec } = R;
+  const at = nearest(plain.pts, rec.payoff), lastRec = rec.pts[rec.pts.length - 1];
+  const nwRec = rec.prop + rec.port + lastRec.offset - rec.inv - lastRec.bal, nwPlain = at.prop + at.offset - at.bal, diff = nwRec - nwPlain;
+  const later = rec.payoff - plain.payoff, tax = v.dr.tax / 10000;
+  const afterTax = q => q.port - Math.max(0, q.port - q.cost) * .5 * tax;
+  const free = rec.pts.find(q => q.port > 0 && afterTax(q) - q.inv >= q.bal - q.offset);
+  const tiles = [['Home loan paid off', monthYear(rec.payoff), later > 0 ? span(plain.payoff, rec.payoff) + ' later than without recycling' : later < 0 ? span(rec.payoff, plain.payoff) + ' sooner than without recycling' : 'The same as without recycling', later > 0],
+    ['Portfolio at payoff', whole(rec.port), `${whole(rec.recycled)} recycled in · ${whole(rec.incomeCum)} income`, false],
+    ['Investment split at payoff', whole(rec.inv), `Interest-only · ${whole(rec.invIntCum)} interest · ${whole(rec.refunds)} refunded`, false],
+    ['Net position against no recycling', (diff >= 0 ? '+' : '−') + whole(Math.abs(diff)), 'Property, portfolio and offset less all loans, on that date', diff < 0]];
+  const ref = plain.eff || plain.payoff;
+  const sell = free ? `<b>Debt-free by selling: ${monthYear(free.dn)}</b>, ${span(v.start, free.dn)} from the start${free.dn < ref ? `, ${span(free.dn, ref)} sooner than the offset reaches the balance without recycling (${monthYear(ref)})` : ''}. The portfolio of ${whole(free.port)}, less ${whole(free.port - afterTax(free))} capital gains tax (50% discount at ${growthText(v.dr.tax)}), repays the ${whole(free.inv)} split and clears the ${whole(Math.max(0, free.bal - free.offset))} left on the home loan after the offset. Selling ends the strategy: the split is repaid from the sale.`
+    : 'Selling the portfolio would not clear all the debt before the home loan is paid off anyway.';
+  const gap = rec.invIntCum - rec.incomeCum;
+  const note = (gap > 0 ? `The split’s interest was ${whole(gap)} more than the investment income; that came out of your repayments above the minimum${rec.oop > 100 ? `, ${whole(rec.oop)} of it from elsewhere where the minimum was reached` : ''}. ` : `Investment income was ${whole(-gap)} more than the split’s interest, paid onto the home loan. `)
+    + (rec.taxPaid > 100 ? `Tax to pay on the investment income: ${whole(rec.taxPaid)}.` : '');
+  return `<section class="pane card"><div class="cardhead"><h2>Debt recycling, when the home loan is paid off</h2>${legend([[C.you, 'Home loan'], [C.split, 'Investment split'], [C.port, 'Portfolio']])}</div>
+    <div class="simtiles">${tiles.map(t => `<div class="simtile"><span class="lbl">${t[0]}</span><b>${t[1]}</b><small${t[3] ? ' class="warn"' : ''}>${t[2]}</small></div>`).join('')}</div>
+    <div class="chart" id="ch-rec"><div class="simtip"></div></div>
+    <p class="sell">${sell}</p><p class="note" style="margin-top:8px">${note}</p></section>`;
+}
+function notesHtml(adv) {
+  return `<section class="pane card notes"><h2>How this is worked out</h2>
+    <p>Interest is worked out each day on the balance less the offset, at the rate on that day, and charged with each repayment. Your bank rounds a little differently, so its figures may differ by a few dollars.</p>
+    <p>Each repayment is the larger of the minimum and what you pay, and never more than is owing. The minimum is the standard repayment that clears the balance over the term at the rate; a rate change or a redraw works it out again over the time left, as a bank does, and does not change what you pay. Minimum only pays the minimum with no offset, lump sums${adv ? ', redraws or bonus' : ''}; rate changes count for both lines.</p>
+    ${adv ? '<p>Growth applies on each anniversary of the start date. The bonus is paid each year on its date; into the offset it lowers the interest and stays yours to use. Property and the portfolio grow a little each period.</p>' : ''}
+    ${adv ? '<p>Debt recycling: on each anniversary the year’s tax on the split is settled first (a refund goes onto the home loan, tax to pay comes from elsewhere), then the share of what was paid off above the minimum is borrowed back as an interest-only split and invested, kept under the max LVR with room left for redraws still to come. Where the split’s interest is more than the income, the gap comes out of your repayments above the minimum. Franking credits, fees and capital gains tax before a sale are left out; check the structure with an accountant first.</p>' : ''}
+    <p>Effectively paid off is the first repayment date the offset reaches the balance: from then on no interest is charged. Fees, fixed-rate periods and interest-only periods are left out.</p>
+    <p>This is a projection, not financial or tax advice.</p></section>`;
+}
+function resultsHtml(R) {
+  const adv = R.v.advanced;
+  return `<div class="out">${tilesHtml(R)}</div>
+    <section class="pane card out"><div class="cardhead"><h2>Loan balance over time</h2>${legend([[C.min, 'Minimum repayments only'], [C.you, 'Your strategy'], [C.you, 'Your strategy, less the offset', true]])}</div>
+      <div class="chart" id="ch-main"><div class="simtip"></div></div></section>
+    ${adv ? `<div class="out">${propertyHtml(R)}</div>` : ''}
+    ${adv && R.recOn ? `<div class="out">${recyclingHtml(R)}</div>` : ''}
+    <div class="out">${milestonesHtml(R)}</div><div class="out">${yearsHtml(R)}</div>${notesHtml(adv)}`;
+}
+
+/* ---------- charts: inline SVG at the box's own width, thin lines, recessive grid ---------- */
+function niceStep(x) { const p = Math.pow(10, Math.floor(Math.log10(x))), f = x / p; return (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * p; }
+const axisMoney = c => { const d = c / 100; return d >= 1e6 ? '$' + (d / 1e6).toFixed(d % 1e6 ? 1 : 0) + 'm' : d >= 1000 ? '$' + Math.round(d / 1000) + 'k' : '$' + Math.round(d); };
+function chart(boxEl, cfg) {
+  if (!boxEl) return;
+  const W = Math.max(300, Math.round(boxEl.clientWidth)), H = cfg.h || 280, m = { t: 14, r: 18, b: 28, l: 56 };
+  const x0 = Math.min(...cfg.series.map(s => s.pts[0].dn)); let x1 = Math.max(...cfg.series.map(s => s.pts[s.pts.length - 1].dn)); if (x1 <= x0) x1 = x0 + 1;
+  let yMax = 100; cfg.series.forEach(s => s.pts.forEach(p => { yMax = Math.max(yMax, s.f(p)); })); yMax *= 1.06;
+  const pw = W - m.l - m.r, ph = H - m.t - m.b, sx = d => m.l + (d - x0) / (x1 - x0) * pw, sy = val => m.t + (1 - val / yMax) * ph;
+  const step = niceStep(yMax / 5); let g = '';
+  for (let val = 0; val <= yMax; val += step) g += `<line x1="${m.l}" x2="${W - m.r}" y1="${sy(val).toFixed(1)}" y2="${sy(val).toFixed(1)}" stroke="var(--line)" stroke-width="1"/><text x="${m.l - 8}" y="${(sy(val) + 4).toFixed(1)}" text-anchor="end">${axisMoney(val)}</text>`;
+  const years = (x1 - x0) / 365.25, ev = [1, 2, 5, 10].find(e => years / e <= Math.max(2, pw / 56)) || 10, y0 = ymd(x0)[0];
+  for (let y = y0 + 1; y <= ymd(x1)[0]; y++) { if (y % ev) continue; const t = Date.UTC(y, 0, 1) / DAY_MS; if (t < x0 || t > x1) continue; g += `<line x1="${sx(t).toFixed(1)}" x2="${sx(t).toFixed(1)}" y1="${H - m.b}" y2="${H - m.b + 4}" stroke="var(--line)"/><text x="${sx(t).toFixed(1)}" y="${H - m.b + 18}" text-anchor="middle">${y}</text>`; }
+  let lines = '';
+  cfg.series.forEach(s => {
+    const d = s.pts.map((p, i) => (i ? 'L' : 'M') + sx(p.dn).toFixed(1) + ' ' + sy(s.f(p)).toFixed(1)).join(' ');
+    if (s.area) lines += `<path d="M${sx(s.pts[0].dn).toFixed(1)} ${sy(0).toFixed(1)} ${d.slice(1).replace(/^/, 'L')} L${sx(s.pts[s.pts.length - 1].dn).toFixed(1)} ${sy(0).toFixed(1)} Z" fill="${s.color}" opacity=".08"/>`;
+    lines += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round"${s.dash ? ' stroke-dasharray="5 4"' : ''}/>`;
+    if (s.end) { const e = s.pts[s.pts.length - 1]; lines += `<circle cx="${sx(e.dn).toFixed(1)}" cy="${sy(s.f(e)).toFixed(1)}" r="4" fill="var(--surface)" stroke="${s.color}" stroke-width="2"/>`; }
+    (s.marks || []).forEach(mk => { const cx = sx(mk.dn), right = cx > W * .7; lines += `<circle cx="${cx.toFixed(1)}" cy="${sy(mk.v).toFixed(1)}" r="5" fill="${s.color}" stroke="var(--surface)" stroke-width="2"/><text class="mk" x="${(cx + (right ? -8 : 8)).toFixed(1)}" y="${(sy(mk.v) - 9).toFixed(1)}" text-anchor="${right ? 'end' : 'start'}">${esc(mk.label)}</text>`; });
+  });
+  boxEl.querySelector('svg')?.remove();
+  boxEl.insertAdjacentHTML('afterbegin', `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${esc(cfg.label)}">${g}<line x1="${m.l}" x2="${W - m.r}" y1="${sy(0)}" y2="${sy(0)}" stroke="var(--muted)" stroke-opacity=".5"/>${lines}
+    <line class="xh" x1="0" x2="0" y1="${m.t}" y2="${H - m.b}" stroke="var(--muted)" stroke-dasharray="2 3" style="display:none"/><rect class="hit" x="${m.l}" y="${m.t}" width="${pw}" height="${ph}" fill="transparent"/></svg>`);
+  const svg = boxEl.querySelector('svg'), hit = svg.querySelector('.hit'), xh = svg.querySelector('.xh'), tip = boxEl.querySelector('.simtip');
+  hit.addEventListener('mousemove', e => {
+    const r = svg.getBoundingClientRect(), px = (e.clientX - r.left) / r.width * W, t = Math.round(x0 + (px - m.l) / pw * (x1 - x0));
+    xh.setAttribute('x1', px); xh.setAttribute('x2', px); xh.style.display = '';
+    tip.innerHTML = `<div class="t">${monthYear(t)}</div>` + cfg.rows(t).map(([k, val]) => `<div><span class="k">${k}</span><span>${val}</span></div>`).join('');
+    tip.style.display = 'block'; const left = e.clientX - r.left;
+    tip.style.left = (left > r.width * .6 ? left - tip.offsetWidth - 12 : left + 12) + 'px'; tip.style.top = Math.max(0, e.clientY - r.top - 20) + 'px';
+  });
+  hit.addEventListener('mouseleave', () => { tip.style.display = 'none'; xh.style.display = 'none'; });
+}
+function drawCharts(R) {
+  const { base, strat, plain } = R, net = q => Math.max(q.bal - q.offset, 0);
+  chart($('#ch-main'), { h: 300, label: `Loan balance over time. Minimum repayments only: ${base.cleared ? 'paid off ' + monthYear(base.payoff) : 'not paid off'}. Your strategy: ${strat.cleared ? 'paid off ' + monthYear(strat.payoff) : 'not paid off'}${strat.eff ? ', effectively paid off ' + monthYear(strat.eff) : ''}.`,
+    series: [{ pts: strat.pts, f: q => q.bal, color: C.you, area: true }, { pts: base.pts, f: q => q.bal, color: C.min, end: true }, { pts: strat.pts, f: q => q.bal, color: C.you, end: true }, { pts: strat.pts, f: net, color: C.you, dash: true }],
+    rows: t => { const b = nearest(base.pts, t), s = nearest(strat.pts, t); return [['Minimum only', whole(b.bal)], ['Your strategy', whole(s.bal)], ['Offset', whole(s.offset)], ['Less the offset', whole(net(s))], ['Interest so far', whole(s.cumInt)]]; } });
+  if (R.recOn) chart($('#ch-rec'), { h: 260, label: `Debt recycling: home loan paid off ${monthYear(strat.payoff)}, investment split ${whole(strat.inv)} and portfolio ${whole(strat.port)} then.`,
+    series: [{ pts: strat.pts, f: q => q.bal, color: C.you, end: true }, { pts: strat.pts, f: q => q.inv, color: C.split, end: true }, { pts: strat.pts, f: q => q.port, color: C.port, end: true }],
+    rows: t => { const s = nearest(strat.pts, t); return [['Home loan', whole(s.bal)], ['Investment split', whole(s.inv)], ['Portfolio', whole(s.port)], ['LVR', s.prop ? pct1((s.bal + s.inv) / s.prop) : '–'], ['Property value', whole(s.prop)]]; } });
+  if (R.finder) drawFinder(R);
+}
+/* The headroom finder: the first repayment date the headroom reaches the amount, the LVR after taking it out, and the headroom on a date. */
+function drawFinder(R) {
+  const { v, finder: fs } = R, L = v.wd.lvr / 10000, amt = v.wd.cents, room = q => L * q.prop - q.bal - q.inv;
+  const lvr = q => q.prop ? pct1((q.bal + q.inv) / q.prop) : '–';
+  let hit = null;
+  if (amt > 0) {
+    hit = fs.pts.find(q => room(q) >= amt);
+    if (hit) $('#wd-out').innerHTML = (hit === fs.pts[0] ? '<b>Available now</b>' : `<b>Fits on ${longDate(hit.dn)}</b> (${span(v.start, hit.dn)} from the start)`) + `: headroom then ${whole(room(hit))}, LVR after taking it out ${pct1((hit.bal + hit.inv + amt) / hit.prop)}.`;
+    else { const best = fs.pts.reduce((a, q) => room(q) > room(a) ? q : a); $('#wd-out').innerHTML = `Not reachable before the loan is paid off. The most headroom is ${whole(Math.max(0, room(best)))}, in ${monthYear(best.dn)}.`; }
+  } else $('#wd-out').textContent = 'Enter an amount to find when it fits.';
+  const add = $('#wd-add'); add.disabled = !hit; add.dataset.date = hit ? isoOf(hit.dn) : ''; add.dataset.amt = amt;
+  if (v.wd.by) { const qd = nearest(fs.pts, v.wd.by); $('#wd-out2').innerHTML = `By ${monthYear(qd.dn)}: up to <b>${whole(Math.max(0, room(qd)))}</b> (value ${whole(qd.prop)}, debt ${whole(qd.bal + qd.inv)}, LVR ${lvr(qd)}).`; }
+  else $('#wd-out2').textContent = '';
+  const hr = fs.pts.map(q => ({ dn: q.dn, h: Math.max(0, room(q)) }));
+  chart($('#ch-head'), { h: 220, label: `Borrowing headroom under ${growthText(v.wd.lvr)} LVR over time${hit ? `; ${whole(amt)} fits from ${monthYear(hit.dn)}` : ''}.`,
+    series: [{ pts: hr, f: q => q.h, color: C.you, area: true, marks: hit ? [{ dn: hit.dn, v: room(hit), label: whole(amt) + ' fits · ' + monthYear(hit.dn) }] : [] },
+      { pts: [hr[0], hr[hr.length - 1]], f: () => amt, color: C.target, dash: true }],
+    rows: t => { const qd = nearest(fs.pts, t); return [[`Headroom at ${growthText(v.wd.lvr)} LVR`, whole(room(qd))], ['Property value', whole(qd.prop)], ['Home loan', whole(qd.bal)], ['Investment split', whole(qd.inv)], ['LVR', lvr(qd)]]; } });
+}
+
+/* A run: the app sends it 300 ms after the last change and draws only the answer to what is on screen; a refusal shows its
+   words above the results and keeps the last good results dimmed. */
+function grabFocus() { const a = document.activeElement; if (!a || !a.id) return null; let s = null, e = null; try { s = a.selectionStart; e = a.selectionEnd; } catch (x) {} return { id: a.id, s, e }; }
+function putFocus(f) { if (!f) return; const el = document.getElementById(f.id); if (!el || el === document.activeElement) return; el.focus({ preventScroll: true }); try { if (f.s !== null) el.setSelectionRange(f.s, f.e); } catch (x) {} }
+function drawResults() {
+  const res = $('#results'); if (!res) return;
+  const f = grabFocus(), top = res.scrollTop;
+  try { lastRun = runAll(parse(cur.inputs)); lastGood = lastRun; refusal = ''; }
+  catch (err) { if (typeof err !== 'string') throw err; refusal = err; lastRun = null; }
+  const R = lastRun || lastGood;
+  res.classList.toggle('stale', !!refusal && !!R);
+  res.innerHTML = (refusal ? `<div class="failbox" role="alert">${esc(refusal)}</div>` : '') + (R ? resultsHtml(R) : '<p class="pane startnote">Fill in the loan to see where it goes.</p>');
+  if (R) drawCharts(R);
+  /* The worked-out box and the minimum's line read the run on screen. */
+  const T = lastRun && lastRun.T, per = PER[cur.inputs.freq];
+  if ($('#i-minout')) $('#i-minout').value = T ? fmt(T.min0) + ' a ' + per : '';
+  if ($('#i-termout')) $('#i-termout').value = T ? span(lastRun.v.start, T.end) + ', ' + T.n + ' repayments' : '';
+  const own = lastRun && lastRun.v.repayment;
+  $('#minhint').textContent = T ? `Minimum now: ${fmt(T.min0)} a ${per}.${own !== null && own < T.min0 ? ' Yours is below it, so the minimum is paid.' : ' Empty pays the minimum.'}` : '';
+  res.scrollTop = top; putFocus(f);
+}
+function schedule() { clearTimeout(timer); timer = setTimeout(drawResults, 300); }
+function drawHead() { const h = $('#simhead'); if (h) h.outerHTML = headHtml(); }
+
+window.render = function render() {
+  const f = grabFocus(), inp = $('.sim .inputs'), it = inp ? inp.scrollTop : 0;
+  $('#app').innerHTML = navHtml('Loan simulator') + `<main class="shell side top"><aside class="pane accounts" id="accounts-panel">${accountsHtml('')}</aside>
+    <div class="col sim">${headHtml()}${barHtml()}<div class="simbody">${inputsHtml()}<section class="results" id="results" aria-label="Results" aria-live="off"></section></div></div></main>`;
+  if ($('.sim .inputs')) $('.sim .inputs').scrollTop = it;
+  drawResults(); putFocus(f);
+};
+
+/* ---------- acting ---------- */
+function nameProblem(name, exceptId) {
+  const n = name.trim();
+  if (!n) return 'Give the scenario a name.';
+  if (n.length > 80) return 'A scenario name is at most 80 characters.';
+  const twin = scenarios.find(s => s.id !== exceptId && s.name.toLowerCase() === n.toLowerCase());
+  return twin ? `There is already a scenario called ${twin.name}.` : '';
+}
+function answer(yes) {
+  const a = ask; if (!a) return;
+  if (!yes) { ask = null; render(); $('[data-go="' + a.kind + '"]')?.focus(); return; }
+  if (a.kind === 'delete') {
+    const gone = cur.name; scenarios = scenarios.filter(s => s.id !== cur.id); ask = null;
+    if (scenarios.length) openSaved(scenarios[0]); else startOwn();
+    toast(`${gone} deleted.`); render(); $('#picker').focus(); return;
+  }
+  const name = $('#ask-name').value; a.name = name;
+  if (a.kind === 'rename') {
+    const err = nameProblem(name, cur.id); if (err) { a.err = err; render(); $('#ask-name').focus(); return; }
+    cur.name = name.trim();
+    const s = scenarios.find(x => x.id === cur.id);
+    if (s) { s.name = cur.name; const was = JSON.parse(cur.savedText); was.name = cur.name; cur.savedText = JSON.stringify(was); }
+    toast('Renamed.');
+  } else {
+    const err = nameProblem(name, null); if (err) { a.err = err; render(); $('#ask-name').focus(); return; }
+    if (scenarios.length >= 50) { a.err = 'A budget can keep at most 50 scenarios. Delete one first.'; render(); return; }
+    const s = { id: 's' + Date.now(), name: name.trim(), accountId: cur.accountId, updated: '10 Dec', inputs: copy(cur.inputs) };
+    scenarios.push(s); openSaved(s); toast(`${s.name} saved.`);
+  }
+  ask = null; render(); $('#picker').focus();
+}
+/* Refresh from {loan}: the start endpoint again; it replaces only the boxes it fills, and among the rate changes only those from the loan. */
+function refresh() {
+  const L = LOAN_START[cur.accountId], I = cur.inputs, from = acctName(cur.accountId), changed = [];
+  const put = (k, word) => { if (I[k] !== L[k]) { I[k] = L[k]; changed.push(word); } };
+  put('balance', 'Balance'); put('rate', 'rate'); put('freq', 'how often'); put('by', 'minimum repayment'); put('minimum', 'minimum repayment');
+  put('start', 'start date'); put('first', 'first repayment'); put('offset', 'offset balance'); put('offsetMonthly', 'offset money each month');
+  const kept = I.rates.filter(r => !r.fromLoan), was = JSON.stringify(I.rates.filter(r => r.fromLoan));
+  if (was !== JSON.stringify(L.rates)) { I.rates = kept.concat(copy(L.rates)).sort((a, b) => a.date.localeCompare(b.date)); changed.push('rate changes'); }
+  const words = [...new Set(changed)];
+  if (words.length) { words[0] = words[0][0].toUpperCase() + words[0].slice(1); toast(`${words.length > 1 ? words.slice(0, -1).join(', ') + ' and ' + words[words.length - 1] : words[0]} refreshed from ${from}.`); }
+  else toast(`Nothing has changed on ${from}.`);
+  render();
+}
+document.addEventListener('click', e => {
+  const t = e.target;
+  if (t.closest('#picker')) { pickerOpen = !pickerOpen; drawHead(); if (pickerOpen) $('#sc-menu button')?.focus(); return; }
+  const pk = t.closest('[data-pick]');
+  if (pk) {
+    const v = pk.dataset.pick; pickerOpen = false; ask = null;
+    if (v === PICK_NEW_OWN) startOwn(); else if (v.startsWith('loan:')) startFromLoan(v.slice(5)); else openSaved(scenarios.find(s => s.id === v));
+    lastGood = null; render(); $('#picker').focus(); return;
+  }
+  if (pickerOpen && !t.closest('#sc-menu')) { pickerOpen = false; drawHead(); }
+  const md = t.closest('[data-mode]');
+  if (md) { cur.inputs.advanced = md.dataset.mode === 'advanced'; render(); $(`[data-mode="${md.dataset.mode}"]`).focus(); return; }
+  const add = t.closest('[data-add]');
+  if (add) { const k = add.dataset.add; cur.inputs[k].push(k === 'rates' ? { date: '', rate: '', fromLoan: false } : { date: '', amount: '' }); render(); $(`#e-${k}-${cur.inputs[k].length - 1}-d`).focus(); return; }
+  const rm = t.closest('[data-rm]');
+  if (rm) { const [k, i] = rm.dataset.rm.split(':'); cur.inputs[k].splice(+i, 1); render(); $(`[data-add="${k}"]`).focus(); return; }
+  const a = t.closest('[data-ask]'); if (a) return answer(a.dataset.ask === 'yes');
+  const g = t.closest('[data-go]'); if (!g) return;
+  const go = g.dataset.go;
+  if (go === 'refresh') return refresh();
+  if (go === 'save' && cur.id !== null) {
+    const s = scenarios.find(x => x.id === cur.id); s.inputs = copy(cur.inputs); s.name = cur.name; s.updated = '10 Dec'; cur.savedText = snap();
+    toast(`${cur.name} saved.`); render(); return;
+  }
+  if (go === 'save' || go === 'saveas') { ask = { kind: 'saveas', name: cur.id === null ? cur.name : cur.name + ' copy', err: '' }; render(); $('#ask-name').select(); return; }
+  if (go === 'rename') { ask = { kind: 'rename', name: cur.name, err: '' }; render(); $('#ask-name').select(); return; }
+  if (go === 'delete') { ask = { kind: 'delete' }; render(); $('#ask-yes').focus(); return; }
+  if (go === 'addredraw') {
+    const d = g.dataset.date, amt = +g.dataset.amt; if (!d) return;
+    cur.inputs.redraws.push({ date: d, amount: asBox(amt) }); cur.inputs.redraws.sort((x, y) => x.date.localeCompare(y.date)); cur.inputs.wdAmt = '';
+    toast(`A redraw of ${fmt(amt)} on ${longDate(dnOf(d))} is in Redraws.`); render(); return;
+  }
+});
+function onEdit(e) {
+  const el = e.target;
+  if (el.dataset.k) {
+    const k = el.dataset.k;
+    if (el.type === 'radio' && !el.checked) return;
+    cur.inputs[k] = el.type === 'checkbox' ? el.checked : el.value;
+    if (el.dataset.redraw) { render(); return; }
+  } else if (el.dataset.l) cur.inputs[el.dataset.l][+el.dataset.i][el.dataset.f] = el.value;
+  else return;
+  drawHead(); schedule();
+}
+document.addEventListener('input', e => { if (e.target.type !== 'radio' && e.target.type !== 'checkbox' && e.target.tagName !== 'SELECT') onEdit(e); });
+document.addEventListener('change', e => { if (e.target.type === 'radio' || e.target.type === 'checkbox' || e.target.tagName === 'SELECT') onEdit(e); });
+document.addEventListener('keydown', e => {
+  if (ask && e.key === 'Escape') { e.preventDefault(); answer(false); return; }
+  if (ask && e.key === 'Enter' && !e.repeat && (e.target.id === 'ask-name' || e.target.id === 'ask-yes')) { e.preventDefault(); answer(true); return; }
+  if (pickerOpen && e.key === 'Escape') { pickerOpen = false; drawHead(); $('#picker').focus(); }
+});
+/* A page left with changes not saved asks the browser's own question. */
+addEventListener('beforeunload', e => { if (cur && dirty()) { e.preventDefault(); e.returnValue = ''; } });
+let rz = 0; addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { const R = lastRun || lastGood; if (R) drawCharts(R); }, 120); });
+render();
+})();
+</script>
+</body>
+</html>
