@@ -1174,7 +1174,8 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
 
     /// <summary>
     /// Keeps, moves, creates or removes the other leg so the pair always mirrors this row. By hand, a leg that goes is
-    /// deleted as a person's delete (with its tombstone) and a new leg starts uncleared. For an import the leg is the
+    /// deleted as a person's delete (with its tombstone), unless it is a bank feed row, which stays as the bank's own plain row
+    /// (<see cref="KeepBankLegAsync"/>), and a new leg starts uncleared. For an import the leg is the
     /// row with the other side's own import id (kept, found here, or created with it) and takes that side's own state,
     /// approval and memo; a former leg the source no longer has is removed without a tombstone, and one it still has
     /// becomes the plain row the caller describes.
@@ -1186,7 +1187,8 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         if (pair is not null && !keep)
         {
             TransactionRules.RequireNotReconciled(pair, TransactionRules.OtherLegReconciled);
-            if (import is null) await RemoveAsync(pair);
+            if (import is null && BankMatching.IsBankRow(pair)) await KeepBankLegAsync(pair);
+            else if (import is null) await RemoveAsync(pair);
             else await ReleaseFormerLegAsync(pair, import.FormerOtherSide);
         }
         if (!isTransfer)
@@ -1259,6 +1261,30 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         leg.TransferPairId = null;
         leg.TransferAccountId = null;
         await ApplyImportedAsync(leg, asPlain);
+    }
+
+    /// <summary>
+    /// A bank feed row that was the other leg of a transfer a hand edit dropped (docs/SPEC.md 4.24, "Getting out of it"): the bank
+    /// still has it, so it stays, as the bank's own plain row waiting for approval, its import id, date and amount kept. A match's
+    /// record goes with the match, and the row takes the bank's payee name (a payee rule's payee, or the name's, or a provisional
+    /// one, as a row arriving does) and memo from it. No tombstone. Changes the unit of work only.
+    /// </summary>
+    private async Task KeepBankLegAsync(Transaction leg)
+    {
+        leg.TransferAccountId = null;
+        leg.TransferPairId = null;
+        leg.CategoryId = null;
+        leg.IsIncome = false;
+        leg.State = TransactionState.Uncleared;
+        leg.NeedsApproval = true;
+        if (await db.Set<BankMatch>().SingleOrDefaultAsync(m => m.TransactionId == leg.Id) is not { } match) return;
+        db.Remove(match);
+        leg.Memo = match.BankMemo ?? "";
+        if (string.IsNullOrWhiteSpace(match.BankPayeeName)) return;
+        var payee = PayeeRules.Match(match.BankPayeeName, await db.Set<PayeeRule>().ToListAsync()) is { } rule
+            ? await db.Set<Payee>().FindAsync(rule.PayeeId)
+            : await payees.FindAsync(match.BankPayeeName) ?? payees.CreateNew(match.BankPayeeName, provisional: true);
+        leg.PayeeId = payee?.Id;
     }
 
     private Transaction NewLeg(Transaction row)

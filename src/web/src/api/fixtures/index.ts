@@ -2868,7 +2868,19 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           if ((pair && !keep && pair.state === 'reconciled') || (legLocked && keep.state === 'reconciled')) {
             throw new ApiError(409, 'The other side of this transfer is reconciled. Unlock it before changing the transfer.');
           }
-          if (pair && !keep) {
+          if (pair && !keep && isFedRow(pair.id)) {
+            // As TransactionWriter.KeepBankLegAsync (SPEC 4.24): the bank's own row stays, plain and waiting, named as the bank named it.
+            const m = pair.match;
+            delete pair.match;
+            Object.assign(pair, { transferAccountId: null, categoryId: null, isIncome: false, state: 'uncleared', needsApproval: true });
+            if (m) {
+              pair.memo = m.memo;
+              const rule = m.payeeName ? matchRule(m.payeeName) : undefined;
+              let p = rule ? payees.find((x) => x.id === rule.payeeId) : m.payeeName ? payeeFor(m.payeeName) : undefined;
+              if (!p && m.payeeName) { p = rememberPayee(m.payeeName); p.provisional = true; }
+              pair.payeeId = p?.id ?? null; pair.payeeName = p?.name ?? null;
+            }
+          } else if (pair && !keep) {
             for (const [importId, txId] of imported) if (txId === pair.id) { tombstones.add(`${pair.accountId}|${importId}`); imported.delete(importId); }
             txns = txns.filter((x) => x !== pair);
           }

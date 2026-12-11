@@ -85,4 +85,20 @@ describe('fixture payments from the bank', () => {
     const other = must((await b.getRegister('card', {})).transactions.find((t) => t.transferAccountId === 'everyday' && t.date === '2026-12-08'));
     expect(other).toMatchObject({ amountCents: 1234, needsApproval: false, state: 'uncleared' });
   });
+
+  it('keep the bank’s own leg as a plain row waiting for approval when an edit drops it, undone with the edit', async () => {
+    const b = serve({ ...fed('2026-12-08'), paymentAccountId: 'card' } as ReturnType<typeof fed>,
+      { ...fed('2026-12-09', 1234), accountId: 'card', payeeName: 'INVENTED THANK YOU', memo: 'INVENTED NOTE' } as ReturnType<typeof fed>);
+    const cash = must((await b.getRegister('everyday', {})).transactions.find((t) => t.transferAccountId === 'card' && t.date === '2026-12-08'));
+    const onCard = async () => (await b.getRegister('card', {})).transactions.filter((t) => t.amountCents === 1234);
+    const leg = must((await onCard()).find((t) => t.transferAccountId)), bank = must((await onCard()).find((t) => !t.transferAccountId));
+    await b.mergeTransactions({ bankId: bank.id, typedId: leg.id });
+
+    const answer = await b.updateTransaction(cash.id, { transferAccountId: null, payeeName: 'Harvest Lane Grocer', categoryId: 'groceries' });
+
+    expect(await onCard()).toEqual([expect.objectContaining({ id: leg.id, transferAccountId: null, categoryId: null, state: 'uncleared', needsApproval: true,
+      payeeName: 'INVENTED THANK YOU', memo: 'INVENTED NOTE', proposedMatch: false, matchRole: 'bank' })]);
+    await b.undoStep(must(answer.undoStepId));
+    expect(await onCard()).toEqual([expect.objectContaining({ id: leg.id, transferAccountId: 'everyday', payeeName: null, proposedMatch: true })]);
+  });
 });

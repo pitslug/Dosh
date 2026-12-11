@@ -237,17 +237,27 @@ public class BankPaymentTests
         else await LegsAsync(app, w);
     }
 
-    [Theory]
-    [InlineData("a different amount")]
-    [InlineData("approved")]
-    public async Task A_card_row_that_is_not_the_same_payment_does_not_stop_it(string how)
+    [Fact]
+    public async Task An_approved_bank_row_on_the_card_leaves_the_cash_row_ordinary_too()
     {
         await using var app = BankFeedApp.Start();
         var w = await StartAsync(app);
-        JsonObject[] card = [Row("tx-2", "2026-11-12", how == "approved" ? "80.00" : "80.01", "Invented Grocer")];
+        JsonObject[] card = [Row("tx-2", "2026-11-12", "80.00", "Invented Grocer")];
         await PulledAsync(app, w, [], card);
-        if (how == "approved")
-            await w.Api.Ok(w.Api.Patch($"/api/transactions/{Assert.Single(await OnAsync(app, w.Target)).Id}", new { categoryId = await w.Api.Spending(), state = "cleared" }));
+        await w.Api.Ok(w.Api.Patch($"/api/transactions/{Assert.Single(await OnAsync(app, w.Target)).Id}", new { categoryId = await w.Api.Spending(), state = "cleared" }));
+
+        await PulledAsync(app, w, [Row("tx-1", "2026-11-12", "-80.00")], card);
+
+        await OrdinaryAsync(app, w);
+    }
+
+    [Fact]
+    public async Task A_card_row_of_a_different_amount_does_not_stop_it()
+    {
+        await using var app = BankFeedApp.Start();
+        var w = await StartAsync(app);
+        JsonObject[] card = [Row("tx-2", "2026-11-12", "80.01", "Invented Grocer")];
+        await PulledAsync(app, w, [], card);
 
         await PulledAsync(app, w, [Row("tx-1", "2026-11-12", "-80.00")], card);
 
@@ -393,5 +403,186 @@ public class BankPaymentTests
 
         await OrdinaryAsync(app, w);
         Assert.Empty(await OnAsync(app, w.Target));
+    }
+
+    /// <summary>A payment from the bank whose card side the bank's own row has merged into.</summary>
+    private static async Task<(Transaction Cash, Transaction Other)> MergedAsync(BankFeedApp app, World w, string cardDate = "2026-11-17")
+    {
+        JsonObject[] cash = [Row("tx-1", "2026-11-12", "-80.00")];
+        await PulledAsync(app, w, cash);
+        await PulledAsync(app, w, cash, [Row("tx-2", cardDate, "80.00", "INVENTED THANK YOU")]);
+        var legs = await LegsAsync(app, w);
+        Assert.NotNull(await MatchKit.MatchOfAsync(app, legs.Other.Id));
+        return legs;
+    }
+
+    private static async Task<string> StateAsync(BankFeedApp app, World w)
+    {
+        var rows = (await OnAsync(app, w.Cash)).Concat(await OnAsync(app, w.Target)).OrderBy(t => t.Id);
+        var matches = new List<Budgeting.Api.BankFeed.BankMatch>();
+        await app.DbIn(async db => matches = await db.Set<Budgeting.Api.BankFeed.BankMatch>().AsNoTracking().OrderBy(m => m.Id).ToListAsync());
+        foreach (var t in rows) t.Revision = 0;
+        return JsonSerializer.Serialize(rows) + JsonSerializer.Serialize(matches);
+    }
+
+    private static async Task<string?> NameOfAsync(BankFeedApp app, Guid? payee)
+    {
+        (string Name, bool Provisional)? found = null;
+        await app.DbIn(async db => found = await db.Set<Payee>().Where(p => p.Id == payee).Select(p => new ValueTuple<string, bool>(p.Name, p.IsProvisional)).SingleOrDefaultAsync());
+        return found is { } f ? f.Name + (f.Provisional ? " (provisional)" : "") : null;
+    }
+
+    [Theory]
+    [InlineData("an ordinary row")]
+    [InlineData("a transfer with another account")]
+    public async Task An_edit_that_drops_the_banks_own_leg_keeps_it_as_the_banks_plain_row_and_undo_puts_it_all_back(string into)
+    {
+        await using var app = BankFeedApp.Start();
+        var w = await StartAsync(app);
+        var (cash, other) = await MergedAsync(app, w);
+        await w.Api.Ok(w.Api.Patch($"/api/transactions/{other.Id}", new { state = "cleared" })); // approved: it waits again once dropped
+        var second = await w.Api.CreateAccount(BudgetKit.Name("Invented Second Card"), "credit", -1000);
+        var before = await StateAsync(app, w);
+
+        var answer = await w.Api.Ok(w.Api.Patch($"/api/transactions/{cash.Id}", into == "an ordinary row"
+            ? new { transferAccountId = (Guid?)null, payeeName = "Invented Grocer", categoryId = await w.Api.Spending() }
+            : (object)new { transferAccountId = second }));
+
+        var kept = (await MatchKit.RowAsync(app, other.Id))!;
+        Assert.Equal((w.Target, 8000L, new DateOnly(2026, 11, 12), (string?)MatchKit.ImportIdOf(CardBank, "tx-2"), (Guid?)null, (Guid?)null, (Guid?)null, false, TransactionState.Uncleared, true),
+            (kept.AccountId, kept.AmountCents, kept.Date, kept.ImportId, kept.TransferAccountId, kept.TransferPairId, kept.CategoryId, kept.IsIncome, kept.State, kept.NeedsApproval));
+        Assert.Equal("INVENTED THANK YOU (provisional)", await NameOfAsync(app, kept.PayeeId));
+        Assert.Contains("INVENTED DETAIL 42", kept.Memo);
+        Assert.Null(await MatchKit.MatchOfAsync(app, other.Id));
+        Assert.Equal(0, await MatchKit.TombstonesAsync(app, w.Target));
+        if (into != "an ordinary row") Assert.Equal(8000L, Assert.Single(await OnAsync(app, second)).AmountCents);
+
+        var after = await StateAsync(app, w);
+        var step = answer.GetProperty("undoStepId").GetGuid();
+        await w.Api.Ok(w.Api.Post($"/api/undo-steps/{step}/undo", null));
+        Assert.Equal(before, await StateAsync(app, w));
+        await w.Api.Ok(w.Api.Post($"/api/undo-steps/{step}/redo", null));
+        Assert.Equal(after, await StateAsync(app, w));
+    }
+
+    [Fact]
+    public async Task A_payee_rule_names_the_kept_bank_row()
+    {
+        await using var app = BankFeedApp.Start();
+        var w = await StartAsync(app);
+        var (cash, other) = await MergedAsync(app, w);
+        var ruled = await PayeeAsync(app, "Invented Bank", null);
+        await w.Api.Ok(w.Api.Post($"/api/payees/{ruled}/rules", new { kind = "contains", text = "THANK YOU" }));
+
+        await w.Api.Ok(w.Api.Patch($"/api/transactions/{cash.Id}", new { transferAccountId = (Guid?)null, payeeName = "Invented Grocer", categoryId = await w.Api.Spending() }));
+
+        Assert.Equal(ruled, (await MatchKit.RowAsync(app, other.Id))!.PayeeId);
+    }
+
+    [Fact]
+    public async Task Dropping_a_bank_leg_that_was_never_a_match_keeps_it_with_its_note_and_no_payee()
+    {
+        await using var app = BankFeedApp.Start();
+        var w = await StartAsync(app);
+        var (cash, other) = await MergedAsync(app, w);
+
+        // From the card's side: the cash leg is the bank's own row, which came in as the payment.
+        await w.Api.Ok(w.Api.Patch($"/api/transactions/{other.Id}", new { transferAccountId = (Guid?)null, payeeName = "Invented Grocer", categoryId = await w.Api.Spending() }));
+
+        var kept = (await MatchKit.RowAsync(app, cash.Id))!;
+        Assert.Equal((cash.ImportId, cash.Memo, (Guid?)null, (Guid?)null, true), (kept.ImportId, kept.Memo, kept.PayeeId, kept.TransferAccountId, kept.NeedsApproval));
+        Assert.Equal(0, await MatchKit.TombstonesAsync(app, w.Cash));
+    }
+
+    [Fact]
+    public async Task Dropping_the_cash_side_of_a_loan_payment_takes_its_payment_category_off()
+    {
+        await using var app = BankFeedApp.Start();
+        var w = await StartAsync(app, "loan");
+        var (cash, other) = await MergedAsync(app, w);
+
+        await w.Api.Ok(w.Api.Patch($"/api/transactions/{other.Id}", new { transferAccountId = (Guid?)null, payeeName = "Invented Lender" }));
+
+        var kept = (await MatchKit.RowAsync(app, cash.Id))!;
+        Assert.Equal((cash.ImportId, (Guid?)null, (Guid?)null), (kept.ImportId, kept.CategoryId, kept.TransferAccountId)); // the payment category goes with the payment
+    }
+
+    [Fact]
+    public async Task A_reconciled_bank_leg_still_refuses_to_be_dropped_and_deleting_the_payment_still_deletes_both()
+    {
+        await using var app = BankFeedApp.Start();
+        var w = await StartAsync(app);
+        var (cash, other) = await MergedAsync(app, w);
+        await MatchKit.SetAsync(app, other.Id, t => { t.State = TransactionState.Reconciled; t.NeedsApproval = false; });
+        var refused = await w.Api.Patch($"/api/transactions/{cash.Id}", new { transferAccountId = (Guid?)null, payeeName = "Invented Grocer", categoryId = await w.Api.Spending() });
+        Assert.Equal(TransactionRules.OtherLegReconciled, await TestApi.Problem(refused, HttpStatusCode.Conflict));
+        await MatchKit.SetAsync(app, other.Id, t => t.State = TransactionState.Cleared);
+
+        await w.Api.Ok(w.Api.Delete($"/api/transactions/{cash.Id}"));
+
+        Assert.Empty(await OnAsync(app, w.Target));
+        Assert.Equal((1, 1), (await MatchKit.TombstonesAsync(app, w.Cash), await MatchKit.TombstonesAsync(app, w.Target)));
+    }
+
+    // ---------------------------------------------------------------- unmatch and merge
+
+    [Fact]
+    public async Task Unmatching_a_merged_payment_gives_back_the_waiting_leg_and_the_banks_row()
+    {
+        await using var app = BankFeedApp.Start();
+        var w = await StartAsync(app);
+        var (_, other) = await MergedAsync(app, w);
+
+        await w.Api.Ok(w.Api.Post($"/api/transactions/{other.Id}/unmatch", null));
+
+        var leg = (await LegsAsync(app, w)).Other;
+        Assert.Equal((other.Id, (string?)null, false, new DateOnly(2026, 11, 12)), (leg.Id, leg.ImportId, leg.NeedsApproval, leg.Date));
+        var bank = Assert.Single(await OnAsync(app, w.Target), t => t.ImportId is not null);
+        Assert.Equal((new DateOnly(2026, 11, 17), true, (Guid?)null), (bank.Date, bank.NeedsApproval, bank.TransferAccountId));
+    }
+
+    [Fact]
+    public async Task Merging_the_payments_cash_leg_into_a_typed_row_takes_the_waiting_leg_with_it()
+    {
+        await using var app = BankFeedApp.Start();
+        var w = await StartAsync(app);
+        JsonObject[] rows = [Row("tx-1", "2026-11-12", "-80.00")];
+        await PulledAsync(app, w, rows);
+        var (cash, _) = await LegsAsync(app, w);
+        var typed = await MatchKit.TypedAsync(w.Api, w.Cash, "2026-11-30", -8000);
+
+        await w.Api.Ok(w.Api.Post("/api/transactions/merge", new { bankId = cash.Id, typedId = typed }));
+
+        Assert.Equal((typed, cash.ImportId), (Assert.Single(await OnAsync(app, w.Cash)).Id, Assert.Single(await OnAsync(app, w.Cash)).ImportId));
+        Assert.Empty(await OnAsync(app, w.Target));
+        Assert.Equal(0, await MatchKit.TombstonesAsync(app, w.Cash));
+    }
+
+    [Fact]
+    public async Task Merging_the_cash_leg_of_a_payment_the_card_has_seen_too_is_refused()
+    {
+        await using var app = BankFeedApp.Start();
+        var w = await StartAsync(app);
+        var (cash, _) = await MergedAsync(app, w);
+        var typed = await MatchKit.TypedAsync(w.Api, w.Cash, "2026-11-30", -8000);
+
+        await TestApi.Problem(await w.Api.Post("/api/transactions/merge", new { bankId = cash.Id, typedId = typed }), HttpStatusCode.Conflict);
+
+        await LegsAsync(app, w);
+    }
+
+    [Fact]
+    public async Task A_transfer_typed_by_hand_whose_cash_side_the_bank_has_matched_takes_the_seven_days()
+    {
+        await using var app = BankFeedApp.Start();
+        var w = await StartAsync(app, set: false);
+        await w.Api.CreateTransaction(new { accountId = w.Cash, date = "2026-11-12", amountCents = -8000, transferAccountId = w.Target });
+        JsonObject[] cash = [Row("tx-1", "2026-11-12", "-80.00")];
+        await PulledAsync(app, w, cash);
+
+        await PulledAsync(app, w, cash, [Row("tx-2", "2026-11-19", "80.00")]);
+
+        Assert.Equal(MatchKit.ImportIdOf(CardBank, "tx-2"), (await LegsAsync(app, w)).Other.ImportId);
+        Assert.Single(await OnAsync(app, w.Target));
     }
 }

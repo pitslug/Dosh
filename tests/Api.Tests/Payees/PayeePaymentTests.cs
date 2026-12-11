@@ -206,6 +206,12 @@ public class PayeePaymentTests
         if (case_ == "a row already a payment")
         {
             await MakePayment(app, row, target);
+            // Provisional again, so only the row already being a payment stops it learning the second card.
+            await app.WithDbAsync(async db =>
+            {
+                (await db.Set<Payee>().SingleAsync(p => p.Id == seeded.Provisional)).IsProvisional = true;
+                await db.SaveChangesAsync();
+            });
             target = await CardAsync(app, "Invented Second Card");
         }
 
