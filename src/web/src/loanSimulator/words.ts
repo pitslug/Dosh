@@ -1,0 +1,64 @@
+// Words for the figures a run answers (docs/SPEC.md 4.27). Formatting only: every figure, date, duration and difference
+// comes from the server; nothing here adds, subtracts or compares money.
+import type { SimDuration, SimFrequency, SimIgnored, IsoDate } from '../api/types';
+import { monthShortYear, shortDateYear } from '../dates';
+import { formatMoney } from '../money';
+
+export const PERIOD: Record<SimFrequency, string> = { weekly: 'week', fortnightly: 'fortnight', monthly: 'month' };
+
+/** "15 years 7 months", "1 year", "0 months", as the mock-up words a duration. */
+export function durationText(d: SimDuration): string {
+  const y = d.years ? `${d.years} ${d.years === 1 ? 'year' : 'years'}` : '';
+  const m = d.months || !d.years ? `${d.months} ${d.months === 1 ? 'month' : 'months'}` : '';
+  return [y, m].filter(Boolean).join(' ');
+}
+export const isZero = (d: SimDuration) => d.years === 0 && d.months === 0;
+
+/** "Jul 2042" */
+export const monthText = (iso: IsoDate) => monthShortYear(iso);
+/** "17 Jul 2042" */
+export const dateText = (iso: IsoDate) => shortDateYear(iso);
+
+/** Cents to the nearest dollar, as the mock-up's figures show them: "$219,527". Rounded half away from zero, in integers. */
+export function wholeMoney(cents: number): string {
+  const rest = cents % 100;
+  const dollars = (cents - rest) / 100 + (Math.abs(rest) >= 50 ? Math.sign(cents) : 0);
+  return formatMoney(dollars * 100, true);
+}
+/** "+$92,183" or "−$1,200": a signed difference the server gave. */
+export const signedWholeMoney = (cents: number) => (cents >= 0 ? '+' : '') + wholeMoney(cents);
+
+/** Basis points as a rate: "6.10%". */
+export function rateText(bp: number): string {
+  const abs = Math.abs(bp);
+  return `${bp < 0 ? '−' : ''}${Math.floor(abs / 100)}.${String(abs % 100).padStart(2, '0')}%`;
+}
+/** Basis points to one decimal place: 2525 is "25.3%" (half away from zero, in integers). */
+export function pctOne(bp: number): string {
+  const abs = Math.abs(bp), tenths = Math.floor(abs / 10) + (abs % 10 >= 5 ? 1 : 0);
+  return `${bp < 0 ? '−' : ''}${Math.floor(tenths / 10)}.${tenths % 10}%`;
+}
+/** Basis points with no trailing zeros: "4%", "32.5%", "5.25%". */
+export function growthText(bp: number): string {
+  const abs = Math.abs(bp), frac = abs % 100;
+  const tail = frac === 0 ? '' : '.' + String(frac).padStart(2, '0').replace(/0$/, '');
+  return `${bp < 0 ? '−' : ''}${Math.floor(abs / 100)}${tail}%`;
+}
+
+const IGNORED_KIND: Record<SimIgnored['kind'], string> = { lumpSum: 'a lump sum', redraw: 'a redraw', rateChange: 'a rate change' };
+/** "Left out, dated before the start: a lump sum on 15 Jul 2026." */
+export function ignoredText(list: readonly SimIgnored[]): string {
+  const items = list.map((x) => `${IGNORED_KIND[x.kind] ?? 'an entry'} on ${dateText(x.date)}`);
+  const joined = items.length > 1 ? `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}` : items[0] ?? '';
+  return `Left out, dated before the start: ${joined}.`;
+}
+
+/** Chart axis money: "$650k", "$1.1m". */
+export function axisMoney(cents: number): string {
+  const dollars = Math.round(cents / 100);
+  if (dollars >= 1_000_000) {
+    const tenths = Math.round(dollars / 100_000);
+    return `$${Math.floor(tenths / 10)}${tenths % 10 ? '.' + (tenths % 10) : ''}m`;
+  }
+  return dollars >= 1000 ? `$${Math.round(dollars / 1000)}k` : `$${dollars}`;
+}

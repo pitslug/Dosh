@@ -193,6 +193,14 @@ export function createHttpApi(options: HttpOptions = {}): Api {
       getRunway: (month, scale) => get(`/budget/${enc(month)}/runway` + qs({ scale })),
       categoryMoves: (month, id) => get(`/budget/${enc(month)}/categories/${enc(id)}/moves`),
 
+      runLoanSimulation: (inputs, signal) => r('POST', '/loan-simulator/run', inputs, signal),
+      startLoanSimulation: (accountId) => get(`/accounts/${enc(accountId)}/loan-simulator/start`),
+      listLoanScenarios: () => get('/loan-scenarios'),
+      getLoanScenario: (id) => get(`/loan-scenarios/${enc(id)}`),
+      createLoanScenario: (body) => post('/loan-scenarios', body),
+      replaceLoanScenario: (id, body) => put(`/loan-scenarios/${enc(id)}`, body),
+      deleteLoanScenario: (id) => del(`/loan-scenarios/${enc(id)}`),
+
       getSettings: () => get('/settings'),
       updateSettings: (body) => put('/settings', body),
 
