@@ -96,8 +96,14 @@ export const useBudget = (b: string, month: IsoMonth, scale: Scale, mode: Mode) 
   useQuery({ queryKey: keys.budget(b, month, scale, mode), queryFn: () => api.forBudget(b).getBudget(month, scale, mode), placeholderData: sameBudgetPlaceholder(b) });
 export const useRunway = (b: string, month: IsoMonth, scale: Scale) =>
   useQuery({ queryKey: keys.runway(b, month, scale), queryFn: () => api.forBudget(b).getRunway(month, scale), placeholderData: sameBudgetPlaceholder(b) });
-export const useRegister = (b: string, accountId: string, q: RegisterQuery) =>
-  useQuery({ queryKey: keys.register(b, accountId, q), queryFn: () => api.forBudget(b).getRegister(accountId, q), placeholderData: sameBudgetPlaceholder(b) });
+/** How long an account's rows, as its stored filter reads them, stay in memory once no page shows them (SPEC 4.26). */
+export const REGISTER_KEPT_MS = 30 * 60_000;
+/** One account's register read: its page's, and the quiet one made before its page opens (`useReadAhead`). A cancelled one stops downloading. */
+export const registerQuery = (b: string, accountId: string, q: RegisterQuery) =>
+  ({ queryKey: keys.register(b, accountId, q), queryFn: ({ signal }: { signal: AbortSignal }) => api.forBudget(b).getRegister(accountId, q, signal) });
+/** `kept`: the filter is the account's stored one, so its rows stay in memory (`REGISTER_KEPT_MS`). */
+export const useRegister = (b: string, accountId: string, q: RegisterQuery, kept = false) =>
+  useQuery({ ...registerQuery(b, accountId, q), ...(kept && { gcTime: REGISTER_KEPT_MS }), placeholderData: sameBudgetPlaceholder(b) });
 /**
  * All accounts' one read (SPEC 4.4): the first `limit` rows for its filters. A bigger count, or other filters, is another
  * key; the rows on screen stay as placeholder data only until its read lands.

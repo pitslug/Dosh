@@ -44,8 +44,8 @@ export function SelectionBar<T extends TransactionBase>({ picked, onClear, onDel
       <b>{picked.length} selected</b><span>adds up to {formatMoney(net)}</span>
       {mode === 'idle' && (
         <>
-          <button type="button" className="btn ghost" aria-disabled={inert || undefined} onClick={() => { if (!inert) void actions.bulk(ids, 'clear'); }}>Mark cleared</button>
-          <button type="button" className="btn ghost" aria-disabled={inert || undefined} onClick={() => { if (!inert) void actions.bulk(ids, 'unclear'); }}>Mark not cleared</button>
+          <button type="button" className="btn ghost" aria-disabled={inert || undefined} onClick={() => { if (!inert) void actions.bulk(ids, 'clear', undefined, picked); }}>Mark cleared</button>
+          <button type="button" className="btn ghost" aria-disabled={inert || undefined} onClick={() => { if (!inert) void actions.bulk(ids, 'unclear', undefined, picked); }}>Mark not cleared</button>
           <button type="button" className="btn ghost" onClick={() => setMode('category')}>Change category</button>
           <button type="button" className="btn ghost" aria-disabled={inert || undefined} onClick={() => { if (!inert) onDelete(picked); }}>Delete</button>
           <button type="button" className="btn ghost" onClick={onClear}>Clear selection</button>
@@ -130,8 +130,8 @@ export const ManySelectionBar = forwardRef(function ManySelectionBar<T extends T
       </span>
       <button type="button" className="btn ghost" aria-disabled={waiting && !inert && !held ? undefined : true} title={held ?? (waiting ? undefined : 'Nothing selected needs approving')}
         onClick={() => { if (inert || held) return; if (waiting) actions.approve(picked); else actions.toast('Nothing selected needs approving'); }}>Approve</button>
-      <button type="button" className="btn ghost" title={held ?? leave} aria-disabled={inert || !!held || undefined} onClick={() => { if (!inert && !held) void actions.bulk(picked.map((t) => t.id), 'clear'); }}>Mark cleared</button>
-      <button type="button" className="btn ghost" title={held ?? leave} aria-disabled={inert || !!held || undefined} onClick={() => { if (!inert && !held) void actions.bulk(picked.map((t) => t.id), 'unclear'); }}>Mark not cleared</button>
+      <button type="button" className="btn ghost" title={held ?? leave} aria-disabled={inert || !!held || undefined} onClick={() => { if (!inert && !held) void actions.bulk(picked.map((t) => t.id), 'clear', undefined, picked); }}>Mark cleared</button>
+      <button type="button" className="btn ghost" title={held ?? leave} aria-disabled={inert || !!held || undefined} onClick={() => { if (!inert && !held) void actions.bulk(picked.map((t) => t.id), 'unclear', undefined, picked); }}>Mark not cleared</button>
       <button type="button" className="btn ghost" title={held ?? leave} aria-disabled={inert || !!held || undefined} onClick={() => { if (!inert && !held) onDelete(picked); }}>Delete</button>
       {rec > 0 && !all && <span className="recnote" title="A reconciled row's category can change; nothing else on it does"><PadlockIcon /><span>{rec} reconciled: category only</span></span>}
     </div>

@@ -108,7 +108,13 @@ export function TransactionRow({ t, current, picked, accountName, accountGroup, 
         {!all && moneyCell(formatMoney(t.runningBalanceCents ?? 0), 'num hide-s')}
         <td>
           <button type="button" className={'st ' + stClass} title={hint ? `${state}. ${hint}` : state} aria-label={`${state}. ${payee}`}
-            aria-describedby={hint ? hintId : undefined} aria-disabled={inert || undefined} onClick={(e) => { e.stopPropagation(); onRow(); if (!inert) onTick(); }}>
+            aria-describedby={hint ? hintId : undefined} aria-disabled={inert || undefined} onClick={(e) => {
+              e.stopPropagation();
+              // The second click of a double click (and any after) is the same press.
+              if (e.detail > 1) return;
+              onRow();
+              if (!inert) onTick();
+            }}>
             {shown === 'reconciled' ? <PadlockIcon /> : shown === 'toApprove' ? null : '✓'}
           </button>
           {hint && <span id={hintId} hidden>{hint}</span>}

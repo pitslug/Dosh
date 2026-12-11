@@ -147,7 +147,7 @@ export interface BudgetApi {
   previewSchedule(body: SchedulePreviewRequest): Promise<SchedulePreview>;
 
   // 4.4 Transactions
-  getRegister(accountId: Id, query: RegisterQuery): Promise<Register>;
+  getRegister(accountId: Id, query: RegisterQuery, signal?: AbortSignal): Promise<Register>;
   /** All accounts: every open account's rows, filtered and paged, with totals (bad_query 400, filter_not_found 404). */
   listAllTransactions(query: AllAccountsQuery): Promise<AllAccountsList>;
   createTransaction(body: CreateTransactionRequest): Promise<Transaction>;

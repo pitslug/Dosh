@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
+import type { RegisterQuery } from '../../api/types';
 import type { DateRange } from '../../dates';
-import { toIsoMonth } from '../../dates';
+import { rangeDates, toIsoMonth } from '../../dates';
 import { today } from '../../clock';
 import { registerViewKey } from '../../budgets/paths';
 
@@ -30,6 +31,11 @@ function load(key: string): RegisterView {
     return defaults();
   }
 }
+
+/** What an account's page asks the server for, with the filter given (its stored one unless it is on screen). */
+export const registerQueryOf = (v: RegisterView): RegisterQuery =>
+  ({ ...rangeDates(v.range, today(), { from: v.from, to: v.to }), includeReconciled: v.showRec });
+export const storedRegisterQuery = (budgetId: string, accountId: string): RegisterQuery => registerQueryOf(load(registerViewKey(budgetId, accountId)));
 
 /** The register filter, remembered per account of each budget (brief 5.2, SPEC 4.10). */
 export function useRegisterView(budgetId: string, accountId: string): [RegisterView, (patch: Partial<RegisterView>) => void] {

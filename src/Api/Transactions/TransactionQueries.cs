@@ -26,10 +26,39 @@ public sealed class TransactionQueries(AppDbContext db)
         return new TransactionList(shown);
     }
 
+    /// <summary>
+    /// One top-level row, as the register shows it: what a write answers with. It reads that row, its lines, the rows sharing its
+    /// pair id and the names they need, never the rest of the account (docs/SPEC.md 4.26).
+    /// </summary>
     public async Task<TransactionView> GetAsync(Guid id)
     {
-        var row = await db.Set<Transaction>().FindAsync(id) ?? throw ApiProblem.NotFound($"There is no transaction with id {id}.");
-        return (await RegisterAsync(row.AccountId)).First(v => v.Id == id);
+        var rows = await db.Set<Transaction>().AsNoTracking().Where(t => t.Id == id || t.SplitParentId == id).ToListAsync();
+        var row = rows.SingleOrDefault(t => t.Id == id && t.SplitParentId is null) ?? throw ApiProblem.NotFound($"There is no transaction with id {id}.");
+        var sharing = row.TransferPairId is not Guid pairId ? []
+            : await db.Set<Transaction>().AsNoTracking().Where(t => t.SplitParentId == null && t.TransferPairId == pairId).ToListAsync();
+        return (await RegisterRows.LoadAsync(db, rows, _ => sharing)).View(row, await RunningBalanceAsync(row));
+    }
+
+    /// <summary>
+    /// The running balance after one top-level row, as <see cref="RegisterOrder"/> gives it over the whole account: the database
+    /// adds up every row that sorts below the row's own state and day, and the rows sharing both are put in order here.
+    /// </summary>
+    private async Task<long> RunningBalanceAsync(Transaction row)
+    {
+        var uncleared = row.State == TransactionState.Uncleared;
+        var account = db.Set<Transaction>().AsNoTracking().Where(t => t.AccountId == row.AccountId && t.SplitParentId == null);
+        // Uncleared rows sort above the rest, so under an uncleared row lie every settled row and the uncleared ones of earlier days.
+        var (below, level) = uncleared
+            ? (account.Where(t => t.State != TransactionState.Uncleared || t.Date < row.Date), account.Where(t => t.State == TransactionState.Uncleared))
+            : (account.Where(t => t.State != TransactionState.Uncleared && t.Date < row.Date), account.Where(t => t.State != TransactionState.Uncleared));
+        var belowCents = await below.SumAsync(t => t.AmountCents);
+        var sameDay = await level.Where(t => t.Date == row.Date)
+            .Select(t => new Transaction { Id = t.Id, AmountCents = t.AmountCents, State = t.State, Date = t.Date, CreatedAt = t.CreatedAt })
+            .ToListAsync();
+        // Changed by someone else since it was read: the row as read still has its place.
+        if (!sameDay.Exists(t => t.Id == row.Id)) sameDay.Add(row);
+        sameDay = RegisterOrder.Sort(sameDay);
+        return belowCents + RegisterOrder.RunningBalances(sameDay)[sameDay.FindIndex(t => t.Id == row.Id)];
     }
 
     /// <summary>
@@ -39,7 +68,7 @@ public sealed class TransactionQueries(AppDbContext db)
     /// </summary>
     private async Task<List<TransactionView>> RegisterAsync(Guid accountId)
     {
-        var rows = await db.Set<Transaction>().Where(t => t.AccountId == accountId).ToListAsync();
+        var rows = await db.Set<Transaction>().AsNoTracking().Where(t => t.AccountId == accountId).ToListAsync();
         var ordered = RegisterOrder.Sort(rows.Where(t => t.SplitParentId is null));
         var running = RegisterOrder.RunningBalances(ordered);
 
@@ -303,7 +332,11 @@ public sealed class TransactionQueries(AppDbContext db)
             var accounts = await db.Set<Account>().AsNoTracking()
                 .Select(a => new { a.Id, a.Name, a.Group, a.PaymentCategoryId, a.IsClosed })
                 .ToDictionaryAsync(a => a.Id, a => new AccountFacts(a.Name, a.Group, a.PaymentCategoryId, a.IsClosed));
-            var payeeNames = await db.Set<Payee>().ToDictionaryAsync(p => p.Id, p => p.Name);
+            // Names only, untracked; for one row, only its own.
+            var payeeIds = rows.Where(t => t.PayeeId is not null).Select(t => t.PayeeId!.Value).Distinct().Take(2).ToList();
+            var payees = db.Set<Payee>().AsNoTracking();
+            var payeeNames = await (payeeIds.Count < 2 ? payees.Where(p => payeeIds.Contains(p.Id)) : payees)
+                .Select(p => new { p.Id, p.Name }).ToDictionaryAsync(p => p.Id, p => p.Name);
             // Only a row waiting for approval reads its match (proposedMatch, matchRole): only theirs are loaded.
             var waiting = rows.Where(t => t.NeedsApproval && t.SplitParentId is null).Select(t => t.Id).ToList();
             var matched = waiting.Count == 0 ? []
