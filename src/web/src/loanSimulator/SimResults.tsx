@@ -63,17 +63,21 @@ function BalanceChart({ result: { series, tiles } }: Shown) {
           { points: series.strategy, value: bal, color: C.you, end: true },
           { points: series.strategy, value: (p) => p.netOwingCents, color: C.you, dash: true },
         ]}
-        rows={(iso) => {
-          const b = pointAt(series.minimum, iso), s = pointAt(series.strategy, iso);
-          return [['Minimum only', wholeMoney(b?.balanceCents ?? 0)], ['Your strategy', wholeMoney(s?.balanceCents ?? 0)], ['Offset', wholeMoney(s?.offsetCents ?? 0)],
-            ['Less the offset', wholeMoney(s?.netOwingCents ?? 0)], ['Interest so far', wholeMoney(s?.interestToDateCents ?? 0)]];
+        tip={(iso) => {
+          // The strategy's point while it runs, minimum only's after it ends; the other line is read on that point's date.
+          const last = series.strategy.at(-1);
+          const s0 = last && last.date >= iso ? pointAt(series.strategy, iso) : pointAt(series.minimum, iso);
+          if (!s0) return null;
+          const b = pointAt(series.minimum, s0.date), s = pointAt(series.strategy, s0.date);
+          return { date: s0.date, rows: [['Minimum only', wholeMoney(b?.balanceCents ?? 0)], ['Your strategy', wholeMoney(s?.balanceCents ?? 0)], ['Offset', wholeMoney(s?.offsetCents ?? 0)],
+            ['Less the offset', wholeMoney(s?.netOwingCents ?? 0)], ['Interest so far', wholeMoney(s?.interestToDateCents ?? 0)]] };
         }} />
     </section>
   );
 }
 
-function PropertyCard({ shown, form, set, onAddRedraw }: {
-  shown: Shown; form: SimForm; set: <K extends keyof SimForm>(k: K, v: SimForm[K]) => void; onAddRedraw: (date: string, cents: number) => void;
+function PropertyCard({ shown, current, form, set, onAddRedraw }: {
+  shown: Shown; current: boolean; form: SimForm; set: <K extends keyof SimForm>(k: K, v: SimForm[K]) => void; onAddRedraw: (date: string, cents: number) => void;
 }) {
   const { body, result } = shown;
   const p = result.property, h = result.headroom;
@@ -83,6 +87,7 @@ function PropertyCard({ shown, form, set, onAddRedraw }: {
   }
   const amount = body.headroom?.cents ?? 0, lvr = body.headroom?.maxLvrBp ?? 8000;
   const fits = h && amount > 0 && h.fitsOn ? h.fitsOn : null;
+  const atStart = fits !== null && fits === body.startDate;
   const held = result.series.holdingBack ?? result.series.strategy;
   const finderBox = (k: 'wdAmt' | 'wdLvr' | 'wdDate', label: string, type?: 'date') => (
     <div className="field sm"><label htmlFor={`i-${k}`}>{label}</label>
@@ -109,8 +114,10 @@ function PropertyCard({ shown, form, set, onAddRedraw }: {
         <p className="finder-out">{h.byDate && h.byDateCents !== null
           ? <>By {monthText(h.byDate)}: up to <b>{wholeMoney(h.byDateCents)}</b> (value {wholeMoney(h.byDateValueCents ?? 0)}, debt {wholeMoney(h.byDateDebtCents ?? 0)}, LVR {lvrText(h.byDateLvrBp)}).</> : ''}</p>
         <div className="finder-row">
-          <button type="button" className="btn sm" disabled={!fits} onClick={() => fits && onAddRedraw(fits, amount)}>Add as a redraw on that date</button>
-          <span className="note">It goes into Redraws, so the loan, LVR and recycling all count it.</span>
+          {/* Only from the answer to what is on screen; a redraw dated on the start is left out of the sums, so not then. */}
+          <button type="button" className="btn sm" disabled={!fits || atStart || !current}
+            onClick={() => fits && !atStart && current && onAddRedraw(fits, amount)}>Add as a redraw on that date</button>
+          <span className="note">{atStart ? 'Available now. Add it as a redraw on the date you want.' : 'It goes into Redraws, so the loan, LVR and recycling all count it.'}</span>
         </div>
         <Legend items={[[C.you, 'Headroom under the max LVR'], [C.target, 'Amount to take out', true]]} />
         <SimChart label={`Borrowing headroom under ${growthText(lvr)} LVR over time${fits ? `; ${wholeMoney(amount)} fits from ${monthText(fits)}` : ''}.`} height={220}
@@ -119,10 +126,12 @@ function PropertyCard({ shown, form, set, onAddRedraw }: {
               marks: fits ? [{ date: fits, value: h.headroomThenCents ?? 0, label: `${wholeMoney(amount)} fits · ${monthText(fits)}` }] : [] },
             ...(amount > 0 ? [{ points: [h.series[0], h.series.at(-1)].filter((q) => q !== undefined), value: () => amount, color: C.target, dash: true }] : []),
           ]}
-          rows={(iso) => {
-            const q = pointAt(h.series, iso), s = pointAt(held, iso);
-            return [[`Headroom at ${growthText(lvr)} LVR`, wholeMoney(q?.headroomCents ?? 0)], ['Property value', wholeMoney(s?.propertyCents ?? 0)],
-              ['Home loan', wholeMoney(s?.balanceCents ?? 0)], ['Investment split', wholeMoney(s?.splitCents ?? 0)], ['LVR', lvrText(s?.lvrBp ?? null)]];
+          tip={(iso) => {
+            const q = pointAt(h.series, iso);
+            if (!q) return null;
+            const s = pointAt(held, q.date);
+            return { date: q.date, rows: [[`Headroom at ${growthText(lvr)} LVR`, wholeMoney(q?.headroomCents ?? 0)], ['Property value', wholeMoney(s?.propertyCents ?? 0)],
+              ['Home loan', wholeMoney(s?.balanceCents ?? 0)], ['Investment split', wholeMoney(s?.splitCents ?? 0)], ['LVR', lvrText(s?.lvrBp ?? null)]] };
           }} />
       </>}
       <p className="note" style={{ marginTop: 8 }}>Headroom is the max LVR times the value, less the home loan and the investment split. With recycling on, the amount is held back from recycling until it is taken out. Lenders also look at what you can repay, so headroom is needed but not enough on its own.</p>
@@ -160,10 +169,11 @@ function RecyclingCard({ body, result }: Shown) {
           { points: strat, value: (p) => p.splitCents, color: C.split, end: true },
           { points: strat, value: (p) => p.portfolioCents, color: C.port, end: true },
         ]}
-        rows={(iso) => {
+        tip={(iso) => {
           const q = pointAt(strat, iso);
-          return [['Home loan', wholeMoney(q?.balanceCents ?? 0)], ['Investment split', wholeMoney(q?.splitCents ?? 0)], ['Portfolio', wholeMoney(q?.portfolioCents ?? 0)],
-            ['LVR', lvrText(q?.lvrBp ?? null)], ['Property value', wholeMoney(q?.propertyCents ?? 0)]];
+          if (!q) return null;
+          return { date: q.date, rows: [['Home loan', wholeMoney(q?.balanceCents ?? 0)], ['Investment split', wholeMoney(q?.splitCents ?? 0)], ['Portfolio', wholeMoney(q?.portfolioCents ?? 0)],
+            ['LVR', lvrText(q.lvrBp)], ['Property value', wholeMoney(q.propertyCents)]] };
         }} />
       <p className="sell">{s ? <><b>Debt-free by selling: {monthText(s.date)}</b>, {durationText(s.in)} from the start
         {s.change.earlier && !isZero(s.change) ? `, ${durationText(s.change)} sooner than the offset reaches the balance without recycling (${monthText(s.comparedWith)})` : ''}.
@@ -226,8 +236,9 @@ function Notes({ advanced }: { advanced: boolean }) {
 }
 
 /** The results, as the owner's simulator draws them (mockups/loan-simulator.html), from one answer and the body it answered. */
-export function SimResults({ shown, form, set, onAddRedraw }: {
-  shown: Shown; form: SimForm; set: <K extends keyof SimForm>(k: K, v: SimForm[K]) => void; onAddRedraw: (date: string, cents: number) => void;
+export function SimResults({ shown, current, form, set, onAddRedraw }: {
+  /** Whether `shown` answers the body now on screen (not dimmed). */
+  shown: Shown; current: boolean; form: SimForm; set: <K extends keyof SimForm>(k: K, v: SimForm[K]) => void; onAddRedraw: (date: string, cents: number) => void;
 }) {
   // Only these two, never the rest of what the page stores with an answer (its key among them).
   const one: Shown = { body: shown.body, result: shown.result };
@@ -236,7 +247,7 @@ export function SimResults({ shown, form, set, onAddRedraw }: {
     <>
       <div className="out"><Tiles {...one} /></div>
       <BalanceChart {...one} />
-      {adv && <div className="out"><PropertyCard shown={one} form={form} set={set} onAddRedraw={onAddRedraw} /></div>}
+      {adv && <div className="out"><PropertyCard shown={one} current={current} form={form} set={set} onAddRedraw={onAddRedraw} /></div>}
       {adv && one.result.recycling && <div className="out"><RecyclingCard {...one} /></div>}
       <div className="out"><Milestones {...one} /></div>
       <div className="out"><Years {...one} /></div>

@@ -1,5 +1,6 @@
 // Words for the figures a run answers (docs/SPEC.md 4.27). Formatting only: every figure, date, duration and difference
-// comes from the server; nothing here adds, subtracts or compares money.
+// comes from the server, and nothing here works one out. The page compares cents only to choose words (more or less,
+// above or below the minimum), never to make a figure it shows.
 import type { SimDuration, SimFrequency, SimIgnored, IsoDate } from '../api/types';
 import { monthShortYear, shortDateYear } from '../dates';
 import { formatMoney } from '../money';

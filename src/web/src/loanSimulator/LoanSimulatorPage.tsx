@@ -61,6 +61,15 @@ export function LoanSimulatorPage() {
   const anchorRef = useRef<HTMLDivElement>(null);
   const askRef = useRef<HTMLInputElement>(null);
   const askYesRef = useRef<HTMLButtonElement>(null);
+  /** The control that opened the bar's question: the focus goes back to it when the question is put away unanswered. */
+  const askOpener = useRef<HTMLElement | null>(null);
+  /**
+   * Raised whenever the scenario on screen is replaced (`show`). An answer that arrives later is applied only through a
+   * functional update, and only while this is what it was when the request was sent, merging into the form as it is then.
+   */
+  const generation = useRef(0);
+  /** Raised by every open or start: of several on their way, the last one chosen is the one shown. */
+  const opening = useRef(0);
 
   // The run: the answer stored with the body it answered, so only the answer to what is on screen is drawn.
   const [answer, setAnswer] = useState<{ key: string; body: SimulationInputs; result: SimulationResult } | null>(null);
@@ -82,6 +91,8 @@ export function LoanSimulatorPage() {
   const fresh = answer !== null && answer.key === key;
   const words = built && 'unreadable' in built ? built.unreadable : refusal && refusal.key === key ? refusal.words : '';
 
+  const curRef = useRef(cur);
+  curRef.current = cur;
   const dirty = dirtyOf(cur);
   // A page left with changes not saved asks the browser's own question; nothing is kept in the browser.
   useEffect(() => {
@@ -93,7 +104,13 @@ export function LoanSimulatorPage() {
 
   const loanName = (id: string | null) => (id ? accounts?.find((a) => a.id === id)?.name ?? null : null);
   const show = useCallback((next: Current) => {
-    setCur(next); setAnswer(null); setRefusal(null); setAsk(null); setPickerOpen(false); setHeadError('');
+    generation.current++;
+    // The run is keyed on the body, so a scenario with the same body as the one replaced sends no run: its answer stays.
+    const b = next.form ? bodyOf(next.form) : null;
+    const nextKey = b && 'body' in b ? JSON.stringify(b.body) : null;
+    setCur(next); setAsk(null); setPickerOpen(false); setHeadError('');
+    setAnswer((a) => (a && a.key === nextKey ? a : null));
+    setRefusal((x) => (x && x.key === nextKey ? x : null));
     setTimeout(() => pickerRef.current?.focus());
   }, []);
   const opened = (s: LoanScenario): Current => {
@@ -101,25 +118,32 @@ export function LoanSimulatorPage() {
     return { id: s.id, name: s.name, accountId: s.accountId, revision: s.revision, form, saved: { name: s.name, form: JSON.stringify(form), body: s.inputs } };
   };
 
-  const perform = useCallback(async (next: Next) => {
+  /** Opens a saved scenario or starts a new one. Resolves false when it could not (said in a toast), or a later choice took over. */
+  const perform = useCallback(async (next: Next): Promise<boolean> => {
     const b = api.forBudget(budgetId);
+    const mine = ++opening.current;
     try {
-      if (next.kind === 'own') show({ id: null, name: NEW_NAME, accountId: null, revision: null, form: blankForm(toIso(today())), saved: null });
-      else if (next.kind === 'open') show(opened(await b.getLoanScenario(next.id)));
+      let shown: Current;
+      if (next.kind === 'own') shown = { id: null, name: NEW_NAME, accountId: null, revision: null, form: blankForm(toIso(today())), saved: null };
+      else if (next.kind === 'open') shown = opened(await b.getLoanScenario(next.id));
       else {
         const start = await b.startLoanSimulation(next.accountId);
         const name = accounts?.find((a) => a.id === next.accountId)?.name ?? NEW_NAME;
-        show({ id: null, name, accountId: next.accountId, revision: null, form: formOf(start.inputs), saved: null });
+        shown = { id: null, name, accountId: next.accountId, revision: null, form: formOf(start.inputs), saved: null };
       }
+      if (mine !== opening.current) return false;
+      show(shown);
+      return true;
     } catch (e) {
-      toast(errorText(e));
+      if (mine === opening.current) toast(errorText(e));
+      return false;
     }
   }, [budgetId, accounts, show, toast]);
 
   /** Opening another or starting a new one asks first while there are changes not saved. */
   const go = (next: Next) => {
     setPickerOpen(false);
-    if (dirtyOf(cur)) { setAsk({ kind: 'leave', then: next, err: '' }); return; }
+    if (dirtyOf(cur)) { openAsk({ kind: 'leave', then: next, err: '' }); return; }
     void perform(next);
   };
 
@@ -164,11 +188,14 @@ export function LoanSimulatorPage() {
     if (!c.form || c.id === null || c.revision === null || busy) return false;
     const body = bodyToSave(c.form, say);
     if (!body) return false;
+    const g = generation.current;
     setBusy(true);
     try {
       const v = await api.forBudget(budgetId).replaceLoanScenario(c.id, { name: c.name, inputs: body, revision: c.revision });
+      if (g !== generation.current) return false;
       const form = JSON.stringify(c.form);
-      setCur((now) => (now && now.id === v.id ? { ...now, revision: v.revision, name: v.name, saved: { name: v.name, form, body } } : now));
+      // What was typed while the save was on its way stays on screen, as a change not saved.
+      setCur((now) => (g === generation.current && now && now.id === v.id ? { ...now, revision: v.revision, name: v.name, saved: { name: v.name, form, body } } : now));
       toast(`${v.name} saved.`);
       void refreshList();
       return true;
@@ -184,10 +211,11 @@ export function LoanSimulatorPage() {
     const a = ask, c = cur;
     if (!a || !c) return;
     if (!yes) {
-      setAsk(null);
+      putAway();
       return;
     }
     if (busy) return;
+    const g = generation.current;
     const fail = (err: string) => setAsk((now) => (now ? { ...now, err } : now));
     if (a.kind === 'delete') {
       if (c.id === null) return;
@@ -200,10 +228,18 @@ export function LoanSimulatorPage() {
       } finally {
         setBusy(false);
       }
+      // The question is answered: it goes now, before the next scenario opens.
+      setAsk(null);
       toast(`${c.name} deleted.`);
       await refreshList();
       const left = qc.getQueryData<{ id: string }[]>(keys.loanScenarios(budgetId)) ?? [];
-      void perform(left[0] ? { kind: 'open', id: left[0].id } : { kind: 'own' });
+      if (g !== generation.current) return;
+      if (!(await perform(left[0] ? { kind: 'open', id: left[0].id } : { kind: 'own' })) && g === generation.current) {
+        // Nothing to show in its place: the picker, never the deleted scenario.
+        generation.current++;
+        setCur(null);
+        setPickerOpen(true);
+      }
       return;
     }
     if (a.kind === 'leave') {
@@ -223,7 +259,8 @@ export function LoanSimulatorPage() {
       setBusy(true);
       try {
         const v = await api.forBudget(budgetId).replaceLoanScenario(c.id, { name, inputs: c.saved.body, revision: c.revision ?? 0 });
-        setCur((now) => (now && now.id === v.id && now.saved ? { ...now, name: v.name, revision: v.revision, saved: { ...now.saved, name: v.name } } : now));
+        if (g !== generation.current) return;
+        setCur((now) => (g === generation.current && now && now.id === v.id && now.saved ? { ...now, name: v.name, revision: v.revision, saved: { ...now.saved, name: v.name } } : now));
         setAsk(null);
         toast('Renamed.');
         void refreshList();
@@ -242,8 +279,11 @@ export function LoanSimulatorPage() {
     setBusy(true);
     try {
       const v = await api.forBudget(budgetId).createLoanScenario({ name, accountId: c.accountId, inputs: body });
+      if (g !== generation.current) return;
       const form = JSON.stringify(c.form);
-      setCur({ ...c, id: v.id, name: v.name, accountId: v.accountId, revision: v.revision, saved: { name: v.name, form, body } });
+      // Saved as what was sent; anything typed while it was on its way stays on screen, as a change not saved.
+      setCur((now) => (g === generation.current && now
+        ? { ...now, id: v.id, name: v.name, accountId: v.accountId, revision: v.revision, saved: { name: v.name, form, body } } : now));
       setAsk(null);
       toast(`${v.name} saved.`);
       void refreshList();
@@ -259,19 +299,35 @@ export function LoanSimulatorPage() {
   async function refresh() {
     if (!cur?.form || !cur.accountId) return;
     const name = loanName(cur.accountId) ?? cur.name;
+    const g = generation.current;
     try {
       const start = await api.forBudget(budgetId).startLoanSimulation(cur.accountId);
-      const { form, changed } = refreshed(cur.form, start);
-      setCur((now) => (now && now.form ? { ...now, form } : now));
-      toast(refreshWords(changed, name));
+      if (g !== generation.current) return;
+      // The toast reads the form as it now stands; the update merges into the form as it stands when it applies.
+      const now = curRef.current?.form;
+      if (!now) return;
+      setCur((c) => (g === generation.current && c?.form ? { ...c, form: refreshed(c.form, start).form } : c));
+      toast(refreshWords(refreshed(now, start).changed, name));
     } catch (e) {
-      toast(errorText(e));
+      if (g === generation.current) toast(errorText(e));
     }
   }
 
   function addRedraw(date: string, cents: number) {
     setForm((f) => ({ ...f, wdAmt: '', redraws: [...f.redraws, { date, amount: moneyEntry(cents) }].sort((x, y) => x.date.localeCompare(y.date)) }));
     toast(`A redraw of ${formatMoney(cents)} on ${dateText(date)} is in Redraws.`);
+  }
+
+  /** Opens a question in the bar, remembering the control that asked. */
+  const openAsk = (a: Ask) => {
+    askOpener.current = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
+    setAsk(a);
+  };
+  /** Puts the bar's question away unanswered: the focus goes back to what asked, or to the picker when that has gone. */
+  function putAway() {
+    setAsk(null);
+    const back = askOpener.current;
+    setTimeout(() => (back?.isConnected && !(back as HTMLButtonElement).disabled ? back : pickerRef.current)?.focus());
   }
 
   const onAskKey = (e: KeyboardEvent) => {
@@ -323,14 +379,14 @@ export function LoanSimulatorPage() {
               <button type="button" className="btn" disabled={!cur.form || (!isNew && !dirty)}
                 onClick={() => {
                   setHeadError('');
-                  if (isNew) setAsk({ kind: 'saveas', name: cur.name, err: '' });
+                  if (isNew) openAsk({ kind: 'saveas', name: cur.name, err: '' });
                   else void saveOver(cur, setHeadError);
                 }}>Save</button>
               <button type="button" className="btn ghost" disabled={!cur.form}
-                onClick={() => setAsk({ kind: 'saveas', name: isNew ? cur.name : `${cur.name} copy`, err: '' })}>Save as</button>
-              <button type="button" className="btn ghost" disabled={!isNew && !cur.saved?.body} onClick={() => setAsk({ kind: 'rename', name: cur.name, err: '' })}>Rename</button>
+                onClick={() => openAsk({ kind: 'saveas', name: isNew ? cur.name : `${cur.name} copy`, err: '' })}>Save as</button>
+              <button type="button" className="btn ghost" disabled={!isNew && !cur.saved?.body} onClick={() => openAsk({ kind: 'rename', name: cur.name, err: '' })}>Rename</button>
               <button type="button" className="btn ghost" disabled={isNew} title={isNew ? 'This scenario is not saved yet' : undefined}
-                onClick={() => setAsk({ kind: 'delete', err: '' })}>Delete</button>
+                onClick={() => openAsk({ kind: 'delete', err: '' })}>Delete</button>
             </span>
           </>}
         </div>
@@ -339,7 +395,7 @@ export function LoanSimulatorPage() {
 
       {ask && cur && <AskBar ask={ask} name={cur.name} inputRef={askRef} yesRef={askYesRef} onKey={onAskKey} onAnswer={(yes) => void answerAsk(yes)}
         onAnswerLeave={(choice) => {
-          if (choice === 'cancel') setAsk(null);
+          if (choice === 'cancel') putAway();
           else if (choice === 'discard' && ask.kind === 'leave') void perform(ask.then);
           else void answerAsk(true);
         }} />}
@@ -353,7 +409,7 @@ export function LoanSimulatorPage() {
           <section className={'results' + (answer && (!fresh || words) ? ' stale' : '')} aria-label="Results" aria-live="off">
             {words && <div className="failbox" role="alert">{words}</div>}
             {fresh && answer.result.ignored.length > 0 && <p className="note">{ignoredText(answer.result.ignored)}</p>}
-            {answer ? <SimResults shown={answer} form={cur.form} set={set} onAddRedraw={addRedraw} />
+            {answer ? <SimResults shown={answer} current={fresh && !words} form={cur.form} set={set} onAddRedraw={addRedraw} />
               : !words && <p className="pane startnote">Fill in the loan to see where it goes.</p>}
           </section>
         </div>

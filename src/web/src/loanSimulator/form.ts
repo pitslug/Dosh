@@ -1,6 +1,6 @@
 // The loan simulator's boxes (docs/SPEC.md 4.27, "The inputs") and the one body they are sent as, for a run and for a
 // save. The boxes hold text as typed; money is read only with `parseAmountEntry`, rates and percentages only with
-// `parseRateBasisPoints` (its signed form for a growth that may be negative). Nothing here judges a figure: an empty box is
+// `parseRateBasisPoints` (its signed form for every growth, so a minus gets the server's range words rather than ours). Nothing here judges a figure: an empty box is
 // sent as null and the server says what it needs. The only words of its own are for text no parser can read.
 import type { SimFrequency, SimulationInputs, SimulationStart } from '../api/types';
 import { parseAmountEntry, parseRateBasisPoints, parseSignedRateBasisPoints } from '../money';
@@ -131,10 +131,10 @@ export function bodyOf(f: SimForm): { body: SimulationInputs } | { unreadable: s
         rateChanges: f.rates.filter((e) => e.date || e.rate.trim())
           .map((e) => ({ date: e.date || null, rateBasisPoints: all.rate(e.rate, 'rate change'), fromLoan: e.fromLoan })),
         advanced: f.advanced,
-        repaymentGrowthBp: adv.rate(f.repGrowth, 'repayment growth'),
-        offsetGrowthBp: adv.rate(f.offGrowth, 'offset money growth'),
+        repaymentGrowthBp: adv.signed(f.repGrowth, 'repayment growth'),
+        offsetGrowthBp: adv.signed(f.offGrowth, 'offset money growth'),
         bonus: f.bonus.trim() ? {
-          cents: bonusCounts.money(f.bonus, 'bonus'), firstDate: f.bonusDate || null, growthBp: bonusCounts.rate(f.bonusGrowth, 'bonus growth'), to: f.bonusTo,
+          cents: bonusCounts.money(f.bonus, 'bonus'), firstDate: f.bonusDate || null, growthBp: bonusCounts.signed(f.bonusGrowth, 'bonus growth'), to: f.bonusTo,
         } : null,
         redraws: dated(f.redraws, 'redraw', adv),
         property: f.propValue.trim() ? { valueCents: adv.money(f.propValue, 'property value'), growthBp: adv.signed(f.propGrowth, 'property growth') } : null,

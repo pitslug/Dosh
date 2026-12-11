@@ -39,6 +39,11 @@ describe('the inputs as a body', () => {
     expect(b.recycling?.growthBp).toBe(-100);
   });
 
+  it('reads repayment, offset money and bonus growth with a leading minus, so the server says the range', () => {
+    const b = body({ ...formOf(example), advanced: true, repGrowth: '-1', offGrowth: '-0.5', bonusGrowth: '-2' });
+    expect([b.repaymentGrowthBp, b.offsetGrowthBp, b.bonus?.growthBp]).toEqual([-100, -50, -200]);
+  });
+
   it('names a box it cannot read, and sends nothing', () => {
     expect(bodyOf({ ...formOf(example), balance: 'lots' })).toEqual({ unreadable: 'The balance owing could not be read.' });
     expect(bodyOf({ ...formOf(example), rate: 'six' })).toEqual({ unreadable: 'The interest rate could not be read.' });

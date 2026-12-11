@@ -88,6 +88,36 @@ const results = () => screen.getByRole('region', { name: 'Results' });
 const paidOffTile = () => within(results()).queryByText('Paid off', { selector: '.lbl' })?.parentElement?.querySelector('b')?.textContent ?? null;
 const toast = () => document.getElementById('toast')?.textContent;
 
+/**
+ * Holds every call of the named budget endpoints until the test releases it (in the order it chooses); everything else
+ * answers at once. `on` switches the holding on and off.
+ */
+function holdCalls(api: Api, names: (keyof BudgetApi)[]) {
+  const held: { name: string; args: unknown[]; release: () => Promise<void>; fail: (e: unknown) => void }[] = [];
+  const state = { on: true, held };
+  const forBudget = api.forBudget.bind(api);
+  server.api = {
+    ...api,
+    forBudget: (id: string): BudgetApi => {
+      const b = forBudget(id) as unknown as Record<string | symbol, unknown>;
+      return new Proxy(b, {
+        get: (t, k) => {
+          const real = t[k];
+          if (!state.on || typeof real !== 'function' || !names.includes(k as keyof BudgetApi)) return real;
+          return (...args: unknown[]) => new Promise((resolve, reject) => {
+            held.push({
+              name: String(k), args,
+              release: async () => { await act(async () => { await (real as (...a: unknown[]) => Promise<unknown>)(...args).then(resolve, reject); }); },
+              fail: reject,
+            });
+          });
+        },
+      }) as unknown as BudgetApi;
+    },
+  };
+  return state;
+}
+
 describe('where the simulator is', () => {
   it('is in the top bar after Accounts, marked current on its own page only', async () => {
     open(PAGE);
@@ -313,6 +343,144 @@ describe('scenarios', () => {
     await choose(/^Old one/);
     expect(await screen.findByText('This scenario could not be read. Start again from a loan or from your own figures.')).toBeTruthy();
     expect(screen.queryByRole('region', { name: 'Inputs' })).toBeNull();
+  });
+});
+
+describe('answers that land after the screen has moved on', () => {
+  it('a Refresh answered after another scenario was opened leaves that scenario untouched', async () => {
+    const api = fixtures();
+    const hold = holdCalls(api, ['startLoanSimulation']);
+    hold.on = false;
+    open(PAGE);
+    await choose(/^Home loan/);
+    await waitFor(() => expect(picker().textContent).toContain('Home loan'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save as' }));
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'From the loan' } });
+    fireEvent.keyDown(screen.getByLabelText('Name'), { key: 'Enter' });
+    await waitFor(() => expect(toast()).toBe('From the loan saved.'));
+    type('Balance owing', '1.00');
+    hold.on = true;
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh from Home loan' }));
+    await waitFor(() => expect(hold.held).toHaveLength(1));
+    await choose(/^Mortgage/);
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Don’t save' }));
+    await waitFor(() => expect(picker().textContent).toContain('Mortgage'));
+    await hold.held[0]?.release();
+    expect(box('Balance owing').value).toBe('650,000.00');
+    expect(screen.queryByText('Not saved')).toBeNull();
+  });
+
+  it('typing while Save as is on its way keeps the typing, as a change not saved', async () => {
+    const hold = holdCalls(fixtures(), ['createLoanScenario']);
+    await openMortgage();
+    fireEvent.click(screen.getByRole('button', { name: 'Save as' }));
+    fireEvent.keyDown(screen.getByLabelText('Name'), { key: 'Enter' });
+    await waitFor(() => expect(hold.held).toHaveLength(1));
+    type('What you pay, per fortnight', '2,950.00');
+    await hold.held[0]?.release();
+    await waitFor(() => expect(toast()).toBe('Mortgage copy saved.'));
+    expect(picker().textContent).toContain('Mortgage copy');
+    expect(box('What you pay, per fortnight').value).toBe('2,950.00');
+    expect(screen.getByText('Not saved')).toBeTruthy();
+  });
+
+  it('of two scenarios opened one after the other, the last one chosen is the one shown', async () => {
+    const hold = holdCalls(fixtures({ loanScenarios: [{ budgetId: B, scenarios: [
+      { name: 'First', accountId: null, inputs: exampleInputs() }, { name: 'Second', accountId: null, inputs: { ...exampleInputs(), balanceCents: 30_000_000 } }] }] }),
+    ['getLoanScenario']);
+    open(PAGE);
+    await choose(/^First/);
+    await choose(/^Second/);
+    await waitFor(() => expect(hold.held).toHaveLength(2));
+    await hold.held[1]?.release();
+    await hold.held[0]?.release();
+    expect(picker().textContent).toContain('Second');
+    expect(box('Balance owing').value).toBe('300,000.00');
+  });
+
+  it('opening the scenario already open, or the same loan again, still shows its results', async () => {
+    const hold = holdCalls(fixtures(), ['getLoanScenario', 'startLoanSimulation']);
+    open(PAGE);
+    await choose(/^Mortgage/);
+    await waitFor(() => expect(hold.held).toHaveLength(1));
+    await hold.held[0]?.release();
+    await waitFor(() => expect(paidOffTile()).toBe('Jul 2042'));
+    await choose(/^Mortgage/);
+    await waitFor(() => expect(hold.held).toHaveLength(2));
+    await hold.held[1]?.release();
+    await new Promise((r) => setTimeout(r, 400));
+    expect(paidOffTile()).toBe('Jul 2042');
+    await choose(/^Home loan/);
+    await waitFor(() => expect(hold.held).toHaveLength(3));
+    await hold.held[2]?.release();
+    await waitFor(() => expect(picker().textContent).toContain('Home loan'));
+    await waitFor(() => expect(paidOffTile()).toBe('Jul 2042'));
+    await choose(/^Home loan/);
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Don’t save' }));
+    await waitFor(() => expect(hold.held).toHaveLength(4));
+    await hold.held[3]?.release();
+    await new Promise((r) => setTimeout(r, 400));
+    expect(paidOffTile()).toBe('Jul 2042');
+  });
+});
+
+describe('the bar and the finder', () => {
+  it('Cancel, Keep and Escape put the focus back on the control that asked', async () => {
+    await openMortgage();
+    const rename = screen.getByRole('button', { name: 'Rename' });
+    rename.focus();
+    fireEvent.click(rename);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(document.activeElement).toBe(rename));
+    const del = screen.getByRole('button', { name: 'Delete' });
+    del.focus();
+    fireEvent.click(del);
+    fireEvent.click(screen.getByRole('button', { name: 'Keep' }));
+    await waitFor(() => expect(document.activeElement).toBe(del));
+    const saveAs = screen.getByRole('button', { name: 'Save as' });
+    saveAs.focus();
+    fireEvent.click(saveAs);
+    fireEvent.keyDown(screen.getByLabelText('Name'), { key: 'Escape' });
+    await waitFor(() => expect(document.activeElement).toBe(saveAs));
+  });
+
+  it('a delete whose next scenario cannot be opened closes its question and shows the picker', async () => {
+    const api = fixtures({ loanScenarios: [{ budgetId: B, scenarios: [
+      { name: 'Mortgage', accountId: null, inputs: exampleInputs() }, { name: 'Other', accountId: null, inputs: exampleInputs() }] }] });
+    open(PAGE);
+    server.api = api;
+    await choose(/^Mortgage/);
+    await waitFor(() => expect(picker().textContent).toContain('Mortgage'));
+    const forBudget = api.forBudget.bind(api);
+    server.api = { ...api, forBudget: (id) => ({ ...forBudget(id), getLoanScenario: () => Promise.reject(new ApiError(404, 'There is no scenario with id x.')) }) };
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Yes, delete' }));
+    await waitFor(() => expect(picker().getAttribute('aria-expanded')).toBe('true'));
+    expect(screen.queryByText('Delete the scenario Mortgage?')).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Inputs' })).toBeNull();
+    expect(picker().textContent).not.toContain('Mortgage');
+  });
+
+  it('Add as a redraw is off when the amount is available at the start, and while the results are not for what is on screen', async () => {
+    const sent = watchRuns(fixtures(), true);
+    const advanced = (await import('../api/fixtures/loanSimulation.advanced.json')).default as unknown as SimulationResult;
+    try {
+      await openMortgage();
+      fireEvent.click(screen.getByRole('button', { name: 'Advanced' }));
+      await waitFor(() => expect(sent.at(-1)?.body.advanced).toBe(true));
+      await act(async () => { sent.at(-1)?.resolve(advanced); });
+      const add = await screen.findByRole('button', { name: 'Add as a redraw on that date' });
+      expect((add as HTMLButtonElement).disabled).toBe(true);
+      expect(screen.getByText('Available now. Add it as a redraw on the date you want.')).toBeTruthy();
+      type('Balance owing', '640,000.00');
+      await waitFor(() => expect(sent.at(-1)?.body.balanceCents).toBe(64_000_000));
+      await act(async () => { sent.at(-1)?.resolve({ ...advanced, headroom: { ...must(advanced.headroom ?? undefined), fitsOn: '2028-01-13' } }); });
+      await waitFor(() => expect((screen.getByRole('button', { name: 'Add as a redraw on that date' }) as HTMLButtonElement).disabled).toBe(false));
+      type('Balance owing', '630,000.00');
+      expect((screen.getByRole('button', { name: 'Add as a redraw on that date' }) as HTMLButtonElement).disabled).toBe(true);
+    } finally {
+      for (const s of sent) s.resolve(simple);
+    }
   });
 });
 

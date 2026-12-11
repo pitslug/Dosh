@@ -180,5 +180,5 @@ export function parseSignedRateBasisPoints(text: string): number | null {
   const m = /^\s*[-\u2212]/.exec(text);
   if (!m) return parseRateBasisPoints(text);
   const bp = parseRateBasisPoints(text.slice(m[0].length));
-  return bp === null ? null : -bp;
+  return bp === null ? null : bp === 0 ? 0 : -bp;
 }

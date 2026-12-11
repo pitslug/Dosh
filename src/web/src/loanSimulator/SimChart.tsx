@@ -35,10 +35,13 @@ function useWidth() {
 
 /**
  * An inline SVG line chart in the mock-up's style: thin lines, a recessive grid, a dashed hover line with a tip. Dates
- * and figures are positioned only; the tip's rows are the server's figures at the point under the pointer.
+ * and figures are positioned only; the tip shows the server's figures at the point under the pointer, titled with that
+ * point's own date (never the date under the pointer, which may be in another month).
  */
-export function SimChart<P extends { date: IsoDate }>({ label, height, lines, rows }: {
-  label: string; height: number; lines: ChartLine<P>[]; rows: (iso: IsoDate) => [string, string][];
+export function SimChart<P extends { date: IsoDate }>({ label, height, lines, tip }: {
+  label: string; height: number; lines: ChartLine<P>[];
+  /** The figures at the point under the pointer, and that point's own date, which titles the tip. */
+  tip: (iso: IsoDate) => { date: IsoDate; rows: [string, string][] } | null;
 }) {
   const { ref, width: W } = useWidth();
   const [hover, setHover] = useState<{ px: number; iso: IsoDate; left: number; top: number; flip: boolean } | null>(null);
@@ -69,6 +72,7 @@ export function SimChart<P extends { date: IsoDate }>({ label, height, lines, ro
     const day = Date.UTC(y, 0, 1) / DAY_MS;
     if (day >= x0 && day <= x1) ticks.push({ year: y, x: sx(day) });
   }
+  const shown = hover ? tip(hover.iso) : null;
   const path = (l: ChartLine<P>) => l.points.map((p, i) => `${i ? 'L' : 'M'}${sx(dayOf(p.date)).toFixed(1)} ${sy(l.value(p)).toFixed(1)}`).join(' ');
 
   return (
@@ -109,7 +113,7 @@ export function SimChart<P extends { date: IsoDate }>({ label, height, lines, ro
         {hover && <line className="xh" x1={hover.px} x2={hover.px} y1={m.t} y2={H - m.b} stroke="var(--muted)" strokeDasharray="2 3" />}
         <rect className="hit" x={m.l} y={m.t} width={pw} height={ph} fill="transparent" onMouseLeave={() => setHover(null)}
           onMouseMove={(e) => {
-            const svg = e.currentTarget.ownerSVGElement, r = svg?.getBoundingClientRect();
+            const svg = e.currentTarget.closest('svg'), r = svg?.getBoundingClientRect();
             if (!r || !r.width) return;
             const px = ((e.clientX - r.left) / r.width) * W;
             const day = Math.round(x0 + ((px - m.l) / pw) * (x1 - x0));
@@ -117,10 +121,10 @@ export function SimChart<P extends { date: IsoDate }>({ label, height, lines, ro
             setHover({ px, iso: isoOf(day), left, top: Math.max(0, e.clientY - r.top - 20), flip: left > r.width * 0.6 });
           }} />
       </svg>
-      {hover && (
+      {hover && shown && (
         <div className="simtip on" style={hover.flip ? { right: `calc(100% - ${hover.left - 12}px)`, top: hover.top } : { left: hover.left + 12, top: hover.top }}>
-          <div className="t">{monthText(hover.iso)}</div>
-          {rows(hover.iso).map(([k, v]) => <div key={k}><span className="k">{k}</span><span>{v}</span></div>)}
+          <div className="t">{monthText(shown.date)}</div>
+          {shown.rows.map(([k, v]) => <div key={k}><span className="k">{k}</span><span>{v}</span></div>)}
         </div>
       )}
     </div>
