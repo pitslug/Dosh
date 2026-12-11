@@ -56,7 +56,18 @@ public sealed class FedLookups(Guid accountId, HashSet<string> stored, HashSet<s
     /// nothing (Unmatch adding its bank row back).
     /// </summary>
     public FedCandidates? Typed { get; init; }
+
+    /// <summary>What turns a row into a payment to a card or loan (docs/SPEC.md 4.24); null when no row may be one: not a pull, or no payee of its rows is set to be one.</summary>
+    public FedPayments? Payments { get; init; }
 }
+
+/// <summary>
+/// The open cards and loans the pull's payees are set to pay (docs/SPEC.md 4.24; tracked, by id), and the bank feed rows waiting for
+/// approval on them, any of which may be the same payment seen from the other side.
+/// </summary>
+public sealed record FedPayments(IReadOnlyDictionary<Guid, Account> Targets, IReadOnlyList<WaitingBankRow> Waiting);
+
+public sealed record WaitingBankRow(Guid AccountId, DateOnly Date, long AmountCents);
 
 /// <summary>
 /// The typed rows on the account stored before the pull that a bank row of it could match (docs/SPEC.md 4.19), tracked, with
@@ -220,9 +231,10 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
     /// (<see cref="PayeeCategory"/>; tracked, read before the line-item check, as a leaf hold needs) and which of those hold line items.
     /// With <paramref name="matchTyped"/>, also the typed rows the rows could be matched with (docs/SPEC.md 4.19,
     /// <see cref="FedCandidates"/>): those on the account in the window of any row's date with any row's amount, their split
-    /// lines and other legs, and the accounts they name. Ten queries at most, however many rows, rules or candidates.
+    /// lines and other legs, and the accounts they name. With <paramref name="payments"/> (a pull), also what makes a row a payment
+    /// (docs/SPEC.md 4.24, <see cref="FedPayments"/>). Twelve queries at most, however many rows, rules, candidates or payments.
     /// </summary>
-    internal async Task<FedLookups> LoadFedLookupsAsync(Guid accountId, IReadOnlyCollection<FeedRow> rows, CancellationToken ct, bool matchTyped = true)
+    internal async Task<FedLookups> LoadFedLookupsAsync(Guid accountId, IReadOnlyCollection<FeedRow> rows, CancellationToken ct, bool matchTyped = true, bool payments = false)
     {
         var names = rows.Select(r => r.PayeeName).ToList();
         var stored = await db.Set<Transaction>()
@@ -236,8 +248,10 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
         var (candidates, related) = matchTyped ? await CandidatesAsync(accountId, rows, ct) : ([], []);
         var named = found.Values.Concat(ruled.Values).DistinctBy(p => p.Id).ToList();
         var used = await PayeeDirectory.UsedCategoriesAsync(db, named, ct);
+        var pays = payments ? await PaymentsAsync(named, ct) : null;
         var lastIds = PayeeCategory.CategoryIds(named, used)
-            .Concat(candidates.Concat(related).Select(t => t.CategoryId).OfType<Guid>()).Distinct().ToList();
+            .Concat(candidates.Concat(related).Select(t => t.CategoryId).OfType<Guid>())
+            .Concat((pays?.Targets.Values ?? []).Select(a => a.PaymentCategoryId).OfType<Guid>()).Distinct().ToList();
         var withItems = new HashSet<Guid>();
         if (lastIds.Count > 0)
         {
@@ -260,13 +274,30 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
                 .Select(r => new BankMatching.BankSide(r.ImportId, r.Date, r.AmountCents)).ToList();
             // A leg whose reconciled other leg would move takes only a bank row on its own date.
             var locked = fitting.Where(t => BankMatching.DateLocked(LegOf(t, sharing).Leg)).ToHashSet();
-            typed = new FedCandidates(BankMatching.Pair(fitting, arriving, accountId, locked.Contains), lines, sharing);
+            // A leg whose other leg is a bank feed row may wait a week for its own (docs/SPEC.md 4.24).
+            var waitsLonger = fitting.Where(t => LegOf(t, sharing).Leg is { } leg && BankMatching.IsBankRow(leg)).ToHashSet();
+            typed = new FedCandidates(BankMatching.Pair(fitting, arriving, accountId, locked.Contains, waitsLonger.Contains), lines, sharing);
         }
         var payeeCategory = new PayeeCategory(used, id => db.Set<Category>().Local.FindEntry(id)?.Entity, withItems);
         return new FedLookups(accountId, stored.ToHashSet(StringComparer.Ordinal), deleted.ToHashSet(StringComparer.Ordinal), found, withItems, ruled)
         {
-            Typed = typed, PayeeCategory = payeeCategory,
+            Typed = typed, PayeeCategory = payeeCategory, Payments = pays,
         };
+    }
+
+    /// <summary>The payments <paramref name="named"/> are set to make (docs/SPEC.md 4.24), or null for none: two queries at most, none when no payee is set.</summary>
+    private async Task<FedPayments?> PaymentsAsync(IEnumerable<Payee> named, CancellationToken ct)
+    {
+        var ids = named.Select(p => p.PaymentAccountId).OfType<Guid>().Distinct().ToList();
+        if (ids.Count == 0) return null;
+        var targets = await db.Set<Account>()
+            .Where(a => ids.Contains(a.Id) && !a.IsClosed && (a.Group == AccountGroup.Credit || a.Group == AccountGroup.Loan)).ToDictionaryAsync(a => a.Id, ct);
+        if (targets.Count == 0) return null;
+        var waiting = await db.Set<Transaction>()
+            .Where(t => ids.Contains(t.AccountId) && t.SplitParentId == null && t.TransferAccountId == null && t.NeedsApproval
+                && t.ImportId != null && t.ImportId.StartsWith(FeedRows.ImportIdPrefix))
+            .Select(t => new WaitingBankRow(t.AccountId, t.Date, t.AmountCents)).ToListAsync(ct);
+        return new FedPayments(targets, waiting);
     }
 
     /// <summary>
@@ -278,7 +309,7 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
     private async Task<(List<Transaction> Candidates, List<Transaction> Related)> CandidatesAsync(Guid accountId, IReadOnlyCollection<FeedRow> rows, CancellationToken ct)
     {
         if (rows.Count == 0) return ([], []);
-        var from = rows.Min(r => r.Date).AddDays(-BankMatching.DaysBefore);
+        var from = rows.Min(r => r.Date).AddDays(-BankMatching.PaymentDays); // the widest window; Pair narrows it
         var to = rows.Max(r => r.Date).AddDays(BankMatching.DaysAfter);
         var amounts = rows.Select(r => r.AmountCents).Distinct().ToList();
         var candidates = await db.Set<Transaction>()
@@ -345,9 +376,47 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
             known.Stored.Add(row.ImportId);
             return IngestStatus.Matched;
         }
-        await CreateAsync(account, new IngestRow(row.ImportId, row.Date, row.AmountCents, row.PayeeName, row.Memo), createdAt, known);
+        if (known.Payments is null || !await AddPaymentAsync(account, row, createdAt, known, known.Payments))
+            await CreateAsync(account, new IngestRow(row.ImportId, row.Date, row.AmountCents, row.PayeeName, row.Memo), createdAt, known);
         known.Stored.Add(row.ImportId);
         return IngestStatus.Created;
+    }
+
+    /// <summary>
+    /// Adds the bank row as a payment to the card or loan its payee is set to pay (docs/SPEC.md 4.24): both legs of one transfer, as
+    /// "Payment: {account}" typed by hand would store it. False, adding nothing, when it is an ordinary row: not money out of a cash
+    /// account, its payee not set (a payee made here never is), a bank row that may be the same payment already waiting there, or a
+    /// shape the rules refuse. Changes the unit of work only; reads nothing from the database.
+    /// </summary>
+    private async Task<bool> AddPaymentAsync(Account account, FeedRow row, DateTimeOffset createdAt, FedLookups known, FedPayments payments)
+    {
+        if (account.Group != AccountGroup.Cash || row.AmountCents >= 0) return false;
+        var key = Payee.Normalise(row.PayeeName);
+        var payee = known.RuledPayees.GetValueOrDefault(key) ?? known.PayeesFound.GetValueOrDefault(key);
+        if (payee?.PaymentAccountId is not Guid targetId || !payments.Targets.TryGetValue(targetId, out var target)) return false;
+        if (payments.Waiting.Any(w => w.AccountId == targetId && w.AmountCents == -row.AmountCents
+            && Math.Abs(w.Date.DayNumber - row.Date.DayNumber) <= BankMatching.PaymentDays)) return false;
+
+        var categoryId = TransactionShape.LoanPaymentCategory(ShapeAccount.From(account), ShapeAccount.From(target));
+        var shape = new ShapeDraft(account.Id, targetId, row.AmountCents, categoryId, false, TransactionState.Uncleared, null) { OtherLeg = OtherLeg.StartsUncleared };
+        var facts = await ShapeFacts.LoadAsync(db, shape, known.CategoriesWithItems, holdLeaves: true);
+        if (TransactionShape.Check(shape, ShapeMode.HandNew, facts.Accounts, facts.Categories) is not null) return false;
+
+        var pairId = Guid.NewGuid();
+        db.Add(new Transaction
+        {
+            AccountId = account.Id, Date = row.Date, AmountCents = row.AmountCents, CategoryId = categoryId, Memo = row.Memo?.Trim() ?? "",
+            State = TransactionState.Uncleared, NeedsApproval = true, ImportId = row.ImportId, TransferAccountId = targetId, TransferPairId = pairId,
+            CreatedAt = createdAt,
+        });
+        db.Add(new Transaction
+        {
+            AccountId = targetId, Date = row.Date, AmountCents = -row.AmountCents, State = TransactionState.Uncleared, TransferAccountId = account.Id,
+            TransferPairId = pairId, CreatedAt = createdAt,
+        });
+        // Closed meanwhile, the save fails and the next pull brings the row in as an ordinary one.
+        db.Entry(target).Property(a => a.IsClosed).IsModified = true;
+        return true;
     }
 
     /// <summary>

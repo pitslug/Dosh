@@ -81,6 +81,7 @@ public class AllAccountsTests(TestHost host) : IClassFixture<TestHost>
             inRegister.Remove("allocationsStayed"); // likewise (a tick's answer)
             inRegister.Remove("allocationMoves"); // likewise (a category change's answer)
             inRegister.Remove("ruleMade"); // likewise (an edit of a waiting bank row's payee)
+            inRegister.Remove("paymentLearned"); // likewise
             var here = JsonNode.Parse(row.GetRawText())!.AsObject();
             Assert.False(here.ContainsKey("runningBalanceCents"));
             Assert.Equal((await api.Account(accountId)).Str("name"), here["accountName"]!.GetValue<string>());

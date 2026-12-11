@@ -151,6 +151,9 @@ public sealed class PayeeRuleEntry
     public PayeeRuleImage? After { get; set; }
 }
 
+/// <summary>The card or loan a payee is set to pay (<see cref="Payee.PaymentAccountId"/>), before and after a register write taught it.</summary>
+public sealed record PayeePaymentEntry(Guid PayeeId, Guid? Before, Guid? After);
+
 public sealed class ReconciliationEntry
 {
     public Guid Id { get; set; }
@@ -174,6 +177,9 @@ public sealed class StepRows
 
     /// <summary>The payee rules the write made or changed automatically (docs/SPEC.md 4.12); a step from before has none.</summary>
     public List<PayeeRuleEntry> PayeeRules { get; set; } = [];
+
+    /// <summary>The payment a payee was taught by the write (docs/SPEC.md 4.24); a step from before has none.</summary>
+    public List<PayeePaymentEntry> PayeePayments { get; set; } = [];
 
     /// <summary>The bank matches the write made or removed (docs/SPEC.md 4.19); a step from before has none.</summary>
     public List<BankMatchEntry> BankMatches { get; set; } = [];

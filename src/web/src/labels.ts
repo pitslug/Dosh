@@ -451,6 +451,9 @@ export const PAYEE_RULE_TEXT = {
   moved: (n: number) => (n === 1 ? '1 more waiting row moved.' : `${n} more waiting rows moved.`),
 };
 
+/** The payment an edit of a waiting bank row taught its payee (SPEC 4.24), worded only from the answer's `paymentLearned`. */
+export const PAYMENT_LEARNED = (payeeName: string, accountName: string) => `${payeeName} will come in as Payment: ${accountName} from now on.`;
+
 /**
  * "Move the allocations too?" (owner, 5 December 2026; SPEC 4.4): asked when a change of category reaches a row dated before this
  * month. The figures beside it are the server's preview (`movesWords`); nothing here adds up.

@@ -139,6 +139,9 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
     /// </summary>
     public RuleMadeView? RuleMade { get; private set; }
 
+    /// <summary>The payment the last edit taught its row's payee (docs/SPEC.md 4.24, "Learning it"), or null.</summary>
+    public PaymentLearnedView? PaymentLearned { get; private set; }
+
     /// <summary>
     /// The answer for No: the plan's left-out months, and no month moved. A month the Yes write would have refused is not named:
     /// No moves nothing anyway, and its words offer No.
@@ -301,6 +304,8 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         // A hand edit of a waiting bank feed row's payee may make a payee rule (SPEC 4.12, "Made automatically"): judged on the
         // row as stored, before the edit approves it.
         var waitingFeedPayee = patch.Has("payeeName") && row.NeedsApproval && IsBankFeedRow(row) ? row.PayeeId : null;
+        // Making a waiting bank row a payment may teach its payee (SPEC 4.24), judged on the row as stored likewise.
+        var payeeBeforePayment = row.NeedsApproval && IsBankFeedRow(row) && row.TransferAccountId is null ? row.PayeeId : null;
 
         // Save on a row waiting for approval approves it when the edited row may be cleared, exactly as the tick would; a
         // row that still may not stays waiting and is saved as an ordinary edit. Only this leg changes, as with the tick.
@@ -333,6 +338,8 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         if (locked is not null) ReconciledLock.RequireForEdit(locked, ReconciledFields.Of(row, await SplitLinesOfAsync(row.Id)), lockedPayee);
         if (waitingFeedPayee is Guid fromPayee && row.PayeeId is Guid toPayee && toPayee != fromPayee)
             RuleMade = await MakePayeeRuleAsync(row, fromPayee, toPayee);
+        if (payeeBeforePayment is Guid payingPayee && row.AmountCents < 0 && checkedDraft is { Account.Group: AccountGroup.Cash, TransferAccount: { Group: AccountGroup.Credit or AccountGroup.Loan } paid })
+            PaymentLearned = await LearnPaymentAsync(payingPayee, paid);
         return approveIfReady ? approvedNow : null;
     }
 
@@ -385,6 +392,18 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         var editedLines = db.Set<Transaction>().Local.Where(t => t.SplitParentId == row.Id && db.Entry(t).State != EntityState.Deleted);
         await PayeeCategory.GiveToMovedAsync(db, moved, lines.ToLookup(t => t.SplitParentId!.Value), (to.Id, PayeeCategory.UsesOf(row, editedLines)));
         return new RuleMadeView(rule.Kind, rule.Text, to.Name, moved.Count);
+    }
+
+    /// <summary>
+    /// Sets the provisional payee of a waiting bank row a person just made a payment to be that payment from now on, and confirms it
+    /// (docs/SPEC.md 4.24, "Learning it"), in the edit's own save and undo step. Null, changing nothing, for a confirmed payee.
+    /// </summary>
+    private async Task<PaymentLearnedView?> LearnPaymentAsync(Guid payeeId, Account paid)
+    {
+        if (await db.Set<Payee>().FindAsync(payeeId) is not { IsProvisional: true } payee) return null;
+        payee.PaymentAccountId = paid.Id;
+        ProvisionalPayees.Confirm(payee);
+        return new PaymentLearnedView(payee.Name, paid.Name);
     }
 
     public const string LoneLegMoveRefusal =
