@@ -283,6 +283,9 @@ export interface Account {
   trackingKind: TrackingKind | null;
   balanceCents: Cents;
   clearedBalanceCents: Cents;
+  /** Rows waiting for approval, 0 on a tracking account; cleared + to approve + not cleared = balance (SPEC 4.20). */
+  toApproveCents: Cents;
+  notClearedCents: Cents;
   isClosed: boolean;
   hasTransactions: boolean;
   /** Transactions waiting for approval or a category (SPEC 4.2). Always 0 on a tracking account. */

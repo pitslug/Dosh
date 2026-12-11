@@ -29,6 +29,7 @@ public sealed record ReconcileResult(bool Reconciled, long DifferenceCents, int 
 public sealed record LoanView(int? RateBasisPoints, long RepaymentCents, LoanFrequency Frequency, DateOnly? NextDue, Guid? OffsetAccountId);
 
 /// <summary>
+/// <c>ToApproveCents</c> and <c>NotClearedCents</c>: with the cleared balance they add up to the balance (docs/SPEC.md 4.20).
 /// <c>BankFeed</c>: the link view (docs/SPEC.md 4.18) for an admin, null for a member or an account with no feed.
 /// <c>BankFeedStopped</c>: the feed is stopped (its view's <c>stopped</c>), for everyone, for the side panel's dot.
 /// </summary>
@@ -40,6 +41,8 @@ public sealed record AccountView(
     TrackingKind? TrackingKind,
     long BalanceCents,
     long ClearedBalanceCents,
+    long ToApproveCents,
+    long NotClearedCents,
     bool IsClosed,
     bool HasTransactions,
     int AttentionCount,

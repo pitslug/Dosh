@@ -600,6 +600,15 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     /** A row the bank feed brought in (its import id is the feed's). */
     const isFedRow = (id: string) => [...imported].some(([k, v]) => v === id && k.startsWith('bank-feed:'));
     /**
+     * As TransactionWriter.SetState: clearing a row approves it; a person marking a bank feed row not cleared puts it back to
+     * waiting for approval (SPEC 4.20). A row already uncleared keeps its approval.
+     */
+    const setState = (t: SeedTransaction, state: TransactionState) => {
+      if (state !== 'uncleared') t.needsApproval = false;
+      else if (t.state !== 'uncleared' && isFedRow(t.id)) t.needsApproval = true;
+      t.state = state;
+    };
+    /**
      * As PayeeService.ApplyRulesToWaitingAsync: every row still waiting for approval whose payee is provisional moves to the payee
      * the rules give its payee's name, taking its category if it has no budget effect of its own; answers how many moved.
      */
@@ -732,8 +741,10 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const rows = topLevel(id);
       const balance = a.group === 'tracking' ? latestValuation(id) : rows.reduce((s, t) => s + t.amountCents, 0);
       const cleared = a.group === 'tracking' ? balance : rows.filter((t) => t.state !== 'uncleared').reduce((s, t) => s + t.amountCents, 0);
+      const toApprove = a.group === 'tracking' ? 0 : rows.filter((t) => t.needsApproval).reduce((s, t) => s + t.amountCents, 0);
       return {
         id: a.id, budgetId, name: a.name, group: a.group, trackingKind: a.trackingKind, balanceCents: balance, clearedBalanceCents: cleared,
+        toApproveCents: toApprove, notClearedCents: balance - cleared - toApprove,
         isClosed: a.isClosed, hasTransactions: rows.length > 0,
         // Like the server: rows waiting for approval or a category, none on a tracking account.
         attentionCount: rows.filter(countsForAttention).length,
@@ -2771,7 +2782,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           if (changed.length) throw new ApiError(409, changed.length === 1 && changed[0] === 'cleared state' && ('state' in body ? body.state === 'uncleared' : !(body as { cleared?: boolean }).cleared)
             ? RECONCILED_TEXT.unclear(t.payeeName) : reconciledSaveWords(t.payeeName, changed), null, 'reconciled_locked');
         }
-        if (unlocks) { t.state = 'cleared'; if (fields.length) unlockedForEdit = t; }
+        if (unlocks) { setState(t, 'cleared'); if (fields.length) unlockedForEdit = t; }
         if ('unlock' in body && !fields.length) {
           // Unlocked above; nothing else to do.
         } else if ('state' in body) {
@@ -2781,9 +2792,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           // gives it before the check, which then judges it; nothing else the check refuses can stop a loan payment.
           giveLoanPaymentCategory(t);
           refuseUncategorised(t, body.state, t.transferAccountId ? otherLeg(t) : undefined, storedShapeHasCategory(t));
-          t.state = body.state;
           if (body.state !== 'uncleared' && t.needsApproval) confirmPayee(t.payeeId);
-          if (body.state !== 'uncleared') t.needsApproval = false;
+          setState(t, body.state);
         } else {
           // What the row would be, worked out as the server's PATCH does (TransactionWriter.EditAsync), checked before
           // anything changes. A stored transfer's category or income may sit on either leg, as the server drafts it.
@@ -2840,8 +2850,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           const approves = t.needsApproval && state !== 'uncleared';
           // A payee rule may follow a change of payee on a waiting bank feed row, judged on the row as stored (SPEC 4.12).
           const waitingFeedPayee = 'payeeName' in body && t.needsApproval && isFedRow(t.id) ? t.payeeId : null;
-          t.state = state;
-          if (state !== 'uncleared') t.needsApproval = false;
+          setState(t, state);
           t.categoryId = categoryId;
           t.isIncome = isIncome;
           t.transferAccountId = keepsLone ? t.transferAccountId : to?.id ?? null;
@@ -2913,8 +2922,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
               giveLoanPaymentCategory(t);
               if (!storedShapeHasCategory(t) && !t.isStartingBalance && !t.isBalancing) { skippedNoCategory++; continue; }
               if (t.needsApproval) confirmPayee(t.payeeId);
-              t.state = 'cleared'; t.needsApproval = false; break;
-            case 'unclear': if (t.state === 'uncleared') continue; giveLoanPaymentCategory(t); t.state = 'uncleared'; break;
+              setState(t, 'cleared'); break;
+            case 'unclear': if (t.state === 'uncleared') continue; giveLoanPaymentCategory(t); setState(t, 'uncleared'); break;
             case 'setCategory':
               // As TransactionRules.SkipForBulkCategory, through the client's copy of it.
               { const skip = bulkCategorySkip({ ...t, loneLeg: isLone(t) });

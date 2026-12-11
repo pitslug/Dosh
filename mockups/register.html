@@ -42,7 +42,15 @@ function recPanel() {
     <div class="btnrow"><button class="btn" data-go="close">Done</button></div>`;
   return `<section class="pane ask" aria-live="polite">${h}</section>`;
 }
-const STATE_NAME = { u: 'Entered, not at the bank yet', c: 'Cleared by the bank', r: 'Reconciled' };
+const STATE_NAME = { u: 'Not cleared', a: 'To approve', c: 'Cleared', r: 'Reconciled' };
+/* A row's state as its symbol shows it: a row waiting for approval is 'a' (SPEC 4.20). */
+const stateOf = t => t.fresh ? 'a' : t.state;
+/* Clears a row (which approves it) or marks it not cleared, which puts a row the bank sent back to To approve. */
+function setState(t, state) {
+  if (state !== 'u') { if (t.fresh) t.bank = true; t.fresh = false; }
+  else if (t.bank && t.state !== 'u') t.fresh = true;
+  t.state = state;
+}
 /* What a row waiting for approval still needs: the description of its state control and its hover text, never in the Note column,
    which shows the row's own note only (owner, 1 December 2026). The bold row, the circle, the legend and the banner say the rest. */
 /* A loan payment's tick gives it the loan's payment category (tickGivesCategory, owner 4 December 2026), so it only asks for the tick. */
@@ -198,7 +206,7 @@ const linkButton = (t, i) => proposed(t) ? `<button type="button" class="matched
 function unmatch(t) {
   remember('unmatched ' + about(t));
   TXNS.push({ d: t.d, payee: t.match.bankPayee, cat: '', amt: t.amt, state: 'u', fresh: true });
-  Object.assign(t, { d: t.match.d, state: t.match.state, fresh: false }); delete t.match;
+  Object.assign(t, { d: t.match.d, state: t.match.state, fresh: false }); delete t.match; delete t.bank;
   toast('Unmatched. The bank transaction is back on its own.');
 }
 function merge(ts) {
@@ -356,6 +364,7 @@ function saveEntry() {
     focusAfter = '#unlock-yes'; return;
   }
   if (e.unlocked) t.state = 'c';
+  if (was && (was.fresh || was.bank)) t.bank = true;
   const moves = was && !split && was.d === t.d && was.amt === t.amt ? pastMoves([was], t.cat) : [];
   if (moves.length && !e.moveAnswer) { e.moveAsk = moves; focusAfter = '#emove-yes'; return; }
   const moved = moves.length > 0 && e.moveAnswer === 'yes';
@@ -571,12 +580,13 @@ function render() {
   const rs = rows(), real = TXNS;
   const balance = OPENING + real.reduce((s, t) => s + t.amt, 0);
   const cleared = OPENING + real.filter(t => t.state !== 'u').reduce((s, t) => s + t.amt, 0);
+  const toApprove = real.filter(t => t.fresh).reduce((s, t) => s + t.amt, 0);
   const visible = rs, allPicked = visible.length && visible.every(r => picked.has(r.t));
   const body = rs.map(({ t, i, bal }) => {
     if (entry && entry.at === i) return entryHtml(entry);
     const pick = `<input type="checkbox" data-pick="${i}" ${picked.has(t) ? 'checked' : ''} aria-label="Select ${esc(t.payee)}, ${fmt(t.amt)}">`;
     const hint = t.fresh ? approvalHint(t) : '';
-    const st = `<button class="st ${t.state}" data-st="${i}" title="${STATE_NAME[t.state]}${hint ? '. ' + hint : ''}" aria-label="${STATE_NAME[t.state]}. ${esc(t.payee)}"${hint ? ` aria-describedby="hint-${i}"` : ''}>${t.state === 'r' ? PADLOCK : '&#10003;'}</button>${hint ? `<span id="hint-${i}" hidden>${hint}</span>` : ''}`;
+    const st = `<button class="st ${stateOf(t)}" data-st="${i}" title="${STATE_NAME[stateOf(t)]}${hint ? '. ' + hint : ''}" aria-label="${STATE_NAME[stateOf(t)]}. ${esc(t.payee)}"${hint ? ` aria-describedby="hint-${i}"` : ''}>${t.state === 'r' ? PADLOCK : t.fresh ? '' : '&#10003;'}</button>${hint ? `<span id="hint-${i}" hidden>${hint}</span>` : ''}`;
     const memo = esc(t.memo || '');
     /* A loan payment takes only the loan's payment category: the pick offers that one answer (owner, 4 December 2026). */
     const picks = loanRow(t) ? `<option value="${esc(accountIn(t.payee).payCat)}">Use ${esc(accountIn(t.payee).payCat)}${accountIn(t.payee).hidden ? ' (hidden)' : ''}</option>`
@@ -598,9 +608,10 @@ function render() {
       <header class="acct-head">
         <div class="titlerow"><div><h1>Everyday</h1><small>Cash account. Last reconciled ${lastRec}</small></div>
           <button class="btn blue" data-go="ask">Reconcile</button></div>
-        <div class="sum" aria-label="Cleared plus not cleared equals balance">
+        <div class="sum" aria-label="Cleared${toApprove ? ' plus to approve' : ''} plus not cleared equals balance">
           <div class="fact"><span>Cleared</span><b>${fmt(cleared)}</b></div><i>+</i>
-          <div class="fact"><span>Not cleared</span><b>${fmt(balance - cleared)}</b></div><i>=</i>
+          ${toApprove ? `<div class="fact"><span>To approve</span><b>${fmt(toApprove)}</b></div><i>+</i>` : ''}
+          <div class="fact"><span>Not cleared</span><b>${fmt(balance - cleared - toApprove)}</b></div><i>=</i>
           <div class="fact"><span>Balance</span><b>${fmt(balance)}</b></div></div>
         ${feedBannerHtml('everyday')}${todoBanner()}
         <div class="toolrow"><button class="btn ic" data-go="add">${ICON.add}Add transaction</button>
@@ -613,7 +624,7 @@ function render() {
       ${recPanel()}<section class="pane reg">${selBar()}<div class="scroll"><table class="${view.showRun ? '' : 'no-run'} ${view.showNote ? '' : 'no-note'}" style="${colStyle()}">
         <thead><tr><th><input type="checkbox" data-pick="all" ${allPicked ? 'checked' : ''} aria-label="Select all"></th><th class="mk"></th><th>Date${grip('date')}</th><th>Payee${grip('payee')}</th><th>Category${grip('category')}</th><th class="hide-s">Note</th><th class="num">Out${grip('out')}</th><th class="num">In${grip('in')}</th><th class="num hide-s">Running total${grip('run')}</th><th></th></tr></thead>
         <tbody>${addRow}${body}</tbody></table></div>
-        <div class="keys"><span><span class="st u"></span>Entered, not at the bank yet</span><span><span class="st c">&#10003;</span>Cleared by the bank</span><span><span class="st r">${PADLOCK}</span>Reconciled</span><span>Bold rows came from the bank: tick or save one to approve it.</span></div>
+        <div class="keys"><span><span class="st u"></span>Not at the bank yet</span><span><span class="st a"></span>From the bank, for you to approve</span><span><span class="st c">&#10003;</span>Cleared</span><span><span class="st r">${PADLOCK}</span>Reconciled</span><span>Bold rows came from the bank: tick or save one to approve it.</span></div>
         <div class="keys tips">${tips(!!entry)}</div></section></div></main>`;
   $('.reg .scroll').scrollTop = entry && entry.at < 0 ? 0 : keep;
   /* A box that is not drawn (a payment's or transfer's Category, which is words) falls back to Payee when a row opens. */
@@ -628,12 +639,12 @@ function toggle(i) {
   if (t.state === 'r') {
     unlockAsk = { title: 'Unlock and mark not cleared?', yes: 'Unlock and mark not cleared',
       words: `${whoOf(t)} is reconciled. Marking it not cleared unlocks it, and the account will need reconciling again.`,
-      then: () => { remember(`marked ${about(t)} not cleared`); t.state = 'u'; toast('Unlocked and marked not cleared'); } };
+      then: () => { remember(`marked ${about(t)} not cleared`); setState(t, 'u'); toast('Unlocked and marked not cleared'); } };
     focusAfter = '#unlock-yes'; return render();
   }
   if (t.state === 'u' && !t.cat && !tickGives(t)) return toast('Choose a category first. It cannot be approved without one.');
   remember(`marked ${about(t)} ${t.state === 'u' ? 'cleared' : 'not cleared'}`);
-  giveOnTick(t); t.state = t.state === 'u' ? 'c' : 'u'; if (t.state === 'c') t.fresh = false;
+  giveOnTick(t); setState(t, t.state === 'u' ? 'c' : 'u');
   afterChange();
 }
 function approve(list) {
@@ -641,7 +652,7 @@ function approve(list) {
   /* A row needs a category before it can be approved. */
   const todo = fresh.filter(t => t.cat || tickGives(t)); if (!todo.length) return toast('Choose a category first. It cannot be approved without one.');
   remember(todo.length === 1 ? 'approved ' + about(todo[0]) : `approved ${todo.length} transactions`);
-  todo.forEach(t => { giveOnTick(t); t.fresh = false; t.state = 'c'; });
+  todo.forEach(t => { giveOnTick(t); setState(t, 'c'); });
   toast(todo.length === 1 ? 'Approved and cleared' : `Approved and cleared ${todo.length}`); afterChange();
 }
 function pick(i, shift) {
@@ -657,7 +668,7 @@ function bulk(what, list = [...picked]) {
   else if (what === 'clear' || what === 'unclear') {
     const nocat = what === 'clear' ? list.filter(t => t.state === 'u' && !t.cat).length : 0;
     const unlocked = list.filter(t => t.state !== 'r' && !(what === 'clear' && !t.cat)), skipped = list.length - unlocked.length - nocat;
-    remember(`marked ${unlocked.length} ${what === 'clear' ? 'cleared' : 'not cleared'}`); unlocked.forEach(t => { t.state = what === 'clear' ? 'c' : 'u'; if (what === 'clear') t.fresh = false; });
+    remember(`marked ${unlocked.length} ${what === 'clear' ? 'cleared' : 'not cleared'}`); unlocked.forEach(t => { setState(t, what === 'clear' ? 'c' : 'u'); });
     toast(`${unlocked.length} marked ${what === 'clear' ? 'cleared' : 'not cleared'}${skipped ? `, ${skipped} reconciled left alone` : ''}${nocat ? `, ${nocat} still need a category` : ''}`); afterChange();
   } else toast('Not built in the mock-up');
 }

@@ -28,7 +28,15 @@
    row open on its category), ?add (the add row, its Account list open), ?del (the delete question), ?menu (the row menu),
    ?fopen=category|account|payee|from (a filter's list or calendar open). */
 const PADLOCK = '<svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><rect x="2.5" y="5.5" width="7" height="5" rx="1" fill="currentColor"/><path d="M4 5.5V4a2 2 0 0 1 4 0v1.5" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>';
-const STATE_NAME = { u: 'Entered, not at the bank yet', c: 'Cleared by the bank', r: 'Reconciled' };
+const STATE_NAME = { u: 'Not cleared', a: 'To approve', c: 'Cleared', r: 'Reconciled' };
+/* A row's state as its symbol shows it: a row waiting for approval is 'a' (SPEC 4.20). */
+const stateOf = t => t.fresh ? 'a' : t.state;
+/* Clears a row (which approves it) or marks it not cleared, which puts a row the bank sent back to To approve. */
+function setState(t, state) {
+  if (state !== 'u') { if (t.fresh) t.bank = true; t.fresh = false; }
+  else if (t.bank && t.state !== 'u') t.fresh = true;
+  t.state = state;
+}
 /* A loan payment's tick gives it the loan's payment category (tickGivesCategory, owner 4 December 2026), so it only asks for the tick. */
 const approvalHint = t => t.cat || tickGives(t) ? 'From the bank. Tick to approve.' : 'From the bank. Choose a category, then tick to approve.';
 const numDate = d => d.split('-').reverse().join('/');
@@ -412,12 +420,12 @@ function saveEntry() {
   if (transfer) {
     /* A payment takes the account's payment category: a loan payment's on its cash leg, a card payment's shown on both. */
     const cat = shape === 'payment' ? (keeps ? keptCat : payCatOf(own, to)) : shape === 'transfer' ? 'Transfer' : catName;
-    const x = { ...base, id: was ? was.id : ++seq, acct: own.id, payee: legWords(own, to, total), cat: legCat(own, to, cat), amt: total, state: st, transfer: true };
+    const x = { ...base, id: was ? was.id : ++seq, acct: own.id, payee: legWords(own, to, total), cat: legCat(own, to, cat), amt: total, state: st, transfer: true, ...(was && (was.fresh || was.bank) ? { bank: true } : {}) };
     const y = { d: base.d, memo: '', id: oldPair ? oldPair.id : ++seq, acct: to.id, payee: legWords(to, own, -total), cat: legCat(to, own, cat), amt: -total, state: oldPair && oldPair.acct === to.id ? oldPair.state : 'u', transfer: true };
     x.pair = y.id; y.pair = x.id; ROWS.push(x, y); cur = x.id;
   } else {
     const known = findPayee(e, e.payee);
-    const t = { ...base, id: was ? was.id : ++seq, acct: own.id, payee: known ? known.name : e.payee.trim(), cat: split ? 'Split' : catName || '', amt: total, state: st };
+    const t = { ...base, id: was ? was.id : ++seq, acct: own.id, payee: known ? known.name : e.payee.trim(), cat: split ? 'Split' : catName || '', amt: total, state: st, ...(was && (was.fresh || was.bank) ? { bank: true } : {}) };
     /* A lone leg saved with Payee left empty keeps its stored transfer: its category is simply its own. */
     if (was && was.lone && !e.payee.trim()) Object.assign(t, { payee: was.payee, transfer: true, lone: true });
     if (split) t.splits = lines;
@@ -631,7 +639,7 @@ function approve(ts) {
   const fresh = ts.filter(t => t && t.fresh); if (!fresh.length) return toast('Nothing here needs approving');
   const ready = fresh.filter(t => !blocksTick(t)); if (!ready.length) return toast('Choose a category first. It cannot be approved without one.');
   remember(ready.length === 1 ? 'approved ' + about(ready[0]) : `approved ${ready.length} transactions`);
-  ready.forEach(t => { giveOnTick(t); t.fresh = false; t.state = 'c'; });
+  ready.forEach(t => { giveOnTick(t); setState(t, 'c'); });
   toast(ready.length === 1 ? 'Approved and cleared' : `Approved and cleared ${ready.length}`);
 }
 function toggle(id) {
@@ -639,12 +647,12 @@ function toggle(id) {
   if (t.state === 'r') {
     unlockAsk = { title: 'Unlock and mark not cleared?', yes: 'Unlock and mark not cleared',
       words: `${whoOf(t)} is reconciled. Marking it not cleared unlocks it, and the account will need reconciling again.`,
-      then: () => { remember(`marked ${about(t)} not cleared`); t.state = 'u'; toast('Unlocked and marked not cleared'); } };
+      then: () => { remember(`marked ${about(t)} not cleared`); setState(t, 'u'); toast('Unlocked and marked not cleared'); } };
     focusAfter = '#unlock-yes'; return;
   }
   if (t.state === 'u' && blocksTick(t)) return toast('Choose a category first. It cannot be approved without one.');
   remember(`marked ${about(t)} ${t.state === 'u' ? 'cleared' : 'not cleared'}`);
-  giveOnTick(t); t.state = t.state === 'u' ? 'c' : 'u'; if (t.state === 'c') t.fresh = false;
+  giveOnTick(t); setState(t, t.state === 'u' ? 'c' : 'u');
 }
 function bulk(what, ts = [...picked]) {
   if (what === 'none') picked.clear();
@@ -653,7 +661,7 @@ function bulk(what, ts = [...picked]) {
   else if (what === 'clear' || what === 'unclear') {
     const nocat = what === 'clear' ? ts.filter(t => t.state === 'u' && blocksTick(t)).length : 0;
     const open = ts.filter(t => t.state !== 'r' && !(what === 'clear' && blocksTick(t))), skipped = ts.length - open.length - nocat;
-    remember(`marked ${open.length} ${what === 'clear' ? 'cleared' : 'not cleared'}`); open.forEach(t => { giveOnTick(t); t.state = what === 'clear' ? 'c' : 'u'; if (what === 'clear') t.fresh = false; });
+    remember(`marked ${open.length} ${what === 'clear' ? 'cleared' : 'not cleared'}`); open.forEach(t => { giveOnTick(t); setState(t, what === 'clear' ? 'c' : 'u'); });
     toast(`${open.length} marked ${what === 'clear' ? 'cleared' : 'not cleared'}${skipped ? `, ${skipped} reconciled left alone` : ''}${nocat ? `, ${nocat} still need a category` : ''}`);
   }
 }
@@ -685,7 +693,7 @@ function rowHtml(t) {
   const a = ACCT(t.acct), i = t.id;
   const box = `<input type="checkbox" data-pick="${i}" ${picked.has(t) ? 'checked' : ''} aria-label="Select ${esc(t.payee)}, ${fmt(t.amt)}">`;
   const hint = t.fresh ? approvalHint(t) : '';
-  const st = `<button class="st ${t.state}" data-st="${i}" title="${STATE_NAME[t.state]}${hint ? '. ' + hint : ''}" aria-label="${STATE_NAME[t.state]}. ${esc(t.payee)}"${hint ? ` aria-describedby="hint-${i}"` : ''}>${t.state === 'r' ? PADLOCK : '&#10003;'}</button>${hint ? `<span id="hint-${i}" hidden>${hint}</span>` : ''}`;
+  const st = `<button class="st ${stateOf(t)}" data-st="${i}" title="${STATE_NAME[stateOf(t)]}${hint ? '. ' + hint : ''}" aria-label="${STATE_NAME[stateOf(t)]}. ${esc(t.payee)}"${hint ? ` aria-describedby="hint-${i}"` : ''}>${t.state === 'r' ? PADLOCK : t.fresh ? '' : '&#10003;'}</button>${hint ? `<span id="hint-${i}" hidden>${hint}</span>` : ''}`;
   /* A loan payment takes only the loan's payment category: the pick offers that one answer (owner, 4 December 2026). */
   const picks = needsCat(t) && isLoanPayment(t) ? `<option value="${esc(loanPayCat(t))}">Use ${esc(loanPayCat(t))}${HIDDEN_PAY.has(loanPayCat(t)) ? ' (hidden)' : ''}</option>`
     : CAT_NAMES.map(c => `<option value="${esc(c)}">${esc(fullCat(c))}</option>`).join('');
@@ -722,7 +730,7 @@ function render() {
       <section class="pane reg">${selBar()}<div class="scroll"><table class="allacc" style="${colStyle()}">
         <thead><tr><th><input type="checkbox" data-pick="all" ${allPicked ? 'checked' : ''} aria-label="${allPicked ? 'Clear the selection' : `Select all ${n} the filters show`}" title="${allPicked ? 'Clear the selection' : `Select all ${n}`}"></th><th class="mk"></th><th>Date${grip('date')}</th><th>Account${grip('account')}</th><th>Payee${grip('payee')}</th><th>Category${grip('category')}</th><th class="hide-s">Note</th><th class="num">Out${grip('out')}</th><th class="num">In${grip('in')}</th><th></th></tr></thead>
         <tbody>${addRow}${body}${more}${empty}</tbody></table></div>
-        <div class="keys"><span><span class="st u"></span>Entered, not at the bank yet</span><span><span class="st c">&#10003;</span>Cleared by the bank</span><span><span class="st r">${PADLOCK}</span>Reconciled: only its category can change here</span><span>Bold rows came from the bank: tick or save one to approve it.</span></div>
+        <div class="keys"><span><span class="st u"></span>Not at the bank yet</span><span><span class="st a"></span>From the bank, for you to approve</span><span><span class="st c">&#10003;</span>Cleared</span><span><span class="st r">${PADLOCK}</span>Reconciled</span><span>Bold rows came from the bank: tick or save one to approve it.</span></div>
         <div class="keys tips">${tips()}</div></section></div></main>`;
   $('.reg .scroll').scrollTop = entry && !entry.at ? 0 : keep;
   if (focusAfter) { const f = $(focusAfter) || (selectAfter ? $('#np') : null); focusAfter = null; if (f) { f.focus(); if (selectAfter && f.select) f.select(); } selectAfter = false; }

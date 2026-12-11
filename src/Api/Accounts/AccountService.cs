@@ -266,7 +266,7 @@ public sealed class AccountService(AppDbContext db, TimeProvider time, Budget.Bu
                 ? new LoanView(CurrentRate(rates[a.Id].ToList(), today), t.RepaymentCents, t.Frequency, NextDue(a, t), t.OffsetAccountId)
                 : null;
             return new AccountView(
-                a.Id, a.BudgetId, a.Name, a.Group, a.TrackingKind, total.BalanceCents, total.ClearedBalanceCents, a.IsClosed, total.HasTransactions,
+                a.Id, a.BudgetId, a.Name, a.Group, a.TrackingKind, total.BalanceCents, total.ClearedBalanceCents, total.ToApproveCents, total.NotClearedCents, a.IsClosed, total.HasTransactions,
                 attention.GetValueOrDefault(a.Id), a.PaymentCategoryId, lastReconciled.TryGetValue(a.Id, out var at) ? at : null, loan,
                 admin ? feeds.GetValueOrDefault(a.Id) : null, feeds.GetValueOrDefault(a.Id)?.Stopped ?? false);
         });

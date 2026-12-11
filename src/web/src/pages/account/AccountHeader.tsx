@@ -23,7 +23,7 @@ export function AccountHeader({ account, view, onView, query, onQuery, searchRef
   /** The to-do banner, right above the toolbar (owner, 11 December 2026). */
   todo: ReactNode;
 }) {
-  const cleared = account.clearedBalanceCents, balance = account.balanceCents;
+  const { clearedBalanceCents: cleared, toApproveCents: toApprove, notClearedCents: notCleared, balanceCents: balance } = account;
   return (
     <header className="acct-head">
       <div className="titlerow">
@@ -31,9 +31,11 @@ export function AccountHeader({ account, view, onView, query, onQuery, searchRef
         <div><h1 tabIndex={-1}>{account.name}</h1><small>{ACCOUNT_KIND_TEXT[account.group]}. {lastReconciledText(account.lastReconciledAt, today())}</small></div>
         <button type="button" className="btn blue" onClick={onReconcile}>{L.reconcile}</button>
       </div>
-      <div className="sum" role="group" aria-label="Cleared plus not cleared equals balance">
+      <div className="sum" role="group" aria-label={`Cleared${toApprove ? ' plus to approve' : ''} plus not cleared equals balance`}>
         <div className="fact"><span>{L.cleared}</span><b>{formatMoney(cleared)}</b></div><i aria-hidden="true">+</i>
-        <div className="fact"><span>{L.notCleared}</span><b>{formatMoney(balance - cleared)}</b></div><i aria-hidden="true">=</i>
+        {/* Left out while nothing waits (SPEC 4.20). */}
+        {toApprove !== 0 && <><div className="fact"><span>{L.toApprove}</span><b>{formatMoney(toApprove)}</b></div><i aria-hidden="true">+</i></>}
+        <div className="fact"><span>{L.notCleared}</span><b>{formatMoney(notCleared)}</b></div><i aria-hidden="true">=</i>
         <div className="fact"><span>{L.balance}</span><b>{formatMoney(balance)}</b></div>
       </div>
       <FeedBanner account={account} />

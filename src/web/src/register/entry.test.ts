@@ -11,7 +11,7 @@ const plainRowFiles = import.meta.glob<string>('./plainRowTakesNoCategory.cases.
 const plainRowCases: Record<string, boolean> = JSON.parse(Object.values(plainRowFiles)[0] ?? '').cases;
 
 const acct = (id: string, name: string, over: Partial<Account> = {}): Account => ({
-  id, budgetId: 'b1', name, group: 'cash', trackingKind: null, balanceCents: 0, clearedBalanceCents: 0, isClosed: false, hasTransactions: true,
+  id, budgetId: 'b1', name, group: 'cash', trackingKind: null, balanceCents: 0, clearedBalanceCents: 0, toApproveCents: 0, notClearedCents: 0, isClosed: false, hasTransactions: true,
   attentionCount: 0, paymentCategoryId: null, lastReconciledAt: null, loan: null, bankFeed: null, bankFeedStopped: false, ...over,
 });
 const options = entryOptions(
