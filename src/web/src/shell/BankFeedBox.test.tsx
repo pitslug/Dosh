@@ -23,7 +23,8 @@ vi.mock('../api', async (importOriginal) => {
     });
   };
   const api = new Proxy({}, { get: (_t, key: string) => (key === 'forBudget' ? forBudget : (server.api as unknown as Record<string, unknown>)[key]) }) as Api;
-  return { ...real, useFixtures: true, api };
+  // The page's day is the invented server's, whatever day the tests run on.
+  return { ...real, useFixtures: true, fixtureToday: '2026-12-10', api };
 });
 vi.mock('../bankFeed/leave', () => ({ leaveFor: (url: string) => { server.left.push(url); } }));
 
@@ -392,6 +393,8 @@ describe('the Bank feed box on a loan', () => {
     const closed = await pickFor('mortgage');
     expect(box().getByText(LOAN_NOTE)).toBeTruthy();
     expect(box().queryByText(/entered by hand/)).toBeNull();
+    // Its rows are already here, so the start date begins at today, not at the first of the month.
+    expect((box().getByLabelText('Start date') as HTMLInputElement).value).toBe(toIso(today()));
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(closed).toHaveBeenCalled());
     expect(sent).toEqual([{ name: 'Home loan' }]);
@@ -402,6 +405,7 @@ describe('the Bank feed box on a loan', () => {
     await pickFor('bills');
     expect(box().getByText(/Transactions entered by hand that the bank also sends will show twice\.$/)).toBeTruthy();
     expect(box().queryByText(/Choose a date after the last transaction/)).toBeNull();
+    expect((box().getByLabelText('Start date') as HTMLInputElement).value).toBe(`${toIso(today()).slice(0, 8)}01`);
   });
 
   it('says the starting balance comes from the bank on a loan with no rows', async () => {

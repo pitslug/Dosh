@@ -79,7 +79,8 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
   // Untouched (null), it is the account's own link when it has one.
   const [pickedFeed, setFeedPick] = useState<string | null>(null);
   const feedPick = pickedFeed ?? (account?.bankFeed ? FEED_OWN : FEED_NONE);
-  const [feedStart, setFeedStart] = useState(() => firstOfMonth(today()));
+  // A loan that has rows starts from today: an earlier start would bring in what its balance already counts (SPEC 4.22).
+  const [feedStart, setFeedStart] = useState(() => (account?.group === 'loan' && account.hasTransactions ? toIso(today()) : firstOfMonth(today())));
   // A linked account's own start date, which Save moves earlier when it was changed (docs/SPEC.md 4.18).
   const [ownStart, setOwnStart] = useState(() => account?.bankFeed?.startDate ?? '');
   const [feedError, setFeedError] = useState('');

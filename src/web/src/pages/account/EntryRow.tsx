@@ -320,7 +320,8 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
     const match = findOption(payeeOpts, value);
     if (auto && match && match.label === filledBy.current) return;
     // A saved payee fills in its top suggestion (SPEC 4.12).
-    const fill = !match || match.transfer ? '' : suggestedOptions(match.payee, offered)[0]?.label ?? '';
+    // A plain row on a loan takes no category (SPEC 4.22), so nothing is filled in there.
+    const fill = !match || match.transfer || plainRowTakesNoCategory(accountGroup) ? '' : suggestedOptions(match.payee, offered)[0]?.label ?? '';
     if (match && fill) {
       setCategory(fill);
       autoFilled.current = fill;

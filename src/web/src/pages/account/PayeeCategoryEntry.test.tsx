@@ -44,11 +44,11 @@ function holding(api: Api): Api {
   });
 }
 
-function open() {
+function open(account = 'everyday') {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={qc}>
-      <MemoryRouter initialEntries={[`/b/${FIXTURE_BUDGET_ID}/accounts/everyday`]}>
+      <MemoryRouter initialEntries={[`/b/${FIXTURE_BUDGET_ID}/accounts/${account}`]}>
         <App />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -100,6 +100,24 @@ describe('The edit row on a waiting bank row and the payee’s category', () => 
 
     await waitFor(() => expect(valueOf(category)).toBe('Living: Groceries'));
     expect(listOf(category).slice(0, 3)).toEqual(['# Suggested', 'Living: Groceries', 'Living: Household']);
+  });
+
+  it('fills nothing on a plain loan row, which takes no category, whatever the payee was used with', async () => {
+    serve([{ ...fed('2026-12-08', -1234), accountId: 'mortgage' }]);
+    open('mortgage');
+    await clickTwice(/^Select INVENTED MART 5434 NOWHERE, −\$12\.34/);
+    const payee = await screen.findByRole('combobox', { name: /^Payee, / });
+    const box = await screen.findByRole('combobox', { name: /^Category, / });
+    await waitFor(() => expect(listOf(box)).toContain('Living: Groceries'));
+    type(payee, GROCER);
+    // The search has answered with the payee's categories, still offered as suggestions.
+    await waitFor(() => expect(listOf(box)[0]).toBe('# Suggested'));
+    expect(valueOf(box)).toBe('');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(writes).toHaveLength(1));
+    await rowOf(/^Select Harvest Lane Grocer, −\$12\.34/);
+    const stored = (await plain.forBudget(FIXTURE_BUDGET_ID).getRegister('mortgage', {})).transactions.find((t) => t.amountCents === -1234);
+    expect(stored).toMatchObject({ payeeName: GROCER, categoryId: null, isIncome: false, state: 'cleared' });
   });
 
   it('shows the payee’s category on the other waiting rows the rule moved', async () => {
