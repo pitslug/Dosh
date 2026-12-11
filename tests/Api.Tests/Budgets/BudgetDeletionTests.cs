@@ -29,10 +29,16 @@ public class BudgetDeletionTests
     {
         var everyday = await api.CreateAccount("Everyday", openingCents: 300000);
         var saver = await api.CreateAccount("Saver", openingCents: 50000);
-        await api.CreateAccount("Mortgage", group: "loan", openingCents: -20000000, loan: new
+        var mortgage = await api.CreateAccount("Mortgage", group: "loan", openingCents: -20000000, loan: new
         {
             rateBasisPoints = 550, repaymentCents = 150000, frequency = "monthly", nextDue = "2026-12-01", offsetAccountId = saver,
         });
+        // A loan simulator scenario (4.27) started from the loan: budget data, removed before the account it names.
+        await api.Ok(api.Post("/api/loan-scenarios", new
+        {
+            name = "Mortgage", accountId = mortgage,
+            inputs = new { balanceCents = 20000000, rateBasisPoints = 550, frequency = "monthly", startDate = "2026-11-15", termMonths = 300 },
+        }));
         var house = await api.CreateAccount("House", group: "tracking", openingCents: 60000000, trackingKind: "property");
         await api.Ok(api.Post($"/api/accounts/{house}/valuations", new { date = "2026-11-10", amountCents = 61000000 }));
 
@@ -115,6 +121,7 @@ public class BudgetDeletionTests
             await Check<Budgeting.Api.BankFeed.BankLink>();
             await Check<Budgeting.Api.BankFeed.BankFeedStart>();
             await Check<Budgeting.Api.BankFeed.BankMatch>();
+            await Check<Budgeting.Api.LoanSimulator.LoanScenario>();
         });
         return any;
     }
