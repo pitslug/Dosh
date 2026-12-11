@@ -4,7 +4,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { ALL_ACCOUNTS_SEGMENT, dropUnscopedViewKeys, rememberBudget } from '../budgets/paths';
 import { BudgetScope } from '../budgets/scope';
 import { keys, refreshAfterWrite, useAccounts, useBudgets, useMe } from '../queries';
-import { errorWords, readFeedReturn, withoutFeedReturn } from '../bankFeed/logic';
+import { errorWords, readFeedReturn, takesBankFeed, withoutFeedReturn } from '../bankFeed/logic';
 import { useToast } from '../ui/Toast';
 import type { FeedReturn } from './BankFeedBox';
 import { PHONE_QUERY, useMediaQuery } from '../ui/useMediaQuery';
@@ -107,7 +107,7 @@ function useFeedReturn(budgetId: string, reopen: (target: DialogTarget, said: Fe
     if (!said || done) return;
     const t = said.target;
     const told = { connected: said.connected, error: said.error };
-    // Only a dialog that draws the Bank feed box (an admin's, on an open cash account or card) can say what came back;
+    // Only a dialog that draws the Bank feed box (an admin's, on an open account that takes a feed) can say what came back;
     // otherwise the words are said as a toast rather than lost.
     if (t && !me && !noMe) return;
     const admin = me?.isAdmin ?? false;
@@ -115,7 +115,7 @@ function useFeedReturn(budgetId: string, reopen: (target: DialogTarget, said: Fe
       // Reopened once the account is on screen, so the dialog starts from it; an account that is not there gets the words alone.
       if (!accounts) return;
       const a = accounts.find((x) => x.id === t.id);
-      if (a && admin && !a.isClosed && (a.group === 'cash' || a.group === 'credit')) { setDone(true); reopen({ mode: 'edit', id: t.id }, told); return; }
+      if (a && admin && !a.isClosed && takesBankFeed(a.group)) { setDone(true); reopen({ mode: 'edit', id: t.id }, told); return; }
     } else if (t?.mode === 'add' && admin) {
       setDone(true);
       reopen({ mode: 'add', budgetId, kind: t.kind }, told);

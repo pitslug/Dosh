@@ -1155,11 +1155,11 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     /**
      * As PayeeCategory.For (SPEC 4.12, "The payee's category"): the first of the payee's Suggested answers (its used categories,
      * in the order of its choice) that the account takes: a shown leaf usable there (a card takes a normal one
-     * only), or income on a cash account. Null for nothing.
+     * only), or income on a cash account; a plain row on a loan takes neither. Null for nothing.
      */
     const payeeCategoryOf = (p: FixturePayee | undefined, accountId: string, latest?: SeedTransaction): { categoryId: string | null; isIncome: boolean } | null => {
-      if (!p) return null;
       const group = accounts.find((a) => a.id === accountId)?.group;
+      if (!p || plainRowTakesNoCategory(group)) return null;
       const answers: (string | null)[] = usedCategories(p, latest).map((u) => u.categoryId);
       for (const id of answers) {
         if (id === null) { if (group === 'cash') return { categoryId: null, isIncome: true }; continue; }
@@ -2962,7 +2962,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       createAccount: (body) => requireSignIn(() => {
         // As AccountService: a card's or loan's name is its payment category's, held to one name, one category (owner,
         // 3 December 2026).
-        // As AccountService.CreateLinkedAsync: admins only, a cash account or a card, no opening figure; the bank is read
+        // As AccountService.CreateLinkedAsync: admins only, a cash account or a card (never a loan, 4.22), no opening figure; the bank is read
         // before anything is added.
         const linkNew = body.bankLink ? feeds.prepareNewAccount(body.group, body.openingCents ?? 0, body.bankLink) : null;
         if (paymentKindFor(body.group)) refuseUsedName(body.name);

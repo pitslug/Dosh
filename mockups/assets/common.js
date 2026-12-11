@@ -345,11 +345,12 @@ let acctForm = null;
 const KIND_OPTS = [['cash', 'Everyday, savings or offset', 'In the budget'], ['credit', 'Credit card', 'In the budget'], ['loan', 'Home loan or personal loan', 'In the budget'],
   ['Property', 'Property', 'Tracking only'], ['Super', 'Super', 'Tracking only'], ['Investment', 'Shares or investments', 'Tracking only'], ['Other', 'Other', 'Tracking only']];
 const kindOf = a => a.group === 'tracking' ? a.sub : a.group;
-/* The Bank feed box (SPEC 4.18): administrators only, cash accounts and cards only, open accounts only.
+/* The Bank feed box (SPEC 4.18, 4.22): administrators only, open accounts only: cash accounts, cards, and a loan that already
+   exists (a new loan is added first, then linked from its own dialog). Never a tracking account.
    f.feedPick: '' (None) or a bank account id. f.feedMock picks what the invented server answers (mock only):
    list (two bank accounts), empty (none yet), connected (back from openfeed, connected), declined (back from openfeed,
    refused), notsetup (Connect a bank… refused) or nobalance (the chosen account's balance not given). */
-const takesFeed = f => mockViewer() === 'admin' && (f.group === 'cash' || f.group === 'credit') && !f.closed;
+const takesFeed = f => mockViewer() === 'admin' && (f.group === 'cash' || f.group === 'credit' || (f.group === 'loan' && !!f.id)) && !f.closed;
 const feedChosen = f => takesFeed(f) && f.feedPick && f.feedPick !== f.feedLink ? BANK_ACCOUNTS.find(b => b.bankAccountId === f.feedPick) : null;
 const isoDay = s => iso(s).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' });
 function feedBoxHtml(f) {
@@ -376,7 +377,8 @@ function feedBoxHtml(f) {
          <small>Read ${b.balanceReadAt}.</small>`;
     const opening = isNew || !f.hasTxns
       ? 'The starting balance comes from the bank: its current balance less the transactions brought in, dated the day before the start date.'
-      : 'This account already has transactions, so no starting balance is added. If it differs from the bank, the next reconcile settles it. Transactions entered by hand that the bank also sends will show twice.';
+      : 'This account already has transactions, so no starting balance is added. If it differs from the bank, the next reconcile settles it. '
+        + (f.group === 'loan' ? 'Choose a date after the last transaction you have here, or the ones the bank sends will show twice.' : 'Transactions entered by hand that the bank also sends will show twice.');
     below = `<div>${figs}</div>
       <div class="field sm"><label for="af-feedStart">Start date</label><input id="af-feedStart" type="date" data-af="feedStart" value="${esc(f.feedStart || '2026-12-01')}">
         <small>Transactions the bank posted from this date come in, waiting for approval.</small></div>

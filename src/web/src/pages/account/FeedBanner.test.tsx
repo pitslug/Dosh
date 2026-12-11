@@ -65,6 +65,21 @@ describe('the strip over an account whose bank feed has stopped', () => {
     expect(strip()?.textContent).toMatch(/Bank feed stopped\. Not updating since \d{1,2} \w+ \d{4}, /);
   });
 
+  it('is there for a loan, and Fix bank feed… opens its dialog at the Bank feed box', async () => {
+    start({ bankFeed: { keys: 'ready', clientId: 'app-3f6c2a9e-0b41-4d7a-9c55-1e8f20d4b7a6', appId: '3f6c2a9e-0b41-4d7a-9c55-1e8f20d4b7a6' }, bankFeedLinks: { syncStops: 'sharingStopped' } });
+    const b = server.api.forBudget(B);
+    const choice = (await b.listBankAccounts())[0];
+    if (!choice) throw new Error('no bank account');
+    await b.linkBank('mortgage', { connectionId: choice.connectionId, bankAccountId: choice.bankAccountId, startDate: '2026-12-01' });
+    await b.syncBank('mortgage');
+    await open('mortgage');
+    expect(strip()?.textContent).toContain('Bank feed stopped. Sharing was stopped at openfeed.');
+    fireEvent.click(fix());
+    const dialog = await screen.findByRole('dialog', { name: 'Edit Home loan' });
+    const box = within(await within(dialog).findByRole('group', { name: 'Bank feed' }));
+    expect(box.getByRole('button', { name: 'Reconnect' })).toBeTruthy();
+  });
+
   it('tells a member only that an admin can fix it, with no button', async () => {
     start({ viewer: 'member' });
     await open('card');

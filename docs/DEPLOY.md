@@ -141,7 +141,7 @@ Once the app is registered at openfeed:
 
 1. **App IDs.** In Settings, Bank feed, paste the client ID (it starts `app-`) and the App ID that openfeed's developer portal shows, and Save. Both are public; they are not secrets.
 2. **HTTPS.** Open Dosh through its public HTTPS address. Connecting from the plain-HTTP LAN port is refused, because openfeed sends you back to the address you started from.
-3. **Connect.** As an admin, open an account's dialog (a new or existing cash account or card), choose Connect a bank… in the Bank feed box, and agree to share at openfeed. You come back to the same dialog. Choose the bank account, a start date (it defaults to the first of this month), and Save. For an account with no transactions, Dosh writes a starting balance from the bank's current balance, dated the day before the start date. Bank rows arrive waiting for approval, like any import.
+3. **Connect.** As an admin, open an account's dialog (a new or existing cash account or card, or a loan you have already added), choose Connect a bank… in the Bank feed box, and agree to share at openfeed. You come back to the same dialog. Choose the bank account, a start date (it defaults to the first of this month), and Save. For an account with no transactions, Dosh writes a starting balance from the bank's current balance, dated the day before the start date. Bank rows arrive waiting for approval, like any import.
 4. **Pulls.** The server pulls every linked account five minutes after start-up and every four hours after that. Sync now in the dialog pulls straight away. Only posted transactions come across; pending ones do not.
 5. **When it stops.** The account's dot in the side panel turns red, and the account's page shows a red strip saying why. Its Fix bank feed… button opens the account's dialog: Reconnect for a connection openfeed no longer accepts or sharing that was stopped, a link to top up openfeed credits when they run out, or Sync now. Replacing keys or changing the client ID makes every connection need a reconnect. Budget settings lists the connections; Remove connection keeps every imported row. To revoke a grant at the bank's side, use openfeed's dashboard.
 
@@ -150,6 +150,7 @@ openfeed charges 1 credit per active connection per month, with 10 free (as of 7
 **Check on your first real connection.** These are not in openfeed's documentation, and the tests assume them:
 
 - **Card balances.** Whether a card's balance comes through negative when money is owed. Compare the starting balance Dosh writes with the card's statement.
+- **Loan repayments.** Whether a repayment comes in positive on the loan, as openfeed documents for money in. Dosh takes the loan's own balance as money owed whichever sign it comes with.
 - **Refresh tokens.** Whether the feed keeps working past the first day, and past the first week, without a reconnect.
 - **History.** How far back the bank gives transactions. With a start date further back than that, the balance is still right, but the missing rows are folded into the starting balance, so those weeks show no spending.
 - **Top up.** Where Top up should land. It opens openfeed's dashboard (`app.openfeed.au`).

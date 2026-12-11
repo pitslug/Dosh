@@ -188,16 +188,12 @@ public class BankFeedLinkTests
         Assert.Equal(HttpStatusCode.NotFound, (await Unlink(app, app.Client(), account)).StatusCode);
     }
 
-    [Theory]
-    [InlineData("loan")]
-    [InlineData("tracking")]
-    public async Task A_loan_or_tracking_account_cannot_take_a_bank_feed(string group)
+    [Fact]
+    public async Task A_tracking_account_cannot_take_a_bank_feed()
     {
         await using var app = BankFeedApp.Start();
         var api = new TestApi(app.Client());
-        var account = group == "loan"
-            ? await api.CreateAccount(BudgetKit.Name("Loan"), "loan", -100000, loan: new { rateBasisPoints = 500, repaymentCents = 1000, frequency = "monthly", nextDue = "2026-12-01" })
-            : await api.CreateAccount(BudgetKit.Name("House"), "tracking", 100000, trackingKind: "property");
+        var account = await api.CreateAccount(BudgetKit.Name("House"), "tracking", 100000, trackingKind: "property");
         var connection = await PullKit.SeedConnectionAsync(app);
         PullKit.List(app, "acct-kind-1");
         var before = app.Openfeed.Requests.Count;
@@ -206,12 +202,12 @@ public class BankFeedLinkTests
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Equal("bank_feed_account_kind", await BankFeedApp.Code(response));
-        Assert.Equal("Only cash accounts and cards can take a bank feed for now.", await BankFeedApp.Detail(response));
+        Assert.Equal("Only cash accounts, cards and loans can take a bank feed.", await BankFeedApp.Detail(response));
         Assert.Equal(before, app.Openfeed.Requests.Count);
     }
 
     [Fact]
-    public async Task A_new_loan_with_a_bank_link_is_refused_and_nothing_is_saved()
+    public async Task A_new_loan_with_a_bank_link_is_refused_before_anything_is_sent_and_nothing_is_saved()
     {
         await using var app = BankFeedApp.Start();
         var connection = await PullKit.SeedConnectionAsync(app);
@@ -222,6 +218,8 @@ public class BankFeedLinkTests
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Equal("bank_feed_account_kind", await BankFeedApp.Code(response));
+        Assert.Equal("Add the loan first, then connect its bank account.", await BankFeedApp.Detail(response));
+        Assert.Empty(app.Openfeed.Requests);
         Assert.False(await AccountNamedAsync(app, name));
     }
 
