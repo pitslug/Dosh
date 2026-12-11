@@ -192,12 +192,13 @@ export function LoanSimulatorPage() {
     setBusy(true);
     try {
       const v = await api.forBudget(budgetId).replaceLoanScenario(c.id, { name: c.name, inputs: body, revision: c.revision });
+      // The write landed whatever is on screen now, so the picker's list follows it.
+      void refreshList();
       if (g !== generation.current) return false;
       const form = JSON.stringify(c.form);
       // What was typed while the save was on its way stays on screen, as a change not saved.
       setCur((now) => (g === generation.current && now && now.id === v.id ? { ...now, revision: v.revision, name: v.name, saved: { name: v.name, form, body } } : now));
       toast(`${v.name} saved.`);
-      void refreshList();
       return true;
     } catch (e) {
       say(errorText(e));
@@ -259,11 +260,11 @@ export function LoanSimulatorPage() {
       setBusy(true);
       try {
         const v = await api.forBudget(budgetId).replaceLoanScenario(c.id, { name, inputs: c.saved.body, revision: c.revision ?? 0 });
+        void refreshList();
         if (g !== generation.current) return;
         setCur((now) => (g === generation.current && now && now.id === v.id && now.saved ? { ...now, name: v.name, revision: v.revision, saved: { ...now.saved, name: v.name } } : now));
         setAsk(null);
         toast('Renamed.');
-        void refreshList();
         pickerRef.current?.focus();
       } catch (e) {
         fail(errorText(e));
@@ -279,6 +280,7 @@ export function LoanSimulatorPage() {
     setBusy(true);
     try {
       const v = await api.forBudget(budgetId).createLoanScenario({ name, accountId: c.accountId, inputs: body });
+      void refreshList();
       if (g !== generation.current) return;
       const form = JSON.stringify(c.form);
       // Saved as what was sent; anything typed while it was on its way stays on screen, as a change not saved.
@@ -286,7 +288,6 @@ export function LoanSimulatorPage() {
         ? { ...now, id: v.id, name: v.name, accountId: v.accountId, revision: v.revision, saved: { name: v.name, form, body } } : now));
       setAsk(null);
       toast(`${v.name} saved.`);
-      void refreshList();
       if (a.then) void perform(a.then);
       else pickerRef.current?.focus();
     } catch (e) {

@@ -8,6 +8,11 @@ Open items found during the build that were not fixed in the slice that found th
 
 - Merge a bank row with a row from the YNAB import (or HTTP ingest): today Merge accepts only a row typed in Dosh, so the days where the import and the bank feed overlap stay doubled. Proposed (8 December 2026): the bank row survives and takes the imported row's payee, category or split and memo; the imported row is deleted with a tombstone so a re-run never brings it back; one undo step, no Unmatch. Owner, 8 December 2026: an edge case, leave for now.
 
+## Loan simulator (4.27), left after review
+- The balance chart's tip after your strategy has ended shows its last offset and interest-so-far under the minimum line's later date; the balance (0) is right, those two rows are loose.
+- After a delete whose follow-on open fails, the picker opens but the focus is not put on it.
+- Leaving the page in the app (a link) with changes not saved does not ask; only closing or reloading the tab does (the browser's own question).
+
 ## Undo and redo (4.14), left after review
 - Undo by hand not yet tried for a reconcile against the real server (desktop).
 
