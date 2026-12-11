@@ -56,7 +56,7 @@ public sealed class AccountService(AppDbContext db, TimeProvider time, Budget.Bu
     }
 
     /// <summary>
-    /// A new account with its bank feed, in one save (docs/SPEC.md 4.18 "Link"): admins only, a cash account or a card. The
+    /// A new account with its bank feed, in one save (docs/SPEC.md 4.18 "Link"): admins only, a cash account or a card (a loan is added first, then linked: 4.22). The
     /// bank is read before anything is staged; the account then gets no opening figure of its own, because its starting
     /// balance is the bank's current balance less the rows the link brings in.
     /// </summary>
@@ -64,6 +64,8 @@ public sealed class AccountService(AppDbContext db, TimeProvider time, Budget.Bu
     {
         if (!await IsAdminAsync()) throw ApiProblem.Forbidden(BankLinking.ForbiddenText);
         if (!BankLinking.TakesFeed(group)) throw ApiProblem.BadInput(BankLinking.KindText, BankLinking.KindCode);
+        // A loan is linked from its own dialog once it is there (docs/SPEC.md 4.22).
+        if (group == AccountGroup.Loan) throw ApiProblem.BadInput(BankLinking.NewLoanText, BankLinking.KindCode);
         var trackingKind = RequireTrackingKind(group, input.TrackingKind);
         if (input.Loan is not null) throw ApiProblem.BadInput("Only a loan account takes loan terms.");
         if ((input.OpeningCents ?? 0) != 0) throw ApiProblem.BadInput(BankLinking.OpeningText);

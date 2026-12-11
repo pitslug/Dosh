@@ -15,7 +15,7 @@ public readonly record struct PayeeCategoryPick(Guid? CategoryId, bool IsIncome)
 /// waiting row a payee rule moves to a payee (<see cref="GiveToMovedAsync"/>). It is the first of the payee's Suggested answers,
 /// the register's own list (<see cref="Answers"/>: its used categories, in the order of the payee's <see cref="CategoryChoice"/>),
 /// that the account takes: a shown leaf category usable on the account (<see cref="CategoryRules.CanBeUsedOn"/>),
-/// or income on a cash account. Only history counts: a payee with no history gives nothing. The register's edit row fills in
+/// or income on a cash account; a plain row on a loan takes neither (<see cref="TransactionRules.PlainRowTakesNoCategory"/>). Only history counts: a payee with no history gives nothing. The register's edit row fills in
 /// the first Suggested answer it offers, read from the same <c>usedCategories</c>, so the two agree. Built for a set of payees with a fixed number of queries.
 /// </summary>
 public sealed class PayeeCategory
@@ -83,7 +83,8 @@ public sealed class PayeeCategory
     /// <summary>What a plain row on an account of <paramref name="group"/> takes from <paramref name="payee"/>, or null for nothing.</summary>
     public PayeeCategoryPick? For(Payee? payee, AccountGroup group)
     {
-        if (payee is null) return null;
+        // A plain row on a loan takes no category, from its payee either (docs/SPEC.md 4.22).
+        if (payee is null || TransactionRules.PlainRowTakesNoCategory(group)) return null;
         foreach (var answer in Answers(payee, _used))
         {
             if (answer is not Guid id)

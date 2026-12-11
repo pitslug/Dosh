@@ -3,7 +3,7 @@
 // the side panel's descriptions.
 import { toIso } from '../dates';
 import type { KeyboardEvent } from 'react';
-import type { BankAccountChoice, BankFeedLinkView, IsoDate } from '../api/types';
+import type { AccountGroup, BankAccountChoice, BankFeedLinkView, IsoDate } from '../api/types';
 
 /** Words for a refused connect, shown on return (`?bankFeedError=<code>`). Only these codes get words. */
 const BANK_FEED_ERRORS: Readonly<Record<string, string>> = {
@@ -53,6 +53,9 @@ export function ignoreHeldEnter(e: KeyboardEvent<HTMLElement>): void {
 export function bankLabel(b: { institution: string | null; name: string; maskedNumber: string | null }): string {
   return [b.institution, b.name, b.maskedNumber].filter((x): x is string => !!x).join(' · ');
 }
+
+/** Whether an account of this kind may take a bank feed, as the server's BankLinking.TakesFeed (docs/SPEC.md 4.18, 4.22). */
+export const takesBankFeed = (group: AccountGroup): boolean => group === 'cash' || group === 'credit' || group === 'loan';
 
 /** The Bank feed box's choice: None, the account's own link, or a listed bank account (`choiceKey`). */
 export const FEED_NONE = '';

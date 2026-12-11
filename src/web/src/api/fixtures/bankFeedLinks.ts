@@ -3,6 +3,7 @@
 // an address back to the page it was asked from, as if openfeed had connected at once. Every bank, account and figure is
 // invented ("Example Bank").
 import { ApiError } from '../api';
+import { takesBankFeed } from '../../bankFeed/logic';
 import type { AccountGroup, BankAccountChoice, BankConnection, BankFeedLinkView, BankLinkMoved, BankLinkRequest } from '../types';
 
 export type FixtureConnectionState = 'working' | 'reconnectNeeded' | 'sharingStopped' | 'creditsOut';
@@ -35,7 +36,8 @@ const WORDS: Record<FixtureConnectionState | 'noLongerShared', string> = {
   noLongerShared: 'This account is no longer shared.',
 };
 const NO_CONNECTION = 'There is no bank connection with that id.';
-const KIND = 'Only cash accounts and cards can take a bank feed for now.';
+const KIND = 'Only cash accounts, cards and loans can take a bank feed.';
+const NEW_LOAN = 'Add the loan first, then connect its bank account.';
 const CLOSED = 'Only an open account can take a bank feed. Reopen it first.';
 const ACCOUNT_LINKED = 'This account already has a bank feed.';
 const BANK_LINKED = 'That bank account already feeds an account in this budget.';
@@ -174,7 +176,7 @@ export function fixtureBankFeedLinks(deps: BankFeedDeps) {
   const requireLinkable = (accountId: string) => {
     const a = deps.account(accountId);
     if (!a) throw new ApiError(404, `There is no account with id ${accountId}.`);
-    if (a.group !== 'cash' && a.group !== 'credit') throw new ApiError(400, KIND, null, 'bank_feed_account_kind');
+    if (!takesBankFeed(a.group)) throw new ApiError(400, KIND, null, 'bank_feed_account_kind');
     if (a.isClosed) throw new ApiError(400, CLOSED, null, 'bank_feed_account_kind');
     if (links.some((l) => l.accountId === accountId)) throw new ApiError(409, ACCOUNT_LINKED, null, 'bank_feed_already_linked');
   };
@@ -205,7 +207,9 @@ export function fixtureBankFeedLinks(deps: BankFeedDeps) {
       limitCents: s.noBalance ? null : p.bank.limitCents, unavailable: !!s.noBalance,
     };
     links.push(link);
-    if (startingBalance && !s.noBalance && p.bank.currentCents !== 0) deps.addStartingBalance(accountId, dayBefore(p.startDate), p.bank.currentCents);
+    // As BankLinking.OpeningFrom: a loan's is money owed, whichever sign the bank sends it with.
+    const opening = deps.account(accountId)?.group === 'loan' ? -Math.abs(p.bank.currentCents) : p.bank.currentCents;
+    if (startingBalance && !s.noBalance && opening !== 0) deps.addStartingBalance(accountId, dayBefore(p.startDate), opening);
     return view(link);
   };
 
@@ -220,7 +224,8 @@ export function fixtureBankFeedLinks(deps: BankFeedDeps) {
     /** POST /accounts with `bankLink`, before the account is added: the refusals, then a function that links it. */
     prepareNewAccount(group: AccountGroup, openingCents: number, body: BankLinkRequest): (accountId: string) => void {
       requireAdmin();
-      if (group !== 'cash' && group !== 'credit') throw new ApiError(400, KIND, null, 'bank_feed_account_kind');
+      if (!takesBankFeed(group)) throw new ApiError(400, KIND, null, 'bank_feed_account_kind');
+      if (group === 'loan') throw new ApiError(400, NEW_LOAN, null, 'bank_feed_account_kind');
       if (openingCents !== 0) throw new ApiError(400, OPENING);
       const p = prepare(body, true, true);
       return (accountId) => { commit(accountId, p, true); };

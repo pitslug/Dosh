@@ -30,7 +30,7 @@ public sealed record BankLinkMoved(BankFeedLinkView Link, int Added, string Star
 /// posted transaction from the start date. It stages nothing, so nothing of the link rides on those saves.</item>
 /// <item><see cref="StageAsync"/> stages the link, its rows (through <see cref="IngestService.LoadFedLookupsAsync"/> once
 /// and <see cref="IngestService.AddFedAsync"/>) and, only when the Dosh account holds no transactions, the starting balance
-/// row: the bank's current balance less the rows created, dated the day before the start date. It raises the connection's
+/// row: the bank's current balance (a loan's as money owed, docs/SPEC.md 4.22) less the rows created, dated the day before the start date. It raises the connection's
 /// <see cref="BankConnection.Revision"/>, so a Remove racing the link fails one of the two, and holds an existing account's
 /// <see cref="Account.IsClosed"/>.</item>
 /// <item><see cref="SaveAsync"/> is the one save of the account (when new), the link, its rows and the starting balance.</item>
@@ -47,7 +47,8 @@ public sealed class BankLinking(AppDbContext db, BankFeedKeys keys, BankFeedPull
     IngestService ingest, TimeProvider time, ILoggerFactory loggers, BankFeedOptions options)
 {
     public const string KindCode = "bank_feed_account_kind";
-    public const string KindText = "Only cash accounts and cards can take a bank feed for now.";
+    public const string KindText = "Only cash accounts, cards and loans can take a bank feed.";
+    public const string NewLoanText = "Add the loan first, then connect its bank account.";
     public const string ClosedText = "Only an open account can take a bank feed. Reopen it first.";
     public const string KindChangeText = "This account has a bank feed. Stop the feed before changing its kind.";
 
@@ -85,10 +86,17 @@ public sealed class BankLinking(AppDbContext db, BankFeedKeys keys, BankFeedPull
     private const char LineBreak = (char)10;
     private readonly ILogger _logger = loggers.CreateLogger(AppEvents.BankFeedCategory);
 
-    /// <summary>The kinds of account that may take a bank feed in this step: cash accounts and cards.</summary>
-    public static bool TakesFeed(AccountGroup group) => group is AccountGroup.Cash or AccountGroup.Credit;
+    /// <summary>The kinds of account that may take a bank feed: cash accounts, cards and loans (docs/SPEC.md 4.22), never a tracking account.</summary>
+    public static bool TakesFeed(AccountGroup group) => group is AccountGroup.Cash or AccountGroup.Credit or AccountGroup.Loan;
 
-    /// <summary>An existing account may be linked: a cash account or a card, open, and not linked already.</summary>
+    /// <summary>
+    /// The account's balance that a bank's current balance means, for the starting balance: as the bank sends it, except on a
+    /// loan, where it is money owed whichever sign it comes with (docs/SPEC.md 4.22: that sign is not documented). A bank's
+    /// figure is within <see cref="Import.ImportPlanner.MaxCents"/> (<see cref="FeedAmounts"/>), so turning it round cannot overflow.
+    /// </summary>
+    private static long OpeningFrom(AccountGroup group, long currentCents) => group == AccountGroup.Loan && currentCents > 0 ? -currentCents : currentCents;
+
+    /// <summary>An existing account may be linked: one that takes a feed (<see cref="TakesFeed"/>), open, and not linked already.</summary>
     internal async Task RequireLinkableAsync(Account account, CancellationToken ct)
     {
         if (!TakesFeed(account.Group)) throw ApiProblem.BadInput(KindText, KindCode);
@@ -241,6 +249,8 @@ public sealed class BankLinking(AppDbContext db, BankFeedKeys keys, BankFeedPull
                     ?? throw ApiProblem.NotFound($"There is no account with id {account.Id}.");
                 if (!TakesFeed(fresh.Group)) throw ApiProblem.BadInput(KindText, KindCode);
                 if (fresh.IsClosed) throw ApiProblem.BadInput(ClosedText, KindCode);
+                // Another kind that takes a feed: the starting balance was judged for the kind it was (a loan is money owed).
+                if (fresh.Group != account.Group) throw ApiProblem.Conflict(BankFeedConnectEndpoints.BusyText, BankFeedConnectEndpoints.BusyCode);
             }
             await stage();
             await SaveAsync(ct);
@@ -424,7 +434,7 @@ public sealed class BankLinking(AppDbContext db, BankFeedKeys keys, BankFeedPull
 
         if (startingBalance)
         {
-            var opening = checked(prepared.CurrentCents!.Value - created);
+            var opening = checked(OpeningFrom(account.Group, prepared.CurrentCents!.Value) - created);
             // Bounded like every amount from outside, because the engine's arithmetic is checked.
             if (opening > Import.ImportPlanner.MaxCents || opening < -Import.ImportPlanner.MaxCents) throw Unavailable();
             if (opening != 0) AccountCreation.AddStartingBalance(db, account, prepared.StartDate.AddDays(-1), opening, createdAt);

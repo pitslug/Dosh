@@ -11,10 +11,10 @@ import { useBudgetId } from '../budgets/scope';
 import { today } from '../clock';
 import { longDate, toIso } from '../dates';
 import { Dialog } from '../ui/Dialog';
-import { loanTermsBody, openingCents } from './accountForm';
+import { loanChanged, loanTermsBody, openingCents } from './accountForm';
 import { useToast } from '../ui/Toast';
 import { BankFeedBox, type FeedReturn } from './BankFeedBox';
-import { canPull, choiceKey, FEED_NONE, FEED_OWN, firstOfMonth } from '../bankFeed/logic';
+import { canPull, choiceKey, FEED_NONE, FEED_OWN, firstOfMonth, takesBankFeed } from '../bankFeed/logic';
 
 /**
  * Adding goes to the budget named in the navigation bar (from GET /budgets, the data on screen); editing goes to the
@@ -104,8 +104,8 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
   const set = <K extends keyof Form>(k: K) => (v: Form[K]) => setF((prev) => ({ ...prev, [k]: v }));
 
   const group = groupOf(f.kind);
-  // Admins only, cash accounts and cards, open accounts (docs/SPEC.md 4.18).
-  const takesFeed = isAdmin && (group === 'cash' || group === 'credit') && !account?.isClosed && !(target.mode === 'edit' && !account);
+  // Admins only, open accounts that take a feed; a loan only once it exists (docs/SPEC.md 4.18, 4.22).
+  const takesFeed = isAdmin && takesBankFeed(group) && !(target.mode === 'add' && group === 'loan') && !account?.isClosed && !(target.mode === 'edit' && !account);
   const listsChoices = takesFeed && (!account?.bankFeed || account.bankFeed.state === 'noLongerShared');
   const { data: choices, error: listError } = useBankAccounts(budgetId || scope, listsChoices && wantList, waitingForBank);
   const waiting = waitingForBank && !listError && choices?.length === 0;
@@ -124,11 +124,12 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
     refreshAfterWrite(qc, a.budgetId, [keys.accounts(a.budgetId), keys.categories(a.budgetId), keys.budgetAll(a.budgetId), keys.registerAll(a.budgetId), keys.bankFeedAll(a.budgetId)]);
 
   /**
-   * The loan terms to send: none for another kind, and none when editing a loan whose terms were not touched. The next
+   * The loan terms to send: none for another kind, and none when editing a loan whose terms were not touched (an imported
+   * loan may have none yet, and is still renamed or linked to its bank account). The next
    * repayment goes only when the owner edited it, or with a loan's first terms (`loanTermsBody`).
    */
   function loanTerms(): LoanTermsRequest | null | 'invalid' {
-    if (group !== 'loan') return null;
+    if (group !== 'loan' || (account?.group === 'loan' && !loanChanged(initial, f))) return null;
     return loanTermsBody(initial, f, !!account?.loan);
   }
 

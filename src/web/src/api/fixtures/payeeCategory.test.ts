@@ -53,6 +53,26 @@ describe('the payee’s category in the fixtures', () => {
     expect((await ingestGrocer(api, 'http:2')).categoryId).toBe('fuel');
   });
 
+  it('gives a row on a loan nothing: ingested, or moved to the payee by a rule', async () => {
+    const onLoan = (date: string) => ({ ...fed(date), accountId: 'mortgage' });
+    const api = serve([onLoan('2026-12-07'), onLoan('2026-12-08')]);
+    const b = api.forBudget(FIXTURE_BUDGET_ID);
+    const rows = async () => (await b.getRegister('mortgage', {})).transactions.filter((t) => t.needsApproval && t.amountCents === -1234);
+    const [first, second] = await rows();
+
+    await b.updateTransaction(must(first).id, { payeeName: GROCER });
+
+    const moved = must((await rows()).find((t) => t.id === must(second).id));
+    expect([moved.payeeName, moved.categoryId, moved.isIncome, moved.needsCategory]).toEqual([GROCER, null, false, false]);
+    const answer = await b.ingest('mortgage', { source: 'testbank', transactions: [{ importId: 'http:loan', date: '2026-12-08', amountCents: -55, payeeName: GROCER }] });
+    const ingested = must((await b.getRegister('mortgage', {})).transactions.find((t) => t.id === answer.results[0]?.transactionId));
+    expect([ingested.payeeName, ingested.categoryId]).toEqual([GROCER, null]);
+    // One arriving on the payee by its own name.
+    const arrived = serve([{ ...fed('2026-12-07', GROCER), accountId: 'mortgage' }]).forBudget(FIXTURE_BUDGET_ID);
+    const row = must((await arrived.getRegister('mortgage', {})).transactions.find((t) => t.needsApproval && t.amountCents === -1234));
+    expect([row.payeeName, row.categoryId]).toEqual([GROCER, null]);
+  });
+
   it('gives nothing for a payee with no history', async () => {
     const api = serve([fed('2026-12-07', 'Driftwood Picture Framers')]);
 
