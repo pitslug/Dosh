@@ -44,6 +44,12 @@ public sealed class AccountsFeature : IFeature
             return await accounts.GetAsync(id);
         });
 
+        group.MapGet("/{id:guid}/loan-rates", (Guid id, AccountService accounts) => accounts.RatesAsync(id));
+
+        group.MapPost("/{id:guid}/loan-rates", (Guid id, LoanRateInput input, AccountService accounts) => accounts.SetRateAsync(id, input));
+
+        group.MapDelete("/{id:guid}/loan-rates/{rateId:guid}", (Guid id, Guid rateId, AccountService accounts) => accounts.RemoveRateAsync(id, rateId));
+
         group.MapPost("/{id:guid}/reconcile", (Guid id, ReconcileInput input, Reconciler reconciler) =>
             reconciler.ReconcileAsync(id, input));
     }

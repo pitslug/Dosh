@@ -55,7 +55,10 @@ const MARKERS = ['has been reconciled again since, so this cannot be','Harvest L
   'This bank feed is already being updated.', 'That account has no bank feed.', 'Copy both from openfeed', 'Send both the client ID and the App ID.',
   // The top-up address comes from the server's link view; the server's kind-change refusal.
   'app.openfeed.au', 'Stop the feed before changing its kind.', 'The start date can only move earlier.',
-  'so the start date cannot move earlier.', 'cannot reach its bank account just now.'];
+  'so the start date cannot move earlier.', 'cannot reach its bank account just now.',
+  // A loan's rates and its bank's figures (SPEC 4.25): refusals the client only ever shows from an answer.
+  'Only a loan account has rates.', 'A loan keeps at least one rate.', 'A loan rate must be between', 'There is no such rate on this loan.', 'Only a loan account has loan details.',
+  'openfeed did not answer.'];
 const dist = new URL('../dist/', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
 
 function files(dir) {

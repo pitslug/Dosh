@@ -192,6 +192,28 @@ public sealed class OpenfeedClient(BankFeedOptions options, BankFeedHttpHandlerF
         return balance is null ? Refuse<OpenfeedBalance>(OpenfeedOutcome.Transient, answer) : OpenfeedResult<OpenfeedBalance>.Done(balance);
     }
 
+    /// <summary>
+    /// One account's detail, only its loan figures (docs/SPEC.md 4.25): the answer also carries the full account number, so
+    /// nothing but the members named here is ever taken from it.
+    /// </summary>
+    public async Task<OpenfeedResult<OpenfeedLoan>> LoanAsync(BankFeedSigning keys, string accessToken, string accountId, CancellationToken ct)
+    {
+        var answer = await SendWithDpopAsync(keys, HttpMethod.Get, DataUri("/v1/banking/accounts/" + AccountPath(accountId)), accessToken, null, ct);
+        if (Refusal(answer, Path.Account) is { } refused) return Refuse<OpenfeedLoan>(refused, answer);
+        var detail = Read(answer, root =>
+        {
+            if (!root.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Object) return null;
+            var rates = data.TryGetProperty("lendingRates", out var list) && list.ValueKind == JsonValueKind.Array
+                ? list.EnumerateArray().Where(r => r.ValueKind == JsonValueKind.Object)
+                    .Select(r => new OpenfeedLendingRate(Text(r, "rate"), Text(r, "rateType"))).ToList()
+                : [];
+            var has = data.TryGetProperty("loan", out var loan) && loan.ValueKind == JsonValueKind.Object;
+            string? OfLoan(string name) => has ? Text(loan, name) : null;
+            return new OpenfeedLoan(rates, OfLoan("minInstalmentAmount"), OfLoan("minInstalmentCurrency"), OfLoan("repaymentFrequency"), OfLoan("nextInstalmentDate"));
+        });
+        return detail is null ? Refuse<OpenfeedLoan>(OpenfeedOutcome.Transient, answer) : OpenfeedResult<OpenfeedLoan>.Done(detail);
+    }
+
     public Task<OpenfeedResult<List<OpenfeedTransaction>>> TransactionsAsync(BankFeedSigning keys, string accessToken, string accountId, DateOnly oldest,
         CancellationToken ct)
     {
@@ -362,7 +384,7 @@ public sealed class OpenfeedClient(BankFeedOptions options, BankFeedHttpHandlerF
         /// <summary>The token endpoint.</summary>
         Token,
 
-        /// <summary>One account's transactions.</summary>
+        /// <summary>One account's transactions or detail.</summary>
         Account,
 
         /// <summary>One account's live balance.</summary>

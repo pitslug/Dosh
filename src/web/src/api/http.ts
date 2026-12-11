@@ -111,6 +111,9 @@ export function createHttpApi(options: HttpOptions = {}): Api {
       updateAccount: (id, body) => patch(`/accounts/${enc(id)}`, body),
       closeAccount: (id) => post(`/accounts/${enc(id)}/close`),
       reopenAccount: (id) => post(`/accounts/${enc(id)}/reopen`),
+      listLoanRates: (id) => get(`/accounts/${enc(id)}/loan-rates`),
+      addLoanRate: (id, body) => post(`/accounts/${enc(id)}/loan-rates`, body),
+      removeLoanRate: (id, rateId) => r('DELETE', `/accounts/${enc(id)}/loan-rates/${enc(rateId)}`),
       reconcileAccount: (id, body) => post(`/accounts/${enc(id)}/reconcile`, body),
       listValuations: (id) => get(`/accounts/${enc(id)}/valuations`),
       addValuation: (id, body) => post(`/accounts/${enc(id)}/valuations`, body),
@@ -123,6 +126,7 @@ export function createHttpApi(options: HttpOptions = {}): Api {
       linkBank: (id, body) => put(`/accounts/${enc(id)}/bank-link`, body),
       moveBankStart: (id, body) => patch(`/accounts/${enc(id)}/bank-link`, body),
       unlinkBank: (id) => del(`/accounts/${enc(id)}/bank-link`).then(() => undefined),
+      readLoanAtBank: (id) => get(`/accounts/${enc(id)}/bank-link/loan`),
       syncBank: (id) => post(`/accounts/${enc(id)}/bank-link/sync`),
 
       listCategories: () => get('/categories'),

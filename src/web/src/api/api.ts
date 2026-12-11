@@ -11,7 +11,7 @@ import type {
   UpdateUserRequest, UserSummary, Valuation, ValuationRequest,
   FundPeriodRequest, FundPeriodResult, CategoryMoves,
   CategoryNeed, NeedPreview, HideGroupResult, MergeRequest, MergeView,
-  BankFeed, BankFeedKeysRequest, BankFeedOperator, BankFeedApp, BankAccountChoice, BankConnection, BankFeedLinkView, BankLinkMoved, BankLinkRequest,
+  BankFeed, BankFeedKeysRequest, BankFeedOperator, BankFeedApp, BankAccountChoice, BankConnection, BankFeedLinkView, BankLinkMoved, LoanAtBank, LoanRate, LoanRateRequest, BankLinkRequest,
   FreshSignIn, ImportApplyRequest, ImportPlanChoice, ImportPreviewRequest, ImportReport, ProblemDetails, AcceptInviteRequest, CreateInviteRequest, Invite, InviteLookup, InviteOidcStartRequest, InviteWithToken, UpdateMeRequest,
 } from './types';
 
@@ -93,6 +93,10 @@ export interface BudgetApi {
   updateAccount(id: Id, body: UpdateAccountRequest): Promise<Account>;
   closeAccount(id: Id): Promise<Account>;
   reopenAccount(id: Id): Promise<Account>;
+  /** A loan's rates (SPEC 4.25): each answers the list as it then stands, oldest first. Adding replaces the one starting that day. */
+  listLoanRates(accountId: Id): Promise<LoanRate[]>;
+  addLoanRate(accountId: Id, body: LoanRateRequest): Promise<LoanRate[]>;
+  removeLoanRate(accountId: Id, rateId: Id): Promise<LoanRate[]>;
   reconcileAccount(id: Id, body: ReconcileRequest): Promise<ReconcileResult>;
   listValuations(accountId: Id): Promise<Valuation[]>;
   addValuation(accountId: Id, body: ValuationRequest): Promise<Valuation>;
@@ -111,6 +115,8 @@ export interface BudgetApi {
   moveBankStart(accountId: Id, body: { startDate: string }): Promise<BankLinkMoved>;
   /** Stops the account's feed; every imported row stays. */
   unlinkBank(accountId: Id): Promise<void>;
+  /** The loan's figures at its bank, read live (SPEC 4.25). */
+  readLoanAtBank(accountId: Id): Promise<LoanAtBank>;
   /** Sync now. */
   syncBank(accountId: Id): Promise<BankFeedLinkView>;
 

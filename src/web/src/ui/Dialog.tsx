@@ -4,8 +4,8 @@ import { useEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
  * A modal window over a veil. Escape or a click on the veil closes it, Tab
  * stays inside it, and focus goes back where it came from on close.
  */
-export function Dialog({ label, onClose, children, wide, returnFocusQuietly }: {
-  label: string; onClose: () => void; children: ReactNode; wide?: boolean;
+export function Dialog({ label, onClose, children, wide, className, returnFocusQuietly }: {
+  label: string; onClose: () => void; children: ReactNode; wide?: boolean; className?: string;
   /** Give the focus back with `focusVisible: false` (where the browser knows the option), so a keyboard close leaves no focus-visible styling on the control it returns to. */
   returnFocusQuietly?: boolean;
 }) {
@@ -33,7 +33,7 @@ export function Dialog({ label, onClose, children, wide, returnFocusQuietly }: {
 
   return (
     <div className="veil" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className={'dialog' + (wide ? ' wide' : '')} role="dialog" aria-modal="true" aria-label={label} ref={ref} onKeyDown={onKeyDown}>
+      <div className={'dialog' + (wide ? ' wide' : '') + (className ? ` ${className}` : '')} role="dialog" aria-modal="true" aria-label={label} ref={ref} onKeyDown={onKeyDown}>
         {children}
       </div>
     </div>

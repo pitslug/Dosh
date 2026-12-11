@@ -224,12 +224,49 @@ public sealed class AccountService(AppDbContext db, TimeProvider time, Budget.Bu
     /// <summary>A rate change adds to the history from a date; earlier entries are never rewritten.</summary>
     private async Task ChangeRateAsync(Guid accountId, int rate, DateOnly from)
     {
-        if (rate < 0) throw ApiProblem.BadInput("A loan rate cannot be negative.");
+        LoanRate.Check(rate);
         var history = await db.Set<LoanRate>().Where(r => r.AccountId == accountId).ToListAsync();
         if (CurrentRate(history, from) == rate) return;
         var sameDay = history.FirstOrDefault(r => r.FromDate == from);
         if (sameDay is not null) sameDay.RateBasisPoints = rate;
         else db.Add(new LoanRate { AccountId = accountId, FromDate = from, RateBasisPoints = rate });
+    }
+
+    /// <summary>A loan's rates, oldest first (docs/SPEC.md 4.25).</summary>
+    public async Task<List<LoanRateView>> RatesAsync(Guid id)
+    {
+        await RequireLoanAsync(id);
+        return (await db.Set<LoanRate>().AsNoTracking().Where(r => r.AccountId == id).OrderBy(r => r.FromDate).ToListAsync())
+            .Select(r => new LoanRateView(r.Id, r.FromDate, r.RateBasisPoints)).ToList();
+    }
+
+    /// <summary>Adds a rate, or replaces the one starting that day. Serialisable. No undo step, like every change to a loan's terms.</summary>
+    public Task<List<LoanRateView>> SetRateAsync(Guid id, LoanRateInput input) => OneNeed.SerialisableAsync(db, async () =>
+    {
+        await RequireLoanAsync(id);
+        var from = DateBounds.Check(input.FromDate ?? throw ApiProblem.BadInput("fromDate is required."), "fromDate");
+        var rate = LoanRate.Check(input.RateBasisPoints ?? throw ApiProblem.BadInput("rateBasisPoints is required."));
+        if (await db.Set<LoanRate>().FirstOrDefaultAsync(r => r.AccountId == id && r.FromDate == from) is { } sameDay) sameDay.RateBasisPoints = rate;
+        else db.Add(new LoanRate { AccountId = id, FromDate = from, RateBasisPoints = rate });
+        await db.SaveChangesAsync();
+        return await RatesAsync(id);
+    });
+
+    /// <summary>Removes a rate, never a loan's last. Serialisable, so two removals at once cannot each leave the other's to keep.</summary>
+    public Task<List<LoanRateView>> RemoveRateAsync(Guid id, Guid rateId) => OneNeed.SerialisableAsync(db, async () =>
+    {
+        await RequireLoanAsync(id);
+        var rates = await db.Set<LoanRate>().Where(r => r.AccountId == id).ToListAsync();
+        var rate = rates.FirstOrDefault(r => r.Id == rateId) ?? throw ApiProblem.NotFound("There is no such rate on this loan.");
+        if (rates.Count == 1) throw ApiProblem.Conflict("A loan keeps at least one rate.");
+        db.Remove(rate);
+        await db.SaveChangesAsync();
+        return await RatesAsync(id);
+    });
+
+    private async Task RequireLoanAsync(Guid id)
+    {
+        if ((await FindAsync(id)).Group != AccountGroup.Loan) throw ApiProblem.BadInput("Only a loan account has rates.");
     }
 
     /// <summary>The rate on a date: the latest entry on or before it, or the earliest if the date is before them all.</summary>

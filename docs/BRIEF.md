@@ -91,7 +91,7 @@ Decided with the owner, 30 November 2026, from the mock-up:
 - **Side panel grouping.** Accounts are grouped as Cash, Credit cards, Loans, Tracking and Closed, each group with its total and collapsible. Property, super and investment accounts all sit under Tracking. Closed is collapsed by default.
 - **Adding an account** asks for a name, a kind, and an opening figure with an "as at" date. For budget accounts the opening figure is saved as a starting transaction, so the no-stored-balance invariant holds. For tracking accounts it is the first entry in the valuation series (section 10).
 - A credit card or loan creates its system-owned payment category when the account is added. A loan also captures rate, repayment amount, how often, next repayment date and an optional linked offset account. Changing the rate adds to the rate history from a given date; it never rewrites earlier repayments.
-- **Editing.** The name and loan terms can change. The kind cannot change once the account has transactions. The balance is not editable; the fix for a wrong balance is to reconcile.
+- **Editing.** The name can change, and a loan's terms in its own Loan details window (`docs/SPEC.md` 4.25). The kind cannot change once the account has transactions. The balance is not editable; the fix for a wrong balance is to reconcile.
 - **Closing, not deleting.** An account with history is closed and hidden, never deleted (deleting its whole budget is the one exception, `docs/SPEC.md` 4.10). It can only be closed at a zero balance and can be reopened.
 
 ### 5.2 Transactions

@@ -24,6 +24,7 @@ public static class BankFeedLinkEndpoints
         account.MapPut("", LinkAsync);
         account.MapPatch("", MoveStartAsync);
         account.MapDelete("", UnlinkAsync);
+        account.MapGet("/loan", LoanAsync);
     }
 
     /// <summary>
@@ -131,6 +132,13 @@ public static class BankFeedLinkEndpoints
     {
         var account = await db.Set<Account>().FindAsync([id], ct) ?? throw ApiProblem.NotFound($"There is no account with id {id}.");
         return Results.Ok(await linking.MoveStartAsync(account, body?.StartDate, ct));
+    }
+
+    /// <summary>GET loan: the loan's figures at its bank (docs/SPEC.md 4.25 "Fill in from bank").</summary>
+    private static async Task<IResult> LoanAsync(Guid id, AppDbContext db, BankLinking linking, CancellationToken ct)
+    {
+        var account = await db.Set<Account>().FindAsync([id], ct) ?? throw ApiProblem.NotFound($"There is no account with id {id}.");
+        return Results.Ok(await linking.ReadLoanAsync(account, ct));
     }
 
     /// <summary>

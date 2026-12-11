@@ -266,12 +266,24 @@ export interface LoanTerms {
   offsetAccountId: Id | null;
 }
 export interface LoanTermsRequest {
-  rateBasisPoints: number;
+  /** With a loan's first terms; otherwise sent only when the person changed it, and left out the rate stays. */
+  rateBasisPoints?: number;
   repaymentCents: Cents;
   frequency: LoanFrequency;
   /** Required with a loan's first terms; otherwise sent only when the owner moves the next repayment (SPEC 4.8). */
   nextDue?: IsoDate;
   offsetAccountId: Id | null;
+}
+
+/** One of a loan's rates over time (SPEC 4.25), listed oldest first; it holds until the next one starts. */
+export interface LoanRate { id: Id; fromDate: IsoDate; rateBasisPoints: number }
+export type LoanRateRequest = Omit<LoanRate, 'id'>;
+/** GET /accounts/{id}/bank-link/loan: the loan's figures at its bank, each null or empty when the bank gives none. */
+export interface LoanAtBank {
+  rates: { rateBasisPoints: number; kind: 'fixed' | 'variable' | null }[];
+  minRepaymentCents: Cents | null;
+  frequency: LoanFrequency | null;
+  nextRepayment: IsoDate | null;
 }
 
 export interface Account {

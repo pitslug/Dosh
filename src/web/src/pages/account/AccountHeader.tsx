@@ -1,9 +1,10 @@
-import type { ReactNode, RefObject } from 'react';
+import { useState, type ReactNode, type RefObject } from 'react';
 import type { Account } from '../../api/types';
 import { ACCOUNT_KIND_TEXT, COMING_LATER, L } from '../../labels';
 import { formatMoney } from '../../money';
 import { today } from '../../clock';
 import { AddIcon, FilterIcon, ImportIcon } from '../../ui/icons';
+import { LoanDetails } from '../../loan/LoanDetails';
 import { UndoButtons } from '../../ui/UndoButtons';
 import type { UndoControls } from '../../shell/useUndoControls';
 import { FeedBanner } from './FeedBanner';
@@ -24,12 +25,17 @@ export function AccountHeader({ account, view, onView, query, onQuery, searchRef
   todo: ReactNode;
 }) {
   const { clearedBalanceCents: cleared, toApproveCents: toApprove, notClearedCents: notCleared, balanceCents: balance } = account;
+  const [loanOpen, setLoanOpen] = useState(false);
+  const reconcile = <button type="button" className="btn blue" onClick={onReconcile}>{L.reconcile}</button>;
   return (
+    <>
     <header className="acct-head">
       <div className="titlerow">
         {/* Focusable by the app, not by Tab: where the focus goes when the control that held it goes away (`FeedBanner`). */}
         <div><h1 tabIndex={-1}>{account.name}</h1><small>{ACCOUNT_KIND_TEXT[account.group]}. {lastReconciledText(account.lastReconciledAt, today())}</small></div>
-        <button type="button" className="btn blue" onClick={onReconcile}>{L.reconcile}</button>
+        {account.group === 'loan'
+          ? <div className="acts"><button type="button" className="btn ghost" onClick={() => setLoanOpen(true)}>Loan details</button>{reconcile}</div>
+          : reconcile}
       </div>
       <div className="sum" role="group" aria-label={`Cleared${toApprove ? ' plus to approve' : ''} plus not cleared equals balance`}>
         <div className="fact"><span>{L.cleared}</span><b>{formatMoney(cleared)}</b></div><i aria-hidden="true">+</i>
@@ -57,5 +63,7 @@ export function AccountHeader({ account, view, onView, query, onQuery, searchRef
         </span>
       </div>
     </header>
+    {loanOpen && <LoanDetails account={account} onClose={() => setLoanOpen(false)} />}
+    </>
   );
 }

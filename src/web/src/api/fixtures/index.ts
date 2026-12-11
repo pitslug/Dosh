@@ -6,7 +6,7 @@ import { ApiError, BUDGET_NOT_FOUND, type Api, type BudgetApi } from '../api';
 import type {
   Account, AuthConfig, BankFeed, Budget, FreshSignIn, SignInSettings, SignInSettingsUpdate, BudgetBill, BudgetCategory, BudgetGroup, BudgetMonth, CategoryGroup, CategoryItem, CategorySummary, Figures, Funding, Mode,
   BudgetBuffer, BufferNotInEffect, CategoryChoice, ComingUpEntry, Need, Payee, PayeeDetail, PayeeOtherName, UsedCategory, Priority, ProblemDetails, Runway, Scale, Schedule, ScheduledItem, Transaction, UndoResult, UpdateTransactionRequest, UserSummary, Valuation, Invite, Me, Weekday,
-  AllAccountsList, AllAccountsQuery, AllocationMoves, EditTransactionRequest, BulkFilter, BulkRequest, BulkResult, AllocationChangeKind, MoveLine, LoanFrequency, LoanTermsRequest, TransactionState, HideResult,
+  AllAccountsList, AllAccountsQuery, AllocationMoves, EditTransactionRequest, BulkFilter, BulkRequest, BulkResult, AllocationChangeKind, MoveLine, LoanFrequency, LoanRate, LoanTermsRequest, TransactionState, HideResult,
   HideGroupResult, MergeView, PayeeRuleKind, PaymentLearned, RuleMade,
 } from '../types';
 import { fixtureYnabImport } from './ynabImport';
@@ -741,6 +741,39 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     const topLevel = (accountId: string) => txns.filter((t) => t.accountId === accountId);
     const latestValuation = (accountId: string) =>
       [...valuations.filter((v) => v.accountId === accountId)].sort((a, b) => b.date.localeCompare(a.date))[0]?.amountCents ?? 0;
+    // A loan's rates over time (SPEC 4.25), as the server's LoanRate rows, oldest first.
+    const loanRates = new Map<string, LoanRate[]>();
+    const ratesOf = (a: SeedAccount): LoanRate[] => {
+      let list = loanRates.get(a.id);
+      if (!list) {
+        const rate = a.loan?.rateBasisPoints ?? null;
+        list = (a.pastRates ?? (rate === null ? [] : [{ fromDate: '2026-11-01', rateBasisPoints: rate }])).map((r) => ({ id: newId('rate'), ...r }));
+        loanRates.set(a.id, list);
+      }
+      return list;
+    };
+    /** As AccountService.CurrentRate: the latest started by then, or the first when none has. */
+    const rateOn = (a: SeedAccount, on: string) => {
+      const list = ratesOf(a);
+      return ([...list].reverse().find((r) => r.fromDate <= on) ?? list[0])?.rateBasisPoints ?? null;
+    };
+    const setRate = (a: SeedAccount, fromDate: string, rateBasisPoints: number) => {
+      const list = ratesOf(a);
+      const sameDay = list.find((r) => r.fromDate === fromDate);
+      if (sameDay) sameDay.rateBasisPoints = rateBasisPoints;
+      else list.push({ id: newId('rate'), fromDate, rateBasisPoints });
+      list.sort((x, y) => x.fromDate.localeCompare(y.fromDate));
+    };
+    /** As LoanRate.Check. */
+    const refuseRate = (rate: number | undefined) => {
+      if (rate !== undefined && (rate < 0 || rate > 10000)) throw new ApiError(400, 'A loan rate must be between 0% and 100%.');
+    };
+    const loanWithRates = (id: string) => {
+      const a = accounts.find((x) => x.id === id);
+      if (!a) throw new ApiError(404, `There is no account with id ${id}.`);
+      if (a.group !== 'loan') throw new ApiError(400, 'Only a loan account has rates.');
+      return a;
+    };
     const accountView = (id: string): Account => {
       const a = accounts.find((x) => x.id === id);
       if (!a) throw new ApiError(404, 'There is no such account.');
@@ -756,7 +789,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         attentionCount: rows.filter(countsForAttention).length,
         paymentCategoryId: a.paymentCategoryId, lastReconciledAt: a.lastReconciledAt,
         // Like AccountService: one holder at a time, the shown need by a date (its own next date, on or off), else the terms.
-        loan: a.loan && { rateBasisPoints: a.loan.rateBasisPoints, repaymentCents: a.loan.repaymentCents, frequency: a.loan.frequency,
+        loan: a.loan && { rateBasisPoints: rateOn(a, FIXTURE_TODAY) ?? a.loan.rateBasisPoints, repaymentCents: a.loan.repaymentCents, frequency: a.loan.frequency,
           offsetAccountId: a.loan.offsetAccountId, nextDue: loanNextDue(a.paymentCategoryId, a.loan) },
         // As AccountService: the feed view for an admin, and whether it is stopped for everyone.
         bankFeed: me().isAdmin ? feeds.viewFor(id) : null, bankFeedStopped: feeds.viewFor(id)?.stopped ?? false,
@@ -2734,7 +2767,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     };
     /** The stored terms from a request, keeping the date the terms hold (syncRepayment decides where a sent date goes). */
     const loanFrom = (t: LoanTermsRequest, ownNextDue: string | null): SeedLoan =>
-      ({ rateBasisPoints: t.rateBasisPoints, repaymentCents: t.repaymentCents, frequency: t.frequency, offsetAccountId: t.offsetAccountId, ownNextDue });
+      ({ rateBasisPoints: t.rateBasisPoints ?? null, repaymentCents: t.repaymentCents, frequency: t.frequency, offsetAccountId: t.offsetAccountId, ownNextDue });
     /** A card's or loan's payment category kind, as PaymentCategories.KindFor; none for cash or tracking. */
     const paymentKindFor = (group: string) => (group === 'credit' ? 'cardPayment' : group === 'loan' ? 'loanPayment' : null);
     /** As PaymentCategories.CreateForAsync: the account's payment category, under its name, in the debt group. */
@@ -3011,13 +3044,16 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         // before anything is added.
         const linkNew = body.bankLink ? feeds.prepareNewAccount(body.group, body.openingCents ?? 0, body.bankLink) : null;
         if (paymentKindFor(body.group)) refuseUsedName(body.name);
-        // As AccountCreation.ApplyLoanTermsAsync: a loan's first terms need the date its repayment need starts from.
+        // As AccountCreation.AddAsync and ApplyLoanTermsAsync: a loan's first terms need its rate and the date its repayment need starts from.
+        if (body.loan && body.loan.rateBasisPoints === undefined) throw new ApiError(400, 'loan.rateBasisPoints is required.');
+        refuseRate(body.loan?.rateBasisPoints);
         if (body.loan && !body.loan.nextDue) throw new ApiError(400, 'loan.nextDue is required.');
         const id = newId('acct');
         const paymentCategoryId = paymentKindFor(body.group) ? addPaymentCategory(body.name, body.group) : null;
         accounts.push({
           id, name: body.name, group: body.group, trackingKind: body.trackingKind ?? null, isClosed: false, paymentCategoryId,
           lastReconciledAt: null, loan: body.loan ? loanFrom(body.loan, null) : null,
+          ...(body.loan?.rateBasisPoints !== undefined ? { pastRates: [{ fromDate: body.asAt, rateBasisPoints: body.loan.rateBasisPoints }] } : {}),
         });
         if (body.group === 'loan' && paymentCategoryId) {
           // As CategoryRules: a loan's payment category starts Critical.
@@ -3059,6 +3095,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         if (body.loan) {
           // As AccountCreation.ApplyLoanTermsAsync: a loan's first terms need a date.
           if (!a.loan && !body.loan.nextDue) throw new ApiError(400, 'loan.nextDue is required.');
+          refuseRate(body.loan.rateBasisPoints);
         }
         if (body.name !== undefined) {
           a.name = body.name;
@@ -3076,19 +3113,42 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
             a.paymentCategoryId = paymentKindFor(group) ? addPaymentCategory(a.name, group) : null;
             if (a.paymentCategoryId && a.isClosed) hidden.add(a.paymentCategoryId);
           }
-          if (group !== 'loan') a.loan = null;
+          if (group !== 'loan') { a.loan = null; loanRates.set(id, []); }
           a.group = group;
         }
         if (body.trackingKind !== undefined) a.trackingKind = body.trackingKind;
         if (body.loan) {
           // As AccountService: the terms before the edit are the stored ones, and the repayment need follows (SyncAsync).
           const before = a.loan ? { ...a.loan } : null;
+          // As ChangeRateAsync: a rate already in force on that day adds nothing.
+          const rateFrom = body.rateFrom ?? FIXTURE_TODAY;
+          // As the server: terms sent without a rate leave the rates as they are.
+          if (body.loan.rateBasisPoints !== undefined && rateOn(a, rateFrom) !== body.loan.rateBasisPoints) setRate(a, rateFrom, body.loan.rateBasisPoints);
           a.loan = loanFrom(body.loan, before?.ownNextDue ?? null);
           if (a.paymentCategoryId && !before) priorities.set(a.paymentCategoryId, 'critical');
           syncRepayment(a, before, a.loan, body.loan.nextDue);
         }
         return accountView(id);
       }),
+      listLoanRates: (id) => requireSignIn(() => clone(ratesOf(loanWithRates(id)))),
+      // As AccountService.SetRateAsync and RemoveRateAsync, refusals and their order included.
+      addLoanRate: (id, body) => requireSignIn(() => {
+        const a = loanWithRates(id);
+        if (!body.fromDate) throw new ApiError(400, 'fromDate is required.');
+        if (body.fromDate < '1900-01-01' || body.fromDate > '2999-12-31') throw new ApiError(400, 'fromDate must be between 1900-01-01 and 2999-12-31.');
+        refuseRate(body.rateBasisPoints);
+        setRate(a, body.fromDate, body.rateBasisPoints);
+        return clone(ratesOf(a));
+      }),
+      removeLoanRate: (id, rateId) => requireSignIn(() => {
+        const list = ratesOf(loanWithRates(id));
+        const at = list.findIndex((r) => r.id === rateId);
+        if (at < 0) throw new ApiError(404, 'There is no such rate on this loan.');
+        if (list.length === 1) throw new ApiError(409, 'A loan keeps at least one rate.');
+        list.splice(at, 1);
+        return clone(list);
+      }),
+      readLoanAtBank: (id) => requireSignIn(() => feeds.loanAtBank(id)),
       closeAccount: (id) => requireSignIn(() => {
         const a = seedAccount(id);
         // Closing a closed account changes nothing, so a payment category shown by hand stays shown.
