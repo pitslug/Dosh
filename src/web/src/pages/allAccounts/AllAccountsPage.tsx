@@ -220,6 +220,8 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
         <div className="titlerow"><div><h1>{L.allAccounts}</h1><small>Every open account, newest first. Filter, tick, and change many at once.</small></div></div>
         <FilterBar filters={filters} onChange={(patch) => { if ('search' in patch) setSearchText(patch.search ?? ''); setFilters(patch); }}
           groups={categoryGroups} payees={payees} accounts={accounts} onRefused={actions.toast} loaded={{ categories: categoryList.isSuccess, payees: payeesLoaded }} />
+        {head && <TodoBanner toApprove={head.toApproveCount} toCategorise={head.toCategoriseCount} onlyTodo={filters.attention}
+          onToggle={() => setFilters(filters.attention ? { attention: false } : { attention: true, category: '', hideTransfers: false })} />}
         <div className="toolrow">
           <button type="button" className="btn ic" onClick={reg.startAdding}><AddIcon />Add transaction</button>
           <UndoButtons controls={reg.undo} />
@@ -243,8 +245,6 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
           <p className="pane pad"><span role="alert">{list.error.message}</span>{' '}
             <button type="button" className="btn ghost" onClick={() => void list.refetch()}>Try again</button></p>
         )}
-        {head && <TodoBanner toApprove={head.toApproveCount} toCategorise={head.toCategoriseCount} onlyTodo={filters.attention}
-          onToggle={() => setFilters(filters.attention ? { attention: false } : { attention: true, category: '', hideTransfers: false })} />}
         {deleting
           ? <DeleteBar list={deleting.list} skipped={deleting.skipped} payeeOf={(t) => payeeText(t, accountName, accountGroup)}
             onYes={() => void reg.confirmDelete()} onKeep={reg.keepDelete} />

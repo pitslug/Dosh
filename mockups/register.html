@@ -602,7 +602,7 @@ function render() {
           <div class="fact"><span>Cleared</span><b>${fmt(cleared)}</b></div><i>+</i>
           <div class="fact"><span>Not cleared</span><b>${fmt(balance - cleared)}</b></div><i>=</i>
           <div class="fact"><span>Balance</span><b>${fmt(balance)}</b></div></div>
-        ${feedBannerHtml('everyday')}
+        ${feedBannerHtml('everyday')}${todoBanner()}
         <div class="toolrow"><button class="btn ic" data-go="add">${ICON.add}Add transaction</button>
           <button class="btn ghost ic" data-go="undo" ${undoStack.length && !entry ? '' : 'disabled'} title="${stepTitle('Undo', undoStack, 'Ctrl+Z')}">${ICON.undo}Undo</button>
           <button class="btn ghost ic" data-go="redo" ${redoStack.length && !entry ? '' : 'disabled'} title="${stepTitle('Redo', redoStack, 'Ctrl+Y')}">${ICON.redo}Redo</button>
@@ -610,7 +610,7 @@ function render() {
             <span class="anchor"><button class="btn ghost ic" data-go="view" aria-expanded="${viewOpen}" aria-haspopup="dialog" title="${viewLabel()}">${ICON.filter}Filter${filtered() ? '<em class="dot" aria-label="filter is on"></em>' : ''}</button>${viewPanel()}</span>
             <button class="btn ghost ic" data-act="import" title="Import a bank file">${ICON.import}Import</button></span></div>
       </header>
-      ${recPanel()}<section class="pane reg">${todoBanner()}${selBar()}<div class="scroll"><table class="${view.showRun ? '' : 'no-run'} ${view.showNote ? '' : 'no-note'}" style="${colStyle()}">
+      ${recPanel()}<section class="pane reg">${selBar()}<div class="scroll"><table class="${view.showRun ? '' : 'no-run'} ${view.showNote ? '' : 'no-note'}" style="${colStyle()}">
         <thead><tr><th><input type="checkbox" data-pick="all" ${allPicked ? 'checked' : ''} aria-label="Select all"></th><th class="mk"></th><th>Date${grip('date')}</th><th>Payee${grip('payee')}</th><th>Category${grip('category')}</th><th class="hide-s">Note</th><th class="num">Out${grip('out')}</th><th class="num">In${grip('in')}</th><th class="num hide-s">Running total${grip('run')}</th><th></th></tr></thead>
         <tbody>${addRow}${body}</tbody></table></div>
         <div class="keys"><span><span class="st u"></span>Entered, not at the bank yet</span><span><span class="st c">&#10003;</span>Cleared by the bank</span><span><span class="st r">${PADLOCK}</span>Reconciled</span><span>Bold rows came from the bank: tick or save one to approve it.</span></div>

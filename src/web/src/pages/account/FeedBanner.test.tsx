@@ -51,6 +51,14 @@ describe('the strip over an account whose bank feed has stopped', () => {
     expect(strip()?.nextElementSibling?.classList.contains('toolrow')).toBe(true);
   });
 
+  it('is above the to-do banner when both are there', async () => {
+    start({ bankFeedLinks: { everydayLink: 'notUpdating' } });
+    await open('everyday');
+    const todo = await waitFor(() => { const el = document.querySelector('.todo'); if (!el) throw new Error('no to-do banner yet'); return el; });
+    expect(strip()?.nextElementSibling).toBe(todo);
+    expect(todo.nextElementSibling?.classList.contains('toolrow')).toBe(true);
+  });
+
   it('shows the words of a feed that is only not updating', async () => {
     start({ bankFeedLinks: { everydayLink: 'notUpdating' } });
     await open('everyday');

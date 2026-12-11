@@ -123,7 +123,8 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
     <div className="col">
       <AccountHeader account={account} view={view} onView={setView} query={search} onQuery={setSearch} searchRef={searchRef}
         onAdd={list.startAdding} onReconcile={() => setRec('ask')} filterOpen={filterOpen} setFilterOpen={setFilterOpen} undo={list.undo}
-        columnsChanged={columns.changed} onResetColumns={() => columns.reset()} />
+        columnsChanged={columns.changed} onResetColumns={() => columns.reset()}
+        todo={<TodoBanner toApprove={toApprove} toCategorise={toCategorise} onlyTodo={onlyTodo} onToggle={() => setOnlyTodo(!onlyTodo)} />} />
       <ReconcilePanel account={account} step={rec} setStep={setRec} unclearedCount={all.filter((t) => t.state === 'uncleared').length} />
       <section className="pane reg" aria-label="Transactions">
         {/* A read that failed (the refresh after a write, or a new range) in the server's words, with Try again. */}
@@ -131,7 +132,6 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
           <p className="pane pad"><span role="alert">{register.error.message}</span>{' '}
             <button type="button" className="btn ghost" onClick={() => void register.refetch()}>Try again</button></p>
         )}
-        <TodoBanner toApprove={toApprove} toCategorise={toCategorise} onlyTodo={onlyTodo} onToggle={() => setOnlyTodo(!onlyTodo)} />
         {deleting
           ? <DeleteBar list={deleting.list} skipped={deleting.skipped} payeeOf={(t) => payeeText(t, accountName, accountGroup)}
             onYes={() => void list.confirmDelete()} onKeep={list.keepDelete} />

@@ -712,14 +712,14 @@ function render() {
       <div class="col">
       <header class="acct-head">
         <div class="titlerow"><div><h1>All accounts</h1><small>Every open account, newest first. Filter, tick, and change many at once.</small></div></div>
-        ${filterBar()}
+        ${filterBar()}${todoBanner()}
         <div class="toolrow"><button class="btn ic" data-go="add">${ICON.add}Add transaction</button>
           <button class="btn ghost ic" data-go="undo" ${undoStack.length && !entry ? '' : 'disabled'} title="${stepTitle('Undo', undoStack, 'Ctrl+Z')}">${ICON.undo}Undo</button>
           <button class="btn ghost ic" data-go="redo" ${redoStack.length && !entry ? '' : 'disabled'} title="${stepTitle('Redo', redoStack, 'Ctrl+Y')}">${ICON.redo}Redo</button>
           <span class="right"><span class="countline" role="status"><b>${n.toLocaleString('en-AU')}</b> transaction${n === 1 ? '' : 's'} &middot; <b>${fmt(sum.out)}</b> out &middot; <b>${fmt(sum.inn)}</b> in</span>
             <input id="q" type="search" placeholder="Search payee, category, account" value="${esc(query)}" aria-label="Search"></span></div>
       </header>
-      <section class="pane reg">${todoBanner()}${selBar()}<div class="scroll"><table class="allacc" style="${colStyle()}">
+      <section class="pane reg">${selBar()}<div class="scroll"><table class="allacc" style="${colStyle()}">
         <thead><tr><th><input type="checkbox" data-pick="all" ${allPicked ? 'checked' : ''} aria-label="${allPicked ? 'Clear the selection' : `Select all ${n} the filters show`}" title="${allPicked ? 'Clear the selection' : `Select all ${n}`}"></th><th class="mk"></th><th>Date${grip('date')}</th><th>Account${grip('account')}</th><th>Payee${grip('payee')}</th><th>Category${grip('category')}</th><th class="hide-s">Note</th><th class="num">Out${grip('out')}</th><th class="num">In${grip('in')}</th><th></th></tr></thead>
         <tbody>${addRow}${body}${more}${empty}</tbody></table></div>
         <div class="keys"><span><span class="st u"></span>Entered, not at the bank yet</span><span><span class="st c">&#10003;</span>Cleared by the bank</span><span><span class="st r">${PADLOCK}</span>Reconciled: only its category can change here</span><span>Bold rows came from the bank: tick or save one to approve it.</span></div>

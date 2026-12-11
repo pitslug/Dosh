@@ -1,4 +1,4 @@
-import type { RefObject } from 'react';
+import type { ReactNode, RefObject } from 'react';
 import type { Account } from '../../api/types';
 import { ACCOUNT_KIND_TEXT, COMING_LATER, L } from '../../labels';
 import { formatMoney } from '../../money';
@@ -12,7 +12,7 @@ import { lastReconciledText } from './lastReconciled';
 import { isFiltered, viewLabel, type RegisterView } from './useRegisterView';
 
 /** The account page header in the approved arrangement (brief 5.2). */
-export function AccountHeader({ account, view, onView, query, onQuery, searchRef, onAdd, onReconcile, filterOpen, setFilterOpen, undo, columnsChanged, onResetColumns }: {
+export function AccountHeader({ account, view, onView, query, onQuery, searchRef, onAdd, onReconcile, filterOpen, setFilterOpen, undo, columnsChanged, onResetColumns, todo }: {
   account: Account; view: RegisterView; onView: (patch: Partial<RegisterView>) => void;
   query: string; onQuery: (q: string) => void; searchRef: RefObject<HTMLInputElement>;
   onAdd: () => void; onReconcile: () => void; filterOpen: boolean; setFilterOpen: (open: boolean) => void;
@@ -20,6 +20,8 @@ export function AccountHeader({ account, view, onView, query, onQuery, searchRef
   undo: UndoControls;
   /** Whether any register column has a width the person set, and setting them all back. */
   columnsChanged: boolean; onResetColumns: () => void;
+  /** The to-do banner, right above the toolbar (owner, 11 December 2026). */
+  todo: ReactNode;
 }) {
   const cleared = account.clearedBalanceCents, balance = account.balanceCents;
   return (
@@ -35,6 +37,7 @@ export function AccountHeader({ account, view, onView, query, onQuery, searchRef
         <div className="fact"><span>{L.balance}</span><b>{formatMoney(balance)}</b></div>
       </div>
       <FeedBanner account={account} />
+      {todo}
       <div className="toolrow">
         <button type="button" className="btn ic" onClick={onAdd}><AddIcon />Add transaction</button>
         <UndoButtons controls={undo} />

@@ -265,8 +265,8 @@ body.plan .runway tr.payrow td { background: var(--plan-bg); color: var(--plan);
   .reg tbody tr:not(.editing):not(.unlock) td { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-top: 0; padding-bottom: 0; }
   .reg tbody tr:not(.editing):not(.unlock) .catpick { height: 22px; padding-top: 0; padding-bottom: 0; }
 }
-.todo { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; justify-content: space-between; padding: 10px 14px; background: var(--short-bg); color: #6b4406; border-bottom: 1px solid #ecd9a6; border-radius: 9px 9px 0 0; }
-.todo.done { background: var(--now-bg); color: var(--ok); border-bottom-color: var(--line); }
+.todo { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; justify-content: space-between; padding: 10px 14px; background: var(--short-bg); color: #6b4406; border-radius: 8px; }
+.todo.done { background: var(--now-bg); color: var(--ok); }
 .todo .btn { padding: 4px 11px; background: #fff; }
 .catpick { font-size: 13px; padding: 2px 4px; border: 1px solid var(--short); border-radius: 5px; background: #fff; max-width: 100%; }
 .reg tr.cur td { background: var(--now-bg); } .reg tr.cur td:first-child { box-shadow: inset 4px 0 0 var(--now); }
