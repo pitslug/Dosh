@@ -348,7 +348,7 @@ describe('All accounts', () => {
     nearEnd(scroll);
     await waitFor(() => expect(lastList()).toEqual({ offset: 0, limit: 200 }));
     expect(scroll.getAttribute('aria-busy')).toBe('true');
-    const tick = () => within(rowOf(/^Select Southern Mobile/)).getByRole('button', { name: /^Entered, not at the bank yet/ });
+    const tick = () => within(rowOf(/^Select Southern Mobile/)).getByRole('button', { name: /^Not cleared\./ });
     fireEvent.click(tick());
     fireEvent.click(screen.getByRole('checkbox', { name: /^Select all/ }));
     expect(screen.getByRole('toolbar', { name: 'Actions for selected transactions' }).textContent).toContain('1 selected');

@@ -122,7 +122,7 @@ describe('the account register after a write', () => {
     holdRangedRead(read);
     await thisMonth();
     await waitFor(() => expect(document.querySelector('.reg .scroll')?.getAttribute('aria-busy')).toBe('true'));
-    const tick = () => within(rowOf(/^Select Corner Fruit Shop/)).getByRole('button', { name: /^Entered, not at the bank yet/ });
+    const tick = () => within(rowOf(/^Select Corner Fruit Shop/)).getByRole('button', { name: /^Not cleared\./ });
     fireEvent.click(tick());
     fireEvent.keyDown(window, { key: 'Escape' });
     fireEvent.click(rowOf(/^Select Corner Fruit Shop/).cells[2] as HTMLElement);
@@ -180,7 +180,7 @@ describe('rows of a cached, fresh account', () => {
     await settled();
     let armed = true;
     register = async (_a, _q, real) => { if (!armed) return real(); armed = false; const early = await real(); await read.p; return early; };
-    const tick = (name: RegExp) => within(rowOf(name)).getByRole('button', { name: /^Entered, not at the bank yet/ });
+    const tick = (name: RegExp) => within(rowOf(name)).getByRole('button', { name: /^Not cleared\./ });
     fireEvent.click(tick(/^Select Corner Fruit Shop/));
     await waitFor(() => expect(writes).toHaveLength(1));
     // The first tick's refresh is running (held): the rows on screen are this account's own, and a second tick is sent.

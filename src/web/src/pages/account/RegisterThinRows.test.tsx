@@ -50,12 +50,12 @@ describe('a row waiting for approval', () => {
   it('keeps the words as the description of its state control, not its name, and on hover', async () => {
     open();
     const waiting = await rowOf(/^Select Harvest Lane Grocer, −\$167\.30/);
-    const tick = within(waiting).getByRole('button', { name: 'Entered, not at the bank yet. Harvest Lane Grocer' });
+    const tick = within(waiting).getByRole('button', { name: 'To approve. Harvest Lane Grocer' });
     const described = (tick.getAttribute('aria-describedby') ?? '').split(' ').map((id) => document.getElementById(id)?.textContent ?? '').join(' ');
     expect(described).toBe('From the bank. Choose a category, then tick to approve.');
     expect(tick.title).toContain('From the bank. Choose a category, then tick to approve.');
     const evergas = await rowOf(/^Select Evergas/);
-    const evergasTick = within(evergas).getByRole('button', { name: 'Entered, not at the bank yet. Evergas' });
+    const evergasTick = within(evergas).getByRole('button', { name: 'To approve. Evergas' });
     expect(document.getElementById(evergasTick.getAttribute('aria-describedby') ?? '')?.textContent).toBe('From the bank. Tick to approve.');
     // A row not waiting has no such description.
     const fruit = await rowOf(/^Select Corner Fruit Shop/);

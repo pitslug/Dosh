@@ -303,6 +303,9 @@ body.plan .runway tr.payrow td { background: var(--plan-bg); color: var(--plan);
 @media (min-width: 761px) { .reg tbody tr.editing:not(.problem) { height: 33px; } }
 .st { display: inline-flex; align-items: center; justify-content: center; vertical-align: middle; width: 18px; height: 18px; line-height: 1; text-align: center; border-radius: 50%; border: 1.5px solid #b9c5c2; font-size: 10px; font-weight: 700; color: transparent; background: none; padding: 0; }
 .st.c { border-color: var(--ok); color: var(--ok); } .st.r { border: 1.5px solid var(--ok); color: var(--ok); line-height: 13px; }
+/* Waiting for approval (SPEC 4.20): an amber circle with a dot, so the four states differ in shape as well as colour. */
+.st.a { border-color: var(--short); } .st.a::after { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--short); }
+.keys .st.a::after { width: 7px; height: 7px; }
 .reg .st svg { width: 12px; height: 12px; }
 /* A typed row matched with a bank transaction and still waiting (SPEC 4.19): a link icon in a column of its own, unlabelled, right
    after the tick box's (fixed at 28 px above phone width, no stored width and no handle), clear of the box; a click offers Unmatch.

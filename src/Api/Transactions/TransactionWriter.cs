@@ -1252,13 +1252,19 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
 
     private static LegShape Shape(Transaction t) => new(t.AccountId, t.TransferAccountId, t.Date, t.AmountCents, t.CategoryId, t.IsIncome);
 
-    /// <summary>Sets the state on a row and its split lines. Clearing a row is what approves it.</summary>
+    /// <summary>
+    /// Sets the state on a row and its split lines: the one place a hand write does. Clearing a row is what approves it; marking
+    /// a bank feed row not cleared puts it back to waiting for approval, because the bank still has it (docs/SPEC.md 4.20). A row
+    /// already Uncleared keeps its approval.
+    /// </summary>
     private static void SetState(Transaction row, IEnumerable<Transaction> lines, TransactionState state)
     {
+        var waitsAgain = state == TransactionState.Uncleared && row.State != TransactionState.Uncleared && BankMatching.IsBankRow(row);
         foreach (var t in lines.Prepend(row))
         {
             t.State = state;
             if (state != TransactionState.Uncleared) t.NeedsApproval = false;
+            else if (waitsAgain) t.NeedsApproval = true;
         }
     }
 

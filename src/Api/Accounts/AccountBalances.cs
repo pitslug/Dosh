@@ -4,7 +4,11 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Budgeting.Api.Accounts;
 
-public readonly record struct AccountTotals(long BalanceCents, long ClearedBalanceCents, bool HasTransactions);
+/// <summary>Cleared + to approve + not cleared = balance (docs/SPEC.md 4.20).</summary>
+public readonly record struct AccountTotals(long BalanceCents, long ClearedBalanceCents, long ToApproveCents, bool HasTransactions)
+{
+    public long NotClearedCents => BalanceCents - ClearedBalanceCents - ToApproveCents;
+}
 
 /// <summary>
 /// Balances are always summed from transactions; nothing stores one. Only rows with no SplitParentId are
@@ -22,6 +26,7 @@ public static class AccountBalances
                 AccountId = g.Key,
                 Balance = g.Sum(t => t.AmountCents),
                 Cleared = g.Sum(t => t.State == TransactionState.Uncleared ? 0 : t.AmountCents),
+                ToApprove = g.Sum(t => t.NeedsApproval ? t.AmountCents : 0),
             })
             .ToDictionaryAsync(s => s.AccountId);
 
@@ -37,11 +42,11 @@ public static class AccountBalances
             if (account.Group == AccountGroup.Tracking)
             {
                 var value = latestValuations.GetValueOrDefault(account.Id);
-                totals[account.Id] = new AccountTotals(value, value, hasTransactions);
+                totals[account.Id] = new AccountTotals(value, value, 0, hasTransactions);
             }
             else
             {
-                totals[account.Id] = new AccountTotals(sum?.Balance ?? 0, sum?.Cleared ?? 0, hasTransactions);
+                totals[account.Id] = new AccountTotals(sum?.Balance ?? 0, sum?.Cleared ?? 0, sum?.ToApprove ?? 0, hasTransactions);
             }
         }
         return totals;
