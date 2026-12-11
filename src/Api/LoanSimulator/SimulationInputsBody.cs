@@ -55,9 +55,16 @@ public sealed record SimulationInputsBody
     /// <summary>A 400 <c>simulation_invalid</c> with plain words naming the box.</summary>
     public static ApiProblem Invalid(string words) => ApiProblem.BadInput(words, InvalidCode);
 
-    /// <summary>The engine's inputs, or a 400 <c>simulation_invalid</c> for a box left empty that has no value of its own.</summary>
+    /// <summary>
+    /// The engine's inputs, or a 400 <c>simulation_invalid</c> for a box left empty that has no value of its own, or for a list
+    /// longer than the engine takes. Every list is held to that size whatever <see cref="Advanced"/> says, so input the engine is
+    /// not shown (redraws while Simple is on) is still bounded before it is stored.
+    /// </summary>
     public LoanSimulationInputs ToEngine()
     {
+        if (LumpSums?.Count > Simulator.MaxEntries) throw Invalid($"Enter at most {Simulator.MaxEntries} lump sums.");
+        if (RateChanges?.Count > Simulator.MaxEntries) throw Invalid($"Enter at most {Simulator.MaxEntries} rate changes.");
+        if (Redraws?.Count > Simulator.MaxEntries) throw Invalid($"Enter at most {Simulator.MaxEntries} redraws.");
         var advanced = Advanced ?? false;
         var rate = RateBasisPoints ?? throw Invalid("Enter the interest rate.");
         var frequency = Frequency ?? throw Invalid("How often must be weekly, fortnightly or monthly.");

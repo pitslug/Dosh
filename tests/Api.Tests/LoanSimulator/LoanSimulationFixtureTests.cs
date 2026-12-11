@@ -9,7 +9,7 @@ namespace Budgeting.Api.Tests.LoanSimulator;
 /// The web fixtures answer every run with the server's own answer for the example inputs (docs/SPEC.md 4.27, "Building 4.27",
 /// W): the owner's example figures (the mock-up's default Mortgage scenario, started 10 December 2026), Simple and Advanced,
 /// through the real endpoint under a fixed clock. This test fails when the server's answer changes; with
-/// <c>RECORD_FIXTURES=1</c> it writes the files instead.
+/// <c>RECORD_FIXTURES=1</c> it writes the files and still fails, so a recording run never passes.
 /// </summary>
 public class LoanSimulationFixtureTests
 {
@@ -33,7 +33,7 @@ public class LoanSimulationFixtureTests
         if (Environment.GetEnvironmentVariable("RECORD_FIXTURES") == "1")
         {
             await File.WriteAllTextAsync(path, text);
-            return;
+            Assert.Fail($"{file} recorded; run again without RECORD_FIXTURES.");
         }
 
         Assert.True(File.Exists(path), $"{file} is missing: run this test with RECORD_FIXTURES=1 to write it.");
