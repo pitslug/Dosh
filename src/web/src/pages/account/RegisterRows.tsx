@@ -1,7 +1,7 @@
 import { useId, type MouseEvent, type ReactNode } from 'react';
 import type { Account, TransactionBase } from '../../api/types';
 import type { RegisterLayout } from '../../register/columns';
-import { STATE_TEXT, UNDO_TEXT } from '../../labels';
+import { LEGEND_TEXT, STATE_TEXT, UNDO_TEXT } from '../../labels';
 import { isMac, modKeyName } from '../../register/undo';
 import { formatMoney } from '../../money';
 import { numericDate } from '../../dates';
@@ -54,8 +54,9 @@ export function TransactionRow({ t, current, picked, accountName, accountGroup, 
   onMatch: (e: MouseEvent<HTMLButtonElement>) => void;
 }) {
   const payee = payeeText(t, accountName, accountGroup);
-  const state = STATE_TEXT[t.state];
-  const stClass = { uncleared: 'u', cleared: 'c', reconciled: 'r' }[t.state];
+  const shown = t.needsApproval ? 'toApprove' : t.state;
+  const state = STATE_TEXT[shown];
+  const stClass = { uncleared: 'u', toApprove: 'a', cleared: 'c', reconciled: 'r' }[shown];
   const note = t.memo;
   const category = t.needsCategory ? '' : categoryText(t, nameOf);
   const hintId = useId();
@@ -107,8 +108,14 @@ export function TransactionRow({ t, current, picked, accountName, accountGroup, 
         {!all && moneyCell(formatMoney(t.runningBalanceCents ?? 0), 'num hide-s')}
         <td>
           <button type="button" className={'st ' + stClass} title={hint ? `${state}. ${hint}` : state} aria-label={`${state}. ${payee}`}
-            aria-describedby={hint ? hintId : undefined} aria-disabled={inert || undefined} onClick={(e) => { e.stopPropagation(); onRow(); if (!inert) onTick(); }}>
-            {t.state === 'reconciled' ? <PadlockIcon /> : '✓'}
+            aria-describedby={hint ? hintId : undefined} aria-disabled={inert || undefined} onClick={(e) => {
+              e.stopPropagation();
+              // The second click of a double click (and any after) is the same press.
+              if (e.detail > 1) return;
+              onRow();
+              if (!inert) onTick();
+            }}>
+            {shown === 'reconciled' ? <PadlockIcon /> : shown === 'toApprove' ? null : '✓'}
           </button>
           {hint && <span id={hintId} hidden>{hint}</span>}
         </td>
@@ -164,9 +171,10 @@ export function KeysLegend({ editing = false, layout = 'account' }: { editing?: 
   return (
     <>
       <div className="keys">
-        <span><span className="st u"></span>{STATE_TEXT.uncleared}</span>
-        <span><span className="st c">✓</span>{STATE_TEXT.cleared}</span>
-        <span><span className="st r"><PadlockIcon /></span>{STATE_TEXT.reconciled}{all ? ': only its category can change here' : ''}</span>
+        <span><span className="st u"></span>{LEGEND_TEXT.uncleared}</span>
+        <span><span className="st a"></span>{LEGEND_TEXT.toApprove}</span>
+        <span><span className="st c">✓</span>{LEGEND_TEXT.cleared}</span>
+        <span><span className="st r"><PadlockIcon /></span>{LEGEND_TEXT.reconciled}</span>
         <span>Bold rows came from the bank: tick or save one to approve it.</span>
       </div>
       <div className="keys tips">

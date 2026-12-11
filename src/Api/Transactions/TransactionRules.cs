@@ -57,7 +57,7 @@ public static class TransactionRules
     /// The one rule for "a plain row outside the budget takes no category" (owner, 1 December 2026): a plain row (not a
     /// transfer) on a loan has no budget effect (SPEC 2.4), so it never needs a category, from any caller. A plain row on a
     /// tracking account still does when it is written (the shape check asks for one); only the register's flag lets every
-    /// tracking row go (<see cref="TakesNoCategory"/>). The shape check, the importer's planner, the attention count's
+    /// tracking row go (<see cref="TakesNoCategory"/>). The shape check, the importer's planner, the payee's category, the attention count's
     /// narrowing and <see cref="TakesNoCategory"/> ask this; the web client's <c>plainRowTakesNoCategory</c> and the fixtures
     /// mirror it from <c>src/web/src/register/plainRowTakesNoCategory.cases.json</c> (<c>PlainRowTakesNoCategoryTests</c>).
     /// </summary>

@@ -14,11 +14,11 @@ public sealed record PayeeRuleView(Guid Id, PayeeRuleKind Kind, string Text);
 
 /// <summary>
 /// A payee as Budget settings shows it: <see cref="TransactionCount"/> counts a split once and its lines not at all.
-/// <see cref="Unused"/> is the rule delete goes by (<see cref="PayeeService"/>): no row of any kind names the payee and no payee
-/// rule points to it. <see cref="Rules"/> are the rules pointing to it, by kind (equals first), then text.
+/// <see cref="Unused"/> is the rule delete goes by (<see cref="PayeeService"/>): no row of any kind names the payee, no payee
+/// rule points to it and it is not set to pay a card or loan (<see cref="PaymentAccountId"/>, docs/SPEC.md 4.24). <see cref="Rules"/> are the rules pointing to it, by kind (equals first), then text.
 /// </summary>
 public sealed record PayeeDetail(Guid Id, string Name, CategoryChoice CategoryChoice, int TransactionCount, bool Unused, IReadOnlyList<PayeeOtherName> OtherNames,
-    IReadOnlyList<PayeeRuleView> Rules);
+    IReadOnlyList<PayeeRuleView> Rules, Guid? PaymentAccountId);
 
 /// <summary>What a rule's add or change answers (docs/SPEC.md 4.12): the rule's payee, and how many waiting rows the rules moved.</summary>
 public sealed record PayeeRuleAnswer(PayeeDetail Payee, int Applied);
@@ -35,7 +35,7 @@ public sealed record DeleteUnusedResult(int DeletedCount);
 /// <summary>Delete unused (docs/SPEC.md 4.12): <c>expectedCount</c> is the number of unused payees the list showed.</summary>
 public sealed record DeleteUnusedInput(int? ExpectedCount);
 
-public sealed record PatchPayeeInput(string? Name, CategoryChoice? CategoryChoice);
+public sealed record PatchPayeeInput(string? Name, CategoryChoice? CategoryChoice, Guid? PaymentAccountId);
 
 public sealed record MergePayeeInput(Guid? IntoId);
 
@@ -71,10 +71,18 @@ public sealed class PayeeService(AppDbContext db, TransactionWriter writer)
         if (patch.Has("name")) await RenameAsync(payee, input.Name);
         if (patch.Has("categoryChoice"))
             payee.CategoryChoice = input.CategoryChoice ?? throw ApiProblem.BadInput(CategoryChoiceEmpty);
+        if (patch.Has("paymentAccountId"))
+        {
+            // Payments from the bank (SPEC 4.24); null is an ordinary transaction.
+            if (input.PaymentAccountId is Guid accountId && await db.Set<Account>().FindAsync(accountId) is not { IsClosed: false, Group: AccountGroup.Credit or AccountGroup.Loan })
+                throw ApiProblem.BadInput(PaymentAccountRefusal);
+            payee.PaymentAccountId = input.PaymentAccountId;
+        }
         await db.SaveChangesAsync();
         return await DetailAsync(payee);
     }
 
+    public const string PaymentAccountRefusal = "Choose an open card or loan.";
     public const string CategoryChoiceEmpty = "categoryChoice cannot be empty: mostUsed or lastUsed.";
 
     /// <summary>
@@ -95,7 +103,8 @@ public sealed class PayeeService(AppDbContext db, TransactionWriter writer)
 
     /// <summary>
     /// The merge's work, for <see cref="MergeAsync"/> and for a rename onto a provisional payee's name: every row and name of
-    /// <paramref name="first"/> moves to <paramref name="into"/>, which keeps its own category choice, and
+    /// <paramref name="first"/> moves to <paramref name="into"/>, which keeps its own category choice (and its own payment account,
+    /// or takes the first's when it has none, SPEC 4.24), and
     /// <paramref name="first"/> is removed. Both tokens rise. Changes the unit of work only; the caller saves once.
     /// </summary>
     private async Task MergeIntoAsync(Payee first, Payee into)
@@ -107,6 +116,7 @@ public sealed class PayeeService(AppDbContext db, TransactionWriter writer)
         foreach (var rule in await db.Set<PayeeRule>().Where(r => r.PayeeId == first.Id).ToListAsync()) rule.PayeeId = into.Id;
         // The payee merged into is named by a person (SPEC 4.12).
         ProvisionalPayees.Confirm(into);
+        into.PaymentAccountId ??= first.PaymentAccountId;
         first.Revision++;
         into.Revision++;
         // The moved rows and names must point at the second payee before the first is removed, or its cascade takes them.
@@ -121,6 +131,8 @@ public sealed class PayeeService(AppDbContext db, TransactionWriter writer)
         if (!await Unused().AnyAsync(p => p.Id == id))
             throw ApiProblem.Conflict(await db.Set<PayeeRule>().AnyAsync(r => r.PayeeId == id)
                 ? $"{payee.Name} is used by transactions or rules, so it cannot be deleted. Merge it into another payee instead."
+                : payee.PaymentAccountId is not null && !await db.Set<Transaction>().AnyAsync(t => t.PayeeId == id)
+                ? $"{payee.Name} is used for payments, so it cannot be deleted. Merge it into another payee instead."
                 : $"{payee.Name} is used by transactions, so it cannot be deleted. Merge it into another payee instead.");
         await RemoveAsync([payee]);
         await db.SaveChangesAsync();
@@ -164,11 +176,12 @@ public sealed class PayeeService(AppDbContext db, TransactionWriter writer)
     }
 
     /// <summary>
-    /// The one rule for "nothing uses this payee": no transaction row names it (top-level, split line, any state or account) and
-    /// no payee rule points to it (SPEC 4.12, "Payee rules"), so Delete unused never removes a rule's payee.
+    /// The one rule for "nothing uses this payee": no transaction row names it (top-level, split line, any state or account),
+    /// no payee rule points to it (SPEC 4.12, "Payee rules"), so Delete unused never removes a rule's payee, and it is not set to
+    /// pay a card or loan (SPEC 4.24).
     /// </summary>
     private IQueryable<Payee> Unused() => db.Set<Payee>().Where(p =>
-        !db.Set<Transaction>().Any(t => t.PayeeId == p.Id) && !db.Set<PayeeRule>().Any(r => r.PayeeId == p.Id));
+        p.PaymentAccountId == null && !db.Set<Transaction>().Any(t => t.PayeeId == p.Id) && !db.Set<PayeeRule>().Any(r => r.PayeeId == p.Id));
 
     public const string RuleExistsCode = "payee_rule_exists";
     public const string RuleExistsDetail = "Another rule already uses this text.";
@@ -356,6 +369,6 @@ public sealed class PayeeService(AppDbContext db, TransactionWriter writer)
             .ThenBy(n => n.Id)
             .Select(n => new PayeeOtherName(n.Id, n.Name))
             .ToList();
-        return new PayeeDetail(payee.Id, payee.Name, CategoryChoices.Effective(payee.CategoryChoice), count, unused, others, ruleViews);
+        return new PayeeDetail(payee.Id, payee.Name, CategoryChoices.Effective(payee.CategoryChoice), count, unused, others, ruleViews, payee.PaymentAccountId);
     }
 }

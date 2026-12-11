@@ -161,6 +161,14 @@ describe('coming back from openfeed', () => {
     await waitFor(() => expect(where()).toBe(`/b/${B}/accounts/bills`));
   });
 
+  it('reopens a loan’s dialog with its Bank account box focused', async () => {
+    open(`/b/${B}/accounts/mortgage?bankFeedFor=mortgage&bankFeed=connected`);
+    const dialog = await screen.findByRole('dialog', { name: 'Edit Home loan' });
+    expect((await within(dialog).findByText('Bank connected. Choose one of its accounts below.')).getAttribute('role')).toBe('status');
+    await waitFor(() => expect(document.activeElement).toBe(within(dialog).getByLabelText('Bank account')));
+    await waitFor(() => expect(where()).toBe(`/b/${B}/accounts/mortgage`));
+  });
+
   it('after a Reconnect on a linked account says the bank was reconnected', async () => {
     open(`/b/${B}/accounts/card?bankFeedFor=card&bankFeed=connected`);
     const dialog = await screen.findByRole('dialog', { name: 'Edit Credit card' });

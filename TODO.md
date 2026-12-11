@@ -6,6 +6,8 @@ Open items found during the build that were not fixed in the slice that found th
 - Needs by a date, top up: a payment still outstanding when the next cycle begins leaves its money counted towards the new cycle, so that month asks too little (for a cycle longer than a month, the whole cycle asks nothing and shows covered) and the line goes short when both land; the forward figures do not show it. Cannot be fixed without tying payments to occurrences, which `docs/SPEC.md` 4.15 removed. Watch it in the parallel-run month. (owner, 5 December 2026: keep watching.)
 
 
+- Merge a bank row with a row from the YNAB import (or HTTP ingest): today Merge accepts only a row typed in Dosh, so the days where the import and the bank feed overlap stay doubled. Proposed (8 December 2026): the bank row survives and takes the imported row's payee, category or split and memo; the imported row is deleted with a tombstone so a re-run never brings it back; one undo step, no Unmatch. Owner, 8 December 2026: an edge case, leave for now.
+
 ## Undo and redo (4.14), left after review
 - Undo by hand not yet tried for a reconcile against the real server (desktop).
 

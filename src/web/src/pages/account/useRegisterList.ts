@@ -312,8 +312,8 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
     const one = list.length === 1 ? list[0] : undefined;
     if (one) return tick(one);
     if (!list.length) return;
-    const toClear = list.some((t) => t.state === 'uncleared');
-    void actions.bulk(list.map((t) => t.id), toClear ? 'clear' : 'unclear');
+    const toClear = list.some((t) => actions.shown(t).state === 'uncleared');
+    void actions.bulk(list.map((t) => t.id), toClear ? 'clear' : 'unclear', undefined, list);
   }
   /** Duplicate opens an unsaved copy of the row in the add row, on its Date with the calendar open. */
   function duplicate(t: T) {
@@ -354,8 +354,10 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
     else if (go === 'split') edit(one, null, true);
     else if (go === 'approve') actions.approve(list);
     else if (go === 'clear' || go === 'unclear') {
-      if (list.length === 1) tick(one);
-      else void actions.bulk(list.map((t) => t.id), go);
+      // The choice says the state it wants, whatever a tick on its way shows.
+      if (one.state === 'reconciled' && list.length === 1) tick(one);
+      else if (list.length === 1) actions.mark(one, go === 'clear' ? 'cleared' : 'uncleared');
+      else void actions.bulk(list.map((t) => t.id), go, undefined, list);
     } else if (go === 'duplicate') duplicate(one);
     else if (go === 'merge') void actions.merge(list);
     else if (go === 'unmatch') void actions.unmatch(one);
@@ -394,6 +396,8 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
   // Undo and redo (SPEC 4.14). After one, the first of its rows on screen becomes the current row once the list has been
   // read again; the selection clears. Focus is left where it was.
   const [currentAfterUndo, setCurrentAfterUndo] = useState<string[] | null>(null);
+  // Counts those placings, so the row is drawn and scrolled to though it was the current row already.
+  const [placed, setPlaced] = useState(0);
   // While Delete or the page asks in the bar above the list, undo and redo wait (buttons and keys) for the answer.
   const undo = useUndoControls(undoPage, adding || editing !== null ? UNDO_TEXT.rowOpen : deleting || asking || unlockAsk || moveAsk ? UNDO_TEXT.answerFirst : null, (r) => {
     setPicked(new Set());
@@ -404,7 +408,7 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
     if (!currentAfterUndo) return;
     const shown = new Set(rowIds.split(' '));
     const first = currentAfterUndo.find((id) => shown.has(id));
-    if (first) setCur(first);
+    if (first) { setCur(first); setPlaced((n) => n + 1); }
     setCurrentAfterUndo(null);
   }, [currentAfterUndo, rowIds]);
 
@@ -499,7 +503,7 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
   // Keep the current row in view as the arrows move it.
   useEffect(() => {
     scrollRef.current?.querySelector('tr.cur')?.scrollIntoView?.({ block: 'nearest' });
-  }, [cur, scrollRef]);
+  }, [cur, placed, scrollRef]);
   useEffect(() => { if (adding && scrollRef.current) scrollRef.current.scrollTop = 0; }, [adding, scrollRef]);
 
   return {
@@ -507,6 +511,6 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
     unlockAsk, askUnlockSave, dropUnlockSave, tick, keepUnlock, confirmUnlock, pickCategory, setCategoryOf, dropQuestions,
     moveAsk, askMoves, answerMoves, cancelMoves,
     pick, pickAll, clearPicks, edit, rowClick, targetsFor, askDelete, keepDelete, confirmDelete, deleting, toggleRows, duplicate, template, setTemplate,
-    startAdding, menu, openMenu, rowMenu, matchMenu, menuAction, closeMenu, undo,
+    startAdding, placed, shown: actions.shown, menu, openMenu, rowMenu, matchMenu, menuAction, closeMenu, undo,
   };
 }

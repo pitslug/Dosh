@@ -40,6 +40,7 @@ export const L = {
   averaged: 'averaged',
 
   cleared: 'Cleared',
+  toApprove: 'To approve',
   notCleared: 'Not cleared',
   balance: 'Balance',
   runningTotal: 'Running total',
@@ -99,9 +100,19 @@ export const RECONCILED_TEXT = {
   severalLocked: 'Reconciled. Unlock them one at a time.',
 } as const;
 
+/** What a row's state symbol says (SPEC 4.20); `toApprove` is a row waiting for approval. */
 export const STATE_TEXT = {
-  uncleared: 'Entered, not at the bank yet',
-  cleared: 'Cleared by the bank',
+  uncleared: 'Not cleared',
+  toApprove: 'To approve',
+  cleared: 'Cleared',
+  reconciled: 'Reconciled',
+} as const;
+
+/** The register's legend, on both registers (SPEC 4.20). */
+export const LEGEND_TEXT = {
+  uncleared: 'Not at the bank yet',
+  toApprove: 'From the bank, for you to approve',
+  cleared: 'Cleared',
   reconciled: 'Reconciled',
 } as const;
 
@@ -439,6 +450,9 @@ export const PAYEE_RULE_TEXT = {
   made: (text: string, payeeName: string) => `Rows named ${text} will use ${payeeName}.`,
   moved: (n: number) => (n === 1 ? '1 more waiting row moved.' : `${n} more waiting rows moved.`),
 };
+
+/** The payment an edit of a waiting bank row taught its payee (SPEC 4.24), worded only from the answer's `paymentLearned`. */
+export const PAYMENT_LEARNED = (payeeName: string, accountName: string) => `${payeeName} will come in as Payment: ${accountName} from now on.`;
 
 /**
  * "Move the allocations too?" (owner, 5 December 2026; SPEC 4.4): asked when a change of category reaches a row dated before this

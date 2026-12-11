@@ -511,6 +511,47 @@ public class BankFeedPullTests
 
 
     [Fact]
+    public async Task A_pulls_database_reads_do_not_grow_with_its_payments()
+    {
+        await using var app = BankFeedApp.Start();
+        var api = new TestApi(app.Client());
+        async Task<int> CountAsync(int rows, string grant)
+        {
+            var account = await PullKit.AccountAsync(app);
+            var connection = await PullKit.SeedConnectionAsync(app, grant: grant);
+            var bank = "acct-pay-cost-" + rows;
+            await PullKit.LinkAsync(app, connection, account, bank);
+            var card = await api.CreateAccount(BudgetKit.Name("Invented Card"), "credit", -1000);
+            var loan = await api.CreateAccount(BudgetKit.Name("Invented Loan"), "loan", -1000000, loan: new { rateBasisPoints = 500, repaymentCents = 80000, frequency = "monthly", nextDue = "2027-12-21" });
+            // Every row's payee is its own, set to pay the card or the loan in turn.
+            string Merchant(int i) => $"Pays {bank} {i}";
+            await app.DbIn(async db =>
+            {
+                for (var i = 0; i < rows; i++)
+                {
+                    var payee = new Budgeting.Api.Payees.Payee { Name = Merchant(i), PaymentAccountId = i % 2 == 0 ? card : loan };
+                    db.Add(payee);
+                    db.Add(new Budgeting.Api.Payees.PayeeName { PayeeId = payee.Id, Name = payee.Name, NormalisedName = Budgeting.Api.Payees.Payee.Normalise(payee.Name) });
+                }
+                await db.SaveChangesAsync();
+            });
+            app.Openfeed.Answer(PullKit.DataPath(bank, "transactions"), HttpStatusCode.OK, Page(bank, rows, Merchant));
+            app.Queries.Start();
+            await PullKit.PullAsync(app, connection);
+            var reads = app.Queries.Reads;
+            app.Queries.On = false;
+            var pulled = await PullKit.RowsAsync(app, account);
+            Assert.Equal((rows / 2, rows / 2), (pulled.Count(r => r.TransferAccountId == card), pulled.Count(r => r.TransferAccountId == loan)));
+            return reads;
+        }
+
+        var few = await CountAsync(10, "11111111-2222-4333-8444-555555555555");
+        var many = await CountAsync(120, "22222222-3333-4444-8555-666666666666");
+
+        Assert.Equal(few, many);
+    }
+
+    [Fact]
     public async Task A_successful_pull_clears_the_trouble_and_puts_working_back()
     {
         await using var app = BankFeedApp.Start();

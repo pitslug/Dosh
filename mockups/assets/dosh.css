@@ -221,6 +221,7 @@ body.plan .runway tr.payrow td { background: var(--plan-bg); color: var(--plan);
 .acct-head { display: grid; gap: 12px; }
 .titlerow { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
 .titlerow h1 { font-size: 28px; }
+.titlerow h1:focus { outline: none; }
 .toolrow { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .toolrow .right { margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .toolrow .btn { padding: 6px 12px; }
@@ -264,8 +265,8 @@ body.plan .runway tr.payrow td { background: var(--plan-bg); color: var(--plan);
   .reg tbody tr:not(.editing):not(.unlock) td { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-top: 0; padding-bottom: 0; }
   .reg tbody tr:not(.editing):not(.unlock) .catpick { height: 22px; padding-top: 0; padding-bottom: 0; }
 }
-.todo { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; justify-content: space-between; padding: 10px 14px; background: var(--short-bg); color: #6b4406; border-bottom: 1px solid #ecd9a6; border-radius: 9px 9px 0 0; }
-.todo.done { background: var(--now-bg); color: var(--ok); border-bottom-color: var(--line); }
+.todo { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; justify-content: space-between; padding: 10px 14px; background: var(--short-bg); color: #6b4406; border-radius: 8px; }
+.todo.done { background: var(--now-bg); color: var(--ok); }
 .todo .btn { padding: 4px 11px; background: #fff; }
 .catpick { font-size: 13px; padding: 2px 4px; border: 1px solid var(--short); border-radius: 5px; background: #fff; max-width: 100%; }
 .reg tr.cur td { background: var(--now-bg); } .reg tr.cur td:first-child { box-shadow: inset 4px 0 0 var(--now); }
@@ -299,6 +300,9 @@ body.plan .runway tr.payrow td { background: var(--plan-bg); color: var(--plan);
 @media (min-width: 761px) { .reg tbody tr.editing:not(.problem) { height: 33px; } }
 .st { display: inline-flex; align-items: center; justify-content: center; vertical-align: middle; width: 18px; height: 18px; line-height: 1; text-align: center; border-radius: 50%; border: 1.5px solid #b9c5c2; font-size: 10px; font-weight: 700; color: transparent; background: none; padding: 0; }
 .st.c { border-color: var(--ok); color: var(--ok); } .st.r { border: 1.5px solid var(--ok); color: var(--ok); line-height: 13px; }
+/* Waiting for approval (SPEC 4.20): an amber circle with a dot, so the four states differ in shape as well as colour. */
+.st.a { border-color: var(--short); } .st.a::after { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--short); }
+.keys .st.a::after { width: 7px; height: 7px; }
 .reg .st svg { width: 12px; height: 12px; }
 /* A typed row matched with a bank transaction and still waiting (SPEC 4.19): a link icon in a column of its own, unlabelled, right
    after the tick box's (fixed at 28 px above phone width, no stored width and no handle), clear of the box; a click offers Unmatch.
@@ -545,6 +549,9 @@ tr.row.off td.name b { color: var(--muted); }
 .failbox { background: var(--over-bg); color: #7d2516; }
 .warnbox { background: var(--short-bg); color: #6b4406; }
 .okbox p, .failbox p, .warnbox p, .warnbox ul { margin: 0; }
+/* the account page's strip while the account's bank feed has stopped: the words, and an admin's button beside them */
+.failbox.feedstop { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; }
+.feedstop .btn { padding: 4px 11px; background: #fff; }
 .warnbox ul { padding-left: 20px; }
 .linkout { display: grid; gap: 8px; padding: 12px; border-radius: 8px; background: var(--now-bg); }
 .linkout input { font: 500 14px ui-monospace, Consolas, monospace; }
@@ -1020,6 +1027,30 @@ tr.group .gnm:focus-visible { outline: 3px solid var(--mode); outline-offset: 2p
 /* The account dialog's Bank feed box. */
 .feedbox { border: 1px solid var(--line); border-radius: 10px; padding: 8px 14px 14px; margin: 0; display: grid; gap: 10px; min-width: 0; }
 .feedbox legend { font: 700 15px var(--display); padding: 0 4px; }
+
+/* ---------- Loan details (SPEC 4.25; loan-details.html): the loan window, its rate history and the button on the account page. ---------- */
+.titlerow .acts { display: flex; gap: 8px; flex: none; }
+.titlerow .acts .btn { padding: 8px 18px; }
+.ld .money { position: relative; }
+.ld .unit { position: absolute; right: 10px; bottom: 8px; color: var(--muted); font-size: 14px; pointer-events: none; }
+.ld .below { margin-top: -6px; font-size: 13.5px; }
+.ldline { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 10px; }
+.ldline span { color: var(--muted); font-size: 14px; }
+.ratechart { position: relative; }
+.ratechart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.ratechart text { font: 12px var(--body); fill: var(--muted); }
+.ratechart text.val { font-weight: 600; fill: var(--ink); }
+.ratechart .tip { position: absolute; pointer-events: none; padding: 5px 9px; border-radius: 7px; background: var(--ink); color: #fff; font-size: 12.5px; white-space: nowrap; transform: translate(-50%, -135%); }
+.ratelist { width: 100%; border-collapse: collapse; font-size: 14px; }
+.ratelist td { padding: 6px 0; border-top: 1px solid var(--line); }
+.ratelist td:nth-child(2) { color: var(--muted); }
+.ratelist td:last-child { text-align: right; }
+.rateadd { display: grid; grid-template-columns: 1fr 1fr auto; gap: 12px; align-items: end; }
+.bankfill { width: 100%; border-collapse: collapse; font-size: 14px; }
+.bankfill td { padding: 5px 0; border: 0; }
+.bankfill td:first-child { color: var(--muted); width: 38%; }
+.bankfill td:last-child { text-align: right; width: 74px; }
+.bankfill .same { color: var(--muted); font-size: 13px; }
 
 /* A box you type in never takes the page's focus ring: a ring round a box that has its own border reads as a heavy double
    box (owner, 3 December 2026). Its border takes the colour instead; a box marked wrong keeps its red one. Buttons, links

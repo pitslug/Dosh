@@ -10,7 +10,8 @@ const SHARING_STOPPED = 'Sharing was stopped at openfeed.';
 const CREDITS_OUT = 'openfeed credits ran out. Top up at openfeed.';
 const NO_LONGER_SHARED = 'This account is no longer shared.';
 const NO_CONNECTION = 'There is no bank connection with that id.';
-const KIND = 'Only cash accounts and cards can take a bank feed for now.';
+const KIND = 'Only cash accounts, cards and loans can take a bank feed.';
+const NEW_LOAN = 'Add the loan first, then connect its bank account.';
 const CLOSED = 'Only an open account can take a bank feed. Reopen it first.';
 const ACCOUNT_LINKED = 'This account already has a bank feed.';
 const BANK_LINKED = 'That bank account already feeds an account in this budget.';
@@ -30,6 +31,8 @@ const START_HISTORY = 'This account has its own starting balance or transactions
 const MOVE_UNAVAILABLE = "This account's bank feed cannot reach its bank account just now. Try again later, or connect the bank again.";
 const MOVE_TOO_LARGE = 'The starting balance would be too large, so the start date cannot move earlier.';
 const START_LOCKED = 'The starting balance is reconciled, so the start date cannot move earlier. Unlock it first.';
+const NOT_LOAN = 'Only a loan account has loan details.';
+const UNREACHABLE = 'openfeed did not answer. Try again in a few minutes.';
 const APP_SHAPE = "The client ID starts with app- and the App ID is the plain ID openfeed showed beside it. Copy both from openfeed's developer portal.";
 
 /** The server's bank feed files, read from disk (Node's types are not in the client's build, hence the casts). */
@@ -56,9 +59,9 @@ const problem = (status: number, code: string | null, message: string) => ({ sta
 describe('fixture bank feed links', () => {
   it('copies every word from the server’s own source, as one whole string literal there', async () => {
     const source = await serverSource();
-    for (const words of [WORKING, AWAITING, RECONNECT, SHARING_STOPPED, CREDITS_OUT, NO_LONGER_SHARED, NO_CONNECTION, KIND, CLOSED,
+    for (const words of [WORKING, AWAITING, RECONNECT, SHARING_STOPPED, CREDITS_OUT, NO_LONGER_SHARED, NO_CONNECTION, KIND, NEW_LOAN, CLOSED,
       ACCOUNT_LINKED, BANK_LINKED, NO_BALANCE_NEW, NO_BALANCE, START_INVALID, UNAVAILABLE, ADMIN_ONLY, NOT_SET_UP, RETURN_INVALID, BUSY,
-      NO_LINK, APP_MISSING, APP_SHAPE, KIND_CHANGE, START_LATER, START_HISTORY, START_LOCKED, MOVE_UNAVAILABLE, MOVE_TOO_LARGE]) {
+      NO_LINK, APP_MISSING, APP_SHAPE, KIND_CHANGE, START_LATER, START_HISTORY, START_LOCKED, MOVE_UNAVAILABLE, MOVE_TOO_LARGE, NOT_LOAN, UNREACHABLE]) {
       expect(source, words).toContain(`"${words}"`);
     }
     expect(source).toContain('$"Not updating since {');
@@ -188,7 +191,8 @@ describe('fixture bank feed links', () => {
     const b = home();
     const saver = must((await b.listBankAccounts())[0]);
     const body = { connectionId: saver.connectionId, bankAccountId: saver.bankAccountId, startDate: '2026-12-01' };
-    await expect(b.linkBank('mortgage', body)).rejects.toMatchObject(problem(400, 'bank_feed_account_kind', KIND));
+    const house = await b.createAccount({ name: 'House', group: 'tracking', trackingKind: 'property', openingCents: 0, asAt: '2026-12-01' });
+    await expect(b.linkBank(house.id, body)).rejects.toMatchObject(problem(400, 'bank_feed_account_kind', KIND));
     await expect(b.linkBank('oldsave', body)).rejects.toMatchObject(problem(400, 'bank_feed_account_kind', CLOSED));
     await expect(b.linkBank('everyday', body)).rejects.toMatchObject(problem(409, 'bank_feed_already_linked', ACCOUNT_LINKED));
     await expect(b.linkBank('bills', { ...body, startDate: '2026-12-11' })).rejects.toMatchObject(problem(400, 'bank_feed_start_invalid', START_INVALID));
@@ -209,7 +213,28 @@ describe('fixture bank feed links', () => {
     expect(made).toMatchObject({ name: 'Low rate', balanceCents: -128455, bankFeedStopped: false, bankFeed: { state: 'working' } });
     await expect(b.createAccount({ name: 'Loan', group: 'loan', openingCents: 0, asAt: '2026-12-10',
       bankLink: { connectionId: card.connectionId, bankAccountId: 'ba-4410', startDate: '2026-12-01' } }))
+      .rejects.toMatchObject(problem(400, 'bank_feed_account_kind', NEW_LOAN));
+    await expect(b.createAccount({ name: 'House', group: 'tracking', trackingKind: 'property', openingCents: 0, asAt: '2026-12-10',
+      bankLink: { connectionId: card.connectionId, bankAccountId: 'ba-4410', startDate: '2026-12-01' } }))
       .rejects.toMatchObject(problem(400, 'bank_feed_account_kind', KIND));
+  });
+
+  it('links a loan that already exists: one with rows gets no starting balance, one with none owes what the bank holds, whichever sign it comes with', async () => {
+    const b = home();
+    const [saver, card] = await b.listBankAccounts();
+    const start = { startDate: '2026-12-01' };
+    const before = (await b.getRegister('mortgage', { includeReconciled: true })).transactions.length;
+    expect(await b.linkBank('mortgage', { connectionId: must(saver).connectionId, bankAccountId: must(saver).bankAccountId, ...start })).toMatchObject({ state: 'working' });
+    expect((await b.getRegister('mortgage', { includeReconciled: true })).transactions.length).toBe(before);
+    await b.unlinkBank('mortgage');
+
+    const loan = { rateBasisPoints: 550, repaymentCents: 50000, frequency: 'monthly' as const, nextDue: '2026-12-21', offsetAccountId: null };
+    for (const [i, choice] of [must(saver), must(card)].entries()) {
+      const made = await b.createAccount({ name: `Car loan ${i}`, group: 'loan', openingCents: 0, asAt: '2026-12-01', loan });
+      await b.linkBank(made.id, { connectionId: choice.connectionId, bankAccountId: choice.bankAccountId, ...start });
+      const rows = (await b.getRegister(made.id, { includeReconciled: true })).transactions;
+      expect(rows.map((t) => [t.date, t.amountCents, t.isStartingBalance])).toEqual([['2026-11-30', -Math.abs(choice.currentCents ?? 0), true]]);
+    }
   });
 
   it('unlinks keeping the rows, and syncs, answering busy while a pull runs', async () => {
@@ -282,5 +307,25 @@ describe('fixture bank feed links', () => {
     await expect(api.setBankFeedApp({ clientId: 'app-x', appId: APP_ID })).rejects.toMatchObject(problem(400, 'bank_feed_app_invalid', APP_SHAPE));
     await expect(api.setBankFeedApp({ clientId: CLIENT_ID } as never)).rejects.toMatchObject(problem(400, 'bank_feed_app_invalid', APP_MISSING));
     expect(await api.setBankFeedApp({ clientId: '', appId: '' })).toMatchObject({ clientId: '', appId: '', connectReady: false });
+  });
+
+  it('reads a linked loan at its bank, refusing as the server does, in its order', async () => {
+    const linked = async (extra: FixtureOptions['bankFeedLinks'] = {}) => {
+      const b = home({ bankFeedLinks: extra });
+      const saver = must((await b.listBankAccounts())[0]);
+      await b.linkBank('mortgage', { connectionId: saver.connectionId, bankAccountId: saver.bankAccountId, startDate: '2026-12-01' });
+      return b;
+    };
+    expect(await (await linked()).readLoanAtBank('mortgage')).toEqual({
+      rates: [{ rateBasisPoints: 524, kind: 'variable' }], minRepaymentCents: 298000, frequency: 'monthly', nextRepayment: '2026-12-21' });
+    await expect(home().readLoanAtBank('mortgage')).rejects.toMatchObject(problem(404, null, NO_LINK));
+    await expect(home().readLoanAtBank('everyday')).rejects.toMatchObject(problem(400, null, NOT_LOAN));
+    await expect((await linked({ busy: true })).readLoanAtBank('mortgage')).rejects.toMatchObject(problem(409, 'bank_feed_busy', BUSY));
+    await expect((await linked({ openfeedDown: true })).readLoanAtBank('mortgage')).rejects.toMatchObject(problem(502, 'bank_feed_unreachable', UNREACHABLE));
+    const stopping = await linked({ syncStops: 'creditsOut' });
+    await expect(stopping.readLoanAtBank('mortgage')).rejects.toMatchObject(problem(409, 'bank_feed_account_unavailable', MOVE_UNAVAILABLE));
+    expect((await stopping.listAccounts()).find((a) => a.id === 'mortgage')?.bankFeed?.state).toBe('creditsOut');
+    const member = createFixtureApi({ signedIn: true, viewer: 'member', bankFeed: READY }).forBudget(FIXTURE_BUDGET_ID);
+    await expect(member.readLoanAtBank('mortgage')).rejects.toMatchObject(problem(403, null, ADMIN_ONLY));
   });
 });

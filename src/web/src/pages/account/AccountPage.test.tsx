@@ -55,6 +55,9 @@ describe('the register\'s to-do banner and filter', () => {
     open(`/b/${FIXTURE_BUDGET_ID}/accounts/bills`);
 
     const todo = await todoBanner();
+    // At the top of the page, right above the toolbar (owner, 11 December 2026), not over the list.
+    expect(todo.closest('.acct-head')).not.toBeNull();
+    expect(todo.nextElementSibling?.classList.contains('toolrow')).toBe(true);
     expect(todo.textContent).toContain('1 to categorise');
     expect(todo.textContent).not.toContain('to approve');
     fireEvent.click(within(todo).getByRole('button', { name: 'Show only these' }));

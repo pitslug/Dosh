@@ -129,7 +129,7 @@ describe('a column handle', () => {
     const undo = () => screen.getByRole('button', { name: 'Undo' });
     await waitFor(() => expect(undo().title).toBe('Undo marked Corner Fruit Shop, $34.60 cleared (Ctrl+Z)'));
     const fruit = async () => (await screen.findByRole('button', { name: /^[^.]+\. Corner Fruit Shop$/ })).getAttribute('aria-label')?.split('.')[0];
-    await waitFor(async () => expect(await fruit()).toBe('Cleared by the bank'));
+    await waitFor(async () => expect(await fruit()).toBe('Cleared'));
 
     // The tick made its row the current one; the handle's keys must not move it.
     const current = document.querySelector('.reg tbody tr.cur');
@@ -141,7 +141,7 @@ describe('a column handle', () => {
     // An undo asks the server in the same task as the key (useUndoControls), so no call recorded now means none was made.
     fireEvent.keyDown(payee, { key: 'z', ctrlKey: true });
     expect(undoCalls).toEqual([]);
-    expect(await fruit()).toBe('Cleared by the bank');
+    expect(await fruit()).toBe('Cleared');
     expect(undo().getAttribute('aria-disabled')).not.toBe('true');
     expect(screen.queryByRole('combobox', { name: /^Payee, new transaction/ })).toBeNull();
     expect(document.querySelector('.reg tbody tr.cur')?.textContent).toBe(current?.textContent);

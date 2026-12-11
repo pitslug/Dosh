@@ -3,7 +3,7 @@
 // the side panel's descriptions.
 import { toIso } from '../dates';
 import type { KeyboardEvent } from 'react';
-import type { BankAccountChoice, BankFeedLinkView, IsoDate } from '../api/types';
+import type { AccountGroup, BankAccountChoice, BankFeedLinkView, IsoDate } from '../api/types';
 
 /** Words for a refused connect, shown on return (`?bankFeedError=<code>`). Only these codes get words. */
 const BANK_FEED_ERRORS: Readonly<Record<string, string>> = {
@@ -24,6 +24,8 @@ export const UNSAFE_ADDRESS = 'The address to connect the bank was not secure, s
 /** The side panel's descriptions of a stopped feed: an admin's, and a member's. */
 export const FEED_STOPPED_TEXT = 'Bank feed stopped';
 export const FEED_STOPPED_MEMBER_TEXT = 'Bank feed stopped. An admin can fix this.';
+/** An account page's strip, for a member. */
+export const FEED_STOPPED_PAGE_MEMBER_TEXT = 'This account’s bank feed has stopped. An admin can fix this.';
 export const GROUP_FEED_TEXT = 'Holds an account whose bank feed stopped';
 
 
@@ -51,6 +53,9 @@ export function ignoreHeldEnter(e: KeyboardEvent<HTMLElement>): void {
 export function bankLabel(b: { institution: string | null; name: string; maskedNumber: string | null }): string {
   return [b.institution, b.name, b.maskedNumber].filter((x): x is string => !!x).join(' · ');
 }
+
+/** Whether an account of this kind may take a bank feed, as the server's BankLinking.TakesFeed (docs/SPEC.md 4.18, 4.22). */
+export const takesBankFeed = (group: AccountGroup): boolean => group === 'cash' || group === 'credit' || group === 'loan';
 
 /** The Bank feed box's choice: None, the account's own link, or a listed bank account (`choiceKey`). */
 export const FEED_NONE = '';

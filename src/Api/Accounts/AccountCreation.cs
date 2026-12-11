@@ -69,7 +69,7 @@ public static class AccountCreation
         if (spec.Loan is LoanInput loan)
         {
             var rate = loan.RateBasisPoints ?? throw ApiProblem.BadInput("loan.rateBasisPoints is required.");
-            if (rate < 0) throw ApiProblem.BadInput("A loan rate cannot be negative.");
+            LoanRate.Check(rate);
             var terms = new LoanTerms { AccountId = account.Id };
             var nextDue = await ApplyLoanTermsAsync(db, account, terms, loan, firstTerms: true);
             db.Add(terms);

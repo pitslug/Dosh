@@ -188,7 +188,10 @@ describe('All accounts', () => {
   it('Show only these asks for attention=true and unticks Hide transfers, since the banner counts ignore every filter', async () => {
     open('?transfers=hide&category=household');
     await waitFor(() => expect(lastList()).toEqual({ category: 'household', transfers: 'hide', offset: 0, limit: 100 }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Show only these' }));
+    const show = await screen.findByRole('button', { name: 'Show only these' });
+    // At the top of the page, right above the toolbar, as on an account's page (owner, 11 December 2026).
+    expect(show.closest('.acct-head .todo')?.nextElementSibling?.classList.contains('toolrow')).toBe(true);
+    fireEvent.click(show);
     await waitFor(() => expect(lastList()).toEqual({ attention: true, offset: 0, limit: 100 }));
     expect((within(filterBar()).getByRole('checkbox', { name: 'Hide transfers between accounts' }) as HTMLInputElement).checked).toBe(false);
     expect(location).toBe(`/b/${FIXTURE_BUDGET_ID}/accounts/all?attention=true`);
@@ -345,7 +348,7 @@ describe('All accounts', () => {
     nearEnd(scroll);
     await waitFor(() => expect(lastList()).toEqual({ offset: 0, limit: 200 }));
     expect(scroll.getAttribute('aria-busy')).toBe('true');
-    const tick = () => within(rowOf(/^Select Southern Mobile/)).getByRole('button', { name: /^Entered, not at the bank yet/ });
+    const tick = () => within(rowOf(/^Select Southern Mobile/)).getByRole('button', { name: /^Not cleared\./ });
     fireEvent.click(tick());
     fireEvent.click(screen.getByRole('checkbox', { name: /^Select all/ }));
     expect(screen.getByRole('toolbar', { name: 'Actions for selected transactions' }).textContent).toContain('1 selected');

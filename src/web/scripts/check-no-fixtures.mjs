@@ -35,6 +35,8 @@ const MARKERS = ['has been reconciled again since, so this cannot be','Harvest L
   'KINGFISHER CRAFT 042', 'PAPERBARK BAKERY 7', 'did not come from a bank feed.', 'it came from an import or a bank feed.',
   // Payee rules (SPEC 4.12): the clash refusal the fixtures answer as the server does; the client only shows a refusal's words.
   'Another rule already uses this text.',
+  // Payments from the bank (SPEC 4.24): the setting's refusal, shown only from the server's answer.
+  'Choose an open card or loan.',
   // The bank feed: the preview state's storage key and a label, the invented address, and the server's words the client
   // only ever shows from the GET or a refusal, so a copy in the build means the client kept one.
   'fixtures-bank-feed', 'Address not public', 'budget.example.net', 'Set DATA_DIR to a kept volume first.',
@@ -53,7 +55,10 @@ const MARKERS = ['has been reconciled again since, so this cannot be','Harvest L
   'This bank feed is already being updated.', 'That account has no bank feed.', 'Copy both from openfeed', 'Send both the client ID and the App ID.',
   // The top-up address comes from the server's link view; the server's kind-change refusal.
   'app.openfeed.au', 'Stop the feed before changing its kind.', 'The start date can only move earlier.',
-  'so the start date cannot move earlier.', 'cannot reach its bank account just now.'];
+  'so the start date cannot move earlier.', 'cannot reach its bank account just now.',
+  // A loan's rates and its bank's figures (SPEC 4.25): refusals the client only ever shows from an answer.
+  'Only a loan account has rates.', 'A loan keeps at least one rate.', 'A loan rate must be between', 'There is no such rate on this loan.', 'Only a loan account has loan details.',
+  'openfeed did not answer.'];
 const dist = new URL('../dist/', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
 
 function files(dir) {

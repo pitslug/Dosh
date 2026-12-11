@@ -220,6 +220,8 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
         <div className="titlerow"><div><h1>{L.allAccounts}</h1><small>Every open account, newest first. Filter, tick, and change many at once.</small></div></div>
         <FilterBar filters={filters} onChange={(patch) => { if ('search' in patch) setSearchText(patch.search ?? ''); setFilters(patch); }}
           groups={categoryGroups} payees={payees} accounts={accounts} onRefused={actions.toast} loaded={{ categories: categoryList.isSuccess, payees: payeesLoaded }} />
+        {head && <TodoBanner toApprove={head.toApproveCount} toCategorise={head.toCategoriseCount} onlyTodo={filters.attention}
+          onToggle={() => setFilters(filters.attention ? { attention: false } : { attention: true, category: '', hideTransfers: false })} />}
         <div className="toolrow">
           <button type="button" className="btn ic" onClick={reg.startAdding}><AddIcon />Add transaction</button>
           <UndoButtons controls={reg.undo} />
@@ -243,8 +245,6 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
           <p className="pane pad"><span role="alert">{list.error.message}</span>{' '}
             <button type="button" className="btn ghost" onClick={() => void list.refetch()}>Try again</button></p>
         )}
-        {head && <TodoBanner toApprove={head.toApproveCount} toCategorise={head.toCategoriseCount} onlyTodo={filters.attention}
-          onToggle={() => setFilters(filters.attention ? { attention: false } : { attention: true, category: '', hideTransfers: false })} />}
         {deleting
           ? <DeleteBar list={deleting.list} skipped={deleting.skipped} payeeOf={(t) => payeeText(t, accountName, accountGroup)}
             onYes={() => void reg.confirmDelete()} onKeep={reg.keepDelete} />
@@ -278,7 +278,7 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
                   focusField={reg.editField} startSplit={reg.editSplit} onDone={() => { reg.setEditing(null); reg.setCur(t.id); }}
                   onLocked={(words, send, onKeep) => reg.askUnlockSave(t.id, words, send, onKeep)} onLockedGone={() => reg.dropUnlockSave(t.id)} />
               ) : (
-                  <TransactionRow key={t.id} layout="all" inert={inert} t={t} current={cur === t.id} picked={picked.has(t.id)} accountName={accountName} accountGroup={accountGroup} categories={categories} nameOf={nameOf}
+                  <TransactionRow key={t.id} layout="all" inert={inert} t={reg.shown(t)} current={cur === t.id} picked={picked.has(t.id)} accountName={accountName} accountGroup={accountGroup} categories={categories} nameOf={nameOf}
                     onRow={() => reg.select(t.id)} onRowClick={(field) => reg.rowClick(t, field)} onPick={(shift) => reg.pick(t.id, shift)} onTick={() => reg.tick(t)}
                     onCategory={(value, label) => reg.pickCategory(t, value, label)} onEdit={() => reg.edit(t)} onMenu={(e) => reg.rowMenu(t, e)} onMatch={(e) => reg.matchMenu(t, e)} />
               ))}

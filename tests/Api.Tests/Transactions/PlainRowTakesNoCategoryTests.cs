@@ -8,8 +8,8 @@ namespace Budgeting.Api.Tests.Transactions;
 
 /// <summary>
 /// "A plain row outside the budget takes no category" is one rule, <see cref="TransactionRules.PlainRowTakesNoCategory"/>
-/// (a plain row on a loan; owner, 1 December 2026). The shape check, the importer's planner, the attention count's narrowing
-/// and the register's flag (<see cref="TransactionRules.TakesNoCategory"/>) all ask it; the web client and its fixtures
+/// (a plain row on a loan; owner, 1 December 2026). The shape check, the importer's planner, the payee's category, the attention
+/// count's narrowing and the register's flag (<see cref="TransactionRules.TakesNoCategory"/>) all ask it; the web client and its fixtures
 /// mirror it from one table of cases (<c>src/web/src/register/plainRowTakesNoCategory.cases.json</c>) that this checks.
 /// </summary>
 public class PlainRowTakesNoCategoryTests
@@ -90,6 +90,7 @@ public class PlainRowTakesNoCategoryTests
         static int Calls(string source) => Regex.Matches(source, @"TransactionRules\.PlainRowTakesNoCategory\(").Count;
         Assert.Equal(1, Calls(Read("Transactions", "TransactionShape.cs")));
         Assert.Equal(2, Calls(Read("Import", "ImportPlanner.cs")));
+        Assert.Equal(1, Calls(Read("Payees", "PayeeCategory.cs")));
         var attention = Read("Accounts", "AccountAttention.cs");
         Assert.Equal(1, Calls(attention));
         Assert.Contains("? !plainRowsTakeNone.Contains(t.AccountId)", attention);

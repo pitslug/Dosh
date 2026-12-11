@@ -1,18 +1,20 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Outlet, useLocation, useMatch, useNavigate, useParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { ALL_ACCOUNTS_SEGMENT, dropUnscopedViewKeys, rememberBudget } from '../budgets/paths';
 import { BudgetScope } from '../budgets/scope';
 import { keys, refreshAfterWrite, useAccounts, useBudgets, useMe } from '../queries';
-import { errorWords, readFeedReturn, withoutFeedReturn } from '../bankFeed/logic';
+import { errorWords, readFeedReturn, takesBankFeed, withoutFeedReturn } from '../bankFeed/logic';
 import { useToast } from '../ui/Toast';
 import type { FeedReturn } from './BankFeedBox';
 import { PHONE_QUERY, useMediaQuery } from '../ui/useMediaQuery';
 import { AccountDialog, type DialogTarget } from './AccountDialog';
+import { EditAccount } from './editAccount';
 import { AccountsPanel } from './AccountsPanel';
 import { PanelGrip } from './PanelGrip';
 import { accountsCapBudget, accountsCapPlain, panelStyle } from './panelWidth';
 import { usePanelWidth } from './usePanelWidth';
+import { useReadAhead } from './useReadAhead';
 import { BudgetMenu } from './BudgetMenu';
 import { BudgetWindows } from '../windows/BudgetWindows';
 
@@ -44,7 +46,17 @@ function OneBudget({ budgetId }: { budgetId: string }) {
   // The accounts panel's cap: on the budget page the table and the category panel keep their room; elsewhere a plain content minimum.
   const panel = usePanelWidth(undefined, onBudget ? accountsCapBudget : accountsCapPlain);
 
+  useReadAhead(budgetId);
   useEffect(() => { rememberBudget(budgetId); dropUnscopedViewKeys(); }, [budgetId]);
+
+  const editAccount = useCallback((id: string) => { setFeedReturn(undefined); setDialog({ mode: 'edit', id }); }, []);
+  // The dialog gives the focus back to what opened it, unless that has gone meanwhile (an account page's feed strip, once
+  // the feed works again): then the account's name on the page takes it.
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (wasOpen.current && !dialog && document.activeElement === document.body) document.querySelector<HTMLElement>('.acct-head h1')?.focus();
+    wasOpen.current = !!dialog;
+  }, [dialog]);
 
   return (
     <BudgetScope.Provider value={budgetId}>
@@ -54,12 +66,12 @@ function OneBudget({ budgetId }: { budgetId: string }) {
         <aside className="pane accounts" id="accounts-panel" aria-label="Accounts">
           <AccountsPanel activeId={onAll ? undefined : accountMatch?.params.accountId} allActive={onAll} top={menuInPage ? null : <BudgetMenu />}
             onAdd={shown ? () => { setFeedReturn(undefined); setDialog({ mode: 'add', budgetId: shown.id }); } : null}
-            onEdit={(id) => { setFeedReturn(undefined); setDialog({ mode: 'edit', id }); }} />
+            onEdit={editAccount} />
           <PanelGrip panel={panel} controls="accounts-panel" />
         </aside>
         {/* Exactly one budget menu on every page of the budget, whatever state the page is in. */}
         {menuInPage && <div className="budgetbar"><BudgetMenu /></div>}
-        <Outlet />
+        <EditAccount.Provider value={editAccount}><Outlet /></EditAccount.Provider>
       </main>
       {dialog && <AccountDialog key={JSON.stringify(dialog)} target={dialog} feedReturn={feedReturn}
         onClose={() => { setDialog(null); setFeedReturn(undefined); }} />}
@@ -97,7 +109,7 @@ function useFeedReturn(budgetId: string, reopen: (target: DialogTarget, said: Fe
     if (!said || done) return;
     const t = said.target;
     const told = { connected: said.connected, error: said.error };
-    // Only a dialog that draws the Bank feed box (an admin's, on an open cash account or card) can say what came back;
+    // Only a dialog that draws the Bank feed box (an admin's, on an open account that takes a feed) can say what came back;
     // otherwise the words are said as a toast rather than lost.
     if (t && !me && !noMe) return;
     const admin = me?.isAdmin ?? false;
@@ -105,7 +117,7 @@ function useFeedReturn(budgetId: string, reopen: (target: DialogTarget, said: Fe
       // Reopened once the account is on screen, so the dialog starts from it; an account that is not there gets the words alone.
       if (!accounts) return;
       const a = accounts.find((x) => x.id === t.id);
-      if (a && admin && !a.isClosed && (a.group === 'cash' || a.group === 'credit')) { setDone(true); reopen({ mode: 'edit', id: t.id }, told); return; }
+      if (a && admin && !a.isClosed && takesBankFeed(a.group)) { setDone(true); reopen({ mode: 'edit', id: t.id }, told); return; }
     } else if (t?.mode === 'add' && admin) {
       setDone(true);
       reopen({ mode: 'add', budgetId, kind: t.kind }, told);

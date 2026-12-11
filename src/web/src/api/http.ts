@@ -98,8 +98,8 @@ export function createHttpApi(options: HttpOptions = {}): Api {
     const existing = bound.get(budgetId);
     if (existing) return existing;
     const prefix = `/budgets/${enc(budgetId)}`;
-    const r = <T>(method: Method, path: string, body?: unknown) => request<T>(method, prefix + path, body, true, budgetId);
-    const get = <T>(path: string) => r<T>('GET', path);
+    const r = <T>(method: Method, path: string, body?: unknown, signal?: AbortSignal) => request<T>(method, prefix + path, body, true, budgetId, signal);
+    const get = <T>(path: string, signal?: AbortSignal) => r<T>('GET', path, undefined, signal);
     const post = <T>(path: string, body?: unknown) => r<T>('POST', path, body);
     const put = <T>(path: string, body: unknown) => r<T>('PUT', path, body);
     const patch = <T>(path: string, body: unknown) => r<T>('PATCH', path, body);
@@ -111,6 +111,9 @@ export function createHttpApi(options: HttpOptions = {}): Api {
       updateAccount: (id, body) => patch(`/accounts/${enc(id)}`, body),
       closeAccount: (id) => post(`/accounts/${enc(id)}/close`),
       reopenAccount: (id) => post(`/accounts/${enc(id)}/reopen`),
+      listLoanRates: (id) => get(`/accounts/${enc(id)}/loan-rates`),
+      addLoanRate: (id, body) => post(`/accounts/${enc(id)}/loan-rates`, body),
+      removeLoanRate: (id, rateId) => r('DELETE', `/accounts/${enc(id)}/loan-rates/${enc(rateId)}`),
       reconcileAccount: (id, body) => post(`/accounts/${enc(id)}/reconcile`, body),
       listValuations: (id) => get(`/accounts/${enc(id)}/valuations`),
       addValuation: (id, body) => post(`/accounts/${enc(id)}/valuations`, body),
@@ -123,6 +126,7 @@ export function createHttpApi(options: HttpOptions = {}): Api {
       linkBank: (id, body) => put(`/accounts/${enc(id)}/bank-link`, body),
       moveBankStart: (id, body) => patch(`/accounts/${enc(id)}/bank-link`, body),
       unlinkBank: (id) => del(`/accounts/${enc(id)}/bank-link`).then(() => undefined),
+      readLoanAtBank: (id) => get(`/accounts/${enc(id)}/bank-link/loan`),
       syncBank: (id) => post(`/accounts/${enc(id)}/bank-link/sync`),
 
       listCategories: () => get('/categories'),
@@ -144,8 +148,8 @@ export function createHttpApi(options: HttpOptions = {}): Api {
       deleteScheduledItem: (id) => del(`/scheduled-items/${enc(id)}`),
       previewSchedule: (body) => post('/scheduled-items/preview', body),
 
-      getRegister: (accountId, q) =>
-        get(`/accounts/${enc(accountId)}/transactions` + qs({ from: q.from, to: q.to, includeReconciled: q.includeReconciled })),
+      getRegister: (accountId, q, signal) =>
+        get(`/accounts/${enc(accountId)}/transactions` + qs({ from: q.from, to: q.to, includeReconciled: q.includeReconciled }), signal),
       listAllTransactions: (q) => get('/transactions' + qs({
         category: q.category, payeeId: q.payeeId, accountId: q.accountId, from: q.from, to: q.to, search: q.search, attention: q.attention,
         transfers: q.transfers, offset: q.offset, limit: q.limit,

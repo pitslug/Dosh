@@ -20,6 +20,12 @@ public sealed record CreateAccountInput(
 /// <summary><c>rateFrom</c> is the date a changed loan rate applies from; today if omitted.</summary>
 public sealed record UpdateAccountInput(string? Name, AccountGroup? Group, TrackingKind? TrackingKind, LoanInput? Loan, DateOnly? RateFrom);
 
+/// <summary>A rate and the date it starts (docs/SPEC.md 4.25).</summary>
+public sealed record LoanRateInput(DateOnly? FromDate, int? RateBasisPoints);
+
+/// <summary>One of a loan's rates, as the rate history lists them.</summary>
+public sealed record LoanRateView(Guid Id, DateOnly FromDate, int RateBasisPoints);
+
 public sealed record ReconcileInput(long? BankBalanceCents, bool? AddBalancingTransaction);
 
 /// <summary><c>UndoStepId</c>: the undo step the reconcile recorded (docs/SPEC.md 4.14), null when nothing was reconciled.</summary>
@@ -29,6 +35,7 @@ public sealed record ReconcileResult(bool Reconciled, long DifferenceCents, int 
 public sealed record LoanView(int? RateBasisPoints, long RepaymentCents, LoanFrequency Frequency, DateOnly? NextDue, Guid? OffsetAccountId);
 
 /// <summary>
+/// <c>ToApproveCents</c> and <c>NotClearedCents</c>: with the cleared balance they add up to the balance (docs/SPEC.md 4.20).
 /// <c>BankFeed</c>: the link view (docs/SPEC.md 4.18) for an admin, null for a member or an account with no feed.
 /// <c>BankFeedStopped</c>: the feed is stopped (its view's <c>stopped</c>), for everyone, for the side panel's dot.
 /// </summary>
@@ -40,6 +47,8 @@ public sealed record AccountView(
     TrackingKind? TrackingKind,
     long BalanceCents,
     long ClearedBalanceCents,
+    long ToApproveCents,
+    long NotClearedCents,
     bool IsClosed,
     bool HasTransactions,
     int AttentionCount,

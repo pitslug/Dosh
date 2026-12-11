@@ -20,7 +20,7 @@ export interface FeedReturn { connected: boolean; error: string | null }
 
 /**
  * The account dialog's Bank feed box (docs/SPEC.md 4.18, "Web client"; mockups/assets/common.js `feedBoxHtml`): an admin's,
- * on an open cash account or card. The dialog holds the choice, the start date and the bank accounts list (read only when
+ * on an open account that takes a feed (a loan only once it exists, 4.22). The dialog holds the choice, the start date and the bank accounts list (read only when
  * needed, `onWantList`) and saves them with the rest of the form; the box's own actions (Connect a bank…, Reconnect, Sync now)
  * act at once. Every state's words and figures are the server's. `budgetId` is the dialog's, from the data on screen.
  */
@@ -124,7 +124,9 @@ export function BankFeedBox({ budgetId, account, isNew, target, pick, onPick, st
         </div>
         <p className="note">{isNew || !account?.hasTransactions
           ? 'The starting balance comes from the bank: its current balance less the transactions brought in, dated the day before the start date.'
-          : 'This account already has transactions, so no starting balance is added. If it differs from the bank, the next reconcile settles it. Transactions entered by hand that the bank also sends will show twice.'}</p>
+          : `This account already has transactions, so no starting balance is added. If it differs from the bank, the next reconcile settles it. ${account.group === 'loan'
+            ? 'Choose a date after the last transaction you have here, or the ones the bank sends will show twice.'
+            : 'Transactions entered by hand that the bank also sends will show twice.'}`}</p>
       </>
     );
   } else if (!view && choices && choices.length === 0) {

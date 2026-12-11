@@ -97,16 +97,16 @@ describe('undo and redo on the account page', () => {
   it('undo a tick by button, redo it by Ctrl+Y, naming the step in the toast, and keep the focus where it was', async () => {
     open();
     await tickFruit();
-    await waitFor(async () => expect(await fruitState()).toBe('Cleared by the bank'));
+    await waitFor(async () => expect(await fruitState()).toBe('Cleared'));
     undoButton().focus();
     fireEvent.click(undoButton());
     await waitFor(() => expect(toastText()).toBe(`Undone: ${LABEL}`));
-    await waitFor(async () => expect(await fruitState()).toBe('Entered, not at the bank yet'));
+    await waitFor(async () => expect(await fruitState()).toBe('Not cleared'));
     expect(document.activeElement).toBe(undoButton());
     expect(redoButton().title).toBe(`Redo ${LABEL} (Ctrl+Y)`);
     ctrl('y');
     await waitFor(() => expect(toastText()).toBe(`Redone: ${LABEL}`));
-    await waitFor(async () => expect(await fruitState()).toBe('Cleared by the bank'));
+    await waitFor(async () => expect(await fruitState()).toBe('Cleared'));
     // Ctrl+Shift+Z redoes too, once there is something to redo.
     ctrl('z');
     await waitFor(() => expect(enabled(redoButton())).toBe(true));
@@ -124,7 +124,7 @@ describe('undo and redo on the account page', () => {
     ctrl('z');
     veil.remove();
     await new Promise((r) => setTimeout(r, 150));
-    expect(await fruitState()).toBe('Cleared by the bank');
+    expect(await fruitState()).toBe('Cleared');
     expect(enabled(undoButton())).toBe(true);
 
     const box = screen.getByRole('checkbox', { name: /^Select Corner Fruit Shop/ });

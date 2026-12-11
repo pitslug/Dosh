@@ -1,8 +1,9 @@
-import { api, errorText } from '../../api';
-import type { Account, AllocationMoves, Id, RuleMade } from '../../api/types';
-import type { BulkAction, BulkFilter, BulkResult, BulkTarget, TransactionBase } from '../../api/types';
-import { MOVE_ALLOCATIONS_TEXT, PAYEE_RULE_TEXT, UNDO_TEXT } from '../../labels';
-import { mergePair } from '../../register/logic';
+import { useReducer, useRef } from 'react';
+import { api, ApiError, errorText } from '../../api';
+import type { Account, AllocationMoves, Id, PaymentLearned, RuleMade } from '../../api/types';
+import type { BulkAction, BulkFilter, BulkResult, BulkTarget, TransactionBase, TransactionState } from '../../api/types';
+import { MOVE_ALLOCATIONS_TEXT, PAYEE_RULE_TEXT, PAYMENT_LEARNED, UNDO_TEXT } from '../../labels';
+import { mergePair, tickCheck } from '../../register/logic';
 import { aboutTransaction, registerUndoPage, type UndoPage } from '../../register/undo';
 import { useInvalidateMoney } from '../../queries';
 import { useUndoHistory, type StepOf } from '../../shell/UndoProvider';
@@ -17,6 +18,9 @@ export const categoryBody = (value: string) => (value === UNALLOCATED_OPTION ? {
 /** The filter form of a change of category (SPEC 4.4): the filters, and the count and fingerprint of the read on screen. */
 export const matchingBody = (filter: BulkFilter, shown: { count: number; fingerprint: string }, categoryId: string) =>
   ({ filter, expectedCount: shown.count, fingerprint: shown.fingerprint, action: 'setCategory' as const, ...bulkTarget(categoryId) });
+
+/** What marking a row not cleared came to, from the answer: a bank row waits for approval again (SPEC 4.20). */
+const unclearedWords = (words: string, r: { needsApproval: boolean }) => (r.needsApproval ? `${words}, so it waits for approval again` : words);
 
 function bulkMessage(action: BulkAction, r: BulkResult, income = false): string {
   const verb = { clear: 'marked cleared', unclear: 'marked not cleared', setCategory: income ? 'marked as income' : 'given the category', delete: 'deleted' }[action];
@@ -52,6 +56,9 @@ export const appliedWords = (applied: AllocationMoves | null | undefined, moved:
 export const ruleMadeWords = (made: RuleMade | null | undefined): string[] =>
   !made ? [] : [PAYEE_RULE_TEXT.made(made.text, made.payeeName), made.moved > 0 ? PAYEE_RULE_TEXT.moved(made.moved) : ''];
 
+/** The payment a write's answer says it taught a payee (SPEC 4.24), in words. */
+export const paymentLearnedWords = (learned: PaymentLearned | null | undefined): string[] => (learned ? [PAYMENT_LEARNED(learned.payeeName, learned.accountName)] : []);
+
 /**
  * A toast's words with more sentences after them (the allocations moved or stayed, the months the server left out): the first
  * ends in a full stop when more follow; with nothing more it is left exactly as it was.
@@ -63,6 +70,13 @@ export const withWords = (base: string, ...more: string[]) => {
 
 /** The step a write's answer names (SPEC 4.14), with words made from what was on screen. */
 const stepNamed = <T extends { undoStepId: Id | null }>(label: (r: T) => string): StepOf<T> => (r) => ({ id: r.undoStepId, label: label(r) });
+
+/** A tick on its way: what its row shows meanwhile, and the server's answer to it: whether it was accepted. */
+interface TickOnItsWay { state: TransactionState; needsApproval: boolean; answered: Promise<boolean> }
+
+/** Whether a row will plainly take a tick to `state`, so it may show it before the answer: never one that asks or needs a category. */
+const takesTick = (t: TransactionBase, state: TransactionState) =>
+  (state === 'cleared' ? t.state === 'uncleared' && tickCheck(t) === 'ok' : t.state === 'cleared');
 
 /**
  * Changes to transactions, each followed by a refresh of balances, register and budget. `budgetId` is the budget of
@@ -91,7 +105,8 @@ export function useRegisterActions(
       // Every write waits for the refresh, which first cancels any register read begun before it, so nothing opens on
       // rows from before the write.
       await invalidate(budgetId);
-      toast(message(r));
+      const words = message(r);
+      if (words) toast(words);
       return r;
     } catch (e) {
       if (onRefused) onRefused(errorText(e), e);
@@ -100,47 +115,103 @@ export function useRegisterActions(
     }
   };
 
+  /**
+   * Ticks on their way, by row (SPEC 4.26): laid over the rows as they are drawn, never written to the query cache, so every
+   * figure, count and the order still come from the server's answer. A row's entry goes when the write that made it has been
+   * refused, or its refresh has landed; a later write's entry takes the place of an earlier one's.
+   */
+  const ticks = useRef(new Map<Id, TickOnItsWay>());
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
+  /** A row as it is drawn: with the tick on its way, if it has one. */
+  const shown = <T extends TransactionBase>(t: T): T => {
+    const tick = ticks.current.get(t.id);
+    return tick ? { ...t, state: tick.state, needsApproval: tick.needsApproval } : t;
+  };
+  /**
+   * Runs the write `work` that ticks `list` to `state`, showing it at once. It is sent once any tick on its way on those rows has
+   * been answered, so the last press always wins; with `onlyAfter` (a second press on one row, which undoes the first) it is not
+   * sent at all if that one was refused. A write says nothing once every one of its rows has been ticked again: the later words
+   * are the truth. One that got no answer may have been taken, so its rows are read again; the symbol goes back at once.
+   */
+  async function ticking<T>(list: TransactionBase[], state: TransactionState, work: () => Promise<T>, message: (r: T) => string, stepOf: StepOf<T>,
+    { landed, onlyAfter }: { landed?: (r: T) => Pick<TickOnItsWay, 'state' | 'needsApproval'>; onlyAfter?: boolean } = {}) {
+    const before = [...new Set(list.map((t) => ticks.current.get(t.id)?.answered))].filter((p) => p !== undefined);
+    let answer: (accepted: boolean) => void = () => {};
+    const mine: TickOnItsWay = { state, needsApproval: false, answered: new Promise((resolve) => { answer = resolve; }) };
+    const ids = list.filter((t) => takesTick(shown(t), state)).map((t) => t.id);
+    for (const id of ids) ticks.current.set(id, mine);
+    redraw();
+    try {
+      if (before.length && (await Promise.all(before)).includes(false) && onlyAfter) return undefined;
+      return await run(async () => {
+        const r = await work();
+        answer(true);
+        if (landed) { Object.assign(mine, landed(r)); redraw(); }
+        return r;
+      }, (r) => (ids.length === list.length && ids.every((id) => ticks.current.get(id) !== mine) ? '' : message(r)), (text, e) => {
+        toast(text);
+        if (!(e instanceof ApiError)) void invalidate(budgetId);
+      }, stepOf);
+    } finally {
+      // Refused, or never sent: what waits behind it goes on. (Already answered, this does nothing.)
+      answer(false);
+      for (const id of ids) if (ticks.current.get(id) === mine) ticks.current.delete(id);
+      redraw();
+    }
+  }
+
+  /** Marks one row cleared or not. A cleared row waiting for approval is approved. */
+  function mark(t: TransactionBase, state: 'cleared' | 'uncleared', onlyAfter = false) {
+    const { needsApproval } = shown(t);
+    const step = state === 'uncleared' ? UNDO_TEXT.markedNotCleared : needsApproval ? UNDO_TEXT.approved : UNDO_TEXT.markedCleared;
+    void ticking([t], state, () => b.updateTransaction(t.id, { state }), (r) =>
+      withWords(state === 'cleared' ? (needsApproval ? 'Approved and cleared' : 'Marked cleared') : unclearedWords('Marked not cleared', r), r.allocationsStayed ? MOVE_ALLOCATIONS_TEXT.stayedOne : ''),
+      stepNamed(() => step(about(t))), { onlyAfter, landed: (r) => ({ state: r.state, needsApproval: r.needsApproval }) });
+  }
+
   return {
+    shown,
+    mark,
     /**
-     * The row's tick: approve and clear, or untick. A reconciled row's tick asks to unlock it first, in the bar above the list
+     * The row's tick and the C key: approve and clear, or untick. A reconciled row's tick asks to unlock it first, in the bar above the list
      * (`useRegisterList`'s `tick`), so it never comes here; if it did, the server's refusal is shown in its own words. The
      * approve-needs-a-category rule is the server's too.
      */
     toggle(t: TransactionBase) {
-      const state = t.state === 'uncleared' ? 'cleared' : 'uncleared';
-      const step = state === 'uncleared' ? UNDO_TEXT.markedNotCleared : t.needsApproval ? UNDO_TEXT.approved : UNDO_TEXT.markedCleared;
-      void run(() => b.updateTransaction(t.id, { state }), (r) =>
-        withWords(state === 'cleared' ? (t.needsApproval ? 'Approved and cleared' : 'Marked cleared') : 'Marked not cleared', r.allocationsStayed ? MOVE_ALLOCATIONS_TEXT.stayedOne : ''),
-        undefined, stepNamed(() => step(about(t))));
+      // Against what the row shows: a second press while the first is on its way takes it back.
+      mark(t, shown(t).state === 'uncleared' ? 'cleared' : 'uncleared', true);
     },
     /** Unlock and mark not cleared on a reconciled row (owner, 8 December 2026): the unlock and the change are one write and one step. */
     unlockAndUnclear(t: TransactionBase) {
-      return run(() => b.updateTransaction(t.id, { unlock: true, state: 'uncleared' }), () => 'Unlocked and marked not cleared', undefined,
+      return run(() => b.updateTransaction(t.id, { unlock: true, state: 'uncleared' }), (r) => unclearedWords('Unlocked and marked not cleared', r), undefined,
         stepNamed(() => UNDO_TEXT.markedNotCleared(about(t))));
     },
     approve(list: TransactionBase[]) {
-      const waiting = list.filter((t) => t.needsApproval);
+      // What the list read, or a tick just answered, says is waiting: a tick still on its way hides nothing from the person's press.
+      const waiting = list.filter((t) => t.needsApproval || shown(t).needsApproval);
       const ids = waiting.map((t) => t.id);
       if (!ids.length) return toast('Nothing here needs approving');
       const one = waiting.length === 1 ? waiting[0] : undefined;
-      void run(() => b.bulkTransactions({ ids, action: 'clear' }), (r) =>
+      void ticking(waiting, 'cleared', () => b.bulkTransactions({ ids, action: 'clear' }), (r) =>
         withWords((r.changed === 1 ? 'Approved and cleared' : `Approved and cleared ${r.changed}`) +
-        (r.skippedNoCategory ? `, ${r.skippedNoCategory} still need a category` : ''), stayed(r)), undefined,
+        (r.skippedNoCategory ? `, ${r.skippedNoCategory} still need a category` : ''), stayed(r)),
       stepNamed((r) => (one ? UNDO_TEXT.approved(about(one)) : UNDO_TEXT.bulkApproved(r.changed))));
     },
     /**
      * A bulk action on ticked rows. `rows` are the rows on screen the ids name: when a delete deleted just one of them (the
-     * rest reconciled or gone), its step names that row as a single delete does, from the ids the server says it deleted.
+     * rest reconciled or gone), its step names that row as a single delete does, from the ids the server says it deleted; a
+     * clear or unclear shows on them at once.
      */
     bulk(ids: string[], action: BulkAction, categoryId?: string, rows: TransactionBase[] = [], moveAllocations?: boolean) {
       // A change of category names a category, or Unallocated as income (SPEC 4.4); with the person's Yes, its allocations move too.
       const income = categoryId === UNALLOCATED_OPTION;
-      return run(() => b.bulkTransactions({ ids, action, ...(categoryId ? bulkTarget(categoryId) : {}), ...(moveAllocations !== undefined && { moveAllocations }) }),
-        (r) => withWords(bulkMessage(action, r, income), ...appliedWords(r.allocationMoves, MOVE_ALLOCATIONS_TEXT.movedMany), stayed(r)), undefined,
-        stepNamed((r) => {
-          const only = action === 'delete' && r.deletedIds.length === 1 ? rows.find((t) => t.id === r.deletedIds[0]) : undefined;
-          return only ? UNDO_TEXT.deleted(about(only)) : income ? UNDO_TEXT.bulkIncome(r.changed) : BULK_STEP[action](r.changed);
-        }));
+      const send = () => b.bulkTransactions({ ids, action, ...(categoryId ? bulkTarget(categoryId) : {}), ...(moveAllocations !== undefined && { moveAllocations }) });
+      const message = (r: BulkResult) => withWords(bulkMessage(action, r, income), ...appliedWords(r.allocationMoves, MOVE_ALLOCATIONS_TEXT.movedMany), stayed(r));
+      const stepOf = stepNamed((r: BulkResult) => {
+        const only = action === 'delete' && r.deletedIds.length === 1 ? rows.find((t) => t.id === r.deletedIds[0]) : undefined;
+        return only ? UNDO_TEXT.deleted(about(only)) : income ? UNDO_TEXT.bulkIncome(r.changed) : BULK_STEP[action](r.changed);
+      });
+      return action === 'clear' || action === 'unclear' ? ticking(rows, action === 'clear' ? 'cleared' : 'uncleared', send, message, stepOf) : run(send, message, undefined, stepOf);
     },
     /**
      * setCategory on every row the list's filter matches (SPEC 4.4), sent with the count and the fingerprint of the read the

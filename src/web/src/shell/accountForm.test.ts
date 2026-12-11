@@ -31,7 +31,7 @@ describe('loanTermsBody', () => {
 
   it('leaves the next repayment out when the owner did not edit it, so the repayment need keeps its schedule', () => {
     const body = loanTermsBody(shown, { ...shown, repay: '3300.00' }, true);
-    expect(body).toEqual({ rateBasisPoints: 550, repaymentCents: 330000, frequency: 'monthly', offsetAccountId: null });
+    expect(body).toEqual({ repaymentCents: 330000, frequency: 'monthly', offsetAccountId: null });
     expect(body).not.toHaveProperty('nextDue');
   });
 
@@ -51,7 +51,15 @@ describe('loanTermsBody', () => {
 
   it('saves a loan that has no repayment date (no need by a date) without asking for one', () =>
     expect(loanTermsBody({ ...shown, nextDue: '' }, { ...shown, nextDue: '', repay: '3300.00' }, true))
-      .toEqual({ rateBasisPoints: 550, repaymentCents: 330000, frequency: 'monthly', offsetAccountId: null }));
+      .toEqual({ repaymentCents: 330000, frequency: 'monthly', offsetAccountId: null }));
+
+  it('sends the rate only when it changed, however it is written, or with a loan’s first terms', () => {
+    expect(loanTermsBody(shown, { ...shown, rate: '5.24' }, true)).toMatchObject({ rateBasisPoints: 524 });
+    expect(loanTermsBody(shown, { ...shown, rate: '5.5' }, true)).not.toHaveProperty('rateBasisPoints');
+    expect(loanTermsBody(shown, shown, false)).toMatchObject({ rateBasisPoints: 550 });
+    // A loan whose rate the server does not know keeps it unknown.
+    expect(loanTermsBody({ ...shown, rate: '' }, { ...shown, rate: '', repay: '1.00' }, true)).toMatchObject({ repaymentCents: 100 });
+  });
 
   it('refuses a rate or repayment it cannot read', () => {
     expect(loanTermsBody(shown, { ...shown, rate: 'abc' }, true)).toBe('invalid');

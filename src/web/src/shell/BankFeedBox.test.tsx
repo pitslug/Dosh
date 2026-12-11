@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Api } from '../api/api';
 import type { FixtureOptions } from '../api/fixtures';
+import type { Account, UpdateAccountRequest } from '../api/types';
 
 // The account dialog's Bank feed box (docs/SPEC.md 4.18, "Web client") against the invented server, fresh for each test.
 // Leaving for openfeed is captured: nothing leaves the page. Budget calls are recorded by name, in order, and a test may
@@ -22,7 +23,8 @@ vi.mock('../api', async (importOriginal) => {
     });
   };
   const api = new Proxy({}, { get: (_t, key: string) => (key === 'forBudget' ? forBudget : (server.api as unknown as Record<string, unknown>)[key]) }) as Api;
-  return { ...real, useFixtures: true, api };
+  // The page's day is the invented server's, whatever day the tests run on.
+  return { ...real, useFixtures: true, fixtureToday: '2026-12-10', api };
 });
 vi.mock('../bankFeed/leave', () => ({ leaveFor: (url: string) => { server.left.push(url); } }));
 
@@ -202,7 +204,7 @@ describe('the Bank feed box on a new account', () => {
     expect(box().queryByRole('status')).toBeNull();
   });
 
-  it('is not shown to a member, or for a loan or a tracking account', async () => {
+  it('is not shown to a member, or for a new loan or a tracking account', async () => {
     start({}, 'member');
     await open({ mode: 'add', budgetId: B });
     expect(await screen.findByLabelText('Name')).toBeTruthy();
@@ -364,6 +366,72 @@ describe('the Bank feed box on a linked account', () => {
     cleanup();
     start({}, 'member');
     await open({ mode: 'edit', id: 'card' });
+    expect(await screen.findByLabelText('Name')).toBeTruthy();
+    await waitFor(() => expect(qc.isFetching()).toBe(0));
+    expect(screen.queryByRole('group', { name: 'Bank feed' })).toBeNull();
+  });
+});
+
+describe('the Bank feed box on a loan', () => {
+  const WAIT_LIST = 'Example Bank · Bills Saver · ••4410';
+  const LOAN_NOTE = 'This account already has transactions, so no starting balance is added. If it differs from the bank, the next reconcile settles it. '
+    + 'Choose a date after the last transaction you have here, or the ones the bank sends will show twice.';
+  const pickFor = async (id: string) => {
+    const closed = await open({ mode: 'edit', id });
+    await screen.findByRole('group', { name: 'Bank feed' });
+    fireEvent.focus(picker());
+    await waitFor(() => expect(optionTexts()).toContain(WAIT_LIST));
+    choose(WAIT_LIST);
+    return closed;
+  };
+
+  it('is there for a loan that already exists, saying to start after its last transaction, and links it on Save sending no loan terms', async () => {
+    const sent: unknown[] = [];
+    const real = server.api.forBudget(B);
+    server.budget.updateAccount = (id: string, body: UpdateAccountRequest) => { sent.push(body); return real.updateAccount(id, body); };
+    const before = (await account('mortgage'))?.loan;
+    const closed = await pickFor('mortgage');
+    expect(box().getByText(LOAN_NOTE)).toBeTruthy();
+    expect(box().queryByText(/entered by hand/)).toBeNull();
+    // Its rows are already here, so the start date begins at today, not at the first of the month.
+    expect((box().getByLabelText('Start date') as HTMLInputElement).value).toBe(toIso(today()));
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(closed).toHaveBeenCalled());
+    expect(sent).toEqual([{ name: 'Home loan' }]);
+    expect(await account('mortgage')).toMatchObject({ bankFeed: { state: 'working' }, loan: before });
+  });
+
+  it('keeps the words for rows entered by hand on a cash account', async () => {
+    await pickFor('bills');
+    expect(box().getByText(/Transactions entered by hand that the bank also sends will show twice\.$/)).toBeTruthy();
+    expect(box().queryByText(/Choose a date after the last transaction/)).toBeNull();
+    expect((box().getByLabelText('Start date') as HTMLInputElement).value).toBe(`${toIso(today()).slice(0, 8)}01`);
+  });
+
+  it('says the starting balance comes from the bank on a loan with no rows', async () => {
+    const made = await server.api.forBudget(B).createAccount({ name: 'Car loan', group: 'loan', openingCents: 0, asAt: '2026-12-01',
+      loan: { rateBasisPoints: 550, repaymentCents: 50000, frequency: 'monthly', nextDue: '2026-12-21', offsetAccountId: null } });
+    await pickFor(made.id);
+    expect(box().getByText(/^The starting balance comes from the bank/)).toBeTruthy();
+    expect(box().queryByText(LOAN_NOTE)).toBeNull();
+  });
+
+  it('links an imported loan with no terms yet without asking for them', async () => {
+    const real = server.api.forBudget(B);
+    server.budget.listAccounts = async () => (await real.listAccounts()).map((a) => (a.id === 'mortgage' ? { ...a, loan: null } : a));
+    const sent: unknown[] = [];
+    server.budget.updateAccount = (id: string, body: UpdateAccountRequest) => { sent.push(body); return real.updateAccount(id, body); };
+    const closed = await pickFor('mortgage');
+    await waitFor(() => expect(qc.isFetching()).toBe(0));
+    expect((qc.getQueryData(keys.accounts(B)) as Account[]).find((a) => a.id === 'mortgage')?.loan).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(closed).toHaveBeenCalled());
+    expect(sent).toEqual([{ name: 'Home loan' }]);
+  });
+
+  it('is not there for a member', async () => {
+    start({}, 'member');
+    await open({ mode: 'edit', id: 'mortgage' });
     expect(await screen.findByLabelText('Name')).toBeTruthy();
     await waitFor(() => expect(qc.isFetching()).toBe(0));
     expect(screen.queryByRole('group', { name: 'Bank feed' })).toBeNull();

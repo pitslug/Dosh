@@ -91,6 +91,13 @@ describe('http api client', () => {
     expect(f.mock.calls[1]?.[0]).toBe('/api/budgets/b1/accounts/acc%201/transactions?from=2026-12-01&includeReconciled=false');
   });
 
+  it('a register read can be stopped', async () => {
+    const f = fakeFetch(200, {});
+    const stop = new AbortController();
+    await createHttpApi({ fetch: f }).forBudget('b1').getRegister('a', {}, stop.signal);
+    expect(f.mock.calls[0]?.[1]?.signal).toBe(stop.signal);
+  });
+
   it('turns a 401 into a redirect to sign in', async () => {
     const onUnauthorised = vi.fn();
     const api = createHttpApi({ fetch: fakeFetch(401), onUnauthorised });

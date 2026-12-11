@@ -1,17 +1,19 @@
-import type { RefObject } from 'react';
+import { useState, type ReactNode, type RefObject } from 'react';
 import type { Account } from '../../api/types';
 import { ACCOUNT_KIND_TEXT, COMING_LATER, L } from '../../labels';
 import { formatMoney } from '../../money';
 import { today } from '../../clock';
 import { AddIcon, FilterIcon, ImportIcon } from '../../ui/icons';
+import { LoanDetails } from '../../loan/LoanDetails';
 import { UndoButtons } from '../../ui/UndoButtons';
 import type { UndoControls } from '../../shell/useUndoControls';
+import { FeedBanner } from './FeedBanner';
 import { FilterPanel } from './FilterPanel';
 import { lastReconciledText } from './lastReconciled';
 import { isFiltered, viewLabel, type RegisterView } from './useRegisterView';
 
 /** The account page header in the approved arrangement (brief 5.2). */
-export function AccountHeader({ account, view, onView, query, onQuery, searchRef, onAdd, onReconcile, filterOpen, setFilterOpen, undo, columnsChanged, onResetColumns }: {
+export function AccountHeader({ account, view, onView, query, onQuery, searchRef, onAdd, onReconcile, filterOpen, setFilterOpen, undo, columnsChanged, onResetColumns, todo }: {
   account: Account; view: RegisterView; onView: (patch: Partial<RegisterView>) => void;
   query: string; onQuery: (q: string) => void; searchRef: RefObject<HTMLInputElement>;
   onAdd: () => void; onReconcile: () => void; filterOpen: boolean; setFilterOpen: (open: boolean) => void;
@@ -19,19 +21,31 @@ export function AccountHeader({ account, view, onView, query, onQuery, searchRef
   undo: UndoControls;
   /** Whether any register column has a width the person set, and setting them all back. */
   columnsChanged: boolean; onResetColumns: () => void;
+  /** The to-do banner, right above the toolbar (owner, 11 December 2026). */
+  todo: ReactNode;
 }) {
-  const cleared = account.clearedBalanceCents, balance = account.balanceCents;
+  const { clearedBalanceCents: cleared, toApproveCents: toApprove, notClearedCents: notCleared, balanceCents: balance } = account;
+  const [loanOpen, setLoanOpen] = useState(false);
+  const reconcile = <button type="button" className="btn blue" onClick={onReconcile}>{L.reconcile}</button>;
   return (
+    <>
     <header className="acct-head">
       <div className="titlerow">
-        <div><h1>{account.name}</h1><small>{ACCOUNT_KIND_TEXT[account.group]}. {lastReconciledText(account.lastReconciledAt, today())}</small></div>
-        <button type="button" className="btn blue" onClick={onReconcile}>{L.reconcile}</button>
+        {/* Focusable by the app, not by Tab: where the focus goes when the control that held it goes away (`FeedBanner`). */}
+        <div><h1 tabIndex={-1}>{account.name}</h1><small>{ACCOUNT_KIND_TEXT[account.group]}. {lastReconciledText(account.lastReconciledAt, today())}</small></div>
+        {account.group === 'loan'
+          ? <div className="acts"><button type="button" className="btn ghost" onClick={() => setLoanOpen(true)}>Loan details</button>{reconcile}</div>
+          : reconcile}
       </div>
-      <div className="sum" role="group" aria-label="Cleared plus not cleared equals balance">
+      <div className="sum" role="group" aria-label={`Cleared${toApprove ? ' plus to approve' : ''} plus not cleared equals balance`}>
         <div className="fact"><span>{L.cleared}</span><b>{formatMoney(cleared)}</b></div><i aria-hidden="true">+</i>
-        <div className="fact"><span>{L.notCleared}</span><b>{formatMoney(balance - cleared)}</b></div><i aria-hidden="true">=</i>
+        {/* Left out while nothing waits (SPEC 4.20). */}
+        {toApprove !== 0 && <><div className="fact"><span>{L.toApprove}</span><b>{formatMoney(toApprove)}</b></div><i aria-hidden="true">+</i></>}
+        <div className="fact"><span>{L.notCleared}</span><b>{formatMoney(notCleared)}</b></div><i aria-hidden="true">=</i>
         <div className="fact"><span>{L.balance}</span><b>{formatMoney(balance)}</b></div>
       </div>
+      <FeedBanner account={account} />
+      {todo}
       <div className="toolrow">
         <button type="button" className="btn ic" onClick={onAdd}><AddIcon />Add transaction</button>
         <UndoButtons controls={undo} />
@@ -49,5 +63,7 @@ export function AccountHeader({ account, view, onView, query, onQuery, searchRef
         </span>
       </div>
     </header>
+    {loanOpen && <LoanDetails account={account} onClose={() => setLoanOpen(false)} />}
+    </>
   );
 }

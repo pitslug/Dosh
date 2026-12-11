@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Loan details mock-up</title>
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/dosh.css">
+<link rel="stylesheet" href="assets/app-rules.css">
+</head>
+<body class="app">
+<div id="app"></div>
+<script src="assets/common.js"></script>
+<script>
+/* Loan details (proposal, 11 December 2026): a small window on a loan's page for what Edit account used to hold: the rate and
+   its past rates, the repayment, how often, the next one and the offset account. Fill in from bank reads the loan at the
+   bank (openfeed's account detail; every field is optional there) and shows its figures beside a Use button each: a figure
+   goes into its box, and nothing is saved until Save. ?open=1 opens the window, ?open=bank with the bank's figures. */
+const q = new URLSearchParams(location.search);
+const LOAN = { rate: '5.50', repay: '3,200.00', every: 'Monthly', next: '2026-12-21', offset: 'offset' };
+const BANK = [['rate', 'Interest rate', '5.24', '5.24% variable'], ['repay', 'Minimum repayment', '2,980.00', '$2,980.00'], ['every', 'How often', 'Monthly', 'Monthly'], ['next', 'Next repayment', '2026-12-21', '21 Dec 2026']];
+const ROWS = [['30/11/2026', 'Interest charged', '$1,880.25', '', '−$412,300.00', 'c'], ['21/11/2026', 'Payment from Everyday', '', '$3,200.00', '−$410,419.75', 'c'], ['31/10/2026', 'Interest charged', '$1,953.64', '', '−$413,619.75', 'r'],
+  ['21/10/2026', 'Payment from Everyday', '', '$3,200.00', '−$411,666.11', 'r'], ['30/09/2026', 'Interest charged', '$1,895.10', '', '−$414,866.11', 'r']];
+const LOCK = '<svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><rect x="2.5" y="5.5" width="7" height="5" rx="1" fill="currentColor"/><path d="M4 5.5V4a2 2 0 0 1 4 0v1.5" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>';
+/* which window is open: '' | 'loan' | 'rates' | 'account' */
+let open = { 1: 'loan', bank: 'loan', rates: 'rates', account: 'account' }[q.get('open')] || '', bank = q.get('open') === 'bank', back = '', f = { ...LOAN, from: '2026-12-10' };
+let RATES = [['2024-03-01', 6.25], ['2025-03-01', 6.00], ['2025-06-01', 5.75], ['2026-10-01', 5.50]];
+const DAY = '2026-12-10';
+const dayText = d => new Date(d + 'T12:00').toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' });
+const pc = r => r.toFixed(2) + '%';
+/* One line, stepped: a rate holds until the next one starts. One series, so no legend; its values are in the list under it. */
+function chartHtml() {
+  const W = 480, H = 190, L = 40, R = 14, T = 22, B = 24, t = d => new Date(d + 'T12:00').getTime();
+  const a = t(RATES[0][0]), z = t(DAY), lo = Math.floor(Math.min(...RATES.map(r => r[1])) * 2 - .01) / 2, hi = Math.ceil(Math.max(...RATES.map(r => r[1])) * 2 + .01) / 2;
+  const x = d => L + (t(d) - a) / (z - a) * (W - L - R), y = r => T + (hi - r) / (hi - lo) * (H - T - B);
+  let path = '', grid = '', years = '';
+  RATES.forEach(([d, r], i) => { path += (i ? `H${x(d).toFixed(1)}V${y(r).toFixed(1)}` : `M${x(d).toFixed(1)} ${y(r).toFixed(1)}`); });
+  path += `H${x(DAY).toFixed(1)}`;
+  for (let r = lo; r <= hi + .001; r += .5) grid += `<line x1="${L}" x2="${W - R}" y1="${y(r)}" y2="${y(r)}" stroke="var(--line)"/><text x="${L - 8}" y="${y(r) + 4}" text-anchor="end">${r.toFixed(1)}%</text>`;
+  for (let Y = new Date(a).getFullYear() + 1; Y <= new Date(z).getFullYear(); Y++) years += `<text x="${x(Y + '-01-01')}" y="${H - 4}" text-anchor="middle">${Y}</text>`;
+  const last = RATES[RATES.length - 1], first = RATES[0];
+  return `<div class="ratechart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Interest rate from ${pc(first[1])} on ${dayText(first[0])} to ${pc(last[1])} now">${grid}${years}
+    <path d="${path}" fill="none" stroke="var(--now)" stroke-width="2" stroke-linejoin="round"/>
+    <circle cx="${x(DAY)}" cy="${y(last[1])}" r="5" fill="var(--now)" stroke="var(--surface)" stroke-width="2"/>
+    <text class="val" x="${x(first[0]) + 4}" y="${y(first[1]) - 8}">${pc(first[1])}</text><text class="val" x="${x(DAY) + 4}" y="${y(last[1]) + 20}" text-anchor="end">${pc(last[1])} now</text>
+    <rect class="hit" x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" fill="transparent"/></svg></div>`;
+}
+function ratesHtml() {
+  return `<div class="veil"><div class="dialog ld" role="dialog" aria-modal="true" aria-label="Home loan interest rate">
+    <h2>Home loan interest rate</h2>${chartHtml()}
+    <table class="ratelist">${[...RATES].reverse().map(([d, r]) => `<tr><td><b>${pc(r)}</b></td><td>from ${dayText(d)}</td><td><button class="linkbtn" aria-label="Remove ${pc(r)} from ${dayText(d)}" data-rm="${d}">Remove</button></td></tr>`).join('')}</table>
+    <div class="rateadd"><div class="field sm money"><label for="r-rate">Add a rate</label><input id="r-rate" inputmode="decimal" placeholder="0.00"><span class="unit">% a year</span></div>
+      <div class="field sm"><label for="r-from">From</label><input id="r-from" type="date"></div><button class="btn ghost" data-go="addrate">Add</button></div>
+    <div class="btnrow"><button class="btn blue" data-go="closerates">Done</button></div></div></div>`;
+}
+function accountHtml() {
+  return `<div class="veil"><div class="dialog ld" role="dialog" aria-modal="true" aria-label="Edit Home loan">
+    <h2>Edit account</h2>
+    <div class="field sm"><label for="a-name">Name</label><input id="a-name" value="Home loan"></div>
+    <div class="field sm"><label for="a-kind">Kind of account</label><select id="a-kind" disabled><option>Home loan or personal loan</option></select></div>
+    <p class="note">Balance −$412,300.00. It comes from the transactions, so it is not edited here. If it is wrong, reconcile the account.</p>
+    <div class="ldline"><span>5.50% a year · $3,200.00 monthly · next 21 Dec 2026</span><button class="btn ghost sm" data-go="open">Loan details</button></div>
+    <fieldset class="feedbox"><legend>Bank feed</legend><div class="field sm"><label for="a-feed">Bank account</label><select id="a-feed"><option>Example Bank · Home Loan · ••2208</option><option>None</option></select></div></fieldset>
+    <p class="note">An account closes once its balance is zero. It is hidden, not deleted, so its history stays.</p>
+    <div class="btnrow"><button class="btn blue" data-go="saveacct">Save changes</button><button class="btn ghost" data-go="cancel">Cancel</button><span style="margin-left:auto"><button class="btn ghost" disabled>Close account</button></span></div></div></div>`;
+}
+function windowHtml() {
+  const rateChanged = f.rate !== LOAN.rate;
+  return `<div class="veil"><div class="dialog ld" role="dialog" aria-modal="true" aria-label="Home loan details">
+    <h2>Home loan details</h2>
+    <div class="two">
+      <div class="field sm money"><label for="ld-rate">Interest rate</label><input id="ld-rate" data-k="rate" inputmode="decimal" value="${f.rate}"><span class="unit">% a year</span></div>
+      ${rateChanged ? `<div class="field sm"><label for="ld-from">New rate applies from</label><input id="ld-from" data-k="from" type="date" value="${f.from}"></div>` : '<div></div>'}
+    </div>
+    <div class="below"><button class="linkbtn" data-go="rates">Rate history</button></div>
+    <div class="two">
+      <div class="field sm"><label for="ld-repay">Repayment</label><input id="ld-repay" data-k="repay" inputmode="decimal" value="${f.repay}"></div>
+      <div class="field sm"><label for="ld-every">How often</label><select id="ld-every" data-k="every">${['Weekly', 'Fortnightly', 'Monthly'].map(o => `<option${o === f.every ? ' selected' : ''}>${o}</option>`).join('')}</select></div>
+    </div>
+    <div class="two">
+      <div class="field sm"><label for="ld-next">Next repayment</label><input id="ld-next" data-k="next" type="date" value="${f.next}"></div>
+      <div class="field sm"><label for="ld-offset">Offset account</label><select id="ld-offset" data-k="offset"><option value="">None</option>${ACCOUNTS.filter(a => a.group === 'cash' && !a.closed).map(a => `<option value="${a.id}"${a.id === f.offset ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select></div>
+    </div>
+    ${bank ? `<fieldset class="feedbox"><legend>From your bank</legend><table class="bankfill">${BANK.map(([k, label, v, shown]) => `<tr><td>${label}</td><td>${shown}</td><td>${f[k] === v ? '<span class="same">Same</span>' : `<button type="button" class="btn ghost sm" data-use="${k}" aria-label="Use the bank’s ${label.toLowerCase()}">Use</button>`}</td></tr>`).join('')}</table>
+      <p class="note">Example Bank · Home Loan · ••2208, read just now. Nothing changes until you save.</p></fieldset>` : ''}
+    <div class="btnrow"><button class="btn blue" data-go="save">Save changes</button><button class="btn ghost" data-go="cancel">Cancel</button>
+      ${bank ? '' : '<button class="btn ghost" data-go="bank" style="margin-left:auto">Fill in from bank</button>'}</div>
+  </div></div>`;
+}
+function render() {
+  $('#app').innerHTML = navHtml('Accounts') + `<main class="shell side top"><aside class="pane accounts" id="accounts-panel">${accountsHtml('mortgage')}</aside>
+    <div class="col">
+    <header class="acct-head">
+      <div class="titlerow"><div><h1>Home loan</h1><small>Loan. Last reconciled 30 Oct</small></div>
+        <div class="acts"><button class="btn ghost" data-go="open">Loan details</button><button class="btn blue">Reconcile</button></div></div>
+      <div class="sum"><div class="fact"><span>Cleared</span><b>−$412,300.00</b></div><i>+</i><div class="fact"><span>Not cleared</span><b>$0.00</b></div><i>=</i><div class="fact"><span>Balance</span><b>−$412,300.00</b></div></div>
+      <div class="toolrow"><button class="btn ic">Add transaction</button><button class="btn ghost ic" disabled>Undo</button><button class="btn ghost ic" disabled>Redo</button>
+        <span class="right"><input type="search" placeholder="Search payee or category" aria-label="Search"><button class="btn ghost ic">Filter</button></span></div>
+    </header>
+    <section class="pane reg"><div class="scroll"><table><thead><tr><th><input type="checkbox" aria-label="Select all"></th><th class="mk"></th><th>Date</th><th>Payee</th><th>Category</th><th class="hide-s">Note</th><th class="num">Out</th><th class="num">In</th><th class="num hide-s">Running total</th><th></th></tr></thead>
+      <tbody>${ROWS.map(r => `<tr><td><input type="checkbox" aria-label="Select"></td><td class="mk"></td><td>${r[0]}</td><td>${r[1]}</td><td></td><td class="hide-s"></td><td class="num">${r[2]}</td><td class="num">${r[3]}</td><td class="num hide-s">${r[4]}</td><td><span class="st ${r[5]}">${r[5] === 'r' ? LOCK : '✓'}</span></td></tr>`).join('')}</tbody></table></div></section>
+    </div></main>${{ loan: windowHtml, rates: ratesHtml, account: accountHtml, '': () => '' }[open]()}`;
+}
+document.addEventListener('click', e => {
+  const g = e.target.closest('[data-go]'), u = e.target.closest('[data-use]');
+  const rm = e.target.closest('[data-rm]');
+  if (rm && RATES.length > 1) { RATES = RATES.filter(x => x[0] !== rm.dataset.rm); return render(); }
+  if (u) { const b = BANK.find(x => x[0] === u.dataset.use); f[b[0]] = b[2]; render(); return; }
+  if (!g) return;
+  const what = g.dataset.go;
+  if (what === 'open') { back = open === 'account' ? 'account' : ''; open = 'loan'; bank = false; f = { ...LOAN, from: DAY }; }
+  else if (what === 'bank') bank = true;
+  else if (what === 'rates') open = 'rates';
+  else if (what === 'closerates') open = 'loan';
+  else if (what === 'addrate') { const r = parseFloat($('#r-rate').value), d = $('#r-from').value; if (!(r > 0) || !d) return toast('Enter a rate and the date it starts'); RATES = [...RATES.filter(x => x[0] !== d), [d, r]].sort(); }
+  else { const was = open; open = was === 'loan' ? back : ''; if (what === 'save') toast('Home loan saved'); }
+  render();
+});
+document.addEventListener('change', e => { const k = e.target.dataset.k; if (k) { f[k] = e.target.value; render(); } });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && open) { open = open === 'rates' ? 'loan' : open === 'loan' ? back : ''; render(); } });
+/* Pointing at the line shows the rate on that day. */
+document.addEventListener('mousemove', e => {
+  const c = document.querySelector('.ratechart'); if (!c) return; let tip = c.querySelector('.tip');
+  if (!e.target.closest('.ratechart .hit')) { if (tip) tip.remove(); return; }
+  const box = e.target.getBoundingClientRect(), wrap = c.getBoundingClientRect(), a = new Date(RATES[0][0] + 'T12:00').getTime(), z = new Date(DAY + 'T12:00').getTime();
+  const at = a + (e.clientX - box.left) / box.width * (z - a), r = [...RATES].reverse().find(x => new Date(x[0] + 'T12:00').getTime() <= at) || RATES[0];
+  if (!tip) { tip = document.createElement('div'); tip.className = 'tip'; c.appendChild(tip); }
+  tip.textContent = pc(r[1]) + ' from ' + dayText(r[0]); tip.style.left = (e.clientX - wrap.left) + 'px'; tip.style.top = (e.clientY - wrap.top) + 'px';
+});
+render();
+</script>
+</body>
+</html>

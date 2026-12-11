@@ -16,7 +16,7 @@ import { categoryNames, categorySections, matchesQuery, payeeSections, type List
 import { keys as queryKeys } from '../../queries';
 import { isWholeTransfer, RECONCILED_LOCKED, reconciledPaymentChanges, type EntryField, type EntryFocus } from '../../register/logic';
 import { MOVE_ALLOCATIONS_TEXT, UNDO_TEXT } from '../../labels';
-import { appliedWords, ruleMadeWords, withWords } from './useRegisterActions';
+import { appliedWords, paymentLearnedWords, ruleMadeWords, withWords } from './useRegisterActions';
 import { DateBox } from './DateBox';
 import { EntryCombo } from './EntryCombo';
 import { SplitLines, type LineField } from './SplitLines';
@@ -320,7 +320,8 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
     const match = findOption(payeeOpts, value);
     if (auto && match && match.label === filledBy.current) return;
     // A saved payee fills in its top suggestion (SPEC 4.12).
-    const fill = !match || match.transfer ? '' : suggestedOptions(match.payee, offered)[0]?.label ?? '';
+    // A plain row on a loan takes no category (SPEC 4.22), so nothing is filled in there.
+    const fill = !match || match.transfer || plainRowTakesNoCategory(accountGroup) ? '' : suggestedOptions(match.payee, offered)[0]?.label ?? '';
     if (match && fill) {
       setCategory(fill);
       autoFilled.current = fill;
@@ -452,7 +453,7 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
     saving.current = true;
     const approved = (t: TransactionBase) => t.approvedNow === true;
     const saved = await actions.run(() => actions.api.updateTransaction(transaction.id, { ...edited, ...(move !== undefined && { moveAllocations: move }) }),
-      (t) => withWords(approved(t) ? 'Saved and approved' : 'Saved', ...appliedWords(t.allocationMoves, MOVE_ALLOCATIONS_TEXT.movedOne), ...ruleMadeWords(t.ruleMade)),
+      (t) => withWords(approved(t) ? 'Saved and approved' : 'Saved', ...appliedWords(t.allocationMoves, MOVE_ALLOCATIONS_TEXT.movedOne), ...ruleMadeWords(t.ruleMade), ...paymentLearnedWords(t.paymentLearned)),
       // The write itself refused as locked (a row reconciled since its preview): asked like the preview's refusal.
       (text, e) => { if (edited.unlock || !isLocked(e) || !askUnlock(text)) setProblem({ text }); },
       actions.stepNamed((t) => (approved(t) ? UNDO_TEXT.changedAndApproved : UNDO_TEXT.changed)(actions.about(t))));

@@ -124,12 +124,13 @@ public sealed class BankFeedPuller(AppDbContext db, CurrentBudget current, IServ
         // 1. Renew the access token; a rotated refresh token is saved at once, before any data call.
         if ((await RenewAsync(connection, setup, now, ct)).AccessToken is not { } accessToken) return;
 
-        // 2. Each link whose Dosh account is open, oldest link first (sorted in memory: sqlite cannot order DateTimeOffset).
+        // 2. Each link whose Dosh account is open, cash accounts first (a payment comes in on the account that pays before its other
+        // side's bank row looks for it, docs/SPEC.md 4.24), then oldest link first (sorted in memory: sqlite cannot order DateTimeOffset).
         var links = (await db.Set<BankLink>().AsNoTracking().Where(l => l.ConnectionId == connectionId).ToListAsync(ct))
             .OrderBy(l => l.LinkedAt).ThenBy(l => l.Id).ToList();
         var accountIds = links.Select(l => l.AccountId).ToList();
-        var open = (await db.Set<Account>().AsNoTracking().Where(a => accountIds.Contains(a.Id) && !a.IsClosed).Select(a => a.Id).ToListAsync(ct)).ToHashSet();
-        var due = links.Where(l => open.Contains(l.AccountId)).ToList();
+        var open = (await db.Set<Account>().AsNoTracking().Where(a => accountIds.Contains(a.Id) && !a.IsClosed).Select(a => new { a.Id, a.Group }).ToListAsync(ct)).ToDictionary(a => a.Id, a => a.Group);
+        var due = links.Where(l => open.ContainsKey(l.AccountId)).OrderBy(l => open[l.AccountId] == AccountGroup.Cash ? 0 : 1).ToList();
         var trouble = false;
         var answered = false;
         if (due.Count > 0)
@@ -265,7 +266,7 @@ public sealed class BankFeedPuller(AppDbContext db, CurrentBudget current, IServ
             else rows.Add(row);
         }
         // Read once for every row: the import ids already here, the payees the rows name and their last categories.
-        var known = await ingest.LoadFedLookupsAsync(account.Id, rows, ct);
+        var known = await ingest.LoadFedLookupsAsync(account.Id, rows, ct, payments: true);
         var createdAt = Timestamps.ToMicroseconds(now);
         var order = 0;
         var newest = link.NewestPostedDate;

@@ -56,7 +56,7 @@ public sealed class AccountService(AppDbContext db, TimeProvider time, Budget.Bu
     }
 
     /// <summary>
-    /// A new account with its bank feed, in one save (docs/SPEC.md 4.18 "Link"): admins only, a cash account or a card. The
+    /// A new account with its bank feed, in one save (docs/SPEC.md 4.18 "Link"): admins only, a cash account or a card (a loan is added first, then linked: 4.22). The
     /// bank is read before anything is staged; the account then gets no opening figure of its own, because its starting
     /// balance is the bank's current balance less the rows the link brings in.
     /// </summary>
@@ -64,6 +64,8 @@ public sealed class AccountService(AppDbContext db, TimeProvider time, Budget.Bu
     {
         if (!await IsAdminAsync()) throw ApiProblem.Forbidden(BankLinking.ForbiddenText);
         if (!BankLinking.TakesFeed(group)) throw ApiProblem.BadInput(BankLinking.KindText, BankLinking.KindCode);
+        // A loan is linked from its own dialog once it is there (docs/SPEC.md 4.22).
+        if (group == AccountGroup.Loan) throw ApiProblem.BadInput(BankLinking.NewLoanText, BankLinking.KindCode);
         var trackingKind = RequireTrackingKind(group, input.TrackingKind);
         if (input.Loan is not null) throw ApiProblem.BadInput("Only a loan account takes loan terms.");
         if ((input.OpeningCents ?? 0) != 0) throw ApiProblem.BadInput(BankLinking.OpeningText);
@@ -222,12 +224,49 @@ public sealed class AccountService(AppDbContext db, TimeProvider time, Budget.Bu
     /// <summary>A rate change adds to the history from a date; earlier entries are never rewritten.</summary>
     private async Task ChangeRateAsync(Guid accountId, int rate, DateOnly from)
     {
-        if (rate < 0) throw ApiProblem.BadInput("A loan rate cannot be negative.");
+        LoanRate.Check(rate);
         var history = await db.Set<LoanRate>().Where(r => r.AccountId == accountId).ToListAsync();
         if (CurrentRate(history, from) == rate) return;
         var sameDay = history.FirstOrDefault(r => r.FromDate == from);
         if (sameDay is not null) sameDay.RateBasisPoints = rate;
         else db.Add(new LoanRate { AccountId = accountId, FromDate = from, RateBasisPoints = rate });
+    }
+
+    /// <summary>A loan's rates, oldest first (docs/SPEC.md 4.25).</summary>
+    public async Task<List<LoanRateView>> RatesAsync(Guid id)
+    {
+        await RequireLoanAsync(id);
+        return (await db.Set<LoanRate>().AsNoTracking().Where(r => r.AccountId == id).OrderBy(r => r.FromDate).ToListAsync())
+            .Select(r => new LoanRateView(r.Id, r.FromDate, r.RateBasisPoints)).ToList();
+    }
+
+    /// <summary>Adds a rate, or replaces the one starting that day. Serialisable. No undo step, like every change to a loan's terms.</summary>
+    public Task<List<LoanRateView>> SetRateAsync(Guid id, LoanRateInput input) => OneNeed.SerialisableAsync(db, async () =>
+    {
+        await RequireLoanAsync(id);
+        var from = DateBounds.Check(input.FromDate ?? throw ApiProblem.BadInput("fromDate is required."), "fromDate");
+        var rate = LoanRate.Check(input.RateBasisPoints ?? throw ApiProblem.BadInput("rateBasisPoints is required."));
+        if (await db.Set<LoanRate>().FirstOrDefaultAsync(r => r.AccountId == id && r.FromDate == from) is { } sameDay) sameDay.RateBasisPoints = rate;
+        else db.Add(new LoanRate { AccountId = id, FromDate = from, RateBasisPoints = rate });
+        await db.SaveChangesAsync();
+        return await RatesAsync(id);
+    });
+
+    /// <summary>Removes a rate, never a loan's last. Serialisable, so two removals at once cannot each leave the other's to keep.</summary>
+    public Task<List<LoanRateView>> RemoveRateAsync(Guid id, Guid rateId) => OneNeed.SerialisableAsync(db, async () =>
+    {
+        await RequireLoanAsync(id);
+        var rates = await db.Set<LoanRate>().Where(r => r.AccountId == id).ToListAsync();
+        var rate = rates.FirstOrDefault(r => r.Id == rateId) ?? throw ApiProblem.NotFound("There is no such rate on this loan.");
+        if (rates.Count == 1) throw ApiProblem.Conflict("A loan keeps at least one rate.");
+        db.Remove(rate);
+        await db.SaveChangesAsync();
+        return await RatesAsync(id);
+    });
+
+    private async Task RequireLoanAsync(Guid id)
+    {
+        if ((await FindAsync(id)).Group != AccountGroup.Loan) throw ApiProblem.BadInput("Only a loan account has rates.");
     }
 
     /// <summary>The rate on a date: the latest entry on or before it, or the earliest if the date is before them all.</summary>
@@ -266,7 +305,7 @@ public sealed class AccountService(AppDbContext db, TimeProvider time, Budget.Bu
                 ? new LoanView(CurrentRate(rates[a.Id].ToList(), today), t.RepaymentCents, t.Frequency, NextDue(a, t), t.OffsetAccountId)
                 : null;
             return new AccountView(
-                a.Id, a.BudgetId, a.Name, a.Group, a.TrackingKind, total.BalanceCents, total.ClearedBalanceCents, a.IsClosed, total.HasTransactions,
+                a.Id, a.BudgetId, a.Name, a.Group, a.TrackingKind, total.BalanceCents, total.ClearedBalanceCents, total.ToApproveCents, total.NotClearedCents, a.IsClosed, total.HasTransactions,
                 attention.GetValueOrDefault(a.Id), a.PaymentCategoryId, lastReconciled.TryGetValue(a.Id, out var at) ? at : null, loan,
                 admin ? feeds.GetValueOrDefault(a.Id) : null, feeds.GetValueOrDefault(a.Id)?.Stopped ?? false);
         });

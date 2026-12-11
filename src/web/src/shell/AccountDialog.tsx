@@ -4,17 +4,19 @@ import { useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, errorText } from '../api';
 import type { Account, AccountGroup, BankLinkMoved, BankLinkRequest, CreateAccountRequest, LoanFrequency, LoanTermsRequest, TrackingKind, UpdateAccountRequest } from '../api/types';
 import { ACCOUNT_KIND_OPTIONS, LOAN_FREQUENCY_LABEL } from '../labels';
-import { centsToEntry, formatMoney, parseAmountEntry } from '../money';
+import { formatMoney, parseAmountEntry } from '../money';
 import { keys, refreshAfterWrite, useAccounts, useBankAccounts, useMe } from '../queries';
 import { accountPath } from '../budgets/paths';
 import { useBudgetId } from '../budgets/scope';
 import { today } from '../clock';
 import { longDate, toIso } from '../dates';
 import { Dialog } from '../ui/Dialog';
-import { loanTermsBody, openingCents } from './accountForm';
+import { loanFields, loanTermsBody, openingCents, type LoanFields } from './accountForm';
+import { LoanDetails } from '../loan/LoanDetails';
+import { loanLine } from '../loan/rates';
 import { useToast } from '../ui/Toast';
 import { BankFeedBox, type FeedReturn } from './BankFeedBox';
-import { canPull, choiceKey, FEED_NONE, FEED_OWN, firstOfMonth } from '../bankFeed/logic';
+import { canPull, choiceKey, FEED_NONE, FEED_OWN, firstOfMonth, takesBankFeed } from '../bankFeed/logic';
 
 /**
  * Adding goes to the budget named in the navigation bar (from GET /budgets, the data on screen); editing goes to the
@@ -27,20 +29,15 @@ const TRACKING: readonly string[] = ['property', 'super', 'investment', 'other']
 const groupOf = (k: Kind): AccountGroup => (TRACKING.includes(k) ? 'tracking' : (k as AccountGroup));
 const kindOf = (a: Account): Kind => (a.group === 'tracking' ? a.trackingKind ?? 'property' : a.group);
 
-interface Form {
+interface Form extends LoanFields {
   name: string; kind: Kind; amount: string; asAt: string;
-  rate: string; rateFrom: string; repay: string; every: LoanFrequency; nextDue: string; offset: string;
   inCredit: boolean;
 }
 
 function initialForm(account: Account | undefined, kind?: 'cash' | 'credit'): Form {
-  const loan = account?.loan;
-  // Basis points read like cents: 550 -> "5.50".
-  const rate = loan && loan.rateBasisPoints !== null ? centsToEntry(loan.rateBasisPoints) : '';
   return {
     name: account?.name ?? '', kind: account ? kindOf(account) : kind ?? 'cash', amount: '', asAt: toIso(today()),
-    rate, rateFrom: '', repay: loan ? centsToEntry(loan.repaymentCents) : '', every: loan?.frequency ?? 'monthly',
-    nextDue: loan?.nextDue ?? '', offset: loan?.offsetAccountId ?? '', inCredit: false,
+    ...loanFields(null), inCredit: false,
   };
 }
 
@@ -79,7 +76,8 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
   // Untouched (null), it is the account's own link when it has one.
   const [pickedFeed, setFeedPick] = useState<string | null>(null);
   const feedPick = pickedFeed ?? (account?.bankFeed ? FEED_OWN : FEED_NONE);
-  const [feedStart, setFeedStart] = useState(() => firstOfMonth(today()));
+  // A loan that has rows starts from today: an earlier start would bring in what its balance already counts (SPEC 4.22).
+  const [feedStart, setFeedStart] = useState(() => (account?.group === 'loan' && account.hasTransactions ? toIso(today()) : firstOfMonth(today())));
   // A linked account's own start date, which Save moves earlier when it was changed (docs/SPEC.md 4.18).
   const [ownStart, setOwnStart] = useState(() => account?.bankFeed?.startDate ?? '');
   const [feedError, setFeedError] = useState('');
@@ -95,6 +93,7 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
     return () => clearTimeout(t);
   }, [waitingForBank]);
   const [busy, setBusy] = useState(false);
+  const [loanOpen, setLoanOpen] = useState(false);
   const qc = useQueryClient();
   const toast = useToast();
   const navigate = useNavigate();
@@ -104,8 +103,8 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
   const set = <K extends keyof Form>(k: K) => (v: Form[K]) => setF((prev) => ({ ...prev, [k]: v }));
 
   const group = groupOf(f.kind);
-  // Admins only, cash accounts and cards, open accounts (docs/SPEC.md 4.18).
-  const takesFeed = isAdmin && (group === 'cash' || group === 'credit') && !account?.isClosed && !(target.mode === 'edit' && !account);
+  // Admins only, open accounts that take a feed; a loan only once it exists (docs/SPEC.md 4.18, 4.22).
+  const takesFeed = isAdmin && takesBankFeed(group) && !(target.mode === 'add' && group === 'loan') && !account?.isClosed && !(target.mode === 'edit' && !account);
   const listsChoices = takesFeed && (!account?.bankFeed || account.bankFeed.state === 'noLongerShared');
   const { data: choices, error: listError } = useBankAccounts(budgetId || scope, listsChoices && wantList, waitingForBank);
   const waiting = waitingForBank && !listError && choices?.length === 0;
@@ -124,12 +123,11 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
     refreshAfterWrite(qc, a.budgetId, [keys.accounts(a.budgetId), keys.categories(a.budgetId), keys.budgetAll(a.budgetId), keys.registerAll(a.budgetId), keys.bankFeedAll(a.budgetId)]);
 
   /**
-   * The loan terms to send: none for another kind, and none when editing a loan whose terms were not touched. The next
-   * repayment goes only when the owner edited it, or with a loan's first terms (`loanTermsBody`).
+   * The terms of an account becoming a loan: none for another kind, or for one that is a loan already, whose terms are
+   * edited in Loan details (docs/SPEC.md 4.25).
    */
   function loanTerms(): LoanTermsRequest | null | 'invalid' {
-    if (group !== 'loan') return null;
-    return loanTermsBody(initial, f, !!account?.loan);
+    return group !== 'loan' || account?.group === 'loan' ? null : loanTermsBody(initial, f, false);
   }
 
   async function run(action: () => Promise<Account>, done: (a: Account) => string) {
@@ -171,11 +169,7 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
       const body: UpdateAccountRequest = { name };
       if (!locked && groupOf(kindOf(account)) !== group) body.group = group;
       if (!locked && trackingKind) body.trackingKind = trackingKind;
-      if (loan) {
-        body.loan = loan;
-        if (account.loan && loan.rateBasisPoints !== account.loan.rateBasisPoints && f.rateFrom) body.rateFrom = f.rateFrom;
-      }
-      if (loan && account.loan && loan.rateBasisPoints !== account.loan.rateBasisPoints && !f.rateFrom) return toast('Say which date the new rate applies from');
+      if (loan) body.loan = loan;
       void saveEdit(account, body);
     }
   }
@@ -228,6 +222,7 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
   const offsets = accounts.filter((a) => a.group === 'cash' && !a.isClosed);
 
   return (
+    <>
     <Dialog label={isNew ? 'Add an account' : `Edit ${account.name}`} onClose={onClose} returnFocusQuietly={!isNew}>
       <form onSubmit={save} style={{ display: 'contents' }}>
         <h2>{isNew ? 'Add an account' : 'Edit account'}</h2>
@@ -264,11 +259,13 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
         )}
 
         {group === 'credit' && <p className="note">{isNew ? 'Creates' : 'Has'} a payment category in the budget, named after the card. Spending on the card moves money into it.</p>}
-        {group === 'loan' && (
+        {group === 'loan' && account?.group === 'loan' && (
+          <div className="ldline"><span>{loanLine(account.loan)}</span><button type="button" className="btn ghost sm" onClick={() => setLoanOpen(true)}>Loan details</button></div>
+        )}
+        {group === 'loan' && account?.group !== 'loan' && (
           <>
             <Two>
               <Input id="af-rate" label="Interest rate, % a year" value={f.rate} onChange={set('rate')} placeholder="0.00" inputMode="decimal" />
-              {!isNew && <Input id="af-rateFrom" label="Rate applies from" type="date" value={f.rateFrom} onChange={set('rateFrom')} />}
             </Two>
             <Two>
               <Input id="af-repay" label="Repayment" value={f.repay} onChange={set('repay')} placeholder="0.00" inputMode="decimal" />
@@ -289,7 +286,7 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
                 </select>
               </div>
             </Two>
-            <p className="note">{isNew ? 'Creates' : 'Has'} a payment category in the budget. Each repayment splits into interest and principal using the rate.{isNew ? '' : ' Changing the rate keeps the old rate for earlier repayments.'}</p>
+            <p className="note">Creates a payment category in the budget. Each repayment splits into interest and principal using the rate.</p>
           </>
         )}
 
@@ -314,5 +311,7 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
         </div>
       </form>
     </Dialog>
+    {loanOpen && account && <LoanDetails account={account} onClose={() => setLoanOpen(false)} />}
+    </>
   );
 }
