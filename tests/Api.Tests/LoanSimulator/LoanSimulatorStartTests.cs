@@ -191,6 +191,60 @@ public class LoanSimulatorStartTests
     }
 
     [Fact]
+    public async Task A_next_repayment_due_today_leaves_the_first_repayment_empty_and_the_answer_runs()
+    {
+        // The loan's need by a date falls due today: its next date on or after today is today, not after it.
+        using var app = new FixedDateApp(Today);
+        var loan = await LoanAsync(app.Api, nextDue: Today);
+
+        var inputs = (await app.Api.Get(Start(loan))).GetProperty("inputs");
+
+        Assert.Equal(JsonValueKind.Null, inputs.GetProperty("firstRepayment").ValueKind);
+        await app.Api.Ok(Run(app.Api, JsonNode.Parse(inputs.GetRawText())!));
+    }
+
+    [Fact]
+    public async Task A_next_repayment_in_the_past_on_the_terms_leaves_the_first_repayment_empty_and_the_answer_runs()
+    {
+        // With no need by a date shown the terms hold the date (docs/SPEC.md 4.8), and nothing rolls it forward.
+        using var app = new FixedDateApp(Today);
+        var loan = await LoanAsync(app.Api);
+        await app.WithDbAsync(async db =>
+        {
+            var category = (await db.Set<Account>().SingleAsync(a => a.Id == loan)).PaymentCategoryId;
+            db.RemoveRange(await db.Set<Budgeting.Api.Scheduled.ScheduledItem>().Where(s => s.CategoryId == category).ToListAsync());
+            (await db.Set<LoanTerms>().SingleAsync(t => t.AccountId == loan)).OwnNextDue = new DateOnly(2026, 12, 2);
+            await db.SaveChangesAsync();
+        });
+        Assert.Equal("2026-12-02", (await app.Api.Account(loan)).GetProperty("loan").Str("nextDue"));
+
+        var inputs = (await app.Api.Get(Start(loan))).GetProperty("inputs");
+
+        Assert.Equal(JsonValueKind.Null, inputs.GetProperty("firstRepayment").ValueKind);
+        await app.Api.Ok(Run(app.Api, JsonNode.Parse(inputs.GetRawText())!));
+    }
+
+    [Fact]
+    public async Task More_than_fifty_future_rates_give_the_fifty_earliest_and_the_answer_runs()
+    {
+        using var app = new FixedDateApp(Today);
+        var loan = await LoanAsync(app.Api);
+        await app.WithDbAsync(async db =>
+        {
+            for (var i = 1; i <= 55; i++)
+                db.Add(new LoanRate { AccountId = loan, FromDate = new DateOnly(2027, 1, 1).AddMonths(i), RateBasisPoints = 500 + i });
+            await db.SaveChangesAsync();
+        });
+
+        var inputs = (await app.Api.Get(Start(loan))).GetProperty("inputs");
+
+        var dates = inputs.GetProperty("rateChanges").EnumerateArray().Select(r => r.Str("date")).ToList();
+        Assert.Equal(50, dates.Count);
+        Assert.Equal(("2027-02-01", "2031-03-01"), (dates[0], dates[^1]));
+        await app.Api.Ok(Run(app.Api, JsonNode.Parse(inputs.GetRawText())!));
+    }
+
+    [Fact]
     public async Task A_loan_with_nothing_owing_by_today_is_refused_and_another_kind_of_account_too()
     {
         using var app = new FixedDateApp(Today);

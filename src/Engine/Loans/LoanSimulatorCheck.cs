@@ -93,7 +93,7 @@ public static partial class LoanSimulator
             ?? (Enum.IsDefined(i.Frequency) ? null : "How often must be weekly, fortnightly or monthly.");
         if (words is not null) return words;
 
-        var oneOn = OnePeriodAfter(i.StartDate, i.Frequency);
+        var oneOn = LatestFirstRepayment(i.StartDate, i.Frequency);
         var first = i.FirstRepayment ?? oneOn;
         if (first <= i.StartDate || first > oneOn)
             return $"The first repayment must be after the start date and no more than a {PeriodWords(i.Frequency)} after it.";

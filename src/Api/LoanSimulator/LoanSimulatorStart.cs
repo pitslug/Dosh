@@ -5,6 +5,7 @@ using Budgeting.Api.Scheduled;
 using Budgeting.Api.Transactions;
 using Budgeting.Engine.Loans;
 using Microsoft.EntityFrameworkCore;
+using Simulator = Budgeting.Engine.Loans.LoanSimulator;
 
 namespace Budgeting.Api.LoanSimulator;
 
@@ -36,11 +37,12 @@ public sealed class LoanSimulatorStart(AppDbContext db, TimeProvider time, Accou
         if (owing <= 0) throw ApiProblem.BadInput(NothingOwingText);
 
         // The rate today: the latest in the history on or before today, none while no rate has started (the loan's own
-        // read falls back to the earliest; the simulator does not). Every later rate is a change from the loan.
+        // read falls back to the earliest; the simulator does not). Every later rate is a change from the loan, the earliest
+        // as many as a list holds.
         var history = await db.Set<LoanRate>().AsNoTracking().Where(r => r.AccountId == account.Id).ToListAsync();
         var rate = history.Where(r => r.FromDate <= today).MaxBy(r => r.FromDate)?.RateBasisPoints;
         if (rate is null) missing.Add("rate");
-        var changes = history.Where(r => r.FromDate > today).OrderBy(r => r.FromDate)
+        var changes = history.Where(r => r.FromDate > today).OrderBy(r => r.FromDate).Take(Simulator.MaxEntries)
             .Select(r => (RateChangeBody?)new RateChangeBody(r.FromDate, r.RateBasisPoints, true)).ToList();
 
         // Loan details as the account read holds them, its next repayment included (docs/SPEC.md 4.8: the need by a date its
@@ -49,7 +51,7 @@ public sealed class LoanSimulatorStart(AppDbContext db, TimeProvider time, Accou
         var hasRepayment = loan is { RepaymentCents: > 0 };
         if (!hasRepayment) missing.Add("repayment");
         var frequency = hasRepayment ? Frequency(loan!.Frequency) : LoanSimulationFrequency.Monthly;
-        DateOnly? first = loan?.NextDue is { } next && next > today && next <= OnePeriodAfter(today, frequency) ? next : null;
+        DateOnly? first = loan?.NextDue is { } next && next > today && next <= Simulator.LatestFirstRepayment(today, frequency) ? next : null;
 
         long? offsetCents = null, offsetMonthly = null;
         var offset = loan?.OffsetAccountId is { } offsetId
@@ -91,17 +93,13 @@ public sealed class LoanSimulatorStart(AppDbContext db, TimeProvider time, Accou
     {
         var thisMonth = new DateOnly(today.Year, today.Month, 1);
         var from = thisMonth.AddMonths(-12);
-        var rows = await db.Set<Transaction>().AsNoTracking()
-            .Where(t => t.AccountId == accountId && t.SplitParentId == null)
-            .Select(t => new { t.Date, t.AmountCents, t.IsStartingBalance })
-            .ToListAsync();
-        if (rows.Count == 0) return 0;
-        var opened = rows.Min(r => r.Date);
+        var rows = db.Set<Transaction>().Where(t => t.AccountId == accountId && t.SplitParentId == null);
+        if (await rows.MinAsync(t => (DateOnly?)t.Date) is not { } opened) return 0;
         var firstWhole = opened.Day == 1 ? new DateOnly(opened.Year, opened.Month, 1) : new DateOnly(opened.Year, opened.Month, 1).AddMonths(1);
         if (firstWhole > from) from = firstWhole;
         var months = (thisMonth.Year - from.Year) * 12 + thisMonth.Month - from.Month;
         if (months <= 0) return 0;
-        var sum = rows.Where(r => !r.IsStartingBalance && r.Date >= from && r.Date < thisMonth).Sum(r => r.AmountCents);
+        var sum = await rows.Where(t => !t.IsStartingBalance && t.Date >= from && t.Date < thisMonth).SumAsync(t => (long?)t.AmountCents) ?? 0;
         return RoundedQuotient(sum, months);
     }
 
@@ -118,13 +116,5 @@ public sealed class LoanSimulatorStart(AppDbContext db, TimeProvider time, Accou
         LoanFrequency.Weekly => LoanSimulationFrequency.Weekly,
         LoanFrequency.Fortnightly => LoanSimulationFrequency.Fortnightly,
         _ => LoanSimulationFrequency.Monthly,
-    };
-
-    /// <summary>One period after a date, as the engine counts repayment dates: 7 or 14 days, or a calendar month keeping the day.</summary>
-    private static DateOnly OnePeriodAfter(DateOnly date, LoanSimulationFrequency frequency) => frequency switch
-    {
-        LoanSimulationFrequency.Weekly => date.AddDays(7),
-        LoanSimulationFrequency.Fortnightly => date.AddDays(14),
-        _ => date.AddMonths(1),
     };
 }

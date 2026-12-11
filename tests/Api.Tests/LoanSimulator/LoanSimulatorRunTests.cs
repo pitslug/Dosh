@@ -134,32 +134,45 @@ public class LoanSimulatorRunTests(TestHost host) : IClassFixture<TestHost>
     [Fact]
     public async Task A_run_writes_nothing()
     {
-        var loan = await _api.CreateAccount(BudgetKit.Name("Run loan"), group: "loan", openingCents: -10_000_000, loan: new
+        var api = _api.ForBudget(await BudgetKit.CreateBudgetAsync(_api.Client, "Run writes nothing"));
+        await api.CreateAccount("Run loan", group: "loan", openingCents: -10_000_000, loan: new
         {
             rateBasisPoints = 500, repaymentCents = 80_000, frequency = "monthly", nextDue = "2026-12-21",
         });
-        var before = await CountAsync();
+        var before = await CountAsync(api.BudgetId);
+        Assert.True(before > 0);
 
-        await _api.Ok(Run(_api, Example(advanced: true)));
-        await _api.Ok(Run(_api, Example()));
-        await Invalid(await Run(_api, Small().With("rateBasisPoints", 10_001)));
+        await api.Ok(Run(api, Example(advanced: true)));
+        await api.Ok(Run(api, Example()));
+        await Invalid(await Run(api, Small().With("rateBasisPoints", 10_001)));
 
-        Assert.Equal(before, await CountAsync());
-        Assert.NotEqual(Guid.Empty, loan);
+        Assert.Equal(before, await CountAsync(api.BudgetId));
     }
 
-    /// <summary>Every row of every budget-data table in the default budget.</summary>
-    private async Task<long> CountAsync()
+    [Fact]
+    public async Task Every_list_holds_at_most_fifty_entries_even_one_Simple_does_not_count()
+    {
+        static JsonArray Entries(int count, Func<int, JsonObject> entry) => new(Enumerable.Range(1, count).Select(i => (JsonNode)entry(i)).ToArray());
+        var redraws = Entries(51, i => new JsonObject { ["date"] = new DateOnly(2027, 1, 1).AddDays(i).ToString("yyyy-MM-dd"), ["cents"] = 100 });
+
+        Assert.Equal("Enter at most 50 redraws.", await Invalid(await Run(_api, Small().With("redraws", redraws))));
+        Assert.Equal("Enter at most 50 lump sums.", await Invalid(await Run(_api, Small().With("lumpSums", redraws.DeepClone()))));
+        await _api.Ok(Run(_api, Small().With("redraws", Entries(50, i => new JsonObject()))));
+    }
+
+    /// <summary>Every row of every budget-data table in one budget, read past the filter.</summary>
+    private async Task<long> CountAsync(Guid budgetId)
     {
         long count = 0;
         await host.WithDbAsync(async db =>
         {
             foreach (var type in db.Model.GetEntityTypes().Where(e => typeof(IBudgetOwned).IsAssignableFrom(e.ClrType)).Select(e => e.ClrType))
                 count += await (Task<int>)typeof(LoanSimulatorRunTests).GetMethod(nameof(CountOf), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!
-                    .MakeGenericMethod(type).Invoke(null, [db])!;
-        });
+                    .MakeGenericMethod(type).Invoke(null, [db, budgetId])!;
+        }, budgetId);
         return count;
     }
 
-    private static Task<int> CountOf<T>(AppDbContext db) where T : class => db.Set<T>().CountAsync();
+    private static Task<int> CountOf<T>(AppDbContext db, Guid budgetId) where T : class, IBudgetOwned =>
+        db.Set<T>().IgnoreQueryFilters().CountAsync(e => e.BudgetId == budgetId);
 }

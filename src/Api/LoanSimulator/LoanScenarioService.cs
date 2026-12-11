@@ -37,7 +37,8 @@ public sealed class LoanScenarioService(AppDbContext db, TimeProvider time)
 
     public async Task<List<LoanScenarioListItem>> ListAsync()
     {
-        var scenarios = await db.Set<LoanScenario>().AsNoTracking().ToListAsync();
+        // The inputs are not read for a list.
+        var scenarios = await db.Set<LoanScenario>().Select(s => new { s.Id, s.Name, s.AccountId, s.UpdatedAt }).ToListAsync();
         var loans = await LoanNamesAsync();
         return scenarios
             .OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase).ThenBy(s => s.Id)

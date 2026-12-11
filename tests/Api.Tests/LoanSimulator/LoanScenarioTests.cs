@@ -152,6 +152,16 @@ public class LoanScenarioTests(TestHost host) : IClassFixture<TestHost>
     }
 
     [Fact]
+    public async Task A_list_kept_while_Simple_is_on_is_still_held_to_fifty_entries()
+    {
+        var redraws = new JsonArray(Enumerable.Range(1, 51).Select(i => (JsonNode)new JsonObject { ["cents"] = i }).ToArray());
+        var name = BudgetKit.Name("Many redraws");
+
+        Assert.Equal("Enter at most 50 redraws.", await Invalid(await Post(_api, Body(name, inputs: Small().With("redraws", redraws)))));
+        Assert.DoesNotContain(name, (await _api.Get("/api/loan-scenarios")).GetRawText());
+    }
+
+    [Fact]
     public async Task A_name_must_be_one_to_eighty_characters()
     {
         Assert.Equal("Enter a name for the scenario.", await Refusal(await Post(_api, Body("   ")), HttpStatusCode.BadRequest, null));
