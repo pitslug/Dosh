@@ -319,10 +319,11 @@ public static class BudgetCalculator
             }
         }
 
-        // Credit overspending never exceeds net card spend, which never exceeds the sum of positive spends, so only figures beyond
-        // what the checked arithmetic holds can leave some unshared: reported as the overflow it is, which a caller maps to words.
+        // Credit overspending never exceeds net card spend, which never exceeds the sum of positive spends, and every Money
+        // operator is checked (an overflow throws before this step), so this cannot happen: if it does it is an engine bug,
+        // which callers leave to the error path rather than word as stored data.
         if (!unfundedLeft.IsZero)
-            throw new OverflowException("Credit overspending could not be shared among the cards.");
+            throw new InvalidOperationException("Credit overspending could not be shared among the cards: this is an engine bug.");
         return moves;
     }
 
