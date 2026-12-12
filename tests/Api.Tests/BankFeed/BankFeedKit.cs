@@ -47,6 +47,7 @@ internal sealed class BankFeedApp : IAsyncDisposable
             s.AddSingleton<ILoggerProvider>(Logs);
             s.AddSingleton<BankFeedHttpHandlerFactory>(new StubOpenfeedFactory(Openfeed));
             if (clock is not null) s.AddSingleton(clock);
+            s.AddSingleton<IStartupFilter>(new AbortWatch(RequestAborted));
             var original = s.Last(d => d.ServiceType == typeof(IDataProtectionProvider));
             s.Remove(original);
             s.AddSingleton<IDataProtectionProvider>(sp => new CountingProvider(Inner(original, sp), Unprotects));
@@ -64,6 +65,22 @@ internal sealed class BankFeedApp : IAsyncDisposable
 
     /// <summary>The isolation level of every database transaction the app begins.</summary>
     public TransactionLevels Transactions { get; } = new();
+
+    /// <summary>Completed when the server sees any request aborted (its <c>RequestAborted</c> fires): a client that cancelled reached it.</summary>
+    public TaskCompletionSource RequestAborted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    private sealed class AbortWatch(TaskCompletionSource aborted) : IStartupFilter
+    {
+        public Action<Microsoft.AspNetCore.Builder.IApplicationBuilder> Configure(Action<Microsoft.AspNetCore.Builder.IApplicationBuilder> next) => app =>
+        {
+            app.Use(following => async context =>
+            {
+                using var _ = context.RequestAborted.Register(() => aborted.TrySetResult());
+                await following(context);
+            });
+            next(app);
+        };
+    }
 
     /// <summary>openfeed, as the app sees it: every request to it lands here.</summary>
     public StubOpenfeed Openfeed { get; } = new();
@@ -243,6 +260,21 @@ internal sealed class BankFeedApp : IAsyncDisposable
     public Task DbIn(Func<AppDbContext, Task> action, Guid? budgetId = null) => TestHost.InBudgetAsync(Factory.Services, action, budgetId);
 
     /// <summary>Every connection in every budget, read past the budget filter.</summary>
+    /// <summary>
+    /// Waits until a connection matching <paramref name="done"/> is stored: the server goes on after its client has gone, so a
+    /// test of what a cancelled request still saves waits on the saved row. Fails after 15 seconds.
+    /// </summary>
+    public async Task<BankConnection> ConnectionSavedAsync(Func<BankConnection, bool> done)
+    {
+        var deadline = DateTimeOffset.UtcNow.AddSeconds(15);
+        while (true)
+        {
+            if ((await AllConnectionsAsync()).FirstOrDefault(done) is { } saved) return saved;
+            if (DateTimeOffset.UtcNow > deadline) throw new Xunit.Sdk.XunitException("No connection was saved.");
+            await Task.Delay(20);
+        }
+    }
+
     public async Task<List<BankConnection>> AllConnectionsAsync()
     {
         List<BankConnection> rows = [];

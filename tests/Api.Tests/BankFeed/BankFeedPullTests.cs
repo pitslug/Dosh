@@ -134,30 +134,103 @@ public class BankFeedPullTests
     }
 
     [Fact]
-    public async Task One_links_failure_leaves_another_links_rows_saved()
+    public async Task One_links_unexpected_failure_never_stops_the_other_links_and_is_recorded_as_trouble()
     {
         await using var app = BankFeedApp.Start();
         var first = await PullKit.AccountAsync(app);
         var second = await PullKit.AccountAsync(app);
         var connection = await PullKit.SeedConnectionAsync(app);
-        await PullKit.LinkAsync(app, connection, first, "acct-first", linkedAt: DateTimeOffset.UtcNow.AddDays(-2));
+        var firstLink = await PullKit.LinkAsync(app, connection, first, "acct-first", linkedAt: DateTimeOffset.UtcNow.AddDays(-2));
         await PullKit.LinkAsync(app, connection, second, "acct-second", linkedAt: DateTimeOffset.UtcNow.AddDays(-1));
         app.Openfeed.TransactionPages.Add([Dated("tx-1", "2026-11-02T01:00:00Z")]);
-        // The second link's read fails in a way nothing in the pull expects: the pull stops there.
-        app.Openfeed.Intercept = uri => uri.AbsolutePath == PullKit.DataPath("acct-second", "transactions")
+        // The first link's read fails in a way nothing in the pull expects; the link after it is still pulled.
+        app.Openfeed.Intercept = uri => uri.AbsolutePath == PullKit.DataPath("acct-first", "transactions")
             ? throw new InvalidOperationException("Synthetic failure.")
             : null;
 
-        await Assert.ThrowsAnyAsync<Exception>(() => PullKit.PullAsync(app, connection));
+        var summary = await PullKit.PullAsync(app, connection);
 
-        Assert.Single(await PullKit.RowsAsync(app, first));
-        Assert.Empty(await PullKit.RowsAsync(app, second));
+        Assert.Empty(await PullKit.RowsAsync(app, first));
+        Assert.Single(await PullKit.RowsAsync(app, second));
+        Assert.False(summary.Links.ContainsKey(firstLink));
+        Assert.Null((await PullKit.LinkRowAsync(app, firstLink)).LastPullAt);
+        Assert.NotNull((await PullKit.ConnectionAsync(app, connection))!.TroubleSince);
+        Assert.Contains(app.Logs.Lines, l => l.Contains("Bank feed link pull failed " + firstLink + " InvalidOperationException", StringComparison.Ordinal));
+        Assert.DoesNotContain("Synthetic failure", app.Logs.All, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_lone_surrogate_in_the_banks_answer_is_trouble_for_that_link_and_sync_now_still_answers()
+    {
+        await using var app = BankFeedApp.Start();
+        var first = await PullKit.AccountAsync(app);
+        var second = await PullKit.AccountAsync(app);
+        var connection = await PullKit.SeedConnectionAsync(app);
+        var firstLink = await PullKit.LinkAsync(app, connection, first, "acct-first", linkedAt: DateTimeOffset.UtcNow.AddDays(-2));
+        await PullKit.LinkAsync(app, connection, second, "acct-second", linkedAt: DateTimeOffset.UtcNow.AddDays(-1));
+        app.Openfeed.TransactionPages.Add([Dated("tx-1", "2026-11-02T01:00:00Z")]);
+        var lone = "x" + (char)92 + "uD800y";
+        app.Openfeed.Intercept = uri => uri.AbsolutePath == PullKit.DataPath("acct-first", "transactions")
+            ? StubOpenfeed.Response(HttpStatusCode.OK, "{\"data\":[{\"transactionId\":\"t1\",\"status\":\"POSTED\",\"description\":\"" + lone + "\"}],\"links\":{}}")
+            : null;
+
+        var view = await BankFeedApp.Json(await PullKit.SyncAsync(app, app.Client(), first));
+
+        // Sync now answers (no 500), and the link, linked two days ago and never pulled, shows its trouble.
+        Assert.Equal("notUpdating", (string?)view["state"]);
+        Assert.Empty(await PullKit.RowsAsync(app, first));
+        Assert.Single(await PullKit.RowsAsync(app, second));
+        Assert.Null((await PullKit.LinkRowAsync(app, firstLink)).LastPullAt);
+        Assert.NotNull((await PullKit.ConnectionAsync(app, connection))!.TroubleSince);
+    }
+
+    [Theory]
+    [InlineData(401, "invalid_client")]
+    [InlineData(401, "")]
+    [InlineData(400, "invalid_client")]
+    public async Task A_refresh_refused_for_anything_but_a_revoked_grant_is_temporary_trouble_not_a_reconnect(int status, string error)
+    {
+        await using var app = BankFeedApp.Start();
+        var account = await PullKit.AccountAsync(app);
+        var connection = await PullKit.SeedConnectionAsync(app);
+        var link = await PullKit.LinkAsync(app, connection, account, Bank, lastPullAt: DateTimeOffset.UtcNow.AddHours(-30));
+        app.Openfeed.Answer(new Uri(StubOpenfeed.TokenEndpoint).AbsolutePath, (HttpStatusCode)status,
+            error.Length == 0 ? null : new JsonObject { ["error"] = error }.ToJsonString());
+
+        await PullKit.PullAsync(app, connection);
+
+        var stored = (await PullKit.ConnectionAsync(app, connection))!;
+        Assert.Equal(BankConnectionState.Working, stored.State);
+        Assert.NotNull(stored.TroubleSince);
+        // A lasting client-authentication problem still shows: a link not pulled for 24 hours is not updating.
+        Assert.Equal(BankLinkState.NotUpdating, (await PullKit.LinkRowAsync(app, link)).State);
+    }
+
+    [Fact]
+    public async Task A_rotated_refresh_token_whose_save_fails_once_is_saved_again_and_the_pull_goes_on()
+    {
+        await using var app = BankFeedApp.Start();
+        var account = await PullKit.AccountAsync(app);
+        var connection = await PullKit.SeedConnectionAsync(app);
+        await PullKit.LinkAsync(app, connection, account, Bank);
+        app.Openfeed.TransactionPages.Add([Dated("tx-1", "2026-11-02T01:00:00Z")]);
+        app.BeforeSave.Arm(db => db.ChangeTracker.Entries<BankConnection>().Any(e => e.State == EntityState.Modified && e.Property(c => c.RefreshTokenProtected).IsModified),
+            () => throw new DbUpdateException("Synthetic transient failure."));
+
+        await PullKit.PullAsync(app, connection);
+
+        var stored = (await PullKit.ConnectionAsync(app, connection))!;
+        Assert.Equal(StubOpenfeed.RotatedRefreshToken, app.Service<BankFeedTokens>().Unprotect(stored.RefreshTokenProtected));
+        Assert.Single(await PullKit.RowsAsync(app, account));
+        Assert.Null(stored.TroubleSince);
+        Assert.Equal(1, PullKit.Refreshes(app));
     }
 
     public static TheoryData<string, string, int, string, string> Refusals => new()
     {
         // what answers, path, status, the body's code (empty: no body), the state and words the link view then shows
-        { "token", "", 401, "reconnectNeeded", "Reconnect needed." },
+        { "token", "invalid_grant", 400, "reconnectNeeded", "Reconnect needed." },
+        { "token", "invalid_grant", 401, "reconnectNeeded", "Reconnect needed." },
         { "transactions", "disclosure_grant_required", 403, "sharingStopped", "Sharing was stopped at openfeed." },
         { "balance", "disclosure_grant_required", 403, "sharingStopped", "Sharing was stopped at openfeed." },
         { "accounts", "disclosure_grant_required", 403, "sharingStopped", "Sharing was stopped at openfeed." },

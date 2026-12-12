@@ -146,7 +146,18 @@ public sealed class BankFeedPuller(AppDbContext db, CurrentBudget current, IServ
             var shared = accounts.Select(a => a.Id).ToHashSet(StringComparer.Ordinal);
             foreach (var link in due)
             {
-                var outcome = await PullLinkAsync(link.Id, shared.Contains(link.BankAccountId), setup.Signing!, accessToken, now, pulled, ct);
+                OpenfeedOutcome outcome;
+                try
+                {
+                    outcome = await PullLinkAsync(link.Id, shared.Contains(link.BankAccountId), setup.Signing!, accessToken, now, pulled, ct);
+                }
+                catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+                {
+                    // Anything a link's pull did not expect (a database read that failed, a fault anywhere) is that link's
+                    // trouble: it is recorded as any other, and the links after it are still pulled.
+                    AppEvents.BankFeedLinkPullFailed(_logger, link.Id, e.GetType().Name);
+                    outcome = await FailedQuietlyAsync(link.Id, now, ct);
+                }
                 if (outcome is OpenfeedOutcome.GrantRevoked or OpenfeedOutcome.CreditsOut)
                 {
                     // Every call for the connection stops at once; rows already saved stay.
@@ -199,7 +210,7 @@ public sealed class BankFeedPuller(AppDbContext db, CurrentBudget current, IServ
         {
             connection.RefreshTokenProtected = tokens.Protect(rotated);
             connection.SetState(connection.State, now);
-            if (!await SaveConnectionAsync(CancellationToken.None)) return new Renewal(null, true);
+            if (!await SaveRotatedAsync(connection)) return new Renewal(null, true);
         }
         ct.ThrowIfCancellationRequested();
         return new Renewal(token.AccessToken, false);
@@ -321,6 +332,20 @@ public sealed class BankFeedPuller(AppDbContext db, CurrentBudget current, IServ
         return OpenfeedOutcome.Transient;
     }
 
+    /// <summary><see cref="FailedAsync"/> after an unexpected failure: one of its own (the database still failing) is logged and is trouble too.</summary>
+    private async Task<OpenfeedOutcome> FailedQuietlyAsync(Guid linkId, DateTimeOffset now, CancellationToken ct)
+    {
+        try
+        {
+            return await FailedAsync(linkId, now, ct);
+        }
+        catch (Exception e) when (e is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            AppEvents.BankFeedLinkPullFailed(_logger, linkId, e.GetType().Name);
+            return OpenfeedOutcome.Transient;
+        }
+    }
+
     /// <summary>True when the link has gone <see cref="NotUpdatingAfter"/> without a successful pull (before one, since it was linked).</summary>
     private static bool OverdueAt(BankLink link, DateTimeOffset now) => now - (link.LastPullAt ?? link.LinkedAt) >= NotUpdatingAfter;
 
@@ -436,6 +461,85 @@ public sealed class BankFeedPuller(AppDbContext db, CurrentBudget current, IServ
         if (connection.State == state) return;
         connection.SetState(state, now);
         if (await SaveConnectionAsync(ct)) AppEvents.BankFeedConnectionState(_logger, connection.Id, Word(state.ToString()), connection.TroubleSince is not null);
+    }
+
+    /// <summary>How many times a rotated refresh token's save is tried again after a failure that is not a clash.</summary>
+    internal const int RotatedSaveRetries = 3;
+
+    /// <summary>
+    /// Saves a rotated refresh token, with no cancellation: openfeed has already replaced the old one, so losing this save
+    /// loses the connection. A clash (another writer saved the connection first) answers false, as any save here does. Any
+    /// other failure (the database briefly unreachable) is tried again up to <see cref="RotatedSaveRetries"/> times, each in
+    /// a fresh scope holding the row at the <see cref="BankConnection.Revision"/> this puller read; a row that already
+    /// holds exactly what is being saved (the failed save committed after all) is taken as saved. If every try fails, a
+    /// fixed event names the connection and the exception's type, and the failure is thrown.
+    /// </summary>
+    private async Task<bool> SaveRotatedAsync(BankConnection connection)
+    {
+        var entry = db.Entry(connection);
+        var read = (int)entry.Property(c => c.Revision).OriginalValue!;
+        Exception failure;
+        try
+        {
+            await db.SaveChangesAsync(CancellationToken.None);
+            return true;
+        }
+        catch (DbUpdateConcurrencyException e)
+        {
+            AppEvents.BankFeedSaveLost(_logger, e.GetType().Name);
+            return false;
+        }
+        catch (Exception e)
+        {
+            failure = e;
+        }
+
+        for (var attempt = 1; attempt <= RotatedSaveRetries; attempt++)
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(100 * attempt), CancellationToken.None);
+            try
+            {
+                await using var scope = scopes.CreateAsyncScope();
+                scope.ServiceProvider.GetRequiredService<CurrentBudget>().Set(current.Required);
+                var fresh = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+                var row = await fresh.Set<BankConnection>().SingleOrDefaultAsync(c => c.Id == connection.Id, CancellationToken.None);
+                if (row is null)
+                {
+                    AppEvents.BankFeedSaveLost(_logger, nameof(DbUpdateConcurrencyException));
+                    return false;
+                }
+                var ours = row.Revision == connection.Revision && row.RefreshTokenProtected == connection.RefreshTokenProtected;
+                if (!ours)
+                {
+                    if (row.Revision != read)
+                    {
+                        AppEvents.BankFeedSaveLost(_logger, nameof(DbUpdateConcurrencyException));
+                        return false;
+                    }
+                    fresh.Entry(row).Property(c => c.Revision).OriginalValue = read;
+                    row.RefreshTokenProtected = connection.RefreshTokenProtected;
+                    row.State = connection.State;
+                    row.StateSince = connection.StateSince;
+                    row.Revision = connection.Revision;
+                    await fresh.SaveChangesAsync(CancellationToken.None);
+                }
+                // This puller's context now agrees with the stored row, so its later saves hold the new revision.
+                entry.OriginalValues.SetValues(entry.CurrentValues);
+                entry.State = EntityState.Unchanged;
+                return true;
+            }
+            catch (DbUpdateConcurrencyException e)
+            {
+                AppEvents.BankFeedSaveLost(_logger, e.GetType().Name);
+                return false;
+            }
+            catch (Exception e)
+            {
+                failure = e;
+            }
+        }
+        AppEvents.BankFeedTokenNotSaved(_logger, connection.Id, failure.GetType().Name);
+        throw failure;
     }
 
     /// <summary>A save of the connection with the revision read; a clash (another pull, a Remove) ends the pull and is logged by type name.</summary>

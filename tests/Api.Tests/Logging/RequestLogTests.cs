@@ -49,7 +49,8 @@ public class RequestLogTests
         var body = await ProblemBody.Read(response);
         Assert.True(body.TryGetProperty("code", out var code), body.ToString());
 
-        var line = Line(app, $"/api/budgets/{TestHost.DefaultBudgetId}/undo-steps/not-a-step/undo");
+        var line = Assert.Single(app.Logs.Records, r => r.Category == "Budgeting.Api.Requests"
+            && ((string?)r["Path"])?.StartsWith($"/api/budgets/{TestHost.DefaultBudgetId}/undo-steps/", StringComparison.Ordinal) == true);
         Assert.Equal(code.GetString(), (string?)line["Code"]);
         Assert.Equal(body.GetProperty("traceId").GetString(), (string?)line["Trace"]);
     }
@@ -147,28 +148,34 @@ public class RequestLogTests
     }
 
     [Fact]
-    public async Task Control_characters_and_line_separators_in_a_path_are_escaped_onto_one_line()
+    public async Task A_path_no_route_matches_is_logged_as_a_fixed_word_never_as_sent()
     {
         using var app = new LoggedApp(testAuth: false);
 
-        Assert.Equal(HttpStatusCode.NotFound, (await app.Client().GetAsync("/api/x%1B[31mred%E2%80%A8more%C2%85end%0Aline")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await app.Client().GetAsync("/api/x%1B[31mred%E2%80%A8more%C2%85end%0Aline-secret-typed-here")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await app.Client().GetAsync("/api/" + new string('a', 400))).StatusCode);
 
-        var line = Assert.Single(app.Logs.Records, r => r.Category == "Budgeting.Api.Requests");
-        Assert.Contains(@"path=""/api/x\u001B[31mred\u2028more\u0085end\u000Aline""", line.Formatted, StringComparison.Ordinal);
+        var lines = app.Logs.Records.Where(r => r.Category == "Budgeting.Api.Requests").ToList();
+        Assert.Equal(2, lines.Count);
+        Assert.All(lines, line => Assert.Equal(Budgeting.Api.Logging.RequestLog.Unmatched, (string?)line["Path"]));
+        Assert.DoesNotContain("secret-typed-here", app.Logs.Everything, StringComparison.Ordinal);
+        Assert.DoesNotContain("aaaaaaaa", app.Logs.Everything, StringComparison.Ordinal);
         LogPrivacyTests.AssertPlainLines(app.Logs);
-        Assert.Single(line.Formatted.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries));
     }
 
     [Fact]
-    public async Task A_long_path_is_cut_at_two_hundred_characters_with_an_ellipsis()
+    public async Task A_matched_route_is_logged_as_its_pattern_with_its_ids_and_any_other_value_as_its_name()
     {
-        using var app = new LoggedApp(testAuth: false);
-        var path = "/api/" + new string('a', 400);
+        using var app = new LoggedApp();
+        var budget = TestHost.DefaultBudgetId;
 
-        Assert.Equal(HttpStatusCode.NotFound, (await app.Client().GetAsync(path)).StatusCode);
+        await app.Client().PostAsJsonAsync($"/api/budgets/{budget}/undo-steps/typed%20words%20here/undo", new { });
 
-        var logged = (string?)Assert.Single(app.Logs.Records, r => r.Category == "Budgeting.Api.Requests")["Path"];
-        Assert.Equal(path[..200] + "…", logged);
+        var line = Assert.Single(app.Logs.Records, r => r.Category == "Budgeting.Api.Requests");
+        var path = (string?)line["Path"];
+        Assert.StartsWith($"/api/budgets/{budget}/undo-steps/{{", path, StringComparison.Ordinal);
+        Assert.EndsWith("}/undo", path, StringComparison.Ordinal);
+        Assert.DoesNotContain("typed", app.Logs.Everything, StringComparison.Ordinal);
     }
 
     [Fact]

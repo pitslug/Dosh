@@ -6,7 +6,8 @@ namespace Budgeting.Api.Logging;
 
 /// <summary>
 /// The request log (docs/SPEC.md 6.1). One line for each <c>/api</c> request (the health check aside) that is refused or
-/// fails: method, path without its query string, status, the problem <c>code</c> if the body has one, duration, the
+/// fails: method, the matched route (<see cref="RouteText"/>: never the path as sent, so nothing a client types in a path
+/// reaches the log), status, the problem <c>code</c> if the body has one, duration, the
 /// signed-in user's id and the <c>traceId</c> the problem body carries, so a person can match the browser's error to the
 /// line. 401 and 404 are information, other 4xx warnings, 5xx errors; a success is logged at debug only.
 /// <para>
@@ -74,7 +75,6 @@ public static partial class RequestLog
                 return;
             }
 
-            var path = Cap(Masked(fullPath.Value ?? ""));
             var started = time.GetTimestamp();
             try
             {
@@ -96,6 +96,7 @@ public static partial class RequestLog
             }
             catch (Exception ex) when (!(ex is OperationCanceledException && http.RequestAborted.IsCancellationRequested))
             {
+                var path = PathOf(http);
                 if (http.Response.HasStarted)
                 {
                     Failed(_logger, ex, http.Request.Method, path, http.Response.StatusCode, null, Ms(started), AuthPrincipal.UserId(http.User), TraceId(http));
@@ -111,20 +112,23 @@ public static partial class RequestLog
             }
 
             var status = http.Response.StatusCode;
+            var routed = PathOf(http);
             if (status < 400)
             {
-                Handled(_logger, http.Request.Method, path, status, Ms(started), AuthPrincipal.UserId(http.User));
+                Handled(_logger, http.Request.Method, routed, status, Ms(started), AuthPrincipal.UserId(http.User));
                 return;
             }
             var code = http.Items[CodeItem] as string;
             var user = AuthPrincipal.UserId(http.User);
-            if (status >= 500) Failed(_logger, null, http.Request.Method, path, status, code, Ms(started), user, Trace(http));
+            if (status >= 500) Failed(_logger, null, http.Request.Method, routed, status, code, Ms(started), user, Trace(http));
             else
             {
                 var level = status is StatusCodes.Status401Unauthorized or StatusCodes.Status404NotFound ? LogLevel.Information : LogLevel.Warning;
-                Refused(_logger, level, http.Request.Method, path, status, code, Ms(started), user, Trace(http));
+                Refused(_logger, level, http.Request.Method, routed, status, code, Ms(started), user, Trace(http));
             }
         }
+
+        private static string PathOf(HttpContext http) => Cap(Masked(RouteText(http)));
 
         private long Ms(long started) => (long)time.GetElapsedTime(started).TotalMilliseconds;
 
@@ -138,6 +142,45 @@ public static partial class RequestLog
     public static readonly IReadOnlyList<string> MaskedSegments = ["/bank-feed/consent-return/"];
 
     public const string MaskText = "***";
+
+    /// <summary>What a request line says for a path no route matched.</summary>
+    public const string Unmatched = "(no route)";
+
+    /// <summary>
+    /// What a request line names as its path: the matched endpoint's route pattern, each parameter written as its value when
+    /// the value has the shape of an id (<see cref="IsIdShaped"/>: letters, digits, <c>.</c>, <c>_</c> and <c>-</c>, at most
+    /// 64 characters, as every id, month and step in a route is) and as <c>{name}</c> otherwise; <see cref="Unmatched"/> when
+    /// no route matched (the <c>/api</c> fallback included), so a mistyped path is never written as sent.
+    /// </summary>
+    public static string RouteText(HttpContext http)
+    {
+        if (http.GetEndpoint() is not RouteEndpoint { Order: < int.MaxValue } endpoint) return Unmatched;
+        var text = new System.Text.StringBuilder();
+        foreach (var segment in endpoint.RoutePattern.PathSegments)
+        {
+            text.Append('/');
+            foreach (var part in segment.Parts)
+            {
+                switch (part)
+                {
+                    case Microsoft.AspNetCore.Routing.Patterns.RoutePatternLiteralPart literal:
+                        text.Append(literal.Content);
+                        break;
+                    case Microsoft.AspNetCore.Routing.Patterns.RoutePatternSeparatorPart separator:
+                        text.Append(separator.Content);
+                        break;
+                    case Microsoft.AspNetCore.Routing.Patterns.RoutePatternParameterPart parameter:
+                        var value = http.Request.RouteValues.TryGetValue(parameter.Name, out var v) ? v as string : null;
+                        text.Append(value is not null && IsIdShaped(value) ? value : "{" + parameter.Name + "}");
+                        break;
+                }
+            }
+        }
+        return text.Length == 0 ? "/" : text.ToString();
+    }
+
+    private static bool IsIdShaped(string value) =>
+        value.Length is > 0 and <= 64 && value.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-');
 
     /// <summary>The path with the segment after each of <see cref="MaskedSegments"/> written as <see cref="MaskText"/>.</summary>
     public static string Masked(string path)

@@ -166,7 +166,7 @@ public class DatabaseSnapshotPostgresTests
 
         // Noted pending when taken, then good once this start's database set-up succeeded; the note reads back.
         var note = DatabaseSnapshot.ReadNote(await database.CommentOfAsync(snapshot));
-        Assert.Equal(new SnapshotNote(SnapshotState.Good, all.Count - 1, all[^2], Budgeting.Api.About.AppVersion.Current), note);
+        Assert.Equal(new SnapshotNote(SnapshotState.Good, all.Count - 1, all[^2], Budgeting.Api.About.AppVersion.Current, database.Name), note);
     }
 
     [PostgresFact]
