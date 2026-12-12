@@ -151,4 +151,16 @@ public class ImportTokenTests
             YnabJson.ReadAsync<YnabEnvelope<YnabPlanListData>>(deep, CancellationToken.None));
         Assert.False(tooDeep.TooLarge);
     }
+
+    [Fact]
+    public async Task An_answer_holding_a_lone_surrogate_escape_is_unreadable_never_a_server_error()
+    {
+        var lone = "x" + (char)92 + "uD800y";
+        var answer = new MemoryStream(Encoding.UTF8.GetBytes("{\"data\":{\"plans\":[{\"id\":\"p1\",\"name\":\"" + lone + "\"}]}}"));
+
+        var unreadable = await Assert.ThrowsAsync<YnabAnswerUnreadableException>(() =>
+            YnabJson.ReadAsync<YnabEnvelope<YnabPlanListData>>(answer, CancellationToken.None));
+
+        Assert.False(unreadable.TooLarge);
+    }
 }

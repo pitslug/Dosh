@@ -194,19 +194,73 @@ public class OpenfeedClientTests
         Assert.Equal(2, app.Openfeed.To(TokenPath).Count());
     }
 
-    [Fact]
-    public async Task A_refused_refresh_is_unauthorised()
+    /// <summary>
+    /// Only revoked consent forces a reconnect (owner, 12 December 2026): the token endpoint's <c>invalid_grant</c> (the
+    /// refresh token is no longer accepted) is Unauthorised; <c>invalid_client</c>, a bare 401 and any other code are
+    /// Transient, so the next run tries again.
+    /// </summary>
+    [Theory]
+    [InlineData(400, "invalid_grant", OpenfeedOutcome.Unauthorised)]
+    [InlineData(401, "invalid_grant", OpenfeedOutcome.Unauthorised)]
+    [InlineData(401, "invalid_client", OpenfeedOutcome.Transient)]
+    [InlineData(400, "invalid_client", OpenfeedOutcome.Transient)]
+    [InlineData(401, "invalid_token", OpenfeedOutcome.Transient)]
+    [InlineData(401, "", OpenfeedOutcome.Transient)]
+    public async Task Only_invalid_grant_from_the_token_endpoint_is_unauthorised(int status, string error, OpenfeedOutcome outcome)
     {
         await using var app = BankFeedApp.Start();
         using var keys = await app.SigningAsync();
-        app.Openfeed.Answer(TokenPath, HttpStatusCode.Unauthorized, StubOpenfeed.Error("invalid_token"));
-        app.Openfeed.Answer(TokenPath, HttpStatusCode.BadRequest, new JsonObject { ["error"] = "invalid_grant", ["error_description"] = StubOpenfeed.BodyMarker }.ToJsonString());
+        app.Openfeed.Answer(TokenPath, (HttpStatusCode)status,
+            error.Length == 0 ? null : new JsonObject { ["error"] = error, ["error_description"] = StubOpenfeed.BodyMarker }.ToJsonString());
 
-        var first = await app.WithClientAsync(c => c.RefreshAsync(keys, StubOpenfeed.ClientId, "stored-refresh-token", CancellationToken.None));
-        var second = await app.WithClientAsync(c => c.RefreshAsync(keys, StubOpenfeed.ClientId, "stored-refresh-token", CancellationToken.None));
+        var refreshed = await app.WithClientAsync(c => c.RefreshAsync(keys, StubOpenfeed.ClientId, "stored-refresh-token", CancellationToken.None));
 
-        Assert.Equal(OpenfeedOutcome.Unauthorised, first.Outcome);
-        Assert.Equal(OpenfeedOutcome.Unauthorised, second.Outcome);
+        Assert.Equal(outcome, refreshed.Outcome);
+    }
+
+    // ---------- text a client cannot read ----------
+
+    /// <summary>A JSON string holding a lone surrogate escape: valid JSON that <c>JsonElement.GetString</c> refuses.</summary>
+    private static readonly string LoneSurrogate = "x" + (char)92 + "uD800y";
+
+    private static HttpResponseMessage Page(string itemJson) =>
+        StubOpenfeed.Response(HttpStatusCode.OK, "{\"data\":[" + itemJson + "],\"links\":{}}");
+
+    [Fact]
+    public async Task A_lone_surrogate_in_any_string_of_an_answer_is_transient_never_an_exception()
+    {
+        await using var app = BankFeedApp.Start();
+        using var keys = await app.SigningAsync();
+        app.Openfeed.Intercept = uri => uri.AbsolutePath switch
+        {
+            AccountsPath => Page("{\"accountId\":\"acct-1\",\"displayName\":\"" + LoneSurrogate + "\"}"),
+            "/v1/banking/accounts/acct-1/transactions" => Page("{\"transactionId\":\"t1\",\"status\":\"POSTED\",\"description\":\"" + LoneSurrogate + "\"}"),
+            "/v1/banking/accounts/acct-2/transactions" => StubOpenfeed.Response(HttpStatusCode.BadRequest, "{\"code\":\"" + LoneSurrogate + "\"}"),
+            _ => null,
+        };
+
+        var accounts = await app.WithClientAsync(c => c.AccountsAsync(keys, StubOpenfeed.AccessToken, CancellationToken.None));
+        var transactions = await app.WithClientAsync(c => c.TransactionsAsync(keys, StubOpenfeed.AccessToken, "acct-1", new DateOnly(2026, 1, 1), CancellationToken.None));
+        var refusal = await app.WithClientAsync(c => c.TransactionsAsync(keys, StubOpenfeed.AccessToken, "acct-2", new DateOnly(2026, 1, 1), CancellationToken.None));
+
+        Assert.Equal((OpenfeedOutcome.Transient, OpenfeedOutcome.Transient, OpenfeedOutcome.Transient), (accounts.Outcome, transactions.Outcome, refusal.Outcome));
+    }
+
+    [Fact]
+    public async Task Control_characters_in_a_bank_accounts_name_number_and_institution_are_read_as_white_space()
+    {
+        await using var app = BankFeedApp.Start();
+        using var keys = await app.SigningAsync();
+        app.Openfeed.Accounts.Add(new JsonObject
+        {
+            ["accountId"] = "acct-1", ["displayName"] = "Every" + (char)0 + "day" + (char)7 + (char)10 + " Account", ["maskedNumber"] = "xxxx" + (char)0 + "1234",
+            ["providerName"] = (char)27 + "Example" + (char)13 + (char)10 + "Bank" + (char)0,
+        });
+
+        var accounts = await app.WithClientAsync(c => c.AccountsAsync(keys, StubOpenfeed.AccessToken, CancellationToken.None));
+
+        var account = Assert.Single(accounts.Value!);
+        Assert.Equal(("Every day Account", "xxxx 1234", "Example Bank"), (account.Name, account.MaskedNumber, account.Institution));
     }
 
     // ---------- banking data ----------

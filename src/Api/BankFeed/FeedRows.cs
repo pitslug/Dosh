@@ -72,9 +72,31 @@ public static class FeedRows
         return DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(moment, zone).DateTime);
     }
 
-    /// <summary>Trimmed, with every run of white space (banks pad fields with dozens of spaces) closed to one space, before any cut.</summary>
-    private static string? Squeeze(string? text) =>
-        text is null ? null : string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+    /// <summary>
+    /// Text from the bank as it is stored: trimmed, with every run of white space or control characters (banks pad fields
+    /// with dozens of spaces; Postgres refuses NUL in text, sqlite does not) closed to one space. Null stays null.
+    /// </summary>
+    public static string? Clean(string? text)
+    {
+        if (text is null) return null;
+        var builder = new StringBuilder(text.Length);
+        var gap = false;
+        foreach (var c in text)
+        {
+            if (char.IsWhiteSpace(c) || char.IsControl(c))
+            {
+                gap = builder.Length > 0;
+                continue;
+            }
+            if (gap) builder.Append(' ');
+            gap = false;
+            builder.Append(c);
+        }
+        return builder.ToString();
+    }
+
+    /// <summary><see cref="Clean"/>, before any cut.</summary>
+    private static string? Squeeze(string? text) => Clean(text);
 
     /// <summary>At most <paramref name="max"/> characters, never ending half way through a surrogate pair.</summary>
     private static string Cut(string text, int max)
