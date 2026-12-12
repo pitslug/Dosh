@@ -13,6 +13,9 @@ Open items found during the build that were not fixed in the slice that found th
 - After a delete whose follow-on open fails, the picker opens but the focus is not put on it.
 - Leaving the page in the app (a link) with changes not saved does not ask; only closing or reloading the tab does (the browser's own question).
 
+## Reports (4.28), ideas
+- An interest-only view of loans in Profit and loss and Spending, as a switch on the page (owner, 12 December 2026: maybe; whole repayment stays the rule). Tried and reverted the same day: a whole transfer with a loan would count nothing and the loan's own rows (interest, fees) would count under the loan, with conservation over Cash, Credit and Loan. Known costs: a transfer between a loan and a tracking account must still give a line or conservation breaks, and a repayment on both accounts as plain rows (all history a bank feed Link or Move brings in, which 4.24 never pairs) shows the whole repayment in its category and minus it under the loan, so a lump sum still swings the month.
+
 ## Undo and redo (4.14), left after review
 - Undo by hand not yet tried for a reconcile against the real server (desktop).
 
