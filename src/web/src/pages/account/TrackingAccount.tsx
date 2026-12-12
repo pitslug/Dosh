@@ -5,7 +5,7 @@ import type { Account } from '../../api/types';
 import { today } from '../../clock';
 import { longDate, toIso } from '../../dates';
 import { formatMoney, parseAmountEntry } from '../../money';
-import { keys, useValuations } from '../../queries';
+import { keys, refreshAfterWrite, useValuations } from '../../queries';
 import { useToast } from '../../ui/Toast';
 
 /** A tracking account: its value over time. It is never part of the budget. */
@@ -19,7 +19,8 @@ export function TrackingAccount({ account }: { account: Account }) {
   const toast = useToast();
   // Writes go to the account's own budget, from the server's answer (SPEC 4.10).
   const b = api.forBudget(account.budgetId);
-  const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: keys.valuations(account.budgetId, account.id) }), qc.invalidateQueries({ queryKey: keys.accounts(account.budgetId) })]);
+  // A valuation moves the account's balance, and Net worth and Balance over time with it.
+  const refresh = () => refreshAfterWrite(qc, account.budgetId, [keys.valuations(account.budgetId, account.id), keys.accounts(account.budgetId), keys.reportsAll(account.budgetId)]);
 
   async function add(e: FormEvent) {
     e.preventDefault();

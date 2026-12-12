@@ -16,6 +16,10 @@ Open items found during the build that were not fixed in the slice that found th
 ## Reports (4.28), ideas
 - An interest-only view of loans in Profit and loss and Spending, as a switch on the page (owner, 12 December 2026: maybe; whole repayment stays the rule). Tried and reverted the same day: a whole transfer with a loan would count nothing and the loan's own rows (interest, fees) would count under the loan, with conservation over Cash, Credit and Loan. Known costs: a transfer between a loan and a tracking account must still give a line or conservation breaks, and a repayment on both accounts as plain rows (all history a bank feed Link or Move brings in, which 4.24 never pairs) shows the whole repayment in its category and minus it under the loan, so a lump sum still swings the month.
 
+## 0.9.0 review, left for later
+- Same-date tracking valuations: of several on one date, the pick is the one with the greatest id (`AccountBalances.Latest`, `src/Api/Accounts/AccountBalances.cs`), and ids are random Guids, so a correction entered the same day may lose to the value it corrects. Not a regression: the side panel's old pick was as arbitrary. Fix later by replacing a same-date valuation on add, or by adding a created time and picking the newest.
+- The loan simulator's loan picker shows Owing from the side panel's balance (every row, future-dated included; `src/web/src/loanSimulator/LoanSimulatorPage.tsx`), while Start from this loan fills in the balance from rows dated today or earlier (`src/Api/LoanSimulator/LoanSimulatorStart.cs`), so a future-dated repayment makes the two figures differ. Pick one rule for both (probably the start's, with the picker saying "as at today").
+
 ## Undo and redo (4.14), left after review
 - Undo by hand not yet tried for a reconcile against the real server (desktop).
 

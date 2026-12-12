@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
 using Budgeting.Api.Categories;
 using Budgeting.Api.Tests.Budget;
 
@@ -255,5 +256,44 @@ public class ProfitLossTests
         var pl = await app.Api.Get("/api/reports/profit-loss?range=this-month");
         Assert.Equal(4_200, pl.GetProperty("spending").Cents("totalCents"));
         Assert.Contains(cash.ToString(), pl.GetProperty("accountIds").EnumerateArray().Select(x => x.GetString()));
+    }
+
+    [Fact]
+    public async Task A_balancing_row_a_person_has_categorised_counts_in_profit_and_loss_and_spending_as_the_budget_counts_it()
+    {
+        // The worked example of the 0.9.0 review: pay, groceries, and a reconcile's balancing row on cash and on a card, each
+        // then given Bank fees by hand. IsBalancing stays set; the budget counts both rows under Bank fees, and so must the reports.
+        using var app = new FixedDateApp("2026-11-30");
+        var cash = await app.Api.CreateAccount("Everyday", openingCents: 0, asAt: "2026-11-01");
+        var card = await app.Api.CreateAccount("Visa", group: "credit", openingCents: 0, asAt: "2026-11-01");
+        var groceries = await app.Category("Groceries");
+        var fees = await app.Category("Bank fees");
+        await app.Api.CreateTransaction(new { accountId = cash, date = "2026-11-01", amountCents = 500_000, isIncome = true, payeeName = "Employer", cleared = true });
+        await app.Api.CreateTransaction(new { accountId = cash, date = "2026-11-10", amountCents = -25_000, categoryId = groceries, payeeName = "Corner Store", cleared = true });
+        await app.Api.Ok(app.Api.Post($"/api/accounts/{cash}/reconcile", new { bankBalanceCents = 466_260, addBalancingTransaction = true }));
+        await app.Api.Ok(app.Api.Post($"/api/accounts/{card}/reconcile", new { bankBalanceCents = -1_200, addBalancingTransaction = true }));
+        foreach (var account in new[] { cash, card })
+        {
+            var balancing = (await app.Api.Transactions(account)).EnumerateArray().Single(r => r.Str("memo") == "Balancing transaction");
+            await app.Api.Ok(app.Api.Patch($"/api/transactions/{balancing.Id()}", new { categoryId = fees }));
+        }
+        await app.WithDbAsync(async db =>
+            Assert.Equal(2, await db.Set<Budgeting.Api.Transactions.Transaction>().CountAsync(t => t.IsBalancing && t.CategoryId == fees)));
+
+        var budget = await app.Month("2026-11");
+        Assert.Equal(-9_940, budget.Figures(fees).Cents("activityCents"));
+
+        var pl = await app.Api.Get("/api/reports/profit-loss?range=this-month");
+        var spending = pl.GetProperty("spending");
+        var feesRow = spending.GetProperty("groups").EnumerateArray()
+            .SelectMany(g => g.GetProperty("categories").EnumerateArray())
+            .Single(c => c.Str("key") == fees.ToString());
+        Assert.Equal(-budget.Figures(fees).Cents("activityCents"), feesRow.Cents("totalCents"));
+        Assert.Equal(34_940, spending.Cents("totalCents"));
+        Assert.Equal(500_000 - 34_940, pl.GetProperty("net").Cents("totalCents"));
+
+        var bySpending = await app.Api.Get("/api/reports/spending?range=this-month");
+        var item = bySpending.GetProperty("items").EnumerateArray().Single(i => i.Str("key") == fees.ToString());
+        Assert.Equal(9_940, item.Cents("totalCents"));
     }
 }
