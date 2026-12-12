@@ -9,7 +9,7 @@ public class AccountsTests(TestHost host) : IClassFixture<TestHost>
 {
     private readonly TestApi _api = new(host.CreateClient());
 
-    private static readonly object SampleLoan = new { rateBasisPoints = 615, repaymentCents = 245000, frequency = "fortnightly", nextDue = "2026-12-11" };
+    private static readonly object SampleLoan = new { rateBasisPoints = 615, repaymentCents = 245000, frequency = "fortnightly", nextDue = "2099-12-11" };
 
     [Fact]
     public async Task Account_list_has_the_contract_fields()
@@ -108,7 +108,7 @@ public class AccountsTests(TestHost host) : IClassFixture<TestHost>
         Assert.Equal(615, loan.GetProperty("rateBasisPoints").GetInt32());
         Assert.Equal(245000, loan.Cents("repaymentCents"));
         Assert.Equal("fortnightly", loan.Str("frequency"));
-        Assert.Equal("2026-12-11", loan.Str("nextDue"));
+        Assert.Equal("2099-12-11", loan.Str("nextDue"));
     }
 
     [Fact]
@@ -117,7 +117,7 @@ public class AccountsTests(TestHost host) : IClassFixture<TestHost>
         var id = await _api.CreateAccount("Car loan", group: "loan", openingCents: -1800000, asAt: "2026-01-01", loan: SampleLoan);
         await _api.Ok(_api.Patch($"/api/accounts/{id}", new
         {
-            loan = new { rateBasisPoints = 590, repaymentCents = 245000, frequency = "fortnightly", nextDue = "2026-12-11" },
+            loan = new { rateBasisPoints = 590, repaymentCents = 245000, frequency = "fortnightly", nextDue = "2099-12-11" },
             rateFrom = "2026-09-01",
         }));
 

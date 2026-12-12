@@ -1,0 +1,297 @@
+{
+  "from": "2026-01-01",
+  "to": "2026-12-10",
+  "accountIds": [
+    "everyday",
+    "bills",
+    "offset",
+    "card",
+    "mortgage",
+    "super-a",
+    "super-j",
+    "home",
+    "oldsave"
+  ],
+  "cut": false,
+  "opening": {
+    "date": "2025-12-31",
+    "assetsCents": 91220000,
+    "debtsCents": 42750000,
+    "netCents": 48470000
+  },
+  "months": [
+    {
+      "month": "2026-01",
+      "assetsCents": 92011769,
+      "debtsCents": 42574945,
+      "netCents": 49436824
+    },
+    {
+      "month": "2026-02",
+      "assetsCents": 92733552,
+      "debtsCents": 42452753,
+      "netCents": 50280799
+    },
+    {
+      "month": "2026-03",
+      "assetsCents": 94807756,
+      "debtsCents": 42330261,
+      "netCents": 52477495
+    },
+    {
+      "month": "2026-04",
+      "assetsCents": 95472741,
+      "debtsCents": 42891969,
+      "netCents": 52580772
+    },
+    {
+      "month": "2026-05",
+      "assetsCents": 95549267,
+      "debtsCents": 42084377,
+      "netCents": 53464890
+    },
+    {
+      "month": "2026-06",
+      "assetsCents": 96391934,
+      "debtsCents": 41958535,
+      "netCents": 54433399
+    },
+    {
+      "month": "2026-07",
+      "assetsCents": 97208782,
+      "debtsCents": 42321693,
+      "netCents": 54887089
+    },
+    {
+      "month": "2026-08",
+      "assetsCents": 97268451,
+      "debtsCents": 41711301,
+      "netCents": 55557150
+    },
+    {
+      "month": "2026-09",
+      "assetsCents": 100071021,
+      "debtsCents": 41585509,
+      "netCents": 58485512
+    },
+    {
+      "month": "2026-10",
+      "assetsCents": 100738452,
+      "debtsCents": 41451917,
+      "netCents": 59286535
+    },
+    {
+      "month": "2026-11",
+      "assetsCents": 101562784,
+      "debtsCents": 41357925,
+      "netCents": 60204859
+    },
+    {
+      "month": "2026-12",
+      "assetsCents": 102418743,
+      "debtsCents": 41279857,
+      "netCents": 61138886
+    }
+  ],
+  "accounts": [
+    {
+      "accountId": "everyday",
+      "name": "Everyday",
+      "group": "cash",
+      "isClosed": false,
+      "side": "assets",
+      "openingCents": 400000,
+      "months": [
+        918582,
+        1486351,
+        2050144,
+        2609961,
+        2333302,
+        2880967,
+        3431306,
+        3490819,
+        4032756,
+        4454217,
+        4998702,
+        5757161
+      ]
+    },
+    {
+      "accountId": "bills",
+      "name": "Bills account",
+      "group": "cash",
+      "isClosed": false,
+      "side": "assets",
+      "openingCents": 200000,
+      "months": [
+        233187,
+        147201,
+        217612,
+        232780,
+        195965,
+        250967,
+        277476,
+        187632,
+        258265,
+        264235,
+        304082,
+        401582
+      ]
+    },
+    {
+      "accountId": "offset",
+      "name": "Offset",
+      "group": "cash",
+      "isClosed": false,
+      "side": "assets",
+      "openingCents": 1500000,
+      "months": [
+        1650000,
+        1800000,
+        2570000,
+        2720000,
+        2870000,
+        3020000,
+        3170000,
+        3320000,
+        3470000,
+        3620000,
+        3770000,
+        3770000
+      ]
+    },
+    {
+      "accountId": "card",
+      "name": "Credit card",
+      "group": "credit",
+      "isClosed": false,
+      "side": "debts",
+      "openingCents": 150000,
+      "months": [
+        100245,
+        103653,
+        107061,
+        794969,
+        113877,
+        114835,
+        605093,
+        122101,
+        124009,
+        118417,
+        152725,
+        74657
+      ]
+    },
+    {
+      "accountId": "mortgage",
+      "name": "Home loan",
+      "group": "loan",
+      "isClosed": false,
+      "side": "debts",
+      "openingCents": 42600000,
+      "months": [
+        42474700,
+        42349100,
+        42223200,
+        42097000,
+        41970500,
+        41843700,
+        41716600,
+        41589200,
+        41461500,
+        41333500,
+        41205200,
+        41205200
+      ]
+    },
+    {
+      "accountId": "super-a",
+      "name": "Super, Alex",
+      "group": "tracking",
+      "isClosed": false,
+      "side": "assets",
+      "openingCents": 7800000,
+      "months": [
+        7852000,
+        7904000,
+        7956000,
+        7918000,
+        8060000,
+        8112000,
+        8164000,
+        8126000,
+        8268000,
+        8320000,
+        8372000,
+        8372000
+      ]
+    },
+    {
+      "accountId": "super-j",
+      "name": "Super, Jordan",
+      "group": "tracking",
+      "isClosed": false,
+      "side": "assets",
+      "openingCents": 5700000,
+      "months": [
+        5738000,
+        5776000,
+        5814000,
+        5792000,
+        5890000,
+        5928000,
+        5966000,
+        5944000,
+        6042000,
+        6080000,
+        6118000,
+        6118000
+      ]
+    },
+    {
+      "accountId": "home",
+      "name": "Home, valuation",
+      "group": "tracking",
+      "isClosed": false,
+      "side": "assets",
+      "openingCents": 75000000,
+      "months": [
+        75000000,
+        75000000,
+        76200000,
+        76200000,
+        76200000,
+        76200000,
+        76200000,
+        76200000,
+        78000000,
+        78000000,
+        78000000,
+        78000000
+      ]
+    },
+    {
+      "accountId": "oldsave",
+      "name": "Old savings",
+      "group": "cash",
+      "isClosed": true,
+      "side": "assets",
+      "openingCents": 620000,
+      "months": [
+        620000,
+        620000,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    }
+  ],
+  "changeCents": 12668886
+}

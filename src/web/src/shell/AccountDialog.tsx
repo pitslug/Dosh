@@ -120,7 +120,8 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
     else toast(errorText(e));
   };
   const refresh = (a: Account) =>
-    refreshAfterWrite(qc, a.budgetId, [keys.accounts(a.budgetId), keys.categories(a.budgetId), keys.budgetAll(a.budgetId), keys.registerAll(a.budgetId), keys.bankFeedAll(a.budgetId)]);
+    refreshAfterWrite(qc, a.budgetId, [keys.accounts(a.budgetId), keys.categories(a.budgetId), keys.budgetAll(a.budgetId), keys.registerAll(a.budgetId), keys.bankFeedAll(a.budgetId),
+      keys.reportsAll(a.budgetId)]);
 
   /**
    * The terms of an account becoming a loan: none for another kind, or for one that is a loan already, whose terms are

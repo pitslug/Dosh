@@ -8,6 +8,18 @@ Open items found during the build that were not fixed in the slice that found th
 
 - Merge a bank row with a row from the YNAB import (or HTTP ingest): today Merge accepts only a row typed in Dosh, so the days where the import and the bank feed overlap stay doubled. Proposed (8 December 2026): the bank row survives and takes the imported row's payee, category or split and memo; the imported row is deleted with a tombstone so a re-run never brings it back; one undo step, no Unmatch. Owner, 8 December 2026: an edge case, leave for now.
 
+## Loan simulator (4.27), left after review
+- The balance chart's tip after your strategy has ended shows its last offset and interest-so-far under the minimum line's later date; the balance (0) is right, those two rows are loose.
+- After a delete whose follow-on open fails, the picker opens but the focus is not put on it.
+- Leaving the page in the app (a link) with changes not saved does not ask; only closing or reloading the tab does (the browser's own question).
+
+## Reports (4.28), ideas
+- An interest-only view of loans in Profit and loss and Spending, as a switch on the page (owner, 12 December 2026: maybe; whole repayment stays the rule). Tried and reverted the same day: a whole transfer with a loan would count nothing and the loan's own rows (interest, fees) would count under the loan, with conservation over Cash, Credit and Loan. Known costs: a transfer between a loan and a tracking account must still give a line or conservation breaks, and a repayment on both accounts as plain rows (all history a bank feed Link or Move brings in, which 4.24 never pairs) shows the whole repayment in its category and minus it under the loan, so a lump sum still swings the month.
+
+## 0.9.0 review, left for later
+- Same-date tracking valuations: of several on one date, the pick is the one with the greatest id (`AccountBalances.Latest`, `src/Api/Accounts/AccountBalances.cs`), and ids are random Guids, so a correction entered the same day may lose to the value it corrects. Not a regression: the side panel's old pick was as arbitrary. Fix later by replacing a same-date valuation on add, or by adding a created time and picking the newest.
+- The loan simulator's loan picker shows Owing from the side panel's balance (every row, future-dated included; `src/web/src/loanSimulator/LoanSimulatorPage.tsx`), while Start from this loan fills in the balance from rows dated today or earlier (`src/Api/LoanSimulator/LoanSimulatorStart.cs`), so a future-dated repayment makes the two figures differ. Pick one rule for both (probably the start's, with the picker saying "as at today").
+
 ## Undo and redo (4.14), left after review
 - Undo by hand not yet tried for a reconcile against the real server (desktop).
 

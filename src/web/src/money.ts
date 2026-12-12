@@ -171,3 +171,14 @@ export function parseRateBasisPoints(text: string): number | null {
   const value = fractionFromDecimal(cleaned);
   return toCents(value);
 }
+
+/**
+ * The signed form of `parseRateBasisPoints`, for a growth that may be negative (SPEC 4.27): a leading minus (or the real
+ * minus sign) before a rate it reads, so "-2.5%" is -250. Nothing else is read differently.
+ */
+export function parseSignedRateBasisPoints(text: string): number | null {
+  const m = /^\s*[-\u2212]/.exec(text);
+  if (!m) return parseRateBasisPoints(text);
+  const bp = parseRateBasisPoints(text.slice(m[0].length));
+  return bp === null ? null : bp === 0 ? 0 : -bp;
+}

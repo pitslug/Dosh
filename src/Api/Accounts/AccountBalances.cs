@@ -13,9 +13,20 @@ public readonly record struct AccountTotals(long BalanceCents, long ClearedBalan
 /// <summary>
 /// Balances are always summed from transactions; nothing stores one. Only rows with no SplitParentId are
 /// summed, so a split counts once, through its parent. Tracking accounts report their latest valuation.
+/// One rule gives both forms (docs/SPEC.md 4.28, "Account balances at a date"): the side panel asks with no date
+/// (<see cref="ForAccountsAsync"/>: every row and the latest valuation, one grouped sum in SQL, so a future-dated row stays in
+/// <c>balanceCents</c>), and only the reports pass a date (<see cref="AsAt"/>).
 /// </summary>
 public static class AccountBalances
 {
+    /// <summary>
+    /// The valuation that is a tracking account's value: the latest dated on or before <paramref name="onOrBefore"/> (any date
+    /// when null), of several on one date the one with the greatest id, compared in memory; null when there is none.
+    /// </summary>
+    public static Valuation? Latest(IEnumerable<Valuation> valuations, DateOnly? onOrBefore = null) =>
+        valuations.Where(v => onOrBefore is not DateOnly date || v.Date <= date)
+            .OrderByDescending(v => v.Date).ThenByDescending(v => v.Id).FirstOrDefault();
+
     public static async Task<Dictionary<Guid, AccountTotals>> ForAccountsAsync(AppDbContext db, IReadOnlyCollection<Account> accounts)
     {
         var sums = await db.Set<Transaction>()
@@ -32,7 +43,7 @@ public static class AccountBalances
 
         var latestValuations = (await db.Set<Valuation>().ToListAsync())
             .GroupBy(v => v.AccountId)
-            .ToDictionary(g => g.Key, g => g.MaxBy(v => v.Date)!.AmountCents);
+            .ToDictionary(g => g.Key, g => Latest(g)!.AmountCents);
 
         var totals = new Dictionary<Guid, AccountTotals>();
         foreach (var account in accounts)
@@ -54,4 +65,67 @@ public static class AccountBalances
 
     public static async Task<AccountTotals> ForAccountAsync(AppDbContext db, Account account) =>
         (await ForAccountsAsync(db, [account]))[account.Id];
+
+    /// <summary>
+    /// Balances at a date, for the reports (docs/SPEC.md 4.28): a Cash, Credit or Loan account's is the sum of its top-level rows
+    /// dated on or before it, every state counted; a tracking account's is its latest valuation dated on or before it (ties: the
+    /// greatest id), zero before its first, and its rows are never summed. It reads only account, date and amount of the given
+    /// accounts' rows (summed per day in SQL) and the valuations, once; nothing per row, per day asked or per month.
+    /// </summary>
+    public sealed class AsAt
+    {
+        private readonly Dictionary<Guid, (DateOnly[] Days, long[] Values)> _series;
+
+        private AsAt(Dictionary<Guid, (DateOnly[] Days, long[] Values)> series) => _series = series;
+
+        public static async Task<AsAt> LoadAsync(AppDbContext db, IReadOnlyCollection<Account> accounts)
+        {
+            var summed = accounts.Where(a => a.Group != AccountGroup.Tracking).Select(a => a.Id).ToList();
+            var tracking = accounts.Where(a => a.Group == AccountGroup.Tracking).Select(a => a.Id).ToHashSet();
+            var series = new Dictionary<Guid, (DateOnly[], long[])>();
+
+            if (summed.Count > 0)
+            {
+                var days = await db.Set<Transaction>().AsNoTracking()
+                    .Where(t => t.SplitParentId == null && summed.Contains(t.AccountId))
+                    .GroupBy(t => new { t.AccountId, t.Date })
+                    .Select(g => new { g.Key.AccountId, g.Key.Date, Cents = g.Sum(t => t.AmountCents) })
+                    .ToListAsync();
+                foreach (var account in days.GroupBy(d => d.AccountId))
+                {
+                    var ordered = account.OrderBy(d => d.Date).ToList();
+                    var values = new long[ordered.Count];
+                    var running = 0L;
+                    for (var i = 0; i < ordered.Count; i++) values[i] = running = checked(running + ordered[i].Cents);
+                    series[account.Key] = (ordered.Select(d => d.Date).ToArray(), values);
+                }
+            }
+
+            if (tracking.Count > 0)
+            {
+                var valuations = await db.Set<Valuation>().AsNoTracking().ToListAsync();
+                foreach (var account in valuations.Where(v => tracking.Contains(v.AccountId)).GroupBy(v => v.AccountId))
+                {
+                    var byDay = account.GroupBy(v => v.Date).OrderBy(g => g.Key).Select(g => Latest(g)!).ToList();
+                    series[account.Key] = (byDay.Select(v => v.Date).ToArray(), byDay.Select(v => v.AmountCents).ToArray());
+                }
+            }
+
+            foreach (var account in accounts) series.TryAdd(account.Id, ([], []));
+            return new AsAt(series);
+        }
+
+        /// <summary>The account's balance at the end of <paramref name="date"/>.</summary>
+        public long Cents(Guid accountId, DateOnly date)
+        {
+            var (days, values) = _series[accountId];
+            var at = Array.BinarySearch(days, date);
+            if (at < 0) at = ~at - 1;
+            return at < 0 ? 0 : values[at];
+        }
+
+        /// <summary>The days from <paramref name="from"/> to <paramref name="to"/> on which a row or a valuation of the account sits, ascending.</summary>
+        public IEnumerable<DateOnly> DaysWithEntries(Guid accountId, DateOnly from, DateOnly to) =>
+            _series[accountId].Days.Where(d => d >= from && d <= to);
+    }
 }

@@ -11,6 +11,8 @@ import type {
 } from '../types';
 import { fixtureYnabImport } from './ynabImport';
 import { fixtureBankFeedLinks, type FixtureBankFeedLinksSeed } from './bankFeedLinks';
+import { fixtureLoanSimulator, type FixtureScenarioSeed } from './loanSimulator';
+import { fixtureReports } from './reports';
 import { datesFrom, isOccurrence, needEndpoints, type FixtureBill } from './needs';
 import { bulkCategorySkip, orderRegister, takesBulkIncome } from '../../register/logic';
 import { plainRowTakesNoCategory } from '../../register/entry';
@@ -189,6 +191,11 @@ export interface FixtureOptions {
    * check the one-holder rule (`keepOneLoanDate`), which no read shows while a need by a date holds the date.
    */
   peekLoanDates?: (budgetId: string, read: (accountId: string) => string | null | undefined) => void;
+  /**
+   * The loan simulator's saved scenarios (docs/SPEC.md 4.27) for each budget made: by default the household's one, Mortgage,
+   * with the owner's example figures. `busyOnce`: tests only, the next save of a new scenario answers 409 `scenario_busy`.
+   */
+  loanScenarios?: { budgetId: string; scenarios?: FixtureScenarioSeed[]; busyOnce?: boolean }[];
   /**
    * Tests only: rows already in a category's moves list (SPEC 4.6, "Changes this month"), oldest first, each a set from
    * `before` to `after`, so a test of the list's cap need not make hundreds of writes.
@@ -2239,6 +2246,16 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       imported.set(`bank-feed:${budgetId}:${i}`, t.id);
     }
     options.peekLoanDates?.(budgetId, (accountId) => accounts.find((a) => a.id === accountId)?.loan?.ownNextDue);
+    const simSeed = options.loanScenarios?.find((x) => x.budgetId === budgetId);
+    const sim = fixtureLoanSimulator({
+      today: FIXTURE_TODAY, now: () => fixtureNow().toISOString(), newId, accounts, rows: topLevel, ratesOf,
+      nextDue: (a) => loanNextDue(a.paymentCategoryId, a.loan),
+      ...(simSeed?.busyOnce ? { busyOnce: true } : {}),
+      scenarios: simSeed?.scenarios ?? (budgetId === FIXTURE_BUDGET_ID ? undefined : []),
+    });
+    // The reports (SPEC 4.28): the server's recorded answers; the accounts in the side panel's order judge an accounts filter.
+    const reports = fixtureReports(() => [...(['cash', 'credit', 'loan', 'tracking'] as const).flatMap((g) => accounts.filter((x) => !x.isClosed && x.group === g)),
+      ...accounts.filter((x) => x.isClosed)].map((x) => x.id));
     // Transfers an import brought across with no category (FixtureOptions.importedTransfers): both legs, as one pair.
     for (const t of options.importedTransfers ?? []) {
       if (t.budgetId !== budgetId) continue;
@@ -3149,6 +3166,14 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         return clone(list);
       }),
       readLoanAtBank: (id) => requireSignIn(() => feeds.loanAtBank(id)),
+      runLoanSimulation: (inputs) => requireSignIn(() => sim.run(inputs)),
+      startLoanSimulation: (id) => requireSignIn(() => sim.start(id)),
+      getReport: (tab, filters) => requireSignIn(() => reports.getReport(tab, filters)),
+      listLoanScenarios: () => requireSignIn(() => sim.list()),
+      getLoanScenario: (id) => requireSignIn(() => sim.get(id)),
+      createLoanScenario: (body) => requireSignIn(() => sim.create(body)),
+      replaceLoanScenario: (id, body) => requireSignIn(() => sim.replace(id, body)),
+      deleteLoanScenario: (id) => requireSignIn(() => { sim.remove(id); }),
       closeAccount: (id) => requireSignIn(() => {
         const a = seedAccount(id);
         // Closing a closed account changes nothing, so a payment category shown by hand stays shown.

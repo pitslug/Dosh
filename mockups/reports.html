@@ -1,0 +1,851 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reports mock-up</title>
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/dosh.css">
+<style>
+/* Reports (SPEC 4.28). Page-only rules, scoped under .rep; colours come from dosh.css's custom properties. */
+.rep .rephead small { display: block; margin-top: 2px; }
+.rep .rtabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); }
+.rep .rtabs button { border: 0; background: none; padding: 8px 14px 9px; margin-bottom: -1px; border-bottom: 3px solid transparent; color: var(--muted); font-weight: 500; border-radius: 6px 6px 0 0; }
+.rep .rtabs button:hover { color: var(--ink); background: var(--surface); }
+.rep .rtabs button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--ink); font-weight: 600; }
+.rep .rfilters { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; }
+.rep .rfilters label.inl { display: inline-flex; align-items: center; gap: 6px; font-size: 13.5px; color: var(--muted); }
+.rep .rfilters select, .rep .rfilters input[type="date"], .rep .pickbtn { height: 34px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; font-size: 14px; color: var(--ink); }
+.rep .rfilters input[type="date"] { width: 140px; }
+.rep .rfilters input[aria-invalid="true"] { border-color: var(--over); }
+.rep .rfilters .seg { padding: 2px; }
+.rep .rfilters .seg button { padding: 5px 10px; font-size: 13.5px; }
+.rep .rfilters .span { margin-left: auto; font-size: 13.5px; color: var(--muted); }
+.rep .anchor { position: relative; }
+.rep .pickbtn { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.rep .pickbtn i { font-style: normal; color: var(--muted); }
+.rep .acctmenu { position: absolute; left: 0; top: calc(100% + 6px); z-index: 30; width: 270px; padding: 8px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 14px 40px rgba(20, 38, 45, .22); display: grid; gap: 2px; max-height: 70vh; overflow: auto; }
+.rep .acctmenu .allnone { display: flex; gap: 6px; padding: 2px 4px 6px; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+.rep .acctmenu h3 { font: 600 12px var(--body); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); padding: 8px 6px 3px; }
+.rep .acctmenu .check { padding: 4px 6px; border-radius: 6px; font-size: 14px; }
+.rep .acctmenu .check:hover { background: var(--paper); }
+.rep .cutnote { margin: -4px 0 0; }
+@media (min-width: 761px) { body.app .rep > .rbody { flex: 1 1 0; min-height: 0; overflow: auto; } }
+.rep .rbody { display: flex; flex-direction: column; gap: 14px; padding-bottom: 4px; }
+.rep .rbody > * { flex: none; }
+.rep .card { padding: 14px 16px; min-width: 0; }
+.rep .cardhead { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 16px; margin-bottom: 8px; }
+.rep .cardhead h2 { font-size: 17px; }
+.rep .cardhead .acts { display: flex; gap: 10px; align-items: center; }
+.rep .headline { padding: 0; display: block; }
+.rep .headline b { font: 700 28px/1.15 var(--display); letter-spacing: -0.02em; }
+.rep .headline span { color: var(--muted); }
+.rep .rlegend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; color: var(--muted); }
+.rep .sw { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -1px; margin-right: 6px; }
+.rep .sw.ln { height: 0; width: 18px; border-radius: 0; border-top: 2px solid; vertical-align: middle; }
+.rep .sw.ln.dash { border-top-style: dashed; }
+.rep .chart { position: relative; }
+.rep .chart svg { display: block; width: 100%; height: auto; overflow: visible; }
+.rep .chart text { font: 11.5px var(--body); fill: var(--muted); }
+.rep .chart text.lbl { fill: var(--ink); font-size: 12.5px; }
+.rep .chart text.val { fill: var(--ink); font-weight: 600; }
+.rep .chart .band { fill: var(--paper); opacity: 0; }
+.rep .chart .col:hover .band, .rep .chart .col.on .band { opacity: 1; }
+.rep .chart .hbar { cursor: pointer; }
+.rep .chart .hbar:hover .band { opacity: 1; }
+.rep .rtip { position: absolute; z-index: 4; pointer-events: none; display: none; min-width: 190px; padding: 8px 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(20, 38, 45, .16); font-size: 12.5px; }
+.rep .rtip .t { font-weight: 600; margin-bottom: 3px; }
+.rep .rtip div { display: flex; justify-content: space-between; gap: 14px; }
+.rep .rtip .k { color: var(--muted); display: inline-flex; align-items: center; }
+.rep .rtip .sw { width: 9px; height: 9px; margin-right: 5px; }
+.rep .rtbl { overflow-x: auto; }
+.rep .rtbl table { font-size: 13px; width: max-content; min-width: 100%; }
+.rep .rtbl th, .rep .rtbl td { padding: 6px 8px; white-space: nowrap; text-align: right; position: static; }
+.rep .rtbl thead th { position: sticky; top: 0; z-index: 1; }
+.rep .rtbl th:first-child, .rep .rtbl td:first-child { text-align: left; position: sticky; left: 0; background: var(--surface); z-index: 1; }
+.rep .rtbl thead th small { display: block; font-size: 11px; }
+.rep .rtbl tr.rsec th { font: 700 14px var(--display); color: var(--ink); padding-top: 14px; text-align: left; }
+.rep .rtbl tr.rgrp td { font-weight: 600; background: var(--paper); }
+.rep .rtbl tr.rgrp td:first-child { background: var(--paper); }
+.rep .rtbl tr.rtot td { font-weight: 700; border-top: 1px solid var(--ink); }
+.rep .rtbl tr.rnet td { font-weight: 700; border-top: 2px solid var(--ink); font-size: 14px; }
+.rep .rtbl td.i1 { padding-left: 28px; } .rep .rtbl td.i2 { padding-left: 46px; }
+.rep .rtbl td.z { color: var(--muted); }
+.rep .rtbl .twist { border: 0; background: none; padding: 0 4px 0 0; width: 18px; color: var(--muted); }
+.rep .rtbl .tag { margin-left: 6px; background: var(--paper); color: var(--muted); font-weight: 500; }
+.rep .rtbl button.rowpick { border: 0; background: none; padding: 0; text-align: left; color: inherit; font: inherit; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
+.rep .rtbl tr.picked td { background: var(--plan-bg); }
+.rep .rtbl tr.picked td:first-child { background: var(--plan-bg); }
+.rep .rtbl tr.low td { color: var(--muted); }
+.rep .rtbl td small { display: block; }
+.rep .foot { margin: 10px 0 0; font-size: 12.5px; color: var(--muted); }
+.rep .focusavg { font-size: 14px; }
+.rep .onsw { display: inline-flex; align-items: center; gap: 6px; font: 500 13.5px var(--body); }
+.rep .onsw input { width: 16px; height: 16px; accent-color: var(--ink); margin: 0; }
+.rep .nothing { padding: 28px 16px; color: var(--muted); text-align: center; }
+.rep .mockline { font-size: 12.5px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; }
+</style>
+</head>
+<body class="app">
+<div id="app"></div>
+<script src="assets/common.js"></script>
+<script>
+/* Reports (SPEC 4.28, owner 12 December 2026; not built). Four reports over the budget's own transactions: Profit and loss,
+   Net worth, Spending and Balance over time. In the app every figure, total, share, average and change comes from
+   GET /reports/{report}; this mock-up stands in for the server with a ledger of invented transactions (31 Dec 2025 to today,
+   10 Dec 2026) and works the answers out in the browser, then draws only from the answer.
+   The address carries the tab and the filters: ?tab=profit-loss|net-worth|spending|balances, range, from, to, accounts, by, focus.
+   Mock only: ?empty=1 (a budget with no transactions), ?cut=1 (a budget older than 10 years, with Dates on All). */
+(function () {
+const q0 = new URLSearchParams(location.search);
+const EMPTY = q0.get('empty') === '1', CUT = q0.get('cut') === '1';
+
+/* ---------- the invented ledger: every transaction from 31 Dec 2025 (starting balances) to today ---------- */
+const DAY_MS = 864e5;
+const dnOf = s => { const [y, m, d] = s.split('-').map(Number); return Date.UTC(y, m - 1, d) / DAY_MS; };
+const ymd = n => { const t = new Date(n * DAY_MS); return [t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate()]; };
+const isoOf = n => { const [y, m, d] = ymd(n); return y + '-' + String(m).padStart(2, '0') + '-' + String(d).padStart(2, '0'); };
+const dnYMD = (y, m, d) => Date.UTC(y, m - 1, d) / DAY_MS;
+const daysIn = (y, m) => new Date(Date.UTC(y, m, 0)).getUTCDate();
+const TODAY_DN = dnOf('2026-12-10');
+
+/* Accounts as the side panel has them (common.js ACCOUNTS); balances on 10 Dec match it. */
+/* Categories as the budget page has them (common.js GROUPS), plus what was spent in a hidden one. */
+const CATS = [
+  ['bills', 'Bills', [
+    ['utilities', 'Utilities', [['power', 'Electricity'], ['gas', 'Gas'], ['water', 'Water'], ['internet', 'Internet']]],
+    ['rates', 'Council rates'], ['insurance', 'Home and car insurance'], ['streaming', 'Streaming'], ['phones', 'Phones'], ['rego', 'Car registration']]],
+  ['living', 'Living', [['groceries', 'Groceries'], ['fuel', 'Fuel'], ['eating', 'Eating out'], ['household', 'Household'], ['gym', 'Gym']]],
+  ['debt', 'Loans and cards', [['homeloan', 'Home loan repayment'], ['cardpay', 'Credit card payment']]],
+  ['later', 'Later', [['holiday', 'Holiday'], ['buffer', 'Rainy day'], ['gifts', 'Christmas and gifts'], ['car', 'New car']]],
+];
+
+function makeLedger() {
+  let seed = 20261210;
+  const rnd = () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+  const between = (lo, hi) => Math.round((lo + rnd() * (hi - lo)) / 5) * 5;   /* whole 5 cents */
+  const T = [];   /* { d, acct, cents, cat?, inc?, payee?, other? (transfer's other account), start? } */
+  const spend = (d, acct, cat, payee, cents) => { if (d <= TODAY_DN) T.push({ d, acct, cents: -cents, cat, payee }); };
+  const earn = (d, acct, payee, cents) => { if (d <= TODAY_DN) T.push({ d, acct, cents, inc: true, payee }); };
+  const move = (d, from, to, cents, cat) => { if (d > TODAY_DN || !cents) return; T.push({ d, acct: from, cents: -cents, other: to, cat }); T.push({ d, acct: to, cents, other: from }); };
+  const track = (d, acct, cents) => { if (d <= TODAY_DN) T.push({ d, acct, cents }); };
+  const value = (d, acct, cents) => { if (d <= TODAY_DN) T.push({ d, acct, value: cents }); };   /* a tracking account's valuation */
+  const START = dnOf('2026-01-01'), DEC1 = dnOf('2026-12-01');
+
+  /* Pays. Alex: the Wednesday after the last Friday of each month. Jordan: every second Thursday. */
+  for (let m = 1; m <= 12; m++) {
+    let lf = dnYMD(2026, m, daysIn(2026, m)); while (new Date(lf * DAY_MS).getUTCDay() !== 5) lf--;
+    earn(lf + 5, 'everyday', 'Employer Pty Ltd', 790000);
+  }
+  for (let d = dnOf('2026-12-17'); d >= START; d -= 14) earn(d, 'everyday', 'Health service', 245000);
+  earn(dnOf('2026-08-14'), 'everyday', 'Tax office', 184000);
+  for (let m = 1; m <= 11; m++) earn(dnYMD(2026, m, daysIn(2026, m)), 'bills', 'Bank interest', between(300, 1100));
+
+  /* Needs by a date, from the Bills account (streaming on the card). */
+  [1, 4, 7, 10].forEach(m => spend(dnYMD(2026, m, 19), 'bills', 'power', 'Power company', between(36000, 52000)));
+  [2, 4, 6, 8, 10].forEach(m => spend(dnYMD(2026, m, 22), 'bills', 'gas', 'Gas company', between(13000, 19000)));
+  [2, 5, 8, 11].forEach(m => spend(dnYMD(2026, m, 8), 'bills', 'water', 'Water utility', between(28000, 33000)));
+  [2, 8].forEach(m => spend(dnYMD(2026, m, 15), 'bills', 'rates', 'Council', 114000));
+  spend(dnOf('2026-05-03'), 'bills', 'rego', 'Transport department', 78000);
+  for (let m = 1; m <= 12; m++) {
+    spend(dnYMD(2026, m, 18), 'bills', 'internet', 'Internet provider', 8900);
+    spend(dnYMD(2026, m, 28), 'bills', 'insurance', 'Insurer', 18600);
+    spend(dnYMD(2026, m, 14), 'card', 'streaming', 'Streaming service', 2299);
+    spend(dnYMD(2026, m, 9), 'bills', 'phones', 'Phone company', 6500);
+    if (m <= 3) spend(dnYMD(2026, m, 5), 'everyday', 'gym', 'Gym', 6500);
+    move(dnYMD(2026, m, 21), 'everyday', 'mortgage', 320000, 'homeloan');
+    move(dnYMD(2026, m, 1), 'everyday', 'bills', 52000);
+    move(dnYMD(2026, m, 16), 'everyday', 'bills', 52000);
+    if (m < 12) spend(dnYMD(2026, m, 12), 'everyday', 'household', null, 10000);   /* cash out: no payee */
+  }
+
+  /* Day to day, 1 Jan to 30 Nov; December to date is set so it matches the budget page (common.js GROUPS: spent). */
+  for (let d = START; d < DEC1; d++) {
+    const wd = new Date(d * DAY_MS).getUTCDay(), [, m, dd] = ymd(d);
+    if (wd === 6) spend(d, 'card', 'groceries', 'Supermarket', between(31000, 41000));
+    if (wd === 3) spend(d, 'everyday', 'groceries', rnd() < .6 ? 'Grocer' : 'Butcher', between(3500, 9000));
+    if ((d - START) % 9 === 4) spend(d, 'card', 'fuel', 'Service station', between(5800, 7600));
+    if (wd === 2 || wd === 5) spend(d, 'everyday', 'eating', 'Cafe', between(1600, 3200));
+    if (dd === 7 || dd === 23) spend(d, 'card', 'eating', rnd() < .5 ? 'Restaurant' : 'Takeaway', between(6000, 15500));
+    if (dd === 26) spend(d, 'everyday', 'household', rnd() < .5 ? 'Hardware store' : 'Pharmacy', between(4000, 16000));
+    if (dd === 10 && m % 2) spend(d, 'card', 'household', 'Department store', between(6000, 22000));
+  }
+  spend(dnOf('2026-06-18'), 'card', 'household', 'Department store', -7900);   /* a refund */
+  spend(dnOf('2026-04-11'), 'card', 'holiday', 'Airline', 684500);
+  spend(dnOf('2026-07-04'), 'card', 'holiday', 'Hotel', 486400);
+  spend(dnOf('2026-07-04'), 'card', 'holiday', 'Car hire', 98650);
+  spend(dnOf('2026-07-09'), 'everyday', 'holiday', 'Cafe', 18440);
+  spend(dnOf('2026-09-01'), 'offset', 'car', 'Car dealer', 4699000);
+  spend(dnOf('2026-09-12'), 'card', 'household', 'Furniture store', 239900);
+  spend(dnOf('2026-10-15'), 'everyday', 'buffer', 'Dentist', 118000);
+  spend(dnOf('2026-05-20'), 'everyday', 'buffer', 'Mechanic', 148000);
+  spend(dnOf('2026-09-03'), 'everyday', 'buffer', 'Vet', 62000);
+  spend(dnOf('2026-11-21'), 'card', 'gifts', 'Online shop', 48900);
+  spend(dnOf('2026-11-28'), 'card', 'gifts', 'Department store', 41100);
+  spend(dnOf('2026-06-12'), 'everyday', null, null, 4200);   /* uncategorised, no payee */
+  /* December to date: Groceries $432.80, Fuel $94.15, Eating out $365.50, Household $39, Christmas and gifts $214.80. */
+  spend(dnOf('2026-12-05'), 'card', 'groceries', 'Supermarket', 38280);
+  spend(dnOf('2026-12-09'), 'everyday', 'groceries', 'Grocer', 5000);
+  spend(dnOf('2026-12-04'), 'card', 'fuel', 'Service station', 9415);
+  spend(dnOf('2026-12-07'), 'card', 'eating', 'Restaurant', 31200);
+  spend(dnOf('2026-12-01'), 'everyday', 'eating', 'Cafe', 2650);
+  spend(dnOf('2026-12-04'), 'everyday', 'eating', 'Cafe', 2700);
+  spend(dnOf('2026-12-08'), 'everyday', 'household', 'Pharmacy', 3900);
+  spend(dnOf('2026-12-06'), 'card', 'gifts', 'Online shop', 21480);
+  spend(dnOf('2026-12-08'), 'card', null, 'Online shop', 8640);   /* waiting for a category */
+
+  /* Old savings: emptied into the Offset in March, then closed. */
+  move(dnOf('2026-03-14'), 'oldsave', 'offset', 620000);
+  /* Home loan interest, charged on the 20th (counts nothing in Income vs expense). */
+  const loanBal = () => T.filter(t => t.acct === 'mortgage').reduce((s, t) => s + t.cents, 0);
+  /* Tracking: super contributions and growth at each month's end, two valuations of the home. */
+  const SUPER = { 'super-a': [105000, [1.1, .8, -1.6, -2.4, 1.9, 1.2, 1.5, .9, -.7, 1.8, 1.4]], 'super-j': [76000, [1.1, .8, -1.6, -2.4, 1.9, 1.2, 1.5, .9, -.7, 1.8, 1.4]] };
+  const TARGET = { everyday: 481240, bills: 295000, offset: 2150000, card: -128455, mortgage: -41230000, 'super-a': 8420000, 'super-j': 6175000, home: 78000000, oldsave: 0 };
+  /* Worked backwards from today's value, so the latest valuation is the side panel's. */
+  Object.entries(SUPER).forEach(([id, [contrib, pct]]) => {
+    let v = TARGET[id];
+    for (let i = pct.length - 1; i >= 0; i--) { value(dnYMD(2026, i + 1, daysIn(2026, i + 1)), id, v); v = Math.round((v - contrib) / (1 + pct[i] / 100)); }
+    value(dnOf('2025-12-31'), id, v);
+  });
+  value(dnOf('2025-12-31'), 'home', 75000000);
+  value(dnOf('2026-03-31'), 'home', 76200000);
+  value(dnOf('2026-09-30'), 'home', 78000000);
+
+  /* Settling up, month by month: the card paid on the 2nd (in full; December a little short), loan interest on the 20th,
+     and on the last day what Everyday holds above $4,000 swept to the Offset (or brought back from it). */
+  const bal = (acct, d) => T.filter(t => t.acct === acct && t.d <= d && t.cents !== undefined).reduce((s, t) => s + t.cents, 0);
+  const sumIn = (acct, a, b) => T.filter(t => t.acct === acct && t.d >= a && t.d <= b).reduce((s, t) => s + t.cents, 0);
+  /* Starting balances, 31 Dec 2025, chosen so 10 Dec matches the side panel. Card and loan are settled as we go. */
+  const S = dnOf('2025-12-31');
+  const open = { card: -164210, mortgage: -42632055, home: 0, oldsave: 620000, 'super-a': 0, 'super-j': 0 };
+  T.push({ d: S, acct: 'card', cents: open.card, start: true });
+  T.push({ d: S, acct: 'mortgage', cents: open.mortgage, start: true });
+  T.push({ d: S, acct: 'oldsave', cents: open.oldsave, start: true });
+  for (let m = 1; m <= 12; m++) {
+    const d2 = dnYMD(2026, m, 2), owed = -bal('card', d2 - 1);
+    if (m < 12) move(d2, 'everyday', 'card', owed);
+    else { const decSpend = -sumIn('card', dnOf('2026-12-01'), TODAY_DN); move(d2, 'everyday', 'card', owed - (128455 - decSpend)); }
+    const d20 = dnYMD(2026, m, 20);
+    if (d20 <= TODAY_DN) track(d20, 'mortgage', -Math.round(-bal('mortgage', d20 - 1) * 550 / 10000 / 12));
+  }
+  /* Everyday's sweeps need its starting balance; take $4,000 and settle November so 10 Dec is the panel's $4,812.40. */
+  T.push({ d: S, acct: 'everyday', cents: 400000, start: true });
+  const sweep = (d, target) => { const over = bal('everyday', d) - target; if (over > 0) move(d, 'everyday', 'offset', over); else if (over < 0) move(d, 'offset', 'everyday', -over); };
+  /* and on any day it would end below $500, money brought back from the Offset that morning */
+  for (let d = dnOf('2026-01-01'); d <= TODAY_DN; d++) {
+    const b = bal('everyday', d);
+    if (b < 50000) move(d, 'offset', 'everyday', Math.ceil((100000 - b) / 10000) * 10000);
+    const [, m, dd] = ymd(d);
+    if (m < 12 && dd === daysIn(2026, m)) sweep(d, 400000);
+    if (m === 12 && dd === 9) sweep(d, TARGET.everyday - sumIn('everyday', TODAY_DN, TODAY_DN));
+  }
+  /* The rest take whatever starting balance makes 10 Dec match. */
+  ['bills', 'offset', 'card', 'mortgage'].forEach(id => {
+    const diff = TARGET[id] - bal(id, TODAY_DN);
+    if (!diff) return;
+    const s = T.find(t => t.acct === id && t.start);
+    if (s) s.cents += diff; else T.push({ d: S, acct: id, cents: diff, start: true });
+  });
+  T.sort((a, b) => a.d - b.d);
+  return T;
+}
+const LEDGER = EMPTY ? [] : makeLedger();
+const TODAY_ISO = '2026-12-10';
+
+/* ---------- words for dates and money ---------- */
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const MONTH = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const longDate = n => { const [y, m, d] = ymd(n); return `${d} ${MON[m - 1]} ${y}`; };
+const shortDate = n => { const [, m, d] = ymd(n); return `${d} ${MON[m - 1]}`; };
+const spanText = (a, b) => { const [ya] = ymd(a), [yb] = ymd(b); return a === b ? longDate(a) : (ya === yb ? shortDate(a) : longDate(a)) + ' to ' + longDate(b); };
+const ymOf = n => { const [y, m] = ymd(n); return y + '-' + String(m).padStart(2, '0'); };
+const ymParts = ym => ym.split('-').map(Number);
+const monthWord = ym => { const [y, m] = ymParts(ym); return `${MONTH[m - 1]} ${y}`; };
+const validIso = s => /^\d{4}-\d{2}-\d{2}$/.test(s || '') && isoOf(dnOf(s)) === s;
+/* Whole dollars in tables and charts; the cents go in the title. */
+const whole = c => fmt(c < 0 ? -Math.round(-c / 100) * 100 : Math.round(c / 100) * 100, true);
+const cell = (c, cls = '') => c === null ? `<td class="z${cls}" title="No whole months in this range">–</td>`
+  : `<td class="${c === 0 ? 'z' : ''}${cls}" title="${fmt(c)}">${c === 0 ? '–' : whole(c)}</td>`;
+const pctText = bp => (bp / 100).toFixed(1) + '%';
+const slug = s => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+const halfAway = (n, d) => (n < 0 ? -1 : 1) * Math.round(Math.abs(n) / d);
+
+/* ---------- the server's side (mock): the four answers ---------- */
+const ACCT = id => ACCOUNTS.find(a => a.id === id);
+const GROUP_ORDER = ['cash', 'credit', 'loan', 'tracking'];
+/* As the side panel orders them, closed accounts last. */
+const ordered = () => GROUP_ORDER.flatMap(g => ACCOUNTS.filter(a => !a.closed && a.group === g)).concat(ACCOUNTS.filter(a => a.closed));
+const CAT = {}; let ord = 0;
+CATS.forEach(([gid, gname, items]) => items.forEach(([id, name, kids]) => {
+  CAT[id] = { id, name, gid, gname, parent: null, ord: ord++ };
+  (kids || []).forEach(([kid, kname]) => { CAT[kid] = { id: kid, name: kname, gid, gname, parent: id, ord: ord++ }; });
+}));
+const fullName = id => CAT[id].parent ? CAT[CAT[id].parent].name + ': ' + CAT[id].name : CAT[id].name;
+
+/* ReportLines: every entry of the budget classified first, then filtered by date and account. Starting balances, transfers with
+   no category (card payments, cash to cash), loan interest and tracking valuations give no line; a loan repayment's cash leg is
+   spending under the loan's payment category. */
+const LINES = (() => {
+  const out = [];
+  for (const t of LEDGER) {
+    if (t.cents === undefined || t.start) continue;
+    const payee = t.payee ? { payeeId: 'p-' + slug(t.payee), payeeName: t.payee }
+      : t.other ? { payeeId: 'transfer-' + t.other, payeeName: ACCT(t.other).name + ' (transfer)' } : { payeeId: 'no-payee', payeeName: 'No payee' };
+    if (t.inc) out.push({ d: t.d, acct: t.acct, kind: 'income', cents: t.cents, ...payee });
+    else if (t.cat !== undefined) out.push({ d: t.d, acct: t.acct, kind: 'spending', cents: -t.cents, cat: t.cat, ...payee });
+  }
+  return out;
+})();
+
+const RANGES = [['this-month', 'This month'], ['last-month', 'Last month'], ['last-3-months', 'Last 3 months'], ['last-6-months', 'Last 6 months'],
+  ['last-12-months', 'Last 12 months'], ['this-year', 'This year'], ['last-year', 'Last year'], ['this-fy', 'This financial year'],
+  ['last-fy', 'Last financial year'], ['all', 'All dates'], ['custom', 'Custom']];
+const RANGE_IDS = RANGES.map(r => r[0]);
+class Refusal extends Error {}
+/* The server turns a range word into dates from today; the client works out no date. */
+function rangeDates(range, from, to) {
+  const T = dnOf(TODAY_ISO), [ty, tm] = ymd(T), first = (y, m) => Date.UTC(y, m - 1, 1) / DAY_MS;
+  const fyStart = tm >= 7 ? ty : ty - 1;
+  switch (range) {
+    case 'this-month': return [first(ty, tm), T];
+    case 'last-month': return [first(ty, tm - 1), first(ty, tm) - 1];
+    case 'last-3-months': return [first(ty, tm - 2), T];
+    case 'last-6-months': return [first(ty, tm - 5), T];
+    case 'last-12-months': return [first(ty, tm - 11), T];
+    case 'this-year': return [first(ty, 1), T];
+    case 'last-year': return [first(ty - 1, 1), first(ty, 1) - 1];
+    case 'this-fy': return [first(fyStart, 7), T];
+    case 'last-fy': return [first(fyStart - 1, 7), first(fyStart, 7) - 1];
+    case 'all': {
+      if (CUT) return [first(ty - 10, tm + 1), T];   /* mock: a budget from 2009, cut to the last 10 years */
+      const e = LEDGER.length ? LEDGER[0].d : T; const [ey, em] = ymd(e); return [first(ey, em), T];
+    }
+    case 'custom': {
+      if (!validIso(from) || !validIso(to)) throw new Refusal('Enter both dates of a custom range.');
+      const a = dnOf(from), b = dnOf(to);
+      if (a > b) throw new Refusal('The start date must be on or before the end date.');
+      if (ymd(b)[0] - ymd(a)[0] > 100) throw new Refusal('A custom range is at most 100 years long.');
+      return [a, b];
+    }
+  }
+}
+/* A column per calendar month; a month the range does not cover from its first day to its last is partial, and the average
+   leaves partial months out (it divides by whole months only). */
+function columns(a, b) {
+  const cols = []; let [y, m] = ymd(a);
+  for (;;) {
+    const s = Date.UTC(y, m - 1, 1) / DAY_MS, e = Date.UTC(y, m, 1) / DAY_MS - 1;
+    if (s > b) break;
+    cols.push({ ym: y + '-' + String(m).padStart(2, '0'), from: Math.max(s, a), to: Math.min(e, b), whole: s >= a && e <= b });
+    if (++m > 12) { m = 1; y++; }
+  }
+  return cols;
+}
+function figures(cols, vals) {
+  const total = vals.reduce((t, v) => t + v, 0), w = cols.map((c, i) => c.whole ? vals[i] : null).filter(v => v !== null);
+  return { months: vals, totalCents: total, averageCents: w.length ? halfAway(w.reduce((t, v) => t + v, 0), w.length) : null };
+}
+const defaultAccounts = report => report === 'balances' ? ordered().filter(a => !a.closed && (a.group === 'cash' || a.group === 'credit')).map(a => a.id) : ordered().map(a => a.id);
+function accountsOf(report, param) {
+  if (param === null) return defaultAccounts(report);
+  if (param === '') return [];
+  const ids = param.split(',');
+  if (ids.some(id => !ACCT(id))) throw new Refusal('One of the accounts chosen is not an account of this budget.');
+  return ordered().map(a => a.id).filter(id => ids.includes(id));
+}
+function linesIn(a, b, ids, kind) { const set = new Set(ids); return LINES.filter(l => l.kind === kind && l.d >= a && l.d <= b && set.has(l.acct)); }
+const colIndex = (cols, d) => cols.findIndex(c => d >= c.from && d <= c.to);
+const byName = (x, y) => x.name.toLowerCase().localeCompare(y.name.toLowerCase()) || String(x.id).localeCompare(String(y.id));
+
+function profitLoss(a, b, ids) {
+  const cols = columns(a, b), zero = () => cols.map(() => 0);
+  const inc = new Map();
+  linesIn(a, b, ids, 'income').forEach(l => { const r = inc.get(l.payeeId) || { payeeId: l.payeeId, name: l.payeeName, v: zero() }; r.v[colIndex(cols, l.d)] += l.cents; inc.set(l.payeeId, r); });
+  const incomeRows = [...inc.values()].sort((x, y) => byName({ name: x.name, id: x.payeeId }, { name: y.name, id: y.payeeId })).map(r => ({ payeeId: r.payeeId, name: r.name, ...figures(cols, r.v) }));
+  const incTot = zero(); incomeRows.forEach(r => r.months.forEach((v, i) => { incTot[i] += v; }));
+  const sp = new Map(); let unc = null;
+  linesIn(a, b, ids, 'spending').forEach(l => {
+    const i = colIndex(cols, l.d);
+    if (l.cat === null) { unc = unc || zero(); unc[i] += l.cents; return; }
+    const v = sp.get(l.cat) || zero(); v[i] += l.cents; sp.set(l.cat, v);
+  });
+  const groups = [];
+  CATS.forEach(([gid, gname, items]) => {
+    const cats = [];
+    items.forEach(([id, name, kids]) => {
+      if (kids) {
+        const its = kids.filter(([k]) => sp.has(k)).map(([k, kn]) => ({ categoryId: k, name: kn, ...figures(cols, sp.get(k)), items: null }));
+        if (!its.length) return;
+        const v = zero(); its.forEach(x => x.months.forEach((c, i) => { v[i] += c; }));
+        cats.push({ categoryId: id, name, ...figures(cols, v), items: its });
+      } else if (sp.has(id)) cats.push({ categoryId: id, name, ...figures(cols, sp.get(id)), items: null });
+    });
+    if (!cats.length) return;
+    const v = zero(); cats.forEach(c => c.months.forEach((x, i) => { v[i] += x; }));
+    groups.push({ groupId: gid, name: gname, categories: cats, ...figures(cols, v) });
+  });
+  const spTot = zero(); groups.forEach(g => g.months.forEach((v, i) => { spTot[i] += v; })); if (unc) unc.forEach((v, i) => { spTot[i] += v; });
+  const inF = figures(cols, incTot), spF = figures(cols, spTot);
+  return { cols, months: cols.map(c => c.ym),
+    income: { rows: incomeRows, totalMonths: inF.months, totalCents: inF.totalCents, averageCents: inF.averageCents },
+    spending: { groups, uncategorised: unc ? figures(cols, unc) : null, totalMonths: spF.months, totalCents: spF.totalCents, averageCents: spF.averageCents },
+    net: figures(cols, incTot.map((v, i) => v - spTot[i])) };
+}
+
+/* An account's balance at the end of a day: its rows summed, or for a tracking account its latest valuation. */
+function balanceAt(id, d) {
+  const a = ACCT(id); let b = 0;
+  for (const t of LEDGER) { if (t.d > d) break; if (t.acct !== id) continue; if (t.value !== undefined) b = t.value; else if (a.group !== 'tracking') b += t.cents; }
+  return b;
+}
+const isAsset = a => a.group === 'cash' || a.group === 'tracking';
+function netWorth(a, b, ids) {
+  const cols = columns(a, b), at = [a - 1, ...cols.map(c => c.to)];
+  const accounts = ids.map(id => { const x = ACCT(id), v = at.map(d => balanceAt(id, d)); return { accountId: id, name: x.name, group: x.group, isClosed: !!x.closed, openingCents: v[0], months: v.slice(1) }; });
+  const point = i => {
+    let assets = 0, debts = 0;
+    accounts.forEach(x => { const v = i < 0 ? x.openingCents : x.months[i]; if (isAsset(x)) assets += v; else debts -= v; });
+    return { assetsCents: assets, debtsCents: debts, netCents: assets - debts };
+  };
+  const opening = point(-1), months = cols.map((c, i) => ({ month: c.ym, ...point(i) }));
+  const end = months.length ? months[months.length - 1].netCents : opening.netCents;
+  return { cols, opening, months, accounts, change: { netCents: end - opening.netCents, sinceOpeningBp: opening.netCents ? halfAway((end - opening.netCents) * 10000, Math.abs(opening.netCents)) : null } };
+}
+
+function spending(a, b, ids, by, focus) {
+  const cols = columns(a, b), m = new Map();
+  linesIn(a, b, ids, 'spending').forEach(l => {
+    const key = by === 'payee' ? l.payeeId : l.cat === null ? 'uncategorised' : l.cat;
+    const it = m.get(key) || { id: by === 'category' && l.cat === null ? null : key, key, name: by === 'payee' ? l.payeeName : l.cat === null ? 'Uncategorised' : fullName(l.cat),
+      groupName: by === 'payee' || l.cat === null ? null : CAT[l.cat].gname, totalCents: 0, lines: [] };
+    it.totalCents += l.cents; it.lines.push(l); m.set(key, it);
+  });
+  const all = [...m.values()], pos = all.filter(x => x.totalCents > 0), rest = all.filter(x => x.totalCents <= 0);
+  const desc = (x, y) => y.totalCents - x.totalCents || byName({ name: x.name, id: x.key }, { name: y.name, id: y.key });
+  pos.sort(desc); rest.sort(desc);
+  const posTotal = pos.reduce((t, x) => t + x.totalCents, 0);
+  const items = pos.concat(rest).map(x => ({ id: x.id, key: x.key, name: x.name, groupName: x.groupName, totalCents: x.totalCents, shareBp: x.totalCents > 0 ? halfAway(x.totalCents * 10000, posTotal) : 0, lines: x.lines }));
+  const later = pos.slice(15);
+  let f = null;
+  const hit = items.find(x => x.key === focus);
+  if (hit) {
+    const v = cols.map(() => 0); hit.lines.forEach(l => { v[colIndex(cols, l.d)] += l.cents; });
+    const F = figures(cols, v);
+    f = { id: hit.key, name: hit.name, months: cols.map((c, i) => ({ month: c.ym, cents: v[i] })), averageCents: F.averageCents };
+  }
+  items.forEach(x => delete x.lines);
+  return { cols, items, totalCents: all.reduce((t, x) => t + x.totalCents, 0), restCents: later.reduce((t, x) => t + x.totalCents, 0), restCount: later.length, focus: f };
+}
+
+function balances(a, b, ids) {
+  const pointsOf = set => {
+    const rows = LEDGER.filter(t => set.has(t.acct) && t.d >= a && t.d <= b);
+    let prev = [...set].reduce((t, id) => t + balanceAt(id, a - 1), 0);
+    const pts = [{ date: a - 1, cents: prev }];
+    [...new Set(rows.map(t => t.d))].forEach(d => { const v = [...set].reduce((t, id) => t + balanceAt(id, d), 0); if (v !== prev) { pts.push({ date: d, cents: v }); prev = v; } });
+    if (pts[pts.length - 1].date !== b) pts.push({ date: b, cents: prev });
+    return pts;
+  };
+  return { accounts: ids.map(id => ({ accountId: id, name: ACCT(id).name, group: ACCT(id).group, points: pointsOf(new Set([id])) })), combined: { points: pointsOf(new Set(ids)) } };
+}
+
+/* GET /reports/{report}: { from, to, accountIds, ... } or a 400 bad_query refusal. */
+function serverAnswer(s) {
+  const [a, b] = rangeDates(s.range, s.from, s.to);
+  const ids = accountsOf(s.tab, s.accounts);
+  const base = { from: a, to: b, accountIds: ids, cut: s.range === 'all' && CUT };
+  if (!ids.length) return base;
+  if (s.tab === 'profit-loss') return { ...base, ...profitLoss(a, b, ids) };
+  if (s.tab === 'net-worth') return { ...base, ...netWorth(a, b, ids) };
+  if (s.tab === 'spending') return { ...base, ...spending(a, b, ids, s.by, s.focus) };
+  return { ...base, ...balances(a, b, ids) };
+}
+
+/* ---------- the page: state in the address ---------- */
+const TABS = [['profit-loss', 'Profit and loss'], ['net-worth', 'Net worth'], ['spending', 'Spending'], ['balances', 'Balance over time']];
+const S = {};
+function readAddress() {
+  const q = new URLSearchParams(location.search);
+  S.tab = TABS.some(t => t[0] === q.get('tab')) ? q.get('tab') : 'profit-loss';
+  S.range = RANGE_IDS.includes(q.get('range')) ? q.get('range') : 'last-12-months';
+  S.from = q.get('from') || ''; S.to = q.get('to') || '';
+  S.accounts = q.has('accounts') ? q.get('accounts') : null;
+  S.by = q.get('by') === 'payee' ? 'payee' : 'category';
+  S.focus = q.get('focus') || '';
+}
+/* A tab change keeps the filters the tabs share; by and focus belong to Spending. */
+function writeAddress(push = true) {
+  const q = new URLSearchParams();
+  if (S.tab !== 'profit-loss') q.set('tab', S.tab);
+  if (S.range !== 'last-12-months') q.set('range', S.range);
+  if (S.range === 'custom') { q.set('from', S.from); q.set('to', S.to); }
+  if (S.accounts !== null) q.set('accounts', S.accounts);
+  if (S.tab === 'spending') { if (S.by === 'payee') q.set('by', 'payee'); if (S.focus) q.set('focus', S.focus); }
+  if (EMPTY) q.set('empty', '1'); if (CUT) q.set('cut', '1');
+  const url = location.pathname + (q.toString() ? '?' + q.toString().replace(/%2C/g, ',') : '');
+  if (push) history.pushState(null, '', url); else history.replaceState(null, '', url);
+}
+readAddress();
+let pickerOpen = false, total = false, A = null, refusal = '';
+const shut = new Set();   /* collapsed spending groups: display only, for this page view */
+
+/* ---------- drawing ---------- */
+const C = { in: 'var(--now)', out: 'var(--plan)', net: 'var(--ink)' };
+/* Balance over time: one colour per account, kept by the account whatever else is chosen (validated: contrast 3:1 on white, CVD-separated). */
+const ACCT_COLOURS = ['#1f6fcc', '#c4561c', '#0f8a78', '#9a6a00', '#c2457d', '#2e7d32', '#6247b5', '#c23b3b'];
+const colourOf = id => { const open = ordered().filter(a => !a.closed), i = open.findIndex(a => a.id === id); return i >= 0 && i < ACCT_COLOURS.length ? ACCT_COLOURS[i] : 'var(--muted)'; };
+const legend = items => `<div class="rlegend">${items.map(([c, t, kind]) => `<span><i class="sw${kind ? ' ln' + (kind === 'dash' ? ' dash' : '') : ''}" style="${kind ? 'border-color' : 'background'}:${c}"></i>${esc(t)}</span>`).join('')}</div>`;
+
+function headHtml() {
+  return `<header class="rephead"><h1>Reports</h1><small>Read from your transactions. Nothing here changes them.</small></header>
+    <div class="rtabs" role="tablist" aria-label="Reports">${TABS.map(([id, t]) => `<button type="button" role="tab" id="tab-${id}" aria-controls="report" aria-selected="${S.tab === id}" tabindex="${S.tab === id ? 0 : -1}" data-tab="${id}">${t}</button>`).join('')}</div>`;
+}
+function pickerLabel(ids) {
+  const all = ACCOUNTS.length;
+  if (!ids.length) return 'None';
+  if (ids.length === all) return 'All accounts';
+  if (ids.length === 1) return ACCT(ids[0]).name;
+  return `${ids.length} of ${all} accounts`;
+}
+function pickerHtml(ids) {
+  if (!pickerOpen) return '';
+  const set = new Set(ids), box = a => `<label class="check"><input type="checkbox" data-acct="${a.id}"${set.has(a.id) ? ' checked' : ''}>${esc(a.name)}</label>`;
+  const groups = ACCT_GROUPS.filter(([g]) => g !== 'closed').map(([g, label]) => { const l = ACCOUNTS.filter(a => !a.closed && a.group === g); return l.length ? `<h3>${label}</h3>${l.map(box).join('')}` : ''; }).join('');
+  const closed = ACCOUNTS.filter(a => a.closed);
+  return `<div class="acctmenu" id="acct-menu" role="group" aria-label="Accounts"><div class="allnone"><button type="button" class="btn ghost sm" data-pick="all">All</button><button type="button" class="btn ghost sm" data-pick="none">None</button></div>
+    ${groups}${closed.length ? `<h3>Closed</h3>${closed.map(box).join('')}` : ''}</div>`;
+}
+function filtersHtml() {
+  /* What the picker shows is what the server used (accountIds); before an answer, the address. */
+  let ids; try { ids = A ? A.accountIds : accountsOf(S.tab, S.accounts); } catch (e) { ids = []; }
+  const custom = S.range === 'custom', bad = custom && refusal;
+  return `<div class="rfilters" role="group" aria-label="Filters">
+    <label class="inl" for="f-range">Dates <select id="f-range">${RANGES.map(([v, t]) => `<option value="${v}"${v === S.range ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
+    ${custom ? `<label class="inl" for="f-from">From <input type="date" id="f-from" value="${esc(S.from)}"${bad ? ' aria-invalid="true"' : ''}></label><label class="inl" for="f-to">To <input type="date" id="f-to" value="${esc(S.to)}"${bad ? ' aria-invalid="true"' : ''}></label>` : ''}
+    <div class="anchor"><button type="button" class="pickbtn" id="f-accts" aria-haspopup="true" aria-expanded="${pickerOpen}" aria-controls="acct-menu">Accounts: <b>${esc(pickerLabel(ids))}</b><i aria-hidden="true">▾</i></button>${pickerHtml(ids)}</div>
+    ${S.tab === 'spending' ? `<div class="seg" role="group" aria-label="Spending by">${[['category', 'By category'], ['payee', 'By payee']].map(([v, t]) => `<button type="button" data-by="${v}" aria-pressed="${S.by === v}">${t}</button>`).join('')}</div>` : ''}
+    ${A && A.from !== undefined ? `<span class="span">${spanText(A.from, A.to)}</span>` : ''}
+  </div>${A && A.cut ? '<p class="note cutnote">All shows the last 10 years.</p>' : ''}`;
+}
+
+/* --- Profit and loss --- */
+function colHead(c) { return `<th scope="col" class="num">${MON[ymParts(c.ym)[1] - 1]}${ymParts(c.ym)[1] === 1 || c === A.cols[0] ? ' ' + ymParts(c.ym)[0] : ''}${c.whole ? '' : `<small>${ymd(c.from)[2]} to ${ymd(c.to)[2]}</small>`}</th>`; }
+function figCells(f) { return f.months.map(v => cell(v)).join('') + cell(f.totalCents) + cell(f.averageCents); }
+const nothing = words => `<section class="pane nothing">${words}</section>`;
+function profitLossHtml() {
+  const R = A, cols = R.cols;
+  if (!R.income.rows.length && !R.spending.groups.length && !R.spending.uncategorised) return nothing('Nothing in this range.');
+  const head = `<tr><th scope="col"><span class="sr-only">Row</span></th>${cols.map(colHead).join('')}<th scope="col" class="num">Total</th><th scope="col" class="num">Average<small>whole months</small></th></tr>`;
+  let body = `<tr class="rsec"><th colspan="${cols.length + 3}" scope="rowgroup">Income</th></tr>`;
+  body += R.income.rows.map(r => `<tr><td class="i1">${esc(r.name)}</td>${figCells(r)}</tr>`).join('');
+  body += `<tr class="rtot"><td>Total income</td>${figCells({ months: R.income.totalMonths, totalCents: R.income.totalCents, averageCents: R.income.averageCents })}</tr>`;
+  body += `<tr class="rsec"><th colspan="${cols.length + 3}" scope="rowgroup">Spending</th></tr>`;
+  R.spending.groups.forEach(g => {
+    const open = !shut.has(g.groupId);
+    body += `<tr class="rgrp"><td><button type="button" class="twist" data-shut="${g.groupId}" aria-expanded="${open}" aria-label="${open ? 'Hide' : 'Show'} categories in ${esc(g.name)}">${open ? '▾' : '▸'}</button>${esc(g.name)}</td>${figCells(g)}</tr>`;
+    if (open) g.categories.forEach(c => {
+      body += `<tr><td class="i1">${esc(c.name)}</td>${figCells(c)}</tr>`;
+      (c.items || []).forEach(it => { body += `<tr><td class="i2">${esc(it.name)}</td>${figCells(it)}</tr>`; });
+    });
+  });
+  if (R.spending.uncategorised) body += `<tr class="rgrp"><td><span class="twist" aria-hidden="true"></span>Uncategorised</td>${figCells(R.spending.uncategorised)}</tr>`;
+  body += `<tr class="rtot"><td>Total spending</td>${figCells({ months: R.spending.totalMonths, totalCents: R.spending.totalCents, averageCents: R.spending.averageCents })}</tr>`;
+  body += `<tr class="rnet"><td>Net</td>${figCells(R.net)}</tr>`;
+  const partial = cols.filter(c => !c.whole);
+  return `<section class="pane card"><div class="cardhead"><h2>Profit and loss</h2>${legend([[C.in, 'Income'], [C.out, 'Spending'], [C.net, 'Net', 'line']])}</div>
+      <div class="chart" id="ch-pl"><div class="rtip"></div></div></section>
+    <section class="pane card"><div class="cardhead"><h2>By month</h2><div class="acts"><button type="button" class="btn ghost sm" data-go="csv">Download CSV</button></div></div>
+      <div class="rtbl"><table><thead>${head}</thead><tbody>${body}</tbody></table></div>
+      <p class="foot">Whole dollars; hover a figure for the cents. Spending is money out, less refunds. A card counts when you spend on it, not when you pay it; a loan repayment counts in full.${partial.length ? ` ${partial.map(c => monthWord(c.ym)).join(' and ')} ${partial.length > 1 ? 'are' : 'is'} part of a month, so the average leaves ${partial.length > 1 ? 'them' : 'it'} out.` : ''}</p></section>`;
+}
+
+/* --- Net worth --- */
+function netWorthHtml() {
+  const R = A, all = [R.opening, ...R.months];
+  if (all.every(p => !p.assetsCents && !p.debtsCents) && R.accounts.every(x => !x.openingCents && x.months.every(v => !v))) return nothing('Nothing in this range.');
+  const last = R.months[R.months.length - 1] || R.opening, ch = R.change.netCents;
+  const since = longDate(R.from);
+  const head = `<tr><th scope="col"><span class="sr-only">Account</span></th><th scope="col" class="num">Start<small>${shortDate(R.from - 1)}</small></th>${R.cols.map(colHead).join('')}</tr>`;
+  const row = (x, sign) => `<tr><td class="i1">${esc(x.name)}${x.isClosed ? '<span class="tag">Closed</span>' : ''}</td>${[x.openingCents, ...x.months].map(v => cell(sign * v)).join('')}</tr>`;
+  const sec = (title, list, sign, key, words) => `<tr class="rsec"><th colspan="${R.cols.length + 2}" scope="rowgroup">${title}</th></tr>${list.map(x => row(x, sign)).join('')}
+    <tr class="rtot"><td>${words}</td>${all.map(p => cell(p[key])).join('')}</tr>`;
+  const assets = R.accounts.filter(isAsset), debts = R.accounts.filter(x => !isAsset(x));
+  return `<section class="pane card"><div class="headline"><b>Net worth ${whole(last.netCents)}</b>, <span>${ch === 0 ? 'no change' : (ch > 0 ? 'up ' : 'down ') + whole(Math.abs(ch))} since ${since}</span></div></section>
+    <section class="pane card"><div class="cardhead"><h2>Assets and debts</h2>${legend([[C.in, 'Assets'], [C.out, 'Debts'], [C.net, 'Net worth', 'line']])}</div>
+      <div class="chart" id="ch-nw"><div class="rtip"></div></div></section>
+    <section class="pane card"><div class="cardhead"><h2>By account</h2><small>Each month's balance at its end</small></div>
+      <div class="rtbl"><table><thead>${head}</thead><tbody>
+      ${assets.length ? sec('Assets', assets, 1, 'assetsCents', 'Total assets') : ''}
+      ${debts.length ? sec('Debts', debts, -1, 'debtsCents', 'Total debts') : ''}
+      <tr class="rnet"><td>Net worth</td>${all.map(p => cell(p.netCents)).join('')}</tr></tbody></table></div>
+      <p class="foot">Assets are cash and tracking accounts (an overdrawn account shows below zero); debts are cards and loans, as amounts owed. A tracking account counts at its latest valuation. Start is the balance at the end of ${longDate(R.from - 1)}.</p></section>`;
+}
+
+/* --- Spending --- */
+function spendingHtml() {
+  const R = A;
+  if (!R.items.length) return nothing('Nothing in this range.');
+  const byCat = S.by === 'category';
+  const rows = R.items.map(x => `<tr class="${x.key === (R.focus && R.focus.id) ? 'picked' : ''}${x.totalCents <= 0 ? ' low' : ''}"><td><button type="button" class="rowpick" data-focus="${esc(x.key)}" aria-pressed="${x.key === (R.focus && R.focus.id)}">${esc(x.name)}</button>${byCat && x.groupName ? `<small>${esc(x.groupName)}</small>` : ''}</td>${cell(x.totalCents)}<td>${x.totalCents > 0 ? pctText(x.shareBp) : '–'}</td></tr>`).join('');
+  const f = R.focus;
+  return `<section class="pane card"><div class="cardhead"><h2>Spending ${byCat ? 'by category' : 'by payee'}</h2><small>Total ${whole(R.totalCents)}. Choose a bar or a row to see it month by month.</small></div>
+      <div class="chart" id="ch-sp"><div class="rtip"></div></div></section>
+    ${f ? `<section class="pane card" id="focuscard"><div class="cardhead"><h2>${esc(f.name)}, month by month</h2><div class="acts"><span class="focusavg">${f.averageCents === null ? 'No whole months to average' : `Average <b title="${fmt(f.averageCents)}">${whole(f.averageCents)}</b> a month`}</span><button type="button" class="btn ghost sm" data-focus="">Close</button></div></div>
+      ${legend([[C.out, 'Spent'], [C.net, 'Average, whole months', 'dash']])}<div class="chart" id="ch-focus"><div class="rtip"></div></div></section>` : ''}
+    <section class="pane card"><div class="cardhead"><h2>Every ${byCat ? 'category' : 'payee'}</h2></div>
+      <div class="rtbl"><table><thead><tr><th scope="col">${byCat ? 'Category' : 'Payee'}</th><th scope="col" class="num">Total</th><th scope="col" class="num">Share</th></tr></thead><tbody>${rows}</tbody></table></div>
+      <p class="foot">Share is of the spending above zero. ${byCat ? 'A line item is named with its parent.' : 'A transfer with no payee is named after the other account; anything else without a payee is No payee.'}</p></section>`;
+}
+
+/* --- Balance over time --- */
+function balancesHtml() {
+  const R = A, many = R.accounts.length > 8, combinedOnly = many || total;
+  if (R.combined.points.every(p => p.cents === 0) && R.accounts.every(x => x.points.every(p => p.cents === 0))) return nothing('Nothing in this range.');
+  const items = combinedOnly ? [[C.net, many ? `Total of ${R.accounts.length} accounts` : 'Total', 'line']] : R.accounts.map(x => [colourOf(x.accountId), x.name, 'line']);
+  return `<section class="pane card"><div class="cardhead"><h2>Balance over time</h2><div class="acts"><label class="onsw"><input type="checkbox" id="f-total"${total ? ' checked' : ''}${many ? ' disabled' : ''}>Total</label></div></div>
+      ${many ? `<p class="note" style="margin-bottom:8px">Showing the total of ${R.accounts.length} accounts. Choose 8 or fewer to see each one.</p>` : ''}
+      ${legend(items)}<div class="chart" id="ch-bal"><div class="rtip"></div></div>
+      <p class="foot">Each account's balance at the end of each day it changed. The figures are in the register.</p></section>`;
+}
+
+/* ---------- charts: inline SVG at the box's own width, thin marks, 2px lines, a recessive grid, one axis ---------- */
+function niceStep(x) { const p = Math.pow(10, Math.floor(Math.log10(x))), f = x / p; return (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * p; }
+const axisMoney = c => { const s = c < 0 ? '−' : '', d = Math.abs(c) / 100; return s + (d >= 1e6 ? '$' + (d / 1e6).toFixed(d % 1e6 ? 1 : 0) + 'm' : d >= 1000 ? '$' + Math.round(d / 1000) + 'k' : '$' + Math.round(d)); };
+function yScale(vals, top, bottom) {
+  let lo = Math.min(0, ...vals), hi = Math.max(0, ...vals); if (hi === lo) hi = lo + 10000;
+  const step = niceStep((hi - lo) / 5); lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step;
+  const sy = v => top + (hi - v) / (hi - lo) * (bottom - top), ticks = [];
+  for (let v = lo; v <= hi + step / 2; v += step) ticks.push(v);
+  return { sy, ticks };
+}
+function grid(Y, x0, x1) { return Y.ticks.map(v => `<line x1="${x0}" x2="${x1}" y1="${Y.sy(v).toFixed(1)}" y2="${Y.sy(v).toFixed(1)}" stroke="var(--line)" stroke-width="1"/><text x="${x0 - 8}" y="${(Y.sy(v) + 4).toFixed(1)}" text-anchor="end">${axisMoney(v)}</text>`).join('') + `<line x1="${x0}" x2="${x1}" y1="${Y.sy(0).toFixed(1)}" y2="${Y.sy(0).toFixed(1)}" stroke="var(--muted)" stroke-opacity=".6"/>`; }
+/* A bar from the axis with a 4px rounded end away from it. */
+function barPath(x, w, y0, y1) {
+  const up = y1 < y0, h = Math.abs(y1 - y0), r = Math.min(4, w / 2, h);
+  if (h < .5) return '';
+  if (up) return `M${x} ${y0}V${y1 + r}Q${x} ${y1} ${x + r} ${y1}H${x + w - r}Q${x + w} ${y1} ${x + w} ${y1 + r}V${y0}Z`;
+  return `M${x} ${y0}V${y1 - r}Q${x} ${y1} ${x + r} ${y1}H${x + w - r}Q${x + w} ${y1} ${x + w} ${y1 - r}V${y0}Z`;
+}
+function tipAt(box, e, html) {
+  const tip = box.querySelector('.rtip'), r = box.getBoundingClientRect();
+  tip.innerHTML = html; tip.style.display = 'block';
+  const left = e.clientX - r.left;
+  tip.style.left = (left > r.width * .6 ? left - tip.offsetWidth - 14 : left + 14) + 'px';
+  tip.style.top = Math.max(0, e.clientY - r.top - 24) + 'px';
+}
+const tipRows = (title, rows) => `<div class="t">${title}</div>` + rows.map(([k, v, c, kind]) => `<div><span class="k">${c ? `<i class="sw${kind === 'line' ? ' ln' : ''}" style="${kind === 'line' ? 'border-color' : 'background'}:${c}"></i>` : ''}${k}</span><span>${v}</span></div>`).join('');
+const hideTip = box => { const t = box.querySelector('.rtip'); if (t) t.style.display = 'none'; };
+function mountSvg(box, W, H, label, inner) { box.querySelector('svg')?.remove(); box.insertAdjacentHTML('afterbegin', `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${esc(label)}">${inner}</svg>`); return box.querySelector('svg'); }
+
+/* Columns of bars (slot 0, 1, ... side by side; a negative value hangs below the axis) with an optional line and dashed level. */
+function columnChart(box, cfg) {
+  if (!box) return;
+  const W = Math.max(320, Math.round(box.clientWidth)), H = cfg.h || 280, m = { t: 12, r: 12, b: 34, l: 58 };
+  const n = cfg.cols.length, pw = W - m.l - m.r, bw = pw / n;
+  const vals = cfg.bars.flatMap(s => s.vals).concat(cfg.line ? cfg.line.vals : []).concat(cfg.level != null ? [cfg.level] : []);
+  const Y = yScale(vals, m.t, H - m.b), slots = Math.max(...cfg.bars.map(s => s.slot)) + 1;
+  const w = Math.max(3, Math.min(22, (bw * .62 - 2 * (slots - 1)) / slots)), groupW = w * slots + 2 * (slots - 1);
+  const cx = i => m.l + bw * i + bw / 2;
+  const every = bw < 30 ? Math.ceil(30 / bw) : 1;
+  let out = grid(Y, m.l, W - m.r), labels = '';
+  cfg.cols.forEach((c, i) => {
+    let marks = '';
+    cfg.bars.forEach(s => { const x = cx(i) - groupW / 2 + s.slot * (w + 2); marks += `<path d="${barPath(+x.toFixed(1), +w.toFixed(1), Y.sy(0), Y.sy(s.vals[i]))}" fill="${s.color}"/>`; });
+    out += `<g class="col" data-i="${i}"><rect class="band" x="${(m.l + bw * i).toFixed(1)}" y="${m.t}" width="${bw.toFixed(1)}" height="${H - m.b - m.t}"/>${marks}</g>`;
+    /* Past two years of columns, only the years are named. */
+    if (n > 24) { if (c.sub) labels += `<text x="${cx(i).toFixed(1)}" y="${H - m.b + 16}" text-anchor="middle">${esc(c.sub)}</text>`; }
+    else if (i % every === 0) labels += `<text x="${cx(i).toFixed(1)}" y="${H - m.b + 16}" text-anchor="middle">${esc(c.label)}</text>${c.sub ? `<text x="${cx(i).toFixed(1)}" y="${H - m.b + 29}" text-anchor="middle">${esc(c.sub)}</text>` : ''}`;
+  });
+  if (cfg.level != null) out += `<line x1="${m.l}" x2="${W - m.r}" y1="${Y.sy(cfg.level).toFixed(1)}" y2="${Y.sy(cfg.level).toFixed(1)}" stroke="${C.net}" stroke-width="2" stroke-dasharray="5 4"/>`;
+  if (cfg.line) {
+    const d = cfg.line.vals.map((v, i) => (i ? 'L' : 'M') + cx(i).toFixed(1) + ' ' + Y.sy(v).toFixed(1)).join(' ');
+    out += `<path d="${d}" fill="none" stroke="${cfg.line.color}" stroke-width="2" stroke-linejoin="round" pointer-events="none"/>`
+      + cfg.line.vals.map((v, i) => `<circle cx="${cx(i).toFixed(1)}" cy="${Y.sy(v).toFixed(1)}" r="4" fill="${cfg.line.color}" stroke="var(--surface)" stroke-width="2" pointer-events="none"/>`).join('');
+  }
+  const svg = mountSvg(box, W, H, cfg.label, out + labels);
+  svg.querySelectorAll('.col').forEach(g => {
+    const i = +g.dataset.i;
+    g.addEventListener('mousemove', e => tipAt(box, e, tipRows(cfg.cols[i].title, cfg.rows(i))));
+    g.addEventListener('mouseleave', () => hideTip(box));
+    if (cfg.onPick) { g.style.cursor = 'pointer'; g.addEventListener('click', () => cfg.onPick(i)); }
+  });
+}
+/* Horizontal bars, longest first, each labelled by name, with its figure at its end. */
+function barList(box, cfg) {
+  if (!box) return;
+  const W = Math.max(320, Math.round(box.clientWidth)), rowH = 26, H = cfg.items.length * rowH + 6, lw = Math.min(230, Math.round(W * .32)), vw = 78;
+  const max = Math.max(...cfg.items.map(x => x.cents), 1), bwMax = W - lw - vw - 8;
+  let out = '';
+  cfg.items.forEach((x, i) => {
+    const y = 3 + i * rowH, len = Math.max(2, x.cents / max * bwMax), fill = x.rest ? 'var(--muted)' : C.out;
+    const name = x.name.length > 34 ? x.name.slice(0, 33) + '…' : x.name;
+    out += `<g class="${x.rest ? 'col' : 'col hbar'}${x.on ? ' on' : ''}" data-i="${i}"><rect class="band" x="0" y="${y}" width="${W}" height="${rowH - 2}" rx="4"/>
+      <text class="lbl" x="${lw - 10}" y="${y + 16}" text-anchor="end">${esc(name)}</text>
+      <path d="M${lw} ${y + 4}H${(lw + len - Math.min(4, len / 2)).toFixed(1)}Q${(lw + len).toFixed(1)} ${y + 4} ${(lw + len).toFixed(1)} ${y + 4 + Math.min(4, len / 2)}V${y + rowH - 6 - Math.min(4, len / 2)}Q${(lw + len).toFixed(1)} ${y + rowH - 6} ${(lw + len - Math.min(4, len / 2)).toFixed(1)} ${y + rowH - 6}H${lw}Z" fill="${fill}"${x.on ? ` stroke="${C.net}" stroke-width="2"` : ''}/>
+      <text class="val" x="${(lw + len + 6).toFixed(1)}" y="${y + 16}">${whole(x.cents)}</text></g>`;
+  });
+  out += `<line x1="${lw}" x2="${lw}" y1="0" y2="${H}" stroke="var(--muted)" stroke-opacity=".6"/>`;
+  const svg = mountSvg(box, W, H, cfg.label, out);
+  svg.querySelectorAll('.col').forEach(g => {
+    const x = cfg.items[+g.dataset.i];
+    g.addEventListener('mousemove', e => tipAt(box, e, tipRows(esc(x.name), x.tip)));
+    g.addEventListener('mouseleave', () => hideTip(box));
+    if (!x.rest) g.addEventListener('click', () => cfg.onPick(x.key));
+  });
+}
+/* Stepped lines over days, with a hover line snapped to the nearest day a drawn line changes: the tip is dated by that point. */
+function stepChart(box, cfg) {
+  if (!box) return;
+  const W = Math.max(320, Math.round(box.clientWidth)), H = cfg.h || 300, m = { t: 12, r: 18, b: 28, l: 64 };
+  const x0 = cfg.from, x1 = Math.max(cfg.to, cfg.from), pw = W - m.l - m.r;
+  const sx = d => m.l + (d - x0) / Math.max(1, x1 - x0) * pw;
+  const Y = yScale(cfg.series.flatMap(s => s.points.map(p => p.cents)), m.t, H - m.b);
+  let out = grid(Y, m.l, W - m.r);
+  /* month ticks along the bottom, thinned to fit */
+  const months = columns(cfg.from, cfg.to), every = Math.ceil(months.length / Math.max(1, Math.floor(pw / 52)));
+  months.forEach((c, i) => { if (i % every) return; const d = Math.max(c.from, x0), [y, mo] = ymParts(c.ym); out += `<line x1="${sx(d).toFixed(1)}" x2="${sx(d).toFixed(1)}" y1="${H - m.b}" y2="${H - m.b + 4}" stroke="var(--line)"/><text x="${sx(d).toFixed(1)}" y="${H - m.b + 17}" text-anchor="${i ? 'middle' : 'start'}">${MON[mo - 1]}${mo === 1 || !i ? ' ' + y : ''}</text>`; });
+  const at = (pts, d) => { let v = pts[0].cents; for (const p of pts) { if (p.date > d) break; v = p.cents; } return v; };
+  cfg.series.forEach(s => {
+    const p = s.points; let d = `M${sx(Math.max(p[0].date, x0)).toFixed(1)} ${Y.sy(p[0].cents).toFixed(1)}`;
+    for (let i = 1; i < p.length; i++) d += `H${sx(p[i].date).toFixed(1)}V${Y.sy(p[i].cents).toFixed(1)}`;
+    out += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round"/>`;
+  });
+  out += `<line class="xh" x1="0" x2="0" y1="${m.t}" y2="${H - m.b}" stroke="var(--muted)" stroke-dasharray="2 3" style="display:none"/><g class="dots"></g><rect class="hit" x="${m.l}" y="${m.t}" width="${pw}" height="${H - m.b - m.t}" fill="transparent"/>`;
+  const svg = mountSvg(box, W, H, cfg.label, out), xh = svg.querySelector('.xh'), dots = svg.querySelector('.dots');
+  const days = [...new Set(cfg.series.flatMap(s => s.points.map(p => Math.max(p.date, x0))))].sort((a, b) => a - b);
+  svg.querySelector('.hit').addEventListener('mousemove', e => {
+    const r = svg.getBoundingClientRect(), px = (e.clientX - r.left) / r.width * W, t = x0 + (px - m.l) / pw * (x1 - x0);
+    let d = days[0]; for (const k of days) if (Math.abs(k - t) < Math.abs(d - t)) d = k;
+    const x = sx(d).toFixed(1); xh.setAttribute('x1', x); xh.setAttribute('x2', x); xh.style.display = '';
+    dots.innerHTML = cfg.series.map(s => `<circle cx="${x}" cy="${Y.sy(at(s.points, d)).toFixed(1)}" r="4" fill="${s.color}" stroke="var(--surface)" stroke-width="2"/>`).join('');
+    const title = d < cfg.from ? `${longDate(d)} <span class="k">(start)</span>` : longDate(d);
+    tipAt(box, e, tipRows(title, cfg.series.map(s => [esc(s.name), fmt(at(s.points, d)), s.color, 'line'])));
+  });
+  svg.querySelector('.hit').addEventListener('mouseleave', () => { hideTip(box); xh.style.display = 'none'; dots.innerHTML = ''; });
+}
+
+function monthCol(c, i, cols) { const [y, mo] = ymParts(c.ym); return { label: MON[mo - 1], sub: mo === 1 || i === 0 ? String(y) : '', title: c.whole ? monthWord(c.ym) : spanText(c.from, c.to) }; }
+function drawCharts() {
+  if (!A || !A.accountIds.length) return;
+  if (S.tab === 'profit-loss' && A.income) {
+    const cols = A.cols.map(monthCol);
+    columnChart($('#ch-pl'), { h: 280, cols, label: `Profit and loss by month. Total income ${whole(A.income.totalCents)}, total spending ${whole(A.spending.totalCents)}, net ${whole(A.net.totalCents)}. The table below has every figure.`,
+      bars: [{ slot: 0, color: C.in, vals: A.income.totalMonths }, { slot: 1, color: C.out, vals: A.spending.totalMonths }], line: { color: C.net, vals: A.net.months },
+      rows: i => [['Income', fmt(A.income.totalMonths[i]), C.in], ['Spending', fmt(A.spending.totalMonths[i]), C.out], ['Net', fmt(A.net.months[i]), C.net, 'line']] });
+  }
+  if (S.tab === 'net-worth' && A.months) {
+    const pts = [A.opening, ...A.months];
+    const cols = [{ label: 'Start', sub: '', title: `${longDate(A.from - 1)} <span class="k">(start)</span>` }].concat(A.cols.map((c, i) => {
+      const [y, mo] = ymParts(c.ym); return { label: MON[mo - 1], sub: mo === 1 || i === 0 ? String(y) : '', title: c.to === Date.UTC(y, mo, 1) / DAY_MS - 1 ? `End of ${monthWord(c.ym)}` : longDate(c.to) };
+    }));
+    columnChart($('#ch-nw'), { h: 300, cols, label: `Net worth at each month's end, from ${whole(A.opening.netCents)} at the start to ${whole(pts[pts.length - 1].netCents)}. Assets above the axis, debts below. The table below has every figure.`,
+      bars: [{ slot: 0, color: C.in, vals: pts.map(p => p.assetsCents) }, { slot: 0, color: C.out, vals: pts.map(p => -p.debtsCents) }], line: { color: C.net, vals: pts.map(p => p.netCents) },
+      rows: i => [['Assets', fmt(pts[i].assetsCents), C.in], ['Debts', fmt(pts[i].debtsCents), C.out], ['Net worth', fmt(pts[i].netCents), C.net, 'line']] });
+  }
+  if (S.tab === 'spending' && A.items) {
+    const pos = A.items.filter(x => x.totalCents > 0), top = pos.slice(0, 15).map(x => ({ key: x.key, name: x.name, cents: x.totalCents, on: A.focus && A.focus.id === x.key,
+      tip: [['Total', fmt(x.totalCents)], ['Share', pctText(x.shareBp)]].concat(x.groupName ? [['Group', esc(x.groupName)]] : []) }));
+    if (A.restCount) top.push({ rest: true, name: `Everything else (${A.restCount})`, cents: A.restCents, tip: [['Total', fmt(A.restCents)], [`${A.restCount} more`, 'listed in the table']] });
+    barList($('#ch-sp'), { items: top, label: `Spending by ${S.by}, the ${Math.min(15, pos.length)} largest${A.restCount ? ' and everything else' : ''}. The table below lists every one.`, onPick: key => setFocus(key) });
+    if (A.focus) {
+      const f = A.focus, cols = A.cols.map(monthCol);
+      columnChart($('#ch-focus'), { h: 220, cols, level: f.averageCents, label: `${f.name} month by month${f.averageCents !== null ? ', averaging ' + whole(f.averageCents) : ''}.`,
+        bars: [{ slot: 0, color: C.out, vals: f.months.map(x => x.cents) }],
+        rows: i => [['Spent', fmt(f.months[i].cents), C.out]].concat(f.averageCents !== null ? [['Average', fmt(f.averageCents), C.net, 'line']] : []) });
+    }
+  }
+  if (S.tab === 'balances' && A.combined) {
+    const combinedOnly = A.accounts.length > 8 || total;
+    const series = combinedOnly ? [{ name: 'Total', color: C.net, points: A.combined.points }] : A.accounts.map(x => ({ name: x.name, color: colourOf(x.accountId), points: x.points }));
+    stepChart($('#ch-bal'), { h: 320, from: A.from, to: A.to, series, label: `Balance over time, ${spanText(A.from, A.to)}: ${series.map(s => `${s.name} ${whole(s.points[s.points.length - 1].cents)} at the end`).join(', ')}.` });
+  }
+}
+
+window.render = function render() {
+  refusal = '';
+  try { A = serverAnswer(S); } catch (e) { if (!(e instanceof Refusal)) throw e; A = null; refusal = e.message; }
+  let report;
+  if (refusal) report = `<div class="failbox" role="alert">${esc(refusal)}</div>`;
+  else if (!A.accountIds.length) report = nothing('Choose an account.');
+  else report = { 'profit-loss': profitLossHtml, 'net-worth': netWorthHtml, spending: spendingHtml, balances: balancesHtml }[S.tab]();
+  const sc = $('.rep .rbody'), top = sc ? sc.scrollTop : 0;
+  $('#app').innerHTML = navHtml('Reports') + `<main class="shell side top"><aside class="pane accounts" id="accounts-panel">${accountsHtml('')}</aside>
+    <div class="col rep">${headHtml()}${filtersHtml()}<div class="rbody" id="report" role="tabpanel" aria-labelledby="tab-${S.tab}">${report}</div></div></main>`;
+  if ($('.rep .rbody')) $('.rep .rbody').scrollTop = top;
+  drawCharts();
+};
+
+/* ---------- acting ---------- */
+function go(push = true) { writeAddress(push); render(); }
+function setFocus(key) { S.focus = S.focus === key ? '' : key; go(); const c = $('#focuscard'); if (c && S.focus) c.scrollIntoView({ block: 'nearest' }); }
+function csv() {
+  const R = A, cols = R.cols;
+  /* Every cell quoted, quotes doubled, and a name that begins = + - @ given a leading apostrophe so a spreadsheet takes it as text. */
+  const q = v => '"' + String(v).replace(/"/g, '""') + '"', name = s => /^[=+\-@]/.test(s) ? "'" + s : s;
+  const money = c => c === null ? '' : (c < 0 ? '-' : '') + Math.floor(Math.abs(c) / 100) + '.' + String(Math.abs(c) % 100).padStart(2, '0');
+  const lines = [['Section', 'Payee or group', 'Category', 'Line item', ...cols.map(c => c.whole ? monthWord(c.ym) : spanText(c.from, c.to)), 'Total', 'Average (whole months)']];
+  const add = (cells, f) => lines.push([...cells.map(name), ...f.months.map(money), money(f.totalCents), money(f.averageCents)]);
+  R.income.rows.forEach(r => add(['Income', r.name, '', ''], r));
+  add(['Total income', '', '', ''], { months: R.income.totalMonths, totalCents: R.income.totalCents, averageCents: R.income.averageCents });
+  R.spending.groups.forEach(g => {
+    add(['Spending', g.name, '', ''], g);
+    g.categories.forEach(c => { add(['Spending', g.name, c.name, ''], c); (c.items || []).forEach(it => add(['Spending', g.name, c.name, it.name], it)); });
+  });
+  if (R.spending.uncategorised) add(['Spending', 'Uncategorised', '', ''], R.spending.uncategorised);
+  add(['Total spending', '', '', ''], { months: R.spending.totalMonths, totalCents: R.spending.totalCents, averageCents: R.spending.averageCents });
+  add(['Net', '', '', ''], R.net);
+  const text = lines.map(l => l.map(q).join(',')).join('\r\n') + '\r\n';
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
+  a.download = `profit-and-loss-${isoOf(R.from)}-to-${isoOf(R.to)}.csv`;
+  document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 0);
+  toast('Profit and loss downloaded as CSV');
+}
+document.addEventListener('click', e => {
+  const t = e.target;
+  const tab = t.closest('[data-tab]');
+  if (tab) { S.tab = tab.dataset.tab; if (S.tab !== 'spending') S.focus = ''; pickerOpen = false; go(); $(`#tab-${S.tab}`).focus(); return; }
+  if (t.closest('#f-accts')) { pickerOpen = !pickerOpen; render(); $('#f-accts').focus(); return; }
+  const pk = t.closest('[data-pick]');
+  if (pk) { S.accounts = pk.dataset.pick === 'all' ? (S.tab === 'balances' ? ordered().map(a => a.id).join(',') : null) : ''; S.focus = ''; go(); $(`[data-pick="${pk.dataset.pick}"]`)?.focus(); return; }
+  if (pickerOpen && !t.closest('#acct-menu')) { pickerOpen = false; render(); }
+  const by = t.closest('[data-by]');
+  if (by) { S.by = by.dataset.by; S.focus = ''; go(); $(`[data-by="${S.by}"]`).focus(); return; }
+  const f = t.closest('[data-focus]');
+  if (f) { const key = f.dataset.focus; setFocus(key || S.focus); const back = key && $(`button.rowpick[data-focus="${CSS.escape(key)}"]`); if (back && !t.closest('svg')) back.focus(); return; }
+  const tw = t.closest('[data-shut]');
+  if (tw) { const id = tw.dataset.shut; shut.has(id) ? shut.delete(id) : shut.add(id); render(); $(`[data-shut="${id}"]`).focus(); return; }
+  const g = t.closest('[data-go]');
+  if (g && g.dataset.go === 'csv') csv();
+});
+document.addEventListener('change', e => {
+  const t = e.target;
+  if (t.id === 'f-range') {
+    /* Custom starts from the dates on screen. */
+    if (t.value === 'custom' && A) { S.from = isoOf(A.from); S.to = isoOf(A.to); }
+    S.range = t.value; S.focus = ''; go(); $('#f-range').focus(); return;
+  }
+  if (t.id === 'f-from' || t.id === 'f-to') { S[t.id === 'f-from' ? 'from' : 'to'] = t.value; S.focus = ''; go(); $('#' + t.id).focus(); return; }
+  if (t.dataset.acct) {
+    const ids = new Set(A ? A.accountIds : []); t.checked ? ids.add(t.dataset.acct) : ids.delete(t.dataset.acct);
+    S.accounts = ordered().map(a => a.id).filter(id => ids.has(id)).join(','); S.focus = ''; go(); $(`[data-acct="${t.dataset.acct}"]`)?.focus(); return;
+  }
+  if (t.id === 'f-total') { total = t.checked; render(); $('#f-total').focus(); }
+});
+/* Arrow keys move between the tabs. */
+document.addEventListener('keydown', e => {
+  if (pickerOpen && e.key === 'Escape') { pickerOpen = false; render(); $('#f-accts').focus(); return; }
+  const tab = e.target.closest && e.target.closest('[data-tab]');
+  if (tab && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
+    e.preventDefault(); const i = TABS.findIndex(x => x[0] === tab.dataset.tab), n = TABS[(i + (e.key === 'ArrowRight' ? 1 : TABS.length - 1)) % TABS.length][0];
+    S.tab = n; if (n !== 'spending') S.focus = ''; go(); $(`#tab-${n}`).focus();
+  }
+});
+addEventListener('popstate', () => { readAddress(); pickerOpen = false; render(); });
+let rz = 0; addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(drawCharts, 120); });
+writeAddress(false);
+render();
+})();
+</script>
+</body>
+</html>
