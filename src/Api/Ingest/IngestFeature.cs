@@ -485,6 +485,9 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
                 throw ApiProblem.BadInput($"Transaction {i + 1}: {BankFeedPrefixRefusal} Nothing was imported.");
             if (row.Date is null) throw ApiProblem.BadInput($"Transaction {i + 1} ({row.ImportId}) has no date. Nothing was imported.");
             if (row.AmountCents is null) throw ApiProblem.BadInput($"Transaction {i + 1} ({row.ImportId}) has no amountCents. Nothing was imported.");
+            // Bounded before anything is added (AmountBounds); TransactionShape.Check asks the same of every row it judges.
+            if (!AmountBounds.Holds(row.AmountCents.Value))
+                throw ApiProblem.BadInput($"Transaction {i + 1} ({row.ImportId}): {AmountBounds.Beyond("its amount")} Nothing was imported.");
             DateBounds.Check(row.Date.Value, $"Transaction {i + 1}'s date");
             FieldLimits.Check(row.ImportId, FieldLimits.ImportId, $"Transaction {i + 1}'s importId");
             FieldLimits.Check(row.PayeeName?.Trim(), FieldLimits.Name, $"Transaction {i + 1}'s payeeName");

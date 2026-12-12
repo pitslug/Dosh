@@ -40,6 +40,8 @@ public static class AccountCreation
         if (spec.Group != AccountGroup.Loan && spec.Loan is not null) throw ApiProblem.BadInput("Only a loan account takes loan terms.");
         if (spec.Group == AccountGroup.Tracking && spec.AsAt is null) throw ApiProblem.BadInput("A tracking account needs its first valuation: asAt.");
         if (spec.Loan is not null && spec.AsAt is null) throw ApiProblem.BadInput("asAt is required: the date of the opening figure.");
+        // A starting balance or a first valuation: bounded as every amount from outside is (AmountBounds).
+        AmountBounds.Require(spec.OpeningCents, "The opening figure");
         var externalId = await RequireFreeExternalIdAsync(db, spec.ExternalId);
 
         var storedMax = await db.Set<Account>().MaxAsync(a => (int?)a.SortOrder) ?? -1;
@@ -121,6 +123,8 @@ public static class AccountCreation
     {
         terms.RepaymentCents = loan.RepaymentCents ?? throw ApiProblem.BadInput("loan.repaymentCents is required.");
         if (terms.RepaymentCents < 0) throw ApiProblem.BadInput("A repayment cannot be negative.");
+        // It becomes the repayment need's amount, which the engine reads (AmountBounds).
+        AmountBounds.Require(terms.RepaymentCents, "The repayment");
         terms.Frequency = loan.Frequency ?? throw ApiProblem.BadInput("loan.frequency is required: weekly, fortnightly or monthly.");
         if (firstTerms && loan.NextDue is null) throw ApiProblem.BadInput("loan.nextDue is required.");
         DateOnly? nextDue = loan.NextDue is DateOnly given ? DateBounds.Check(given, "loan.nextDue") : null;

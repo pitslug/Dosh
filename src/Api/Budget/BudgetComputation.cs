@@ -314,7 +314,7 @@ public sealed class BudgetComputation
         {
             return E.BudgetCalculator.Prepare(snapshot.ToEngineInputs());
         }
-        catch (ArgumentException e)
+        catch (Exception e) when (IsStoredDataRefusal(e))
         {
             throw CouldNotWorkOut(e);
         }
@@ -324,8 +324,19 @@ public sealed class BudgetComputation
     /// The refusal when the engine refuses a stored row: the budget read's, and the reports' that read every entry (docs/SPEC.md
     /// 4.28), so a row that breaks one breaks the other with the same words.
     /// </summary>
-    public static ApiProblem CouldNotWorkOut(ArgumentException e) =>
-        ApiProblem.Conflict($"The budget could not be worked out from the stored data: {e.Message}");
+    public static ApiProblem CouldNotWorkOut(Exception e) =>
+        ApiProblem.Conflict($"The budget could not be worked out from the stored data: {(e is ArgumentException ? e.Message : StoredAmountWords)}");
+
+    /// <summary>
+    /// Why stored data made an engine run throw: the engine's refusal of a row (<see cref="ArgumentException"/>, its own words), or
+    /// stored amounts its checked arithmetic cannot add (<see cref="OverflowException"/>, and the <see cref="InvalidOperationException"/>
+    /// a wrapped card figure gives), which no write path makes since amounts are bounded (<see cref="AmountBounds"/>). The last two
+    /// answer fixed words: their messages never reach a person.
+    /// </summary>
+    public static bool IsStoredDataRefusal(Exception e) => e is ArgumentException or OverflowException or InvalidOperationException;
+
+    /// <summary>The fixed words for stored amounts the engine cannot add.</summary>
+    public const string StoredAmountWords = "an amount is beyond the largest amount the app can hold.";
 
     /// <summary>Each category's first non-zero Available from today's month to the last month with data (see <see cref="MoneyAhead"/>).</summary>
     public static MoneyAhead CalculateMoneyAhead(BudgetSnapshot snapshot)
@@ -348,7 +359,7 @@ public sealed class BudgetComputation
         {
             return prepared.Calculate(from, to);
         }
-        catch (ArgumentException e)
+        catch (Exception e) when (IsStoredDataRefusal(e))
         {
             throw CouldNotWorkOut(e);
         }

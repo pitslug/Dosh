@@ -18,7 +18,20 @@ public sealed class ReportsFeature : IFeature
 
     public void MapBudgetEndpoints(RouteGroupBuilder budget)
     {
-        var reports = budget.MapGroup("/reports").AddEndpointFilter<ApiErrorFilter>();
+        var reports = budget.MapGroup("/reports").AddEndpointFilter<ApiErrorFilter>()
+            // Stored amounts the checked sums cannot add (only data from before amounts were bounded, AmountBounds) answer the
+            // budget read's 409 and words, never a bare 500. Inside ApiErrorFilter, which turns the refusal into problem details.
+            .AddEndpointFilter(async (context, next) =>
+            {
+                try
+                {
+                    return await next(context);
+                }
+                catch (OverflowException e)
+                {
+                    throw Budget.BudgetComputation.CouldNotWorkOut(e);
+                }
+            });
         reports.MapGet("/profit-loss", (HttpRequest request, ReportService service) => service.ProfitLossAsync(request.Query));
         reports.MapGet("/net-worth", (HttpRequest request, ReportService service) => service.NetWorthAsync(request.Query));
         reports.MapGet("/spending", (HttpRequest request, ReportService service) => service.SpendingAsync(request.Query));

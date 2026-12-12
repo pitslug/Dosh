@@ -20,13 +20,20 @@ public sealed record ShapeFacts(
     /// category so judged is held for the coming save (<see cref="CategoryRules.HoldAsLeaf"/>); an import passes
     /// <paramref name="categoriesWithItems"/>, read once for its whole apply, instead.
     /// </summary>
-    /// <param name="holdLeaves">A hand write or the ingest endpoint: hold each category judged here for the coming save. Never
-    /// an importer path, which changes nothing in the unit of work until it writes.</param>
+    /// <param name="holdLeaves">A hand write or the ingest endpoint: hold each category judged here, and each account at its kind
+    /// (<see cref="Account.HoldKind"/>), for the coming save. Never an importer path, which changes nothing in the unit of work until
+    /// it writes.</param>
     public static async Task<ShapeFacts> LoadAsync(AppDbContext db, ShapeDraft draft, IReadOnlySet<Guid>? categoriesWithItems = null, bool holdLeaves = false)
     {
         var accounts = new Dictionary<Guid, Account>();
         foreach (var id in new[] { draft.AccountId, draft.TransferAccountId }.OfType<Guid>().Distinct())
-            if (await db.Set<Account>().FindAsync(id) is { } account) accounts[id] = account;
+        {
+            if (await db.Set<Account>().FindAsync(id) is not { } account) continue;
+            accounts[id] = account;
+            // The shape is judged on the account's kind as read here, so the save holds it there: a kind change landing before the
+            // save fails it (Account.Group is a concurrency token; the kind change needs an account with no transactions).
+            if (holdLeaves) Account.HoldKind(db, account);
+        }
 
         var categoryIds = (draft.Splits ?? []).Select(l => l.CategoryId).Prepend(draft.CategoryId).OfType<Guid>().Distinct();
         var categories = new Dictionary<Guid, ShapeCategory>();
