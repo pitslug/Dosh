@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../api';
 import { SIGN_IN_PATH } from '../api/http';
-import { budgetIdOf, budgetPath, budgetToOpen, lastBudget, loanSimulatorPath } from '../budgets/paths';
+import { budgetIdOf, budgetPath, budgetToOpen, lastBudget, loanSimulatorPath, reportsPath } from '../budgets/paths';
 import { L } from '../labels';
 import { useAuthConfig, useBudgets } from '../queries';
 import { SETTINGS_PATH } from '../settings/logic';
@@ -23,7 +23,7 @@ export function Nav() {
   const current = budgets ? (inAddress !== null ? budgets.find((b) => b.id === inAddress) : budgetToOpen(budgets, lastBudget())) ?? null : null;
   const active = pathname.startsWith(SETTINGS_PATH) ? 'settings'
     : /^\/b\/[^/]+\/budget/.test(pathname) ? 'budget' : /^\/b\/[^/]+\/accounts/.test(pathname) ? 'accounts'
-    : /^\/b\/[^/]+\/loan-simulator/.test(pathname) ? 'simulator' : null;
+    : /^\/b\/[^/]+\/loan-simulator/.test(pathname) ? 'simulator' : /^\/b\/[^/]+\/reports/.test(pathname) ? 'reports' : null;
 
   async function signOut() {
     try {
@@ -47,6 +47,8 @@ export function Nav() {
         <Link to={current ? budgetPath(current.id, 'accounts') : '/accounts'} aria-current={active === 'accounts' ? 'page' : undefined}>{L.accounts}</Link>
         {/* SPEC 4.27: after Accounts (owner). Only a budget's page has it to go to. */}
         {current && <Link to={loanSimulatorPath(current.id)} aria-current={active === 'simulator' ? 'page' : undefined}>{L.loanSimulator}</Link>}
+        {/* SPEC 4.28: after Loan simulator, current on any tab. */}
+        {current && <Link to={reportsPath(current.id, 'profit-loss')} aria-current={active === 'reports' ? 'page' : undefined}>{L.reports}</Link>}
         <Link to={SETTINGS_PATH} className="right" aria-current={active === 'settings' ? 'page' : undefined}>{L.settings}</Link>
         <button type="button" className="navlink" onClick={() => void signOut()}>{L.signOut}</button>
       </nav>

@@ -26,6 +26,7 @@ export const L = {
   budget: 'Budget',
   accounts: 'Accounts',
   loanSimulator: 'Loan simulator',
+  reports: 'Reports',
   allAccounts: 'All accounts',
   /** The side panel's last line: the running version, from the server (SPEC 4.16). */
   version: (v: string) => `Version ${v}`,

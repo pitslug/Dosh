@@ -1,0 +1,48 @@
+import { describe, expect, it } from 'vitest';
+import { filtersOf, forTab, searchOf, withAccounts, withBy, withDate, withFocus, withRange } from './filters';
+
+describe('report filters in the address', () => {
+  it('reads the API’s own names, keeping an empty accounts apart from one left out', () => {
+    expect(filtersOf('profit-loss', '?range=custom&from=2026-01-01&to=2026-02-01&accounts=a,b')).toEqual({ range: 'custom', from: '2026-01-01', to: '2026-02-01', accounts: 'a,b' });
+    expect(filtersOf('net-worth', '?accounts=')).toEqual({ accounts: '' });
+    expect(filtersOf('net-worth', '')).toEqual({});
+  });
+
+  it('reads by and focus on Spending only', () => {
+    expect(filtersOf('spending', '?by=payee&focus=k')).toEqual({ by: 'payee', focus: 'k' });
+    expect(filtersOf('balances', '?by=payee&focus=k')).toEqual({});
+  });
+
+  it('writes the filters back in one order, commas as they are', () => {
+    expect(searchOf({ focus: 'f', accounts: 'a,b', range: 'custom', to: '2026-02-01', from: '2026-01-01', by: 'payee' }))
+      .toBe('?range=custom&from=2026-01-01&to=2026-02-01&accounts=a,b&by=payee&focus=f');
+    expect(searchOf({ accounts: '' })).toBe('?accounts=');
+    expect(searchOf({})).toBe('');
+    expect(searchOf({ focus: 'a&b=c' })).toBe('?focus=a%26b%3Dc');
+  });
+
+  it('keeps the filters the tabs share on a tab change, and leaves Spending’s own behind', () => {
+    const f = { range: 'custom', from: '2026-01-01', to: '2026-02-01', accounts: 'a', by: 'payee', focus: 'k' };
+    expect(forTab(f, 'net-worth')).toEqual({ range: 'custom', from: '2026-01-01', to: '2026-02-01', accounts: 'a' });
+    expect(forTab(f, 'spending')).toEqual(f);
+  });
+
+  it('starts a custom range from the dates on screen, and drops the dates for any other word', () => {
+    expect(withRange({ focus: 'k' }, 'custom', { from: '2026-01-01', to: '2026-12-10' })).toEqual({ range: 'custom', from: '2026-01-01', to: '2026-12-10' });
+    expect(withRange({ range: 'custom', from: '2026-01-01', to: '2026-12-10' }, 'all', null)).toEqual({ range: 'all' });
+    expect(withDate({ range: 'custom', from: '2026-01-01', to: '2026-12-10', focus: 'k' }, 'to', '2026-03-01')).toEqual({ range: 'custom', from: '2026-01-01', to: '2026-03-01' });
+  });
+
+  it('writes the accounts chosen in the order given, and none as accounts=', () => {
+    expect(withAccounts({ focus: 'k', range: 'all' }, ['b', 'a'])).toEqual({ range: 'all', accounts: 'b,a' });
+    expect(withAccounts({}, [])).toEqual({ accounts: '' });
+  });
+
+  it('chooses by and toggles the focus', () => {
+    expect(withBy({ focus: 'k', by: 'payee' }, 'category')).toEqual({});
+    expect(withBy({}, 'payee')).toEqual({ by: 'payee' });
+    expect(withFocus({ range: 'all' }, 'k')).toEqual({ range: 'all', focus: 'k' });
+    expect(withFocus({ focus: 'k' }, 'k')).toEqual({});
+    expect(withFocus({ focus: 'k' }, null)).toEqual({});
+  });
+});

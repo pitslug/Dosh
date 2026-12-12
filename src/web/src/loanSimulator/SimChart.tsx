@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
+import { useWidth } from './useWidth';
 import type { IsoDate } from '../api/types';
 import { axisMoney, monthText } from './words';
 
@@ -19,19 +20,6 @@ const isoOf = (day: number) => new Date(day * DAY_MS).toISOString().slice(0, 10)
 function niceStep(x: number) { const p = 10 ** Math.floor(Math.log10(x)), f = x / p; return (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * p; }
 
 
-/** The box's own width, so the chart's text keeps its size; a fixed width where nothing can measure it (tests). */
-function useWidth() {
-  const ref = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(720);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(() => { if (el.clientWidth) setWidth(Math.max(300, Math.round(el.clientWidth))); });
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-  return { ref, width };
-}
 
 /**
  * An inline SVG line chart in the mock-up's style: thin lines, a recessive grid, a dashed hover line with a tip. Dates

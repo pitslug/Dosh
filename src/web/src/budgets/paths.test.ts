@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Budget } from '../api/types';
 import {
-  accountPath, allAccountsPath, loanSimulatorPath, budgetGroupsKey, budgetIdOf, budgetPath, budgetSettingsPath, budgetToOpen, budgetViewKey, forgetBudget, LAST_BUDGET_KEY, lastBudget, registerViewKey, rememberBudget, switchPath,
+  accountPath, allAccountsPath, loanSimulatorPath, reportsPath, budgetGroupsKey, budgetIdOf, budgetPath, budgetSettingsPath, budgetToOpen, budgetViewKey, forgetBudget, LAST_BUDGET_KEY, lastBudget, registerViewKey, rememberBudget, switchPath,
 } from './paths';
 
 const budget = (id: string, name: string): Budget => ({ id, name, weekCountWeekday: 'friday', createdAt: '2026-01-01T00:00:00Z' });
@@ -36,6 +36,14 @@ describe('budget addresses', () => {
     expect(loanSimulatorPath('b 1')).toBe('/b/b%201/loan-simulator');
     expect(loanSimulatorPath('b1', 'acc 1')).toBe('/b/b1/loan-simulator?loan=acc%201');
     expect(switchPath('/b/a/loan-simulator', '?loan=x', 'b')).toBe('/b/b/loan-simulator');
+  });
+
+  it('puts the reports at /b/{budgetId}/reports/{tab}, and switches to the other budget’s tab, leaving the filters behind', () => {
+    expect(reportsPath('b 1', 'net-worth')).toBe('/b/b%201/reports/net-worth');
+    expect(reportsPath('b1', 'spending', '?range=all')).toBe('/b/b1/reports/spending?range=all');
+    expect(switchPath('/b/a/reports/spending', '?accounts=x&focus=y', 'b')).toBe('/b/b/reports/spending');
+    expect(switchPath('/b/a/reports', '', 'b')).toBe('/b/b/reports/profit-loss');
+    expect(switchPath('/b/a/reports/nonsense', '', 'b')).toBe('/b/b/reports/profit-loss');
   });
 
   it('puts a budget’s own settings at /b/{budgetId}/settings, and switches between budgets’ settings', () => {

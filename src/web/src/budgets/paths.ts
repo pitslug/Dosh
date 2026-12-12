@@ -1,12 +1,12 @@
 // Several budgets in one instance (SPEC 4.10): where each budget's pages live, which budget `/` opens, and the
 // browser storage keys that belong to one budget.
-import type { Budget } from '../api/types';
+import type { Budget, ReportTab } from '../api/types';
 
 /**
  * The pages of one budget: `/b/{id}/budget`, `/b/{id}/accounts`, `/b/{id}/accounts/{accountId}` and the budget's own
  * settings, `/b/{id}/settings`.
  */
-export type BudgetPage = 'budget' | 'accounts' | 'settings' | 'loan-simulator';
+export type BudgetPage = 'budget' | 'accounts' | 'settings' | 'loan-simulator' | 'reports';
 
 export const budgetPath = (budgetId: string, page: BudgetPage = 'budget'): string => `/b/${encodeURIComponent(budgetId)}/${page}`;
 export const accountPath = (budgetId: string, accountId: string): string =>
@@ -26,6 +26,12 @@ export const budgetSettingsPath = (budgetId: string): string => budgetPath(budge
  */
 export const loanSimulatorPath = (budgetId: string, fromLoanId?: string): string =>
   budgetPath(budgetId, 'loan-simulator') + (fromLoanId ? `?loan=${encodeURIComponent(fromLoanId)}` : '');
+
+/** The reports' tabs (SPEC 4.28), in the page's order; the first is the default. */
+export const REPORT_TABS: readonly ReportTab[] = ['profit-loss', 'net-worth', 'spending', 'balances'];
+export const isReportTab = (s: string | undefined): s is ReportTab => REPORT_TABS.includes(s as ReportTab);
+/** The reports (SPEC 4.28): one tab, with its filters in `search` (`?range=...`, the API's own names) when given. */
+export const reportsPath = (budgetId: string, tab: ReportTab, search = ''): string => `${budgetPath(budgetId, 'reports')}/${tab}${search}`;
 
 /** Where the last-opened budget's id is kept in this browser. */
 export const LAST_BUDGET_KEY = 'last-budget';
@@ -58,7 +64,7 @@ export function budgetToOpen(visible: readonly Budget[], last: string | null): B
  * its Budget page from an account (the account belongs to the old budget) or from anywhere else.
  */
 export function switchPath(pathname: string, search: string, toBudgetId: string): string {
-  const m = /^\/b\/[^/]+\/(budget|accounts|settings|loan-simulator)(\/[^/]+)?\/?$/.exec(pathname);
+  const m = /^\/b\/[^/]+\/(budget|accounts|settings|loan-simulator|reports)(\/[^/]+)?\/?$/.exec(pathname);
   if (m?.[1] === 'budget') return budgetPath(toBudgetId) + search;
   if (m?.[1] === 'accounts' && !m[2]) return budgetPath(toBudgetId, 'accounts');
   // All accounts of the other budget, without the filters: their ids belong to the old budget.
@@ -66,6 +72,8 @@ export function switchPath(pathname: string, search: string, toBudgetId: string)
   if (m?.[1] === 'settings' && !m[2]) return budgetSettingsPath(toBudgetId);
   // The other budget's simulator, from its picker: a loan in the address belongs to the old budget.
   if (m?.[1] === 'loan-simulator' && !m[2]) return loanSimulatorPath(toBudgetId);
+  // The other budget's same report, without the filters: account ids and a focus belong to the old budget.
+  if (m?.[1] === 'reports') { const t = m[2]?.slice(1); return reportsPath(toBudgetId, isReportTab(t) ? t : 'profit-loss'); }
   return budgetPath(toBudgetId);
 }
 

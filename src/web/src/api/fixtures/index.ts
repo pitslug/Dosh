@@ -12,6 +12,7 @@ import type {
 import { fixtureYnabImport } from './ynabImport';
 import { fixtureBankFeedLinks, type FixtureBankFeedLinksSeed } from './bankFeedLinks';
 import { fixtureLoanSimulator, type FixtureScenarioSeed } from './loanSimulator';
+import { fixtureReports } from './reports';
 import { datesFrom, isOccurrence, needEndpoints, type FixtureBill } from './needs';
 import { bulkCategorySkip, orderRegister, takesBulkIncome } from '../../register/logic';
 import { plainRowTakesNoCategory } from '../../register/entry';
@@ -2252,6 +2253,9 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       ...(simSeed?.busyOnce ? { busyOnce: true } : {}),
       scenarios: simSeed?.scenarios ?? (budgetId === FIXTURE_BUDGET_ID ? undefined : []),
     });
+    // The reports (SPEC 4.28): the server's recorded answers; the accounts in the side panel's order judge an accounts filter.
+    const reports = fixtureReports(() => [...(['cash', 'credit', 'loan', 'tracking'] as const).flatMap((g) => accounts.filter((x) => !x.isClosed && x.group === g)),
+      ...accounts.filter((x) => x.isClosed)].map((x) => x.id));
     // Transfers an import brought across with no category (FixtureOptions.importedTransfers): both legs, as one pair.
     for (const t of options.importedTransfers ?? []) {
       if (t.budgetId !== budgetId) continue;
@@ -3164,6 +3168,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       readLoanAtBank: (id) => requireSignIn(() => feeds.loanAtBank(id)),
       runLoanSimulation: (inputs) => requireSignIn(() => sim.run(inputs)),
       startLoanSimulation: (id) => requireSignIn(() => sim.start(id)),
+      getReport: (tab, filters) => requireSignIn(() => reports.getReport(tab, filters)),
       listLoanScenarios: () => requireSignIn(() => sim.list()),
       getLoanScenario: (id) => requireSignIn(() => sim.get(id)),
       createLoanScenario: (body) => requireSignIn(() => sim.create(body)),

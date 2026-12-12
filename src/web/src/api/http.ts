@@ -201,6 +201,9 @@ export function createHttpApi(options: HttpOptions = {}): Api {
       replaceLoanScenario: (id, body) => put(`/loan-scenarios/${enc(id)}`, body),
       deleteLoanScenario: (id) => del(`/loan-scenarios/${enc(id)}`),
 
+      getReport: (tab, f, signal) =>
+        get(`/reports/${enc(tab)}` + qs({ range: f.range, from: f.from, to: f.to, accounts: f.accounts, by: f.by, focus: f.focus }), signal),
+
       getSettings: () => get('/settings'),
       updateSettings: (body) => put('/settings', body),
 

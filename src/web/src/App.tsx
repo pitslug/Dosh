@@ -14,6 +14,7 @@ import { JoinPage } from './pages/JoinPage';
 import { SettingsPage } from './pages/settings/SettingsPage';
 import { BudgetSettingsPage } from './pages/budgetSettings/BudgetSettingsPage';
 import { LoanSimulatorPage } from './loanSimulator/LoanSimulatorPage';
+import { ReportsPage } from './reports/ReportsPage';
 import { JOIN_PATH, SETTINGS_PATH } from './settings/logic';
 
 /** The client's earlier sign-in path, kept so old links and bookmarks still work. */
@@ -48,6 +49,8 @@ export function App() {
               <Route path="accounts/:accountId" element={<AccountPage />} />
               <Route path="settings" element={<BudgetSettingsPage />} />
               <Route path="loan-simulator" element={<LoanSimulatorPage />} />
+              <Route path="reports" element={<ReportsPage />} />
+              <Route path="reports/:tab" element={<ReportsPage />} />
             </Route>
             <Route element={<SettingsFrame />}>
               <Route path={SETTINGS_PATH} element={<SettingsPage />} />
