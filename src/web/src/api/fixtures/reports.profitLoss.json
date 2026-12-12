@@ -1,0 +1,691 @@
+{
+  "from": "2026-01-01",
+  "to": "2026-12-10",
+  "accountIds": [
+    "everyday",
+    "bills",
+    "offset",
+    "card",
+    "mortgage",
+    "super-a",
+    "super-j",
+    "home",
+    "oldsave"
+  ],
+  "cut": false,
+  "months": [
+    {
+      "month": "2026-01",
+      "whole": true
+    },
+    {
+      "month": "2026-02",
+      "whole": true
+    },
+    {
+      "month": "2026-03",
+      "whole": true
+    },
+    {
+      "month": "2026-04",
+      "whole": true
+    },
+    {
+      "month": "2026-05",
+      "whole": true
+    },
+    {
+      "month": "2026-06",
+      "whole": true
+    },
+    {
+      "month": "2026-07",
+      "whole": true
+    },
+    {
+      "month": "2026-08",
+      "whole": true
+    },
+    {
+      "month": "2026-09",
+      "whole": true
+    },
+    {
+      "month": "2026-10",
+      "whole": true
+    },
+    {
+      "month": "2026-11",
+      "whole": true
+    },
+    {
+      "month": "2026-12",
+      "whole": false
+    }
+  ],
+  "income": {
+    "rows": [
+      {
+        "key": "payee-bayside-bank",
+        "name": "Bayside Bank",
+        "months": [
+          337,
+          374,
+          411,
+          448,
+          485,
+          522,
+          559,
+          596,
+          633,
+          670,
+          707,
+          0
+        ],
+        "totalCents": 5742,
+        "averageCents": 522
+      },
+      {
+        "key": "payee-pay-alex",
+        "name": "Pay, Alex",
+        "months": [
+          790000,
+          790000,
+          790000,
+          790000,
+          790000,
+          790000,
+          790000,
+          790000,
+          790000,
+          790000,
+          790000,
+          790000
+        ],
+        "totalCents": 9480000,
+        "averageCents": 790000
+      },
+      {
+        "key": "payee-pay-jordan",
+        "name": "Pay, Jordan",
+        "months": [
+          490000,
+          490000,
+          490000,
+          490000,
+          490000,
+          490000,
+          490000,
+          490000,
+          490000,
+          490000,
+          490000,
+          245000
+        ],
+        "totalCents": 5635000,
+        "averageCents": 490000
+      }
+    ],
+    "months": [
+      1280337,
+      1280374,
+      1280411,
+      1280448,
+      1280485,
+      1280522,
+      1280559,
+      1280596,
+      1280633,
+      1280670,
+      1280707,
+      1035000
+    ],
+    "totalCents": 15120742,
+    "averageCents": 1280522
+  },
+  "spending": {
+    "groups": [
+      {
+        "groupId": "bills",
+        "name": "Bills",
+        "categories": [
+          {
+            "key": "utilities",
+            "name": "Utilities",
+            "months": [
+              46050,
+              51260,
+              8900,
+              64180,
+              38200,
+              24420,
+              52950,
+              55340,
+              8900,
+              73600,
+              39760,
+              0
+            ],
+            "totalCents": 463560,
+            "averageCents": 42142,
+            "items": [
+              {
+                "key": "power",
+                "name": "Electricity",
+                "months": [
+                  37150,
+                  0,
+                  0,
+                  40600,
+                  0,
+                  0,
+                  44050,
+                  0,
+                  0,
+                  47500,
+                  0,
+                  0
+                ],
+                "totalCents": 169300,
+                "averageCents": 15391,
+                "items": null
+              },
+              {
+                "key": "gas",
+                "name": "Gas",
+                "months": [
+                  0,
+                  13840,
+                  0,
+                  14680,
+                  0,
+                  15520,
+                  0,
+                  16360,
+                  0,
+                  17200,
+                  0,
+                  0
+                ],
+                "totalCents": 77600,
+                "averageCents": 7055,
+                "items": null
+              },
+              {
+                "key": "water",
+                "name": "Water",
+                "months": [
+                  0,
+                  28520,
+                  0,
+                  0,
+                  29300,
+                  0,
+                  0,
+                  30080,
+                  0,
+                  0,
+                  30860,
+                  0
+                ],
+                "totalCents": 118760,
+                "averageCents": 10796,
+                "items": null
+              },
+              {
+                "key": "internet",
+                "name": "Internet",
+                "months": [
+                  8900,
+                  8900,
+                  8900,
+                  8900,
+                  8900,
+                  8900,
+                  8900,
+                  8900,
+                  8900,
+                  8900,
+                  8900,
+                  0
+                ],
+                "totalCents": 97900,
+                "averageCents": 8900,
+                "items": null
+              }
+            ]
+          },
+          {
+            "key": "rates",
+            "name": "Council rates",
+            "months": [
+              0,
+              114000,
+              0,
+              0,
+              0,
+              0,
+              0,
+              114000,
+              0,
+              0,
+              0,
+              0
+            ],
+            "totalCents": 228000,
+            "averageCents": 20727,
+            "items": null
+          },
+          {
+            "key": "insurance",
+            "name": "Home and car insurance",
+            "months": [
+              18600,
+              18600,
+              18600,
+              18600,
+              18600,
+              18600,
+              18600,
+              18600,
+              18600,
+              18600,
+              18600,
+              0
+            ],
+            "totalCents": 204600,
+            "averageCents": 18600,
+            "items": null
+          },
+          {
+            "key": "streaming",
+            "name": "Streaming",
+            "months": [
+              2299,
+              2299,
+              2299,
+              2299,
+              2299,
+              2299,
+              2299,
+              2299,
+              2299,
+              2299,
+              2299,
+              0
+            ],
+            "totalCents": 25289,
+            "averageCents": 2299,
+            "items": null
+          },
+          {
+            "key": "phones",
+            "name": "Phones",
+            "months": [
+              6500,
+              6500,
+              6500,
+              6500,
+              6500,
+              6500,
+              6500,
+              6500,
+              6500,
+              6500,
+              6500,
+              6500
+            ],
+            "totalCents": 78000,
+            "averageCents": 6500,
+            "items": null
+          },
+          {
+            "key": "rego",
+            "name": "Car registration",
+            "months": [
+              0,
+              0,
+              0,
+              0,
+              78000,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "totalCents": 78000,
+            "averageCents": 7091,
+            "items": null
+          }
+        ],
+        "months": [
+          73449,
+          192659,
+          36299,
+          91579,
+          143599,
+          51819,
+          80349,
+          196739,
+          36299,
+          100999,
+          67159,
+          6500
+        ],
+        "totalCents": 1077449,
+        "averageCents": 97359
+      },
+      {
+        "groupId": "living",
+        "name": "Living",
+        "categories": [
+          {
+            "key": "groceries",
+            "name": "Groceries",
+            "months": [
+              83207,
+              86176,
+              89145,
+              92114,
+              95083,
+              98052,
+              101021,
+              103990,
+              106959,
+              100928,
+              85897,
+              40345
+            ],
+            "totalCents": 1082917,
+            "averageCents": 94779,
+            "items": null
+          },
+          {
+            "key": "fuel",
+            "name": "Fuel",
+            "months": [
+              12884,
+              13368,
+              13852,
+              14336,
+              14820,
+              15304,
+              13788,
+              14272,
+              13256,
+              13740,
+              14224,
+              7732
+            ],
+            "totalCents": 161576,
+            "averageCents": 13986,
+            "items": null
+          },
+          {
+            "key": "eating",
+            "name": "Eating out",
+            "months": [
+              10373,
+              10896,
+              11419,
+              11942,
+              12465,
+              12988,
+              13511,
+              14034,
+              14557,
+              15080,
+              15603,
+              4276
+            ],
+            "totalCents": 147144,
+            "averageCents": 12988,
+            "items": null
+          },
+          {
+            "key": "household",
+            "name": "Household",
+            "months": [
+              4900,
+              4900,
+              4900,
+              4900,
+              4900,
+              2450,
+              4900,
+              4900,
+              4900,
+              4900,
+              4900,
+              0
+            ],
+            "totalCents": 51450,
+            "averageCents": 4677,
+            "items": null
+          },
+          {
+            "key": "cleaner",
+            "name": "Cleaner",
+            "months": [
+              24000,
+              24000,
+              24000,
+              24000,
+              24000,
+              24000,
+              24000,
+              24000,
+              24000,
+              24000,
+              24000,
+              12000
+            ],
+            "totalCents": 276000,
+            "averageCents": 24000,
+            "items": null
+          }
+        ],
+        "months": [
+          135364,
+          139340,
+          143316,
+          147292,
+          151268,
+          152794,
+          157220,
+          161196,
+          163672,
+          158648,
+          144624,
+          64353
+        ],
+        "totalCents": 1719087,
+        "averageCents": 150430
+      },
+      {
+        "groupId": "debt",
+        "name": "Loans and cards",
+        "categories": [
+          {
+            "key": "homeloan",
+            "name": "Home loan repayment",
+            "months": [
+              320000,
+              320000,
+              320000,
+              320000,
+              320000,
+              320000,
+              320000,
+              320000,
+              320000,
+              320000,
+              320000,
+              0
+            ],
+            "totalCents": 3520000,
+            "averageCents": 320000,
+            "items": null
+          }
+        ],
+        "months": [
+          320000,
+          320000,
+          320000,
+          320000,
+          320000,
+          320000,
+          320000,
+          320000,
+          320000,
+          320000,
+          320000,
+          0
+        ],
+        "totalCents": 3520000,
+        "averageCents": 320000
+      },
+      {
+        "groupId": "later",
+        "name": "Later",
+        "categories": [
+          {
+            "key": "holiday",
+            "name": "Holiday",
+            "months": [
+              0,
+              0,
+              0,
+              684500,
+              0,
+              0,
+              486400,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "totalCents": 1170900,
+            "averageCents": 106445,
+            "items": null
+          },
+          {
+            "key": "buffer",
+            "name": "Rainy day",
+            "months": [
+              0,
+              0,
+              0,
+              0,
+              148000,
+              0,
+              0,
+              0,
+              0,
+              118000,
+              0,
+              0
+            ],
+            "totalCents": 266000,
+            "averageCents": 24182,
+            "items": null
+          },
+          {
+            "key": "gifts",
+            "name": "Christmas and gifts",
+            "months": [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              48900,
+              21480
+            ],
+            "totalCents": 70380,
+            "averageCents": 4445,
+            "items": null
+          }
+        ],
+        "months": [
+          0,
+          0,
+          0,
+          684500,
+          148000,
+          0,
+          486400,
+          0,
+          0,
+          118000,
+          48900,
+          21480
+        ],
+        "totalCents": 1507280,
+        "averageCents": 135073
+      }
+    ],
+    "uncategorised": {
+      "key": "uncategorised",
+      "months": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        4200,
+        0,
+        0,
+        0,
+        0,
+        0,
+        8640
+      ],
+      "totalCents": 12840,
+      "averageCents": 382
+    },
+    "months": [
+      528813,
+      651999,
+      499615,
+      1243371,
+      762867,
+      528813,
+      1043969,
+      677935,
+      519971,
+      697647,
+      580683,
+      100973
+    ],
+    "totalCents": 7836656,
+    "averageCents": 703244
+  },
+  "net": {
+    "months": [
+      751524,
+      628375,
+      780796,
+      37077,
+      517618,
+      751709,
+      236590,
+      602661,
+      760662,
+      583023,
+      700024,
+      934027
+    ],
+    "totalCents": 7284086,
+    "averageCents": 577278
+  }
+}

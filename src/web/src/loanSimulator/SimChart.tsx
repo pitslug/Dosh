@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
+import { useWidth } from './useWidth';
 import type { IsoDate } from '../api/types';
 import { axisMoney, monthText } from './words';
 
@@ -19,19 +20,6 @@ const isoOf = (day: number) => new Date(day * DAY_MS).toISOString().slice(0, 10)
 function niceStep(x: number) { const p = 10 ** Math.floor(Math.log10(x)), f = x / p; return (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * p; }
 
 
-/** The box's own width, so the chart's text keeps its size; a fixed width where nothing can measure it (tests). */
-function useWidth() {
-  const ref = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(720);
-  useEffect(() => {
-    const el = ref.current;
-    if (!el || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(() => { if (el.clientWidth) setWidth(Math.max(300, Math.round(el.clientWidth))); });
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-  return { ref, width };
-}
 
 /**
  * An inline SVG line chart in the mock-up's style: thin lines, a recessive grid, a dashed hover line with a tip. Dates
@@ -63,7 +51,8 @@ export function SimChart<P extends { date: IsoDate }>({ label, height, lines, ti
   const sy = (v: number) => m.t + (1 - v / yMax) * ph;
   const step = niceStep(yMax / 5);
   const grid: number[] = [];
-  for (let v = 0; v <= yMax; v += step) grid.push(v);
+  // Whole multiples of the step, never a running sum, so each tick is exactly what its label says.
+  for (let k = 0; k * step <= yMax; k++) grid.push(k * step);
   const firstYear = new Date(x0 * DAY_MS).getUTCFullYear(), lastYear = new Date(x1 * DAY_MS).getUTCFullYear();
   const years = (x1 - x0) / 365.25, every = [1, 2, 5, 10].find((e) => years / e <= Math.max(2, pw / 56)) ?? 10;
   const ticks: { year: number; x: number }[] = [];
@@ -81,7 +70,7 @@ export function SimChart<P extends { date: IsoDate }>({ label, height, lines, ti
         {grid.map((v) => (
           <g key={v}>
             <line x1={m.l} x2={W - m.r} y1={sy(v)} y2={sy(v)} stroke="var(--line)" strokeWidth={1} />
-            <text x={m.l - 8} y={sy(v) + 4} textAnchor="end">{axisMoney(v)}</text>
+            <text x={m.l - 8} y={sy(v) + 4} textAnchor="end">{axisMoney(v, step)}</text>
           </g>
         ))}
         {ticks.map((t) => (

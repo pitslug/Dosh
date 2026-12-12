@@ -12,7 +12,7 @@ import type {
   FundPeriodRequest, FundPeriodResult, CategoryMoves,
   CategoryNeed, NeedPreview, HideGroupResult, MergeRequest, MergeView,
   BankFeed, BankFeedKeysRequest, BankFeedOperator, BankFeedApp, BankAccountChoice, BankConnection, BankFeedLinkView, BankLinkMoved, LoanAtBank, LoanRate, LoanRateRequest, BankLinkRequest,
-  LoanScenario, LoanScenarioListItem, SimulationInputs, SimulationResult, SimulationStart,
+  LoanScenario, LoanScenarioListItem, SimulationInputs, SimulationResult, SimulationStart, ReportAnswers, ReportFilters, ReportTab,
   FreshSignIn, ImportApplyRequest, ImportPlanChoice, ImportPreviewRequest, ImportReport, ProblemDetails, AcceptInviteRequest, CreateInviteRequest, Invite, InviteLookup, InviteOidcStartRequest, InviteWithToken, UpdateMeRequest,
 } from './types';
 
@@ -133,6 +133,9 @@ export interface BudgetApi {
   /** Written with the revision it was opened at: 409 `scenario_changed` when stale, `scenario_name_taken` for a name in use. */
   replaceLoanScenario(id: Id, body: { name: string; inputs: SimulationInputs; revision: number }): Promise<LoanScenario>;
   deleteLoanScenario(id: Id): Promise<void>;
+
+  // 4.28 Reports: four reads that change nothing. A refusal is a 400 `bad_query` whose words the page shows.
+  getReport<T extends ReportTab>(tab: T, filters: ReportFilters, signal?: AbortSignal): Promise<ReportAnswers[T]>;
 
   // 4.3 Categories, needs and scheduled items
   listCategories(): Promise<CategoryGroup[]>;

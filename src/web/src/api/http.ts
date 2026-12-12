@@ -201,6 +201,17 @@ export function createHttpApi(options: HttpOptions = {}): Api {
       replaceLoanScenario: (id, body) => put(`/loan-scenarios/${enc(id)}`, body),
       deleteLoanScenario: (id) => del(`/loan-scenarios/${enc(id)}`),
 
+      // Every filter as the address gave it, a repeated one repeated, so the server judges exactly what the person asked for.
+      getReport: (tab, f, signal) => {
+        const q = new URLSearchParams();
+        for (const name of ['range', 'from', 'to', 'accounts', 'by', 'focus'] as const) {
+          const v = f[name];
+          for (const one of v === undefined ? [] : typeof v === 'string' ? [v] : v) q.append(name, one);
+        }
+        const text = q.toString();
+        return get(`/reports/${enc(tab)}` + (text ? `?${text}` : ''), signal);
+      },
+
       getSettings: () => get('/settings'),
       updateSettings: (body) => put('/settings', body),
 

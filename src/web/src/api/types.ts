@@ -1233,3 +1233,48 @@ export interface SimulationStart { inputs: SimulationInputs; missing: ('rate' | 
 export interface LoanScenarioListItem { id: Id; name: string; accountId: Id | null; accountName: string | null; updatedAt: string }
 /** `inputs` is null when the stored inputs no longer read. */
 export interface LoanScenario { id: Id; name: string; accountId: Id | null; revision: number; inputs: SimulationInputs | null }
+
+// ---------- 4.28 Reports ----------
+// Four reads over the budget's own figures; every figure, total, share, average, date and change is the server's.
+
+/** The tabs of the reports page, which are also the report endpoints' names. */
+export type ReportTab = 'profit-loss' | 'net-worth' | 'spending' | 'balances';
+/**
+ * A report's filters as the address holds them, under the API's own names, sent exactly as given. A filter left out is
+ * undefined (the server's default); `accounts: ''` reads no account; a filter the address gives more than once is a list,
+ * which the server refuses.
+ */
+export type ReportFilterValue = string | string[];
+export interface ReportFilters { range?: ReportFilterValue; from?: ReportFilterValue; to?: ReportFilterValue; accounts?: ReportFilterValue; by?: ReportFilterValue; focus?: ReportFilterValue }
+/** What every report answers first: the dates the server worked out, the accounts it read, and whether `all` was cut. */
+export interface ReportBase { from: IsoDate; to: IsoDate; accountIds: Id[]; cut: boolean }
+/** A month column, `yyyy-MM`; whole when the range covers it from its first day to its last. */
+export interface ReportMonth { month: IsoMonth; whole: boolean }
+/** A row's figures: one per month column, the total, and the average of the whole months (null with none). */
+export interface ReportFigures { months: Cents[]; totalCents: Cents; averageCents: Cents | null }
+export interface ReportIncomeRow extends ReportFigures { key: string; name: string }
+export interface ReportSpendingRow extends ReportFigures { key: string; name: string; items: ReportSpendingRow[] | null }
+export interface ReportSpendingGroup extends ReportFigures { groupId: Id; name: string; categories: ReportSpendingRow[] }
+export interface ProfitLossReport extends ReportBase {
+  months: ReportMonth[];
+  income: ReportFigures & { rows: ReportIncomeRow[] };
+  spending: ReportFigures & { groups: ReportSpendingGroup[]; uncategorised: (ReportFigures & { key: string }) | null };
+  net: ReportFigures;
+}
+export interface NetWorthPoint { assetsCents: Cents; debtsCents: Cents; netCents: Cents }
+export interface NetWorthAccount { accountId: Id; name: string; group: AccountGroup; isClosed: boolean; side: 'assets' | 'debts'; openingCents: Cents; months: Cents[] }
+export interface NetWorthReport extends ReportBase {
+  opening: NetWorthPoint & { date: IsoDate };
+  months: (NetWorthPoint & { month: IsoMonth })[];
+  accounts: NetWorthAccount[];
+  changeCents: Cents;
+}
+export interface SpendingItem { key: string; name: string; totalCents: Cents; shareBp: number }
+export interface SpendingFocus { key: string; name: string; months: (ReportMonth & { cents: Cents })[]; averageCents: Cents | null }
+export interface SpendingReport extends ReportBase { items: SpendingItem[]; totalCents: Cents; restCents: Cents; restCount: number; focus: SpendingFocus | null }
+export interface BalancePoint { date: IsoDate; cents: Cents }
+export interface BalancesReport extends ReportBase {
+  accounts: { accountId: Id; name: string; group: AccountGroup; points: BalancePoint[] }[];
+  combined: { points: BalancePoint[] };
+}
+export interface ReportAnswers { 'profit-loss': ProfitLossReport; 'net-worth': NetWorthReport; spending: SpendingReport; balances: BalancesReport }

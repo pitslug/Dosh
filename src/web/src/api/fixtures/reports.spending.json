@@ -1,0 +1,136 @@
+{
+  "from": "2026-01-01",
+  "to": "2026-12-10",
+  "accountIds": [
+    "everyday",
+    "bills",
+    "offset",
+    "card",
+    "mortgage",
+    "super-a",
+    "super-j",
+    "home",
+    "oldsave"
+  ],
+  "cut": false,
+  "items": [
+    {
+      "key": "homeloan",
+      "name": "Home loan repayment",
+      "totalCents": 3520000,
+      "shareBp": 4492
+    },
+    {
+      "key": "holiday",
+      "name": "Holiday",
+      "totalCents": 1170900,
+      "shareBp": 1494
+    },
+    {
+      "key": "groceries",
+      "name": "Groceries",
+      "totalCents": 1082917,
+      "shareBp": 1382
+    },
+    {
+      "key": "cleaner",
+      "name": "Cleaner",
+      "totalCents": 276000,
+      "shareBp": 352
+    },
+    {
+      "key": "buffer",
+      "name": "Rainy day",
+      "totalCents": 266000,
+      "shareBp": 339
+    },
+    {
+      "key": "rates",
+      "name": "Council rates",
+      "totalCents": 228000,
+      "shareBp": 291
+    },
+    {
+      "key": "insurance",
+      "name": "Home and car insurance",
+      "totalCents": 204600,
+      "shareBp": 261
+    },
+    {
+      "key": "power",
+      "name": "Utilities: Electricity",
+      "totalCents": 169300,
+      "shareBp": 216
+    },
+    {
+      "key": "fuel",
+      "name": "Fuel",
+      "totalCents": 161576,
+      "shareBp": 206
+    },
+    {
+      "key": "eating",
+      "name": "Eating out",
+      "totalCents": 147144,
+      "shareBp": 188
+    },
+    {
+      "key": "water",
+      "name": "Utilities: Water",
+      "totalCents": 118760,
+      "shareBp": 152
+    },
+    {
+      "key": "internet",
+      "name": "Utilities: Internet",
+      "totalCents": 97900,
+      "shareBp": 125
+    },
+    {
+      "key": "rego",
+      "name": "Car registration",
+      "totalCents": 78000,
+      "shareBp": 100
+    },
+    {
+      "key": "phones",
+      "name": "Phones",
+      "totalCents": 78000,
+      "shareBp": 100
+    },
+    {
+      "key": "gas",
+      "name": "Utilities: Gas",
+      "totalCents": 77600,
+      "shareBp": 99
+    },
+    {
+      "key": "gifts",
+      "name": "Christmas and gifts",
+      "totalCents": 70380,
+      "shareBp": 90
+    },
+    {
+      "key": "household",
+      "name": "Household",
+      "totalCents": 51450,
+      "shareBp": 66
+    },
+    {
+      "key": "streaming",
+      "name": "Streaming",
+      "totalCents": 25289,
+      "shareBp": 32
+    },
+    {
+      "key": "uncategorised",
+      "name": "Uncategorised",
+      "totalCents": 12840,
+      "shareBp": 16
+    }
+  ],
+  "totalCents": 7836656,
+  "restCents": 159959,
+  "restCount": 4,
+  "focus": null
+}

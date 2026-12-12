@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { useQuery, useQueryClient, type Query, type QueryClient, type QueryKey } from '@tanstack/react-query';
 import { api } from './api';
 import { useUndoHistory } from './shell/UndoProvider';
-import type { AllAccountsQuery, BudgetMonth, IsoMonth, Mode, RegisterQuery, Scale } from './api/types';
+import type { AllAccountsQuery, BudgetMonth, IsoMonth, Mode, RegisterQuery, ReportFilters, ReportTab, Scale } from './api/types';
 
 /**
  * Query keys. Instance data has short keys; every key of one budget's data starts `['b', budgetId, ...]` (SPEC 4.10),
@@ -52,6 +52,8 @@ export const keys = {
   bankAccounts: (budgetId: string) => ['b', budgetId, 'bank-feed', 'bank-accounts'] as const,
   /** The loan simulator's saved scenarios (SPEC 4.27). */
   loanScenarios: (budgetId: string) => ['b', budgetId, 'loan-scenarios'] as const,
+  /** A report read (SPEC 4.28), by tab and the filters sent. */
+  report: (budgetId: string, tab: ReportTab, filters: ReportFilters) => ['b', budgetId, 'reports', tab, filters] as const,
   /** Everything bank feed of one budget. */
   bankFeedAll: (budgetId: string) => ['b', budgetId, 'bank-feed'] as const,
 };

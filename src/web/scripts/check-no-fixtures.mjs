@@ -11,6 +11,10 @@ import { join } from 'node:path';
 // unbalanced token and invented loan, the one-name refusal the fixture answers as the server does, the monthly buffer's
 // Needed-amount refusal (the client never shows it unprompted), and the fixture version.
 const MARKERS = [
+  // The reports (SPEC 4.28): invented payees and payee keys from the recorded answers, and the server's refusals the fixtures
+  // answer, which the client only ever shows from an answer.
+  'Skyways Airline', 'Sparkle Cleaning', 'Gearbox Mechanics', 'payee-harvest-lane-grocer', 'Dates are taken only with range=custom.',
+  'A custom range needs both from and to.', 'Choose dates no more than 10 years apart.', 'by must be category or payee.',
   // The loan simulator (SPEC 4.27): the server's refusals the fixtures answer, which the client only ever shows from an answer.
   'A budget keeps at most 50 scenarios.', 'Another scenario was being saved at the same moment.', 'This scenario was changed elsewhere.',
   'There is already a scenario called', 'Only a loan can be simulated.', 'This loan has nothing owing.', 'A scenario starts from a loan in this budget.',
