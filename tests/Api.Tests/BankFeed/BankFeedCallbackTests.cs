@@ -39,6 +39,36 @@ public class BankFeedCallbackTests
     }
 
     [Fact]
+    public async Task A_request_cancelled_while_the_code_is_exchanged_still_saves_the_refresh_token_openfeed_gave()
+    {
+        await using var app = BankFeedApp.Start();
+        await app.SetUpConnectAsync();
+        var admin = await app.AdminAsync();
+        var state = await app.StartAsync(admin, ReturnTo);
+        var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        app.Openfeed.ExchangeHold = hold;
+        using var cancel = new CancellationTokenSource();
+
+        var calling = admin.GetAsync(BankFeedApp.FeedPath("/callback?code=" + BankFeedApp.AuthCode + "&state=" + Uri.EscapeDataString(state)
+            + "&iss=" + Uri.EscapeDataString(StubOpenfeed.Issuer)), cancel.Token);
+        try
+        {
+            await app.Openfeed.ExchangeReached.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            cancel.Cancel();
+            // The server sees the request aborted while openfeed is still answering.
+            await app.RequestAborted.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        }
+        finally
+        {
+            hold.TrySetResult();
+        }
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => calling);
+
+        var saved = await app.ConnectionSavedAsync(c => c.State == BankConnectionState.Working);
+        Assert.Equal(StubOpenfeed.RefreshToken, app.Service<BankFeedTokens>().Unprotect(saved.RefreshTokenProtected));
+    }
+
+    [Fact]
     public async Task A_state_is_used_once()
     {
         await using var app = BankFeedApp.Start();

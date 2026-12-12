@@ -114,13 +114,20 @@ public static class SignInIconEndpoints
 
     /// <summary>
     /// Serves the stored bytes as they are, inert even when opened directly. The hashed address is cached for a year;
-    /// any other <paramref name="v"/> still gets the current image, but uncached.
+    /// any other <paramref name="v"/> still gets the current image, but uncached. Every answer, an error included (the
+    /// request log clears the headers before it writes a 500), carries <c>nosniff</c> and the sandboxing policy: they are set
+    /// as the response starts.
     /// </summary>
     private static async Task<IResult> GetAsync(string? v, HttpContext http, AppDbContext db, CancellationToken ct)
     {
         var headers = http.Response.Headers;
-        headers.XContentTypeOptions = "nosniff";
-        headers.ContentSecurityPolicy = ContentSecurityPolicy;
+        http.Response.OnStarting(static state =>
+        {
+            var started = ((HttpResponse)state).Headers;
+            started.XContentTypeOptions = "nosniff";
+            started.ContentSecurityPolicy = ContentSecurityPolicy;
+            return Task.CompletedTask;
+        }, http.Response);
 
         var image = await db.Set<StoredImage>().AsNoTracking().SingleOrDefaultAsync(i => i.Key == StoredImage.OidcIconKey, ct);
         if (image is null)

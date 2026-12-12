@@ -189,6 +189,137 @@ public class AdminRosterTests
     }
 }
 
+/// <summary>
+/// A grant (anything that adds a way in) made by an administrator whose own demotion lands at the same time never saves:
+/// the grant re-reads the acting user after reading the roster's revision, and saves holding the roster at that revision
+/// without raising it (docs/SPEC.md 4.1d). Interleaved by hand.
+/// </summary>
+public class AdminGrantRaceTests
+{
+    private const string Password = "roster-password-1";
+
+    private static async Task<Guid> AddUserAsync(TestHost host, string name, bool admin)
+    {
+        var hash = host.Services.GetRequiredService<PasswordHasher>().Hash(Password);
+        Guid id = default;
+        await host.WithDbAsync(async db =>
+        {
+            var user = new User { DisplayName = name, IsAdmin = admin, PasswordHash = hash };
+            user.SetUsername(name);
+            db.Add(user);
+            await db.SaveChangesAsync();
+            id = user.Id;
+        });
+        return id;
+    }
+
+    private static async Task<bool> IsAdminAsync(TestHost host, Guid id)
+    {
+        var admin = false;
+        await host.WithDbAsync(async db => admin = await db.Set<User>().Where(u => u.Id == id).Select(u => u.IsAdmin).SingleAsync());
+        return admin;
+    }
+
+    private static async Task<bool> UserExistsAsync(TestHost host, string name)
+    {
+        var exists = false;
+        await host.WithDbAsync(async db => exists = await db.Set<User>().AnyAsync(u => u.NormalisedUsername == UsernameRules.Normalise(name)));
+        return exists;
+    }
+
+    public static TheoryData<string, string> Moments => new()
+    {
+        // The demotion lands just before the grant reads the roster (only the re-read of the acting user sees it), just
+        // after it (before the grant's next command), or just before the grant's save, after its last read, so only the
+        // save's condition on the roster can refuse it.
+        { "before-roster-read", "patch" }, { "after-roster-read", "patch" }, { "before-save", "patch" },
+        { "before-roster-read", "create" }, { "after-roster-read", "create" }, { "before-save", "create" },
+    };
+
+    /// <summary>The grant's own save: someone made an administrator, or a user added.</summary>
+    private static bool Grants(DbContext db) =>
+        db.ChangeTracker.Entries<User>().Any(e => e.State == EntityState.Added
+            || (e.State == EntityState.Modified && e.Property(u => u.IsAdmin).IsModified && e.Entity.IsAdmin));
+
+    [Theory]
+    [MemberData(nameof(Moments))]
+    public async Task A_grant_by_an_administrator_demoted_at_the_same_time_is_refused_and_saves_nothing(string moment, string grant)
+    {
+        await using var host = new TestHost();
+        var a = await AddUserAsync(host, "grant.a", admin: true);
+        var b = await AddUserAsync(host, "grant.b", admin: true);
+        var t = await AddUserAsync(host, "grant.t", admin: false);
+        HttpResponseMessage? demote = null;
+        Func<Task> demoteA = async () => demote = await TestHost.As(host.CreateClient(), b).PatchAsJsonAsync($"/api/users/{a}", new { isAdmin = false });
+        var aroundRead = moment == "before-save" ? null : new AroundRosterRead(moment == "before-roster-read", demoteA);
+        var beforeSave = moment == "before-save" ? new SaveHook(Grants, demoteA) : null;
+        host.Interceptors.Add((IInterceptor?)aroundRead ?? beforeSave!);
+
+        var acting = TestHost.As(host.CreateClient(), a);
+        var response = grant == "patch"
+            ? await acting.PatchAsJsonAsync($"/api/users/{t}", new { isAdmin = true, currentPassword = Password })
+            : await acting.PostAsJsonAsync("/api/users", new { username = "grant.new", displayName = "New", password = "new-person-password", isAdmin = true, currentPassword = Password });
+
+        Assert.True(aroundRead?.Ran ?? beforeSave!.Ran);
+        Assert.Equal(HttpStatusCode.OK, demote!.StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        var body = JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
+        Assert.Equal("Administrators changed", (string?)body["title"]);
+        Assert.False(await IsAdminAsync(host, t));
+        Assert.False(await UserExistsAsync(host, "grant.new"));
+    }
+
+    [Fact]
+    public async Task Two_grants_at_the_same_time_both_save()
+    {
+        await using var host = new TestHost();
+        var a = await AddUserAsync(host, "grant.a", admin: true);
+        var b = await AddUserAsync(host, "grant.b", admin: true);
+        var t = await AddUserAsync(host, "grant.t", admin: false);
+        var u = await AddUserAsync(host, "grant.u", admin: false);
+        HttpResponseMessage? other = null;
+        var hook = new AroundRosterRead(before: false,
+            async () => other = await TestHost.As(host.CreateClient(), b).PatchAsJsonAsync($"/api/users/{u}", new { isAdmin = true, currentPassword = Password }));
+        host.Interceptors.Add(hook);
+
+        var response = await TestHost.As(host.CreateClient(), a).PatchAsJsonAsync($"/api/users/{t}", new { isAdmin = true, currentPassword = Password });
+
+        Assert.True(hook.Ran);
+        Assert.Equal((HttpStatusCode.OK, HttpStatusCode.OK), (response.StatusCode, other!.StatusCode));
+        Assert.True(await IsAdminAsync(host, t));
+        Assert.True(await IsAdminAsync(host, u));
+    }
+}
+
+/// <summary>
+/// Runs <c>action</c> once around the first query that reads the administrator roster: just before it, or (with
+/// <c>before</c> false) just before the next command after it.
+/// </summary>
+internal sealed class AroundRosterRead(bool before, Func<Task> action) : DbCommandInterceptor
+{
+    private int _seen;
+    private int _done;
+
+    public bool Ran => _done == 1;
+
+    public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData,
+        InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+    {
+        if (_done == 1) return result;
+        var readsRoster = command.CommandText.Contains("\"AdminRoster\"", StringComparison.Ordinal) && command.CommandText.TrimStart().StartsWith("SELECT", StringComparison.OrdinalIgnoreCase);
+        if (_seen == 0 && readsRoster)
+        {
+            _seen = 1;
+            if (before && Interlocked.Exchange(ref _done, 1) == 0) await action();
+        }
+        else if (_seen == 1 && !before && Interlocked.Exchange(ref _done, 1) == 0)
+        {
+            await action();
+        }
+        return result;
+    }
+}
+
 /// <summary>Runs <c>action</c> once, just before the first query that names <c>value</c> as a parameter.</summary>
 internal sealed class BeforeCommandNaming(Guid value, Func<Task> action) : DbCommandInterceptor
 {

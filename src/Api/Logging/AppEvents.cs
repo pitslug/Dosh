@@ -268,6 +268,14 @@ public static partial class AppEvents
     [LoggerMessage(Level = LogLevel.Warning, Message = "Bank feed link save failed {LinkId} {FailureType}")]
     public static partial void BankFeedLinkSaveFailed(ILogger logger, Guid linkId, string failureType);
 
+    /// <summary>One link's pull failed in a way nothing expected; it is that link's trouble and the other links go on. The exception's type name only.</summary>
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Bank feed link pull failed {LinkId} {FailureType}")]
+    public static partial void BankFeedLinkPullFailed(ILogger logger, Guid linkId, string failureType);
+
+    /// <summary>A refresh token openfeed rotated could not be saved after every try: the connection will need a reconnect.</summary>
+    [LoggerMessage(Level = LogLevel.Error, Message = "Bank feed rotated refresh token not saved {ConnectionId} {FailureType}")]
+    public static partial void BankFeedTokenNotSaved(ILogger logger, Guid connectionId, string failureType);
+
     /// <summary>A scheduled pull of one connection failed; the others go on. The exception's type name only.</summary>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Bank feed pull failed {ConnectionId} {FailureType}")]
     public static partial void BankFeedPullFailed(ILogger logger, Guid connectionId, string failureType);

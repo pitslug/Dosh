@@ -50,6 +50,13 @@ public sealed record PatchCategoryInput(Guid? GroupId, Guid? ParentId, string? N
 
 public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget)
 {
+    /// <summary>The refusal code of a delete of a category that holds a merged category's import id (docs/SPEC.md 4.9).</summary>
+    public const string HoldsMergedIdsCode = "category_holds_merged_ids";
+
+    /// <summary>The words of that refusal.</summary>
+    public static string HoldsMergedIdsRefusal(string name) =>
+        $"Other categories were merged into {name}, and a later import finds it through them, so it cannot be deleted. Merge it into another category instead: they go with it.";
+
     public async Task<List<CategoryGroupTree>> TreeAsync()
     {
         var groups = await db.Set<CategoryGroup>().ToListAsync();
@@ -183,7 +190,17 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
         return await ViewAsync(category);
     }
 
-    public async Task DeleteAsync(Guid id)
+    /// <summary>
+    /// Deletes a category with nothing in it. Serialisable, like the other category writes: a merge into it (serialisable, holding
+    /// its target) committing between the alias check and the save makes this answer 409, so a merged id is never dropped.
+    /// </summary>
+    public Task DeleteAsync(Guid id) => SerialisableAsync(async () =>
+    {
+        await DeleteInTransactionAsync(id);
+        return true;
+    });
+
+    private async Task DeleteInTransactionAsync(Guid id)
     {
         var category = await FindAsync(id);
         if (category.Kind != CategoryKind.Normal && await PaymentCategories.HasAccountAsync(db, id))
@@ -196,6 +213,10 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
             throw ApiProblem.Conflict($"{category.Name} has money allocated in the budget, so it cannot be deleted.");
         if (await ScheduledRules.HasBillAsync(db, id))
             throw ApiProblem.Conflict($"{category.Name} has a need by a date. Delete it or move it to another category first.");
+        // A merge left the merged categories' import ids here (CategoryAlias); deleting would drop them, and a later import would
+        // bring those categories back. Kept until the person decides otherwise; nothing removes an alias but its budget.
+        if (await db.Set<CategoryAlias>().AnyAsync(a => a.CategoryId == id))
+            throw ApiProblem.Conflict(HoldsMergedIdsRefusal(category.Name), HoldsMergedIdsCode);
 
         var need = await db.Set<Need>().FirstOrDefaultAsync(n => n.CategoryId == id);
         if (need is not null) db.Remove(need);

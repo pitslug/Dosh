@@ -58,6 +58,11 @@ public sealed class StubOpenfeed : HttpMessageHandler
 
     public TaskCompletionSource RefreshReached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+    /// <summary>As <see cref="RefreshHold"/>, for a <c>grant_type=authorization_code</c> request (the callback's exchange).</summary>
+    public TaskCompletionSource? ExchangeHold { get; set; }
+
+    public TaskCompletionSource ExchangeReached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
     /// <summary>Thrown for every request while set, as a connection failure would be.</summary>
     public Exception? Throw { get; set; }
 
@@ -121,6 +126,11 @@ public sealed class StubOpenfeed : HttpMessageHandler
         {
             RefreshReached.TrySetResult();
             await hold.Task.WaitAsync(cancellationToken);
+        }
+        if (ExchangeHold is { } exchangeHold && form.GetValueOrDefault("grant_type") == "authorization_code")
+        {
+            ExchangeReached.TrySetResult();
+            await exchangeHold.Task.WaitAsync(cancellationToken);
         }
         if (Intercept?.Invoke(uri) is { } intercepted) return intercepted;
 
