@@ -108,6 +108,16 @@ public class EmptyStretchTests
         }
     }
 
+    [Fact]
+    public void A_range_whose_start_is_after_its_end_has_no_runs_even_inside_one_stretch()
+    {
+        // A far row leaves a long stretch with no data; two months inside it, given the wrong way round, are no range at all.
+        var s = Make(1, 2206, true);
+        var result = BudgetCalculator.Prepare(s.Inputs()).Calculate(Scenario.Nov, new YearMonth(2206, 12));
+        Assert.Empty(result.Runs(new YearMonth(2100, 6), new YearMonth(2100, 3)));
+        Assert.Empty(result.Runs(Scenario.Dec, Scenario.Nov));
+    }
+
     [Theory]
     [MemberData(nameof(Budgets))]
     public void Walking_the_runs_finds_what_walking_every_month_finds(int seed, int? farYear, bool gaps)

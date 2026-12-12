@@ -95,6 +95,7 @@ public sealed record BudgetResult(IReadOnlyList<BudgetMonth> Months)
     /// </summary>
     public IEnumerable<(BudgetMonth First, YearMonth Last)> Runs(YearMonth from, YearMonth to)
     {
+        if (from > to) yield break;
         if (Months is MonthList list)
         {
             foreach (var block in list.Blocks)

@@ -97,11 +97,13 @@ public static class Spare
                 if (!largest.IsPositive) break; // nothing can be taken; no later month can allow less
             }
 
-            // The rest of j's stretch of months with no data (the engine's, owner's review 12 December 2026): every month of it
-            // carries in what it holds and allocates nothing, and P stays put (P(j) already counts the Available before j, which
-            // is what the stretch carries in), so only the need's own month rule can tell its months apart: a monthly need's figure is the same in each, and a weekly or fortnightly need's grows with the nominated
-            // weekdays in the month, so the month with the most allows the least (a smaller slack). A need by a date's cycle
-            // moves every month, so each month of a stretch is judged.
+            // The rest of j's stretch of months with no data (the engine's, owner's review 12 December 2026). StretchEnd(j) is
+            // past j only when j is itself a month with no data, so its Available equals its floored carry, which P(j) already
+            // counts; every later month of the stretch carries in the same and allocates nothing, so P stays put and only the
+            // need's own month rule can tell the months apart. A monthly need's figure is the same in each; a weekly or
+            // fortnightly need's grows with the nominated weekdays in the month (it never falls as they rise), so the month
+            // with the most allows the least (a smaller slack). A new weekly-style kind keeps that, or is judged month by
+            // month. A need by a date's cycle moves every month, so each month of a stretch is judged.
             if (need is BillNeed) continue;
             var end = history.StretchEnd(j);
             if (end > lastDataMonth) end = lastDataMonth;
