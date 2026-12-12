@@ -110,8 +110,11 @@ public sealed class DatabaseSnapshot
     /// named like a snapshot. A note names the database it was taken from (<see cref="SnapshotNote.Source"/>): one naming
     /// another database is not a copy of this one, because two databases whose names share their first 43 bytes share a
     /// prefix (<see cref="NameFor"/>). A note that names none (written before notes named their source) is read as it is
-    /// only while the prefix is the whole name, which no other database's copies can have; for a cut name it is unknown, so
-    /// such a copy is never reused or dropped.
+    /// only while the prefix is the whole name; for a cut name it is unknown, so such a copy is never reused or dropped. One
+    /// limit remains for those older notes alone: a database named exactly <c>P</c> (43 bytes or fewer) beside one whose name
+    /// is <c>P</c> and more shares its copies' prefix, so <c>P</c> still reads the longer one's source-less copies as its own
+    /// (docs/DEPLOY.md, "Snapshots before an update"). Copies taken from this release on name their source and are never
+    /// confused.
     /// </summary>
     public static IReadOnlyList<SnapshotCopy> CopiesOf(string database, IEnumerable<(string Name, string? Comment)> databases)
     {

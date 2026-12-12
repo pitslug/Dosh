@@ -6,8 +6,8 @@ namespace Budgeting.Api.Logging;
 
 /// <summary>
 /// The request log (docs/SPEC.md 6.1). One line for each <c>/api</c> request (the health check aside) that is refused or
-/// fails: method, the matched route (<see cref="RouteText"/>: never the path as sent, so nothing a client types in a path
-/// reaches the log), status, the problem <c>code</c> if the body has one, duration, the
+/// fails: method, the matched route (<see cref="RouteText"/>: never the path as sent; a route value is written only when it
+/// parses as its parameter's type, so no free text a client types in a path reaches the log), status, the problem <c>code</c> if the body has one, duration, the
 /// signed-in user's id and the <c>traceId</c> the problem body carries, so a person can match the browser's error to the
 /// line. 401 and 404 are information, other 4xx warnings, 5xx errors; a success is logged at debug only.
 /// <para>
@@ -147,10 +147,10 @@ public static partial class RequestLog
     public const string Unmatched = "(no route)";
 
     /// <summary>
-    /// What a request line names as its path: the matched endpoint's route pattern, each parameter written as its value when
-    /// the value has the shape of an id (<see cref="IsIdShaped"/>: letters, digits, <c>.</c>, <c>_</c> and <c>-</c>, at most
-    /// 64 characters, as every id, month and step in a route is) and as <c>{name}</c> otherwise; <see cref="Unmatched"/> when
-    /// no route matched (the <c>/api</c> fallback included), so a mistyped path is never written as sent.
+    /// What a request line names as its path: the matched endpoint's route pattern, each parameter written as its value only
+    /// when the value parses as the parameter's type (<see cref="ParsesAsItsType"/>) and as <c>{name}</c> otherwise;
+    /// <see cref="Unmatched"/> when no route matched (the <c>/api</c> fallback included), so a mistyped path is never written
+    /// as sent.
     /// </summary>
     public static string RouteText(HttpContext http)
     {
@@ -171,7 +171,7 @@ public static partial class RequestLog
                         break;
                     case Microsoft.AspNetCore.Routing.Patterns.RoutePatternParameterPart parameter:
                         var value = http.Request.RouteValues.TryGetValue(parameter.Name, out var v) ? v as string : null;
-                        text.Append(value is not null && IsIdShaped(value) ? value : "{" + parameter.Name + "}");
+                        text.Append(value is not null && ParsesAsItsType(parameter, value) ? value : "{" + parameter.Name + "}");
                         break;
                 }
             }
@@ -179,8 +179,37 @@ public static partial class RequestLog
         return text.Length == 0 ? "/" : text.ToString();
     }
 
-    private static bool IsIdShaped(string value) =>
-        value.Length is > 0 and <= 64 && value.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '-');
+    /// <summary>What a route parameter holds, for the request log only.</summary>
+    private enum ParameterType { Id, Month, Secret }
+
+    /// <summary>
+    /// The type of each <c>/api</c> route parameter that has no <c>:guid</c> constraint: the budget id (a Guid the access
+    /// filter parses), a month (<c>yyyy-MM</c>), the undo step id (a Guid the undo service parses) and the bank feed's
+    /// consent handle (never written; masked as well). A new unconstrained parameter joins this list
+    /// (<c>RequestLogTests.Every_api_route_parameter_has_a_type_the_request_log_knows</c>).
+    /// </summary>
+    private static readonly IReadOnlyDictionary<string, ParameterType> ParameterTypes = new Dictionary<string, ParameterType>(StringComparer.Ordinal)
+    {
+        ["budgetId"] = ParameterType.Id,
+        ["month"] = ParameterType.Month,
+        ["id"] = ParameterType.Id,
+        ["handle"] = ParameterType.Secret,
+    };
+
+    private static ParameterType? TypeOf(Microsoft.AspNetCore.Routing.Patterns.RoutePatternParameterPart parameter) =>
+        parameter.ParameterPolicies.Any(p => string.Equals(p.Content, "guid", StringComparison.OrdinalIgnoreCase)) ? ParameterType.Id
+        : ParameterTypes.TryGetValue(parameter.Name, out var type) ? type : null;
+
+    /// <summary>True when the request log knows what <paramref name="parameter"/> holds.</summary>
+    public static bool KnowsTypeOf(Microsoft.AspNetCore.Routing.Patterns.RoutePatternParameterPart parameter) => TypeOf(parameter) is not null;
+
+    /// <summary>A Guid in its plain form for an id, <c>yyyy-MM</c> for a month; a secret or a parameter of no known type never.</summary>
+    private static bool ParsesAsItsType(Microsoft.AspNetCore.Routing.Patterns.RoutePatternParameterPart parameter, string value) => TypeOf(parameter) switch
+    {
+        ParameterType.Id => Guid.TryParseExact(value, "D", out _),
+        ParameterType.Month => Budgeting.Engine.YearMonth.TryParse(value, out _),
+        _ => false,
+    };
 
     /// <summary>The path with the segment after each of <see cref="MaskedSegments"/> written as <see cref="MaskText"/>.</summary>
     public static string Masked(string path)

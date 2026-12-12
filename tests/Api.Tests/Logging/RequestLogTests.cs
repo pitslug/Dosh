@@ -49,8 +49,9 @@ public class RequestLogTests
         var body = await ProblemBody.Read(response);
         Assert.True(body.TryGetProperty("code", out var code), body.ToString());
 
-        var line = Assert.Single(app.Logs.Records, r => r.Category == "Budgeting.Api.Requests"
-            && ((string?)r["Path"])?.StartsWith($"/api/budgets/{TestHost.DefaultBudgetId}/undo-steps/", StringComparison.Ordinal) == true);
+        // "not-a-step" is not a step id (a Guid), so it is written as the parameter's name.
+        var line = Line(app, $"/api/budgets/{TestHost.DefaultBudgetId}/undo-steps/{{id}}/undo");
+        Assert.DoesNotContain("not-a-step", app.Logs.Everything, StringComparison.Ordinal);
         Assert.Equal(code.GetString(), (string?)line["Code"]);
         Assert.Equal(body.GetProperty("traceId").GetString(), (string?)line["Trace"]);
     }
@@ -164,18 +165,47 @@ public class RequestLogTests
     }
 
     [Fact]
-    public async Task A_matched_route_is_logged_as_its_pattern_with_its_ids_and_any_other_value_as_its_name()
+    public async Task A_route_value_is_logged_only_when_it_parses_as_its_parameters_type()
     {
         using var app = new LoggedApp();
         var budget = TestHost.DefaultBudgetId;
+        var missing = Guid.NewGuid();
+        var step = Guid.NewGuid();
+        var client = app.Client();
 
-        await app.Client().PostAsJsonAsync($"/api/budgets/{budget}/undo-steps/typed%20words%20here/undo", new { });
+        await client.GetAsync($"/api/budgets/{budget}/budget/any.name-here");
+        await client.GetAsync($"/api/budgets/{budget}/budget/2026-13");
+        await client.GetAsync($"/api/budgets/not.a-budget/budget/2026-11");
+        await client.PostAsJsonAsync($"/api/budgets/{budget}/undo-steps/typed%20words%20here/undo", new { });
+        await client.GetAsync($"/api/budgets/{missing}/budget/2026-11");
+        await client.PostAsJsonAsync($"/api/budgets/{budget}/undo-steps/{step}/undo", new { });
 
-        var line = Assert.Single(app.Logs.Records, r => r.Category == "Budgeting.Api.Requests");
-        var path = (string?)line["Path"];
-        Assert.StartsWith($"/api/budgets/{budget}/undo-steps/{{", path, StringComparison.Ordinal);
-        Assert.EndsWith("}/undo", path, StringComparison.Ordinal);
-        Assert.DoesNotContain("typed", app.Logs.Everything, StringComparison.Ordinal);
+        var paths = app.Logs.Records.Where(r => r.Category == "Budgeting.Api.Requests").Select(r => (string?)r["Path"]).ToList();
+        Assert.Equal(
+            [
+                $"/api/budgets/{budget}/budget/{{month}}", $"/api/budgets/{budget}/budget/{{month}}", "/api/budgets/{budgetId}/budget/2026-11",
+                $"/api/budgets/{budget}/undo-steps/{{id}}/undo", $"/api/budgets/{missing}/budget/2026-11", $"/api/budgets/{budget}/undo-steps/{step}/undo",
+            ],
+            paths);
+        foreach (var typed in new[] { "any.name-here", "2026-13", "not.a-budget", "typed" })
+            Assert.DoesNotContain(typed, app.Logs.Everything, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Every_api_route_parameter_has_a_type_the_request_log_knows()
+    {
+        using var app = new LoggedApp();
+        var sources = app.Services.GetRequiredService<IEnumerable<Microsoft.AspNetCore.Routing.EndpointDataSource>>();
+
+        var parameters = sources.SelectMany(s => s.Endpoints).OfType<Microsoft.AspNetCore.Routing.RouteEndpoint>()
+            .Where(e => e.Order < int.MaxValue && e.RoutePattern.PathSegments.Count > 0
+                && e.RoutePattern.PathSegments[0].Parts is [Microsoft.AspNetCore.Routing.Patterns.RoutePatternLiteralPart { Content: "api" }])
+            .SelectMany(e => e.RoutePattern.Parameters).ToList();
+
+        Assert.NotEmpty(parameters);
+        foreach (var parameter in parameters)
+            Assert.True(Budgeting.Api.Logging.RequestLog.KnowsTypeOf(parameter),
+                $"The route parameter {parameter.Name} has no type the request log knows: give it a :guid constraint or add it to RequestLog.ParameterTypes.");
     }
 
     [Fact]

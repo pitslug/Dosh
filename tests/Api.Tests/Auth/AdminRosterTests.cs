@@ -227,31 +227,40 @@ public class AdminGrantRaceTests
         return exists;
     }
 
-    public static TheoryData<bool, string> Moments => new()
+    public static TheoryData<string, string> Moments => new()
     {
-        // the demotion lands just before the grant reads the roster, or just after it (before the grant's next command)
-        { true, "patch" }, { false, "patch" }, { true, "create" }, { false, "create" },
+        // The demotion lands just before the grant reads the roster (only the re-read of the acting user sees it), just
+        // after it (before the grant's next command), or just before the grant's save, after its last read, so only the
+        // save's condition on the roster can refuse it.
+        { "before-roster-read", "patch" }, { "after-roster-read", "patch" }, { "before-save", "patch" },
+        { "before-roster-read", "create" }, { "after-roster-read", "create" }, { "before-save", "create" },
     };
+
+    /// <summary>The grant's own save: someone made an administrator, or a user added.</summary>
+    private static bool Grants(DbContext db) =>
+        db.ChangeTracker.Entries<User>().Any(e => e.State == EntityState.Added
+            || (e.State == EntityState.Modified && e.Property(u => u.IsAdmin).IsModified && e.Entity.IsAdmin));
 
     [Theory]
     [MemberData(nameof(Moments))]
-    public async Task A_grant_by_an_administrator_demoted_at_the_same_time_is_refused_and_saves_nothing(bool beforeRosterRead, string grant)
+    public async Task A_grant_by_an_administrator_demoted_at_the_same_time_is_refused_and_saves_nothing(string moment, string grant)
     {
         await using var host = new TestHost();
         var a = await AddUserAsync(host, "grant.a", admin: true);
         var b = await AddUserAsync(host, "grant.b", admin: true);
         var t = await AddUserAsync(host, "grant.t", admin: false);
         HttpResponseMessage? demote = null;
-        var hook = new AroundRosterRead(beforeRosterRead,
-            async () => demote = await TestHost.As(host.CreateClient(), b).PatchAsJsonAsync($"/api/users/{a}", new { isAdmin = false }));
-        host.Interceptors.Add(hook);
+        Func<Task> demoteA = async () => demote = await TestHost.As(host.CreateClient(), b).PatchAsJsonAsync($"/api/users/{a}", new { isAdmin = false });
+        var aroundRead = moment == "before-save" ? null : new AroundRosterRead(moment == "before-roster-read", demoteA);
+        var beforeSave = moment == "before-save" ? new SaveHook(Grants, demoteA) : null;
+        host.Interceptors.Add((IInterceptor?)aroundRead ?? beforeSave!);
 
         var acting = TestHost.As(host.CreateClient(), a);
         var response = grant == "patch"
             ? await acting.PatchAsJsonAsync($"/api/users/{t}", new { isAdmin = true, currentPassword = Password })
             : await acting.PostAsJsonAsync("/api/users", new { username = "grant.new", displayName = "New", password = "new-person-password", isAdmin = true, currentPassword = Password });
 
-        Assert.True(hook.Ran);
+        Assert.True(aroundRead?.Ran ?? beforeSave!.Ran);
         Assert.Equal(HttpStatusCode.OK, demote!.StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
         var body = JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
