@@ -80,19 +80,56 @@ public static class Spare
             return SearchedTake(need, month, nominatedWeekday, history, lastDataMonth, upTo);
 
         var largest = upTo;
-        var reach = new List<Money>(); // P(j), from the month after the one viewed
+        var reach = new List<(YearMonth From, Money P)>(); // P(j) from each month on, until the next entry
+        Money ReachInto(YearMonth start)
+        {
+            for (var i = reach.Count - 1; ; i--)
+                if (reach[i].From <= start) return reach[i].P;
+        }
         var lowest = history.AvailableIn(month).ClampToZero();
         for (var j = month.Next; j <= lastDataMonth; j = j.Next)
         {
             if (j > month.Next) lowest = Money.Min(lowest, history.AvailableIn(j.Previous).ClampToZero());
-            reach.Add(lowest);
-            if (LimitIn(need, j, month, nominatedWeekday, history, lowest, start => reach[start - month - 1]) is { } limit && limit < largest)
+            if (reach.Count == 0 || reach[^1].P != lowest) reach.Add((j, lowest));
+            if (LimitIn(need, j, month, nominatedWeekday, history, lowest, ReachInto) is { } limit && limit < largest)
             {
                 largest = limit;
                 if (!largest.IsPositive) break; // nothing can be taken; no later month can allow less
             }
+
+            // The rest of j's stretch of months with no data (the engine's, owner's review 12 December 2026): every month of it
+            // carries in what it holds and allocates nothing, and P stays put (P(j) already counts the Available before j, which
+            // is what the stretch carries in), so only the need's own month rule can tell its months apart: a monthly need's figure is the same in each, and a weekly or fortnightly need's grows with the nominated
+            // weekdays in the month, so the month with the most allows the least (a smaller slack). A need by a date's cycle
+            // moves every month, so each month of a stretch is judged.
+            if (need is BillNeed) continue;
+            var end = history.StretchEnd(j);
+            if (end > lastDataMonth) end = lastDataMonth;
+            if (end <= j) continue;
+            if (need is not MonthlyNeed
+                && LimitIn(need, MostWeekdays(j.Next, end, nominatedWeekday), month, nominatedWeekday, history, lowest, ReachInto) is { } most
+                && most < largest)
+            {
+                largest = most;
+                if (!largest.IsPositive) break;
+            }
+            j = end;
         }
         return largest;
+    }
+
+    /// <summary>The first month from <paramref name="from"/> to <paramref name="to"/> with the most of the weekday (five at most).</summary>
+    private static YearMonth MostWeekdays(YearMonth from, YearMonth to, DayOfWeek weekday)
+    {
+        var best = from;
+        var most = Scheduling.Weekdays.CountInMonth(from, weekday);
+        for (var m = from; most < 5 && m < to;)
+        {
+            m = m.Next;
+            var count = Scheduling.Weekdays.CountInMonth(m, weekday);
+            if (count > most) (best, most) = (m, count);
+        }
+        return best;
     }
 
     /// <summary>

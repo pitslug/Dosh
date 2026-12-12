@@ -229,8 +229,10 @@ public class ImportRerunTests
 
         var report = await app.ImportOk();
 
-        // Each side is left as it is here, listed with why; nothing stops and nothing is written to either.
-        Assert.Equal(2, report.Items("left-edited-here").Count(i => i.Str("text")!.Contains("its other side is now part of another transfer")));
+        // Each side is left as it is here, listed with why; nothing stops and nothing is written to either. Neither row has an
+        // other leg (TransferLegs.PartnerOf), so neither is taken for the other's former leg: each is a transfer here the import
+        // cannot undo.
+        Assert.Equal(2, report.Items("left-edited-here").Count(i => i.Str("text")!.Contains("it is a transfer here that the import cannot undo")));
         Assert.Equal(0, report.Count("transactions", "updated"));
         Assert.Equal(moved, (await RowAsync(app, savingsSide))!.Date);
     }
