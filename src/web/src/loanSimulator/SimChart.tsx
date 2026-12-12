@@ -51,7 +51,8 @@ export function SimChart<P extends { date: IsoDate }>({ label, height, lines, ti
   const sy = (v: number) => m.t + (1 - v / yMax) * ph;
   const step = niceStep(yMax / 5);
   const grid: number[] = [];
-  for (let v = 0; v <= yMax; v += step) grid.push(v);
+  // Whole multiples of the step, never a running sum, so each tick is exactly what its label says.
+  for (let k = 0; k * step <= yMax; k++) grid.push(k * step);
   const firstYear = new Date(x0 * DAY_MS).getUTCFullYear(), lastYear = new Date(x1 * DAY_MS).getUTCFullYear();
   const years = (x1 - x0) / 365.25, every = [1, 2, 5, 10].find((e) => years / e <= Math.max(2, pw / 56)) ?? 10;
   const ticks: { year: number; x: number }[] = [];

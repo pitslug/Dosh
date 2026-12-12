@@ -234,6 +234,9 @@ describe('reports page', () => {
     expect(button.getAttribute('aria-expanded')).toBe('false');
     fireEvent.click(button);
     const box = within(screen.getByRole('group', { name: 'Accounts' })).getByRole('checkbox', { name: 'Offset' });
+    // A press on a name's words, a heading or padding blurs to nothing first (Chromium): the list stays open for the click.
+    fireEvent.focusOut(button, { relatedTarget: null });
+    expect(screen.getByRole('group', { name: 'Accounts' })).toBeTruthy();
     fireEvent.focusOut(box, { relatedTarget: tab('Spending') });
     expect(screen.queryByRole('group', { name: 'Accounts' })).toBeNull();
   });
@@ -245,14 +248,11 @@ describe('reports page', () => {
     expect(sent.at(-1)?.filters.range).toEqual(['all', 'last-month']);
   });
 
-  it('marks the date boxes wrong only for a refusal about the dates', async () => {
-    open(`${PAGE}/net-worth?range=custom&from=2026-03-01&to=2026-04-01&accounts=nope`);
-    expect((await screen.findByRole('alert')).textContent).toBe('There is no account with id nope.');
-    expect(screen.getByLabelText('From').getAttribute('aria-invalid')).toBeNull();
-    cleanup();
+  it('says a refusal about the dates in the alert, and marks no box by its words', async () => {
     open(`${PAGE}/net-worth?range=custom&from=2026-03-02&to=2026-03-01`);
     expect((await screen.findByRole('alert')).textContent).toBe('The start date must be on or before the end date.');
-    expect(screen.getByLabelText('From').getAttribute('aria-invalid')).toBe('true');
+    expect(screen.getByLabelText('From').getAttribute('aria-invalid')).toBeNull();
+    expect(screen.getByLabelText('To').getAttribute('aria-invalid')).toBeNull();
   });
 
   it('heads Spending by what the figures shown are by while the next read is on its way', async () => {

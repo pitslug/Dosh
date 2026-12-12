@@ -82,7 +82,7 @@ function Reports({ budgetId, tab, search }: { budgetId: string; tab: ReportTab; 
             onClick={() => toTab(t)} onKeyDown={onTabKey}>{TAB_LABEL[t]}</button>
         ))}
       </div>
-      <Filters tab={tab} filters={filters} answer={answer} refused={refusal} accounts={accounts ?? []} go={go} />
+      <Filters tab={tab} filters={filters} answer={answer} accounts={accounts ?? []} go={go} />
       {answer?.cut && <p className="note cutnote">{REPORT_TEXT.cut}</p>}
       <div className="rbody" id="report" role="tabpanel" aria-labelledby={`tab-${tab}`} aria-busy={query.isFetching || undefined}>{report}</div>
     </div>
@@ -101,8 +101,8 @@ function Report({ tab, answer, filters, asked, go }: {
 }
 
 /** The filters row: the dates, the accounts picker, Spending's by, and the dates the server answered. */
-function Filters({ tab, filters, answer, refused, accounts, go }: {
-  tab: ReportTab; filters: ReportFilters; answer: ReportAnswers[ReportTab] | undefined; refused: string; accounts: Account[]; go: (f: ReportFilters) => void;
+function Filters({ tab, filters, answer, accounts, go }: {
+  tab: ReportTab; filters: ReportFilters; answer: ReportAnswers[ReportTab] | undefined; accounts: Account[]; go: (f: ReportFilters) => void;
 }) {
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLDivElement>(null);
@@ -122,8 +122,6 @@ function Filters({ tab, filters, answer, refused, accounts, go }: {
   const label = !known ? '' : used.size === 0 ? 'None' : used.size === ordered.length ? 'All accounts'
     : used.size === 1 ? ordered.find((a) => used.has(a.id))?.name ?? '1 account' : `${used.size} of ${ordered.length} accounts`;
   const range = one(filters.range) || DEFAULT_RANGE;
-  // Only a refusal about the dates marks the date boxes (the server's words name them: date, dates, from or to).
-  const datesRefused = refused !== '' && /\b(dates?|from|to)\b/i.test(refused);
   const custom = range === 'custom';
   const pick = (ids: string[]) => go(withAccounts(filters, ids));
 
@@ -136,14 +134,16 @@ function Filters({ tab, filters, answer, refused, accounts, go }: {
       </label>
       {custom && (['from', 'to'] as const).map((which) => (
         <label key={which} className="inl" htmlFor={`f-${which}`}>{which === 'from' ? 'From' : 'To'}
-          <input type="date" id={`f-${which}`} value={one(filters[which]) ?? ''} aria-invalid={datesRefused || undefined}
+          <input type="date" id={`f-${which}`} value={one(filters[which]) ?? ''}
             onChange={(e) => go(withDate(filters, which, e.target.value))} />
         </label>
       ))}
-      {/* The list is a group of boxes, not a menu: Escape anywhere in it (its button included) and leaving it close it. */}
+      {/* The list is a group of boxes, not a menu: Escape anywhere in it (its button included), the focus moving elsewhere and a press outside close it. */}
       <div className="anchor" ref={anchor}
         onKeyDown={(e) => { if (e.key === 'Escape' && open) { e.preventDefault(); setOpen(false); button.current?.focus(); } }}
-        onBlur={(e) => { if (open && !e.currentTarget.contains(e.relatedTarget as Node | null)) setOpen(false); }}>
+        // Closes only when the focus moves to something outside. A press on a name's words, a heading or padding blurs to
+        // nothing first (relatedTarget null), and the list must stay for that click; clicking away is the mousedown handler's.
+        onBlur={(e) => { const to = e.relatedTarget; if (open && to instanceof Node && !e.currentTarget.contains(to)) setOpen(false); }}>
         <button type="button" ref={button} className="pickbtn" aria-expanded={open} aria-controls="acct-menu"
           onClick={() => setOpen((o) => !o)}>Accounts: <b>{label}</b><i aria-hidden="true">▾</i></button>
         {open && (
