@@ -316,9 +316,16 @@ public sealed class BudgetComputation
         }
         catch (ArgumentException e)
         {
-            throw ApiProblem.Conflict($"The budget could not be worked out from the stored data: {e.Message}");
+            throw CouldNotWorkOut(e);
         }
     }
+
+    /// <summary>
+    /// The refusal when the engine refuses a stored row: the budget read's, and the reports' that read every entry (docs/SPEC.md
+    /// 4.28), so a row that breaks one breaks the other with the same words.
+    /// </summary>
+    public static ApiProblem CouldNotWorkOut(ArgumentException e) =>
+        ApiProblem.Conflict($"The budget could not be worked out from the stored data: {e.Message}");
 
     /// <summary>Each category's first non-zero Available from today's month to the last month with data (see <see cref="MoneyAhead"/>).</summary>
     public static MoneyAhead CalculateMoneyAhead(BudgetSnapshot snapshot)
@@ -343,7 +350,7 @@ public sealed class BudgetComputation
         }
         catch (ArgumentException e)
         {
-            throw ApiProblem.Conflict($"The budget could not be worked out from the stored data: {e.Message}");
+            throw CouldNotWorkOut(e);
         }
     }
 

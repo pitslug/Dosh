@@ -383,6 +383,27 @@ public class ImportRerunTests
     }
 
     [Fact]
+    public async Task A_tracking_accounts_latest_valuation_is_the_one_with_the_greatest_id_on_its_latest_date()
+    {
+        using var app = await ImportedAsync();
+        var house = await AccountAsync(app, "acct-house");
+        // Two valuations on one later date, the one with the smaller id stored first: the greatest id is the value
+        // (AccountBalances.Latest, the rule the side panel and the reports use), and it agrees with the source.
+        await app.WithDbAsync(async db =>
+        {
+            db.Add(new Valuation { Id = new Guid("00000000-0000-0000-0000-000000000001"), AccountId = house, Date = new DateOnly(2099, 1, 1), AmountCents = 1_000 });
+            await db.SaveChangesAsync();
+            db.Add(new Valuation { Id = new Guid("ffffffff-0000-0000-0000-000000000001"), AccountId = house, Date = new DateOnly(2099, 1, 1), AmountCents = 60_000_000 });
+            await db.SaveChangesAsync();
+        });
+
+        var report = await app.PreviewOk();
+
+        Assert.Empty(report.Items("tracking-valuation-differs"));
+        Assert.Equal(60_000_000, (await app.Api.Account(house)).Cents("balanceCents"));
+    }
+
+    [Fact]
     public async Task A_row_edited_here_is_left_and_listed_with_what_differs_and_the_balance_difference_is_explained()
     {
         using var app = await ImportedAsync();

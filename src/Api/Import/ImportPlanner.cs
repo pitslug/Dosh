@@ -482,7 +482,7 @@ public static class ImportPlanner
                         Item("account-kind-differs", $"{here.Name} is a different kind of account in YNAB now. It was left as it is here.", y.Id);
                     // Information only: valuations are made only when an account is created, so a drift is said, never written.
                     if (here.Group == AccountGroup.Tracking
-                        && s.Valuations.Where(v => v.AccountId == here.Id).MaxBy(v => v.Date) is { } latest
+                        && AccountBalances.Latest(s.Valuations.Where(v => v.AccountId == here.Id)) is { } latest
                         && latest.AmountCents != acct.BalanceCents)
                         Item("tracking-valuation-differs",
                             $"{here.Name} is worth {CentsText.Format(acct.BalanceCents)} in YNAB but its latest valuation here is "

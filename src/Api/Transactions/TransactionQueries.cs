@@ -255,8 +255,8 @@ public sealed class TransactionQueries(AppDbContext db)
         return query;
     }
 
-    /// <summary>A date filter of either read: <c>yyyy-MM-dd</c> within <see cref="DateBounds"/>, otherwise 400 <c>bad_query</c>.</summary>
-    private static DateOnly? ParseDate(string? text, string name)
+    /// <summary>A date filter of either transaction read and of the reports (docs/SPEC.md 4.28): <c>yyyy-MM-dd</c> within <see cref="DateBounds"/>, otherwise 400 <c>bad_query</c>.</summary>
+    internal static DateOnly? ParseDate(string? text, string name)
     {
         if (string.IsNullOrWhiteSpace(text)) return null;
         if (!DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
