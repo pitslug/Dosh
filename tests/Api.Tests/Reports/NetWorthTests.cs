@@ -41,6 +41,8 @@ public class NetWorthTests
             r.Pair(everyday, mortgage, "2026-05-28", 200_000, fromLeg: t => t.CategoryId = payment);
             r.Add(visa, "2026-06-01", -500, t => t.CategoryId = food);
             r.Add(visa, "2026-06-17", -100, t => t.CategoryId = food);
+            // A card payment between two chosen accounts: each balance changes that day, their total does not.
+            r.Pair(everyday, visa, "2026-06-05", 5_000);
             // Two valuations on one date: the one with the greatest id is the value.
             r.Valuation(house, "2026-05-20", 52_000_000, HighId);
             r.Valuation(house, "2026-05-20", 51_000_000, LowId);
@@ -67,8 +69,8 @@ public class NetWorthTests
         Assert.Equal((50_995_000L, 40_018_500L, 10_976_500L), (opening.Cents("assetsCents"), opening.Cents("debtsCents"), opening.Cents("netCents")));
         var months = worth.GetProperty("months").EnumerateArray().ToList();
         Assert.Equal(["2026-04", "2026-05", "2026-06"], months.Select(m => m.Str("month")).ToArray());
-        Assert.Equal([50_994_000L, 52_796_000L, 52_796_000L], months.Select(m => m.Cents("assetsCents")).ToArray());
-        Assert.Equal([40_018_500L, 39_818_500L, 39_819_100L], months.Select(m => m.Cents("debtsCents")).ToArray());
+        Assert.Equal([50_994_000L, 52_796_000L, 52_791_000L], months.Select(m => m.Cents("assetsCents")).ToArray());
+        Assert.Equal([40_018_500L, 39_818_500L, 39_814_100L], months.Select(m => m.Cents("debtsCents")).ToArray());
         Assert.Equal([10_975_500L, 12_977_500L, 12_976_900L], months.Select(m => m.Cents("netCents")).ToArray());
         Assert.Equal(2_000_400, worth.Cents("changeCents"));
 
@@ -90,10 +92,10 @@ public class NetWorthTests
             Assert.Equal(open, row.Cents("openingCents"));
             Assert.Equal(figures, row.CentsArray("months"));
         }
-        Expect(w.Everyday, "Everyday", "cash", "assets", 1_000_000, [999_000, 801_000, 801_000]);
+        Expect(w.Everyday, "Everyday", "cash", "assets", 1_000_000, [999_000, 801_000, 796_000]);
         // An overdrawn bank account lowers the assets; a card in credit lowers the debts.
         Expect(w.Offset, "Offset", "cash", "assets", -5_000, [-5_000, -5_000, -5_000]);
-        Expect(w.Visa, "Visa", "credit", "debts", 20_000, [20_000, 20_000, 20_600]);
+        Expect(w.Visa, "Visa", "credit", "debts", 20_000, [20_000, 20_000, 15_600]);
         Expect(w.Store, "Store card", "credit", "debts", -1_500, [-1_500, -1_500, -1_500]);
         Expect(w.Mortgage, "Mortgage", "loan", "debts", 40_000_000, [40_000_000, 39_800_000, 39_800_000]);
         Expect(w.House, "House", "tracking", "assets", 50_000_000, [50_000_000, 52_000_000, 52_000_000]);
@@ -123,13 +125,13 @@ public class NetWorthTests
         using var app = new FixedDateApp("2026-06-17");
         var w = await ArrangeAsync(app);
         var everyday = await app.Api.Account(w.Everyday);
-        Assert.Equal(801_000 - 7_000, everyday.Cents("balanceCents"));
+        Assert.Equal(796_000 - 7_000, everyday.Cents("balanceCents"));
         var house = await app.Api.Account(w.House);
         Assert.Equal(60_000_000, house.Cents("balanceCents"));
 
         var worth = await app.Api.Get("/api/reports/net-worth?range=this-month");
         var rows = worth.GetProperty("accounts").EnumerateArray().ToList();
-        Assert.Equal(801_000, rows.Single(a => a.GetProperty("accountId").GetGuid() == w.Everyday).CentsArray("months")[^1]);
+        Assert.Equal(796_000, rows.Single(a => a.GetProperty("accountId").GetGuid() == w.Everyday).CentsArray("months")[^1]);
         Assert.Equal(52_000_000, rows.Single(a => a.GetProperty("accountId").GetGuid() == w.House).CentsArray("months")[^1]);
     }
 
@@ -183,11 +185,13 @@ public class NetWorthTests
         JsonElement Row(Guid id) => accounts.Single(a => a.GetProperty("accountId").GetGuid() == id);
 
         Assert.Equal(("Everyday", "cash"), (Row(w.Everyday).Str("name"), Row(w.Everyday).Str("group")));
-        Assert.Equal([("2026-04-09", 1_000_000L), ("2026-04-20", 999_000L), ("2026-05-10", 1_001_000L), ("2026-05-28", 801_000L), ("2026-06-17", 801_000L)],
+        Assert.Equal([("2026-04-09", 1_000_000L), ("2026-04-20", 999_000L), ("2026-05-10", 1_001_000L), ("2026-05-28", 801_000L), ("2026-06-05", 796_000L), ("2026-06-17", 796_000L)],
             Points(Row(w.Everyday)));
         Assert.Equal([("2026-04-09", -5_000L), ("2026-06-17", -5_000L)], Points(Row(w.Offset)));
         // A change on the last day is one point, not two.
-        Assert.Equal([("2026-04-09", -20_000L), ("2026-06-01", -20_500L), ("2026-06-17", -20_600L)], Points(Row(w.Visa)));
+        Assert.Equal([("2026-04-09", -20_000L), ("2026-06-01", -20_500L), ("2026-06-05", -15_500L), ("2026-06-17", -15_600L)], Points(Row(w.Visa)));
+        // The card payment on 5 June moves both accounts and not their total: no combined point that day.
+        Assert.DoesNotContain(Points(balances.GetProperty("combined")), p => p.Item1 == "2026-06-05");
         Assert.Equal([("2026-04-09", 976_500L), ("2026-04-20", 975_500L), ("2026-05-10", 977_500L), ("2026-05-28", 777_500L), ("2026-06-01", 777_000L), ("2026-06-17", 776_900L)],
             Points(balances.GetProperty("combined")));
 

@@ -21,6 +21,16 @@ public class ReportReadCostTests
         public int Count { get; set; }
         public List<string> Commands { get; } = [];
 
+        public override InterceptionResult<DbDataReader> ReaderExecuting(DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result)
+        {
+            if (Counting)
+            {
+                Count++;
+                Commands.Add(command.CommandText);
+            }
+            return result;
+        }
+
         public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData,
             InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
         {
@@ -33,19 +43,42 @@ public class ReportReadCostTests
         }
     }
 
-    /// <summary>A budget of cash, a card, a loan and a tracking account with <paramref name="rows"/> rows spread over them.</summary>
-    internal static async Task ArrangeAsync(FixedDateApp app, int rows)
+    /// <summary>
+    /// A budget of <paramref name="rows"/> rows. The larger arrangement (<paramref name="wide"/>) also has more of everything a
+    /// report might read once per item: accounts of every group (two tracking accounts with valuations), groups, categories and
+    /// line items, payees, and an earlier opening date, so more months under <c>all</c>. Equal reads for the two sizes then prove
+    /// nothing is read per row, account, category, group, payee or month.
+    /// </summary>
+    internal static async Task ArrangeAsync(FixedDateApp app, int rows, bool wide)
     {
         var api = app.Api;
-        var cash = await api.CreateAccount("Everyday", openingCents: 1_000_000, asAt: "2020-01-01");
-        var card = await api.CreateAccount("Visa", group: "credit", openingCents: 0, asAt: "2020-01-01");
-        var loan = await api.CreateAccount("Mortgage", group: "loan", openingCents: -40_000_000, asAt: "2020-01-01",
-            loan: new { rateBasisPoints = 600, repaymentCents = 200_000, frequency = "monthly", nextDue = "2027-01-28" });
-        var shares = await api.CreateAccount("Shares", group: "tracking", trackingKind: "investment", openingCents: 0, asAt: "2020-01-01");
-        var payment = (await api.Account(loan)).GetProperty("paymentCategoryId").GetGuid();
-        var group = await api.CreateGroup("Spend");
-        var parent = await api.CreateCategory(group, "Car");
-        var categories = new List<Guid> { await api.CreateCategory(group, "Food"), await api.CreateCategory(group, "Fuel", parent), await api.CreateCategory(group, "Rego", parent) };
+        var breadth = wide ? 3 : 1;
+        var asAt = wide ? "2018-01-01" : "2026-09-01";
+        var cash = new List<Guid>();
+        var cards = new List<Guid>();
+        var loans = new List<Guid>();
+        var tracking = new List<Guid>();
+        var payments = new List<Guid>();
+        for (var a = 0; a < breadth; a++)
+        {
+            cash.Add(await api.CreateAccount($"Everyday {a}", openingCents: 1_000_000, asAt: asAt));
+            cards.Add(await api.CreateAccount($"Visa {a}", group: "credit", openingCents: 0, asAt: asAt));
+            var loan = await api.CreateAccount($"Mortgage {a}", group: "loan", openingCents: -40_000_000, asAt: asAt,
+                loan: new { rateBasisPoints = 600, repaymentCents = 200_000, frequency = "monthly", nextDue = "2027-01-28" });
+            loans.Add(loan);
+            payments.Add((await api.Account(loan)).GetProperty("paymentCategoryId").GetGuid());
+        }
+        for (var a = 0; a < (wide ? 2 : 1); a++)
+            tracking.Add(await api.CreateAccount($"Shares {a}", group: "tracking", trackingKind: "investment", openingCents: 0, asAt: asAt));
+        var categories = new List<Guid>();
+        for (var g = 0; g < breadth; g++)
+        {
+            var group = await api.CreateGroup($"Spend {g}");
+            var parent = await api.CreateCategory(group, $"Car {g}");
+            categories.Add(await api.CreateCategory(group, $"Food {g}"));
+            categories.Add(await api.CreateCategory(group, $"Fuel {g}", parent));
+            categories.Add(await api.CreateCategory(group, $"Rego {g}", parent));
+        }
 
         await app.WithDbAsync(async db =>
         {
@@ -55,15 +88,17 @@ public class ReportReadCostTests
             var newest = new DateOnly(2026, 12, 4);
             for (var i = 0; i < rows; i++)
             {
-                var date = newest.AddDays(-(i % 3_000)).ToString("yyyy-MM-dd");
+                var date = newest.AddDays(-(i % (wide ? 3_000 : 60))).ToString("yyyy-MM-dd");
                 var payee = payees[i % payees.Count].Id;
+                var category = categories[i % categories.Count];
+                var n = i / 5;
                 switch (i % 5)
                 {
-                    case 0: r.Add(cash, date, -100 - i, t => { t.CategoryId = categories[i % 3]; t.PayeeId = payee; }); break;
-                    case 1: r.Add(card, date, -200 - i, t => { t.CategoryId = categories[i % 3]; t.PayeeId = payee; }); break;
-                    case 2: r.Add(cash, date, 5_000 + i, t => { t.IsIncome = true; t.PayeeId = payee; }); break;
-                    case 3: r.Pair(cash, loan, date, 1_000, fromLeg: t => t.CategoryId = payment); break;
-                    default: r.Valuation(shares, date, 10_000 + i); break;
+                    case 0: r.Add(cash[n % cash.Count], date, -100 - i, t => { t.CategoryId = category; t.PayeeId = payee; }); break;
+                    case 1: r.Add(cards[n % cards.Count], date, -200 - i, t => { t.CategoryId = category; t.PayeeId = payee; }); break;
+                    case 2: r.Add(cash[n % cash.Count], date, 5_000 + i, t => { t.IsIncome = true; t.PayeeId = payee; }); break;
+                    case 3: r.Pair(cash[n % cash.Count], loans[n % loans.Count], date, 1_000, fromLeg: t => t.CategoryId = payments[n % loans.Count]); break;
+                    default: r.Valuation(tracking[n % tracking.Count], date, 10_000 + i); break;
                 }
             }
             await db.SaveChangesAsync();
@@ -85,7 +120,7 @@ public class ReportReadCostTests
         {
             var counter = new CommandCounter();
             using var app = new FixedDateApp("2026-12-10", counter);
-            await ArrangeAsync(app, rows);
+            await ArrangeAsync(app, rows, wide: rows > 10);
             await app.Api.Get($"/api/reports/{path}");
             counter.Commands.Clear();
             counter.Count = 0;
@@ -114,7 +149,7 @@ public class ReportMeasurement(ITestOutputHelper output)
     public async Task Each_report_over_fifty_thousand_transactions()
     {
         using var app = new FixedDateApp("2026-12-10");
-        await ReportReadCostTests.ArrangeAsync(app, 50_000);
+        await ReportReadCostTests.ArrangeAsync(app, 50_000, wide: true);
         foreach (var path in new[] { "profit-loss?range=all", "spending?range=all&by=payee", "net-worth?range=all", "balances?range=all" })
         {
             await app.Api.Get($"/api/reports/{path}");

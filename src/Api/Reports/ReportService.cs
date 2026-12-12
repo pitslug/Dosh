@@ -45,8 +45,12 @@ public sealed class ReportService(AppDbContext db, TimeProvider clock)
         var spendingByCategory = ledger.Lines.Where(l => l.Kind == ReportLineKind.Spending)
             .GroupBy(l => l.CategoryId!.Value)
             .ToDictionary(g => g.Key, g => months.Sum(g));
-        SpendingRow Leaf(Category c) =>
-            months.Totals(spendingByCategory[c.Id], t => new SpendingRow(c.Id.ToString("D"), c.Name, t.Months, t.TotalCents, t.AverageCents, null));
+        var shown = new HashSet<Guid>();
+        SpendingRow Leaf(Category c)
+        {
+            shown.Add(c.Id);
+            return months.Totals(spendingByCategory[c.Id], t => new SpendingRow(c.Id.ToString("D"), c.Name, t.Months, t.TotalCents, t.AverageCents, null));
+        }
 
         var groups = new List<SpendingGroup>();
         foreach (var group in ledger.Groups)
@@ -72,6 +76,16 @@ public sealed class ReportService(AppDbContext db, TimeProvider clock)
             ? months.Totals(bucket, t => new UncategorisedRow(ReportLine.UncategorisedKey, t.Months, t.TotalCents, t.AverageCents))
             : null;
         var spendingMonths = months.Add(groups.Select(g => g.Months).Concat(uncategorised is null ? [] : [uncategorised.Months]));
+
+        // Every spending line must be reached by the walk: a category the shape cannot show (a line item under a line item, which
+        // only hand-made data holds) fails the report as a refused stored row fails the budget read, never drops its money.
+        var missed = spendingByCategory.Keys.Where(id => id != E.BudgetCalculator.UncategorisedId && !shown.Contains(id))
+            .OrderBy(id => id.ToString("D"), StringComparer.Ordinal).ToList();
+        var everyLine = months.Sum(ledger.Lines.Where(l => l.Kind == ReportLineKind.Spending));
+        if (missed.Count > 0 || !everyLine.SequenceEqual(spendingMonths))
+            throw BudgetComputation.CouldNotWorkOut(new ArgumentException(missed.Count > 0
+                ? $"Category {missed[0]} holds spending but is not a top-level category or a line item of one, so Profit and loss cannot show it."
+                : "Profit and loss does not add up to its spending lines."));
         var spending = months.Totals(spendingMonths, t => new SpendingSection(groups, uncategorised, t.Months, t.TotalCents, t.AverageCents));
 
         var net = months.Totals(months.Subtract(income.Months, spending.Months), t => t);
@@ -81,6 +95,7 @@ public sealed class ReportService(AppDbContext db, TimeProvider clock)
     public async Task<SpendingReport> SpendingAsync(IQueryCollection query)
     {
         var byPayee = ReportQuery.ByPayee(query);
+        var focusKey = ReportQuery.Text(query, "focus");
         var dates = await ReportQuery.DatesAsync(query, clock.Today(), db);
         var accounts = await AccountsAsync();
         var chosen = ReportQuery.Accounts(query, accounts, _ => true);
@@ -101,7 +116,7 @@ public sealed class ReportService(AppDbContext db, TimeProvider clock)
         var rest = above.Skip(Largest).ToList();
 
         SpendingFocus? focus = null;
-        if (query.TryGetValue("focus", out var focusValues) && focusValues.Count == 1 && items.FirstOrDefault(i => i.Key == focusValues[0]) is { Key: not null } chosenItem)
+        if (focusKey is not null && items.FirstOrDefault(i => i.Key == focusKey) is { Key: not null } chosenItem)
         {
             var cells = months.Sum(chosenItem.Lines);
             focus = new SpendingFocus(chosenItem.Key, chosenItem.Name,

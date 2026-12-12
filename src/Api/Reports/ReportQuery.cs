@@ -139,6 +139,7 @@ public static class ReportQuery
         return accounts.Where(a => chosen.Contains(a.Id)).ToList();
     }
 
-    private static string? Text(IQueryCollection query, string name) =>
+    /// <summary>A filter's text, null when left out; a filter given more than once is refused.</summary>
+    public static string? Text(IQueryCollection query, string name) =>
         query.TryGetValue(name, out var values) ? values.Count == 1 ? values[0] : throw Bad($"{name} must be given once.") : null;
 }

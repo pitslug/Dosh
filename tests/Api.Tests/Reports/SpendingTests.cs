@@ -123,4 +123,33 @@ public class SpendingTests
         var thisMonth = (await app.Api.Get($"/api/reports/spending?range=this-month&focus={w.Rent}")).GetProperty("focus");
         Assert.Equal(JsonValueKind.Null, thisMonth.ValueKind);
     }
+
+    [Fact]
+    public async Task A_split_lines_payee_is_its_parents()
+    {
+        using var app = new FixedDateApp("2026-06-17");
+        var cash = await app.Api.CreateAccount("Everyday", openingCents: 100_000, asAt: "2026-01-01");
+        var food = await app.Api.NewCategory("Groceries");
+        var fuel = await app.Api.NewCategory("Fuel");
+        await app.StoreAsync(r =>
+        {
+            var servo = r.Payee("Servo");
+            // The payee is on the parent only; the lines carry none.
+            var split = r.Add(cash, "2026-06-04", -9_000, t => t.PayeeId = servo.Id);
+            r.Add(cash, "2026-06-04", -6_000, t => { t.SplitParentId = split.Id; t.CategoryId = fuel; });
+            r.Add(cash, "2026-06-04", -3_000, t => { t.SplitParentId = split.Id; t.CategoryId = food; });
+        });
+        var answer = await app.Api.Get("/api/reports/spending?range=this-month&by=payee");
+        var item = Assert.Single(answer.GetProperty("items").EnumerateArray());
+        Assert.Equal(("Servo", 9_000L), (item.Str("name"), item.Cents("totalCents")));
+    }
+
+    [Fact]
+    public async Task A_focus_given_twice_is_refused()
+    {
+        using var app = new FixedDateApp("2026-06-17");
+        var response = await app.Api.GetResponse("/api/reports/spending?focus=no-payee&focus=uncategorised");
+        Assert.Equal("focus must be given once.", await TestApi.Problem(response, System.Net.HttpStatusCode.BadRequest));
+        Assert.Equal("bad_query", JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement.Str("code"));
+    }
 }

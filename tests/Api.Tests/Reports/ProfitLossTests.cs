@@ -213,6 +213,34 @@ public class ProfitLossTests
     }
 
     [Fact]
+    public async Task Spending_the_group_shape_cannot_show_fails_profit_and_loss_rather_than_being_dropped()
+    {
+        using var app = new FixedDateApp("2026-06-17");
+        var cash = await app.Api.CreateAccount("Everyday", openingCents: 100_000, asAt: "2026-01-01");
+        var group = await app.Api.CreateGroup("Deep");
+        var grandchild = new Guid("00000000-0000-0000-0000-00000000dee9");
+        // A line item under a line item: only hand-made data holds one.
+        await app.WithDbAsync(async db =>
+        {
+            var top = new Category { GroupId = group, Name = "Top", SortOrder = 1 };
+            var middle = new Category { GroupId = group, Name = "Middle", SortOrder = 1, ParentId = top.Id };
+            db.AddRange(top, middle, new Category { Id = grandchild, GroupId = group, Name = "Grandchild", SortOrder = 1, ParentId = middle.Id });
+            await db.SaveChangesAsync();
+        });
+        await app.StoreAsync(r => r.Add(cash, "2026-06-03", -2_300, t => t.CategoryId = grandchild));
+
+        var response = await app.Api.GetResponse("/api/reports/profit-loss?range=this-month");
+        Assert.Equal(
+            $"The budget could not be worked out from the stored data: Category {grandchild} holds spending but is not a top-level category or a line item of one, so Profit and loss cannot show it.",
+            await TestApi.Problem(response, System.Net.HttpStatusCode.Conflict));
+
+        // Spending lists leaves by name and still shows it.
+        var spending = await app.Api.Get("/api/reports/spending?range=this-month");
+        var item = Assert.Single(spending.GetProperty("items").EnumerateArray());
+        Assert.Equal(("Middle: Grandchild", 2_300L), (item.Str("name"), item.Cents("totalCents")));
+    }
+
+    [Fact]
     public async Task A_closed_account_counts_like_any_other()
     {
         using var app = new FixedDateApp("2026-06-17");
