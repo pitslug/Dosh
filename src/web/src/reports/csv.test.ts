@@ -26,7 +26,7 @@ describe('profitLossCsv', () => {
   const report: ProfitLossReport = {
     from: '2026-11-15', to: '2026-12-10', accountIds: ['a'], cut: false,
     months: [{ month: '2026-11', whole: false }, { month: '2026-12', whole: false }],
-    income: { rows: [{ key: 'p1', name: '=Pay', months: [100, 200], totalCents: 300, averageCents: null }], months: [100, 200], totalCents: 300, averageCents: null },
+    income: { rows: [{ key: 'p1', name: '=Pay', months: [100, 200], totalCents: 999, averageCents: 7 }], months: [100, 200], totalCents: 301, averageCents: null },
     spending: {
       groups: [{ groupId: 'g', name: 'Bills', months: [50, 60], totalCents: 110, averageCents: null, categories: [
         { key: 'u', name: 'Utilities', months: [50, 60], totalCents: 110, averageCents: null, items: [
@@ -36,21 +36,21 @@ describe('profitLossCsv', () => {
       uncategorised: { key: 'uncategorised', months: [1, -2], totalCents: -1, averageCents: null },
       months: [51, 58], totalCents: 109, averageCents: null,
     },
-    net: { months: [49, 142], totalCents: 191, averageCents: null },
+    net: { months: [49, 142], totalCents: -5, averageCents: 12345 },
   };
 
-  it('writes every row of the table, expanded, with the server’s figures and nothing added up', () => {
+  it('writes every row of the table, expanded, with the server’s figures, never its own sums', () => {
     const lines = profitLossCsv(report).split('\r\n');
     expect(lines[0]).toBe('"Section","Payee or group","Category","Line item","From 15 Nov 2026","To 10 Dec 2026","Total","Average (whole months)"');
     expect(lines.slice(1)).toEqual([
-      `"Income","'=Pay","","","1.00","2.00","3.00",""`,
-      '"Total income","","","","1.00","2.00","3.00",""',
+      `"Income","'=Pay","","","1.00","2.00","9.99","0.07"`,
+      '"Total income","","","","1.00","2.00","3.01",""',
       '"Spending","Bills","","","0.50","0.60","1.10",""',
       '"Spending","Bills","Utilities","","0.50","0.60","1.10",""',
       '"Spending","Bills","Utilities","Power","0.50","0.60","1.10",""',
       '"Spending","Uncategorised","","","0.01","-0.02","-0.01",""',
       '"Total spending","","","","0.51","0.58","1.09",""',
-      '"Net","","","","0.49","1.42","1.91",""',
+      '"Net","","","","0.49","1.42","-0.05","123.45"',
       '',
     ]);
   });

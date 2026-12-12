@@ -10,19 +10,18 @@ const MAX_LINES = 8;
 
 /**
  * Balance over time (docs/SPEC.md 4.28): a stepped line per account, or the accounts' total (the server's `combined`) with the
- * Total switch or past 8 accounts. No table: the figures are in the register. `openIds` are the budget's open accounts in the
- * side panel's order, which give each account its colour whatever else is chosen.
+ * Total switch or past 8 accounts. No table: the figures are in the register. Each drawn line takes the colour of its place
+ * among the lines drawn (at most 8, so no two share one), and keeps it on hover and in the legend.
  */
-export function Balances({ r, openIds, span }: { r: BalancesReport; openIds: readonly string[]; span: string }) {
+export function Balances({ r, span }: { r: BalancesReport; span: string }) {
   const [total, setTotal] = useState(false);
   if (r.combined.points.every((p) => p.cents === 0) && r.accounts.every((a) => a.points.every((p) => p.cents === 0))) {
     return <Nothing>{REPORT_TEXT.nothing}</Nothing>;
   }
   const many = r.accounts.length > MAX_LINES, combinedOnly = many || total;
-  const colourOf = (id: string) => { const i = openIds.indexOf(id); return i >= 0 && i < ACCOUNT_COLOURS.length ? ACCOUNT_COLOURS[i] ?? 'var(--muted)' : 'var(--muted)'; };
   const series: Series[] = combinedOnly
     ? [{ name: many ? `Total of ${r.accounts.length} accounts` : 'Total', color: C.net, points: r.combined.points }]
-    : r.accounts.map((a) => ({ name: a.name, color: colourOf(a.accountId), points: a.points }));
+    : r.accounts.map((a, i) => ({ name: a.name, color: ACCOUNT_COLOURS[i % ACCOUNT_COLOURS.length] ?? C.net, points: a.points }));
 
   return (
     <section className="pane card">

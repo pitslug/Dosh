@@ -69,7 +69,7 @@ export function SimChart<P extends { date: IsoDate }>({ label, height, lines, ti
         {grid.map((v) => (
           <g key={v}>
             <line x1={m.l} x2={W - m.r} y1={sy(v)} y2={sy(v)} stroke="var(--line)" strokeWidth={1} />
-            <text x={m.l - 8} y={sy(v) + 4} textAnchor="end">{axisMoney(v)}</text>
+            <text x={m.l - 8} y={sy(v) + 4} textAnchor="end">{axisMoney(v, step)}</text>
           </g>
         ))}
         {ticks.map((t) => (

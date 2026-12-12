@@ -13,6 +13,11 @@ describe('report filters in the address', () => {
     expect(filtersOf('balances', '?by=payee&focus=k')).toEqual({});
   });
 
+  it('keeps a filter given twice as both values, and writes both back, so the server judges what was asked', () => {
+    expect(filtersOf('net-worth', '?range=all&range=last-month')).toEqual({ range: ['all', 'last-month'] });
+    expect(searchOf({ range: ['all', 'last-month'] })).toBe('?range=all&range=last-month');
+  });
+
   it('writes the filters back in one order, commas as they are', () => {
     expect(searchOf({ focus: 'f', accounts: 'a,b', range: 'custom', to: '2026-02-01', from: '2026-01-01', by: 'payee' }))
       .toBe('?range=custom&from=2026-01-01&to=2026-02-01&accounts=a,b&by=payee&focus=f');

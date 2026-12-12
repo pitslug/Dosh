@@ -1240,10 +1240,12 @@ export interface LoanScenario { id: Id; name: string; accountId: Id | null; revi
 /** The tabs of the reports page, which are also the report endpoints' names. */
 export type ReportTab = 'profit-loss' | 'net-worth' | 'spending' | 'balances';
 /**
- * A report's filters as the address holds them, under the API's own names. A filter left out is undefined (the server's
- * default); `accounts: ''` reads no account.
+ * A report's filters as the address holds them, under the API's own names, sent exactly as given. A filter left out is
+ * undefined (the server's default); `accounts: ''` reads no account; a filter the address gives more than once is a list,
+ * which the server refuses.
  */
-export interface ReportFilters { range?: string; from?: string; to?: string; accounts?: string; by?: string; focus?: string }
+export type ReportFilterValue = string | string[];
+export interface ReportFilters { range?: ReportFilterValue; from?: ReportFilterValue; to?: ReportFilterValue; accounts?: ReportFilterValue; by?: ReportFilterValue; focus?: ReportFilterValue }
 /** What every report answers first: the dates the server worked out, the accounts it read, and whether `all` was cut. */
 export interface ReportBase { from: IsoDate; to: IsoDate; accountIds: Id[]; cut: boolean }
 /** A month column, `yyyy-MM`; whole when the range covers it from its first day to its last. */

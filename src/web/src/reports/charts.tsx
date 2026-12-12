@@ -3,26 +3,13 @@
 import { useState, type ReactNode } from 'react';
 import type { BalancePoint, IsoDate } from '../api/types';
 import { useWidth } from '../loanSimulator/useWidth';
-import { C, DAY_MS, dayOf, nearestDate, valueOn } from './chartData';
+import { C, DAY_MS, dayOf, nearestDate, valueOn, yScale } from './chartData';
 import { longDate, monthShortYear } from '../dates';
 import { formatMoney } from '../money';
 import { axisMoney, wholeMoney } from './words';
 
 export type TipRow = { key: string; value: string; color?: string; line?: boolean };
 
-function niceStep(x: number) { const p = 10 ** Math.floor(Math.log10(x)), f = x / p; return (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * p; }
-function yScale(vals: number[], top: number, bottom: number) {
-  let lo = Math.min(0, ...vals), hi = Math.max(0, ...vals);
-  if (hi === lo) hi = lo + 10000;
-  const step = niceStep((hi - lo) / 5);
-  lo = Math.floor(lo / step) * step; hi = Math.ceil(hi / step) * step;
-  const sy = (v: number) => top + ((hi - v) / (hi - lo)) * (bottom - top);
-  const ticks: number[] = [];
-  for (let v = lo; v <= hi + step / 2; v += step) ticks.push(v);
-  return { sy, ticks };
-}
-/** An axis figure with a real minus sign: "−$12k". */
-const axis = (c: number) => (c < 0 ? '−' : '') + axisMoney(Math.abs(c));
 
 function Grid({ Y, x0, x1 }: { Y: ReturnType<typeof yScale>; x0: number; x1: number }) {
   return (
@@ -30,7 +17,7 @@ function Grid({ Y, x0, x1 }: { Y: ReturnType<typeof yScale>; x0: number; x1: num
       {Y.ticks.map((v) => (
         <g key={v}>
           <line x1={x0} x2={x1} y1={Y.sy(v)} y2={Y.sy(v)} stroke="var(--line)" strokeWidth={1} />
-          <text x={x0 - 8} y={Y.sy(v) + 4} textAnchor="end">{axis(v)}</text>
+          <text x={x0 - 8} y={Y.sy(v) + 4} textAnchor="end">{axisMoney(v, Y.step)}</text>
         </g>
       ))}
       <line x1={x0} x2={x1} y1={Y.sy(0)} y2={Y.sy(0)} stroke="var(--muted)" strokeOpacity={0.6} />
@@ -55,7 +42,7 @@ function hoverAt(e: React.MouseEvent, box: HTMLElement | null): Hover | null {
 }
 function Tip({ at, title, rows }: { at: Hover; title: ReactNode; rows: TipRow[] }) {
   return (
-    <div className="rtip on" role="status" style={at.flip ? { right: `calc(100% - ${at.left - 14}px)`, top: at.top } : { left: at.left + 14, top: at.top }}>
+    <div className="rtip on" aria-live="off" style={at.flip ? { right: `calc(100% - ${at.left - 14}px)`, top: at.top } : { left: at.left + 14, top: at.top }}>
       <div className="t">{title}</div>
       {rows.map((r) => (
         <div key={r.key}>

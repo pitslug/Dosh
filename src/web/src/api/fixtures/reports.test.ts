@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { createFixtureApi } from '.';
 import { ApiError } from '../api';
-import { BAD_QUERY, dateWords, noAccountWords, REPORT_WORDS } from './reports';
-import { householdSeed, SEED_ACCOUNTS } from './seed';
+import { BAD_QUERY, dateWords, givenOnce, noAccountWords, REPORT_WORDS } from './reports';
+import { FIXTURE_TODAY, householdSeed, SEED_ACCOUNTS } from './seed';
 
 /** The server's report files, read from disk (Node's types are not in the client's build). */
 async function serverSource(): Promise<string> {
@@ -21,6 +21,8 @@ describe('fixture reports', () => {
     for (const words of Object.values(REPORT_WORDS)) expect(source, words).toContain(`"${words}"`);
     expect(source).toContain('$"{name} must be a date written yyyy-MM-dd."');
     expect(source).toContain('$"There is no account with id {id}."');
+    expect(source).toContain('$"{name} must be given once."');
+    expect(source).toContain('"accounts must be given once."');
     expect(source).toContain(`BadQueryCode = "${BAD_QUERY}"`);
   });
 
@@ -29,7 +31,7 @@ describe('fixture reports', () => {
     const ids = SEED_ACCOUNTS.map((a) => a.id);
     const pl = await b.getReport('profit-loss', {});
     expect(pl.from).toBe('2026-01-01');
-    expect(pl.to).toBe('2026-12-10');
+    expect(pl.to).toBe(FIXTURE_TODAY);
     expect(pl.accountIds).toEqual(ids);
     const categoryIds = householdSeed().groups.flatMap((g) => g.categories.flatMap((c) => [c.id, ...(c.items ?? []).map((i) => i.id)]));
     const keys = pl.spending.groups.flatMap((g) => g.categories.flatMap((c) => [c.key, ...(c.items ?? []).map((i) => i.key)]));
@@ -38,6 +40,8 @@ describe('fixture reports', () => {
     expect(householdSeed().groups.map((g) => g.id)).toEqual(expect.arrayContaining(pl.spending.groups.map((g) => g.groupId)));
     const nw = await b.getReport('net-worth', {});
     expect(nw.accounts.map((a) => a.accountId)).toEqual(ids);
+    expect(nw.accounts.map((a) => a.name)).toEqual(SEED_ACCOUNTS.map((a) => a.name));
+    expect(nw.to).toBe(FIXTURE_TODAY);
     const bal = await b.getReport('balances', {});
     expect(bal.accounts.map((a) => a.accountId)).toEqual(['everyday', 'bills', 'offset', 'card']);
     const sp = await b.getReport('spending', {});
@@ -78,5 +82,10 @@ describe('fixture reports', () => {
     expect(await refusal(b.getReport('spending', { range: 'custom', from: '2016-03-01', to: '2026-03-01' }))).toBeNull();
     expect(await refusal(b.getReport('spending', { by: 'Payee' }))).toEqual([400, BAD_QUERY, REPORT_WORDS.by]);
     expect(await refusal(b.getReport('balances', { accounts: 'everyday,nope' }))).toEqual([400, BAD_QUERY, noAccountWords('nope')]);
+    expect(await refusal(b.getReport('balances', { accounts: 'everyday,,card' }))).toEqual([400, BAD_QUERY, REPORT_WORDS.accounts]);
+    expect(await refusal(b.getReport('balances', { accounts: ['everyday', 'card'] }))).toEqual([400, BAD_QUERY, givenOnce('accounts')]);
+    expect(await refusal(b.getReport('net-worth', { range: ['all', 'all'] }))).toEqual([400, BAD_QUERY, givenOnce('range')]);
+    expect(await refusal(b.getReport('spending', { focus: ['a', 'b'], range: 'nonsense' }))).toEqual([400, BAD_QUERY, givenOnce('focus')]);
+    expect(await refusal(b.getReport('spending', { range: 'custom', from: ['2026-01-01', '2026-01-02'], to: '2026-02-01' }))).toEqual([400, BAD_QUERY, givenOnce('from')]);
   });
 });

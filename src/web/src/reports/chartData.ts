@@ -22,3 +22,18 @@ export function nearestDate(dates: readonly IsoDate[], day: number): IsoDate | u
   return best;
 }
 
+
+export function niceStep(x: number) { const p = 10 ** Math.floor(Math.log10(x)), f = x / p; return (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * p; }
+/** A value axis from the figures drawn: whole steps of 1, 2 or 5 times a power of ten, zero always on it. */
+export function yScale(vals: number[], top: number, bottom: number) {
+  let lo = Math.min(0, ...vals), hi = Math.max(0, ...vals);
+  if (hi === lo) hi = lo + 10000;
+  // A step of at least a cent; ticks are whole multiples of it, never a running sum.
+  const step = Math.max(1, niceStep((hi - lo) / 5));
+  const first = Math.floor(lo / step), last = Math.ceil(hi / step);
+  lo = first * step; hi = last * step;
+  const sy = (v: number) => top + ((hi - v) / (hi - lo)) * (bottom - top);
+  const ticks: number[] = [];
+  for (let k = first; k <= last; k++) ticks.push(k * step);
+  return { sy, ticks, step };
+}

@@ -54,12 +54,22 @@ export function ignoredText(list: readonly SimIgnored[]): string {
   return `Left out, dated before the start: ${joined}.`;
 }
 
-/** Chart axis money: "$650k", "$1.1m". */
-export function axisMoney(cents: number): string {
-  const dollars = Math.round(cents / 100);
-  if (dollars >= 1_000_000) {
-    const tenths = Math.round(dollars / 100_000);
-    return `$${Math.floor(tenths / 10)}${tenths % 10 ? '.' + (tenths % 10) : ''}m`;
+const axisDollars = new Intl.NumberFormat('en-AU', { maximumFractionDigits: 0 });
+/**
+ * Chart axis money at the axis's own resolution, so no two ticks share a label and each label is its tick: "$1.2k" on a $200
+ * step, "$650k" on a $100k step, "$1.1m", "$800", "$0.50" on a step under a dollar. A minus sign for a figure below zero.
+ */
+export function axisMoney(cents: number, stepCents: number): string {
+  const sign = cents < 0 ? '−' : '', abs = Math.abs(cents), step = Math.max(1, Math.abs(stepCents));
+  const dollars = abs / 100, stepDollars = step / 100;
+  if (stepDollars < 1) {
+    const c = Math.round(abs);
+    return `${sign}$${axisDollars.format(Math.floor(c / 100))}.${String(c % 100).padStart(2, '0')}`;
   }
-  return dollars >= 1000 ? `$${Math.round(dollars / 1000)}k` : `$${dollars}`;
+  const unit = dollars >= 1e6 && stepDollars >= 1e5 ? 1e6 : dollars >= 1e3 && stepDollars >= 100 ? 1e3 : 1;
+  if (unit === 1) return `${sign}$${axisDollars.format(Math.round(dollars))}`;
+  const decimals = Math.max(0, -Math.floor(Math.log10(stepDollars / unit) + 1e-9));
+  const text = (Math.round((dollars / unit) * 10 ** decimals) / 10 ** decimals).toFixed(decimals);
+  const shown = decimals > 0 ? text.replace(/\.?0+$/, '') : text;
+  return `${sign}$${shown}${unit === 1e6 ? 'm' : 'k'}`;
 }

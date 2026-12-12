@@ -86,13 +86,41 @@ describe('reports page', () => {
   });
 
   it('draws the server’s figures as whole dollars with the cents in the title, and sums nothing', async () => {
+    // Totals and averages that disagree with their months: a page that added the months up would show something else.
+    watchReports(async (t, _f, real) => {
+      const r = (await real()) as ReportAnswers['profit-loss'];
+      return t !== 'profit-loss' ? r : {
+        ...r, net: { ...r.net, totalCents: 1_234_567, averageCents: -98_765 },
+        spending: { ...r.spending, totalCents: 55_555, averageCents: 4_321 },
+        income: { ...r.income, totalCents: 7, averageCents: null },
+      };
+    });
     open(`${PAGE}/profit-loss`);
     const net = (await screen.findByText('Net', { selector: 'td' })).closest('tr') as HTMLElement;
     const cells = within(net).getAllByRole('cell').slice(1);
-    expect(cells).toHaveLength(profitLoss.months.length + 2);
-    expect(cells[profitLoss.months.length]?.getAttribute('title')).toBe(formatMoney(profitLoss.net.totalCents));
-    expect(cells[profitLoss.months.length]?.textContent).toBe(formatMoney(Math.round(profitLoss.net.totalCents / 100) * 100, true));
-    expect(screen.getByText('Total spending').closest('tr')?.lastElementChild?.getAttribute('title')).toBe(formatMoney(profitLoss.spending.averageCents ?? 0));
+    const n = profitLoss.months.length;
+    expect(cells).toHaveLength(n + 2);
+    expect(cells[n]?.getAttribute('title')).toBe(formatMoney(1_234_567));
+    expect(cells[n]?.textContent).toBe('$12,346');
+    expect(cells[n + 1]?.textContent).toBe('−$988');
+    const spent = within(screen.getByText('Total spending').closest('tr') as HTMLElement).getAllByRole('cell');
+    expect(spent.at(-2)?.getAttribute('title')).toBe(formatMoney(55_555));
+    expect(spent.at(-1)?.getAttribute('title')).toBe(formatMoney(4_321));
+    const income = within(screen.getByText('Total income').closest('tr') as HTMLElement).getAllByRole('cell');
+    expect(income.at(-2)?.getAttribute('title')).toBe(formatMoney(7));
+    expect(income.at(-1)?.textContent).toBe('–');
+  });
+
+  it('draws a chart tip that is not announced on every move', async () => {
+    open(`${PAGE}/profit-loss`);
+    await screen.findByText('Net', { selector: 'td' });
+    const col = document.querySelector('.rep .chart g.col');
+    if (!col) throw new Error('no column');
+    fireEvent.mouseMove(col, { clientX: 100, clientY: 50 });
+    const tip = document.querySelector('.rep .rtip');
+    expect(tip).not.toBeNull();
+    expect(tip?.getAttribute('role')).toBeNull();
+    expect(tip?.getAttribute('aria-live')).toBe('off');
   });
 
   it('collapses a group of the table and shows it again (display only)', async () => {
@@ -105,17 +133,22 @@ describe('reports page', () => {
     expect(screen.getByText('Groceries', { selector: 'td' })).toBeTruthy();
   });
 
-  it('downloads the table as CSV, built from the answer', async () => {
+  it('downloads the table as CSV, built from the answer, with a BOM, and keeps the file’s address a while', async () => {
     let written: Blob | null = null;
     const create = vi.fn((b: Blob) => { written = b; return 'blob:report'; });
-    Object.assign(URL, { createObjectURL: create, revokeObjectURL: vi.fn() });
+    const revoke = vi.fn();
+    Object.assign(URL, { createObjectURL: create, revokeObjectURL: revoke });
     const clicked = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
     open(`${PAGE}/profit-loss`);
     fireEvent.click(await screen.findByRole('button', { name: 'Download CSV' }));
     expect(clicked).toHaveBeenCalled();
-    const text = await new Promise<string>((resolve) => { const fr = new FileReader(); fr.onload = () => resolve(String(fr.result)); fr.readAsText(written as unknown as Blob); });
+    const bytes = await new Promise<Uint8Array>((resolve) => { const fr = new FileReader(); fr.onload = () => resolve(new Uint8Array(fr.result as ArrayBuffer)); fr.readAsArrayBuffer(written as unknown as Blob); });
+    expect([...bytes.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
+    const text = new TextDecoder('utf-8', { ignoreBOM: false }).decode(bytes);
     expect(text.split('\r\n')[0]).toContain('"Section","Payee or group","Category","Line item","January 2026"');
     expect(text).toContain('"Spending","Bills","Utilities","Electricity"');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(revoke).not.toHaveBeenCalled();
   });
 
   it('keeps the shared filters on a tab change, leaves Spending’s own behind, and Back returns', async () => {
@@ -168,6 +201,76 @@ describe('reports page', () => {
     await waitFor(() => expect(where()).toBe(`${PAGE}/net-worth?accounts=everyday,bills,offset,card,mortgage,super-a,super-j,home,oldsave`));
   });
 
+  it('keeps every box ticked while a read is on its way: the ticks follow the address', async () => {
+    const gate: { open: () => void } = { open: () => {} };
+    let hold = false;
+    watchReports(async (_t, _f, real) => {
+      if (hold) await new Promise<void>((resolve) => { gate.open = resolve; });
+      return real();
+    });
+    open(`${PAGE}/net-worth`);
+    await screen.findByText(/^Net worth \$/);
+    fireEvent.click(screen.getByRole('button', { name: /^Accounts:/ }));
+    hold = true;
+    fireEvent.click(within(screen.getByRole('group', { name: 'Accounts' })).getByRole('checkbox', { name: 'Credit card' }));
+    await waitFor(() => expect(where()).toBe(`${PAGE}/net-worth?accounts=everyday,bills,offset,mortgage,super-a,super-j,home,oldsave`));
+    const box = within(screen.getByRole('group', { name: 'Accounts' })).getByRole('checkbox', { name: 'Credit card' }) as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    fireEvent.click(within(screen.getByRole('group', { name: 'Accounts' })).getByRole('checkbox', { name: 'Home loan' }));
+    await waitFor(() => expect(where()).toBe(`${PAGE}/net-worth?accounts=everyday,bills,offset,super-a,super-j,home,oldsave`));
+    hold = false;
+    gate.open();
+  });
+
+  it('closes the accounts list with Escape on its button and when the focus leaves it; it is not a menu', async () => {
+    open(`${PAGE}/net-worth`);
+    await screen.findByText(/^Net worth \$/);
+    const button = screen.getByRole('button', { name: /^Accounts:/ });
+    expect(button.getAttribute('aria-haspopup')).toBeNull();
+    fireEvent.click(button);
+    expect(screen.getByRole('group', { name: 'Accounts' })).toBeTruthy();
+    expect(fireEvent.keyDown(button, { key: 'Escape' })).toBe(false);
+    expect(screen.queryByRole('group', { name: 'Accounts' })).toBeNull();
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(button);
+    const box = within(screen.getByRole('group', { name: 'Accounts' })).getByRole('checkbox', { name: 'Offset' });
+    fireEvent.focusOut(box, { relatedTarget: tab('Spending') });
+    expect(screen.queryByRole('group', { name: 'Accounts' })).toBeNull();
+  });
+
+  it('sends a filter given twice as it is, and shows the server’s refusal', async () => {
+    const sent = watchReports();
+    open(`${PAGE}/net-worth?range=all&range=last-month`);
+    expect((await screen.findByRole('alert')).textContent).toBe('range must be given once.');
+    expect(sent.at(-1)?.filters.range).toEqual(['all', 'last-month']);
+  });
+
+  it('marks the date boxes wrong only for a refusal about the dates', async () => {
+    open(`${PAGE}/net-worth?range=custom&from=2026-03-01&to=2026-04-01&accounts=nope`);
+    expect((await screen.findByRole('alert')).textContent).toBe('There is no account with id nope.');
+    expect(screen.getByLabelText('From').getAttribute('aria-invalid')).toBeNull();
+    cleanup();
+    open(`${PAGE}/net-worth?range=custom&from=2026-03-02&to=2026-03-01`);
+    expect((await screen.findByRole('alert')).textContent).toBe('The start date must be on or before the end date.');
+    expect(screen.getByLabelText('From').getAttribute('aria-invalid')).toBe('true');
+  });
+
+  it('heads Spending by what the figures shown are by while the next read is on its way', async () => {
+    const gate: { open: () => void } = { open: () => {} };
+    watchReports(async (_t, f, real) => {
+      if (f.by === 'payee') await new Promise<void>((resolve) => { gate.open = resolve; });
+      return real();
+    });
+    open(`${PAGE}/spending`);
+    await screen.findByRole('heading', { name: 'Spending by category' });
+    fireEvent.click(screen.getByRole('button', { name: 'By payee' }));
+    await waitFor(() => expect(where()).toBe(`${PAGE}/spending?by=payee`));
+    expect(screen.getByRole('heading', { name: 'Spending by category' })).toBeTruthy();
+    expect(screen.getByRole('columnheader', { name: 'Category' })).toBeTruthy();
+    gate.open();
+    expect(await screen.findByRole('heading', { name: 'Spending by payee' })).toBeTruthy();
+  });
+
   it('says Nothing in this range. for an empty range, and the cut note when all was cut', async () => {
     watchReports(async (t, _f, real) => {
       const r = (await real()) as ReportAnswers['profit-loss'];
@@ -208,6 +311,22 @@ describe('reports page', () => {
     fireEvent.click(screen.getByRole('button', { name: 'By payee' }));
     await waitFor(() => expect(where()).toBe(`${PAGE}/spending?by=payee`));
     expect(await screen.findByRole('columnheader', { name: 'Payee' })).toBeTruthy();
+  });
+
+  it('gives every drawn line a colour of its own, closed accounts and accounts past the eighth included', async () => {
+    watchReports(async (t, _f, real) => {
+      const r = (await real()) as BalancesReport;
+      if (t !== 'balances') return r;
+      const one = balances.accounts[0];
+      if (!one) throw new Error('no account recorded');
+      return { ...r, accounts: ['oldsave', 'x1', 'x2'].map((id) => ({ ...one, accountId: id, name: `Account ${id}` })) };
+    });
+    open(`${PAGE}/balances`);
+    const legend = await screen.findByTestId('legend');
+    const colours = [...legend.querySelectorAll('i')].map((i) => (i as HTMLElement).style.borderColor);
+    expect(colours).toHaveLength(3);
+    expect(new Set(colours).size).toBe(3);
+    expect(colours.some((c) => c.includes('muted'))).toBe(false);
   });
 
   it('draws a line per account, the total alone with the switch, and the total alone past 8 accounts with the note', async () => {

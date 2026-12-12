@@ -12,14 +12,21 @@ function Figs({ f }: { f: ReportFigures }) {
   return <>{f.months.map((c, i) => <Fig key={i} c={c} />)}<Fig c={f.totalCents} /><Fig c={f.averageCents} /></>;
 }
 
+/** The byte order mark, so a spreadsheet on Windows reads the file as UTF-8 (names with accents or other scripts). */
+const BOM = String.fromCharCode(0xfeff);
+/** How long a downloaded file's address is kept: a browser may still be reading it after the click returns. */
+const KEEP_FILE_MS = 60_000;
+
 /** Writes the CSV through a link the browser downloads; the file is built from the answer by `profitLossCsv`. */
 function download(text: string, name: string) {
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
+  const href = URL.createObjectURL(new Blob([BOM, text], { type: 'text/csv;charset=utf-8' }));
+  a.href = href;
   a.download = name;
   document.body.appendChild(a);
   a.click();
-  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 0);
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(href), KEEP_FILE_MS);
 }
 
 /** Profit and loss (docs/SPEC.md 4.28): income by payee, spending by group and category, net; bars per month and the table. */

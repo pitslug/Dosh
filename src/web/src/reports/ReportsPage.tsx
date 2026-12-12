@@ -10,7 +10,7 @@ import { ACCOUNT_GROUP_LABEL } from '../labels';
 import { keys, useAccounts } from '../queries';
 import { groupAccounts } from '../shell/accountGroups';
 import { Balances } from './Balances';
-import { filtersOf, forTab, searchOf, withAccounts, withBy, withDate, withFocus, withRange } from './filters';
+import { filtersOf, forTab, one, searchOf, withAccounts, withBy, withDate, withFocus, withRange } from './filters';
 import { NetWorth } from './NetWorth';
 import { Nothing } from './parts';
 import { ProfitLoss } from './ProfitLoss';
@@ -45,11 +45,13 @@ function Reports({ budgetId, tab, search }: { budgetId: string; tab: ReportTab; 
   const { data: accounts } = useAccounts(budgetId);
   const query = useQuery({
     queryKey: keys.report(budgetId, tab, filters),
-    queryFn: ({ signal }) => api.forBudget(budgetId).getReport(tab, filters, signal),
+    // Kept with the filters it answers, so what is drawn is worded by the read it came from, not the address.
+    queryFn: async ({ signal }) => ({ asked: filters, report: await api.forBudget(budgetId).getReport(tab, filters, signal) }),
     // The answer on screen stays while the next filters load, but only one of this tab: another tab's answer has another shape.
     placeholderData: (previous, previousQuery) => (previousQuery?.queryKey[1] === budgetId && previousQuery.queryKey[3] === tab ? previous : undefined),
   });
-  const answer = query.error ? undefined : query.data;
+  const answer = query.error ? undefined : query.data?.report;
+  const asked = query.data?.asked ?? filters;
   const refusal = query.error ? errorText(query.error) : '';
   const go = (f: ReportFilters, to: ReportTab = tab) => navigate(reportsPath(budgetId, to, searchOf(f)));
 
@@ -69,7 +71,7 @@ function Reports({ budgetId, tab, search }: { budgetId: string; tab: ReportTab; 
   if (refusal) report = <div className="failbox" role="alert">{refusal}</div>;
   else if (!answer) report = null;
   else if (!answer.accountIds.length) report = <Nothing>{REPORT_TEXT.chooseAccount}</Nothing>;
-  else report = <Report tab={tab} answer={answer} filters={filters} go={go} openIds={panelOrder(accounts ?? []).filter((a) => !a.isClosed).map((a) => a.id)} />;
+  else report = <Report tab={tab} answer={answer} filters={filters} asked={asked} go={go} />;
 
   return (
     <div className="col rep">
@@ -80,26 +82,27 @@ function Reports({ budgetId, tab, search }: { budgetId: string; tab: ReportTab; 
             onClick={() => toTab(t)} onKeyDown={onTabKey}>{TAB_LABEL[t]}</button>
         ))}
       </div>
-      <Filters tab={tab} filters={filters} answer={answer} refused={!!refusal} accounts={accounts ?? []} go={go} />
+      <Filters tab={tab} filters={filters} answer={answer} refused={refusal} accounts={accounts ?? []} go={go} />
       {answer?.cut && <p className="note cutnote">{REPORT_TEXT.cut}</p>}
       <div className="rbody" id="report" role="tabpanel" aria-labelledby={`tab-${tab}`} aria-busy={query.isFetching || undefined}>{report}</div>
     </div>
   );
 }
 
-function Report({ tab, answer, filters, go, openIds }: {
-  tab: ReportTab; answer: ReportAnswers[ReportTab]; filters: ReportFilters; go: (f: ReportFilters) => void; openIds: string[];
+function Report({ tab, answer, filters, asked, go }: {
+  tab: ReportTab; answer: ReportAnswers[ReportTab]; filters: ReportFilters; asked: ReportFilters; go: (f: ReportFilters) => void;
 }) {
   // The answer is of this tab: the query key and the placeholder both hold to the tab.
   if (tab === 'profit-loss') return <ProfitLoss r={answer as ReportAnswers['profit-loss']} />;
   if (tab === 'net-worth') return <NetWorth r={answer as ReportAnswers['net-worth']} />;
-  if (tab === 'spending') return <Spending r={answer as ReportAnswers['spending']} byPayee={filters.by === 'payee'} onFocus={(key) => go(withFocus(filters, key))} />;
-  return <Balances r={answer as ReportAnswers['balances']} openIds={openIds} span={spanText(answer.from, answer.to)} />;
+  // By category or by payee as the figures shown were read, which a read on its way can differ from.
+  if (tab === 'spending') return <Spending r={answer as ReportAnswers['spending']} byPayee={one(asked.by) === 'payee'} onFocus={(key) => go(withFocus(filters, key))} />;
+  return <Balances r={answer as ReportAnswers['balances']} span={spanText(answer.from, answer.to)} />;
 }
 
 /** The filters row: the dates, the accounts picker, Spending's by, and the dates the server answered. */
 function Filters({ tab, filters, answer, refused, accounts, go }: {
-  tab: ReportTab; filters: ReportFilters; answer: ReportAnswers[ReportTab] | undefined; refused: boolean; accounts: Account[]; go: (f: ReportFilters) => void;
+  tab: ReportTab; filters: ReportFilters; answer: ReportAnswers[ReportTab] | undefined; refused: string; accounts: Account[]; go: (f: ReportFilters) => void;
 }) {
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLDivElement>(null);
@@ -111,11 +114,16 @@ function Filters({ tab, filters, answer, refused, accounts, go }: {
     return () => document.removeEventListener('mousedown', away);
   }, [open]);
   const ordered = panelOrder(accounts);
-  // What the picker shows is what the server used.
-  const used = new Set(answer?.accountIds ?? []);
-  const label = !answer ? '' : used.size === 0 ? 'None' : used.size === ordered.length ? 'All accounts'
+  // The ticks follow the address when it names the accounts, so a click while a read is on its way builds on the one before
+  // it; left out, they show what the server used.
+  const named = one(filters.accounts);
+  const used = new Set(named !== undefined ? named.split(',').filter(Boolean) : answer?.accountIds ?? []);
+  const known = named !== undefined || !!answer;
+  const label = !known ? '' : used.size === 0 ? 'None' : used.size === ordered.length ? 'All accounts'
     : used.size === 1 ? ordered.find((a) => used.has(a.id))?.name ?? '1 account' : `${used.size} of ${ordered.length} accounts`;
-  const range = filters.range || DEFAULT_RANGE;
+  const range = one(filters.range) || DEFAULT_RANGE;
+  // Only a refusal about the dates marks the date boxes (the server's words name them: date, dates, from or to).
+  const datesRefused = refused !== '' && /\b(dates?|from|to)\b/i.test(refused);
   const custom = range === 'custom';
   const pick = (ids: string[]) => go(withAccounts(filters, ids));
 
@@ -128,16 +136,18 @@ function Filters({ tab, filters, answer, refused, accounts, go }: {
       </label>
       {custom && (['from', 'to'] as const).map((which) => (
         <label key={which} className="inl" htmlFor={`f-${which}`}>{which === 'from' ? 'From' : 'To'}
-          <input type="date" id={`f-${which}`} value={filters[which] ?? ''} aria-invalid={refused || undefined}
+          <input type="date" id={`f-${which}`} value={one(filters[which]) ?? ''} aria-invalid={datesRefused || undefined}
             onChange={(e) => go(withDate(filters, which, e.target.value))} />
         </label>
       ))}
-      <div className="anchor" ref={anchor}>
-        <button type="button" ref={button} className="pickbtn" aria-haspopup="true" aria-expanded={open} aria-controls="acct-menu"
+      {/* The list is a group of boxes, not a menu: Escape anywhere in it (its button included) and leaving it close it. */}
+      <div className="anchor" ref={anchor}
+        onKeyDown={(e) => { if (e.key === 'Escape' && open) { e.preventDefault(); setOpen(false); button.current?.focus(); } }}
+        onBlur={(e) => { if (open && !e.currentTarget.contains(e.relatedTarget as Node | null)) setOpen(false); }}>
+        <button type="button" ref={button} className="pickbtn" aria-expanded={open} aria-controls="acct-menu"
           onClick={() => setOpen((o) => !o)}>Accounts: <b>{label}</b><i aria-hidden="true">▾</i></button>
         {open && (
-          <div className="acctmenu" id="acct-menu" role="group" aria-label="Accounts"
-            onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); setOpen(false); button.current?.focus(); } }}>
+          <div className="acctmenu" id="acct-menu" role="group" aria-label="Accounts">
             <div className="allnone">
               <button type="button" className="btn ghost sm" onClick={() => pick(ordered.map((a) => a.id))}>All</button>
               <button type="button" className="btn ghost sm" onClick={() => pick([])}>None</button>
@@ -147,7 +157,7 @@ function Filters({ tab, filters, answer, refused, accounts, go }: {
                 <h3 id={`acct-h-${g.group}`}>{ACCOUNT_GROUP_LABEL[g.group]}</h3>
                 {g.accounts.map((a) => (
                   <label key={a.id} className="check">
-                    <input type="checkbox" checked={used.has(a.id)} disabled={!answer}
+                    <input type="checkbox" checked={used.has(a.id)} disabled={!known}
                       onChange={(e) => pick(ordered.filter((x) => (x.id === a.id ? e.target.checked : used.has(x.id))).map((x) => x.id))} />
                     {a.name}
                   </label>
@@ -160,7 +170,7 @@ function Filters({ tab, filters, answer, refused, accounts, go }: {
       {tab === 'spending' && (
         <div className="seg" role="group" aria-label="Spending by">
           {(['category', 'payee'] as const).map((v) => (
-            <button key={v} type="button" aria-pressed={(filters.by === 'payee' ? 'payee' : 'category') === v} onClick={() => go(withBy(filters, v))}>
+            <button key={v} type="button" aria-pressed={(one(filters.by) === 'payee' ? 'payee' : 'category') === v} onClick={() => go(withBy(filters, v))}>
               {v === 'category' ? 'By category' : 'By payee'}
             </button>
           ))}

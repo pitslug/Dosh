@@ -21,7 +21,10 @@ export const REPORT_WORDS = {
   startAfterEnd: 'The start date must be on or before the end date.',
   tooFarApart: 'Choose dates no more than 10 years apart.',
   by: 'by must be category or payee.',
+  accounts: 'accounts must be a comma-separated list of account ids.',
 } as const;
+/** ReportQuery.Text's words for a filter given more than once. */
+export const givenOnce = (name: string) => `${name} must be given once.`;
 /** TransactionQueries.ParseDate's words. */
 export const dateWords = (name: 'from' | 'to') => `${name} must be a date written yyyy-MM-dd.`;
 /** ReportQuery.Accounts' words for an id that is not an account of the budget. */
@@ -45,26 +48,41 @@ function earliestFrom(to: string): string {
 
 /** The reports of one budget: `accountIds` are its accounts in the side panel's order, for judging an `accounts` filter. */
 export function fixtureReports(accountIds: () => string[]) {
+  /** A filter's text, as ReportQuery.Text reads it: a filter given more than once is refused. */
+  const text = (f: ReportFilters, name: keyof ReportFilters): string | undefined => {
+    const v = f[name];
+    if (Array.isArray(v)) throw bad(givenOnce(name));
+    return v;
+  };
+
   function refuse(tab: ReportTab, f: ReportFilters) {
-    if (tab === 'spending' && f.by !== undefined && f.by !== '' && f.by !== 'category' && f.by !== 'payee') throw bad(REPORT_WORDS.by);
-    const range = f.range || 'last-12-months';
+    if (tab === 'spending') {
+      const by = text(f, 'by');
+      if (by !== undefined && by !== '' && by !== 'category' && by !== 'payee') throw bad(REPORT_WORDS.by);
+      text(f, 'focus');
+    }
+    const range = text(f, 'range') || 'last-12-months';
     if (!RANGES.includes(range)) throw bad(REPORT_WORDS.range);
-    const hasFrom = !!f.from?.trim(), hasTo = !!f.to?.trim();
+    const from = text(f, 'from'), to = text(f, 'to');
+    const hasFrom = !!from?.trim(), hasTo = !!to?.trim();
     if (range !== 'custom') {
       if (hasFrom || hasTo) throw bad(REPORT_WORDS.datesOnlyWithCustom);
       return;
     }
     if (!hasFrom || !hasTo) throw bad(REPORT_WORDS.customNeedsBoth);
-    if (!validDate(f.from ?? '')) throw bad(dateWords('from'));
-    if (!validDate(f.to ?? '')) throw bad(dateWords('to'));
-    if ((f.from ?? '') > (f.to ?? '')) throw bad(REPORT_WORDS.startAfterEnd);
-    if ((f.from ?? '') < earliestFrom(f.to ?? '')) throw bad(REPORT_WORDS.tooFarApart);
+    if (!validDate(from ?? '')) throw bad(dateWords('from'));
+    if (!validDate(to ?? '')) throw bad(dateWords('to'));
+    if ((from ?? '') > (to ?? '')) throw bad(REPORT_WORDS.startAfterEnd);
+    if ((from ?? '') < earliestFrom(to ?? '')) throw bad(REPORT_WORDS.tooFarApart);
   }
 
   function chosen(f: ReportFilters, recorded: string[]): string[] {
     if (f.accounts === undefined) return recorded;
+    if (Array.isArray(f.accounts)) throw bad(givenOnce('accounts'));
     if (f.accounts === '') return [];
     const all = accountIds(), asked = f.accounts.split(',');
+    // The server reads each part as an id; an empty part is not one. (The fixtures' ids are words, not GUIDs.)
+    if (asked.some((id) => id.trim() === '')) throw bad(REPORT_WORDS.accounts);
     for (const id of asked) if (!all.includes(id)) throw bad(noAccountWords(id));
     return all.filter((id) => asked.includes(id));
   }
@@ -76,14 +94,14 @@ export function fixtureReports(accountIds: () => string[]) {
     if (f.by === 'payee') return spendingByPayee as SpendingReport;
     // Only the recorded focus answers a focus; any other key names nothing recorded, so it answers none.
     const focused = spendingFocus as SpendingReport;
-    return f.focus !== undefined && f.focus === focused.focus?.key ? focused : (spending as SpendingReport);
+    return f.focus === focused.focus?.key ? focused : (spending as SpendingReport);
   }
 
   return {
     getReport<T extends ReportTab>(tab: T, f: ReportFilters): ReportAnswers[T] {
       refuse(tab, f);
       const recorded = structuredClone(recordedFor(tab, f));
-      const custom = f.range === 'custom' ? { from: f.from ?? recorded.from, to: f.to ?? recorded.to } : {};
+      const custom = f.range === 'custom' ? { from: text(f, 'from') ?? recorded.from, to: text(f, 'to') ?? recorded.to } : {};
       return { ...recorded, ...custom, accountIds: chosen(f, recorded.accountIds) } as ReportAnswers[T];
     },
   };
