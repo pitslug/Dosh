@@ -42,8 +42,9 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     # The Postgres run took 16.5 minutes on 3 December 2026 (it was 9 to 12 a day earlier) as the suite grew, and 20 to 23
-    # by 8 December, when a slow runner reached the old limit of 30.
-    timeout-minutes: 45
+    # by 8 December, when a slow runner reached the old limit of 30. On 12 December a run took 42 minutes and the next met
+    # the limit of 45 with nothing failed, so the limit is 60 and the slowest tests are listed after every run.
+    timeout-minutes: 60
     env:
       TEST_POSTGRES: Host=localhost;Port=5432;Username=budget;Password=ci-only-password;Database=budget
     steps:
@@ -75,7 +76,22 @@ jobs:
       - run: sudo sysctl -w fs.inotify.max_user_instances=1024
       # A test that hangs is named and its host stopped after five quiet minutes, so the job fails with the test's name
       # rather than being cancelled at its time limit with nothing said (8 December 2026).
-      - run: dotnet test tests/Api.Tests --no-build -c Release --blame-hang-timeout 5m
+      - run: dotnet test tests/Api.Tests --no-build -c Release --blame-hang-timeout 5m --logger "trx;LogFileName=postgres.trx"
+      # Names and times only, so a slow test can be found without guessing.
+      - name: Slowest tests
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import glob, xml.etree.ElementTree as ET
+          rows = []
+          for path in glob.glob('tests/Api.Tests/TestResults/*.trx'):
+              for r in ET.parse(path).getroot().iter('{http://microsoft.com/schemas/VisualStudio/TeamTest/2010}UnitTestResult'):
+                  h, m, s = r.get('duration', '0:0:0').split(':')
+                  rows.append((int(h) * 3600 + int(m) * 60 + float(s), r.get('testName')))
+          for seconds, name in sorted(rows, reverse=True)[:30]:
+              print(f'{seconds:8.1f} s  {name}')
+          print(f'{len(rows)} results, {sum(s for s, _ in rows):.0f} s in all')
+          PY
       - name: Postgres log
         if: failure()
         run: docker logs postgres
