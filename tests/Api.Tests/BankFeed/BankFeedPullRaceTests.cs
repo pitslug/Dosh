@@ -71,4 +71,32 @@ public class BankFeedPullRaceTests
         Assert.Single(PullKit.DataCalls(app), r => r.Uri.AbsolutePath == PullKit.DataPath(Bank, "transactions"));
         Assert.Contains("Bank feed save lost", app.Logs.All);
     }
+
+    /// <summary>
+    /// A pull does not hold the linked account (docs/SPEC.md 4.18 "Pulling"): a linked account's kind cannot change and an unlink
+    /// waits on the connection's lock, so nothing about the account can make its rows wrong. A reconcile (or any other change to the
+    /// account row) landing during a pull therefore leaves the pull's save alone: the rows land, nothing is logged as failed and the
+    /// connection is not marked in trouble.
+    /// </summary>
+    [Fact]
+    public async Task A_reconcile_of_the_account_during_a_pull_leaves_the_pulls_save_alone()
+    {
+        await using var app = BankFeedApp.Start();
+        var account = await PullKit.AccountAsync(app);
+        var connection = await PullKit.SeedConnectionAsync(app);
+        await PullKit.LinkAsync(app, connection, account, Bank);
+        app.Openfeed.TransactionPages.Add([StubOpenfeed.Transaction("tx-1")]);
+        System.Net.HttpStatusCode? reconciled = null;
+        app.BeforeSave.Arm(db => db.ChangeTracker.Entries<Budgeting.Api.Transactions.Transaction>().Any(e => e.Entity.AccountId == account && e.State == EntityState.Added),
+            async () => reconciled = (await new TestApi(app.Client()).Post($"/api/accounts/{account}/reconcile", new { bankBalanceCents = 10000, addBalancingTransaction = false })).StatusCode);
+
+        var summary = await PullKit.PullAsync(app, connection);
+
+        Assert.True(app.BeforeSave.Ran);
+        Assert.Equal(System.Net.HttpStatusCode.OK, reconciled);
+        Assert.Single(summary.Links);
+        Assert.Single(await PullKit.RowsAsync(app, account));
+        Assert.Null((await PullKit.ConnectionAsync(app, connection))!.TroubleSince);
+        Assert.DoesNotContain("Bank feed link save failed", app.Logs.All);
+    }
 }

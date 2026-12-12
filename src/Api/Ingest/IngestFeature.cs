@@ -401,7 +401,8 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
 
         var categoryId = TransactionShape.LoanPaymentCategory(ShapeAccount.From(account), ShapeAccount.From(target));
         var shape = new ShapeDraft(account.Id, targetId, row.AmountCents, categoryId, false, TransactionState.Uncleared, null) { OtherLeg = OtherLeg.StartsUncleared };
-        var facts = await ShapeFacts.LoadAsync(db, shape, known.CategoriesWithItems, holdLeaves: true);
+        // The linked account is not held (a pull's rows never are); the payment's other account is held below, closed or not.
+        var facts = await ShapeFacts.LoadAsync(db, shape, known.CategoriesWithItems, holdLeaves: true, holdKinds: false);
         if (TransactionShape.Check(shape, ShapeMode.HandNew, facts.Accounts, facts.Categories) is not null) return false;
 
         var pairId = Guid.NewGuid();
@@ -542,7 +543,9 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
         var isIncome = pick?.IsIncome ?? false;
 
         var shape = new ShapeDraft(account.Id, null, row.AmountCents!.Value, categoryId, isIncome, TransactionState.Uncleared, null) { OtherLeg = OtherLeg.None };
-        (await ShapeFacts.LoadAsync(db, shape, fed?.CategoriesWithItems ?? batch!.PayeeCategory.CategoriesWithItems, holdLeaves: true))
+        // A pull's row (fed) does not hold its account: a linked account's kind cannot change and an unlink waits on the
+        // connection's lock, so a reconcile or close meanwhile never fails the pull's save (docs/SPEC.md 4.18, "Pulling").
+        (await ShapeFacts.LoadAsync(db, shape, fed?.CategoriesWithItems ?? batch!.PayeeCategory.CategoriesWithItems, holdLeaves: true, holdKinds: fed is null))
             .Require(shape, ShapeMode.Ingest, existing: null);
 
         var transaction = new Transaction

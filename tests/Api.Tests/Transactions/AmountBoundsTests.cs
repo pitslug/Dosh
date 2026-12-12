@@ -219,18 +219,20 @@ public class AmountBoundsTests(TestHost host) : IClassFixture<TestHost>
     }
 
     /// <summary>
-    /// What the engine's checked arithmetic throws on stored amounts it cannot add (an overflow, or the card step's own
-    /// invariant failing on wrapped figures, reported by a reviewer's probe) answers the same 409 words as the engine's refusal
-    /// of a row, never a bare 500; their own messages never reach a person.
+    /// What the engine's checked arithmetic throws on stored amounts it cannot add (an overflow, which the card step also throws
+    /// when its figures cannot be shared) answers the same 409 words as the engine's refusal of a row, never a bare 500; its own
+    /// message never reaches a person. Anything else (a bug, an empty sequence) is not dressed up as an amount: it takes the
+    /// ordinary 500 path with its Error event.
     /// </summary>
     [Fact]
-    public void An_overflow_or_the_card_steps_failure_on_stored_figures_answers_the_fixed_words()
+    public void Only_an_overflow_or_the_engines_refusal_of_a_row_answers_the_stored_data_words()
     {
-        foreach (var e in new Exception[] { new OverflowException("not shown"), new InvalidOperationException("not shown") })
-        {
-            Assert.True(Budgeting.Api.Budget.BudgetComputation.IsStoredDataRefusal(e));
-            var problem = Budgeting.Api.Budget.BudgetComputation.CouldNotWorkOut(e);
-            Assert.Equal((409, CouldNotWorkOut), (problem.Status, problem.Message));
-        }
+        var overflow = new OverflowException("not shown");
+        Assert.True(Budgeting.Api.Budget.BudgetComputation.IsStoredDataRefusal(overflow));
+        var problem = Budgeting.Api.Budget.BudgetComputation.CouldNotWorkOut(overflow);
+        Assert.Equal((409, CouldNotWorkOut), (problem.Status, problem.Message));
+        Assert.True(Budgeting.Api.Budget.BudgetComputation.IsStoredDataRefusal(new ArgumentException("a row the engine refuses")));
+        Assert.False(Budgeting.Api.Budget.BudgetComputation.IsStoredDataRefusal(new InvalidOperationException("an engine bug")));
+        Assert.False(Budgeting.Api.Budget.BudgetComputation.IsStoredDataRefusal(new NullReferenceException()));
     }
 }

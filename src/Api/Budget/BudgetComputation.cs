@@ -329,11 +329,12 @@ public sealed class BudgetComputation
 
     /// <summary>
     /// Why stored data made an engine run throw: the engine's refusal of a row (<see cref="ArgumentException"/>, its own words), or
-    /// stored amounts its checked arithmetic cannot add (<see cref="OverflowException"/>, and the <see cref="InvalidOperationException"/>
-    /// a wrapped card figure gives), which no write path makes since amounts are bounded (<see cref="AmountBounds"/>). The last two
-    /// answer fixed words: their messages never reach a person.
+    /// stored amounts its checked arithmetic cannot add (<see cref="OverflowException"/>, which the card step also throws when its
+    /// figures cannot be shared), which no write path makes since amounts are bounded (<see cref="AmountBounds"/>); the overflow
+    /// answers fixed words, its message never reaching a person. Nothing else is caught: a bug takes the ordinary 500 path and its
+    /// Error event.
     /// </summary>
-    public static bool IsStoredDataRefusal(Exception e) => e is ArgumentException or OverflowException or InvalidOperationException;
+    public static bool IsStoredDataRefusal(Exception e) => e is ArgumentException or OverflowException;
 
     /// <summary>The fixed words for stored amounts the engine cannot add.</summary>
     public const string StoredAmountWords = "an amount is beyond the largest amount the app can hold.";

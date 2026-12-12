@@ -55,7 +55,7 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
 
     /// <summary>The words of that refusal.</summary>
     public static string HoldsMergedIdsRefusal(string name) =>
-        $"Other categories were merged into {name}, and a later import finds it through them, so it cannot be deleted.";
+        $"Other categories were merged into {name}, and a later import finds it through them, so it cannot be deleted. Merge it into another category instead: they go with it.";
 
     public async Task<List<CategoryGroupTree>> TreeAsync()
     {
@@ -190,7 +190,17 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
         return await ViewAsync(category);
     }
 
-    public async Task DeleteAsync(Guid id)
+    /// <summary>
+    /// Deletes a category with nothing in it. Serialisable, like the other category writes: a merge into it (serialisable, holding
+    /// its target) committing between the alias check and the save makes this answer 409, so a merged id is never dropped.
+    /// </summary>
+    public Task DeleteAsync(Guid id) => SerialisableAsync(async () =>
+    {
+        await DeleteInTransactionAsync(id);
+        return true;
+    });
+
+    private async Task DeleteInTransactionAsync(Guid id)
     {
         var category = await FindAsync(id);
         if (category.Kind != CategoryKind.Normal && await PaymentCategories.HasAccountAsync(db, id))

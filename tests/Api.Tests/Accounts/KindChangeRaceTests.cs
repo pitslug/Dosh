@@ -95,4 +95,29 @@ public sealed class KindChangeRaceTests : IDisposable
         Assert.Equal(2, (await Api.Transactions(account)).GetArrayLength());
         Assert.Equal("cash", (await Api.Account(account)).Str("group"));
     }
+
+    /// <summary>
+    /// The other order: the kind change has read "no transactions" and a hand write commits before the kind change saves. The
+    /// token does not stop this one (the hold writes the kind unchanged); Postgres does: the kind change is serialisable and the hold
+    /// is a physical update of the account row, so the kind change's update of a row changed since its snapshot fails (40001) and it
+    /// answers 409. Needs two connections, so Postgres only (CI).
+    /// </summary>
+    [Budgets.PostgresFact]
+    public async Task A_kind_change_that_read_no_transactions_answers_409_when_a_hand_write_commits_before_its_save()
+    {
+        var account = await Api.CreateAccount("Everyday");
+        HttpStatusCode? entered = null;
+        _app.Race.When = db => db.ChangeTracker.Entries<Budgeting.Api.Accounts.Account>()
+            .Any(e => e.Entity.Id == account && e.State == EntityState.Modified && e.Entity.Group == Budgeting.Api.Accounts.AccountGroup.Credit);
+        _app.Race.Race = async () => entered = (await Api.Post("/api/transactions", new { accountId = account, date = "2026-11-10", amountCents = 50_000, isIncome = true })).StatusCode;
+
+        var response = await Api.Patch($"/api/accounts/{account}", new { group = "credit" });
+
+        Assert.True(_app.Race.Ran);
+        Assert.Equal(HttpStatusCode.OK, entered);
+        await TestApi.Problem(response, HttpStatusCode.Conflict);
+        Assert.Equal("cash", (await Api.Account(account)).Str("group"));
+        Assert.Equal(1, (await Api.Transactions(account)).GetArrayLength());
+        await Api.Get("/api/budget/2026-11");
+    }
 }
