@@ -112,6 +112,20 @@ public class ReportLinesTests
         Assert.Equal(Income(500, Nov15, Cash, ReportPayee.TransferWith(Mortgage), leg), line);
     }
 
+    [Fact]
+    public void A_loan_payment_carrying_both_a_category_and_income_is_spending_under_its_category()
+    {
+        // The effect table takes the category before income (2.4), so the cash leg has cash activity, not the income effect:
+        // the loan-income row does not match and the cash-activity row does.
+        var s = new ReportScenario();
+        var (cashLeg, _) = s.Transfer(Cash, Mortgage, Nov15, 2_000, Groceries, isIncome: true);
+
+        var line = Assert.Single(s.November());
+        Assert.Equal(ReportLineKind.Spending, line.Kind);
+        Assert.Equal(Groceries, line.CategoryId);
+        Assert.Equal(Spending(2_000, Nov15, Cash, Groceries, ReportPayee.TransferWith(Mortgage), cashLeg), line);
+    }
+
     // ---- Row 3: the income effect ----
 
     [Fact]
@@ -351,6 +365,25 @@ public class ReportLinesTests
     }
 
     [Fact]
+    public void A_lone_cash_leg_to_a_tracking_account_counts_as_the_plain_row_it_is()
+    {
+        // As a plain row: with no category it is Uncategorised spending, with income it is income. Conservation alone cannot tell
+        // income of x from spending of minus x, so the kinds are asserted.
+        var s = new ReportScenario();
+        var bare = s.Lone(Cash, House, Nov15, -400);
+        var sale = s.Lone(Cash, House, Nov15, 900, isIncome: true);
+
+        var lines = s.November();
+        AssertLines(
+            [
+                Spending(400, Nov15, Cash, Uncategorised, ReportPayee.TransferWith(House), bare),
+                Income(900, Nov15, Cash, ReportPayee.TransferWith(House), sale),
+            ],
+            lines);
+        Assert.Equal(new[] { ReportLineKind.Spending, ReportLineKind.Income }, lines.Select(l => l.Kind).ToArray());
+    }
+
+    [Fact]
     public void A_leg_whose_partner_does_not_mirror_it_is_lone()
     {
         // Two legs share a pair id but not a date: each is lone, so each counts as the plain row it is.
@@ -386,16 +419,16 @@ public class ReportLinesTests
     }
 
     [Fact]
-    public void A_transfer_whose_other_leg_is_dated_outside_the_range_is_still_judged_with_it()
+    public void A_lone_leg_stays_lone_and_a_whole_transfer_stays_whole_whatever_the_range()
     {
-        // Legs share a date, so a range cannot split a whole transfer; a lone leg stays lone whatever the range.
+        // Two legs pair only on one date, so no range can hold one leg of a whole transfer without the other.
         var s = new ReportScenario();
         s.Transfer(Cash, CardA, Nov30, 300);
         var lone = s.Lone(Cash, CardA, Nov30, -50);
+        ReportLine[] expected = [Spending(50, Nov30, Cash, Uncategorised, ReportPayee.TransferWith(CardA), lone)];
 
-        AssertLines(
-            [Spending(50, Nov30, Cash, Uncategorised, ReportPayee.TransferWith(CardA), lone)],
-            s.Lines(Nov30, Nov30));
+        AssertLines(expected, s.Lines(Nov30, Nov30));
+        AssertLines(expected, s.Lines(Nov1, Dec20));
     }
 
     [Fact]
@@ -424,7 +457,7 @@ public class ReportLinesTests
         var s = new ReportScenario();
         s.Spend(Cash, Nov15, 10, Groceries);
 
-        Assert.Empty(ReportLines.Build(s.Inputs(), Nov1, Nov30, []));
+        Assert.Empty(s.Lines(Nov1, Nov30, []));
     }
 
     [Fact]
@@ -437,11 +470,14 @@ public class ReportLinesTests
         Assert.Throws<ArgumentException>(() => ReportLines.Build(s.Inputs(), Nov1, Nov30, [Cash]));
     }
 
-    [Fact]
-    public void A_card_transfer_with_a_loan_fails_the_report_from_either_leg()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_card_transfer_with_a_loan_fails_the_report_from_either_leg(bool fromTheCardSide)
     {
         var s = new ReportScenario();
-        s.Lone(Mortgage, CardA, Dec10, 100);
+        if (fromTheCardSide) s.Lone(CardA, Mortgage, Dec10, -100);
+        else s.Lone(Mortgage, CardA, Dec10, 100);
 
         Assert.Throws<ArgumentException>(() => ReportLines.Build(s.Inputs(), Nov1, Nov30, [Cash]));
     }

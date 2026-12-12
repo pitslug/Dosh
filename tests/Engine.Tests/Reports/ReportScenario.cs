@@ -86,20 +86,20 @@ internal sealed class ReportScenario
     public ReportInputs Inputs() => new(Accounts.ToList(), Categories.ToList(), Entries.ToList());
 
     /// <summary>
-    /// The lines from <paramref name="from"/> to <paramref name="to"/> on the chosen accounts (every account when none are named),
-    /// after checking conservation with every account chosen over that range and over all the entries' dates.
+    /// The lines from <paramref name="from"/> to <paramref name="to"/> on the chosen accounts (every account when null; an empty
+    /// list chooses none), after checking conservation with every account chosen over that range and over all the entries' dates.
     /// </summary>
-    public IReadOnlyList<ReportLine> Lines(DateOnly from, DateOnly to, params Guid[] accounts)
+    public IReadOnlyList<ReportLine> Lines(DateOnly from, DateOnly to, IReadOnlyCollection<Guid>? accounts = null)
     {
         var inputs = Inputs();
         ReportConservation.AssertHolds(inputs, from, to);
         if (inputs.Entries.Count > 0)
             ReportConservation.AssertHolds(inputs, inputs.Entries.Min(e => e.Entry.Date), inputs.Entries.Max(e => e.Entry.Date));
-        return ReportLines.Build(inputs, from, to, accounts.Length == 0 ? inputs.Accounts.Select(a => a.Id) : accounts);
+        return ReportLines.Build(inputs, from, to, accounts ?? inputs.Accounts.Select(a => a.Id).ToList());
     }
 
     /// <summary>The lines of November on the chosen accounts (every account when none are named).</summary>
-    public IReadOnlyList<ReportLine> November(params Guid[] accounts) => Lines(Nov1, Nov30, accounts);
+    public IReadOnlyList<ReportLine> November(params Guid[] accounts) => Lines(Nov1, Nov30, accounts.Length == 0 ? null : accounts);
 
     private AccountKind KindOf(Guid account) => Accounts.Single(a => a.Id == account).Kind;
 }
