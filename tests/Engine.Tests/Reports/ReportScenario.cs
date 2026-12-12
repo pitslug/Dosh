@@ -58,9 +58,16 @@ internal sealed class ReportScenario
     public int StartingBalance(Guid account, DateOnly date, long dollars, Guid? category = null) =>
         Add(new LedgerEntry(date, account, D(dollars), category, IsStartingBalance: true));
 
-    /// <summary>A reconcile's balancing row. On cash it is income, as the reconcile writes it.</summary>
-    public int Balancing(Guid account, DateOnly date, long dollars, bool isIncome = false) =>
-        Add(new LedgerEntry(date, account, D(dollars), IsIncome: isIncome), balancing: true);
+    /// <summary>
+    /// A reconcile's balancing row. On cash the reconcile writes it as income; a person may later give it a category (losing the
+    /// income flag), or take the flag off with no category (spec 4.4).
+    /// </summary>
+    public int Balancing(Guid account, DateOnly date, Money amount, bool isIncome = false, Guid? category = null) =>
+        Add(new LedgerEntry(date, account, amount, category, IsIncome: isIncome), balancing: true);
+
+    /// <inheritdoc cref="Balancing(Guid, DateOnly, Money, bool, Guid?)"/>
+    public int Balancing(Guid account, DateOnly date, long dollars, bool isIncome = false, Guid? category = null) =>
+        Balancing(account, date, D(dollars), isIncome, category);
 
     /// <summary>
     /// A whole transfer of <paramref name="dollars"/> from one account to another: two legs sharing a pair id, with any category

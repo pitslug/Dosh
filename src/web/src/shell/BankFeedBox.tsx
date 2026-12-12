@@ -192,7 +192,7 @@ function FeedState({ account, view, onReconnect, connecting, start, onStart }: {
       // The server answers the link view whether or not the pull ran, so the result is worded from the answer alone.
       const answer = await api.forBudget(b).syncBank(account.id);
       // A pull may bring rows in: the registers and the budget may change as well as the account and its feed.
-      await refreshAfterWrite(qc, b, [keys.accounts(b), keys.bankFeedAll(b), keys.registerAll(b), keys.budgetAll(b)]);
+      await refreshAfterWrite(qc, b, [keys.accounts(b), keys.bankFeedAll(b), keys.registerAll(b), keys.budgetAll(b), keys.reportsAll(b)]);
       if (answer.stopped) return; // The box shows the answer's own words.
       const newer = answer.lastSyncAt !== null && (before === null || Date.parse(answer.lastSyncAt) > Date.parse(before));
       if (newer) toast('Bank feed updated');

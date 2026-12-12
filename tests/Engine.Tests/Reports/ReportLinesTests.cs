@@ -57,6 +57,123 @@ public class ReportLinesTests
         Assert.Empty(s.November());
     }
 
+    [Fact]
+    public void A_balancing_row_a_person_has_categorised_on_cash_is_spending_under_its_category()
+    {
+        // IsBalancing says where the row came from; once it has a category the budget counts it as cash activity, and so do the
+        // reports.
+        var s = new ReportScenario();
+        s.Income(Cash, Nov1, 5_000, Employer);
+        s.Spend(Cash, Nov15, 250, Groceries);
+        var fees = s.Balancing(Cash, Nov30, D(-87, -40), category: Fuel);
+
+        var lines = s.November();
+        Assert.Equal(new ReportLine(ReportLineKind.Spending, D(87, 40), Nov30, Cash, Fuel, ReportPayee.None, fees), lines.Single(l => l.EntryIndex == fees));
+        Assert.Equal(D(337, 40), lines.Where(l => l.Kind == ReportLineKind.Spending).Aggregate(Money.Zero, (t, l) => t + l.Amount));
+    }
+
+    [Fact]
+    public void A_balancing_row_a_person_has_categorised_on_a_card_is_spending_under_its_category()
+    {
+        var s = new ReportScenario();
+        var fees = s.Balancing(CardA, Nov30, -12, category: Fuel);
+
+        var line = Assert.Single(s.November());
+        Assert.Equal(Spending(12, Nov30, CardA, Fuel, ReportPayee.None, fees), line);
+    }
+
+    [Fact]
+    public void Categorised_balancing_rows_on_cash_and_a_card_add_up_under_their_category_as_the_budget_counts_them()
+    {
+        // The worked example: the budget shows Fuel -99.40 for November; the report's Fuel spending is 99.40.
+        var s = new ReportScenario();
+        s.Income(Cash, Nov1, 5_000, Employer);
+        s.Spend(Cash, Nov15, 250, Groceries);
+        s.Balancing(Cash, Nov30, D(-87, -40), category: Fuel);
+        s.Balancing(CardA, Nov30, -12, category: Fuel);
+
+        var fuel = s.November().Where(l => l.CategoryId == Fuel).Aggregate(Money.Zero, (t, l) => t + l.Amount);
+        Assert.Equal(D(99, 40), fuel);
+    }
+
+    [Fact]
+    public void A_balancing_row_on_cash_with_neither_a_category_nor_income_is_spending_under_Uncategorised()
+    {
+        // The reconcile made it income; taking the flag off with no category gives it cash activity on the Uncategorised bucket.
+        var s = new ReportScenario();
+        var row = s.Balancing(Cash, Nov15, -7);
+
+        var line = Assert.Single(s.November());
+        Assert.Equal(Spending(7, Nov15, Cash, Uncategorised, ReportPayee.None, row), line);
+    }
+
+    [Fact]
+    public void A_balancing_row_switched_back_to_income_on_cash_keeps_the_effect_it_was_made_with_and_gives_no_line()
+    {
+        var s = new ReportScenario();
+        s.Balancing(Cash, Nov15, -7, isIncome: true);
+        s.Balancing(Cash, Nov15, 4, isIncome: true);
+
+        Assert.Empty(s.November());
+    }
+
+    [Fact]
+    public void A_balancing_row_made_one_leg_of_a_transfer_between_cash_accounts_gives_no_line_and_conservation_holds()
+    {
+        // As a whole transfer leg it is no longer the row the reconcile made: it moves money to the other account like any
+        // transfer, so the change in cash balances counts it with its other leg (and nets to nothing).
+        var s = new ReportScenario();
+        var pair = Guid.NewGuid();
+        s.Add(new LedgerEntry(Nov15, Cash, D(-30), null, Savings, TransferPairId: pair), balancing: true);
+        s.Add(new LedgerEntry(Nov15, Savings, D(30), null, Cash, TransferPairId: pair));
+
+        Assert.Empty(s.November());
+    }
+
+    [Fact]
+    public void A_balancing_row_on_a_card_made_one_leg_of_a_payment_from_cash_gives_no_line_and_conservation_holds()
+    {
+        var s = new ReportScenario();
+        var pair = Guid.NewGuid();
+        s.Add(new LedgerEntry(Nov15, CardA, D(40), null, Cash, TransferPairId: pair), balancing: true);
+        s.Add(new LedgerEntry(Nov15, Cash, D(-40), null, CardA, TransferPairId: pair));
+
+        Assert.Empty(s.November());
+    }
+
+    [Fact]
+    public void A_balancing_row_on_cash_made_the_income_leg_of_a_sale_from_a_tracking_account_is_income()
+    {
+        // Income on the cash leg of a whole transfer is a sale, not the row the reconcile made.
+        var s = new ReportScenario();
+        var pair = Guid.NewGuid();
+        var cashLeg = s.Add(new LedgerEntry(Nov15, Cash, D(900), null, House, IsIncome: true, TransferPairId: pair), balancing: true);
+        s.Add(new LedgerEntry(Nov15, House, D(-900), null, Cash, TransferPairId: pair));
+
+        var line = Assert.Single(s.November());
+        Assert.Equal(Income(900, Nov15, Cash, ReportPayee.TransferWith(House), cashLeg), line);
+    }
+
+    [Fact]
+    public void A_lone_balancing_leg_on_cash_carrying_income_is_the_plain_row_the_reconcile_made_and_gives_no_line()
+    {
+        var s = new ReportScenario();
+        s.Add(new LedgerEntry(Nov15, Cash, D(-6), null, Savings, IsIncome: true, TransferPairId: Guid.NewGuid()), balancing: true);
+
+        Assert.Empty(s.November());
+    }
+
+    [Fact]
+    public void A_balancing_row_with_no_category_on_a_card_or_a_loan_still_gives_no_line()
+    {
+        var s = new ReportScenario();
+        s.Balancing(CardA, Nov15, -5);
+        s.Balancing(CardA, Nov15, 6);
+        s.Balancing(Mortgage, Nov15, -3);
+
+        Assert.Empty(s.November());
+    }
+
     // ---- Row 2: the cash leg of a whole transfer with a loan, with the income effect ----
 
     [Fact]
@@ -564,6 +681,22 @@ public class ReportLinesTests
         ["card starting balance or no category"] = s => { s.StartingBalance(CardA, Nov15, -500); s.Spend(CardB, Nov15, 25, null); },
         ["loan or tracking, anything"] = s => { s.Spend(Mortgage, Nov15, 1_100, null); s.Refund(House, Nov15, 4_000, null); s.Transfer(Mortgage, House, Nov15, 900); s.Transfer(Mortgage, Investment, Nov15, 300); },
         ["balancing rows"] = s => { s.Balancing(Cash, Nov15, 9, isIncome: true); s.Balancing(CardA, Nov15, -4); s.Balancing(Mortgage, Nov15, 2); },
+        ["balancing rows a person has changed"] = s =>
+        {
+            s.Balancing(Cash, Nov15, D(-87, -40), category: Fuel);
+            s.Balancing(CardA, Nov15, -12, category: Fuel);
+            s.Balancing(Savings, Nov15, -7);
+            var pair = Guid.NewGuid();
+            s.Add(new LedgerEntry(Nov15, Cash, D(-30), null, Savings, TransferPairId: pair), balancing: true);
+            s.Add(new LedgerEntry(Nov15, Savings, D(30), null, Cash, TransferPairId: pair));
+            var payment = Guid.NewGuid();
+            s.Add(new LedgerEntry(Nov15, CardA, D(40), null, Cash, TransferPairId: payment), balancing: true);
+            s.Add(new LedgerEntry(Nov15, Cash, D(-40), null, CardA, TransferPairId: payment));
+            var sale = Guid.NewGuid();
+            s.Add(new LedgerEntry(Nov15, Cash, D(900), null, House, IsIncome: true, TransferPairId: sale), balancing: true);
+            s.Add(new LedgerEntry(Nov15, House, D(-900), null, Cash, TransferPairId: sale));
+            s.Add(new LedgerEntry(Nov15, Cash, D(-6), null, Savings, IsIncome: true, TransferPairId: Guid.NewGuid()), balancing: true);
+        },
     };
 
     [Theory]

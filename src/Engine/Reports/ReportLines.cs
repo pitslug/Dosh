@@ -12,13 +12,17 @@ namespace Budgeting.Engine.Reports;
 ///
 /// | The entry | Line |
 /// |---|---|
-/// | a starting balance, or a balancing row | none |
+/// | a starting balance, or a balancing row while it still has the effect the reconcile gave it (<see cref="IsUnchangedBalancingRow"/>) | none |
 /// | the cash leg of a whole transfer with a loan, with the income effect | spending of minus its amount, under the loan's payment category (Uncategorised when the loan has none) |
 /// | income effect | income of its amount, under its payee |
 /// | cash activity on a category or on the Uncategorised bucket | spending of minus its amount, under that category |
 /// | credit activity | spending of minus its amount, under its category |
 /// | a card row with no category that is not a transfer leg, or is a lone one | spending of minus its amount, under Uncategorised |
 /// | payment activity, and every other entry with no effect | none |
+///
+/// <c>IsBalancing</c> says where a row came from, not what it counts as: a balancing row a person has given a category (or, on
+/// cash, taken the income flag off, or made one leg of a whole transfer) is judged by the rows below like any other row, as the
+/// budget judges it.
 ///
 /// A line's payee is the entry's payee; with none, a transfer leg (whole or lone: it still names its other account) is listed
 /// under its other account and any other entry under no payee.
@@ -61,8 +65,8 @@ public static class ReportLines
     {
         var entry = reportEntry.Entry;
 
-        // A starting balance, or a balancing row | none
-        if (entry.IsStartingBalance || reportEntry.IsBalancing) return null;
+        // A starting balance, or a balancing row while it still has the effect the reconcile gave it | none
+        if (entry.IsStartingBalance || IsUnchangedBalancingRow(reportEntry, isLone, model)) return null;
 
         var payee = reportEntry.PayeeId is Guid payeeId ? ReportPayee.Of(payeeId)
             : entry.TransferAccountId is Guid other ? ReportPayee.TransferWith(other)
@@ -94,5 +98,21 @@ public static class ReportLines
 
         // Payment activity, and every other entry with no effect | none
         return null;
+    }
+
+    /// <summary>
+    /// Whether a balancing row still has the effect the reconcile gave it (spec 4.4): a plain row (not one leg of a whole
+    /// transfer; a lone leg is the plain row it is) with no category, carrying the income flag on a cash account and not elsewhere.
+    /// A category, on any account, makes it count like any categorised row (a split line is its own entry and always has one);
+    /// on cash, a balancing row with neither a category nor income is cash activity on the Uncategorised bucket in the budget,
+    /// and so spending here.
+    /// </summary>
+    private static bool IsUnchangedBalancingRow(ReportEntry reportEntry, bool isLone, BudgetModel model)
+    {
+        var entry = reportEntry.Entry;
+        return reportEntry.IsBalancing
+            && entry.CategoryId is null
+            && (entry.TransferAccountId is null || isLone)
+            && entry.IsIncome == (model.Account(entry.AccountId).Kind == AccountKind.Cash);
     }
 }

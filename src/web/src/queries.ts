@@ -54,6 +54,11 @@ export const keys = {
   loanScenarios: (budgetId: string) => ['b', budgetId, 'loan-scenarios'] as const,
   /** A report read (SPEC 4.28), by tab and the filters sent. */
   report: (budgetId: string, tab: ReportTab, filters: ReportFilters) => ['b', budgetId, 'reports', tab, filters] as const,
+  /**
+   * Every report read of one budget, whatever its tab and filters: in the stale list of every write that can change a report's
+   * figures or names (money, categories, payees, accounts, valuations).
+   */
+  reportsAll: (budgetId: string) => ['b', budgetId, 'reports'] as const,
   /** Everything bank feed of one budget. */
   bankFeedAll: (budgetId: string) => ['b', budgetId, 'bank-feed'] as const,
 };
@@ -175,13 +180,16 @@ export function useInvalidateMoney() {
     keys.accounts(budgetId), keys.registerAll(budgetId), keys.budgetAll(budgetId), keys.categoryTransactionsAll(budgetId),
     // A transaction may have used, made or stopped using a payee: its count and suggestion change.
     keys.payeeList(budgetId), keys.payeesAll(budgetId),
+    // Income, spending and balances in the reports.
+    keys.reportsAll(budgetId),
   ], month && (() => qc.setQueryData(keys.budget(month.budgetId, month.month, month.scale, month.mode), { ...month, undoStepId: null })));
 }
 
 /**
  * After a hide (SPEC 4.6, "Hide"): every money figure, as after an allocation, and the categories, whose hidden flag
- * changed. The hide's answer (`month`) goes in after the reads still running are cancelled, so a read begun before the hide
- * never lands as current.
+ * changed. Not the reports: a hide writes only allocations and the hidden flag, and the reports read neither (hidden
+ * categories count like any other, SPEC 4.28). The hide's answer (`month`) goes in after the reads still running are
+ * cancelled, so a read begun before the hide never lands as current.
  */
 export function useInvalidateHidden() {
   const qc = useQueryClient();
@@ -198,13 +206,17 @@ export function useInvalidateMerge() {
   const qc = useQueryClient();
   return (budgetId: string) => refreshAfterWrite(qc, budgetId, [
     keys.categories(budgetId), keys.scheduled(budgetId), keys.budgetAll(budgetId), keys.registerAll(budgetId), keys.categoryTransactionsAll(budgetId),
-    keys.payeeList(budgetId), keys.payeesAll(budgetId),
+    keys.payeeList(budgetId), keys.payeesAll(budgetId), keys.reportsAll(budgetId),
   ]);
 }
-/** After a change to categories, needs, bills or pay in a budget: the tree, the items and every budget figure. */
+/**
+ * After a change to categories, needs, bills or pay in a budget: the tree, the items and every budget figure, and the
+ * reports, which show categories by name under their group and parent.
+ */
 export function useInvalidatePlan() {
   const qc = useQueryClient();
-  return (budgetId: string) => refreshAfterWrite(qc, budgetId, [keys.categories(budgetId), keys.scheduled(budgetId), keys.budgetAll(budgetId), keys.registerAll(budgetId)]);
+  return (budgetId: string) => refreshAfterWrite(qc, budgetId, [keys.categories(budgetId), keys.scheduled(budgetId), keys.budgetAll(budgetId), keys.registerAll(budgetId),
+    keys.reportsAll(budgetId)]);
 }
 
 /**
@@ -215,6 +227,7 @@ export function useInvalidatePayees() {
   const qc = useQueryClient();
   return (budgetId: string) => refreshAfterWrite(qc, budgetId, [
     keys.payeeList(budgetId), keys.payeesAll(budgetId), keys.registerAll(budgetId), keys.categoryTransactionsAll(budgetId), keys.budgetAll(budgetId),
+    keys.reportsAll(budgetId),
   ]);
 }
 
