@@ -119,11 +119,14 @@ it('ticking a cleared bank row puts it back to To approve', async () => {
 });
 
 describe('the To approve symbol', () => {
-  it('is an amber circle with a dot and no background, in the mock-up and here line for line', async () => {
+  it('is an amber circle with a dot painted from its own centre, in the mock-up and here line for line', async () => {
     const client = await read('src/styles/tokens-and-layout.css'), mockup = await read('../../mockups/assets/dosh.css');
     for (const rule of [
-      ".st.a { border-color: var(--short); } .st.a::after { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--short); }",
-      '.keys .st.a::after { width: 7px; height: 7px; }',
+      '.st.a { border-color: var(--short); background: radial-gradient(circle, var(--short) 3.6px, transparent 4.4px); }',
+      '.keys .st.a { background: radial-gradient(circle, var(--short) 3.1px, transparent 3.9px); }',
     ]) { expect(client).toContain(rule); expect(mockup).toContain(rule); }
+    // A separate dot box beside a 1.5px border landed half a pixel off centre at some screen scales.
+    expect(client).not.toContain('.st.a::after');
+    expect(mockup).not.toContain('.st.a::after');
   });
 });
