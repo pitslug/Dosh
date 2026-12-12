@@ -5,7 +5,7 @@ namespace Budgeting.Engine.BudgetMaths;
 /// cash/credit split of any overspending, including the credit card model; per month, income, Unallocated and
 /// FutureDraw. Pure and deterministic: the same inputs in any order give the same result.
 /// </summary>
-public static class BudgetCalculator
+public static partial class BudgetCalculator
 {
     /// <summary>
     /// The reserved key of the Uncategorised bucket. Uncategorised cash spending lands here and shows as cash
@@ -73,10 +73,19 @@ public static class BudgetCalculator
         /// <summary>The first and last months with data, as <see cref="BudgetCalculator.DataMonths(BudgetInputs)"/> gives them.</summary>
         public (YearMonth? First, YearMonth? Last) DataMonths { get; }
 
+        // For the trials of moving allocations with a category change (MoveTrials), which work month by month.
+        internal BudgetModel Model => _model;
+        internal IReadOnlyDictionary<(YearMonth Month, Guid CategoryId), Money> Allocations => _allocations;
+        internal MonthActivity ActivityIn(YearMonth month) => _activity.GetValueOrDefault(month) ?? new MonthActivity();
+        internal bool HasActivityIn(YearMonth month) => _activity.ContainsKey(month);
+        internal SortedSet<YearMonth> DataMonthSet => _dataMonths;
+
         /// <summary>
         /// Calculates the budget for every month from <paramref name="fromMonth"/> to <paramref name="toMonth"/> inclusive,
         /// as <see cref="BudgetCalculator.Calculate"/> describes: data outside the range still counts, months are worked
-        /// through in order from the earliest data, and FutureDraw looks at every later month that has data.
+        /// through in order from the earliest data, and FutureDraw looks at every later month that has data. A stretch of
+        /// months with no data is worked out once (<see cref="Stretches"/>) and its months share one list of rows, so the cost
+        /// follows the data months, never how far away the range or a far-dated row lies; the range only selects months.
         /// </summary>
         /// <exception cref="ArgumentException">The range is invalid.</exception>
         public BudgetResult Calculate(YearMonth fromMonth, YearMonth toMonth)
@@ -88,44 +97,56 @@ public static class BudgetCalculator
             var dataMonths = _dataMonths;
             var first = dataMonths.Count == 0 ? fromMonth : (fromMonth < dataMonths.Min ? fromMonth : dataMonths.Min);
             var last = dataMonths.Count == 0 ? toMonth : (toMonth > dataMonths.Max ? toMonth : dataMonths.Max);
-            var months = MonthsFrom(first, last);
+            var stretches = Stretches(first, last, dataMonths);
 
-            var categoryMonths = new List<IReadOnlyList<CategoryMonth>>();
+            // One row per category per stretch: a stretch of empty months is worked out once, at its first month.
+            var categoryMonths = new List<IReadOnlyList<CategoryMonth>>(stretches.Count);
             var availableAtEndOfPreviousMonth = new Dictionary<Guid, Money>();
-            foreach (var month in months)
+            foreach (var (start, _) in stretches)
             {
                 var rows = CalculateMonth(
                     _model,
-                    month,
-                    _activity.GetValueOrDefault(month) ?? new MonthActivity(),
+                    start,
+                    _activity.GetValueOrDefault(start) ?? new MonthActivity(),
                     _allocations,
                     availableAtEndOfPreviousMonth);
+                MonthsWorked++;
                 categoryMonths.Add(rows);
                 availableAtEndOfPreviousMonth = rows.ToDictionary(r => r.CategoryId, r => r.Available);
             }
 
-            var totals = months.Select((month, i) => new MonthTotals(
-                month,
-                _activity.GetValueOrDefault(month)?.Income ?? Money.Zero,
+            var totals = stretches.Select((stretch, i) => new MonthTotals(
+                stretch.Start,
+                _activity.GetValueOrDefault(stretch.Start)?.Income ?? Money.Zero,
                 Sum(categoryMonths[i], r => r.Allocated),
                 Sum(categoryMonths[i], r => r.CashOverspent))).ToList();
+            // Each stretch counts once: its months after the first add nothing and are not data months, so they change no sum.
             var unallocated = CalculateUnallocated(totals, dataMonths);
 
-            var result = new List<BudgetMonth>();
-            for (var i = 0; i < months.Count; i++)
+            var blocks = new List<MonthList.Block>();
+            var index = 0;
+            for (var i = 0; i < stretches.Count; i++)
             {
-                if (months[i] < fromMonth || months[i] > toMonth) continue;
-                result.Add(new BudgetMonth(
-                    months[i],
+                var (start, length) = stretches[i];
+                var end = start.AddMonths(length - 1);
+                if (end < fromMonth || start > toMonth) continue;
+                var shownFrom = start < fromMonth ? fromMonth : start;
+                var shownTo = end > toMonth ? toMonth : end;
+                blocks.Add(new MonthList.Block(index, shownTo - shownFrom + 1, new BudgetMonth(
+                    shownFrom,
                     totals[i].Income,
                     totals[i].Allocated,
                     totals[i].CashOverspent,
                     unallocated[i].Unallocated,
                     unallocated[i].FutureDraw,
-                    categoryMonths[i]));
+                    categoryMonths[i])));
+                index += shownTo - shownFrom + 1;
             }
-            return new BudgetResult(result);
+            return new BudgetResult(new MonthList(blocks));
         }
+
+        /// <summary>How many months (a data month, or a stretch of empty months) this preparation has worked out: the cost tests read it.</summary>
+        internal int MonthsWorked { get; private set; }
     }
 
     /// <summary>
@@ -224,7 +245,7 @@ public static class BudgetCalculator
         BudgetModel model,
         YearMonth month,
         MonthActivity activity,
-        Dictionary<(YearMonth, Guid), Money> allocations,
+        IReadOnlyDictionary<(YearMonth, Guid), Money> allocations,
         Dictionary<Guid, Money> previousAvailable)
     {
         var rows = new List<CategoryMonth>();
@@ -368,15 +389,31 @@ public static class BudgetCalculator
 
     // ---- Small helpers ----------------------------------------------------------------------------------------
 
-    private static List<YearMonth> MonthsFrom(YearMonth first, YearMonth last)
+    /// <summary>
+    /// The months from <paramref name="first"/> to <paramref name="last"/> as stretches: each data month alone, and each run of
+    /// months between them with no data as one stretch. Every month of an empty stretch has the same figures as its first: with
+    /// nothing allocated or spent, a category's Available is its carry, never below zero, so the next month carries exactly it
+    /// (spec 2.4 step 1), and income, allocations and overspending are all zero. Working a stretch out once makes the cost
+    /// follow the data months, never the distance between them or to the month asked for.
+    /// </summary>
+    private static List<(YearMonth Start, int Length)> Stretches(YearMonth first, YearMonth last, SortedSet<YearMonth> dataMonths)
     {
-        var months = new List<YearMonth>();
-        for (var m = first; ; m = m.Next)
+        var stretches = new List<(YearMonth, int)>();
+        var next = first; // the first month not yet in a stretch
+        var done = false;
+        foreach (var month in dataMonths) // every data month lies between first and last
         {
-            months.Add(m);
-            if (m == last) break; // stop before Next, which would throw past December 9999
+            if (month > next) stretches.Add((next, month - next));
+            stretches.Add((month, 1));
+            if (month == last)
+            {
+                done = true; // stop before Next, which would throw past December 9999
+                break;
+            }
+            next = month.Next;
         }
-        return months;
+        if (!done) stretches.Add((next, last - next + 1));
+        return stretches;
     }
 
     private static Money Sum<T>(IEnumerable<T> items, Func<T, Money> selector) =>

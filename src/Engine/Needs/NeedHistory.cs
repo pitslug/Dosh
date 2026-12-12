@@ -17,6 +17,9 @@ public sealed class NeedHistory
     private readonly Money[] _allocations = [];
     private readonly Money[]? _availables;
     private readonly Added? _added;
+    // When set, the arrays hold one figure per block of months (an engine run's stretch of months with no data shares one),
+    // and this is the place of each block's first month; otherwise one figure per month.
+    private readonly int[]? _blockStarts;
 
     /// <summary>Creates the history for consecutive months starting at <paramref name="from"/>.</summary>
     /// <param name="firstDataMonth">The budget's first month with a transaction or allocation, or null for an empty budget.</param>
@@ -47,15 +50,20 @@ public sealed class NeedHistory
         _count = _carries.Length;
     }
 
-    /// <summary>A history over arrays made for it alone and never changed afterwards, so they are not copied again.</summary>
-    private NeedHistory(YearMonth? firstDataMonth, YearMonth from, Money[] carries, Money[] allocations, Money[] availables)
+    /// <summary>
+    /// A history over arrays made for it alone and never changed afterwards, so they are not copied again: one figure per block
+    /// of the <paramref name="count"/> months, each block starting at its place in <paramref name="blockStarts"/>, or one per
+    /// month when that is null.
+    /// </summary>
+    private NeedHistory(YearMonth? firstDataMonth, YearMonth from, Money[] carries, Money[] allocations, Money[] availables, int[]? blockStarts, int count)
     {
         _firstDataMonth = firstDataMonth;
         _from = from;
         _carries = carries;
         _allocations = allocations;
         _availables = availables;
-        _count = carries.Length;
+        _blockStarts = blockStarts;
+        _count = count;
     }
 
     /// <summary>A history reading as <paramref name="added"/>'s base with its allocation added.</summary>
@@ -136,20 +144,23 @@ public sealed class NeedHistory
     private Money CarryAt(int i)
     {
         Reads++;
-        return _added is { } a ? a.CarryAt(i) : _carries[i];
+        return _added is { } a ? a.CarryAt(i) : _carries[Slot(i)];
     }
 
     private Money AllocationAt(int i)
     {
         Reads++;
-        return _added is { } a ? a.AllocationAt(i) : _allocations[i];
+        return _added is { } a ? a.AllocationAt(i) : _allocations[Slot(i)];
     }
 
     private Money AvailableAt(int i)
     {
         Reads++;
-        return _added is { } a ? a.AvailableAt(i) : _availables![i];
+        return _added is { } a ? a.AvailableAt(i) : _availables![Slot(i)];
     }
+
+    /// <summary>Where month <paramref name="i"/>'s figures are held.</summary>
+    private int Slot(int i) => _blockStarts is null ? i : MonthList.BlockOf(_blockStarts, i);
 
     /// <summary>
     /// The history of every category the run reports, in one pass over the run (a budget read builds them all, so it never
@@ -161,19 +172,20 @@ public sealed class NeedHistory
         ArgumentNullException.ThrowIfNull(result);
         if (result.Months.Count == 0) throw new ArgumentException("The run covered no month.", nameof(result));
         if (firstDataMonth is { } first && first == default) throw new ArgumentException("The first data month is not a valid month.", nameof(firstDataMonth));
-        var count = result.Months.Count;
+        var (blocks, starts) = BlocksOf(result);
         var columns = new Dictionary<Guid, (Money[] Carries, Money[] Allocations, Money[] Availables)>();
-        for (var i = 0; i < count; i++)
-            foreach (var row in result.Months[i].Categories)
+        for (var i = 0; i < blocks.Count; i++)
+            foreach (var row in blocks[i].Categories)
             {
                 if (!columns.TryGetValue(row.CategoryId, out var column))
-                    columns[row.CategoryId] = column = (new Money[count], new Money[count], new Money[count]);
+                    columns[row.CategoryId] = column = (new Money[blocks.Count], new Money[blocks.Count], new Money[blocks.Count]);
                 column.Carries[i] = row.Carry;
                 column.Allocations[i] = row.Allocated;
                 column.Availables[i] = row.Available;
             }
         var from = result.Months[0].Month;
-        return columns.ToDictionary(c => c.Key, c => new NeedHistory(firstDataMonth, from, c.Value.Carries, c.Value.Allocations, c.Value.Availables));
+        var count = result.Months.Count;
+        return columns.ToDictionary(c => c.Key, c => new NeedHistory(firstDataMonth, from, c.Value.Carries, c.Value.Allocations, c.Value.Availables, starts, count));
     }
 
     /// <summary>The history of a category from an engine run. A month in which the run has no row for it reads zero.</summary>
@@ -181,14 +193,26 @@ public sealed class NeedHistory
     {
         ArgumentNullException.ThrowIfNull(result);
         if (result.Months.Count == 0) throw new ArgumentException("The run covered no month.", nameof(result));
-        var rows = result.Months.Select(m => m.Categories.FirstOrDefault(c => c.CategoryId == categoryId)).ToList();
+        if (firstDataMonth is { } first && first == default) throw new ArgumentException("The first data month is not a valid month.", nameof(firstDataMonth));
+        var (blocks, starts) = BlocksOf(result);
+        var rows = blocks.Select(m => m.Categories.FirstOrDefault(c => c.CategoryId == categoryId)).ToList();
         return new NeedHistory(
             firstDataMonth,
             result.Months[0].Month,
-            rows.Select(r => r?.Carry ?? Money.Zero).ToList(),
-            rows.Select(r => r?.Allocated ?? Money.Zero).ToList(),
-            rows.Select(r => r?.Available ?? Money.Zero).ToList());
+            rows.Select(r => r?.Carry ?? Money.Zero).ToArray(),
+            rows.Select(r => r?.Allocated ?? Money.Zero).ToArray(),
+            rows.Select(r => r?.Available ?? Money.Zero).ToArray(),
+            starts,
+            result.Months.Count);
     }
+
+    /// <summary>
+    /// The run's months as blocks of months with the same figures and the place of each block's first month: the calculator's
+    /// own blocks (a stretch of months with no data is one), so a history costs what the data months cost however long the run;
+    /// one figure per month for a run made some other way.
+    /// </summary>
+    private static (IReadOnlyList<BudgetMonth> Blocks, int[]? Starts) BlocksOf(BudgetResult result) =>
+        result.Months is MonthList list ? (list.Blocks.Select(b => b.First).ToList(), list.Starts) : (result.Months, null);
 
     /// <summary>The carry-over into the month, floored at zero.</summary>
     /// <exception cref="ArgumentOutOfRangeException">The month is outside the run and not before the first data month.</exception>

@@ -397,8 +397,12 @@ public static class ImportPlanner
             foreach (var c in _b.Categories) _shapeCats[c.Id] = ShapeCategory.From(c, !_b.IsLeaf(c.Id));
         }
 
+        /// <summary>
+        /// The row's other transfer leg here, found as every reader finds it (<see cref="TransferLegs.PartnerOf"/>): null for a
+        /// plain row and for a lone leg, whatever other rows share its pair id.
+        /// </summary>
         private Transaction? PairOf(Transaction row) =>
-            row.TransferPairId is Guid pair ? _byPair[pair].FirstOrDefault(t => t.Id != row.Id) : null;
+            row.TransferPairId is Guid pair ? TransferLegs.PartnerOf(row, _byPair[pair]) : null;
 
         private List<Transaction> LinesOf(Transaction row) => _linesOf[row.Id].ToList();
 
@@ -1771,10 +1775,14 @@ public static class ImportPlanner
                     set.Add(c.Id!);
                 }
             }
-            // Parts that add up to zero write an explicit zero allocation, which is harmless and keeps the rule simple.
             foreach (var ((month, _), (r, cents)) in wanted.OrderBy(w => w.Key.Month).ThenBy(w => w.Key.Key, StringComparer.Ordinal))
                 if (cents > MaxCents || cents < -MaxCents)
                     Stop($"The import was stopped: the allocations for {TargetName(r)} in {YearMonth.FromKey(month)} add up to more than the largest amount the app can hold.");
+
+            // Parts that add up to zero are no allocation: a stored allocation is never zero (every writer removes a zero row,
+            // and the budget calculation counts a stored row's month as a data month). None is written; on a re-run the loop
+            // below removes one stored here for that month and category (a first import's budget is empty, so holds none).
+            foreach (var zero in wanted.Where(w => w.Value.Cents == 0).Select(w => w.Key).ToList()) wanted.Remove(zero);
 
             if (!_first)
             {

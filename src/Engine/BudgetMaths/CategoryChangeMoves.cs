@@ -121,7 +121,7 @@ public static class CategoryChangeMoves
     }
 
     /// <summary>The verification of <paramref name="proposal"/> against the budget as stored (see the class summary).</summary>
-    public static MovesPlan Verify(MovesProposal proposal, BudgetInputs untouched) => Verify(proposal, untouched, out _);
+    public static MovesPlan Verify(MovesProposal proposal, BudgetInputs untouched) => Verify(proposal, untouched, out int _);
 
     /// <summary>
     /// The verification of <paramref name="proposal"/> without the <paramref name="excluded"/> months (ones whose moves the caller
@@ -129,40 +129,96 @@ public static class CategoryChangeMoves
     /// so every month kept is proven with them changed and nothing moved. The caller reports them.
     /// </summary>
     public static MovesPlan Verify(MovesProposal proposal, BudgetInputs untouched, IReadOnlySet<YearMonth> excluded) =>
-        Verify(proposal.Without(excluded), untouched, out _);
+        Verify(proposal.Without(excluded), untouched, out int _);
 
-    /// <summary>
-    /// The verification, reporting how many calculations it ran. Every proposed month is tried together first: when that passes,
-    /// all are kept after two calculations. Only when it fails are months tried one at a time, oldest first. The untouched entries
-    /// are classified once for every trial (<see cref="BudgetCalculator.Partial"/>).
-    /// </summary>
+    /// <summary>The verification, reporting how many whole calculations it ran.</summary>
     internal static MovesPlan Verify(MovesProposal proposal, BudgetInputs untouched, out int calculations)
     {
-        calculations = 0;
+        var plan = Verify(proposal, untouched, out VerifyCost cost);
+        calculations = cost.Calculations;
+        return plan;
+    }
+
+    /// <summary>
+    /// What a verification cost: whole calculations (every month, every category), months worked out for every category (inside
+    /// those and by the one-at-a-time trials), months tried one at a time, and trials the one-at-a-time figures left to whole
+    /// calculations.
+    /// </summary>
+    internal sealed record VerifyCost(int Calculations, int Months, int Trials, int WholeTrials);
+
+    /// <summary>
+    /// The verification, reporting what it cost. Every proposed month is tried together first: when that passes, all are kept
+    /// after two calculations. Only when it fails are months tried one at a time, oldest first, each with the months kept so far,
+    /// worked out month by month in one pass (<see cref="BudgetCalculator.MoveTrials"/>): the trials cost about one calculation
+    /// between them however many months there are, with exactly the answers two whole calculations per trial give. When an entry
+    /// shares a transfer pair id with an entry of another month (only in hand-made data), one entry's effect can depend on another
+    /// month's, which the trials do not allow for, and each trial is two whole calculations instead. The untouched entries are
+    /// classified once for every trial (<see cref="BudgetCalculator.Partial"/>).
+    /// </summary>
+    internal static MovesPlan Verify(MovesProposal proposal, BudgetInputs untouched, out VerifyCost cost)
+    {
+        cost = new VerifyCost(0, 0, 0, 0);
         if (proposal.IsEmpty) return new MovesPlan([], []);
         var shifts = proposal.Shifts;
         var partial = new BudgetCalculator.Partial(untouched, proposal.Changes.SelectMany(c => c.Before.Concat(c.After)));
         var all = shifts.Keys.ToList();
         List<YearMonth> kept = [], leftOut = [];
-        if (all.Count > 1 && Neutral(partial, proposal, all.ToHashSet(), ref calculations)) kept = all;
+        var calculations = 0;
+        var months = 0;
+        if (all.Count > 1 && Neutral(partial, proposal, all.ToHashSet(), ref calculations, ref months)) kept = all;
+        else if (PairsStayInTheirMonth(proposal, untouched))
+        {
+            var trials = new BudgetCalculator.MoveTrials(
+                partial.With(Entries(proposal, reverted: new HashSet<YearMonth>()), []),
+                partial.With(Entries(proposal, reverted: all.ToHashSet()), []),
+                shifts);
+            foreach (var month in all)
+            {
+                if (trials.TryKeep(month, () => Neutral(partial, proposal, kept.Append(month).ToHashSet(), ref calculations, ref months))) kept.Add(month);
+                else leftOut.Add(month);
+            }
+            cost = new VerifyCost(calculations, months + trials.MonthsWorked, all.Count, trials.WholeTrials);
+        }
         else
         {
             foreach (var month in all)
             {
-                if (Neutral(partial, proposal, kept.Append(month).ToHashSet(), ref calculations)) kept.Add(month);
+                if (Neutral(partial, proposal, kept.Append(month).ToHashSet(), ref calculations, ref months)) kept.Add(month);
                 else leftOut.Add(month);
             }
+            cost = new VerifyCost(calculations, months, all.Count, 0);
         }
+        if (cost.Calculations == 0 && cost.Trials == 0) cost = new VerifyCost(calculations, months, 0, 0);
         return new MovesPlan(
             kept.SelectMany(m => shifts[m].OrderBy(x => x.Key).Select(x => new AllocationShift(m, x.Key, x.Value))).ToList(),
             leftOut);
     }
 
     /// <summary>
+    /// Whether every entry carrying a transfer pair id that a changed entry carries is dated in one month: then each entry's effect
+    /// depends only on entries of its own month (a lone leg is judged on the entries sharing its pair id), as the trials need.
+    /// </summary>
+    private static bool PairsStayInTheirMonth(MovesProposal proposal, BudgetInputs untouched)
+    {
+        var changed = proposal.Changes.SelectMany(c => c.Before.Concat(c.After)).ToList();
+        var pairs = changed.Select(e => e.TransferPairId).OfType<Guid>().ToHashSet();
+        if (pairs.Count == 0) return true;
+        var monthOf = new Dictionary<Guid, YearMonth>();
+        foreach (var e in changed.Concat(untouched.Entries))
+        {
+            if (e.TransferPairId is not Guid pair || !pairs.Contains(pair)) continue;
+            var month = YearMonth.From(e.Date);
+            if (monthOf.TryGetValue(pair, out var known) && known != month) return false;
+            monthOf[pair] = month;
+        }
+        return true;
+    }
+
+    /// <summary>
     /// Whether moving the allocations of <paramref name="months"/> together with every change made gives exactly the figures of
     /// every change made except those months' proposing rows, with nothing moved. Two calculations.
     /// </summary>
-    private static bool Neutral(BudgetCalculator.Partial partial, MovesProposal proposal, HashSet<YearMonth> months, ref int calculations)
+    private static bool Neutral(BudgetCalculator.Partial partial, MovesProposal proposal, HashSet<YearMonth> months, ref int calculations, ref int monthsWorked)
     {
         var moved = partial.With(Entries(proposal, reverted: new HashSet<YearMonth>()),
             months.SelectMany(m => proposal.Shifts[m].Select(x => new Allocation(m, x.Key, x.Value))).ToList());
@@ -172,7 +228,9 @@ public static class CategoryChangeMoves
         var lasts = new[] { moved.DataMonths.Last, asIfUnchanged.DataMonths.Last }.OfType<YearMonth>().ToList();
         var (from, to) = (firsts.Min(), lasts.Max());
         calculations += 2;
-        return Render(moved.Calculate(from, to)) == Render(asIfUnchanged.Calculate(from, to));
+        var same = SameFigures(moved.Calculate(from, to), asIfUnchanged.Calculate(from, to));
+        monthsWorked += moved.MonthsWorked + asIfUnchanged.MonthsWorked;
+        return same;
     }
 
     /// <summary>
@@ -191,8 +249,28 @@ public static class CategoryChangeMoves
         return entries;
     }
 
-    private static string Render(BudgetResult result) => string.Join("\n", result.Months.Select(m =>
-        $"{m.Month} {m.Unallocated.Cents} " + string.Join(" ", m.Categories.OrderBy(c => c.CategoryId).Select(c => $"{c.CategoryId}:{c.Available.Cents}"))));
+    /// <summary>
+    /// Whether two calculations over the same months have the same Unallocated in every month and the same Available for every
+    /// category, stopping at the first difference. Months that share one list of rows in both are compared once.
+    /// </summary>
+    private static bool SameFigures(BudgetResult a, BudgetResult b)
+    {
+        if (a.Months.Count != b.Months.Count) return false;
+        IReadOnlyList<CategoryMonth>? lastA = null, lastB = null;
+        using var other = b.Months.GetEnumerator();
+        foreach (var x in a.Months)
+        {
+            other.MoveNext();
+            var y = other.Current;
+            if (x.Month != y.Month || x.Unallocated != y.Unallocated) return false;
+            if (ReferenceEquals(x.Categories, lastA) && ReferenceEquals(y.Categories, lastB)) continue;
+            if (x.Categories.Count != y.Categories.Count) return false;
+            for (var i = 0; i < x.Categories.Count; i++)
+                if (x.Categories[i].CategoryId != y.Categories[i].CategoryId || x.Categories[i].Available != y.Categories[i].Available) return false;
+            (lastA, lastB) = (x.Categories, y.Categories);
+        }
+        return true;
+    }
 
     /// <summary>The effects of one transaction's entries in each month before <paramref name="thisMonth"/>.</summary>
     private static Dictionary<YearMonth, MonthEffects> EffectsByMonth(IReadOnlyList<LedgerEntry> entries, BudgetModel model, YearMonth thisMonth)
