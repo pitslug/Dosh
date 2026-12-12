@@ -16,25 +16,6 @@ public sealed record AllocationShift(YearMonth Month, Guid CategoryId, Money Cha
 public sealed record MovesPlan(IReadOnlyList<AllocationShift> Shifts, IReadOnlyList<YearMonth> LeftOut);
 
 /// <summary>
-/// Past months' allocations following a category change (owner, 5 December 2026; spec 2.4 "Moving the allocations too").
-/// <para>
-/// Proposal: for every month before <c>thisMonth</c>, each changed transaction whose only change in that month is which categories,
-/// or income, its money sits on proposes an allocation equal to the spending moved, per category: the old category's allocation
-/// changes by the money that left it and the new one's by the money that reached it, with opposite signs. Only the same row
-/// counts: in that month its entries keep their accounts and their amount per account, the total on categories and income is the
-/// same, and its Uncategorised and payment effects are unchanged. Income has no allocation, so a change between a category and
-/// income proposes only the category's side.
-/// </para>
-/// <para>
-/// Verification: a month's proposal is kept only when the calculation proves it neutral. With the months kept so far and this one,
-/// every month's Unallocated and every category's Available (payment categories and the Uncategorised bucket included), over the
-/// whole run, must be exactly what they are with those months' proposing rows left as they were and nothing moved. Months are
-/// tried oldest first; a month that would change any figure is left out (its rows still change, with nothing moved). The engine
-/// is non-linear where card spending meets an overspent category (how overspending splits between cash and the card, and what
-/// reaches the card's payment category), so neutrality is proven, never predicted. Pure.
-/// </para>
-/// </summary>
-/// <summary>
 /// What a category change proposes to move, before verification (<see cref="CategoryChangeMoves.Propose"/>): made from the accounts
 /// and categories alone.
 /// </summary>
@@ -67,6 +48,25 @@ public sealed class MovesProposal
             Proposing.Where(p => !months.Contains(p.Month)).ToHashSet());
 }
 
+/// <summary>
+/// Past months' allocations following a category change (owner, 5 December 2026; spec 2.4 "Moving the allocations too").
+/// <para>
+/// Proposal: for every month before <c>thisMonth</c>, each changed transaction whose only change in that month is which categories,
+/// or income, its money sits on proposes an allocation equal to the spending moved, per category: the old category's allocation
+/// changes by the money that left it and the new one's by the money that reached it, with opposite signs. Only the same row
+/// counts: in that month its entries keep their accounts and their amount per account, the total on categories and income is the
+/// same, and its Uncategorised and payment effects are unchanged. Income has no allocation, so a change between a category and
+/// income proposes only the category's side.
+/// </para>
+/// <para>
+/// Verification: a month's proposal is kept only when the calculation proves it neutral. With the months kept so far and this one,
+/// every month's Unallocated and every category's Available (payment categories and the Uncategorised bucket included), over the
+/// whole run, must be exactly what they are with those months' proposing rows left as they were and nothing moved. Months are
+/// tried oldest first; a month that would change any figure is left out (its rows still change, with nothing moved). The engine
+/// is non-linear where card spending meets an overspent category (how overspending splits between cash and the card, and what
+/// reaches the card's payment category), so neutrality is proven, never predicted. Pure.
+/// </para>
+/// </summary>
 public static class CategoryChangeMoves
 {
     /// <param name="untouched">Accounts, categories, allocations as stored, and every entry the write leaves alone.</param>

@@ -19,6 +19,8 @@ internal static class CalculatorReference
             model.CheckAllocation(allocation);
             allocations[(allocation.Month, allocation.CategoryId)] = allocations.GetValueOrDefault((allocation.Month, allocation.CategoryId)) + allocation.Amount;
         }
+        // A month and category whose allocations add up to zero hold no allocation (spec 2.4, a data month holds an allocation).
+        foreach (var zero in allocations.Where(x => x.Value.IsZero).Select(x => x.Key).ToList()) allocations.Remove(zero);
         var activity = new Dictionary<YearMonth, BudgetCalculator.MonthActivity>();
         var lone = TransferPairs.LoneFlags(inputs.Entries);
         for (var i = 0; i < inputs.Entries.Count; i++)

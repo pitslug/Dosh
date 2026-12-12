@@ -13,9 +13,10 @@ namespace Budgeting.Api.Tests.Budget;
 /// A budget read's cost does not grow with the distance between the last data month and the month viewed, or with one
 /// far-dated row (a mistyped year): the engine works out an empty stretch of months once, not once per month, and its months share
 /// one list of rows. Measured as the bytes the read allocates on its own thread (the engine run and the shaping are synchronous),
-/// on a budget of 100 categories. Before the fix a read of 2999-12 allocated about 440 MB here and one row in 2206 about 80 MB.
-/// What is left is <c>BudgetComputation</c> walking the run's months one by one (about 80 bytes a month, nothing per category;
-/// TODO.md "Budget reads walk every month of the run"). All names and figures are invented.
+/// on a budget of 100 categories, three of them with weekly, fortnightly and monthly needs that are sources of spare money (whose
+/// later-month check reaches the last data month; a need by a date there is judged month by month, TODO.md "Spare money of a need
+/// by a date is judged month by month"). Before the fixes a read of 2999-12 allocated about 440 MB here and one row in 2206 about 80 MB; after the
+/// engine's fix, <c>BudgetComputation</c> still walked every month (about 1.6 MB for 2999-12). All names and figures are invented.
 /// </summary>
 public class BudgetReadDistanceTests(ITestOutputHelper output)
 {
@@ -35,6 +36,10 @@ public class BudgetReadDistanceTests(ITestOutputHelper output)
         foreach (var month in new[] { "2026-10", "2026-11", "2026-12" })
             for (var i = 0; i < 5; i++) await app.Allocate(month, categories[i], 10_000 + i * 100);
         await api.CreateTransaction(new { accountId = cash, date = "2026-11-20", amountCents = -4_500, categoryId = categories[0] });
+        // Needs below what is allocated, so each is a source with spare money and its later months are checked.
+        await app.SetNeed(categories[0], "weekly", 1_000);
+        await app.SetNeed(categories[1], "fortnightly", 2_000);
+        await app.SetNeed(categories[2], "monthly", 5_000);
         return categories;
     }
 
@@ -63,17 +68,29 @@ public class BudgetReadDistanceTests(ITestOutputHelper output)
         var near = ReadBytes(await SnapshotAsync(app), new YearMonth(2026, 12));
         var farView = ReadBytes(await SnapshotAsync(app), new YearMonth(2999, 12));
 
-        // One allocation dated 180 years ahead makes 2206 the last data month, so every read reaches it.
+        // One allocation after a gap of months: first nine months ahead, then 180 years ahead (2206 becomes the last data month,
+        // so every read and every source's later-month check reaches it). The same shape at two distances.
+        await app.Allocate("2027-09", categories[7], 1_000);
+        var nearRowSnapshot = await SnapshotAsync(app);
+        var nearRow = ReadBytes(nearRowSnapshot, new YearMonth(2026, 12));
+        var nearRowFarView = ReadBytes(nearRowSnapshot, new YearMonth(2999, 12));
+        await app.Allocate("2027-09", categories[7], 0);
         await app.Allocate("2206-03", categories[7], 1_000);
         var farRowSnapshot = await SnapshotAsync(app);
         var farRow = ReadBytes(farRowSnapshot, new YearMonth(2026, 12));
         var farRowFarView = ReadBytes(farRowSnapshot, new YearMonth(2999, 12));
 
-        output.WriteLine($"near {near:N0} B, 2999-12 {farView:N0} B, with a row in 2206 {farRow:N0} B, both {farRowFarView:N0} B");
-        // A month worked out costs about a hundred bytes per category, so 973 years of months would cost hundreds of times a near
-        // read; what is left of the distance is the walk over the months, a small part of one.
+        output.WriteLine($"near {near:N0} B, 2999-12 {farView:N0} B; a row in 2027-09 {nearRow:N0} B ({nearRowFarView:N0} B viewing 2999-12); " +
+            $"a row in 2206-03 {farRow:N0} B ({farRowFarView:N0} B viewing 2999-12)");
+        // Distance alone: the same budget read 973 years away, and the same row nine months or 180 years ahead, cost the same but
+        // for a few kilobytes (a month worked out costs about a hundred bytes per category, so a walk over 11,676 months would show).
+        void Same(string what, long bytes, long than) =>
+            Assert.True(bytes <= than + than / 20, $"{what} allocated {bytes:N0} bytes against {than:N0}.");
+        Same("Viewing 2999-12", farView, near);
+        Same("A row in 2206", farRow, nearRow);
+        Same("A row in 2206 viewing 2999-12", farRowFarView, nearRowFarView);
         foreach (var (what, bytes) in new[] { ("viewing 2999-12", farView), ("a row in 2206", farRow), ("both", farRowFarView) })
-            Assert.True(bytes < near * 3, $"A read with {what} allocated {bytes:N0} bytes; a near month's read allocated {near:N0}.");
+            Assert.True(bytes < near * 3 / 2, $"A read with {what} allocated {bytes:N0} bytes; a near month's read allocated {near:N0}.");
     }
 
     [MeasurementFact("BUDGET_DISTANCE_MEASURE")]

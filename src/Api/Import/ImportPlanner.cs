@@ -1779,8 +1779,8 @@ public static class ImportPlanner
                 if (cents > MaxCents || cents < -MaxCents)
                     Stop($"The import was stopped: the allocations for {TargetName(r)} in {YearMonth.FromKey(month)} add up to more than the largest amount the app can hold.");
 
-            // Parts that add up to zero are no allocation: a stored allocation is never zero (every writer removes a zero row,
-            // and the budget calculation counts a stored row's month as a data month). None is written; on a re-run the loop
+            // Parts that add up to zero are no allocation: every writer removes a zero row (imports before December 2026 stored
+            // some; the budget calculation ignores them). None is written; on a re-run the loop
             // below removes one stored here for that month and category (a first import's budget is empty, so holds none).
             foreach (var zero in wanted.Where(w => w.Value.Cents == 0).Select(w => w.Key).ToList()) wanted.Remove(zero);
 

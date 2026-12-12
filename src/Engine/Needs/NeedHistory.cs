@@ -159,6 +159,21 @@ public sealed class NeedHistory
         return _added is { } a ? a.AvailableAt(i) : _availables![Slot(i)];
     }
 
+    /// <summary>
+    /// The last month, from <paramref name="month"/> on, whose carry, allocation and Available are held as one figure with
+    /// <paramref name="month"/>'s: the end of the engine's stretch of months with no data that holds it, where every month
+    /// carries in what it holds and allocates nothing. The month itself for a data month, a history read month by month, or
+    /// one with an allocation added.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException">The month is outside the run and not before the first data month.</exception>
+    internal YearMonth StretchEnd(YearMonth month)
+    {
+        if (_added is not null || _blockStarts is null || IndexOf(month) is not { } i) return month;
+        var block = MonthList.BlockOf(_blockStarts, i);
+        var end = (block + 1 < _blockStarts.Length ? _blockStarts[block + 1] : _count) - 1;
+        return _from.AddMonths(end);
+    }
+
     /// <summary>Where month <paramref name="i"/>'s figures are held.</summary>
     private int Slot(int i) => _blockStarts is null ? i : MonthList.BlockOf(_blockStarts, i);
 

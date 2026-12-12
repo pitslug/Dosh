@@ -55,7 +55,8 @@ public static partial class BudgetCalculator
 
     /// <summary>
     /// A budget's inputs checked and classified once (<see cref="Prepare"/>): its data months, and the calculation over any
-    /// range. Nothing in it changes after it is made, so one preparation serves every calculation of a request.
+    /// range. Its inputs and data months never change after it is made (only the cost tests' count of months worked out rises),
+    /// so one preparation serves every calculation of a request.
     /// </summary>
     public sealed class PreparedBudget
     {
@@ -206,6 +207,10 @@ public static partial class BudgetCalculator
 
     // ---- Inputs into per-month sums -------------------------------------------------------------------------
 
+    /// <summary>
+    /// Each month and category's allocations added up. A sum of zero is no allocation (a stored zero row, which imports before
+    /// December 2026 wrote, or rows that cancel out): it is dropped, so it makes no data month, as <see cref="Partial"/> drops one.
+    /// </summary>
     private static Dictionary<(YearMonth Month, Guid CategoryId), Money> SumAllocations(
         IReadOnlyList<Allocation> allocations, BudgetModel model)
     {
@@ -216,6 +221,7 @@ public static partial class BudgetCalculator
             var key = (allocation.Month, allocation.CategoryId);
             sums[key] = sums.GetValueOrDefault(key) + allocation.Amount;
         }
+        foreach (var zero in sums.Where(x => x.Value.IsZero).Select(x => x.Key).ToList()) sums.Remove(zero);
         return sums;
     }
 

@@ -86,12 +86,37 @@ public sealed record BudgetResult(IReadOnlyList<BudgetMonth> Months)
     public BudgetMonth Month(YearMonth month) =>
         (Months is MonthList list ? list.Find(month) : Months.FirstOrDefault(m => m.Month == month))
         ?? throw new KeyNotFoundException($"Month {month} was not calculated.");
+
+    /// <summary>
+    /// The months from <paramref name="from"/> to <paramref name="to"/> that were calculated, as runs of consecutive months whose
+    /// figures are the same but for the month: each run's first month in the range and its last. A stretch of months with no
+    /// data is one run, so a walk over the runs costs what the data months cost, however far the range reaches; every other
+    /// month is a run of its own.
+    /// </summary>
+    public IEnumerable<(BudgetMonth First, YearMonth Last)> Runs(YearMonth from, YearMonth to)
+    {
+        if (Months is MonthList list)
+        {
+            foreach (var block in list.Blocks)
+            {
+                var start = block.First.Month;
+                var end = start.AddMonths(block.Length - 1);
+                if (end < from || start > to) continue;
+                yield return (start < from ? list.Find(from)! : block.First, end > to ? to : end);
+            }
+        }
+        else
+        {
+            foreach (var m in Months)
+                if (m.Month >= from && m.Month <= to) yield return (m, m.Month);
+        }
+    }
 }
 
 /// <summary>
 /// Consecutive months held as blocks: a block is months whose figures are all the same but for the month itself (a stretch of
 /// months with no data, or one data month), kept once as its first month. A month is made when it is read, sharing its block's
-/// rows, and kept, so a caller that walks the months again makes none.
+/// rows (a walk that needs only the figures reads <see cref="BudgetResult.Runs"/> instead, and makes none).
 /// </summary>
 internal sealed class MonthList : IReadOnlyList<BudgetMonth>
 {
@@ -100,7 +125,6 @@ internal sealed class MonthList : IReadOnlyList<BudgetMonth>
 
     private readonly Block[] _blocks;
     private readonly int[] _starts;
-    private BudgetMonth?[]? _made; // months after a block's first, once read
 
     /// <param name="blocks">Blocks of consecutive months, in order, each starting where the one before ends.</param>
     internal MonthList(IReadOnlyList<Block> blocks)
@@ -129,9 +153,7 @@ internal sealed class MonthList : IReadOnlyList<BudgetMonth>
     private BudgetMonth Make(Block block, int index)
     {
         var offset = index - block.StartIndex;
-        if (offset == 0) return block.First;
-        _made ??= new BudgetMonth?[Count];
-        return _made[index] ??= block.First with { Month = block.First.Month.AddMonths(offset) };
+        return offset == 0 ? block.First : block.First with { Month = block.First.Month.AddMonths(offset) };
     }
 
     /// <summary>The month's figures, or null for a month outside the list.</summary>

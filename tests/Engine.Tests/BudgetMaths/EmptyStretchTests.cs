@@ -108,6 +108,69 @@ public class EmptyStretchTests
         }
     }
 
+    [Theory]
+    [MemberData(nameof(Budgets))]
+    public void Walking_the_runs_finds_what_walking_every_month_finds(int seed, int? farYear, bool gaps)
+    {
+        // The budget read's walks (BudgetComputation): each category's lowest Available from a month on, the lowest Unallocated
+        // over a range, and each category's first month holding money from today's month on (payment categories are hidden by it).
+        var s = Make(seed, farYear, gaps);
+        var inputs = s.Inputs();
+        var prepared = BudgetCalculator.Prepare(inputs);
+        var last = RandomBudgets.LastDataMonth(s);
+        var end = new[] { last, Last }.Max();
+        var result = prepared.Calculate(Scenario.Nov, end);
+        var everyMonth = CalculatorReference.Calculate(inputs, Scenario.Nov, end).Months;
+        foreach (var from in new[] { Scenario.Nov, Scenario.Dec, new YearMonth(2027, 5), new YearMonth(2027, 9), last, new YearMonth(2999, 1) })
+        {
+            var lowest = new Dictionary<Guid, Money>();
+            foreach (var (m, _) in result.Runs(from, end))
+                foreach (var row in m.Categories)
+                    lowest[row.CategoryId] = lowest.TryGetValue(row.CategoryId, out var known) && known <= row.Available ? known : row.Available;
+            var expected = everyMonth.Where(m => m.Month >= from).SelectMany(m => m.Categories)
+                .GroupBy(c => c.CategoryId).ToDictionary(g => g.Key, g => g.Min(c => c.Available.Cents));
+            Assert.Equal(expected, lowest.ToDictionary(x => x.Key, x => x.Value.Cents));
+
+            foreach (var to in new[] { from, from.AddMonths(3), last > from ? last : from, end }.Select(m => m > end ? end : m))
+            {
+                Assert.Equal(everyMonth.Where(m => m.Month >= from && m.Month <= to).Min(m => m.Unallocated.Cents),
+                    result.Runs(from, to).Min(r => r.First.Unallocated.Cents));
+                // Each run's first month and last cover the range exactly, in order.
+                var runs = result.Runs(from, to).ToList();
+                Assert.Equal(from, runs[0].First.Month);
+                Assert.Equal(to, runs[^1].Last);
+                for (var i = 1; i < runs.Count; i++) Assert.Equal(runs[i - 1].Last.Next, runs[i].First.Month);
+            }
+
+            var firstHeld = new Dictionary<Guid, (YearMonth, long)>();
+            foreach (var (m, _) in result.Runs(from, end))
+                foreach (var row in m.Categories)
+                    if (row.Available.Cents != 0) firstHeld.TryAdd(row.CategoryId, (m.Month, row.Available.Cents));
+            var expectedHeld = new Dictionary<Guid, (YearMonth, long)>();
+            foreach (var m in everyMonth.Where(m => m.Month >= from))
+                foreach (var row in m.Categories)
+                    if (row.Available.Cents != 0) expectedHeld.TryAdd(row.CategoryId, (m.Month, row.Available.Cents));
+            Assert.Equal(expectedHeld, firstHeld);
+        }
+    }
+
+    [Fact]
+    public void A_stored_allocation_of_zero_or_allocations_adding_up_to_zero_make_no_data_month()
+    {
+        // Imports before December 2026 stored zero allocations. A month holds data only when it holds an allocation (or an
+        // entry with a budget effect), and a zero is none: it must not move the first or last data month, or any figure.
+        var s = RandomBudgets.Make(3);
+        var plain = s.Inputs();
+        s.Allocations.Add(new Allocation(new YearMonth(2026, 2), Scenario.Fuel, Money.Zero));
+        s.Allocations.Add(new Allocation(new YearMonth(2206, 3), Scenario.Fuel, Money.Zero));
+        s.Allocations.Add(new Allocation(new YearMonth(2207, 1), Scenario.Fuel, Scenario.D(40)));
+        s.Allocations.Add(new Allocation(new YearMonth(2207, 1), Scenario.Fuel, Scenario.D(-40)));
+        var withZeros = s.Inputs();
+
+        Assert.Equal(BudgetCalculator.DataMonths(plain), BudgetCalculator.DataMonths(withZeros));
+        RandomBudgets.AssertSame(BudgetCalculator.Calculate(plain, new YearMonth(2026, 1), Last), BudgetCalculator.Calculate(withZeros, new YearMonth(2026, 1), Last));
+    }
+
     // ---- Cost ----
 
     [Fact]
@@ -119,9 +182,9 @@ public class EmptyStretchTests
         var far = BudgetCalculator.Prepare(inputs);
         _ = far.Calculate(Scenario.Dec, Last);
 
-        // The data months, and one stretch after them that reaches December 2999.
+        // The data months and the empty stretches between them; and one stretch after them that reaches December 2999.
+        Assert.Equal(StretchesOf(RandomBudgets.DataMonths(RandomBudgets.Make(7))), near.MonthsWorked);
         Assert.Equal(near.MonthsWorked + 1, far.MonthsWorked);
-        Assert.Equal(RandomBudgets.DataMonths(RandomBudgets.Make(7)).Count, near.MonthsWorked);
     }
 
     [Fact]
@@ -137,8 +200,15 @@ public class EmptyStretchTests
             _ = prepared.Calculate(Scenario.Dec, Last);
             counts.Add(prepared.MonthsWorked);
         }
-        var dataMonths = RandomBudgets.DataMonths(plain).Count;
-        // The data months, the empty stretch before the far month and the far month; then the stretch after it, unless it is the last.
-        Assert.Equal([dataMonths + 3, dataMonths + 3, dataMonths + 2], counts);
+        var near = StretchesOf(RandomBudgets.DataMonths(plain));
+        // The near ones, the empty stretch before the far month and the far month; then the stretch after it, unless it is the last.
+        Assert.Equal([near + 3, near + 3, near + 2], counts);
+    }
+
+    /// <summary>The data months from the first to the last, and one stretch for each run of months between them with none.</summary>
+    private static int StretchesOf(ISet<YearMonth> dataMonths)
+    {
+        var sorted = dataMonths.Order().ToList();
+        return sorted.Count + sorted.Zip(sorted.Skip(1)).Count(p => p.Second - p.First > 1);
     }
 }
