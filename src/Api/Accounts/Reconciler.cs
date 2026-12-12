@@ -21,12 +21,12 @@ public sealed class Reconciler(AppDbContext db, TimeProvider time, UndoJournal j
         var account = await db.Set<Account>().FindAsync(accountId) ?? throw ApiProblem.NotFound($"There is no account with id {accountId}.");
         if (account.IsClosed) throw ApiProblem.Conflict($"{account.Name} is closed. Reopen it to reconcile it.");
         if (account.Group == AccountGroup.Tracking) throw ApiProblem.Conflict($"{account.Name} is a tracking account; it is valued, not reconciled.");
-        var bankBalance = input.BankBalanceCents ?? throw ApiProblem.BadInput("bankBalanceCents is required.");
+        var bankBalance = AmountBounds.Require(input.BankBalanceCents ?? throw ApiProblem.BadInput("bankBalanceCents is required."), "The bank balance");
 
         var settled = await db.Set<Transaction>()
             .Where(t => t.AccountId == accountId && t.SplitParentId == null && t.State != TransactionState.Uncleared)
             .ToListAsync();
-        var difference = bankBalance - settled.Sum(t => t.AmountCents);
+        var difference = checked(bankBalance - settled.Sum(t => t.AmountCents));
 
         var toLock = settled.Where(t => t.State == TransactionState.Cleared).ToList();
         if (difference != 0 && input.AddBalancingTransaction != true) return new ReconcileResult(false, difference, 0);
@@ -39,6 +39,8 @@ public sealed class Reconciler(AppDbContext db, TimeProvider time, UndoJournal j
 
         if (difference != 0)
         {
+            // The balancing row is an amount like any other: each figure is bounded, the difference between them may not be.
+            AmountBounds.Require(difference, "The difference from the bank balance");
             var balancing = BalancingTransaction(account, difference);
             db.Add(balancing);
             toLock.Add(balancing);

@@ -236,7 +236,7 @@ public sealed class ReportService(AppDbContext db, TimeProvider clock)
         {
             lines = ReportLines.Build(inputs, dates.From, dates.To, chosen.Select(a => a.Id));
         }
-        catch (ArgumentException e)
+        catch (Exception e) when (BudgetComputation.IsStoredDataRefusal(e))
         {
             throw BudgetComputation.CouldNotWorkOut(e);
         }

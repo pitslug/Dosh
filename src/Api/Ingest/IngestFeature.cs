@@ -401,7 +401,8 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
 
         var categoryId = TransactionShape.LoanPaymentCategory(ShapeAccount.From(account), ShapeAccount.From(target));
         var shape = new ShapeDraft(account.Id, targetId, row.AmountCents, categoryId, false, TransactionState.Uncleared, null) { OtherLeg = OtherLeg.StartsUncleared };
-        var facts = await ShapeFacts.LoadAsync(db, shape, known.CategoriesWithItems, holdLeaves: true);
+        // The linked account is not held (a pull's rows never are); the payment's other account is held below, closed or not.
+        var facts = await ShapeFacts.LoadAsync(db, shape, known.CategoriesWithItems, holdLeaves: true, holdKinds: false);
         if (TransactionShape.Check(shape, ShapeMode.HandNew, facts.Accounts, facts.Categories) is not null) return false;
 
         var pairId = Guid.NewGuid();
@@ -485,6 +486,9 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
                 throw ApiProblem.BadInput($"Transaction {i + 1}: {BankFeedPrefixRefusal} Nothing was imported.");
             if (row.Date is null) throw ApiProblem.BadInput($"Transaction {i + 1} ({row.ImportId}) has no date. Nothing was imported.");
             if (row.AmountCents is null) throw ApiProblem.BadInput($"Transaction {i + 1} ({row.ImportId}) has no amountCents. Nothing was imported.");
+            // Bounded before anything is added (AmountBounds); TransactionShape.Check asks the same of every row it judges.
+            if (!AmountBounds.Holds(row.AmountCents.Value))
+                throw ApiProblem.BadInput($"Transaction {i + 1} ({row.ImportId}): {AmountBounds.Beyond("its amount")} Nothing was imported.");
             DateBounds.Check(row.Date.Value, $"Transaction {i + 1}'s date");
             FieldLimits.Check(row.ImportId, FieldLimits.ImportId, $"Transaction {i + 1}'s importId");
             FieldLimits.Check(row.PayeeName?.Trim(), FieldLimits.Name, $"Transaction {i + 1}'s payeeName");
@@ -539,7 +543,9 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
         var isIncome = pick?.IsIncome ?? false;
 
         var shape = new ShapeDraft(account.Id, null, row.AmountCents!.Value, categoryId, isIncome, TransactionState.Uncleared, null) { OtherLeg = OtherLeg.None };
-        (await ShapeFacts.LoadAsync(db, shape, fed?.CategoriesWithItems ?? batch!.PayeeCategory.CategoriesWithItems, holdLeaves: true))
+        // A pull's row (fed) does not hold its account: a linked account's kind cannot change and an unlink waits on the
+        // connection's lock, so a reconcile or close meanwhile never fails the pull's save (docs/SPEC.md 4.18, "Pulling").
+        (await ShapeFacts.LoadAsync(db, shape, fed?.CategoriesWithItems ?? batch!.PayeeCategory.CategoriesWithItems, holdLeaves: true, holdKinds: fed is null))
             .Require(shape, ShapeMode.Ingest, existing: null);
 
         var transaction = new Transaction

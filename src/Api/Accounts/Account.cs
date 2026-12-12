@@ -18,6 +18,12 @@ public sealed class Account : IBudgetOwned
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid BudgetId { get; set; }
     public required string Name { get; set; }
+
+    /// <summary>
+    /// The account's kind. A concurrency token: a hand write judged a transaction's shape against the kind it read, and holds the
+    /// account at it (<see cref="HoldKind"/>), so a kind change landing before its save makes it fail (docs/SPEC.md 4.8). Hand writes
+    /// are not serialisable, so the kind change's own "no transactions" check cannot see one on its way.
+    /// </summary>
     public AccountGroup Group { get; set; }
     public TrackingKind? TrackingKind { get; set; }
 
@@ -41,6 +47,13 @@ public sealed class Account : IBudgetOwned
     /// (docs/SPEC.md 4.14), so of an undo and a new reconcile racing each other one fails. Never raised by the save override.
     /// </summary>
     public int ReconcileRevision { get; set; }
+
+    /// <summary>
+    /// Holds the account for the coming save at the kind it was read with: the update changes nothing, but carries the kind (and the
+    /// account's other tokens) as its condition. Every hand write and the ingest endpoint hold each account a transaction they judge
+    /// names (<c>ShapeFacts.LoadAsync</c>), as do undo and redo.
+    /// </summary>
+    public static void HoldKind(AppDbContext db, Account account) => db.Entry(account).Property(a => a.Group).IsModified = true;
 }
 
 public sealed class AccountConfiguration : IEntityTypeConfiguration<Account>
@@ -55,6 +68,7 @@ public sealed class AccountConfiguration : IEntityTypeConfiguration<Account>
         builder.Property(a => a.ExternalId).HasMaxLength(FieldLimits.ExternalId);
         builder.Property(a => a.ReconcileRevision).IsConcurrencyToken();
         builder.Property(a => a.IsClosed).IsConcurrencyToken();
+        builder.Property(a => a.Group).IsConcurrencyToken();
         // Nulls are distinct in a unique index on sqlite and Postgres, so only ids that are set must differ.
         builder.HasIndex(a => new { a.BudgetId, a.ExternalId }).IsUnique();
         builder.HasOne<Category>().WithMany().HasForeignKey(a => a.PaymentCategoryId).OnDelete(DeleteBehavior.Restrict);
