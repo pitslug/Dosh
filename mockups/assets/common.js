@@ -232,7 +232,7 @@ function wordmarkHtml(name) {
 
 /* ---------- shared chrome ---------- */
 function navHtml(active) {
-  const links = [['budget.html', 'Budget'], ['register.html', 'Accounts'], ['loan-simulator.html', 'Loan simulator'], ['index.html', 'All mock-ups'], ['settings.html', 'Settings'], ['login.html', 'Sign out']];
+  const links = [['budget.html', 'Budget'], ['register.html', 'Accounts'], ['loan-simulator.html', 'Loan simulator'], ['reports.html', 'Reports'], ['index.html', 'All mock-ups'], ['settings.html', 'Settings'], ['login.html', 'Sign out']];
   return `<header class="nav"><a class="brand" href="index.html">${wordmarkHtml(APP_NAME)}</a><nav>${links.map(([h, t]) =>
     `<a href="${h}"${t === 'Settings' ? ' class="right"' : ''}${t === active ? ' aria-current="page"' : ''}>${t}</a>`).join('')}</nav><span class="fake">Mock-up, invented figures</span></header>`;
 }
