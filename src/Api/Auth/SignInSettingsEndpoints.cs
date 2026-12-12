@@ -365,7 +365,16 @@ public sealed class SettingsChange
     private static string? AsString(JsonNode? node, string name, bool trim)
     {
         if (node is null) return null;
-        if (node is JsonValue v && v.TryGetValue<string>(out var s)) return trim ? s.Trim() : s;
+        string? s;
+        try
+        {
+            if (node is not JsonValue v || !v.TryGetValue(out s)) s = null;
+        }
+        catch (InvalidOperationException)
+        {
+            s = null; // text no string can carry (a lone surrogate escape): not text
+        }
+        if (s is not null) return trim ? s.Trim() : s;
         throw new FormatException($"The field {name} must be text or null.");
     }
 }
