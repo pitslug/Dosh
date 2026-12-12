@@ -298,8 +298,10 @@ public sealed class UndoService(AppDbContext db, UndoJournal journal, BudgetServ
         var accountIds = target.Values.SelectMany(i => new[] { i.AccountId, i.TransferAccountId }).OfType<Guid>().Distinct().ToList();
         var categoryIds = target.Values.Select(i => i.CategoryId).OfType<Guid>().Distinct().ToList();
         var payeeIds = writtenTargets.Select(i => i.PayeeId).OfType<Guid>().Distinct().ToList();
-        var accounts = (await db.Set<Account>().AsNoTracking().Where(a => accountIds.Contains(a.Id)).ToListAsync())
-            .ToDictionary(a => a.Id, ShapeAccount.From);
+        // Tracked, and each held at the kind read (Account.HoldKind): the shape is judged on it, so a kind change before the save fails it.
+        var accountRows = await db.Set<Account>().Where(a => accountIds.Contains(a.Id)).ToListAsync();
+        foreach (var a in accountRows) Account.HoldKind(db, a);
+        var accounts = accountRows.ToDictionary(a => a.Id, ShapeAccount.From);
         // The categories first, then which hold line items: each is held for the save at the version read before that check,
         // so a line item gained after it fails the undo or redo (Category.ItemsVersion).
         var categoryRows = await db.Set<Category>().Where(c => categoryIds.Contains(c.Id)).ToListAsync();

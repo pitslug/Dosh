@@ -44,6 +44,19 @@ public class FeedRowsTests
     public void A_posted_row_is_kept_with_its_amount_in_cents() => Assert.Equal(-1234, Kept(Tx()).AmountCents);
 
     [Fact]
+    public void Control_characters_in_the_payee_and_memo_are_read_as_white_space_so_no_nul_is_ever_stored()
+    {
+        var nul = (char)0;
+        var fromMerchant = Kept(Tx(merchant: nul + "Invented" + nul + nul + "Shop" + (char)1, description: "SHOP" + (char)27 + "[31m" + (char)127 + "0001"));
+        var fromDescription = Kept(Tx(merchant: nul + " " + (char)9, description: "Invented" + (char)11 + "Cafe", reference: "REF" + nul));
+
+        Assert.Equal(("Invented Shop", "SHOP [31m 0001"), (fromMerchant.PayeeName, fromMerchant.Memo));
+        Assert.Equal(("Invented Cafe", "REF"), (fromDescription.PayeeName, fromDescription.Memo));
+        foreach (var text in new[] { fromMerchant.PayeeName, fromMerchant.Memo!, fromDescription.PayeeName, fromDescription.Memo! })
+            Assert.DoesNotContain(text, char.IsControl);
+    }
+
+    [Fact]
     public void A_row_dated_before_the_start_date_is_skipped_and_one_on_it_is_kept()
     {
         Assert.Equal(FeedSkip.BeforeStart, Skipped(Tx(posted: "2026-10-31T01:00:00Z")));

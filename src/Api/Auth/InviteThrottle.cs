@@ -5,7 +5,8 @@ namespace Budgeting.Api.Auth;
 /// <see cref="LoginThrottle"/> logic, registered as its own service, so it shares no counter with password sign-in or
 /// fresh sign-in: invite traffic can never lock anyone out of signing in. Keyed on the client address only; the
 /// username slot of the inner throttle is one fixed value, so no key here can ever collide with a username.
-/// An attempt is reserved before any work; a valid token gives the reservation back, an invalid one keeps it.
+/// An attempt is reserved before any work; an invalid token keeps it. A valid token gives it back on a lookup; an accept
+/// gives it back only once the account is made, and a single sign-on start only once the round trip starts.
 /// </summary>
 public sealed class InviteThrottle(TimeProvider time)
 {

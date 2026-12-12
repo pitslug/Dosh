@@ -160,6 +160,39 @@ public class SignInIconTests
     }
 
     [Fact]
+    public async Task A_failure_while_serving_the_icon_still_answers_with_nosniff_and_the_sandboxing_content_policy()
+    {
+        var failing = new FailingImageRead();
+        var app = AuthApp.Start();
+        await using var _ = app;
+        app.Host.Interceptors.Add(failing);
+        var admin = app.Client();
+        await AuthApp.SetUpAdminAsync(admin);
+        await Upload(admin, ImageKindsTests.Png);
+        failing.Armed = true;
+
+        var image = await app.Client().GetAsync("/api/auth/oidc/icon");
+
+        Assert.Equal(HttpStatusCode.InternalServerError, image.StatusCode);
+        Assert.Equal("nosniff", string.Join(",", image.Headers.GetValues("X-Content-Type-Options")));
+        Assert.Equal("default-src 'none'; style-src 'unsafe-inline'; sandbox", string.Join(",", image.Headers.GetValues("Content-Security-Policy")));
+    }
+
+    /// <summary>Throws on a read of the stored images while armed, as a database that fails mid-request would.</summary>
+    private sealed class FailingImageRead : Microsoft.EntityFrameworkCore.Diagnostics.DbCommandInterceptor
+    {
+        public bool Armed { get; set; }
+
+        public override ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Data.Common.DbDataReader>> ReaderExecutingAsync(
+            System.Data.Common.DbCommand command, Microsoft.EntityFrameworkCore.Diagnostics.CommandEventData eventData,
+            Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Data.Common.DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            if (Armed && command.CommandText.Contains("StoredImages", StringComparison.Ordinal)) throw new InvalidOperationException("Synthetic failure.");
+            return ValueTask.FromResult(result);
+        }
+    }
+
+    [Fact]
     public async Task The_hashed_address_is_cached_for_a_year_and_any_other_version_gets_the_current_image_uncached()
     {
         var (app, admin) = await StartAsync();

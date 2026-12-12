@@ -97,6 +97,35 @@ public class BankFeedMoveStartTests
         app.AssertNoSecretsShown();
     }
 
+    /// <summary>
+    /// Move matches nothing (docs/SPEC.md 4.18): the bank row of 30 October is in the starting balance, and the person typed the
+    /// same -20.00 on 3 November, within the match window after the old start. Matched, the typed row would take the bank row's
+    /// place while the starting balance still held it, leaving the account 20.00 off the bank for good. Instead the bank row comes
+    /// in as its own row, the starting balance gives it back, and Merge by hand then leaves the account at the bank's balance.
+    /// </summary>
+    [Fact]
+    public async Task A_gap_row_that_a_typed_row_could_match_comes_in_as_a_bank_row_so_the_account_ends_at_the_banks_balance()
+    {
+        await using var app = BankFeedApp.Start();
+        var (account, _) = await LinkedAsync(app);
+        var api = new TestApi(app.Client());
+        var typed = (await api.CreateTransaction(new { accountId = account, date = "2026-11-03", amountCents = -2000, categoryId = await api.Spending(), payeeName = "Corner Deli" })).Id();
+        Pages(app, On("tx-0", "2026-10-30", "-20.00"), StubOpenfeed.Transaction("tx-1", Bank));
+
+        var answer = await BankFeedApp.Json(await Move(app, app.Client(), account, "2026-10-01"));
+
+        Assert.Equal((1, "moved"), (answer["added"]!.GetValue<int>(), (string?)answer["startingBalance"]));
+        var rows = await RowsAsync(app, account);
+        Assert.Equal(-10816 + 2000, Assert.Single(rows, r => r.IsStartingBalance).AmountCents);
+        var bankRow = Assert.Single(rows, r => r.ImportId == FeedRows.ImportIdFor(Bank, "tx-0"));
+        Assert.Null(Assert.Single(rows, r => r.Id == typed).ImportId);
+        // Every row but the typed one is the bank's: they add up to its balance.
+        Assert.Equal(-12050, Balance(rows.Where(r => r.Id != typed)));
+
+        await api.Ok(api.Post("/api/transactions/merge", new { bankId = bankRow.Id, typedId = typed }));
+        Assert.Equal(-12050, Balance(await RowsAsync(app, account)));
+    }
+
     [Fact]
     public async Task An_import_id_already_on_the_account_or_deleted_never_comes_in()
     {

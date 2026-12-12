@@ -211,8 +211,9 @@ public sealed class OidcDiscoveryProbe(OidcHttpHandlerFactory handlers)
             }
             return new(true, Ok);
         }
-        catch (JsonException)
+        catch (Exception e) when (e is JsonException or InvalidOperationException)
         {
+            // GetString refuses a lone surrogate escape with InvalidOperationException, not JsonException: no document either way.
             return new(false, NoDocument);
         }
     }

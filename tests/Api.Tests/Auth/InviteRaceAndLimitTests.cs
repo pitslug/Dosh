@@ -67,6 +67,33 @@ public class InviteRaceAndLimitTests
     }
 
     [Fact]
+    public async Task Repeated_join_starts_with_a_valid_token_and_a_taken_username_are_limited_after_five()
+    {
+        await using var app = AuthApp.Start(settings: AuthApp.EnvOidc());
+        var admin = app.Client();
+        await AuthApp.SetUpAdminAsync(admin);
+        var (_, token) = await CreateInviteAsync(admin);
+        var looper = app.Client();
+
+        for (var i = 0; i < InviteThrottle.MaxInvalidPerAddress; i++)
+            Assert.Equal(HttpStatusCode.Conflict, (await JoinStart(looper, token, AdminUsername)).StatusCode);
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await JoinStart(looper, token, AdminUsername)).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_join_start_that_starts_the_round_trip_gives_its_reservation_back()
+    {
+        await using var app = AuthApp.Start(settings: AuthApp.EnvOidc());
+        var admin = app.Client();
+        await AuthApp.SetUpAdminAsync(admin);
+        var (_, token) = await CreateInviteAsync(admin);
+        var browser = app.Client();
+
+        for (var i = 0; i < InviteThrottle.MaxInvalidPerAddress * 2; i++)
+            Assert.Equal(HttpStatusCode.OK, (await JoinStart(browser, token, "free.name")).StatusCode);
+    }
+
+    [Fact]
     public async Task A_lookup_with_a_valid_token_still_gives_its_reservation_back()
     {
         await using var app = AuthApp.Start();

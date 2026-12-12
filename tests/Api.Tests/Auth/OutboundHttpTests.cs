@@ -148,4 +148,23 @@ public class OutboundHttpTests
         cts.Cancel();
         await server;
     }
+
+    [Fact]
+    public async Task A_lone_surrogate_in_the_discovery_document_is_no_document_never_a_server_error()
+    {
+        using var cts = new CancellationTokenSource();
+        var lone = "x" + (char)92 + "uD800y";
+        var inIssuer = true;
+        var (issuer, server) = await ServeAsync(self => Ok(inIssuer
+            ? Discovery(self, lone)
+            : Discovery(self, self).Replace("\"token_endpoint\":\"" + self + "/t\"", "\"token_endpoint\":\"" + lone + "\"", StringComparison.Ordinal)), cts.Token);
+        var probe = new OidcDiscoveryProbe(new OidcHttpHandlerFactory());
+
+        Assert.Equal(new DiscoveryCheck(false, OidcDiscoveryProbe.NoDocument), await probe.CheckAsync(issuer, CancellationToken.None));
+        inIssuer = false;
+        Assert.Equal(new DiscoveryCheck(false, OidcDiscoveryProbe.NoDocument), await probe.CheckAsync(issuer, CancellationToken.None));
+
+        cts.Cancel();
+        await server;
+    }
 }

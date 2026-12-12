@@ -6,6 +6,7 @@ using Budgeting.Api.Transactions;
 using Budgeting.Api.Undo;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 
 namespace Budgeting.Api.Tests.BankFeed;
 
@@ -134,30 +135,265 @@ public class BankFeedPullTests
     }
 
     [Fact]
-    public async Task One_links_failure_leaves_another_links_rows_saved()
+    public async Task One_links_unexpected_failure_never_stops_the_other_links_and_is_recorded_as_trouble()
     {
         await using var app = BankFeedApp.Start();
         var first = await PullKit.AccountAsync(app);
         var second = await PullKit.AccountAsync(app);
         var connection = await PullKit.SeedConnectionAsync(app);
-        await PullKit.LinkAsync(app, connection, first, "acct-first", linkedAt: DateTimeOffset.UtcNow.AddDays(-2));
+        var firstLink = await PullKit.LinkAsync(app, connection, first, "acct-first", linkedAt: DateTimeOffset.UtcNow.AddDays(-2));
         await PullKit.LinkAsync(app, connection, second, "acct-second", linkedAt: DateTimeOffset.UtcNow.AddDays(-1));
         app.Openfeed.TransactionPages.Add([Dated("tx-1", "2026-11-02T01:00:00Z")]);
-        // The second link's read fails in a way nothing in the pull expects: the pull stops there.
-        app.Openfeed.Intercept = uri => uri.AbsolutePath == PullKit.DataPath("acct-second", "transactions")
+        // The first link's read fails in a way nothing in the pull expects; the link after it is still pulled.
+        app.Openfeed.Intercept = uri => uri.AbsolutePath == PullKit.DataPath("acct-first", "transactions")
             ? throw new InvalidOperationException("Synthetic failure.")
             : null;
 
-        await Assert.ThrowsAnyAsync<Exception>(() => PullKit.PullAsync(app, connection));
+        var summary = await PullKit.PullAsync(app, connection);
 
-        Assert.Single(await PullKit.RowsAsync(app, first));
-        Assert.Empty(await PullKit.RowsAsync(app, second));
+        Assert.Empty(await PullKit.RowsAsync(app, first));
+        Assert.Single(await PullKit.RowsAsync(app, second));
+        Assert.False(summary.Links.ContainsKey(firstLink));
+        Assert.Null((await PullKit.LinkRowAsync(app, firstLink)).LastPullAt);
+        Assert.NotNull((await PullKit.ConnectionAsync(app, connection))!.TroubleSince);
+        Assert.Contains(app.Logs.Lines, l => l.Contains("Bank feed link pull failed " + firstLink + " InvalidOperationException", StringComparison.Ordinal));
+        Assert.DoesNotContain("Synthetic failure", app.Logs.All, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_lone_surrogate_in_the_banks_answer_is_trouble_for_that_link_and_sync_now_still_answers()
+    {
+        await using var app = BankFeedApp.Start();
+        var first = await PullKit.AccountAsync(app);
+        var second = await PullKit.AccountAsync(app);
+        var connection = await PullKit.SeedConnectionAsync(app);
+        var firstLink = await PullKit.LinkAsync(app, connection, first, "acct-first", linkedAt: DateTimeOffset.UtcNow.AddDays(-2));
+        await PullKit.LinkAsync(app, connection, second, "acct-second", linkedAt: DateTimeOffset.UtcNow.AddDays(-1));
+        app.Openfeed.TransactionPages.Add([Dated("tx-1", "2026-11-02T01:00:00Z")]);
+        var lone = "x" + (char)92 + "uD800y";
+        app.Openfeed.Intercept = uri => uri.AbsolutePath == PullKit.DataPath("acct-first", "transactions")
+            ? StubOpenfeed.Response(HttpStatusCode.OK, "{\"data\":[{\"transactionId\":\"t1\",\"status\":\"POSTED\",\"description\":\"" + lone + "\"}],\"links\":{}}")
+            : null;
+
+        var view = await BankFeedApp.Json(await PullKit.SyncAsync(app, app.Client(), first));
+
+        // Sync now answers (no 500), and the link, linked two days ago and never pulled, shows its trouble.
+        Assert.Equal("notUpdating", (string?)view["state"]);
+        Assert.Empty(await PullKit.RowsAsync(app, first));
+        Assert.Single(await PullKit.RowsAsync(app, second));
+        Assert.Null((await PullKit.LinkRowAsync(app, firstLink)).LastPullAt);
+        Assert.NotNull((await PullKit.ConnectionAsync(app, connection))!.TroubleSince);
+    }
+
+    [Theory]
+    [InlineData(401, "invalid_client")]
+    [InlineData(401, "")]
+    [InlineData(400, "invalid_client")]
+    public async Task A_refresh_refused_for_anything_but_a_revoked_grant_is_temporary_trouble_not_a_reconnect(int status, string error)
+    {
+        await using var app = BankFeedApp.Start();
+        var account = await PullKit.AccountAsync(app);
+        var connection = await PullKit.SeedConnectionAsync(app);
+        var link = await PullKit.LinkAsync(app, connection, account, Bank, lastPullAt: DateTimeOffset.UtcNow.AddHours(-30));
+        app.Openfeed.Answer(new Uri(StubOpenfeed.TokenEndpoint).AbsolutePath, (HttpStatusCode)status,
+            error.Length == 0 ? null : new JsonObject { ["error"] = error }.ToJsonString());
+
+        await PullKit.PullAsync(app, connection);
+
+        var stored = (await PullKit.ConnectionAsync(app, connection))!;
+        Assert.Equal(BankConnectionState.Working, stored.State);
+        Assert.NotNull(stored.TroubleSince);
+        // A lasting client-authentication problem still shows: a link not pulled for 24 hours is not updating.
+        Assert.Equal(BankLinkState.NotUpdating, (await PullKit.LinkRowAsync(app, link)).State);
+    }
+
+    /// <summary>
+    /// Runs a step around each save that writes a connection's refresh token (the rotated token's save and its retries),
+    /// numbered from 1: <c>before</c> just before it reaches the database, <c>after</c> once it has committed.
+    /// </summary>
+    private sealed class TokenSaves(Func<int, Task>? before = null, Func<int, Task>? after = null) : SaveChangesInterceptor
+    {
+        private int _count;
+
+        private static bool WritesToken(DbContext? db) => db is not null && db.ChangeTracker.Entries<BankConnection>()
+            .Any(e => e.State == EntityState.Modified && e.Property(c => c.RefreshTokenProtected).IsModified);
+
+        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData, InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (WritesToken(eventData.Context))
+            {
+                var n = Interlocked.Increment(ref _count);
+                if (before is not null) await before(n);
+            }
+            return result;
+        }
+
+        public override async ValueTask<int> SavedChangesAsync(SaveChangesCompletedEventData eventData, int result, CancellationToken cancellationToken = default)
+        {
+            if (after is not null) await after(Volatile.Read(ref _count));
+            return result;
+        }
+    }
+
+    /// <summary>Another writer saves the connection meanwhile: a trouble time and a raised revision, its token untouched.</summary>
+    private static Task OtherWriterAsync(BankFeedApp app, Guid connection) => app.DbIn(async db =>
+    {
+        var row = await db.Set<BankConnection>().SingleAsync(c => c.Id == connection);
+        row.TroubleSince = DateTimeOffset.UtcNow;
+        row.SetState(row.State, DateTimeOffset.UtcNow);
+        await db.SaveChangesAsync();
+    }, null);
+
+    private static string StoredToken(BankFeedApp app, BankConnection row) => app.Service<BankFeedTokens>().Unprotect(row.RefreshTokenProtected)!;
+
+    private const string SaveLost = "Bank feed save lost DbUpdateConcurrencyException";
+
+    [Fact]
+    public async Task A_rotated_token_save_that_committed_before_its_answer_was_lost_is_taken_as_saved()
+    {
+        var once = 0;
+        await using var app = BankFeedApp.Start();
+        app.Host.Interceptors.Add(new TokenSaves(after: n => n == 1 && Interlocked.Exchange(ref once, 1) == 0
+            ? throw new DbUpdateException("Synthetic: committed, but the answer was lost.")
+            : Task.CompletedTask));
+        var account = await PullKit.AccountAsync(app);
+        var connection = await PullKit.SeedConnectionAsync(app);
+        await PullKit.LinkAsync(app, connection, account, Bank);
+        app.Openfeed.TransactionPages.Add([Dated("tx-1", "2026-11-02T01:00:00Z")]);
+
+        await PullKit.PullAsync(app, connection);
+
+        var stored = (await PullKit.ConnectionAsync(app, connection))!;
+        Assert.Equal(StubOpenfeed.RotatedRefreshToken, StoredToken(app, stored));
+        Assert.Single(await PullKit.RowsAsync(app, account));
+        Assert.DoesNotContain(app.Logs.Lines, l => l.Contains("Bank feed save lost", StringComparison.Ordinal) || l.Contains("refresh token not saved", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_connection_removed_while_its_rotated_token_save_failed_is_not_brought_back()
+    {
+        Guid connection = default;
+        BankFeedApp? held = null;
+        await using var app = BankFeedApp.Start();
+        held = app;
+        app.Host.Interceptors.Add(new TokenSaves(before: async n =>
+        {
+            if (n != 1) return;
+            await held!.DbIn(async db =>
+            {
+                // As Remove connection does: its links first, then the connection.
+                db.RemoveRange(await db.Set<BankLink>().Where(l => l.ConnectionId == connection).ToListAsync());
+                db.Remove(await db.Set<BankConnection>().SingleAsync(c => c.Id == connection));
+                await db.SaveChangesAsync();
+            }, null);
+            throw new DbUpdateException("Synthetic transient failure.");
+        }));
+        var account = await PullKit.AccountAsync(app);
+        connection = await PullKit.SeedConnectionAsync(app);
+        await PullKit.LinkAsync(app, connection, account, Bank);
+
+        await PullKit.PullAsync(app, connection);
+
+        Assert.Null(await PullKit.ConnectionAsync(app, connection));
+        Assert.Contains(app.Logs.Lines, l => l.Contains(SaveLost, StringComparison.Ordinal));
+        Assert.Empty(PullKit.DataCalls(app));
+    }
+
+    [Fact]
+    public async Task A_rotated_token_save_that_failed_never_overwrites_a_connection_another_writer_saved_meanwhile()
+    {
+        Guid connection = default;
+        BankFeedApp? held = null;
+        await using var app = BankFeedApp.Start();
+        held = app;
+        app.Host.Interceptors.Add(new TokenSaves(before: async n =>
+        {
+            if (n != 1) return;
+            await OtherWriterAsync(held!, connection);
+            throw new DbUpdateException("Synthetic transient failure.");
+        }));
+        var account = await PullKit.AccountAsync(app);
+        connection = await PullKit.SeedConnectionAsync(app);
+        await PullKit.LinkAsync(app, connection, account, Bank);
+
+        await PullKit.PullAsync(app, connection);
+
+        var stored = (await PullKit.ConnectionAsync(app, connection))!;
+        Assert.Equal(StubOpenfeed.RefreshToken, StoredToken(app, stored)); // the other writer's row stands
+        Assert.NotNull(stored.TroubleSince);
+        Assert.Contains(app.Logs.Lines, l => l.Contains(SaveLost, StringComparison.Ordinal));
+        Assert.Empty(PullKit.DataCalls(app));
+    }
+
+    [Fact]
+    public async Task A_retry_that_clashes_with_another_writer_is_lost_and_overwrites_nothing()
+    {
+        Guid connection = default;
+        BankFeedApp? held = null;
+        await using var app = BankFeedApp.Start();
+        held = app;
+        app.Host.Interceptors.Add(new TokenSaves(before: async n =>
+        {
+            if (n == 1) throw new DbUpdateException("Synthetic transient failure.");
+            // The retry has read the row at the revision the pull read; another writer saves before the retry does.
+            if (n == 2) await OtherWriterAsync(held!, connection);
+        }));
+        var account = await PullKit.AccountAsync(app);
+        connection = await PullKit.SeedConnectionAsync(app);
+        await PullKit.LinkAsync(app, connection, account, Bank);
+
+        await PullKit.PullAsync(app, connection);
+
+        var stored = (await PullKit.ConnectionAsync(app, connection))!;
+        Assert.Equal(StubOpenfeed.RefreshToken, StoredToken(app, stored));
+        Assert.NotNull(stored.TroubleSince);
+        Assert.Contains(app.Logs.Lines, l => l.Contains(SaveLost, StringComparison.Ordinal));
+        Assert.Empty(PullKit.DataCalls(app));
+    }
+
+    [Fact]
+    public async Task A_rotated_token_that_cannot_be_saved_after_every_try_is_logged_and_the_pull_fails()
+    {
+        await using var app = BankFeedApp.Start();
+        app.Host.Interceptors.Add(new TokenSaves(before: _ => throw new DbUpdateException("Synthetic lasting failure.")));
+        var account = await PullKit.AccountAsync(app);
+        var connection = await PullKit.SeedConnectionAsync(app);
+        await PullKit.LinkAsync(app, connection, account, Bank);
+
+        await Assert.ThrowsAsync<DbUpdateException>(() => PullKit.PullAsync(app, connection));
+
+        Assert.Equal(StubOpenfeed.RefreshToken, StoredToken(app, (await PullKit.ConnectionAsync(app, connection))!));
+        Assert.Contains(app.Logs.Lines, l => l.Contains($"Bank feed rotated refresh token not saved {connection} DbUpdateException", StringComparison.Ordinal));
+        Assert.DoesNotContain("Synthetic lasting failure", app.Logs.All, StringComparison.Ordinal);
+        Assert.Empty(PullKit.DataCalls(app));
+    }
+
+    [Fact]
+    public async Task A_rotated_refresh_token_whose_save_fails_once_is_saved_again_and_the_pull_goes_on()
+    {
+        await using var app = BankFeedApp.Start();
+        var account = await PullKit.AccountAsync(app);
+        var connection = await PullKit.SeedConnectionAsync(app);
+        await PullKit.LinkAsync(app, connection, account, Bank);
+        app.Openfeed.TransactionPages.Add([Dated("tx-1", "2026-11-02T01:00:00Z")]);
+        app.BeforeSave.Arm(db => db.ChangeTracker.Entries<BankConnection>().Any(e => e.State == EntityState.Modified && e.Property(c => c.RefreshTokenProtected).IsModified),
+            () => throw new DbUpdateException("Synthetic transient failure."));
+
+        await PullKit.PullAsync(app, connection);
+
+        var stored = (await PullKit.ConnectionAsync(app, connection))!;
+        Assert.Equal(StubOpenfeed.RotatedRefreshToken, app.Service<BankFeedTokens>().Unprotect(stored.RefreshTokenProtected));
+        Assert.Single(await PullKit.RowsAsync(app, account));
+        Assert.Null(stored.TroubleSince);
+        Assert.Equal(1, PullKit.Refreshes(app));
     }
 
     public static TheoryData<string, string, int, string, string> Refusals => new()
     {
         // what answers, path, status, the body's code (empty: no body), the state and words the link view then shows
-        { "token", "", 401, "reconnectNeeded", "Reconnect needed." },
+        { "token", "invalid_grant", 400, "reconnectNeeded", "Reconnect needed." },
+        { "token", "invalid_grant", 401, "reconnectNeeded", "Reconnect needed." },
         { "transactions", "disclosure_grant_required", 403, "sharingStopped", "Sharing was stopped at openfeed." },
         { "balance", "disclosure_grant_required", 403, "sharingStopped", "Sharing was stopped at openfeed." },
         { "accounts", "disclosure_grant_required", 403, "sharingStopped", "Sharing was stopped at openfeed." },

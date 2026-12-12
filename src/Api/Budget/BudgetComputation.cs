@@ -219,14 +219,15 @@ public sealed class BudgetComputation
     /// <summary>
     /// The lowest Available the category has from the viewed month through the end of the run, which reaches the last month
     /// with data; after the last data month nothing changes, so no later month is lower. Worked out for every category in
-    /// one pass over the run, the first time any is asked for.
+    /// one pass over the run's runs of months (a stretch of months with no data is one, <see cref="E.BudgetResult.Runs"/>), the
+    /// first time any is asked for, so a far month or a far-dated row costs nothing more.
     /// </summary>
     public Money LowestAvailableFromMonth(Guid categoryId)
     {
         if (_lowestAvailable is null)
         {
             var lowest = Rows.ToDictionary(r => r.Key, r => r.Value.Available);
-            foreach (var m in _result.Months.Where(m => m.Month > Month))
+            foreach (var (m, _) in _result.Runs(Month.Next, _result.Months[^1].Month))
                 foreach (var row in m.Categories)
                     lowest[row.CategoryId] = lowest.TryGetValue(row.CategoryId, out var known) && known <= row.Available ? known : row.Available;
             _lowestAvailable = lowest;
@@ -253,7 +254,7 @@ public sealed class BudgetComputation
     /// <summary>
     /// Whether the category has any allocation in a month after the viewed one (owner, 4 December 2026): judged per row, never
     /// by <see cref="LaterAllocated"/>'s sum, since allocations that add up to zero still move money between months and a hide
-    /// still clears them. A stored allocation is never zero (a zero removes its row), so any later row counts.
+    /// still clears them. No writer stores a zero (a zero removes its row; imports before December 2026 stored some, which this skips), so any later row counts.
     /// </summary>
     public bool HasLaterAllocations(Guid categoryId)
     {
@@ -270,13 +271,14 @@ public sealed class BudgetComputation
 
     /// <summary>
     /// The lowest Unallocated of every month from <paramref name="from"/> to <paramref name="to"/>, both included, and the
-    /// viewed month's. Every month asked for must be inside the run (<see cref="RunRange"/>).
+    /// viewed month's. Every month asked for must be inside the run (<see cref="RunRange"/>). Read run by run
+    /// (<see cref="E.BudgetResult.Runs"/>): the months of a stretch with no data share one Unallocated.
     /// </summary>
     public Money LowestUnallocated(YearMonth from, YearMonth to)
     {
         var lowest = MonthResult.Unallocated;
-        foreach (var m in _result.Months)
-            if (m.Month >= from && m.Month <= to && m.Unallocated < lowest) lowest = m.Unallocated;
+        foreach (var (m, _) in _result.Runs(from, to))
+            if (m.Unallocated < lowest) lowest = m.Unallocated;
         return lowest;
     }
 
@@ -314,7 +316,7 @@ public sealed class BudgetComputation
         {
             return E.BudgetCalculator.Prepare(snapshot.ToEngineInputs());
         }
-        catch (ArgumentException e)
+        catch (Exception e) when (IsStoredDataRefusal(e))
         {
             throw CouldNotWorkOut(e);
         }
@@ -324,8 +326,20 @@ public sealed class BudgetComputation
     /// The refusal when the engine refuses a stored row: the budget read's, and the reports' that read every entry (docs/SPEC.md
     /// 4.28), so a row that breaks one breaks the other with the same words.
     /// </summary>
-    public static ApiProblem CouldNotWorkOut(ArgumentException e) =>
-        ApiProblem.Conflict($"The budget could not be worked out from the stored data: {e.Message}");
+    public static ApiProblem CouldNotWorkOut(Exception e) =>
+        ApiProblem.Conflict($"The budget could not be worked out from the stored data: {(e is ArgumentException ? e.Message : StoredAmountWords)}");
+
+    /// <summary>
+    /// Why stored data made an engine run throw: the engine's refusal of a row (<see cref="ArgumentException"/>, its own words), or
+    /// stored amounts its checked arithmetic cannot add (<see cref="OverflowException"/>, which the card step also throws when its
+    /// figures cannot be shared), which no write path makes since amounts are bounded (<see cref="AmountBounds"/>); the overflow
+    /// answers fixed words, its message never reaching a person. Nothing else is caught: a bug takes the ordinary 500 path and its
+    /// Error event.
+    /// </summary>
+    public static bool IsStoredDataRefusal(Exception e) => e is ArgumentException or OverflowException;
+
+    /// <summary>The fixed words for stored amounts the engine cannot add.</summary>
+    public const string StoredAmountWords = "an amount is beyond the largest amount the app can hold.";
 
     /// <summary>Each category's first non-zero Available from today's month to the last month with data (see <see cref="MoneyAhead"/>).</summary>
     public static MoneyAhead CalculateMoneyAhead(BudgetSnapshot snapshot)
@@ -335,9 +349,10 @@ public sealed class BudgetComputation
         var last = prepared.DataMonths.Last is { } lastData && lastData > current ? lastData : current;
         var result = Calculate(prepared, current, last);
         var firstHeld = new Dictionary<Guid, (YearMonth, long)>();
-        for (var m = current; m <= last; m = m.AddMonths(1))
-            foreach (var row in result.Month(m).Categories)
-                if (row.Available.Cents != 0) firstHeld.TryAdd(row.CategoryId, (m, row.Available.Cents));
+        // Run by run: a stretch of months with no data has one set of figures, first held in its first month.
+        foreach (var (m, _) in result.Runs(current, last))
+            foreach (var row in m.Categories)
+                if (row.Available.Cents != 0) firstHeld.TryAdd(row.CategoryId, (m.Month, row.Available.Cents));
         return new MoneyAhead(firstHeld, current);
     }
 
@@ -348,7 +363,7 @@ public sealed class BudgetComputation
         {
             return prepared.Calculate(from, to);
         }
-        catch (ArgumentException e)
+        catch (Exception e) when (IsStoredDataRefusal(e))
         {
             throw CouldNotWorkOut(e);
         }

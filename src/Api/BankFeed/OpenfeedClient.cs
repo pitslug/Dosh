@@ -176,8 +176,8 @@ public sealed class OpenfeedClient(BankFeedOptions options, BankFeedHttpHandlerF
     public Task<OpenfeedResult<List<OpenfeedAccount>>> AccountsAsync(BankFeedSigning keys, string accessToken, CancellationToken ct) =>
         PagesAsync(keys, accessToken, DataUri("/v1/banking/accounts"), Path.Plain, item =>
             Text(item, "accountId") is { Length: > 0 } id
-                ? new OpenfeedAccount(id, Text(item, "displayName") ?? "", Text(item, "maskedNumber"), Text(item, "providerName"), Text(item, "status"),
-                    Text(item, "productCategory"))
+                ? new OpenfeedAccount(id, FeedRows.Clean(Text(item, "displayName")) ?? "", FeedRows.Clean(Text(item, "maskedNumber")),
+                    FeedRows.Clean(Text(item, "providerName")), Text(item, "status"), Text(item, "productCategory"))
                 : null, ct);
 
     public async Task<OpenfeedResult<OpenfeedBalance>> BalanceAsync(BankFeedSigning keys, string accessToken, string accountId, CancellationToken ct)
@@ -397,8 +397,9 @@ public sealed class OpenfeedClient(BankFeedOptions options, BankFeedHttpHandlerF
     /// and 402 <c>credit_exhausted</c> (CreditsOut). Elsewhere: 401 is Unauthorised; 402 CreditsOut; a 403
     /// naming <c>disclosure_grant_required</c> GrantRevoked, <c>balance_unavailable</c> BalanceUnavailable, an empty 403
     /// Transient, and any other 403 NotShared on one account's own path (Transient elsewhere). The token endpoint's
-    /// <c>invalid_grant</c> (a refresh token no longer accepted) is Unauthorised. Everything else (429, 5xx, no answer) is
-    /// Transient.
+    /// <c>invalid_grant</c> (a refresh token no longer accepted, 400 or 401) is Unauthorised, and only it: only revoked
+    /// consent forces a reconnect (owner, 12 December 2026), so the token endpoint's <c>invalid_client</c>, a bare 401 and
+    /// any other 401 are Transient and the next run tries again. Everything else (429, 5xx, no answer) is Transient.
     /// </summary>
     private static OpenfeedOutcome? Refusal(Answer answer, Path path)
     {
@@ -414,6 +415,7 @@ public sealed class OpenfeedClient(BankFeedOptions options, BankFeedHttpHandlerF
                 _ => OpenfeedOutcome.BalanceUnavailable,
             };
         }
+        if (path == Path.Token && status is 400 or 401) return code == "invalid_grant" ? OpenfeedOutcome.Unauthorised : OpenfeedOutcome.Transient;
         return status switch
         {
             401 => OpenfeedOutcome.Unauthorised,
@@ -422,7 +424,6 @@ public sealed class OpenfeedClient(BankFeedOptions options, BankFeedHttpHandlerF
             403 when code == "balance_unavailable" => OpenfeedOutcome.BalanceUnavailable,
             403 when string.IsNullOrWhiteSpace(answer.Body) => OpenfeedOutcome.Transient,
             403 when path == Path.Account => OpenfeedOutcome.NotShared,
-            400 when path == Path.Token && code == "invalid_grant" => OpenfeedOutcome.Unauthorised,
             429 => OpenfeedOutcome.Transient,
             _ => OpenfeedOutcome.Transient,
         };
@@ -438,8 +439,10 @@ public sealed class OpenfeedClient(BankFeedOptions options, BankFeedHttpHandlerF
             if (doc.RootElement.ValueKind != JsonValueKind.Object) return null;
             return Text(doc.RootElement, "code") ?? Text(doc.RootElement, "error");
         }
-        catch (JsonException)
+        catch (Exception e) when (e is JsonException or InvalidOperationException)
         {
+            // Valid JSON can still hold text no string can carry (a lone surrogate escape), which GetString refuses with
+            // InvalidOperationException: an answer that cannot be read, never an exception for the caller.
             return null;
         }
     }
@@ -459,8 +462,10 @@ public sealed class OpenfeedClient(BankFeedOptions options, BankFeedHttpHandlerF
             using var doc = JsonDocument.Parse(answer.Body);
             return doc.RootElement.ValueKind == JsonValueKind.Object ? read(doc.RootElement) : null;
         }
-        catch (JsonException)
+        catch (Exception e) when (e is JsonException or InvalidOperationException)
         {
+            // Valid JSON can still hold text no string can carry (a lone surrogate escape), which GetString refuses with
+            // InvalidOperationException: an answer that cannot be read, never an exception for the caller.
             return null;
         }
     }

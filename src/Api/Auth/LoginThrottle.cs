@@ -10,7 +10,10 @@ namespace Budgeting.Api.Auth;
 /// An attempt is reserved against both limits <em>before</em> any database or hashing work, so parallel requests
 /// cannot all slip past a check and only count afterwards. A successful sign-in clears the (username, address)
 /// count but still counts against the address. Unknown usernames count exactly like known ones.
-/// State is in memory: a restart clears it, which is acceptable for a single-instance app.
+/// State is in memory: a restart clears it, which is acceptable for a single-instance app. A username longer than any
+/// account can have (<see cref="UsernameRules.MaxLength"/>) counts against the address alone and is never kept as a key,
+/// so an anonymous body cannot grow memory; expired entries are swept at least once every <see cref="SweepEvery"/>, not
+/// only above a count of keys.
 /// </summary>
 public sealed class LoginThrottle(TimeProvider time)
 {
@@ -18,8 +21,13 @@ public sealed class LoginThrottle(TimeProvider time)
     public const int MaxFailuresPerAddress = 20;
     public static readonly TimeSpan Window = TimeSpan.FromMinutes(15);
 
-    /// <summary>Above this many tracked keys, expired entries are swept so a spray of made-up usernames cannot grow memory without bound.</summary>
+    /// <summary>Above this many tracked keys, expired entries are swept at once.</summary>
     private const int SweepThreshold = 10_000;
+
+    /// <summary>The longest time between sweeps of expired entries.</summary>
+    public static readonly TimeSpan SweepEvery = TimeSpan.FromMinutes(1);
+
+    private DateTimeOffset _lastSweep = DateTimeOffset.MinValue;
 
     private readonly object _lock = new();
     private readonly Dictionary<string, Counter> _counters = new(StringComparer.Ordinal);
@@ -33,11 +41,11 @@ public sealed class LoginThrottle(TimeProvider time)
         lock (_lock)
         {
             var now = time.GetUtcNow();
-            if (_counters.Count > SweepThreshold) Sweep(now);
+            if (_counters.Count > SweepThreshold || now - _lastSweep >= SweepEvery) Sweep(now);
             var pairKey = PairKey(normalisedUsername, address);
             var addressKey = AddressKey(address);
-            if (Count(pairKey, now) >= MaxFailuresPerUsernameAndAddress || Count(addressKey, now) >= MaxFailuresPerAddress) return false;
-            Increment(pairKey, now);
+            if ((pairKey is not null && Count(pairKey, now) >= MaxFailuresPerUsernameAndAddress) || Count(addressKey, now) >= MaxFailuresPerAddress) return false;
+            if (pairKey is not null) Increment(pairKey, now);
             Increment(addressKey, now);
             return true;
         }
@@ -49,7 +57,10 @@ public sealed class LoginThrottle(TimeProvider time)
     /// </summary>
     public void RecordSuccess(string normalisedUsername, string address)
     {
-        lock (_lock) _counters.Remove(PairKey(normalisedUsername, address));
+        lock (_lock)
+        {
+            if (PairKey(normalisedUsername, address) is { } pairKey) _counters.Remove(pairKey);
+        }
     }
 
     /// <summary>The attempt was never judged (for example the server was too busy to check it): give back both places.</summary>
@@ -57,17 +68,25 @@ public sealed class LoginThrottle(TimeProvider time)
     {
         lock (_lock)
         {
-            Decrement(PairKey(normalisedUsername, address));
+            if (PairKey(normalisedUsername, address) is { } pairKey) Decrement(pairKey);
             Decrement(AddressKey(address));
         }
     }
 
-    // The address comes first and can never contain "\n", so the first "\n" always marks where the username starts.
-    private static string PairKey(string normalisedUsername, string address) => "p:" + address + "\n" + normalisedUsername;
+    // The address comes first and can never contain "\n", so the first "\n" always marks where the username starts. A name
+    // no account can have gets no pair key at all: it is never stored.
+    private static string? PairKey(string normalisedUsername, string address) =>
+        normalisedUsername.Length > UsernameRules.MaxLength ? null : "p:" + address + "\n" + normalisedUsername;
     private static string AddressKey(string address) => "a:" + address;
 
-    private int Count(string key, DateTimeOffset now) =>
-        _counters.TryGetValue(key, out var c) && now - c.WindowStart < Window ? c.Attempts : 0;
+    /// <summary>The key's attempts in the current window; an expired entry is removed as it is read.</summary>
+    private int Count(string key, DateTimeOffset now)
+    {
+        if (!_counters.TryGetValue(key, out var c)) return 0;
+        if (now - c.WindowStart < Window) return c.Attempts;
+        _counters.Remove(key);
+        return 0;
+    }
 
     private void Increment(string key, DateTimeOffset now)
     {
@@ -83,8 +102,15 @@ public sealed class LoginThrottle(TimeProvider time)
 
     private void Sweep(DateTimeOffset now)
     {
+        _lastSweep = now;
         foreach (var key in _counters.Where(kv => now - kv.Value.WindowStart >= Window).Select(kv => kv.Key).ToList())
             _counters.Remove(key);
+    }
+
+    /// <summary>How many keys are held now, for tests of what is kept.</summary>
+    internal int TrackedKeys
+    {
+        get { lock (_lock) return _counters.Count; }
     }
 
     private sealed class Counter

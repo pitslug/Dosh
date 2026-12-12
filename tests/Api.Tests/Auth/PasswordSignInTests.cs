@@ -45,6 +45,27 @@ public class PasswordSignInTests
         Assert.False(wrongPassword.Headers.Contains("Set-Cookie"));
     }
 
+    [Fact]
+    public async Task A_username_too_long_for_any_account_gets_the_wrong_password_answer_costs_no_hash_and_counts_against_the_address()
+    {
+        await using var host = NewHost();
+        await SetUpAdminAsync(NewClient(host));
+        var client = NewClient(host);
+        var gate = host.Services.GetRequiredService<PasswordHashingGate>();
+        var before = gate.Admitted;
+        var wrongPassword = await Login(NewClient(host), AdminUsername, "not-the-password");
+
+        for (var i = 0; i < LoginThrottle.MaxFailuresPerAddress - 1; i++)
+        {
+            var response = await Login(client, new string('a', UsernameRules.MaxLength + 1 + i), "not-the-password");
+            Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+            Assert.Equal(await WithoutTraceId(wrongPassword), await WithoutTraceId(response));
+        }
+
+        Assert.Equal(before + 1, gate.Admitted); // only the wrong password's own check
+        Assert.Equal(HttpStatusCode.TooManyRequests, (await Login(client, AdminUsername, AdminPassword)).StatusCode);
+    }
+
     /// <summary>The problem body minus its per-request trace id, which differs on every response.</summary>
     private static async Task<string> WithoutTraceId(HttpResponseMessage response)
     {

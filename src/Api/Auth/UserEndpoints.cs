@@ -47,7 +47,10 @@ public static class UserEndpoints
             ?? (body.Password is null ? null : UsernameRules.ValidatePassword(body.Password));
         if (error is not null) return AuthEndpoints.Problem(StatusCodes.Status400BadRequest, "Check the details", error);
 
-        // Every new user is a new way in (a password, or an admin), so creating one needs a fresh sign-in.
+        // Every new user is a new way in (a password, or an admin), so creating one needs a fresh sign-in, and the acting
+        // admin must still be one when it saves: the roster is read first, then the acting user again (AdminRosterGuard).
+        await AdminRosterGuard.CheckAsync(db, ct);
+        if (await AdminRosterGuard.ActingAdminAsync(http, db, ct) is { } demoted) return demoted;
         if (await RequireFreshSignInAsync(http, db, settings, fresh, body.CurrentPassword, ct) is { } refused) return refused;
         string? hash = null;
         if (body.Password is not null)
@@ -71,6 +74,11 @@ public static class UserEndpoints
         {
             await db.SaveChangesAsync(ct);
         }
+        catch (DbUpdateConcurrencyException)
+        {
+            db.ChangeTracker.Clear(); // the administrators changed after the roster was read
+            return AdminRosterGuard.Conflict();
+        }
         catch (DbUpdateException)
         {
             return UsernameTaken(); // created by a concurrent request between the check and the insert
@@ -85,7 +93,12 @@ public static class UserEndpoints
         // A change that could take an administrator away (judged from the body alone) holds the roster before any user
         // row its decision rests on is read, and its save then writes the roster revision it held (docs/SPEC.md 4.1d).
         var holds = AdminRosterGuard.Holds(body.IsAdmin, body.IsDisabled);
+        // Setting a password, granting admin and re-enabling all add a way in: the acting admin must still be one when it
+        // saves, so the roster is read (and checked unchanged at the save) before the acting user is read again.
+        var addsAccess = body.Password is not null || body.IsAdmin == true || body.IsDisabled == false;
         if (holds) await AdminRosterGuard.HoldAsync(db, ct);
+        else if (addsAccess) await AdminRosterGuard.CheckAsync(db, ct);
+        if (addsAccess && await AdminRosterGuard.ActingAdminAsync(http, db, ct) is { } demoted) return demoted;
 
         var user = await db.Set<User>().SingleOrDefaultAsync(u => u.Id == id, ct);
         if (user is null) return AuthEndpoints.Problem(StatusCodes.Status404NotFound, "Not found", "There is no such user.");
@@ -100,9 +113,7 @@ public static class UserEndpoints
             return AuthEndpoints.Problem(StatusCodes.Status409Conflict, "Last administrator",
                 "There must always be at least one enabled administrator. Make someone else an administrator first.");
 
-        // Setting a password, granting admin and re-enabling all add a way in, so they need a fresh sign-in.
-        // Renaming, demoting and disabling only take away, and do not.
-        var addsAccess = body.Password is not null || body.IsAdmin == true || body.IsDisabled == false;
+        // Adding a way in needs a fresh sign-in. Renaming, demoting and disabling only take away, and do not.
         if (addsAccess && await RequireFreshSignInAsync(http, db, settings, fresh, body.CurrentPassword, ct) is { } refused) return refused;
 
         string? newHash = null;
@@ -140,7 +151,7 @@ public static class UserEndpoints
             db.ChangeTracker.Clear(); // the person's password changed after this request read it
             return User.PasswordChangedMeanwhile("This person's password was changed while you were doing that. Nothing was saved; try again.");
         }
-        catch (DbUpdateConcurrencyException) when (holds)
+        catch (DbUpdateConcurrencyException) when (holds || addsAccess)
         {
             db.ChangeTracker.Clear(); // another change that could take an administrator away saved first
             return AdminRosterGuard.Conflict();

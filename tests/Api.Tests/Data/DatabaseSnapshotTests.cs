@@ -121,6 +121,67 @@ public class DatabaseSnapshotTests
         Assert.False(DatabaseSnapshot.IsSnapshotOf(database, database + "_snap_20261206010203"));
     }
 
+    [Fact]
+    public void A_note_names_its_source_database_and_reads_back_exactly()
+    {
+        foreach (var source in new[] { "dosh", "my;budget=2026", "Budget " + Backslash + " é😀", new string('c', 63) })
+        {
+            var note = new SnapshotNote(SnapshotState.Pending, 3, "M3", "0.9.1", source);
+            Assert.True(DatabaseSnapshot.IsNoteWritable(note), source);
+            Assert.Equal(note, DatabaseSnapshot.ReadNote(DatabaseSnapshot.NoteText(note)));
+        }
+    }
+
+    [Fact]
+    public void Two_long_databases_sharing_their_first_43_bytes_never_see_each_others_copies()
+    {
+        var mine = new string('d', 43) + "_production";
+        var theirs = new string('d', 43) + "_staging";
+        var myCopy = DatabaseSnapshot.NameFor(mine, Noon);
+        var theirCopy = DatabaseSnapshot.NameFor(theirs, Noon.AddSeconds(1));
+        var databases = new (string Name, string? Comment)[]
+        {
+            (myCopy, DatabaseSnapshot.NoteText(new SnapshotNote(SnapshotState.Good, 4, "M4", "0.9.1", mine))),
+            (theirCopy, DatabaseSnapshot.NoteText(new SnapshotNote(SnapshotState.Pending, 4, "M4", "0.9.1", theirs))),
+        };
+
+        var copies = DatabaseSnapshot.CopiesOf(mine, databases);
+
+        var only = Assert.Single(copies);
+        Assert.Equal(myCopy, only.Name);
+        Assert.Null(DatabaseSnapshot.ToReuse(copies, Noon));
+        Assert.Empty(DatabaseSnapshot.Settle(copies, taken: null).Drop);
+    }
+
+    [Fact]
+    public void A_copy_of_a_long_database_whose_note_names_no_source_is_unknown_never_reused_or_dropped()
+    {
+        var database = new string('e', 50);
+        var databases = new (string Name, string? Comment)[]
+        {
+            (DatabaseSnapshot.NameFor(database, Noon), DatabaseSnapshot.NoteText(Note(SnapshotState.Pending, 1))),
+            (DatabaseSnapshot.NameFor(database, Noon.AddSeconds(1)), DatabaseSnapshot.NoteText(Note(SnapshotState.Good, 1))),
+            (DatabaseSnapshot.NameFor(database, Noon.AddSeconds(2)), DatabaseSnapshot.NoteText(Note(SnapshotState.Good, 2))),
+            (DatabaseSnapshot.NameFor(database, Noon.AddSeconds(3)), DatabaseSnapshot.NoteText(Note(SnapshotState.Good, 3))),
+        };
+
+        var copies = DatabaseSnapshot.CopiesOf(database, databases);
+
+        Assert.Equal(4, copies.Count);
+        Assert.All(copies, c => Assert.Null(c.Note));
+        Assert.Null(DatabaseSnapshot.ToReuse(copies, Noon));
+        var plan = DatabaseSnapshot.Settle(copies, taken: null);
+        Assert.Empty(plan.Drop);
+        Assert.Equal(4, plan.Unknown);
+    }
+
+    [Fact]
+    public void A_copy_of_a_short_database_whose_note_names_no_source_is_still_read()
+    {
+        var copy = Assert.Single(CopiesIn(Copy("20261206010203", Note(SnapshotState.Good, 5))));
+        Assert.Equal(Note(SnapshotState.Good, 5), copy.Note);
+    }
+
     private static readonly string Backslash = ((char)92).ToString();
     private static readonly DateTimeOffset Now = new(2026, 12, 6, 12, 0, 0, TimeSpan.Zero);
 
@@ -319,7 +380,7 @@ public class DatabaseSnapshotTests
         // A 63-byte name that is itself shaped like a copy of its own first 43 bytes.
         var prefix = new string('a', 43);
         var source = prefix + "_snap_20200101000000";
-        var good = DatabaseSnapshot.NoteText(Note(SnapshotState.Good, 1));
+        var good = DatabaseSnapshot.NoteText(new SnapshotNote(SnapshotState.Good, 1, "M1", "0.3.0", source));
         (string, string?)[] databases =
         [
             (source, good), (prefix + "_snap_20190101000000", good), (prefix + "_snap_20180101000000", good),

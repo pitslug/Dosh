@@ -150,7 +150,9 @@ public sealed class UndoJournal(AppDbContext db, TimeProvider time, IHttpContext
                 // Confirming a provisional payee (docs/SPEC.md 4.12), which undo never puts back, and the payment an edit taught
                 // it (4.24), which it does.
                 Payee when OnlyModified(entry, nameof(Payee.IsProvisional), nameof(Payee.PaymentAccountId)) => kind == UndoKind.Register,
-                Account when OnlyModified(entry, nameof(Account.ReconcileRevision)) => kind == UndoKind.Register,
+                // A reconcile's revision, and the hold of an account at the kind a write judged a row on (Account.HoldKind), never a change of it.
+                Account when OnlyModified(entry, nameof(Account.ReconcileRevision), nameof(Account.Group))
+                    && Equals(entry.Property(nameof(Account.Group)).OriginalValue, entry.Property(nameof(Account.Group)).CurrentValue) => kind == UndoKind.Register,
                 // A category a register write gives a row, held as a leaf at its ItemsVersion (CategoryRules.HoldAsLeaf).
                 Category when OnlyModified(entry, nameof(Category.ItemsVersion)) => kind == UndoKind.Register,
                 // Hiding a category clears it out (BudgetService.HideAsync): its allocations are the step; the hide, saved

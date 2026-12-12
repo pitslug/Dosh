@@ -348,7 +348,10 @@ public sealed class BankLinking(AppDbContext db, BankFeedKeys keys, BankFeedPull
             if (tracked.StartDate != oldStart) throw ApiProblem.Conflict(BankFeedConnectEndpoints.BusyText, BankFeedConnectEndpoints.BusyCode);
             var opening = await StartingBalanceBeforeAsync(account.Id, oldStart, track: true, ct);
 
-            var known = await ingest.LoadFedLookupsAsync(account.Id, rows, ct);
+            // Matches nothing, as Unmatch does: the starting balance gives back only what the rows added, so a gap row matched to a
+            // typed row (one up to BankMatching.DaysAfter after the old start can be its pair) would leave the account off the bank
+            // by that row for good. Each comes in as a bank row; a Merge by hand then does the arithmetic right.
+            var known = await ingest.LoadFedLookupsAsync(account.Id, rows, ct, matchTyped: false);
             var createdAt = Timestamps.ToMicroseconds(read.Now);
             var order = 1;
             long added = 0;

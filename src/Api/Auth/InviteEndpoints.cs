@@ -242,9 +242,10 @@ public static class InviteEndpoints
             return SignOutFirst();
         }
 
+        // The reservation is given back only once the round trip starts (as Accept gives it back only once the account is
+        // made): every other answer after a valid token, a taken username included, counts against the limit.
         var invite = await invites.FindUsableAsync(body.Token, ct);
         if (invite is null) return Invalid();
-        throttle.Release(address);
 
         var current = settings.Current;
         if (!current.OidcEnabled) return AuthEndpoints.OidcNotSetUp();
@@ -258,9 +259,9 @@ public static class InviteEndpoints
 
         var join = new JoinRequest(invite.Id, invite.TokenHash, username, (body.DisplayName ?? invite.DisplayName).Trim());
         var url = await AuthEndpoints.ChallengeUrlAsync(http, OidcFlow.JoinProperties(current.Version, join));
-        return url is null
-            ? AuthEndpoints.Problem(StatusCodes.Status502BadGateway, "Provider unavailable", "Single sign-on could not be started. Try again later.")
-            : Results.Ok(new JoinStartResponse(url));
+        if (url is null) return AuthEndpoints.Problem(StatusCodes.Status502BadGateway, "Provider unavailable", "Single sign-on could not be started. Try again later.");
+        throttle.Release(address);
+        return Results.Ok(new JoinStartResponse(url));
     }
 
     /// <summary>The request carries a valid session. A stale or invalid cookie has already been turned away by the cookie handler.</summary>

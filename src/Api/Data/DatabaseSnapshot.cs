@@ -107,11 +107,29 @@ public sealed class DatabaseSnapshot
     /// <summary>
     /// The copies of the database among <paramref name="databases"/> (name and comment), each with its note or null when the
     /// note is missing or unreadable. The database itself and the maintenance database are never copies, even when one is
-    /// named like a snapshot.
+    /// named like a snapshot. A note names the database it was taken from (<see cref="SnapshotNote.Source"/>): one naming
+    /// another database is not a copy of this one, because two databases whose names share their first 43 bytes share a
+    /// prefix (<see cref="NameFor"/>). A note that names none (written before notes named their source) is read as it is
+    /// only while the prefix is the whole name; for a cut name it is unknown, so such a copy is never reused or dropped. One
+    /// limit remains for those older notes alone: a database named exactly <c>P</c> (43 bytes or fewer) beside one whose name
+    /// is <c>P</c> and more shares its copies' prefix, so <c>P</c> still reads the longer one's source-less copies as its own
+    /// (docs/DEPLOY.md, "Snapshots before an update"). Copies taken from this release on name their source and are never
+    /// confused.
     /// </summary>
     public static IReadOnlyList<SnapshotCopy> CopiesOf(string database, IEnumerable<(string Name, string? Comment)> databases)
-        => databases.Where(d => d.Name != database && d.Name != MaintenanceDatabase && IsSnapshotOf(database, d.Name))
-            .Select(d => new SnapshotCopy(d.Name, ReadNote(d.Comment))).ToList();
+    {
+        var cut = Prefix(database) != database;
+        var copies = new List<SnapshotCopy>();
+        foreach (var (name, comment) in databases)
+        {
+            if (name == database || name == MaintenanceDatabase || !IsSnapshotOf(database, name)) continue;
+            var note = ReadNote(comment);
+            if (note?.Source is { } source && source != database) continue;
+            if (note is { Source: null } && cut) note = null;
+            copies.Add(new SnapshotCopy(name, note));
+        }
+        return copies;
+    }
 
     /// <summary>
     /// The pending copy a start with migrations pending reuses instead of taking a new one: one stamped within a day of
@@ -158,19 +176,45 @@ public sealed class DatabaseSnapshot
         return new SettlePlan(markGood, drop, copies.Count - known.Count);
     }
 
-    /// <summary>The comment a copy carries: <c>state=pending|good;applied=N;last=ID;version=V</c>.</summary>
-    public static string NoteText(SnapshotNote note) => string.Join(NoteSeparator,
-        "state" + NoteAssign + (note.State == SnapshotState.Pending ? "pending" : "good"),
-        "applied" + NoteAssign + note.Applied.ToString(CultureInfo.InvariantCulture),
-        "last" + NoteAssign + note.LastMigration,
-        "version" + NoteAssign + note.Version);
+    /// <summary>
+    /// The comment a copy carries: <c>state=pending|good;applied=N;last=ID;version=V;source=S</c>, the source database's
+    /// name as base64url of its UTF-8 bytes (a name may hold any character but a double quote and NUL), left out when the
+    /// note names none.
+    /// </summary>
+    public static string NoteText(SnapshotNote note)
+    {
+        var text = string.Join(NoteSeparator,
+            "state" + NoteAssign + (note.State == SnapshotState.Pending ? "pending" : "good"),
+            "applied" + NoteAssign + note.Applied.ToString(CultureInfo.InvariantCulture),
+            "last" + NoteAssign + note.LastMigration,
+            "version" + NoteAssign + note.Version);
+        return note.Source is null
+            ? text
+            : text + NoteSeparator + "source" + NoteAssign + Microsoft.AspNetCore.WebUtilities.WebEncoders.Base64UrlEncode(Encoding.UTF8.GetBytes(note.Source));
+    }
+
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
     /// <summary>The note in a copy's comment, or null (unknown) when it is missing or not exactly what <see cref="NoteText"/> writes.</summary>
     public static SnapshotNote? ReadNote(string? comment)
     {
         if (string.IsNullOrEmpty(comment)) return null;
         var parts = comment.Split(NoteSeparator);
-        if (parts.Length != 4) return null;
+        if (parts.Length is not (4 or 5)) return null;
+        string? source = null;
+        if (parts.Length == 5)
+        {
+            if (Field(parts[4], "source") is not { } encoded) return null;
+            try
+            {
+                source = StrictUtf8.GetString(Microsoft.AspNetCore.WebUtilities.WebEncoders.Base64UrlDecode(encoded));
+            }
+            catch (Exception e) when (e is FormatException or ArgumentException)
+            {
+                return null;
+            }
+            if (source.Length == 0) return null;
+        }
         var state = Field(parts[0], "state");
         var applied = Field(parts[1], "applied");
         var last = Field(parts[2], "last");
@@ -178,7 +222,7 @@ public sealed class DatabaseSnapshot
         SnapshotState? read = state switch { "pending" => SnapshotState.Pending, "good" => SnapshotState.Good, _ => null };
         if (read is null || last is null || version is null || !Plain(last) || !Plain(version) || applied is null || !applied.All(char.IsAsciiDigit)
             || !int.TryParse(applied, NumberStyles.None, CultureInfo.InvariantCulture, out var count)) return null;
-        return new SnapshotNote(read.Value, count, last, version);
+        return new SnapshotNote(read.Value, count, last, version, source);
     }
 
     private static string? Field(string part, string key)
@@ -240,7 +284,7 @@ public sealed class DatabaseSnapshot
             AppEvents.SnapshotNameUnusable(_logger);
             throw new InvalidOperationException("The database name cannot be used to name a snapshot.");
         }
-        var note = new SnapshotNote(SnapshotState.Pending, applied.Count, applied[^1], About.AppVersion.Current);
+        var note = new SnapshotNote(SnapshotState.Pending, applied.Count, applied[^1], About.AppVersion.Current, source);
         if (!IsNoteWritable(note))
         {
             AppEvents.SnapshotNoteUnwritable(_logger);
@@ -389,10 +433,11 @@ public enum SnapshotState
 
 /// <summary>
 /// What a copy's database comment says: its state, how many migrations were applied when it was taken and the last of
-/// them, and the app version that took it (for people only; no rule reads it). Read back by
-/// <see cref="DatabaseSnapshot.ReadNote"/>; a comment it cannot read is unknown.
+/// them, the app version that took it (for people only; no rule reads it), and the database it was taken from (null in a
+/// note written before notes named it). Read back by <see cref="DatabaseSnapshot.ReadNote"/>; a comment it cannot read is
+/// unknown.
 /// </summary>
-public sealed record SnapshotNote(SnapshotState State, int Applied, string LastMigration, string Version);
+public sealed record SnapshotNote(SnapshotState State, int Applied, string LastMigration, string Version, string? Source = null);
 
 /// <summary>A copy of the database, with its note or null when the note is missing or unreadable.</summary>
 public sealed record SnapshotCopy(string Name, SnapshotNote? Note);

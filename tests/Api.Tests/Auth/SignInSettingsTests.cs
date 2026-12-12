@@ -295,6 +295,22 @@ public class SignInSettingsTests
     }
 
     [Fact]
+    public async Task A_text_field_holding_a_lone_surrogate_escape_is_refused_as_not_text_never_a_server_error()
+    {
+        await using var app = AuthApp.Start();
+        var admin = app.Client();
+        await AuthApp.SetUpAdminAsync(admin);
+        var version = app.Service<SignInSettingsService>().Current.Version;
+        var json = "{\"version\":" + version + ",\"oidc\":{\"label\":\"x" + (char)92 + "uD800y\"}}";
+
+        var response = await admin.PutAsync("/api/auth/settings", new StringContent(json, System.Text.Encoding.UTF8, "application/json"));
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("The field label must be text or null.", (string?)JsonNode.Parse(await response.Content.ReadAsStringAsync())!["detail"]);
+        Assert.Equal(version, app.Service<SignInSettingsService>().Current.Version);
+    }
+
+    [Fact]
     public async Task A_secret_saved_for_one_issuer_is_not_used_after_the_environment_names_another()
     {
         const string secret = "synthetic-secret-for-a";

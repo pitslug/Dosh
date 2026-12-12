@@ -52,7 +52,7 @@ public sealed class ValuationService(AppDbContext db)
         {
             AccountId = accountId,
             Date = DateBounds.Check(input.Date ?? throw ApiProblem.BadInput("date is required."), "date"),
-            AmountCents = input.AmountCents ?? throw ApiProblem.BadInput("amountCents is required."),
+            AmountCents = AmountBounds.Require(input.AmountCents ?? throw ApiProblem.BadInput("amountCents is required."), "The value"),
         };
         db.Add(valuation);
         await db.SaveChangesAsync();

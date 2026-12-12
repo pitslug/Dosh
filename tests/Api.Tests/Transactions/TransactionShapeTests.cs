@@ -237,4 +237,32 @@ public class TransactionShapeTests
         Assert.Equal("The other side of this transfer is cleared, so it needs a category.", Judge(OtherLeg.Kept(TransactionState.Cleared))!.Detail);
         Assert.Equal("The other side of this transfer is reconciled, so it needs a category.", Judge(OtherLeg.Kept(TransactionState.Reconciled))!.Detail);
     }
+
+    /// <summary>
+    /// Amounts from outside are bounded before they are saved (AGENTS.md), because the engine's arithmetic is checked: one row or
+    /// split line beyond <c>ImportPlanner.MaxCents</c> either way would make every budget read throw. Every caller is refused.
+    /// </summary>
+    [Fact]
+    public void A_row_or_split_line_beyond_the_largest_amount_is_refused_by_every_caller()
+    {
+        const long max = Budgeting.Api.Import.ImportPlanner.MaxCents;
+        SplitInput Line(long amount) => new(Groceries.Id, amount, null);
+        foreach (var mode in Enum.GetValues<ShapeMode>())
+        {
+            var existing = mode == ShapeMode.HandEdit ? UnclearedRow : null;
+            var state = TransactionState.Uncleared;
+            Assert.Equal(ShapeRule.AmountTooLarge, Rule(Row(Cash, Groceries.Id, state: state, amount: max + 1), mode, existing));
+            Assert.Equal(ShapeRule.AmountTooLarge, Rule(Row(Cash, Groceries.Id, state: state, amount: -max - 1), mode, existing));
+            Assert.Null(Rule(Row(Cash, Groceries.Id, state: state, amount: max), mode, existing));
+            Assert.Null(Rule(Row(Cash, Groceries.Id, state: state, amount: -max), mode, existing));
+            // Lines that would wrap round to "add up" (long.MaxValue twice is -2), and lines beyond the bound that do add up.
+            Assert.Equal(ShapeRule.AmountTooLarge, Rule(Row(Cash, state: state, amount: -2, splits: [Line(long.MaxValue), Line(long.MaxValue)]), mode, existing));
+            Assert.Equal(ShapeRule.AmountTooLarge, Rule(Row(Cash, state: state, amount: 0, splits: [Line(max + 1), Line(-max - 1)]), mode, existing));
+            Assert.Null(Rule(Row(Cash, state: state, amount: 0, splits: [Line(max), Line(-max)]), mode, existing));
+        }
+        Assert.Equal("The amount is beyond the largest amount the app can hold.",
+            TransactionShape.Check(Row(Cash, Groceries.Id, amount: max + 1), ShapeMode.HandNew, Accounts, Categories)!.Detail);
+        Assert.Equal("A split line's amount is beyond the largest amount the app can hold.",
+            TransactionShape.Check(Row(Cash, amount: 0, splits: [Line(max + 1), Line(-max - 1)]), ShapeMode.HandNew, Accounts, Categories)!.Detail);
+    }
 }

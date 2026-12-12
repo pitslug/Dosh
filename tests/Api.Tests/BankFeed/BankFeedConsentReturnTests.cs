@@ -59,6 +59,35 @@ public class BankFeedConsentReturnTests
     }
 
     [Fact]
+    public async Task A_request_cancelled_while_the_refresh_runs_still_saves_the_rotated_refresh_token()
+    {
+        await using var app = BankFeedApp.Start();
+        await app.SetUpConnectAsync();
+        var admin = await app.AdminAsync();
+        var handle = await AwaitConsentAsync(app, admin);
+        var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        app.Openfeed.RefreshHold = hold;
+        using var cancel = new CancellationTokenSource();
+
+        var returning = admin.GetAsync(BankFeedApp.FeedPath("/consent-return/" + handle + "?grantId=" + StubOpenfeed.GrantId + "&consented=true"), cancel.Token);
+        try
+        {
+            await app.Openfeed.RefreshReached.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            cancel.Cancel();
+            // The server sees the request aborted while openfeed is still answering.
+            await app.RequestAborted.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        }
+        finally
+        {
+            hold.TrySetResult();
+        }
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => returning);
+
+        var saved = await app.ConnectionSavedAsync(c => c.State == BankConnectionState.Working);
+        Assert.Equal(StubOpenfeed.RotatedRefreshToken, app.Service<BankFeedTokens>().Unprotect(saved.RefreshTokenProtected));
+    }
+
+    [Fact]
     public async Task A_refresh_that_does_not_carry_the_grant_named_is_declined()
     {
         await using var app = BankFeedApp.Start();

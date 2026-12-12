@@ -53,6 +53,7 @@ public enum ShapeRule
     CategoryRequired,
     ClearedNeedsCategory,
     LoanPaymentCategory,
+    AmountTooLarge,
 }
 
 /// <summary>A refusal: the rule, the HTTP status the write paths answer with, and the words they show.</summary>
@@ -186,6 +187,12 @@ public static class TransactionShape
 {
     public const string StartingBalanceRefusal = "A starting balance has only a date, an amount and a memo, so its {0} cannot be set.";
 
+    /// <summary>The refusal of a row beyond <see cref="Import.ImportPlanner.MaxCents"/> either way (<see cref="AmountBounds"/>).</summary>
+    public static readonly string AmountTooLargeRefusal = AmountBounds.Beyond("The amount");
+
+    /// <summary>The refusal of a split line beyond the bound.</summary>
+    public static readonly string SplitLineTooLargeRefusal = AmountBounds.Beyond("A split line's amount");
+
     public const string IncomeWithCategoryRefusal = "Income goes to Unallocated, so it takes no category.";
 
     public const string LoanPaymentRefusal = "A payment to or from a loan always uses the loan's payment category, so it takes no other category or income.";
@@ -239,6 +246,9 @@ public static class TransactionShape
     {
         if (!draft.OtherLeg.IsStated || draft.OtherLeg.IsNone != (draft.TransferAccountId is null))
             throw new InvalidOperationException("A draft states its other leg: OtherLeg.None exactly when it is not a transfer.");
+        // Amounts from outside are bounded before anything else is judged (AmountBounds): the engine's arithmetic is checked, and
+        // a transfer's other leg is its negation, which long.MinValue does not have.
+        if (!AmountBounds.Holds(draft.AmountCents)) return Bad(ShapeRule.AmountTooLarge, AmountTooLargeRefusal);
         if (!accounts.TryGetValue(draft.AccountId, out var account))
             return Bad(ShapeRule.AccountNotFound, $"There is no account with id {draft.AccountId}.");
         if (account.IsClosed && existing?.AccountId != account.Id)
@@ -312,7 +322,16 @@ public static class TransactionShape
             if (line.Memo?.Trim() is { Length: > FieldLimits.Memo })
                 return Bad(ShapeRule.SplitLineMemoTooLong, $"A split line's memo is too long: it can be at most {FieldLimits.Memo} characters.");
             if (line.AmountCents is not long amount) return Bad(ShapeRule.SplitLineWithoutAmount, "Every split line needs an amountCents.");
-            total += amount;
+            if (!AmountBounds.Holds(amount)) return Bad(ShapeRule.AmountTooLarge, SplitLineTooLargeRefusal);
+            // Checked, so lines can never wrap round to "add up"; bounded lines reach it only past nine million of them.
+            try
+            {
+                total = checked(total + amount);
+            }
+            catch (OverflowException)
+            {
+                return Bad(ShapeRule.AmountTooLarge, SplitLineTooLargeRefusal);
+            }
         }
         return total == draft.AmountCents
             ? null

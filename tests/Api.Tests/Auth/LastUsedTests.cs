@@ -208,9 +208,10 @@ internal sealed class LastUsedWrites : DbCommandInterceptor
 
     public int For(Guid userId) => _counts.TryGetValue(userId, out var n) ? n : 0;
 
+    // The update that sets the column, not any command naming it: on Postgres one batch can start with an UPDATE (the
+    // roster written unchanged when a user is created) and go on to insert a user row, which lists LastUsedOn.
     private static bool Writes(DbCommand command) =>
-        command.CommandText.TrimStart().StartsWith("UPDATE", StringComparison.OrdinalIgnoreCase)
-        && command.CommandText.Contains("LastUsedOn", StringComparison.Ordinal);
+        System.Text.RegularExpressions.Regex.IsMatch(command.CommandText, @"\bSET\s+""LastUsedOn""\s*=");
 
     private static Guid? UserOf(DbCommand command) =>
         command.Parameters.Cast<DbParameter>().Select(p => p.Value is Guid g ? g : Guid.TryParse(p.Value?.ToString(), out var parsed) ? parsed : (Guid?)null)

@@ -339,7 +339,8 @@ public class CategoryChangeMovesTests
         var plan = CategoryChangeMoves.Plan(Untouched(s, changes), changes, Dec, out var calculations);
 
         Assert.Equal([Oct], plan.LeftOut);
-        Assert.Equal(2 + 2 * 2, calculations);
+        // Two for the months together; the one-at-a-time trials then work month by month, with no whole calculation of their own.
+        Assert.Equal(2, calculations);
     }
 
     [Fact]
@@ -349,7 +350,7 @@ public class CategoryChangeMovesTests
         var row = new LedgerEntry(Dec10, Cash, D(-80), Groceries);
 
         var proposal = CategoryChangeMoves.Propose(s.Accounts, s.Categories, [new ChangedTransaction([row], [row with { CategoryId = Dining }])], Dec);
-        var plan = CategoryChangeMoves.Verify(proposal, new BudgetInputs(s.Accounts, s.Categories, [], []), out var calculations);
+        var plan = CategoryChangeMoves.Verify(proposal, new BudgetInputs(s.Accounts, s.Categories, [], []), out int calculations);
 
         Assert.True(proposal.IsEmpty);
         Assert.Empty(plan.Shifts);

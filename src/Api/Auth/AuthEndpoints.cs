@@ -91,6 +91,13 @@ public static class AuthEndpoints
             AppEvents.SignInThrottled(logger, address);
             return Problem(StatusCodes.Status429TooManyRequests, "Too many attempts", "Too many sign-in attempts. Wait a few minutes and try again.");
         }
+        if (normalised.Length > UsernameRules.MaxLength)
+        {
+            // No account can have this name: the wrong-password answer, with no database or hashing work, counted against
+            // the address alone (the throttle keeps no key for it).
+            AppEvents.SignInFailed(logger, address);
+            return Problem(StatusCodes.Status401Unauthorized, "Sign-in failed", LoginFailedDetail);
+        }
 
         var password = body.Password ?? "";
         var (ran, user) = await gate.TryRunAsync(async () =>

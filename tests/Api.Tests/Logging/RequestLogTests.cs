@@ -49,7 +49,9 @@ public class RequestLogTests
         var body = await ProblemBody.Read(response);
         Assert.True(body.TryGetProperty("code", out var code), body.ToString());
 
-        var line = Line(app, $"/api/budgets/{TestHost.DefaultBudgetId}/undo-steps/not-a-step/undo");
+        // "not-a-step" is not a step id (a Guid), so it is written as the parameter's name.
+        var line = Line(app, $"/api/budgets/{TestHost.DefaultBudgetId}/undo-steps/{{id}}/undo");
+        Assert.DoesNotContain("not-a-step", app.Logs.Everything, StringComparison.Ordinal);
         Assert.Equal(code.GetString(), (string?)line["Code"]);
         Assert.Equal(body.GetProperty("traceId").GetString(), (string?)line["Trace"]);
     }
@@ -147,28 +149,63 @@ public class RequestLogTests
     }
 
     [Fact]
-    public async Task Control_characters_and_line_separators_in_a_path_are_escaped_onto_one_line()
+    public async Task A_path_no_route_matches_is_logged_as_a_fixed_word_never_as_sent()
     {
         using var app = new LoggedApp(testAuth: false);
 
-        Assert.Equal(HttpStatusCode.NotFound, (await app.Client().GetAsync("/api/x%1B[31mred%E2%80%A8more%C2%85end%0Aline")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await app.Client().GetAsync("/api/x%1B[31mred%E2%80%A8more%C2%85end%0Aline-secret-typed-here")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await app.Client().GetAsync("/api/" + new string('a', 400))).StatusCode);
 
-        var line = Assert.Single(app.Logs.Records, r => r.Category == "Budgeting.Api.Requests");
-        Assert.Contains(@"path=""/api/x\u001B[31mred\u2028more\u0085end\u000Aline""", line.Formatted, StringComparison.Ordinal);
+        var lines = app.Logs.Records.Where(r => r.Category == "Budgeting.Api.Requests").ToList();
+        Assert.Equal(2, lines.Count);
+        Assert.All(lines, line => Assert.Equal(Budgeting.Api.Logging.RequestLog.Unmatched, (string?)line["Path"]));
+        Assert.DoesNotContain("secret-typed-here", app.Logs.Everything, StringComparison.Ordinal);
+        Assert.DoesNotContain("aaaaaaaa", app.Logs.Everything, StringComparison.Ordinal);
         LogPrivacyTests.AssertPlainLines(app.Logs);
-        Assert.Single(line.Formatted.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries));
     }
 
     [Fact]
-    public async Task A_long_path_is_cut_at_two_hundred_characters_with_an_ellipsis()
+    public async Task A_route_value_is_logged_only_when_it_parses_as_its_parameters_type()
     {
-        using var app = new LoggedApp(testAuth: false);
-        var path = "/api/" + new string('a', 400);
+        using var app = new LoggedApp();
+        var budget = TestHost.DefaultBudgetId;
+        var missing = Guid.NewGuid();
+        var step = Guid.NewGuid();
+        var client = app.Client();
 
-        Assert.Equal(HttpStatusCode.NotFound, (await app.Client().GetAsync(path)).StatusCode);
+        await client.GetAsync($"/api/budgets/{budget}/budget/any.name-here");
+        await client.GetAsync($"/api/budgets/{budget}/budget/2026-13");
+        await client.GetAsync($"/api/budgets/not.a-budget/budget/2026-11");
+        await client.PostAsJsonAsync($"/api/budgets/{budget}/undo-steps/typed%20words%20here/undo", new { });
+        await client.GetAsync($"/api/budgets/{missing}/budget/2026-11");
+        await client.PostAsJsonAsync($"/api/budgets/{budget}/undo-steps/{step}/undo", new { });
 
-        var logged = (string?)Assert.Single(app.Logs.Records, r => r.Category == "Budgeting.Api.Requests")["Path"];
-        Assert.Equal(path[..200] + "…", logged);
+        var paths = app.Logs.Records.Where(r => r.Category == "Budgeting.Api.Requests").Select(r => (string?)r["Path"]).ToList();
+        Assert.Equal(
+            [
+                $"/api/budgets/{budget}/budget/{{month}}", $"/api/budgets/{budget}/budget/{{month}}", "/api/budgets/{budgetId}/budget/2026-11",
+                $"/api/budgets/{budget}/undo-steps/{{id}}/undo", $"/api/budgets/{missing}/budget/2026-11", $"/api/budgets/{budget}/undo-steps/{step}/undo",
+            ],
+            paths);
+        foreach (var typed in new[] { "any.name-here", "2026-13", "not.a-budget", "typed" })
+            Assert.DoesNotContain(typed, app.Logs.Everything, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Every_api_route_parameter_has_a_type_the_request_log_knows()
+    {
+        using var app = new LoggedApp();
+        var sources = app.Services.GetRequiredService<IEnumerable<Microsoft.AspNetCore.Routing.EndpointDataSource>>();
+
+        var parameters = sources.SelectMany(s => s.Endpoints).OfType<Microsoft.AspNetCore.Routing.RouteEndpoint>()
+            .Where(e => e.Order < int.MaxValue && e.RoutePattern.PathSegments.Count > 0
+                && e.RoutePattern.PathSegments[0].Parts is [Microsoft.AspNetCore.Routing.Patterns.RoutePatternLiteralPart { Content: "api" }])
+            .SelectMany(e => e.RoutePattern.Parameters).ToList();
+
+        Assert.NotEmpty(parameters);
+        foreach (var parameter in parameters)
+            Assert.True(Budgeting.Api.Logging.RequestLog.KnowsTypeOf(parameter),
+                $"The route parameter {parameter.Name} has no type the request log knows: give it a :guid constraint or add it to RequestLog.ParameterTypes.");
     }
 
     [Fact]

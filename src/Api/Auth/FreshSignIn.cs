@@ -48,13 +48,21 @@ public sealed class FreshSignIn(PasswordHasher hasher, PasswordHashingGate gate,
             extensions: new Dictionary<string, object?> { ["freshSignIn"] = needs });
 }
 
-/// <summary>The client address after trusted forwarded headers have been applied; IPv4-mapped IPv6 is folded to IPv4.</summary>
+/// <summary>
+/// The client address as a per-address limit keys it, after trusted forwarded headers have been applied: IPv4 as it is
+/// (IPv4-mapped IPv6 folded to IPv4), and IPv6 as its /64 (<c>2001:db8:1:2::/64</c>), since one host is usually given a whole
+/// /64 and could otherwise step through it to dodge every limit.
+/// </summary>
 public static class ClientAddress
 {
     public static string Of(HttpContext http)
     {
         var address = http.Connection.RemoteIpAddress;
         if (address is null) return "unknown";
-        return (address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address).ToString();
+        if (address.IsIPv4MappedToIPv6) return address.MapToIPv4().ToString();
+        if (address.AddressFamily != System.Net.Sockets.AddressFamily.InterNetworkV6) return address.ToString();
+        var bytes = address.GetAddressBytes();
+        Array.Clear(bytes, 8, 8);
+        return new System.Net.IPAddress(bytes).ToString() + "/64";
     }
 }

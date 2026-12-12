@@ -224,7 +224,10 @@ public static class BankFeedConnectEndpoints
 
         using var setup = await BankFeedSetup.ReadAsync(db, keys, ct);
         if (!setup.Ready) return Back(http, logger, by, back, ExchangeFailed);
-        var exchanged = await client.ExchangeAsync(setup.Signing!, setup.ClientId, code, start.CodeVerifier, CallbackUri(http, budgetId), ct);
+        // From the exchange through the save nothing takes the caller's cancellation: once openfeed has answered, the refresh
+        // token it gave is the one that works, and it is kept whatever the browser does (the client has its own time limit).
+        ct.ThrowIfCancellationRequested();
+        var exchanged = await client.ExchangeAsync(setup.Signing!, setup.ClientId, code, start.CodeVerifier, CallbackUri(http, budgetId), CancellationToken.None);
         if (exchanged.Value is not { RefreshToken: { } refreshToken } token) return Back(http, logger, by, back, ExchangeFailed);
 
         if (token.GrantId is null)
@@ -237,7 +240,7 @@ public static class BankFeedConnectEndpoints
                 CreatedByUserId = by.Value, CreatedAt = now,
             };
             db.Add(waiting);
-            if (await SaveAsync(db, logger, ExchangeFailed, ct) is { } failed) return Back(http, logger, by, back, failed);
+            if (await SaveAsync(db, logger, ExchangeFailed, CancellationToken.None) is { } failed) return Back(http, logger, by, back, failed);
             AppEvents.BankFeedConsentAwaited(logger, waiting.Id, by);
             var consentReturn = $"{Origin(http)}/api/budgets/{budgetId}/bank-feed/consent-return/{waiting.ConsentHandle}";
             return Results.Redirect(options.Consent.AbsoluteUri + "?appId=" + Uri.EscapeDataString(setup.AppId)
@@ -245,8 +248,8 @@ public static class BankFeedConnectEndpoints
         }
 
         if (!BankFeedIds.IsGrantId(token.GrantId)) return Back(http, logger, by, back, ExchangeFailed);
-        var connection = await KeepWorkingAsync(db, tokens, setup, token.GrantId, refreshToken, by.Value, now, except: null, ct);
-        if (await SaveAsync(db, logger, ExchangeFailed, ct) is { } clash) return Back(http, logger, by, back, clash);
+        var connection = await KeepWorkingAsync(db, tokens, setup, token.GrantId, refreshToken, by.Value, now, except: null, CancellationToken.None);
+        if (await SaveAsync(db, logger, ExchangeFailed, CancellationToken.None) is { } clash) return Back(http, logger, by, back, clash);
         AppEvents.BankFeedConnected(logger, connection.Id, by);
         return Results.Redirect(http.Request.PathBase + BankFeedReturn.With(back, "bankFeed=connected"));
     }
@@ -275,13 +278,15 @@ public static class BankFeedConnectEndpoints
             return await DeclineAsync();
         using var setup = await BankFeedSetup.ReadAsync(db, keys, ct);
         if (!setup.Made(waiting) || tokens.Unprotect(waiting.RefreshTokenProtected) is not { } stored) return await DeclineAsync();
-        var refreshed = await client.RefreshAsync(setup.Signing!, setup.ClientId, stored, ct);
+        // As the callback's exchange: from the refresh through the save, no cancellation (a rotated token must be kept).
+        ct.ThrowIfCancellationRequested();
+        var refreshed = await client.RefreshAsync(setup.Signing!, setup.ClientId, stored, CancellationToken.None);
         if (refreshed.Value is not { GrantId: { } confirmed } token || !string.Equals(confirmed, grantId, StringComparison.OrdinalIgnoreCase))
             return await DeclineAsync();
 
         // A refresh that rotated the refresh token gives the new one, which is the one kept.
-        var connection = await KeepWorkingAsync(db, tokens, setup, grantId, token.RefreshToken ?? stored, by.Value, now, except: waiting, ct);
-        if (await SaveAsync(db, logger, Declined, ct) is { } clash) return Back(http, logger, by, back, clash);
+        var connection = await KeepWorkingAsync(db, tokens, setup, grantId, token.RefreshToken ?? stored, by.Value, now, except: waiting, CancellationToken.None);
+        if (await SaveAsync(db, logger, Declined, CancellationToken.None) is { } clash) return Back(http, logger, by, back, clash);
         AppEvents.BankFeedConnected(logger, connection.Id, by);
         return Results.Redirect(http.Request.PathBase + BankFeedReturn.With(back, "bankFeed=connected"));
 

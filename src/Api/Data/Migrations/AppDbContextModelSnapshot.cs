@@ -36,6 +36,7 @@ namespace Budgeting.Api.Data.Migrations
                         .HasColumnType("character varying(100)");
 
                     b.Property<string>("Group")
+                        .IsConcurrencyToken()
                         .IsRequired()
                         .HasMaxLength(20)
                         .HasColumnType("character varying(20)");
