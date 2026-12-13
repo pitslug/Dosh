@@ -12,6 +12,8 @@
    tip), and so does the focus leaving for something outside. A held key does nothing. The tip sits under the button, or
    above it when there is more room there, held 8 px inside the window; a tip taller than the window scrolls. */
 (() => {
+  if (window.__infotip) return; // loaded once per page, however many loaders ask for it
+  window.__infotip = true;
   const tipOf = b => document.getElementById(b.getAttribute('aria-controls'));
   const buttonOf = pop => document.querySelector(`button.infotip[aria-controls="${pop.id}"]`);
   function place(box, pop) {
