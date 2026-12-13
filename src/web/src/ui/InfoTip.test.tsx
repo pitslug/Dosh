@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { InfoTip } from './InfoTip';
 import { Dialog } from './Dialog';
 
@@ -71,14 +71,85 @@ describe('the i icon', () => {
   });
 
   it('closes on Escape pressed inside the tip, and puts the focus back on the button', () => {
-    render(<InfoTip label="About links"><a href="#x">A link</a></InfoTip>);
-    const button = screen.getByRole('button', { name: 'About links' });
+    // A tip carries no links; a person can still put the focus on its words (here a span that takes it, as a reader may).
+    render(<InfoTip label="About words"><span tabIndex={-1}>Words</span></InfoTip>);
+    const button = screen.getByRole('button', { name: 'About words' });
     fireEvent.click(button);
-    const link = screen.getByText('A link');
-    link.focus();
-    expect(fireEvent.keyDown(link, { key: 'Escape' })).toBe(false);
+    const words = screen.getByText('Words');
+    words.focus();
+    expect(fireEvent.keyDown(words, { key: 'Escape' })).toBe(false);
     expect(button.getAttribute('aria-expanded')).toBe('false');
     expect(document.activeElement).toBe(button);
+  });
+
+  it('closing on a resize while the focus is in the tip puts the focus on the button', async () => {
+    render(<InfoTip label="About words"><span tabIndex={-1}>Words</span></InfoTip>);
+    const button = screen.getByRole('button', { name: 'About words' });
+    fireEvent.click(button);
+    const words = screen.getByText('Words');
+    words.focus();
+    // The scroll and resize listeners start a frame after opening (`useCloseOnScroll`).
+    await waitFor(() => {
+      fireEvent(window, new Event('resize'));
+      expect(button.getAttribute('aria-expanded')).toBe('false');
+    });
+    expect(document.activeElement).toBe(button);
+  });
+
+  it('closing on a press outside while the focus is in the tip puts the focus on the button', () => {
+    render(<div><p>Outside</p><InfoTip label="About words"><span tabIndex={-1}>Words</span></InfoTip></div>);
+    const button = screen.getByRole('button', { name: 'About words' });
+    fireEvent.click(button);
+    screen.getByText('Words').focus();
+    fireEvent.mouseDown(screen.getByText('Outside'));
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(button);
+  });
+
+  it('closes when the focus leaves for something outside, but not for nowhere or for the tip', () => {
+    render(<div><input aria-label="Elsewhere" /><InfoTip label="About words"><span tabIndex={-1}>Words</span></InfoTip></div>);
+    const button = screen.getByRole('button', { name: 'About words' });
+    fireEvent.click(button);
+    fireEvent.blur(button, { relatedTarget: null });
+    expect(button.getAttribute('aria-expanded')).toBe('true');
+    fireEvent.blur(button, { relatedTarget: screen.getByText('Words') });
+    expect(button.getAttribute('aria-expanded')).toBe('true');
+    fireEvent.blur(screen.getByText('Words'), { relatedTarget: button });
+    expect(button.getAttribute('aria-expanded')).toBe('true');
+    fireEvent.blur(button, { relatedTarget: screen.getByRole('textbox', { name: 'Elsewhere' }) });
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('closes when the focus leaves the tip for something outside', () => {
+    render(<div><input aria-label="Elsewhere" /><InfoTip label="About words"><span tabIndex={-1}>Words</span></InfoTip></div>);
+    const button = screen.getByRole('button', { name: 'About words' });
+    fireEvent.click(button);
+    fireEvent.blur(screen.getByText('Words'), { relatedTarget: screen.getByRole('textbox', { name: 'Elsewhere' }) });
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('keeps a click on the i or on its words from reaching a row or figure around it', () => {
+    const onRow = vi.fn();
+    render(<div onClick={onRow}><InfoTip label="About the row"><span>Words</span></InfoTip></div>);
+    const button = screen.getByRole('button', { name: 'About the row' });
+    fireEvent.click(button);
+    fireEvent.click(screen.getByText('Words'));
+    expect(onRow).not.toHaveBeenCalled();
+    expect(button.getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('keeps a tip taller than the room above and below inside the window', () => {
+    render(<InfoTip label="About a lot"><span>Many words</span></InfoTip>);
+    const button = screen.getByRole('button', { name: 'About a lot' });
+    const tip = tipOf(button);
+    const rect = (top: number, height: number) => ({ top, bottom: top + height, left: 10, right: 30, width: 20, height, x: 10, y: top, toJSON: () => ({}) }) as DOMRect;
+    vi.spyOn(button, 'getBoundingClientRect').mockReturnValue(rect(innerHeight / 2, 20));
+    Object.defineProperty(tip, 'offsetHeight', { configurable: true, value: innerHeight - 16 });
+    Object.defineProperty(tip, 'offsetWidth', { configurable: true, value: 200 });
+    fireEvent.click(button);
+    const top = parseFloat(tip.style.top);
+    expect(top).toBeGreaterThanOrEqual(8);
+    expect(top + innerHeight - 16).toBeLessThanOrEqual(innerHeight - 8);
   });
 
   it('closes on a press outside, but not on one inside the tip', () => {
@@ -118,14 +189,9 @@ describe('the i icon', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it('inside a dialog, a press on the tip does not close the dialog', () => {
-    const onClose = vi.fn();
-    render(<Dialog label="Test" onClose={onClose}><p>Text <InfoTip label="About the text"><span>Words</span></InfoTip></p></Dialog>);
-    const button = screen.getByRole('button', { name: 'About the text' });
-    fireEvent.click(button);
-    fireEvent.mouseDown(screen.getByText('Words'));
-    expect(onClose).not.toHaveBeenCalled();
-    expect(button.getAttribute('aria-expanded')).toBe('true');
+  it('in a dialog heading above a box, does not take the dialog\'s opening focus', () => {
+    render(<Dialog label="Test" onClose={() => {}}><h2>Heading <InfoTip label="About the heading"><span>Words</span></InfoTip></h2><input aria-label="Name" /></Dialog>);
+    expect(document.activeElement).toBe(screen.getByRole('textbox', { name: 'Name' }));
   });
 
   it('gives each tip its own id', () => {
