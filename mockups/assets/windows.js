@@ -429,7 +429,7 @@
     if (!p) return '<p class="note">Choose a payee.</p>';
     const into = payeeById(Y.into), others = PAYEES.filter(x => x.id !== p.id).sort(byName), c = Y.confirm;
     const nameRow = `<div class="prow"><span class="lbl"><label for="py-name">Name</label></span><div>
-        <input id="py-name" class="field-in" data-py-name="1" value="${esc(Y.draft ?? p.name)}" autocomplete="off" style="font:500 15px var(--body);padding:7px 9px;border:1px solid var(--line);border-radius:8px;width:100%">
+        <input id="py-name" class="field-in" data-py-name="1" value="${esc(Y.draft ?? p.name)}" autocomplete="off">
         <small>The old name is kept as an other name.</small></div></div>`;
     const catRow = `<div class="prow"><span class="lbl"><label for="py-cat">Category</label></span><div class="field sm">
         <select id="py-cat" data-py-cat="1">${Object.entries(CHOICE_WORDS).map(([k, w]) => `<option value="${k}" ${k === p.choice ? 'selected' : ''}>${w}</option>`).join('')}</select>

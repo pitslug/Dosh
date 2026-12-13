@@ -31,48 +31,48 @@ tr.row:focus-visible { outline: 3px solid var(--mode); outline-offset: -3px; }
 /* Month navigation sits beside the scale toggle, in the same segmented style. */
 .seg.monthnav { align-items: center; }
 .seg.monthnav .m { padding: 6px 10px; font-weight: 600; min-width: 9.5em; text-align: center; }
-.seg.monthnav button[aria-label] { font-size: 17px; line-height: 1; padding: 5px 10px; }
+.seg.monthnav button[aria-label] { font-size: calc(17px * var(--type-scale)); line-height: 1; padding: 5px 10px; }
 
 /* Budget list: a footer under the table, empty state, explain panel extras. */
 .emptynote { padding: 20px 16px; color: var(--muted); }
 .emptynote p { margin: 0; }
 .emptynote p + p { margin-top: 8px; }
-.minihead { font-size: 14px; margin-top: 14px; }
+.minihead { font-size: calc(14px * var(--type-scale)); margin-top: 14px; }
 .mini a { text-decoration: none; } .mini a:hover { text-decoration: underline; }
 .pos { color: var(--ok); }
-.fact a { display: block; font-size: 13px; color: var(--muted); }
+.fact a { display: block; font-size: calc(13px * var(--type-scale)); color: var(--muted); }
 /* Set up pay and the empty budget's opener open a window over the page (no address), so they are buttons drawn as the
    mock-up's links. */
-.fact .linkbtn { display: block; font: inherit; font-size: 13px; color: var(--muted); }
+.fact .linkbtn { display: block; font: inherit; font-size: calc(13px * var(--type-scale)); color: var(--muted); }
 .emptynote .linkbtn { font: inherit; color: inherit; }
 /* Priority: quiet text only, never a pill or a status colour. */
-.name .prio { margin-left: 6px; font-size: 11.5px; font-weight: 500; color: var(--muted); }
-.detail .prioline { margin: -4px 0 8px; font-size: 13.5px; }
+.name .prio { margin-left: 6px; font-size: max(10.5px, calc(11.5px * var(--type-scale))); font-weight: 500; color: var(--muted); }
+.detail .prioline { margin: -4px 0 8px; font-size: calc(13.5px * var(--type-scale)); }
 .fundnote { display: block; max-width: 34ch; margin-top: 4px; }
 
 /* Plain dialogs for categories, needs and pay, built on the add-account dialog. Settings rules that the dialogs share (.check, .inline, .warnbox, .btn.sm) come from the mock-up stylesheet. */
-.dialog h3 { font: 700 16px var(--display); margin: 0; }
-.err { margin: 0; background: var(--over-bg); color: var(--over); padding: 8px 10px; border-radius: 8px; font-size: 14px; }
+.dialog h3 { font: 700 calc(16px * var(--type-scale)) var(--display); margin: 0; }
+.err { margin: 0; background: var(--over-bg); color: var(--over); padding: 8px 10px; border-radius: 8px; font-size: calc(14px * var(--type-scale)); }
 .modes { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px 10px; margin: 0; display: grid; gap: 8px; }
-.modes legend { color: var(--muted); font-size: 13px; padding: 0 4px; }
+.modes legend { color: var(--muted); font-size: calc(13px * var(--type-scale)); padding: 0 4px; }
 .modes .check { align-items: flex-start; }
 .modes small { display: block; }
 .reg input[aria-invalid="true"] { border-color: var(--over); box-shadow: 0 0 0 1px var(--over); }
-.preview { display: grid; gap: 2px; padding: 8px 10px; border: 1px dashed var(--line); border-radius: 8px; font-size: 14px; }
+.preview { display: grid; gap: 2px; padding: 8px 10px; border: 1px dashed var(--line); border-radius: 8px; font-size: calc(14px * var(--type-scale)); }
 .subform { display: grid; gap: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
 /* The pay form on Budget settings, outside a dialog: its heading as the dialogs have it. */
-.subform h3 { font: 700 16px var(--display); margin: 0; }
+.subform h3 { font: 700 calc(16px * var(--type-scale)) var(--display); margin: 0; }
 .fixed { display: block; color: var(--muted); font-style: italic; }
 .acts { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; margin-left: auto; }
-.acts [role="alert"] { font-size: 13.5px; margin-right: 4px; }
+.acts [role="alert"] { font-size: calc(13.5px * var(--type-scale)); margin-right: 4px; }
 .mgroup { border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px 10px; }
 .mgroup ul { list-style: none; margin: 0; padding: 0; }
 .mrow { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); }
-.mrow.head { font: 700 15px var(--display); }
+.mrow.head { font: 700 calc(15px * var(--type-scale)) var(--display); }
 .mrow.child { padding-left: 24px; }
 .mrow.hidden .mname { color: var(--muted); text-decoration: line-through; }
 .mname { display: inline-flex; gap: 6px; align-items: center; }
-.mname input, .addline input, .valform input { font: 500 15px var(--body); padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.mname input, .addline input, .valform input { font: 500 calc(15px * var(--type-scale)) var(--body); padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
 .addline { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
 .addline input { flex: 1; min-width: 180px; }
 .mlist { list-style: none; margin: 0; padding: 0; }
@@ -95,17 +95,17 @@ tr.row:focus-visible { outline: 3px solid var(--mode); outline-offset: -3px; }
 .reg table.inert tbody tr:not(.editing) { opacity: .6; }
 /* The rows' Edit controls are placed absolutely while out of sight: the list holds them, so a long list never makes the page itself scroll. */
 .reg .scroll { position: relative; }
-.reg .rowedit { position: absolute; width: 1px; height: 1px; margin: 0; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; background: none; color: var(--muted); font-size: 12.5px; text-decoration: underline; }
+.reg .rowedit { position: absolute; width: 1px; height: 1px; margin: 0; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; background: none; color: var(--muted); font-size: calc(12.5px * var(--type-scale)); text-decoration: underline; }
 .reg .rowedit:focus-visible { position: static; width: auto; height: auto; padding: 0 4px; margin-right: 4px; overflow: visible; clip-path: none; }
 .valform { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; margin-top: 12px; }
-.valform label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+.valform label { display: grid; gap: 4px; font-size: calc(13px * var(--type-scale)); color: var(--muted); }
 
 /* Runway columns still showing the previous month or scale while the next loads. */
 .runway.stale table { opacity: .5; }
 
 /* Someone with no budget to open (SPEC 4.10): the message, or an administrator's Create a budget. */
 .nobudgetpage { max-width: 600px; display: grid; gap: 12px; margin-top: 20px; }
-.nobudgetpage h1 { font-size: 24px; letter-spacing: -0.02em; }
+.nobudgetpage h1 { font-size: calc(24px * var(--type-scale)); letter-spacing: -0.02em; }
 .nobudgetpage p { margin: 0; }
 /* Add account waits for the budget list, which names the budget the account goes into. */
 .addacct:disabled { opacity: .6; cursor: default; }
@@ -121,19 +121,19 @@ tr.row:focus-visible { outline: 3px solid var(--mode); outline-offset: -3px; }
 .sim .scenrow .acts .btn { padding: 6px 12px; }
 .sim .anchor { position: relative; display: inline-block; }
 .sim .picker { display: inline-flex; align-items: center; gap: 10px; padding: 6px 12px; background: var(--surface); }
-.sim .picker span { color: var(--muted); font: 500 13px var(--body); }
-.sim .picker b { font: 700 19px/1.2 var(--display); letter-spacing: -0.01em; }
+.sim .picker span { color: var(--muted); font: 500 calc(13px * var(--type-scale)) var(--body); }
+.sim .picker b { font: 700 calc(19px * var(--type-scale))/1.2 var(--display); letter-spacing: -0.01em; }
 .sim .picker i { font-style: normal; color: var(--muted); }
-.sim .dirty { font-size: 12.5px; padding: 2px 8px; border-radius: 4px; background: var(--short-bg); color: var(--short); font-weight: 600; }
-.sim .from { font-size: 13px; color: var(--muted); }
+.sim .dirty { font-size: calc(12.5px * var(--type-scale)); padding: 2px 8px; border-radius: 4px; background: var(--short-bg); color: var(--short); font-weight: 600; }
+.sim .from { font-size: calc(13px * var(--type-scale)); color: var(--muted); }
 .sim .simmenu { position: absolute; left: 0; top: calc(100% + 6px); z-index: 30; width: 300px; padding: 6px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 14px 40px rgba(20, 38, 45, .22); display: grid; gap: 1px; }
-.sim .simmenu h3 { font: 600 12px var(--body); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); padding: 8px 8px 3px; }
+.sim .simmenu h3 { font: 600 calc(12px * var(--type-scale)) var(--body); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); padding: 8px 8px 3px; }
 .sim .simmenu button { text-align: left; border: 0; background: none; padding: 7px 8px; border-radius: 6px; display: grid; gap: 1px; color: var(--ink); }
-.sim .simmenu button small { font-size: 12px; }
+.sim .simmenu button small { font-size: calc(12px * var(--type-scale)); }
 .sim .simmenu button:hover, .sim .simmenu button[aria-current] { background: var(--paper); }
 .sim .simmenu button[aria-current] { font-weight: 600; }
 .sim .selbar { border-radius: 9px; position: static; }
-.sim .selbar label { color: #c9d6d4; font-size: 13.5px; }
+.sim .selbar label { color: #c9d6d4; font-size: calc(13.5px * var(--type-scale)); }
 .sim .selbar input { padding: 5px 8px; border: 1px solid #fff; border-radius: 6px; color: var(--ink); background: #fff; width: 220px; }
 .sim .selbar .barerr { color: #ffd2c8; margin: 0; }
 
@@ -149,61 +149,61 @@ tr.row:focus-visible { outline: 3px solid var(--mode); outline-offset: -3px; }
 .sim .sec { padding: 12px 0 2px; border-top: 1px solid var(--line); display: grid; gap: 10px; }
 .sim .sec h2 { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 28px; }
 .sim .sec .two { gap: 10px; }
-.sim .sec .note { font-size: 12.5px; }
-.sim .field.sm label { font-size: 12.5px; }
-.sim .field.sm input, .sim .field.sm select { padding: 6px 8px; font-size: 14.5px; }
+.sim .sec .note { font-size: calc(12.5px * var(--type-scale)); }
+.sim .field.sm label { font-size: calc(12.5px * var(--type-scale)); }
+.sim .field.sm input, .sim .field.sm select { padding: 6px 8px; font-size: calc(14.5px * var(--type-scale)); }
 .sim .setby { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 4px 16px; }
-.sim .setby legend { color: var(--muted); font-size: 12.5px; margin-bottom: 4px; padding: 0; }
-.sim .setby .check { font-size: 14px; }
-.sim .onsw { display: inline-flex; align-items: center; gap: 6px; font: 500 13.5px var(--body); }
+.sim .setby legend { color: var(--muted); font-size: calc(12.5px * var(--type-scale)); margin-bottom: 4px; padding: 0; }
+.sim .setby .check { font-size: calc(14px * var(--type-scale)); }
+.sim .onsw { display: inline-flex; align-items: center; gap: 6px; font: 500 calc(13.5px * var(--type-scale)) var(--body); }
 .sim .onsw input { width: 16px; height: 16px; accent-color: var(--ink); margin: 0; }
 .sim .entries { display: grid; gap: 6px; }
 .sim .entry { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) auto; gap: 6px; align-items: center; }
-.sim .entry input { font: 500 14px var(--body); padding: 5px 7px; border: 1px solid var(--line); border-radius: 7px; width: 100%; min-width: 0; background: #fff; }
-.sim .entry .linkbtn { font-size: 13px; }
+.sim .entry input { font: 500 calc(14px * var(--type-scale)) var(--body); padding: 5px 7px; border: 1px solid var(--line); border-radius: 7px; width: 100%; min-width: 0; background: #fff; }
+.sim .entry .linkbtn { font-size: calc(13px * var(--type-scale)); }
 .sim .entry .tag { grid-column: 1 / -1; justify-self: start; margin-top: -2px; }
-.sim .empty { font-size: 12.5px; color: var(--muted); margin: 0; }
+.sim .empty { font-size: calc(12.5px * var(--type-scale)); color: var(--muted); margin: 0; }
 
 .sim .results { display: flex; flex-direction: column; gap: 14px; padding-bottom: 4px; }
 .sim .results > * { flex: none; }
 .sim .results.stale .out { opacity: .45; }
 .sim .simtiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
 .sim .simtile { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; display: grid; gap: 3px; align-content: start; }
-.sim .simtile .lbl { color: var(--muted); font-size: 13px; }
-.sim .simtile b { font: 700 24px/1.15 var(--display); letter-spacing: -0.02em; }
-.sim .simtile small { font-size: 12.5px; }
+.sim .simtile .lbl { color: var(--muted); font-size: calc(13px * var(--type-scale)); }
+.sim .simtile b { font: 700 calc(24px * var(--type-scale))/1.15 var(--display); letter-spacing: -0.02em; }
+.sim .simtile small { font-size: calc(12.5px * var(--type-scale)); }
 .sim .simtile small.warn { color: var(--short); }
 .sim .card { padding: 14px 16px; min-width: 0; }
 .sim .card .simtiles { margin-bottom: 12px; }
 .sim .card .simtile { background: var(--paper); border-color: transparent; }
 .sim .cardhead { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 6px 16px; margin-bottom: 8px; }
-.sim .cardhead h2 { font-size: 17px; }
-.sim .simlegend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; color: var(--muted); }
+.sim .cardhead h2 { font-size: calc(17px * var(--type-scale)); }
+.sim .simlegend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: calc(13px * var(--type-scale)); color: var(--muted); }
 .sim .sw { display: inline-block; width: 18px; border-top: 2px solid; vertical-align: middle; margin-right: 6px; }
 .sim .sw.dash { border-top-style: dashed; }
 .sim .chart { position: relative; }
 .sim .chart svg { display: block; width: 100%; height: auto; overflow: visible; }
-.sim .chart text { font: 11.5px var(--body); fill: var(--muted); }
+.sim .chart text { font: max(10.5px, calc(11.5px * var(--type-scale))) var(--body); fill: var(--muted); }
 .sim .chart text.mk { font-weight: 600; fill: var(--ink); paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round; }
-.sim .simtip { position: absolute; z-index: 4; pointer-events: none; display: none; min-width: 210px; padding: 8px 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(20, 38, 45, .16); font-size: 12.5px; }
+.sim .simtip { position: absolute; z-index: 4; pointer-events: none; display: none; min-width: 210px; padding: 8px 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(20, 38, 45, .16); font-size: calc(12.5px * var(--type-scale)); }
 .sim .simtip .t { font-weight: 600; margin-bottom: 3px; }
 .sim .simtip div { display: flex; justify-content: space-between; gap: 14px; }
 .sim .simtip .k { color: var(--muted); }
 .sim .ms { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 0 22px; margin: 0; }
-.sim .ms div { display: flex; justify-content: space-between; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+.sim .ms div { display: flex; justify-content: space-between; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: calc(14px * var(--type-scale)); }
 .sim .ms dt { color: var(--muted); }
 .sim .ms dd { margin: 0; font-weight: 600; text-align: right; }
 .sim .finder { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-top: 14px; align-items: end; }
-.sim .finder-out { margin: 10px 0 0; font-size: 14px; }
+.sim .finder-out { margin: 10px 0 0; font-size: calc(14px * var(--type-scale)); }
 .sim .finder-row { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin: 10px 0 12px; }
-.sim .sell { margin: 12px 0 0; font-size: 14px; }
+.sim .sell { margin: 12px 0 0; font-size: calc(14px * var(--type-scale)); }
 .sim .tbl { overflow-x: auto; }
-.sim .tbl table { font-size: 13px; }
+.sim .tbl table { font-size: calc(13px * var(--type-scale)); }
 .sim .tbl th, .sim .tbl td { padding: 6px 10px; white-space: nowrap; text-align: right; }
 .sim .tbl th:first-child, .sim .tbl td:first-child { text-align: left; }
 .sim .tbl tr.paid td { color: var(--ok); }
-.sim .notes h2 { font-size: 17px; }
-.sim .notes p { margin: 8px 0 0; font-size: 13.5px; color: var(--muted); max-width: 78ch; }
+.sim .notes h2 { font-size: calc(17px * var(--type-scale)); }
+.sim .notes p { margin: 8px 0 0; font-size: calc(13.5px * var(--type-scale)); color: var(--muted); max-width: 78ch; }
 .sim .notes p:last-child { color: var(--ink); font-weight: 600; }
 .sim .startnote { padding: 24px 16px; color: var(--muted); }
 /* React-only: the chart's hover tip is drawn by state, so it shows when rendered. */
@@ -216,20 +216,20 @@ tr.row:focus-visible { outline: 3px solid var(--mode); outline-offset: -3px; }
 .rep .rtabs button:hover { color: var(--ink); background: var(--surface); }
 .rep .rtabs button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--ink); font-weight: 600; }
 .rep .rfilters { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; }
-.rep .rfilters label.inl { display: inline-flex; align-items: center; gap: 6px; font-size: 13.5px; color: var(--muted); }
-.rep .rfilters select, .rep .rfilters input[type="date"], .rep .pickbtn { height: 34px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; font-size: 14px; color: var(--ink); }
+.rep .rfilters label.inl { display: inline-flex; align-items: center; gap: 6px; font-size: calc(13.5px * var(--type-scale)); color: var(--muted); }
+.rep .rfilters select, .rep .rfilters input[type="date"], .rep .pickbtn { height: 34px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; font-size: calc(14px * var(--type-scale)); color: var(--ink); }
 .rep .rfilters input[type="date"] { width: 140px; }
 .rep .rfilters input[aria-invalid="true"] { border-color: var(--over); }
 .rep .rfilters .seg { padding: 2px; }
-.rep .rfilters .seg button { padding: 5px 10px; font-size: 13.5px; }
-.rep .rfilters .span { margin-left: auto; font-size: 13.5px; color: var(--muted); }
+.rep .rfilters .seg button { padding: 5px 10px; font-size: calc(13.5px * var(--type-scale)); }
+.rep .rfilters .span { margin-left: auto; font-size: calc(13.5px * var(--type-scale)); color: var(--muted); }
 .rep .anchor { position: relative; }
 .rep .pickbtn { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
 .rep .pickbtn i { font-style: normal; color: var(--muted); }
 .rep .acctmenu { position: absolute; left: 0; top: calc(100% + 6px); z-index: 30; width: 270px; padding: 8px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 14px 40px rgba(20, 38, 45, .22); display: grid; gap: 2px; max-height: 70vh; overflow: auto; }
 .rep .acctmenu .allnone { display: flex; gap: 6px; padding: 2px 4px 6px; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
-.rep .acctmenu h3 { font: 600 12px var(--body); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); padding: 8px 6px 3px; }
-.rep .acctmenu .check { padding: 4px 6px; border-radius: 6px; font-size: 14px; }
+.rep .acctmenu h3 { font: 600 calc(12px * var(--type-scale)) var(--body); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); padding: 8px 6px 3px; }
+.rep .acctmenu .check { padding: 4px 6px; border-radius: 6px; font-size: calc(14px * var(--type-scale)); }
 .rep .acctmenu .check:hover { background: var(--paper); }
 .rep .cutnote { margin: -4px 0 0; }
 @media (min-width: 761px) { body.app .rep > .rbody { flex: 1 1 0; min-height: 0; overflow: auto; } }
@@ -237,43 +237,43 @@ tr.row:focus-visible { outline: 3px solid var(--mode); outline-offset: -3px; }
 .rep .rbody > * { flex: none; }
 .rep .card { padding: 14px 16px; min-width: 0; }
 .rep .cardhead { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 16px; margin-bottom: 8px; }
-.rep .cardhead h2 { font-size: 17px; }
+.rep .cardhead h2 { font-size: calc(17px * var(--type-scale)); }
 /* A card head with no heading (the tab names the card): its legend or switch sits on the right (mockups/reports.html). */
 .rep .cardhead.endonly { justify-content: flex-end; }
 .rep .cardhead .acts { display: flex; gap: 10px; align-items: center; }
 .rep .headline { padding: 0; display: block; }
-.rep .headline b { font: 700 28px/1.15 var(--display); letter-spacing: -0.02em; }
+.rep .headline b { font: 700 calc(28px * var(--type-scale))/1.15 var(--display); letter-spacing: -0.02em; }
 .rep .headline span { color: var(--muted); }
-.rep .rlegend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; color: var(--muted); }
+.rep .rlegend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: calc(13px * var(--type-scale)); color: var(--muted); }
 .rep .sw { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: -1px; margin-right: 6px; }
 .rep .sw.ln { height: 0; width: 18px; border-radius: 0; border-top: 2px solid; vertical-align: middle; }
 .rep .sw.ln.dash { border-top-style: dashed; }
 .rep .chart { position: relative; }
 .rep .chart svg { display: block; width: 100%; height: auto; overflow: visible; }
-.rep .chart text { font: 11.5px var(--body); fill: var(--muted); }
-.rep .chart text.lbl { fill: var(--ink); font-size: 12.5px; }
+.rep .chart text { font: max(10.5px, calc(11.5px * var(--type-scale))) var(--body); fill: var(--muted); }
+.rep .chart text.lbl { fill: var(--ink); font-size: calc(12.5px * var(--type-scale)); }
 .rep .chart text.val { fill: var(--ink); font-weight: 600; }
 .rep .chart .band { fill: var(--paper); opacity: 0; }
 .rep .chart .col:hover .band, .rep .chart .col.on .band { opacity: 1; }
 .rep .chart .hbar { cursor: pointer; }
 .rep .chart .hbar:hover .band { opacity: 1; }
-.rep .rtip { position: absolute; z-index: 4; pointer-events: none; display: none; min-width: 190px; padding: 8px 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(20, 38, 45, .16); font-size: 12.5px; }
+.rep .rtip { position: absolute; z-index: 4; pointer-events: none; display: none; min-width: 190px; padding: 8px 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(20, 38, 45, .16); font-size: calc(12.5px * var(--type-scale)); }
 .rep .rtip.on { display: block; }
 .rep .rtip .t { font-weight: 600; margin-bottom: 3px; }
 .rep .rtip div { display: flex; justify-content: space-between; gap: 14px; }
 .rep .rtip .k { color: var(--muted); display: inline-flex; align-items: center; }
 .rep .rtip .sw { width: 9px; height: 9px; margin-right: 5px; }
 .rep .rtbl { overflow-x: auto; }
-.rep .rtbl table { font-size: 13px; width: max-content; min-width: 100%; }
+.rep .rtbl table { font-size: calc(13px * var(--type-scale)); width: max-content; min-width: 100%; }
 .rep .rtbl th, .rep .rtbl td { padding: 6px 8px; white-space: nowrap; text-align: right; position: static; }
 .rep .rtbl thead th { position: sticky; top: 0; z-index: 1; }
 .rep .rtbl th:first-child, .rep .rtbl td:first-child { text-align: left; position: sticky; left: 0; background: var(--surface); z-index: 1; }
-.rep .rtbl thead th small { display: block; font-size: 11px; }
-.rep .rtbl tr.rsec th { font: 700 14px var(--display); color: var(--ink); padding-top: 14px; text-align: left; }
+.rep .rtbl thead th small { display: block; font-size: max(10.5px, calc(11px * var(--type-scale))); }
+.rep .rtbl tr.rsec th { font: 700 calc(14px * var(--type-scale)) var(--display); color: var(--ink); padding-top: 14px; text-align: left; }
 .rep .rtbl tr.rgrp td { font-weight: 600; background: var(--paper); }
 .rep .rtbl tr.rgrp td:first-child { background: var(--paper); }
 .rep .rtbl tr.rtot td { font-weight: 700; border-top: 1px solid var(--ink); }
-.rep .rtbl tr.rnet td { font-weight: 700; border-top: 2px solid var(--ink); font-size: 14px; }
+.rep .rtbl tr.rnet td { font-weight: 700; border-top: 2px solid var(--ink); font-size: calc(14px * var(--type-scale)); }
 .rep .rtbl td.i1 { padding-left: 28px; } .rep .rtbl td.i2 { padding-left: 46px; }
 .rep .rtbl td.z { color: var(--muted); }
 .rep .rtbl .twist { border: 0; background: none; padding: 0 4px 0 0; width: 18px; color: var(--muted); }
@@ -283,9 +283,15 @@ tr.row:focus-visible { outline: 3px solid var(--mode); outline-offset: -3px; }
 .rep .rtbl tr.picked td:first-child { background: var(--plan-bg); }
 .rep .rtbl tr.low td { color: var(--muted); }
 .rep .rtbl td small { display: block; }
-.rep .foot { margin: 10px 0 0; font-size: 12.5px; color: var(--muted); }
-.rep .focusavg { font-size: 14px; }
-.rep .onsw { display: inline-flex; align-items: center; gap: 6px; font: 500 13.5px var(--body); }
+.rep .foot { margin: 10px 0 0; font-size: calc(12.5px * var(--type-scale)); color: var(--muted); }
+.rep .focusavg { font-size: calc(14px * var(--type-scale)); }
+.rep .onsw { display: inline-flex; align-items: center; gap: 6px; font: 500 calc(13.5px * var(--type-scale)) var(--body); }
 .rep .onsw input { width: 16px; height: 16px; accent-color: var(--ink); margin: 0; }
 .rep .nothing { padding: 28px 16px; color: var(--muted); text-align: center; }
 .rep .acctmenu > div[role="group"] { display: grid; gap: 2px; }
+
+/* Text sizes that were set in the page code, so the dial reaches them (mock-ups: loan-simulator.html, settings.html). */
+#propcard h3 { font-size: calc(15px * var(--type-scale)); margin-top: 16px; }
+.note.once { font-size: calc(13px * var(--type-scale)); }
+/* The Payees window's Name box (mock-up: assets/app-rules.css). */
+.field-in { font: 500 calc(15px * var(--type-scale)) var(--body); padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; width: 100%; }

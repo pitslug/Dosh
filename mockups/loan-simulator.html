@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="assets/dosh.css">
 <style>
 /* Loan simulator (SPEC 4.27). Page-only rules, scoped under .sim; colours come from dosh.css's custom properties. */
+#propcard h3 { font-size: calc(15px * var(--type-scale)); margin-top: 16px; }
 .sim .simhead { display: grid; gap: 10px; }
 .sim .simhead .titlerow small { display: block; margin-top: 2px; }
 .sim .scenrow { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: center; }
@@ -15,19 +16,19 @@
 .sim .scenrow .acts .btn { padding: 6px 12px; }
 .sim .anchor { position: relative; display: inline-block; }
 .sim .picker { display: inline-flex; align-items: center; gap: 10px; padding: 6px 12px; background: var(--surface); }
-.sim .picker span { color: var(--muted); font: 500 13px var(--body); }
-.sim .picker b { font: 700 19px/1.2 var(--display); letter-spacing: -0.01em; }
+.sim .picker span { color: var(--muted); font: 500 calc(13px * var(--type-scale)) var(--body); }
+.sim .picker b { font: 700 calc(19px * var(--type-scale))/1.2 var(--display); letter-spacing: -0.01em; }
 .sim .picker i { font-style: normal; color: var(--muted); }
-.sim .dirty { font-size: 12.5px; padding: 2px 8px; border-radius: 4px; background: var(--short-bg); color: var(--short); font-weight: 600; }
-.sim .from { font-size: 13px; color: var(--muted); }
+.sim .dirty { font-size: calc(12.5px * var(--type-scale)); padding: 2px 8px; border-radius: 4px; background: var(--short-bg); color: var(--short); font-weight: 600; }
+.sim .from { font-size: calc(13px * var(--type-scale)); color: var(--muted); }
 .sim .simmenu { position: absolute; left: 0; top: calc(100% + 6px); z-index: 30; width: 300px; padding: 6px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 14px 40px rgba(20, 38, 45, .22); display: grid; gap: 1px; }
-.sim .simmenu h3 { font: 600 12px var(--body); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); padding: 8px 8px 3px; }
+.sim .simmenu h3 { font: 600 calc(12px * var(--type-scale)) var(--body); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); padding: 8px 8px 3px; }
 .sim .simmenu button { text-align: left; border: 0; background: none; padding: 7px 8px; border-radius: 6px; display: grid; gap: 1px; color: var(--ink); }
-.sim .simmenu button small { font-size: 12px; }
+.sim .simmenu button small { font-size: calc(12px * var(--type-scale)); }
 .sim .simmenu button:hover, .sim .simmenu button[aria-current] { background: var(--paper); }
 .sim .simmenu button[aria-current] { font-weight: 600; }
 .sim .selbar { border-radius: 9px; position: static; }
-.sim .selbar label { color: #c9d6d4; font-size: 13.5px; }
+.sim .selbar label { color: #c9d6d4; font-size: calc(13.5px * var(--type-scale)); }
 .sim .selbar input { padding: 5px 8px; border: 1px solid #fff; border-radius: 6px; color: var(--ink); background: #fff; width: 220px; }
 .sim .selbar .barerr { color: #ffd2c8; margin: 0; }
 
@@ -43,61 +44,61 @@
 .sim .sec { padding: 12px 0 2px; border-top: 1px solid var(--line); display: grid; gap: 10px; }
 .sim .sec h2 { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 28px; }
 .sim .sec .two { gap: 10px; }
-.sim .sec .note { font-size: 12.5px; }
-.sim .field.sm label { font-size: 12.5px; }
-.sim .field.sm input, .sim .field.sm select { padding: 6px 8px; font-size: 14.5px; }
+.sim .sec .note { font-size: calc(12.5px * var(--type-scale)); }
+.sim .field.sm label { font-size: calc(12.5px * var(--type-scale)); }
+.sim .field.sm input, .sim .field.sm select { padding: 6px 8px; font-size: calc(14.5px * var(--type-scale)); }
 .sim .setby { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 4px 16px; }
-.sim .setby legend { color: var(--muted); font-size: 12.5px; margin-bottom: 4px; padding: 0; }
-.sim .setby .check { font-size: 14px; }
-.sim .onsw { display: inline-flex; align-items: center; gap: 6px; font: 500 13.5px var(--body); }
+.sim .setby legend { color: var(--muted); font-size: calc(12.5px * var(--type-scale)); margin-bottom: 4px; padding: 0; }
+.sim .setby .check { font-size: calc(14px * var(--type-scale)); }
+.sim .onsw { display: inline-flex; align-items: center; gap: 6px; font: 500 calc(13.5px * var(--type-scale)) var(--body); }
 .sim .onsw input { width: 16px; height: 16px; accent-color: var(--ink); margin: 0; }
 .sim .entries { display: grid; gap: 6px; }
 .sim .entry { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) auto; gap: 6px; align-items: center; }
-.sim .entry input { font: 500 14px var(--body); padding: 5px 7px; border: 1px solid var(--line); border-radius: 7px; width: 100%; min-width: 0; background: #fff; }
-.sim .entry .linkbtn { font-size: 13px; }
+.sim .entry input { font: 500 calc(14px * var(--type-scale)) var(--body); padding: 5px 7px; border: 1px solid var(--line); border-radius: 7px; width: 100%; min-width: 0; background: #fff; }
+.sim .entry .linkbtn { font-size: calc(13px * var(--type-scale)); }
 .sim .entry .tag { grid-column: 1 / -1; justify-self: start; margin-top: -2px; }
-.sim .empty { font-size: 12.5px; color: var(--muted); margin: 0; }
+.sim .empty { font-size: calc(12.5px * var(--type-scale)); color: var(--muted); margin: 0; }
 
 .sim .results { display: flex; flex-direction: column; gap: 14px; padding-bottom: 4px; }
 .sim .results > * { flex: none; }
 .sim .results.stale .out { opacity: .45; }
 .sim .simtiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
 .sim .simtile { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; display: grid; gap: 3px; align-content: start; }
-.sim .simtile .lbl { color: var(--muted); font-size: 13px; }
-.sim .simtile b { font: 700 24px/1.15 var(--display); letter-spacing: -0.02em; }
-.sim .simtile small { font-size: 12.5px; }
+.sim .simtile .lbl { color: var(--muted); font-size: calc(13px * var(--type-scale)); }
+.sim .simtile b { font: 700 calc(24px * var(--type-scale))/1.15 var(--display); letter-spacing: -0.02em; }
+.sim .simtile small { font-size: calc(12.5px * var(--type-scale)); }
 .sim .simtile small.warn { color: var(--short); }
 .sim .card { padding: 14px 16px; min-width: 0; }
 .sim .card .simtiles { margin-bottom: 12px; }
 .sim .card .simtile { background: var(--paper); border-color: transparent; }
 .sim .cardhead { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 6px 16px; margin-bottom: 8px; }
-.sim .cardhead h2 { font-size: 17px; }
-.sim .simlegend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; color: var(--muted); }
+.sim .cardhead h2 { font-size: calc(17px * var(--type-scale)); }
+.sim .simlegend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: calc(13px * var(--type-scale)); color: var(--muted); }
 .sim .sw { display: inline-block; width: 18px; border-top: 2px solid; vertical-align: middle; margin-right: 6px; }
 .sim .sw.dash { border-top-style: dashed; }
 .sim .chart { position: relative; }
 .sim .chart svg { display: block; width: 100%; height: auto; overflow: visible; }
-.sim .chart text { font: 11.5px var(--body); fill: var(--muted); }
+.sim .chart text { font: max(10.5px, calc(11.5px * var(--type-scale))) var(--body); fill: var(--muted); }
 .sim .chart text.mk { font-weight: 600; fill: var(--ink); paint-order: stroke; stroke: var(--surface); stroke-width: 4px; stroke-linejoin: round; }
-.sim .simtip { position: absolute; z-index: 4; pointer-events: none; display: none; min-width: 210px; padding: 8px 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(20, 38, 45, .16); font-size: 12.5px; }
+.sim .simtip { position: absolute; z-index: 4; pointer-events: none; display: none; min-width: 210px; padding: 8px 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(20, 38, 45, .16); font-size: calc(12.5px * var(--type-scale)); }
 .sim .simtip .t { font-weight: 600; margin-bottom: 3px; }
 .sim .simtip div { display: flex; justify-content: space-between; gap: 14px; }
 .sim .simtip .k { color: var(--muted); }
 .sim .ms { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 0 22px; margin: 0; }
-.sim .ms div { display: flex; justify-content: space-between; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+.sim .ms div { display: flex; justify-content: space-between; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: calc(14px * var(--type-scale)); }
 .sim .ms dt { color: var(--muted); }
 .sim .ms dd { margin: 0; font-weight: 600; text-align: right; }
 .sim .finder { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-top: 14px; align-items: end; }
-.sim .finder-out { margin: 10px 0 0; font-size: 14px; }
+.sim .finder-out { margin: 10px 0 0; font-size: calc(14px * var(--type-scale)); }
 .sim .finder-row { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin: 10px 0 12px; }
-.sim .sell { margin: 12px 0 0; font-size: 14px; }
+.sim .sell { margin: 12px 0 0; font-size: calc(14px * var(--type-scale)); }
 .sim .tbl { overflow-x: auto; }
-.sim .tbl table { font-size: 13px; }
+.sim .tbl table { font-size: calc(13px * var(--type-scale)); }
 .sim .tbl th, .sim .tbl td { padding: 6px 10px; white-space: nowrap; text-align: right; }
 .sim .tbl th:first-child, .sim .tbl td:first-child { text-align: left; }
 .sim .tbl tr.paid td { color: var(--ok); }
-.sim .notes h2 { font-size: 17px; }
-.sim .notes p { margin: 8px 0 0; font-size: 13.5px; color: var(--muted); max-width: 78ch; }
+.sim .notes h2 { font-size: calc(17px * var(--type-scale)); }
+.sim .notes p { margin: 8px 0 0; font-size: calc(13.5px * var(--type-scale)); color: var(--muted); max-width: 78ch; }
 .sim .notes p:last-child { color: var(--ink); font-weight: 600; }
 .sim .startnote { padding: 24px 16px; color: var(--muted); }
 </style>
@@ -497,7 +498,7 @@ function propertyHtml(R) {
   const I = cur.inputs;
   return `<section class="pane card" id="propcard"><div class="cardhead"><h2>Property and equity</h2><small>80% LVR is the usual ceiling before mortgage insurance</small></div>
     <dl class="ms">${rows.map(r => `<div><dt>${r[0]}</dt><dd>${r[1]}</dd></div>`).join('')}</dl>
-    <h3 style="font-size:15px;margin-top:16px">How much could you borrow back? ${tip('headroom', 'About headroom', ['Headroom is max LVR × value, less the home loan and investment split.', R.recOn ? 'With recycling on, the amount is held back from recycling until it is taken out.' : '', 'Lenders also check what you can repay, so headroom alone is not enough.'])}</h3>
+    <h3>How much could you borrow back? ${tip('headroom', 'About headroom', ['Headroom is max LVR × value, less the home loan and investment split.', R.recOn ? 'With recycling on, the amount is held back from recycling until it is taken out.' : '', 'Lenders also check what you can repay, so headroom alone is not enough.'])}</h3>
     <div class="finder">${moneyBox('wdAmt', 'Amount to take out', I.wdAmt)}${box('wdLvr', 'Max LVR, %', I.wdLvr, 'inputmode="decimal" autocomplete="off"')}${dateBox('wdDate', '…or by this date', I.wdDate)}</div>
     <p class="finder-out" id="wd-out"></p><p class="finder-out" id="wd-out2"></p>
     <div class="finder-row"><button type="button" class="btn sm" id="wd-add" data-go="addredraw">Add as a redraw</button></div>

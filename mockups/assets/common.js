@@ -400,7 +400,7 @@ function feedBoxHtml(f) {
   const mocks = [['list', 'Two bank accounts'], ['empty', 'None yet'], ['connected', 'Back: connected'], ['declined', 'Back: refused'], ['notsetup', 'Not set up'], ['nobalance', 'No balance']];
   /* Mock only, so styled inline: nothing here is ported. */
   const mockLine = own ? (f.id === 'everyday' ? feedStateMockLine() : '') : `<div class="setting later" style="padding:10px 0 0">Mock only, what the server answers: <span class="seg" role="group" aria-label="What the server answers" style="flex-wrap:wrap;margin-top:4px">${mocks.map(([v, t]) =>
-    `<button type="button" data-af-go="mock:${v}" aria-pressed="${v === mode}" style="white-space:nowrap;padding:3px 9px;font-size:13px">${t}</button>`).join('')}</span></div>`;
+    `<button type="button" data-af-go="mock:${v}" aria-pressed="${v === mode}" style="white-space:nowrap;padding:3px 9px;font-size:calc(13px * var(--type-scale))">${t}</button>`).join('')}</span></div>`;
   return `<fieldset class="feedbox"><legend>Bank feed</legend>${notice}
     <div class="field sm"><label for="af-feedPick">Bank account</label><select id="af-feedPick" data-af="feedPick">${options}</select></div>
     ${f.feedErr ? `<p class="err" role="alert">${esc(f.feedErr)}</p>` : ''}${below}${mockLine}</fieldset>`;
@@ -425,7 +425,7 @@ function feedStateMockLine() {
   const states = [['working', 'Working'], ['busy', 'Already updating'], ['reconnectNeeded', 'Reconnect needed'], ['sharingStopped', 'Sharing stopped'], ['creditsOut', 'Credits ran out'],
     ['notUpdating', 'Not updating'], ['noLongerShared', 'No longer shared']];
   return `<div class="setting later" style="padding:10px 0 0">Mock only, this feed's state: <span class="seg" role="group" aria-label="This feed's state" style="flex-wrap:wrap;margin-top:4px">${states.map(([v, t]) =>
-    `<button type="button" data-af-go="feed:${v}" aria-pressed="${v === mockFeed()}" style="white-space:nowrap;padding:3px 9px;font-size:13px">${t}</button>`).join('')}</span></div>`;
+    `<button type="button" data-af-go="feed:${v}" aria-pressed="${v === mockFeed()}" style="white-space:nowrap;padding:3px 9px;font-size:calc(13px * var(--type-scale))">${t}</button>`).join('')}</span></div>`;
 }
 function acctFormHtml() {
   const f = acctForm; if (!f) return '';

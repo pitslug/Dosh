@@ -13,13 +13,13 @@
    tokens-and-layout.css; the state bar and the notes below are this page's alone. */
 
 /* This page only: the state bar and the notes. */
-.statebar { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; padding: 8px 20px; background: #fff8e6; border-bottom: 1px solid var(--line); font-size: 13.5px; position: relative; }
+.statebar { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; padding: 8px 20px; background: #fff8e6; border-bottom: 1px solid var(--line); font-size: calc(13.5px * var(--type-scale)); position: relative; }
 .statebar b { font-weight: 600; }
 .statebar a { color: var(--ink); padding: 3px 8px; border-radius: 6px; }
 .statebar a[aria-current] { background: var(--ink); color: #fff; text-decoration: none; }
 .statebar .notesbtn { margin-left: auto; }
-.mocknotes { position: absolute; z-index: 50; top: 100%; right: 12px; width: min(540px, calc(100vw - 24px)); max-height: 70vh; overflow: auto; padding: 14px 18px; background: #fffdf5; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 30px rgba(20, 38, 45, .18); font-size: 13.5px; }
-.mocknotes h2 { font-size: 16px; margin: 8px 0 4px; }
+.mocknotes { position: absolute; z-index: 50; top: 100%; right: 12px; width: min(540px, calc(100vw - 24px)); max-height: 70vh; overflow: auto; padding: 14px 18px; background: #fffdf5; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 30px rgba(20, 38, 45, .18); font-size: calc(13.5px * var(--type-scale)); }
+.mocknotes h2 { font-size: calc(16px * var(--type-scale)); margin: 8px 0 4px; }
 .mocknotes h2:first-child { margin-top: 0; }
 .mocknotes ol { margin: 4px 0 8px; padding-left: 20px; }
 .mocknotes li { margin: 3px 0; }
@@ -116,7 +116,7 @@ function detailHtml() {
   const f = sumOf(rowLeaves(it));
   return `<aside class="pane pad detail" id="category-panel"><h2>${esc(it.name)}</h2><p class="sub">${it.children ? it.children.length + ' line items' : cadence(it)}</p>
     ${hiddenHere(it) ? `<p class="why">Hidden. Show it from Hidden.</p>` : ''}
-    <h3 style="font-size:14px">December</h3><dl><dt>${LABELS.allocated}</dt><dd>${fmt(f.allocated)}</dd><dt>${LABELS.needed}</dt><dd>${fmt(f.need)}</dd>
+    <h3 style="font-size:calc(14px * var(--type-scale))">December</h3><dl><dt>${LABELS.allocated}</dt><dd>${fmt(f.allocated)}</dd><dt>${LABELS.needed}</dt><dd>${fmt(f.need)}</dd>
       <dt>${LABELS.available} now</dt><dd class="${f.available < 0 ? 'neg' : ''}">${fmt(f.available)}</dd>
       ${it.later ? `<dt>Allocated in later months</dt><dd>${fmt(it.later)}</dd>` : ''}</dl>
     <p class="sub">The rest of this panel is as on the budget page; not drawn here.</p></aside>`;

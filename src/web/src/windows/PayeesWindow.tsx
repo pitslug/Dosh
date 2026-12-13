@@ -427,8 +427,7 @@ function PayeePanel({ budget, p, payees, accounts, initial, onGone, onRefused, o
         <div>
           <input id="py-name" className="field-in" value={draft} autoComplete="off" onChange={(e) => setDraft(e.target.value)} onKeyDown={nameKeys}
             // Left because the window is closing by Escape: nothing is saved (`useSaveOnBlur` asks `useWindowClosing`).
-            onBlur={() => rename(true)}
-            style={{ font: '500 15px var(--body)', padding: '7px 9px', border: '1px solid var(--line)', borderRadius: 8, width: '100%' }} />
+            onBlur={() => rename(true)} />
           <small>The old name is kept as an other name.</small>
           {/* A press made while the rename is on its way waits for it: said, since a rename that never answers would hold it silently. */}
           {nameBox.waiting('name') && <p className="quiet" role="status">{WAITING_TEXT}</p>}

@@ -105,7 +105,7 @@ function PropertyCard({ shown, current, form, set, onAddRedraw }: {
         ['Equity today → at payoff', `${wholeMoney(p.today.equityCents)} → ${wholeMoney(p.atPayoff.equityCents)}`],
         ['Usable equity at 80% LVR, today → in 5 years', `${wholeMoney(p.usableTodayCents)} → ${wholeMoney(p.usableIn5YearsCents)}`],
       ]} />
-      <h3 style={{ fontSize: 15, marginTop: 16 }}>How much could you borrow back? <InfoTip label="About headroom">
+      <h3>How much could you borrow back? <InfoTip label="About headroom">
         <span>Headroom is max LVR × value, less the home loan and investment split.</span>
         {body.recycling?.on && <span>With recycling on, the amount is held back from recycling until it is taken out.</span>}
         <span>Lenders also check what you can repay, so headroom alone is not enough.</span>

@@ -379,13 +379,13 @@ function detail() {
     </div>
     ${fundBox(it)}
     <p class="why">${why(it)}</p>
-    <h3 style="font-size:14px">December</h3>
+    <h3 style="font-size:calc(14px * var(--type-scale))">December</h3>
     <dl><dt>${LABELS.allocated}</dt><dd>${allocCell(it, 'detail')}</dd>
       <dt>${LABELS.needed}</dt><dd>${fmt(f.monthNeed)}</dd>
       <dt>${LABELS.available} now</dt><dd class="${f.available < 0 ? 'neg' : ''}">${moveFig(it, 'edit move', 'detail')}</dd>${perWeek}
       <dt>Funded for</dt><dd>${Math.min(...leaves(it).map(l => l.cover))} weeks</dd></dl>
-    ${txns.length ? `<h3 style="font-size:14px">Latest spending</h3><ul class="mini">${txns.map(t => `<li><span>${t[0]}, ${t[1]}</span><span>${fmt(t[2])}</span></li>`).join('')}</ul>` : ''}
-    <h3 style="font-size:14px">Changes this month</h3>${changesList(it)}
+    ${txns.length ? `<h3 style="font-size:calc(14px * var(--type-scale))">Latest spending</h3><ul class="mini">${txns.map(t => `<li><span>${t[0]}, ${t[1]}</span><span>${fmt(t[2])}</span></li>`).join('')}</ul>` : ''}
+    <h3 style="font-size:calc(14px * var(--type-scale))">Changes this month</h3>${changesList(it)}
     <div class="btnrow">
       <button class="btn ghost" data-act="edit">Edit schedule</button></div>
   </aside>`;
