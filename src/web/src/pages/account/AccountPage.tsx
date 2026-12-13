@@ -90,6 +90,7 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
   const [onlyTodo, setOnlyTodo] = useState(params.get('todo') === '1');
   const [filterOpen, setFilterOpen] = useState(false);
   const [rec, setRec] = useState<ReconcileStep | null>(null);
+  const reconcileRef = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -127,10 +128,10 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
   return (
     <div className="col">
       <AccountHeader account={account} view={view} onView={setView} query={search} onQuery={setSearch} searchRef={searchRef}
-        onAdd={list.startAdding} onReconcile={() => setRec('ask')} filterOpen={filterOpen} setFilterOpen={setFilterOpen} undo={list.undo}
+        onAdd={list.startAdding} onReconcile={() => setRec('ask')} reconcileRef={reconcileRef} filterOpen={filterOpen} setFilterOpen={setFilterOpen} undo={list.undo}
         columnsChanged={columns.changed} onResetColumns={() => columns.reset()}
         todo={<TodoBanner toApprove={toApprove} toCategorise={toCategorise} onlyTodo={onlyTodo} onToggle={() => setOnlyTodo(!onlyTodo)} />} />
-      <ReconcilePanel account={account} step={rec} setStep={setRec} />
+      <ReconcilePanel account={account} step={rec} setStep={setRec} reconcileButton={reconcileRef} />
       <section className="pane reg" aria-label="Transactions">
         {/* A read that failed (the refresh after a write, or a new range) in the server's words, with Try again. */}
         {register.error && (

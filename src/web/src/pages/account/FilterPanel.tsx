@@ -43,10 +43,12 @@ export function FilterPanel({ view, onChange, onClose, columnsChanged, onResetCo
         <label>To <input type="month" value={view.to} onChange={(e) => setMonth('to', e.target.value)} /></label>
       </div>
       <div className="vrow">
-        <span>Show</span>
-        {box('showRec', 'Reconciled')}
-        {box('showRun', 'Running total')}
-        {box('showNote', 'Notes')}
+        <span role="group" aria-label="Show" style={{ display: 'inline-flex', flexWrap: 'wrap', gap: '8px 20px', alignItems: 'center' }}>
+          <span aria-hidden="true">Show</span>
+          {box('showRec', 'Reconciled')}
+          {box('showRun', 'Running total')}
+          {box('showNote', 'Notes')}
+        </span>
         <button type="button" className="btn ghost" disabled={!columnsChanged} onClick={onResetColumns}>Reset columns</button>
         <button type="button" className="btn ghost" style={{ marginLeft: 'auto' }} onClick={onClose}>Close</button>
       </div>

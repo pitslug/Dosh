@@ -165,7 +165,7 @@ export function KeysLegend({ editing = false, layout = 'account' }: { editing?: 
     [caps('D'), 'duplicate'], [caps('Del'), 'delete'], all ? [caps('G'), 'category'] : [caps('R'), 'reconcile'], [caps(mod, 'Z'), UNDO_TEXT.keyLegend], [caps('/'), 'search'], ['Right-click', 'menu'],
   ];
   const row: [ReactNode, string][] = [
-    [<>{caps('Enter')} {caps('Tab')}</>, 'next'], [caps('Shift', 'Tab'), 'back'], [caps('Enter'), 'in Out or In: save'], [caps(mod, 'Enter'), 'save'],
+    [<>{caps('Enter')} {caps('Tab')}</>, 'next'], [caps('Shift', 'Tab'), 'back'], [caps('Enter'), 'in Out or In (in a split, the last line): save'], [caps(mod, 'Enter'), 'save'],
     [caps('Esc'), 'cancel'], [caps('+', '−'), 'day'],
   ];
   return (

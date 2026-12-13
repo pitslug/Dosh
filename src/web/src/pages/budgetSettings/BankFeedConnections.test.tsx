@@ -178,7 +178,7 @@ describe('coming back from openfeed', () => {
 
   it('the server’s own fallback address, the accounts page, still says the callback’s words', async () => {
     open(`/b/${B}/accounts?bankFeedError=state_invalid`);
-    expect(await screen.findByText('That connection attempt expired. Connect again.')).toBeTruthy();
+    expect(await screen.findByText('That connection attempt expired or was already used. Connect again.')).toBeTruthy();
   });
 
   it('a refusal for a dialog that draws no box (a closed account) says its words as a toast', async () => {

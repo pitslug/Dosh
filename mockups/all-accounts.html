@@ -452,7 +452,7 @@ function unlockAnswer(a) { const ask = unlockAsk; unlockAsk = null; if (ask && a
    everything matching); nothing changes until Yes, change, and Keep leaves the selection bar's box as it was. Reconciled rows are not
    counted: their category changes like any other (owner, 8 December 2026). catAsk: null | { ts: the rows, name: the category, all }. */
 /* Past months' allocations follow a category change (owner, 5 December 2026). A change of category that reaches a row dated before
-   this month asks "Move past allocations too, so those months keep their figures?", naming for each past month what moves: an allocation equal to the spending moved,
+   this month asks "Move past allocations too?", naming for each past month what moves: an allocation equal to the spending moved,
    taken from the old category and given to the new one (only taken, back to Unallocated, when the new answer is Unallocated), so every
    past month's Available and Unallocated stay as they were. Yes makes the change and the moves together (one undo step); No changes
    only the category, leaving the allocations as they are; Cancel, or Escape, changes nothing. A row with no category of its own
@@ -476,12 +476,13 @@ function pastMoves(ts, name) {
 const movesWords = moves => moves.map(({ month, changes }) => `${MONTHS[+month.slice(5) - 1]} ${month.slice(0, 4)}: ${changes.map(c =>
   c.cents < 0 ? `${fmt(-c.cents)} from ${esc(fullCat(c.name))}` : `${fmt(c.cents)} to ${esc(fullCat(c.name))}`).join(', ')}`).join('. ') + '.';
 /* moveAsk: null | { moves, then: called with true (Yes) or false (No) }. Asked in the bar above the list, with Delete's keys:
-   Enter is Yes, Escape is Cancel. The question itself says the months keep their figures; a month the server leaves out is
-   named in its own words (docs/SPEC.md 4.4). */
+   Enter is Yes, Escape is Cancel. The mock-up lists no month left out, so it always says past months keep their figures; the app
+   says 'The months moved keep their figures.' instead whenever the server lists one (docs/SPEC.md 4.4). */
 let moveAsk = null;
 function askMoves(ts, name, then) { const moves = pastMoves(ts, name); if (!moves.length) return then(false); moveAsk = { moves, then }; focusAfter = '#move-yes'; }
 function moveBar() {
-  return `<div class="selbar" role="alertdialog" aria-labelledby="move-q"><b id="move-q">Move past allocations too, so those months keep their figures?</b><span>${movesWords(moveAsk.moves)}</span>
+  return `<div class="selbar" role="alertdialog" aria-labelledby="move-q"><b id="move-q">Move past allocations too?</b><span>${movesWords(moveAsk.moves)}</span>
+    <span>Past months keep their figures.</span>
     <button class="btn" id="move-yes" data-moveask="yes">Yes</button><button class="btn ghost" data-moveask="no">No</button><button class="btn ghost" data-moveask="cancel">Cancel</button></div>`;
 }
 function moveAnswer(a) { const ask = moveAsk; moveAsk = null; if (ask && a !== 'cancel') ask.then(a === 'yes'); }
@@ -604,7 +605,7 @@ function noBulkCat(t) {
 }
 function bulkCat(name, ts = [...picked], asked = false, moved = null) {
   const ok = ts.filter(t => !noBulkCat(t)), left = ts.length - ok.length, rec = ok.filter(t => t.state === 'r').length;
-  if (!ok.length) return toast('None of these can take a category here. Edit a split to change its lines.');
+  if (!ok.length) return toast('None of these takes a category. Edit a split to change its lines.');
   /* Everything the filters show, drawn or not, always asks (the port's change of everything matching); reconciled rows ask nothing. */
   const shown = list().length, all = ts.length === shown && shown > drawn;
   if (all && !asked) { catAsk = { ts, name, all }; focusAfter = '#cat-yes'; return; }
@@ -678,7 +679,7 @@ const TIPS_LIST = [[caps('&uarr;', '&darr;'), 'move'], [caps('Space'), 'select']
   [caps('D'), 'duplicate'], [caps('Del'), 'delete'], [caps('G'), 'category'], [caps('Ctrl', 'Z'), 'undo'], [caps('/'), 'search'], ['Right-click', 'menu']];
 const TIPS_PICKED = [[caps('Space'), 'select'], ['Shift-click', 'a run'], [caps('G'), 'category for these'], [caps('A'), 'approve'], [caps('C'), 'clear'], [caps('Del'), 'delete'],
   [caps('Esc'), 'clear selection'], [caps('Ctrl', 'Z'), 'undo'], ['Right-click', 'menu']];
-const TIPS_EDITING = [[caps('Enter') + ' ' + caps('Tab'), 'next'], [caps('Shift', 'Tab'), 'back'], [caps('Enter'), 'in Out or In: save'], [caps('Ctrl', 'Enter'), 'save'],
+const TIPS_EDITING = [[caps('Enter') + ' ' + caps('Tab'), 'next'], [caps('Shift', 'Tab'), 'back'], [caps('Enter'), 'in Out or In (in a split, the last line): save'], [caps('Ctrl', 'Enter'), 'save'],
   [caps('Esc'), 'cancel'], [caps('+', '&minus;'), 'day']];
 const TIPS_REC = [[caps('Enter'), 'choose, then save'], [caps('Ctrl', 'Enter'), 'save'], [caps('Esc'), 'cancel'], [PADLOCK, 'only the category of a reconciled row can change']];
 const tipSet = (set, on, label) => `<div class="tipset${on ? '' : ' off'}"${on ? ` role="note" aria-label="${label}"` : ' aria-hidden="true"'}>${set.map(([keys, w]) => `<span>${keys} ${w}</span>`).join('')}</div>`;

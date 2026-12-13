@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type RefObject } from 'react';
 import { api, ApiError } from '../../api';
 import type { Account } from '../../api/types';
 import { centsToEntry, formatMoney, parseAmountEntry } from '../../money';
@@ -14,10 +14,12 @@ export type ReconcileStep = 'ask' | 'enter' | 'dig';
  * Reconcile runs as a panel above the register (brief 5.3): ask whether the bank
  * shows the cleared balance; if not, take the bank's figure and either go
  * looking in the list (the difference updates live, and the account reconciles
- * the moment the two agree) or add a balancing transaction. A reconcile that succeeds closes the panel; the toast says it.
+ * the moment the two agree) or add a balancing transaction. A reconcile that succeeds closes the panel, the toast says it, and
+ * the focus goes to the toolbar's Reconcile button (`reconcileButton`). One the server refuses says the server's words; refused
+ * by itself (the two agreed), it goes back to the bank balance, so it never stays on "Reconciling…".
  */
-export function ReconcilePanel({ account, step, setStep }: {
-  account: Account; step: ReconcileStep | null; setStep: (s: ReconcileStep | null) => void;
+export function ReconcilePanel({ account, step, setStep, reconcileButton }: {
+  account: Account; step: ReconcileStep | null; setStep: (s: ReconcileStep | null) => void; reconcileButton: RefObject<HTMLButtonElement>;
 }) {
   const [bank, setBank] = useState<number | null>(null);
   const [entry, setEntry] = useState('');
@@ -31,7 +33,7 @@ export function ReconcilePanel({ account, step, setStep }: {
 
   const close = () => { setStep(null); setBank(null); setEntry(''); };
 
-  async function reconcile(bankCents: number, addBalancing: boolean) {
+  async function reconcile(bankCents: number, addBalancing: boolean, byItself = false) {
     if (busy.current) return;
     busy.current = true;
     try {
@@ -41,12 +43,15 @@ export function ReconcilePanel({ account, step, setStep }: {
       await invalidate(account.budgetId);
       if (r.reconciled) {
         close();
+        // The panel holding the focus has gone: it moves to the button that opens it.
+        reconcileButton.current?.focus();
         toast(`${name} reconciled at ${formatMoney(bankCents)}`);
       } else {
         toast(`Still out by ${formatMoney(Math.abs(r.differenceCents))}`);
       }
     } catch (e) {
       toast(e instanceof ApiError ? e.message : 'Could not reconcile. Try again.');
+      if (byItself) { setEntry(centsToEntry(bankCents)); setStep('enter'); }
     } finally {
       busy.current = false;
     }
@@ -54,7 +59,7 @@ export function ReconcilePanel({ account, step, setStep }: {
 
   // Going looking: as soon as the cleared balance reaches the bank's figure, the account is reconciled.
   useEffect(() => {
-    if (step === 'dig' && bank !== null && bank === cleared) void reconcile(bank, false);
+    if (step === 'dig' && bank !== null && bank === cleared) void reconcile(bank, false, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step, bank, cleared]);
 
@@ -100,7 +105,7 @@ export function ReconcilePanel({ account, step, setStep }: {
     body = (
       <>
         <h2>You are out by <b style={{ color: 'var(--short)' }}>{formatMoney(Math.abs(bank - cleared))}</b></h2>
-        <p>Bank {formatMoney(bank)}, cleared balance {formatMoney(cleared)}. Tick or untick rows below until they agree, or add a balancing transaction.</p>
+        <p>Bank {formatMoney(bank)}, cleared balance {formatMoney(cleared)}. Mark rows cleared or not cleared below until they agree, or add a balancing transaction.</p>
         <div className="btnrow">
           <button type="button" className="btn" onClick={() => void reconcile(bank, true)}>Add a balancing transaction of {formatMoney(bank - cleared)}</button>
           <button type="button" className="btn ghost" onClick={() => { setEntry(centsToEntry(bank)); setStep('enter'); }}>Change the bank balance</button>

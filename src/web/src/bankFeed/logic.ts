@@ -8,7 +8,7 @@ import type { AccountGroup, BankAccountChoice, BankFeedLinkView, IsoDate } from 
 /** Words for a refused connect, shown on return (`?bankFeedError=<code>`). Only these codes get words. */
 const BANK_FEED_ERRORS: Readonly<Record<string, string>> = {
   declined: 'Bank not connected. Nothing changed.',
-  state_invalid: 'That connection attempt expired. Connect again.',
+  state_invalid: 'That connection attempt expired or was already used. Connect again.',
   issuer_mismatch: 'The reply did not come from openfeed and was ignored. Connect again.',
   exchange_failed: 'openfeed did not finish the connection. Try again in a few minutes.',
   not_admin: 'Only an administrator can connect a bank.',
