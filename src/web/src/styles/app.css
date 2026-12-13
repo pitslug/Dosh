@@ -324,6 +324,8 @@ tr.row:focus-visible { outline: 3px solid var(--mode); outline-offset: -3px; }
 .trk td.up { color: var(--ok); } .trk td.down { color: var(--over); }
 .trk td .tag { margin-left: 6px; }
 .trk td.acts { text-align: right; width: 1%; }
+/* React-only: the app's own .acts is an inline flex box that wraps; a table cell here, as the mock-up draws it. */
+.trk td.acts { display: table-cell; }
 .trk td.acts .linkbtn + .linkbtn { margin-left: 12px; }
 .trk tr.editing td { background: var(--paper); }
 .trk tr.editing input { width: 100%; box-sizing: border-box; padding: 4px 7px; border: 1px solid var(--line); border-radius: 6px; font: inherit; background: #fff; }
