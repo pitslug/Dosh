@@ -29,6 +29,7 @@
 <body class="app">
 <div id="app"></div>
 <script src="assets/common.js"></script>
+<script src="assets/infotip.js"></script>
 <script src="assets/windows.js"></script>
 <script>
 /* Hidden categories and the name panel (owner, 4 December 2026, approved; the reference for both, beside budget.html).
@@ -114,8 +115,8 @@ function detailHtml() {
   const it = find(state.sel); if (!it) return '';
   const f = sumOf(rowLeaves(it));
   return `<aside class="pane pad detail" id="category-panel"><h2>${esc(it.name)}</h2><p class="sub">${it.children ? it.children.length + ' line items' : cadence(it)}</p>
-    ${hiddenHere(it) ? `<p class="why">Hidden. Show it again from Hidden, under the table.</p>` : ''}
-    <dl><dt>${LABELS.allocated} in December</dt><dd>${fmt(f.allocated)}</dd><dt>${LABELS.needed} in December</dt><dd>${fmt(f.need)}</dd>
+    ${hiddenHere(it) ? `<p class="why">Hidden. Show it from Hidden.</p>` : ''}
+    <h3 style="font-size:14px">December</h3><dl><dt>${LABELS.allocated}</dt><dd>${fmt(f.allocated)}</dd><dt>${LABELS.needed}</dt><dd>${fmt(f.need)}</dd>
       <dt>${LABELS.available} now</dt><dd class="${f.available < 0 ? 'neg' : ''}">${fmt(f.available)}</dd>
       ${it.later ? `<dt>Allocated in later months</dt><dd>${fmt(it.later)}</dd>` : ''}</dl>
     <p class="sub">The rest of this panel is as on the budget page; not drawn here.</p></aside>`;
@@ -132,7 +133,7 @@ function listHtml() {
   const entry = (it, item) => { const a = sumOf(it.children ? it.children.flatMap(leaves) : [it]).available;
     return `<li${item ? ' class="item"' : ''}><button class="hopt" data-show="${it.id}" aria-label="Show ${esc(it.name)}${a ? ', ' + fmt(a) + ' ' + LABELS.available.toLowerCase() : ''}"><span>${esc(it.name)}</span>${a ? `<b${a < 0 ? ' class="neg"' : ''}>${fmt(a)}</b>` : ''}</button></li>`; };
   return `<div class="move-box hid-list" role="dialog" aria-modal="true" aria-labelledby="hl-t" style="visibility:hidden">
-    <h2 id="hl-t">Hidden</h2><p class="sub">Choose one to show it again.</p>
+    <h2 id="hl-t">Show a hidden category</h2>
     <ul class="move-list">${by.map(({ g, rows }) => `<li class="mhead" role="presentation">${esc(g.name)}</li>` + rows.map(r => r.it ? entry(r.it)
       : `<li class="mhead parent" role="presentation">${esc(r.parent.name)}</li>` + r.kids.map(k => entry(k, true)).join('')).join('')).join('')}</ul></div>`;
 }
@@ -175,7 +176,7 @@ function panelHtml() {
   if (p.step === 'ask') {
     const h = p.ask, nm = esc(it.name);
     const q = h.kind === 'return' ? (h.cents ? `<p class="sub" id="np-q">${nm} holds ${fmt(h.cents)}.</p>` : `<p class="sub" id="np-q">${nm} holds nothing this month.</p>`)
-        + (h.later ? `<p class="sub">Its allocations in later months, ${fmt(h.later)} in all, go back to ${LABELS.unallocated} as well.</p>` : '')
+        + (h.later ? `<p class="sub">Later months' ${fmt(h.later)} goes back to ${LABELS.unallocated} too.</p>` : '')
       : `<p class="sub" id="np-q">${h.kind === 'over' ? `${nm} is overspent by ${fmt(h.cents)}. Cover it first.`
         : h.kind === 'hiddenItem' ? (h.cents > 0 ? `${esc(h.item.name)}, a hidden line item of ${nm}, still holds ${fmt(h.cents)}. Show it and return its money first.`
           : `${esc(h.item.name)}, a hidden line item of ${nm}, is overspent by ${fmt(-h.cents)}. Show it and cover it first.`)
@@ -187,8 +188,8 @@ function panelHtml() {
   }
   return `<div class="move-box name-box" role="dialog" aria-modal="true" aria-label="${esc(it.name)}" style="visibility:hidden">
     <label for="np-name">Name</label>
-    <input id="np-name" value="${esc(p.draft)}" autocomplete="off"${p.err ? ' aria-invalid="true" aria-describedby="np-err"' : ' aria-describedby="np-hint"'}>
-    ${p.err ? `<span class="renameerr" id="np-err" role="alert">${esc(p.err)}</span>` : '<small class="hint" id="np-hint">Enter saves, Escape cancels.</small>'}
+    <input id="np-name" value="${esc(p.draft)}" autocomplete="off"${p.err ? ' aria-invalid="true" aria-describedby="np-err"' : ''}>
+    ${p.err ? `<span class="renameerr" id="np-err" role="alert">${esc(p.err)}</span>` : ''}
     <div class="btnrow"><button class="btn" data-np="ok">OK</button><button class="btn ghost" data-np="cancel">Cancel</button>
       <button class="btn ghost end" data-np="hide">Hide</button></div>
     <p class="nplink"><a href="hidden.html?window=categories&amp;at=${it.id}" data-np="cats">Edit categories…</a></p></div>`;
@@ -213,7 +214,7 @@ function hideNow(it, words) {
   /* The server's answer: a payment category is hidden only by closing its account. */
   if (it.kind === 'system') { panel.err = `${it.name} is the payment category of ${it.id === 'cardpay' ? 'Credit card' : 'Home loan'}. Close the account to hide it.`; panel.step = 'name'; return; }
   it.hidden = true; panel = null; state.refocus = '[data-hidlist]';
-  toast(`${words || ''}${it.name} hidden. Show it again from Hidden (${hiddenEntries().length}), under the table.`);
+  toast(`${words || ''}${it.name} hidden. Show it from Hidden (${hiddenEntries().length}).`);
 }
 /* Clears the category out: this month's Available to Unallocated, and every later month's allocation set to zero
    (back to Unallocated in those months). Ordinary allocation changes, one undo step; then the hide. */
@@ -258,7 +259,7 @@ function gpanelHtml() {
     const q = h.kind === 'over'
       ? `<p class="sub" id="gp-q">${h.over.length === 1 ? `${names(h.over)} is overspent by ${fmt(-h.over[0].available)}. Cover it first.` : `${names(h.over)} are overspent. Cover them first.`}</p>`
       : (h.cents ? `<p class="sub" id="gp-q">${nm} holds ${fmt(h.cents)}.</p>` : `<p class="sub" id="gp-q">${nm} holds nothing this month.</p>`)
-        + (h.later ? `<p class="sub">Its allocations in later months, ${fmt(h.later)} in all, go back to ${LABELS.unallocated} as well.</p>` : '');
+        + (h.later ? `<p class="sub">Later months' ${fmt(h.later)} goes back to ${LABELS.unallocated} too.</p>` : '');
     const go = h.kind === 'return' ? `<button class="btn" data-gp="return">Return to ${LABELS.unallocated}, then hide</button>` : '';
     return `<div class="move-box name-box group-box" role="dialog" aria-modal="true" aria-labelledby="gp-t" aria-describedby="gp-q" style="visibility:hidden">
       <h2 id="gp-t">Hide ${nm}</h2>${q}<div class="btnrow">${go}<button class="btn ghost" data-gp="back">Cancel</button></div></div>`;
@@ -266,8 +267,8 @@ function gpanelHtml() {
   const canHide = g.items.some(i => !i.hidden), canDelete = !g.items.length && !g.system;
   return `<div class="move-box name-box group-box" role="dialog" aria-modal="true" aria-label="Group ${nm}" style="visibility:hidden">
     <label for="gp-name">Group name</label>
-    <input id="gp-name" value="${esc(p.draft)}" autocomplete="off"${p.err ? ' aria-invalid="true" aria-describedby="gp-err"' : ' aria-describedby="gp-hint"'}>
-    ${p.err ? `<span class="renameerr" id="gp-err" role="alert">${esc(p.err)}</span>` : '<small class="hint" id="gp-hint">Enter saves, Escape cancels.</small>'}
+    <input id="gp-name" value="${esc(p.draft)}" autocomplete="off"${p.err ? ' aria-invalid="true" aria-describedby="gp-err"' : ''}>
+    ${p.err ? `<span class="renameerr" id="gp-err" role="alert">${esc(p.err)}</span>` : ''}
     <div class="btnrow"><button class="btn" data-gp="ok">OK</button><button class="btn ghost" data-gp="cancel">Cancel</button>
       ${canHide ? '<button class="btn ghost end" data-gp="hide">Hide</button>' : ''}${canDelete ? `<button class="btn ghost${canHide ? '' : ' end'}" data-gp="delete">Delete</button>` : ''}</div></div>`;
 }
@@ -292,7 +293,7 @@ function hideGroupNow(g, words) {
   if (shown.some(i => i.kind === 'system')) { gpanel.err = `${shown.find(i => i.kind === 'system').name} is the payment category of Home loan. Close the account to hide it.`; gpanel.step = 'name'; return; }
   shown.forEach(i => { i.hidden = true; });
   gpanel = null; state.refocus = '[data-hidlist]';
-  toast(`${words || ''}${g.name} hidden. Show its categories again from Hidden (${hiddenEntries().length}), under the table.`);
+  toast(`${words || ''}${g.name} hidden. Show its categories from Hidden (${hiddenEntries().length}).`);
 }
 function doGroupReturn() {
   const g = gfind(gpanel.id), { cents, later } = gpanel.ask;

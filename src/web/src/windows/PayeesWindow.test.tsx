@@ -130,7 +130,7 @@ describe('Payees', () => {
     expect(rowNames()).toEqual(['Harvest Lane Grocer']);
     filter('nothing like this');
     expect(rowButtons()).toHaveLength(0);
-    expect(section().getByText('No payee matches that search.')).toBeTruthy();
+    expect(section().getByText('Nothing matches.')).toBeTruthy();
   });
 
   it('renames through the budget on screen, and the panel shows the new name', async () => {
@@ -185,8 +185,8 @@ describe('Payees', () => {
     expect(within(rowOf('Corner Fruit Shop')).getByText(/^Used only by split lines/)).toBeTruthy();
     await pick('Corner Fruit Shop');
     expect(panel().getByText('Used only by split lines')).toBeTruthy();
-    expect(panel().getByText('Used only by split lines, so it cannot be deleted. Merge it into another payee instead.')).toBeTruthy();
-    expect(panel().queryByRole('button', { name: 'Delete payee' })).toBeNull();
+    expect(panel().getByText('In use, so it cannot be deleted. Merge it instead.')).toBeTruthy();
+    expect(panel().queryByRole('button', { name: 'Delete' })).toBeNull();
   });
 
   it('sends a blank name to the server and shows its refusal, rather than judging it here', async () => {
@@ -208,6 +208,7 @@ describe('Payees', () => {
     const select = panel().getByLabelText('Category') as HTMLSelectElement;
     expect([...select.options].map((o) => [o.value, o.textContent])).toEqual([['mostUsed', 'Most used'], ['lastUsed', 'Last used']]);
     expect(select.value).toBe('mostUsed');
+    expect(panel().getByText('New rows take the category this picks.')).toBeTruthy();
     fireEvent.change(select, { target: { value: 'lastUsed' } });
     await waitFor(() => expect(update).toHaveBeenCalledWith(p.id, { categoryChoice: 'lastUsed' }));
     await waitFor(() => expect((panel().getByLabelText('Category') as HTMLSelectElement).value).toBe('lastUsed'));
@@ -238,7 +239,8 @@ describe('Payees', () => {
     const pays = (await home().listAccounts()).filter((a) => !a.isClosed && (a.group === 'credit' || a.group === 'loan'));
     expect([...select().options].map((o) => [o.value, o.textContent])).toEqual([['', 'An ordinary transaction'], ...pays.map((a) => [a.id, `Payment: ${a.name}`])]);
     expect(select().value).toBe('');
-    expect(panel().getByText('Money out of a cash account that arrives for this payee comes in as this payment.')).toBeTruthy();
+    // Said only while a payment is chosen.
+    expect(panel().queryByText('Bank rows paying this payee come in as this payment.')).toBeNull();
 
     fireEvent.change(select(), { target: { value: 'card' } });
 
@@ -248,7 +250,8 @@ describe('Payees', () => {
     // With no transactions it is used all the same, and says for what.
     await waitFor(() => expect(panel().getByText(`Used for payments to ${card}`)).toBeTruthy());
     expect(within(rowOf(unused.name)).getByText(`Used for payments to ${card}`)).toBeTruthy();
-    expect(panel().getByText(`Used for payments to ${card}, so it cannot be deleted. Merge it into another payee instead.`)).toBeTruthy();
+    expect(panel().getByText('In use, so it cannot be deleted. Merge it instead.')).toBeTruthy();
+    expect(panel().getByText('Bank rows paying this payee come in as this payment.')).toBeTruthy();
     expect(select().value).toBe('card');
 
     fireEvent.change(select(), { target: { value: '' } });
@@ -291,7 +294,7 @@ describe('Payees', () => {
     fireEvent.click(panel().getByRole('button', { name: 'Merge' }));
     const confirm = within(panel().getByRole('group', { name: 'Confirm merge' }));
     expect(confirm.getByText('Merge Corner Fruit Shop into Harvest Lane Grocer?')).toBeTruthy();
-    expect(confirm.getByText(new RegExp(`^${from.transactionCount} transactions? will move from Corner Fruit Shop to Harvest Lane Grocer`))).toBeTruthy();
+    expect(confirm.getByText(new RegExp(`^${from.transactionCount} transactions? and Corner Fruit Shop’s names move to Harvest Lane Grocer, and Corner Fruit Shop is deleted\\.`))).toBeTruthy();
     expect(confirm.getByText(/This cannot be undone\./)).toBeTruthy();
     expect(merge).not.toHaveBeenCalled();
 
@@ -347,8 +350,8 @@ describe('Payees', () => {
     await pick('Harvest Lane Grocer');
     fireEvent.click(panel().getByRole('button', { name: 'Remove HARVEST LANE GROCER 0417' }));
     const warning = within(panel().getByRole('group', { name: 'Confirm removing a name' }));
-    expect(warning.getByText(/A transaction that arrives with this name will make a new payee again\./)).toBeTruthy();
-    expect(warning.getByText(/imported rows that came in under HARVEST LANE GROCER 0417 and have not been changed here will move to whatever HARVEST LANE GROCER 0417 means then/)).toBeTruthy();
+    expect(warning.getByText(/New rows named HARVEST LANE GROCER 0417 will make a new payee\./)).toBeTruthy();
+    expect(warning.getByText(/Re-running an import moves its unchanged rows named HARVEST LANE GROCER 0417 to whatever HARVEST LANE GROCER 0417 means then\./)).toBeTruthy();
     expect(remove).not.toHaveBeenCalled();
     fireEvent.click(warning.getByRole('button', { name: 'Yes, remove' }));
     await waitFor(() => expect(panel().queryByRole('button', { name: 'Remove HARVEST LANE GROCER 0417' })).toBeNull());
@@ -372,9 +375,9 @@ describe('Payees', () => {
     open();
     await loaded();
     await pick('Harvest Lane Grocer');
-    expect(panel().queryByRole('button', { name: 'Delete payee' })).toBeNull();
+    expect(panel().queryByRole('button', { name: 'Delete' })).toBeNull();
     await pick('Driftwood Picture Framers');
-    fireEvent.click(panel().getByRole('button', { name: 'Delete payee' }));
+    fireEvent.click(panel().getByRole('button', { name: 'Delete' }));
     expect(del).not.toHaveBeenCalled();
     fireEvent.click(within(panel().getByRole('group', { name: 'Confirm delete' })).getByRole('button', { name: 'Yes, delete' }));
     await waitFor(() => expect(table().queryByRole('button', { name: 'Driftwood Picture Framers' })).toBeNull());
@@ -387,7 +390,7 @@ describe('Payees', () => {
     open();
     await loaded();
     await pick('Driftwood Picture Framers');
-    fireEvent.click(panel().getByRole('button', { name: 'Delete payee' }));
+    fireEvent.click(panel().getByRole('button', { name: 'Delete' }));
     fireEvent.click(panel().getByRole('button', { name: 'Yes, delete' }));
     expect(await problem()).toBe('Driftwood Picture Framers is used by transactions, so it cannot be deleted. Merge it into another payee instead.');
   });
@@ -556,12 +559,12 @@ describe('Payees', () => {
       await loaded();
       await pick('Evergas');
       typeAndLeave('Evergas Rural');
-      expect(panel().queryByText('Waiting for the new name to be saved first.')).toBeNull();
+      expect(panel().queryByText('Saving the name first…')).toBeNull();
       fireEvent.change(panel().getByLabelText('Category'), { target: { value: 'lastUsed' } });
-      expect(panel().getByText('Waiting for the new name to be saved first.')).toBeTruthy();
+      expect(panel().getByText('Saving the name first…')).toBeTruthy();
       await act(async () => { release(); });
       await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
-      expect(panel().queryByText('Waiting for the new name to be saved first.')).toBeNull();
+      expect(panel().queryByText('Saving the name first…')).toBeNull();
     } finally { release(); }
   });
 
@@ -643,7 +646,7 @@ describe('Payees', () => {
     open();
     await loaded();
     await pick('Driftwood Picture Framers');
-    fireEvent.click(panel().getByRole('button', { name: 'Delete payee' }));
+    fireEvent.click(panel().getByRole('button', { name: 'Delete' }));
     typeAndLeave('Driftwood Framing');
     fireEvent.click(panel().getByRole('button', { name: 'Yes, delete' }));
     fireEvent.click(table().getByRole('button', { name: 'Corner Fruit Shop' }));
@@ -667,7 +670,7 @@ describe('Payees', () => {
     open();
     await loaded();
     await pick('Driftwood Picture Framers');
-    fireEvent.click(panel().getByRole('button', { name: 'Delete payee' }));
+    fireEvent.click(panel().getByRole('button', { name: 'Delete' }));
     fireEvent.click(panel().getByRole('button', { name: 'Yes, delete' }));
     await pick('Corner Fruit Shop');
     release();
@@ -682,7 +685,7 @@ describe('Payees', () => {
     open();
     await loaded();
     await pick('Driftwood Picture Framers');
-    fireEvent.click(panel().getByRole('button', { name: 'Delete payee' }));
+    fireEvent.click(panel().getByRole('button', { name: 'Delete' }));
     typeAndLeave('Driftwood Framing');
     fireEvent.click(panel().getByRole('button', { name: 'Yes, delete' }));
     fireEvent.keyDown(screen.getByRole('dialog', { name: 'Payees' }), { key: 'Escape' });
@@ -722,7 +725,7 @@ describe('Payees', () => {
     open();
     await loaded();
     await pick('Driftwood Picture Framers');
-    fireEvent.click(panel().getByRole('button', { name: 'Delete payee' }));
+    fireEvent.click(panel().getByRole('button', { name: 'Delete' }));
     const yes = panel().getByRole('button', { name: 'Yes, delete' });
     yes.focus();
     fireEvent.click(yes);
@@ -760,9 +763,9 @@ describe('Payees', () => {
     const refresh = vi.spyOn(qc, 'invalidateQueries');
     expect(unusedButton().textContent).toBe('Delete unused (2)');
     fireEvent.click(unusedButton());
-    expect(question().getByText('Delete 2 payees that no transaction or rule uses?')).toBeTruthy();
+    expect(question().getByText('Delete 2 unused payees and their other names?')).toBeTruthy();
     expect(sent).not.toHaveBeenCalled();
-    const yes = question().getByRole('button', { name: 'Delete' }) as HTMLButtonElement;
+    const yes = question().getByRole('button', { name: 'Yes, delete' }) as HTMLButtonElement;
     act(() => { yes.click(); yes.click(); });
     await waitFor(() => expect(table().queryByRole('button', { name: 'Idle Ibis Imports' })).toBeNull());
     expect(table().queryByRole('button', { name: 'Driftwood Picture Framers' })).toBeNull();
@@ -775,7 +778,7 @@ describe('Payees', () => {
     // Nothing is left to delete: the button says so and is disabled, and the focus has moved on to the search box.
     await waitFor(() => expect(unusedButton().disabled).toBe(true));
     expect(unusedButton().textContent).toBe('Delete unused (0)');
-    expect(side().getByText('Every payee is used by a transaction, a rule or a payment.')).toBeTruthy();
+    expect(unusedButton().title).toBe('Every payee is used by a transaction, a rule or a payment.');
     expect(document.activeElement?.id).toBe('py-filter');
   });
 
@@ -788,7 +791,7 @@ describe('Payees', () => {
     // Every read from here is held unanswered, so only the answer to the delete can change the list.
     vi.spyOn(home(), 'listAllPayees').mockImplementation(() => new Promise(() => undefined));
     fireEvent.click(unusedButton());
-    fireEvent.click(question().getByRole('button', { name: 'Delete' }));
+    fireEvent.click(question().getByRole('button', { name: 'Yes, delete' }));
     await waitFor(() => expect(unusedButton().textContent).toBe('Delete unused (0)'));
     expect(unusedButton().disabled).toBe(true);
     expect(table().queryByRole('button', { name: 'Jolly Jabiru Joinery' })).toBeNull();
@@ -799,10 +802,10 @@ describe('Payees', () => {
     open();
     await loaded();
     fireEvent.click(unusedButton());
-    expect(question().getByText('Delete 1 payee that no transaction or rule uses?')).toBeTruthy();
+    expect(question().getByText('Delete 1 unused payee and its other names?')).toBeTruthy();
     // Set-up payees go too (owner, 3 December 2026): the question says what goes with them.
-    expect(question().getByText('Delete 1 payee that no transaction or rule uses?').closest('p')?.textContent).toBe(
-      'Delete 1 payee that no transaction or rule uses? They are removed, and their other names go with them. This cannot be undone.');
+    expect(question().getByText('Delete 1 unused payee and its other names?').closest('p')?.textContent).toBe(
+      'Delete 1 unused payee and its other names? This cannot be undone.');
     fireEvent.click(question().getByRole('button', { name: 'Cancel' }));
     expect(side().queryByRole('group', { name: 'Confirm deleting unused payees' })).toBeNull();
     expect(document.activeElement).toBe(unusedButton());
@@ -814,7 +817,7 @@ describe('Payees', () => {
     open();
     await loaded();
     fireEvent.click(unusedButton());
-    const yes = question().getByRole('button', { name: 'Delete' });
+    const yes = question().getByRole('button', { name: 'Yes, delete' });
     expect(document.activeElement).toBe(yes);
     expect(fireEvent.keyDown(yes, { key: 'Escape' })).toBe(false);
     expect(side().queryByRole('group', { name: 'Confirm deleting unused payees' })).toBeNull();
@@ -830,12 +833,12 @@ describe('Payees', () => {
     open();
     await loaded();
     fireEvent.click(unusedButton());
-    const yes = question().getByRole('button', { name: 'Delete' });
+    const yes = question().getByRole('button', { name: 'Yes, delete' });
     expect(fireEvent.keyDown(yes, { key: 'Enter', repeat: true })).toBe(false);
     fireEvent.click(yes, { detail: 2 });
     await new Promise((r) => setTimeout(r, 50));
     expect(sent).not.toHaveBeenCalled();
-    expect(question().getByText('Delete 1 payee that no transaction or rule uses?')).toBeTruthy();
+    expect(question().getByText('Delete 1 unused payee and its other names?')).toBeTruthy();
   });
 
   it('shows Delete unused refused in the server’s words and reads the list again', async () => {
@@ -844,7 +847,7 @@ describe('Payees', () => {
     await loaded();
     const refresh = vi.spyOn(qc, 'invalidateQueries');
     fireEvent.click(unusedButton());
-    fireEvent.click(question().getByRole('button', { name: 'Delete' }));
+    fireEvent.click(question().getByRole('button', { name: 'Yes, delete' }));
     expect((await side().findByRole('alert')).textContent).toBe('This change clashed with another change saved at the same time. Nothing was saved; try again.');
     expect(refresh).toHaveBeenCalledWith({ queryKey: ['b', FIXTURE_BUDGET_ID, 'payee-list'] });
     expect(table().getByRole('button', { name: 'Driftwood Picture Framers' })).toBeTruthy();
@@ -856,11 +859,11 @@ describe('Payees', () => {
     // Another device made one more payee unused after the list was read.
     await addUnused('Late Lorikeet Laundry');
     fireEvent.click(unusedButton());
-    fireEvent.click(question().getByRole('button', { name: 'Delete' }));
+    fireEvent.click(question().getByRole('button', { name: 'Yes, delete' }));
     expect((await side().findByRole('alert')).textContent).toBe(
       'The unused payees changed since the list was read: 2 are unused now, not 1. Nothing was deleted; check the list and try again.');
     // The list read again, the question asks about the number unused now.
-    await waitFor(() => expect(question().getByText('Delete 2 payees that no transaction or rule uses?')).toBeTruthy());
+    await waitFor(() => expect(question().getByText('Delete 2 unused payees and their other names?')).toBeTruthy());
     expect((await home().listAllPayees()).filter((p) => p.unused).length).toBe(2);
   });
 
@@ -943,8 +946,8 @@ describe('Payee rules in the Payees window', () => {
     await pick(unused.name);
     addRule('Equals', 'SOME BANK NAME');
     await waitFor(() => expect(panel().getByText('Used by its rules')).toBeTruthy());
-    expect(panel().queryByRole('button', { name: 'Delete payee' })).toBeNull();
-    expect(panel().getByText('Used by its rules, so it cannot be deleted. Merge it into another payee instead.')).toBeTruthy();
+    expect(panel().queryByRole('button', { name: 'Delete' })).toBeNull();
+    expect(panel().getByText('In use, so it cannot be deleted. Merge it instead.')).toBeTruthy();
   });
 
   it('says how many waiting rows the rules moved without naming a payee, since they may have gone to any', async () => {

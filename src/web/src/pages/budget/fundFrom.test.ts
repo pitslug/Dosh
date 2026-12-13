@@ -7,7 +7,7 @@ const none = { allocatedCents: 0, funded: [], leftShort: [] };
 describe('the words after Fund it', () => {
   it('say the source is itself short when nothing was funded from it and the server says it is short', () => {
     expect(fundAnswerMessage({ ...none, sourceUnderfundedCents: 30000 }, name, 'Holiday'))
-      .toBe('Holiday is itself short by $300.00, so it has nothing spare to give.');
+      .toBe('Holiday is short by $300.00 itself, so it has nothing spare.');
   });
 
   it('say nothing was underfunded when the source is not short, or there is no source', () => {
@@ -42,7 +42,7 @@ describe('the words after Fund until next pay', () => {
       .toBe('Nothing left in Unallocated to give. Still short: Water by $2.00.');
     expect(untilPayMessage({ allocatedCents: 0, funded: [], leftShort: [{ categoryId: 'w', amountCents: 200 }], through }, name, 'Holiday'))
       .toBe('Nothing spare in Holiday to give. Still short: Water by $2.00.');
-    expect(untilPayMessage({ ...none, through }, name)).toBe('Nothing to fund until the next pay.');
+    expect(untilPayMessage({ ...none, through }, name)).toBe('Nothing to fund until next pay.');
   });
 
   it('are composed from the answer’s fields, never by splicing another message’s text', () => {

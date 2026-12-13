@@ -3,8 +3,8 @@ import { useOpenWindow } from '../../windows/BudgetWindows';
 
 /** What to say, and what the opener says, for each reason the page has no category to show. */
 const WORDS: Record<EmptyReason, [note: string, link: string]> = {
-  noGroups: ['Nothing to budget yet. Add a group, such as Bills or Living, then the categories money goes to.', 'Add groups and categories'],
-  noCategories: ['Nothing to budget yet. Add the categories money goes to, in the groups you have.', 'Add categories'],
+  noGroups: ['No categories yet.', 'Add groups and categories'],
+  noCategories: ['No categories yet.', 'Add categories'],
   allHidden: ['Every category is hidden.', 'Show them in Categories'],
 };
 

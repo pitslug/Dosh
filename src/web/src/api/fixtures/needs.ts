@@ -194,9 +194,9 @@ interface Plan {
 /** Why the category may hold no need (any kind but none), with its code and words: null when it may. */
 function cannotHold(store: NeedStore, id: string, c: { name: string; kind: CategoryKind; hasItems: boolean }, byDate: boolean): ApiError | null {
   const what = byDate ? 'need by a date' : 'Needed amount';
-  if (store.isBuffer(id)) return new ApiError(409, `${c.name} is nominated as the monthly buffer, so it takes no ${what}.`, null, 'buffer_takes_no_need');
+  if (store.isBuffer(id)) return new ApiError(409, `${c.name} is the monthly buffer, so it takes no ${what}.`, null, 'buffer_takes_no_need');
   if (c.kind === 'cardPayment') {
-    return new ApiError(409, `${c.name} is a card's payment category; it fills itself as you spend on the card, so it takes no ${what}.`, null, 'need_on_card_payment');
+    return new ApiError(409, `${c.name} fills itself from card spending, so it takes no ${what}.`, null, 'need_on_card_payment');
   }
   if (c.hasItems) {
     return new ApiError(409, byDate ? `${c.name} holds line items. Choose one of its line items instead.` : `${c.name} holds line items. Set Needed amounts on its line items instead.`,

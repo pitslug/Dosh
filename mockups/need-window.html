@@ -72,15 +72,15 @@ const REPEATS = [['once', 'Does not repeat'], ['m1', 'Every month'], ['m3', 'Eve
    (or the chosen month, if later: the server refuses a month after the date's, in its own words). */
 const monthText = ym => `${MONTHS[Number(ym.slice(5)) - 1]} ${ym.slice(0, 4)}`;
 const ymOf = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-const KINDS = [['none', 'Nothing'], ['weekly', 'An amount each week'], ['fortnightly', 'An amount each fortnight'], ['monthly', 'An amount each month'], ['bill', 'An amount by a date']];
-const AMOUNT_LABEL = { weekly: 'Amount a week', fortnightly: 'Amount a fortnight', monthly: 'Amount a month', bill: 'Amount' };
+const KINDS = [['none', 'Nothing'], ['weekly', 'Each week'], ['fortnightly', 'Each fortnight'], ['monthly', 'Each month'], ['bill', 'By a date']];
+const AMOUNT_LABEL = { weekly: 'Amount', fortnightly: 'Amount', monthly: 'Amount', bill: 'Amount' };
 const PRIORITY = [['critical', 'Critical: fund this first'], ['important', 'Important'], ['flexible', 'Flexible: fund this last']];
 const LEGACY = { weeks2: 'Every 2 weeks', lastDay: 'Last day of the month' };
 const LEGACY_NOTE = { weeks2: 'Weekly and fortnightly dates are no longer offered here. Use an amount each week or fortnight.', lastDay: 'This repeat is no longer offered. It keeps working until you change it.' };
 const MODE_LABEL = { topUp: 'Top up to this amount', setAside: 'Set aside this much every time' };
 const MODE_HINT = {
-  month: { topUp: 'Money left over from last month counts towards it.', setAside: 'Adds the full amount whatever is left over. Builds a balance.' },
-  cycle: { topUp: 'Money left over when a new cycle starts counts towards it.', setAside: 'Asks for the full amount every cycle, whatever is left over.' },
+  month: { topUp: 'Left-over money counts towards it.', setAside: 'Left-over money is kept and a balance builds.' },
+  cycle: { topUp: 'Left-over money counts towards it when a new cycle starts.', setAside: 'Left-over money is kept; every cycle asks for the full amount.' },
 };
 
 /* The invented category each state opens on. Pretend today: Thursday 10 December 2026, as in the other mock-ups. */
@@ -144,7 +144,7 @@ function sentence(dates) {
 const field = (id, label, control) => `<div class="field sm"><label for="${id}">${label}</label>${control}</div>`;
 const opts = (list, cur) => list.map(([v, t]) => `<option value="${v}" ${v === cur ? 'selected' : ''}>${t}</option>`).join('');
 function modes(kind) {
-  return `<fieldset class="modes"><legend>${kind === 'bill' ? 'Money left over' : 'Money left over from last month'}</legend>
+  return `<fieldset class="modes"><legend>Money left over</legend>
     ${['topUp', 'setAside'].map(m => `<label class="check"><input type="radio" name="nw-mode" value="${m}" ${F.mode === m ? 'checked' : ''} data-f="mode" aria-describedby="nw-mode-${m}">
       <span><b>${MODE_LABEL[m]}</b><small id="nw-mode-${m}">${MODE_HINT[kind === 'bill' ? 'cycle' : 'month'][m]}</small></span></label>`).join('')}</fieldset>`;
 }
@@ -187,7 +187,8 @@ function windowHtml() {
       ${custom}${saveFrom}
       <div class="preview sayback" aria-live="polite">${say}</div>
       ${priorityRow()}${modes('bill')}
-      <label class="check"><input type="checkbox" data-f="active" ${F.active ? 'checked' : ''}> Active (an inactive need asks for nothing)</label>`;
+      <label class="check"><input type="checkbox" data-f="active" ${F.active ? 'checked' : ''}> Active</label>
+      ${F.active ? '' : '<p class="quiet">Asks for nothing while inactive.</p>'}`;
   }
   return `<div class="veil"><div class="dialog" role="dialog" aria-modal="true" aria-labelledby="nw-title">
     <h2 id="nw-title">What ${esc(START.cat)} needs</h2>${body}

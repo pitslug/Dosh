@@ -77,7 +77,9 @@ describe('the buffer’s panel in a short month', () => {
     open();
     const panel = await select(BUFFER);
     expect(panel.querySelector('h2 .bufmark')?.getAttribute('aria-hidden')).toBe('true');
-    expect(within(panel).getByText(/^This budget’s monthly buffer\. It takes the difference between Plan and Needed/)).toBeTruthy();
+    const about = within(panel).getByRole('button', { name: 'About the monthly buffer' });
+    expect(document.getElementById(about.getAttribute('aria-controls') ?? '')?.textContent)
+      .toBe('Holds the difference between Plan and Needed for weekly and fortnightly categories, so they keep round figures.');
     expect(panel.querySelector('.buffig')?.textContent).toMatch(/^December puts in\$203\.33Plan less Needed for 4 weekly and fortnightly categories$/);
     expect(panel.querySelector('.pair')).toBeNull();
     expect(within(panel).queryByRole('button', { name: /Set Needs|^Move money$|Cover overspending/ })).toBeNull();
@@ -137,7 +139,7 @@ describe('the buffer’s panel in a short month', () => {
       ['Groceries', '$1,733.33', '$1,600.00', '$133.33'], ['Fuel', '$303.33', '$280.00', '$23.33'],
       ['Eating out', '$346.67', '$320.00', '$26.67'], ['Cleaner', '$260.00', '$240.00', '$20.00'],
     ]);
-    expect(fold.querySelector('tfoot')?.textContent).toBe('Puts in$203.33');
+    expect(fold.querySelector('tfoot')).toBeNull();
   });
 
   it('shows the months ahead from what it holds, and the lowest it reaches', async () => {
@@ -166,8 +168,8 @@ describe('the buffer’s panel in a long month', () => {
     open('2027-01');
     const panel = await select(BUFFER);
     expect(panel.querySelector('.buffig.draw')?.textContent).toMatch(/^January draws\$406\.67/);
-    expect(within(panel).getByText('Puts it back in Unallocated, then fund as usual. One step to undo.')).toBeTruthy();
-    const release = await within(panel).findByRole('button', { name: 'Release for the long month: $406.67' });
+    expect(within(panel).getByText('Goes back to Unallocated.')).toBeTruthy();
+    const release = await within(panel).findByRole('button', { name: 'Release $406.67' });
     // A held Enter repeats; the repeat is stopped, so it can never press it again.
     expect(fireEvent.keyDown(release, { key: 'Enter', repeat: true })).toBe(false);
     fireEvent.click(release);
@@ -203,7 +205,7 @@ describe('the buffer’s panel in a long month', () => {
     await home().setAllocation('2027-01', 'monthly-buffer', -20000);
     open('2027-01');
     const panel = await select(BUFFER);
-    expect(await within(panel).findByRole('button', { name: 'Release for the long month: $206.67' })).toBeTruthy();
+    expect(await within(panel).findByRole('button', { name: 'Release $206.67' })).toBeTruthy();
     expect(within(panel).queryByText(/can be released|Later months|all the buffer holds/)).toBeNull();
   });
 
@@ -212,7 +214,7 @@ describe('the buffer’s panel in a long month', () => {
     await home().setAllocation('2027-04', 'monthly-buffer', -150000);
     open('2027-01');
     const panel = await select(BUFFER);
-    expect(await within(panel).findByRole('button', { name: 'Release for the long month: $200.00' })).toBeTruthy();
+    expect(await within(panel).findByRole('button', { name: 'Release $200.00' })).toBeTruthy();
     expect(within(panel).getByText('Only $200.00 can be released now. Later months need the rest.')).toBeTruthy();
   });
 
@@ -220,7 +222,7 @@ describe('the buffer’s panel in a long month', () => {
     await home().moveMoney('2026-12', { fromCategoryId: 'monthly-buffer', toCategoryId: null, amountCents: 150000 });
     open('2027-01');
     const panel = await select(BUFFER);
-    expect(await within(panel).findByRole('button', { name: 'Release for the long month: $200.00' })).toBeTruthy();
+    expect(await within(panel).findByRole('button', { name: 'Release $200.00' })).toBeTruthy();
     expect(within(panel).getByText('Only $200.00 can be released now. That is all the buffer holds.')).toBeTruthy();
   });
 
@@ -232,9 +234,9 @@ describe('the buffer’s panel in a long month', () => {
     vi.spyOn(home(), 'getBudget').mockImplementation(async (m, s, mode) => { if (m === '2027-02') await held; return original(m, s, mode); });
     open('2027-01');
     const panel = await select(BUFFER);
-    await within(panel).findByRole('button', { name: 'Release for the long month: $406.67' });
+    await within(panel).findByRole('button', { name: 'Release $406.67' });
     fireEvent.click(screen.getByRole('button', { name: 'Next month' }));
-    const button = await within(panel).findByRole('button', { name: 'Release for the long month: $406.67' });
+    const button = await within(panel).findByRole('button', { name: 'Release $406.67' });
     await waitFor(() => expect(button.getAttribute('aria-disabled')).toBe('true'));
     fireEvent.click(button);
     expect(spy).not.toHaveBeenCalled();
@@ -259,11 +261,11 @@ describe('the buffer’s panel in a long month', () => {
 
 describe('a nominated category that is not in effect', () => {
   const words: [BufferNotInEffect, string][] = [
-    ['hidden', 'Household is nominated as the monthly buffer, but it is hidden, so it is not in effect. Show it, or choose another category as the buffer in Budget settings.'],
-    ['hasItems', 'Household is nominated as the monthly buffer, but it holds line items, so it is not in effect. Choose another category as the buffer in Budget settings.'],
-    ['notNormal', 'Household is nominated as the monthly buffer, but it is a payment category, so it is not in effect. Choose another category as the buffer in Budget settings.'],
-    ['hasNeed', 'Household is nominated as the monthly buffer, but it has a Needed amount or a need by a date, so it is not in effect. Remove it, or choose another category as the buffer in Budget settings.'],
-    ['several', 'More than one category is nominated as the monthly buffer, so none is in effect. Choose one in Budget settings.'],
+    ['hidden', 'The buffer is not in effect: Household is hidden. Show it, or choose another in Budget settings.'],
+    ['hasItems', 'The buffer is not in effect: Household holds line items. Choose another in Budget settings.'],
+    ['notNormal', 'The buffer is not in effect: Household is a payment category. Choose another in Budget settings.'],
+    ['hasNeed', 'The buffer is not in effect: Household has a Needed amount or a need by a date. Remove it, or choose another in Budget settings.'],
+    ['several', 'The buffer is not in effect: more than one category is set as the buffer. Choose one in Budget settings.'],
   ];
   for (const [word, text] of words) {
     it(`says why in plain words: ${word}`, async () => {
@@ -287,7 +289,7 @@ describe('the buffer and the row menu', () => {
     fireEvent.contextMenu(await nameCell(BUFFER));
     const item = await screen.findByRole('menuitem', { name: /Set Needs/ });
     expect(item.getAttribute('aria-disabled')).toBe('true');
-    expect(item.getAttribute('title')).toBe('Monthly buffer is nominated as the monthly buffer, so it takes no Needed amount.');
+    expect(item.getAttribute('title')).toBe('Monthly buffer is the monthly buffer, so it takes no Needed amount.');
   });
 
   it('still opens the move box from the buffer’s Available figure and its menu', async () => {

@@ -120,7 +120,7 @@ describe('hideAsk', () => {
   });
   it('words the question from the server\'s figures, the later sentence only when later months hold allocations', () => {
     expect(hideWords('Holiday', { kind: 'return', cents: 23000, laterCents: 60000, hasLater: true }))
-      .toEqual({ main: 'Holiday holds $230.00.', later: 'Its allocations in later months, $600.00 in all, go back to Unallocated as well.' });
+      .toEqual({ main: 'Holiday holds $230.00.', later: "Later months' $600.00 goes back to Unallocated too." });
     expect(hideWords('Groceries', { kind: 'return', cents: 1234, laterCents: 0, hasLater: false })).toEqual({ main: 'Groceries holds $12.34.', later: null });
     expect(hideWords('Holiday', { kind: 'return', cents: 0, laterCents: 500, hasLater: true }).main).toBe('Holiday holds nothing this month.');
     expect(HIDE_TEXT.go).toBe('Return to Unallocated, then hide');
@@ -299,7 +299,7 @@ describe('fundingChoices', () => {
   });
   it('names the month in Trim, since the panel beside it also shows a Plan figure and the trim is to the month\'s Needed', () => {
     const { takeBack } = fundingChoices(cat('g', { need, funding: { ...funding, overfundedCents: 15000, trimToCents: 40000 }, figures: fig({ allocatedCents: 55000, availableCents: 20000 }) }));
-    expect(takeBack.find((o) => o.key === 'trim')?.label).toBe("Trim back to this month's Needed");
+    expect(takeBack.find((o) => o.key === 'trim')?.label).toBe('Trim to Needed');
   });
   it('funds the shortfall by what it adds, sending the figure the server gave', () => {
     // Need 200.00, allocated 100.00, spent 250.00: the server says 250.00, which adds 150.00.

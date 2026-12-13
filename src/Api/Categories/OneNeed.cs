@@ -156,8 +156,8 @@ public static class OneNeed
         var what = byDate ? "need by a date" : "Needed amount";
         return code switch
         {
-            MonthlyBufferRule.TakesNoNeedCode => ApiProblem.Conflict($"{category.Name} is nominated as the monthly buffer, so it takes no {what}.", code),
-            OnCardPaymentCode => ApiProblem.Conflict($"{category.Name} is a card's payment category; it fills itself as you spend on the card, so it takes no {what}.", code),
+            MonthlyBufferRule.TakesNoNeedCode => ApiProblem.Conflict($"{category.Name} is the monthly buffer, so it takes no {what}.", code),
+            OnCardPaymentCode => ApiProblem.Conflict($"{category.Name} fills itself from card spending, so it takes no {what}.", code),
             OnParentCode => ApiProblem.Conflict(byDate
                 ? $"{category.Name} holds line items. Choose one of its line items instead."
                 : $"{category.Name} holds line items. Set Needed amounts on its line items instead.", code),

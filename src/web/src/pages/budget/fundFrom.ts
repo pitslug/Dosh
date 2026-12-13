@@ -13,7 +13,7 @@ export function fundAnswerMessage(
 ): string {
   const short = r.sourceUnderfundedCents ?? 0;
   if (source && short > 0 && !r.allocatedCents && !r.leftShort.length) {
-    return `${source} is itself short by ${formatMoney(short)}, so it has nothing spare to give.`;
+    return `${source} is short by ${formatMoney(short)} itself, so it has nothing spare.`;
   }
   return fundMessage(r, nameOf, source);
 }
@@ -26,7 +26,7 @@ export function fundAnswerMessage(
 export function untilPayMessage(
   r: Pick<FundUntilPayResult, 'allocatedCents' | 'funded' | 'leftShort' | 'through'>, nameOf: (id: string) => string, source?: string,
 ): string {
-  if (!r.allocatedCents && !r.leftShort.length) return 'Nothing to fund until the next pay.';
+  if (!r.allocatedCents && !r.leftShort.length) return 'Nothing to fund until next pay.';
   const n = r.funded.length;
   const from = source ? ` from ${source}` : '';
   const until = r.through ? `, through ${dayText(r.through)}` : '';

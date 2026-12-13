@@ -343,7 +343,7 @@ describe('the Monthly buffer chooser', () => {
     const s = await chooser();
     await waitFor(() => expect(s.value).toBe('utilities'));
     expect(optionTexts(s)).toContain('Bills: Utilities');
-    expect(await screen.findByText('Utilities is nominated as the monthly buffer, but it holds line items, so it is not in effect. Choose another category as the buffer in Budget settings.')).toBeTruthy();
+    expect(await screen.findByText('The buffer is not in effect: Utilities holds line items. Choose another in Budget settings.')).toBeTruthy();
     fireEvent.change(s, { target: { value: '' } });
     await waitFor(() => expect(update).toHaveBeenCalledWith('utilities', { isMonthlyBuffer: false }));
   });

@@ -119,7 +119,7 @@ describe('Changes this month', () => {
   it('says when nothing is recorded', async () => {
     show('groceries');
     await answer('groceries', []);
-    expect(await screen.findByText('No changes recorded for this month.')).toBeTruthy();
+    expect(await screen.findByText('None yet.')).toBeTruthy();
   });
 
   it('never shows another category’s changes while the next category loads', async () => {

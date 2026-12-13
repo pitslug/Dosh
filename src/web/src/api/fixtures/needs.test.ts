@@ -90,7 +90,7 @@ describe('the fixture need read and write', () => {
     const h = fresh().forBudget(FIXTURE_BUDGET_ID);
     expect(await h.getNeed('cardpay')).toMatchObject({
       kind: 'none', mayHold: false, mayHoldCode: 'need_on_card_payment',
-      mayHoldDetail: "Credit card payment is a card's payment category; it fills itself as you spend on the card, so it takes no Needed amount.",
+      mayHoldDetail: 'Credit card payment fills itself from card spending, so it takes no Needed amount.',
     });
     expect(await h.getNeed('rego')).toMatchObject({ mayHold: true, mayHoldCode: null, mayHoldDetail: null });
     expect(await h.getNeed('utilities')).toMatchObject({ mayHold: false, mayHoldCode: 'need_on_parent' });

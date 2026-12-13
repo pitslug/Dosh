@@ -62,7 +62,7 @@ describe('Merge into… in the Categories window', () => {
     const question = await row('Paint').findByText(/^Merge Paint into Hobbies: Clay\?/);
     expect(question.textContent).toBe('Merge Paint into Hobbies: Clay? The allocations of 1 month move to Hobbies: Clay. Paint is then deleted. This cannot be undone.');
     const spy = vi.spyOn(server.api.forBudget(FIXTURE_BUDGET_ID), 'mergeCategory');
-    fireEvent.click(row('Paint').getByRole('button', { name: 'Merge' }));
+    fireEvent.click(row('Paint').getByRole('button', { name: 'Yes, merge' }));
 
     await waitFor(() => expect(win().queryByText('Paint')).toBeNull());
     expect(await screen.findByText('Paint merged into Hobbies: Clay')).toBeTruthy();
@@ -71,7 +71,7 @@ describe('Merge into… in the Categories window', () => {
     spy.mockRestore();
   });
 
-  it('says how many reconciled rows move, and Keep or Escape puts the row back with nothing sent', async () => {
+  it('says how many reconciled rows move, and Cancel or Escape puts the row back with nothing sent', async () => {
     const { paint } = await hobbies();
     const cash = must((await home().listAccounts()).find((a) => a.group === 'cash'));
     const t = await home().createTransaction({ accountId: cash.id, date: '2026-12-02', amountCents: -800, categoryId: paint.id, cleared: true });
@@ -82,14 +82,14 @@ describe('Merge into… in the Categories window', () => {
     choose('Hobbies: Clay');
     const question = await row('Paint').findByText(/^Merge Paint into/);
     expect(question.textContent).toContain('1 transaction and the allocations of 1 month move to Hobbies: Clay. 1 of the transactions is reconciled and stays reconciled.');
-    fireEvent.click(row('Paint').getByRole('button', { name: 'Keep' }));
+    fireEvent.click(row('Paint').getByRole('button', { name: 'Cancel' }));
     expect(row('Paint').queryByText(/^Merge Paint into/)).toBeNull();
     await waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toBe('Merge Paint into another category'));
 
     fireEvent.click(row('Paint').getByRole('button', { name: 'Merge Paint into another category' }));
     choose('Hobbies: Clay');
     await row('Paint').findByText(/^Merge Paint into/);
-    expect(fireEvent.keyDown(row('Paint').getByRole('button', { name: 'Merge' }), { key: 'Escape' })).toBe(false);
+    expect(fireEvent.keyDown(row('Paint').getByRole('button', { name: 'Yes, merge' }), { key: 'Escape' })).toBe(false);
     expect(row('Paint').queryByText(/^Merge Paint into/)).toBeNull();
     expect(screen.getByRole('dialog', { name: 'Categories' })).toBeTruthy();
   });
@@ -125,7 +125,7 @@ describe('Merge into… in the Categories window', () => {
     await row('Paint').findByText(/^Merge Paint into/);
     const cash = must((await home().listAccounts()).find((a) => a.group === 'cash'));
     await home().createTransaction({ accountId: cash.id, date: '2026-12-02', amountCents: -800, categoryId: paint.id });
-    fireEvent.click(row('Paint').getByRole('button', { name: 'Merge' }));
+    fireEvent.click(row('Paint').getByRole('button', { name: 'Yes, merge' }));
     expect(await row('Paint').findByText('Paint changed since you were asked: 1 transaction now, none of them reconciled. Nothing was merged; ask again.')).toBeTruthy();
     expect(row('Paint').getByText(/^Merge Paint into/).textContent).toContain('1 transaction and the allocations of 1 month move');
   });

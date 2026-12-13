@@ -67,7 +67,7 @@ describe('the group panel', () => {
     const spy = vi.spyOn(server.api.forBudget(FIXTURE_BUDGET_ID), 'hideCategoryGroup');
     fireEvent.click(within(question).getByRole('button', { name: 'Return to Unallocated, then hide' }));
     await waitFor(() => expect(within(screen.getByRole('region', { name: 'Categories' })).queryByRole('button', { name: 'Hobbies' })).toBeNull());
-    expect(toast()).toMatch(/^Returned \$45\.00 to Unallocated\. Hobbies hidden\. Show its categories again from Hidden \(\d+\), under the table\.$/);
+    expect(toast()).toMatch(/^Returned \$45\.00 to Unallocated\. Hobbies hidden\. Show its categories from Hidden \(\d+\)\.$/);
     expect((await home().listCategories()).find((x) => x.id === g.id)?.categories.every((c) => c.isHidden)).toBe(true);
     spy.mockRestore();
   });
@@ -109,7 +109,7 @@ describe('the group panel', () => {
     await groupButton('Later');
     expect(within(await region()).queryByRole('button', { name: 'Hobbies' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /^Hidden \(\d+\)$/ }));
-    const list = await screen.findByRole('dialog', { name: 'Hidden' });
+    const list = await screen.findByRole('dialog', { name: 'Show a hidden category' });
     expect(within(list).getByText('Hobbies')).toBeTruthy();
     expect(within(list).getByRole('button', { name: /^Show Paint/ })).toBeTruthy();
   });

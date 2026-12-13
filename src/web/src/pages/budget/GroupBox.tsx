@@ -89,10 +89,10 @@ export function GroupBox({ group, state, ask, anchor, nameButton, onDraft, onOk,
       onKeyDown={onKeyDown} onKeyDownCapture={holdRepeat} style={{ visibility: 'hidden' }}>
       <label htmlFor="gp-name">{GROUP_TEXT.nameLabel}</label>
       <input ref={input} id="gp-name" value={state.draft} autoComplete="off"
-        aria-invalid={state.err ? true : undefined} aria-describedby={state.err ? 'gp-err' : 'gp-hint'}
+        aria-invalid={state.err ? true : undefined} aria-describedby={state.err ? 'gp-err' : undefined}
         onChange={(e) => onDraft(e.target.value)}
         onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (!e.repeat) onOk(); } }} />
-      {state.err ? <span className="renameerr" id="gp-err" role="alert">{state.err}</span> : <small className="hint" id="gp-hint">{HIDE_TEXT.nameHint}</small>}
+      {state.err && <span className="renameerr" id="gp-err" role="alert">{state.err}</span>}
       <div className="btnrow">
         <button type="button" className="btn" onClick={onOk}>OK</button>
         <button type="button" className="btn ghost" onClick={() => onCancel()}>Cancel</button>
