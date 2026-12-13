@@ -708,6 +708,35 @@ describe("the inputs' layout (owner, 13 December 2026)", () => {
     expect(screen.getByLabelText('Share recycled, %')).toBeTruthy();
   });
 
+  it('folding changes nothing that is sent: the run body is the same before and after', async () => {
+    const sent = watchRuns(fixtures());
+    await openMortgage();
+    fireEvent.click(screen.getByRole('button', { name: 'Advanced' }));
+    await waitFor(() => expect(sent.at(-1)?.body.advanced).toBe(true));
+    const before = sent.at(-1)?.body;
+    const count = sent.length;
+    fireEvent.click(fold('Debt recycling'));
+    fireEvent.click(fold('Loan details'));
+    fireEvent.click(fold('Strategy'));
+    // A run sent now (Simple, then Advanced again) reads the folded boxes as they were.
+    fireEvent.click(screen.getByRole('button', { name: 'Simple' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Advanced' }));
+    await waitFor(() => expect(sent.length).toBeGreaterThan(count));
+    await waitFor(() => expect(sent.at(-1)?.body.advanced).toBe(true));
+    expect(sent.at(-1)?.body).toEqual(before);
+  });
+
+  it('in Simple the groups hold no Property, Yearly bonus, Redraws or Debt recycling', async () => {
+    await openMortgage();
+    expect(screen.getByRole('button', { name: 'Simple' }).getAttribute('aria-pressed')).toBe('true');
+    expect(fold('Loan details')).toBeTruthy();
+    expect(fold('Strategy')).toBeTruthy();
+    for (const name of [/^Property/, /^Yearly bonus/, /^Redraws/, /Debt recycling$/])
+      expect(screen.queryByRole('heading', { name, level: 3 })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Debt recycling' })).toBeNull();
+    expect(screen.queryByLabelText('Value today')).toBeNull();
+  });
+
   it('opens folded as stored, and a bad stored value is ignored', async () => {
     localStorage.setItem('sim-folds', JSON.stringify({ details: true, strategy: 'yes', recycling: true }));
     await openMortgage();
