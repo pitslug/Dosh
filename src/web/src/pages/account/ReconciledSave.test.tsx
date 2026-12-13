@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ApiError } from '../../api';
 import type { Api, BudgetApi } from '../../api/api';
 import type { Register } from '../../api/types';
+import { MOVE_ALLOCATIONS_TEXT } from '../../labels';
 
 // A category change on a reconciled row never asks first; only saving a change to a locked field does (owner, 8 December
 // 2026; SPEC 4.4). Edit opens the edit row at once; Save sends a category change alone and the row stays reconciled; a change
@@ -67,10 +68,10 @@ const rowOf = async (name: RegExp) => (await screen.findByRole('checkbox', { nam
 const grocer = () => rowOf(/^Select Harvest Lane Grocer, −\$184\.20/);
 const clickTwice = (el: HTMLElement) => act(() => { fireEvent.click(el); fireEvent.click(el); });
 const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-const WORDS = 'Harvest Lane Grocer is reconciled. Saving changes its amount, so it will be unlocked and go back to cleared, and the account will need reconciling again.';
-/** The November rows are in a past month, so a category change asks "Move the allocations too?" beneath the row: No sends it alone. */
-const onlyTheCategoryInRow = async () => fireEvent.click(within(await screen.findByRole('group', { name: 'Move the allocations too?' })).getByRole('button', { name: 'No, only the category' }));
-const onlyTheCategory = async () => fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'Move the allocations too?' })).getByRole('button', { name: 'No, only the category' }));
+const WORDS = 'Harvest Lane Grocer is reconciled. This changes its amount, so it goes back to cleared and the account will need reconciling again.';
+/** The November rows are in a past month, so a category change asks "Move past allocations too?" beneath the row: No sends it alone. */
+const onlyTheCategoryInRow = async () => fireEvent.click(within(await screen.findByRole('group', { name: MOVE_ALLOCATIONS_TEXT.question })).getByRole('button', { name: MOVE_ALLOCATIONS_TEXT.no }));
+const onlyTheCategory = async () => fireEvent.click(within(await screen.findByRole('alertdialog', { name: MOVE_ALLOCATIONS_TEXT.question })).getByRole('button', { name: MOVE_ALLOCATIONS_TEXT.no }));
 
 describe('Edit on a reconciled row', () => {
   it('opens the edit row at once on the box that was clicked, with no prompt', async () => {
@@ -240,7 +241,7 @@ describe('Delete and Mark not cleared on a reconciled row ask to unlock (owner, 
     open();
     fireEvent.click(within(await grocer()).getByRole('button', { name: /^Reconciled\. Harvest Lane Grocer/ }));
     const q = await screen.findByRole('alertdialog', { name: 'Unlock and mark not cleared?' });
-    expect(q.textContent).toContain('Harvest Lane Grocer is reconciled. Marking it not cleared unlocks it, and the account will need reconciling again.');
+    expect(q.textContent).toContain('Harvest Lane Grocer is reconciled. The account will need reconciling again.');
     expect(writes).toHaveLength(0);
     fireEvent.click(within(q).getByRole('button', { name: 'Unlock and mark not cleared' }));
     await waitFor(() => expect(writes).toHaveLength(1));
@@ -253,7 +254,7 @@ describe('Delete and Mark not cleared on a reconciled row ask to unlock (owner, 
     fireEvent.contextMenu((await grocer()).cells[2] as HTMLElement);
     fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: /^Delete/ }));
     const q = await screen.findByRole('alertdialog', { name: 'Unlock and delete?' });
-    expect(q.textContent).toContain('Harvest Lane Grocer is reconciled. Deleting it unlocks it, and the account will need reconciling again.');
+    expect(q.textContent).toContain('Harvest Lane Grocer is reconciled. The account will need reconciling again.');
     fireEvent.click(within(q).getByRole('button', { name: 'Cancel' }));
     await act(async () => {});
     expect(writes).toHaveLength(0);

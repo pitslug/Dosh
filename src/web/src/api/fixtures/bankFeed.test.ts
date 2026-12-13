@@ -3,8 +3,8 @@ import { createFixtureApi, type FixtureOptions } from '.';
 
 // The server's words (src/Api/BankFeed/BankFeedEndpoints.cs and PublicAddress.cs), copied here and checked against those
 // files on disk below, so a change on either side fails.
-const KEYS_EXIST = 'Bank feed keys already exist. Replacing them stops any bank connection made with the old ones until it is made again.';
-const KEYS_NOT_KEPT = 'Bank feed keys cannot be made while the signing keys are not being kept in the data directory: they could not be read back after a restart. Set DATA_DIR to a kept volume first.';
+const KEYS_EXIST = 'Replacing the keys stops every bank connection made with the old ones until each is made again.';
+const KEYS_NOT_KEPT = 'Bank feed keys cannot be made until the server keeps its signing keys. Set DATA_DIR to a kept volume first.';
 const KEYS_UNREADABLE = 'The bank feed keys can no longer be read. Set it up again.';
 const MISSING = 'Send both the name and the contact email. To clear them, send both empty.';
 const BOTH_OR_NEITHER = 'Fill in both the name and the contact email, or clear both.';

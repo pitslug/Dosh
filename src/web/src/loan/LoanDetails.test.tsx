@@ -61,7 +61,7 @@ async function open() {
 async function openRates() {
   await open();
   press(button('Rate history'));
-  return screen.findByRole('dialog', { name: 'Home loan interest rate' });
+  return screen.findByRole('dialog', { name: 'Home loan rate history' });
 }
 const box = (label: string) => screen.getByLabelText(label) as HTMLInputElement;
 const type = (label: string, value: string) => fireEvent.change(box(label), { target: { value } });
@@ -121,7 +121,7 @@ describe('Loan details', () => {
     expect(box('New rate applies from').value).toBe('2026-12-10');
     type('New rate applies from', '');
     save();
-    expect(toast()).toBe('Say which date the new rate applies from');
+    expect(toast()).toBe('Enter the date the new rate applies from');
     type('New rate applies from', '2026-12-01');
     save();
     await waitFor(() => expect(sent).toHaveLength(1));
@@ -243,9 +243,9 @@ describe('Edit account on a loan', () => {
     press(within(win).getByRole('button', { name: 'Loan details' }));
     const inner = await details();
     press(within(inner).getByRole('button', { name: 'Rate history' }));
-    const rates = await screen.findByRole('dialog', { name: 'Home loan interest rate' });
+    const rates = await screen.findByRole('dialog', { name: 'Home loan rate history' });
     fireEvent.keyDown(within(rates).getByLabelText('Add a rate'), { key: 'Escape' });
-    expect(screen.queryByRole('dialog', { name: 'Home loan interest rate' })).toBeNull();
+    expect(screen.queryByRole('dialog', { name: 'Home loan rate history' })).toBeNull();
     expect(document.activeElement).toBe(within(inner).getByRole('button', { name: 'Rate history' }));
     fireEvent.keyDown(within(inner).getByLabelText('Repayment'), { key: 'Escape' });
     expect(screen.queryByRole('dialog', { name: 'Home loan details' })).toBeNull();
@@ -419,7 +419,7 @@ describe('Fill in from bank', () => {
     start({ viewer: 'member', bankFeedLinks: linked });
     await open();
     // The feed is there: a member is told it has stopped.
-    expect(document.querySelector('.feedstop')?.textContent).toContain('An admin can fix this.');
+    expect(document.querySelector('.feedstop')?.textContent).toContain('An administrator can fix this.');
     expect(screen.queryByRole('button', { name: FILL })).toBeNull();
   });
 
@@ -430,7 +430,7 @@ describe('Fill in from bank', () => {
     const g = await group();
     expect([...g.querySelectorAll('tr')].map((r) => r.textContent)).toEqual([
       'Interest rate5.24% variableUse', 'Minimum repayment$2,980.00Use', 'How oftenMonthlySame', 'Next repayment21 Dec 2026Same']);
-    expect(g.textContent).toContain('read just now. Nothing changes until you save.');
+    expect(g.textContent).toContain('Example Bank · Bills Saver · ••4410. Nothing changes until you save.');
     expect(screen.queryByRole('button', { name: FILL })).toBeNull();
     expect(document.activeElement).toBe(g);
 

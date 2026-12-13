@@ -217,7 +217,7 @@ describe('Delete', () => {
     expect(await screen.findByRole('checkbox', { name: /^Select Coastline Fuel/ })).toBeTruthy();
   });
 
-  it('with the Delete key on the current row names the other side of a transfer, and Keep leaves it', async () => {
+  it('with the Delete key on the current row names the other side of a transfer, and Cancel leaves it', async () => {
     open();
     fireEvent.click(await rowOf(/^Select Transfer to Offset/));
     fireEvent.keyDown(document.body, { key: 'Delete' });
@@ -225,7 +225,7 @@ describe('Delete', () => {
     const question = bar.querySelector('b')?.textContent ?? '';
     expect(question.startsWith('Delete Transfer to Offset, $')).toBe(true);
     expect(question.endsWith(' and the other side of the transfer?')).toBe(true);
-    fireEvent.click(within(bar).getByRole('button', { name: 'Keep' }));
+    fireEvent.click(within(bar).getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('alertdialog')).toBeNull();
     expect(writes).toHaveLength(0);
   });
@@ -525,7 +525,7 @@ describe('the shortcut letters', () => {
     fireEvent.click(await rowOf(/^Select Coastline Fuel/));
     // Coastline Fuel is current and not ticked: A acts on it alone, and it waits for nothing.
     fireEvent.keyDown(document.body, { key: 'a' });
-    expect(await screen.findByText('Nothing here needs approving')).toBeTruthy();
+    expect(await screen.findByText('Nothing to approve')).toBeTruthy();
     expect(writes).toHaveLength(0);
     // With Evergas and Corner Fruit Shop ticked and Evergas current, C marks both cleared.
     fireEvent.click(await screen.findByRole('checkbox', { name: /^Select Corner Fruit Shop/ }));

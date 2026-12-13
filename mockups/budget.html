@@ -17,6 +17,7 @@
 <body class="app">
 <div id="app"></div>
 <script src="assets/common.js"></script>
+<script src="assets/infotip.js"></script>
 <script src="assets/windows.js"></script>
 <script>
 const DIRS = [['a', 'List'], ['b', 'Runway'], ['c', 'Board']];
@@ -34,9 +35,9 @@ else if (EMPTY !== null) GROUPS.length = 0;
    show, every layout says why, decided from every group and category (hidden ones included), and opens that window. */
 function emptyNote() {
   if (GROUPS.some(g => g.items.length)) return '';
-  const [note, link] = !GROUPS.length ? ['Nothing to budget yet. Add a group, such as Bills or Living, then the categories money goes to.', 'Add groups and categories']
+  const [note, link] = !GROUPS.length ? ['No categories yet.', 'Add groups and categories']
     : ALL_HIDDEN ? ['Every category is hidden.', 'Show them in Categories']
-    : ['Nothing to budget yet. Add the categories money goes to, in the groups you have.', 'Add categories'];
+    : ['No categories yet.', 'Add categories'];
   return `<div class="emptynote"><p>${note}</p><p><a href="budget.html?window=categories" data-win-open="categories">${link}</a></p></div>`;
 }
 
@@ -51,7 +52,7 @@ function underfundedButton() {
   const { total } = fundFigures();
   if (!total) return `<div class="fact"><span>Underfunded</span><b style="color:var(--ok)">Nothing</b><span>every need is met</span></div>`;
   return `<div class="fact"><span>Underfunded</span><b>${fmt(total)}</b>
-    <button class="linkbtn" data-act="fund" aria-haspopup="dialog" aria-expanded="${!!state.fund}" title="Tops up underfunded categories, most critical first, from Unallocated or from a category’s spare money. Asks before taking Unallocated below zero.">Fund it</button></div>`;
+    <button class="linkbtn" data-act="fund" aria-haspopup="dialog" aria-expanded="${!!state.fund}" title="Tops up underfunded categories, most critical first. Asks before taking Unallocated below zero.">Fund it</button></div>`;
 }
 /* Fund until next pay (owner, 6 December 2026): from today through the day before the soonest pay strictly after today,
    each line funded as Fund this week funds it, through that day instead. Shown beside Underfunded in this month whenever a
@@ -70,9 +71,9 @@ function untilPayFact() {
   const u = untilPay();
   if (!u) return '';
   const label = `<span>Needed before ${day(new Date(u.date + 'T00:00'))}</span>`;
-  if (!u.total) return `<div class="fact untilpay">${label}<b style="color:var(--ok)">Nothing</b><span>funded to next pay</span></div>`;
+  if (!u.total) return `<div class="fact untilpay">${label}<b style="color:var(--ok)">Nothing</b><span>funded until next pay</span></div>`;
   return `<div class="fact untilpay">${label}<b>${fmt(u.total)}</b>
-    <button class="linkbtn" data-act="fundpay" aria-haspopup="dialog" aria-expanded="${!!(state.fund && state.fund.pay)}" title="Funds every category through the day before the next pay, most critical first, from Unallocated or from a category’s spare money. Asks before taking Unallocated below zero.">Fund to next pay</button></div>`;
+    <button class="linkbtn" data-act="fundpay" aria-haspopup="dialog" aria-expanded="${!!(state.fund && state.fund.pay)}" title="Funds every category to the day before next pay, most critical first. Asks before taking Unallocated below zero.">Fund until next pay</button></div>`;
 }
 /* The same choices as Fund it, with this period's figures. */
 function fundUntilPay(belowZero, source) {
@@ -201,16 +202,16 @@ function headline() {
 }
 function modebar() {
   if (state.mode === 'now') {
-    const extra = state.scale === 'year' ? 'The whole year at each item’s real cadence.'
-      : `December has ${WEEKS_IN_MONTH} Fridays, so weekly and fortnightly categories need ${WEEKS_IN_MONTH} weeks of money. ${WEEKS_TO_PAY} weeks until Alex is paid.`;
-    return `<p class="modebar"><b>Now: actual figures.</b> ${PERIOD_LABEL[state.scale]}. ${extra}</p>`;
+    if (state.scale === 'year') return `<p class="modebar"><b>Now: actual figures.</b> ${PERIOD_LABEL[state.scale]}. The whole year at each item’s real cadence.</p>`;
+    return `<p class="modebar"><b>Now: actual figures.</b> ${WEEKS_IN_MONTH} Fridays in December.${infoTip('weeks', 'About weeks counted',
+      [`Weekly and fortnightly needs count one week of money for each Friday: ${WEEKS_IN_MONTH} weeks in December.`])} ${WEEKS_TO_PAY} weeks until Alex is paid.</p>`;
   }
   const inc = planIncome(state.scale), cost = planCosts(state.scale);
-  return `<p class="modebar"><b>Plan: averaged figures.</b> A year of pay and costs divided by ${DIVISOR[state.scale]}.
-    Pay ${fmt(inc, true)}, costs ${fmt(cost, true)}, left over <b>${fmt(inc - cost, true)}</b> a ${per()}. No real ${per()} looks exactly like this.</p>`;
+  return `<p class="modebar"><b>Plan: averaged figures.</b>${infoTip('plan', 'About Plan', [`A year of pay and costs, averaged to a ${per()}.`])}
+    Pay ${fmt(inc, true)}, costs ${fmt(cost, true)}, left over <b>${fmt(inc - cost, true)}</b> a ${per()}.</p>`;
 }
 function why(it) {
-  if (it.children) return `Adds up its ${it.children.length} line items. Money is allocated to the line items, not here.`;
+  if (it.children) return 'Total of its line items. Allocate to them, not here.';
   if (it.note) return it.note;
   if (it.kind === 'weekly') return `${fmt(it.perWeek, true)} a week × ${WEEKS_IN_MONTH} Fridays = ${fmt(it.perWeek * WEEKS_IN_MONTH, true)}.`;
   if (it.kind === 'fortnightly') return `Half of ${fmt(it.perFortnight, true)} a fortnight × ${WEEKS_IN_MONTH} Fridays = ${fmt(Math.ceil(it.perFortnight * WEEKS_IN_MONTH / 2), true)}.`;
@@ -243,7 +244,7 @@ function fundChoices(it) {
   const shortfall = Math.max(short, Math.max(0, -it.available));
   return { short, shortfall,
     earlier: [['Allocated last month', last, last], ['Spent last month', spent, spent], ['Average allocated', Math.round(last * 0.97), Math.round(last * 0.97)], ['Average spent', Math.round(spent * 0.96), Math.round(spent * 0.96)]],
-    back: [["Trim back to this month's Needed", over, it.allocated - over], ['Take back what is left', left, it.allocated - left], ["Clear this month's allocation", it.allocated, 0]] };
+    back: [['Trim to Needed', over, it.allocated - over], ['Take back what is left', left, it.allocated - left], ['Clear allocation', it.allocated, 0]] };
 }
 function fundBox(it) {
   if (!canAlloc(it)) return '';
@@ -252,9 +253,9 @@ function fundBox(it) {
   return `<div class="fund">
     <button class="btn blue" data-fundset="${it.id}:${it.allocated + c.short}" ${c.short ? '' : 'disabled'}>${c.short ? 'Fund to ' + LABELS.needed + ': ' + fmt(c.short) : 'Funded to ' + LABELS.needed}</button>
     ${c.shortfall ? `<button class="btn blue" data-fundset="${it.id}:${it.allocated + c.shortfall}" title="Meets this month's need and brings Available up to zero">Fund shortfall: ${fmt(c.shortfall)}</button>` : ''}
-    <details class="fundmore" ${state.fundOpen ? 'open' : ''}><summary>More funding options</summary>
+    <details class="fundmore" ${state.fundOpen ? 'open' : ''}><summary>More options</summary>
       <ul aria-label="Set this month's allocation from earlier months">${c.earlier.map(row).join('')}</ul>
-      <small class="hint">Averages cover the 3 months before this.</small>
+      <small class="hint">Averages: the 3 months before.</small>
       <ul aria-label="Take money back">${c.back.map(row).join('')}</ul></details></div>`;
 }
 function fundSet(id, to) {
@@ -357,7 +358,7 @@ function placeMove() {
 function changesList(it) {
   const rows = { groceries: [['3 Dec', 'Moved to Eating out', -4000], ['1 Dec', 'Funded', 30000], ['', '$350.00 before this list began', 35000]],
     eating: [['3 Dec', 'Moved from Groceries', 4000], ['30 Nov', 'Set to $400.00', 40000]] }[it.id];
-  if (!rows) return '<p class="sub">No changes recorded for this month.</p>';
+  if (!rows) return '<p class="sub">None yet.</p>';
   const signed = c => (c > 0 ? '+' : '') + fmt(c);
   return `<ul class="changes">${rows.map(r => `<li${r[0] ? '' : ' class="gap"'}><span class="when">${r[0]}</span><span>${r[1]}</span><span>${signed(r[2])}</span></li>`).join('')}</ul>`;
 }
@@ -365,7 +366,7 @@ function detail() {
   const it = find(state.sel) || find('groceries') || allItems()[0];
   if (!it) return '';
   const f = figures(it), st = status(it);
-  const perWeek = it.kind === 'weekly' && f.available > 0 ? `<dt>A week until pay (${WEEKS_TO_PAY} weeks)</dt><dd>${fmt(Math.floor(f.available / WEEKS_TO_PAY))}</dd>` : '';
+  const perWeek = it.kind === 'weekly' && f.available > 0 ? `<dt>Each week until pay (${WEEKS_TO_PAY} weeks)</dt><dd>${fmt(Math.floor(f.available / WEEKS_TO_PAY))}</dd>` : '';
   const txns = { groceries: [['Sat 5 Dec', 'Harvest Lane Grocer', 21840], ['Tue 8 Dec', 'Corner Fruit Shop', 3460], ['Wed 9 Dec', 'Harvest Lane Grocer', 17980]],
     eating: [['Fri 4 Dec', 'Saltbush Kitchen', 14200], ['Sun 6 Dec', 'Pier Fish and Chips', 5850], ['Wed 9 Dec', 'Laneway Dumplings', 16500]] }[it.id] || [];
   return `<aside class="pane pad detail" id="category-panel" aria-live="polite">
@@ -378,8 +379,9 @@ function detail() {
     </div>
     ${fundBox(it)}
     <p class="why">${why(it)}</p>
-    <dl><dt>${LABELS.allocated} in December</dt><dd>${allocCell(it, 'detail')}</dd>
-      <dt>${LABELS.needed} in December</dt><dd>${fmt(f.monthNeed)}</dd>
+    <h3 style="font-size:14px">December</h3>
+    <dl><dt>${LABELS.allocated}</dt><dd>${allocCell(it, 'detail')}</dd>
+      <dt>${LABELS.needed}</dt><dd>${fmt(f.monthNeed)}</dd>
       <dt>${LABELS.available} now</dt><dd class="${f.available < 0 ? 'neg' : ''}">${moveFig(it, 'edit move', 'detail')}</dd>${perWeek}
       <dt>Funded for</dt><dd>${Math.min(...leaves(it).map(l => l.cover))} weeks</dd></dl>
     ${txns.length ? `<h3 style="font-size:14px">Latest spending</h3><ul class="mini">${txns.map(t => `<li><span>${t[0]}, ${t[1]}</span><span>${fmt(t[2])}</span></li>`).join('')}</ul>` : ''}
@@ -475,7 +477,7 @@ function viewB() {
     ? `<span><i style="background:var(--now-bg)"></i>Money is there</span><span><i style="background:repeating-linear-gradient(135deg,#fff 0 5px,#c9d2d0 5px 6px)"></i>Not funded yet</span>
        <span><i style="outline:2px solid var(--ink);outline-offset:-2px"></i>Falls due here</span><span><i style="outline:2px solid var(--over);outline-offset:-2px"></i>Due, not covered</span>
        <span><i style="width:3px;background:var(--over)"></i>Funded-ahead line, ${day(edge)}</span>`
-    : `<span><i style="background:var(--plan-bg)"></i>Every column is the same averaged amount. Switch to Now to see when money is really needed.</span>`;
+    : `<span><i style="background:var(--plan-bg)"></i>Averaged amount a week. Now shows when money is needed.</span>`;
   return `<div class="inner"><section class="pane runway"><table><thead><tr><th>Category</th><th class="num">${LABELS.available}</th>${head}</tr></thead>
     <tbody>${payrow}${body}</tbody></table>${emptyNote()}<div class="legend">${legend}</div></section>${detail()}${detailGripHtml()}</div>`;
 }
@@ -524,7 +526,7 @@ function rmenuItems(it) {
   /* A choice that cannot act says why, in the server's words. */
   return [
     { go: 'needs', label: 'Set Needs', key: 'N', off: kids ? `${it.name} holds line items. Set Needed amounts on its line items instead.`
-      : card ? `${it.name} is a card's payment category; it fills itself as you spend on the card, so it takes no Needed amount.` : '' },
+      : card ? `${it.name} fills itself from card spending, so it takes no Needed amount.` : '' },
     { go: 'move', label: figures(it).available < 0 ? 'Cover overspending' : 'Move money', key: 'M', off: kids ? `${it.name} holds line items. Move money from one of its line items.` : '' },
     { go: 'rename', label: 'Rename', key: 'R', off: '' },
     { go: 'hide', label: 'Hide', key: 'H', off: '' },
@@ -598,13 +600,13 @@ function hideNow(it, words) {
   if (it.kind === 'system') return toast(`${it.name} is the payment category of ${it.id === 'cardpay' ? 'Credit card' : 'Home loan'}. Close the account to hide it.`);
   it.hidden = true;
   state.refocus = '.inner > section';
-  toast(`${words || ''}${it.name} hidden. Show it again from Hidden, under the table.`); return render();
+  toast(`${words || ''}${it.name} hidden. Show it from Hidden.`); return render();
 }
 function hideBox() {
   const h = state.hide; if (!h) return '';
   const it = find(h.id);
   const q = h.kind === 'return' ? (h.cents ? `${esc(it.name)} holds ${fmt(h.cents)}.` : `${esc(it.name)} holds nothing this month.`)
-      + (h.later ? `</p><p class="sub">Its allocations in later months, ${fmt(h.later)} in all, go back to ${LABELS.unallocated} as well.` : '')
+      + (h.later ? `</p><p class="sub">Later months' ${fmt(h.later)} goes back to ${LABELS.unallocated} too.` : '')
     : h.kind === 'over' ? `${esc(it.name)} is overspent by ${fmt(h.cents)}. Cover it first.`
     : h.kind === 'hiddenItem' ? (h.cents > 0 ? `${esc(h.item.name)}, a hidden line item of ${esc(it.name)}, still holds ${fmt(h.cents)}. Show it and return its money first.`
       : `${esc(h.item.name)}, a hidden line item of ${esc(it.name)}, is overspent by ${fmt(-h.cents)}. Show it and cover it first.`)

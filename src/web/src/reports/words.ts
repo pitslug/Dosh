@@ -21,8 +21,8 @@ export const DEFAULT_RANGE = 'last-12-months';
 export const REPORT_TEXT = {
   nothing: 'Nothing in this range.',
   chooseAccount: 'Choose an account.',
-  cut: 'All shows the last 10 years.',
-  manyLines: (n: number) => `Showing the total of ${n} accounts. Choose 8 or fewer to see each one.`,
+  cut: 'All dates shows the last 10 years.',
+  manyLines: 'Choose 8 or fewer accounts to see each one.',
   noWholeMonths: 'No whole months in this range',
 } as const;
 

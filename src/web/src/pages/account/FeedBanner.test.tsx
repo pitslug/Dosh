@@ -21,7 +21,7 @@ const { FeedBanner } = await import('./FeedBanner');
 const { keys } = await import('../../queries');
 
 const B = FIXTURE_BUDGET_ID;
-const MEMBER_WORDS = 'This account’s bank feed has stopped. An admin can fix this.';
+const MEMBER_WORDS = 'Bank feed stopped. An administrator can fix this.';
 const start = (extra: FixtureOptions = {}) => { server.api = createFixtureApi({ signedIn: true, ...extra }); };
 let qc: QueryClient;
 async function open(id: string) {
@@ -36,7 +36,7 @@ async function open(id: string) {
 }
 const strip = () => document.querySelector<HTMLElement>('.feedstop');
 const theStrip = () => { const el = strip(); if (!el) throw new Error('no strip'); return within(el); };
-const fix = () => theStrip().getByRole('button', { name: 'Fix bank feed…' });
+const fix = () => theStrip().getByRole('button', { name: 'Fix…' });
 const heading = () => document.querySelector('.acct-head h1');
 
 beforeEach(() => { sessionStorage.clear(); start(); });

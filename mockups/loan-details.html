@@ -46,8 +46,8 @@ function chartHtml() {
     <rect class="hit" x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" fill="transparent"/></svg></div>`;
 }
 function ratesHtml() {
-  return `<div class="veil"><div class="dialog ld" role="dialog" aria-modal="true" aria-label="Home loan interest rate">
-    <h2>Home loan interest rate</h2>${chartHtml()}
+  return `<div class="veil"><div class="dialog ld" role="dialog" aria-modal="true" aria-label="Home loan rate history">
+    <h2>Home loan rate history</h2>${chartHtml()}
     <table class="ratelist">${[...RATES].reverse().map(([d, r]) => `<tr><td><b>${pc(r)}</b></td><td>from ${dayText(d)}</td><td><button class="linkbtn" aria-label="Remove ${pc(r)} from ${dayText(d)}" data-rm="${d}">Remove</button></td></tr>`).join('')}</table>
     <div class="rateadd"><div class="field sm money"><label for="r-rate">Add a rate</label><input id="r-rate" inputmode="decimal" placeholder="0.00"><span class="unit">% a year</span></div>
       <div class="field sm"><label for="r-from">From</label><input id="r-from" type="date"></div><button class="btn ghost" data-go="addrate">Add</button></div>
@@ -82,7 +82,7 @@ function windowHtml() {
       <div class="field sm"><label for="ld-offset">Offset account</label><select id="ld-offset" data-k="offset"><option value="">None</option>${ACCOUNTS.filter(a => a.group === 'cash' && !a.closed).map(a => `<option value="${a.id}"${a.id === f.offset ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select></div>
     </div>
     ${bank ? `<fieldset class="feedbox"><legend>From your bank</legend><table class="bankfill">${BANK.map(([k, label, v, shown]) => `<tr><td>${label}</td><td>${shown}</td><td>${f[k] === v ? '<span class="same">Same</span>' : `<button type="button" class="btn ghost sm" data-use="${k}" aria-label="Use the bank’s ${label.toLowerCase()}">Use</button>`}</td></tr>`).join('')}</table>
-      <p class="note">Example Bank · Home Loan · ••2208, read just now. Nothing changes until you save.</p></fieldset>` : ''}
+      <p class="note">Example Bank · Home Loan · ••2208. Nothing changes until you save.</p></fieldset>` : ''}
     <div class="btnrow"><button class="btn blue" data-go="save">Save changes</button><button class="btn ghost" data-go="cancel">Cancel</button>
       ${bank ? '' : '<button class="btn ghost" data-go="bank" style="margin-left:auto">Fill in from bank</button>'}</div>
   </div></div>`;

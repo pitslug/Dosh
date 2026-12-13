@@ -92,7 +92,7 @@ describe('invites', () => {
   });
   it('say so when the link’s maker can no longer invite or made it in an earlier term, by the server’s word, in words true of both', () => {
     expect(inviteStatusText(invite({ creatorLapsed: true }))).toBe('Invite no longer works');
-    expect(inviteExpiryLine(invite({ creatorLapsed: true }))).toBe('Invite link no longer works: made by someone who can no longer invite, or in an earlier term as administrator');
+    expect(inviteExpiryLine(invite({ creatorLapsed: true }))).toBe('Invite link no longer works');
     // Expired says expired, whatever else is true.
     expect(inviteStatusText(invite({ creatorLapsed: true, isExpired: true }))).toBe('Invite expired');
   });

@@ -117,3 +117,33 @@ describe('the account window\'s return of the focus', () => {
     expect(closeFrom({ mode: 'add', budgetId: 'b1' })).toEqual([[]]);
   });
 });
+
+describe('the account window\'s balance words', () => {
+  const cash = (balanceCents: number): Account => ({ ...loanAccount(terms(null)), id: 'cash1', name: 'Everyday', group: 'cash', balanceCents, loan: null });
+  const openDialog = (account: Account) => {
+    served.accounts = [account];
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 0 } } })}>
+        <MemoryRouter><BudgetScope.Provider value="b1"><AccountDialog target={{ mode: 'edit', id: account.id }} onClose={() => {}} /></BudgetScope.Provider></MemoryRouter>
+      </QueryClientProvider>,
+    );
+  };
+
+  it('shows the balance and keeps why it is not edited behind an i', () => {
+    openDialog(cash(12345));
+    expect(screen.getByText(/^Balance \$123\.45\./)).toBeTruthy();
+    expect(screen.getByText(/If it is wrong, reconcile the account\.$/)).toBeTruthy();
+    const tip = screen.getByRole('button', { name: 'About the balance' });
+    const words = document.getElementById(tip.getAttribute('aria-controls') ?? '');
+    expect(words?.hidden).toBe(true);
+    expect(words?.textContent).toBe("It comes from the account's transactions, so it is not edited here.");
+  });
+
+  it('says once that closing needs a zero balance, with no tooltip on the button', () => {
+    openDialog(cash(12345));
+    expect(screen.getByText('Close account needs a zero balance.')).toBeTruthy();
+    const close = screen.getByRole('button', { name: 'Close account' }) as HTMLButtonElement;
+    expect(close.disabled).toBe(true);
+    expect(close.title).toBe('');
+  });
+});

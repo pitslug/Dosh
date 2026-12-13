@@ -10,6 +10,7 @@ import { toIsoMonth } from '../dates';
 import { GROUP_TEXT, HIDE_TEXT, L, MERGE_TEXT } from '../labels';
 import { keys, useBudget, useCategories, useInvalidateMerge, useInvalidatePlan } from '../queries';
 import { useHide } from '../pages/budget/useHide';
+import { InfoTip } from '../ui/InfoTip';
 import { useToast } from '../ui/Toast';
 import { useSaveOnBlur, WAITING_TEXT } from './useSaveOnBlur';
 import { MoveToBox } from './MoveToBox';
@@ -667,7 +668,7 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
                 focusLater('#win-title');
                 void run(() => b.deleteCategory(item.id), `${item.name} deleted`, item.id).then((ok) => { if (!ok) focusLater(sel('cat-ask', item.id)); });
               }}>Yes, delete</button>
-              <button type="button" className="btn ghost sm" data-w="cat-keep" data-id={item.id} onClick={() => { setConfirm(null); focusLater(sel('cat-ask', item.id)); }}>Keep</button>
+              <button type="button" className="btn ghost sm" data-w="cat-keep" data-id={item.id} onClick={() => { setConfirm(null); focusLater(sel('cat-ask', item.id)); }}>Cancel</button>
             </>
           ) : (
             <>
@@ -728,7 +729,7 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
                   focusLater('#win-title');
                   void run(() => b.deleteCategoryGroup(g.id), GROUP_TEXT.deleted(g.name), g.id).then((ok) => { if (!ok) focusLater(sel('grp-ask', g.id)); });
                 }}>Yes, delete</button>
-                <button type="button" className="btn ghost sm" data-w="grp-keep" data-id={g.id} onClick={() => { setGroupConfirm(null); focusLater(sel('grp-ask', g.id)); }}>Keep</button>
+                <button type="button" className="btn ghost sm" data-w="grp-keep" data-id={g.id} onClick={() => { setGroupConfirm(null); focusLater(sel('grp-ask', g.id)); }}>Cancel</button>
               </>
             ) : (
               <button type="button" className="btn ghost sm" aria-label={`Delete group ${g.name}`} data-w="grp-ask" data-id={g.id}
@@ -774,7 +775,11 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
   return (
     <>
       <p className="note">
-        The groups and categories money is allocated to. Money goes to a category, or to its line items when it has some. Hidden categories leave the budget page and its group totals; Show brings one back, as does Hidden under the budget table. Each name is used once, by one category or line item.
+        Money goes to a category, or to its line items if it has any.
+        <InfoTip label="About hiding categories">
+          <span>Hidden categories leave the budget page and its totals.</span>
+          <span>Show brings one back, as does Hidden under the budget table.</span>
+        </InfoTip>
       </p>
       {loadError && <p className="err" role="alert">{loadError.message}</p>}
       {!groups && !loadError && <p aria-busy="true">Loading</p>}

@@ -191,7 +191,7 @@ describe('the headline Fund', () => {
     const d = await openBox();
     fireEvent.keyDown(within(d).getByRole('listbox'), { key: 'ArrowDown' });
     fireEvent.keyDown(within(d).getByRole('listbox'), { key: 'Enter' });
-    await waitFor(() => expect(toastText()).toBe('Holiday is itself short by $123.45, so it has nothing spare to give.'));
+    await waitFor(() => expect(toastText()).toBe('Holiday is short by $123.45 itself, so it has nothing spare.'));
   });
 
   it('sends fromCategoryId for a category pointed to when Fund is pressed', async () => {

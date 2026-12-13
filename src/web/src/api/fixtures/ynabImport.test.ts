@@ -17,7 +17,7 @@ describe('fixture import from YNAB', () => {
   });
 
   it('refuses a member', async () => {
-    await expect(home('member').ynabPlans(T.first)).rejects.toMatchObject({ status: 403, message: 'Only an admin can import.' });
+    await expect(home('member').ynabPlans(T.first)).rejects.toMatchObject({ status: 403, message: 'Only an administrator can import.' });
   });
 
   it('previews a first import with several kinds of listed item, and a re-run with updates, deletions and rows left alone', async () => {

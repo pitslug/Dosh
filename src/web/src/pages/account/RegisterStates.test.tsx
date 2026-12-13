@@ -69,7 +69,7 @@ describe.each([['an account', everyday], ['All accounts', everything]])('on %s',
     const legend = document.querySelector('.reg .keys:not(.tips)') as HTMLElement;
     const entries = [...legend.children].slice(0, 4);
     expect(entries.map((s) => [s.querySelector('.st')?.className, s.lastChild?.textContent])).toEqual([
-      ['st u', 'Not at the bank yet'], ['st a', 'From the bank, for you to approve'], ['st c', 'Cleared'], ['st r', 'Reconciled'],
+      ['st u', 'Not cleared'], ['st a', 'To approve (bold)'], ['st c', 'Cleared'], ['st r', 'Reconciled'],
     ]);
     expect(entries[1]?.querySelector('.st')?.textContent).toBe('');
   });

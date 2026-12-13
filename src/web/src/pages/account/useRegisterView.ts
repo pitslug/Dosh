@@ -15,7 +15,7 @@ export interface RegisterView {
 }
 
 export const RANGES: readonly (readonly [DateRange, string])[] = [
-  ['month', 'This month'], ['lastmonth', 'Last month'], ['3months', 'Last 3 months'], ['year', 'This year'], ['lastyear', 'Last year'], ['all', 'All dates'],
+  ['month', 'This month'], ['lastmonth', 'Last month'], ['3months', 'Last 3 months'], ['year', 'This year'], ['lastyear', 'Last year'], ['all', 'All'],
 ];
 
 function defaults(): RegisterView {
@@ -54,6 +54,7 @@ export function useRegisterView(budgetId: string, accountId: string): [RegisterV
 export const isFiltered = (v: RegisterView): boolean => v.range !== 'all' || !v.showRec || !v.showRun || !v.showNote;
 
 export function viewLabel(v: RegisterView): string {
-  const name = v.range === 'custom' ? 'Custom dates' : RANGES.find((r) => r[0] === v.range)?.[1] ?? '';
+  // The button's title names the whole range ("All dates"), though its button in the panel says All.
+  const name = v.range === 'custom' ? 'Custom dates' : v.range === 'all' ? 'All dates' : RANGES.find((r) => r[0] === v.range)?.[1] ?? '';
   return name + (v.showRec ? '' : ', reconciled hidden');
 }

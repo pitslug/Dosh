@@ -48,9 +48,7 @@ export function SsoSection({ me, titleRef, notice, go, returned, onSpent }: Sect
     setMode(current);
     if (opening.step || opening.error) onSpent();
   }, [data, mode, current, opening, onSpent]);
-  const intro = current?.kind === 'summary'
-    ? 'People can sign in through your own identity provider instead of, or as well as, a password.'
-    : 'Let people sign in through your own identity provider. Four steps; each one opens when the one before it is done. Nothing changes for anyone until step 2 is saved.';
+  const intro = current?.kind === 'summary' ? '' : 'Let people sign in through your own identity provider. Nothing changes until step 2 is saved.';
 
   return (
     <section aria-labelledby="sec-title">
@@ -164,7 +162,6 @@ function SsoBody({ settings, users, meLinked, mode, setMode, go, draft, returned
                 Next: test the connection
               </button>
             </div>
-            <p className="note">Nothing is saved until step 2 passes.</p>
           </>
         );
       }
@@ -172,7 +169,7 @@ function SsoBody({ settings, users, meLinked, mode, setMode, go, draft, returned
         const changes = changedFields(settings, f);
         return (
           <>
-            <p>Checks that <b>{f.issuer.trim()}</b> answers as a sign-in provider and names itself with exactly that address. It cannot check the client ID or secret; step 3 does.</p>
+            <p>Checks that <b>{f.issuer.trim()}</b> answers as a sign-in provider. Step 3 checks the client ID and secret.</p>
             <div className="btnrow" style={{ marginTop: 0 }}>
               <button type="button" className={'btn sm ' + (test?.ok ? 'ghost' : 'blue')} disabled={testing} onClick={() => void runTest(f.issuer)}>{test ? 'Test again' : 'Test connection'}</button>
             </div>
@@ -185,7 +182,7 @@ function SsoBody({ settings, users, meLinked, mode, setMode, go, draft, returned
                     Save and switch on single sign-on
                   </button>
                 </div>
-                <p className="note">The sign-in page then shows the {f.label.trim() || 'Single sign-on'} button. Passwords keep working.</p>
+                <p className="note">Passwords keep working.</p>
               </>
             )}
             <FreshProof fresh={save.fresh} idPrefix="wiz-save" section="sso" step="2" onRetry={() => void save.retry()} onCancel={save.drop} beforeLeave={keepDraft} />
@@ -195,7 +192,7 @@ function SsoBody({ settings, users, meLinked, mode, setMode, go, draft, returned
       if (n === 3) {
         return (
           <>
-            <p>Sign in at the provider as yourself. This connects your account and proves the client ID, secret and callback address all work. You come straight back here.</p>
+            <p>Sign in at the provider as yourself. This connects your account and proves the settings work.</p>
             {returnedError && (
               <div className="failbox" role="status">
                 <p><b>The provider refused the sign-in.</b> Check the client ID, the secret and that the provider has the callback address exactly as shown in step 1.</p>
@@ -215,7 +212,7 @@ function SsoBody({ settings, users, meLinked, mode, setMode, go, draft, returned
         {STEPS.map(([t, s], i) => {
           const n = i + 1;
           const state = n < cur ? 'done' : n === cur ? 'cur' : 'locked';
-          const sub = state === 'done' ? doneLine[i] : state === 'locked' ? `Available after step ${n - 1}` : s;
+          const sub = state === 'done' ? doneLine[i] : s;
           return (
             <li key={n} className={`step ${state}`} aria-current={state === 'cur' ? 'step' : undefined}>
               <header>
@@ -249,13 +246,12 @@ function SsoBody({ settings, users, meLinked, mode, setMode, go, draft, returned
         <ProviderFields prefix="e" settings={settings} f={f} set={set} locked={!passwordOn} />
         {f.issuer.trim() !== (o.issuer.value ?? '') && !o.issuer.fromEnvironment && (
           <p className="note">
-            {people(o.linkedUsers)} {o.linkedUsers === 1 ? 'is' : 'are'} connected through the current provider. A new provider address also removes the saved secret unless you type a new one.
+            A new provider address removes the saved secret unless you type a new one.
           </p>
         )}
         {disconnects && (
           <div className="warnbox" role="alert">
-            <p><b>{people(o.linkedUsers)} will be disconnected.</b> A new provider address is a different provider, so every connection through the current one stops working.
-              Anyone who can only sign in that way is signed out and must be given a password, or connect again, before they can get back in.</p>
+            <p><b>{people(o.linkedUsers)} will be disconnected.</b> Anyone who signs in only that way is signed out until given a password or connected again.</p>
             <label className="check" htmlFor="e-understood">
               <input type="checkbox" id="e-understood" checked={understood} onChange={(e) => { save.drop(); setUnderstood(e.target.checked); }} />
               <span>I understand {people(o.linkedUsers)} will be disconnected</span>
@@ -387,7 +383,7 @@ function IconField({ prefix, settings, label }: { prefix: string; settings: Sign
         {icon && <button type="button" className="btn ghost sm" disabled={busy} onClick={() => void run(() => api.removeSignInIcon(), 'Button icon removed')}>Remove</button>}
       </div>
       {problem && <p className="err" role="alert">{problem}</p>}
-      <small id={`${id}-note`}>Shown before the label on the single sign-on button. PNG, JPEG, WebP or SVG, at most 64 KB. Saved as soon as you choose it.</small>
+      <small id={`${id}-note`}>PNG, JPEG, WebP or SVG, up to 64 KB. Saved when chosen.</small>
     </div>
   );
 }
@@ -409,14 +405,14 @@ function ProviderFields({ prefix, settings, f, set, locked }: {
   return (
     <>
       <CallbackCopy url={o.callbackUrl} id={`${prefix}-cb`} />
-      <p className="note" style={{ marginTop: -6 }}>Give this to your provider first, when you create the application there. It may call it the redirect URI.</p>
+      <p className="note" style={{ marginTop: -6 }}>Give this to your provider as the redirect URI.</p>
       {locked && (
         <p className="warnbox" id={lockNote} style={{ margin: 0 }}>
-          The provider address, client ID and secret cannot change while password sign-in is off. Turn password sign-in back on first, so nobody is locked out by a mistake.
+          To change the provider address, client ID or secret, turn password sign-in back on first.
         </p>
       )}
       <Field id={`${prefix}-issuer`} label="Provider address (issuer)"
-        note={<><small>Your provider shows it as the issuer or OpenID configuration address. Leave off /.well-known/openid-configuration.</small>{env(o.issuer.fromEnvironment)}</>}>
+        note={<><small>Leave off /.well-known/openid-configuration.</small>{env(o.issuer.fromEnvironment)}</>}>
         <input id={`${prefix}-issuer`} type="url" placeholder="https://" value={f.issuer} readOnly={locked || o.issuer.fromEnvironment} aria-describedby={lockNote}
           onChange={(e) => set('issuer', e.target.value)} />
       </Field>
@@ -426,7 +422,7 @@ function ProviderFields({ prefix, settings, f, set, locked }: {
             onChange={(e) => set('clientId', e.target.value)} />
         </Field>
         <Field id={`${prefix}-secret`} label="Client secret"
-          note={<><small>{o.secretSet ? 'A secret is saved.' : 'Not saved yet.'} It is never shown again.</small>{env(o.secretFromEnvironment)}</>}>
+          note={env(o.secretFromEnvironment)}>
           <input id={`${prefix}-secret`} type="password" autoComplete="new-password" placeholder={o.secretSet ? 'Saved. Type a new one to replace it' : 'Paste it from the provider'}
             value={f.clientSecret} readOnly={locked || o.secretFromEnvironment} aria-describedby={lockNote} onChange={(e) => set('clientSecret', e.target.value)} />
         </Field>
@@ -437,7 +433,7 @@ function ProviderFields({ prefix, settings, f, set, locked }: {
           <span>Remove the saved secret</span>
         </label>
       )}
-      <Field id={`${prefix}-label`} label="Button label" note={<><small>The words on the sign-in button, for example the name your household knows the provider by.</small>{env(o.label.fromEnvironment)}</>}>
+      <Field id={`${prefix}-label`} label="Button label" note={env(o.label.fromEnvironment)}>
         <input id={`${prefix}-label`} value={f.label} readOnly={o.label.fromEnvironment} onChange={(e) => set('label', e.target.value)} />
       </Field>
       <details className="more">
@@ -472,7 +468,7 @@ function OffPanel({ where, settings, users, meLinked, onFinish, onTurnedOff, onS
   const checks: [boolean, string][] = [
     [!!settings.oidc.issuer.value && !!settings.oidc.clientId.value, 'Single sign-on is switched on'],
     [meLinked, 'Your own account is connected'],
-    [settings.keysInDataDir, 'The server keeps its keys in its data folder, so the secret survives a restart'],
+    [settings.keysInDataDir, 'The server keeps its keys in its data folder'],
   ];
   const fixedOn = settings.passwordEnabled.fromEnvironment;
 
@@ -489,7 +485,7 @@ function OffPanel({ where, settings, users, meLinked, onFinish, onTurnedOff, onS
 
   return (
     <>
-      <p>Everyone would then sign in only through {label}. This step is optional: leaving passwords on as well is fine.</p>
+      <p>Everyone would then sign in only through {label}.</p>
       <ul className="checks">{checks.map(([ok, t]) => <li key={t} className={ok ? '' : 'no'}><span className="sr-only">{ok ? 'Done: ' : 'Not yet: '}</span>{t}</li>)}</ul>
       {fixedOn ? (
         <p className="note">Password sign-in is set by the server&rsquo;s configuration, so it cannot be turned off here.</p>

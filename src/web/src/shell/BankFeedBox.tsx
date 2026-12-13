@@ -123,10 +123,10 @@ export function BankFeedBox({ budgetId, account, isNew, target, pick, onPick, st
           <small>Transactions the bank posted from this date come in, waiting for approval.</small>
         </div>
         <p className="note">{isNew || !account?.hasTransactions
-          ? 'The starting balance comes from the bank: its current balance less the transactions brought in, dated the day before the start date.'
-          : `This account already has transactions, so no starting balance is added. If it differs from the bank, the next reconcile settles it. ${account.group === 'loan'
-            ? 'Choose a date after the last transaction you have here, or the ones the bank sends will show twice.'
-            : 'Transactions entered by hand that the bank also sends will show twice.'}`}</p>
+          ? 'The starting balance comes from the bank, dated the day before the start date.'
+          : `No starting balance is added; a reconcile settles any difference. ${account.group === 'loan'
+            ? "Choose a date after your last transaction here, or the bank's will show twice."
+            : 'Transactions typed here that the bank also sends will show twice.'}`}</p>
       </>
     );
   } else if (!view && choices && choices.length === 0) {

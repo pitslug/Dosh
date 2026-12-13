@@ -149,7 +149,7 @@ function Underfunded({ data, target }: { data: BudgetMonth; target: WriteTarget 
 
 /**
  * Fund until next pay (owner, 6 December 2026; SPEC 4.9), beside Underfunded, drawn as it is: "Needed before {day}", the
- * total, and "Fund to next pay", shown whenever the server offers it (`fund.untilPay`, today's month with a pay set up);
+ * total, and "Fund until next pay", shown whenever the server offers it (`fund.untilPay`, today's month with a pay set up);
  * with nothing to add it says so, as Underfunded does. Fund behaves as Fund it does: at once when Unallocated covers it
  * all, otherwise the same purse box with this period's figures. Every figure is the server's; the toast and the undo label
  * come from the answer.
@@ -186,7 +186,7 @@ function UntilPay({ data, target }: { data: BudgetMonth; target: WriteTarget | n
   if (funded) {
     return (
       <div className="fact untilpay" ref={fundedFact} tabIndex={-1}>
-        {label}<b style={{ color: 'var(--ok)' }}>Nothing</b><span>funded to next pay</span>
+        {label}<b style={{ color: 'var(--ok)' }}>Nothing</b><span>funded until next pay</span>
       </div>
     );
   }
@@ -229,7 +229,7 @@ function UntilPay({ data, target }: { data: BudgetMonth; target: WriteTarget | n
       <button type="button" className="linkbtn" aria-disabled={busy || !target || undefined}
         aria-haspopup="dialog" aria-expanded={!!openBox} onKeyDown={holdRepeat}
         onClick={(e) => { if (e.detail > 1) return; press(e.currentTarget); }}
-        title={UNTIL_PAY_TOOLTIP}>Fund to next pay</button>
+        title={UNTIL_PAY_TOOLTIP}>Fund until next pay</button>
       {openBox && (
         <FundBox totalCents={totalCents} fromUnallocatedCents={fromUnallocatedCents} sources={fundSources(data)} anchor={openBox.anchor}
           heading={`Fund ${formatMoney(totalCents)} until next pay`}
@@ -246,7 +246,7 @@ function Uncategorised({ budgetId, cents }: { budgetId: string; cents: number })
   return (
     <div className="fact">
       <span>{L.uncategorised}</span><b className={spent ? 'neg' : undefined}>{formatMoney(spent || cents)}</b>
-      <Link to={budgetPath(budgetId, 'accounts') + '?todo=1'}>{spent ? 'Spent with no category. Choose them' : 'Money in with no category. Choose them'}</Link>
+      <Link to={budgetPath(budgetId, 'accounts') + '?todo=1'}>{spent ? 'Spent. Choose categories' : 'Money in. Choose categories'}</Link>
     </div>
   );
 }

@@ -118,7 +118,12 @@ describe('opening the need window', () => {
     expect(select('Repeats').value).toBe('m12');
     expect(screen.getByLabelText('If money is short')).toBeTruthy();
     expect(screen.getByRole('radio', { name: /Top up to this amount/ })).toBeTruthy();
-    expect(screen.getByText(/Active \(an inactive need asks for nothing\)/)).toBeTruthy();
+    expect(screen.getByLabelText('Active')).toBeTruthy();
+    expect(screen.queryByText('Asks for nothing while inactive.')).toBeNull();
+    fireEvent.click(screen.getByLabelText('Active'));
+    expect(screen.getByText('Asks for nothing while inactive.')).toBeTruthy();
+    fireEvent.click(screen.getByLabelText('Active'));
+    expect(screen.queryByText('Asks for nothing while inactive.')).toBeNull();
     for (const gone of [/Paid to/, /weekend/i, /Days after/, /More options/]) expect(screen.queryByLabelText(gone)).toBeNull();
     fireEvent.change(select('Repeats'), { target: { value: 'custom' } });
     expect(screen.getByLabelText('Every how many months')).toBeTruthy();
@@ -128,9 +133,9 @@ describe('opening the need window', () => {
   it('lays out an amount kind with Needed, its amount, If money is short and Money left over only', async () => {
     await open(await category('fuel'));
     expect(select('Needed').value).toBe('weekly');
-    expect(input('Amount a week').value).toBe('70.00');
+    expect(input('Amount').value).toBe('70.00');
     expect(screen.getByLabelText('If money is short')).toBeTruthy();
-    expect(screen.getByRole('group', { name: 'Money left over from last month' })).toBeTruthy();
+    expect(screen.getByRole('group', { name: 'Money left over' })).toBeTruthy();
     expect(screen.queryByLabelText('Next due')).toBeNull();
     expect(screen.queryByLabelText('Repeats')).toBeNull();
     expect(screen.queryByText(/Active/)).toBeNull();
@@ -140,7 +145,7 @@ describe('opening the need window', () => {
   it('offers every kind, and Does not repeat first among the repeats', async () => {
     await open(await category('rego'));
     expect(Array.from(select('Needed').options).map((o) => o.textContent)).toEqual(
-      ['Nothing', 'An amount each week', 'An amount each fortnight', 'An amount each month', 'An amount by a date']);
+      ['Nothing', 'Each week', 'Each fortnight', 'Each month', 'By a date']);
     expect(Array.from(select('Repeats').options).map((o) => [o.value, o.textContent])).toEqual(
       [['once', 'Does not repeat'], ['m1', 'Every month'], ['m3', 'Every 3 months'], ['m6', 'Every 6 months'], ['m12', 'Every year'], ['custom', 'Custom…']]);
   });
@@ -576,7 +581,7 @@ describe('Save sends one PUT', () => {
     await open(await category('water'));
     fireEvent.change(input('Next due'), { target: { value: 'soon' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    expect(await screen.findByText('Enter the date as dd/mm/yyyy, for example 28/11/2026.', { selector: '.err' })).toBeTruthy();
+    expect(await screen.findByText('Enter the date as dd/mm/yyyy.', { selector: '.err' })).toBeTruthy();
     fireEvent.change(input('Next due'), { target: { value: '08/02/2027' } });
     fireEvent.change(select('Repeats'), { target: { value: 'custom' } });
     fireEvent.change(input('Every how many months'), { target: { value: '' } });
@@ -637,7 +642,7 @@ describe('Save sends one PUT', () => {
     const put = vi.spyOn(home(), 'setNeed').mockImplementation(async (id, body) => { await held; return original(id, body); });
     const closed = vi.fn();
     const save = await open(await category('household'), closed);
-    expect(fireEvent.keyDown(input('Amount a month'), { key: 'Enter', repeat: true })).toBe(false);
+    expect(fireEvent.keyDown(input('Amount'), { key: 'Enter', repeat: true })).toBe(false);
     await settle();
     expect(put).not.toHaveBeenCalled();
     act(() => { fireEvent.click(save); fireEvent.click(save); });
@@ -654,7 +659,7 @@ describe('Save sends one PUT', () => {
     const closed = vi.fn();
     fireEvent.click(await open(await category('household'), closed));
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    fireEvent.keyDown(input('Amount a month'), { key: 'Escape' });
+    fireEvent.keyDown(input('Amount'), { key: 'Escape' });
     await settle();
     expect(closed).not.toHaveBeenCalled();
     release();
@@ -665,7 +670,7 @@ describe('Save sends one PUT', () => {
     const put = vi.spyOn(home(), 'setNeed');
     const closed = vi.fn();
     await open(await category('holiday'), closed);
-    expect(fireEvent.keyDown(input('Amount a month'), { key: 'Enter' })).toBe(false);
+    expect(fireEvent.keyDown(input('Amount'), { key: 'Enter' })).toBe(false);
     await waitFor(() => expect(closed).toHaveBeenCalled());
     expect(put).toHaveBeenCalledTimes(1);
   });
@@ -706,7 +711,7 @@ describe('Save sends one PUT', () => {
     expect(input('Amount').value).toBe('170');
     fireEvent.click(screen.getByRole('button', { name: 'Read it again' }));
     await waitFor(() => expect(select('Needed').value).toBe('monthly'));
-    expect(input('Amount a month').value).toBe('50.00');
+    expect(input('Amount').value).toBe('50.00');
   });
 
   it('refuses an edited Save from a window read before another tab changed the need, and says to read it again', async () => {
@@ -716,14 +721,14 @@ describe('Save sends one PUT', () => {
     // Another tab changes the amount after this window read it.
     await home().setNeed('groceries', { kind: 'weekly', amountCents: 25000, mode: 'topUp' });
     const put = vi.spyOn(home(), 'setNeed');
-    fireEvent.change(input('Amount a week'), { target: { value: '210' } });
+    fireEvent.change(input('Amount'), { target: { value: '210' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText(/^Groceries's need was changed after this window read it\. Read the need again before saving\.$/)).toBeTruthy();
     // The read's stamp went with the body; the other tab's amount stands.
     expect(sent(put)).toMatchObject({ revision: read.revision });
     expect((await home().getNeed('groceries')).amountCents).toBe(25000);
     fireEvent.click(screen.getByRole('button', { name: 'Read it again' }));
-    await waitFor(() => expect(input('Amount a week').value).toBe('250.00'));
+    await waitFor(() => expect(input('Amount').value).toBe('250.00'));
   });
 
   it('says a need it could not read, and starts on Nothing so it can be set again', async () => {
@@ -743,7 +748,7 @@ describe('Save sends one PUT', () => {
     await home().setNeed('groceries', { kind: 'weekly', amountCents: 20000, mode: 'topUp', priority: 'important' });
     await open(await category('groceries'));
     await home().updateCategory('groceries', { priority: 'critical' });
-    fireEvent.change(input('Amount a week'), { target: { value: '210' } });
+    fireEvent.change(input('Amount'), { target: { value: '210' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByRole('button', { name: 'Read it again' })).toBeTruthy();
     expect((await home().getNeed('groceries')).priority).toBe('critical');

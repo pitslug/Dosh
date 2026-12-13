@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import type { ProfitLossReport, ReportFigures } from '../api/types';
+import { InfoTip } from '../ui/InfoTip';
 import { useToast } from '../ui/Toast';
 import { C } from './chartData';
 import { ColumnChart } from './charts';
 import { profitLossCsv } from './csv';
 import { Fig, Legend, Nothing } from './parts';
-import { columnLabel, columnTitle, exact, monthWords, partText, REPORT_TEXT, wholeMoney } from './words';
+import { columnLabel, columnTitle, exact, partText, REPORT_TEXT, wholeMoney } from './words';
 
 /** The cells of a row: a figure per month, the total and the average, as the answer has them. */
 function Figs({ f }: { f: ReportFigures }) {
@@ -37,14 +38,13 @@ export function ProfitLoss({ r }: { r: ProfitLossReport }) {
   if (!r.income.rows.length && !r.spending.groups.length && !r.spending.uncategorised) return <Nothing>{REPORT_TEXT.nothing}</Nothing>;
   const n = r.months.length;
   const cols = r.months.map((m, i) => ({ ...columnLabel(m.month, i), title: columnTitle(m, i, n, r.from, r.to) }));
-  const partial = r.months.filter((m) => !m.whole);
   const span = n + 3;
   const toggle = (id: string) => setShut((s) => { const next = new Set(s); if (!next.delete(id)) next.add(id); return next; });
 
   return (
     <>
       <section className="pane card">
-        <div className="cardhead"><h2>Profit and loss</h2><Legend items={[[C.in, 'Income'], [C.out, 'Spending'], [C.net, 'Net', 'line']]} /></div>
+        <div className="cardhead endonly"><Legend items={[[C.in, 'Income'], [C.out, 'Spending'], [C.net, 'Net', 'line']]} /></div>
         <ColumnChart height={280} cols={cols}
           label={`Profit and loss by month. Total income ${wholeMoney(r.income.totalCents)}, total spending ${wholeMoney(r.spending.totalCents)}, net ${wholeMoney(r.net.totalCents)}. The table below has every figure.`}
           bars={[{ slot: 0, color: C.in, vals: r.income.months }, { slot: 1, color: C.out, vals: r.spending.months }]} line={{ color: C.net, vals: r.net.months }}
@@ -55,11 +55,15 @@ export function ProfitLoss({ r }: { r: ProfitLossReport }) {
           ]} />
       </section>
       <section className="pane card">
-        <div className="cardhead"><h2>By month</h2>
+        <div className="cardhead"><h2>By month <InfoTip label="About these figures">
+          <span>Whole dollars; hover for cents.</span>
+          <span>Spending is money out, less refunds.</span>
+          <span>A card counts when spent on, not when paid; a loan repayment counts in full.</span>
+        </InfoTip></h2>
           <div className="acts">
             <button type="button" className="btn ghost sm" onClick={() => {
               download(profitLossCsv(r), `profit-and-loss-${r.from}-to-${r.to}.csv`);
-              toast('Profit and loss downloaded as CSV');
+              toast('CSV downloaded');
             }}>Download CSV</button>
           </div>
         </div>
@@ -106,10 +110,6 @@ export function ProfitLoss({ r }: { r: ProfitLossReport }) {
             </tbody>
           </table>
         </div>
-        <p className="foot">
-          Whole dollars; hover a figure for the cents. Spending is money out, less refunds. A card counts when you spend on it, not when you pay it; a loan repayment counts in full.
-          {partial.length > 0 && ` ${partial.map((m) => monthWords(m.month)).join(' and ')} ${partial.length > 1 ? 'are' : 'is'} part of a month, so the average leaves ${partial.length > 1 ? 'them' : 'it'} out.`}
-        </p>
       </section>
     </>
   );

@@ -254,8 +254,8 @@ const bankFeedSeedOf = (state: BankFeedState): FixtureBankFeedSeed => ({
 }[state]);
 
 // The bank feed's words and codes, as the server's (src/Api/BankFeed/BankFeedEndpoints.cs, PublicAddress.cs).
-const BF_KEYS_EXIST = 'Bank feed keys already exist. Replacing them stops any bank connection made with the old ones until it is made again.';
-const BF_KEYS_NOT_KEPT = 'Bank feed keys cannot be made while the signing keys are not being kept in the data directory: they could not be read back after a restart. Set DATA_DIR to a kept volume first.';
+const BF_KEYS_EXIST = 'Replacing the keys stops every bank connection made with the old ones until each is made again.';
+const BF_KEYS_NOT_KEPT = 'Bank feed keys cannot be made until the server keeps its signing keys. Set DATA_DIR to a kept volume first.';
 const BF_KEYS_UNREADABLE = 'The bank feed keys can no longer be read. Set it up again.';
 const BF_NOT_PUBLIC = 'These addresses are not public. openfeed needs addresses it can reach over HTTPS: open Settings through your public address.';
 const BF_NOT_HTTPS = 'These addresses are not HTTPS. openfeed needs addresses it can reach over HTTPS: open Settings through your public address.';
@@ -483,11 +483,11 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     const clientId = 'clientId' in o ? o.clientId ?? null : cur.oidc.clientId.value;
     if (body.passwordEnabled === false) {
       if (!issuer || !clientId) throw new ApiError(409, 'Password sign-in cannot be turned off until single sign-on is set up.');
-      if (!cur.keysInDataDir) throw new ApiError(409, 'Password sign-in cannot be turned off while the signing keys are not being kept in the data directory.');
+      if (!cur.keysInDataDir) throw new ApiError(409, 'Password sign-in cannot be turned off while the signing keys are not being kept in the data folder.');
       if (!me().hasOidc) throw new ApiError(409, 'Connect your own account to single sign-on before turning password sign-in off.');
     }
     if (o.clientSecret && !cur.keysInDataDir) {
-      throw new ApiError(409, 'A client secret cannot be stored while the signing keys are not being kept in the data directory: it could not be read back after a restart.');
+      throw new ApiError(409, 'A client secret cannot be stored while the signing keys are not being kept in the data folder: it could not be read back after a restart.');
     }
     const sensitive = 'passwordEnabled' in body || 'issuer' in o || 'clientId' in o || 'clientSecret' in o || 'autoCreate' in o;
     if (sensitive) requireFresh(body.currentPassword);
@@ -853,7 +853,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     };
     /** As ReconciledLock.SaveWords, pinned by reconciledSave.test.ts. */
     const reconciledSaveWords = (payeeName: string | null | undefined, fields: string[]) =>
-      `${payeeName ? payeeName : 'This transaction'} is reconciled. Saving changes its ${fields.length <= 1 ? fields.join('') : `${fields.slice(0, -1).join(', ')} and ${fields[fields.length - 1]}`}, so it will be unlocked and go back to cleared, and the account will need reconciling again.`;
+      `${payeeName ? payeeName : 'This transaction'} is reconciled. This changes its ${fields.length <= 1 ? fields.join('') : `${fields.slice(0, -1).join(', ')} and ${fields[fields.length - 1]}`}, so it goes back to cleared and the account will need reconciling again.`;
     /** A date in a list query, as the server's ParseDate reads it: yyyy-MM-dd within DateBounds, otherwise 400 bad_query. */
     const queryDate = (v: string | undefined, name: string): string | null => {
       if (!v) return null;
@@ -2068,10 +2068,10 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       throw new ApiError(409, words, null, BUFFER_NOT_ALLOWED);
     };
     const refuseBillOnBuffer = (categoryId: string) => {
-      if (buffers.has(categoryId)) throw new ApiError(409, `${findCat(categoryId)?.c.name ?? 'It'} is nominated as the monthly buffer, so it takes no need by a date.`, null, BUFFER_TAKES_NO_NEED);
+      if (buffers.has(categoryId)) throw new ApiError(409, `${findCat(categoryId)?.c.name ?? 'It'} is the monthly buffer, so it takes no need by a date.`, null, BUFFER_TAKES_NO_NEED);
     };
     const refuseItemsUnderBuffer = (parent: SeedCategory) => {
-      if (buffers.has(parent.id)) throw new ApiError(409, `${parent.name} is nominated as the monthly buffer, so it cannot hold line items.`, null, BUFFER_TAKES_NO_ITEMS);
+      if (buffers.has(parent.id)) throw new ApiError(409, `${parent.name} is the monthly buffer, so it cannot hold line items.`, null, BUFFER_TAKES_NO_ITEMS);
     };
     /** Puts a line item under a top-level category, which stops being a leaf if it was one. */
     const takeItem = (parent: SeedCategory, item: SeedLeaf) => {
@@ -3314,7 +3314,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         // The monthly buffer (SPEC 4.9): judged before anything changes, in the server's words and codes.
         if ('isMonthlyBuffer' in body && (body.isMonthlyBuffer === null || body.isMonthlyBuffer === undefined)) throw new ApiError(400, 'isMonthlyBuffer cannot be empty.');
         if (body.isHidden === true && !hidden.has(id) && buffers.has(id) && body.isMonthlyBuffer !== false) {
-          throw new ApiError(409, `${f.c.name} is nominated as the monthly buffer. Choose another category as the buffer, or none, before hiding it.`, null, BUFFER_STAYS_SHOWN);
+          throw new ApiError(409, `${f.c.name} is the monthly buffer. Choose another category as the buffer, or none, before hiding it.`, null, BUFFER_STAYS_SHOWN);
         }
         if (body.isMonthlyBuffer === true && !buffers.has(id)) refuseBuffer(id, body.isHidden === true);
         if (body.name !== undefined) {
@@ -3768,7 +3768,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           ({ returnedCents, laterCents, month: { ...budget(month, scale, mode), undoStepId }, undoStepId });
         if (hidden.has(categoryId)) return answer(0, 0, null);
         if (buffers.has(categoryId)) {
-          throw new ApiError(409, `${f.c.name} is nominated as the monthly buffer. Choose another category as the buffer, or none, before hiding it.`, null, BUFFER_STAYS_SHOWN);
+          throw new ApiError(409, `${f.c.name} is the monthly buffer. Choose another category as the buffer, or none, before hiding it.`, null, BUFFER_STAYS_SHOWN);
         }
         const leaf = f.c.leaf;
         if (leaf && leaf.kind !== 'normal') { refusePaymentHide(f.c.name, leaf); hidden.add(categoryId); return answer(0, 0, null); }

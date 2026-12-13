@@ -57,7 +57,7 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
    */
   const [unlockAsk, setUnlockAsk] = useState<{ ids: string[]; title: string; yes: string; words: string; send: () => Promise<unknown>; onKeep?: () => void; edit?: boolean } | null>(null);
   /**
-   * "Move the allocations too?" (owner, 5 December 2026; SPEC 4.4), asked in the bar above the list after any reconciled question
+   * "Move past allocations too?" (owner, 5 December 2026; SPEC 4.4), asked in the bar above the list after any reconciled question
    * when the server's preview of the change moves something: `moves` is that preview, `send` the change with or without the moves,
    * `ids` the rows it names (it closes when one leaves the list), `resolve` answers the caller (`KEPT` on Cancel).
    */
@@ -131,7 +131,7 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
   }
   /**
    * The allocations question (SPEC 4.4): asks the server what the change would move of past months' allocations and, when that
-   * is anything, asks "Move the allocations too?" in the bar above the list; otherwise sends the change as it is. A refused
+   * is anything, asks "Move past allocations too?" in the bar above the list; otherwise sends the change as it is. A refused
    * preview (the change itself would be refused) shows the server's words and sends nothing. Resolves to the write's answer,
    * or `KEPT` when Cancel was the answer or the question closed unanswered.
    */

@@ -276,7 +276,7 @@ public class MonthlyBufferTests
         var s = await ArrangeAsync(app);
         var second = await app.Category("Second");
         await SetFlagDirectly(app, second);
-        Assert.Equal("Buffer is nominated as the monthly buffer, so it takes no Needed amount.",
+        Assert.Equal("Buffer is the monthly buffer, so it takes no Needed amount.",
             await UndoApp.Refused(await app.Api.Put($"/api/categories/{s.Buffer}/need", new { kind = "monthly", amountCents = 100 }), HttpStatusCode.Conflict, "buffer_takes_no_need"));
     }
 
@@ -420,9 +420,9 @@ public class MonthlyBufferTests
     {
         using var app = new FixedDateApp(Today);
         var s = await ArrangeAsync(app);
-        Assert.Equal("Buffer is nominated as the monthly buffer, so it takes no Needed amount.",
+        Assert.Equal("Buffer is the monthly buffer, so it takes no Needed amount.",
             await UndoApp.Refused(await app.Api.Put($"/api/categories/{s.Buffer}/need", new { kind = "monthly", amountCents = 100 }), HttpStatusCode.Conflict, "buffer_takes_no_need"));
-        Assert.Equal("Buffer is nominated as the monthly buffer, so it takes no need by a date.",
+        Assert.Equal("Buffer is the monthly buffer, so it takes no need by a date.",
             await UndoApp.Refused(await app.Api.Post("/api/scheduled-items", new
             {
                 kind = "bill", name = "Netflix", amountCents = 2800, categoryId = s.Buffer, startDate = "2026-12-15",
@@ -432,7 +432,7 @@ public class MonthlyBufferTests
         // Moving an existing need by a date onto it is refused the same way.
         var dated = await app.Category("Dated");
         var bill = await app.MonthlyBill("Netflix", dated, 2800, 15, "2026-12-15");
-        Assert.Equal("Buffer is nominated as the monthly buffer, so it takes no need by a date.",
+        Assert.Equal("Buffer is the monthly buffer, so it takes no need by a date.",
             await UndoApp.Refused(await app.Api.Patch($"/api/scheduled-items/{bill}", new { categoryId = s.Buffer }), HttpStatusCode.Conflict, "buffer_takes_no_need"));
 
         // Removing a need (an empty body) is not a need.
@@ -447,10 +447,10 @@ public class MonthlyBufferTests
         var s = await ArrangeAsync(app);
         var group = (await app.Api.Get("/api/categories")).EnumerateArray()
             .Single(g => g.GetProperty("categories").EnumerateArray().Any(c => c.Id() == s.Buffer)).Id();
-        Assert.Equal("Buffer is nominated as the monthly buffer, so it cannot hold line items.",
+        Assert.Equal("Buffer is the monthly buffer, so it cannot hold line items.",
             await UndoApp.Refused(await app.Api.Post("/api/categories", new { groupId = group, parentId = s.Buffer, name = "Inside" }), HttpStatusCode.Conflict, "buffer_takes_no_items"));
         var spare = await app.Category("Spare");
-        Assert.Equal("Buffer is nominated as the monthly buffer, so it cannot hold line items.",
+        Assert.Equal("Buffer is the monthly buffer, so it cannot hold line items.",
             await UndoApp.Refused(await app.Api.Patch($"/api/categories/{spare}", new { parentId = s.Buffer }), HttpStatusCode.Conflict, "buffer_takes_no_items"));
     }
 
@@ -459,7 +459,7 @@ public class MonthlyBufferTests
     {
         using var app = new FixedDateApp(Today);
         var s = await ArrangeAsync(app);
-        Assert.Equal("Buffer is nominated as the monthly buffer. Choose another category as the buffer, or none, before hiding it.",
+        Assert.Equal("Buffer is the monthly buffer. Choose another category as the buffer, or none, before hiding it.",
             await UndoApp.Refused(await app.Api.Patch($"/api/categories/{s.Buffer}", new { isHidden = true }), HttpStatusCode.Conflict, "buffer_stays_shown"));
 
         // Clearing the flag and hiding in one patch is allowed.

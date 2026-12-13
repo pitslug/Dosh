@@ -107,7 +107,7 @@ describe('the Bank feed box on a new account', () => {
     expect(startBox.value).toBe(`${toIso(today()).slice(0, 8)}01`);
     expect(screen.queryByLabelText('Balance today')).toBeNull();
     expect(screen.queryByLabelText('As at')).toBeNull();
-    expect(box().getByText('The starting balance comes from the bank: its current balance less the transactions brought in, dated the day before the start date.')).toBeTruthy();
+    expect(box().getByText('The starting balance comes from the bank, dated the day before the start date.')).toBeTruthy();
   });
 
   it('saves the new account and its link in the same write', async () => {
@@ -187,7 +187,7 @@ describe('the Bank feed box on a new account', () => {
     await open({ mode: 'add', budgetId: B });
     await waitFor(() => expect(optionTexts()).toContain('Connect a bank…'));
     choose('Connect a bank…');
-    expect((await box().findByRole('alert')).textContent).toBe('The address to connect the bank was not secure, so the page did not go there. Try again.');
+    expect((await box().findByRole('alert')).textContent).toBe('openfeed’s address was not secure, so nothing was opened. Try again.');
     expect(server.left).toEqual([]);
   });
 
@@ -196,7 +196,7 @@ describe('the Bank feed box on a new account', () => {
     expect((await within(await screen.findByRole('group', { name: 'Bank feed' })).findByRole('status')).textContent).toBe('Bank connected. Choose one of its accounts below.');
     cleanup();
     await open({ mode: 'add', budgetId: B }, { connected: false, error: 'declined' });
-    expect((await within(await screen.findByRole('group', { name: 'Bank feed' })).findByRole('alert')).textContent).toBe('The bank was not connected, so nothing was changed. Choose Connect a bank… to try again.');
+    expect((await within(await screen.findByRole('group', { name: 'Bank feed' })).findByRole('alert')).textContent).toBe('Bank not connected. Nothing changed.');
     cleanup();
     await open({ mode: 'add', budgetId: B }, { connected: false, error: 'made_up' });
     await waitFor(() => expect(optionTexts()).toContain('Connect a bank…'));
@@ -242,7 +242,7 @@ describe('the Bank feed box on a linked account', () => {
     await open({ mode: 'edit', id: 'everyday' });
     const b = within(await screen.findByRole('group', { name: 'Bank feed' }));
     fireEvent.click(b.getByRole('button', { name: 'Sync now' }));
-    expect(await b.findByText('The bank feed could not be updated just now. Try again in a few minutes.')).toBeTruthy();
+    expect(await b.findByText('Could not sync just now. Try again in a few minutes.')).toBeTruthy();
     expect(screen.queryByText('Bank feed updated')).toBeNull();
   });
 
@@ -254,7 +254,7 @@ describe('the Bank feed box on a linked account', () => {
     expect((await b.findByRole('status')).textContent).toBe('Sharing was stopped at openfeed.');
     await waitFor(() => expect(qc.isFetching()).toBe(0));
     expect(screen.queryByText('Bank feed updated')).toBeNull();
-    expect(b.queryByText('The bank feed could not be updated just now. Try again in a few minutes.')).toBeNull();
+    expect(b.queryByText('Could not sync just now. Try again in a few minutes.')).toBeNull();
   });
 
   it('a held Enter on Sync now or Reconnect does nothing', async () => {
@@ -340,7 +340,7 @@ describe('the Bank feed box on a linked account', () => {
     ]));
     expect(box().getByText('This account is no longer shared. Choose another bank account, connect the bank again, or choose None to stop the feed.')).toBeTruthy();
     choose('Example Bank · Bills Saver · ••4410');
-    expect(box().getByText('This account already has transactions, so no starting balance is added. If it differs from the bank, the next reconcile settles it. Transactions entered by hand that the bank also sends will show twice.')).toBeTruthy();
+    expect(box().getByText('No starting balance is added; a reconcile settles any difference. Transactions typed here that the bank also sends will show twice.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(closed).toHaveBeenCalled());
     expect(await account('everyday')).toMatchObject({ bankFeed: { state: 'working' }, bankFeedStopped: false });
@@ -374,8 +374,8 @@ describe('the Bank feed box on a linked account', () => {
 
 describe('the Bank feed box on a loan', () => {
   const WAIT_LIST = 'Example Bank · Bills Saver · ••4410';
-  const LOAN_NOTE = 'This account already has transactions, so no starting balance is added. If it differs from the bank, the next reconcile settles it. '
-    + 'Choose a date after the last transaction you have here, or the ones the bank sends will show twice.';
+  const LOAN_NOTE = 'No starting balance is added; a reconcile settles any difference. '
+    + "Choose a date after your last transaction here, or the bank's will show twice.";
   const pickFor = async (id: string) => {
     const closed = await open({ mode: 'edit', id });
     await screen.findByRole('group', { name: 'Bank feed' });
@@ -403,8 +403,8 @@ describe('the Bank feed box on a loan', () => {
 
   it('keeps the words for rows entered by hand on a cash account', async () => {
     await pickFor('bills');
-    expect(box().getByText(/Transactions entered by hand that the bank also sends will show twice\.$/)).toBeTruthy();
-    expect(box().queryByText(/Choose a date after the last transaction/)).toBeNull();
+    expect(box().getByText(/Transactions typed here that the bank also sends will show twice\.$/)).toBeTruthy();
+    expect(box().queryByText(/Choose a date after your last transaction/)).toBeNull();
     expect((box().getByLabelText('Start date') as HTMLInputElement).value).toBe(`${toIso(today()).slice(0, 8)}01`);
   });
 

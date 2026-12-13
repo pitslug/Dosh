@@ -63,7 +63,7 @@ export function FundingPair({ category: c, ready, onFund }: {
           <div className="p"><small>{FUND_BOX.planLabel}</small><b>{formatMoney(f.planCents, true)}</b><small>{L.averaged}</small></div>
         )}
       </div>
-      {funding && weekPaced && <small className="hint">{FUND_BOX.planHint(c.name)}</small>}
+      {funding && weekPaced && <small className="hint">{FUND_BOX.planHint}</small>}
     </>
   );
 }

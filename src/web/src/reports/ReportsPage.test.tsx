@@ -282,7 +282,7 @@ describe('reports page', () => {
     });
     open(`${PAGE}/profit-loss?range=all`);
     expect(await screen.findByText('Nothing in this range.')).toBeTruthy();
-    expect(screen.getByText('All shows the last 10 years.')).toBeTruthy();
+    expect(screen.getByText('All dates shows the last 10 years.')).toBeTruthy();
   });
 
   it('heads Net worth with its figure and the change since the opening date', async () => {
@@ -346,7 +346,72 @@ describe('reports page', () => {
     expect(within(screen.getByTestId('legend')).getByText('Total')).toBeTruthy();
     many = true;
     fireEvent.change(screen.getByLabelText('Dates'), { target: { value: 'all' } });
-    expect(await screen.findByText('Showing the total of 9 accounts. Choose 8 or fewer to see each one.')).toBeTruthy();
+    expect(await screen.findByText('Choose 8 or fewer accounts to see each one.')).toBeTruthy();
     expect((screen.getByRole('checkbox', { name: 'Total' }) as HTMLInputElement).disabled).toBe(true);
+  });
+});
+
+describe('words (UI text review, 13 December 2026)', () => {
+  const tipOf = (name: string) => {
+    const button = screen.getByRole('button', { name });
+    fireEvent.click(button);
+    return document.getElementById(button.getAttribute('aria-controls') ?? '');
+  };
+
+  it('Profit and loss: no subtitle, no heading repeating the tab, the footnote behind an i and the CSV toast short', async () => {
+    URL.createObjectURL = vi.fn(() => 'blob:x');
+    URL.revokeObjectURL = vi.fn();
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    open(`${PAGE}/profit-loss`);
+    await screen.findByText('Net', { selector: 'td' });
+    expect(screen.queryByText(/Read from your transactions/)).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Profit and loss' })).toBeNull();
+    expect(screen.getByRole('button', { name: /^Accounts:/ }).textContent).toBe('Accounts: All▾');
+    expect(document.querySelector('.rep p.foot')).toBeNull();
+    expect(screen.queryByText(/part of a month/)).toBeNull();
+    expect(tipOf('About these figures')?.textContent).toBe('Whole dollars; hover for cents.Spending is money out, less refunds.A card counts when spent on, not when paid; a loan repayment counts in full.');
+    fireEvent.click(screen.getByRole('button', { name: 'Download CSV' }));
+    expect(document.getElementById('toast')?.textContent).toBe('CSV downloaded');
+  });
+
+  it('Net worth: a short sub-heading and assets and debts explained behind an i', async () => {
+    open(`${PAGE}/net-worth`);
+    await screen.findByText(/^Net worth \$/);
+    expect(screen.getByText('Month-end balances')).toBeTruthy();
+    expect(document.querySelector('.rep p.foot')).toBeNull();
+    expect(tipOf('About assets and debts')?.textContent).toBe('Assets: cash and tracking accounts, tracking at their latest valuation; an overdrawn account shows below zero.Debts: cards and loans, as amounts owed.');
+  });
+
+  it('Spending: one way to say each thing, no heading over the table, shares behind an i', async () => {
+    open(`${PAGE}/spending?focus=groceries`);
+    await screen.findByRole('heading', { name: 'Groceries, month by month' });
+    expect(screen.getByText(/^Total \$[\d,]+\. Choose one for its months\.$/)).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'Every category' })).toBeNull();
+    expect(screen.getByText('Average (whole months)')).toBeTruthy();
+    expect(document.querySelector('.rep p.foot')).toBeNull();
+    expect(tipOf('About shares')?.textContent).toBe('Share is of spending above zero.A line item is named with its parent.');
+  });
+
+  it('Spending with no whole months says it the same way as the table', async () => {
+    watchReports(async (t, _f, real) => {
+      const r = (await real()) as ReportAnswers['spending'];
+      return t !== 'spending' || !r.focus ? r : { ...r, focus: { ...r.focus, averageCents: null } };
+    });
+    open(`${PAGE}/spending?focus=groceries`);
+    await screen.findByRole('heading', { name: 'Groceries, month by month' });
+    expect(document.querySelector('.focusavg')?.textContent).toBe('No whole months in this range');
+  });
+
+  it('Balance over time: no heading repeating the tab and a short footnote', async () => {
+    open(`${PAGE}/balances`);
+    await screen.findByTestId('legend');
+    expect(screen.queryByRole('heading', { name: 'Balance over time' })).toBeNull();
+    expect(screen.getByText('End-of-day balances.')).toBeTruthy();
+  });
+
+  it('the accounts picker names a part without repeating Accounts', async () => {
+    open(`${PAGE}/net-worth?accounts=everyday,bills,offset`);
+    await screen.findByText(/^Net worth \$/);
+    expect(screen.getByRole('button', { name: /^Accounts:/ }).textContent).toBe('Accounts: 3 of 9▾');
   });
 });

@@ -108,7 +108,7 @@ describe('a transfer arriving as one leg only', () => {
     fireEvent.click(await screen.findByRole('button', { name: /^Edit Transfer to Bills account \(other side missing\)/ }));
     const payee = await screen.findByRole('combobox', { name: /^Payee, / });
     expect((payee as HTMLInputElement).value).toBe('');
-    expect(screen.getByText('The other side of this transfer is missing, so it counts as an ordinary transaction. Choose a category for it, or choose Transfer: Bills account in Payee to make the transfer whole.')).toBeTruthy();
+    expect(screen.getByText('The other side is missing. Choose a category, or Transfer: Bills account in Payee to rejoin the transfer.')).toBeTruthy();
     const category = screen.getByRole('combobox', { name: /^Category, / });
     await waitFor(() => expect(listOf(category)).toContain('Living: Groceries'));
     type(category, 'Living: Groceries');

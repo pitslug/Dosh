@@ -20,6 +20,7 @@
 <body class="app">
 <div id="app"></div>
 <script src="assets/common.js"></script>
+<script src="assets/infotip.js"></script>
 <script>
 /* The monthly buffer (proposal). For someone paid monthly, weekly and fortnightly Needs keep the round month figure
    (4 or 5 weeks of money) and one category of the owner's choosing, the budget's monthly buffer, takes the difference:
@@ -169,6 +170,8 @@ function headline() {
       <span class="seg mode" role="group" aria-label="mode"><button data-mode="now" aria-pressed="true">Now</button><button data-mode="plan" aria-pressed="false">Plan</button></span>
     </div></section>`;
 }
+/* The "i" that opens a short explanation (assets/infotip.js; src/web/src/ui/InfoTip.tsx). */
+const infoTip = (id, label, parts) => `<button type="button" class="infotip" aria-label="${label}" title="${label}" aria-expanded="false" aria-controls="tip-${id}"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="6.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 7.2v4.3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="8" cy="4.9" r="1" fill="currentColor"/></svg></button><span class="infotip-pop" id="tip-${id}" hidden>${parts.map(p => `<span>${p}</span>`).join('')}</span>`;
 function modebar() {
   return `<p class="modebar"><b>Now: actual figures.</b> ${VIEW.full}. ${VIEW.name} has ${W} Fridays, so weekly and fortnightly categories need ${W} weeks of money.
     ${LONG ? 'Monthly buffer releases the fifth week to Unallocated.' : 'Monthly buffer keeps what a four-week month leaves over for the long months.'}</p>`;
@@ -213,15 +216,14 @@ function bufferPanel(it) {
     /* The read cannot tell released from nothing to spare, so the words are true either way: no tick. */
     const offer = released ? 0 : releaseOffer(), want = releaseWanted(), holds = availOf(it);
     top = `<div class="buffig draw"><small>${VIEW.name} draws</small><b>${fmt(want)}</b><small>5 Fridays: weekly and fortnightly categories need a fifth week</small></div>
-      <div class="fund"><button class="btn blue" ${!offer ? 'aria-disabled="true"' : 'data-act="release"'}>${offer ? 'Release for the long month: ' + fmt(offer) : 'Nothing to release'}</button>
+      <div class="fund"><button class="btn blue" ${!offer ? 'aria-disabled="true"' : 'data-act="release"'}>${offer ? 'Release ' + fmt(offer) : 'Nothing to release'}</button>
       ${releaseLine(offer, holds) ? `<small class="hint">${releaseLine(offer, holds)}</small>` : ''}
-      <small class="hint">Puts it back in ${LABELS.unallocated}, then fund as usual. One step to undo.</small></div>`;
+      <small class="hint">Goes back to ${LABELS.unallocated}.</small></div>`;
   }
   /* Same shape in both months: Plan, this month's Needed and the difference, folded. */
   const table = fold(f >= 0 ? "Where it comes from" : "Where it goes", fmt(Math.abs(f)),
     `<table class="buftab"><thead><tr><th>Category</th><th class="num">Plan</th><th class="num">This month</th><th class="num">Difference</th></tr></thead>
-      <tbody>${lines.map(x => `<tr><td>${esc(x.it.name)}</td><td class="num">${fmt(x.plan)}</td><td class="num">${fmt(x.need)}</td><td class="num">${fmt(x.diff)}</td></tr>`).join('')}</tbody>
-      <tfoot><tr><td colspan="3">${f >= 0 ? 'Puts in' : 'Draws'}</td><td class="num">${fmt(f)}</td></tr></tfoot></table>`);
+      <tbody>${lines.map(x => `<tr><td>${esc(x.it.name)}</td><td class="num">${fmt(x.plan)}</td><td class="num">${fmt(x.need)}</td><td class="num">${fmt(x.diff)}</td></tr>`).join('')}</tbody></table>`);
   const { rows, low, bufNow, years } = outlook();
   const last = new Date(VIEW.y, VIEW.m + 11, 1).toLocaleDateString('en-AU', { month: 'long', year: 'numeric' });
   const verdict = low.bal >= 0 ? `<p class="verdict ok">Never below ${fmt(low.bal)} (${low.name}).</p>` : `<p class="verdict short">Short by ${fmt(-low.bal)} in ${low.name}.</p>`;
@@ -233,8 +235,7 @@ function bufferPanel(it) {
     </tbody></table>${verdict}
     ${years.map(y => `<small class="hint" style="margin-top:6px">${y} has 53 Fridays, so it draws a week more than it puts in.</small>`).join('')}`;
   return `<aside class="pane pad detail" id="category-panel" aria-live="polite">
-    <h2>${esc(it.name)}${BUFMARK}</h2>
-    <p class="sub">This budget’s monthly buffer. It takes the difference between Plan and ${LABELS.needed} for weekly and fortnightly categories, so they keep round figures.</p>
+    <h2>${esc(it.name)}${BUFMARK}${infoTip('buffer', 'About the monthly buffer', [`Holds the difference between Plan and ${LABELS.needed} for weekly and fortnightly categories, so they keep round figures.`])}</h2>
     ${top}${table}${outlookHtml}
     <dl><dt>${LABELS.allocated} in ${VIEW.name}</dt><dd><button class="edit" data-act="alloc">${fmt(allocOf(it))}</button></dd>
       <dt>${LABELS.available} now</dt><dd><button class="edit move" data-act="move">${fmt(hold)}</button></dd></dl>
@@ -267,15 +268,16 @@ function categoryPanel(it) {
       ${pairBox('n', 'Now, this month', need, it, 'Fund this month', short, alloc <= 0)}
       ${pairBox('p', 'Plan, a month', plan, it, 'Fund to Plan', toPlan, alloc <= 0)}
     </div>
-    ${wk ? `<small class="hint">Plan’s extra ${fmt(plan - need)} carries over in ${esc(it.name)} for the long months.</small>` : ''}
+    ${wk ? `<small class="hint">Plan’s extra ${fmt(plan - need)} carries over for five-week months.</small>` : ''}
     <div class="fund">
       ${shortfall ? `<button class="btn blue" data-fund="${it.id}:${shortfall}" title="Meets this month's need and brings Available up to zero">Fund shortfall: ${fmt(shortfall)}</button>` : ''}
-      <details class="fundmore"><summary>More funding options</summary>
+      <details class="fundmore"><summary>More options</summary>
         <ul aria-label="Set this month's allocation from earlier months"><li><button data-act="nb"><span>Allocated last month</span><span>${fmt(it.per ? it.per * 4 : need)}</span></button></li><li><button data-act="nb"><span>Average allocated</span><span>${fmt(it.per ? it.per * 4 : need)}</span></button></li></ul>
-        <small class="hint">Averages cover the 3 months before this.</small></details></div>
+        <small class="hint">Averages: the 3 months before.</small></details></div>
     <p class="why">${why}</p>
-    <dl><dt>${LABELS.allocated} in ${VIEW.name}</dt><dd><button class="edit" data-act="alloc">${fmt(alloc)}</button></dd>
-      <dt>${LABELS.needed} in ${VIEW.name}</dt><dd>${fmt(need)}</dd>
+    <h3 style="font-size:14px">${VIEW.name}</h3>
+    <dl><dt>${LABELS.allocated}</dt><dd><button class="edit" data-act="alloc">${fmt(alloc)}</button></dd>
+      <dt>${LABELS.needed}</dt><dd>${fmt(need)}</dd>
       <dt>${LABELS.available} now</dt><dd class="${avail < 0 ? 'neg' : ''}"><button class="edit move" data-act="move">${fmt(avail)}</button></dd></dl>
     <div class="btnrow"><button class="btn ghost" data-act="nb">Edit schedule</button></div>
   </aside>`;
@@ -297,8 +299,7 @@ function bufferSetting() {
       <div class="field sm"><label for="bs-bufgroup">Group</label><select id="bs-bufgroup">${DATA.map(g => `<option ${g.id === 'later' ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select></div>
       <div class="btnrow" style="margin-top:0"><button class="btn blue sm" data-act="create">Create and use it</button></div></div>`;
   const refusal = S_REFUSED && chosen === 'holiday' ? `<p class="err" id="bs-buffer-err" role="alert" style="margin-top:6px">Holiday has a Needed amount, so it cannot be the monthly buffer.</p>` : '';
-  return `<div class="setting"><div><h2><label for="bs-buffer">Monthly buffer</label></h2>
-      <p class="note">Weekly and fortnightly categories then keep round figures (4 or 5 weeks of money): the buffer is funded in four-week months and releases the fifth week in long months. One per budget.</p></div>
+  return `<div class="setting"><div><h2><label for="bs-buffer">Monthly buffer</label>${infoTip('chooser', 'About the monthly buffer', ['Lets weekly and fortnightly categories keep round figures: funded in four-week months, it releases the fifth week in long ones.'])}</h2></div>
     <div class="field sm"><select id="bs-buffer" data-bufpick="1"${refusal ? ' aria-invalid="true" aria-describedby="bs-buffer-err"' : ''}><option value="" ${chosen === '' ? 'selected' : ''}>None</option>${opts}<option value="new" ${chosen === 'new' ? 'selected' : ''}>Create a new category…</option></select>
       ${refusal}
       <small>Only categories with no Need and no line items can be the buffer.</small>
@@ -309,18 +310,16 @@ function settingsPage() {
   const b = currentBudget();
   return `<div class="pane setpane">
     <section aria-labelledby="bs-title"><div class="sechead"><h1 id="bs-title" tabindex="-1">Budget settings</h1>
-      <p>Settings for ${esc(b.name)}. They apply to everyone who uses it. Its categories, income and payees open from the budget menu. Who can sign in, and creating budgets, are in Settings.</p></div>
+      <p>Settings for ${esc(b.name)}, for everyone who uses it.</p></div>
       <div class="setting"><div><h2><label for="bs-name">Name</label></h2>
-          <p class="note">Shown at the top of the side panel and in the budget menu, for everyone who uses this budget. Up to 60 characters.</p></div>
+          <p class="note">Up to 60 characters.</p></div>
         <div class="field sm"><form class="namerow"><input id="bs-name" aria-label="Name of this budget" value="${esc(b.name)}" autocomplete="off"><button class="btn blue sm" type="button" data-act="nb">Save name</button></form></div></div>
-      <div class="setting"><div><h2><label for="bs-weekday">Weekday used to count weeks</label></h2>
-          <p class="note">A weekly amount needs one week of money for each time this weekday falls in the month, so some months need 4 weeks and some 5. Pick the day most of your weekly spending is counted from, usually payday.</p></div>
+      <div class="setting"><div><h2><label for="bs-weekday">Week counted by</label> ${infoTip('weekday', 'About the weekday', ['A weekly amount needs a week of money each time this day falls in the month, so 4 or 5 weeks.', 'Usually payday.'])}</h2></div>
         <div class="field sm"><select id="bs-weekday">${['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'].map(w => `<option ${w === 'Friday' ? 'selected' : ''}>${w}</option>`).join('')}</select>
           <small>December 2026 has 4 of them.</small></div></div>
       ${bufferSetting()}</section>
     <section aria-labelledby="import-title"><div class="sechead"><h2 id="import-title">Import from YNAB</h2>
-      <p>Bring this budget's accounts, categories, transactions and allocations across from a budget in YNAB. Nothing is changed in YNAB.
-      Run it again during the changeover month to bring across what changed there since.</p></div>
+      <p>Brings accounts, categories, transactions and allocations across from YNAB. Nothing changes in YNAB. Run it again to bring across later changes.</p></div>
       <div class="btnrow" style="margin-top:0"><button type="button" class="btn blue" data-act="nb">Import from YNAB</button></div></section></div>`;
 }
 

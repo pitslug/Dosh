@@ -18,8 +18,8 @@ namespace Budgeting.Api.Tests.BankFeed;
 /// </summary>
 public class BankFeedAdminTests
 {
-    private const string NotKept = "Bank feed keys cannot be made while the signing keys are not being kept in the data directory: they could not be read back after a restart. Set DATA_DIR to a kept volume first.";
-    private const string Exists = "Bank feed keys already exist. Replacing them stops any bank connection made with the old ones until it is made again.";
+    private const string NotKept = "Bank feed keys cannot be made until the server keeps its signing keys. Set DATA_DIR to a kept volume first.";
+    private const string Exists = "Replacing the keys stops every bank connection made with the old ones until each is made again.";
     private const string Unreadable = "The bank feed keys can no longer be read. Set it up again.";
     private const string Changed = "Bank feed settings were changed in the meantime. Reload and try again.";
     private const string NotHttps = "These addresses are not HTTPS. openfeed needs addresses it can reach over HTTPS: open Settings through your public address.";

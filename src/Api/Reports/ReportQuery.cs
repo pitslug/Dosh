@@ -22,7 +22,7 @@ public static class ReportQuery
     public const string RangeWords =
         "range must be this-month, last-month, last-3-months, last-6-months, last-12-months, this-year, last-year, this-fy, last-fy, all or custom.";
     public const string CustomNeedsBoth = "A custom range needs both from and to.";
-    public const string DatesOnlyWithCustom = "Dates are taken only with range=custom.";
+    public const string DatesOnlyWithCustom = "Dates need the Custom range.";
     public const string StartAfterEnd = "The start date must be on or before the end date.";
     public const string TooFarApart = "Choose dates no more than 10 years apart.";
     public const string AccountsWords = "accounts must be a comma-separated list of account ids.";

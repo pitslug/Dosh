@@ -137,10 +137,12 @@ describe('Bank feed connections in budget settings', () => {
     open(`/b/${B}/settings`);
     const s = await section();
     await waitFor(() => expect(s.getAllByRole('heading', { name: 'Example Bank' })).toHaveLength(2));
+    expect(s.getByText('Each is one person’s sharing at openfeed. Link bank accounts from Edit account (the pencil beside an account).')).toBeTruthy();
     for (const c of await server.api.forBudget(B).listBankConnections()) await server.api.forBudget(B).removeBankConnection(c.id);
     cleanup();
     open(`/b/${B}/settings`);
-    expect(await (await section()).findByText('No banks are connected. Connect one from an account’s settings: choose Connect a bank… under Bank feed.')).toBeTruthy();
+    expect(await (await section()).findByText('No banks connected. In Edit account, choose Connect a bank… under Bank feed.')).toBeTruthy();
+    expect((await section()).queryByText(/^Each is one person/)).toBeNull();
   });
 
   it('is not shown to a member', async () => {
@@ -178,12 +180,12 @@ describe('coming back from openfeed', () => {
 
   it('the server’s own fallback address, the accounts page, still says the callback’s words', async () => {
     open(`/b/${B}/accounts?bankFeedError=state_invalid`);
-    expect(await screen.findByText('That connection attempt had expired or was already used. Choose Connect a bank… to start again.')).toBeTruthy();
+    expect(await screen.findByText('That connection attempt expired or was already used. Connect again.')).toBeTruthy();
   });
 
   it('a refusal for a dialog that draws no box (a closed account) says its words as a toast', async () => {
     open(`/b/${B}/accounts/everyday?bankFeedFor=oldsave&bankFeedError=declined`);
-    expect(await screen.findByText('The bank was not connected, so nothing was changed. Choose Connect a bank… to try again.')).toBeTruthy();
+    expect(await screen.findByText('Bank not connected. Nothing changed.')).toBeTruthy();
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
@@ -191,7 +193,7 @@ describe('coming back from openfeed', () => {
     open(`/b/${B}/budget?bankFeedFor=new-credit&bankFeedError=declined`);
     const dialog = await screen.findByRole('dialog', { name: 'Add an account' });
     expect((within(dialog).getByLabelText('Kind of account') as HTMLSelectElement).value).toBe('credit');
-    expect(await within(dialog).findByText('The bank was not connected, so nothing was changed. Choose Connect a bank… to try again.')).toBeTruthy();
+    expect(await within(dialog).findByText('Bank not connected. Nothing changed.')).toBeTruthy();
     await waitFor(() => expect(where()).toBe(`/b/${B}/budget`));
   });
 

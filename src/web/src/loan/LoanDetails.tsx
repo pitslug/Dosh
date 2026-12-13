@@ -49,7 +49,7 @@ export function LoanDetails({ account, onClose }: { account: Account; onClose: (
     const terms = loanTermsBody(base, f, !!loan);
     if (terms === 'invalid') return toast('Enter the rate, the repayment and the next repayment date');
     if (!terms) return onClose();
-    if (newRate && !f.rateFrom) return toast('Say which date the new rate applies from');
+    if (newRate && !f.rateFrom) return toast('Enter the date the new rate applies from');
     setBusy(true);
     try {
       const saved = await api.forBudget(budgetId).updateAccount(id, { loan: terms, ...(newRate ? { rateFrom: f.rateFrom } : {}) });
@@ -167,7 +167,7 @@ export function LoanDetails({ account, onClose }: { account: Account; onClose: (
                       ))}
                     </tbody>
                   </table>
-                  <p className="note">{account.bankFeed && `${bankLabel(account.bankFeed)}, `}read just now. Nothing changes until you save.</p>
+                  <p className="note">{account.bankFeed && `${bankLabel(account.bankFeed)}. `}Nothing changes until you save.</p>
                 </>
               )}
             </fieldset>

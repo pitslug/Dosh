@@ -81,7 +81,7 @@ export function FreshProof({ fresh, idPrefix, section, step, onRetry, beforeLeav
     return (
       <div className="proof" role="group" aria-labelledby={`${idPrefix}-proof-msg`}>
         <p id={`${idPrefix}-proof-msg`} role="alert"><b>Confirm it is you.</b> {fresh.message}</p>
-        <p className="note">Your account signs in through single sign-on, so the provider is asked to confirm it is you. You come back here afterwards and can try again.</p>
+        <p className="note">You come back here afterwards.</p>
         <div className="btnrow" style={{ marginTop: 0 }}>
           <button type="button" className="btn blue sm" onClick={() => {
             beforeLeave?.();

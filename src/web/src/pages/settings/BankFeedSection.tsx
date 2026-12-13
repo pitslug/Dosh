@@ -6,6 +6,7 @@ import { BankFeedPreview } from '../../dev/preview';
 import { keys } from '../../queries';
 import { FreshProof } from '../../shell/FreshSignIn';
 import { useToast } from '../../ui/Toast';
+import { InfoTip } from '../../ui/InfoTip';
 import { SectionHead, type SectionProps } from './SectionHead';
 import { useCopy, useGuarded } from './useGuarded';
 
@@ -17,10 +18,10 @@ import { useCopy, useGuarded } from './useGuarded';
  */
 export function BankFeedSection({ titleRef, notice }: SectionProps) {
   const { data, error } = useQuery({ queryKey: keys.bankFeed, queryFn: () => api.getBankFeed() });
-  const intro = 'Connect bank accounts through openfeed. You register this instance as an app in openfeed’s developer portal, which asks for the two addresses below. Accounts are linked later, from a budget.';
   return (
     <section aria-labelledby="sec-title">
-      <SectionHead title="Bank feed" intro={intro} titleRef={titleRef} notice={notice} />
+      <SectionHead title="Bank feed" intro="" titleRef={titleRef} notice={notice} tip={
+        <InfoTip label="About setting up the bank feed"><span>Register this instance as an app in openfeed’s developer portal; it asks for the two addresses below.</span></InfoTip>} />
       <BankFeedPreview />
       {error && <p className="err" role="alert">{error.message}</p>}
       {!data && !error && <p aria-busy="true">Loading</p>}
@@ -55,13 +56,15 @@ function BankFeedBody({ feed }: { feed: BankFeed }) {
     <>
       <div className="card"><Operator feed={feed} onSaved={(a) => { landed(a); focus('bf-priv'); }} onRefused={stale} /></div>
       <div className="card">
-        <h2 id="bf-priv" tabIndex={-1}>Privacy notice</h2>
+        <h2 id="bf-priv" tabIndex={-1}>
+          Privacy notice{!feed.privacyLive && <> <InfoTip label="About the privacy notice"><span>Published once you fill in who runs this instance.</span></InfoTip></>}
+        </h2>
         {feed.privacyLive ? (
           <>
             <CopyField id="bf-purl" url={feed.privacyUrl} label="Privacy notice address" />
             <p className="note"><a href={feed.privacyUrl} target="_blank" rel="noopener noreferrer">Open the notice</a></p>
           </>
-        ) : <p className="note">Fill in who runs this instance to publish it. Until then the address answers “not found”.</p>}
+        ) : <p className="note">Not published yet.</p>}
       </div>
       <div className="card"><Keys feed={feed} onMade={landed} onRefused={stale} /></div>
       <div className="card"><AppIds feed={feed} onSaved={(a) => { landed(a); focus('bf-app'); }} onRefused={stale} /></div>
@@ -102,8 +105,7 @@ function Operator({ feed, onSaved, onRefused }: { feed: BankFeed; onSaved: (answ
   return (
     // noValidate: the browser's own email check would judge the contact before the server does.
     <form noValidate aria-labelledby="bf-op" onSubmit={(e) => void save(e)}>
-      <h2 id="bf-op">Who runs this instance</h2>
-      <p className="note">Shown on the privacy notice, so people whose bank data comes here know who to ask.</p>
+      <h2 id="bf-op">Who runs this instance <InfoTip label="About who runs this instance"><span>Shown on the privacy notice.</span></InfoTip></h2>
       {problem && <p className="err" role="alert">{problem}</p>}
       <div className="field sm">
         <label htmlFor="bf-name">Name</label>
@@ -152,8 +154,9 @@ function AppIds({ feed, onSaved, onRefused }: { feed: BankFeed; onSaved: (answer
 
   return (
     <form aria-labelledby="bf-app" onSubmit={(e) => void save(e)}>
-      <h2 id="bf-app" tabIndex={-1}>App IDs from openfeed</h2>
-      <p className="note">Once this instance is registered as an app, openfeed’s developer portal shows its client ID and its App ID. Copy both here.</p>
+      <h2 id="bf-app" tabIndex={-1}>
+        App IDs from openfeed <InfoTip label="About the App IDs"><span>Once this instance is registered, copy both from openfeed’s developer portal.</span></InfoTip>
+      </h2>
       {problem && <div className="error" role="alert">{problem}</div>}
       <div className="field sm">
         <label htmlFor="bf-client">Client ID</label>
@@ -163,7 +166,6 @@ function AppIds({ feed, onSaved, onRefused }: { feed: BankFeed; onSaved: (answer
       <div className="field sm">
         <label htmlFor="bf-appid">App ID</label>
         <input id="bf-appid" autoComplete="off" spellCheck={false} value={appId} onChange={(e) => setAppId(e.target.value)} />
-        <small>The plain ID openfeed shows beside the client ID.</small>
       </div>
       <div className="btnrow"><button type="submit" className="btn blue sm" disabled={busy || !changed}>Save</button></div>
       {feed.connectReady
@@ -214,9 +216,10 @@ function Keys({ feed, onMade, onRefused }: { feed: BankFeed; onMade: (answer: Ba
   if (feed.keys === 'ready') {
     return (
       <>
-        <h2 id="bf-keys" tabIndex={-1}>Public key</h2>
+        <h2 id="bf-keys" tabIndex={-1}>
+          Public key <InfoTip label="About the public key"><span>The other key, which proves each request is this instance’s own, is never published.</span></InfoTip>
+        </h2>
         <CopyField id="bf-jurl" url={feed.jwksUrl} label="Public key address" />
-        <p className="note">The other key, which proves each request is this instance’s own, is never published.</p>
         {!feed.keysInDataDir ? notKept : replacing ? (
           <div className="proof" role="group" aria-labelledby="bf-rq">
             <p id="bf-rq" tabIndex={-1}><b>Replace the keys?</b> {feed.keysExistQuestion}</p>
@@ -234,11 +237,12 @@ function Keys({ feed, onMade, onRefused }: { feed: BankFeed; onMade: (answer: Ba
   }
   return (
     <>
-      <h2 id="bf-keys" tabIndex={-1}>Public key</h2>
+      <h2 id="bf-keys" tabIndex={-1}>
+        Public key <InfoTip label="About the public key"><span>Makes this instance’s keys and publishes the public one for openfeed.</span></InfoTip>
+      </h2>
       {!feed.keysInDataDir ? notKept : (
         <>
           {feed.keys === 'unreadable' && <p className="err" role="alert">{feed.keysUnreadableText}</p>}
-          <p className="note">Makes this instance’s signing keys and publishes the public one, so openfeed can check requests come from here.</p>
           <div className="btnrow"><button type="button" className="btn blue sm" disabled={g.fresh.busy} onClick={() => void make(false)}>Set up bank feed</button></div>
           {proof}
         </>

@@ -142,7 +142,7 @@ export function rangeDates(range: DateRange, today: Date, custom: { from: IsoMon
 export const FIRST_DATE: IsoDate = '1900-01-01';
 export const LAST_DATE: IsoDate = '2999-12-31';
 /** What the register says when the Date box holds something it cannot read. */
-export const DATE_ENTRY_HELP = 'Enter the date as dd/mm/yyyy, for example 28/11/2026.';
+export const DATE_ENTRY_HELP = 'Enter the date as dd/mm/yyyy.';
 
 /** The day if it is a real one (no 31 November, 29 February only in a leap year) within the server's bounds, else null. */
 function realDay(y: number, m: number, d: number): IsoDate | null {

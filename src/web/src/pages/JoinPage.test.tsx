@@ -91,6 +91,8 @@ describe('invite landing page', () => {
     expect((screen.getByLabelText('Choose a username') as HTMLInputElement).value).toBe('sam');
     expect(screen.getByRole('button', { name: 'Continue with Household sign-in' })).toBeTruthy();
     expect(screen.getByLabelText('Choose a password')).toBeTruthy();
+    expect(screen.getByText('Check your name, choose a username, then choose how to sign in.')).toBeTruthy();
+    expect(screen.getByText('This link works once.')).toBeTruthy();
   });
 
   it('shows only single sign-on when passwords are off, keeping the username field', async () => {
@@ -132,7 +134,7 @@ describe('invite landing page', () => {
   it('tells a signed-in visitor to sign out first', async () => {
     state.me = { id: 'u1', username: 'alex', displayName: 'Alex', isAdmin: true, hasPassword: true, hasOidc: false, lastSignedInAt: null };
     open('/join#tok');
-    expect(await screen.findByText(/Sign out first/)).toBeTruthy();
+    expect(await screen.findByText('Signed in as Alex. Sign out to use this invite.')).toBeTruthy();
     expect(screen.queryByLabelText('Choose a password')).toBeNull();
   });
 

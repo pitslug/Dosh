@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useWindowClosing } from './BudgetWindows';
 
 /** Said by a box while a press waits behind its save on its way (a save that never answers would otherwise say nothing). */
-export const WAITING_TEXT = 'Waiting for the new name to be saved first.';
+export const WAITING_TEXT = 'Saving the name first…';
 
 /**
  * What a box would send now. `pending` returns null when there is nothing to send: the box is closed, or still holds what

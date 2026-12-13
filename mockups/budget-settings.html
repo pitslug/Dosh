@@ -11,6 +11,7 @@
 <body class="app">
 <div id="app"></div>
 <script src="assets/common.js"></script>
+<script src="assets/infotip.js"></script>
 <script src="assets/windows.js"></script>
 <script>
 /* Budget settings: the settings of the budget that is open, inside its frame (the side panel and its budget menu).
@@ -29,12 +30,11 @@ function nameSetting(b) {
     : `<form class="namerow" data-bsform="rename"><input id="bs-name" aria-label="Name of this budget" value="${esc(B.renaming ?? b.name)}" data-bsname="1" autocomplete="off">
         <button class="btn blue sm" type="submit">Save name</button></form>`;
   return `<div class="setting"><div><h2><label for="bs-name">Name</label></h2>
-      <p class="note">${isAdmin() ? 'Shown at the top of the side panel and in the budget menu, for everyone who uses this budget. Up to 60 characters.' : 'Shown at the top of the side panel and in the budget menu. An administrator can rename it.'}</p></div>
+      <p class="note">${isAdmin() ? 'Up to 60 characters.' : 'An administrator can rename it.'}</p></div>
     <div class="field sm">${control}</div></div>`;
 }
 function weekdaySetting(b) {
-  return `<div class="setting"><div><h2><label for="bs-weekday">Weekday used to count weeks</label></h2>
-      <p class="note">A weekly amount needs one week of money for each time this weekday falls in the month, so some months need 4 weeks and some 5. Pick the day most of your weekly spending is counted from, usually payday.</p></div>
+  return `<div class="setting"><div><h2><label for="bs-weekday">Week counted by</label> ${infoTipHtml('tip-weekday', 'About the weekday', ['A weekly amount needs a week of money each time this day falls in the month, so 4 or 5 weeks.', 'Usually payday.'])}</h2></div>
     <div class="field sm"><select id="bs-weekday" data-bswd="1">${WEEKDAYS.map(w => `<option ${w === b.weekday ? 'selected' : ''}>${w}</option>`).join('')}</select>
       <small>December 2026 has ${timesInDecember(b.weekday)} of them.</small></div></div>`;
 }
@@ -118,8 +118,7 @@ const clearToken = () => { const t = $('#imp-token'); if (t) t.value = ''; };
 function importSection() {
   if (!isAdmin()) return '';
   return `<section aria-labelledby="import-title"><div class="sechead"><h2 id="import-title">Import from YNAB</h2>
-      <p>Bring this budget's accounts, categories, transactions and allocations across from a budget in YNAB. Nothing is changed in YNAB.
-      Run it again during the changeover month to bring across what changed there since.</p></div>
+      <p>Brings accounts, categories, transactions and allocations across from YNAB. Nothing changes in YNAB. Run it again to bring across later changes.</p></div>
     <div class="btnrow" style="margin-top:0"><button type="button" class="btn blue" data-bs="imp-open">Import from YNAB</button></div></section>`;
 }
 function stepsHtml() {
@@ -139,9 +138,9 @@ function reportHtml(r) {
   return `<div class="ipart"><h3>${r.applied ? 'What was done' : 'What the import will do'}</h3>${countsHtml(r.counts)}</div>
     <div class="ipart"><h3>Balances</h3>${balances.length === 0
       ? `<p class="okbox">Every account's balance here ${r.applied ? 'matches' : 'will match'} YNAB.</p>`
-      : `<p class="note">These accounts ${r.applied ? 'differ' : 'will differ'} from YNAB, for the reasons given.</p><ul class="ilines">${balances.map(b =>
+      : `<p class="note">${r.applied ? 'Differ' : 'Will differ'} from YNAB:</p><ul class="ilines">${balances.map(b =>
           `<li><span>${esc(b.account)}</span><span>${signed(b.hereCents)} here, ${signed(b.sourceCents)} in YNAB</span><small>${b.causes.map(esc).join('; ')}</small></li>`).join('')}</ul>`}</div>
-    <div class="ipart"><h3>Available this month</h3><p class="note">For information only: the two apps treat cards and overspending differently, so some categories differ.</p>
+    <div class="ipart"><h3>Available this month</h3><p class="note">The two apps treat cards and overspending differently, so some differ.</p>
       ${r.available.length === 0 ? `<p class="note">Every category's Available matches YNAB.</p>`
         : `<ul class="ilines">${r.available.map(a => `<li><span>${esc(a.category)}</span><span>${signed(a.hereCents)} here, ${signed(a.sourceCents)} in YNAB</span></li>`).join('')}</ul>`}</div>
     ${r.items.length ? `<div class="ipart"><h3>Things to know</h3>${groups.filter(g => g.items.length).map(g =>
@@ -169,23 +168,23 @@ function choicesHtml(r) {
       ${groups.map(g => `<optgroup label="${esc(g)}">${r.paymentCandidates.filter(k => k.groupName === g).map(k =>
         `<option value="${k.categoryId}" ${k.categoryId === c.categoryId ? 'selected' : ''} ${k.categoryId !== c.categoryId && taken.includes(k.categoryId) ? 'disabled' : ''}>${esc(k.name)}${k.hidden ? ' (hidden in YNAB)' : ''}</option>`).join('')}</optgroup>`).join('')}
       </select></div>`).join('')}
-    <p class="note">If you budgeted for this loan or card in an ordinary category in YNAB, choose it. Its transactions and allocations come across in the account's own payment category, so there is one place to fund it.${card ? ' Card spending in it comes across without a category, waiting for you to choose one.' : ''}</p></fieldset>`;
+    <p class="note">If you set money aside for this loan or card in an ordinary YNAB category, choose it: its transactions and allocations come across in the account's payment category.${card ? ' Card spending in it comes across without a category.' : ''}</p></fieldset>`;
 }
 function tokenField() {
   return `<div class="field sm"><label for="imp-token">YNAB personal access token</label>
     <input id="imp-token" type="password" autocomplete="off" spellcheck="false">
-    <small>Make one in YNAB's settings and paste it here. It is used for this import only and is never kept.</small></div>`;
+    <small>From YNAB's settings. Used for this import only, never kept.</small></div>`;
 }
 function importDialog() {
   if (!I.open) return '';
   const plan = PLANS.find(p => p.id === I.planId);
   let body = '';
   if (I.step === 1 && MOCK_SOURCE) {
-    body = `<p class="note">${esc(currentBudget().name)} was brought in from a budget in YNAB before. Paste a token for that YNAB account to see what changed there since.</p>${tokenField()}
+    body = `<p class="note">Imported from YNAB before. Paste a token for that YNAB account to see what changed since.</p>${tokenField()}
       ${I.problem ? `<p class="err" role="alert">${esc(I.problem)}</p>` : ''}
       <div class="btnrow"><button type="button" class="btn blue" data-bs="imp-source">Preview</button><button type="button" class="btn ghost" data-bs="imp-close">Cancel</button></div>`;
   } else if (I.step === 1) {
-    body = `<p class="note">Bring ${esc(currentBudget().name)} across from a budget in YNAB. This reads from YNAB and changes nothing there.</p>${tokenField()}
+    body = `${tokenField()}
       ${I.plans ? `<fieldset class="plans"><legend>Which budget in YNAB to bring in</legend>${I.plans.map(p => `<label><input type="radio" name="imp-plan" value="${p.id}" ${p.id === I.planId ? 'checked' : ''} data-impplan="1">
           <span><b>${esc(p.name)}</b><small>${monthWords(p.firstMonth)} to ${monthWords(p.lastMonth)}</small></span></label>`).join('')}</fieldset>` : ''}
       ${I.problem ? `<p class="err" role="alert">${esc(I.problem)}</p>` : ''}
@@ -198,8 +197,8 @@ function importDialog() {
   } else if (I.step === 2) {
     const r = I.report;
     body = `<p class="note">From <b>${esc(plan.name)}</b> in YNAB. Nothing has been imported yet.</p>
-      ${r.firstImport ? '' : `<p class="warnbox">This budget was brought in from ${esc(plan.name)} before. This run brings across what changed in YNAB since, and leaves alone anything changed or reconciled here.</p>
-        <label class="check"><input type="checkbox" data-impreplace="1" ${I.replace ? 'checked' : ''}><span>Also replace allocations with YNAB's<small class="note" style="display:block">Every month's allocations are replaced with YNAB's. Leave it off to keep the allocations made here.</small></span></label>`}
+      ${r.firstImport ? '' : `<p class="warnbox">This run brings across what changed in YNAB since the last import, and leaves alone anything changed or reconciled here.</p>
+        <label class="check"><input type="checkbox" data-impreplace="1" ${I.replace ? 'checked' : ''}><span>Also replace allocations with YNAB's<small class="note" style="display:block">Every month's. Leave off to keep the allocations made here.</small></span></label>`}
       ${I.notice ? `<p class="failbox" role="alert">${esc(I.notice)}</p>` : ''}
       ${I.lost ? `<p class="warnbox" role="alert">No answer came back, so the import may or may not have been applied. Preview again to see where things stand.</p>` : ''}
       ${choicesHtml(r)}${reportHtml(r)}${tokenField()}
@@ -312,8 +311,8 @@ function connectionsSection() {
       ${ask || `<div class="btnrow" style="margin-top:8px"><button type="button" class="btn ghost sm" id="fc-rm-${c.id}" data-fc="ask" data-id="${c.id}">Remove connection</button></div>`}</div>`;
   };
   return `<section aria-labelledby="fc-title"><div class="sechead"><h2 id="fc-title" tabindex="-1">Bank feed connections</h2>
-      <p>Each connection is one person's sharing at openfeed with this budget. Choose which bank account feeds an account in that account's settings, from the pencil beside it.</p></div>
-    ${list.length ? `<div class="blist">${list.map(card).join('')}</div>` : `<p class="note">No banks are connected. Connect one from an account's settings: choose Connect a bank… under Bank feed.</p>`}</section>`;
+      ${list.length ? `<p>Each is one person's sharing at openfeed. Link bank accounts from Edit account (the pencil beside an account).</p>` : `<p>No banks connected. In Edit account, choose Connect a bank… under Bank feed.</p>`}</div>
+    ${list.length ? `<div class="blist">${list.map(card).join('')}</div>` : ''}</section>`;
 }
 document.addEventListener('click', e => {
   const t = e.target.closest('[data-fc]'); if (!t) return;
@@ -339,7 +338,7 @@ function render() {
   const b = currentBudget();
   const page = `<div class="pane setpane">
     <section aria-labelledby="bs-title"><div class="sechead"><h1 id="bs-title" tabindex="-1">Budget settings</h1>
-      <p>Settings for ${esc(b.name)}. They apply to everyone who uses it. Its categories, income and payees open from the budget menu. Who can sign in, and creating budgets, are in Settings.</p></div>
+      <p>Settings for ${esc(b.name)}, for everyone who uses it.</p></div>
       ${nameSetting(b)}${weekdaySetting(b)}${mockSwitch()}</section>
     ${connectionsSection()}${importSection()}</div>`;
   /* The token field is redrawn with the dialog, so its value is carried across one redraw here and nowhere else. */

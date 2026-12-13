@@ -149,7 +149,7 @@ function JoinCard() {
     body = (
       <>
         <h1>You are already signed in</h1>
-        <p>You are signed in here as {me.data?.displayName}. Sign out first, then you can use this invite.</p>
+        <p>Signed in as {me.data?.displayName}. Sign out to use this invite.</p>
         {problem && <div className="error" role="alert">{problem}</div>}
         <button type="button" className="btn blue" onClick={() => void signOut()}>Sign out</button>
         <button type="button" className="btn ghost" onClick={() => navigate('/budget')}>Go to the budget instead</button>
@@ -161,7 +161,7 @@ function JoinCard() {
     body = (
       <>
         <h1>You are invited</h1>
-        <p>You have been invited to this household’s budgets. Check your name, choose a username, then choose how you will sign in.</p>
+        <p>Check your name, choose a username, then choose how to sign in.</p>
         {problem && <div className="error" role="alert">{problem}</div>}
         <div className="field sm"><label htmlFor="lj-name">Your name</label>
           <input id="lj-name" autoComplete="name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></div>
@@ -180,7 +180,7 @@ function JoinCard() {
           </>
         )}
         {!pw && !sso && <p role="alert">Sign-in is not set up on this server. Ask whoever runs it to turn on password or single sign-on.</p>}
-        <p className="note" style={{ fontSize: 13 }}>This link works once. If it stops working, ask for a new one.</p>
+        <p className="note" style={{ fontSize: 13 }}>This link works once.</p>
       </>
     );
   }

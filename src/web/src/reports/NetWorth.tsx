@@ -1,5 +1,6 @@
 import type { NetWorthAccount, NetWorthPoint, NetWorthReport } from '../api/types';
 import { longDate, shortDate } from '../dates';
+import { InfoTip } from '../ui/InfoTip';
 import { C } from './chartData';
 import { ColumnChart } from './charts';
 import { Fig, Legend, Nothing } from './parts';
@@ -38,7 +39,10 @@ export function NetWorth({ r }: { r: NetWorthReport }) {
         <div className="headline"><b>Net worth {wholeMoney(last.netCents)}</b>, <span>{changeText(r.changeCents, r.opening.date)}</span></div>
       </section>
       <section className="pane card">
-        <div className="cardhead"><h2>Assets and debts</h2><Legend items={[[C.in, 'Assets'], [C.out, 'Debts'], [C.net, 'Net worth', 'line']]} /></div>
+        <div className="cardhead"><h2>Assets and debts <InfoTip label="About assets and debts">
+          <span>Assets: cash and tracking accounts, tracking at their latest valuation; an overdrawn account shows below zero.</span>
+          <span>Debts: cards and loans, as amounts owed.</span>
+        </InfoTip></h2><Legend items={[[C.in, 'Assets'], [C.out, 'Debts'], [C.net, 'Net worth', 'line']]} /></div>
         <ColumnChart height={300} cols={cols}
           label={`Net worth at each month's end, from ${wholeMoney(r.opening.netCents)} at the start to ${wholeMoney(last.netCents)}. Assets above the axis, debts below. The table below has every figure.`}
           bars={[{ slot: 0, color: C.in, vals: points.map((p) => p.assetsCents) }, { slot: 0, color: C.out, vals: points.map((p) => -p.debtsCents) }]}
@@ -50,7 +54,7 @@ export function NetWorth({ r }: { r: NetWorthReport }) {
           ]} />
       </section>
       <section className="pane card">
-        <div className="cardhead"><h2>By account</h2><small>Each month's balance at its end</small></div>
+        <div className="cardhead"><h2>By account</h2><small>Month-end balances</small></div>
         <div className="rtbl">
           <table>
             <thead>
@@ -67,9 +71,6 @@ export function NetWorth({ r }: { r: NetWorthReport }) {
             </tbody>
           </table>
         </div>
-        <p className="foot">
-          Assets are cash and tracking accounts (an overdrawn account shows below zero); debts are cards and loans, as amounts owed. A tracking account counts at its latest valuation. Start is the balance at the end of {longDate(r.opening.date)}.
-        </p>
       </section>
     </>
   );

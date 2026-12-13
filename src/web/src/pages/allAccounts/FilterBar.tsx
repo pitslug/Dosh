@@ -13,7 +13,7 @@ import { EntryCombo } from '../account/EntryCombo';
 
 export const NO_CATEGORY_TEXT = 'No category';
 export const NEEDS_ATTENTION_TEXT = 'Needs attention';
-export const HIDE_TRANSFERS_TEXT = 'Hide transfers between accounts';
+export const HIDE_TRANSFERS_TEXT = 'Hide transfers';
 /**
  * A filter whose id the lists do not hold (the server answers `filter_not_found`): it is still applied, so its box says
  * so, tinted with its clear button, rather than looking empty.
@@ -131,7 +131,7 @@ export function FilterBar({ filters, onChange, groups, payees, accounts, onRefus
       </span>
       <Seg<QuickRange | ''> label="Dates" options={QUICK_RANGES} value={range ?? ''} onChange={(r) => { if (r) onChange(quickRange(r, now)); }} />
       <button type="button" className="btn ghost fclear" disabled={!filtersOn(filters)}
-        onClick={() => onChange({ category: '', payeeId: '', accountId: '', from: '', to: '', search: '', attention: false, hideTransfers: false })}>Clear filters</button>
+        onClick={() => onChange({ category: '', payeeId: '', accountId: '', from: '', to: '', search: '', attention: false, hideTransfers: false })}>Clear</button>
       <label className="fchk"><input type="checkbox" checked={filters.hideTransfers} onChange={(e) => onChange({ hideTransfers: e.target.checked })} />{HIDE_TRANSFERS_TEXT}</label>
     </div>
   );

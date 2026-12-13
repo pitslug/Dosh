@@ -81,7 +81,7 @@ function modeText(mode: NeedMode | null, figureCents: Cents, monthNeededCents: C
  * `monthNeededCents` is the category's Needed for the whole month.
  */
 export function whyText(c: BudgetCategory, ctx: TextContext, monthNeededCents: Cents): string {
-  if (c.items.length) return `Adds up its ${c.items.length} line items. Money is allocated to the line items, not here.`;
+  if (c.items.length) return 'Total of its line items. Allocate to them, not here.';
 
   if (c.kind === 'loanPayment' || c.kind === 'cardPayment') {
     const owner = ctx.accounts.find((a) => a.paymentCategoryId === c.id);
@@ -96,7 +96,8 @@ export function whyText(c: BudgetCategory, ctx: TextContext, monthNeededCents: C
   }
 
   const need = c.need;
-  if (!need) return 'No need is set for this category, so it asks for nothing.';
+  // No need: the line above the panel already says so ("No need set"), so there is no paragraph.
+  if (!need) return '';
   if (need.kind === 'buffer') return BUFFER_TEXT.about;
   // The month figure is the server's (`monthFigureCents`, SPEC 4.6), with its rounding; the weeks are the read's own count.
   // Without one, the sentence says no figure and nothing about money left over, never $0.

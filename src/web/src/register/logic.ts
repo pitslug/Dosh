@@ -46,11 +46,11 @@ export const mergePair = (list: TransactionBase[]) => ({
 
 export function splitOff(list: TransactionBase[]): string {
   const t = list[0];
-  if (list.length !== 1 || !t) return 'Split one transaction at a time';
+  if (list.length !== 1 || !t) return 'One at a time';
   if (t.state === 'reconciled') return 'Reconciled. Unlock it first.';
   if (isWholeTransfer(t)) return 'A transfer cannot be split.';
   if (t.isStartingBalance) return 'A starting balance cannot be split.';
-  if (t.splits.length) return 'Already split. Use Edit to change its lines.';
+  if (t.splits.length) return 'Already split. Edit it to change its lines.';
   return '';
 }
 

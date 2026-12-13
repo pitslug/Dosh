@@ -33,4 +33,12 @@ export const CloseIcon = () => (
     <path d="M3 3l6 6M9 3l-6 6" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
   </svg>
 );
+/** A small "i" in a ring: the button that opens an explanation (`InfoTip`; mockups/assets/infotip.js draws the same). */
+export const InfoIcon = () => (
+  <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+    <circle cx="8" cy="8" r="6.6" fill="none" stroke="currentColor" strokeWidth="1.4" />
+    <path d="M8 7.2v4.3" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+    <circle cx="8" cy="4.9" r="1" fill="currentColor" />
+  </svg>
+);
 export const AddIcon =() => <svg {...svg}><path d="M8 3v10M3 8h10" {...stroke} strokeWidth={2} /></svg>;

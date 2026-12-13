@@ -111,7 +111,10 @@ describe('whyText', () => {
       .toBe('Owned by the Credit card account. Fills itself when you spend on the card from a funded category.');
   });
   it('explains a parent', () => {
-    expect(whyText(cat({ items: [cat({}), cat({})] }), ctx, 0)).toBe('Adds up its 2 line items. Money is allocated to the line items, not here.');
+    expect(whyText(cat({ items: [cat({}), cat({})] }), ctx, 0)).toBe('Total of its line items. Allocate to them, not here.');
+  });
+  it('says nothing for a category with no need, since the panel already says No need set', () => {
+    expect(whyText(cat({ need: null }), ctx, 0)).toBe('');
   });
 });
 

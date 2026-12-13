@@ -7,9 +7,9 @@ import type { AccountGroup, BankAccountChoice, BankFeedLinkView, IsoDate } from 
 
 /** Words for a refused connect, shown on return (`?bankFeedError=<code>`). Only these codes get words. */
 const BANK_FEED_ERRORS: Readonly<Record<string, string>> = {
-  declined: 'The bank was not connected, so nothing was changed. Choose Connect a bank… to try again.',
-  state_invalid: 'That connection attempt had expired or was already used. Choose Connect a bank… to start again.',
-  issuer_mismatch: 'The answer did not come from openfeed, so it was ignored. Choose Connect a bank… to start again.',
+  declined: 'Bank not connected. Nothing changed.',
+  state_invalid: 'That connection attempt expired or was already used. Connect again.',
+  issuer_mismatch: 'The reply did not come from openfeed and was ignored. Connect again.',
   exchange_failed: 'openfeed did not finish the connection. Try again in a few minutes.',
   not_admin: 'Only an administrator can connect a bank.',
 };
@@ -17,15 +17,13 @@ export const BANK_FEED_CONNECTED = 'Bank connected. Choose one of its accounts b
 /** On return from a Reconnect of a link that still names its bank account. */
 export const BANK_FEED_RECONNECTED = 'Bank reconnected.';
 /** Sync now answered, but with no newer sync and the feed not stopped: the pull did not run (openfeed did not answer). */
-export const SYNC_NOT_UPDATED = 'The bank feed could not be updated just now. Try again in a few minutes.';
+export const SYNC_NOT_UPDATED = 'Could not sync just now. Try again in a few minutes.';
 /** Connect answered an address the page will not go to. */
-export const UNSAFE_ADDRESS = 'The address to connect the bank was not secure, so the page did not go there. Try again.';
+export const UNSAFE_ADDRESS = 'openfeed’s address was not secure, so nothing was opened. Try again.';
 
-/** The side panel's descriptions of a stopped feed: an admin's, and a member's. */
+/** The descriptions of a stopped feed: an administrator's, and a member's (the side panel, and an account page's strip). */
 export const FEED_STOPPED_TEXT = 'Bank feed stopped';
-export const FEED_STOPPED_MEMBER_TEXT = 'Bank feed stopped. An admin can fix this.';
-/** An account page's strip, for a member. */
-export const FEED_STOPPED_PAGE_MEMBER_TEXT = 'This account’s bank feed has stopped. An admin can fix this.';
+export const FEED_STOPPED_MEMBER_TEXT = 'Bank feed stopped. An administrator can fix this.';
 export const GROUP_FEED_TEXT = 'Holds an account whose bank feed stopped';
 
 

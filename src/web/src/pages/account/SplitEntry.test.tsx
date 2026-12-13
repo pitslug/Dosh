@@ -188,11 +188,11 @@ describe('Split in the row menu', () => {
     expect(await offOn(/^Select Harvest Lane Grocer, −\$184\.20/)).toBe('Reconciled. Unlock it first.');
     expect(await offOn(/^Select Transfer to Offset/)).toBe('A transfer cannot be split.');
     expect(await offOn(/^Select Starting balance/)).toBe('A starting balance cannot be split.');
-    expect(await offOn(/^Select Harvest Lane Grocer, −\$257\.40/)).toBe('Already split. Use Edit to change its lines.');
+    expect(await offOn(/^Select Harvest Lane Grocer, −\$257\.40/)).toBe('Already split. Edit it to change its lines.');
     expect(await offOn(/^Select Coastline Fuel/)).toBe('');
     fireEvent.click(await screen.findByRole('checkbox', { name: /^Select Coastline Fuel/ }));
     fireEvent.click(await screen.findByRole('checkbox', { name: /^Select Corner Fruit Shop/ }));
-    expect(await offOn(/^Select Corner Fruit Shop/)).toBe('Split one transaction at a time');
+    expect(await offOn(/^Select Corner Fruit Shop/)).toBe('One at a time');
     // Choosing it while unavailable opens nothing.
     fireEvent.contextMenu((await rowOf(/^Select Transfer to Offset/)).cells[3] as HTMLElement);
     key('s');

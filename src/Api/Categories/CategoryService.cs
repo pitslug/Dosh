@@ -178,7 +178,7 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
             var hide = input.IsHidden ?? throw ApiProblem.BadInput("isHidden cannot be empty.");
             // The buffer stays shown while it is the buffer; clearing the flag in the same patch allows the hide.
             if (hide && !category.IsHidden && (buffer ?? category.IsMonthlyBuffer))
-                throw ApiProblem.Conflict($"{category.Name} is nominated as the monthly buffer. Choose another category as the buffer, or none, before hiding it.", MonthlyBufferRule.StaysShownCode);
+                throw ApiProblem.Conflict($"{category.Name} is the monthly buffer. Choose another category as the buffer, or none, before hiding it.", MonthlyBufferRule.StaysShownCode);
             if (hide && !category.IsHidden && category.Kind != CategoryKind.Normal) await PaymentCategories.RequireCanHideAsync(db, category, budget);
             category.IsHidden = hide;
         }

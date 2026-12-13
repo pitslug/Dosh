@@ -1,4 +1,5 @@
 import type { SpendingReport } from '../api/types';
+import { InfoTip } from '../ui/InfoTip';
 import { C } from './chartData';
 import { BarList, ColumnChart, type Bar } from './charts';
 import { Fig, Legend, Nothing } from './parts';
@@ -29,7 +30,7 @@ export function Spending({ r, byPayee, onFocus }: { r: SpendingReport; byPayee: 
   return (
     <>
       <section className="pane card">
-        <div className="cardhead"><h2>Spending by {what}</h2><small>Total {wholeMoney(r.totalCents)}. Choose a bar or a row to see it month by month.</small></div>
+        <div className="cardhead"><h2>Spending by {what}</h2><small>Total {wholeMoney(r.totalCents)}. Choose one for its months.</small></div>
         <BarList items={bars} onPick={onFocus}
           label={`Spending by ${what}, the ${Math.min(TOP, above.length)} largest${r.restCount > 0 ? ' and everything else' : ''}. The table below lists every one.`} />
       </section>
@@ -37,11 +38,11 @@ export function Spending({ r, byPayee, onFocus }: { r: SpendingReport; byPayee: 
         <section className="pane card" id="focuscard">
           <div className="cardhead"><h2>{f.name}, month by month</h2>
             <div className="acts">
-              <span className="focusavg">{f.averageCents === null ? 'No whole months to average' : <>Average <b title={exact(f.averageCents)}>{wholeMoney(f.averageCents)}</b> a month</>}</span>
+              <span className="focusavg">{f.averageCents === null ? REPORT_TEXT.noWholeMonths : <>Average <b title={exact(f.averageCents)}>{wholeMoney(f.averageCents)}</b> a month</>}</span>
               <button type="button" className="btn ghost sm" onClick={() => onFocus(null)}>Close</button>
             </div>
           </div>
-          <Legend items={[[C.out, 'Spent'], [C.net, 'Average, whole months', 'dash']]} />
+          <Legend items={[[C.out, 'Spent'], [C.net, 'Average (whole months)', 'dash']]} />
           <ColumnChart height={220} level={f.averageCents}
             cols={f.months.map((m, i) => ({ ...columnLabel(m.month, i), title: columnTitle(m, i, n, r.from, r.to) }))}
             label={`${f.name} month by month${f.averageCents !== null ? `, averaging ${wholeMoney(f.averageCents)}` : ''}.`}
@@ -53,10 +54,12 @@ export function Spending({ r, byPayee, onFocus }: { r: SpendingReport; byPayee: 
         </section>
       )}
       <section className="pane card">
-        <div className="cardhead"><h2>Every {what}</h2></div>
         <div className="rtbl">
           <table>
-            <thead><tr><th scope="col">{byPayee ? 'Payee' : 'Category'}</th><th scope="col" className="num">Total</th><th scope="col" className="num">Share</th></tr></thead>
+            <thead><tr><th scope="col">{byPayee ? 'Payee' : 'Category'}</th><th scope="col" className="num">Total</th><th scope="col" className="num">Share <InfoTip label="About shares">
+              <span>Share is of spending above zero.</span>
+              <span>{byPayee ? 'A transfer with no payee is named after the other account; anything else without a payee is No payee.' : 'A line item is named with its parent.'}</span>
+            </InfoTip></th></tr></thead>
             <tbody>
               {r.items.map((x) => {
                 const on = f?.key === x.key;
@@ -71,9 +74,6 @@ export function Spending({ r, byPayee, onFocus }: { r: SpendingReport; byPayee: 
             </tbody>
           </table>
         </div>
-        <p className="foot">
-          Share is of the spending above zero. {byPayee ? 'A transfer with no payee is named after the other account; anything else without a payee is No payee.' : 'A line item is named with its parent.'}
-        </p>
       </section>
     </>
   );

@@ -178,9 +178,9 @@ describe('the Board layout', () => {
     expect(waiting.getAttribute('aria-disabled')).toBe('true');
     fireEvent.click(waiting);
     expect(spy).not.toHaveBeenCalled();
-    expect(within(await panel('Household')).getAllByText(/in December/, { selector: 'dt' }).length).toBeGreaterThan(0);
+    expect(within(await panel('Household')).getByRole('heading', { name: 'December' })).toBeTruthy();
     release();
-    await waitFor(() => expect(within(screen.getByRole('complementary', { name: 'About Household' })).getAllByText(/in January/, { selector: 'dt' }).length).toBeGreaterThan(0));
+    await waitFor(() => expect(within(screen.getByRole('complementary', { name: 'About Household' })).getByRole('heading', { name: 'January' })).toBeTruthy());
     // January's own figures: 61.00 carried in against 150.00, nothing allocated yet, so it funds the 89.00 needed.
     const fund = within(await panel('Household')).getByRole('button', { name: 'Fund this month: $89.00' });
     await waitFor(() => expect(fund.getAttribute('aria-disabled')).toBeNull());
@@ -200,7 +200,7 @@ describe('the Board layout', () => {
       const board = await screen.findByRole('region', { name: 'Categories' });
       fireEvent.click(within(board).getByText('Household'));
       const about = await panel('Household');
-      fireEvent.click(within(about).getByText('More funding options'));
+      fireEvent.click(within(about).getByText('More options'));
       fireEvent.click(within(about).getByRole('button', { name: 'Allocated last month $150.00' }));
       await waitFor(() => expect(toTrial).toHaveBeenCalledWith('2026-12', 'household', 15000, 'month', 'now'));
       expect(toHome).not.toHaveBeenCalled();
@@ -308,7 +308,7 @@ describe('the Runway layout', () => {
     const runway = await screen.findByRole('region', { name: 'Runway' });
     // $400 a week averages $400 a week; the pays row is a week of the year's pay.
     await waitFor(() => expect(must(within(runway).getByText('Groceries').closest('tr')).querySelector('td.cell')?.textContent).toBe('$400'));
-    expect(within(runway).getByText('Every column is the same averaged amount a week. Switch to Now to see when money is really needed.')).toBeTruthy();
+    expect(within(runway).getByText('Averaged amount a week. Now shows when money is needed.')).toBeTruthy();
     expect(must(within(runway).getByText('Pay coming in').closest('tr')).querySelector('td.cell')?.textContent).toBe('$3,048');
   });
 
@@ -404,7 +404,7 @@ describe('collapsing a category group', () => {
     const table = await screen.findByRole('region', { name: 'Categories' });
     fireEvent.click(within(table).getByText('Council rates'));
     // Once its latest spending has loaded, so the comparison is of a settled panel.
-    await within(await panel('Council rates')).findByText('Nothing spent from it yet.');
+    await within(await panel('Council rates')).findByText('None yet.');
     const before = await figuresOnScreen('Council rates');
     fireEvent.click(await fold('Bills'));
     expect(within(table).queryByText('Council rates')).toBeNull();
@@ -512,19 +512,20 @@ describe('editing categories', () => {
     await check();
     phone(false);
   };
-  const NOTHING = /^Nothing to budget yet\. Add a group/;
-  const NO_CATEGORIES = /^Nothing to budget yet\. Add the categories money goes to/;
+  // No groups and groups with no categories say the same words; the opener tells them apart.
+  const NOTHING = /^No categories yet\.$/;
+  const NO_CATEGORIES = NOTHING;
   const ALL_HIDDEN = /^Every category is hidden\./;
 
   it('with no groups at all, says nothing is set up and offers Add groups and categories, in every layout and on a phone', async () => {
     const fresh = await must(holder.api).createBudget('Nothing in it yet');
-    await inEveryLayout(fresh.id, NOTHING, 'Add groups and categories', [NO_CATEGORIES, ALL_HIDDEN]);
+    await inEveryLayout(fresh.id, NOTHING, 'Add groups and categories', [ALL_HIDDEN]);
   });
 
   it('with groups but no categories, says to add categories and offers Add categories, in every layout and on a phone', async () => {
     const fresh = await must(holder.api).createBudget('Groups only');
     await must(holder.api).forBudget(fresh.id).createCategoryGroup({ name: 'Bills' });
-    await inEveryLayout(fresh.id, NO_CATEGORIES, 'Add categories', [NOTHING, ALL_HIDDEN]);
+    await inEveryLayout(fresh.id, NO_CATEGORIES, 'Add categories', [ALL_HIDDEN]);
   });
 
   it('with categories that are all hidden, says so and offers Show them in Categories, in every layout and on a phone', async () => {
@@ -545,5 +546,24 @@ describe('the layout switch', () => {
     fireEvent.click(within(sw).getByRole('button', { name: 'Board' }));
     expect((await screen.findByRole('region', { name: 'Categories' })).className).toBe('board');
     expect(JSON.parse(localStorage.getItem(VIEW_KEY) ?? '{}')).toMatchObject({ layout: 'board' });
+  });
+});
+
+describe('the explain panel’s priority line', () => {
+  it('names Critical and Flexible with what they mean behind the i, and says nothing for Important, the default', async () => {
+    open('list');
+    const table = await screen.findByRole('region', { name: 'Categories' });
+    fireEvent.click(within(table).getByText('Home and car insurance'));
+    const critical = await panel('Home and car insurance');
+    expect(critical.querySelector('.prioline')?.textContent).toBe('CriticalFunded first when money is short.');
+    const tip = within(critical).getByRole('button', { name: 'About priority' });
+    expect(document.getElementById(tip.getAttribute('aria-controls') ?? '')?.hidden).toBe(true);
+    fireEvent.click(tip);
+    expect(document.getElementById(tip.getAttribute('aria-controls') ?? '')?.hidden).toBe(false);
+
+    fireEvent.click(within(table).getByText('Council rates'));
+    const important = await panel('Council rates');
+    expect(important.querySelector('.prioline')).toBeNull();
+    expect(within(important).queryByRole('button', { name: 'About priority' })).toBeNull();
   });
 });

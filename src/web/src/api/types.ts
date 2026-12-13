@@ -698,7 +698,7 @@ export interface EditTransactionRequest {
    */
   approveIfReady?: boolean;
   /**
-   * The person's Yes to "Move the allocations too?" (owner, 5 December 2026; SPEC 4.4): past months' allocations move with
+   * The person's Yes to "Move past allocations too?" (owner, 5 December 2026; SPEC 4.4): past months' allocations move with
    * the category change in the same write and undo step. The server works out what moves; the client sends no figure.
    */
   moveAllocations?: boolean;
@@ -740,7 +740,7 @@ export type BulkRequest = (
   | ({ ids: Id[]; action: BulkAction } & Partial<BulkTarget>)
   | ({ filter: BulkFilter; expectedCount: number; fingerprint: string; action: 'setCategory' } & BulkTarget)
 ) & {
-  /** setCategory only: the person's Yes to "Move the allocations too?" (SPEC 4.4). */
+  /** setCategory only: the person's Yes to "Move past allocations too?" (SPEC 4.4). */
   moveAllocations?: boolean;
 };
 /**

@@ -91,7 +91,7 @@ public static class CategoryRules
         if (parent.Kind != CategoryKind.Normal)
             throw ApiProblem.Conflict($"{parent.Name} is a payment category, so it cannot hold line items.");
         if (parent.IsMonthlyBuffer)
-            throw ApiProblem.Conflict($"{parent.Name} is nominated as the monthly buffer, so it cannot hold line items.", MonthlyBufferRule.TakesNoItemsCode);
+            throw ApiProblem.Conflict($"{parent.Name} is the monthly buffer, so it cannot hold line items.", MonthlyBufferRule.TakesNoItemsCode);
 
         string? history = null;
         if (await HasTransactionsAsync(db, parent.Id) || await HasAllocationsAsync(db, parent.Id))

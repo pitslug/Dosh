@@ -8,6 +8,11 @@ Open items found during the build that were not fixed in the slice that found th
 
 - Merge a bank row with a row from the YNAB import (or HTTP ingest): today Merge accepts only a row typed in Dosh, so the days where the import and the bank feed overlap stay doubled. Proposed (8 December 2026): the bank row survives and takes the imported row's payee, category or split and memo; the imported row is deleted with a tombstone so a re-run never brings it back; one undo step, no Unmatch. Owner, 8 December 2026: an edge case, leave for now.
 
+## UI text review (owner, 13 December 2026), left for later
+- **Months apart in the need window.** The pay form now says "Months apart" and "Weeks apart" (review row B41), but the need window's custom repeat and its server refusal still say "Every how many months" (`mockups/need-window.html`, `CategoryNeedService.cs`). Make the two forms match, with the refusal's fixture and pinned tests.
+- **Not applied:** R44 (the disabled Import button stays for manual bank import), B21 (S14 used instead) and S60 (a second "Current password" box would clash on the change-password form).
+- **Categories window buttons.** Each row carries up to eight buttons; moving the rarer ones into a menu would save more room than any wording change. Needs a mock-up first.
+
 ## Loan simulator (4.27), left after review
 - The balance chart's tip after your strategy has ended shows its last offset and interest-so-far under the minimum line's later date; the balance (0) is right, those two rows are loose.
 - After a delete whose follow-on open fails, the picker opens but the focus is not put on it.

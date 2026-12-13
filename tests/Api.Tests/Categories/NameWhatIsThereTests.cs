@@ -392,7 +392,7 @@ public class NameWhatIsThereTests
         }
 
         await Refused(payment, HttpStatusCode.Conflict, null, "Refusal card is a payment category, so it cannot hold line items.");
-        await Refused(buffer, HttpStatusCode.Conflict, "buffer_takes_no_items", "Spare is nominated as the monthly buffer, so it cannot hold line items.");
+        await Refused(buffer, HttpStatusCode.Conflict, "buffer_takes_no_items", "Spare is the monthly buffer, so it cannot hold line items.");
         await Refused(hidden, HttpStatusCode.Conflict, null, "Old hobby is hidden. Show it before naming a line item to hold what is there.");
         await Refused(item, HttpStatusCode.BadRequest, null, "An item is already a line item. Categories nest one level only.");
         await Refused(nothing, HttpStatusCode.BadRequest, "category_has_no_history",
