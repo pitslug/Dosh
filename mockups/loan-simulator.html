@@ -471,7 +471,9 @@ function inputsHtml() {
   </section>`;
 }
 
-const money2 = t => { const n = Number(String(t).replace(/,/g, '')); return t && isFinite(n) ? '$' + n.toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : ''; };
+/* A money box's text as a number, or null when it is empty or does not read; the folded lines say back only what reads. */
+const typedNum = t => { const v = String(t ?? '').replace(/[$,\s]/g, ''); const n = Number(v); return v && isFinite(n) ? n : null; };
+const money2 = t => { const n = typedNum(t); return n === null ? '' : (n < 0 ? '\u2212$' : '$') + Math.abs(n).toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
 /* What a linked property reads: the account's latest valuation, and its average growth a year since the first. */
 function propOf(id) {
   const v = VALUATIONS[id] || [], first = v[0], last = v[v.length - 1];
@@ -483,14 +485,14 @@ function propNote(id) {
   return `Latest valuation of ${name}, ${longDate(dnOf(P.date))}.` + (P.growth === null ? '' : ` It has grown ${pctText(P.growth)} a year on average since ${monthYear(dnOf(P.since))}.`);
 }
 function strategySummary(I, per) {
-  const pay = I.repayment ? `Paying ${money2(I.repayment)} a ${per}` : 'Paying the minimum';
-  const extra = [I.offsetMonthly ? `${money2(I.offsetMonthly)} into the offset each month` : '', I.lumps.length ? `${I.lumps.length} lump sum${I.lumps.length > 1 ? 's' : ''}` : '', I.advanced && I.drOn ? 'debt recycling on' : ''].filter(Boolean);
+  const pay = money2(I.repayment) ? `Paying ${money2(I.repayment)} a ${per}` : 'Paying the minimum';
+  const extra = [typedNum(I.offsetMonthly) ? `${money2(I.offsetMonthly)} into the offset each month` : '', I.lumps.length ? `${I.lumps.length} lump sum${I.lumps.length > 1 ? 's' : ''}` : '', I.advanced && I.drOn ? 'debt recycling on' : ''].filter(Boolean);
   return [pay, ...extra].join(', ');
 }
 function detailsSummary(I) {
-  const n = Number(String(I.balance).replace(/,/g, ''));
-  const bal = I.balance && isFinite(n) ? '$' + n.toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : 'No balance';
-  const rate = I.rate ? I.rate + '%' : 'no rate';
+  const bal = money2(I.balance) || 'No balance';
+  const r = String(I.rate ?? '').replace(/[\s%]+$/, '').trim();
+  const rate = r ? r + '%' : 'no rate';
   return `${bal} at ${rate}, paid ${I.freq}`;
 }
 

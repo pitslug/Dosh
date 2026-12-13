@@ -236,7 +236,7 @@ describe('scenarios', () => {
   it('saves changes to the scenario open, and says Not saved only while they differ', async () => {
     await openMortgage();
     expect(screen.queryByText('Not saved')).toBeNull();
-    type('What you pay, per fortnight', '2,500.00');
+    type('Your repayment, per fortnight', '2,500.00');
     expect(screen.getByText('Not saved')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(toast()).toBe('Mortgage saved.'));
@@ -296,20 +296,20 @@ describe('scenarios', () => {
     await openMortgage();
     const [listed] = await server.api.forBudget(B).listLoanScenarios();
     await server.api.forBudget(B).replaceLoanScenario(must(listed).id, { name: 'Mortgage', inputs: exampleInputs(), revision: 1 });
-    type('What you pay, per fortnight', '2,600.00');
+    type('Your repayment, per fortnight', '2,600.00');
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect((await screen.findByRole('alert')).textContent).toBe(SCENARIO_CHANGED_TEXT);
-    expect(box('What you pay, per fortnight').value).toBe('2,600.00');
+    expect(box('Your repayment, per fortnight').value).toBe('2,600.00');
     expect(screen.getByText('Not saved')).toBeTruthy();
   });
 
   it('asks before opening another with changes not saved: Cancel stays, Don’t save goes', async () => {
     await openMortgage();
-    type('What you pay, per fortnight', '2,700.00');
+    type('Your repayment, per fortnight', '2,700.00');
     await choose('From your own figures');
     expect(screen.getByText('Mortgage has changes not saved.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    expect(box('What you pay, per fortnight').value).toBe('2,700.00');
+    expect(box('Your repayment, per fortnight').value).toBe('2,700.00');
     await choose('From your own figures');
     fireEvent.click(screen.getByRole('button', { name: 'Don’t save' }));
     await waitFor(() => expect(picker().textContent).toContain('New scenario'));
@@ -318,7 +318,7 @@ describe('scenarios', () => {
 
   it('the question’s Save saves and then opens the other', async () => {
     await openMortgage();
-    type('What you pay, per fortnight', '2,800.00');
+    type('Your repayment, per fortnight', '2,800.00');
     await choose(/^From Home loan/);
     fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(picker().textContent).toContain('Home loan'));
@@ -331,7 +331,7 @@ describe('scenarios', () => {
     const quiet = new Event('beforeunload', { cancelable: true });
     window.dispatchEvent(quiet);
     expect(quiet.defaultPrevented).toBe(false);
-    type('What you pay, per fortnight', '2,900.00');
+    type('Your repayment, per fortnight', '2,900.00');
     const asked = new Event('beforeunload', { cancelable: true });
     window.dispatchEvent(asked);
     expect(asked.defaultPrevented).toBe(true);
@@ -376,11 +376,11 @@ describe('answers that land after the screen has moved on', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save as' }));
     fireEvent.keyDown(screen.getByLabelText('Name'), { key: 'Enter' });
     await waitFor(() => expect(hold.held).toHaveLength(1));
-    type('What you pay, per fortnight', '2,950.00');
+    type('Your repayment, per fortnight', '2,950.00');
     await hold.held[0]?.release();
     await waitFor(() => expect(toast()).toBe('Mortgage copy saved.'));
     expect(picker().textContent).toContain('Mortgage copy');
-    expect(box('What you pay, per fortnight').value).toBe('2,950.00');
+    expect(box('Your repayment, per fortnight').value).toBe('2,950.00');
     expect(screen.getByText('Not saved')).toBeTruthy();
   });
 
@@ -492,7 +492,7 @@ describe('Refresh from a loan', () => {
     const loanBalance = box('Balance owing').value;
     type('Balance owing', '1,000.00');
     type('Minimum repayment, per month', '3,500.00');
-    type('What you pay, per month', '4,000.00');
+    type('Your repayment, per month', '4,000.00');
     fireEvent.click(screen.getByRole('button', { name: 'Add a rate change' }));
     const [date, rate] = [must(screen.getAllByLabelText(/^Rate change \d+, date$/).at(-1)), must(screen.getAllByLabelText(/^Rate change \d+, rate/).at(-1))];
     fireEvent.change(date, { target: { value: '2027-08-01' } });
@@ -501,7 +501,7 @@ describe('Refresh from a loan', () => {
     await waitFor(() => expect(toast()).toBe('Balance refreshed from Home loan.'));
     expect(box('Balance owing').value).toBe(loanBalance);
     expect(box('Minimum repayment, per month').value).toBe('3,500.00');
-    expect(box('What you pay, per month').value).toBe('4,000.00');
+    expect(box('Your repayment, per month').value).toBe('4,000.00');
     expect(screen.getAllByLabelText(/^Rate change \d+, rate/).map((b) => (b as HTMLInputElement).value)).toContain('5.10');
     fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
     await waitFor(() => expect(toast()).toBe('Nothing has changed on Home loan.'));
@@ -546,10 +546,10 @@ describe('words (UI text review, 13 December 2026)', () => {
 
   it('the minimum line leaves out what the placeholder says', async () => {
     await openMortgage();
-    await waitFor(() => expect(document.getElementById('minhint')?.textContent).toMatch(/^Minimum now: \$[\d,]+\.\d\d a fortnight\.$/));
+    await waitFor(() => expect(document.getElementById('minhint')?.textContent).toMatch(/^The minimum is \$[\d,]+\.\d\d a fortnight now\.$/));
   });
 
-  it('Advanced: notes cut, LVR and debt recycling behind an i, the recycling one only while it is on', async () => {
+  it('Advanced: notes cut, LVR and debt recycling behind an i, the recycling one on or off', async () => {
     await openMortgage();
     fireEvent.click(screen.getByRole('button', { name: 'Advanced' }));
     expect(screen.queryByText(/Paid every year on that date/)).toBeNull();
@@ -558,7 +558,8 @@ describe('words (UI text review, 13 December 2026)', () => {
     expect(tipOf('About debt recycling').textContent).toContain('borrowed back as an interest-only split and invested');
     expect(screen.queryByText(/Once a year, that share/)).toBeNull();
     fireEvent.click(screen.getByRole('checkbox', { name: 'On' }));
-    expect(screen.queryByRole('button', { name: 'About debt recycling' })).toBeNull();
+    expect((screen.getByRole('checkbox', { name: 'On' }) as HTMLInputElement).checked).toBe(false);
+    expect(screen.getByRole('button', { name: 'About debt recycling' })).toBeTruthy();
   });
 
   it('results: one name for each line, the method behind an i and the advice line shown', async () => {
@@ -615,3 +616,162 @@ describe('words (UI text review, 13 December 2026)', () => {
     expect(await screen.findByText('Within the term plus 10 years')).toBeTruthy();
   });
 });
+
+describe("the inputs' layout (owner, 13 December 2026)", () => {
+  const fold = (name: string) => screen.getByRole('button', { name });
+  const stored = () => JSON.parse(localStorage.getItem('sim-folds') ?? 'null') as unknown;
+
+  it('two groups, each a heading with a fold button, and the sections under them', async () => {
+    await openMortgage();
+    fireEvent.click(screen.getByRole('button', { name: 'Advanced' }));
+    const inputs = screen.getByRole('region', { name: 'Inputs' });
+    expect(within(inputs).getAllByRole('heading', { level: 2 }).map((h) => h.textContent?.replace(/^\W+/, ''))).toEqual(['Loan details', 'Strategy']);
+    const h3 = within(inputs).getAllByRole('heading', { level: 3 }).map((h) => (h.textContent ?? '').replace(/^[▾▸\s]+/, ''));
+    const starts = ['Loan', 'Offset account', 'Rate changes', 'Property',
+      'What you choose to pay', 'Into the offset', 'Yearly bonus', 'Lump sums', 'Redraws', 'Debt recycling'];
+    expect(h3.length).toBe(starts.length);
+    starts.forEach((w, i) => expect(h3[i]?.startsWith(w)).toBe(true));
+    for (const name of ['Loan details', 'Strategy', 'Debt recycling']) {
+      const b = fold(name);
+      expect(b.getAttribute('aria-expanded')).toBe('true');
+      expect(b.querySelector('span[aria-hidden="true"]')?.textContent).toBe('▾');
+    }
+    // The offset's balance is a detail of the loan; what goes into it is strategy.
+    const details = fold('Loan details').closest('.simgroup') as HTMLElement;
+    expect(within(details).getByLabelText('Balance today')).toBeTruthy();
+    expect(within(details).queryByLabelText('Added each month')).toBeNull();
+    expect(within(details).getByLabelText('Value today')).toBeTruthy();
+    const strategy = fold('Strategy').closest('.simgroup') as HTMLElement;
+    expect(within(strategy).getByLabelText('Added each month')).toBeTruthy();
+    expect(within(strategy).getByLabelText('Offset money growth, % a year')).toBeTruthy();
+    expect(within(strategy).getByText('A negative monthly amount takes money out.')).toBeTruthy();
+  });
+
+  it('folding Loan details hides its sections, says back what was typed, keeps the focus and is remembered', async () => {
+    await openMortgage();
+    const b = fold('Loan details');
+    b.focus();
+    fireEvent.click(b);
+    expect(document.activeElement).toBe(fold('Loan details'));
+    expect(fold('Loan details').getAttribute('aria-expanded')).toBe('false');
+    expect(fold('Loan details').querySelector('span[aria-hidden="true"]')?.textContent).toBe('▸');
+    expect(screen.queryByLabelText('Balance owing')).toBeNull();
+    expect(screen.queryByLabelText('Balance today')).toBeNull();
+    expect(screen.queryByRole('heading', { name: /^Rate changes/ })).toBeNull();
+    const line = screen.getByText('$650,000.00 at 6.10%, paid fortnightly');
+    expect(line.getAttribute('title')).toBe('$650,000.00 at 6.10%, paid fortnightly');
+    expect(screen.getByLabelText('Your repayment, per fortnight')).toBeTruthy();
+    expect(stored()).toEqual({ details: true, strategy: false, recycling: false });
+    fireEvent.click(fold('Loan details'));
+    expect(screen.getByLabelText('Balance owing')).toBeTruthy();
+    expect(screen.queryByText('$650,000.00 at 6.10%, paid fortnightly')).toBeNull();
+    expect(stored()).toEqual({ details: false, strategy: false, recycling: false });
+  });
+
+  it('folding Strategy hides its sections and says back what was typed, debt recycling only in Advanced', async () => {
+    await openMortgage();
+    fireEvent.click(fold('Strategy'));
+    expect(screen.queryByLabelText('Your repayment, per fortnight')).toBeNull();
+    expect(screen.queryByLabelText('Added each month')).toBeNull();
+    expect(screen.queryByRole('heading', { name: /^Lump sums/ })).toBeNull();
+    expect(screen.getByLabelText('Balance owing')).toBeTruthy();
+    const words = 'Paying $2,100.00 a fortnight, $1,500.00 into the offset each month, 1 lump sum';
+    expect(screen.getByText(words).getAttribute('title')).toBe(words);
+    fireEvent.click(screen.getByRole('button', { name: 'Advanced' }));
+    expect(screen.getByText(`${words}, debt recycling on`)).toBeTruthy();
+    expect(screen.queryByRole('checkbox', { name: 'On' })).toBeNull();
+    expect(stored()).toEqual({ details: false, strategy: true, recycling: false });
+  });
+
+  it('the Strategy line with nothing typed says the minimum is paid', async () => {
+    await openMortgage();
+    type('Your repayment, per fortnight', '');
+    type('Added each month', '');
+    fireEvent.click(screen.getByRole('button', { name: /^Remove lump sum 1/ }));
+    fireEvent.click(fold('Strategy'));
+    expect(screen.getByText('Paying the minimum')).toBeTruthy();
+  });
+
+  it('debt recycling folds on its own, its i and its switch staying', async () => {
+    await openMortgage();
+    fireEvent.click(screen.getByRole('button', { name: 'Advanced' }));
+    fold('Debt recycling').focus();
+    fireEvent.click(fold('Debt recycling'));
+    expect(document.activeElement).toBe(fold('Debt recycling'));
+    expect(fold('Debt recycling').getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByLabelText('Share recycled, %')).toBeNull();
+    expect(screen.getByRole('button', { name: 'About debt recycling' })).toBeTruthy();
+    expect(screen.getByRole('checkbox', { name: 'On' })).toBeTruthy();
+    expect(screen.getByLabelText('Your repayment, per fortnight')).toBeTruthy();
+    expect(stored()).toEqual({ details: false, strategy: false, recycling: true });
+    fireEvent.click(fold('Debt recycling'));
+    expect(screen.getByLabelText('Share recycled, %')).toBeTruthy();
+  });
+
+  it('folding changes nothing that is sent: the run body is the same before and after', async () => {
+    const sent = watchRuns(fixtures());
+    await openMortgage();
+    fireEvent.click(screen.getByRole('button', { name: 'Advanced' }));
+    await waitFor(() => expect(sent.at(-1)?.body.advanced).toBe(true));
+    const before = sent.at(-1)?.body;
+    const count = sent.length;
+    fireEvent.click(fold('Debt recycling'));
+    fireEvent.click(fold('Loan details'));
+    fireEvent.click(fold('Strategy'));
+    // A run sent now (Simple, then Advanced again) reads the folded boxes as they were.
+    fireEvent.click(screen.getByRole('button', { name: 'Simple' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Advanced' }));
+    await waitFor(() => expect(sent.length).toBeGreaterThan(count));
+    await waitFor(() => expect(sent.at(-1)?.body.advanced).toBe(true));
+    expect(sent.at(-1)?.body).toEqual(before);
+  });
+
+  it('in Simple the groups hold no Property, Yearly bonus, Redraws or Debt recycling', async () => {
+    await openMortgage();
+    expect(screen.getByRole('button', { name: 'Simple' }).getAttribute('aria-pressed')).toBe('true');
+    expect(fold('Loan details')).toBeTruthy();
+    expect(fold('Strategy')).toBeTruthy();
+    for (const name of [/^Property/, /^Yearly bonus/, /^Redraws/, /Debt recycling$/])
+      expect(screen.queryByRole('heading', { name, level: 3 })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Debt recycling' })).toBeNull();
+    expect(screen.queryByLabelText('Value today')).toBeNull();
+  });
+
+  it('opens folded as stored, and a bad stored value is ignored', async () => {
+    localStorage.setItem('sim-folds', JSON.stringify({ details: true, strategy: 'yes', recycling: true }));
+    await openMortgage();
+    fireEvent.click(screen.getByRole('button', { name: 'Advanced' }));
+    expect(fold('Loan details').getAttribute('aria-expanded')).toBe('false');
+    expect(fold('Strategy').getAttribute('aria-expanded')).toBe('true');
+    expect(fold('Debt recycling').getAttribute('aria-expanded')).toBe('false');
+    cleanup();
+    localStorage.setItem('sim-folds', '{not json');
+    await openMortgage();
+    expect(fold('Loan details').getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByLabelText('Balance owing')).toBeTruthy();
+  });
+
+  it('the repayment is named apart from the minimum, and a repayment below it says so', async () => {
+    await openMortgage();
+    expect(screen.getByRole('heading', { name: 'What you choose to pay' })).toBeTruthy();
+    expect(box('Your repayment, per fortnight').placeholder).toBe('The minimum');
+    type('Your repayment, per fortnight', '10.00');
+    await waitFor(() => expect(document.getElementById('minhint')?.textContent)
+      .toMatch(/^The minimum is \$[\d,]+\.\d\d a fortnight now\. Yours is below it, so the minimum is paid\.$/));
+  });
+
+  it('Effectively paid off puts its note on a line of its own, and milestone dates never wrap', async () => {
+    await openMortgage();
+    const dt = await screen.findByText((_, el) => el?.tagName === 'DT' && el.textContent === 'Effectively paid off(offset reaches the balance)');
+    expect(dt.querySelector('br')).toBeTruthy();
+    const css = await cssOf('src/styles/app.css');
+    expect(css).toMatch(/\.sim \.ms dd \{[^}]*white-space: nowrap;/);
+  });
+});
+
+async function cssOf(path: string): Promise<string> {
+  const nodeFs = 'node:fs';
+  const fs = (await import(/* @vite-ignore */ nodeFs)) as { readFileSync(p: string, e: string): string };
+  const cwd = (globalThis as unknown as { process: { cwd(): string } }).process.cwd();
+  return fs.readFileSync(`${cwd}/${path}`, 'utf8');
+}

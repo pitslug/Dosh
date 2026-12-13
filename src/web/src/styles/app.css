@@ -147,7 +147,15 @@ tr.row:focus-visible { outline: 3px solid var(--mode); outline-offset: -3px; }
 .sim .modeswitch { display: grid; gap: 6px; padding-bottom: 12px; }
 .sim .modeswitch .seg { width: fit-content; }
 .sim .sec { padding: 12px 0 2px; border-top: 1px solid var(--line); display: grid; gap: 10px; }
-.sim .sec h2 { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 28px; }
+.sim .sec h3 { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 28px; margin: 0; font-size: calc(15px * var(--type-scale)); font-weight: 700; }
+.sim .sec h3 > span { display: inline-flex; align-items: center; gap: 6px; }
+/* Two groups: Loan details (folds away once it is right) and Strategy. */
+.sim .simgroup + .simgroup { margin-top: 10px; border-top: 2px solid var(--line); }
+.sim .ghead { margin: 0; padding: 12px 0 6px; display: flex; align-items: baseline; gap: 8px; font: 700 calc(12.5px * var(--type-scale)) var(--body); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.sim .ghead button, .sim .fold { display: inline-flex; align-items: baseline; gap: 6px; border: 0; background: none; padding: 0; font: inherit; text-transform: inherit; letter-spacing: inherit; color: inherit; cursor: pointer; }
+.sim .fold { font-weight: 700; color: var(--ink); }
+.sim .ghead button { white-space: nowrap; }
+.sim .gsum { margin: -2px 0 6px; font-size: calc(13px * var(--type-scale)); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sim .sec .two { gap: 10px; }
 .sim .sec .note { font-size: calc(12.5px * var(--type-scale)); }
 .sim .field.sm label { font-size: calc(12.5px * var(--type-scale)); }
@@ -192,7 +200,7 @@ tr.row:focus-visible { outline: 3px solid var(--mode); outline-offset: -3px; }
 .sim .ms { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 0 22px; margin: 0; }
 .sim .ms div { display: flex; justify-content: space-between; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: calc(14px * var(--type-scale)); }
 .sim .ms dt { color: var(--muted); }
-.sim .ms dd { margin: 0; font-weight: 600; text-align: right; }
+.sim .ms dd { margin: 0; font-weight: 600; text-align: right; white-space: nowrap; }
 .sim .finder { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-top: 14px; align-items: end; }
 .sim .finder-out { margin: 10px 0 0; font-size: calc(14px * var(--type-scale)); }
 .sim .finder-row { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin: 10px 0 12px; }
