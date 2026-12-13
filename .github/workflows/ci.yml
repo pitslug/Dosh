@@ -16,14 +16,26 @@ permissions:
 
 env:
   DOTNET_hostBuilder__reloadConfigOnChange: "false"
+  # The test runs are split into shares that run on runners of their own at the same time (13 December 2026: one runner
+  # took 50 minutes for the Postgres run). Each share is a list of API test namespaces; the share after the named ones
+  # takes everything they leave, the engine tests included, so nothing is left out (.github/scripts/test-filter.sh).
+  # Each job's matrix runs the named shares plus one, and its Test step passes that number; the script refuses any other.
+  # Balanced by time on 12 December 2026; Undo and Budgets weigh more on Postgres than on sqlite.
+  POSTGRES_SHARES: "Budget Undo Reports;Transactions Accounts Payees;BankFeed Budgets Import Ingest"
+  SQLITE_SHARES: "Budget Undo Reports Transactions Accounts Payees"
 
 jobs:
   dotnet:
-    name: Engine and API
+    name: Engine and API (${{ matrix.share }} of 2)
     # Tests run on pull requests only (owner, 6 December 2026): every merge to main goes through a pull request, whose run
     # tests the merge result, so a push to main or a release tag only builds and publishes the image (Actions minutes).
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
+    strategy:
+      # Every share runs to the end, so one failure does not hide another share's.
+      fail-fast: false
+      matrix:
+        share: [1, 2]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
@@ -35,16 +47,27 @@ jobs:
       # 128 inotify instances was reached on 3 December 2026 (28 tests failed with that IOException). No test reloads a
       # settings file, so the watch is switched off, and the limit raised in case anything else watches.
       - run: sudo sysctl -w fs.inotify.max_user_instances=1024
-      - run: dotnet test Budgeting.sln --no-build -c Release --logger "trx;LogFileName=results.trx"
+      - name: Test
+        id: test
+        run: |
+          filter=$(bash .github/scripts/test-filter.sh "${{ matrix.share }}" 2 "$SQLITE_SHARES")
+          dotnet test Budgeting.sln --no-build -c Release --logger "trx;LogFileName=results.trx" --filter "$filter"
+      - name: Slowest tests
+        if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
+        run: python3 .github/scripts/test-times.py 'tests/*/TestResults/*.trx' 'tests/Api.Tests/TestResults/*.trx'
 
   postgres:
-    name: API on Postgres
+    name: API on Postgres (${{ matrix.share }} of 4)
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
-    # The Postgres run took 16.5 minutes on 3 December 2026 (it was 9 to 12 a day earlier) as the suite grew, and 20 to 23
-    # by 8 December, when a slow runner reached the old limit of 30. On 12 December a run took 42 minutes and the next met
-    # the limit of 45 with nothing failed, so the limit is 60 and the slowest tests are listed after every run.
-    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        share: [1, 2, 3, 4]
+    # The whole Postgres run took 16.5 minutes on 3 December 2026, 20 to 23 by 8 December and 44 to 51 on 12 December on
+    # one runner, so it is split into four shares. Each share's limit is well above its expected time; the slowest tests
+    # are listed after every run.
+    timeout-minutes: 40
     env:
       TEST_POSTGRES: Host=localhost;Port=5432;Username=budget;Password=ci-only-password;Database=budget
     steps:
@@ -76,22 +99,15 @@ jobs:
       - run: sudo sysctl -w fs.inotify.max_user_instances=1024
       # A test that hangs is named and its host stopped after five quiet minutes, so the job fails with the test's name
       # rather than being cancelled at its time limit with nothing said (8 December 2026).
-      - run: dotnet test tests/Api.Tests --no-build -c Release --blame-hang-timeout 5m --logger "trx;LogFileName=postgres.trx"
-      # Names and times only, so a slow test can be found without guessing.
-      - name: Slowest tests
-        if: always()
+      - name: Test
+        id: test
         run: |
-          python3 - <<'PY'
-          import glob, xml.etree.ElementTree as ET
-          rows = []
-          for path in glob.glob('tests/Api.Tests/TestResults/*.trx'):
-              for r in ET.parse(path).getroot().iter('{http://microsoft.com/schemas/VisualStudio/TeamTest/2010}UnitTestResult'):
-                  h, m, s = r.get('duration', '0:0:0').split(':')
-                  rows.append((int(h) * 3600 + int(m) * 60 + float(s), r.get('testName')))
-          for seconds, name in sorted(rows, reverse=True)[:30]:
-              print(f'{seconds:8.1f} s  {name}')
-          print(f'{len(rows)} results, {sum(s for s, _ in rows):.0f} s in all')
-          PY
+          filter=$(bash .github/scripts/test-filter.sh "${{ matrix.share }}" 4 "$POSTGRES_SHARES")
+          dotnet test tests/Api.Tests --no-build -c Release --blame-hang-timeout 5m --logger "trx;LogFileName=postgres.trx" --filter "$filter"
+      # Names and times only, so a slow test can be found without guessing; fails a share that ran no test.
+      - name: Slowest tests
+        if: ${{ !cancelled() && steps.test.outcome != 'skipped' }}
+        run: python3 .github/scripts/test-times.py 'tests/Api.Tests/TestResults/*.trx' 'tests/Api.Tests/TestResults/*.trx'
       - name: Postgres log
         if: failure()
         run: docker logs postgres
@@ -113,6 +129,8 @@ jobs:
       - run: npm ci
       # The image job's version script (.github/scripts/version.mjs), tested with Node's own runner.
       - run: node --test ../../.github/scripts/version.test.mjs
+      # The test runs' share filters (.github/scripts/test-filter.sh).
+      - run: bash ../../.github/scripts/test-filter.test.sh
       - run: npm run lint
       - run: npm test
       - run: npm run build
