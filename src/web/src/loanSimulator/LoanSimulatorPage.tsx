@@ -10,7 +10,7 @@ import { monthShortYear, shortDate, shortDateYear, toIso } from '../dates';
 import { formatMoney } from '../money';
 import { keys, refreshAfterWrite, useAccounts, useValuations, valuationsQuery } from '../queries';
 import { useToast } from '../ui/Toast';
-import { blankForm, bodyOf, formOf, moneyEntry, rateEntry, refreshed, refreshWords, type ListKind, type SimForm } from './form';
+import { blankForm, bodyOf, formOf, moneyEntry, PROPERTY_GROWTH_MAX_BP, PROPERTY_GROWTH_MIN_BP, rateEntry, refreshed, refreshWords, type ListKind, type SimForm } from './form';
 import { SimInputs } from './SimInputs';
 import { SimResults } from './SimResults';
 import { dateText, ignoredText, pctOne } from './words';
@@ -70,6 +70,8 @@ export function LoanSimulatorPage() {
   const generation = useRef(0);
   /** Raised by every open or start: of several on their way, the last one chosen is the one shown. */
   const opening = useRef(0);
+  /** Raised by every choice in Property's Value from: of several reads on their way, the last choice wins. */
+  const choosingProperty = useRef(0);
 
   // The run: the answer stored with the body it answered, so only the answer to what is on screen is drawn.
   const [answer, setAnswer] = useState<{ key: string; body: SimulationInputs; result: SimulationResult } | null>(null);
@@ -332,21 +334,23 @@ export function LoanSimulatorPage() {
 
   /**
    * Property's Value from (SPEC 4.27). Typed in clears the account and leaves the figures. Choosing an account reads its
-   * valuations and copies its value and, when there is one, its growth a year; the boxes are filled only while that account
-   * is still the one chosen on the scenario on screen.
+   * valuations; only once that read has answered is the account set, with its value and, when there is one the simulator
+   * takes (-2,000 to 2,000), its growth a year. A read that fails leaves Value from as it was. Of several choices on their
+   * way the last one wins, and nothing lands on a scenario opened since.
    */
   async function chooseProperty(id: string) {
-    set('propFrom', id);
-    if (!id) return;
+    const mine = ++choosingProperty.current;
+    if (!id) { set('propFrom', ''); return; }
     const g = generation.current, name = accountName(id);
     try {
       const h = await readValuations(id);
-      if (g !== generation.current || curRef.current?.form?.propFrom !== id) return;
-      setCur((c) => (g === generation.current && c?.form && c.form.propFrom === id
-        ? { ...c, form: { ...c.form, propValue: moneyEntry(h.valueCents), ...(h.growthBp !== null ? { propGrowth: rateEntry(h.growthBp) } : {}) } } : c));
-      toast(`Value${h.growthBp !== null ? ' and growth' : ''} filled in from ${name}.`);
+      if (mine !== choosingProperty.current || g !== generation.current) return;
+      const growth = h.growthBp !== null && h.growthBp >= PROPERTY_GROWTH_MIN_BP && h.growthBp <= PROPERTY_GROWTH_MAX_BP ? h.growthBp : null;
+      setCur((c) => (g === generation.current && c?.form
+        ? { ...c, form: { ...c.form, propFrom: id, propValue: moneyEntry(h.valueCents), ...(growth !== null ? { propGrowth: rateEntry(growth) } : {}) } } : c));
+      toast(`Value${growth !== null ? ' and growth' : ''} filled in from ${name}.`);
     } catch (e) {
-      if (g === generation.current) toast(errorText(e));
+      if (mine === choosingProperty.current && g === generation.current) toast(errorText(e));
     }
   }
 

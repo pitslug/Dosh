@@ -887,6 +887,41 @@ describe('the property’s Value from', () => {
     expect(box('Value today').value).toBe('795,000.00');
   });
 
+  it('the link is set only once the read has answered; a read that fails leaves Value from as it was', async () => {
+    const api = fixtures();
+    const hold = holdCalls(api, ['getValuations']);
+    await ownAdvanced();
+    type('Value today', '500,000.00');
+    fireEvent.change(from(), { target: { value: 'home' } });
+    await waitFor(() => expect(hold.held).toHaveLength(1));
+    // On its way: still Typed in, the box still the person's.
+    expect(from().value).toBe('');
+    expect(box('Value today').readOnly).toBe(false);
+    await act(async () => { hold.held[0]?.fail(new ApiError(500, 'Could not read the valuations.')); });
+    await waitFor(() => expect(toast()).toBe('Could not read the valuations.'));
+    expect(from().value).toBe('');
+    expect(box('Value today').value).toBe('500,000.00');
+    fireEvent.change(from(), { target: { value: 'home' } });
+    await waitFor(() => expect(hold.held).toHaveLength(2));
+    await hold.held[1]?.release();
+    await waitFor(() => expect(from().value).toBe('home'));
+    expect(box('Value today').value).toBe('780,000.00');
+    expect(box('Value today').readOnly).toBe(true);
+  });
+
+  it('a growth outside what the simulator takes is not copied; the value is', async () => {
+    server.api = withHistory({ valueCents: 50_000_000, latestDate: '2026-11-01', yearAgo: null, yearChangeCents: null, growthBp: 2_500, growthSince: '2025-11-01',
+      valuations: [{ id: 'x', date: '2026-11-01', amountCents: 50_000_000, changeCents: 1, growthBp: 2_500 }, { id: 'y', date: '2025-11-01', amountCents: 40_000_000, changeCents: null, growthBp: null }] });
+    await ownAdvanced();
+    fireEvent.change(growth(), { target: { value: '4' } });
+    fireEvent.change(from(), { target: { value: 'home' } });
+    await waitFor(() => expect(box('Value today').value).toBe('500,000.00'));
+    expect(growth().value).toBe('4');
+    expect(toast()).toBe('Value filled in from Home, valuation.');
+    // The note still says the account's growth.
+    expect(screen.getByText(/^Latest valuation of Home, valuation/).textContent).toContain('It has grown 25.0% a year on average since Nov 2025.');
+  });
+
   it('a stored account that is no longer a property account opens as Typed in, the figures kept', async () => {
     const api = fixtures();
     server.api = api;

@@ -128,6 +128,12 @@ describe('the property’s account', () => {
     expect(blankForm('2026-12-10').propFrom).toBe('');
   });
 
+  it('sends the account only in Advanced, where it is checked; Simple keeps it in the form', () => {
+    const simple = { ...formOf(linked), advanced: false };
+    expect(simple.propFrom).toBe('home');
+    expect(body(simple).property).toEqual({ valueCents: 78_000_000, growthBp: 298, accountId: null });
+  });
+
   it('Refresh puts in the account’s value, named after the offset balance and before the rate changes; never the growth', () => {
     const f = { ...formOf(linked), propGrowth: '5.00' };
     const { form, changed } = refreshed(f, null, 79_000_000);

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Api, BudgetApi } from '../../api/api';
@@ -18,6 +18,7 @@ vi.mock('../../api', async (importOriginal) => {
 const { createFixtureApi, FIXTURE_BUDGET_ID } = await import('../../api/fixtures');
 const { App } = await import('../../App');
 const { accountPath } = await import('../../budgets/paths');
+const { ApiError } = await import('../../api/api');
 
 const B = FIXTURE_BUDGET_ID;
 
@@ -263,7 +264,9 @@ describe('deleting', () => {
     await waitFor(() => expect(document.activeElement).toBe(yes));
     // While it asks, only Enter, Escape and Tab act.
     expect(fireEvent.keyDown(yes, { key: 'a' })).toBe(false);
-    fireEvent.keyDown(yes, { key: 'Enter' });
+    // Enter on the button is the button's own: the browser presses it (jsdom does not, so the test clicks).
+    expect(fireEvent.keyDown(yes, { key: 'Enter' })).toBe(true);
+    fireEvent.click(yes);
     await waitFor(() => expect(toast()).toBe('Valuation of 30 Sep 2026 deleted.'));
     expect(calls.del).toEqual(['v-home-7']);
     await waitFor(() => expect(bodyRows()).toHaveLength(6));
@@ -301,5 +304,126 @@ describe('deleting', () => {
     await waitFor(() => expect(within(history()).getByRole('alert').textContent)
       .toBe("This is the account's only valuation, and its value comes from it. Add another before deleting this one."));
     expect(bodyRows()).toHaveLength(1);
+  });
+});
+
+/** Lays `patch` over the budget API now being served (after `serve`), each method given the one it replaces. */
+function override(patch: (b: BudgetApi) => Partial<BudgetApi>) {
+  const api = server.api;
+  const forBudget = api.forBudget.bind(api);
+  server.api = { ...api, forBudget: (id: string): BudgetApi => { const b = forBudget(id); return { ...b, ...patch(b) }; } };
+}
+
+describe('review: keys, codes and answers that land late', () => {
+  it('Enter and Space on Cancel in the delete bar are left to the button: nothing is deleted', async () => {
+    const calls = serve();
+    open();
+    await loaded();
+    fireEvent.click(within(table()).getByRole('button', { name: 'Delete the valuation of 30 Sep 2026' }));
+    const cancel = within(within(history()).getByRole('alertdialog')).getByRole('button', { name: 'Cancel' });
+    expect(fireEvent.keyDown(cancel, { key: 'Enter' })).toBe(true);
+    expect(fireEvent.keyDown(cancel, { key: ' ' })).toBe(true);
+    // A held Enter on a button is still ignored.
+    expect(fireEvent.keyDown(cancel, { key: 'Enter', repeat: true })).toBe(false);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(calls.del).toEqual([]);
+  });
+
+  it('Enter and Space on Cancel in the edit row are left to the button: nothing is saved', async () => {
+    const calls = serve();
+    open();
+    await loaded();
+    fireEvent.click(within(table()).getByRole('button', { name: 'Edit the valuation of 30 Sep 2026' }));
+    fireEvent.change(valueBox(), { target: { value: '1' } });
+    const cancel = within(table()).getByRole('button', { name: 'Cancel' });
+    expect(fireEvent.keyDown(cancel, { key: 'Enter' })).toBe(true);
+    expect(fireEvent.keyDown(cancel, { key: ' ' })).toBe(true);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(calls.edit).toEqual([]);
+    expect(calls.add).toEqual([]);
+  });
+
+  it('a date after today marks the date box, by its code', async () => {
+    serve();
+    open();
+    await loaded();
+    fireEvent.click(addButton());
+    fireEvent.change(dateBox(), { target: { value: '2026-12-11' } });
+    fireEvent.change(valueBox(), { target: { value: '1' } });
+    fireEvent.keyDown(valueBox(), { key: 'Enter' });
+    expect((await within(history()).findByRole('alert')).textContent).toBe('A valuation cannot be dated after today.');
+    expect(dateBox().getAttribute('aria-invalid')).toBe('true');
+    await waitFor(() => expect(document.activeElement).toBe(dateBox()));
+  });
+
+  it('a refusal with no code marks no box and leaves the focus where it was, whatever its words say', async () => {
+    serve();
+    override(() => ({ addValuation: () => Promise.reject(new ApiError(400, 'The date and the value could not be saved.')) }));
+    open();
+    await loaded();
+    fireEvent.click(addButton());
+    fireEvent.change(valueBox(), { target: { value: '1' } });
+    valueBox().focus();
+    fireEvent.keyDown(valueBox(), { key: 'Enter' });
+    expect((await within(history()).findByRole('alert')).textContent).toBe('The date and the value could not be saved.');
+    expect(dateBox().getAttribute('aria-invalid')).toBeNull();
+    expect(valueBox().getAttribute('aria-invalid')).toBeNull();
+    expect(document.activeElement).toBe(valueBox());
+  });
+
+  it('a save answered after another row was opened leaves that row open and unmarked', async () => {
+    serve();
+    let settle: (ok: boolean) => void = () => undefined;
+    override((b) => ({
+      addValuation: (id, body) => new Promise((resolve, reject) => {
+        settle = (ok) => (ok ? b.addValuation(id, body).then(resolve, reject) : reject(new ApiError(400, 'A value cannot be below $0.00.', null, 'valuation_below_zero')));
+      }),
+    }));
+    open();
+    await loaded();
+    fireEvent.click(addButton());
+    fireEvent.change(valueBox(), { target: { value: '1' } });
+    fireEvent.keyDown(valueBox(), { key: 'Enter' });
+    fireEvent.keyDown(valueBox(), { key: 'Escape' });
+    fireEvent.click(within(table()).getByRole('button', { name: 'Edit the valuation of 31 Mar 2026' }));
+    valueBox().focus();
+    await act(async () => { settle(false); await Promise.resolve(); });
+    expect(within(history()).queryByRole('alert')).toBeNull();
+    expect(valueBox().getAttribute('aria-invalid')).toBeNull();
+    expect(dateBox().value).toBe('2026-03-31');
+    expect(document.activeElement).toBe(valueBox());
+    // The same for a save that lands: the row open now stays open.
+    fireEvent.keyDown(valueBox(), { key: 'Escape' });
+    fireEvent.click(addButton());
+    fireEvent.change(valueBox(), { target: { value: '2' } });
+    fireEvent.keyDown(valueBox(), { key: 'Enter' });
+    fireEvent.keyDown(valueBox(), { key: 'Escape' });
+    fireEvent.click(within(table()).getByRole('button', { name: 'Edit the valuation of 31 Mar 2026' }));
+    await act(async () => { settle(true); await new Promise((r) => setTimeout(r, 20)); });
+    await waitFor(() => expect(cells(bodyRows()[0] as HTMLElement)[0]).toBe('10 Dec 2026latest'));
+    expect(dateBox().value).toBe('2026-03-31');
+    expect(document.activeElement).toBe(valueBox());
+  });
+
+  it('a row being edited that is deleted elsewhere goes, and + Add valuation works again', async () => {
+    serve();
+    const qc = open();
+    await loaded();
+    fireEvent.click(within(table()).getByRole('button', { name: 'Edit the valuation of 31 Mar 2026' }));
+    expect((addButton() as HTMLButtonElement).disabled).toBe(true);
+    await server.api.forBudget(B).deleteValuation('v-home-6');
+    await act(async () => { await qc.invalidateQueries(); });
+    await waitFor(() => expect(within(table()).queryByLabelText('Value')).toBeNull());
+    expect((addButton() as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('a failed refresh shows its words while the history stays on screen', async () => {
+    serve();
+    const qc = open();
+    await loaded();
+    override(() => ({ getValuations: () => Promise.reject(new ApiError(500, 'Could not read the valuations.')) }));
+    await act(async () => { await qc.invalidateQueries(); });
+    expect((await screen.findByText('Could not read the valuations.')).getAttribute('role')).toBe('alert');
+    expect(bodyRows()).toHaveLength(7);
   });
 });

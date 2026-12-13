@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { createFixtureApi, FIXTURE_BUDGET_ID } from '.';
 import { annualRateBp } from './growth';
-import { AFTER_TODAY_TEXT, BELOW_NOTHING_TEXT, ONLY_VALUATION_TEXT, VALUATION_DATE_TAKEN } from './valuations';
+import { AFTER_TODAY_TEXT, BELOW_NOTHING_TEXT, ONLY_VALUATION_TEXT, VALUATION_BELOW_ZERO, VALUATION_DATE_AFTER_TODAY, VALUATION_DATE_TAKEN } from './valuations';
 
 /** The server's valuation files, read from disk (Node's types are not in the client's build). */
 async function serverSource(): Promise<string> {
   const nodeFs = 'node:fs';
   const fs = (await import(/* @vite-ignore */ nodeFs)) as { readFileSync(path: string, encoding: string): string };
   const cwd = (globalThis as unknown as { process: { cwd(): string } }).process.cwd();
-  return [`${cwd}/../Api/Valuations/ValuationsFeature.cs`, `${cwd}/../Api/Accounts/AccountService.cs`, `${cwd}/../Api/Infrastructure/AmountBounds.cs`]
+  return [`${cwd}/../Api/Valuations/ValuationsFeature.cs`, `${cwd}/../Api/Accounts/AccountService.cs`, `${cwd}/../Api/Infrastructure/AmountBounds.cs`, `${cwd}/../Api/Accounts/DateBounds.cs`]
     .map((p) => fs.readFileSync(p, 'utf8')).join(' ');
 }
 
@@ -20,7 +20,11 @@ describe('the fixtures’ valuation words', () => {
       'date is required.', 'amountCents is required.', 'date cannot be empty.', 'amountCents cannot be empty.', 'is beyond the largest amount the app can hold.']) {
       expect(source, words).toContain(`${words}"`);
     }
-    for (const subject of ['"The value"', '"The opening figure"', `"${VALUATION_DATE_TAKEN}"`]) expect(source).toContain(subject);
+    for (const subject of ['"The value"', '"The opening figure"', `"${VALUATION_DATE_TAKEN}"`, `"${VALUATION_DATE_AFTER_TODAY}"`, `"${VALUATION_BELOW_ZERO}"`]) expect(source).toContain(subject);
+    // DateBounds.Check's words, which the fixtures fill with the field and the bounds.
+    expect(source).toContain('$"{field} must be between {Min:yyyy-MM-dd} and {Max:yyyy-MM-dd}."');
+    expect(source).toContain('new(1900, 1, 1)');
+    expect(source).toContain('new(2999, 12, 31)');
   });
 });
 
@@ -30,6 +34,8 @@ const home = () => createFixtureApi({ signedIn: true }).forBudget(FIXTURE_BUDGET
 
 const AFTER_TODAY = 'A valuation cannot be dated after today.';
 const BELOW_NOTHING = 'A value cannot be below $0.00.';
+/** The codes the page marks a box by (SPEC 4.29); every other refusal here has none. */
+const CODES: Record<string, string> = { [AFTER_TODAY]: 'valuation_date_after_today', [BELOW_NOTHING]: 'valuation_below_zero' };
 
 describe('the valuations read', () => {
   it('answers the home’s history newest first, each with its change and growth from the one before', async () => {
@@ -117,7 +123,7 @@ describe('adding and editing a valuation', () => {
     ['outside the dates the app holds', { date: '1899-12-31', amountCents: 100 }, 'date must be between 1900-01-01 and 2999-12-31.'],
   ])('refuses an add %s, in the server’s words, and adds nothing', async (_, body, words) => {
     const api = home();
-    await expect(api.addValuation('home', body)).rejects.toMatchObject({ status: 400, message: words });
+    await expect(api.addValuation('home', body)).rejects.toMatchObject({ status: 400, message: words, code: CODES[words] ?? null });
     expect((await api.getValuations('home')).valuations).toHaveLength(7);
   });
 
@@ -130,7 +136,7 @@ describe('adding and editing a valuation', () => {
     const api = home();
     const latest = (await api.getValuations('home')).valuations[0];
     if (!latest) throw new Error('missing');
-    await expect(api.editValuation(latest.id, body as never)).rejects.toMatchObject({ status: 400, message: words });
+    await expect(api.editValuation(latest.id, body as never)).rejects.toMatchObject({ status: 400, message: words, code: CODES[words] ?? null });
     expect((await api.getValuations('home')).valuations[0]).toEqual(latest);
   });
 
@@ -156,7 +162,7 @@ describe('a new tracking account’s first valuation', () => {
   ])('is refused %s, as a valuation is, and no account is made', async (_, body, words) => {
     const api = home();
     const count = (await api.listAccounts()).length;
-    await expect(api.createAccount({ name: 'Boat', group: 'tracking', trackingKind: 'other', ...body })).rejects.toMatchObject({ status: 400, message: words });
+    await expect(api.createAccount({ name: 'Boat', group: 'tracking', trackingKind: 'other', ...body })).rejects.toMatchObject({ status: 400, message: words, code: CODES[words] ?? null });
     expect((await api.listAccounts()).length).toBe(count);
   });
 });

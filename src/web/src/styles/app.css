@@ -302,9 +302,8 @@ tr.row:focus-visible { outline: 3px solid var(--mode); outline-offset: -3px; }
 /* The Payees window's Name box (mock-up: assets/app-rules.css). */
 .field-in { font: 500 calc(15px * var(--type-scale)) var(--body); padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; width: 100%; }
 
-/* A tracking account's page (docs/SPEC.md 4.29), ported from mockups/tracking.html. */
-/* A tracking account's page (proposal, owner 13 December 2026): its valuations as a history, like an account's register,
-   with the change and growth between them and a chart of the value over time. Page-only rules, scoped under .trk. */
+/* A tracking account's page (docs/SPEC.md 4.29), ported from mockups/tracking.html: its valuations as a history, like an
+   account's register, with the change and growth between them and a chart of the value over time. Scoped under .trk. */
 .trk { display: grid; gap: 12px; align-content: start; overflow: auto; padding-bottom: 16px; }
 .trk .acct-head .sum { flex-wrap: wrap; }
 .trk .card { padding: 14px 16px; }

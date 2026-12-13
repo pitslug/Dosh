@@ -17,17 +17,18 @@ const KIND: Record<TrackingKind, string> = { property: 'Property', super: 'Super
 export const ENTER_DATE = 'Enter the date of the valuation.';
 export const ENTER_VALUE = 'Enter the value, such as 780,000.00.';
 export const ONE_A_DAY_NOTE = 'One valuation a day. The value holds until the next one.';
-const DATE_TAKEN = 'valuation_date_taken';
+/** The refusal codes that name a box (SPEC 4.29). A refusal with no code, or another, marks none. */
+const BOX_OF_CODE: Record<string, Box> = { valuation_date_taken: 'date', valuation_date_after_today: 'date', valuation_below_zero: 'value' };
 
 type Box = 'date' | 'value';
-/** The add row (`id` null) or the row being edited, with what it was opened from; a refusal's words and the box they name. */
-interface Edit { id: string | null; from: Valuation | null; date: string; value: string; err: string; errAt: Box | null }
+/**
+ * The add row (`id` null) or the row being edited, with what it was opened from; a refusal's words and the box they name.
+ * `n` is raised by every opening, so an answer for a row closed since is never applied to the row open now.
+ */
+interface Edit { n: number; id: string | null; from: Valuation | null; date: string; value: string; err: string; errAt: Box | null }
 
-/** Which box a refusal names: the date for a day already taken or a date the server will not hold, otherwise the value. */
-function boxOf(e: unknown): Box {
-  if (e instanceof ApiError && (e.code === DATE_TAKEN || /\bdated?\b/i.test(e.message))) return 'date';
-  return 'value';
-}
+/** Which box a refusal names, from its code alone, never its words. */
+const boxOf = (e: unknown): Box | null => (e instanceof ApiError && e.code ? BOX_OF_CODE[e.code] ?? null : null);
 
 const signed = (cents: number) => (cents > 0 ? '+' : '') + formatMoney(cents);
 const growthWords = (bp: number) => (bp > 0 ? '+' : '') + pctOne(bp);
@@ -45,6 +46,9 @@ export function TrackingAccount({ account }: { account: Account }) {
   const [problem, setProblem] = useState('');
   const [focusTo, setFocusTo] = useState<{ to: Box | 'add' | 'yes'; n: number } | null>(null);
   const saving = useRef(false);
+  const opened = useRef(0);
+  const editRef = useRef(edit);
+  editRef.current = edit;
   const refs = { date: useRef<HTMLInputElement>(null), value: useRef<HTMLInputElement>(null), add: useRef<HTMLButtonElement>(null), yes: useRef<HTMLButtonElement>(null) };
   const qc = useQueryClient();
   const toast = useToast();
@@ -58,15 +62,22 @@ export function TrackingAccount({ account }: { account: Account }) {
   function openRow(row: ValuationHistoryRow | null) {
     setAsking(null);
     setProblem('');
+    const n = ++opened.current;
     setEdit(row
-      ? { id: row.id, from: { id: row.id, date: row.date, amountCents: row.amountCents }, date: row.date, value: moneyEntry(row.amountCents), err: '', errAt: null }
-      : { id: null, from: null, date: toIso(today()), value: '', err: '', errAt: null });
+      ? { n, id: row.id, from: { id: row.id, date: row.date, amountCents: row.amountCents }, date: row.date, value: moneyEntry(row.amountCents), err: '', errAt: null }
+      : { n, id: null, from: null, date: toIso(today()), value: '', err: '', errAt: null });
     focus('value');
   }
   function closeRow() {
     setEdit(null);
     focus('add');
   }
+  // A row being edited, or asked about, that another write has deleted goes with it.
+  const ids = h ? new Set(h.valuations.map((v) => v.id)) : null;
+  const editGone = !!ids && !!edit?.id && !ids.has(edit.id);
+  const askGone = !!ids && !!asking && !ids.has(asking.id);
+  useEffect(() => { if (editGone) setEdit(null); }, [editGone]);
+  useEffect(() => { if (askGone) setAsking(null); }, [askGone]);
   const refuse = (err: string, errAt: Box) => {
     setEdit((e) => (e ? { ...e, err, errAt } : e));
     focus(errAt);
@@ -91,13 +102,16 @@ export function TrackingAccount({ account }: { account: Account }) {
         saved = await b.editValuation(e.from.id, body);
       }
     } catch (err) {
-      setEdit((now) => (now && now.id === e.id ? { ...now, err: errorText(err), errAt: boxOf(err) } : now));
-      focus(boxOf(err));
+      // Marked only on the row that was saved, if it is still open; otherwise said in a toast.
+      if (editRef.current?.n !== e.n) { toast(errorText(err)); return; }
+      const box = boxOf(err);
+      setEdit((now) => (now && now.n === e.n ? { ...now, err: errorText(err), errAt: box } : now));
+      if (box) focus(box);
       return;
     } finally {
       saving.current = false;
     }
-    closeRow();
+    if (editRef.current?.n === e.n) closeRow();
     toast(`Valuation of ${shortDateYear(saved.date)} saved.`);
     await refresh();
   }
@@ -115,13 +129,20 @@ export function TrackingAccount({ account }: { account: Account }) {
     await refresh();
   }
 
+  /** Enter and Space on a button are the button's own (useRegisterList's rule); a held one does nothing. */
+  const leftToButton = (e: KeyboardEvent) => {
+    if ((e.key !== 'Enter' && e.key !== ' ') || !(e.target instanceof HTMLButtonElement)) return false;
+    if (e.repeat) e.preventDefault();
+    return true;
+  };
   const onRowKey = (e: KeyboardEvent) => {
+    if (leftToButton(e)) return;
     if (e.key === 'Enter') { e.preventDefault(); if (!e.repeat) void save(); }
     else if (e.key === 'Escape') { e.preventDefault(); if (!e.repeat) closeRow(); }
   };
   // While Delete asks, only Enter, Escape and Tab act (the register's Delete key rule).
   const onAskKey = (e: KeyboardEvent) => {
-    if (e.key === 'Tab') return;
+    if (e.key === 'Tab' || leftToButton(e)) return;
     e.preventDefault();
     if (e.repeat || !asking) return;
     if (e.key === 'Enter') void remove(asking);
@@ -163,7 +184,7 @@ export function TrackingAccount({ account }: { account: Account }) {
           </div>
         )}
       </header>
-      {error && !h && <p className="err" role="alert">{error.message}</p>}
+      {error && <p className="err" role="alert">{error.message}</p>}
       {h && <>
         <section className="pane card">
           <div className="cardhead"><h2>Value over time</h2><small>{rows.length} {rows.length === 1 ? 'valuation' : 'valuations'}</small></div>

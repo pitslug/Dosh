@@ -172,9 +172,9 @@ public class ValuationHistoryTests
         var first = (await app.Api.Get($"/api/accounts/{house}/valuations")).GetProperty("valuations")[0].Id();
 
         Assert.Equal("A value cannot be below $0.00.", await Refused(
-            await app.Api.Post($"/api/accounts/{house}/valuations", new { date = "2026-11-10", amountCents = -1 }), HttpStatusCode.BadRequest));
+            await app.Api.Post($"/api/accounts/{house}/valuations", new { date = "2026-11-10", amountCents = -1 }), HttpStatusCode.BadRequest, "valuation_below_zero"));
         Assert.Equal("A value cannot be below $0.00.", await Refused(
-            await app.Api.Patch($"/api/valuations/{first}", new { amountCents = -1 }), HttpStatusCode.BadRequest));
+            await app.Api.Patch($"/api/valuations/{first}", new { amountCents = -1 }), HttpStatusCode.BadRequest, "valuation_below_zero"));
 
         // Nothing is the lowest value allowed.
         Assert.Equal(0, (await app.Api.Ok(app.Api.Patch($"/api/valuations/{first}", new { amountCents = 0 }))).Cents("amountCents"));
@@ -199,9 +199,9 @@ public class ValuationHistoryTests
         var first = (await app.Api.Get($"/api/accounts/{house}/valuations")).GetProperty("valuations")[0].Id();
 
         Assert.Equal("A valuation cannot be dated after today.", await Refused(
-            await app.Api.Post($"/api/accounts/{house}/valuations", new { date = "2026-12-14", amountCents = 1 }), HttpStatusCode.BadRequest));
+            await app.Api.Post($"/api/accounts/{house}/valuations", new { date = "2026-12-14", amountCents = 1 }), HttpStatusCode.BadRequest, "valuation_date_after_today"));
         Assert.Equal("A valuation cannot be dated after today.", await Refused(
-            await app.Api.Patch($"/api/valuations/{first}", new { date = "2026-12-14" }), HttpStatusCode.BadRequest));
+            await app.Api.Patch($"/api/valuations/{first}", new { date = "2026-12-14" }), HttpStatusCode.BadRequest, "valuation_date_after_today"));
 
         // Today itself is allowed.
         Assert.Equal(Today, (await Add(app.Api, house, Today, 51_000_000)).Str("date"));
@@ -358,9 +358,9 @@ public class ValuationHistoryTests
         using var app = new FixedDateApp(Today);
 
         Assert.Equal("A valuation cannot be dated after today.", await Refused(await app.Api.Post("/api/accounts",
-            new { name = "Future house", group = "tracking", trackingKind = "property", openingCents = 1, asAt = "2026-12-14" }), HttpStatusCode.BadRequest));
+            new { name = "Future house", group = "tracking", trackingKind = "property", openingCents = 1, asAt = "2026-12-14" }), HttpStatusCode.BadRequest, "valuation_date_after_today"));
         Assert.Equal("A value cannot be below $0.00.", await Refused(await app.Api.Post("/api/accounts",
-            new { name = "Negative house", group = "tracking", trackingKind = "property", openingCents = -1, asAt = "2026-12-01" }), HttpStatusCode.BadRequest));
+            new { name = "Negative house", group = "tracking", trackingKind = "property", openingCents = -1, asAt = "2026-12-01" }), HttpStatusCode.BadRequest, "valuation_below_zero"));
         Assert.DoesNotContain("house", (await app.Api.Get("/api/accounts")).GetRawText());
 
         // Today and nothing are allowed.

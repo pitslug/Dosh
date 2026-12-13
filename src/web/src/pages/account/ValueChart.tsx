@@ -45,8 +45,8 @@ export function ValueChart({ name, points, today }: { name: string; points: { da
         ))}
         {years.map((yr) => <text key={yr} className="lab" x={x(Date.UTC(yr, 0, 1) / DAY_MS)} y={h - 6} textAnchor="middle">{yr}</text>)}
         <path className="val" d={path} />
-        {points.map((p) => (
-          <circle key={p.date + p.cents} className="dot" cx={x(dayOf(p.date))} cy={y(p.cents)} r={4}>
+        {points.map((p, i) => (
+          <circle key={i} className="dot" cx={x(dayOf(p.date))} cy={y(p.cents)} r={4}>
             <title>{`${shortDateYear(p.date)}: ${formatMoney(p.cents)}`}</title>
           </circle>
         ))}

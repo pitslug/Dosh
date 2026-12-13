@@ -24,6 +24,10 @@ export interface SimForm {
   drOn: boolean; drShare: string; drFixed: string; drLvr: string; drRate: string; drYield: string; drGrowth: string; drTax: string;
 }
 
+/** The growth the simulator takes for a property, in basis points (SPEC 4.27): a linked account's growth outside it is not copied. */
+export const PROPERTY_GROWTH_MIN_BP = -2_000;
+export const PROPERTY_GROWTH_MAX_BP = 2_000;
+
 /** Cents as a box shows them: "650,000.00", "-1,500.00". */
 export function moneyEntry(cents: number): string {
   const abs = Math.abs(cents);
@@ -140,7 +144,8 @@ export function bodyOf(f: SimForm): { body: SimulationInputs } | { unreadable: s
         } : null,
         redraws: dated(f.redraws, 'redraw', adv),
         property: f.propValue.trim()
-          ? { valueCents: adv.money(f.propValue, 'property value'), growthBp: adv.signed(f.propGrowth, 'property growth'), accountId: f.propFrom || null } : null,
+          // The account is checked only in Advanced, so it is sent only there; Simple keeps it in the form (SPEC 4.27).
+          ? { valueCents: adv.money(f.propValue, 'property value'), growthBp: adv.signed(f.propGrowth, 'property growth'), accountId: f.advanced && f.propFrom ? f.propFrom : null } : null,
         headroom: { cents: room.money(f.wdAmt, 'amount to take out'), maxLvrBp: room.rate(f.wdLvr, 'max LVR'), byDate: f.wdDate || null },
         recycling: {
           on: f.drOn, shareBp: rec.rate(f.drShare, 'share recycled'), fixedYearCents: rec.money(f.drFixed, 'amount recycled each year'),

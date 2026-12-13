@@ -177,6 +177,8 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('keydown', e => {
   if (e.repeat) return;
+  /* Enter and Space on a button are the button's own: Cancel cancels, it never saves. */
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.closest('button')) return;
   if (edit && e.key === 'Enter' && e.target.closest('tr.editing')) { e.preventDefault(); save(); }
   if (edit && e.key === 'Escape') { e.preventDefault(); edit = null; render(); $('[data-go="add"]').focus(); }
   if (asking !== null && e.key === 'Escape') { e.preventDefault(); asking = null; render(); $('[data-go="add"]').focus(); }

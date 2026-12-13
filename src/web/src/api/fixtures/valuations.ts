@@ -9,6 +9,8 @@ import { addMonthsIso, annualRateBp } from './growth';
 
 /** ValuationService's codes and words, copied exactly. */
 export const VALUATION_DATE_TAKEN = 'valuation_date_taken';
+export const VALUATION_DATE_AFTER_TODAY = 'valuation_date_after_today';
+export const VALUATION_BELOW_ZERO = 'valuation_below_zero';
 export const dateTakenText = (date: IsoDate) => `There is already a valuation on ${shortDateYear(date)}. Edit that one instead.`;
 export const BELOW_NOTHING_TEXT = 'A value cannot be below $0.00.';
 export const AFTER_TODAY_TEXT = 'A valuation cannot be dated after today.';
@@ -40,13 +42,13 @@ export function fixtureValuations(d: Deps) {
   /** DateBounds.Check, then not after today. */
   const checkDate = (date: IsoDate, field: string) => {
     if (!(date >= '1900-01-01' && date <= '2999-12-31')) throw new ApiError(400, `${field} must be between 1900-01-01 and 2999-12-31.`);
-    if (date > d.today) throw new ApiError(400, AFTER_TODAY_TEXT);
+    if (date > d.today) throw new ApiError(400, AFTER_TODAY_TEXT, null, VALUATION_DATE_AFTER_TODAY);
     return date;
   };
   /** AmountBounds.Require, then 0 or more. */
   const checkAmount = (cents: number, subject: string) => {
     if (cents > MAX_CENTS || cents < -MAX_CENTS) throw new ApiError(400, beyond(subject));
-    if (cents < 0) throw new ApiError(400, BELOW_NOTHING_TEXT);
+    if (cents < 0) throw new ApiError(400, BELOW_NOTHING_TEXT, null, VALUATION_BELOW_ZERO);
     return cents;
   };
   const requireDateFree = (accountId: string, date: IsoDate, self: string | null) => {
@@ -54,8 +56,11 @@ export function fixtureValuations(d: Deps) {
   };
 
   return {
-    /** The account's value today, as the side panel shows it. */
-    valueOf: (accountId: string) => latestOn(of(accountId), d.today)?.amountCents ?? 0,
+    /**
+     * The account's value as the side panel shows it: its latest valuation whatever its date (the server's undated
+     * `AccountBalances.Latest(g)`), unlike the read's value today.
+     */
+    valueOf: (accountId: string) => latestOn(of(accountId), '9999-12-31')?.amountCents ?? 0,
     /** ValuationService.HistoryAsync. */
     history(accountId: string): ValuationHistory {
       d.requireTracking(accountId);
