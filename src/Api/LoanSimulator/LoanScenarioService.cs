@@ -60,7 +60,7 @@ public sealed class LoanScenarioService(AppDbContext db, TimeProvider time)
     public async Task<LoanScenarioView> CreateAsync(CreateLoanScenarioInput input)
     {
         var name = RequireName(input.Name);
-        var inputs = RequireInputs(input.Inputs);
+        var inputs = await RequireInputsAsync(input.Inputs);
         for (var attempt = 1; ; attempt++)
         {
             try
@@ -100,7 +100,7 @@ public sealed class LoanScenarioService(AppDbContext db, TimeProvider time)
     {
         var scenario = await FindAsync(id, tracked: true);
         var name = RequireName(input.Name);
-        var inputs = RequireInputs(input.Inputs);
+        var inputs = await RequireInputsAsync(input.Inputs);
         var revision = input.Revision ?? throw ApiProblem.BadInput("revision is required: the revision the scenario was opened at.");
         if (scenario.Revision != revision) throw ApiProblem.Conflict(ChangedText, ChangedCode);
         Revisions.Hold(db, scenario, revision);
@@ -134,7 +134,8 @@ public sealed class LoanScenarioService(AppDbContext db, TimeProvider time)
     {
         var isLoan = scenario.AccountId is Guid accountId
             && await db.Set<Account>().AnyAsync(a => a.Id == accountId && a.Group == AccountGroup.Loan);
-        return new LoanScenarioView(scenario.Id, scenario.Name, isLoan ? scenario.AccountId : null, scenario.Revision, StoredInputs.Read(scenario.Inputs));
+        var inputs = StoredInputs.Read(scenario.Inputs) is { } stored ? await stored.AsReadAsync(db) : null;
+        return new LoanScenarioView(scenario.Id, scenario.Name, isLoan ? scenario.AccountId : null, scenario.Revision, inputs);
     }
 
     private async Task<Dictionary<Guid, string>> LoanNamesAsync() =>
@@ -164,10 +165,10 @@ public sealed class LoanScenarioService(AppDbContext db, TimeProvider time)
     }
 
     /// <summary>The inputs, judged exactly as a run judges them.</summary>
-    private static SimulationInputsBody RequireInputs(SimulationInputsBody? inputs)
+    private async Task<SimulationInputsBody> RequireInputsAsync(SimulationInputsBody? inputs)
     {
         if (inputs is null) throw SimulationInputsBody.Invalid("Enter the loan's figures.");
-        inputs.Run();
+        await inputs.RunAsync(db);
         return inputs;
     }
 

@@ -1,3 +1,4 @@
+using Budgeting.Api.Data;
 using Budgeting.Api.Infrastructure;
 
 namespace Budgeting.Api.LoanSimulator;
@@ -22,7 +23,7 @@ public sealed class LoanSimulatorFeature : IFeature
     {
         // A run reads and writes nothing; it runs in the budget only so that it answers only to a member.
         budget.MapGroup("/loan-simulator").AddEndpointFilter<ApiErrorFilter>()
-            .MapPost("/run", (SimulationInputsBody inputs) => inputs.Run());
+            .MapPost("/run", (SimulationInputsBody inputs, AppDbContext db) => inputs.RunAsync(db));
         budget.MapGroup("/accounts").AddEndpointFilter<ApiErrorFilter>()
             .MapGet("/{id:guid}/loan-simulator/start", (Guid id, LoanSimulatorStart start) => start.FromLoanAsync(id));
 

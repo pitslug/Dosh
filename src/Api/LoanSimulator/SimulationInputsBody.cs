@@ -1,6 +1,9 @@
 using System.Text.Json;
+using Budgeting.Api.Accounts;
+using Budgeting.Api.Data;
 using Budgeting.Api.Infrastructure;
 using Budgeting.Engine.Loans;
+using Microsoft.EntityFrameworkCore;
 using Simulator = Budgeting.Engine.Loans.LoanSimulator;
 
 namespace Budgeting.Api.LoanSimulator;
@@ -13,7 +16,11 @@ public sealed record RateChangeBody(DateOnly? Date, int? RateBasisPoints, bool? 
 
 public sealed record BonusBody(long? Cents, DateOnly? FirstDate, int? GrowthBp, LoanSimulationBonusTo? To);
 
-public sealed record PropertyBody(long? ValueCents, int? GrowthBp);
+/// <summary>
+/// The property as sent. <c>AccountId</c> (docs/SPEC.md 4.27, "Property from a tracking account") names the open property
+/// tracking account whose value the page copied in; the run uses <c>ValueCents</c> as sent and never reads the account.
+/// </summary>
+public sealed record PropertyBody(long? ValueCents, int? GrowthBp, Guid? AccountId = null);
 
 public sealed record HeadroomBody(long? Cents, int? MaxLvrBp, DateOnly? ByDate);
 
@@ -51,6 +58,8 @@ public sealed record SimulationInputsBody
     public RecyclingBody? Recycling { get; init; }
 
     public const string InvalidCode = "simulation_invalid";
+
+    public const string PropertyAccountWords = "Choose a property tracking account.";
 
     /// <summary>A 400 <c>simulation_invalid</c> with plain words naming the box.</summary>
     public static ApiProblem Invalid(string words) => ApiProblem.BadInput(words, InvalidCode);
@@ -122,6 +131,34 @@ public sealed record SimulationInputsBody
 
     private static List<LoanSimulationDatedAmount> Dated(List<DatedAmountBody?>? entries, string noDate) =>
         (entries ?? []).Select(e => new LoanSimulationDatedAmount(e?.Date ?? throw Invalid(noDate), e?.Cents ?? 0)).ToList();
+
+    /// <summary>
+    /// Whether <paramref name="accountId"/> is an open tracking account of kind Property in this budget, loaded through the
+    /// budget filter, so another budget's account answers exactly as one that does not exist.
+    /// </summary>
+    public static Task<bool> IsPropertyAccountAsync(AppDbContext db, Guid accountId) =>
+        db.Set<Account>().AnyAsync(a => a.Id == accountId && a.Group == AccountGroup.Tracking && a.TrackingKind == TrackingKind.Property && !a.IsClosed);
+
+    /// <summary>
+    /// <see cref="Run"/>, after refusing a property <c>accountId</c> that is not an open property tracking account in this
+    /// budget (400 <c>simulation_invalid</c>). Like every Advanced input it is checked only while <see cref="Advanced"/> is on.
+    /// The run itself never reads the account.
+    /// </summary>
+    public async Task<LoanSimulationResult> RunAsync(AppDbContext db)
+    {
+        if (Advanced == true && Property?.AccountId is Guid accountId && !await IsPropertyAccountAsync(db, accountId))
+            throw Invalid(PropertyAccountWords);
+        return Run();
+    }
+
+    /// <summary>
+    /// These inputs as a stored scenario reads them: a property <c>accountId</c> that is no longer an open property tracking
+    /// account in this budget reads null, and the figures stay.
+    /// </summary>
+    public async Task<SimulationInputsBody> AsReadAsync(AppDbContext db) =>
+        Property is { AccountId: Guid accountId } property && !await IsPropertyAccountAsync(db, accountId)
+            ? this with { Property = property with { AccountId = null } }
+            : this;
 
     /// <summary>
     /// Runs the inputs, or refuses them with the engine's words (its check, or figures grown too large): the one way a run, a
