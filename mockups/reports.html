@@ -89,6 +89,7 @@
 <body class="app">
 <div id="app"></div>
 <script src="assets/common.js"></script>
+<script src="assets/infotip.js"></script>
 <script>
 /* Reports (SPEC 4.28, owner 12 December 2026; not built). Four reports over the budget's own transactions: Profit and loss,
    Net worth, Spending and Balance over time. In the app every figure, total, share, average and change comes from
@@ -496,16 +497,18 @@ const ACCT_COLOURS = ['#1f6fcc', '#c4561c', '#0f8a78', '#9a6a00', '#c2457d', '#2
 const colourOf = id => { const open = ordered().filter(a => !a.closed), i = open.findIndex(a => a.id === id); return i >= 0 && i < ACCT_COLOURS.length ? ACCT_COLOURS[i] : 'var(--muted)'; };
 const legend = items => `<div class="rlegend">${items.map(([c, t, kind]) => `<span><i class="sw${kind ? ' ln' + (kind === 'dash' ? ' dash' : '') : ''}" style="${kind ? 'border-color' : 'background'}:${c}"></i>${esc(t)}</span>`).join('')}</div>`;
 
+/* An i that opens a short explanation (assets/infotip.js): ids are unique on the page. */
+const tip = (id, label, parts) => `<button type="button" class="infotip" aria-label="${label}" title="${label}" aria-expanded="false" aria-controls="tip-${id}"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="6.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 7.2v4.3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="8" cy="4.9" r="1" fill="currentColor"/></svg></button><span class="infotip-pop" id="tip-${id}" hidden>${parts.map(x => `<span>${x}</span>`).join('')}</span>`;
 function headHtml() {
-  return `<header class="rephead"><h1>Reports</h1><small>Read from your transactions. Nothing here changes them.</small></header>
+  return `<header class="rephead"><h1>Reports</h1></header>
     <div class="rtabs" role="tablist" aria-label="Reports">${TABS.map(([id, t]) => `<button type="button" role="tab" id="tab-${id}" aria-controls="report" aria-selected="${S.tab === id}" tabindex="${S.tab === id ? 0 : -1}" data-tab="${id}">${t}</button>`).join('')}</div>`;
 }
 function pickerLabel(ids) {
   const all = ACCOUNTS.length;
   if (!ids.length) return 'None';
-  if (ids.length === all) return 'All accounts';
+  if (ids.length === all) return 'All';
   if (ids.length === 1) return ACCT(ids[0]).name;
-  return `${ids.length} of ${all} accounts`;
+  return `${ids.length} of ${all}`;
 }
 function pickerHtml(ids) {
   if (!pickerOpen) return '';
@@ -525,7 +528,7 @@ function filtersHtml() {
     <div class="anchor"><button type="button" class="pickbtn" id="f-accts" aria-haspopup="true" aria-expanded="${pickerOpen}" aria-controls="acct-menu">Accounts: <b>${esc(pickerLabel(ids))}</b><i aria-hidden="true">▾</i></button>${pickerHtml(ids)}</div>
     ${S.tab === 'spending' ? `<div class="seg" role="group" aria-label="Spending by">${[['category', 'By category'], ['payee', 'By payee']].map(([v, t]) => `<button type="button" data-by="${v}" aria-pressed="${S.by === v}">${t}</button>`).join('')}</div>` : ''}
     ${A && A.from !== undefined ? `<span class="span">${spanText(A.from, A.to)}</span>` : ''}
-  </div>${A && A.cut ? '<p class="note cutnote">All shows the last 10 years.</p>' : ''}`;
+  </div>${A && A.cut ? '<p class="note cutnote">All dates shows the last 10 years.</p>' : ''}`;
 }
 
 /* --- Profit and loss --- */
@@ -535,7 +538,7 @@ const nothing = words => `<section class="pane nothing">${words}</section>`;
 function profitLossHtml() {
   const R = A, cols = R.cols;
   if (!R.income.rows.length && !R.spending.groups.length && !R.spending.uncategorised) return nothing('Nothing in this range.');
-  const head = `<tr><th scope="col"><span class="sr-only">Row</span></th>${cols.map(colHead).join('')}<th scope="col" class="num">Total</th><th scope="col" class="num">Average<small>whole months</small></th></tr>`;
+  const head = `<tr><th scope="col"><span class="sr-only">Row</span></th>${cols.map(colHead).join('')}<th scope="col" class="num">Total</th><th scope="col" class="num">Average <small>(whole months)</small></th></tr>`;
   let body = `<tr class="rsec"><th colspan="${cols.length + 3}" scope="rowgroup">Income</th></tr>`;
   body += R.income.rows.map(r => `<tr><td class="i1">${esc(r.name)}</td>${figCells(r)}</tr>`).join('');
   body += `<tr class="rtot"><td>Total income</td>${figCells({ months: R.income.totalMonths, totalCents: R.income.totalCents, averageCents: R.income.averageCents })}</tr>`;
@@ -551,12 +554,10 @@ function profitLossHtml() {
   if (R.spending.uncategorised) body += `<tr class="rgrp"><td><span class="twist" aria-hidden="true"></span>Uncategorised</td>${figCells(R.spending.uncategorised)}</tr>`;
   body += `<tr class="rtot"><td>Total spending</td>${figCells({ months: R.spending.totalMonths, totalCents: R.spending.totalCents, averageCents: R.spending.averageCents })}</tr>`;
   body += `<tr class="rnet"><td>Net</td>${figCells(R.net)}</tr>`;
-  const partial = cols.filter(c => !c.whole);
-  return `<section class="pane card"><div class="cardhead"><h2>Profit and loss</h2>${legend([[C.in, 'Income'], [C.out, 'Spending'], [C.net, 'Net', 'line']])}</div>
+  return `<section class="pane card"><div class="cardhead">${legend([[C.in, 'Income'], [C.out, 'Spending'], [C.net, 'Net', 'line']])}</div>
       <div class="chart" id="ch-pl"><div class="rtip"></div></div></section>
-    <section class="pane card"><div class="cardhead"><h2>By month</h2><div class="acts"><button type="button" class="btn ghost sm" data-go="csv">Download CSV</button></div></div>
-      <div class="rtbl"><table><thead>${head}</thead><tbody>${body}</tbody></table></div>
-      <p class="foot">Whole dollars; hover a figure for the cents. Spending is money out, less refunds. A card counts when you spend on it, not when you pay it; a loan repayment counts in full.${partial.length ? ` ${partial.map(c => monthWord(c.ym)).join(' and ')} ${partial.length > 1 ? 'are' : 'is'} part of a month, so the average leaves ${partial.length > 1 ? 'them' : 'it'} out.` : ''}</p></section>`;
+    <section class="pane card"><div class="cardhead"><h2>By month ${tip('figures', 'About these figures', ['Whole dollars; hover for cents.', 'Spending is money out, less refunds.', 'A card counts when spent on, not when paid; a loan repayment counts in full.'])}</h2><div class="acts"><button type="button" class="btn ghost sm" data-go="csv">Download CSV</button></div></div>
+      <div class="rtbl"><table><thead>${head}</thead><tbody>${body}</tbody></table></div></section>`;
 }
 
 /* --- Net worth --- */
@@ -571,14 +572,13 @@ function netWorthHtml() {
     <tr class="rtot"><td>${words}</td>${all.map(p => cell(p[key])).join('')}</tr>`;
   const assets = R.accounts.filter(isAsset), debts = R.accounts.filter(x => !isAsset(x));
   return `<section class="pane card"><div class="headline"><b>Net worth ${whole(last.netCents)}</b>, <span>${ch === 0 ? 'no change' : (ch > 0 ? 'up ' : 'down ') + whole(Math.abs(ch))} since ${since}</span></div></section>
-    <section class="pane card"><div class="cardhead"><h2>Assets and debts</h2>${legend([[C.in, 'Assets'], [C.out, 'Debts'], [C.net, 'Net worth', 'line']])}</div>
+    <section class="pane card"><div class="cardhead"><h2>Assets and debts ${tip('sides', 'About assets and debts', ['Assets: cash and tracking accounts, tracking at their latest valuation; an overdrawn account shows below zero.', 'Debts: cards and loans, as amounts owed.'])}</h2>${legend([[C.in, 'Assets'], [C.out, 'Debts'], [C.net, 'Net worth', 'line']])}</div>
       <div class="chart" id="ch-nw"><div class="rtip"></div></div></section>
-    <section class="pane card"><div class="cardhead"><h2>By account</h2><small>Each month's balance at its end</small></div>
+    <section class="pane card"><div class="cardhead"><h2>By account</h2><small>Month-end balances</small></div>
       <div class="rtbl"><table><thead>${head}</thead><tbody>
       ${assets.length ? sec('Assets', assets, 1, 'assetsCents', 'Total assets') : ''}
       ${debts.length ? sec('Debts', debts, -1, 'debtsCents', 'Total debts') : ''}
-      <tr class="rnet"><td>Net worth</td>${all.map(p => cell(p.netCents)).join('')}</tr></tbody></table></div>
-      <p class="foot">Assets are cash and tracking accounts (an overdrawn account shows below zero); debts are cards and loans, as amounts owed. A tracking account counts at its latest valuation. Start is the balance at the end of ${longDate(R.from - 1)}.</p></section>`;
+      <tr class="rnet"><td>Net worth</td>${all.map(p => cell(p.netCents)).join('')}</tr></tbody></table></div></section>`;
 }
 
 /* --- Spending --- */
@@ -588,13 +588,12 @@ function spendingHtml() {
   const byCat = S.by === 'category';
   const rows = R.items.map(x => `<tr class="${x.key === (R.focus && R.focus.id) ? 'picked' : ''}${x.totalCents <= 0 ? ' low' : ''}"><td><button type="button" class="rowpick" data-focus="${esc(x.key)}" aria-pressed="${x.key === (R.focus && R.focus.id)}">${esc(x.name)}</button>${byCat && x.groupName ? `<small>${esc(x.groupName)}</small>` : ''}</td>${cell(x.totalCents)}<td>${x.totalCents > 0 ? pctText(x.shareBp) : '–'}</td></tr>`).join('');
   const f = R.focus;
-  return `<section class="pane card"><div class="cardhead"><h2>Spending ${byCat ? 'by category' : 'by payee'}</h2><small>Total ${whole(R.totalCents)}. Choose a bar or a row to see it month by month.</small></div>
+  return `<section class="pane card"><div class="cardhead"><h2>Spending ${byCat ? 'by category' : 'by payee'}</h2><small>Total ${whole(R.totalCents)}. Choose one for its months.</small></div>
       <div class="chart" id="ch-sp"><div class="rtip"></div></div></section>
-    ${f ? `<section class="pane card" id="focuscard"><div class="cardhead"><h2>${esc(f.name)}, month by month</h2><div class="acts"><span class="focusavg">${f.averageCents === null ? 'No whole months to average' : `Average <b title="${fmt(f.averageCents)}">${whole(f.averageCents)}</b> a month`}</span><button type="button" class="btn ghost sm" data-focus="">Close</button></div></div>
-      ${legend([[C.out, 'Spent'], [C.net, 'Average, whole months', 'dash']])}<div class="chart" id="ch-focus"><div class="rtip"></div></div></section>` : ''}
-    <section class="pane card"><div class="cardhead"><h2>Every ${byCat ? 'category' : 'payee'}</h2></div>
-      <div class="rtbl"><table><thead><tr><th scope="col">${byCat ? 'Category' : 'Payee'}</th><th scope="col" class="num">Total</th><th scope="col" class="num">Share</th></tr></thead><tbody>${rows}</tbody></table></div>
-      <p class="foot">Share is of the spending above zero. ${byCat ? 'A line item is named with its parent.' : 'A transfer with no payee is named after the other account; anything else without a payee is No payee.'}</p></section>`;
+    ${f ? `<section class="pane card" id="focuscard"><div class="cardhead"><h2>${esc(f.name)}, month by month</h2><div class="acts"><span class="focusavg">${f.averageCents === null ? 'No whole months in this range' : `Average <b title="${fmt(f.averageCents)}">${whole(f.averageCents)}</b> a month`}</span><button type="button" class="btn ghost sm" data-focus="">Close</button></div></div>
+      ${legend([[C.out, 'Spent'], [C.net, 'Average (whole months)', 'dash']])}<div class="chart" id="ch-focus"><div class="rtip"></div></div></section>` : ''}
+    <section class="pane card">
+      <div class="rtbl"><table><thead><tr><th scope="col">${byCat ? 'Category' : 'Payee'}</th><th scope="col" class="num">Total</th><th scope="col" class="num">Share ${tip('share', 'About shares', ['Share is of spending above zero.', byCat ? 'A line item is named with its parent.' : 'A transfer with no payee is named after the other account; anything else without a payee is No payee.'])}</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
 }
 
 /* --- Balance over time --- */
@@ -602,10 +601,10 @@ function balancesHtml() {
   const R = A, many = R.accounts.length > 8, combinedOnly = many || total;
   if (R.combined.points.every(p => p.cents === 0) && R.accounts.every(x => x.points.every(p => p.cents === 0))) return nothing('Nothing in this range.');
   const items = combinedOnly ? [[C.net, many ? `Total of ${R.accounts.length} accounts` : 'Total', 'line']] : R.accounts.map(x => [colourOf(x.accountId), x.name, 'line']);
-  return `<section class="pane card"><div class="cardhead"><h2>Balance over time</h2><div class="acts"><label class="onsw"><input type="checkbox" id="f-total"${total ? ' checked' : ''}${many ? ' disabled' : ''}>Total</label></div></div>
-      ${many ? `<p class="note" style="margin-bottom:8px">Showing the total of ${R.accounts.length} accounts. Choose 8 or fewer to see each one.</p>` : ''}
+  return `<section class="pane card"><div class="cardhead"><div class="acts"><label class="onsw"><input type="checkbox" id="f-total"${total ? ' checked' : ''}${many ? ' disabled' : ''}>Total</label></div></div>
+      ${many ? `<p class="note" style="margin-bottom:8px">Choose 8 or fewer accounts to see each one.</p>` : ''}
       ${legend(items)}<div class="chart" id="ch-bal"><div class="rtip"></div></div>
-      <p class="foot">Each account's balance at the end of each day it changed. The figures are in the register.</p></section>`;
+      <p class="foot">End-of-day balances.</p></section>`;
 }
 
 /* ---------- charts: inline SVG at the box's own width, thin marks, 2px lines, a recessive grid, one axis ---------- */
@@ -799,7 +798,7 @@ function csv() {
   a.href = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
   a.download = `profit-and-loss-${isoOf(R.from)}-to-${isoOf(R.to)}.csv`;
   document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 0);
-  toast('Profit and loss downloaded as CSV');
+  toast('CSV downloaded');
 }
 document.addEventListener('click', e => {
   const t = e.target;

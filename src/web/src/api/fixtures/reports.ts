@@ -17,7 +17,7 @@ export const BAD_QUERY = 'bad_query';
 export const REPORT_WORDS = {
   range: 'range must be this-month, last-month, last-3-months, last-6-months, last-12-months, this-year, last-year, this-fy, last-fy, all or custom.',
   customNeedsBoth: 'A custom range needs both from and to.',
-  datesOnlyWithCustom: 'Dates are taken only with range=custom.',
+  datesOnlyWithCustom: 'Dates need the Custom range.',
   startAfterEnd: 'The start date must be on or before the end date.',
   tooFarApart: 'Choose dates no more than 10 years apart.',
   by: 'by must be category or payee.',

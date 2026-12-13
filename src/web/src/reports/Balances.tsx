@@ -25,16 +25,16 @@ export function Balances({ r, span }: { r: BalancesReport; span: string }) {
 
   return (
     <section className="pane card">
-      <div className="cardhead"><h2>Balance over time</h2>
+      <div className="cardhead">
         <div className="acts">
           <label className="onsw"><input type="checkbox" checked={combinedOnly} disabled={many} onChange={(e) => setTotal(e.target.checked)} />Total</label>
         </div>
       </div>
-      {many && <p className="note" style={{ marginBottom: 8 }}>{REPORT_TEXT.manyLines(r.accounts.length)}</p>}
+      {many && <p className="note" style={{ marginBottom: 8 }}>{REPORT_TEXT.manyLines}</p>}
       <Legend testId="legend" items={series.map((s) => [s.color, s.name, 'line'])} />
       <StepChart height={320} from={r.from} to={r.to} series={series}
         label={`Balance over time, ${span}: ${series.map((s) => `${s.name} ${wholeMoney(s.points.at(-1)?.cents ?? 0)} at the end`).join(', ')}.`} />
-      <p className="foot">Each account&apos;s balance at the end of each day it changed. The figures are in the register.</p>
+      <p className="foot">End-of-day balances.</p>
     </section>
   );
 }
