@@ -1056,6 +1056,19 @@ tr.group .gnm:focus-visible { outline: 3px solid var(--mode); outline-offset: 2p
 .bankfill td:last-child { text-align: right; width: 74px; }
 .bankfill .same { color: var(--muted); font-size: 13px; }
 
+/* The "i" that opens a short explanation beside a heading, label or figure (owner, 13 December 2026; src/web/src/ui/InfoTip.tsx,
+   assets/infotip.js). A real button, muted until used; its box is larger than the icon, for a finger, but its margins pull it in
+   so it never changes the height of the line it sits in. The tip is one small floating surface like .pop, in body type whatever
+   surrounds it (a heading, a label), each child its own short paragraph. */
+.infotip { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; margin: -4px 0 -4px 2px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--muted); vertical-align: middle; cursor: pointer; }
+.infotip:hover, .infotip[aria-expanded="true"] { color: var(--ink); }
+.infotip:focus-visible { border-radius: 50%; }
+.infotip svg { display: block; }
+.infotip-pop { position: fixed; z-index: 40; display: block; width: max-content; max-width: min(22em, calc(100vw - 16px)); padding: 9px 12px; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 18px rgba(20, 38, 45, .14); font: 400 13.5px/1.4 var(--body); letter-spacing: normal; text-align: left; text-transform: none; white-space: normal; cursor: auto; }
+.infotip-pop[hidden] { display: none; }
+.infotip-pop > * { display: block; margin: 0; }
+.infotip-pop > * + * { margin-top: 6px; }
+
 /* A box you type in never takes the page's focus ring: a ring round a box that has its own border reads as a heavy double
    box (owner, 3 December 2026). Its border takes the colour instead; a box marked wrong keeps its red one. Buttons, links
    and rows keep the ring. These rules stay last in the file, so no later border or ring wins over them. */

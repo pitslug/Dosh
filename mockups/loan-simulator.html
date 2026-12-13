@@ -105,6 +105,7 @@
 <body class="app">
 <div id="app"></div>
 <script src="assets/common.js"></script>
+<script src="assets/infotip.js"></script>
 <script>
 /* Loan simulator (SPEC 4.27, owner 12 December 2026; not built). A projection of a loan: minimum repayments alone against the
    person's own strategy. Ported from the owner's own simulator into Dosh's look. In the app every figure comes from
@@ -530,7 +531,7 @@ function recyclingHtml(R) {
     <p class="sell">${sell}</p><p class="note" style="margin-top:8px">${note}</p></section>`;
 }
 function notesHtml(adv) {
-  return `<section class="pane card notes"><h2>How this is worked out</h2>
+  return `<section class="pane card notes"><h2>How this is worked out <button type="button" class="infotip" aria-label="About how this is worked out" title="About how this is worked out" aria-expanded="false" aria-controls="tip-method"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="6.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 7.2v4.3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="8" cy="4.9" r="1" fill="currentColor"/></svg></button><span class="infotip-pop" id="tip-method" hidden><span>Example tip (package 0): the words of this card can move in here.</span><span>A tip holds a few short paragraphs, at most about 22em wide.</span></span></h2>
     <p>Interest is worked out each day on the balance less the offset, at the rate on that day, and charged with each repayment. Your bank rounds a little differently, so its figures may differ by a few dollars.</p>
     <p>Each repayment is the larger of the minimum and what you pay, and never more than is owing. The minimum is the standard repayment that clears the balance over the term at the rate; a rate change or a redraw works it out again over the time left, as a bank does, and does not change what you pay. Minimum only pays the minimum with no offset, lump sums${adv ? ', redraws or bonus' : ''}; rate changes count for both lines.</p>
     ${adv ? '<p>Growth applies on each anniversary of the start date. The bonus is paid each year on its date; into the offset it lowers the interest and stays yours to use. Property and the portfolio grow a little each period.</p>' : ''}
