@@ -178,7 +178,7 @@ describe('Import from YNAB', () => {
   const refusals: [string, number, string, string | null, boolean][] = [
     ['a bad token', 400, 'That is not a YNAB personal access token. Paste the token exactly as YNAB shows it.', null, false],
     ['a refused token', 400, 'YNAB did not accept that token.', null, false],
-    ['not an admin', 403, 'Only an admin can import.', null, false],
+    ['not an admin', 403, 'Only an administrator can import.', null, false],
     ['a refused target', 409, 'This budget already has accounts, categories or transactions and was not imported from this source. Import into a new, empty budget.', null, false],
     ['another import running', 409, 'Another import is running. Try again when it has finished.', 'import-busy', true],
     ['a clash', 409, 'This change clashed with another change saved at the same time. Nothing was saved; try again.', 'try-again', true],

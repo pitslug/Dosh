@@ -49,7 +49,7 @@ const MARKERS = [
   // The bank feed: the preview state's storage key and a label, the invented address, and the server's words the client
   // only ever shows from the GET or a refusal, so a copy in the build means the client kept one.
   'fixtures-bank-feed', 'Address not public', 'budget.example.net', 'Set DATA_DIR to a kept volume first.',
-  'stops any bank connection made with the old ones until it is made again.', 'The bank feed keys can no longer be read.',
+  'stops every bank connection made with the old ones until each is made again.', 'The bank feed keys can no longer be read.',
   'openfeed needs addresses it can reach over HTTPS', 'or clear both.', 'To clear them, send both empty.',
   'The name cannot hold control or formatting characters.', 'such as alex@example.net.', 'Use a name of at most 100 characters.',
   'Use a contact email of at most 254 characters.',
@@ -60,7 +60,7 @@ const MARKERS = [
   'Not updating since', 'There is no bank connection with that id.', 'Only cash accounts and cards can take a bank feed',
   'Only an open account can take a bank feed.', 'This account already has a bank feed.', 'already feeds an account in this budget.',
   'or create the account without a bank feed.', 'The start date cannot be after today.', 'Choose it again from the list, or connect the bank again.',
-  'Only an admin can manage bank feeds.', 'leave openingCents out.', 'Set up the bank feed in Settings first.', 'Return to a page of this budget.',
+  'Only an administrator can manage bank feeds.', 'leave openingCents out.', 'Set up the bank feed in Settings first.', 'Return to a page of this budget.',
   'This bank feed is already being updated.', 'That account has no bank feed.', 'Copy both from openfeed', 'Send both the client ID and the App ID.',
   // The top-up address comes from the server's link view; the server's kind-change refusal.
   'app.openfeed.au', 'Stop the feed before changing its kind.', 'The start date can only move earlier.',

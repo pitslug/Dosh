@@ -81,7 +81,7 @@ public sealed class BankLinking(AppDbContext db, BankFeedKeys keys, BankFeedPull
     public const string UnavailableCode = "bank_feed_account_unavailable";
     public const string UnavailableText = "That bank account cannot be linked now. Choose it again from the list, or connect the bank again.";
 
-    public const string ForbiddenText = "Only an admin can manage bank feeds.";
+    public const string ForbiddenText = "Only an administrator can manage bank feeds.";
     public const string OpeningText = "A new account with a bank feed takes its starting balance from the bank: leave openingCents out.";
 
     private const char LineBreak = (char)10;

@@ -5,10 +5,11 @@ import { api, ApiError } from '../../api';
 import { SIGN_IN_PATH } from '../../api/http';
 import type { AuthConfig, Budget, Id, Invite, InviteWithToken, Me, UpdateUserRequest, UserSummary } from '../../api/types';
 import { keys, useAuthConfig, useBudgets, useMe, useOwnBudgetsChanged } from '../../queries';
-import { inviteExpiryLine, inviteLink, isLastAdmin, signsInWith, type SettingsSection } from '../../settings/logic';
+import { inviteExpiryLine, inviteLink, isLastAdmin, lastSignedInText, signsInWith, type SettingsSection } from '../../settings/logic';
 import { FreshProof, settingsReturnUrl } from '../../shell/FreshSignIn';
 import { NO_BUDGET_TEXT } from '../../shell/OpenBudget';
 import { SsoButton } from '../../ui/SsoButton';
+import { now } from '../../clock';
 import { useToast } from '../../ui/Toast';
 import { useCopy, useGuarded } from './useGuarded';
 
@@ -318,7 +319,7 @@ export function SelfPanel({ me, users, go }: { me: Me; users: UserSummary[] | un
   return (
     <>
       <PanelTitle avatar={<Avatar name={me.displayName} kind="self" />} title={me.displayName} tags={tags}
-        sub={me.username} />
+        sub={`${me.username}. Last signed in: ${lastSignedInText(me.lastSignedInAt, now())}.`} />
       <Row label="Display name">
         <form className="inline" style={{ maxWidth: 420 }} onSubmit={(e) => void saveName(e)}>
           <input id="self-name" aria-label="Display name" value={draftName} autoComplete="name" onChange={(e) => { name.drop(); setDraftName(e.target.value); }} />

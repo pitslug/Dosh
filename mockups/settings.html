@@ -173,7 +173,7 @@ function personPanel(p) {
   const self = p.id === meId();
   const tags = [self && '<span class="tag you">You</span>', p.admin && '<span class="tag">Administrator</span>', p.off && '<span class="tag off">Turned off</span>',
     p.invited && '<span class="tag wait">Invited, not yet joined</span>'].filter(Boolean).join('');
-  const sub = p.invited ? `Invite link expires ${day(p.expires)}` : esc(p.username);
+  const sub = p.invited ? `Invite link expires ${day(p.expires)}` : self ? `${esc(p.username)}. Last signed in: ${esc(p.last)}.` : esc(p.username);
   const body = p.invited ? invitedBody(p) : self ? selfBody(p) : otherBody(p);
   return `<div class="ptitle">${avatarHtml(p)}<div><h2 id="pp-title" tabindex="-1">${esc(p.name)} ${tags}</h2><small>${sub}</small></div></div>${body}`;
 }
@@ -291,7 +291,7 @@ function peopleSection() {
     <div class="pane ppanel solo" id="ppanel">${personPanel(me())}</div></section>`;
   const panel = S.adding ? addHtml() : personPanel(P(S.sel) || me());
   return `<section aria-labelledby="sec-title"><div class="sechead withbtn"><div><h1 id="sec-title" tabindex="-1">People</h1>
-      <p>Select a person, or press Enter on their row, to change how they sign in.</p></div>
+      <p>Select a person to change how they sign in.</p></div>
       <button type="button" class="btn ghost" id="add-btn" data-go="add-open">+ Add a person</button></div>
     <div class="pinner"><div class="pane plist"><table aria-label="People"><thead><tr><th>Name</th><th>Role</th><th>Password</th><th>Single sign-on</th><th>Last signed in</th><th>Last used</th><th>Status</th></tr></thead>
       <tbody>${PEOPLE.map(rowHtml).join('')}</tbody></table></div>
@@ -636,7 +636,7 @@ const GO = {
   'bf-setup'() { needProof('bf-keys', 'The keys are this instance’s credential at openfeed.', () => { S.bf.keys = 'ready'; S.focus = 'bf-jurl'; toast('Bank feed keys made. Copy the public key address into openfeed.'); }); },
   'bf-replace'() { S.bf.replacing = true; S.focus = 'bf-rq'; },
   'bf-replace-cancel'() { S.bf.replacing = false; S.pending = null; S.focus = 'bf-keys'; },
-  'bf-replace-ok'() { needProof('bf-keys', 'Replacing the keys stops any bank connection made with the old ones.', () => { S.bf.replacing = false; S.focus = 'bf-jurl'; toast('Bank feed keys replaced'); }); },
+  'bf-replace-ok'() { needProof('bf-keys', 'Replacing the keys stops every bank connection made with the old ones until each is made again.', () => { S.bf.replacing = false; S.focus = 'bf-jurl'; toast('Bank feed keys replaced'); }); },
   'cb-copy'() { copyText(CALLBACK, $('#w-cb') ? 'w-cb' : 'e-cb', 'Callback address'); return false; },
   'wiz-example'() { Object.assign(S.wiz, EXAMPLE); S.focus = 'w-issuer'; },
   'icon-example'(_, t) { S.icon = EXAMPLE_SSO_ICON; S.focus = t.closest('.iconpick').querySelector('input').id; toast('Button icon saved'); },

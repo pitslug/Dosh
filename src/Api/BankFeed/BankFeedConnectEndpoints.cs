@@ -424,7 +424,7 @@ internal sealed class BankFeedAdminFilter : IEndpointFilter
         var http = context.HttpContext;
         var authorization = http.RequestServices.GetRequiredService<IAuthorizationService>();
         if (!(await authorization.AuthorizeAsync(http.User, AuthNames.AdminPolicy)).Succeeded)
-            return Results.Problem(title: "Forbidden", detail: "Only an admin can manage bank feeds.", statusCode: StatusCodes.Status403Forbidden);
+            return Results.Problem(title: "Forbidden", detail: "Only an administrator can manage bank feeds.", statusCode: StatusCodes.Status403Forbidden);
         return await next(context);
     }
 }

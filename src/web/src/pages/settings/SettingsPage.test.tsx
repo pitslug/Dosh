@@ -78,6 +78,13 @@ describe('settings page', () => {
     expect(panel().queryByText(/Last used:|Last signed in:/)).toBeNull();
   });
 
+  it('keeps your own last sign-in under your name, so a sign-in you did not make shows, and nothing else there', async () => {
+    open('/settings?section=people');
+    await screen.findByRole('button', { name: 'Jordan' });
+    const sub = panel().getByText(/^alex\. Last signed in: .+\.$/, { selector: '.ptitle small' });
+    expect(sub.textContent).not.toMatch(/Signs in with|Last used/);
+  });
+
   it('names every control: the section list and each person’s row button, with the selected one marked', async () => {
     open('/settings?section=people');
     expect(await screen.findByRole('button', { name: /^Budget/ })).toBeTruthy();
@@ -254,7 +261,7 @@ describe('budgets in Settings (SPEC 4.10)', () => {
     const second = await card('Trying things out');
     expect(within(household).getByRole('link', { name: 'Budget settings for Household' }).getAttribute('href')).toBe('/b/b-home/settings');
     expect(within(second).getByRole('link', { name: 'Budget settings for Trying things out' }).getAttribute('href')).toBe('/b/b-trial/settings');
-    expect(screen.queryByLabelText('Weekday used to count weeks')).toBeNull();
+    expect(screen.queryByLabelText('Week counted by')).toBeNull();
     expect(screen.queryByRole('combobox')).toBeNull();
     expect(screen.queryByRole('button', { name: /^Rename/ })).toBeNull();
     expect(update).not.toHaveBeenCalled();
@@ -326,7 +333,7 @@ describe('budgets in Settings (SPEC 4.10)', () => {
     expect(within(sections).getAllByRole('button').map((b) => b.querySelector('span')?.textContent)).toEqual(['Your account']);
     expect(screen.queryByRole('article', { name: 'Household' })).toBeNull();
     expect(screen.queryByRole('button', { name: '+ New budget' })).toBeNull();
-    expect(screen.queryByLabelText('Weekday used to count weeks')).toBeNull();
+    expect(screen.queryByLabelText('Week counted by')).toBeNull();
   });
 });
 
