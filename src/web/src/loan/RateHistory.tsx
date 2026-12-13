@@ -65,8 +65,8 @@ export function RateHistory({ account, onClose }: { account: Account; onClose: (
   }
 
   return (
-    <Dialog label={`${account.name} interest rate`} className="ld" onClose={onClose}>
-      <h2>{account.name} interest rate</h2>
+    <Dialog label={`${account.name} rate history`} className="ld" onClose={onClose}>
+      <h2>{account.name} rate history</h2>
       {error && !rates && <p className="err" role="alert">{error.message}</p>}
       {rates && rates.length > 0 && <RateChart rates={rates} />}
       {rates && (

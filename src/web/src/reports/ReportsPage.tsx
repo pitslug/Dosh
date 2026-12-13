@@ -75,7 +75,7 @@ function Reports({ budgetId, tab, search }: { budgetId: string; tab: ReportTab; 
 
   return (
     <div className="col rep">
-      <header className="rephead"><h1>Reports</h1><small>Read from your transactions. Nothing here changes them.</small></header>
+      <header className="rephead"><h1>Reports</h1></header>
       <div className="rtabs" role="tablist" aria-label="Reports" ref={tabsRef}>
         {REPORT_TABS.map((t) => (
           <button key={t} type="button" role="tab" id={`tab-${t}`} aria-controls="report" aria-selected={tab === t} tabIndex={tab === t ? 0 : -1}
@@ -119,8 +119,8 @@ function Filters({ tab, filters, answer, accounts, go }: {
   const named = one(filters.accounts);
   const used = new Set(named !== undefined ? named.split(',').filter(Boolean) : answer?.accountIds ?? []);
   const known = named !== undefined || !!answer;
-  const label = !known ? '' : used.size === 0 ? 'None' : used.size === ordered.length ? 'All accounts'
-    : used.size === 1 ? ordered.find((a) => used.has(a.id))?.name ?? '1 account' : `${used.size} of ${ordered.length} accounts`;
+  const label = !known ? '' : used.size === 0 ? 'None' : used.size === ordered.length ? 'All'
+    : used.size === 1 ? ordered.find((a) => used.has(a.id))?.name ?? '1 account' : `${used.size} of ${ordered.length}`;
   const range = one(filters.range) || DEFAULT_RANGE;
   const custom = range === 'custom';
   const pick = (ids: string[]) => go(withAccounts(filters, ids));

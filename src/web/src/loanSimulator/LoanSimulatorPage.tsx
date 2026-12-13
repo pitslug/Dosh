@@ -15,7 +15,7 @@ import { SimInputs } from './SimInputs';
 import { SimResults } from './SimResults';
 import { dateText, ignoredText } from './words';
 
-export const UNREADABLE_SCENARIO = 'This scenario could not be read. Start again from a loan or from your own figures.';
+export const UNREADABLE_SCENARIO = 'This scenario could not be read. Start a new one.';
 const NEW_NAME = 'New scenario';
 /** How long after the last change a run is sent (SPEC 4.27). */
 export const RUN_DELAY_MS = 300;
@@ -316,7 +316,7 @@ export function LoanSimulatorPage() {
 
   function addRedraw(date: string, cents: number) {
     setForm((f) => ({ ...f, wdAmt: '', redraws: [...f.redraws, { date, amount: moneyEntry(cents) }].sort((x, y) => x.date.localeCompare(y.date)) }));
-    toast(`A redraw of ${formatMoney(cents)} on ${dateText(date)} is in Redraws.`);
+    toast(`Redraw added: ${formatMoney(cents)} on ${dateText(date)}.`);
   }
 
   /** Opens a question in the bar, remembering the control that asked. */
@@ -343,7 +343,7 @@ export function LoanSimulatorPage() {
   return (
     <div className="col sim">
       <header className="simhead">
-        <div className="titlerow"><div><h1>Loan simulator</h1><small>A projection. It reads your loans and changes nothing in them.</small></div></div>
+        <div className="titlerow"><div><h1>Loan simulator</h1><small>A projection. Your loans are not changed.</small></div></div>
         <div className="scenrow">
           <div className="anchor" ref={anchorRef}>
             <button type="button" ref={pickerRef} className="btn ghost picker" aria-haspopup="true" aria-expanded={pickerOpen} aria-controls="sc-menu"
@@ -361,22 +361,21 @@ export function LoanSimulatorPage() {
                     </button>
                   )) : <p className="empty" style={{ padding: '4px 8px' }}>{scenarios ? 'None saved yet.' : ''}</p>}
                 </div>
-                <h3 id="sc-loan">New from a loan</h3>
-                <div role="group" aria-labelledby="sc-loan">
-                  {loans.map((a) => (
-                    <button type="button" key={a.id} onClick={() => go({ kind: 'loan', accountId: a.id })}>{a.name}<small>Owing {formatMoney(-a.balanceCents)}</small></button>
-                  ))}
-                </div>
                 <h3 id="sc-new">New</h3>
-                <div role="group" aria-labelledby="sc-new"><button type="button" onClick={() => go({ kind: 'own' })}>New from your own figures</button></div>
+                <div role="group" aria-labelledby="sc-new">
+                  {loans.map((a) => (
+                    <button type="button" key={a.id} onClick={() => go({ kind: 'loan', accountId: a.id })}>From {a.name}<small>Owing {formatMoney(-a.balanceCents)}</small></button>
+                  ))}
+                  <button type="button" onClick={() => go({ kind: 'own' })}>From your own figures</button>
+                </div>
               </div>
             )}
           </div>
           {cur && <>
             {dirty && <span className="dirty">Not saved</span>}
-            <span className="from">{from ? `Started from ${from}` : 'Your own figures'}</span>
+            {from && <span className="from">Started from {from}</span>}
             <span className="acts">
-              {from && cur.form && <button type="button" className="btn ghost" onClick={() => void refresh()}>Refresh from {from}</button>}
+              {from && cur.form && <button type="button" className="btn ghost" onClick={() => void refresh()}>Refresh</button>}
               <button type="button" className="btn" disabled={!cur.form || (!isNew && !dirty)}
                 onClick={() => {
                   setHeadError('');
@@ -401,7 +400,6 @@ export function LoanSimulatorPage() {
           else void answerAsk(true);
         }} />}
 
-      {!cur && <p className="pane startnote">Choose a saved scenario, or start one from a loan or from your own figures.</p>}
       {cur && !cur.form && <p className="pane startnote" role="alert">{UNREADABLE_SCENARIO}</p>}
       {cur?.form && (
         <div className="simbody">
@@ -428,7 +426,7 @@ function AskBar({ ask, name, inputRef, yesRef, onKey, onAnswer, onAnswerLeave }:
   if (ask.kind === 'delete') {
     return (
       <div className="selbar" role="alertdialog" aria-labelledby="ask-q" onKeyDown={onKey}>
-        <b id="ask-q">Delete the scenario {name}?</b><span>The loan itself is not changed.</span>
+        <b id="ask-q">Delete the scenario {name}?</b>
         <button type="button" className="btn" ref={yesRef} onClick={() => onAnswer(true)}>Yes, delete</button>
         <button type="button" className="btn ghost" onClick={() => onAnswer(false)}>Keep</button>{err}
       </div>

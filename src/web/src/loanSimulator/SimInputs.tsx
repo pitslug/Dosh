@@ -1,11 +1,11 @@
 import { useRef, type ReactNode } from 'react';
 import type { SimulationResult } from '../api/types';
 import { formatMoney } from '../money';
+import { InfoTip } from '../ui/InfoTip';
 import type { ListKind, SimForm } from './form';
 import { dateText, PERIOD } from './words';
 
-export const MIN_NOTE = 'Your repayment in Loan details, taken as the minimum. If you pay more than the bank asks, put the bank’s minimum here.';
-export const SIMPLE_NOTE = 'Advanced settings are kept but not counted while Simple is on.';
+export const MIN_NOTE = 'From Loan details. If you pay extra, enter the bank’s minimum.';
 
 type TextKey = { [K in keyof SimForm]: SimForm[K] extends string ? K : never }[keyof SimForm];
 
@@ -75,7 +75,7 @@ export function SimInputs({ form, set, setList, loanName, answer, repaymentCents
 
   const minNow = answer?.tiles.minimumNowCents ?? null;
   const minHint = minNow === null ? ''
-    : `Minimum now: ${formatMoney(minNow)} a ${per}.${repaymentCents !== null && repaymentCents < minNow ? ' Yours is below it, so the minimum is paid.' : ' Empty pays the minimum.'}`;
+    : `Minimum now: ${formatMoney(minNow)} a ${per}.${repaymentCents !== null && repaymentCents < minNow ? ' Yours is below it, so the minimum is paid.' : ''}`;
 
   return (
     <section className="pane inputs" aria-label="Inputs">
@@ -84,7 +84,6 @@ export function SimInputs({ form, set, setList, loanName, answer, repaymentCents
           <button type="button" aria-pressed={!adv} onClick={() => set('advanced', false)}>Simple</button>
           <button type="button" aria-pressed={adv} onClick={() => set('advanced', true)}>Advanced</button>
         </div>
-        {!adv && <p className="note">{SIMPLE_NOTE}</p>}
       </div>
       {sec('Loan', <>
         {money('balance', 'Balance owing', '0.00')}
@@ -98,7 +97,7 @@ export function SimInputs({ form, set, setList, loanName, answer, repaymentCents
           </div>
         </div>
         <div className="two">{box('start', 'Start date', { type: 'date' })}{box('first', 'First repayment', { type: 'date' })}</div>
-        <p className="note">Start date: the day the balance is as at. An empty first repayment is one {per} after it.</p>
+        <p className="note">Empty first repayment: one {per} after the start.</p>
         <fieldset className="setby"><legend>Set the loan by</legend>
           <label className="check"><input type="radio" name="by" value="term" checked={form.by === 'term'} onChange={() => set('by', 'term')} />Remaining term</label>
           <label className="check"><input type="radio" name="by" value="minimum" checked={form.by === 'minimum'} onChange={() => set('by', 'minimum')} />Minimum repayment</label>
@@ -114,10 +113,10 @@ export function SimInputs({ form, set, setList, loanName, answer, repaymentCents
             <input id="i-termout" readOnly value={answer ? `${answer.term.periods} repayments, the last on ${dateText(answer.term.endDate)}` : ''} /></div>
         </>}
       </>)}
-      {sec('Offset account', <>
+      {sec(<>Offset account <InfoTip label="About the offset"><span>Interest is charged on the balance less the offset.</span></InfoTip></>, <>
         <div className="two">{money('offset', 'Balance today')}{money('offsetMonthly', 'Added each month')}</div>
         {adv && box('offGrowth', 'Offset money growth, % a year')}
-        <p className="note">Interest is charged on the balance less the offset. A negative amount each month takes money out.</p>
+        <p className="note">A negative monthly amount takes money out.</p>
       </>)}
       {sec('Your repayment', <>
         {money('repayment', `What you pay, per ${per}`, 'The minimum')}
@@ -133,23 +132,23 @@ export function SimInputs({ form, set, setList, loanName, answer, repaymentCents
               <option value="loan">The loan</option><option value="offset">The offset account</option>
             </select></div>
         </div>
-        <p className="note">Paid every year on that date until the loan is paid off.</p>
       </>)}
-      {sec(<>Lump sums {add('lumps', 'lump sum')}</>, <>{entries('lumps')}<p className="note">Straight off the loan on the day.</p></>)}
+      {sec(<>Lump sums {add('lumps', 'lump sum')}</>, entries('lumps'))}
       {adv && sec(<>Redraws {add('redraws', 'redraw')}</>, <>{entries('redraws')}
-        <p className="note">Money taken back out, a renovation for example. The minimum is worked out again over the time left.</p></>)}
-      {sec(<>Rate changes {add('rates', 'rate change')}</>, <>{entries('rates')}
-        <p className="note">The new rate from that date, for both lines. The minimum is worked out again over the time left, as a bank does.</p></>)}
-      {adv && sec('Property', <>
+        <p className="note">Money taken back out of the loan.</p></>)}
+      {sec(<>Rate changes {add('rates', 'rate change')}</>, entries('rates'))}
+      {adv && sec(<>Property <InfoTip label="About LVR"><span>LVR is all debt on the property over its value; the offset is not taken off.</span></InfoTip></>, <>
         <div className="two">{money('propValue', 'Value today', 'None')}{box('propGrowth', 'Growth, % a year')}</div>
-        <p className="note">For equity and LVR. LVR is all the debt against the property over its value, offset not taken off, as a lender judges it.</p>
       </>)}
-      {adv && sec(<>Debt recycling <label className="onsw"><input type="checkbox" id="i-drOn" checked={form.drOn} onChange={(e) => set('drOn', e.target.checked)} />On</label></>, <>
+      {adv && sec(<>Debt recycling <label className="onsw"><input type="checkbox" id="i-drOn" checked={form.drOn} onChange={(e) => set('drOn', e.target.checked)} />On</label>
+        {form.drOn && <> <InfoTip label="About debt recycling">
+          <span>Each year that share of what you paid above the minimum is borrowed back as an interest-only split and invested, within the max LVR.</span>
+          <span>Income and tax refunds go onto the home loan.</span>
+        </InfoTip></>}</>, <>
         <div className="two">{box('drShare', 'Share recycled, %')}{money('drFixed', 'Plus each year')}</div>
         <div className="two">{box('drLvr', 'Max LVR, %')}{box('drRate', 'Split rate, % a year', { placeholder: 'Home loan rate' })}</div>
         <div className="two">{box('drYield', 'Income yield, % a year')}{box('drGrowth', 'Portfolio growth, % a year')}</div>
         {box('drTax', 'Tax rate with the Medicare levy, %')}
-        <p className="note">Once a year, that share of what you paid off above the minimum is borrowed back as an interest-only investment split and invested, kept under the max LVR. Investment income and any tax refund go onto the home loan.</p>
       </>)}
     </section>
   );
