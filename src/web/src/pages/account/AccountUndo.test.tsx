@@ -64,7 +64,7 @@ describe('the register holds only real transactions (SPEC 4.15)', () => {
     expect(screen.queryByText(/Expected (pay|from bill)/)).toBeNull();
     expect(screen.queryByText(/^Matches /)).toBeNull();
     expect(screen.queryByText(/Grey italic rows/)).toBeNull();
-    expect(screen.getByText('Bold rows came from the bank: tick or save one to approve it.')).toBeTruthy();
+    expect(screen.queryByText(/Bold rows came from the bank/)).toBeNull();
   });
 });
 
@@ -229,8 +229,11 @@ describe('undo and redo on the account page', () => {
     await waitFor(() => expect(toastText()).toBe('2 marked not cleared'));
 
     fireEvent.click(screen.getByRole('button', { name: 'Reconcile' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Yes, it matches' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Yes' }));
     await waitFor(() => expect(undoButton().title).toBe('Undo reconciled Everyday (Ctrl+Z)'));
+    // A reconcile that succeeds closes the panel; the toast says it.
+    await waitFor(() => expect(toastText()).toMatch(/^Everyday reconciled at \$[\d,]+\.\d\d$/));
+    expect(screen.queryByRole('region', { name: 'Reconcile' })).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Clear selection' }));
     // Click to make the row current; Delete asks in the bar above the list (the edit row has no Delete since the row menu).

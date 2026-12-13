@@ -52,7 +52,7 @@ describe('the keyboard tips', () => {
     ]);
     expect(row?.className).toBe('tipset off');
     expect(row?.getAttribute('aria-hidden')).toBe('true');
-    expect(words(row as Element)).toEqual(['Enter Tab next', 'ShiftTab back', 'Enter on an amount saves (in a split, on the last line)', 'CtrlEnter save', 'Esc cancel', '+− day']);
+    expect(words(row as Element)).toEqual(['Enter Tab next', 'ShiftTab back', 'Enter in Out or In: save', 'CtrlEnter save', 'Esc cancel', '+− day']);
 
     fireEvent.click(screen.getByRole('button', { name: /Add transaction/ }));
     await screen.findByRole('button', { name: 'Save' });
@@ -72,9 +72,10 @@ describe('the keyboard tips', () => {
 });
 
 describe('the legend', () => {
-  it('says the shorter sentence', async () => {
+  it('has no sentence about bold rows: the To approve entry says it', async () => {
     open();
-    expect(await screen.findByText('Bold rows came from the bank: tick or save one to approve it.')).toBeTruthy();
+    await screen.findByText('Southern Mobile');
+    expect(screen.queryByText(/Bold rows came from the bank/)).toBeNull();
     expect(screen.queryByText(/Every transaction needs a category\. Bold rows/)).toBeNull();
   });
 });

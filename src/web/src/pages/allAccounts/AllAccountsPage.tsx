@@ -124,7 +124,7 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
     if (targets.length > 1) { bulkRef.current?.focus(); return; }
     const t = targets[0];
     if (!t) return;
-    if (!takesCategory(t)) { actions.toast(t.splits.length ? 'Edit the split to change its lines.' : 'This row takes no category.'); return; }
+    if (!takesCategory(t)) { actions.toast(t.splits.length ? 'Already split. Edit it to change its lines.' : 'This row takes no category.'); return; }
     reg.edit(t, 'category');
   }
   // Everything matching the filters selected (owner, 3 December 2026; SPEC 4.4): the read it was chosen on (its filters, the
@@ -217,7 +217,7 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
   return (
     <div className="col">
       <header className="acct-head">
-        <div className="titlerow"><div><h1>{L.allAccounts}</h1><small>Every open account, newest first. Filter, tick, and change many at once.</small></div></div>
+        <div className="titlerow"><div><h1>{L.allAccounts}</h1><small>Open accounts, newest first.</small></div></div>
         <FilterBar filters={filters} onChange={(patch) => { if ('search' in patch) setSearchText(patch.search ?? ''); setFilters(patch); }}
           groups={categoryGroups} payees={payees} accounts={accounts} onRefused={actions.toast} loaded={{ categories: categoryList.isSuccess, payees: payeesLoaded }} />
         {head && <TodoBanner toApprove={head.toApproveCount} toCategorise={head.toCategoriseCount} onlyTodo={filters.attention}
@@ -231,7 +231,7 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
                 <b>{total.toLocaleString('en-AU')}</b> transaction{total === 1 ? '' : 's'} · <b>{formatMoney(head.outCents)}</b> out · <b>{formatMoney(head.inCents)}</b> in
               </span>
             )}
-            <input ref={searchRef} type="search" placeholder="Search payee, category, account" value={searchText} aria-label="Search"
+            <input ref={searchRef} type="search" placeholder="Search" value={searchText} aria-label="Search"
               onChange={(e) => setSearchText(e.target.value)} />
             {/* The account register offers this in its Filter window; All accounts has none, so it sits here while a width differs. */}
             {columns.changed && <button type="button" className="btn ghost" onClick={() => columns.reset()}>Reset columns</button>}
@@ -284,8 +284,7 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
               ))}
               {more && (
                 <tr className="more"><td colSpan={2}></td><td colSpan={8}><small>{capped
-                  ? `Showing the first ${MAX_ROWS.toLocaleString('en-AU')}. Filter to see older ones.`
-                  : `Showing ${rows.length.toLocaleString('en-AU')} of ${total.toLocaleString('en-AU')}. More appear as you scroll.`}</small></td></tr>
+                  ? `Showing the first ${MAX_ROWS.toLocaleString('en-AU')}. Filter to see older ones.` : ''}</small></td></tr>
               )}
               {head && !rows.length && <tr className="more"><td colSpan={2}></td><td colSpan={8}><small>Nothing matches these filters.</small></td></tr>}
             </tbody>
@@ -315,7 +314,7 @@ function TodoBanner({ toApprove, toCategorise, onlyTodo, onToggle }: { toApprove
         {toApprove > 0 && <><b>{toApprove}</b> to approve</>}
         {toApprove > 0 && toCategorise > 0 && ' and '}
         {toCategorise > 0 && <><b>{toCategorise}</b> to categorise</>}
-        {' '}across your accounts.{toCategorise > 0 && ' A transaction needs a category before it can be approved.'}
+        .
       </span>
       <button type="button" className="btn ghost" onClick={onToggle}>{onlyTodo ? 'Show all transactions' : 'Show only these'}</button>
     </div>

@@ -15,7 +15,7 @@ export interface RegisterView {
 }
 
 export const RANGES: readonly (readonly [DateRange, string])[] = [
-  ['month', 'This month'], ['lastmonth', 'Last month'], ['3months', 'Last 3 months'], ['year', 'This year'], ['lastyear', 'Last year'], ['all', 'All dates'],
+  ['month', 'This month'], ['lastmonth', 'Last month'], ['3months', 'Last 3 months'], ['year', 'This year'], ['lastyear', 'Last year'], ['all', 'All'],
 ];
 
 function defaults(): RegisterView {

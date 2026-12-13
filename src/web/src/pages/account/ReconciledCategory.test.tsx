@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Api, BudgetApi } from '../../api/api';
+import { MOVE_ALLOCATIONS_TEXT } from '../../labels';
 
 // A reconciled row's category may change without an unlock (owner, 2 December 2026; SPEC 4.4, ReconciledLock): in the
 // account register Edit on a reconciled row asks first (owner, 4 December 2026), and Change category opens the edit row with
@@ -55,7 +56,7 @@ const grocer = async () => (await screen.findByRole('checkbox', { name: /^Select
 /** A double click: both clicks inside one `act`, so the second reads the first's current row before React draws again. */
 const clickTwice = (el: HTMLElement) => act(() => { fireEvent.click(el); fireEvent.click(el); });
 /** "Move the allocations too?" beneath the edit row (SPEC 4.4). */
-const moves = () => screen.findByRole('group', { name: 'Move the allocations too?' });
+const moves = () => screen.findByRole('group', { name: MOVE_ALLOCATIONS_TEXT.question });
 /** Edit on a reconciled row opens at once (owner, 8 December 2026): there is no prompt to answer first. */
 const changeCategory = async () => { expect(screen.queryByRole('button', { name: 'Change category' })).toBeNull(); };
 
@@ -72,7 +73,7 @@ describe('a reconciled row in the account register', () => {
     fireEvent.change(box, { target: { value: 'Living: Household' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     // A November row (the fixtures' month is December): Save asks about its allocations first (SPEC 4.4); No sends the change alone.
-    fireEvent.click(within(await moves()).getByRole('button', { name: 'No, only the category' }));
+    fireEvent.click(within(await moves()).getByRole('button', { name: MOVE_ALLOCATIONS_TEXT.no }));
     await waitFor(() => expect(updates).toHaveLength(1));
     expect(updates[0]?.[1]).toEqual({ categoryId: 'household', moveAllocations: false });
     await waitFor(async () => expect((await grocer()).cells[4]?.textContent).toBe('Living: Household'));
@@ -87,9 +88,9 @@ describe('a reconciled row in the account register', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     const question = await moves();
     expect(question.textContent).toContain('November 2026: $184.20 from Groceries, $184.20 to Household.');
-    expect(document.activeElement?.textContent).toBe('Yes, move them');
+    expect(document.activeElement?.textContent).toBe(MOVE_ALLOCATIONS_TEXT.yes);
     expect(updates).toHaveLength(0);
-    fireEvent.click(within(question).getByRole('button', { name: 'Yes, move them' }));
+    fireEvent.click(within(question).getByRole('button', { name: MOVE_ALLOCATIONS_TEXT.yes }));
     await waitFor(() => expect(updates).toHaveLength(1));
     expect(updates[0]?.[1]).toEqual({ categoryId: 'household', moveAllocations: true });
     await waitFor(() => expect(document.getElementById('toast')?.textContent).toBe('Saved. Its allocations moved with it.'));
@@ -104,14 +105,14 @@ describe('a reconciled row in the account register', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await moves();
     fireEvent.change(box, { target: { value: 'Living: Fuel' } });
-    await waitFor(() => expect(screen.queryByRole('group', { name: 'Move the allocations too?' })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('group', { name: MOVE_ALLOCATIONS_TEXT.question })).toBeNull());
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     const question = await moves();
     expect(question.textContent).toContain('$184.20 to Fuel.');
-    fireEvent.click(within(question).getByRole('button', { name: 'Yes, move them' }), { detail: 2 });
+    fireEvent.click(within(question).getByRole('button', { name: MOVE_ALLOCATIONS_TEXT.yes }), { detail: 2 });
     // A key still held from Save never presses Yes or No.
-    expect(fireEvent.keyDown(within(question).getByRole('button', { name: 'Yes, move them' }), { key: 'Enter', repeat: true })).toBe(false);
-    expect(fireEvent.keyDown(within(question).getByRole('button', { name: 'No, only the category' }), { key: ' ', repeat: true })).toBe(false);
+    expect(fireEvent.keyDown(within(question).getByRole('button', { name: MOVE_ALLOCATIONS_TEXT.yes }), { key: 'Enter', repeat: true })).toBe(false);
+    expect(fireEvent.keyDown(within(question).getByRole('button', { name: MOVE_ALLOCATIONS_TEXT.no }), { key: ' ', repeat: true })).toBe(false);
     expect(updates).toHaveLength(0);
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(document.querySelectorAll('tr.editing')).toHaveLength(0));
@@ -128,7 +129,7 @@ describe('a reconciled row in the account register', () => {
     expect(previews).toHaveLength(1);
     expect(previews[0]?.[1]).toEqual({ memo: 'Birthday' });
     expect(updates[0]?.[1]).toEqual({ memo: 'Birthday' });
-    expect(screen.queryByRole('group', { name: 'Move the allocations too?' })).toBeNull();
+    expect(screen.queryByRole('group', { name: MOVE_ALLOCATIONS_TEXT.question })).toBeNull();
   });
 
   it('saves at once when the preview only leaves a month out, and ends the toast with the server’s words for it', async () => {
@@ -140,7 +141,7 @@ describe('a reconciled row in the account register', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(updates).toHaveLength(1));
     expect(updates[0]?.[1]).toEqual({ categoryId: 'fuel', moveAllocations: false });
-    expect(screen.queryByRole('group', { name: 'Move the allocations too?' })).toBeNull();
+    expect(screen.queryByRole('group', { name: MOVE_ALLOCATIONS_TEXT.question })).toBeNull();
     await waitFor(() => expect(document.getElementById('toast')?.textContent).toBe(
       'Saved. November 2026\'s allocations were left where they were: moving them would change other figures there, such as what a card payment holds.'));
   });
@@ -159,7 +160,7 @@ describe('a reconciled row in the account register', () => {
     await changeCategory();
     fireEvent.change(await screen.findByRole('combobox', { name: /^Category, Harvest Lane Grocer/ }), { target: { value: 'Living: Household' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    fireEvent.click(within(await moves()).getByRole('button', { name: 'Yes, move them' }));
+    fireEvent.click(within(await moves()).getByRole('button', { name: MOVE_ALLOCATIONS_TEXT.yes }));
     await waitFor(() => expect(document.getElementById('toast')?.textContent).toBe(`Saved. ${leftOut.words}`));
     expect(document.getElementById('toast')?.textContent).not.toContain('moved');
   });
@@ -224,7 +225,7 @@ describe('a reconciled row in the account register', () => {
     await changeCategory();
     fireEvent.change(await screen.findByRole('combobox', { name: /^Category, Harvest Lane Grocer/ }), { target: { value: 'Living: Household' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    fireEvent.click(within(await moves()).getByRole('button', { name: 'No, only the category' }));
+    fireEvent.click(within(await moves()).getByRole('button', { name: MOVE_ALLOCATIONS_TEXT.no }));
     const alert = await screen.findByRole('alert');
     expect(alert.textContent).toBe('This transaction is reconciled. Unlock it before changing it.');
     expect(alert.closest('tr')?.classList.contains('problem')).toBe(true);

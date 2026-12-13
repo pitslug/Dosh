@@ -17,29 +17,26 @@
 let cur = 9, query = '';
 /* The add or edit row. null when closed; at is the row being edited, or -1 for a new one. */
 let entry = null;
-/* Reconcile happens here on the account page. rec: null | ask | enter | dig | done */
+/* Reconcile happens here on the account page. rec: null | ask | enter | dig; a reconcile that succeeds closes the panel and says so in a toast. */
 let rec = null, bank = null, lockedCount = 0, lastRec = '30 Nov';
 const PADLOCK = '<svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><rect x="2.5" y="5.5" width="7" height="5" rx="1" fill="currentColor"/><path d="M4 5.5V4a2 2 0 0 1 4 0v1.5" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>';
 const realTx = () => TXNS;
 const clearedBal = () => OPENING + realTx().filter(t => t.state !== 'u').reduce((s, t) => s + t.amt, 0);
-function lockAll() { lockedCount = realTx().filter(t => t.state === 'c').length; realTx().forEach(t => { if (t.state === 'c') t.state = 'r'; }); rec = 'done'; lastRec = 'Today, ' + fmt(clearedBal()); }
-function compare() { const v = applyEntry($('#sb').value, 0); if (v === null) return toast('Enter the balance from your bank'); bank = v; rec = 'dig'; if (bank === clearedBal()) { remember('reconciled Everyday'); lockAll(); toast('Everyday is reconciled'); } }
+function lockAll() { lockedCount = realTx().filter(t => t.state === 'c').length; realTx().forEach(t => { if (t.state === 'c') t.state = 'r'; }); rec = null; bank = null; lastRec = 'Today, ' + fmt(clearedBal()); }
+function compare() { const v = applyEntry($('#sb').value, 0); if (v === null) return toast('Enter the balance from your bank'); bank = v; rec = 'dig'; if (bank === clearedBal()) { remember('reconciled Everyday'); lockAll(); toast('Everyday reconciled at ' + fmt(clearedBal())); } }
 function recPanel() {
   if (!rec) return '';
   const c = clearedBal(); let h;
-  if (rec === 'ask') h = `<h2>Does the bank show <b>${fmt(c)}</b> for Everyday?</h2>
-    <p>That is your cleared balance. If the bank agrees, the account is reconciled.</p>
-    <div class="btnrow"><button class="btn" data-go="yes">Yes, it matches</button><button class="btn ghost" data-go="no">No, it is different</button><button class="btn ghost" data-go="close">Not now</button></div>`;
-  else if (rec === 'enter') h = `<h2>What does the bank show?</h2><p>Your cleared total is ${fmt(c)}.</p>
+  if (rec === 'ask') h = `<h2>Does the bank show <b>${fmt(c)}</b> cleared for Everyday?</h2>
+    <div class="btnrow"><button class="btn" data-go="yes">Yes</button><button class="btn ghost" data-go="no">No</button><button class="btn ghost" data-go="close">Cancel</button></div>`;
+  else if (rec === 'enter') h = `<p>Cleared balance: ${fmt(c)}</p>
     <div class="field"><label for="sb">Bank balance for Everyday</label><input id="sb" inputmode="decimal" placeholder="0.00" value="${bank === null ? '' : (bank / 100).toFixed(2)}"></div>
     <div class="btnrow"><button class="btn" data-go="compare">Compare</button><button class="btn ghost" data-go="ask">Back</button></div>`;
-  else if (rec === 'dig' && bank === c) h = `<h2>That is it. Both show <b>${fmt(bank)}</b>.</h2><p>Lock these transactions to finish.</p>
+  else if (rec === 'dig' && bank === c) h = `<h2>Both show <b>${fmt(bank)}</b>.</h2><p>Lock these transactions to finish.</p>
     <div class="btnrow"><button class="btn" data-go="lock">Lock and finish</button></div>`;
   else if (rec === 'dig') h = `<h2>You are out by <b style="color:var(--short)">${fmt(Math.abs(bank - c))}</b></h2>
-    <p>The bank shows ${fmt(bank)}, which is ${bank < c ? 'less' : 'more'} than your cleared total of ${fmt(c)}. Go looking in the list below: clear what the bank shows, unclear what it does not, and this figure updates. Or skip the search and balance it.</p>
-    <div class="btnrow"><button class="btn" data-go="balance">Add a balancing transaction of ${fmt(bank - c)}</button><button class="btn ghost" data-go="no">Change the bank balance</button><button class="btn ghost" data-go="close">Stop for now</button></div>`;
-  else h = `<h2>Everyday is reconciled at <b>${fmt(c)}</b></h2><p>Everything the bank has shown is settled and carries a padlock. ${realTx().filter(t => t.state === 'u').length} transactions the bank has not shown yet stay open for next time.</p>
-    <div class="btnrow"><button class="btn" data-go="close">Done</button></div>`;
+    <p>Bank ${fmt(bank)}, cleared balance ${fmt(c)}. Tick or untick rows below until they agree, or add a balancing transaction.</p>
+    <div class="btnrow"><button class="btn" data-go="balance">Add a balancing transaction of ${fmt(bank - c)}</button><button class="btn ghost" data-go="no">Change the bank balance</button><button class="btn ghost" data-go="close">Cancel</button></div>`;
   return `<section class="pane ask" aria-live="polite">${h}</section>`;
 }
 const STATE_NAME = { u: 'Not cleared', a: 'To approve', c: 'Cleared', r: 'Reconciled' };
@@ -67,7 +64,7 @@ const LINE_BOX_AT = [null, null, null, null, 'cat', 'memo', 'out', 'inn'];
 /* Dates in the Date box: dd/mm/yyyy, or dd/mm for this year, with /, - or . between the parts (the same one throughout).
    A two-digit year is refused, not guessed. A plain text box, with its own calendar (owner, 1 December 2026). */
 const TODAY_ISO = '2026-12-10';
-const DATE_HELP = 'Enter the date as dd/mm/yyyy, for example 28/11/2026.';
+const DATE_HELP = 'Enter the date as dd/mm/yyyy.';
 const isoOf = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const dmy = d => numDate(isoOf(d));
 function parseDate(text) {
@@ -135,7 +132,7 @@ const CATS = CAT_NAMES.map(fullCat);
    - a payment (cash with a card or a loan) shows the card's or loan's payment category in Category, greyed as words: the account
      decides it, a payment into a loan and a redraw out of it alike (owner, 4 December 2026), nothing is chosen, and changing the amount
      never changes it;
-   - a transfer with no budget effect (cash to cash) shows "No category on a transfer";
+   - a transfer with no budget effect (cash to cash) shows "Transfer";
    - between cash and a tracking account (the money leaves cash, so it is spending on a category), Category stays and must be filled in.
      Unallocated is allowed (money in from a sale); Split is not. Any split lines are kept hidden and come back if Payee changes back.
    In the list, any transfer between cash and a card or loan is a payment, either way (owner, 3 December 2026): money into a card or loan reads
@@ -207,7 +204,7 @@ function unmatch(t) {
   remember('unmatched ' + about(t));
   TXNS.push({ d: t.d, payee: t.match.bankPayee, cat: '', amt: t.amt, state: 'u', fresh: true });
   Object.assign(t, { d: t.match.d, state: t.match.state, fresh: false }); delete t.match; delete t.bank;
-  toast('Unmatched. The bank transaction is back on its own.');
+  toast('Unmatched');
 }
 function merge(ts) {
   const bankRow = ts.find(t => matchRole(t) === 'bank'), typed = ts.find(t => matchRole(t) === 'typed');
@@ -215,9 +212,9 @@ function merge(ts) {
   typed.match = { d: typed.d, state: typed.state, bankPayee: bankRow.payee };
   Object.assign(typed, { d: bankRow.d, state: 'u', fresh: true });
   TXNS.splice(TXNS.indexOf(bankRow), 1); picked.clear();
-  toast('Merged. Approve it when it looks right.');
+  toast('Merged');
 }
-const loneLine = t => `The other side of this transfer is missing, so it counts as an ordinary transaction. Choose a category for it, or choose ${pairLabel(accountIn(t.payee))} in Payee to make the transfer whole.`;
+const loneLine = t => `The other side is missing. Choose a category, or ${pairLabel(accountIn(t.payee))} in Payee to rejoin the transfer.`;
 const isSplitText = s => lc(s) === 'split';
 /* The Payee box's answers: payments, then transfers, then remembered payees, every label unique (case ignored). */
 function payeeOptions() {
@@ -282,13 +279,13 @@ function entryHtml(e) {
   /* Save on a change of category that reaches a past month asks beneath the row (the server's preview, in the port): Yes or No saves;
      changing anything in the row takes the question away, and Save asks again. */
   const problem = e.problem ? `<tr class="editing problem cur"><td colspan="2"></td><td colspan="8"><span class="neg" role="alert" id="entry-problem">${esc(e.problem)}</span></td></tr>`
-    : e.moveAsk ? `<tr class="editing problem cur"><td colspan="2"></td><td colspan="8"><span role="group" aria-labelledby="emove-q"><b id="emove-q">Move the allocations too?</b> <small>${movesWords(e.moveAsk)}</small>
-        <button class="btn" id="emove-yes" data-emove="yes">Yes, move them</button><button class="btn ghost" data-emove="no">No, only the category</button></span></td></tr>`
+    : e.moveAsk ? `<tr class="editing problem cur"><td colspan="2"></td><td colspan="8"><span role="group" aria-labelledby="emove-q"><b id="emove-q">Move past allocations too, so those months keep their figures?</b> <small>${movesWords(e.moveAsk)}</small>
+        <button class="btn" id="emove-yes" data-emove="yes">Yes</button><button class="btn ghost" data-emove="no">No</button></span></td></tr>`
     : line ? `<tr class="editing problem cur"><td colspan="2"></td><td colspan="8"><small>${esc(line)}</small></td></tr>` : '';
   const words = (html, text) => `<span class="words"${titled(text)}>${html}</span>`;
   let h = `<tr class="editing cur"><td></td><td class="mk"></td><td>${inp('id="nd" data-e="date" role="combobox" aria-haspopup="dialog" aria-expanded="false" aria-controls="pop"', e.date, 'dd/mm/yyyy', 'Date')}</td>
     <td>${inp(`id="np" data-e="payee" ${LIST}`, e.payee, 'Payee or transfer', 'Payee')}</td>
-    <td>${shape === 'transfer' ? words('<small>No category on a transfer</small>', 'No category on a transfer') : shape === 'payment' ? words(esc(payWords), payWords)
+    <td>${shape === 'transfer' ? words('<small>Transfer</small>', 'Transfer') : shape === 'payment' ? words(esc(payWords), payWords)
       : inp(`id="nc" data-e="cat" ${LIST}`, e.cat, 'Category', 'Category')}</td>
     <td class="hide-s">${inp('class="ring" data-e="memo"', e.memo, 'Note', 'Note')}</td>
     <td>${inp('class="ring" id="na" data-e="out" inputmode="decimal"', e.out, '0.00', 'Amount out')}</td>
@@ -313,7 +310,7 @@ function saveEntry() {
   const e = entry, shape = shapeOf(e), split = shape === 'split', to = transferOf(e), transfer = !!to, wantsCat = shape !== 'transfer' && shape !== 'payment';
   e.problem = ''; e.problemLine = null;
   const day = parseDate(e.date);
-  if (!day) return (e.problem = 'Enter the date as dd/mm/yyyy, for example 28/11/2026.');
+  if (!day) return (e.problem = DATE_HELP);
   if (!e.out.trim() && !e.inn.trim()) return (e.problem = 'Enter an amount out or in.');
   const total = amt(e.out, e.inn);
   if (total === null) return (e.problem = 'Could not read that amount.');
@@ -322,7 +319,7 @@ function saveEntry() {
   if (!transfer && (/^(payment|transfer):/i.test(e.payee.trim()) || (e.at >= 0 && wholeTransfer(TXNS[e.at])))) return (e.problem = 'Choose a payment or transfer from the list.');
   if (wantsCat && !e.cat.trim()) return (e.problem = transfer
     ? 'Choose a category for this transfer.'
-    : 'Choose a category. Use Unallocated for income. For a transfer, choose the account in Payee.');
+    : 'Choose a category (Unallocated for income), or an account in Payee for a transfer.');
   if (transfer && wantsCat && isSplitText(e.cat)) return (e.problem = 'A transfer cannot be split.');
   const catName = wantsCat && !split ? catNamed(e.cat, e.own) : null;
   if (wantsCat && !split && !catName) return (e.problem = 'Choose a category from the list.');
@@ -360,7 +357,7 @@ function saveEntry() {
   const changed = was && was.state === 'r' && !e.unlocked ? lockedChanged(was, t) : [];
   if (changed.length) {
     unlockAsk = { title: 'Unlock and save?', yes: 'Unlock and save', then: () => { e.unlocked = true; saveEntry(); },
-      words: `${whoOf(was)} is reconciled. Saving changes its ${listWords(changed)}, so it will be unlocked and go back to cleared, and the account will need reconciling again.` };
+      words: `${whoOf(was)} is reconciled. This changes its ${listWords(changed)}, so it goes back to cleared and the account will need reconciling again.` };
     focusAfter = '#unlock-yes'; return;
   }
   if (e.unlocked) t.state = 'c';
@@ -397,7 +394,7 @@ function unlockBar() {
 }
 function unlockAnswer(a) { const ask = unlockAsk; unlockAsk = null; if (ask && a === 'yes') ask.then(); }
 /* Past months' allocations follow a category change (owner, 5 December 2026). A change of category that reaches a row dated before
-   this month asks "Move the allocations too?", naming for each past month what moves: an allocation equal to the spending moved,
+   this month asks "Move past allocations too, so those months keep their figures?", naming for each past month what moves: an allocation equal to the spending moved,
    taken from the old category and given to the new one (only taken, back to Unallocated, when the new answer is Unallocated), so every
    past month's Available and Unallocated stay as they were. Yes makes the change and the moves together (one undo step); No changes
    only the category, leaving the allocations as they are; Cancel, or Escape, changes nothing. A row with no category of its own
@@ -421,14 +418,13 @@ function pastMoves(ts, name) {
 const movesWords = moves => moves.map(({ month, changes }) => `${MONTHS[+month.slice(5) - 1]} ${month.slice(0, 4)}: ${changes.map(c =>
   c.cents < 0 ? `${fmt(-c.cents)} from ${esc(fullCat(c.name))}` : `${fmt(c.cents)} to ${esc(fullCat(c.name))}`).join(', ')}`).join('. ') + '.';
 /* moveAsk: null | { moves, then: called with true (Yes) or false (No) }. Asked in the bar above the list, with Delete's keys:
-   Enter is Yes, Escape is Cancel. The mock-up lists no month left out, so it always says past months keep their figures; the app
-   says 'The months moved keep their figures.' instead whenever the server lists one (docs/SPEC.md 4.4). */
+   Enter is Yes, Escape is Cancel. The question itself says the months keep their figures; a month the server leaves out is
+   named in its own words (docs/SPEC.md 4.4). */
 let moveAsk = null;
 function askMoves(ts, name, then) { const moves = pastMoves(ts, name); if (!moves.length) return then(false); moveAsk = { moves, then }; focusAfter = '#move-yes'; }
 function moveBar() {
-  return `<div class="selbar" role="alertdialog" aria-labelledby="move-q"><b id="move-q">Move the allocations too?</b><span>${movesWords(moveAsk.moves)}</span>
-    <span>Past months keep their figures.</span>
-    <button class="btn" id="move-yes" data-moveask="yes">Yes, move them</button><button class="btn ghost" data-moveask="no">No, only the category</button><button class="btn ghost" data-moveask="cancel">Cancel</button></div>`;
+  return `<div class="selbar" role="alertdialog" aria-labelledby="move-q"><b id="move-q">Move past allocations too, so those months keep their figures?</b><span>${movesWords(moveAsk.moves)}</span>
+    <button class="btn" id="move-yes" data-moveask="yes">Yes</button><button class="btn ghost" data-moveask="no">No</button><button class="btn ghost" data-moveask="cancel">Cancel</button></div>`;
 }
 function moveAnswer(a) { const ask = moveAsk; moveAsk = null; if (ask && a !== 'cancel') ask.then(a === 'yes'); }
 function setCat(t, cat, moved = false) {
@@ -437,7 +433,7 @@ function setCat(t, cat, moved = false) {
 }
 const pickCat = (t, cat) => askMoves([t], cat, moved => setCat(t, cat, moved));
 /* Filter: which dates and columns the register shows. A floating window; changes apply straight away. */
-const RANGES = [['month', 'This month'], ['lastmonth', 'Last month'], ['3months', 'Last 3 months'], ['year', 'This year'], ['lastyear', 'Last year'], ['all', 'All dates']];
+const RANGES = [['month', 'This month'], ['lastmonth', 'Last month'], ['3months', 'Last 3 months'], ['year', 'This year'], ['lastyear', 'Last year'], ['all', 'All']];
 const view = { range: 'all', from: '2026-11', to: '2026-12', showRec: true, showRun: true, showNote: true };
 let viewOpen = false;
 /* Column widths the person set by dragging a header handle (owner, 1 December 2026): one set for all of a budget's registers,
@@ -483,9 +479,9 @@ function viewLabel() { const name = view.range === 'custom' ? 'Custom dates' : R
 function viewPanel() {
   if (!viewOpen) return '';
   const box = (k, label) => `<label><input type="checkbox" data-view="${k}" ${view[k] ? 'checked' : ''}> ${label}</label>`;
-  return `<div class="viewpanel" role="dialog" aria-label="Filter transactions"><h2>Filter</h2><div class="seg" role="group" aria-label="Dates">${RANGES.map(([v, t]) => `<button data-go="range:${v}" aria-pressed="${view.range === v}">${t}</button>`).join('')}</div>
+  return `<div class="viewpanel" role="dialog" aria-label="Filter transactions"><div class="seg" role="group" aria-label="Dates">${RANGES.map(([v, t]) => `<button data-go="range:${v}" aria-pressed="${view.range === v}">${t}</button>`).join('')}</div>
     <div class="vrow"><label>From <input type="month" data-view="from" value="${view.from}"></label><label>To <input type="month" data-view="to" value="${view.to}"></label></div>
-    <div class="vrow">${box('showRec', 'Show reconciled transactions')}${box('showRun', 'Show running total')}${box('showNote', 'Show notes')}
+    <div class="vrow"><span>Show</span>${box('showRec', 'Reconciled')}${box('showRun', 'Running total')}${box('showNote', 'Notes')}
       <button class="btn ghost" data-go="resetcols"${Object.keys(colW).length ? '' : ' disabled'}>Reset columns</button>
       <button class="btn ghost" data-go="view" style="margin-left:auto">Close</button></div></div>`;
 }
@@ -507,7 +503,7 @@ function todoBanner() {
   const parts = [];
   if (nA) parts.push(`<b>${nA}</b> to approve`);
   if (nC) parts.push(`<b>${nC}</b> to categorise`);
-  return `<div class="todo" role="status"><span>${parts.join(' and ')}.${nC ? ' A transaction needs a category before it can be approved.' : ''}</span>
+  return `<div class="todo" role="status"><span>${parts.join(' and ')}.</span>
     <button class="btn ghost" data-go="todo">${onlyTodo ? 'Show all transactions' : 'Show only these'}</button></div>`;
 }
 function rows() {
@@ -528,7 +524,7 @@ function askDelete(ts) {
   /* One reconciled row asks to unlock and delete it (owner, 8 December 2026); several are unlocked one at a time. */
   if (!open.length && ts.length === 1) {
     const t = ts[0];
-    unlockAsk = { title: 'Unlock and delete?', yes: 'Unlock and delete', words: `${whoOf(t)} is reconciled. Deleting it unlocks it, and the account will need reconciling again.`,
+    unlockAsk = { title: 'Unlock and delete?', yes: 'Unlock and delete', words: `${whoOf(t)} is reconciled. The account will need reconciling again.`,
       then: () => { delAsk = { list: [t], skipped: 0 }; doDelete(); } };
     focusAfter = '#unlock-yes'; return;
   }
@@ -543,7 +539,7 @@ function delBar() {
   const q = n === 1 ? `Delete ${esc(t.payee || 'this transaction')}, ${money(t.amt)}${wholeTransfer(t) ? ' and the other side of the transfer' : ''}?`
     : `Delete these ${n} transactions${k ? `, and the other side of ${k} transfer${k === 1 ? '' : 's'}` : ''}?`;
   return `<div class="selbar" role="alertdialog" aria-labelledby="del-q"><b id="del-q">${q}</b>${delAsk.skipped ? `<span>${delAsk.skipped} reconciled left alone</span>` : ''}
-    <button class="btn" id="del-yes" data-del="yes">Yes, delete</button><button class="btn ghost" data-del="no">Keep</button></div>`;
+    <button class="btn" id="del-yes" data-del="yes">Yes, delete</button><button class="btn ghost" data-del="no">Cancel</button></div>`;
 }
 function doDelete() {
   const gone = delAsk.list, order = rows().map(r => r.t), at = Math.max(0, order.indexOf(TXNS[cur]));
@@ -571,7 +567,7 @@ function selBar() {
 const caps = (...keys) => keys.map(c => `<kbd>${c}</kbd>`).join('');
 const TIPS_REGISTER = [[caps('&uarr;', '&darr;'), 'move'], [caps('Space'), 'select'], [caps('E'), 'edit'], [caps('N'), 'new'], [caps('A'), 'approve'], [caps('C'), 'clear'],
   [caps('D'), 'duplicate'], [caps('Del'), 'delete'], [caps('R'), 'reconcile'], [caps('Ctrl', 'Z'), 'undo'], [caps('/'), 'search'], ['Right-click', 'menu']];
-const TIPS_EDITING = [[caps('Enter') + ' ' + caps('Tab'), 'next'], [caps('Shift', 'Tab'), 'back'], [caps('Enter'), 'on an amount saves (in a split, on the last line)'], [caps('Ctrl', 'Enter'), 'save'],
+const TIPS_EDITING = [[caps('Enter') + ' ' + caps('Tab'), 'next'], [caps('Shift', 'Tab'), 'back'], [caps('Enter'), 'in Out or In: save'], [caps('Ctrl', 'Enter'), 'save'],
   [caps('Esc'), 'cancel'], [caps('+', '&minus;'), 'day']];
 const tipSet = (list, on, label) => `<div class="tipset${on ? '' : ' off'}"${on ? ` role="note" aria-label="${label}"` : ' aria-hidden="true"'}>${list.map(([keys, words]) => `<span>${keys} ${words}</span>`).join('')}</div>`;
 const tips = editing => tipSet(TIPS_REGISTER, !editing, 'Register keys') + tipSet(TIPS_EDITING, editing, 'Keys in the row being edited');
@@ -617,14 +613,14 @@ function render() {
         <div class="toolrow"><button class="btn ic" data-go="add">${ICON.add}Add transaction</button>
           <button class="btn ghost ic" data-go="undo" ${undoStack.length && !entry ? '' : 'disabled'} title="${stepTitle('Undo', undoStack, 'Ctrl+Z')}">${ICON.undo}Undo</button>
           <button class="btn ghost ic" data-go="redo" ${redoStack.length && !entry ? '' : 'disabled'} title="${stepTitle('Redo', redoStack, 'Ctrl+Y')}">${ICON.redo}Redo</button>
-          <span class="right"><input id="q" type="search" placeholder="Search payee or category" value="${esc(query)}" aria-label="Search">
+          <span class="right"><input id="q" type="search" placeholder="Search" value="${esc(query)}" aria-label="Search">
             <span class="anchor"><button class="btn ghost ic" data-go="view" aria-expanded="${viewOpen}" aria-haspopup="dialog" title="${viewLabel()}">${ICON.filter}Filter${filtered() ? '<em class="dot" aria-label="filter is on"></em>' : ''}</button>${viewPanel()}</span>
             <button class="btn ghost ic" data-act="import" title="Import a bank file">${ICON.import}Import</button></span></div>
       </header>
       ${recPanel()}<section class="pane reg">${selBar()}<div class="scroll"><table class="${view.showRun ? '' : 'no-run'} ${view.showNote ? '' : 'no-note'}" style="${colStyle()}">
         <thead><tr><th><input type="checkbox" data-pick="all" ${allPicked ? 'checked' : ''} aria-label="Select all"></th><th class="mk"></th><th>Date${grip('date')}</th><th>Payee${grip('payee')}</th><th>Category${grip('category')}</th><th class="hide-s">Note</th><th class="num">Out${grip('out')}</th><th class="num">In${grip('in')}</th><th class="num hide-s">Running total${grip('run')}</th><th></th></tr></thead>
         <tbody>${addRow}${body}</tbody></table></div>
-        <div class="keys"><span><span class="st u"></span>Not at the bank yet</span><span><span class="st a"></span>From the bank, for you to approve</span><span><span class="st c">&#10003;</span>Cleared</span><span><span class="st r">${PADLOCK}</span>Reconciled</span><span>Bold rows came from the bank: tick or save one to approve it.</span></div>
+        <div class="keys"><span><span class="st u"></span>Not cleared</span><span><span class="st a"></span>To approve (bold)</span><span><span class="st c">&#10003;</span>Cleared</span><span><span class="st r">${PADLOCK}</span>Reconciled</span></div>
         <div class="keys tips">${tips(!!entry)}</div></section></div></main>`;
   $('.reg .scroll').scrollTop = entry && entry.at < 0 ? 0 : keep;
   /* A box that is not drawn (a payment's or transfer's Category, which is words) falls back to Payee when a row opens. */
@@ -633,12 +629,12 @@ function render() {
   if (pop && !pop.el.isConnected) closePop();
   if (rec === 'enter') $('#sb').focus();
 }
-function afterChange() { if (rec === 'dig' && bank === clearedBal()) { lockAll(); toast('Everyday is reconciled'); } }
+function afterChange() { if (rec === 'dig' && bank === clearedBal()) { lockAll(); toast('Everyday reconciled at ' + fmt(clearedBal())); } }
 function toggle(i) {
   const t = TXNS[i]; if (!t) return;
   if (t.state === 'r') {
     unlockAsk = { title: 'Unlock and mark not cleared?', yes: 'Unlock and mark not cleared',
-      words: `${whoOf(t)} is reconciled. Marking it not cleared unlocks it, and the account will need reconciling again.`,
+      words: `${whoOf(t)} is reconciled. The account will need reconciling again.`,
       then: () => { remember(`marked ${about(t)} not cleared`); setState(t, 'u'); toast('Unlocked and marked not cleared'); } };
     focusAfter = '#unlock-yes'; return render();
   }
@@ -648,7 +644,7 @@ function toggle(i) {
   afterChange();
 }
 function approve(list) {
-  const fresh = list.filter(t => t && t.fresh); if (!fresh.length) return toast('Nothing here needs approving');
+  const fresh = list.filter(t => t && t.fresh); if (!fresh.length) return toast('Nothing to approve');
   /* A row needs a category before it can be approved. */
   const todo = fresh.filter(t => t.cat || tickGives(t)); if (!todo.length) return toast('Choose a category first. It cannot be approved without one.');
   remember(todo.length === 1 ? 'approved ' + about(todo[0]) : `approved ${todo.length} transactions`);
@@ -669,7 +665,7 @@ function bulk(what, list = [...picked]) {
     const nocat = what === 'clear' ? list.filter(t => t.state === 'u' && !t.cat).length : 0;
     const unlocked = list.filter(t => t.state !== 'r' && !(what === 'clear' && !t.cat)), skipped = list.length - unlocked.length - nocat;
     remember(`marked ${unlocked.length} ${what === 'clear' ? 'cleared' : 'not cleared'}`); unlocked.forEach(t => { setState(t, what === 'clear' ? 'c' : 'u'); });
-    toast(`${unlocked.length} marked ${what === 'clear' ? 'cleared' : 'not cleared'}${skipped ? `, ${skipped} reconciled left alone` : ''}${nocat ? `, ${nocat} still need a category` : ''}`); afterChange();
+    toast(`${unlocked.length} marked ${what === 'clear' ? 'cleared' : 'not cleared'}${skipped || nocat ? `; skipped: ${[skipped ? `${skipped} reconciled` : '', nocat ? `${nocat} with no category` : ''].filter(Boolean).join(', ')}` : ''}`); afterChange();
   } else toast('Not built in the mock-up');
 }
 
@@ -944,7 +940,7 @@ function ctxItems() {
   const ts = ctx.list, one = ts.length === 1, open = ts.filter(t => t.state !== 'r'), items = [];
   /* The link icon's own menu offers Unmatch alone. */
   if (ctx.only === 'unmatch') return [{ go: 'unmatch', label: 'Unmatch' }];
-  items.push({ go: 'edit', label: 'Edit', key: 'E', off: one ? '' : 'Edit one transaction at a time' });
+  items.push({ go: 'edit', label: 'Edit', key: 'E', off: one ? '' : 'One at a time' });
   items.push({ go: 'split', label: 'Split', key: 'S', off: splitOff(ts) });
   if (ts.some(t => t.fresh)) items.push({ go: 'approve', label: 'Approve', key: 'A', off: ts.some(t => t.fresh && (t.cat || tickGives(t))) ? '' : 'Choose a category first' });
   const toClear = open.some(t => t.state === 'u'), toUnclear = open.some(t => t.state === 'c');
@@ -953,7 +949,7 @@ function ctxItems() {
   /* On one reconciled row Mark not cleared and Delete ask to unlock it first (owner, 8 December 2026). */
   const oneLocked = one && !open.length;
   if (toUnclear || !toClear) items.push({ go: 'unclear', label: 'Mark not cleared', key: toClear ? '' : 'C', off: toUnclear || oneLocked ? '' : SEVERAL_LOCKED });
-  items.push({ go: 'dup', label: 'Duplicate', key: 'D', off: one ? '' : 'Duplicate one transaction at a time' });
+  items.push({ go: 'dup', label: 'Duplicate', key: 'D', off: one ? '' : 'One at a time' });
   if (mergeable(ts)) items.push({ go: 'merge', label: 'Merge' });
   if (one && proposed(ts[0])) items.push({ go: 'unmatch', label: 'Unmatch' });
   items.push({ sep: true });
@@ -964,8 +960,8 @@ function ctxItems() {
    already a split (Edit is the way in there). */
 function splitOff(ts) {
   const t = ts[0];
-  return ts.length !== 1 ? 'Split one transaction at a time' : t.state === 'r' ? LOCKED : wholeTransfer(t) ? 'A transfer cannot be split.'
-    : t.splits ? 'Already split. Use Edit to change its lines.' : '';
+  return ts.length !== 1 ? 'One at a time' : t.state === 'r' ? LOCKED : wholeTransfer(t) ? 'A transfer cannot be split.'
+    : t.splits ? 'Already split. Edit it to change its lines.' : '';
 }
 /* Split from the row menu (S there): the row opens already a split, its category (if it has one) on the first line with the whole amount,
    a second line empty, and the focus in the second line's Category box with its list open. */
@@ -1069,7 +1065,7 @@ document.addEventListener('click', e => {
   }
   if (g) {
     const go = g.dataset.go;
-    if (go === 'yes' || go === 'lock') { remember('reconciled Everyday'); lockAll(); toast('Everyday is reconciled'); }
+    if (go === 'yes' || go === 'lock') { remember('reconciled Everyday'); lockAll(); toast('Everyday reconciled at ' + fmt(clearedBal())); }
     else if (go === 'todo') onlyTodo = !onlyTodo;
     else if (go === 'view') viewOpen = !viewOpen;
     else if (go === 'resetcols') { for (const id of Object.keys(colW)) delete colW[id]; saveCols(); }
@@ -1084,7 +1080,7 @@ document.addEventListener('click', e => {
     else if (go === 'no') rec = 'enter';
     else if (go === 'close') { rec = null; bank = null; }
     else if (go === 'compare') compare();
-    else if (go === 'balance') { remember('reconciled Everyday with a balancing transaction'); TXNS.push({ d: '2026-12-10', payee: 'Balancing transaction', cat: 'Unallocated', amt: bank - clearedBal(), state: 'c' }); lockAll(); toast('Balanced and reconciled'); }
+    else if (go === 'balance') { remember('reconciled Everyday with a balancing transaction'); TXNS.push({ d: '2026-12-10', payee: 'Balancing transaction', cat: 'Unallocated', amt: bank - clearedBal(), state: 'c' }); lockAll(); toast('Everyday reconciled at ' + fmt(clearedBal())); }
     return render();
   }
   if (bk) { bulk(bk.dataset.bulk); return render(); }

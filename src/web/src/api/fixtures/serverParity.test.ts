@@ -200,13 +200,13 @@ describe('the fixtures answer as the server does, round two', () => {
     const cwd = (globalThis as unknown as { process: { cwd(): string } }).process.cwd();
     const source = fs.readFileSync(`${cwd}/../Api/Transactions/ReconciledLock.cs`, 'utf8');
     expect(source).toContain('public const string Code = "reconciled_locked";');
-    expect(source).toContain('is reconciled. Saving changes its {list}, so it will be unlocked and go back to cleared, and the account will need reconciling again.');
+    expect(source).toContain('is reconciled. This changes its {list}, so it goes back to cleared and the account will need reconciling again.');
     expect(source).toContain('"This transaction"');
     const api = home();
     const row = await reconciledGrocer(api);
     await expect(api.updateTransaction(row.id, { amountCents: -1 })).rejects.toMatchObject({
       status: 409, code: 'reconciled_locked',
-      message: 'Harvest Lane Grocer is reconciled. Saving changes its amount, so it will be unlocked and go back to cleared, and the account will need reconciling again.',
+      message: 'Harvest Lane Grocer is reconciled. This changes its amount, so it goes back to cleared and the account will need reconciling again.',
     });
   });
 

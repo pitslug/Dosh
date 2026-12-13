@@ -419,7 +419,7 @@ describe('Fill in from bank', () => {
     start({ viewer: 'member', bankFeedLinks: linked });
     await open();
     // The feed is there: a member is told it has stopped.
-    expect(document.querySelector('.feedstop')?.textContent).toContain('An admin can fix this.');
+    expect(document.querySelector('.feedstop')?.textContent).toContain('An administrator can fix this.');
     expect(screen.queryByRole('button', { name: FILL })).toBeNull();
   });
 

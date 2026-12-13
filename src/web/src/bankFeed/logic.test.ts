@@ -3,9 +3,9 @@ import { bankLabel, connectReturnTo, errorWords, feedTimeText, firstOfMonth, rea
 
 describe('bank feed words and return addresses', () => {
   it('words only the callback’s own codes, exactly as the mock-up, and nothing for an unknown one', () => {
-    expect(errorWords('declined')).toBe('The bank was not connected, so nothing was changed. Choose Connect a bank… to try again.');
-    expect(errorWords('state_invalid')).toBe('That connection attempt had expired or was already used. Choose Connect a bank… to start again.');
-    expect(errorWords('issuer_mismatch')).toBe('The answer did not come from openfeed, so it was ignored. Choose Connect a bank… to start again.');
+    expect(errorWords('declined')).toBe('Bank not connected. Nothing changed.');
+    expect(errorWords('state_invalid')).toBe('That connection attempt expired. Connect again.');
+    expect(errorWords('issuer_mismatch')).toBe('The reply did not come from openfeed and was ignored. Connect again.');
     expect(errorWords('exchange_failed')).toBe('openfeed did not finish the connection. Try again in a few minutes.');
     expect(errorWords('not_admin')).toBe('Only an administrator can connect a bank.');
     expect(errorWords('something_else')).toBeNull();

@@ -576,7 +576,7 @@ describe('Save sends one PUT', () => {
     await open(await category('water'));
     fireEvent.change(input('Next due'), { target: { value: 'soon' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    expect(await screen.findByText('Enter the date as dd/mm/yyyy, for example 28/11/2026.', { selector: '.err' })).toBeTruthy();
+    expect(await screen.findByText('Enter the date as dd/mm/yyyy.', { selector: '.err' })).toBeTruthy();
     fireEvent.change(input('Next due'), { target: { value: '08/02/2027' } });
     fireEvent.change(select('Repeats'), { target: { value: 'custom' } });
     fireEvent.change(input('Every how many months'), { target: { value: '' } });

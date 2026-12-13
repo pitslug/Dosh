@@ -178,12 +178,12 @@ describe('coming back from openfeed', () => {
 
   it('the server’s own fallback address, the accounts page, still says the callback’s words', async () => {
     open(`/b/${B}/accounts?bankFeedError=state_invalid`);
-    expect(await screen.findByText('That connection attempt had expired or was already used. Choose Connect a bank… to start again.')).toBeTruthy();
+    expect(await screen.findByText('That connection attempt expired. Connect again.')).toBeTruthy();
   });
 
   it('a refusal for a dialog that draws no box (a closed account) says its words as a toast', async () => {
     open(`/b/${B}/accounts/everyday?bankFeedFor=oldsave&bankFeedError=declined`);
-    expect(await screen.findByText('The bank was not connected, so nothing was changed. Choose Connect a bank… to try again.')).toBeTruthy();
+    expect(await screen.findByText('Bank not connected. Nothing changed.')).toBeTruthy();
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
@@ -191,7 +191,7 @@ describe('coming back from openfeed', () => {
     open(`/b/${B}/budget?bankFeedFor=new-credit&bankFeedError=declined`);
     const dialog = await screen.findByRole('dialog', { name: 'Add an account' });
     expect((within(dialog).getByLabelText('Kind of account') as HTMLSelectElement).value).toBe('credit');
-    expect(await within(dialog).findByText('The bank was not connected, so nothing was changed. Choose Connect a bank… to try again.')).toBeTruthy();
+    expect(await within(dialog).findByText('Bank not connected. Nothing changed.')).toBeTruthy();
     await waitFor(() => expect(where()).toBe(`/b/${B}/budget`));
   });
 

@@ -130,11 +130,11 @@ describe('a reconciled row’s category in the fixtures', () => {
     const grocer = transactions.find((t) => t.state === 'reconciled' && t.payeeName === 'Harvest Lane Grocer');
     await expect(api.updateTransaction(grocer?.id ?? '', { memo: 'changed' })).rejects.toMatchObject({
       status: 409, code: 'reconciled_locked',
-      message: 'Harvest Lane Grocer is reconciled. Saving changes its memo, so it will be unlocked and go back to cleared, and the account will need reconciling again.',
+      message: 'Harvest Lane Grocer is reconciled. This changes its memo, so it goes back to cleared and the account will need reconciling again.',
     });
     await expect(api.updateTransaction(grocer?.id ?? '', { memo: 'changed', amountCents: -1, date: '2026-11-30' })).rejects.toMatchObject({
       status: 409, code: 'reconciled_locked',
-      message: 'Harvest Lane Grocer is reconciled. Saving changes its amount, date and memo, so it will be unlocked and go back to cleared, and the account will need reconciling again.',
+      message: 'Harvest Lane Grocer is reconciled. This changes its amount, date and memo, so it goes back to cleared and the account will need reconciling again.',
     });
     // A locked field sent with the value it already has is no change.
     await expect(api.updateTransaction(grocer?.id ?? '', { categoryId: 'fuel', date: grocer?.date })).resolves.toMatchObject({ categoryId: 'fuel' });

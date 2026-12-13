@@ -128,8 +128,8 @@ export const ManySelectionBar = forwardRef(function ManySelectionBar<T extends T
         <EntryCombo ref={ref} placeholder="Change category to…" aria-label="Change the category of the selected transactions" listLabel="Categories" minWidth={300}
           value={text} onType={setText} onChoose={(label) => void choose(label)} sections={(q) => categorySections({ groups, options: categories, q })} />
       </span>
-      <button type="button" className="btn ghost" aria-disabled={waiting && !inert && !held ? undefined : true} title={held ?? (waiting ? undefined : 'Nothing selected needs approving')}
-        onClick={() => { if (inert || held) return; if (waiting) actions.approve(picked); else actions.toast('Nothing selected needs approving'); }}>Approve</button>
+      <button type="button" className="btn ghost" aria-disabled={waiting && !inert && !held ? undefined : true} title={held ?? (waiting ? undefined : 'Nothing to approve')}
+        onClick={() => { if (inert || held) return; if (waiting) actions.approve(picked); else actions.toast('Nothing to approve'); }}>Approve</button>
       <button type="button" className="btn ghost" title={held ?? leave} aria-disabled={inert || !!held || undefined} onClick={() => { if (!inert && !held) void actions.bulk(picked.map((t) => t.id), 'clear', undefined, picked); }}>Mark cleared</button>
       <button type="button" className="btn ghost" title={held ?? leave} aria-disabled={inert || !!held || undefined} onClick={() => { if (!inert && !held) void actions.bulk(picked.map((t) => t.id), 'unclear', undefined, picked); }}>Mark not cleared</button>
       <button type="button" className="btn ghost" title={held ?? leave} aria-disabled={inert || !!held || undefined} onClick={() => { if (!inert && !held) onDelete(picked); }}>Delete</button>
@@ -169,17 +169,17 @@ export function ChangeMatchingBar({ count, label, income = false, onYes, onKeep 
 }) {
   return (
     <div className="selbar" role="alertdialog" aria-labelledby="change-matching-question">
-      <b id="change-matching-question">Change the category of up to {count.toLocaleString('en-AU')} transaction{count === 1 ? '' : 's'} to {label}?</b>
-      <span>Transfers, splits and starting balances are left as they are.</span>
+      <b id="change-matching-question">Change up to {count.toLocaleString('en-AU')} transaction{count === 1 ? '' : 's'} to {label}?</b>
+      <span>Skips transfers, splits and starting balances.</span>
       {income && <span>{ONLY_CASH_TAKES_INCOME}</span>}
       <button type="button" className="btn" autoFocus onClick={onlyFirstClick(onYes)}>Yes, change</button>
-      <button type="button" className="btn ghost" onClick={onKeep}>Keep</button>
+      <button type="button" className="btn ghost" onClick={onKeep}>Cancel</button>
     </div>
   );
 }
 
 /** What a change to Unallocated says of the rows it leaves alone (SPEC 4.4: income only on a cash account). */
-export const ONLY_CASH_TAKES_INCOME = 'Only rows on a cash account take income; the rest are left as they are.';
+export const ONLY_CASH_TAKES_INCOME = 'Skips rows not on a cash account.';
 
 /**
  * A question about unlocking a reconciled row, in the bar above the list (owner, 8 December 2026; SPEC 4.4): "Unlock and save?"
@@ -209,8 +209,6 @@ export function MoveAllocationsBar({ moves, onYes, onNo, onCancel }: { moves: Al
       <b id="move-allocations-question">{MOVE_ALLOCATIONS_TEXT.question}</b>
       <span id="move-allocations-figures">{movesWords(moves)}</span>
       {moves.leftOut.map((l) => <span key={l.month}>{l.words}</span>)}
-      {/* A month left out keeps its allocations, so its figures change: the promise then covers only the months moved. */}
-      <span>{moves.leftOut.length ? MOVE_ALLOCATIONS_TEXT.keepsMoved : MOVE_ALLOCATIONS_TEXT.keeps}</span>
       <button type="button" className="btn" autoFocus onClick={onlyFirstClick(onYes)}>{MOVE_ALLOCATIONS_TEXT.yes}</button>
       <button type="button" className="btn ghost" onClick={onlyFirstClick(onNo)}>{MOVE_ALLOCATIONS_TEXT.no}</button>
       <button type="button" className="btn ghost" onClick={onCancel}>{MOVE_ALLOCATIONS_TEXT.cancel}</button>
@@ -246,7 +244,7 @@ export function DeleteBar<T extends TransactionBase>({ list, skipped, payeeOf, o
       <b id="delete-question">{question}</b>
       {skipped > 0 && <span>{skipped} reconciled left alone</span>}
       <button type="button" className="btn" autoFocus onClick={onYes}>Yes, delete</button>
-      <button type="button" className="btn ghost" onClick={onKeep}>Keep</button>
+      <button type="button" className="btn ghost" onClick={onKeep}>Cancel</button>
     </div>
   );
 }

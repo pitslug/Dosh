@@ -211,7 +211,7 @@ export const transferLabel = (accountName: string): string => `${L.transfer}: ${
  * answer for its account ("Transfer: Savings", "Payment: Credit card"), which makes the transfer whole.
  */
 export const loneLegNote = (answer: string): string =>
-  `The other side of this transfer is missing, so it counts as an ordinary transaction. Choose a category for it, or choose ${answer} in Payee to make the transfer whole.`;
+  `The other side is missing. Choose a category, or ${answer} in Payee to rejoin the transfer.`;
 export const paymentLabel = (accountName: string): string => `${L.payment}: ${accountName}`;
 
 type StoredPayment = Pick<TransactionBase, 'transferAccountId' | 'transferCategory'>;
@@ -316,15 +316,15 @@ const startsWithOperator = (text: string): boolean => /^[+\-*/]/.test(text.repla
 function readColumn(text: string, current: number | null, what: 'row' | 'line' = 'row'): number | { error: string } {
   if (!text) return 0;
   if (startsWithOperator(text) && current === null) {
-    return { error: `Type the amount itself in a new ${what}, such as 12.50. A sum starting with +, −, × or ÷ only changes an existing figure.` };
+    return { error: `A new ${what} needs an amount, such as 12.50, not a sum starting with +, −, × or ÷.` };
   }
   const cents = parseAmountEntry(text, current ?? 0);
   if (cents === null) return { error: 'Could not read that amount.' };
-  if (cents < 0) return { error: 'An amount cannot be negative. Put money in under In and money out under Out.' };
+  if (cents < 0) return { error: 'No negative amounts: use Out or In.' };
   return cents;
 }
 
-const BOTH = 'Fill in Out or In, not both. Clear one of them.';
+const BOTH = 'Fill in Out or In, not both.';
 
 /** Out and In read as one signed amount in cents (in less out). Both empty is 0. */
 function readAmount(outText: string, inText: string, existing: Columns | null, what: 'row' | 'line'): number | { error: string } {
@@ -342,8 +342,8 @@ function readAmount(outText: string, inText: string, existing: Columns | null, w
  */
 export interface EntryError { error: string; field?: 'category' | 'payee'; line?: number }
 
-export const MISSING_CATEGORY = 'Choose a category. Use Unallocated for income. For a transfer, choose the account in Payee.';
-export const CHOOSE_TRANSFER_ACCOUNT = 'Choose the account from the list.';
+export const MISSING_CATEGORY = 'Choose a category (Unallocated for income), or an account in Payee for a transfer.';
+export const CHOOSE_TRANSFER_ACCOUNT = 'Choose an account from the list.';
 export const CHOOSE_EXISTING_PAYEE = 'Choose a payee or an account from the list.';
 export const TRANSFER_NOT_SPLIT = 'A transfer cannot be split.';
 export const MISSING_TRANSFER_CATEGORY = 'Choose a category for this transfer.';

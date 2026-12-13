@@ -37,16 +37,16 @@ export function FilterPanel({ view, onChange, onClose, columnsChanged, onResetCo
   return (
     <div className="viewpanel" role="dialog" aria-label="Filter transactions" ref={ref}
       onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); onClose(); } }}>
-      <h2>Filter</h2>
       <Seg label="Dates" options={RANGES} value={view.range} onChange={(range) => onChange({ range })} />
       <div className="vrow">
         <label>From <input type="month" value={view.from} onChange={(e) => setMonth('from', e.target.value)} /></label>
         <label>To <input type="month" value={view.to} onChange={(e) => setMonth('to', e.target.value)} /></label>
       </div>
       <div className="vrow">
-        {box('showRec', 'Show reconciled transactions')}
-        {box('showRun', 'Show running total')}
-        {box('showNote', 'Show notes')}
+        <span>Show</span>
+        {box('showRec', 'Reconciled')}
+        {box('showRun', 'Running total')}
+        {box('showNote', 'Notes')}
         <button type="button" className="btn ghost" disabled={!columnsChanged} onClick={onResetColumns}>Reset columns</button>
         <button type="button" className="btn ghost" style={{ marginLeft: 'auto' }} onClick={onClose}>Close</button>
       </div>

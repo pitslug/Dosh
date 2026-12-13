@@ -36,7 +36,7 @@ public class ReconciledSaveTests
     }
 
     private static string Words(string who, string fields) =>
-        $"{who} is reconciled. Saving changes its {fields}, so it will be unlocked and go back to cleared, and the account will need reconciling again.";
+        $"{who} is reconciled. This changes its {fields}, so it goes back to cleared and the account will need reconciling again.";
 
     [Fact]
     public async Task A_change_to_a_locked_field_is_refused_with_its_code_and_words_naming_the_fields()
@@ -116,7 +116,7 @@ public class ReconciledSaveTests
         using var app = new UndoApp();
         var (account, row, _) = await ReconciledAsync(app);
 
-        Assert.Equal(("reconciled_locked", "Invented Corner Shop is reconciled. Deleting it unlocks it, and the account will need reconciling again."),
+        Assert.Equal(("reconciled_locked", "Invented Corner Shop is reconciled. The account will need reconciling again."),
             await RefusalAsync(await app.Api.Delete($"/api/transactions/{row}")));
         Assert.Equal(TransactionState.Reconciled, (await app.RowAsync(row))!.State);
 
@@ -134,7 +134,7 @@ public class ReconciledSaveTests
         using var app = new UndoApp();
         var (_, row, _) = await ReconciledAsync(app);
 
-        Assert.Equal(("reconciled_locked", "Invented Corner Shop is reconciled. Marking it not cleared unlocks it, and the account will need reconciling again."),
+        Assert.Equal(("reconciled_locked", "Invented Corner Shop is reconciled. The account will need reconciling again."),
             await RefusalAsync(await app.Api.Patch($"/api/transactions/{row}", new { state = "uncleared" })));
 
         var answer = await app.Api.Ok(app.Api.Patch($"/api/transactions/{row}", new { unlock = true, state = "uncleared" }));

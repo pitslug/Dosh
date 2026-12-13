@@ -165,7 +165,7 @@ export function KeysLegend({ editing = false, layout = 'account' }: { editing?: 
     [caps('D'), 'duplicate'], [caps('Del'), 'delete'], all ? [caps('G'), 'category'] : [caps('R'), 'reconcile'], [caps(mod, 'Z'), UNDO_TEXT.keyLegend], [caps('/'), 'search'], ['Right-click', 'menu'],
   ];
   const row: [ReactNode, string][] = [
-    [<>{caps('Enter')} {caps('Tab')}</>, 'next'], [caps('Shift', 'Tab'), 'back'], [caps('Enter'), 'on an amount saves (in a split, on the last line)'], [caps(mod, 'Enter'), 'save'],
+    [<>{caps('Enter')} {caps('Tab')}</>, 'next'], [caps('Shift', 'Tab'), 'back'], [caps('Enter'), 'in Out or In: save'], [caps(mod, 'Enter'), 'save'],
     [caps('Esc'), 'cancel'], [caps('+', '−'), 'day'],
   ];
   return (
@@ -175,7 +175,6 @@ export function KeysLegend({ editing = false, layout = 'account' }: { editing?: 
         <span><span className="st a"></span>{LEGEND_TEXT.toApprove}</span>
         <span><span className="st c">✓</span>{LEGEND_TEXT.cleared}</span>
         <span><span className="st r"><PadlockIcon /></span>{LEGEND_TEXT.reconciled}</span>
-        <span>Bold rows came from the bank: tick or save one to approve it.</span>
       </div>
       <div className="keys tips">
         <TipSet tips={register} on={!editing} label="Register keys" />

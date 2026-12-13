@@ -127,7 +127,7 @@ describe('the red dot of a stopped bank feed (docs/SPEC.md 4.18)', () => {
   const forAdmin = { bankFeedStopped: true, bankFeed: stoppedView } as Partial<Account>;
   const forMember = { bankFeedStopped: true, bankFeed: null } as Partial<Account>;
   const STOPPED = 'Bank feed stopped';
-  const MEMBER = 'Bank feed stopped. An admin can fix this.';
+  const MEMBER = 'Bank feed stopped. An administrator can fix this.';
   const GROUP_FEED = 'Holds an account whose bank feed stopped';
 
   it('turns the same dot red, in the same place, described as stopped, outside the link’s name', () => {

@@ -117,7 +117,7 @@ describe('reading the accounts ahead', () => {
     open(`/b/${FIXTURE_BUDGET_ID}/accounts/everyday`);
     await ready();
     fireEvent.click(await screen.findByRole('button', { name: /^Filter/ }));
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Show reconciled transactions' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Reconciled' }));
     await waitFor(() => expect(reads.map((r) => r.q.includeReconciled)).toEqual([true, false]));
     const kept = qc.getQueryCache().findAll({ queryKey: ['b', FIXTURE_BUDGET_ID, 'register', 'everyday'] }).map((q) => q.gcTime);
     expect(kept).toEqual([30 * 60_000, 5 * 60_000]);

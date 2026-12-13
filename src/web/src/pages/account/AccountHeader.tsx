@@ -54,7 +54,7 @@ export function AccountHeader({ account, view, onView, query, onQuery, searchRef
         <button type="button" className="btn ic" onClick={onAdd}><AddIcon />Add transaction</button>
         <UndoButtons controls={undo} />
         <span className="right">
-          <input ref={searchRef} type="search" placeholder="Search payee or category" value={query} aria-label="Search"
+          <input ref={searchRef} type="search" placeholder="Search" value={query} aria-label="Search"
             onChange={(e) => onQuery(e.target.value)} />
           <span className="anchor">
             <button type="button" className="btn ghost ic" aria-expanded={filterOpen} aria-haspopup="dialog" title={viewLabel(view)}

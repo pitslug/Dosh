@@ -114,7 +114,7 @@ describe('a card payment', () => {
     type(category, 'Living: Groceries');
     type(payee, 'Payment: Credit card');
     expect(categoryBox()).toBeNull();
-    expect(screen.queryByText('No category on a transfer')).toBeNull();
+    expect(screen.queryByText('Transfer', { selector: 'tr.editing .words small' })).toBeNull();
     expect(payee.closest('tr')?.textContent).toContain('Credit card payment');
     type(out, '420');
     save();
@@ -148,7 +148,7 @@ describe('a transfer with no budget effect', () => {
     type(category, 'Living: Groceries');
     type(payee, 'Transfer: Bills account');
     expect(categoryBox()).toBeNull();
-    expect(screen.getByText('No category on a transfer')).toBeTruthy();
+    expect(screen.getByText('Transfer', { selector: 'tr.editing .words small' })).toBeTruthy();
     type(out, '50');
     save();
 
@@ -214,7 +214,7 @@ describe('editing a transfer', () => {
     const payee = await screen.findByRole('combobox', { name: /^Payee, / });
     expect((payee as HTMLInputElement).value).toBe('Transfer: Bills account');
     await waitFor(() => expect(document.activeElement).toBe(payee));
-    expect(screen.getByText('No category on a transfer')).toBeTruthy();
+    expect(screen.getByText('Transfer', { selector: 'tr.editing .words small' })).toBeTruthy();
 
     // A saved payee, once the search has offered it, fills in the category it last had.
     type(payee, 'Corner');
@@ -266,7 +266,7 @@ describe('text that starts like a transfer', () => {
     type(category, 'Living: Groceries');
     type(out, '10');
     save();
-    expect((await screen.findByRole('alert')).textContent).toBe('Choose the account from the list.');
+    expect((await screen.findByRole('alert')).textContent).toBe('Choose an account from the list.');
     expect(payee.getAttribute('aria-invalid')).toBe('true');
     expect(writes).toHaveLength(0);
   });
@@ -277,7 +277,7 @@ describe('text that starts like a transfer', () => {
     type(category, 'Living: Groceries');
     type(out, '10');
     save();
-    expect((await screen.findByRole('alert')).textContent).toBe('Choose the account from the list.');
+    expect((await screen.findByRole('alert')).textContent).toBe('Choose an account from the list.');
     expect(payee.getAttribute('aria-invalid')).toBe('true');
     expect(writes).toHaveLength(0);
   });

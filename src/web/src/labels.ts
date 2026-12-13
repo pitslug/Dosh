@@ -96,8 +96,8 @@ export const RECONCILED_TEXT = {
   unclearYes: 'Unlock and mark not cleared',
   saveTitle: 'Unlock and save?',
   saveYes: 'Unlock and save',
-  delete: (who: string | null | undefined) => `${who || 'This transaction'} is reconciled. Deleting it unlocks it, and the account will need reconciling again.`,
-  unclear: (who: string | null | undefined) => `${who || 'This transaction'} is reconciled. Marking it not cleared unlocks it, and the account will need reconciling again.`,
+  delete: (who: string | null | undefined) => `${who || 'This transaction'} is reconciled. The account will need reconciling again.`,
+  unclear: (who: string | null | undefined) => `${who || 'This transaction'} is reconciled. The account will need reconciling again.`,
   /** A row menu choice that cannot unlock several rows at once. */
   severalLocked: 'Reconciled. Unlock them one at a time.',
 } as const;
