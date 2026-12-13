@@ -55,7 +55,7 @@ const grocer = async () => (await screen.findByRole('checkbox', { name: /^Select
 /** A double click: both clicks inside one `act`, so the second reads the first's current row before React draws again. */
 const clickTwice = (el: HTMLElement) => act(() => { fireEvent.click(el); fireEvent.click(el); });
 /** "Move the allocations too?" beneath the edit row (SPEC 4.4). */
-const moves = () => screen.findByRole('group', { name: 'Move past allocations too, so those months keep their figures?' });
+const moves = () => screen.findByRole('group', { name: 'Move past allocations too?' });
 /** Edit on a reconciled row opens at once (owner, 8 December 2026): there is no prompt to answer first. */
 const changeCategory = async () => { expect(screen.queryByRole('button', { name: 'Change category' })).toBeNull(); };
 
@@ -104,7 +104,7 @@ describe('a reconciled row in the account register', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await moves();
     fireEvent.change(box, { target: { value: 'Living: Fuel' } });
-    await waitFor(() => expect(screen.queryByRole('group', { name: 'Move past allocations too, so those months keep their figures?' })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('group', { name: 'Move past allocations too?' })).toBeNull());
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     const question = await moves();
     expect(question.textContent).toContain('$184.20 to Fuel.');
@@ -128,7 +128,7 @@ describe('a reconciled row in the account register', () => {
     expect(previews).toHaveLength(1);
     expect(previews[0]?.[1]).toEqual({ memo: 'Birthday' });
     expect(updates[0]?.[1]).toEqual({ memo: 'Birthday' });
-    expect(screen.queryByRole('group', { name: 'Move past allocations too, so those months keep their figures?' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Move past allocations too?' })).toBeNull();
   });
 
   it('saves at once when the preview only leaves a month out, and ends the toast with the server’s words for it', async () => {
@@ -140,7 +140,7 @@ describe('a reconciled row in the account register', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(updates).toHaveLength(1));
     expect(updates[0]?.[1]).toEqual({ categoryId: 'fuel', moveAllocations: false });
-    expect(screen.queryByRole('group', { name: 'Move past allocations too, so those months keep their figures?' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Move past allocations too?' })).toBeNull();
     await waitFor(() => expect(document.getElementById('toast')?.textContent).toBe(
       'Saved. November 2026\'s allocations were left where they were: moving them would change other figures there, such as what a card payment holds.'));
   });

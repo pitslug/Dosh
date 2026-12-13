@@ -465,11 +465,9 @@ export const PAYMENT_LEARNED = (payeeName: string, accountName: string) => `${pa
  * month. The figures beside it are the server's preview (`movesWords`); nothing here adds up.
  */
 export const MOVE_ALLOCATIONS_TEXT = {
-  question: 'Move past allocations too, so those months keep their figures?',
-  /** Asked instead of question when a month is left out: its figures change, so the promise covers only the months moved. */
-  questionMoved: 'Move past allocations too, so the months moved keep their figures?',
-  /** Superseded by the question's own promise (R26): kept only until the bar above the list stops drawing it. */
+  question: 'Move past allocations too?',
   keeps: 'Past months keep their figures.',
+  /** Said instead of keeps when a month is left out: its figures change, so the promise covers only the months moved. */
   keepsMoved: 'The months moved keep their figures.',
   yes: 'Yes',
   no: 'No',
