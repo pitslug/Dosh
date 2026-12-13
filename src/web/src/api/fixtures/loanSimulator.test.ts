@@ -3,7 +3,7 @@ import { createFixtureApi } from '.';
 import { ApiError } from '../api';
 import {
   exampleInputs, NOTHING_OWING, ONLY_A_LOAN, SCENARIO_BUSY, SCENARIO_BUSY_TEXT, SCENARIO_CHANGED, SCENARIO_CHANGED_TEXT, SCENARIO_LIMIT,
-  SCENARIO_LIMIT_TEXT, SCENARIO_NAME_TAKEN, SIMULATION_INVALID,
+  SCENARIO_LIMIT_TEXT, SCENARIO_NAME_TAKEN, SIMULATION_INVALID, PROPERTY_ACCOUNT_WORDS,
 } from './loanSimulator';
 
 /** The server's loan simulator files and the engine's check, read from disk (Node's types are not in the client's build). */
@@ -42,5 +42,42 @@ describe('fixture loan simulator', () => {
     expect(await refusal(b.startLoanSimulation('everyday'))).toEqual([400, null, ONLY_A_LOAN]);
     expect(await refusal(b.createLoanScenario({ name: 'MORTGAGE', accountId: null, inputs: exampleInputs() })))
       .toEqual([409, SCENARIO_NAME_TAKEN, 'There is already a scenario called MORTGAGE.']);
+  });
+});
+
+// The property from a tracking account (docs/SPEC.md 4.27, owner 13 December 2026): `property.accountId` names an open property
+// tracking account in this budget, checked only in Advanced; Simple stores it as null; a stored one reads null once it is not.
+describe('fixture loan simulator: the property’s account', () => {
+  const withAccount = (accountId: string, advanced = true) => {
+    const i = exampleInputs(advanced);
+    return { ...i, property: { valueCents: 78_000_000, growthBp: 298, accountId } };
+  };
+
+  it('copies its words from the server’s source', async () => {
+    expect(await serverSource()).toContain(`"${PROPERTY_ACCOUNT_WORDS}"`);
+  });
+
+  it.each([['a cash account', 'everyday'], ['a super tracking account', 'super-a'], ['no account', 'gone']])(
+    'refuses %s in Advanced, and checks nothing in Simple', async (_, id) => {
+      const b = createFixtureApi({ signedIn: true }).forBudget('b-home');
+      expect(await refusal(b.runLoanSimulation(withAccount(id)))).toEqual([400, SIMULATION_INVALID, PROPERTY_ACCOUNT_WORDS]);
+      expect(await refusal(b.createLoanScenario({ name: 'Linked', accountId: null, inputs: withAccount(id) }))).toEqual([400, SIMULATION_INVALID, PROPERTY_ACCOUNT_WORDS]);
+      expect(await refusal(b.runLoanSimulation(withAccount(id, false)))).toBeNull();
+    });
+
+  it('stores an open property account in Advanced and reads it back; Simple stores none; the figures stay', async () => {
+    const b = createFixtureApi({ signedIn: true }).forBudget('b-home');
+    expect(await refusal(b.runLoanSimulation(withAccount('home')))).toBeNull();
+    const adv = await b.createLoanScenario({ name: 'Linked', accountId: null, inputs: withAccount('home') });
+    expect(adv.inputs?.property).toEqual({ valueCents: 78_000_000, growthBp: 298, accountId: 'home' });
+    const simple = await b.createLoanScenario({ name: 'Simple linked', accountId: null, inputs: withAccount('home', false) });
+    expect(simple.inputs?.property).toEqual({ valueCents: 78_000_000, growthBp: 298, accountId: null });
+  });
+
+  it('a stored account reads null once it is closed, and the figures stay', async () => {
+    const b = createFixtureApi({ signedIn: true }).forBudget('b-home');
+    const adv = await b.createLoanScenario({ name: 'Linked', accountId: null, inputs: withAccount('home') });
+    await b.closeAccount('home');
+    expect((await b.getLoanScenario(adv.id)).inputs?.property).toEqual({ valueCents: 78_000_000, growthBp: 298, accountId: null });
   });
 });

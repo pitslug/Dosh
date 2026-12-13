@@ -129,8 +129,11 @@ export const useCategoryTransactions = (b: string, id: string) =>
  */
 export const useCategoryMoves = (b: string, month: IsoMonth, categoryId: string) =>
   useQuery({ queryKey: keys.moves(b, month, categoryId), queryFn: () => api.forBudget(b).categoryMoves(month, categoryId) });
-export const useValuations = (b: string, accountId: string) =>
-  useQuery({ queryKey: keys.valuations(b, accountId), queryFn: () => api.forBudget(b).listValuations(accountId) });
+/** A tracking account's history (SPEC 4.29): the one read of it, for its page and for the simulator's property. */
+export const valuationsQuery = (b: string, accountId: string) =>
+  ({ queryKey: keys.valuations(b, accountId), queryFn: () => api.forBudget(b).getValuations(accountId) });
+export const useValuations = (b: string, accountId: string | null) =>
+  useQuery({ ...valuationsQuery(b, accountId ?? ''), enabled: accountId !== null && accountId !== '' });
 
 /** Each budget's latest refresh after a write, by query client: its number and the promise that ends when it lands. */
 const refreshes = new WeakMap<QueryClient, Map<string, { generation: number; done: Promise<unknown> }>>();

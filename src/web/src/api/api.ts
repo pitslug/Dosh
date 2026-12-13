@@ -8,7 +8,7 @@ import type {
   CreateUserRequest, DeleteResult, FundUnderfundedResult, FundUntilPayResult, HideResult, MoveRequest, UndoResult, Id, IngestRequest, IngestResult, IsoMonth, LoginRequest, Me, Mode, NeedRequest,
   Payee, PayeeDetail, DeleteUnusedPayeesResult, UpdatePayeeRequest, PayeeRuleKind, PayeeRuleAnswer, UpdatePayeeRuleRequest, ProviderTest, ReconcileRequest, SchedulePreview, SchedulePreviewRequest, SignInSettings, SignInSettingsUpdate, ReconcileResult, Register, RegisterQuery, Runway, Scale, ScheduledItem, ScheduledItemRequest,
   Settings, SetupRequest, Transaction, UpdateAccountRequest, UpdateCategoryRequest, UpdateTransactionRequest, EditTransactionRequest,
-  UpdateUserRequest, UserSummary, Valuation, ValuationRequest,
+  UpdateUserRequest, UserSummary, Valuation, ValuationEdit, ValuationHistory, ValuationRequest,
   FundPeriodRequest, FundPeriodResult, CategoryMoves,
   CategoryNeed, NeedPreview, HideGroupResult, MergeRequest, MergeView,
   BankFeed, BankFeedKeysRequest, BankFeedOperator, BankFeedApp, BankAccountChoice, BankConnection, BankFeedLinkView, BankLinkMoved, LoanAtBank, LoanRate, LoanRateRequest, BankLinkRequest,
@@ -99,8 +99,10 @@ export interface BudgetApi {
   addLoanRate(accountId: Id, body: LoanRateRequest): Promise<LoanRate[]>;
   removeLoanRate(accountId: Id, rateId: Id): Promise<LoanRate[]>;
   reconcileAccount(id: Id, body: ReconcileRequest): Promise<ReconcileResult>;
-  listValuations(accountId: Id): Promise<Valuation[]>;
+  /** A tracking account's valuations as a history (SPEC 4.29). */
+  getValuations(accountId: Id): Promise<ValuationHistory>;
   addValuation(accountId: Id, body: ValuationRequest): Promise<Valuation>;
+  editValuation(id: Id, body: ValuationEdit): Promise<Valuation>;
   deleteValuation(id: Id): Promise<void>;
 
   // 4.18 Bank feed (admin)

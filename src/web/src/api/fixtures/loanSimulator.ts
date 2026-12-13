@@ -20,6 +20,8 @@ export const SCENARIO_CHANGED_TEXT = 'This scenario was changed elsewhere. Open 
 export const SCENARIO_NAME_TAKEN = 'scenario_name_taken';
 export const scenarioNameTaken = (name: string) => `There is already a scenario called ${name}.`;
 const NOT_A_LOAN_SCENARIO = 'A scenario starts from a loan in this budget.';
+/** SimulationInputsBody.PropertyAccountWords. */
+export const PROPERTY_ACCOUNT_WORDS = 'Choose a property tracking account.';
 /** LoanSimulatorStart's words. */
 export const ONLY_A_LOAN = 'Only a loan can be simulated.';
 export const NOTHING_OWING = 'This loan has nothing owing.';
@@ -94,7 +96,20 @@ export function fixtureLoanSimulator(d: Deps) {
     .map((s) => ({ ...s, id: d.newId('scn'), revision: 1, updatedAt: d.now() }));
   const isLoan = (id: string | null) => !!id && d.accounts.some((a) => a.id === id && a.group === 'loan');
   const balanceOn = (accountId: string, on: string) => d.rows(accountId).filter((t) => t.date <= on).reduce((s, t) => s + t.amountCents, 0);
-  const view = (s: Stored): LoanScenario => ({ id: s.id, name: s.name, accountId: isLoan(s.accountId) ? s.accountId : null, revision: s.revision, inputs: structuredClone(s.inputs) });
+  /** SimulationInputsBody.IsPropertyAccountAsync: an open tracking account of kind Property in this budget. */
+  const isPropertyAccount = (id: string) => d.accounts.some((a) => a.id === id && a.group === 'tracking' && a.trackingKind === 'property' && !a.isClosed);
+  /** SimulationInputsBody.RunAsync's own check, before the run: in Advanced only. */
+  const refuseProperty = (i: SimulationInputs | null) => {
+    const id = i?.property?.accountId;
+    if (i?.advanced === true && id && !isPropertyAccount(id)) throw invalid(PROPERTY_ACCOUNT_WORDS);
+  };
+  /** SimulationInputsBody.AsStored: in Simple a property account is stored as null; the figures stay. */
+  const asStored = (i: SimulationInputs): SimulationInputs =>
+    i.advanced !== true && i.property?.accountId ? { ...i, property: { ...i.property, accountId: null } } : i;
+  /** SimulationInputsBody.AsReadAsync: a stored account that is no longer an open property account reads null. */
+  const asRead = (i: SimulationInputs | null): SimulationInputs | null =>
+    i?.property?.accountId && !isPropertyAccount(i.property.accountId) ? { ...i, property: { ...i.property, accountId: null } } : i;
+  const view = (s: Stored): LoanScenario => ({ id: s.id, name: s.name, accountId: isLoan(s.accountId) ? s.accountId : null, revision: s.revision, inputs: structuredClone(asRead(s.inputs)) });
   const find = (id: string) => stored.find((s) => s.id === id) ?? (() => { throw new ApiError(404, `There is no scenario with id ${id}.`); })();
   const requireName = (name: string | null | undefined) => {
     const n = (name ?? '').trim();
@@ -123,6 +138,7 @@ export function fixtureLoanSimulator(d: Deps) {
 
   return {
     run(inputs: SimulationInputs): SimulationResult {
+      refuseProperty(inputs);
       refuse(inputs);
       return structuredClone((inputs.advanced ? advanced : simple) as SimulationResult);
     },
@@ -174,12 +190,13 @@ export function fixtureLoanSimulator(d: Deps) {
     /** As LoanScenarioService.CreateAsync, its checks in order. */
     create(body: { name: string; accountId: string | null; inputs: SimulationInputs }): LoanScenario {
       const name = requireName(body.name);
+      refuseProperty(body.inputs);
       refuse(body.inputs);
       if (busy) { busy = false; throw new ApiError(409, SCENARIO_BUSY_TEXT, null, SCENARIO_BUSY); }
       if (body.accountId !== null && !isLoan(body.accountId)) throw new ApiError(400, NOT_A_LOAN_SCENARIO);
       if (stored.length >= 50) throw new ApiError(409, SCENARIO_LIMIT_TEXT, null, SCENARIO_LIMIT);
       requireFree(name, null);
-      const s: Stored = { id: d.newId('scn'), name, accountId: body.accountId, revision: 1, updatedAt: d.now(), inputs: structuredClone(body.inputs) };
+      const s: Stored = { id: d.newId('scn'), name, accountId: body.accountId, revision: 1, updatedAt: d.now(), inputs: structuredClone(asStored(body.inputs)) };
       stored.push(s);
       return view(s);
     },
@@ -187,10 +204,11 @@ export function fixtureLoanSimulator(d: Deps) {
     replace(id: string, body: { name: string; inputs: SimulationInputs; revision: number }): LoanScenario {
       const s = find(id);
       const name = requireName(body.name);
+      refuseProperty(body.inputs);
       refuse(body.inputs);
       if (s.revision !== body.revision) throw new ApiError(409, SCENARIO_CHANGED_TEXT, null, SCENARIO_CHANGED);
       requireFree(name, s.id);
-      Object.assign(s, { name, inputs: structuredClone(body.inputs), revision: s.revision + 1, updatedAt: d.now() });
+      Object.assign(s, { name, inputs: structuredClone(asStored(body.inputs)), revision: s.revision + 1, updatedAt: d.now() });
       return view(s);
     },
     remove(id: string) {

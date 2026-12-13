@@ -1,5 +1,6 @@
 import { useRef, useState, type ReactNode } from 'react';
-import type { SimulationResult } from '../api/types';
+import { Link } from 'react-router-dom';
+import type { Account, SimulationResult } from '../api/types';
 import { formatMoney } from '../money';
 import { InfoTip } from '../ui/InfoTip';
 import type { ListKind, SimForm } from './form';
@@ -21,7 +22,7 @@ const Arrow = ({ open }: { open: boolean }) => <span aria-hidden="true">{open ? 
  * sums, in Advanced the bonus, redraws and debt recycling, which folds on its own). A folded group says back what was typed. The worked-out boxes and the
  * minimum's line read the answer to the inputs on screen (`answer`, null while there is none), never a sum of their own.
  */
-export function SimInputs({ form, set, setList, loanName, answer, repaymentCents }: {
+export function SimInputs({ form, set, setList, loanName, answer, repaymentCents, property }: {
   form: SimForm;
   set: <K extends keyof SimForm>(k: K, v: SimForm[K]) => void;
   setList: (kind: ListKind, change: (list: SimForm[ListKind]) => SimForm[ListKind]) => void;
@@ -30,17 +31,22 @@ export function SimInputs({ form, set, setList, loanName, answer, repaymentCents
   answer: SimulationResult | null;
   /** Your repayment as sent with that answer. */
   repaymentCents: number | null;
+  /**
+   * Property's Value from (SPEC 4.27): the open property tracking accounts, what choosing one does (the page reads its
+   * valuations and fills the boxes), and, while one is chosen, the note from its valuations and the address of its page.
+   */
+  property: { accounts: Pick<Account, 'id' | 'name'>[]; choose: (id: string) => void; note: string; link: string | null };
 }) {
   const adv = form.advanced, per = PERIOD[form.freq];
   const [folds, setFolds] = useState<SimFolds>(loadFolds);
   const toggle = (k: keyof SimFolds) => { const next = { ...folds, [k]: !folds[k] }; saveFolds(next); setFolds(next); };
   const addRefs = useRef<Partial<Record<ListKind, HTMLButtonElement | null>>>({});
-  const box = (k: TextKey, label: string, extra: { money?: boolean; numeric?: boolean; type?: 'date'; placeholder?: string } = {}) => (
+  const box = (k: TextKey, label: string, extra: { money?: boolean; numeric?: boolean; type?: 'date'; placeholder?: string; readOnly?: boolean } = {}) => (
     <div className="field sm">
       <label htmlFor={`i-${k}`}>{label}</label>
       <input id={`i-${k}`} value={form[k]} onChange={(e) => set(k, e.target.value)}
         {...(extra.type ? { type: extra.type } : { inputMode: extra.numeric ? 'numeric' : 'decimal', autoComplete: 'off' })}
-        {...(extra.placeholder ? { placeholder: extra.placeholder } : {})} />
+        {...(extra.placeholder ? { placeholder: extra.placeholder } : {})} {...(extra.readOnly ? { readOnly: true } : {})} />
     </div>
   );
   const money = (k: TextKey, label: string, placeholder?: string) => box(k, label, { money: true, ...(placeholder ? { placeholder } : {}) });
@@ -131,7 +137,16 @@ export function SimInputs({ form, set, setList, loanName, answer, repaymentCents
           money('offset', 'Balance today'))}
         {sec(<>Rate changes {add('rates', 'rate change')}</>, entries('rates'))}
         {adv && sec(<span>Property <InfoTip label="About LVR"><span>LVR is all debt on the property over its value; the offset is not taken off.</span></InfoTip></span>, <>
-          <div className="two">{money('propValue', 'Value today', 'None')}{box('propGrowth', 'Growth, % a year')}</div>
+          <div className="field sm"><label htmlFor="i-propFrom">Value from</label>
+            <select id="i-propFrom" value={form.propFrom} onChange={(e) => property.choose(e.target.value)}>
+              <option value="">Typed in</option>
+              {property.accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+            </select></div>
+          <div className="two">
+            {form.propFrom ? box('propValue', 'Value today', { money: true, readOnly: true }) : money('propValue', 'Value today', 'None')}
+            {box('propGrowth', 'Growth, % a year')}
+          </div>
+          {form.propFrom && property.link && <p className="note">{property.note ? `${property.note} ` : ''}<Link to={property.link}>See its valuations</Link></p>}
         </>)}
       </>)}
       {group('strategy', 'Strategy', () => strategySummary(form), <>

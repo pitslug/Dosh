@@ -62,6 +62,10 @@ public sealed class ValuationsFeature : IFeature
 public sealed class ValuationService(AppDbContext db, TimeProvider time)
 {
     public const string DateTakenCode = "valuation_date_taken";
+    /// <summary>The page marks the date box on this code (docs/SPEC.md 4.29).</summary>
+    public const string AfterTodayCode = "valuation_date_after_today";
+    /// <summary>The page marks the value box on this code (docs/SPEC.md 4.29).</summary>
+    public const string BelowZeroCode = "valuation_below_zero";
     public const string BelowNothingText = "A value cannot be below $0.00.";
     public const string AfterTodayText = "A valuation cannot be dated after today.";
 
@@ -197,14 +201,14 @@ public sealed class ValuationService(AppDbContext db, TimeProvider time)
     public static DateOnly CheckDate(DateOnly date, string field, DateOnly today)
     {
         DateBounds.Check(date, field);
-        return date > today ? throw ApiProblem.BadInput(AfterTodayText) : date;
+        return date > today ? throw ApiProblem.BadInput(AfterTodayText, AfterTodayCode) : date;
     }
 
     /// <summary>A valuation's amount: within <see cref="AmountBounds"/> (naming <paramref name="subject"/>) and 0 or more.</summary>
     public static long CheckAmount(long cents, string subject)
     {
         AmountBounds.Require(cents, subject);
-        return cents < 0 ? throw ApiProblem.BadInput(BelowNothingText) : cents;
+        return cents < 0 ? throw ApiProblem.BadInput(BelowNothingText, BelowZeroCode) : cents;
     }
 
     private async Task RequireTrackingAsync(Guid accountId)

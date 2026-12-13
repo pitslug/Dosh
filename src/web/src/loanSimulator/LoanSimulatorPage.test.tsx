@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Api, BudgetApi } from '../api/api';
-import type { SimulationInputs, SimulationResult } from '../api/types';
+import type { SimulationInputs, SimulationResult, ValuationHistory } from '../api/types';
 
 // The whole app against the invented server, fresh for each test.
 const server = vi.hoisted(() => ({ api: null as unknown as Api }));
@@ -775,3 +775,184 @@ async function cssOf(path: string): Promise<string> {
   const cwd = (globalThis as unknown as { process: { cwd(): string } }).process.cwd();
   return fs.readFileSync(`${cwd}/${path}`, 'utf8');
 }
+
+// Property from a tracking account (docs/SPEC.md 4.27, owner 13 December 2026; mockups/loan-simulator.html `propOf`).
+describe('the property’s Value from', () => {
+  /** The invented server with the history read of `home` answered by `answer` when it is given. */
+  const withHistory = (answer?: ValuationHistory) => {
+    const api = fixtures();
+    if (!answer) return api;
+    const forBudget = api.forBudget.bind(api);
+    return { ...api, forBudget: (id: string): BudgetApi => ({ ...forBudget(id), getValuations: (a: string) => (a === 'home' ? Promise.resolve(structuredClone(answer)) : forBudget(id).getValuations(a)) }) } as Api;
+  };
+  async function ownAdvanced() {
+    open(PAGE);
+    await choose(/^From your own figures/);
+    await waitFor(() => expect(picker().textContent).toContain('New scenario'));
+    fireEvent.click(screen.getByRole('button', { name: 'Advanced' }));
+    // The accounts are read beside the scenario: wait until the property account is offered.
+    await screen.findByRole('option', { name: 'Home, valuation' });
+  }
+  const from = () => screen.getByLabelText('Value from') as HTMLSelectElement;
+  /** Property's growth (the bonus has a box of the same name). */
+  const growth = () => document.getElementById('i-propGrowth') as HTMLInputElement;
+
+  it('offers Typed in and each open property tracking account', async () => {
+    await ownAdvanced();
+    expect([...from().options].map((o) => o.textContent)).toEqual(['Typed in', 'Home, valuation']);
+    expect(from().value).toBe('');
+    expect(box('Value today').readOnly).toBe(false);
+    expect(screen.queryByRole('link', { name: 'See its valuations' })).toBeNull();
+  });
+
+  it('choosing one copies the server’s value and growth as given, and the run sends the account', async () => {
+    const answer: ValuationHistory = {
+      valueCents: 12_345_67, latestDate: '2026-01-02', yearAgo: null, yearChangeCents: null, growthBp: 1234, growthSince: '2019-03-05',
+      valuations: [{ id: 'x', date: '2026-01-02', amountCents: 1_00, changeCents: 5, growthBp: 7 }, { id: 'y', date: '2019-03-05', amountCents: 1_00, changeCents: null, growthBp: null }],
+    };
+    const sent = watchRuns(withHistory(answer));
+    await ownAdvanced();
+    type('Balance owing', '500,000.00');
+    type('Interest rate, % a year', '6.00');
+    fireEvent.change(from(), { target: { value: 'home' } });
+    await waitFor(() => expect(box('Value today').value).toBe('12,345.67'));
+    expect(growth().value).toBe('12.34');
+    expect(box('Value today').readOnly).toBe(true);
+    expect(toast()).toBe('Value and growth filled in from Home, valuation.');
+    const note = screen.getByText(/^Latest valuation of Home, valuation/);
+    expect(note.textContent).toBe('Latest valuation of Home, valuation, 2 Jan 2026. It has grown 12.3% a year on average since Mar 2019. See its valuations');
+    expect(within(note).getByRole('link', { name: 'See its valuations' }).getAttribute('href')).toBe(`/b/${B}/accounts/home`);
+    await waitFor(() => expect(sent.at(-1)?.body.property).toEqual({ valueCents: 12_345_67, growthBp: 1234, accountId: 'home' }));
+  });
+
+  it('with no growth to read, copies the value only and leaves the growth as typed', async () => {
+    await ownAdvanced();
+    server.api = withHistory({ valueCents: 50_000_000, latestDate: '2026-11-01', yearAgo: null, yearChangeCents: null, growthBp: null, growthSince: null,
+      valuations: [{ id: 'x', date: '2026-11-01', amountCents: 50_000_000, changeCents: null, growthBp: null }] });
+    fireEvent.change(growth(), { target: { value: '4.5' } });
+    fireEvent.change(from(), { target: { value: 'home' } });
+    await waitFor(() => expect(box('Value today').value).toBe('500,000.00'));
+    expect(growth().value).toBe('4.5');
+    expect(toast()).toBe('Value filled in from Home, valuation.');
+    expect(screen.getByText(/^Latest valuation of Home, valuation/).textContent).toBe('Latest valuation of Home, valuation, 1 Nov 2026. See its valuations');
+  });
+
+  it('Typed in clears the account and leaves the figures to edit', async () => {
+    const sent = watchRuns(fixtures());
+    await ownAdvanced();
+    type('Balance owing', '500,000.00');
+    type('Interest rate, % a year', '6.00');
+    fireEvent.change(from(), { target: { value: 'home' } });
+    await waitFor(() => expect(box('Value today').value).toBe('780,000.00'));
+    expect(growth().value).toBe('2.98');
+    fireEvent.change(from(), { target: { value: '' } });
+    expect(box('Value today').value).toBe('780,000.00');
+    expect(box('Value today').readOnly).toBe(false);
+    expect(screen.queryByRole('link', { name: 'See its valuations' })).toBeNull();
+    await waitFor(() => expect(sent.at(-1)?.body.property).toEqual({ valueCents: 78_000_000, growthBp: 298, accountId: null }));
+  });
+
+  it('Refresh shows with a linked property in Advanced, re-reads only its value and names it', async () => {
+    await ownAdvanced();
+    expect(screen.queryByRole('button', { name: 'Refresh' })).toBeNull();
+    fireEvent.change(from(), { target: { value: 'home' } });
+    await waitFor(() => expect(box('Value today').value).toBe('780,000.00'));
+    fireEvent.change(growth(), { target: { value: '5.00' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    await waitFor(() => expect(toast()).toBe('Nothing has changed on Home, valuation.'));
+    const latest = (await server.api.forBudget(B).getValuations('home')).valuations[0];
+    await server.api.forBudget(B).editValuation(must(latest).id, { amountCents: 79_500_000 });
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    await waitFor(() => expect(toast()).toBe('Property value refreshed from Home, valuation.'));
+    expect(box('Value today').value).toBe('795,000.00');
+    expect(growth().value).toBe('5.00');
+    // In Simple the property is not counted, so there is nothing to refresh.
+    fireEvent.click(screen.getByRole('button', { name: 'Simple' }));
+    expect(screen.queryByRole('button', { name: 'Refresh' })).toBeNull();
+  });
+
+  it('Refresh from a loan with a linked property names both', async () => {
+    open(PAGE);
+    await choose(/^From Home loan/);
+    await waitFor(() => expect(picker().textContent).toContain('Home loan'));
+    fireEvent.click(screen.getByRole('button', { name: 'Advanced' }));
+    await screen.findByRole('option', { name: 'Home, valuation' });
+    fireEvent.change(from(), { target: { value: 'home' } });
+    await waitFor(() => expect(box('Value today').value).toBe('780,000.00'));
+    type('Balance owing', '1.00');
+    const latest = (await server.api.forBudget(B).getValuations('home')).valuations[0];
+    await server.api.forBudget(B).editValuation(must(latest).id, { amountCents: 79_500_000 });
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
+    await waitFor(() => expect(toast()).toBe('Balance and property value refreshed from Home loan and Home, valuation.'));
+    expect(box('Value today').value).toBe('795,000.00');
+  });
+
+  it('the link is set only once the read has answered; a read that fails leaves Value from as it was', async () => {
+    const api = fixtures();
+    const hold = holdCalls(api, ['getValuations']);
+    await ownAdvanced();
+    type('Value today', '500,000.00');
+    fireEvent.change(from(), { target: { value: 'home' } });
+    await waitFor(() => expect(hold.held).toHaveLength(1));
+    // On its way: still Typed in, the box still the person's.
+    expect(from().value).toBe('');
+    expect(box('Value today').readOnly).toBe(false);
+    await act(async () => { hold.held[0]?.fail(new ApiError(500, 'Could not read the valuations.')); });
+    await waitFor(() => expect(toast()).toBe('Could not read the valuations.'));
+    expect(from().value).toBe('');
+    expect(box('Value today').value).toBe('500,000.00');
+    fireEvent.change(from(), { target: { value: 'home' } });
+    await waitFor(() => expect(hold.held).toHaveLength(2));
+    await hold.held[1]?.release();
+    await waitFor(() => expect(from().value).toBe('home'));
+    expect(box('Value today').value).toBe('780,000.00');
+    expect(box('Value today').readOnly).toBe(true);
+  });
+
+  it('of two choices on their way, the last one wins', async () => {
+    const api = fixtures();
+    const flat = await api.forBudget(B).createAccount({ name: 'Flat', group: 'tracking', trackingKind: 'property', asAt: '2026-06-01', openingCents: 45_000_000 });
+    const hold = holdCalls(api, ['getValuations']);
+    await ownAdvanced();
+    await screen.findByRole('option', { name: 'Flat' });
+    fireEvent.change(from(), { target: { value: 'home' } });
+    await waitFor(() => expect(hold.held).toHaveLength(1));
+    // The second choice answers at once; the first is released after it.
+    hold.on = false;
+    fireEvent.change(from(), { target: { value: flat.id } });
+    await waitFor(() => expect(from().value).toBe(flat.id));
+    expect(box('Value today').value).toBe('450,000.00');
+    await hold.held[0]?.release();
+    expect(from().value).toBe(flat.id);
+    expect(box('Value today').value).toBe('450,000.00');
+    expect(toast()).toBe('Value filled in from Flat.');
+  });
+
+  it('a growth outside what the simulator takes is not copied; the value is', async () => {
+    server.api = withHistory({ valueCents: 50_000_000, latestDate: '2026-11-01', yearAgo: null, yearChangeCents: null, growthBp: 2_500, growthSince: '2025-11-01',
+      valuations: [{ id: 'x', date: '2026-11-01', amountCents: 50_000_000, changeCents: 1, growthBp: 2_500 }, { id: 'y', date: '2025-11-01', amountCents: 40_000_000, changeCents: null, growthBp: null }] });
+    await ownAdvanced();
+    fireEvent.change(growth(), { target: { value: '4' } });
+    fireEvent.change(from(), { target: { value: 'home' } });
+    await waitFor(() => expect(box('Value today').value).toBe('500,000.00'));
+    expect(growth().value).toBe('4');
+    expect(toast()).toBe('Value filled in from Home, valuation.');
+    // The note still says the account's growth.
+    expect(screen.getByText(/^Latest valuation of Home, valuation/).textContent).toContain('It has grown 25.0% a year on average since Nov 2025.');
+  });
+
+  it('a stored account that is no longer a property account opens as Typed in, the figures kept', async () => {
+    const api = fixtures();
+    server.api = api;
+    const inputs = { ...exampleInputs(true), property: { valueCents: 78_000_000, growthBp: 298, accountId: 'home' } };
+    await api.forBudget(B).createLoanScenario({ name: 'Linked', accountId: null, inputs });
+    await api.forBudget(B).closeAccount('home');
+    open(PAGE);
+    await choose(/^Linked/);
+    await waitFor(() => expect(picker().textContent).toContain('Linked'));
+    fireEvent.click(screen.getByRole('button', { name: 'Advanced' }));
+    expect(from().value).toBe('');
+    expect(box('Value today').value).toBe('780,000.00');
+    expect(box('Value today').readOnly).toBe(false);
+  });
+});

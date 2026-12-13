@@ -335,9 +335,26 @@ export interface ReconcileRequest { bankBalanceCents: Cents; addBalancingTransac
 /** `undoStepId` is null when nothing was reconciled (SPEC 4.14). */
 export interface ReconcileResult { reconciled: boolean; differenceCents: Cents; lockedCount: number; undoStepId: Id | null }
 
-/** A tracking account's value on a date (SPEC 4.8, valuations). */
+/** A tracking account's value on a date (SPEC 4.8, valuations): what an add or an edit answers. */
 export interface Valuation { id: Id; date: IsoDate; amountCents: Cents }
 export interface ValuationRequest { date: IsoDate; amountCents: Cents }
+/** `PATCH /valuations/{id}` (SPEC 4.29): a field left out stays as stored. */
+export type ValuationEdit = Partial<ValuationRequest>;
+/** One row of the history: its change and growth a year from the next older row, both null on the oldest. */
+export interface ValuationHistoryRow { id: Id; date: IsoDate; amountCents: Cents; changeCents: Cents | null; growthBp: number | null }
+/**
+ * `GET /accounts/{id}/valuations` (SPEC 4.29): a tracking account's valuations as a history, newest first, with the value
+ * today, a year ago and the growth a year since the first. Every figure is the server's; the client works none of them out.
+ */
+export interface ValuationHistory {
+  valueCents: Cents;
+  latestDate: IsoDate | null;
+  yearAgo: { date: IsoDate; valueCents: Cents } | null;
+  yearChangeCents: Cents | null;
+  growthBp: number | null;
+  growthSince: IsoDate | null;
+  valuations: ValuationHistoryRow[];
+}
 
 // ---------- 4.3 Categories, needs and scheduled items ----------
 
@@ -1156,7 +1173,8 @@ export type SimFrequency = 'weekly' | 'fortnightly' | 'monthly';
 export interface SimDatedAmount { date: IsoDate | null; cents: number | null }
 export interface SimRateChange { date: IsoDate | null; rateBasisPoints: number | null; fromLoan: boolean }
 export interface SimBonus { cents: number | null; firstDate: IsoDate | null; growthBp: number | null; to: 'loan' | 'offset' }
-export interface SimProperty { valueCents: number | null; growthBp: number | null }
+/** `accountId` (SPEC 4.27): the open property tracking account whose value was copied in; null when typed in. */
+export interface SimProperty { valueCents: number | null; growthBp: number | null; accountId?: Id | null }
 export interface SimHeadroom { cents: number | null; maxLvrBp: number | null; byDate: IsoDate | null }
 export interface SimRecycling {
   on: boolean; shareBp: number | null; fixedYearCents: number | null; maxLvrBp: number | null; rateBasisPoints: number | null;
