@@ -66,6 +66,7 @@ public class IsolationSweepTests
         ["GET /accounts/{id:guid}/transactions"] = new(Shape.IdInPath, "/accounts/{id}/transactions", w => w.Cash),
         ["GET /accounts/{id:guid}/valuations"] = new(Shape.IdInPath, "/accounts/{id}/valuations", w => w.Tracking),
         ["POST /accounts/{id:guid}/valuations"] = new(Shape.IdInPath, "/accounts/{id}/valuations", w => w.Tracking, new { date = "2026-11-02", amountCents = 1 }),
+        ["PATCH /valuations/{id:guid}"] = new(Shape.IdInPath, "/valuations/{id}", w => w.Valuation, new { amountCents = 1 }),
         ["DELETE /valuations/{id:guid}"] = new(Shape.IdInPath, "/valuations/{id}", w => w.Valuation),
         ["GET /budget/{month}"] = new(Shape.List, "/budget/{month}"),
         ["PUT /budget/{month}/categories/{id:guid}"] = new(Shape.IdInPath, "/budget/{month}/categories/{id}", w => w.Category, new { allocatedCents = 0 }),
@@ -192,7 +193,7 @@ public class IsolationSweepTests
         Assert.Contains((await a.Get("/api/accounts")).EnumerateArray(), x => x.Id() == world.Cash && x.Str("name") == "Alpha Cash" && !x.GetProperty("isClosed").GetBoolean());
         Assert.Contains((await a.Transactions(world.Cash)).EnumerateArray(), t => t.Id() == world.Transaction && t.Str("memo") == "alpha memo");
         Assert.Equal(2, (await a.Transactions(world.Cash)).GetArrayLength()); // the starting balance and the one row: nothing ingested
-        Assert.Contains((await a.Get($"/api/accounts/{world.Tracking}/valuations")).EnumerateArray(), v => v.Id() == world.Valuation);
+        Assert.Contains((await a.Get($"/api/accounts/{world.Tracking}/valuations")).GetProperty("valuations").EnumerateArray(), v => v.Id() == world.Valuation);
         Assert.Contains((await a.Get("/api/scheduled-items")).EnumerateArray(), s => s.Id() == world.Bill && s.Str("name") == "Alpha Housing" && s.Cents("amountCents") == 40000);
         var tree = (await a.Get("/api/categories")).EnumerateArray().Single(g => g.Id() == world.Group);
         Assert.Equal("Alpha Group", tree.Str("name"));

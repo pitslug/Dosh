@@ -381,7 +381,7 @@ public class ImportRerunTests
         Assert.Contains("$600,000.00", item.Str("text"));
         Assert.Equal(0, report.Count("transactions", "created") + report.Count("transactions", "updated") + report.Count("accounts", "created"));
         Assert.Equal(60_000_000, (await app.Api.Account(house)).Cents("balanceCents"));
-        Assert.Equal(1, (await app.Api.Get($"/api/accounts/{house}/valuations")).GetArrayLength());
+        Assert.Equal(1, (await app.Api.Get($"/api/accounts/{house}/valuations")).GetProperty("valuations").GetArrayLength());
     }
 
     [Fact]
