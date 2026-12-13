@@ -203,12 +203,12 @@ describe('Hide on a category that holds money', () => {
     ] });
     open('list', thisMonth());
     const box = await hide('Fuel');
-    expect(within(box).getByText("Later months\' $600.00 goes back to Unallocated too.")).toBeTruthy();
+    expect(within(box).getByText("Later months' $600.00 goes back to Unallocated too.")).toBeTruthy();
     fireEvent.click(within(box).getByRole('button', { name: 'Cancel' }));
     expect(await figure('phones')).toBe(0);
     const next = await hide('Phones');
     expect(within(next).getByText('Phones holds nothing this month.')).toBeTruthy();
-    expect(within(next).getByText("Later months\' $50.00 goes back to Unallocated too.")).toBeTruthy();
+    expect(within(next).getByText("Later months' $50.00 goes back to Unallocated too.")).toBeTruthy();
     fireEvent.click(go(next), { detail: 1 });
     await waitFor(() => expect(toast()).toBe('Returned $0.00 and $50.00 from later months to Unallocated. Phones hidden. Show it from Hidden (1).'));
   });
