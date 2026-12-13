@@ -37,6 +37,20 @@ const ACCOUNTS = [
   { id: 'oldsave', name: 'Old savings', group: 'cash', balance: 0, hasTxns: true, closed: true },
 ];
 
+/* A tracking account's valuations (proposal, owner 13 December 2026: tracking accounts show their history like an account).
+   The home's last three match the reports mock-up; the super accounts' month ends are worked out on the tracking page. */
+const VALUATIONS = {
+  home: [['2018-05-14', 61000000], ['2020-06-30', 64000000], ['2022-06-30', 71200000], ['2024-06-30', 73800000],
+    ['2025-12-31', 75000000], ['2026-03-31', 76200000], ['2026-09-30', 78000000]],
+};
+const isoDays = s => { const [y, m, d] = s.split('-').map(Number); return Date.UTC(y, m - 1, d) / 864e5; };
+/* Growth a year between two valuations, as the server would answer it (compound, by days). */
+function yearGrowth(fromCents, toCents, fromIso, toIso) {
+  const days = isoDays(toIso) - isoDays(fromIso);
+  return days > 0 && fromCents > 0 ? Math.pow(toCents / fromCents, 365.25 / days) - 1 : null;
+}
+const pctText = (f, signed) => f === null ? '–' : `${signed && f > 0 ? '+' : ''}${(f * 100).toFixed(1)}%`;
+
 /* ---------- Bank feed (SPEC 4.18): invented throughout; no real bank is named ----------
    Everyday is fed from Example Bank ••1234; its state is the mock-only choice in its account dialog (the pencil beside it),
    also ?feed=<state>&as=member on any page, kept for every page so the side panel's red dot follows it. The Credit card's feed is always stopped
@@ -341,7 +355,7 @@ function accountsHtml(activeId) {
       (open ? list.map(a => {
         const stop = feedStopped(a), desc = [stop ? `feed-a-${a.id}` : '', a.attention ? `att-a-${a.id}` : ''].filter(Boolean).join(' ');
         const title = [stop ? feedText() : '', a.attention ? attText(a.attention) : ''].filter(Boolean).join('. ');
-        return `<div class="acct${a.id === activeId ? ' on' : ''}" data-acct-row="${a.id}"><a href="register.html" draggable="false" aria-haspopup="dialog" aria-describedby="${desc ? desc + ' ' : ''}acct-menu-hint">${title ? attDot(title, stop) : ''}<span class="nm">${esc(a.name)}</span></a>${stop ? attNote(`feed-a-${a.id}`, feedText()) : ''}${a.attention ? attNote(`att-a-${a.id}`, attText(a.attention)) : ''}<button class="pen" tabindex="-1" aria-label="Edit ${esc(a.name)}"${title ? ` title="${title}"` : ''}>${PENCIL}</button><b class="${a.balance < 0 ? 'neg' : ''}">${fmt(a.balance)}</b></div>`;
+        return `<div class="acct${a.id === activeId ? ' on' : ''}" data-acct-row="${a.id}"><a href="${a.group === 'tracking' ? `tracking.html?acct=${a.id}` : 'register.html'}"${a.id === activeId ? ' aria-current="page"' : ''} draggable="false" aria-haspopup="dialog" aria-describedby="${desc ? desc + ' ' : ''}acct-menu-hint">${title ? attDot(title, stop) : ''}<span class="nm">${esc(a.name)}</span></a>${stop ? attNote(`feed-a-${a.id}`, feedText()) : ''}${a.attention ? attNote(`att-a-${a.id}`, attText(a.attention)) : ''}<button class="pen" tabindex="-1" aria-label="Edit ${esc(a.name)}"${title ? ` title="${title}"` : ''}>${PENCIL}</button><b class="${a.balance < 0 ? 'neg' : ''}">${fmt(a.balance)}</b></div>`;
       }).join('') : '');
   }).join('');
   /* All accounts (owner, 2 December 2026): one register across every open account, the first row under the heading, above the

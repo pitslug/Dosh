@@ -72,7 +72,7 @@ tr.row:focus-visible { outline: 3px solid var(--mode); outline-offset: -3px; }
 .mrow.child { padding-left: 24px; }
 .mrow.hidden .mname { color: var(--muted); text-decoration: line-through; }
 .mname { display: inline-flex; gap: 6px; align-items: center; }
-.mname input, .addline input, .valform input { font: 500 calc(15px * var(--type-scale)) var(--body); padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
+.mname input, .addline input { font: 500 calc(15px * var(--type-scale)) var(--body); padding: 5px 8px; border: 1px solid var(--line); border-radius: 8px; background: #fff; }
 .addline { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
 .addline input { flex: 1; min-width: 180px; }
 .mlist { list-style: none; margin: 0; padding: 0; }
@@ -97,8 +97,6 @@ tr.row:focus-visible { outline: 3px solid var(--mode); outline-offset: -3px; }
 .reg .scroll { position: relative; }
 .reg .rowedit { position: absolute; width: 1px; height: 1px; margin: 0; padding: 0; border: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; background: none; color: var(--muted); font-size: calc(12.5px * var(--type-scale)); text-decoration: underline; }
 .reg .rowedit:focus-visible { position: static; width: auto; height: auto; padding: 0 4px; margin-right: 4px; overflow: visible; clip-path: none; }
-.valform { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; margin-top: 12px; }
-.valform label { display: grid; gap: 4px; font-size: calc(13px * var(--type-scale)); color: var(--muted); }
 
 /* Runway columns still showing the previous month or scale while the next loads. */
 .runway.stale table { opacity: .5; }
@@ -147,7 +145,15 @@ tr.row:focus-visible { outline: 3px solid var(--mode); outline-offset: -3px; }
 .sim .modeswitch { display: grid; gap: 6px; padding-bottom: 12px; }
 .sim .modeswitch .seg { width: fit-content; }
 .sim .sec { padding: 12px 0 2px; border-top: 1px solid var(--line); display: grid; gap: 10px; }
-.sim .sec h2 { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 28px; }
+.sim .sec h3 { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 28px; margin: 0; font-size: calc(15px * var(--type-scale)); font-weight: 700; }
+.sim .sec h3 > span { display: inline-flex; align-items: center; gap: 6px; }
+/* Two groups: Loan details (folds away once it is right) and Strategy. */
+.sim .simgroup + .simgroup { margin-top: 10px; border-top: 2px solid var(--line); }
+.sim .ghead { margin: 0; padding: 12px 0 6px; display: flex; align-items: baseline; gap: 8px; font: 700 calc(12.5px * var(--type-scale)) var(--body); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.sim .ghead button, .sim .fold { display: inline-flex; align-items: baseline; gap: 6px; border: 0; background: none; padding: 0; font: inherit; text-transform: inherit; letter-spacing: inherit; color: inherit; cursor: pointer; }
+.sim .fold { font-weight: 700; color: var(--ink); }
+.sim .ghead button { white-space: nowrap; }
+.sim .gsum { margin: -2px 0 6px; font-size: calc(13px * var(--type-scale)); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sim .sec .two { gap: 10px; }
 .sim .sec .note { font-size: calc(12.5px * var(--type-scale)); }
 .sim .field.sm label { font-size: calc(12.5px * var(--type-scale)); }
@@ -192,7 +198,7 @@ tr.row:focus-visible { outline: 3px solid var(--mode); outline-offset: -3px; }
 .sim .ms { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 0 22px; margin: 0; }
 .sim .ms div { display: flex; justify-content: space-between; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: calc(14px * var(--type-scale)); }
 .sim .ms dt { color: var(--muted); }
-.sim .ms dd { margin: 0; font-weight: 600; text-align: right; }
+.sim .ms dd { margin: 0; font-weight: 600; text-align: right; white-space: nowrap; }
 .sim .finder { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-top: 14px; align-items: end; }
 .sim .finder-out { margin: 10px 0 0; font-size: calc(14px * var(--type-scale)); }
 .sim .finder-row { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin: 10px 0 12px; }
@@ -295,3 +301,33 @@ tr.row:focus-visible { outline: 3px solid var(--mode); outline-offset: -3px; }
 .note.once { font-size: calc(13px * var(--type-scale)); }
 /* The Payees window's Name box (mock-up: assets/app-rules.css). */
 .field-in { font: 500 calc(15px * var(--type-scale)) var(--body); padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; width: 100%; }
+
+/* A tracking account's page (docs/SPEC.md 4.29), ported from mockups/tracking.html: its valuations as a history, like an
+   account's register, with the change and growth between them and a chart of the value over time. Scoped under .trk. */
+.trk { display: grid; gap: 12px; align-content: start; overflow: auto; padding-bottom: 16px; }
+.trk .acct-head .sum { flex-wrap: wrap; }
+.trk .card { padding: 14px 16px; }
+.trk .cardhead { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 8px; }
+.trk .cardhead h2 { margin: 0; }
+.trk svg { display: block; }
+.trk svg .grid { stroke: var(--line); }
+.trk svg .lab { fill: var(--muted); font-size: calc(12px * var(--type-scale)); }
+.trk svg .val { fill: none; stroke: var(--now); stroke-width: 2; }
+.trk svg .dot { fill: var(--surface); stroke: var(--now); stroke-width: 2; }
+.trk .bar { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.trk .bar .ask { margin-left: auto; display: flex; gap: 8px; align-items: center; font-size: calc(14px * var(--type-scale)); }
+.trk table { width: 100%; border-collapse: collapse; font-size: calc(14px * var(--type-scale)); }
+.trk th { text-align: left; font-weight: 500; color: var(--muted); font-size: calc(13px * var(--type-scale)); padding: 8px 10px; border-bottom: 1px solid var(--line); }
+.trk td { padding: 7px 10px; border-bottom: 1px solid var(--line); height: 33px; box-sizing: border-box; white-space: nowrap; }
+.trk th.n, .trk td.n { text-align: right; }
+.trk td.up { color: var(--ok); } .trk td.down { color: var(--over); }
+.trk td .tag { margin-left: 6px; }
+.trk td.acts { text-align: right; width: 1%; }
+/* React-only: the app's own .acts is an inline flex box that wraps; a table cell here, as the mock-up draws it. */
+.trk td.acts { display: table-cell; }
+.trk td.acts .linkbtn + .linkbtn { margin-left: 12px; }
+.trk tr.editing td { background: var(--paper); }
+.trk tr.editing input { width: 100%; box-sizing: border-box; padding: 4px 7px; border: 1px solid var(--line); border-radius: 6px; font: inherit; background: #fff; }
+.trk tr.editing input[aria-invalid="true"] { border-color: var(--over); }
+.trk .err { color: var(--over); margin: 6px 0 0; font-size: calc(13.5px * var(--type-scale)); }
+.trk .note { color: var(--muted); font-size: calc(13px * var(--type-scale)); margin: 8px 0 0; }

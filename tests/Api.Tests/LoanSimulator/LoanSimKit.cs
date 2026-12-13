@@ -32,7 +32,7 @@ internal static class LoanSimKit
         ["offsetGrowthBp"] = 0,
         ["bonus"] = new JsonObject { ["cents"] = 1_000_000, ["firstDate"] = "2027-09-15", ["growthBp"] = 500, ["to"] = "loan" },
         ["redraws"] = new JsonArray(new JsonObject { ["date"] = "2028-12-10", ["cents"] = 12_000_000 }),
-        ["property"] = new JsonObject { ["valueCents"] = 110_000_000, ["growthBp"] = 400 },
+        ["property"] = new JsonObject { ["valueCents"] = 110_000_000, ["growthBp"] = 400, ["accountId"] = null },
         ["headroom"] = new JsonObject { ["cents"] = 20_000_000, ["maxLvrBp"] = 8000, ["byDate"] = null },
         ["recycling"] = new JsonObject
         {

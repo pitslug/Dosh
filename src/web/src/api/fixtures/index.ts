@@ -5,7 +5,7 @@
 import { ApiError, BUDGET_NOT_FOUND, type Api, type BudgetApi } from '../api';
 import type {
   Account, AuthConfig, BankFeed, Budget, FreshSignIn, SignInSettings, SignInSettingsUpdate, BudgetBill, BudgetCategory, BudgetGroup, BudgetMonth, CategoryGroup, CategoryItem, CategorySummary, Figures, Funding, Mode,
-  BudgetBuffer, BufferNotInEffect, CategoryChoice, ComingUpEntry, Need, Payee, PayeeDetail, PayeeOtherName, UsedCategory, Priority, ProblemDetails, Runway, Scale, Schedule, ScheduledItem, Transaction, UndoResult, UpdateTransactionRequest, UserSummary, Valuation, Invite, Me, Weekday,
+  BudgetBuffer, BufferNotInEffect, CategoryChoice, ComingUpEntry, Need, Payee, PayeeDetail, PayeeOtherName, UsedCategory, Priority, ProblemDetails, Runway, Scale, Schedule, ScheduledItem, Transaction, UndoResult, UpdateTransactionRequest, UserSummary, Invite, Me, Weekday,
   AllAccountsList, AllAccountsQuery, AllocationMoves, EditTransactionRequest, BulkFilter, BulkRequest, BulkResult, AllocationChangeKind, MoveLine, LoanFrequency, LoanRate, LoanTermsRequest, TransactionState, HideResult,
   HideGroupResult, MergeView, PayeeRuleKind, PaymentLearned, RuleMade,
 } from '../types';
@@ -13,6 +13,7 @@ import { fixtureYnabImport } from './ynabImport';
 import { fixtureBankFeedLinks, type FixtureBankFeedLinksSeed } from './bankFeedLinks';
 import { fixtureLoanSimulator, type FixtureScenarioSeed } from './loanSimulator';
 import { fixtureReports } from './reports';
+import { fixtureValuations } from './valuations';
 import { datesFrom, isOccurrence, needEndpoints, type FixtureBill } from './needs';
 import { bulkCategorySkip, orderRegister, takesBulkIncome } from '../../register/logic';
 import { plainRowTakesNoCategory } from '../../register/entry';
@@ -546,9 +547,11 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     const priorities = new Map<string, Priority>(seed.priorities);
     const priorityOf = (id: string): Priority => priorities.get(id) ?? 'important';
     const RANK: Record<Priority, number> = { critical: 0, important: 1, flexible: 2 };
-    const valuations: (Valuation & { accountId: string })[] = accounts
-      .filter((a) => a.group === 'tracking')
-      .map((a) => ({ id: `v-${a.id}`, accountId: a.id, date: '2026-11-01', amountCents: a.valuation ?? 0 }));
+    // Valuations (SPEC 4.29), as ValuationService answers them.
+    const valuations = fixtureValuations({
+      today: FIXTURE_TODAY, newId, requireTracking: (id) => requireTracking(id),
+      seed: accounts.filter((a) => a.group === 'tracking').flatMap((a) => (a.valuations ?? []).map(([date, amountCents]) => ({ accountId: a.id, date, amountCents }))),
+    });
     let unallocated = seed.unallocated;
     // Payees (SPEC 4.12): each answers to every name in `names`, its own included; a name means one payee in a budget.
     // `provisional` (SPEC 4.12, "Provisional payees"): made by a bank feed row, left out of both lists and Delete unused until
@@ -746,8 +749,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       if (leaf.available < 0) throw new ApiError(409, `${name} is overspent by ${formatMoney(-leaf.available)} this month. Cover it before hiding it.`);
     };
     const topLevel = (accountId: string) => txns.filter((t) => t.accountId === accountId);
-    const latestValuation = (accountId: string) =>
-      [...valuations.filter((v) => v.accountId === accountId)].sort((a, b) => b.date.localeCompare(a.date))[0]?.amountCents ?? 0;
+    const latestValuation = (accountId: string) => valuations.valueOf(accountId);
     // A loan's rates over time (SPEC 4.25), as the server's LoanRate rows, oldest first.
     const loanRates = new Map<string, LoanRate[]>();
     const ratesOf = (a: SeedAccount): LoanRate[] => {
@@ -3060,6 +3062,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         // As AccountService.CreateLinkedAsync: admins only, a cash account or a card (never a loan, 4.22), no opening figure; the bank is read
         // before anything is added.
         const linkNew = body.bankLink ? feeds.prepareNewAccount(body.group, body.openingCents ?? 0, body.bankLink) : null;
+        // As AccountService.CreateAsync: a tracking account's opening figure is its first valuation, held to a valuation's rules.
+        if (!body.bankLink && body.group === 'tracking') valuations.checkFirst(body.asAt, body.openingCents ?? 0);
         if (paymentKindFor(body.group)) refuseUsedName(body.name);
         // As AccountCreation.AddAsync and ApplyLoanTermsAsync: a loan's first terms need its rate and the date its repayment need starts from.
         if (body.loan && body.loan.rateBasisPoints === undefined) throw new ApiError(400, 'loan.rateBasisPoints is required.');
@@ -3080,7 +3084,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           if (a.loan) syncRepayment(a, null, a.loan, body.loan?.nextDue);
         }
         if (linkNew) linkNew(id);
-        else if (body.group === 'tracking') valuations.push({ id: newId('v'), accountId: id, date: body.asAt, amountCents: body.openingCents });
+        else if (body.group === 'tracking') valuations.addFirst(id, body.asAt, body.openingCents ?? 0);
         else if (body.openingCents !== 0) {
           txns.push({ ...blankTx(id, body.asAt, body.openingCents), payeeName: 'Starting balance', state: 'cleared', isStartingBalance: true });
         }
@@ -3220,25 +3224,10 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         });
         return { ...result, undoStepId: result.reconciled ? undoStepId : null };
       }),
-      listValuations: (accountId) => requireSignIn(() => {
-        requireTracking(accountId);
-        return valuations.filter((v) => v.accountId === accountId).sort((a, b) => b.date.localeCompare(a.date))
-          .map(({ id, date, amountCents }) => ({ id, date, amountCents }));
-      }),
-      addValuation: (accountId, body) => requireSignIn(() => {
-        requireTracking(accountId);
-        const v = { id: newId('v'), accountId, date: body.date, amountCents: body.amountCents };
-        valuations.push(v);
-        return { id: v.id, date: v.date, amountCents: v.amountCents };
-      }),
-      deleteValuation: (id) => requireSignIn(() => {
-        const v = valuations.find((x) => x.id === id);
-        if (!v) throw new ApiError(404, 'There is no such valuation.');
-        if (valuations.filter((x) => x.accountId === v.accountId).length === 1) {
-          throw new ApiError(409, "This is the account's only valuation, and its value comes from it. Add another before deleting this one.");
-        }
-        valuations.splice(valuations.indexOf(v), 1);
-      }),
+      getValuations: (accountId) => requireSignIn(() => valuations.history(accountId)),
+      addValuation: (accountId, body) => requireSignIn(() => valuations.add(accountId, body)),
+      editValuation: (id, body) => requireSignIn(() => valuations.edit(id, body)),
+      deleteValuation: (id) => requireSignIn(() => { valuations.remove(id); }),
 
       // ---------- 4.3 ----------
       listCategories: () => requireSignIn(categoriesView),

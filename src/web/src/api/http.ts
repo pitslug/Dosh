@@ -115,8 +115,9 @@ export function createHttpApi(options: HttpOptions = {}): Api {
       addLoanRate: (id, body) => post(`/accounts/${enc(id)}/loan-rates`, body),
       removeLoanRate: (id, rateId) => r('DELETE', `/accounts/${enc(id)}/loan-rates/${enc(rateId)}`),
       reconcileAccount: (id, body) => post(`/accounts/${enc(id)}/reconcile`, body),
-      listValuations: (id) => get(`/accounts/${enc(id)}/valuations`),
+      getValuations: (id) => get(`/accounts/${enc(id)}/valuations`),
       addValuation: (id, body) => post(`/accounts/${enc(id)}/valuations`, body),
+      editValuation: (id, body) => patch(`/valuations/${enc(id)}`, body),
       deleteValuation: (id) => del(`/valuations/${enc(id)}`),
 
       connectBank: (body) => post('/bank-feed/connect', body),
