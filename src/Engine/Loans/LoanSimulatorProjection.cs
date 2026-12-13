@@ -76,7 +76,7 @@ internal sealed class Projection
     }
 
     public long PropertyValue(DateOnly day) =>
-        _p.Property is { } p ? Guard(_propertyBase + LoanSimulator.Ratio(_propertyBase, (long)p.GrowthBp * (day.DayNumber - _lastAnniversary.DayNumber), LoanSimulator.DayDivisor)) : 0;
+        _p.Property is { } p ? Guard(Growth.Between(_propertyBase, p.GrowthBp, day.DayNumber - _lastAnniversary.DayNumber)) : 0;
 
     private long PortfolioValue(DateOnly day)
     {
@@ -158,7 +158,7 @@ internal sealed class Projection
             {
                 if (_target is { } target && repaymentGrowth != 0) _target = Guard(LoanSimulator.Ratio(target, 10_000 + repaymentGrowth, 10_000));
                 if (offsetGrowth != 0) _offsetMoney = Guard(LoanSimulator.Ratio(_offsetMoney, 10_000 + offsetGrowth, 10_000));
-                if (p.Property is { } prop) _propertyBase = Guard(LoanSimulator.Ratio(_propertyBase, 10_000 + prop.GrowthBp, 10_000));
+                if (p.Property is { } prop) _propertyBase = Guard(Growth.Anniversary(_propertyBase, prop.GrowthBp));
                 if (_recycling is { } rec)
                 {
                     _portfolioBase = Guard(LoanSimulator.Ratio(_portfolioBase, 10_000 + rec.GrowthBp, 10_000) + _boughtThisYear
