@@ -89,7 +89,7 @@ const bankLabel = b => `${b.institution} · ${b.name} · ${b.maskedNumber}`;
 /* Words for a refused connect, shown in the Bank feed box on return (?bankFeedError=<code>). Only these codes get words. */
 const BANK_FEED_ERRORS = {
   declined: 'Bank not connected. Nothing changed.',
-  state_invalid: 'That connection attempt expired. Connect again.',
+  state_invalid: 'That connection attempt expired or was already used. Connect again.',
   issuer_mismatch: 'The reply did not come from openfeed and was ignored. Connect again.',
   exchange_failed: 'openfeed did not finish the connection. Try again in a few minutes.',
   not_admin: 'Only an administrator can connect a bank.',
@@ -325,7 +325,7 @@ function feedBannerHtml(id) {
   const a = ACCOUNTS.find(x => x.id === id);
   if (!feedStopped(a) || a.closed) return '';
   return `<div class="failbox feedstop" role="status">` + (mockViewer() === 'admin'
-    ? `<span><b>${FEED_STOPPED_TEXT}.</b> ${esc(FEED_WORDS[a.feed])}</span><button type="button" class="btn ghost" data-feed-fix="${id}">Fix bank feed…</button>`
+    ? `<span><b>${FEED_STOPPED_TEXT}.</b> ${esc(FEED_WORDS[a.feed])}</span><button type="button" class="btn ghost" data-feed-fix="${id}">Fix…</button>`
     : `<span>This account’s bank feed has stopped. ${FEED_PAUSED}</span>`) + `</div>`;
 }
 function accountsHtml(activeId) {
