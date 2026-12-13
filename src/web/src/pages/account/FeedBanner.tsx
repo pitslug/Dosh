@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from 'react';
 import type { Account } from '../../api/types';
-import { FEED_STOPPED_PAGE_MEMBER_TEXT, FEED_STOPPED_TEXT } from '../../bankFeed/logic';
+import { FEED_STOPPED_MEMBER_TEXT, FEED_STOPPED_TEXT } from '../../bankFeed/logic';
 import { useEditAccount } from '../../shell/editAccount';
 
 /**
@@ -15,7 +15,7 @@ export function FeedBanner({ account }: { account: Account }) {
     <div className="failbox feedstop" role="status">
       {account.bankFeed
         ? <><span><b>{FEED_STOPPED_TEXT}.</b> {account.bankFeed.words}</span><FixButton id={account.id} /></>
-        : <span>{FEED_STOPPED_PAGE_MEMBER_TEXT}</span>}
+        : <span>{FEED_STOPPED_MEMBER_TEXT}</span>}
     </div>
   );
 }
@@ -29,5 +29,5 @@ function FixButton({ id }: { id: string }) {
     return () => { if (held && document.activeElement === held) title?.focus(); };
   }, []);
   // Focused first, since not every browser focuses a button that is clicked: the dialog gives the focus back here.
-  return <button type="button" className="btn ghost" ref={button} onClick={(e) => { e.currentTarget.focus(); edit(id); }}>Fix bank feed…</button>;
+  return <button type="button" className="btn ghost" ref={button} onClick={(e) => { e.currentTarget.focus(); edit(id); }}>Fix…</button>;
 }

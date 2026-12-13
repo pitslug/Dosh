@@ -187,7 +187,7 @@ describe('the Bank feed box on a new account', () => {
     await open({ mode: 'add', budgetId: B });
     await waitFor(() => expect(optionTexts()).toContain('Connect a bank…'));
     choose('Connect a bank…');
-    expect((await box().findByRole('alert')).textContent).toBe('The address to connect the bank was not secure, so the page did not go there. Try again.');
+    expect((await box().findByRole('alert')).textContent).toBe('openfeed’s address was not secure, so nothing was opened. Try again.');
     expect(server.left).toEqual([]);
   });
 
@@ -196,7 +196,7 @@ describe('the Bank feed box on a new account', () => {
     expect((await within(await screen.findByRole('group', { name: 'Bank feed' })).findByRole('status')).textContent).toBe('Bank connected. Choose one of its accounts below.');
     cleanup();
     await open({ mode: 'add', budgetId: B }, { connected: false, error: 'declined' });
-    expect((await within(await screen.findByRole('group', { name: 'Bank feed' })).findByRole('alert')).textContent).toBe('The bank was not connected, so nothing was changed. Choose Connect a bank… to try again.');
+    expect((await within(await screen.findByRole('group', { name: 'Bank feed' })).findByRole('alert')).textContent).toBe('Bank not connected. Nothing changed.');
     cleanup();
     await open({ mode: 'add', budgetId: B }, { connected: false, error: 'made_up' });
     await waitFor(() => expect(optionTexts()).toContain('Connect a bank…'));
@@ -242,7 +242,7 @@ describe('the Bank feed box on a linked account', () => {
     await open({ mode: 'edit', id: 'everyday' });
     const b = within(await screen.findByRole('group', { name: 'Bank feed' }));
     fireEvent.click(b.getByRole('button', { name: 'Sync now' }));
-    expect(await b.findByText('The bank feed could not be updated just now. Try again in a few minutes.')).toBeTruthy();
+    expect(await b.findByText('Could not sync just now. Try again in a few minutes.')).toBeTruthy();
     expect(screen.queryByText('Bank feed updated')).toBeNull();
   });
 
@@ -254,7 +254,7 @@ describe('the Bank feed box on a linked account', () => {
     expect((await b.findByRole('status')).textContent).toBe('Sharing was stopped at openfeed.');
     await waitFor(() => expect(qc.isFetching()).toBe(0));
     expect(screen.queryByText('Bank feed updated')).toBeNull();
-    expect(b.queryByText('The bank feed could not be updated just now. Try again in a few minutes.')).toBeNull();
+    expect(b.queryByText('Could not sync just now. Try again in a few minutes.')).toBeNull();
   });
 
   it('a held Enter on Sync now or Reconnect does nothing', async () => {

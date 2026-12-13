@@ -139,6 +139,6 @@ describe('a loan\'s register', () => {
     type(screen.getByRole('textbox', { name: /^Amount out, new transaction/ }), '12');
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
-    expect((await screen.findByRole('alert')).textContent).toBe('Choose a category. Use Unallocated for income. For a transfer, choose the account in Payee.');
+    expect((await screen.findByRole('alert')).textContent).toBe('Choose a category (Unallocated for income), or an account in Payee for a transfer.');
   });
 });

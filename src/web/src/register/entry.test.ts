@@ -90,7 +90,7 @@ describe('readEntry and createBody', () => {
   });
   it('refuses text that starts like a transfer but names no account in the list, rather than making a payee of it', () => {
     for (const payee of ['Transfer: Savngs', 'transfer:', '  TRANSFER: Old ']) {
-      expect(readEntry(form({ payee }), options, true, null, true, [], row), payee).toEqual({ error: 'Choose the account from the list.', field: 'payee' });
+      expect(readEntry(form({ payee }), options, true, null, true, [], row), payee).toEqual({ error: 'Choose an account from the list.', field: 'payee' });
     }
     expect(read(form({ payee: 'Transferwise' })).payeeName).toBe('Transferwise');
   });
@@ -112,7 +112,7 @@ describe('readEntry and createBody', () => {
     expect('error' in readEntry(form({ payee: 'Transfer: Savings', category: '' }), options, true, null, true, [], row)).toBe(false);
   });
   it('says where a transfer is chosen when the category is missing', () => {
-    expect(MISSING_CATEGORY).toBe('Choose a category. Use Unallocated for income. For a transfer, choose the account in Payee.');
+    expect(MISSING_CATEGORY).toBe('Choose a category (Unallocated for income), or an account in Payee for a transfer.');
   });
   it('lets a plain row go without a category exactly where the server’s cases say, and never on an unknown account', () => {
     // The server's TransactionRules.PlainRowTakesNoCategory, which PlainRowTakesNoCategoryTests checks against this file.
@@ -149,15 +149,15 @@ describe('amount columns', () => {
   });
   it('refuses a leading operator in a new row, so -50 or *2 cannot become money in or a 0.00 row', () => {
     for (const out of ['-50', '+5', '*2', '/2', ' $-50', '=*2', '= -50']) {
-      expect(readEntry(form({ out }), options), out).toMatchObject({ error: expect.stringMatching(/Type the amount itself/) });
+      expect(readEntry(form({ out }), options), out).toMatchObject({ error: expect.stringMatching(/^A new row needs an amount, such as 12\.50, not a sum/) });
     }
   });
   it('refuses a column that works out negative', () => {
-    expect(readEntry(form({ out: '5-10' }), options)).toMatchObject({ error: expect.stringMatching(/cannot be negative/) });
-    expect(readEntry(form({ out: '-50' }), options, true, editing)).toMatchObject({ error: expect.stringMatching(/cannot be negative/) });
+    expect(readEntry(form({ out: '5-10' }), options)).toMatchObject({ error: expect.stringMatching(/^No negative amounts: use Out or In\.$/) });
+    expect(readEntry(form({ out: '-50' }), options, true, editing)).toMatchObject({ error: expect.stringMatching(/^No negative amounts: use Out or In\.$/) });
   });
   it('refuses both Out and In', () => {
-    expect(readEntry(form({ out: '10', in: '5' }), options)).toEqual({ error: 'Fill in Out or In, not both. Clear one of them.' });
+    expect(readEntry(form({ out: '10', in: '5' }), options)).toEqual({ error: 'Fill in Out or In, not both.' });
   });
   it('lets an edit move money to the other column when the first is cleared', () => {
     expect(read2(form({ out: '', in: '20' }), editing).amountCents).toBe(2000);
@@ -231,11 +231,11 @@ describe('split lines', () => {
     f.lines[0] = { ...at(f.lines, 0), out: '+5' };
     expect(at(readSplit(f, was3000).lines, 0).amountCents).toBe(-2500);
     const added = { ...f, lines: [...f.lines, line({ category: 'Fuel', out: '+5' })] };
-    expect(readEntry(added, options, false, was3000)).toEqual({ error: expect.stringMatching(/^Line 3: Type the amount itself in a new line/) });
+    expect(readEntry(added, options, false, was3000)).toEqual({ error: expect.stringMatching(/^Line 3: A new line needs an amount, such as 12\.50, not a sum/) });
   });
   it('refuses before the round trip only what cannot become a request', () => {
     expect(readEntry(splitForm([{ category: 'Groceries', out: 'abc' }]), options)).toEqual({ error: 'Line 1: Could not read that amount.' });
-    expect(readEntry(splitForm([{ category: 'Groceries', out: '5', in: '5' }]), options)).toEqual({ error: 'Line 1: Fill in Out or In, not both. Clear one of them.' });
+    expect(readEntry(splitForm([{ category: 'Groceries', out: '5', in: '5' }]), options)).toEqual({ error: 'Line 1: Fill in Out or In, not both.' });
     expect(readEntry(splitForm([{ category: 'Groceries', out: '5' }, { out: '25' }]), options)).toEqual({ error: 'Choose a category for line 2.', field: 'category', line: 1 });
     expect(readEntry(splitForm([{ category: 'Groceries', out: '5' }, { memo: 'kids' }]), options)).toEqual({ error: 'Choose a category for line 2.', field: 'category', line: 1 });
     expect(readEntry(splitForm([{ category: 'Nope', out: '5' }]), options)).toEqual({ error: 'Line 1: Choose a category from the list.', field: 'category', line: 0 });
@@ -600,7 +600,7 @@ describe('payments', () => {
   it('refuses typed text starting "Payment:" that names no account, as for "Transfer:"', () => {
     for (const payee of ['Payment: Ho', 'payment:', '  PAYMENT: Visaa ']) {
       expect(readEntry(form({ payee }), cats, true, null, true, [], { payees: payeeOptions(accounts, 'e', []) }))
-        .toEqual({ error: 'Choose the account from the list.', field: 'payee' });
+        .toEqual({ error: 'Choose an account from the list.', field: 'payee' });
     }
   });
   it('gives a card payment its card\'s payment category to show, and sends none', () => {
@@ -765,6 +765,6 @@ describe('a lone transfer leg in the edit row (owner, 5 December 2026)', () => {
 
   it('says what it is and what answers it, naming the Payee answer that makes the transfer whole', () => {
     expect(loneLegNote('Transfer: Savings')).toBe(
-      'The other side of this transfer is missing, so it counts as an ordinary transaction. Choose a category for it, or choose Transfer: Savings in Payee to make the transfer whole.');
+      'The other side is missing. Choose a category, or Transfer: Savings in Payee to rejoin the transfer.');
   });
 });

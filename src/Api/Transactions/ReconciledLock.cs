@@ -72,11 +72,11 @@ public static class ReconciledLock
 
     private static string Who(string? payeeName) => string.IsNullOrWhiteSpace(payeeName) ? "This transaction" : payeeName;
 
-    /// <summary>"{payee} is reconciled. Deleting it unlocks it, and the account will need reconciling again." The web fixtures copy these words.</summary>
-    public static string DeleteWords(string? payeeName) => $"{Who(payeeName)} is reconciled. Deleting it unlocks it, and the account will need reconciling again.";
+    /// <summary>"{payee} is reconciled. The account will need reconciling again." The bar's title and button say unlock. The web fixtures copy these words.</summary>
+    public static string DeleteWords(string? payeeName) => $"{Who(payeeName)} is reconciled. The account will need reconciling again.";
 
-    /// <summary>"{payee} is reconciled. Marking it not cleared unlocks it, and the account will need reconciling again." The web fixtures copy these words.</summary>
-    public static string UnclearWords(string? payeeName) => $"{Who(payeeName)} is reconciled. Marking it not cleared unlocks it, and the account will need reconciling again.";
+    /// <summary>"{payee} is reconciled. The account will need reconciling again." (as Delete's). The web fixtures copy these words.</summary>
+    public static string UnclearWords(string? payeeName) => $"{Who(payeeName)} is reconciled. The account will need reconciling again.";
 
     /// <summary>The locked fields that differ, in words, in the order the question names them.</summary>
     public static IReadOnlyList<string> ChangedFields(ReconciledFields before, ReconciledFields after)
@@ -97,14 +97,13 @@ public static class ReconciledLock
     }
 
     /// <summary>
-    /// "{payee} is reconciled. Saving changes its {fields}, so it will be unlocked and go back to cleared, and the account will need
-    /// reconciling again." ("This transaction" with no payee.) The web fixtures copy these words.
+    /// "{payee} is reconciled. This changes its {fields}, so it goes back to cleared and the account will need reconciling again." ("This transaction" with no payee.) The web fixtures copy these words.
     /// </summary>
     public static string SaveWords(string? payeeName, IReadOnlyList<string> fields)
     {
         var who = Who(payeeName);
         var list = fields.Count <= 1 ? string.Join("", fields) : $"{string.Join(", ", fields.Take(fields.Count - 1))} and {fields[^1]}";
-        return $"{who} is reconciled. Saving changes its {list}, so it will be unlocked and go back to cleared, and the account will need reconciling again.";
+        return $"{who} is reconciled. This changes its {list}, so it goes back to cleared and the account will need reconciling again.";
     }
 
     /// <summary>Refuses, with <paramref name="because"/> or the lock's own words, unless every locked field is unchanged.</summary>

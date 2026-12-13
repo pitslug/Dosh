@@ -853,7 +853,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     };
     /** As ReconciledLock.SaveWords, pinned by reconciledSave.test.ts. */
     const reconciledSaveWords = (payeeName: string | null | undefined, fields: string[]) =>
-      `${payeeName ? payeeName : 'This transaction'} is reconciled. Saving changes its ${fields.length <= 1 ? fields.join('') : `${fields.slice(0, -1).join(', ')} and ${fields[fields.length - 1]}`}, so it will be unlocked and go back to cleared, and the account will need reconciling again.`;
+      `${payeeName ? payeeName : 'This transaction'} is reconciled. This changes its ${fields.length <= 1 ? fields.join('') : `${fields.slice(0, -1).join(', ')} and ${fields[fields.length - 1]}`}, so it goes back to cleared and the account will need reconciling again.`;
     /** A date in a list query, as the server's ParseDate reads it: yyyy-MM-dd within DateBounds, otherwise 400 bad_query. */
     const queryDate = (v: string | undefined, name: string): string | null => {
       if (!v) return null;

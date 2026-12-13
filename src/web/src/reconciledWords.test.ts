@@ -14,11 +14,11 @@ async function lockSource(): Promise<string> {
 describe('the reconciled row questions’ words', () => {
   it('are the server’s', async () => {
     const source = await lockSource();
-    expect(source).toContain('$"{Who(payeeName)} is reconciled. Deleting it unlocks it, and the account will need reconciling again."');
-    expect(source).toContain('$"{Who(payeeName)} is reconciled. Marking it not cleared unlocks it, and the account will need reconciling again."');
+    expect(source).toContain('public static string DeleteWords(string? payeeName) => $"{Who(payeeName)} is reconciled. The account will need reconciling again.";');
+    expect(source).toContain('public static string UnclearWords(string? payeeName) => $"{Who(payeeName)} is reconciled. The account will need reconciling again.";');
     expect(source).toContain('"This transaction"');
-    expect(RECONCILED_TEXT.delete('Shop')).toBe('Shop is reconciled. Deleting it unlocks it, and the account will need reconciling again.');
-    expect(RECONCILED_TEXT.unclear(null)).toBe('This transaction is reconciled. Marking it not cleared unlocks it, and the account will need reconciling again.');
+    expect(RECONCILED_TEXT.delete('Shop')).toBe('Shop is reconciled. The account will need reconciling again.');
+    expect(RECONCILED_TEXT.unclear(null)).toBe('This transaction is reconciled. The account will need reconciling again.');
   });
 
   it('are the fixtures’ refusals, and the unlock beside the action does it in one write', async () => {

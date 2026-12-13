@@ -7,7 +7,7 @@ import { ACCOUNT_GROUP_LABEL } from '../../labels';
 import { today } from '../../clock';
 import { DATE_ENTRY_HELP, numericDate, toIsoMonth } from '../../dates';
 import {
-  choosesCategory, columnsOf, createBody, editBody, findOption, fixedCategoryNote, fixedCategoryText, formFromTransaction, reconciledPaymentNote, hiddenLineOptions, hiddenRowOptions, labelFor, leftToSplit, lineIsBlank, lineOptions, loneLegNote,
+  CHOOSE_TRANSFER_ACCOUNT, choosesCategory, columnsOf, createBody, editBody, findOption, fixedCategoryNote, fixedCategoryText, formFromTransaction, reconciledPaymentNote, hiddenLineOptions, hiddenRowOptions, labelFor, leftToSplit, lineIsBlank, lineOptions, loneLegNote,
   newLine, payeeOptions, payeeTextFor, plainRowTakesNoCategory, readEntry, suggestedOptions,
   type Choice, type EntryForm, type EntryOption,
 } from '../../register/entry';
@@ -374,7 +374,7 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
   // Save pressed while it must wait, so the note beside it says why.
   const [waited, setWaited] = useState(false);
   /**
-   * "Move the allocations too?" beneath the row (owner, 5 December 2026; SPEC 4.4): Save on an edit that changes a category asks
+   * "Move past allocations too?" beneath the row (owner, 5 December 2026; SPEC 4.4): Save on an edit that changes a category asks
    * the server what it would move of past months' allocations, and asks when that is anything. `body` is the PATCH it asked
    * about; Yes or No sends exactly that. Anything typed into the row takes the question away, so Save asks again.
    */
@@ -401,7 +401,7 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
     // A fresh Save takes away an Unlock and save still asking, so its yes cannot be pressed while this Save is on its way.
     if (!unlock && lockedAsked.current) { lockedAsked.current = false; goneRef.current?.(); }
     if (saving.current) return;
-    if (!accountId) return setProblem({ text: 'Choose an account from the list.', field: 'account' });
+    if (!accountId) return setProblem({ text: CHOOSE_TRANSFER_ACCOUNT, field: 'account' });
     // Everything needs a category, except what the server lets stand without one: a starting balance, and a plain row
     // on a loan. A transfer chosen in Payee follows its own rule (readEntry). A stored transfer keeps needing a payee,
     // so an emptied Payee box never turns it into a plain row.
@@ -605,7 +605,7 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
             aria-invalid={problem?.field === 'payee' ? true : undefined} aria-describedby={problem ? `${id}-problem` : undefined} />
         </td>
         <td>
-          {fixedCategory !== null ? words(fixedCategory) : !categoryShown ? words('No category on a transfer', true) : categoryBox}
+          {fixedCategory !== null ? words(fixedCategory) : !categoryShown ? words('Transfer', true) : categoryBox}
         </td>
         <td className="hide-s"><input ref={memoRef} type="text" className="ring" placeholder="Note" aria-label={`Note, ${label}`} value={f.memo} onChange={(e) => set('memo')(e.target.value)} /></td>
         <td><input ref={amountRef} type="text" className="ring" placeholder="0.00" aria-label={`Amount out, ${label}`} inputMode="decimal" value={f.out} onChange={(e) => set('out')(e.target.value)} /></td>

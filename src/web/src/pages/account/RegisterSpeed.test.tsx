@@ -91,7 +91,7 @@ describe('only the rows near the screen are drawn', () => {
   it('100 at first, and 100 more near the end of the scroll', async () => {
     await open();
     expect(drawn()).toBe(100);
-    expect(document.querySelector('tr.more')?.textContent).toBe('More appear as you scroll.');
+    expect(document.querySelector('tr.more')?.textContent).toBe('');
     layout(0);
     fireEvent.scroll(scroller());
     expect(drawn()).toBe(100);

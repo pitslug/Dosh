@@ -172,7 +172,7 @@ describe('the second click on a row opens it with the clicked cell\'s box ready 
     const transfer = await rowOf(/^Select Transfer to Offset/);
     fireEvent.click(transfer.cells[4] as HTMLElement);
     fireEvent.click(transfer.cells[4] as HTMLElement);
-    await screen.findByText('No category on a transfer');
+    await screen.findByText('Transfer', { selector: 'tr.editing .words small' });
     expectSelected(await box(/^Payee, /));
   });
 });

@@ -170,7 +170,7 @@ describe('the Date box', () => {
     for (const bad of ['31/11/2026', '01/01/3000', 'soon']) {
       fireEvent.change(date, { target: { value: bad } });
       fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-      expect((await screen.findByRole('alert')).textContent).toBe('Enter the date as dd/mm/yyyy, for example 28/11/2026.');
+      expect((await screen.findByRole('alert')).textContent).toBe('Enter the date as dd/mm/yyyy.');
     }
     expect(writes).toHaveLength(0);
     // The box keeps what was typed: nothing replaced it.
@@ -191,7 +191,7 @@ function typeIn(box: HTMLInputElement, text: string) {
 // the row and stays as typed, the focus stays in Date, and nothing is sent.
 describe('Enter in the Date box', () => {
   const refused = async (date: HTMLInputElement, text: string) => {
-    expect((await screen.findByRole('alert')).textContent).toBe('Enter the date as dd/mm/yyyy, for example 28/11/2026.');
+    expect((await screen.findByRole('alert')).textContent).toBe('Enter the date as dd/mm/yyyy.');
     expect(date.value).toBe(text);
     expect(document.activeElement).toBe(date);
     expect(writes).toHaveLength(0);

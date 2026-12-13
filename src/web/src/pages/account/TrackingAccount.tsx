@@ -54,12 +54,11 @@ export function TrackingAccount({ account }: { account: Account }) {
   return (
     <div className="col">
       <header className="acct-head">
-        <div className="titlerow"><div><h1>{account.name}</h1><small>Tracking account. It is never part of the budget.</small></div></div>
+        <div className="titlerow"><div><h1>{account.name}</h1><small>Tracking account, not in the budget.</small></div></div>
         <div className="sum"><div className="fact"><span>Value</span><b>{formatMoney(account.balanceCents)}</b></div></div>
       </header>
       <section className="pane pad" aria-label="Valuations">
         <h2>Valuations</h2>
-        <p className="sub">The latest valuation is the account&rsquo;s value.</p>
         {error && <p className="err" role="alert">{error.message}</p>}
         {valuations && (
           <ul className="mlist">
@@ -71,7 +70,7 @@ export function TrackingAccount({ account }: { account: Account }) {
                     <>
                       <span role="alert">Delete this valuation?</span>
                       <button type="button" className="btn" onClick={() => void remove(v.id)}>Yes, delete</button>
-                      <button type="button" className="btn ghost" onClick={() => setConfirm(null)}>Keep</button>
+                      <button type="button" className="btn ghost" onClick={() => setConfirm(null)}>Cancel</button>
                     </>
                   ) : (
                     <button type="button" className="btn ghost sm" aria-label={`Delete the valuation of ${longDate(v.date)}`} onClick={() => setConfirm(v.id)}>Delete</button>

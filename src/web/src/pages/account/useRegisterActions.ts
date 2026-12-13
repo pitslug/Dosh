@@ -23,20 +23,19 @@ export const matchingBody = (filter: BulkFilter, shown: { count: number; fingerp
 const unclearedWords = (words: string, r: { needsApproval: boolean }) => (r.needsApproval ? `${words}, so it waits for approval again` : words);
 
 function bulkMessage(action: BulkAction, r: BulkResult, income = false): string {
-  const verb = { clear: 'marked cleared', unclear: 'marked not cleared', setCategory: income ? 'marked as income' : 'given the category', delete: 'deleted' }[action];
+  const verb = { clear: 'marked cleared', unclear: 'marked not cleared', setCategory: income ? 'marked as income' : 'changed', delete: 'deleted' }[action];
   const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-  // What setCategory left alone, in the server's counts (SPEC 4.4).
-  const alone = [
+  // What the write skipped, in the server's counts (SPEC 4.4).
+  const skipped = [
+    r.skippedReconciled ? `${r.skippedReconciled} reconciled` : '',
+    r.skippedNoCategory ? `${r.skippedNoCategory} with no category` : '',
     r.unchanged ? `${r.unchanged} already in it` : '',
     r.skippedTransfers ? plural(r.skippedTransfers, 'transfer', 'transfers') : '',
     r.skippedSplits ? plural(r.skippedSplits, 'split', 'splits') : '',
     r.skippedStartingBalances ? plural(r.skippedStartingBalances, 'starting balance', 'starting balances') : '',
     r.skippedNoIncome ? plural(r.skippedNoIncome, 'on an account that takes no income', 'on accounts that take no income') : '',
   ].filter(Boolean);
-  return `${r.changed} ${verb}` +
-    (r.skippedReconciled ? `, ${r.skippedReconciled} reconciled left alone` : '') +
-    (r.skippedNoCategory ? `, ${r.skippedNoCategory} still need a category` : '') +
-    (alone.length ? `; left alone: ${alone.join(', ')}` : '');
+  return `${r.changed} ${verb}` + (skipped.length ? `; skipped: ${skipped.join(', ')}` : '');
 }
 
 const BULK_STEP: Record<BulkAction, (n: number) => string> = {
@@ -190,7 +189,7 @@ export function useRegisterActions(
       // What the list read, or a tick just answered, says is waiting: a tick still on its way hides nothing from the person's press.
       const waiting = list.filter((t) => t.needsApproval || shown(t).needsApproval);
       const ids = waiting.map((t) => t.id);
-      if (!ids.length) return toast('Nothing here needs approving');
+      if (!ids.length) return toast('Nothing to approve');
       const one = waiting.length === 1 ? waiting[0] : undefined;
       void ticking(waiting, 'cleared', () => b.bulkTransactions({ ids, action: 'clear' }), (r) =>
         withWords((r.changed === 1 ? 'Approved and cleared' : `Approved and cleared ${r.changed}`) +
@@ -232,12 +231,12 @@ export function useRegisterActions(
     merge(list: TransactionBase[]) {
       const pair = mergePair(list);
       const typed = list.find((t) => t.id === pair.typedId);
-      return run(() => b.mergeTransactions(pair), () => 'Merged. Approve it when it looks right.', undefined,
+      return run(() => b.mergeTransactions(pair), () => 'Merged', undefined,
         stepNamed(() => UNDO_TEXT.merged(typed ? about(typed) : UNDO_TEXT.aTransaction)));
     },
     /** Unmatch (SPEC 4.19): the typed row as it was, the bank row back on its own. A refusal shows the server's words. */
     unmatch(t: TransactionBase) {
-      return run(() => b.unmatchTransaction(t.id), () => 'Unmatched. The bank transaction is back on its own.', undefined,
+      return run(() => b.unmatchTransaction(t.id), () => 'Unmatched', undefined,
         stepNamed(() => UNDO_TEXT.unmatched(about(t))));
     },
     run,
