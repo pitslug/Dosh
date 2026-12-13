@@ -1,8 +1,10 @@
-import { useRef, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import type { SimulationResult } from '../api/types';
 import { formatMoney } from '../money';
 import { InfoTip } from '../ui/InfoTip';
 import type { ListKind, SimForm } from './form';
+import { loadFolds, saveFolds, type SimFolds } from './simFolds';
+import { detailsSummary, strategySummary } from './summaries';
 import { dateText, PERIOD } from './words';
 
 export const MIN_NOTE = 'From Loan details. If you pay extra, enter the bank’s minimum.';
@@ -11,9 +13,12 @@ type TextKey = { [K in keyof SimForm]: SimForm[K] extends string ? K : never }[k
 
 const LIST_WHAT: Record<ListKind, string> = { lumps: 'Lump sum', redraws: 'Redraw', rates: 'Rate change' };
 
+const Arrow = ({ open }: { open: boolean }) => <span aria-hidden="true">{open ? '\u25BE' : '\u25B8'}</span>;
+
 /**
- * The inputs pane (mockups/loan-simulator.html): Simple shows the loan, the offset account, your repayment, lump sums and
- * rate changes; Advanced adds growth, the bonus, redraws, property and debt recycling. The worked-out boxes and the
+ * The inputs pane (mockups/loan-simulator.html, docs/SPEC.md 4.27 "The inputs' layout"): two groups that fold, Loan details
+ * (the loan, the offset's balance, rate changes, in Advanced the property) and Strategy (your repayment, into the offset, lump
+ * sums, in Advanced the bonus, redraws and debt recycling, which folds on its own). A folded group says back what was typed. The worked-out boxes and the
  * minimum's line read the answer to the inputs on screen (`answer`, null while there is none), never a sum of their own.
  */
 export function SimInputs({ form, set, setList, loanName, answer, repaymentCents }: {
@@ -27,6 +32,8 @@ export function SimInputs({ form, set, setList, loanName, answer, repaymentCents
   repaymentCents: number | null;
 }) {
   const adv = form.advanced, per = PERIOD[form.freq];
+  const [folds, setFolds] = useState<SimFolds>(loadFolds);
+  const toggle = (k: keyof SimFolds) => { const next = { ...folds, [k]: !folds[k] }; saveFolds(next); setFolds(next); };
   const addRefs = useRef<Partial<Record<ListKind, HTMLButtonElement | null>>>({});
   const box = (k: TextKey, label: string, extra: { money?: boolean; numeric?: boolean; type?: 'date'; placeholder?: string } = {}) => (
     <div className="field sm">
@@ -71,11 +78,17 @@ export function SimInputs({ form, set, setList, loanName, answer, repaymentCents
         setTimeout(() => document.getElementById(`e-${kind}-${at}-d`)?.focus());
       }}>+ Add</button>
   );
-  const sec = (title: ReactNode, body: ReactNode) => <div className="sec"><h2>{title}</h2>{body}</div>;
+  const sec = (title: ReactNode, body: ReactNode) => <div className="sec"><h3>{title}</h3>{body}</div>;
+  const group = (k: 'details' | 'strategy', name: string, summary: () => string, body: ReactNode) => (
+    <div className="simgroup">
+      <h2 className="ghead"><button type="button" aria-expanded={!folds[k]} onClick={() => toggle(k)}><Arrow open={!folds[k]} /> {name}</button></h2>
+      {folds[k] ? (() => { const line = summary(); return <p className="gsum" title={line}>{line}</p>; })() : body}
+    </div>
+  );
 
   const minNow = answer?.tiles.minimumNowCents ?? null;
   const minHint = minNow === null ? ''
-    : `Minimum now: ${formatMoney(minNow)} a ${per}.${repaymentCents !== null && repaymentCents < minNow ? ' Yours is below it, so the minimum is paid.' : ''}`;
+    : `The minimum is ${formatMoney(minNow)} a ${per} now.${repaymentCents !== null && repaymentCents < minNow ? ' Yours is below it, so the minimum is paid.' : ''}`;
 
   return (
     <section className="pane inputs" aria-label="Inputs">
@@ -85,70 +98,81 @@ export function SimInputs({ form, set, setList, loanName, answer, repaymentCents
           <button type="button" aria-pressed={adv} onClick={() => set('advanced', true)}>Advanced</button>
         </div>
       </div>
-      {sec('Loan', <>
-        {money('balance', 'Balance owing', '0.00')}
-        <div className="two">
-          {box('rate', 'Interest rate, % a year', { placeholder: '0.00' })}
-          <div className="field sm">
-            <label htmlFor="i-freq">How often</label>
-            <select id="i-freq" value={form.freq} onChange={(e) => set('freq', e.target.value as SimForm['freq'])}>
-              <option value="weekly">Weekly</option><option value="fortnightly">Fortnightly</option><option value="monthly">Monthly</option>
-            </select>
+      {group('details', 'Loan details', () => detailsSummary(form), <>
+        {sec('Loan', <>
+          {money('balance', 'Balance owing', '0.00')}
+          <div className="two">
+            {box('rate', 'Interest rate, % a year', { placeholder: '0.00' })}
+            <div className="field sm">
+              <label htmlFor="i-freq">How often</label>
+              <select id="i-freq" value={form.freq} onChange={(e) => set('freq', e.target.value as SimForm['freq'])}>
+                <option value="weekly">Weekly</option><option value="fortnightly">Fortnightly</option><option value="monthly">Monthly</option>
+              </select>
+            </div>
           </div>
-        </div>
-        <div className="two">{box('start', 'Start date', { type: 'date' })}{box('first', 'First repayment', { type: 'date' })}</div>
-        <p className="note">Empty first repayment: one {per} after the start.</p>
-        <fieldset className="setby"><legend>Set the loan by</legend>
-          <label className="check"><input type="radio" name="by" value="term" checked={form.by === 'term'} onChange={() => set('by', 'term')} />Remaining term</label>
-          <label className="check"><input type="radio" name="by" value="minimum" checked={form.by === 'minimum'} onChange={() => set('by', 'minimum')} />Minimum repayment</label>
-        </fieldset>
-        {form.by === 'term' ? <>
-          <div className="two">{box('termYears', 'Remaining term, years', { numeric: true })}{box('termMonths', 'and months', { numeric: true })}</div>
-          <div className="field sm"><label htmlFor="i-minout">Minimum repayment, worked out</label>
-            <input id="i-minout" readOnly value={answer ? `${formatMoney(answer.term.minimumCents)} a ${per}` : ''} /></div>
-        </> : <>
-          {money('minimum', `Minimum repayment, per ${per}`)}
-          {loanName !== null && <p className="note">{MIN_NOTE}</p>}
-          <div className="field sm"><label htmlFor="i-termout">Remaining term, worked out</label>
-            <input id="i-termout" readOnly value={answer ? `${answer.term.periods} repayments, the last on ${dateText(answer.term.endDate)}` : ''} /></div>
-        </>}
+          <div className="two">{box('start', 'Start date', { type: 'date' })}{box('first', 'First repayment', { type: 'date' })}</div>
+          <p className="note">Empty first repayment: one {per} after the start.</p>
+          <fieldset className="setby"><legend>Set the loan by</legend>
+            <label className="check"><input type="radio" name="by" value="term" checked={form.by === 'term'} onChange={() => set('by', 'term')} />Remaining term</label>
+            <label className="check"><input type="radio" name="by" value="minimum" checked={form.by === 'minimum'} onChange={() => set('by', 'minimum')} />Minimum repayment</label>
+          </fieldset>
+          {form.by === 'term' ? <>
+            <div className="two">{box('termYears', 'Remaining term, years', { numeric: true })}{box('termMonths', 'and months', { numeric: true })}</div>
+            <div className="field sm"><label htmlFor="i-minout">Minimum repayment, worked out</label>
+              <input id="i-minout" readOnly value={answer ? `${formatMoney(answer.term.minimumCents)} a ${per}` : ''} /></div>
+          </> : <>
+            {money('minimum', `Minimum repayment, per ${per}`)}
+            {loanName !== null && <p className="note">{MIN_NOTE}</p>}
+            <div className="field sm"><label htmlFor="i-termout">Remaining term, worked out</label>
+              <input id="i-termout" readOnly value={answer ? `${answer.term.periods} repayments, the last on ${dateText(answer.term.endDate)}` : ''} /></div>
+          </>}
+        </>)}
+        {sec(<span>Offset account <InfoTip label="About the offset"><span>Interest is charged on the balance less the offset.</span></InfoTip></span>,
+          money('offset', 'Balance today'))}
+        {sec(<>Rate changes {add('rates', 'rate change')}</>, entries('rates'))}
+        {adv && sec(<span>Property <InfoTip label="About LVR"><span>LVR is all debt on the property over its value; the offset is not taken off.</span></InfoTip></span>, <>
+          <div className="two">{money('propValue', 'Value today', 'None')}{box('propGrowth', 'Growth, % a year')}</div>
+        </>)}
       </>)}
-      {sec(<>Offset account <InfoTip label="About the offset"><span>Interest is charged on the balance less the offset.</span></InfoTip></>, <>
-        <div className="two">{money('offset', 'Balance today')}{money('offsetMonthly', 'Added each month')}</div>
-        {adv && box('offGrowth', 'Offset money growth, % a year')}
-        <p className="note">A negative monthly amount takes money out.</p>
-      </>)}
-      {sec('Your repayment', <>
-        {money('repayment', `What you pay, per ${per}`, 'The minimum')}
-        {adv && box('repGrowth', 'Repayment growth, % a year')}
-        <p className="note" id="minhint">{minHint}</p>
-      </>)}
-      {adv && sec('Yearly bonus', <>
-        <div className="two">{money('bonus', 'Amount', 'None')}{box('bonusDate', 'First paid', { type: 'date' })}</div>
-        <div className="two">
-          {box('bonusGrowth', 'Growth, % a year')}
-          <div className="field sm"><label htmlFor="i-bonusTo">Goes to</label>
-            <select id="i-bonusTo" value={form.bonusTo} onChange={(e) => set('bonusTo', e.target.value as SimForm['bonusTo'])}>
-              <option value="loan">The loan</option><option value="offset">The offset account</option>
-            </select></div>
-        </div>
-      </>)}
-      {sec(<>Lump sums {add('lumps', 'lump sum')}</>, entries('lumps'))}
-      {adv && sec(<>Redraws {add('redraws', 'redraw')}</>, <>{entries('redraws')}
-        <p className="note">Money taken back out of the loan.</p></>)}
-      {sec(<>Rate changes {add('rates', 'rate change')}</>, entries('rates'))}
-      {adv && sec(<>Property <InfoTip label="About LVR"><span>LVR is all debt on the property over its value; the offset is not taken off.</span></InfoTip></>, <>
-        <div className="two">{money('propValue', 'Value today', 'None')}{box('propGrowth', 'Growth, % a year')}</div>
-      </>)}
-      {adv && sec(<>Debt recycling <label className="onsw"><input type="checkbox" id="i-drOn" checked={form.drOn} onChange={(e) => set('drOn', e.target.checked)} />On</label>
-        {form.drOn && <> <InfoTip label="About debt recycling">
-          <span>Each year that share of what you paid above the minimum is borrowed back as an interest-only split and invested, within the max LVR.</span>
-          <span>Income and tax refunds go onto the home loan.</span>
-        </InfoTip></>}</>, <>
-        <div className="two">{box('drShare', 'Share recycled, %')}{money('drFixed', 'Plus each year')}</div>
-        <div className="two">{box('drLvr', 'Max LVR, %')}{box('drRate', 'Split rate, % a year', { placeholder: 'Home loan rate' })}</div>
-        <div className="two">{box('drYield', 'Income yield, % a year')}{box('drGrowth', 'Portfolio growth, % a year')}</div>
-        {box('drTax', 'Tax rate with the Medicare levy, %')}
+      {group('strategy', 'Strategy', () => strategySummary(form), <>
+        {sec('What you choose to pay', <>
+          {money('repayment', `Your repayment, per ${per}`, 'The minimum')}
+          {adv && box('repGrowth', 'Repayment growth, % a year')}
+          <p className="note" id="minhint">{minHint}</p>
+        </>)}
+        {sec('Into the offset', <>
+          {money('offsetMonthly', 'Added each month')}
+          {adv && box('offGrowth', 'Offset money growth, % a year')}
+          <p className="note">A negative monthly amount takes money out.</p>
+        </>)}
+        {adv && sec('Yearly bonus', <>
+          <div className="two">{money('bonus', 'Amount', 'None')}{box('bonusDate', 'First paid', { type: 'date' })}</div>
+          <div className="two">
+            {box('bonusGrowth', 'Growth, % a year')}
+            <div className="field sm"><label htmlFor="i-bonusTo">Goes to</label>
+              <select id="i-bonusTo" value={form.bonusTo} onChange={(e) => set('bonusTo', e.target.value as SimForm['bonusTo'])}>
+                <option value="loan">The loan</option><option value="offset">The offset account</option>
+              </select></div>
+          </div>
+        </>)}
+        {sec(<>Lump sums {add('lumps', 'lump sum')}</>, entries('lumps'))}
+        {adv && sec(<>Redraws {add('redraws', 'redraw')}</>, <>{entries('redraws')}
+          <p className="note">Money taken back out of the loan.</p></>)}
+        {adv && sec(<>
+          <span>
+            <button type="button" className="fold" aria-expanded={!folds.recycling} onClick={() => toggle('recycling')}><Arrow open={!folds.recycling} /> Debt recycling</button>
+            {' '}<InfoTip label="About debt recycling">
+              <span>Each year that share of what you paid above the minimum is borrowed back as an interest-only split and invested, within the max LVR.</span>
+              <span>Income and tax refunds go onto the home loan.</span>
+            </InfoTip>
+          </span>
+          <label className="onsw"><input type="checkbox" id="i-drOn" checked={form.drOn} onChange={(e) => set('drOn', e.target.checked)} />On</label>
+        </>, !folds.recycling && <>
+          <div className="two">{box('drShare', 'Share recycled, %')}{money('drFixed', 'Plus each year')}</div>
+          <div className="two">{box('drLvr', 'Max LVR, %')}{box('drRate', 'Split rate, % a year', { placeholder: 'Home loan rate' })}</div>
+          <div className="two">{box('drYield', 'Income yield, % a year')}{box('drGrowth', 'Portfolio growth, % a year')}</div>
+          {box('drTax', 'Tax rate with the Medicare levy, %')}
+        </>)}
       </>)}
     </section>
   );

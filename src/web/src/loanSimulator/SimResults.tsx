@@ -25,8 +25,8 @@ function Legend({ items }: { items: [string, string, boolean?][] }) {
 function Tile({ label, figure, note, warn }: { label: string; figure: string; note: ReactNode; warn?: boolean }) {
   return <div className="simtile"><span className="lbl">{label}</span><b>{figure}</b><small className={warn ? 'warn' : undefined}>{note}</small></div>;
 }
-function Rows({ rows }: { rows: [string, ReactNode][] }) {
-  return <dl className="ms">{rows.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>;
+function Rows({ rows }: { rows: [ReactNode, ReactNode][] }) {
+  return <dl className="ms">{rows.map(([k, v], i) => <div key={i}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>;
 }
 const lvrText = (bp: number | null) => (bp === null ? '–' : pctOne(bp));
 
@@ -193,7 +193,7 @@ function Milestones({ result: { milestones: m } }: Shown) {
   return (
     <section className="pane card"><div className="cardhead"><h2>Milestones</h2></div>
       <Rows rows={[
-        ['Effectively paid off (offset reaches the balance)', m.effectivelyPaidOff ? dateText(m.effectivelyPaidOff) : '–'],
+        [<>Effectively paid off<br />(offset reaches the balance)</>, m.effectivelyPaidOff ? dateText(m.effectivelyPaidOff) : '–'],
         ['Paid off', m.paidOff ? dateText(m.paidOff) : 'Not within the term plus 10 years'],
         ['Balance under 75% of today’s', m.below75 ? monthText(m.below75) : '–'],
         ['Balance under 50% of today’s', m.below50 ? monthText(m.below50) : '–'],
