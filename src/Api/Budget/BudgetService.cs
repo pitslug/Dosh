@@ -132,7 +132,7 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
             var category = await db.Set<Category>().FindAsync(categoryId) ?? throw ApiProblem.NotFound($"There is no category with id {categoryId}.");
             if (category.IsHidden) return (0L, 0L);
             if (category.IsMonthlyBuffer)
-                throw ApiProblem.Conflict($"{category.Name} is nominated as the monthly buffer. Choose another category as the buffer, or none, before hiding it.", MonthlyBufferRule.StaysShownCode);
+                throw ApiProblem.Conflict($"{category.Name} is the monthly buffer. Choose another category as the buffer, or none, before hiding it.", MonthlyBufferRule.StaysShownCode);
             if (category.Kind != CategoryKind.Normal)
             {
                 await PaymentCategories.RequireCanHideAsync(db, category, loader);

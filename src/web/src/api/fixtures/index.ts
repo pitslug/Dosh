@@ -2071,7 +2071,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       if (buffers.has(categoryId)) throw new ApiError(409, `${findCat(categoryId)?.c.name ?? 'It'} is the monthly buffer, so it takes no need by a date.`, null, BUFFER_TAKES_NO_NEED);
     };
     const refuseItemsUnderBuffer = (parent: SeedCategory) => {
-      if (buffers.has(parent.id)) throw new ApiError(409, `${parent.name} is nominated as the monthly buffer, so it cannot hold line items.`, null, BUFFER_TAKES_NO_ITEMS);
+      if (buffers.has(parent.id)) throw new ApiError(409, `${parent.name} is the monthly buffer, so it cannot hold line items.`, null, BUFFER_TAKES_NO_ITEMS);
     };
     /** Puts a line item under a top-level category, which stops being a leaf if it was one. */
     const takeItem = (parent: SeedCategory, item: SeedLeaf) => {
@@ -3314,7 +3314,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         // The monthly buffer (SPEC 4.9): judged before anything changes, in the server's words and codes.
         if ('isMonthlyBuffer' in body && (body.isMonthlyBuffer === null || body.isMonthlyBuffer === undefined)) throw new ApiError(400, 'isMonthlyBuffer cannot be empty.');
         if (body.isHidden === true && !hidden.has(id) && buffers.has(id) && body.isMonthlyBuffer !== false) {
-          throw new ApiError(409, `${f.c.name} is nominated as the monthly buffer. Choose another category as the buffer, or none, before hiding it.`, null, BUFFER_STAYS_SHOWN);
+          throw new ApiError(409, `${f.c.name} is the monthly buffer. Choose another category as the buffer, or none, before hiding it.`, null, BUFFER_STAYS_SHOWN);
         }
         if (body.isMonthlyBuffer === true && !buffers.has(id)) refuseBuffer(id, body.isHidden === true);
         if (body.name !== undefined) {
@@ -3768,7 +3768,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
           ({ returnedCents, laterCents, month: { ...budget(month, scale, mode), undoStepId }, undoStepId });
         if (hidden.has(categoryId)) return answer(0, 0, null);
         if (buffers.has(categoryId)) {
-          throw new ApiError(409, `${f.c.name} is nominated as the monthly buffer. Choose another category as the buffer, or none, before hiding it.`, null, BUFFER_STAYS_SHOWN);
+          throw new ApiError(409, `${f.c.name} is the monthly buffer. Choose another category as the buffer, or none, before hiding it.`, null, BUFFER_STAYS_SHOWN);
         }
         const leaf = f.c.leaf;
         if (leaf && leaf.kind !== 'normal') { refusePaymentHide(f.c.name, leaf); hidden.add(categoryId); return answer(0, 0, null); }

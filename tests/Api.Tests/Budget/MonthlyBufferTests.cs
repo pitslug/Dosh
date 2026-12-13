@@ -447,10 +447,10 @@ public class MonthlyBufferTests
         var s = await ArrangeAsync(app);
         var group = (await app.Api.Get("/api/categories")).EnumerateArray()
             .Single(g => g.GetProperty("categories").EnumerateArray().Any(c => c.Id() == s.Buffer)).Id();
-        Assert.Equal("Buffer is nominated as the monthly buffer, so it cannot hold line items.",
+        Assert.Equal("Buffer is the monthly buffer, so it cannot hold line items.",
             await UndoApp.Refused(await app.Api.Post("/api/categories", new { groupId = group, parentId = s.Buffer, name = "Inside" }), HttpStatusCode.Conflict, "buffer_takes_no_items"));
         var spare = await app.Category("Spare");
-        Assert.Equal("Buffer is nominated as the monthly buffer, so it cannot hold line items.",
+        Assert.Equal("Buffer is the monthly buffer, so it cannot hold line items.",
             await UndoApp.Refused(await app.Api.Patch($"/api/categories/{spare}", new { parentId = s.Buffer }), HttpStatusCode.Conflict, "buffer_takes_no_items"));
     }
 
@@ -459,7 +459,7 @@ public class MonthlyBufferTests
     {
         using var app = new FixedDateApp(Today);
         var s = await ArrangeAsync(app);
-        Assert.Equal("Buffer is nominated as the monthly buffer. Choose another category as the buffer, or none, before hiding it.",
+        Assert.Equal("Buffer is the monthly buffer. Choose another category as the buffer, or none, before hiding it.",
             await UndoApp.Refused(await app.Api.Patch($"/api/categories/{s.Buffer}", new { isHidden = true }), HttpStatusCode.Conflict, "buffer_stays_shown"));
 
         // Clearing the flag and hiding in one patch is allowed.

@@ -170,13 +170,13 @@ describe('the monthly buffer in the fixtures (SPEC 2.2, 4.9)', () => {
   it('keeps the buffer shown, needless and without line items while it is nominated', async () => {
     const h = home();
     await expect(h.updateCategory(FIXTURE_BUFFER_ID, { isHidden: true })).rejects.toMatchObject({
-      status: 409, code: 'buffer_stays_shown', message: 'Monthly buffer is nominated as the monthly buffer. Choose another category as the buffer, or none, before hiding it.',
+      status: 409, code: 'buffer_stays_shown', message: 'Monthly buffer is the monthly buffer. Choose another category as the buffer, or none, before hiding it.',
     });
     await expect(h.setNeed(FIXTURE_BUFFER_ID, { kind: 'weekly', amountCents: 100, mode: 'topUp' })).rejects.toMatchObject({
       status: 409, code: 'buffer_takes_no_need', message: 'Monthly buffer is the monthly buffer, so it takes no Needed amount.',
     });
     await expect(h.createCategory({ groupId: 'later', parentId: FIXTURE_BUFFER_ID, name: 'Part of it' })).rejects.toMatchObject({
-      status: 409, code: 'buffer_takes_no_items', message: 'Monthly buffer is nominated as the monthly buffer, so it cannot hold line items.',
+      status: 409, code: 'buffer_takes_no_items', message: 'Monthly buffer is the monthly buffer, so it cannot hold line items.',
     });
   });
 

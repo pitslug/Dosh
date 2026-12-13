@@ -196,7 +196,7 @@ public class HideCategoryTests
         await app.Api.Ok(app.Api.Patch($"/api/categories/{fuel}", new { isMonthlyBuffer = true }));
         var (code, detail) = await RefusalAsync(await Hide(app.Api, "2026-12", fuel), HttpStatusCode.Conflict);
         Assert.Equal("buffer_stays_shown", code);
-        Assert.Equal("Fuel is nominated as the monthly buffer. Choose another category as the buffer, or none, before hiding it.", detail);
+        Assert.Equal("Fuel is the monthly buffer. Choose another category as the buffer, or none, before hiding it.", detail);
 
         var card = await app.Api.CreateAccount("Wren Card", group: "credit");
         var payment = (await app.Api.Account(card)).GetProperty("paymentCategoryId").GetGuid();
