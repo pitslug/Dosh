@@ -183,13 +183,11 @@ describe('fixture api', () => {
     expect(month.uncategorisedCents).toBe(-(16730 + 1250));
   });
 
-  it('keeps valuations for tracking accounts only, and never deletes the last', async () => {
+  it('keeps valuations for tracking accounts only, the latest being the balance (never deleting the last: valuations.test.ts)', async () => {
     const api = home();
-    const [only] = await api.listValuations('home');
-    await expect(api.deleteValuation(must(only).id)).rejects.toMatchObject({ status: 409 });
     await api.addValuation('home', { date: '2026-12-01', amountCents: 79000000 });
     expect(must((await api.listAccounts()).find((a) => a.id === 'home')).balanceCents).toBe(79000000);
-    await expect(api.listValuations('everyday')).rejects.toMatchObject({ status: 409 });
+    await expect(api.getValuations('everyday')).rejects.toMatchObject({ status: 409 });
   });
 
   it('lists the latest spending, split lines included, newest first', async () => {

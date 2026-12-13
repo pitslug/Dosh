@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@t
 import { MemoryRouter, useNavigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import type { Api, BudgetApi } from '../api/api';
-import type { ReportFilters, ReportTab } from '../api/types';
+import type { ReportFilters, ReportTab, ValuationHistory } from '../api/types';
 
 // A write refreshes the reports (docs/SPEC.md 4.28): every write that can change a report's figures or names has the reports
 // in its stale list, so a report read before the write is read again, under the production stale time (30 s, no refetch on
@@ -120,14 +120,42 @@ describe('a refresh after a write reads a report again, under the production sta
     await settled(qc);
 
     fireEvent.click(await screen.findByRole('link', { name: 'Super, Alex' }));
+    fireEvent.click(await screen.findByRole('button', { name: '+ Add valuation' }));
     fireEvent.change(await screen.findByLabelText('Value'), { target: { value: '90000' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Add valuation' }));
-    await waitFor(() => expect(qc.getQueryData<{ amountCents: number }[]>(keys.valuations(B, 'super-a'))?.some((v) => v.amountCents === 9_000_000)).toBe(true));
+    fireEvent.change(screen.getByLabelText('Date'), { target: { value: '2026-12-01' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(qc.getQueryData<ValuationHistory>(keys.valuations(B, 'super-a'))?.valuations.some((v) => v.amountCents === 9_000_000)).toBe(true));
     await settled(qc);
     expect(sent).toHaveLength(1);
 
     fireEvent.click(screen.getByRole('button', { name: 'Back (test)' }));
     await waitFor(() => expect(sent).toHaveLength(2));
     expect(sent[1]?.tab).toBe('net-worth');
+  });
+
+  it('after a valuation is edited, and after one is deleted, Net worth is read again when its page comes back', async () => {
+    const sent = watchReports();
+    const qc = open(`/b/${B}/reports/net-worth`);
+    await waitFor(() => expect(sent).toHaveLength(1));
+    await settled(qc);
+
+    fireEvent.click(await screen.findByRole('link', { name: 'Super, Alex' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit the valuation of 30 Nov 2026' }));
+    fireEvent.change(await screen.findByLabelText('Value'), { target: { value: '85000' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(qc.getQueryData<ValuationHistory>(keys.valuations(B, 'super-a'))?.valueCents).toBe(8_500_000));
+    await settled(qc);
+    fireEvent.click(screen.getByRole('button', { name: 'Back (test)' }));
+    await waitFor(() => expect(sent).toHaveLength(2));
+
+    fireEvent.click(await screen.findByRole('link', { name: 'Super, Alex' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete the valuation of 30 Nov 2026' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(qc.getQueryData<ValuationHistory>(keys.valuations(B, 'super-a'))?.valueCents).toBe(8_200_197));
+    await settled(qc);
+    expect(sent).toHaveLength(2);
+    fireEvent.click(screen.getByRole('button', { name: 'Back (test)' }));
+    await waitFor(() => expect(sent).toHaveLength(3));
+    expect(sent[2]?.tab).toBe('net-worth');
   });
 });

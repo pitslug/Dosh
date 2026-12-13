@@ -117,7 +117,8 @@ export function seedScheduledItems(): SeedScheduledItem[] {
  */
 export type SeedLoan = Omit<LoanTerms, 'nextDue'> & { ownNextDue: string | null };
 export type SeedAccount = Omit<Account, 'budgetId' | 'balanceCents' | 'clearedBalanceCents' | 'toApproveCents' | 'notClearedCents' | 'hasTransactions' | 'attentionCount' | 'loan' | 'bankFeed' | 'bankFeedStopped'>
-  & { loan: SeedLoan | null; /** A loan's rates before its current one (SPEC 4.25), oldest first. */ pastRates?: LoanRateRequest[]; opening?: number; valuation?: number };
+  & { loan: SeedLoan | null; /** A loan's rates before its current one (SPEC 4.25), oldest first. */ pastRates?: LoanRateRequest[]; opening?: number;
+    /** A tracking account's valuations (SPEC 4.29), oldest first: [date, cents]. */ valuations?: [string, number][] };
 
 export const SEED_ACCOUNTS: SeedAccount[] = [
   { id: 'everyday', name: 'Everyday', group: 'cash', trackingKind: null, isClosed: false, paymentCategoryId: null, lastReconciledAt: '2026-11-30T17:00:00', loan: null },
@@ -127,9 +128,16 @@ export const SEED_ACCOUNTS: SeedAccount[] = [
   { id: 'mortgage', name: 'Home loan', group: 'loan', trackingKind: null, isClosed: false, paymentCategoryId: 'homeloan', lastReconciledAt: null, opening: -41230000,
     loan: { rateBasisPoints: 550, repaymentCents: 320000, frequency: 'monthly', offsetAccountId: 'offset', ownNextDue: '2026-12-21' },
     pastRates: [{ fromDate: '2024-03-01', rateBasisPoints: 625 }, { fromDate: '2025-03-01', rateBasisPoints: 600 }, { fromDate: '2025-06-01', rateBasisPoints: 575 }, { fromDate: '2026-10-01', rateBasisPoints: 550 }] },
-  { id: 'super-a', name: 'Super, Alex', group: 'tracking', trackingKind: 'super', isClosed: false, paymentCategoryId: null, lastReconciledAt: null, loan: null, valuation: 8420000 },
-  { id: 'super-j', name: 'Super, Jordan', group: 'tracking', trackingKind: 'super', isClosed: false, paymentCategoryId: null, lastReconciledAt: null, loan: null, valuation: 6175000 },
-  { id: 'home', name: 'Home, valuation', group: 'tracking', trackingKind: 'property', isClosed: false, paymentCategoryId: null, lastReconciledAt: null, loan: null, valuation: 78000000 },
+  { id: 'super-a', name: 'Super, Alex', group: 'tracking', trackingKind: 'super', isClosed: false, paymentCategoryId: null, lastReconciledAt: null, loan: null,
+    valuations: [['2025-12-31', 6812926], ['2026-01-31', 6992868], ['2026-02-28', 7153811], ['2026-03-31', 7144350], ['2026-04-30', 7077886], ['2026-05-31', 7317366],
+      ['2026-06-30', 7510174], ['2026-07-31', 7727827], ['2026-08-31', 7902377], ['2026-09-30', 7952060], ['2026-10-31', 8200197], ['2026-11-30', 8420000]] },
+  { id: 'super-j', name: 'Super, Jordan', group: 'tracking', trackingKind: 'super', isClosed: false, paymentCategoryId: null, lastReconciledAt: null, loan: null,
+    valuations: [['2025-12-31', 5007262], ['2026-01-31', 5138342], ['2026-02-28', 5255449], ['2026-03-31', 5247362], ['2026-04-30', 5197425], ['2026-05-31', 5372176],
+      ['2026-06-30', 5512642], ['2026-07-31', 5671332], ['2026-08-31', 5798374], ['2026-09-30', 5833785], ['2026-10-31', 6014793], ['2026-11-30', 6175000]] },
+  { id: 'home', name: 'Home, valuation', group: 'tracking', trackingKind: 'property', isClosed: false, paymentCategoryId: null, lastReconciledAt: null, loan: null,
+    // As mockups/assets/common.js VALUATIONS.home; the last two match the reports' recorded budget.
+    valuations: [['2018-05-14', 61000000], ['2020-06-30', 64000000], ['2022-06-30', 71200000], ['2024-06-30', 73800000],
+      ['2025-12-31', 75000000], ['2026-03-31', 76200000], ['2026-09-30', 78000000]] },
   { id: 'oldsave', name: 'Old savings', group: 'cash', trackingKind: null, isClosed: true, paymentCategoryId: null, lastReconciledAt: null, loan: null, opening: 0 },
 ];
 
