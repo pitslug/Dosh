@@ -107,7 +107,7 @@ describe('the Bank feed box on a new account', () => {
     expect(startBox.value).toBe(`${toIso(today()).slice(0, 8)}01`);
     expect(screen.queryByLabelText('Balance today')).toBeNull();
     expect(screen.queryByLabelText('As at')).toBeNull();
-    expect(box().getByText('The starting balance comes from the bank: its current balance less the transactions brought in, dated the day before the start date.')).toBeTruthy();
+    expect(box().getByText('The starting balance comes from the bank, dated the day before the start date.')).toBeTruthy();
   });
 
   it('saves the new account and its link in the same write', async () => {
@@ -340,7 +340,7 @@ describe('the Bank feed box on a linked account', () => {
     ]));
     expect(box().getByText('This account is no longer shared. Choose another bank account, connect the bank again, or choose None to stop the feed.')).toBeTruthy();
     choose('Example Bank · Bills Saver · ••4410');
-    expect(box().getByText('This account already has transactions, so no starting balance is added. If it differs from the bank, the next reconcile settles it. Transactions entered by hand that the bank also sends will show twice.')).toBeTruthy();
+    expect(box().getByText('No starting balance is added; a reconcile settles any difference. Transactions typed here that the bank also sends will show twice.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(closed).toHaveBeenCalled());
     expect(await account('everyday')).toMatchObject({ bankFeed: { state: 'working' }, bankFeedStopped: false });
@@ -374,8 +374,8 @@ describe('the Bank feed box on a linked account', () => {
 
 describe('the Bank feed box on a loan', () => {
   const WAIT_LIST = 'Example Bank · Bills Saver · ••4410';
-  const LOAN_NOTE = 'This account already has transactions, so no starting balance is added. If it differs from the bank, the next reconcile settles it. '
-    + 'Choose a date after the last transaction you have here, or the ones the bank sends will show twice.';
+  const LOAN_NOTE = 'No starting balance is added; a reconcile settles any difference. '
+    + "Choose a date after your last transaction here, or the bank's will show twice.";
   const pickFor = async (id: string) => {
     const closed = await open({ mode: 'edit', id });
     await screen.findByRole('group', { name: 'Bank feed' });
@@ -403,8 +403,8 @@ describe('the Bank feed box on a loan', () => {
 
   it('keeps the words for rows entered by hand on a cash account', async () => {
     await pickFor('bills');
-    expect(box().getByText(/Transactions entered by hand that the bank also sends will show twice\.$/)).toBeTruthy();
-    expect(box().queryByText(/Choose a date after the last transaction/)).toBeNull();
+    expect(box().getByText(/Transactions typed here that the bank also sends will show twice\.$/)).toBeTruthy();
+    expect(box().queryByText(/Choose a date after your last transaction/)).toBeNull();
     expect((box().getByLabelText('Start date') as HTMLInputElement).value).toBe(`${toIso(today()).slice(0, 8)}01`);
   });
 

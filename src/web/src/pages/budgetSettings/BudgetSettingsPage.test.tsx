@@ -49,7 +49,7 @@ function widthMatches(...queries: string[]) {
 const PHONE = ['(max-width: 760px)'];
 const fixtures = (viewer: 'admin' | 'member' = 'admin') => createFixtureApi({ signedIn: true, viewer, onBudgetNotFound: reportBudgetGone });
 const page = () => screen.findByRole('heading', { name: 'Budget settings', level: 1 });
-const weekday = () => screen.getByLabelText('Weekday used to count weeks') as HTMLSelectElement;
+const weekday = () => screen.getByLabelText('Week counted by') as HTMLSelectElement;
 
 beforeEach(() => { sessionStorage.clear(); server.api = fixtures(); });
 afterEach(() => { cleanup(); localStorage.clear(); });
@@ -58,7 +58,7 @@ describe('Budget settings', () => {
   it('is about the open budget only, inside its frame with the side panel and budget menu', async () => {
     open(`/b/${FIXTURE_SECOND_BUDGET_ID}/settings`);
     await page();
-    expect(screen.getByText(/Settings for Trying things out\./)).toBeTruthy();
+    expect(screen.getByText('Settings for Trying things out, for everyone who uses it.')).toBeTruthy();
     expect(within(screen.getByRole('complementary', { name: 'Accounts' })).getByRole('button', { name: 'Trying things out: budget menu' })).toBeTruthy();
   });
 
@@ -174,7 +174,9 @@ describe('Budget settings', () => {
 
 describe('the order of Budget settings', () => {
   /** The page's section headings, top to bottom, with the first section's two settings in their place. */
-  const order = () => Array.from(document.querySelectorAll('.setpane h1, .setpane h2')).map((h) => h.textContent?.trim());
+  // A heading's own words, without the words of an i's tip inside it.
+  const order = () => Array.from(document.querySelectorAll('.setpane h1, .setpane h2')).map((h) =>
+    Array.from(h.childNodes).filter((n) => !(n instanceof Element && n.classList.contains('infotip-pop'))).map((n) => n.textContent).join('').trim());
 
   it('is name, weekday, monthly buffer, then Bank feed connections and Import from YNAB for an administrator, and nothing else: categories, income and payees are windows now', async () => {
     open(`/b/${FIXTURE_BUDGET_ID}/settings`);
@@ -182,8 +184,8 @@ describe('the order of Budget settings', () => {
     await waitFor(() => expect(order()).toContain('Import from YNAB'));
     // Each connection's card is headed by its institutions (docs/SPEC.md 4.18; the household has two).
     await waitFor(() => expect(order()).toContain('Example Bank'));
-    expect(order()).toEqual(['Budget settings', 'Name', 'Weekday used to count weeks', 'Monthly buffer', 'Bank feed connections', 'Example Bank', 'Example Bank', 'Import from YNAB']);
-    expect(screen.getByText(/Its categories, income and payees open from the budget menu\./)).toBeTruthy();
+    expect(order()).toEqual(['Budget settings', 'Name', 'Week counted by', 'Monthly buffer', 'Bank feed connections', 'Example Bank', 'Example Bank', 'Import from YNAB']);
+    expect(screen.getByText(/, for everyone who uses it\.$/)).toBeTruthy();
     // Deleting a budget stays in Settings.
     expect(screen.queryByRole('button', { name: /Delete/ })).toBeNull();
   });
@@ -192,8 +194,8 @@ describe('the order of Budget settings', () => {
     server.api = fixtures('member');
     open(`/b/${FIXTURE_BUDGET_ID}/settings`);
     await page();
-    await screen.findByLabelText('Weekday used to count weeks');
-    expect(order()).toEqual(['Budget settings', 'Name', 'Weekday used to count weeks', 'Monthly buffer']);
+    await screen.findByLabelText('Week counted by');
+    expect(order()).toEqual(['Budget settings', 'Name', 'Week counted by', 'Monthly buffer']);
   });
 
   it('has a landmark for each of its top-level sections only', async () => {

@@ -10,9 +10,8 @@ import { PeopleSection } from './PeopleSection';
 import type { SectionProps } from './SectionHead';
 import { SsoSection } from './SsoSection';
 
-const SECTIONS: readonly (readonly [SettingsSection, string, string])[] = [
-  ['people', 'People', 'Who can sign in'], ['sso', 'Single sign-on', 'Sign in through a provider'], ['budget', 'Budgets', 'Create and delete budgets'],
-  ['bankfeed', 'Bank feed', 'Connect accounts through openfeed'],
+const SECTIONS: readonly (readonly [SettingsSection, string])[] = [
+  ['people', 'People'], ['sso', 'Single sign-on'], ['budget', 'Budgets'], ['bankfeed', 'Bank feed'],
 ];
 
 /**
@@ -61,11 +60,11 @@ export function SettingsPage() {
       <aside className="pane">
         <nav className="setnav" aria-label="Settings sections">
           <h2>Settings</h2>
-          {list.map(([s, title, sub]) => {
+          {list.map(([s, title]) => {
             const own = s === 'people' && !me.isAdmin;
             return (
               <button key={s} type="button" aria-current={s === section ? 'page' : undefined} onClick={() => go(s)}>
-                <span>{own ? 'Your account' : title}</span><small>{own ? 'How you sign in' : sub}</small>
+                <span>{own ? 'Your account' : title}</span>
               </button>
             );
           })}

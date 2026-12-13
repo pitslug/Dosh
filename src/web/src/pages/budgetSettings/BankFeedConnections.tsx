@@ -65,12 +65,11 @@ export function BankFeedConnections({ budgetId }: { budgetId: string }) {
     <section aria-labelledby="fc-title">
       <div className="sechead">
         <h2 id="fc-title" tabIndex={-1} ref={title}>Bank feed connections</h2>
-        <p>Each connection is one person’s sharing at openfeed with this budget. Choose which bank account feeds an account in that account’s settings, from the pencil beside it.</p>
+        {connections && (connections.length > 0
+          ? <p>Each is one person’s sharing at openfeed. Link bank accounts from Edit account (the pencil beside an account).</p>
+          : <p>No banks connected. In Edit account, choose Connect a bank… under Bank feed.</p>)}
       </div>
       {error && <p className="err" role="alert">{errorText(error)}</p>}
-      {connections && connections.length === 0 && (
-        <p className="note">No banks are connected. Connect one from an account’s settings: choose Connect a bank… under Bank feed.</p>
-      )}
       {connections && connections.length > 0 && (
         <div className="blist">
           {connections.map((c) => {

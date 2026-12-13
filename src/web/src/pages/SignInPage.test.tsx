@@ -33,6 +33,15 @@ describe('sign-in page', () => {
     expect(await screen.findByText('Household')).toBeTruthy();
   });
 
+  it('says only what to do: no lead line when signing in, and the first account’s words when there is none', async () => {
+    show({});
+    expect(await screen.findByLabelText('Username')).toBeTruthy();
+    expect(screen.queryByText(/household budget/)).toBeNull();
+    cleanup();
+    show({ needsSetup: true });
+    expect(await screen.findByText('Create the first account. It will be the administrator.')).toBeTruthy();
+  });
+
   it('password and single sign-on: both, with "or" between', async () => {
     show({ oidcEnabled: true });
     expect(await screen.findByLabelText('Username')).toBeTruthy();

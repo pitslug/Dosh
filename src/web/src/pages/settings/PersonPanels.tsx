@@ -4,9 +4,8 @@ import { useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../../api';
 import { SIGN_IN_PATH } from '../../api/http';
 import type { AuthConfig, Budget, Id, Invite, InviteWithToken, Me, UpdateUserRequest, UserSummary } from '../../api/types';
-import { now } from '../../clock';
 import { keys, useAuthConfig, useBudgets, useMe, useOwnBudgetsChanged } from '../../queries';
-import { inviteExpiryLine, inviteLink, isLastAdmin, lastSignedInText, lastUsedText, signsInWith, type SettingsSection } from '../../settings/logic';
+import { inviteExpiryLine, inviteLink, isLastAdmin, signsInWith, type SettingsSection } from '../../settings/logic';
 import { FreshProof, settingsReturnUrl } from '../../shell/FreshSignIn';
 import { NO_BUDGET_TEXT } from '../../shell/OpenBudget';
 import { SsoButton } from '../../ui/SsoButton';
@@ -72,8 +71,7 @@ function BudgetsRow({ u }: { u: UserSummary }) {
   if (u.isAdmin) {
     return (
       <Row label="Budgets">
-        <p>Sees every budget, as an administrator.</p>
-        <small>If they stop being one, they keep only the budgets given to them here.</small>
+        <p>Every budget, as an administrator.</p>
       </Row>
     );
   }
@@ -101,7 +99,6 @@ function BudgetsRow({ u }: { u: UserSummary }) {
           {changed && <button type="button" className="btn ghost sm" onClick={() => edit(u.budgetIds)}>Undo changes</button>}
         </div>
       </form>
-      <small>Takes effect on their next page load. Giving someone a budget asks you to confirm it is you.</small>
       <FreshProof fresh={g.fresh} idPrefix={`bud-${u.id}`} section="people" onRetry={() => void g.retry()} onCancel={g.drop} />
     </Row>
   );
@@ -266,11 +263,11 @@ export function SelfPanel({ me, users, go }: { me: Me; users: UserSummary[] | un
   } else if (!ways.oidcEnabled) {
     ssoBody = me.isAdmin
       ? <><p>Single sign-on is not set up yet.</p><div className="btnrow"><button type="button" className="btn ghost sm" onClick={() => go('sso')}>Set up single sign-on</button></div></>
-      : <p className="note">Single sign-on is not set up on this server, so there is nothing to connect.</p>;
+      : <p className="note">Single sign-on is not set up on this server.</p>;
   } else if (me.hasOidc) {
     ssoBody = (
       <>
-        <p><span className="ok">Connected.</span> You can sign in with the {label} button.</p>
+        <p><span className="ok">Connected.</span></p>
         <div className="btnrow">
           <button type="button" className="btn ghost sm" disabled={sso.fresh.busy} aria-describedby={stuck ? 'why-sso' : undefined} onClick={() => void disconnect()}>Disconnect</button>
         </div>
@@ -280,15 +277,14 @@ export function SelfPanel({ me, users, go }: { me: Me; users: UserSummary[] | un
   } else {
     ssoBody = (
       <>
-        <p>Not connected. Connect it to sign in with the {label} button instead of a password.</p>
+        <p>Not connected.</p>
         <div className="btnrow"><SsoButton variant="blue sm" iconUrl={ways.oidcIconUrl} disabled={sso.fresh.busy} onClick={() => void connect()}>Connect {label}</SsoButton></div>
-        <small>You sign in at the provider once and come straight back here.</small>
       </>
     );
   }
 
   let pwBody: ReactNode;
-  if (!ways.passwordEnabled) pwBody = <p className="note">Password sign-in is turned off for everyone, so a password cannot be used here.</p>;
+  if (!ways.passwordEnabled) pwBody = <p className="note">Password sign-in is turned off.</p>;
   else if (editingPw) {
     pwBody = (
       <form onSubmit={(e) => void savePassword(e)} onKeyDown={(e) => { if (e.key === 'Escape') cancelPw(); }}>
@@ -311,7 +307,7 @@ export function SelfPanel({ me, users, go }: { me: Me; users: UserSummary[] | un
   } else {
     pwBody = (
       <>
-        <p>{me.hasPassword ? 'You have a password.' : `You have no password here, so you sign in only through ${label}.`}</p>
+        <p>{me.hasPassword ? 'You have a password.' : 'You have no password.'}</p>
         <div className="btnrow"><button type="button" className="btn ghost sm" onClick={() => setEditingPw(true)}>{me.hasPassword ? 'Change password' : 'Set a password'}</button></div>
         <small>Changing it signs you out on your other devices.</small>
       </>
@@ -322,13 +318,13 @@ export function SelfPanel({ me, users, go }: { me: Me; users: UserSummary[] | un
   return (
     <>
       <PanelTitle avatar={<Avatar name={me.displayName} kind="self" />} title={me.displayName} tags={tags}
-        sub={<>{me.username}. <SignsIn u={{ isDisabled: false, hasPassword: me.hasPassword, hasOidc: me.hasOidc }} ways={ways} />. Last signed in: {lastSignedInText(me.lastSignedInAt, now())}.</>} />
+        sub={me.username} />
       <Row label="Display name">
         <form className="inline" style={{ maxWidth: 420 }} onSubmit={(e) => void saveName(e)}>
           <input id="self-name" aria-label="Display name" value={draftName} autoComplete="name" onChange={(e) => { name.drop(); setDraftName(e.target.value); }} />
           <button type="submit" className="btn ghost sm" disabled={name.fresh.busy || draftName.trim() === me.displayName}>Save</button>
         </form>
-        <small>Your username is <b>{me.username}</b>. It is what you type with a password, and does not change.</small>
+        <small>Your username, <b>{me.username}</b>, cannot be changed.</small>
         <FreshProof fresh={name.fresh} idPrefix="self-name" section="people" onRetry={() => void name.retry()} onCancel={name.drop} />
       </Row>
       <Row label="Password">
@@ -340,11 +336,10 @@ export function SelfPanel({ me, users, go }: { me: Me; users: UserSummary[] | un
         <FreshProof fresh={sso.fresh} idPrefix={`self-${ssoAction}`} section="people" onRetry={() => void sso.retry()} onCancel={sso.drop} />
       </Row>
       <Row label="Budgets">
-        <p>{me.isAdmin ? 'You see every budget, as an administrator.' : ownBudgets ? `You can use ${ownBudgets}.` : NO_BUDGET_TEXT}</p>
+        <p>{me.isAdmin ? 'Every budget, as an administrator.' : ownBudgets ? `You can use ${ownBudgets}.` : NO_BUDGET_TEXT}</p>
       </Row>
       {me.isAdmin && (
         <Row label="Administrator">
-          <p>You are an administrator: you look after people and sign-in.</p>
           <div className="btnrow">
             <button type="button" className="btn ghost sm" disabled={role.fresh.busy} aria-describedby={lastAdmin ? 'why-admin' : undefined} onClick={() => void stepDown()}>
               Stop being an administrator
@@ -393,15 +388,15 @@ export function OtherPanel({ u, users }: { u: UserSummary; users: UserSummary[] 
   return (
     <>
       <PanelTitle avatar={<Avatar name={u.displayName} kind={u.isDisabled ? 'off' : ''} />} title={u.displayName} tags={tags}
-        sub={<>{u.username}. <SignsIn u={u} ways={ways} />. Last signed in: {lastSignedInText(u.lastSignedInAt, now())}. Last used: {lastUsedText(u.lastUsedOn)}.</>} />
+        sub={u.username} />
       <Row label="Signing in">
         <p><SignsIn u={u} ways={ways} />.</p>
         {ways.oidcEnabled && (u.hasOidc
           ? <p><span className="ok">Has connected {label}.</span></p>
-          : <p>Has not connected {label} yet. They do that themselves, here under People, after they next sign in.</p>)}
+          : <p>Has not connected {label}. Only they can, from Settings.</p>)}
       </Row>
       <Row label="Administrator">
-        <p>{u.isAdmin ? 'Is an administrator: looks after people and sign-in.' : 'Uses the budgets they have been given. Cannot change people or sign-in.'}</p>
+        {!u.isAdmin && <p>Not an administrator.</p>}
         <div className="btnrow">
           {u.isAdmin
             ? <button type="button" className="btn ghost sm" disabled={g.fresh.busy} onClick={() => void update({ isAdmin: false }, `${u.displayName} is no longer an administrator`)}>Remove administrator</button>
@@ -414,26 +409,26 @@ export function OtherPanel({ u, users }: { u: UserSummary; users: UserSummary[] 
       <Row label="Access">
         {u.isDisabled ? (
           <>
-            <p>Turned off. They cannot sign in until turned back on.</p>
+            <p>Turned off.</p>
             <div className="btnrow"><button type="button" className="btn ghost sm" disabled={g.fresh.busy} onClick={() => void update({ isDisabled: false }, `${u.displayName} turned back on`)}>Turn back on</button></div>
           </>
         ) : (
           <>
             <p>Can sign in.</p>
             <div className="btnrow"><button type="button" className="btn ghost sm" disabled={g.fresh.busy} onClick={() => void update({ isDisabled: true }, `${u.displayName} turned off and signed out everywhere`)}>Turn off</button></div>
-            <small>Turning someone off signs them out everywhere straight away. Their history stays.</small>
+            <small>Turning off signs them out everywhere. Their history stays.</small>
           </>
         )}
       </Row>
       <Row label="Password">
-        {!ways.passwordEnabled ? <p className="note">Password sign-in is turned off, so there is nothing to reset.</p>
+        {!ways.passwordEnabled ? <p className="note">Password sign-in is turned off.</p>
           : resetting ? (
             <form onSubmit={(e) => void reset(e)}>
               <div className="field sm">
                 <label htmlFor={`reset-${u.id}`}>New password for {u.displayName}</label>
                 <input id={`reset-${u.id}`} type="password" autoComplete="new-password" value={password} autoFocus onChange={(e) => { g.drop(); setPassword(e.target.value); }}
                   onKeyDown={(e) => { if (e.key === 'Escape') { e.stopPropagation(); cancelReset(); } }} />
-                <small>At least 10 characters. Tell them in person; they can change it after signing in.</small>
+                <small>At least 10 characters. They can change it after signing in.</small>
               </div>
               <div className="btnrow" style={{ marginTop: 0 }}>
                 <button className="btn blue sm" type="submit" disabled={!password || g.fresh.busy}>Set password</button>
@@ -500,31 +495,29 @@ export function InvitePanel({ inv, token, onRenewed, onCancelled }: {
               <button type="button" className="btn blue sm" onClick={() => void copy(link, `link-${inv.id}`, 'Invite link')}>Copy link</button>
             </div>
             <small>
-              Send it to {inv.displayName} however suits: a message, an email. It works once and {expiry.replace(/^Invite link /, '')}. Anyone holding it can
-              join as {inv.displayName}, so send it only to them. It is shown only now: copy it before you leave this page.
+              Shown only now: copy it before you leave. Works once, {expiry.replace(/^Invite link /, '')}. Anyone holding it can join as {inv.displayName}.
             </small>
           </div>
         ) : (
           <p className="note">
-            {inv.isExpired ? 'The link has expired. Make a new link to invite them again.'
-              : inv.creatorLapsed ? 'This link was made by someone who can no longer invite, or in an earlier term as administrator, so it no longer works. Make a new link to invite them again.'
-              : 'The link was shown once, when it was made, and is not kept here. If it was lost, make a new link.'}
+            {inv.isExpired ? 'Expired. Make a new link.'
+              : inv.creatorLapsed ? 'Made by someone who can no longer invite, or in an earlier term as administrator. Make a new link.'
+              : 'Shown once, when made. If it was lost, make a new link.'}
           </p>
         )}
       </Row>
       <Row label="Joins as">
-        <p>{inv.isAdmin ? 'An administrator' : 'Someone who uses the budgets they are given (not an administrator)'}. They choose {waysIn(ways)} when they open the link.</p>
+        <p>{inv.isAdmin ? 'An administrator' : 'A member'}. They choose {waysIn(ways)} when they open the link.</p>
       </Row>
       <Row label="Budgets">
         <p>{inv.isAdmin ? 'Every budget, as an administrator.' : names ? `${names}.` : 'None yet. Give them budgets from their row once they have joined.'}</p>
-        <small>Set when the invite was made. A new link keeps them.</small>
       </Row>
       <Row label="Invite">
         <div className="btnrow">
           <button type="button" className="btn ghost sm" disabled={g.fresh.busy} onClick={() => void renew()}>Make a new link</button>
           <button type="button" className="btn ghost sm" disabled={g.fresh.busy} onClick={() => void cancel()}>Cancel invite</button>
         </div>
-        <small>A new link stops the old one working and starts another {INVITE_DAYS} days.</small>
+        <small>A new link replaces the old one and lasts {INVITE_DAYS} days.</small>
       </Row>
       <FreshProof fresh={g.fresh} idPrefix={`inv-${inv.id}`} section="people" onRetry={() => void g.retry()} onCancel={g.drop} />
     </>
@@ -553,7 +546,7 @@ export function AddPanel({ onInvited, onAdded, onCancel }: {
       setF((p) => ({ ...p, password: '' })); // the box is emptied as the request goes
       await g.act((proof) => api.createUser(proof ? { ...body, currentPassword: proof } : body), (u) => {
         void qc.invalidateQueries({ queryKey: keys.users });
-        toast(`${u.displayName} added. Tell them the password; they change it after signing in.`);
+        toast(`${u.displayName} added`);
         onAdded(u);
       });
     } else {
@@ -577,7 +570,7 @@ export function AddPanel({ onInvited, onAdded, onCancel }: {
         <div className="field sm">
           <label htmlFor="add-name">Their name</label>
           <input id="add-name" autoComplete="off" value={f.name} autoFocus onChange={(e) => edit({ name: e.target.value })} />
-          <small>How they appear here. They can change it later.</small>
+          <small>They can change it later.</small>
         </div>
         <label className="check" htmlFor="add-admin">
           <input type="checkbox" id="add-admin" checked={f.isAdmin} onChange={(e) => edit({ isAdmin: e.target.checked })} />
@@ -587,17 +580,17 @@ export function AddPanel({ onInvited, onAdded, onCancel }: {
           <legend>How they get in</legend>
           <label>
             <input type="radio" name="add-mode" value="invite" checked={!pwMode} onChange={() => edit({ mode: 'invite' })} />
-            <span><b>Send them an invite link</b><small>They open it and choose {waysIn(ways)}. Nobody else ever knows their password.</small></span>
+            <span><b>Send them an invite link</b><small>They choose {waysIn(ways)} themselves.</small></span>
           </label>
           <label>
             <input type="radio" name="add-mode" value="password" checked={pwMode} disabled={!ways.passwordEnabled} onChange={() => edit({ mode: 'password' })} />
             <span>
               <b>Give them a username and temporary password</b>
-              <small>{ways.passwordEnabled ? 'For someone sitting next to you. Tell them the password; they change it after signing in.' : 'Not available while password sign-in is off.'}</small>
+              <small>{ways.passwordEnabled ? 'For someone beside you. They change it after signing in.' : 'Not available while password sign-in is off.'}</small>
             </span>
           </label>
         </fieldset>
-        {f.isAdmin ? <p className="note">An administrator sees every budget.</p>
+        {f.isAdmin ? <p className="note">Every budget, as an administrator.</p>
           : pwMode ? <p className="note">Give them budgets from their row once they are added.</p>
           : <BudgetTicks idPrefix="add-b" legend="Budgets they can use" ticked={f.budgetIds} onChange={(budgetIds) => edit({ budgetIds })} />}
         {pwMode && (

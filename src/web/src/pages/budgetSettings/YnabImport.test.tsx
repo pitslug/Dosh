@@ -251,7 +251,7 @@ describe('Import from YNAB', () => {
     typeToken(T.first);
     const field = tokenField() as HTMLInputElement;
     fireEvent.click(screen.getByRole('button', { name: 'go to the other budget' }));
-    await screen.findByText(/^Settings for Trying things out\./);
+    await screen.findByText(/^Settings for Trying things out,/);
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(field.value).toBe('');
     expect(other).not.toHaveBeenCalled();
@@ -428,7 +428,7 @@ describe('Import from YNAB', () => {
     await waitFor(async () => expect((await server.api.listBudgets()).find((b) => b.id === FIXTURE_BUDGET_ID)?.importSourceId).toBe(sourceId));
 
     await openDialog();
-    await waitFor(() => expect(dialog().getByText(/^Household was brought in from a budget in YNAB before\./)).toBeTruthy());
+    await waitFor(() => expect(dialog().getByText(/^Imported from YNAB before\./)).toBeTruthy());
     expect(dialog().queryByRole('button', { name: 'Find my budgets' })).toBeNull();
     typeToken(T.first);
     fireEvent.click(dialog().getByRole('button', { name: 'Preview' }));
@@ -437,7 +437,7 @@ describe('Import from YNAB', () => {
     expect(preview.mock.calls[1]?.[0]).toMatchObject({ planId: sourceId });
     expect(dialog().queryByRole('radio')).toBeNull();
     expect(dialog().queryByRole('button', { name: 'Back' })).toBeNull();
-    expect(dialog().getByText(new RegExp(`brought in from ${FIXTURE_YNAB_PLAN_NAME} before`))).toBeTruthy();
+    expect(dialog().getByText('This run brings across what changed in YNAB since the last import, and leaves alone anything changed or reconciled here.')).toBeTruthy();
   });
 
   it('says plainly when the token cannot read the budget this one came from, and offers nothing else', async () => {
@@ -450,7 +450,7 @@ describe('Import from YNAB', () => {
     const preview = vi.spyOn(home(), 'ynabPreview');
     open();
     await openDialog();
-    await waitFor(() => expect(dialog().getByText(/^Household was brought in from a budget in YNAB before\./)).toBeTruthy());
+    await waitFor(() => expect(dialog().getByText(/^Imported from YNAB before\./)).toBeTruthy());
     typeToken(T.otherAccount);
     fireEvent.click(dialog().getByRole('button', { name: 'Preview' }));
     expect(await alertText()).toBe('This token cannot read the budget in YNAB that Household was brought in from. Use a token from the YNAB account it came from.');
@@ -589,7 +589,7 @@ describe('Import from YNAB', () => {
     cleanup();
     open();
     await toPreview(T.rerun);
-    expect(dialog().getByText(new RegExp(`brought in from ${FIXTURE_YNAB_PLAN_NAME} before`))).toBeTruthy();
+    expect(dialog().getByText('This run brings across what changed in YNAB since the last import, and leaves alone anything changed or reconciled here.')).toBeTruthy();
     expect(dialog().getByRole('checkbox', { name: /Also replace allocations with YNAB's/ })).toBeTruthy();
   });
 
@@ -643,9 +643,9 @@ describe('Import from YNAB', () => {
     ]);
     expect([...loan.querySelectorAll('optgroup')].map((g) => g.label)).toEqual(['Bills', 'Everyday', 'Old things']);
     expect(chooser(CARD)).toBeTruthy();
-    expect(dialog().getByText(/^If you budgeted for this loan or card in an ordinary category in YNAB, choose it\./).textContent).toBe(
-      "If you budgeted for this loan or card in an ordinary category in YNAB, choose it. Its transactions and allocations come across in the account's own "
-      + 'payment category, so there is one place to fund it. Card spending in it comes across without a category, waiting for you to choose one.');
+    expect(dialog().getByText(/^If you set money aside for this loan or card in an ordinary YNAB category, choose it:/).textContent).toBe(
+      "If you set money aside for this loan or card in an ordinary YNAB category, choose it: its transactions and allocations come across in the account's "
+      + 'payment category. Card spending in it comes across without a category.');
   });
 
   it('says nothing about card spending when no card is offered', async () => {
@@ -656,7 +656,7 @@ describe('Import from YNAB', () => {
     });
     open();
     await toPreview(T.first);
-    const note = dialog().getByText(/^If you budgeted for this loan or card/);
+    const note = dialog().getByText(/^If you set money aside for this loan or card/);
     expect(note.textContent).not.toContain('Card spending');
   });
 

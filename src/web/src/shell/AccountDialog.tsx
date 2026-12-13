@@ -11,6 +11,7 @@ import { useBudgetId } from '../budgets/scope';
 import { today } from '../clock';
 import { longDate, toIso } from '../dates';
 import { Dialog } from '../ui/Dialog';
+import { InfoTip } from '../ui/InfoTip';
 import { loanFields, loanTermsBody, openingCents, type LoanFields } from './accountForm';
 import { LoanDetails } from '../loan/LoanDetails';
 import { loanLine } from '../loan/rates';
@@ -250,16 +251,16 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
               <label className="check"><input type="checkbox" checked={f.inCredit} onChange={(e) => set('inCredit')(e.target.checked)} /> The card is in credit (the bank owes you)</label>
             )}
             <p className="note">{group === 'tracking'
-              ? 'Saved as the first valuation. You update the value from time to time; it is never part of the budget.'
-              : 'Saved as a starting transaction on that date, so the balance always comes from transactions.'}</p>
+              ? 'Saved as the first valuation. Never part of the budget.'
+              : 'Saved as a starting transaction on that date.'}</p>
           </>
         ) : (
           <p className="note">{group === 'tracking'
             ? `Valued at ${formatMoney(account.balanceCents)}. Add a new valuation from the account page.`
-            : `Balance ${formatMoney(account.balanceCents)}. It comes from the transactions, so it is not edited here. If it is wrong, reconcile the account.`}</p>
+            : <>Balance {formatMoney(account.balanceCents)}. <InfoTip label="About the balance"><span>It comes from the account's transactions, so it is not edited here.</span></InfoTip> If it is wrong, reconcile the account.</>}</p>
         )}
 
-        {group === 'credit' && <p className="note">{isNew ? 'Creates' : 'Has'} a payment category in the budget, named after the card. Spending on the card moves money into it.</p>}
+        {group === 'credit' && isNew && <p className="note">Creates a payment category in the budget, named after the card.</p>}
         {group === 'loan' && account?.group === 'loan' && (
           <div className="ldline"><span>{loanLine(account.loan)}</span><button type="button" className="btn ghost sm" onClick={() => setLoanOpen(true)}>Loan details</button></div>
         )}
@@ -287,7 +288,7 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
                 </select>
               </div>
             </Two>
-            <p className="note">Creates a payment category in the budget. Each repayment splits into interest and principal using the rate.</p>
+            <p className="note">Creates a payment category in the budget.</p>
           </>
         )}
 
@@ -298,7 +299,7 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
         )}
 
         {!isNew && group !== 'tracking' && account.balanceCents !== 0 && !account.isClosed && (
-          <p className="note">An account closes once its balance is zero. It is hidden, not deleted, so its history stays.</p>
+          <p className="note">Close account needs a zero balance.</p>
         )}
         <div className="btnrow">
           <button className="btn blue" type="submit" disabled={busy}>{isNew ? 'Add account' : 'Save changes'}</button>
@@ -307,7 +308,7 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
             {!isNew && (account.isClosed
               ? <button className="btn ghost" type="button" disabled={busy} onClick={closeOrReopen}>Reopen account</button>
               : <button className="btn ghost" type="button" disabled={busy || (group !== 'tracking' && account.balanceCents !== 0)}
-                  title={group !== 'tracking' && account.balanceCents !== 0 ? 'Bring the balance to zero first' : undefined} onClick={closeOrReopen}>Close account</button>)}
+                  onClick={closeOrReopen}>Close account</button>)}
           </span>
         </div>
       </form>

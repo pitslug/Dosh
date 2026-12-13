@@ -60,7 +60,7 @@ describe('settings page', () => {
     expect(await screen.findByRole('columnheader', { name: /^Last signed in.*a session lasts at most 90 days$/ })).toBeTruthy();
   });
 
-  it('shows the day each person last used the app beside Last signed in, in the table and the panel', async () => {
+  it('shows the day each person last used the app beside Last signed in, in the table, and the panel names only the username', async () => {
     // Jordan last used the app two days before the fixtures' day; the words are built here, not by the code under test.
     const [y = 0, m = 1, d = 1] = FIXTURE_TODAY.split('-').map(Number);
     const twoDaysBefore = new Date(Date.UTC(y, m - 1, d - 2));
@@ -73,7 +73,9 @@ describe('settings page', () => {
     const jordanRow = (await screen.findByRole('button', { name: 'Jordan' })).closest('tr') as HTMLElement;
     expect(within(jordanRow).getByText(shown)).toBeTruthy();
     fireEvent.click(within(jordanRow).getByRole('button', { name: 'Jordan' }));
-    expect(await panel().findByText((text) => text.includes(`Last used: ${shown}.`))).toBeTruthy();
+    expect(await panel().findByRole('heading', { name: /^Jordan/ })).toBeTruthy();
+    expect(panel().getByText('jordan', { selector: '.ptitle small' })).toBeTruthy();
+    expect(panel().queryByText(/Last used:|Last signed in:/)).toBeNull();
   });
 
   it('names every control: the section list and each person’s row button, with the selected one marked', async () => {
@@ -97,9 +99,11 @@ describe('settings page', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
     const link = (await screen.findByLabelText('Invite link for Robin')) as HTMLInputElement;
     expect(link.value).toMatch(/\/join#[A-Za-z0-9_-]{20,}$/);
+    // The warning that matters comes first, and stays on screen.
+    expect(panel().getByText(/^Shown only now: copy it before you leave\. Works once, expires .+\. Anyone holding it can join as Robin\.$/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Alex' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Robin' }));
-    expect(await panel().findByText(/The link was shown once/)).toBeTruthy();
+    expect(await panel().findByText('Shown once, when made. If it was lost, make a new link.')).toBeTruthy();
     expect(screen.queryByLabelText('Invite link for Robin')).toBeNull();
   });
 
@@ -184,6 +188,15 @@ describe('settings page', () => {
     expect(group.getByText('Single sign-on')).toBeTruthy(); // the preview carries the button's label
     expect(await screen.findByLabelText('Choose another image')).toBeTruthy();
     expect((await server.api.getAuthConfig()).oidcIconUrl).toBe(img.getAttribute('src'));
+  });
+
+  it('the wizard says once that nothing changes before step 2, and a locked step shows its own line', async () => {
+    open('/settings?section=sso');
+    expect(await screen.findByText('Let people sign in through your own identity provider. Nothing changes until step 2 is saved.')).toBeTruthy();
+    expect(screen.queryByText(/Nothing is saved until step 2/)).toBeNull();
+    await waitFor(() => expect(document.getElementById('step-2')?.textContent).toBe('Step 2. Test the connectionCheck this server can reach the provider'));
+    expect(screen.queryByText(/Available after step/)).toBeNull();
+    expect(screen.getByText('PNG, JPEG, WebP or SVG, up to 64 KB. Saved when chosen.')).toBeTruthy();
   });
 
   it('Button icon: a refused file shows the server’s own words and leaves no icon', async () => {
@@ -360,7 +373,7 @@ describe('the Budgets tick list (SPEC 4.10)', () => {
   it('says your own panel, as an administrator, sees every budget', async () => {
     open('/settings?section=people');
     await screen.findByRole('button', { name: 'Jordan' });
-    expect(await panel().findByText('You see every budget, as an administrator.')).toBeTruthy();
+    expect(await panel().findByText('Every budget, as an administrator.')).toBeTruthy();
     expect(panel().queryByRole('group', { name: /Budgets .* can use/ })).toBeNull();
   });
 
@@ -368,7 +381,8 @@ describe('the Budgets tick list (SPEC 4.10)', () => {
     await server.api.updateUser('u2', { isAdmin: true, currentPassword: 'right' });
     open('/settings?section=people');
     fireEvent.click(await screen.findByRole('button', { name: 'Jordan' }));
-    expect(await panel().findByText('Sees every budget, as an administrator.')).toBeTruthy();
+    expect(await panel().findByText('Every budget, as an administrator.')).toBeTruthy();
+    expect(panel().queryByText(/If they stop being one/)).toBeNull();
     expect(panel().queryByRole('group', { name: 'Budgets Jordan can use' })).toBeNull();
     expect(panel().queryByRole('button', { name: 'Save budgets' })).toBeNull();
   });

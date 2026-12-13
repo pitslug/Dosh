@@ -91,7 +91,7 @@ export function SignInPage() {
         <div className="wordmark"><Wordmark name={config.appName} /></div>
         {setup ? (
           <>
-            <p>Welcome. Nobody has an account here yet, so create the first one. It will be the administrator.</p>
+            <p>Create the first account. It will be the administrator.</p>
             {err}
             <Field id="dn" label="Your name" type="text" auto="name" />
             <Field id="un" label="Username" type="text" auto="username" />
@@ -101,7 +101,6 @@ export function SignInPage() {
           </>
         ) : (
           <>
-            <p>Sign in to your household budget.</p>
             {config.needsSetup && showSso && <p>Nobody has an account here yet. The first person to sign in becomes the administrator.</p>}
             {err}
             {showPassword && (

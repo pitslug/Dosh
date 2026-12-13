@@ -9,6 +9,7 @@ import { L } from '../../labels';
 import { keys, refreshAfterWrite, useBudget, useBudgets, useMe } from '../../queries';
 import { reportBudgetGone } from '../../api/budgetGone';
 import { useToast } from '../../ui/Toast';
+import { InfoTip } from '../../ui/InfoTip';
 import { BufferSetting } from './BufferSetting';
 import { YnabImportSection } from './YnabImport';
 import { BankFeedConnections } from './BankFeedConnections';
@@ -40,7 +41,7 @@ export function BudgetSettingsPage() {
       <section aria-labelledby="bs-title">
         <div className="sechead">
           <h1 id="bs-title" tabIndex={-1}>{L.budgetSettings}</h1>
-          <p>Settings for {budget.name}. They apply to everyone who uses it. Its categories, income and payees open from the budget menu. Who can sign in, and creating or deleting budgets, are in {L.settings}.</p>
+          <p>Settings for {budget.name}, for everyone who uses it.</p>
         </div>
         <NameSetting budget={budget} isAdmin={isAdmin} />
         <WeekdaySetting budget={budget} />
@@ -86,8 +87,8 @@ function NameSetting({ budget: b, isAdmin }: { budget: Budget; isAdmin: boolean 
         <h2>{isAdmin ? <label htmlFor="bs-name">Name</label> : 'Name'}</h2>
         <p className="note">
           {isAdmin
-            ? 'Shown at the top of the side panel and in the budget menu, for everyone who uses this budget. Up to 60 characters.'
-            : 'Shown at the top of the side panel and in the budget menu. An administrator can rename it.'}
+            ? 'Up to 60 characters.'
+            : 'An administrator can rename it.'}
         </p>
       </div>
       <div className="field sm">
@@ -128,11 +129,13 @@ function WeekdaySetting({ budget: b }: { budget: Budget }) {
   return (
     <div className="setting">
       <div>
-        <h2><label htmlFor="bs-weekday">Weekday used to count weeks</label></h2>
-        <p className="note">
-          A weekly amount needs one week of money for each time this weekday falls in the month, so some months need 4 weeks and some 5.
-          Pick the day most of your weekly spending is counted from, usually payday.
-        </p>
+        <h2>
+          <label htmlFor="bs-weekday">Week counted by</label>{' '}
+          <InfoTip label="About the weekday">
+            <span>A weekly amount needs a week of money each time this day falls in the month, so 4 or 5 weeks.</span>
+            <span>Usually payday.</span>
+          </InfoTip>
+        </h2>
       </div>
       <div className="field sm">
         <select id="bs-weekday" value={b.weekCountWeekday} onChange={(e) => void weekday(e.target.value as Weekday)}>

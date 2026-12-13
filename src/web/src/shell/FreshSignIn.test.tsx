@@ -40,7 +40,10 @@ describe('confirming it is you', () => {
     const beforeLeave = vi.fn();
     render(<Harness send={send} beforeLeave={beforeLeave} />);
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Confirm with single sign-on' }));
+    const confirm = await screen.findByRole('button', { name: 'Confirm with single sign-on' });
+    // The server's message says what to do; the note adds only what happens next.
+    expect(screen.getByText('You come back here afterwards.')).toBeTruthy();
+    fireEvent.click(confirm);
     expect(beforeLeave).toHaveBeenCalledOnce();
     expect(reauthUrl).toHaveBeenCalledWith('/settings?section=sso&step=edit');
     expect(beforeLeave.mock.invocationCallOrder[0]).toBeLessThan(reauthUrl.mock.invocationCallOrder[0] ?? 0);
