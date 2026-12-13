@@ -3,17 +3,17 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, errorText } from '../api';
 import type { LoanScenario, SimulationInputs, SimulationResult } from '../api/types';
-import { loanSimulatorPath } from '../budgets/paths';
+import { accountPath, loanSimulatorPath } from '../budgets/paths';
 import { useBudgetId } from '../budgets/scope';
 import { today } from '../clock';
-import { shortDate, toIso } from '../dates';
+import { monthShortYear, shortDate, shortDateYear, toIso } from '../dates';
 import { formatMoney } from '../money';
-import { keys, refreshAfterWrite, useAccounts } from '../queries';
+import { keys, refreshAfterWrite, useAccounts, useValuations, valuationsQuery } from '../queries';
 import { useToast } from '../ui/Toast';
-import { blankForm, bodyOf, formOf, moneyEntry, refreshed, refreshWords, type ListKind, type SimForm } from './form';
+import { blankForm, bodyOf, formOf, moneyEntry, rateEntry, refreshed, refreshWords, type ListKind, type SimForm } from './form';
 import { SimInputs } from './SimInputs';
 import { SimResults } from './SimResults';
-import { dateText, ignoredText } from './words';
+import { dateText, ignoredText, pctOne } from './words';
 
 export const UNREADABLE_SCENARIO = 'This scenario could not be read. Start a new one.';
 const NEW_NAME = 'New scenario';
@@ -297,18 +297,54 @@ export function LoanSimulatorPage() {
     }
   }
 
+  /** A tracking account's valuations as they are now: the one read of them, never an older copy from the cache. */
+  const readValuations = (id: string) => qc.fetchQuery({ ...valuationsQuery(budgetId, id), staleTime: 0 });
+  const accountName = (id: string) => accounts?.find((a) => a.id === id)?.name ?? 'the account';
+
+  /**
+   * Refresh (SPEC 4.27): from the loan the scenario started from, and in Advanced from its linked property (the value only).
+   * The toast names both when there are both.
+   */
   async function refresh() {
-    if (!cur?.form || !cur.accountId) return;
-    const name = loanName(cur.accountId) ?? cur.name;
+    const c0 = cur;
+    if (!c0?.form) return;
+    const loanId = c0.accountId, propId = c0.form.advanced && c0.form.propFrom ? c0.form.propFrom : null;
+    if (!loanId && !propId) return;
+    const name = [loanId ? loanName(loanId) ?? c0.name : null, propId ? accountName(propId) : null].filter(Boolean).join(' and ');
     const g = generation.current;
     try {
-      const start = await api.forBudget(budgetId).startLoanSimulation(cur.accountId);
+      const [start, history] = await Promise.all([
+        loanId ? api.forBudget(budgetId).startLoanSimulation(loanId) : Promise.resolve(null),
+        propId ? readValuations(propId) : Promise.resolve(null),
+      ]);
       if (g !== generation.current) return;
-      // The toast reads the form as it now stands; the update merges into the form as it stands when it applies.
+      // The toast reads the form as it now stands; the update merges into the form as it stands when it applies. A
+      // property chosen again meanwhile is not given the old one's value.
       const now = curRef.current?.form;
       if (!now) return;
-      setCur((c) => (g === generation.current && c?.form ? { ...c, form: refreshed(c.form, start).form } : c));
-      toast(refreshWords(refreshed(now, start).changed, name));
+      const value = (f: SimForm) => (history && f.propFrom === propId ? history.valueCents : null);
+      setCur((c) => (g === generation.current && c?.form ? { ...c, form: refreshed(c.form, start, value(c.form)).form } : c));
+      toast(refreshWords(refreshed(now, start, value(now)).changed, name));
+    } catch (e) {
+      if (g === generation.current) toast(errorText(e));
+    }
+  }
+
+  /**
+   * Property's Value from (SPEC 4.27). Typed in clears the account and leaves the figures. Choosing an account reads its
+   * valuations and copies its value and, when there is one, its growth a year; the boxes are filled only while that account
+   * is still the one chosen on the scenario on screen.
+   */
+  async function chooseProperty(id: string) {
+    set('propFrom', id);
+    if (!id) return;
+    const g = generation.current, name = accountName(id);
+    try {
+      const h = await readValuations(id);
+      if (g !== generation.current || curRef.current?.form?.propFrom !== id) return;
+      setCur((c) => (g === generation.current && c?.form && c.form.propFrom === id
+        ? { ...c, form: { ...c.form, propValue: moneyEntry(h.valueCents), ...(h.growthBp !== null ? { propGrowth: rateEntry(h.growthBp) } : {}) } } : c));
+      toast(`Value${h.growthBp !== null ? ' and growth' : ''} filled in from ${name}.`);
     } catch (e) {
       if (g === generation.current) toast(errorText(e));
     }
@@ -337,6 +373,13 @@ export function LoanSimulatorPage() {
   };
 
   const loans = (accounts ?? []).filter((a) => a.group === 'loan' && !a.isClosed);
+  const propertyAccounts = (accounts ?? []).filter((a) => a.group === 'tracking' && a.trackingKind === 'property' && !a.isClosed);
+  const propFrom = cur?.form?.propFrom || null;
+  const { data: propHistory } = useValuations(budgetId, propFrom);
+  /** "Latest valuation of Home, 30 Sep 2026. It has grown 3.0% a year on average since May 2018.": the server's figures. */
+  const propNote = !propFrom || !propHistory?.latestDate ? ''
+    : `Latest valuation of ${accountName(propFrom)}, ${shortDateYear(propHistory.latestDate)}.`
+      + (propHistory.growthBp !== null && propHistory.growthSince ? ` It has grown ${pctOne(propHistory.growthBp)} a year on average since ${monthShortYear(propHistory.growthSince)}.` : '');
   const from = cur ? loanName(cur.accountId) : null;
   const isNew = cur?.id === null;
 
@@ -375,7 +418,7 @@ export function LoanSimulatorPage() {
             {dirty && <span className="dirty">Not saved</span>}
             {from && <span className="from">Started from {from}</span>}
             <span className="acts">
-              {from && cur.form && <button type="button" className="btn ghost" onClick={() => void refresh()}>Refresh</button>}
+              {cur.form && (from || (cur.form.advanced && cur.form.propFrom)) && <button type="button" className="btn ghost" onClick={() => void refresh()}>Refresh</button>}
               <button type="button" className="btn" disabled={!cur.form || (!isNew && !dirty)}
                 onClick={() => {
                   setHeadError('');
@@ -404,7 +447,8 @@ export function LoanSimulatorPage() {
       {cur?.form && (
         <div className="simbody">
           <SimInputs form={cur.form} set={set} setList={setList} loanName={from} answer={fresh ? answer.result : null}
-            repaymentCents={fresh ? answer.body.repaymentCents : null} />
+            repaymentCents={fresh ? answer.body.repaymentCents : null}
+            property={{ accounts: propertyAccounts, choose: (id) => void chooseProperty(id), note: propNote, link: propFrom ? accountPath(budgetId, propFrom) : null }} />
           <section className={'results' + (answer && (!fresh || words) ? ' stale' : '')} aria-label="Results" aria-live="off">
             {words && <div className="failbox" role="alert">{words}</div>}
             {fresh && answer.result.ignored.length > 0 && <p className="note">{ignoredText(answer.result.ignored)}</p>}

@@ -18,7 +18,8 @@ export interface SimForm {
   repGrowth: string; offGrowth: string;
   bonus: string; bonusDate: string; bonusGrowth: string; bonusTo: 'loan' | 'offset';
   redraws: MoneyEntry[];
-  propValue: string; propGrowth: string;
+  /** The property tracking account the value was copied from ('' for Typed in, SPEC 4.27). */
+  propFrom: string; propValue: string; propGrowth: string;
   wdAmt: string; wdLvr: string; wdDate: string;
   drOn: boolean; drShare: string; drFixed: string; drLvr: string; drRate: string; drYield: string; drGrowth: string; drTax: string;
 }
@@ -38,7 +39,7 @@ export function rateEntry(bp: number): string {
 /** The Advanced boxes of a new scenario, as the mock-up starts them. */
 const ADVANCED_BLANK = {
   repGrowth: '0', offGrowth: '0', bonus: '', bonusDate: '', bonusGrowth: '0', bonusTo: 'loan' as const, redraws: [] as MoneyEntry[],
-  propValue: '', propGrowth: '4', wdAmt: '', wdLvr: '80', wdDate: '',
+  propFrom: '', propValue: '', propGrowth: '4', wdAmt: '', wdLvr: '80', wdDate: '',
   drOn: false, drShare: '100', drFixed: '0', drLvr: '80', drRate: '', drYield: '4', drGrowth: '4', drTax: '32.5',
 };
 
@@ -68,7 +69,8 @@ export function formOf(i: SimulationInputs): SimForm {
     ...(b ? { bonus: money(b.cents), bonusDate: b.firstDate ?? '', bonusGrowth: rate(b.growthBp), bonusTo: b.to }
       : { bonus: '', bonusDate: '', bonusGrowth: ADVANCED_BLANK.bonusGrowth, bonusTo: 'loan' as const }),
     redraws: (i.redraws ?? []).map((e) => ({ date: e.date ?? '', amount: money(e.cents) })),
-    ...(p ? { propValue: money(p.valueCents), propGrowth: rate(p.growthBp) } : { propValue: '', propGrowth: ADVANCED_BLANK.propGrowth }),
+    ...(p ? { propFrom: p.accountId ?? '', propValue: money(p.valueCents), propGrowth: rate(p.growthBp) }
+      : { propFrom: '', propValue: '', propGrowth: ADVANCED_BLANK.propGrowth }),
     ...(h ? { wdAmt: money(h.cents), wdLvr: rate(h.maxLvrBp), wdDate: h.byDate ?? '' } : { wdAmt: '', wdLvr: ADVANCED_BLANK.wdLvr, wdDate: '' }),
     ...(r ? { drOn: r.on, drShare: rate(r.shareBp), drFixed: money(r.fixedYearCents), drLvr: rate(r.maxLvrBp), drRate: rate(r.rateBasisPoints),
       drYield: rate(r.yieldBp), drGrowth: rate(r.growthBp), drTax: rate(r.taxBp) }
@@ -137,7 +139,8 @@ export function bodyOf(f: SimForm): { body: SimulationInputs } | { unreadable: s
           cents: bonusCounts.money(f.bonus, 'bonus'), firstDate: f.bonusDate || null, growthBp: bonusCounts.signed(f.bonusGrowth, 'bonus growth'), to: f.bonusTo,
         } : null,
         redraws: dated(f.redraws, 'redraw', adv),
-        property: f.propValue.trim() ? { valueCents: adv.money(f.propValue, 'property value'), growthBp: adv.signed(f.propGrowth, 'property growth') } : null,
+        property: f.propValue.trim()
+          ? { valueCents: adv.money(f.propValue, 'property value'), growthBp: adv.signed(f.propGrowth, 'property growth'), accountId: f.propFrom || null } : null,
         headroom: { cents: room.money(f.wdAmt, 'amount to take out'), maxLvrBp: room.rate(f.wdLvr, 'max LVR'), byDate: f.wdDate || null },
         recycling: {
           on: f.drOn, shareBp: rec.rate(f.drShare, 'share recycled'), fixedYearCents: rec.money(f.drFixed, 'amount recycled each year'),
@@ -153,36 +156,46 @@ export function bodyOf(f: SimForm): { body: SimulationInputs } | { unreadable: s
 }
 
 /** What Refresh may change, in the order its toast names them. */
-export type RefreshedField = 'balance' | 'rate' | 'start date' | 'first repayment' | 'offset balance' | 'rate changes';
+export type RefreshedField = 'balance' | 'rate' | 'start date' | 'first repayment' | 'offset balance' | 'property value' | 'rate changes';
 
 /**
- * Refresh from {loan} (SPEC 4.27): the start's balance, rate, start date, first repayment (none included) and offset
- * balance, and its rate changes in place of those marked from the loan; a box the start could not fill stays as it was.
- * The minimum, the term, how often and the monthly offset figure are filled only when a scenario starts, so a minimum typed
- * over the loan's repayment stays. A box whose figure is the same keeps its text.
+ * Refresh (SPEC 4.27). From the loan (`start`, null when the scenario did not start from one): the start's balance, rate,
+ * start date, first repayment (none included) and offset balance, and its rate changes in place of those marked from the
+ * loan; a box the start could not fill stays as it was. The minimum, the term, how often and the monthly offset figure are
+ * filled only when a scenario starts, so a minimum typed over the loan's repayment stays. From a linked property
+ * (`propertyCents`, the account's value as its valuations read now): the value only, never the growth, which is the
+ * person's once set. A box whose figure is the same keeps its text.
  */
-export function refreshed(f: SimForm, start: SimulationStart): { form: SimForm; changed: RefreshedField[] } {
-  const s = start.inputs, next = { ...f }, changed: RefreshedField[] = [];
+export function refreshed(f: SimForm, start: SimulationStart | null, propertyCents?: number | null): { form: SimForm; changed: RefreshedField[] } {
+  const next = { ...f }, changed: RefreshedField[] = [];
   const sameMoney = (text: string, cents: number) => parseAmountEntry(text.trim(), 0) === cents;
-  if (s.balanceCents !== null && !sameMoney(f.balance, s.balanceCents)) { next.balance = moneyEntry(s.balanceCents); changed.push('balance'); }
-  if (!start.missing.includes('rate') && s.rateBasisPoints !== null && parseRateBasisPoints(f.rate.trim()) !== s.rateBasisPoints) {
-    next.rate = rateEntry(s.rateBasisPoints); changed.push('rate');
+  const s = start?.inputs ?? null;
+  if (start && s) {
+    if (s.balanceCents !== null && !sameMoney(f.balance, s.balanceCents)) { next.balance = moneyEntry(s.balanceCents); changed.push('balance'); }
+    if (!start.missing.includes('rate') && s.rateBasisPoints !== null && parseRateBasisPoints(f.rate.trim()) !== s.rateBasisPoints) {
+      next.rate = rateEntry(s.rateBasisPoints); changed.push('rate');
+    }
+    if (s.startDate !== null && f.start !== s.startDate) { next.start = s.startDate; changed.push('start date'); }
+    if (f.first !== (s.firstRepayment ?? '')) { next.first = s.firstRepayment ?? ''; changed.push('first repayment'); }
+    if (!start.missing.includes('offset') && s.offsetCents !== null && !sameMoney(f.offset, s.offsetCents)) {
+      next.offset = moneyEntry(s.offsetCents); changed.push('offset balance');
+    }
   }
-  if (s.startDate !== null && f.start !== s.startDate) { next.start = s.startDate; changed.push('start date'); }
-  if (f.first !== (s.firstRepayment ?? '')) { next.first = s.firstRepayment ?? ''; changed.push('first repayment'); }
-  if (!start.missing.includes('offset') && s.offsetCents !== null && !sameMoney(f.offset, s.offsetCents)) {
-    next.offset = moneyEntry(s.offsetCents); changed.push('offset balance');
+  if (propertyCents !== undefined && propertyCents !== null && !sameMoney(f.propValue, propertyCents)) {
+    next.propValue = moneyEntry(propertyCents); changed.push('property value');
   }
-  const fromLoan = (s.rateChanges ?? []).map((r) => ({ date: r.date ?? '', rate: rate(r.rateBasisPoints), fromLoan: true }));
-  const key = (list: RateEntry[]) => JSON.stringify(list.map((r) => [r.date, parseRateBasisPoints(r.rate.trim())]));
-  if (key(f.rates.filter((r) => r.fromLoan)) !== key(fromLoan)) {
-    next.rates = [...f.rates.filter((r) => !r.fromLoan), ...fromLoan].sort((a, b) => a.date.localeCompare(b.date));
-    changed.push('rate changes');
+  if (s) {
+    const fromLoan = (s.rateChanges ?? []).map((r) => ({ date: r.date ?? '', rate: rate(r.rateBasisPoints), fromLoan: true }));
+    const key = (list: RateEntry[]) => JSON.stringify(list.map((r) => [r.date, parseRateBasisPoints(r.rate.trim())]));
+    if (key(f.rates.filter((r) => r.fromLoan)) !== key(fromLoan)) {
+      next.rates = [...f.rates.filter((r) => !r.fromLoan), ...fromLoan].sort((a, b) => a.date.localeCompare(b.date));
+      changed.push('rate changes');
+    }
   }
   return { form: next, changed };
 }
 
-/** "Balance and rate refreshed from Home loan." or "Nothing has changed on Home loan." */
+/** "Balance and rate refreshed from Home loan." or "Nothing has changed on Home loan." (`loan` may name the property account too). */
 export function refreshWords(changed: readonly string[], loan: string): string {
   if (!changed.length) return `Nothing has changed on ${loan}.`;
   const list = changed.length > 1 ? `${changed.slice(0, -1).join(', ')} and ${changed[changed.length - 1]}` : changed[0] ?? '';

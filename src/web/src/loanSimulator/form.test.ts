@@ -9,7 +9,7 @@ const example: SimulationInputs = {
   advanced: false, repaymentGrowthBp: 500, offsetGrowthBp: 0,
   bonus: { cents: 1_000_000, firstDate: '2027-09-15', growthBp: 500, to: 'loan' },
   redraws: [{ date: '2028-12-10', cents: 12_000_000 }],
-  property: { valueCents: 110_000_000, growthBp: -150 },
+  property: { valueCents: 110_000_000, growthBp: -150, accountId: null },
   headroom: { cents: 20_000_000, maxLvrBp: 8000, byDate: null },
   recycling: { on: true, shareBp: 10_000, fixedYearCents: 0, maxLvrBp: 8000, rateBasisPoints: null, yieldBp: 400, growthBp: 400, taxBp: 4700 },
 };
@@ -108,5 +108,34 @@ describe('Refresh from a loan', () => {
     expect(again.changed).toEqual([]);
     expect(refreshWords(again.changed, 'Home loan')).toBe('Nothing has changed on Home loan.');
     expect(refreshWords(['balance', 'rate'], 'Home loan')).toBe('Balance and rate refreshed from Home loan.');
+  });
+});
+
+// The property from a tracking account (docs/SPEC.md 4.27, owner 13 December 2026).
+describe('the property’s account', () => {
+  const linked: SimulationInputs = { ...example, advanced: true, property: { valueCents: 78_000_000, growthBp: 298, accountId: 'home' } };
+
+  it('opens with the account chosen and sends it with the figures', () => {
+    const f = formOf(linked);
+    expect(f.propFrom).toBe('home');
+    expect(f.propValue).toBe('780,000.00');
+    expect(f.propGrowth).toBe('2.98');
+    expect(body(f).property).toEqual({ valueCents: 78_000_000, growthBp: 298, accountId: 'home' });
+  });
+
+  it('Typed in sends no account and the figures as they are', () => {
+    expect(body({ ...formOf(linked), propFrom: '' }).property).toEqual({ valueCents: 78_000_000, growthBp: 298, accountId: null });
+    expect(blankForm('2026-12-10').propFrom).toBe('');
+  });
+
+  it('Refresh puts in the account’s value, named after the offset balance and before the rate changes; never the growth', () => {
+    const f = { ...formOf(linked), propGrowth: '5.00' };
+    const { form, changed } = refreshed(f, null, 79_000_000);
+    expect(form.propValue).toBe('790,000.00');
+    expect(form.propGrowth).toBe('5.00');
+    expect(changed).toEqual(['property value']);
+    expect(refreshed(form, null, 79_000_000).changed).toEqual([]);
+    const both = refreshed({ ...f, offset: '0.00', rates: [] }, { inputs: { ...example, offsetCents: 100, rateChanges: [{ date: '2027-02-01', rateBasisPoints: 535, fromLoan: true }] }, missing: [] }, 79_000_000);
+    expect(both.changed.slice(-3)).toEqual(['offset balance', 'property value', 'rate changes']);
   });
 });

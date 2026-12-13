@@ -1,6 +1,28 @@
 import { describe, expect, it } from 'vitest';
 import { createFixtureApi, FIXTURE_BUDGET_ID } from '.';
 import { annualRateBp } from './growth';
+import { AFTER_TODAY_TEXT, BELOW_NOTHING_TEXT, ONLY_VALUATION_TEXT, VALUATION_DATE_TAKEN } from './valuations';
+
+/** The server's valuation files, read from disk (Node's types are not in the client's build). */
+async function serverSource(): Promise<string> {
+  const nodeFs = 'node:fs';
+  const fs = (await import(/* @vite-ignore */ nodeFs)) as { readFileSync(path: string, encoding: string): string };
+  const cwd = (globalThis as unknown as { process: { cwd(): string } }).process.cwd();
+  return [`${cwd}/../Api/Valuations/ValuationsFeature.cs`, `${cwd}/../Api/Accounts/AccountService.cs`, `${cwd}/../Api/Infrastructure/AmountBounds.cs`]
+    .map((p) => fs.readFileSync(p, 'utf8')).join(' ');
+}
+
+describe('the fixtures’ valuation words', () => {
+  it('are copied from the server’s own source', async () => {
+    const source = await serverSource();
+    for (const words of [AFTER_TODAY_TEXT, BELOW_NOTHING_TEXT, ONLY_VALUATION_TEXT, 'There is no valuation with id {id}.',
+      'There is already a valuation on {date.ToString("d MMM yyyy", CultureInfo.InvariantCulture)}. Edit that one instead.',
+      'date is required.', 'amountCents is required.', 'date cannot be empty.', 'amountCents cannot be empty.', 'is beyond the largest amount the app can hold.']) {
+      expect(source, words).toContain(`${words}"`);
+    }
+    for (const subject of ['"The value"', '"The opening figure"', `"${VALUATION_DATE_TAKEN}"`]) expect(source).toContain(subject);
+  });
+});
 
 // A tracking account's history (docs/SPEC.md 4.29) as the invented server answers it: every field the real one answers, worked
 // out by the server's rules, and its refusals in its status, code and words (ValuationService, AccountService).
