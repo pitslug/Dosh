@@ -441,7 +441,7 @@ function PayeePanel({ budget, p, payees, accounts, initial, onGone, onRefused, o
           <select id="py-cat" value={p.categoryChoice} disabled={busy} onChange={(e) => choose(e.target.value as CategoryChoice)}>
             {(Object.keys(CHOICE_WORDS) as CategoryChoice[]).map((c) => <option key={c} value={c}>{CHOICE_WORDS[c]}</option>)}
           </select>
-          <small>New rows for this payee take this category.</small>
+          <small>New rows take the category this picks.</small>
         </div>
       </div>
 

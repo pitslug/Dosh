@@ -358,7 +358,7 @@
         <div class="field sm"><label for="pf-amount">Amount</label><input id="pf-amount" data-pf="amount" inputmode="decimal" placeholder="0.00" value="${esc(v('amount', p.amount ? (p.amount / 100).toFixed(2) : ''))}" autocomplete="off"${payInvalid('amount')}>${payErr('amount')}</div></div>
       <div class="field sm"><label for="pf-often">How often</label><select id="pf-often" data-pf="rule">${HOW_OFTEN.map(([r]) => `<option ${r === v('rule', p.rule) ? 'selected' : ''}>${r}</option>`).join('')}</select></div>
       <p class="note">The app has the full schedule here: start date, pattern and weekend rule, as in the need window.</p>
-      <p class="note">An estimate, used only to show when money comes in. It never changes Unallocated.</p>`;
+      <p class="note">An estimate of when money comes in. It never changes Unallocated.</p>`;
   }
   function payBody() {
     const list = PAYS.map((p, i) => {
@@ -433,7 +433,7 @@
         <small>The old name is kept as an other name.</small></div></div>`;
     const catRow = `<div class="prow"><span class="lbl"><label for="py-cat">Category</label></span><div class="field sm">
         <select id="py-cat" data-py-cat="1">${Object.entries(CHOICE_WORDS).map(([k, w]) => `<option value="${k}" ${k === p.choice ? 'selected' : ''}>${w}</option>`).join('')}</select>
-        <small>New rows for this payee take this category.</small></div></div>`;
+        <small>New rows take the category this picks.</small></div></div>`;
     const payRow = `<div class="prow"><span class="lbl"><label for="py-pays">From the bank</label></span><div class="field sm">
         <select id="py-pays" data-py-pays="1"><option value="">An ordinary transaction</option>${ACCOUNTS.filter(a => (a.group === 'credit' || a.group === 'loan') && (!a.closed || a.id === p.pays)).map(a => `<option value="${a.id}" ${a.id === p.pays ? 'selected' : ''}>Payment: ${esc(a.name)}</option>`).join('')}</select>
         ${p.pays ? '<small>Bank rows paying this payee come in as this payment.</small>' : ''}</div></div>`;

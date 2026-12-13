@@ -208,6 +208,7 @@ describe('Payees', () => {
     const select = panel().getByLabelText('Category') as HTMLSelectElement;
     expect([...select.options].map((o) => [o.value, o.textContent])).toEqual([['mostUsed', 'Most used'], ['lastUsed', 'Last used']]);
     expect(select.value).toBe('mostUsed');
+    expect(panel().getByText('New rows take the category this picks.')).toBeTruthy();
     fireEvent.change(select, { target: { value: 'lastUsed' } });
     await waitFor(() => expect(update).toHaveBeenCalledWith(p.id, { categoryChoice: 'lastUsed' }));
     await waitFor(() => expect((panel().getByLabelText('Category') as HTMLSelectElement).value).toBe('lastUsed'));

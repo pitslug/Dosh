@@ -71,6 +71,8 @@ describe('the Income window', () => {
     fireEvent.click(win().getByRole('button', { name: 'Add a pay' }));
     const often = win().getByLabelText<HTMLSelectElement>('How often');
     expect(Array.from(often.options).map((o) => o.value)).toEqual(['weeks', 'monthDay', 'lastDay', 'nthWeekday', 'twice']);
+    fireEvent.change(often, { target: { value: 'weeks' } });
+    expect(win().getByText('Counted from the start date.')).toBeTruthy();
     expect(win().queryByText('For something every week or fortnight, use an amount each week or fortnight.')).toBeNull();
   });
 
@@ -79,7 +81,7 @@ describe('the Income window', () => {
     fireEvent.click(win().getByRole('button', { name: 'Add a pay' }));
     expect(win().queryByText(/Paid into/)).toBeNull();
     expect(win().queryByRole('combobox', { name: /account/i })).toBeNull();
-    expect(win().getByText('An estimate, used only to show when money comes in. It never changes Unallocated.')).toBeTruthy();
+    expect(win().getByText('An estimate of when money comes in. It never changes Unallocated.')).toBeTruthy();
   });
 
   it('opens a pay for editing under its row, and saves its name on leaving the box, with no Save button', async () => {

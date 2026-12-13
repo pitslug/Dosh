@@ -12,7 +12,7 @@ import { Field, ScheduleFields } from '../pages/budget/ScheduleFields';
 import { useSaveOnBlur } from './useSaveOnBlur';
 
 /** Under the pay form (docs/SPEC.md 4.15): a pay is an estimate for the cash projection, never a budget figure. */
-export const PAY_NOTE = `An estimate, used only to show when money comes in. It never changes ${L.unallocated}.`;
+export const PAY_NOTE = `An estimate of when money comes in. It never changes ${L.unallocated}.`;
 const NAME_NEEDED = 'Enter a name, such as an employer.';
 const AMOUNT_NEEDED = 'Enter the amount of each pay.';
 

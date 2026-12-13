@@ -67,7 +67,7 @@ export function ScheduleFields({ budgetId, idPrefix, form, onChange, startLabel 
           <Field id={id('weeks')} label="Weeks apart">
             <input id={id('weeks')} inputMode="numeric" value={form.everyWeeks} onChange={(e) => set('everyWeeks', e.target.value)} />
           </Field>
-          <p className="note">Counted from the first date.</p>
+          <p className="note">Counted from the start date.</p>
         </div>
       )}
       {form.choice === 'monthDay' && (

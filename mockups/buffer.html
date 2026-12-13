@@ -310,18 +310,16 @@ function settingsPage() {
   const b = currentBudget();
   return `<div class="pane setpane">
     <section aria-labelledby="bs-title"><div class="sechead"><h1 id="bs-title" tabindex="-1">Budget settings</h1>
-      <p>Settings for ${esc(b.name)}. They apply to everyone who uses it. Its categories, income and payees open from the budget menu. Who can sign in, and creating budgets, are in Settings.</p></div>
+      <p>Settings for ${esc(b.name)}, for everyone who uses it.</p></div>
       <div class="setting"><div><h2><label for="bs-name">Name</label></h2>
-          <p class="note">Shown at the top of the side panel and in the budget menu, for everyone who uses this budget. Up to 60 characters.</p></div>
+          <p class="note">Up to 60 characters.</p></div>
         <div class="field sm"><form class="namerow"><input id="bs-name" aria-label="Name of this budget" value="${esc(b.name)}" autocomplete="off"><button class="btn blue sm" type="button" data-act="nb">Save name</button></form></div></div>
-      <div class="setting"><div><h2><label for="bs-weekday">Weekday used to count weeks</label></h2>
-          <p class="note">A weekly amount needs one week of money for each time this weekday falls in the month, so some months need 4 weeks and some 5. Pick the day most of your weekly spending is counted from, usually payday.</p></div>
+      <div class="setting"><div><h2><label for="bs-weekday">Week counted by</label> ${infoTip('weekday', 'About the weekday', ['A weekly amount needs a week of money each time this day falls in the month, so 4 or 5 weeks.', 'Usually payday.'])}</h2></div>
         <div class="field sm"><select id="bs-weekday">${['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'].map(w => `<option ${w === 'Friday' ? 'selected' : ''}>${w}</option>`).join('')}</select>
           <small>December 2026 has 4 of them.</small></div></div>
       ${bufferSetting()}</section>
     <section aria-labelledby="import-title"><div class="sechead"><h2 id="import-title">Import from YNAB</h2>
-      <p>Bring this budget's accounts, categories, transactions and allocations across from a budget in YNAB. Nothing is changed in YNAB.
-      Run it again during the changeover month to bring across what changed there since.</p></div>
+      <p>Brings accounts, categories, transactions and allocations across from YNAB. Nothing changes in YNAB. Run it again to bring across later changes.</p></div>
       <div class="btnrow" style="margin-top:0"><button type="button" class="btn blue" data-act="nb">Import from YNAB</button></div></section></div>`;
 }
 
