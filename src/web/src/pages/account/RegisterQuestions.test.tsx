@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Api, BudgetApi } from '../../api/api';
 import type { Register } from '../../api/types';
+import { MOVE_ALLOCATIONS_TEXT } from '../../labels';
 
 // Questions in the bar above the list (owner, 8 December 2026: a category change on a reconciled row asks nothing because it is
 // reconciled): the allocations question a change of category on a past month's row asks, Delete's question, and the rules every
@@ -77,7 +78,7 @@ const asked = () => screen.findByRole('alertdialog');
  * The November rows here are in a past month (the fixtures' month is December), so a change of their category then asks "Move the
  * allocations too?" (owner, 5 December 2026; SPEC 4.4): in the bar above the list, or beneath the edit row. No sends the change alone.
  */
-const onlyTheCategory = async () => fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'Move past allocations too?' })).getByRole('button', { name: 'No' }));
+const onlyTheCategory = async () => fireEvent.click(within(await screen.findByRole('alertdialog', { name: MOVE_ALLOCATIONS_TEXT.question })).getByRole('button', { name: MOVE_ALLOCATIONS_TEXT.no }));
 
 describe('the quick category pick on a reconciled row of a past month', () => {
   beforeEach(() => {
@@ -108,7 +109,7 @@ describe('the quick category pick on a reconciled row of a past month', () => {
     fireEvent.keyDown(document.body, { key: 'Escape' });
     expect(screen.queryByRole('alertdialog')).toBeNull();
     fireEvent.change(await pick(), { target: { value: 'household' } });
-    await screen.findByRole('alertdialog', { name: 'Move past allocations too?' });
+    await screen.findByRole('alertdialog', { name: MOVE_ALLOCATIONS_TEXT.question });
     (document.activeElement as HTMLElement | null)?.blur();
     expect(fireEvent.keyDown(document.body, { key: 'Enter', repeat: true })).toBe(false);
     expect(writes).toHaveLength(0);
@@ -120,7 +121,7 @@ describe('the quick category pick on a reconciled row of a past month', () => {
   it('ignores the second click of a double click on Yes, move them', async () => {
     open();
     fireEvent.change(await pick(), { target: { value: 'household' } });
-    fireEvent.click(within(await asked()).getByRole('button', { name: 'Yes' }), { detail: 2 });
+    fireEvent.click(within(await asked()).getByRole('button', { name: MOVE_ALLOCATIONS_TEXT.yes }), { detail: 2 });
     await idle();
     expect(writes).toHaveLength(0);
     expect(ask()).toBeTruthy();
@@ -314,7 +315,7 @@ describe('a question in the bar above the list (review, 4 December 2026)', () =>
   });
 });
 
-// "Move the allocations too?" (owner, 5 December 2026; SPEC 4.4), from the server's preview.
+// "Move past allocations too?" (owner, 5 December 2026; SPEC 4.4), from the server's preview.
 describe('the allocations question in the bar above the list', () => {
   const tick = async (name: RegExp) => fireEvent.click(await screen.findByRole('checkbox', { name }));
   const apply = async (category: string) => {
@@ -322,7 +323,7 @@ describe('the allocations question in the bar above the list', () => {
     fireEvent.change(await screen.findByRole('combobox', { name: 'New category for the selected transactions' }), { target: { value: category } });
     fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
   };
-  const moves = () => screen.findByRole('alertdialog', { name: 'Move past allocations too?' });
+  const moves = () => screen.findByRole('alertdialog', { name: MOVE_ALLOCATIONS_TEXT.question });
 
   it('names each past month’s moves in the server’s figures and sends them with Yes', async () => {
     open();
@@ -331,9 +332,9 @@ describe('the allocations question in the bar above the list', () => {
     await apply('household');
     const q = await moves();
     expect(q.textContent).toContain('November 2026: $184.20 from Groceries, $184.20 to Household.');
-    expect(document.activeElement?.textContent).toBe('Yes');
+    expect(document.activeElement?.textContent).toBe(MOVE_ALLOCATIONS_TEXT.yes);
     expect(writes).toHaveLength(0);
-    fireEvent.click(within(q).getByRole('button', { name: 'Yes' }));
+    fireEvent.click(within(q).getByRole('button', { name: MOVE_ALLOCATIONS_TEXT.yes }));
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(writes[0]?.args[0]).toMatchObject({ action: 'setCategory', categoryId: 'household', moveAllocations: true });
     await waitFor(() => expect(document.getElementById('toast')?.textContent).toMatch(/Allocations moved\.$/));
@@ -349,8 +350,8 @@ describe('the allocations question in the bar above the list', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
     const q = await moves();
     expect(screen.getByRole('button', { name: 'Undo' }).getAttribute('title')).toContain('Answer the question above the list first');
-    fireEvent.click(within(q).getByRole('button', { name: 'Yes' }), { detail: 2 });
-    expect(fireEvent.keyDown(within(q).getByRole('button', { name: 'Yes' }), { key: 'Enter', repeat: true })).toBe(false);
+    fireEvent.click(within(q).getByRole('button', { name: MOVE_ALLOCATIONS_TEXT.yes }), { detail: 2 });
+    expect(fireEvent.keyDown(within(q).getByRole('button', { name: MOVE_ALLOCATIONS_TEXT.yes }), { key: 'Enter', repeat: true })).toBe(false);
     fireEvent.keyDown(document.body, { key: 'Escape' });
     await idle();
     expect(screen.queryByRole('alertdialog')).toBeNull();
@@ -381,8 +382,8 @@ describe('what the toast says about past months\u2019 allocations', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(writes[0]?.args[0]).toMatchObject({ moveAllocations: false });
-    expect(screen.queryByRole('alertdialog', { name: 'Move past allocations too?' })).toBeNull();
-    await waitFor(() => expect(toast()).toBe('1 given the category. November 2026\'s allocations were left where they were: moving them would change other figures there, such as what a card payment holds.'));
+    expect(screen.queryByRole('alertdialog', { name: MOVE_ALLOCATIONS_TEXT.question })).toBeNull();
+    await waitFor(() => expect(toast()).toBe('1 changed. November 2026\'s allocations were left where they were: moving them would change other figures there, such as what a card payment holds.'));
   });
 
   it('says a tick that gave a past loan payment its payment category left its allocations where they were', async () => {

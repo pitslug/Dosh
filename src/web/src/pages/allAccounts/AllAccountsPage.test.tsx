@@ -4,6 +4,7 @@ import { MemoryRouter, useLocation } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Api, BudgetApi } from '../../api/api';
 import type { AllAccountsList, AllAccountsQuery } from '../../api/types';
+import { MOVE_ALLOCATIONS_TEXT } from '../../labels';
 
 // All accounts (owner, 2 December 2026; mockups/all-accounts.html): the whole app against the invented server, fresh for
 // each test. Every list read and every write is recorded; `answer` may change what the list read answers.
@@ -105,7 +106,7 @@ const idle = async () => { await act(async () => {}); await waitFor(() => expect
  * too?" (owner, 5 December 2026; SPEC 4.4) in the bar above the list, unless the move is card spending, whose month the invented
  * server leaves out. No sends the change alone.
  */
-const onlyTheCategory = async () => fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'Move past allocations too?' })).getByRole('button', { name: 'No' }));
+const onlyTheCategory = async () => fireEvent.click(within(await screen.findByRole('alertdialog', { name: MOVE_ALLOCATIONS_TEXT.question })).getByRole('button', { name: MOVE_ALLOCATIONS_TEXT.no }));
 
 describe('All accounts', () => {
   it('lists rows from several accounts, with an Account column after Date and no running total', async () => {
@@ -147,7 +148,7 @@ describe('All accounts', () => {
     fireEvent.click(within(filterBar()).getByRole('button', { name: 'Last month' }));
     await waitFor(() => expect(lastList()).toMatchObject({ accountId: 'card', from: '2026-11-01', to: '2026-11-30' }));
     expect(within(filterBar()).getByRole('button', { name: 'Last month' }).getAttribute('aria-pressed')).toBe('true');
-    fireEvent.click(within(filterBar()).getByRole('button', { name: 'Clear filters' }));
+    fireEvent.click(within(filterBar()).getByRole('button', { name: 'Clear' }));
     await waitFor(() => expect(lastList()).toEqual({ offset: 0, limit: 100 }));
   });
 
@@ -175,14 +176,14 @@ describe('All accounts', () => {
     open();
     await screen.findAllByRole('checkbox', { name: /^Select Bayside Aquatic Centre/ });
     answer = async (q, real) => ({ ...(await real(q)), totalCount: q.transfers === 'hide' ? 41 : 0, outCents: 500, inCents: 0 });
-    const tick = within(filterBar()).getByRole('checkbox', { name: 'Hide transfers between accounts' });
+    const tick = within(filterBar()).getByRole('checkbox', { name: 'Hide transfers' });
     expect((tick as HTMLInputElement).checked).toBe(false);
     fireEvent.click(tick);
     await waitFor(() => expect(lastList()).toEqual({ transfers: 'hide', offset: 0, limit: 100 }));
     await waitFor(() => expect(countLine()).toBe('41 transactions · $5.00 out · $0.00 in'));
     expect(location).toContain('transfers=hide');
-    fireEvent.click(within(filterBar()).getByRole('button', { name: 'Clear filters' }));
-    await waitFor(() => expect((within(filterBar()).getByRole('checkbox', { name: 'Hide transfers between accounts' }) as HTMLInputElement).checked).toBe(false));
+    fireEvent.click(within(filterBar()).getByRole('button', { name: 'Clear' }));
+    await waitFor(() => expect((within(filterBar()).getByRole('checkbox', { name: 'Hide transfers' }) as HTMLInputElement).checked).toBe(false));
   });
 
   it('Show only these asks for attention=true and unticks Hide transfers, since the banner counts ignore every filter', async () => {
@@ -193,7 +194,7 @@ describe('All accounts', () => {
     expect(show.closest('.acct-head .todo')?.nextElementSibling?.classList.contains('toolrow')).toBe(true);
     fireEvent.click(show);
     await waitFor(() => expect(lastList()).toEqual({ attention: true, offset: 0, limit: 100 }));
-    expect((within(filterBar()).getByRole('checkbox', { name: 'Hide transfers between accounts' }) as HTMLInputElement).checked).toBe(false);
+    expect((within(filterBar()).getByRole('checkbox', { name: 'Hide transfers' }) as HTMLInputElement).checked).toBe(false);
     expect(location).toBe(`/b/${FIXTURE_BUDGET_ID}/accounts/all?attention=true`);
   });
 
@@ -499,7 +500,7 @@ describe('All accounts', () => {
     fireEvent.change(screen.getByRole('textbox', { name: /^Note, Bayside Aquatic Centre/ }), { target: { value: 'Term 4, changed' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     const q = await screen.findByRole('alertdialog', { name: 'Unlock and save?' });
-    expect(q.textContent).toContain('Bayside Aquatic Centre is reconciled. Saving changes its memo, so it will be unlocked and go back to cleared, and the account will need reconciling again.');
+    expect(q.textContent).toContain('Bayside Aquatic Centre is reconciled. This changes its memo, so it goes back to cleared and the account will need reconciling again.');
     expect(writes('updateTransaction')).toHaveLength(0);
     fireEvent.click(within(q).getByRole('button', { name: 'Unlock and save' }));
     await waitFor(() => expect(writes('updateTransaction')).toHaveLength(1));
@@ -683,11 +684,11 @@ describe('All accounts, everything matching', () => {
     const total = await selectEverything();
     choose(within(bar()).getByRole('combobox', { name: 'Change the category of the selected transactions' }), 'Living: Groceries');
     const ask = await screen.findByRole('alertdialog');
-    expect(ask.textContent).toContain(`Change the category of up to ${total} transactions to Living: Groceries?`);
-    expect(ask.textContent).toContain('Transfers, splits and starting balances are left as they are.');
+    expect(ask.textContent).toContain(`Change up to ${total} transactions to Living: Groceries?`);
+    expect(ask.textContent).toContain('Skips transfers, splits and starting balances.');
     expect(writes('bulkTransactions')).toHaveLength(0);
-    // Keep asks nothing and sends nothing; the selection stays.
-    fireEvent.click(within(ask).getByRole('button', { name: 'Keep' }));
+    // Cancel asks nothing and sends nothing; the selection stays.
+    fireEvent.click(within(ask).getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('alertdialog')).toBeNull();
     expect(within(bar()).getByText(`All ${total} matching selected`)).toBeTruthy();
     expect(writes('bulkTransactions')).toHaveLength(0);
@@ -698,7 +699,7 @@ describe('All accounts, everything matching', () => {
     fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Yes, change' }));
     await waitFor(() => expect(writes('bulkTransactions')).toHaveLength(1));
     expect(writes('bulkTransactions')[0]?.args[0]).toEqual({ action: 'setCategory', categoryId: 'groceries', filter: { accountId: 'everyday' }, expectedCount: total, fingerprint });
-    await waitFor(() => expect(document.getElementById('toast')?.textContent).toMatch(/given the category/));
+    await waitFor(() => expect(document.getElementById('toast')?.textContent).toMatch(/^\d+ changed/));
     await waitFor(() => expect(screen.queryByRole('toolbar', { name: 'Actions for selected transactions' })).toBeNull());
     const after = await unrecorded.forBudget(FIXTURE_BUDGET_ID).listAllTransactions({ accountId: 'everyday', category: 'groceries' });
     expect(after.totalCount).toBeGreaterThan(3);
@@ -917,7 +918,7 @@ describe('All accounts, changing ticked rows to Unallocated', () => {
     const body = writes('bulkTransactions')[0]?.args[0] as { ids: string[]; action: string; isIncome?: boolean; categoryId?: string };
     expect({ action: body.action, isIncome: body.isIncome, categoryId: body.categoryId, count: body.ids.length })
       .toEqual({ action: 'setCategory', isIncome: true, categoryId: undefined, count: 2 });
-    await waitFor(() => expect(document.getElementById('toast')?.textContent).toBe('1 marked as income; left alone: 1 on an account that takes no income'));
+    await waitFor(() => expect(document.getElementById('toast')?.textContent).toBe('1 marked as income; skipped: 1 on an account that takes no income'));
     await waitFor(() => expect(rowOf(/^Select Coastline Fuel/).cells[5]?.textContent).toBe('Unallocated'));
     const undo = screen.getByRole('button', { name: 'Undo' });
     await waitFor(() => expect(undo.getAttribute('title')).toMatch(/^Undo marked 1 as income/));
@@ -928,8 +929,8 @@ describe('All accounts, changing ticked rows to Unallocated', () => {
     const { fingerprint } = await unrecorded.forBudget(FIXTURE_BUDGET_ID).listAllTransactions({ accountId: 'everyday' });
     choose(box(), 'Unallocated');
     const ask = await screen.findByRole('alertdialog');
-    expect(ask.textContent).toContain(`Change the category of up to ${total} transactions to Unallocated?`);
-    expect(ask.textContent).toContain('Only rows on a cash account take income; the rest are left as they are.');
+    expect(ask.textContent).toContain(`Change up to ${total} transactions to Unallocated?`);
+    expect(ask.textContent).toContain('Skips rows not on a cash account.');
     fireEvent.click(within(ask).getByRole('button', { name: 'Yes, change' }));
     await onlyTheCategory();
     await waitFor(() => expect(writes('bulkTransactions')).toHaveLength(1));
@@ -942,11 +943,11 @@ describe('All accounts, changing ticked rows to Unallocated', () => {
     const { fingerprint } = await unrecorded.forBudget(FIXTURE_BUDGET_ID).listAllTransactions({ accountId: 'everyday' });
     choose(box(), 'Living: Household');
     fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Yes, change' }));
-    const moves = await screen.findByRole('alertdialog', { name: 'Move past allocations too?' });
+    const moves = await screen.findByRole('alertdialog', { name: MOVE_ALLOCATIONS_TEXT.question });
     expect(writes('previewBulkMoves')[0]?.args[0]).toEqual({ action: 'setCategory', categoryId: 'household', filter: { accountId: 'everyday' }, expectedCount: total, fingerprint });
-    expect(moves.textContent).toMatch(/^Move past allocations too\?November 2026: /);
+    expect(moves.textContent?.startsWith(`${MOVE_ALLOCATIONS_TEXT.question}November 2026: `)).toBe(true);
     expect(writes('bulkTransactions')).toHaveLength(0);
-    fireEvent.click(within(moves).getByRole('button', { name: 'Yes' }));
+    fireEvent.click(within(moves).getByRole('button', { name: MOVE_ALLOCATIONS_TEXT.yes }));
     await waitFor(() => expect(writes('bulkTransactions')).toHaveLength(1));
     expect(writes('bulkTransactions')[0]?.args[0]).toEqual({ action: 'setCategory', categoryId: 'household', filter: { accountId: 'everyday' }, expectedCount: total, fingerprint, moveAllocations: true });
   });
