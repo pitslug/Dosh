@@ -1064,7 +1064,7 @@ tr.group .gnm:focus-visible { outline: 3px solid var(--mode); outline-offset: 2p
 .infotip:hover, .infotip[aria-expanded="true"] { color: var(--ink); }
 .infotip:focus-visible { border-radius: 50%; }
 .infotip svg { display: block; }
-.infotip-pop { position: fixed; z-index: 40; display: block; width: max-content; max-width: min(22em, calc(100vw - 16px)); padding: 9px 12px; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 18px rgba(20, 38, 45, .14); font: 400 13.5px/1.4 var(--body); letter-spacing: normal; text-align: left; text-transform: none; white-space: normal; cursor: auto; }
+.infotip-pop { position: fixed; z-index: 40; display: block; width: max-content; max-width: min(22em, calc(100vw - 16px)); max-height: calc(100vh - 16px); overflow: auto; padding: 9px 12px; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 18px rgba(20, 38, 45, .14); font: 400 13.5px/1.4 var(--body); letter-spacing: normal; text-align: left; text-transform: none; white-space: normal; cursor: auto; }
 .infotip-pop[hidden] { display: none; }
 .infotip-pop > * { display: block; margin: 0; }
 .infotip-pop > * + * { margin-top: 6px; }

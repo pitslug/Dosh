@@ -13,7 +13,8 @@ export function Dialog({ label, onClose, children, wide, className, returnFocusQ
 
   useEffect(() => {
     const returnTo = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    ref.current?.querySelector<HTMLElement>('input, select, textarea, button:not(:disabled)')?.focus();
+    // An "i" beside a heading (`InfoTip`) is never where a window starts.
+    ref.current?.querySelector<HTMLElement>('input, select, textarea, button:not(:disabled):not(.infotip)')?.focus();
     return () => { if (returnFocusQuietly) returnTo?.focus({ focusVisible: false } as FocusOptions); else returnTo?.focus(); };
     // Read once, with the opener: the window is keyed by what it shows.
     // eslint-disable-next-line react-hooks/exhaustive-deps
