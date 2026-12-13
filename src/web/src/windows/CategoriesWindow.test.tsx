@@ -774,7 +774,7 @@ describe('Name what is there (a line item under a category with history)', () =>
     expect(win().queryByText(ASK)).toBeNull();
     expect(await screen.findByText('Fuel card added to Groceries')).toBeTruthy();
     // The new category has the old name and its place; it takes line items, so its button is where the focus goes.
-    expect(document.activeElement).toBe(win().getByRole('button', { name: 'Add a line item to Groceries' }));
+    await waitFor(() => expect(document.activeElement).toBe(win().getByRole('button', { name: 'Add a line item to Groceries' })));
   });
 
   it('moving: on the server’s code, asks under the row, then sends the move again with the name', async () => {
@@ -788,7 +788,8 @@ describe('Name what is there (a line item under a category with history)', () =>
     await waitFor(() => expect(update).toHaveBeenLastCalledWith('fuel', { groupId: 'living', parentId: 'groceries', holdExistingAs: 'Weekly shop' }));
     await waitFor(() => expect(itemsOf('Groceries')).toEqual(['Weekly shop', 'Fuel']));
     expect(await screen.findByText('Fuel is now a line item under Living: Groceries')).toBeTruthy();
-    expect(document.activeElement).toBe(win().getByRole('button', { name: 'Move Fuel to another group or category' }));
+    // The toast can land before the focus moves on a slow machine (CI, 13 December 2026): wait for it.
+    await waitFor(() => expect(document.activeElement).toBe(win().getByRole('button', { name: 'Move Fuel to another group or category' })));
   });
 
   it('a refused name shows the server’s words in the same place and keeps the box and what was typed', async () => {

@@ -7,10 +7,11 @@
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="assets/dosh.css">
 <style>
+.note.once { font-size: calc(13px * var(--type-scale)); }
 /* ---------- Settings page: the mock-up strip only. The page itself is styled in dosh.css. ---------- */
 .mockbar { padding-top: 14px; padding-bottom: 12px; }
 .mockbar .controls { gap: 8px; }
-.mocklabel { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--short); background: var(--short-bg); padding: 3px 8px; border-radius: 4px; }
+.mocklabel { font-size: calc(12px * var(--type-scale)); font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--short); background: var(--short-bg); padding: 3px 8px; border-radius: 4px; }
 /* ---------- end of mock-up strip styles ---------- */
 </style>
 </head>
@@ -476,7 +477,7 @@ function landingHtml() {
     body = `<h1>You are invited</h1><p>Check your name, choose a username, then choose how to sign in.</p>
       ${L.error ? `<div class="error" role="alert">${esc(L.error)}</div>` : ''}
       ${who}${sso}${sso && pw ? '<div class="or">or set a password</div>' : ''}${pw}
-      <p class="note" style="font-size:13px">This link works once.</p>`;
+      <p class="note once">This link works once.</p>`;
   }
   const states = [['open', 'Link works'], ['expired', 'Link expired or used']];
   return `<div><div class="card"><div class="wordmark">${wordmarkHtml(APP_NAME)}</div>${body}</div>

@@ -180,7 +180,7 @@ function JoinCard() {
           </>
         )}
         {!pw && !sso && <p role="alert">Sign-in is not set up on this server. Ask whoever runs it to turn on password or single sign-on.</p>}
-        <p className="note" style={{ fontSize: 13 }}>This link works once.</p>
+        <p className="note once">This link works once.</p>
       </>
     );
   }

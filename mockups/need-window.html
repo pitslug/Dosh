@@ -11,15 +11,15 @@
 /* ---------- The need window: this page's own rules ----------
    The window's rules are in dosh.css ("The need window"), ported to the app. The first block repeats rules the app has
    in src/web/src/styles/app.css (.modes, .preview, .dialog h3); the rest is this page's frame. */
-.dialog h3 { font: 700 16px var(--display); margin: 0; }
+.dialog h3 { font: 700 calc(16px * var(--type-scale)) var(--display); margin: 0; }
 .modes { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px 10px; margin: 0; display: grid; gap: 8px; }
-.modes legend { color: var(--muted); font-size: 13px; padding: 0 4px; }
+.modes legend { color: var(--muted); font-size: calc(13px * var(--type-scale)); padding: 0 4px; }
 .modes small { display: block; }
-.preview { display: grid; gap: 2px; padding: 8px 10px; border: 1px dashed var(--line); border-radius: 8px; font-size: 14px; }
+.preview { display: grid; gap: 2px; padding: 8px 10px; border: 1px dashed var(--line); border-radius: 8px; font-size: calc(14px * var(--type-scale)); }
 
 /* The page behind: the budget page, drawn but not usable. */
 .behind { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; }
-.statebar { position: fixed; top: 0; left: 0; right: 0; z-index: 60; display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; padding: 8px 20px; background: #fff8e6; border-bottom: 1px solid var(--line); font-size: 13.5px; }
+.statebar { position: fixed; top: 0; left: 0; right: 0; z-index: 60; display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; padding: 8px 20px; background: #fff8e6; border-bottom: 1px solid var(--line); font-size: calc(13.5px * var(--type-scale)); }
 .statebar b { font-weight: 600; }
 .statebar a { color: var(--ink); padding: 3px 8px; border-radius: 6px; }
 .statebar a[aria-current] { background: var(--ink); color: #fff; text-decoration: none; }
