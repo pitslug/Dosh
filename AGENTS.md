@@ -433,3 +433,4 @@ Copied from `docs/BRIEF.md` section 12. If the two differ, the brief wins and th
 - Web: a form that links a value to an account (the simulator's Property Value from) sets the link only once the read that fills it has answered; a read that fails leaves the choice as it was, and of several choices on their way the last wins.
 - Web: a tracking account's history (`GET /accounts/{id}/valuations`, `docs/SPEC.md` 4.29) is read only through `valuationsQuery` (`queries.ts`), by its page and by the simulator's Value from.
 - Web fixtures: growth a year is `src/web/src/api/fixtures/growth.ts`, a BigInt port of `Budgeting.Engine.Growth` pinned to `GrowthTests` values in `growth.test.ts`; a change to the engine rule changes both in the same commit.
+- Web: a control that takes the focus after a confirm or a cancel (the tracking page's + Add valuation) ignores a held key's repeat, or a held Enter acts twice: the confirm, then the control.

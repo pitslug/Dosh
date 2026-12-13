@@ -76,8 +76,21 @@ export function TrackingAccount({ account }: { account: Account }) {
   const ids = h ? new Set(h.valuations.map((v) => v.id)) : null;
   const editGone = !!ids && !!edit?.id && !ids.has(edit.id);
   const askGone = !!ids && !!asking && !ids.has(asking.id);
-  useEffect(() => { if (editGone) setEdit(null); }, [editGone]);
-  useEffect(() => { if (askGone) setAsking(null); }, [askGone]);
+  // The row or question is no longer drawn by then, so focus that was in it has gone to nothing: it is moved deliberately to
+  // + Add valuation. Focus anywhere else is left where it is.
+  const focusLost = () => !document.activeElement || document.activeElement === document.body;
+  useEffect(() => {
+    if (!editGone) return;
+    const had = focusLost();
+    setEdit(null);
+    if (had) focus('add');
+  }, [editGone]);
+  useEffect(() => {
+    if (!askGone) return;
+    const had = focusLost();
+    setAsking(null);
+    if (had) focus('add');
+  }, [askGone]);
   const refuse = (err: string, errAt: Box) => {
     setEdit((e) => (e ? { ...e, err, errAt } : e));
     focus(errAt);
@@ -193,7 +206,9 @@ export function TrackingAccount({ account }: { account: Account }) {
         </section>
         <section className="pane card" aria-label="Valuations">
           <div className="bar">
-            <button type="button" ref={refs.add} className="btn blue sm" disabled={edit !== null} onClick={() => openRow(null)}>+ Add valuation</button>
+            <button type="button" ref={refs.add} className="btn blue sm" disabled={edit !== null} onClick={() => openRow(null)}
+              // It takes the focus after a save, a cancel or a delete: a held Enter or Space must not open a row again.
+              onKeyDown={(e) => { if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault(); }}>+ Add valuation</button>
             {asking && (
               <span className="ask" role="alertdialog" aria-labelledby="val-ask" onKeyDown={onAskKey}>
                 <span id="val-ask">Delete the valuation of {shortDateYear(asking.date)}?</span>

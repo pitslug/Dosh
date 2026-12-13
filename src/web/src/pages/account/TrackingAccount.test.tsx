@@ -317,7 +317,7 @@ function override(patch: (b: BudgetApi) => Partial<BudgetApi>) {
 describe('review: keys, codes and answers that land late', () => {
   it('Enter and Space on Cancel in the delete bar are left to the button: nothing is deleted', async () => {
     const calls = serve();
-    open();
+    const qc = open();
     await loaded();
     fireEvent.click(within(table()).getByRole('button', { name: 'Delete the valuation of 30 Sep 2026' }));
     const cancel = within(within(history()).getByRole('alertdialog')).getByRole('button', { name: 'Cancel' });
@@ -325,20 +325,20 @@ describe('review: keys, codes and answers that land late', () => {
     expect(fireEvent.keyDown(cancel, { key: ' ' })).toBe(true);
     // A held Enter on a button is still ignored.
     expect(fireEvent.keyDown(cancel, { key: 'Enter', repeat: true })).toBe(false);
-    await new Promise((r) => setTimeout(r, 50));
+    await waitFor(() => expect(qc.isFetching()).toBe(0));
     expect(calls.del).toEqual([]);
   });
 
   it('Enter and Space on Cancel in the edit row are left to the button: nothing is saved', async () => {
     const calls = serve();
-    open();
+    const qc = open();
     await loaded();
     fireEvent.click(within(table()).getByRole('button', { name: 'Edit the valuation of 30 Sep 2026' }));
     fireEvent.change(valueBox(), { target: { value: '1' } });
     const cancel = within(table()).getByRole('button', { name: 'Cancel' });
     expect(fireEvent.keyDown(cancel, { key: 'Enter' })).toBe(true);
     expect(fireEvent.keyDown(cancel, { key: ' ' })).toBe(true);
-    await new Promise((r) => setTimeout(r, 50));
+    await waitFor(() => expect(qc.isFetching()).toBe(0));
     expect(calls.edit).toEqual([]);
     expect(calls.add).toEqual([]);
   });
@@ -411,10 +411,13 @@ describe('review: keys, codes and answers that land late', () => {
     await loaded();
     fireEvent.click(within(table()).getByRole('button', { name: 'Edit the valuation of 31 Mar 2026' }));
     expect((addButton() as HTMLButtonElement).disabled).toBe(true);
+    await waitFor(() => expect(document.activeElement).toBe(valueBox()));
     await server.api.forBudget(B).deleteValuation('v-home-6');
     await act(async () => { await qc.invalidateQueries(); });
     await waitFor(() => expect(within(table()).queryByLabelText('Value')).toBeNull());
     expect((addButton() as HTMLButtonElement).disabled).toBe(false);
+    // The focus was in the row that went: it moves to + Add valuation, never to nothing.
+    await waitFor(() => expect(document.activeElement).toBe(addButton()));
   });
 
   it('a failed refresh shows its words while the history stays on screen', async () => {
@@ -425,5 +428,48 @@ describe('review: keys, codes and answers that land late', () => {
     await act(async () => { await qc.invalidateQueries(); });
     expect((await screen.findByText('Could not read the valuations.')).getAttribute('role')).toBe('alert');
     expect(bodyRows()).toHaveLength(7);
+  });
+});
+
+describe('review: the opening token and held keys', () => {
+  it('a first add answered after a second add row opened neither closes nor marks the second', async () => {
+    serve();
+    const settles: ((ok: boolean) => void)[] = [];
+    override((b) => ({
+      addValuation: (id, body) => new Promise((resolve, reject) => {
+        settles.push((ok) => (ok ? b.addValuation(id, body).then(resolve, reject) : reject(new ApiError(400, 'A value cannot be below $0.00.', null, 'valuation_below_zero'))));
+      }),
+    }));
+    open();
+    await loaded();
+    fireEvent.click(addButton());
+    fireEvent.change(valueBox(), { target: { value: '1' } });
+    fireEvent.keyDown(valueBox(), { key: 'Enter' });
+    fireEvent.keyDown(valueBox(), { key: 'Escape' });
+    fireEvent.click(addButton());
+    fireEvent.change(valueBox(), { target: { value: '22' } });
+    await act(async () => { settles[0]?.(false); await Promise.resolve(); });
+    expect(within(history()).queryByRole('alert')).toBeNull();
+    expect(valueBox().getAttribute('aria-invalid')).toBeNull();
+    // A first save that lands: the second add row, both with no id, stays open as typed.
+    fireEvent.keyDown(valueBox(), { key: 'Escape' });
+    fireEvent.click(addButton());
+    fireEvent.change(valueBox(), { target: { value: '3' } });
+    fireEvent.keyDown(valueBox(), { key: 'Enter' });
+    fireEvent.keyDown(valueBox(), { key: 'Escape' });
+    fireEvent.click(addButton());
+    fireEvent.change(valueBox(), { target: { value: '44' } });
+    await act(async () => { settles[1]?.(true); await new Promise((r) => setTimeout(r, 0)); });
+    await waitFor(() => expect(toast()).toBe('Valuation of 10 Dec 2026 saved.'));
+    expect(valueBox().value).toBe('44');
+  });
+
+  it('+ Add valuation ignores a held key, so a held Enter cannot open an add row again', async () => {
+    serve();
+    open();
+    await loaded();
+    expect(fireEvent.keyDown(addButton(), { key: 'Enter', repeat: true })).toBe(false);
+    expect(fireEvent.keyDown(addButton(), { key: ' ', repeat: true })).toBe(false);
+    expect(fireEvent.keyDown(addButton(), { key: 'Enter' })).toBe(true);
   });
 });

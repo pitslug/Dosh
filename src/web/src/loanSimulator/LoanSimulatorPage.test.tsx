@@ -909,6 +909,25 @@ describe('the property’s Value from', () => {
     expect(box('Value today').readOnly).toBe(true);
   });
 
+  it('of two choices on their way, the last one wins', async () => {
+    const api = fixtures();
+    const flat = await api.forBudget(B).createAccount({ name: 'Flat', group: 'tracking', trackingKind: 'property', asAt: '2026-06-01', openingCents: 45_000_000 });
+    const hold = holdCalls(api, ['getValuations']);
+    await ownAdvanced();
+    await screen.findByRole('option', { name: 'Flat' });
+    fireEvent.change(from(), { target: { value: 'home' } });
+    await waitFor(() => expect(hold.held).toHaveLength(1));
+    // The second choice answers at once; the first is released after it.
+    hold.on = false;
+    fireEvent.change(from(), { target: { value: flat.id } });
+    await waitFor(() => expect(from().value).toBe(flat.id));
+    expect(box('Value today').value).toBe('450,000.00');
+    await hold.held[0]?.release();
+    expect(from().value).toBe(flat.id);
+    expect(box('Value today').value).toBe('450,000.00');
+    expect(toast()).toBe('Value filled in from Flat.');
+  });
+
   it('a growth outside what the simulator takes is not copied; the value is', async () => {
     server.api = withHistory({ valueCents: 50_000_000, latestDate: '2026-11-01', yearAgo: null, yearChangeCents: null, growthBp: 2_500, growthSince: '2025-11-01',
       valuations: [{ id: 'x', date: '2026-11-01', amountCents: 50_000_000, changeCents: 1, growthBp: 2_500 }, { id: 'y', date: '2025-11-01', amountCents: 40_000_000, changeCents: null, growthBp: null }] });
