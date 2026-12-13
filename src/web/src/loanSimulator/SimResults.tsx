@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import type { SimPoint, SimulationInputs, SimulationResult } from '../api/types';
 import { formatMoney } from '../money';
+import { InfoTip } from '../ui/InfoTip';
 import type { SimForm } from './form';
 import { pointAt } from './pointAt';
 import { SimChart } from './SimChart';
@@ -38,8 +39,8 @@ function Tiles({ body, result: { tiles: t } }: Shown) {
     <div className="simtiles">
       <Tile label="Paid off" figure={paid ? monthText(paid) : 'Not paid off'} warn={!paid}
         note={paid ? `${t.paidOffIn ? durationText(t.paidOffIn) : ''} from the start · minimum only: ${t.minimumPaidOff ? monthText(t.minimumPaidOff) : 'not paid off'}`
-          : 'Not paid off within the term plus 10 years.'} />
-      <Tile label="Time saved" figure={durationText(t.timeSaved)} note="Against minimum repayments only" />
+          : 'Within the term plus 10 years'} />
+      <Tile label="Time saved" figure={durationText(t.timeSaved)} note="Minimum only" />
       <Tile label="Interest saved" figure={wholeMoney(t.interestSavedCents)}
         note={`Total interest ${wholeMoney(t.totalInterestCents)} against ${wholeMoney(t.minimumTotalInterestCents)}`} />
       <Tile label="Repayment" figure={formatMoney(t.repaymentNowCents)}
@@ -49,13 +50,13 @@ function Tiles({ body, result: { tiles: t } }: Shown) {
 }
 
 function BalanceChart({ result: { series, tiles } }: Shown) {
-  const label = `Loan balance over time. Minimum repayments only: ${tiles.minimumPaidOff ? 'paid off ' + monthText(tiles.minimumPaidOff) : 'not paid off'}. `
+  const label = `Loan balance over time. Minimum only: ${tiles.minimumPaidOff ? 'paid off ' + monthText(tiles.minimumPaidOff) : 'not paid off'}. `
     + `Your strategy: ${tiles.paidOff ? 'paid off ' + monthText(tiles.paidOff) : 'not paid off'}${tiles.effectivelyPaidOff ? ', effectively paid off ' + monthText(tiles.effectivelyPaidOff) : ''}.`;
   const bal = (p: SimPoint) => p.balanceCents;
   return (
     <section className="pane card out">
       <div className="cardhead"><h2>Loan balance over time</h2>
-        <Legend items={[[C.min, 'Minimum repayments only'], [C.you, 'Your strategy'], [C.you, 'Your strategy, less the offset', true]]} /></div>
+        <Legend items={[[C.min, 'Minimum only'], [C.you, 'Your strategy'], [C.you, 'Net owing (less the offset)', true]]} /></div>
       <SimChart label={label} height={300}
         lines={[
           { points: series.strategy, value: bal, color: C.you, area: true },
@@ -70,7 +71,7 @@ function BalanceChart({ result: { series, tiles } }: Shown) {
           if (!s0) return null;
           const b = pointAt(series.minimum, s0.date), s = pointAt(series.strategy, s0.date);
           return { date: s0.date, rows: [['Minimum only', wholeMoney(b?.balanceCents ?? 0)], ['Your strategy', wholeMoney(s?.balanceCents ?? 0)], ['Offset', wholeMoney(s?.offsetCents ?? 0)],
-            ['Less the offset', wholeMoney(s?.netOwingCents ?? 0)], ['Interest so far', wholeMoney(s?.interestToDateCents ?? 0)]] };
+            ['Net owing', wholeMoney(s?.netOwingCents ?? 0)], ['Interest so far', wholeMoney(s?.interestToDateCents ?? 0)]] };
         }} />
     </section>
   );
@@ -83,7 +84,7 @@ function PropertyCard({ shown, current, form, set, onAddRedraw }: {
   const p = result.property, h = result.headroom;
   if (!p) {
     return <section className="pane card"><div className="cardhead"><h2>Property and equity</h2></div>
-      <p className="note">Enter the property’s value under Property to see equity, LVR and how much you could borrow back.</p></section>;
+      <p className="note">Enter a value under Property to see equity and LVR.</p></section>;
   }
   const amount = body.headroom?.cents ?? 0, lvr = body.headroom?.maxLvrBp ?? 8000;
   const fits = h && amount > 0 && h.fitsOn ? h.fitsOn : null;
@@ -101,10 +102,12 @@ function PropertyCard({ shown, current, form, set, onAddRedraw }: {
         ['LVR today → in 5 years → at payoff', `${pctOne(p.today.lvrBp)} → ${pctOne(p.in5Years.lvrBp)} → ${pctOne(p.atPayoff.lvrBp)}`],
         ['Equity today → at payoff', `${wholeMoney(p.today.equityCents)} → ${wholeMoney(p.atPayoff.equityCents)}`],
         ['Usable equity at 80% LVR, today → in 5 years', `${wholeMoney(p.usableTodayCents)} → ${wholeMoney(p.usableIn5YearsCents)}`],
-        ['Growth assumed', `${growthText(body.property?.growthBp ?? 0)} a year`],
-        ['Value at payoff against total interest', `${wholeMoney(p.atPayoff.valueCents)} against ${wholeMoney(result.tiles.totalInterestCents)}`],
       ]} />
-      <h3 style={{ fontSize: 15, marginTop: 16 }}>How much could you borrow back?</h3>
+      <h3 style={{ fontSize: 15, marginTop: 16 }}>How much could you borrow back? <InfoTip label="About headroom">
+        <span>Headroom is max LVR × value, less the home loan and investment split.</span>
+        {body.recycling?.on && <span>With recycling on, the amount is held back from recycling until it is taken out.</span>}
+        <span>Lenders also check what you can repay, so headroom alone is not enough.</span>
+      </InfoTip></h3>
       <div className="finder">{finderBox('wdAmt', 'Amount to take out')}{finderBox('wdLvr', 'Max LVR, %')}{finderBox('wdDate', '…or by this date', 'date')}</div>
       {h && <>
         <p className="finder-out">{amount <= 0 ? 'Enter an amount to find when it fits.'
@@ -116,8 +119,8 @@ function PropertyCard({ shown, current, form, set, onAddRedraw }: {
         <div className="finder-row">
           {/* Only from the answer to what is on screen; a redraw dated on the start is left out of the sums, so not then. */}
           <button type="button" className="btn sm" disabled={!fits || atStart || !current}
-            onClick={() => fits && !atStart && current && onAddRedraw(fits, amount)}>Add as a redraw on that date</button>
-          <span className="note">{atStart ? 'Available now. Add it as a redraw on the date you want.' : 'It goes into Redraws, so the loan, LVR and recycling all count it.'}</span>
+            onClick={() => fits && !atStart && current && onAddRedraw(fits, amount)}>Add as a redraw</button>
+          {atStart && <span className="note">Available now. Add it under Redraws with the date you want.</span>}
         </div>
         <Legend items={[[C.you, 'Headroom under the max LVR'], [C.target, 'Amount to take out', true]]} />
         <SimChart label={`Borrowing headroom under ${growthText(lvr)} LVR over time${fits ? `; ${wholeMoney(amount)} fits from ${monthText(fits)}` : ''}.`} height={220}
@@ -134,7 +137,6 @@ function PropertyCard({ shown, current, form, set, onAddRedraw }: {
               ['Home loan', wholeMoney(s?.balanceCents ?? 0)], ['Investment split', wholeMoney(s?.splitCents ?? 0)], ['LVR', lvrText(s?.lvrBp ?? null)]] };
           }} />
       </>}
-      <p className="note" style={{ marginTop: 8 }}>Headroom is the max LVR times the value, less the home loan and the investment split. With recycling on, the amount is held back from recycling until it is taken out. Lenders also look at what you can repay, so headroom is needed but not enough on its own.</p>
     </section>
   );
 }
@@ -151,7 +153,7 @@ function RecyclingCard({ body, result }: Shown) {
       : 'Investment income matched the split’s interest. ';
   return (
     <section className="pane card">
-      <div className="cardhead"><h2>Debt recycling, when the home loan is paid off</h2>
+      <div className="cardhead"><h2>Debt recycling at payoff</h2>
         <Legend items={[[C.you, 'Home loan'], [C.split, 'Investment split'], [C.port, 'Portfolio']]} /></div>
       <div className="simtiles">
         <Tile label="Home loan paid off" figure={t.paidOff ? monthText(t.paidOff) : 'Not paid off'} warn={change.later && !isZero(change)}
@@ -178,7 +180,7 @@ function RecyclingCard({ body, result }: Shown) {
       <p className="sell">{s ? <><b>Debt-free by selling: {monthText(s.date)}</b>, {durationText(s.in)} from the start
         {s.change.earlier && !isZero(s.change) ? `, ${durationText(s.change)} sooner than the offset reaches the balance without recycling (${monthText(s.comparedWith)})` : ''}.
         {' '}The portfolio of {wholeMoney(s.portfolioCents)}, less {wholeMoney(s.cgtCents)} capital gains tax (50% discount at {growthText(tax)}), repays the {wholeMoney(s.splitCents)} split
-        and clears the {wholeMoney(s.netHomeLoanCents)} left on the home loan after the offset. Selling ends the strategy: the split is repaid from the sale.</>
+        and clears the {wholeMoney(s.netHomeLoanCents)} left on the home loan after the offset.</>
         : 'Selling the portfolio would not clear all the debt before the home loan is paid off anyway.'}</p>
       <p className="note" style={{ marginTop: 8 }}>{gap}{r.taxPaidCents > 0 ? `Tax to pay on the investment income: ${wholeMoney(r.taxPaidCents)}.` : ''}</p>
     </section>
@@ -224,12 +226,16 @@ function Years({ body, result: { years } }: Shown) {
 
 function Notes({ advanced }: { advanced: boolean }) {
   return (
-    <section className="pane card notes"><h2>How this is worked out</h2>
-      <p>Interest is worked out each day on the balance less the offset, at the rate on that day, and charged with each repayment. Your bank rounds a little differently, so its figures may differ by a few dollars.</p>
-      <p>Each repayment is the larger of the minimum and what you pay, and never more than is owing. The minimum is the standard repayment that clears the balance over the term at the rate; a rate change or a redraw works it out again over the time left, as a bank does, and does not change what you pay. Minimum only pays the minimum with no offset, lump sums{advanced ? ', redraws or bonus' : ''}; rate changes count for both lines.</p>
-      {advanced && <p>Growth applies on each anniversary of the start date. The bonus is paid each year on its date; into the offset it lowers the interest and stays yours to use. Property and the portfolio grow a little each period.</p>}
-      {advanced && <p>Debt recycling: on each anniversary the year’s tax on the split is settled first (a refund goes onto the home loan, tax to pay comes from elsewhere), then the share of what was paid off above the minimum is borrowed back as an interest-only split and invested, kept under the max LVR with room left for redraws still to come. Where the split’s interest is more than the income, the gap comes out of your repayments above the minimum. Franking credits, fees and capital gains tax before a sale are left out; check the structure with an accountant first.</p>}
-      <p>Effectively paid off is the first repayment date the offset reaches the balance: from then on no interest is charged. Fees, fixed-rate periods and interest-only periods are left out.</p>
+    <section className="pane card notes">
+      <h2>How this is worked out <InfoTip label="About how this is worked out">
+        <span>Interest is worked out daily on the balance less the offset, at that day’s rate, and charged with each repayment. Your bank rounds differently, so its figures may differ by a few dollars.</span>
+        <span>Each repayment is the larger of the minimum and what you pay, never more than is owing. The minimum clears the balance over the term at the rate; a rate change or a redraw works it out again over the time left, as a bank does, without changing what you pay.</span>
+        <span>Minimum only pays the minimum with no offset, lump sums{advanced ? ', redraws or bonus' : ''}; rate changes count for both lines.</span>
+        {advanced && <span>Growth applies on each anniversary of the start date. The bonus is paid each year on its date; into the offset it lowers the interest and stays yours to use. Property and the portfolio grow a little each period.</span>}
+        {advanced && <span>Debt recycling: on each anniversary the year’s tax on the split is settled first (a refund goes onto the home loan; tax to pay comes from elsewhere). Then that share of what was paid above the minimum is borrowed back as an interest-only split and invested, under the max LVR with room left for redraws still to come. Where the split’s interest is more than the income, the gap comes out of your repayments above the minimum.</span>}
+        {advanced && <span>Franking credits, fees and capital gains tax before a sale are left out; check the structure with an accountant first.</span>}
+        <span>Effectively paid off is the first repayment date the offset reaches the balance; from then on no interest is charged. Fees, fixed-rate and interest-only periods are left out.</span>
+      </InfoTip></h2>
       <p>{NOT_ADVICE}</p>
     </section>
   );

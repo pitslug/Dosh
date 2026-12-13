@@ -47,11 +47,11 @@ export function growthText(bp: number): string {
 }
 
 const IGNORED_KIND: Record<SimIgnored['kind'], string> = { lumpSum: 'a lump sum', redraw: 'a redraw', rateChange: 'a rate change' };
-/** "Left out, dated before the start: a lump sum on 15 Jul 2026." */
+/** "Left out, dated on or before the start: a lump sum on 15 Jul 2026." The engine leaves out an entry dated on the start too. */
 export function ignoredText(list: readonly SimIgnored[]): string {
   const items = list.map((x) => `${IGNORED_KIND[x.kind] ?? 'an entry'} on ${dateText(x.date)}`);
   const joined = items.length > 1 ? `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}` : items[0] ?? '';
-  return `Left out, dated before the start: ${joined}.`;
+  return `Left out, dated on or before the start: ${joined}.`;
 }
 
 const axisDollars = new Intl.NumberFormat('en-AU', { maximumFractionDigits: 0 });

@@ -162,7 +162,9 @@ let scenarios = [
    The Home loan's bank has announced a cut from 1 Feb 2027, so its rate history holds one rate after today. */
 const LOAN_START = { mortgage: { balance: '412,300.00', rate: '5.50', freq: 'monthly', start: TODAY_ISO, first: '2026-12-21', by: 'minimum', minimum: '3,200.00',
   offset: '21,500.00', offsetMonthly: '850.00', rates: [{ date: '2027-02-01', rate: '5.35', fromLoan: true }] } };
-const MIN_NOTE = 'Your repayment in Loan details, taken as the minimum. If you pay more than the bank asks, put the bank’s minimum here.';
+const MIN_NOTE = 'From Loan details. If you pay extra, enter the bank’s minimum.';
+/* An i that opens a short explanation (assets/infotip.js): ids are unique on the page. */
+const tip = (id, label, parts) => `<button type="button" class="infotip" aria-label="${label}" title="${label}" aria-expanded="false" aria-controls="tip-${id}"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="6.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 7.2v4.3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="8" cy="4.9" r="1" fill="currentColor"/></svg></button><span class="infotip-pop" id="tip-${id}" hidden>${parts.filter(Boolean).map(x => `<span>${x}</span>`).join('')}</span>`;
 const loans = () => ACCOUNTS.filter(a => a.group === 'loan' && !a.closed);
 const acctName = id => (ACCOUNTS.find(a => a.id === id) || {}).name || '';
 const copy = o => JSON.parse(JSON.stringify(o));
@@ -350,20 +352,19 @@ function pickerHtml() {
   const sv = scenarios.slice().sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || a.id.localeCompare(b.id));
   return `<div class="simmenu" id="sc-menu">
     <h3 id="sc-saved">Saved scenarios</h3><div role="group" aria-labelledby="sc-saved">${sv.length ? sv.map(s => `<button type="button" data-pick="${s.id}"${cur.id === s.id ? ' aria-current="true"' : ''}>${esc(s.name)}<small>${s.accountId ? 'From ' + esc(acctName(s.accountId)) : 'Your own figures'} · saved ${s.updated}</small></button>`).join('') : '<p class="empty" style="padding:4px 8px">None saved yet.</p>'}</div>
-    <h3 id="sc-loan">New from a loan</h3><div role="group" aria-labelledby="sc-loan">${loans().map(a => `<button type="button" data-pick="loan:${a.id}">${esc(a.name)}<small>Owing ${fmt(-a.balance)}</small></button>`).join('')}</div>
-    <h3 id="sc-new">New</h3><div role="group" aria-labelledby="sc-new"><button type="button" data-pick="${PICK_NEW_OWN}">New from your own figures</button></div>
+    <h3 id="sc-new">New</h3><div role="group" aria-labelledby="sc-new">${loans().map(a => `<button type="button" data-pick="loan:${a.id}">From ${esc(a.name)}<small>Owing ${fmt(-a.balance)}</small></button>`).join('')}<button type="button" data-pick="${PICK_NEW_OWN}">From your own figures</button></div>
   </div>`;
 }
 function headHtml() {
   const isNew = cur.id === null, from = cur.accountId ? acctName(cur.accountId) : '';
   return `<header class="simhead" id="simhead">
-    <div class="titlerow"><div><h1>Loan simulator</h1><small>A projection. It reads your loans and changes nothing in them.</small></div></div>
+    <div class="titlerow"><div><h1>Loan simulator</h1><small>A projection. Your loans are not changed.</small></div></div>
     <div class="scenrow">
       <div class="anchor"><button type="button" class="btn ghost picker" id="picker" aria-haspopup="true" aria-expanded="${pickerOpen}" aria-controls="sc-menu"><span>Scenario</span><b>${esc(cur.name)}</b><i aria-hidden="true">▾</i></button>${pickerHtml()}</div>
       ${dirty() ? '<span class="dirty">Not saved</span>' : ''}
-      <span class="from">${from ? 'Started from ' + esc(from) : 'Your own figures'}</span>
+      ${from ? `<span class="from">Started from ${esc(from)}</span>` : ''}
       <span class="acts">
-        ${from ? `<button type="button" class="btn ghost" data-go="refresh">Refresh from ${esc(from)}</button>` : ''}
+        ${from ? `<button type="button" class="btn ghost" data-go="refresh">Refresh</button>` : ''}
         <button type="button" class="btn" data-go="save"${!isNew && !dirty() ? ' disabled' : ''}>Save</button>
         <button type="button" class="btn ghost" data-go="saveas">Save as</button>
         <button type="button" class="btn ghost" data-go="rename">Rename</button>
@@ -375,7 +376,7 @@ function headHtml() {
 /* Rename, Save as and Delete ask in the bar above the inputs; Enter answers yes, Escape no. */
 function barHtml() {
   if (!ask) return '';
-  if (ask.kind === 'delete') return `<div class="selbar" role="alertdialog" aria-labelledby="ask-q"><b id="ask-q">Delete the scenario ${esc(cur.name)}?</b><span>The loan itself is not changed.</span>
+  if (ask.kind === 'delete') return `<div class="selbar" role="alertdialog" aria-labelledby="ask-q"><b id="ask-q">Delete the scenario ${esc(cur.name)}?</b>
     <button type="button" class="btn" id="ask-yes" data-ask="yes">Yes, delete</button><button type="button" class="btn ghost" data-ask="no">Keep</button></div>`;
   const words = { rename: ['Rename the scenario', 'Rename'], saveas: ['Save as a new scenario', 'Save'] }[ask.kind];
   return `<div class="selbar" role="group" aria-labelledby="ask-q"><b id="ask-q">${words[0]}</b><label for="ask-name">Name</label><input id="ask-name" maxlength="80" value="${esc(ask.name)}">
@@ -407,21 +408,21 @@ function inputsHtml() {
   return `<section class="pane inputs" aria-label="Inputs">
     <div class="modeswitch"><div class="seg" role="group" aria-label="Which settings are counted">
       <button type="button" data-mode="simple" aria-pressed="${!adv}">Simple</button><button type="button" data-mode="advanced" aria-pressed="${adv}">Advanced</button></div>
-      ${adv ? '' : '<p class="note">Advanced settings are kept but not counted while Simple is on.</p>'}</div>
+</div>
     <div class="sec"><h2>Loan</h2>
       ${moneyBox('balance', 'Balance owing', I.balance, 'placeholder="0.00"')}
       <div class="two">${box('rate', 'Interest rate, % a year', I.rate, 'inputmode="decimal" autocomplete="off" placeholder="0.00"')}${freqSel}</div>
       <div class="two">${dateBox('start', 'Start date', I.start)}${dateBox('first', 'First repayment', I.first)}</div>
-      <p class="note">Start date: the day the balance is as at. An empty first repayment is one ${per} after it.</p>
+      <p class="note">Empty first repayment: one ${per} after the start.</p>
       <fieldset class="setby"><legend>Set the loan by</legend>
         <label class="check"><input type="radio" name="by" value="term" data-k="by" data-redraw="1"${byTerm ? ' checked' : ''}>Remaining term</label>
         <label class="check"><input type="radio" name="by" value="minimum" data-k="by" data-redraw="1"${byTerm ? '' : ' checked'}>Minimum repayment</label></fieldset>
       ${termBoxes}
     </div>
-    <div class="sec"><h2>Offset account</h2>
+    <div class="sec"><h2>Offset account ${tip('offset', 'About the offset', ['Interest is charged on the balance less the offset.'])}</h2>
       <div class="two">${moneyBox('offset', 'Balance today', I.offset)}${moneyBox('offsetMonthly', 'Added each month', I.offsetMonthly)}</div>
       ${adv ? box('offGrowth', 'Offset money growth, % a year', I.offGrowth, 'inputmode="decimal" autocomplete="off"') : ''}
-      <p class="note">Interest is charged on the balance less the offset. A negative amount each month takes money out.</p>
+      <p class="note">A negative monthly amount takes money out.</p>
     </div>
     <div class="sec"><h2>Your repayment</h2>
       ${moneyBox('repayment', `What you pay, per ${per}`, I.repayment, 'placeholder="The minimum"')}
@@ -431,20 +432,17 @@ function inputsHtml() {
     ${adv ? `<div class="sec"><h2>Yearly bonus</h2>
       <div class="two">${moneyBox('bonus', 'Amount', I.bonus, 'placeholder="None"')}${dateBox('bonusDate', 'First paid', I.bonusDate)}</div>
       <div class="two">${box('bonusGrowth', 'Growth, % a year', I.bonusGrowth, 'inputmode="decimal" autocomplete="off"')}
-        <div class="field sm"><label for="i-bonusTo">Goes to</label><select id="i-bonusTo" data-k="bonusTo"><option value="loan"${I.bonusTo === 'loan' ? ' selected' : ''}>The loan</option><option value="offset"${I.bonusTo === 'offset' ? ' selected' : ''}>The offset account</option></select></div></div>
-      <p class="note">Paid every year on that date until the loan is paid off.</p></div>` : ''}
-    <div class="sec"><h2>Lump sums ${addBtn('lumps', 'lump sum')}</h2>${entriesHtml(I.lumps, 'lumps')}<p class="note">Straight off the loan on the day.</p></div>
-    ${adv ? `<div class="sec"><h2>Redraws ${addBtn('redraws', 'redraw')}</h2>${entriesHtml(I.redraws, 'redraws')}<p class="note">Money taken back out, a renovation for example. The minimum is worked out again over the time left.</p></div>` : ''}
-    <div class="sec"><h2>Rate changes ${addBtn('rates', 'rate change')}</h2>${entriesHtml(I.rates, 'rates')}<p class="note">The new rate from that date, for both lines. The minimum is worked out again over the time left, as a bank does.</p></div>
-    ${adv ? `<div class="sec"><h2>Property</h2>
-      <div class="two">${moneyBox('propValue', 'Value today', I.propValue, 'placeholder="None"')}${box('propGrowth', 'Growth, % a year', I.propGrowth, 'inputmode="decimal" autocomplete="off"')}</div>
-      <p class="note">For equity and LVR. LVR is all the debt against the property over its value, offset not taken off, as a lender judges it.</p></div>
-    <div class="sec"><h2>Debt recycling <label class="onsw"><input type="checkbox" id="i-drOn" data-k="drOn"${I.drOn ? ' checked' : ''}>On</label></h2>
+        <div class="field sm"><label for="i-bonusTo">Goes to</label><select id="i-bonusTo" data-k="bonusTo"><option value="loan"${I.bonusTo === 'loan' ? ' selected' : ''}>The loan</option><option value="offset"${I.bonusTo === 'offset' ? ' selected' : ''}>The offset account</option></select></div></div></div>` : ''}
+    <div class="sec"><h2>Lump sums ${addBtn('lumps', 'lump sum')}</h2>${entriesHtml(I.lumps, 'lumps')}</div>
+    ${adv ? `<div class="sec"><h2>Redraws ${addBtn('redraws', 'redraw')}</h2>${entriesHtml(I.redraws, 'redraws')}<p class="note">Money taken back out of the loan.</p></div>` : ''}
+    <div class="sec"><h2>Rate changes ${addBtn('rates', 'rate change')}</h2>${entriesHtml(I.rates, 'rates')}</div>
+    ${adv ? `<div class="sec"><h2>Property ${tip('lvr', 'About LVR', ['LVR is all debt on the property over its value; the offset is not taken off.'])}</h2>
+      <div class="two">${moneyBox('propValue', 'Value today', I.propValue, 'placeholder="None"')}${box('propGrowth', 'Growth, % a year', I.propGrowth, 'inputmode="decimal" autocomplete="off"')}</div></div>
+    <div class="sec"><h2>Debt recycling <label class="onsw"><input type="checkbox" id="i-drOn" data-k="drOn" data-redraw="1"${I.drOn ? ' checked' : ''}>On</label>${I.drOn ? ' ' + tip('recycling', 'About debt recycling', ['Each year that share of what you paid above the minimum is borrowed back as an interest-only split and invested, within the max LVR.', 'Income and tax refunds go onto the home loan.']) : ''}</h2>
       <div class="two">${box('drShare', 'Share recycled, %', I.drShare, 'inputmode="decimal" autocomplete="off"')}${moneyBox('drFixed', 'Plus each year', I.drFixed)}</div>
       <div class="two">${box('drLvr', 'Max LVR, %', I.drLvr, 'inputmode="decimal" autocomplete="off"')}${box('drRate', 'Split rate, % a year', I.drRate, 'inputmode="decimal" autocomplete="off" placeholder="Home loan rate"')}</div>
       <div class="two">${box('drYield', 'Income yield, % a year', I.drYield, 'inputmode="decimal" autocomplete="off"')}${box('drGrowth', 'Portfolio growth, % a year', I.drGrowth, 'inputmode="decimal" autocomplete="off"')}</div>
-      ${box('drTax', 'Tax rate with the Medicare levy, %', I.drTax, 'inputmode="decimal" autocomplete="off"')}
-      <p class="note">Once a year, that share of what you paid off above the minimum is borrowed back as an interest-only investment split and invested, kept under the max LVR. Investment income and any tax refund go onto the home loan.</p></div>` : ''}
+      ${box('drTax', 'Tax rate with the Medicare levy, %', I.drTax, 'inputmode="decimal" autocomplete="off"')}</div>` : ''}
   </section>`;
 }
 
@@ -457,8 +455,8 @@ function tilesHtml(R) {
   const now = Math.max(v.repayment !== null ? v.repayment : T.min0, T.min0);
   const extras = [v.advanced && v.repGrowth ? `grows ${growthText(v.repGrowth)} a year` : '', v.advanced && v.bonus ? `plus a ${whole(v.bonus.cents)} bonus a year` : ''].filter(Boolean);
   return `<div class="simtiles">
-    <div class="simtile"><span class="lbl">Paid off</span><b>${strat.cleared ? monthYear(strat.payoff) : 'Not paid off'}</b><small${strat.cleared ? '' : ' class="warn"'}>${strat.cleared ? `${span(v.start, strat.payoff)} from the start · minimum only: ${base.cleared ? monthYear(base.payoff) : 'not paid off'}` : 'Not paid off within the term plus 10 years.'}</small></div>
-    <div class="simtile"><span class="lbl">Time saved</span><b>${saved}</b><small>Against minimum repayments only</small></div>
+    <div class="simtile"><span class="lbl">Paid off</span><b>${strat.cleared ? monthYear(strat.payoff) : 'Not paid off'}</b><small${strat.cleared ? '' : ' class="warn"'}>${strat.cleared ? `${span(v.start, strat.payoff)} from the start · minimum only: ${base.cleared ? monthYear(base.payoff) : 'not paid off'}` : 'Within the term plus 10 years'}</small></div>
+    <div class="simtile"><span class="lbl">Time saved</span><b>${saved}</b><small>Minimum only</small></div>
     <div class="simtile"><span class="lbl">Interest saved</span><b>${whole(base.totalInt - strat.totalInt)}</b><small>Total interest ${whole(strat.totalInt)} against ${whole(base.totalInt)}</small></div>
     <div class="simtile"><span class="lbl">Repayment</span><b>${fmt(now)}</b><small>A ${per} now · minimum ${fmt(T.min0)}${now > T.min0 ? ` (+${whole(now - T.min0)})` : ''}${extras.length ? ' · ' + extras.join(' · ') : ''}</small></div>
   </div>`;
@@ -491,22 +489,20 @@ function yearsHtml(R) {
 }
 function propertyHtml(R) {
   const { v, strat } = R;
-  if (!v.property) return `<section class="pane card"><div class="cardhead"><h2>Property and equity</h2></div><p class="note">Enter the property’s value under Property to see equity, LVR and how much you could borrow back.</p></section>`;
+  if (!v.property) return `<section class="pane card"><div class="cardhead"><h2>Property and equity</h2></div><p class="note">Enter a value under Property to see equity and LVR.</p></section>`;
   const p0 = strat.pts[0], pe = strat.pts[strat.pts.length - 1], y5 = nearest(strat.pts, plusMonths(v.start, 60));
   const lvr = q => q.prop ? pct1((q.bal + q.inv) / q.prop) : '–', eq = q => whole(q.prop - q.bal - q.inv), usable = q => whole(Math.max(0, .8 * q.prop - q.bal - q.inv));
   const rows = [['Value today → at payoff', whole(p0.prop) + ' → ' + whole(pe.prop)], ['LVR today → in 5 years → at payoff', lvr(p0) + ' → ' + lvr(y5) + ' → ' + lvr(pe)],
-    ['Equity today → at payoff', eq(p0) + ' → ' + eq(pe)], ['Usable equity at 80% LVR, today → in 5 years', usable(p0) + ' → ' + usable(y5)],
-    ['Growth assumed', growthText(v.property.growth) + ' a year'], ['Value at payoff against total interest', whole(pe.prop) + ' against ' + whole(strat.totalInt)]];
+    ['Equity today → at payoff', eq(p0) + ' → ' + eq(pe)], ['Usable equity at 80% LVR, today → in 5 years', usable(p0) + ' → ' + usable(y5)]];
   const I = cur.inputs;
   return `<section class="pane card" id="propcard"><div class="cardhead"><h2>Property and equity</h2><small>80% LVR is the usual ceiling before mortgage insurance</small></div>
     <dl class="ms">${rows.map(r => `<div><dt>${r[0]}</dt><dd>${r[1]}</dd></div>`).join('')}</dl>
-    <h3 style="font-size:15px;margin-top:16px">How much could you borrow back?</h3>
+    <h3 style="font-size:15px;margin-top:16px">How much could you borrow back? ${tip('headroom', 'About headroom', ['Headroom is max LVR × value, less the home loan and investment split.', R.recOn ? 'With recycling on, the amount is held back from recycling until it is taken out.' : '', 'Lenders also check what you can repay, so headroom alone is not enough.'])}</h3>
     <div class="finder">${moneyBox('wdAmt', 'Amount to take out', I.wdAmt)}${box('wdLvr', 'Max LVR, %', I.wdLvr, 'inputmode="decimal" autocomplete="off"')}${dateBox('wdDate', '…or by this date', I.wdDate)}</div>
     <p class="finder-out" id="wd-out"></p><p class="finder-out" id="wd-out2"></p>
-    <div class="finder-row"><button type="button" class="btn sm" id="wd-add" data-go="addredraw">Add as a redraw on that date</button><span class="note">It goes into Redraws, so the loan, LVR and recycling all count it.</span></div>
+    <div class="finder-row"><button type="button" class="btn sm" id="wd-add" data-go="addredraw">Add as a redraw</button></div>
     ${legend([[C.you, 'Headroom under the max LVR'], [C.target, 'Amount to take out', true]])}
-    <div class="chart" id="ch-head"><div class="simtip"></div></div>
-    <p class="note" style="margin-top:8px">Headroom is the max LVR times the value, less the home loan and the investment split. With recycling on, the amount is held back from recycling until it is taken out. Lenders also look at what you can repay, so headroom is needed but not enough on its own.</p></section>`;
+    <div class="chart" id="ch-head"><div class="simtip"></div></div></section>`;
 }
 function recyclingHtml(R) {
   const { v, plain, strat: rec } = R;
@@ -520,29 +516,32 @@ function recyclingHtml(R) {
     ['Investment split at payoff', whole(rec.inv), `Interest-only · ${whole(rec.invIntCum)} interest · ${whole(rec.refunds)} refunded`, false],
     ['Net position against no recycling', (diff >= 0 ? '+' : '−') + whole(Math.abs(diff)), 'Property, portfolio and offset less all loans, on that date', diff < 0]];
   const ref = plain.eff || plain.payoff;
-  const sell = free ? `<b>Debt-free by selling: ${monthYear(free.dn)}</b>, ${span(v.start, free.dn)} from the start${free.dn < ref ? `, ${span(free.dn, ref)} sooner than the offset reaches the balance without recycling (${monthYear(ref)})` : ''}. The portfolio of ${whole(free.port)}, less ${whole(free.port - afterTax(free))} capital gains tax (50% discount at ${growthText(v.dr.tax)}), repays the ${whole(free.inv)} split and clears the ${whole(Math.max(0, free.bal - free.offset))} left on the home loan after the offset. Selling ends the strategy: the split is repaid from the sale.`
+  const sell = free ? `<b>Debt-free by selling: ${monthYear(free.dn)}</b>, ${span(v.start, free.dn)} from the start${free.dn < ref ? `, ${span(free.dn, ref)} sooner than the offset reaches the balance without recycling (${monthYear(ref)})` : ''}. The portfolio of ${whole(free.port)}, less ${whole(free.port - afterTax(free))} capital gains tax (50% discount at ${growthText(v.dr.tax)}), repays the ${whole(free.inv)} split and clears the ${whole(Math.max(0, free.bal - free.offset))} left on the home loan after the offset.`
     : 'Selling the portfolio would not clear all the debt before the home loan is paid off anyway.';
   const gap = rec.invIntCum - rec.incomeCum;
   const note = (gap > 0 ? `The split’s interest was ${whole(gap)} more than the investment income; that came out of your repayments above the minimum${rec.oop > 100 ? `, ${whole(rec.oop)} of it from elsewhere where the minimum was reached` : ''}. ` : `Investment income was ${whole(-gap)} more than the split’s interest, paid onto the home loan. `)
     + (rec.taxPaid > 100 ? `Tax to pay on the investment income: ${whole(rec.taxPaid)}.` : '');
-  return `<section class="pane card"><div class="cardhead"><h2>Debt recycling, when the home loan is paid off</h2>${legend([[C.you, 'Home loan'], [C.split, 'Investment split'], [C.port, 'Portfolio']])}</div>
+  return `<section class="pane card"><div class="cardhead"><h2>Debt recycling at payoff</h2>${legend([[C.you, 'Home loan'], [C.split, 'Investment split'], [C.port, 'Portfolio']])}</div>
     <div class="simtiles">${tiles.map(t => `<div class="simtile"><span class="lbl">${t[0]}</span><b>${t[1]}</b><small${t[3] ? ' class="warn"' : ''}>${t[2]}</small></div>`).join('')}</div>
     <div class="chart" id="ch-rec"><div class="simtip"></div></div>
     <p class="sell">${sell}</p><p class="note" style="margin-top:8px">${note}</p></section>`;
 }
 function notesHtml(adv) {
-  return `<section class="pane card notes"><h2>How this is worked out <button type="button" class="infotip" aria-label="About how this is worked out" title="About how this is worked out" aria-expanded="false" aria-controls="tip-method"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="6.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 7.2v4.3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="8" cy="4.9" r="1" fill="currentColor"/></svg></button><span class="infotip-pop" id="tip-method" hidden><span>Example tip (package 0): the words of this card can move in here.</span><span>A tip holds a few short paragraphs, at most about 22em wide.</span></span></h2>
-    <p>Interest is worked out each day on the balance less the offset, at the rate on that day, and charged with each repayment. Your bank rounds a little differently, so its figures may differ by a few dollars.</p>
-    <p>Each repayment is the larger of the minimum and what you pay, and never more than is owing. The minimum is the standard repayment that clears the balance over the term at the rate; a rate change or a redraw works it out again over the time left, as a bank does, and does not change what you pay. Minimum only pays the minimum with no offset, lump sums${adv ? ', redraws or bonus' : ''}; rate changes count for both lines.</p>
-    ${adv ? '<p>Growth applies on each anniversary of the start date. The bonus is paid each year on its date; into the offset it lowers the interest and stays yours to use. Property and the portfolio grow a little each period.</p>' : ''}
-    ${adv ? '<p>Debt recycling: on each anniversary the year’s tax on the split is settled first (a refund goes onto the home loan, tax to pay comes from elsewhere), then the share of what was paid off above the minimum is borrowed back as an interest-only split and invested, kept under the max LVR with room left for redraws still to come. Where the split’s interest is more than the income, the gap comes out of your repayments above the minimum. Franking credits, fees and capital gains tax before a sale are left out; check the structure with an accountant first.</p>' : ''}
-    <p>Effectively paid off is the first repayment date the offset reaches the balance: from then on no interest is charged. Fees, fixed-rate periods and interest-only periods are left out.</p>
+  return `<section class="pane card notes"><h2>How this is worked out ${tip('method', 'About how this is worked out', [
+    'Interest is worked out daily on the balance less the offset, at that day’s rate, and charged with each repayment. Your bank rounds differently, so its figures may differ by a few dollars.',
+    'Each repayment is the larger of the minimum and what you pay, never more than is owing. The minimum clears the balance over the term at the rate; a rate change or a redraw works it out again over the time left, as a bank does, without changing what you pay.',
+    `Minimum only pays the minimum with no offset, lump sums${adv ? ', redraws or bonus' : ''}; rate changes count for both lines.`,
+    adv ? 'Growth applies on each anniversary of the start date. The bonus is paid each year on its date; into the offset it lowers the interest and stays yours to use. Property and the portfolio grow a little each period.' : '',
+    adv ? 'Debt recycling: on each anniversary the year’s tax on the split is settled first (a refund goes onto the home loan; tax to pay comes from elsewhere). Then that share of what was paid above the minimum is borrowed back as an interest-only split and invested, under the max LVR with room left for redraws still to come. Where the split’s interest is more than the income, the gap comes out of your repayments above the minimum.' : '',
+    adv ? 'Franking credits, fees and capital gains tax before a sale are left out; check the structure with an accountant first.' : '',
+    'Effectively paid off is the first repayment date the offset reaches the balance; from then on no interest is charged. Fees, fixed-rate and interest-only periods are left out.',
+  ])}</h2>
     <p>This is a projection, not financial or tax advice.</p></section>`;
 }
 function resultsHtml(R) {
   const adv = R.v.advanced;
   return `<div class="out">${tilesHtml(R)}</div>
-    <section class="pane card out"><div class="cardhead"><h2>Loan balance over time</h2>${legend([[C.min, 'Minimum repayments only'], [C.you, 'Your strategy'], [C.you, 'Your strategy, less the offset', true]])}</div>
+    <section class="pane card out"><div class="cardhead"><h2>Loan balance over time</h2>${legend([[C.min, 'Minimum only'], [C.you, 'Your strategy'], [C.you, 'Net owing (less the offset)', true]])}</div>
       <div class="chart" id="ch-main"><div class="simtip"></div></div></section>
     ${adv ? `<div class="out">${propertyHtml(R)}</div>` : ''}
     ${adv && R.recOn ? `<div class="out">${recyclingHtml(R)}</div>` : ''}
@@ -585,9 +584,9 @@ function chart(boxEl, cfg) {
 }
 function drawCharts(R) {
   const { base, strat, plain } = R, net = q => Math.max(q.bal - q.offset, 0);
-  chart($('#ch-main'), { h: 300, label: `Loan balance over time. Minimum repayments only: ${base.cleared ? 'paid off ' + monthYear(base.payoff) : 'not paid off'}. Your strategy: ${strat.cleared ? 'paid off ' + monthYear(strat.payoff) : 'not paid off'}${strat.eff ? ', effectively paid off ' + monthYear(strat.eff) : ''}.`,
+  chart($('#ch-main'), { h: 300, label: `Loan balance over time. Minimum only: ${base.cleared ? 'paid off ' + monthYear(base.payoff) : 'not paid off'}. Your strategy: ${strat.cleared ? 'paid off ' + monthYear(strat.payoff) : 'not paid off'}${strat.eff ? ', effectively paid off ' + monthYear(strat.eff) : ''}.`,
     series: [{ pts: strat.pts, f: q => q.bal, color: C.you, area: true }, { pts: base.pts, f: q => q.bal, color: C.min, end: true }, { pts: strat.pts, f: q => q.bal, color: C.you, end: true }, { pts: strat.pts, f: net, color: C.you, dash: true }],
-    rows: t => { const b = nearest(base.pts, t), s = nearest(strat.pts, t); return [['Minimum only', whole(b.bal)], ['Your strategy', whole(s.bal)], ['Offset', whole(s.offset)], ['Less the offset', whole(net(s))], ['Interest so far', whole(s.cumInt)]]; } });
+    rows: t => { const b = nearest(base.pts, t), s = nearest(strat.pts, t); return [['Minimum only', whole(b.bal)], ['Your strategy', whole(s.bal)], ['Offset', whole(s.offset)], ['Net owing', whole(net(s))], ['Interest so far', whole(s.cumInt)]]; } });
   if (R.recOn) chart($('#ch-rec'), { h: 260, label: `Debt recycling: home loan paid off ${monthYear(strat.payoff)}, investment split ${whole(strat.inv)} and portfolio ${whole(strat.port)} then.`,
     series: [{ pts: strat.pts, f: q => q.bal, color: C.you, end: true }, { pts: strat.pts, f: q => q.inv, color: C.split, end: true }, { pts: strat.pts, f: q => q.port, color: C.port, end: true }],
     rows: t => { const s = nearest(strat.pts, t); return [['Home loan', whole(s.bal)], ['Investment split', whole(s.inv)], ['Portfolio', whole(s.port)], ['LVR', s.prop ? pct1((s.bal + s.inv) / s.prop) : '–'], ['Property value', whole(s.prop)]]; } });
@@ -631,7 +630,7 @@ function drawResults() {
   if ($('#i-minout')) $('#i-minout').value = T ? fmt(T.min0) + ' a ' + per : '';
   if ($('#i-termout')) $('#i-termout').value = T ? span(lastRun.v.start, T.end) + ', ' + T.n + ' repayments' : '';
   const own = lastRun && lastRun.v.repayment;
-  $('#minhint').textContent = T ? `Minimum now: ${fmt(T.min0)} a ${per}.${own !== null && own < T.min0 ? ' Yours is below it, so the minimum is paid.' : ' Empty pays the minimum.'}` : '';
+  $('#minhint').textContent = T ? `Minimum now: ${fmt(T.min0)} a ${per}.${own !== null && own < T.min0 ? ' Yours is below it, so the minimum is paid.' : ''}` : '';
   res.scrollTop = top; putFocus(f);
 }
 function schedule() { clearTimeout(timer); timer = setTimeout(drawResults, 300); }
@@ -719,7 +718,7 @@ document.addEventListener('click', e => {
   if (go === 'addredraw') {
     const d = g.dataset.date, amt = +g.dataset.amt; if (!d) return;
     cur.inputs.redraws.push({ date: d, amount: asBox(amt) }); cur.inputs.redraws.sort((x, y) => x.date.localeCompare(y.date)); cur.inputs.wdAmt = '';
-    toast(`A redraw of ${fmt(amt)} on ${longDate(dnOf(d))} is in Redraws.`); render(); return;
+    toast(`Redraw added: ${fmt(amt)} on ${longDate(dnOf(d))}.`); render(); return;
   }
 });
 function onEdit(e) {
