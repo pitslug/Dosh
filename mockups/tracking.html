@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tracking account mock-up</title>
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/dosh.css">
+<style>
+/* A tracking account's page (proposal, owner 13 December 2026): its valuations as a history, like an account's register,
+   with the change and growth between them and a chart of the value over time. Page-only rules, scoped under .trk. */
+.trk { display: grid; gap: 12px; align-content: start; overflow: auto; padding-bottom: 16px; }
+.trk .acct-head .sum { flex-wrap: wrap; }
+.trk .card { padding: 14px 16px; }
+.trk .cardhead { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 8px; }
+.trk .cardhead h2 { margin: 0; }
+.trk svg { display: block; }
+.trk svg .grid { stroke: var(--line); }
+.trk svg .lab { fill: var(--muted); font-size: calc(12px * var(--type-scale)); }
+.trk svg .val { fill: none; stroke: var(--now); stroke-width: 2; }
+.trk svg .dot { fill: var(--surface); stroke: var(--now); stroke-width: 2; }
+.trk .bar { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.trk .bar .ask { margin-left: auto; display: flex; gap: 8px; align-items: center; font-size: calc(14px * var(--type-scale)); }
+.trk table { width: 100%; border-collapse: collapse; font-size: calc(14px * var(--type-scale)); }
+.trk th { text-align: left; font-weight: 500; color: var(--muted); font-size: calc(13px * var(--type-scale)); padding: 8px 10px; border-bottom: 1px solid var(--line); }
+.trk td { padding: 7px 10px; border-bottom: 1px solid var(--line); height: 33px; box-sizing: border-box; white-space: nowrap; }
+.trk th.n, .trk td.n { text-align: right; }
+.trk td.up { color: var(--ok); } .trk td.down { color: var(--over); }
+.trk td .tag { margin-left: 6px; }
+.trk td.acts { text-align: right; width: 1%; }
+.trk td.acts .linkbtn + .linkbtn { margin-left: 12px; }
+.trk tr.editing td { background: var(--paper); }
+.trk tr.editing input { width: 100%; box-sizing: border-box; padding: 4px 7px; border: 1px solid var(--line); border-radius: 6px; font: inherit; background: #fff; }
+.trk tr.editing input[aria-invalid="true"] { border-color: var(--over); }
+.trk .err { color: var(--over); margin: 6px 0 0; font-size: calc(13.5px * var(--type-scale)); }
+.trk .note { color: var(--muted); font-size: calc(13px * var(--type-scale)); margin: 8px 0 0; }
+</style>
+</head>
+<body class="app">
+<div id="app"></div>
+<script src="assets/common.js"></script>
+<script src="assets/infotip.js"></script>
+<script>
+(() => {
+const $ = s => document.querySelector(s);
+const acctId = new URLSearchParams(location.search).get('acct') || 'home';
+const A = ACCOUNTS.find(a => a.id === acctId && a.group === 'tracking') || ACCOUNTS.find(a => a.id === 'home');
+const longIso = s => new Date(isoDays(s) * 864e5).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+const monthIso = s => new Date(isoDays(s) * 864e5).toLocaleDateString('en-AU', { month: 'short', year: 'numeric', timeZone: 'UTC' });
+const isoOf = dn => new Date(dn * 864e5).toISOString().slice(0, 10);
+const TODAY_ISO = '2026-12-10';
+
+/* The super accounts: month ends worked back from today's value, as on the reports mock-up. */
+if (!VALUATIONS['super-a']) {
+  const PCT = [1.1, .8, -1.6, -2.4, 1.9, 1.2, 1.5, .9, -.7, 1.8, 1.4];
+  [['super-a', 8420000, 105000], ['super-j', 6175000, 76000]].forEach(([id, now, contrib]) => {
+    const list = []; let v = now;
+    for (let i = PCT.length - 1; i >= 0; i--) { list.unshift([isoOf(Date.UTC(2026, i + 1, 0) / 864e5), v]); v = Math.round((v - contrib) / (1 + PCT[i] / 100)); }
+    list.unshift(['2025-12-31', v]);
+    VALUATIONS[id] = list;
+  });
+}
+let vals = VALUATIONS[A.id].map(([date, cents]) => ({ date, cents }));   /* oldest first */
+let edit = null;     /* { i: index or -1 for a new one, date, value, err } */
+let asking = null;   /* index whose delete is being asked */
+
+/* What the server would answer: each valuation with its change and growth from the one before. */
+function rows() {
+  return vals.map((v, i) => {
+    const p = vals[i - 1];
+    return { ...v, i, change: p ? v.cents - p.cents : null, growth: p ? yearGrowth(p.cents, v.cents, p.date, v.date) : null };
+  });
+}
+function asAt(iso) { let hit = null; for (const v of vals) if (v.date <= iso) hit = v; return hit; }
+function facts() {
+  const last = vals[vals.length - 1], first = vals[0];
+  const yearAgo = isoOf(isoDays(TODAY_ISO) - 365), then = asAt(yearAgo);
+  const change = then ? last.cents - then.cents : null;
+  return [
+    ['Value', fmt(last.cents), `Latest valuation, ${longIso(last.date)}`],
+    ['Change in 12 months', change === null ? '–' : (change > 0 ? '+' : '') + fmt(change), then ? `From ${fmt(then.cents)} on ${longIso(yearAgo)}` : 'No valuation a year ago'],
+    ['Growth a year', vals.length > 1 ? pctText(yearGrowth(first.cents, last.cents, first.date, last.date)) : '–', vals.length > 1 ? `On average since ${monthIso(first.date)}` : 'Needs two valuations'],
+  ];
+}
+
+/* ---------- the chart: the value held between valuations, a dot at each ---------- */
+function chartSvg(w) {
+  const h = 220, L = 64, R = 14, T = 12, B = 26;
+  const d0 = isoDays(vals[0].date), d1 = Math.max(isoDays(TODAY_ISO), isoDays(vals[vals.length - 1].date));
+  const lo = Math.min(...vals.map(v => v.cents)), hi = Math.max(...vals.map(v => v.cents));
+  const span = hi - lo || hi || 1, step = niceStep(span / 4), y0 = Math.floor((lo - span * .1) / step) * step, y1 = Math.ceil((hi + span * .05) / step) * step;
+  const x = d => L + (d - d0) / Math.max(1, d1 - d0) * (w - L - R), y = c => T + (1 - (c - y0) / (y1 - y0)) * (h - T - B);
+  let ticks = ''; for (let c = y0; c <= y1 + 1; c += step) ticks += `<line class="grid" x1="${L}" x2="${w - R}" y1="${y(c)}" y2="${y(c)}"/><text class="lab" x="${L - 8}" y="${y(c) + 4}" text-anchor="end">${axisMoney(c, step)}</text>`;
+  const y0Year = new Date(d0 * 864e5).getUTCFullYear() + 1, yEnd = new Date(d1 * 864e5).getUTCFullYear();
+  const every = Math.max(1, Math.ceil((yEnd - y0Year + 1) / Math.max(2, Math.floor((w - L - R) / 70))));
+  for (let yr = y0Year; yr <= yEnd; yr += every) { const xd = x(Date.UTC(yr, 0, 1) / 864e5); ticks += `<text class="lab" x="${xd}" y="${h - 6}" text-anchor="middle">${yr}</text>`; }
+  let path = `M${x(isoDays(vals[0].date))},${y(vals[0].cents)}`;
+  vals.forEach((v, i) => { if (i) path += `H${x(isoDays(v.date))}V${y(v.cents)}`; });
+  path += `H${x(d1)}`;
+  const dots = vals.map(v => `<circle class="dot" cx="${x(isoDays(v.date))}" cy="${y(v.cents)}" r="4"><title>${longIso(v.date)}: ${fmt(v.cents)}</title></circle>`).join('');
+  return `<svg viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" role="img" aria-label="Value of ${esc(A.name)} from ${monthIso(vals[0].date)} to today: ${fmt(vals[0].cents)} to ${fmt(vals[vals.length - 1].cents)}.">${ticks}<path class="val" d="${path}"/>${dots}</svg>`;
+}
+function niceStep(raw) { const p = Math.pow(10, Math.floor(Math.log10(raw))), m = raw / p; return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 5 ? 5 : 10) * p; }
+function axisMoney(c, step) { const d = c / 100; return step >= 100000000 ? `$${(d / 1e6).toFixed(step >= 1e8 ? 0 : 1)}m` : step >= 100000 ? `$${Math.round(d / 1000)}k` : `$${Math.round(d)}`; }
+
+/* ---------- the history ---------- */
+function editRow(e) {
+  return `<tr class="editing"><td><input type="date" id="v-date" aria-label="Date" value="${e.date}"${e.err && e.errAt === 'date' ? ' aria-invalid="true"' : ''}></td>
+    <td class="n"><input id="v-value" aria-label="Value" inputmode="decimal" placeholder="0.00" value="${esc(e.value)}"${e.err && e.errAt === 'value' ? ' aria-invalid="true"' : ''}></td>
+    <td></td><td></td><td class="acts"><button type="button" class="btn sm" data-go="save">Save</button> <button type="button" class="btn ghost sm" data-go="cancel">Cancel</button></td></tr>`;
+}
+function historyHtml() {
+  const list = rows().reverse();   /* newest first, like a register */
+  const body = list.map(r => {
+    if (edit && edit.i === r.i) return editRow(edit);
+    const cls = r.change === null ? '' : r.change > 0 ? ' up' : r.change < 0 ? ' down' : '';
+    return `<tr><td>${longIso(r.date)}${r.i === vals.length - 1 ? '<span class="tag">latest</span>' : ''}</td><td class="n"><b>${fmt(r.cents)}</b></td>
+      <td class="n${cls}">${r.change === null ? 'First valuation' : (r.change > 0 ? '+' : '') + fmt(r.change)}</td>
+      <td class="n${cls}">${r.growth === null ? '–' : pctText(r.growth, true)}</td>
+      <td class="acts"><button type="button" class="linkbtn" data-edit="${r.i}" aria-label="Edit the valuation of ${longIso(r.date)}">Edit</button><button type="button" class="linkbtn" data-del="${r.i}" aria-label="Delete the valuation of ${longIso(r.date)}">Delete</button></td></tr>`;
+  }).join('');
+  const ask = asking !== null ? `<span class="ask" role="alert">Delete the valuation of ${longIso(vals[asking].date)}?
+      <button type="button" class="btn sm" id="del-yes" data-go="delyes">Delete</button><button type="button" class="btn ghost sm" data-go="delno">Cancel</button></span>` : '';
+  return `<section class="pane card" aria-label="Valuations">
+    <div class="bar"><button type="button" class="btn blue sm" data-go="add"${edit ? ' disabled' : ''}>+ Add valuation</button>${ask}</div>
+    <table><thead><tr><th>Date</th><th class="n">Value</th><th class="n">Change</th><th class="n">Growth a year ${infoTipHtml('growth', 'About growth a year', ['How fast the value grew between this valuation and the one before, as a yearly rate.', 'The figure at the top is the same, from the first valuation to the latest.'])}</th><th><span class="sr-only">Actions</span></th></tr></thead>
+    <tbody>${edit && edit.i === -1 ? editRow(edit) : ''}${body}</tbody></table>
+    ${edit && edit.err ? `<p class="err" role="alert">${esc(edit.err)}</p>` : ''}
+    <p class="note">One valuation a day. The value holds until the next one.</p>
+  </section>`;
+}
+
+function render() {
+  const f = document.activeElement && document.activeElement.id;
+  $('#app').innerHTML = navHtml('Accounts') + `<main class="shell side top"><aside class="pane accounts" id="accounts-panel">${accountsHtml(A.id)}</aside>
+    <div class="col trk">
+      <header class="acct-head"><div class="titlerow"><div><h1>${esc(A.name)}</h1><small>${esc(A.sub || 'Tracking')}. Tracking account, not in the budget.</small></div></div>
+        <div class="sum">${facts().map(([k, v, s]) => `<div class="fact"><span>${k}</span><b>${v}</b><small>${s}</small></div>`).join('')}</div></header>
+      <section class="pane card"><div class="cardhead"><h2>Value over time</h2><small>${vals.length} valuations</small></div><div id="chart"></div></section>
+      ${historyHtml()}
+    </div></main>`;
+  /* Drawn once the layout has settled, at the width it has, so its text is never stretched. */
+  requestAnimationFrame(() => { const box = $('#chart'); if (box) box.innerHTML = chartSvg(Math.max(320, Math.round(box.clientWidth))); });
+  if (f && $('#' + f)) $('#' + f).focus();
+}
+
+/* ---------- acting ---------- */
+function parseValue(t) { const n = Number(String(t).replace(/[$,\s]/g, '')); return t.trim() !== '' && isFinite(n) && n >= 0 ? Math.round(n * 100) : null; }
+function save() {
+  const date = $('#v-date').value, value = $('#v-value').value;
+  edit.date = date; edit.value = value; edit.err = ''; edit.errAt = '';
+  if (!date) { edit.err = 'Enter the date of the valuation.'; edit.errAt = 'date'; }
+  else if (date > TODAY_ISO) { edit.err = 'A valuation cannot be dated after today.'; edit.errAt = 'date'; }
+  else if (vals.some((v, i) => v.date === date && i !== edit.i)) { edit.err = `There is already a valuation on ${longIso(date)}. Edit that one instead.`; edit.errAt = 'date'; }
+  else if (parseValue(value) === null) { edit.err = 'Enter the value, such as 780,000.00.'; edit.errAt = 'value'; }
+  if (edit.err) { render(); $(edit.errAt === 'date' ? '#v-date' : '#v-value').focus(); return; }
+  const v = { date, cents: parseValue(value) };
+  if (edit.i === -1) vals.push(v); else vals[edit.i] = v;
+  vals.sort((a, b) => a.date.localeCompare(b.date));
+  edit = null; toast(`Valuation of ${longIso(date)} saved.`); render(); $('[data-go="add"]').focus();
+}
+document.addEventListener('click', e => {
+  const t = e.target, go = t.closest('[data-go]');
+  const ed = t.closest('[data-edit]'), del = t.closest('[data-del]');
+  if (ed) { const v = vals[+ed.dataset.edit]; edit = { i: +ed.dataset.edit, date: v.date, value: (v.cents / 100).toLocaleString('en-AU', { minimumFractionDigits: 2 }), err: '' }; asking = null; render(); $('#v-value').focus(); return; }
+  if (del) {
+    if (vals.length === 1) { toast('An account keeps at least one valuation. Edit this one instead.'); return; }
+    asking = +del.dataset.del; edit = null; render(); $('#del-yes').focus(); return;
+  }
+  if (!go) return;
+  const g = go.dataset.go;
+  if (g === 'add') { edit = { i: -1, date: TODAY_ISO, value: '', err: '' }; asking = null; render(); $('#v-value').focus(); }
+  if (g === 'save') save();
+  if (g === 'cancel') { edit = null; render(); $('[data-go="add"]').focus(); }
+  if (g === 'delyes') { const gone = vals.splice(asking, 1)[0]; asking = null; toast(`Valuation of ${longIso(gone.date)} deleted.`); render(); $('[data-go="add"]').focus(); }
+  if (g === 'delno') { asking = null; render(); $('[data-go="add"]').focus(); }
+});
+document.addEventListener('keydown', e => {
+  if (e.repeat) return;
+  if (edit && e.key === 'Enter' && e.target.closest('tr.editing')) { e.preventDefault(); save(); }
+  if (edit && e.key === 'Escape') { e.preventDefault(); edit = null; render(); $('[data-go="add"]').focus(); }
+  if (asking !== null && e.key === 'Escape') { e.preventDefault(); asking = null; render(); $('[data-go="add"]').focus(); }
+});
+let rz = 0; addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(render, 120); });
+window.render = render;
+render();
+})();
+</script>
+</body>
+</html>

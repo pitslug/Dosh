@@ -373,7 +373,7 @@ function headHtml() {
       ${dirty() ? '<span class="dirty">Not saved</span>' : ''}
       ${from ? `<span class="from">Started from ${esc(from)}</span>` : ''}
       <span class="acts">
-        ${from ? `<button type="button" class="btn ghost" data-go="refresh">Refresh</button>` : ''}
+        ${from || (cur.inputs.advanced && cur.inputs.propFrom) ? `<button type="button" class="btn ghost" data-go="refresh">Refresh</button>` : ''}
         <button type="button" class="btn" data-go="save"${!isNew && !dirty() ? ' disabled' : ''}>Save</button>
         <button type="button" class="btn ghost" data-go="saveas">Save as</button>
         <button type="button" class="btn ghost" data-go="rename">Rename</button>
@@ -405,7 +405,7 @@ function entriesHtml(list, kind) {
       ${e.fromLoan ? `<span class="tag now">From ${esc(acctName(cur.accountId) || 'the loan')}</span>` : ''}</div>`).join('')}</div>`;
 }
 const addBtn = (kind, what) => `<button type="button" class="btn ghost sm" data-add="${kind}" aria-label="Add a ${what}">+ Add</button>`;
-let folds = { details: false, recycling: false };
+let folds = { details: false, strategy: false, recycling: false };
 try { const k = JSON.parse(localStorage.getItem('sim-folds') || '{}'); for (const n of Object.keys(folds)) if (typeof k[n] === 'boolean') folds[n] = k[n]; } catch (e) {}
 const arrow = open => `<span aria-hidden="true">${open ? '\u25BE' : '\u25B8'}</span>`;
 function inputsHtml() {
@@ -423,7 +423,7 @@ function inputsHtml() {
 </div>
     <div class="simgroup">
     <h2 class="ghead"><button type="button" data-fold="details" aria-expanded="${!folds.details}">${arrow(!folds.details)} Loan details</button></h2>
-    ${folds.details ? `<p class="gsum">${esc(detailsSummary(I))}</p>` : ''}
+    ${folds.details ? `<p class="gsum" title="${esc(detailsSummary(I))}">${esc(detailsSummary(I))}</p>` : ''}
     ${folds.details ? '' : `<div class="sec"><h3>Loan</h3>
       ${moneyBox('balance', 'Balance owing', I.balance, 'placeholder="0.00"')}
       <div class="two">${box('rate', 'Interest rate, % a year', I.rate, 'inputmode="decimal" autocomplete="off" placeholder="0.00"')}${freqSel}</div>
@@ -439,11 +439,13 @@ function inputsHtml() {
     </div>
     <div class="sec"><h3>Rate changes ${addBtn('rates', 'rate change')}</h3>${entriesHtml(I.rates, 'rates')}</div>
     ${adv ? `<div class="sec"><h3><span>Property ${tip('lvr', 'About LVR', ['LVR is all debt on the property over its value; the offset is not taken off.'])}</span></h3>
-      <div class="two">${moneyBox('propValue', 'Value today', I.propValue, 'placeholder="None"')}${box('propGrowth', 'Growth, % a year', I.propGrowth, 'inputmode="decimal" autocomplete="off"')}</div></div>` : ''}`}
+      <div class="field sm"><label for="i-propFrom">Value from</label><select id="i-propFrom" data-k="propFrom" data-redraw="1"><option value=""${I.propFrom ? '' : ' selected'}>Typed in</option>${ACCOUNTS.filter(a => a.group === 'tracking' && a.sub === 'Property' && !a.closed).map(a => `<option value="${a.id}"${I.propFrom === a.id ? ' selected' : ''}>${esc(a.name)}</option>`).join('')}</select></div>
+      <div class="two">${moneyBox('propValue', 'Value today', I.propValue, I.propFrom ? 'readonly' : 'placeholder="None"')}${box('propGrowth', 'Growth, % a year', I.propGrowth, 'inputmode="decimal" autocomplete="off"')}</div>
+      ${I.propFrom ? `<p class="note">${esc(propNote(I.propFrom))} <a href="tracking.html?acct=${I.propFrom}">See its valuations</a></p>` : ''}</div>` : ''}`}
     </div>
     <div class="simgroup">
-    <h2 class="ghead">Strategy</h2>
-    <div class="sec"><h3>What you choose to pay</h3>
+    <h2 class="ghead"><button type="button" data-fold="strategy" aria-expanded="${!folds.strategy}">${arrow(!folds.strategy)} Strategy</button></h2>
+    ${folds.strategy ? `<p class="gsum" title="${esc(strategySummary(I, per))}">${esc(strategySummary(I, per))}</p>` : `<div class="sec"><h3>What you choose to pay</h3>
       ${moneyBox('repayment', `Your repayment, per ${per}`, I.repayment, 'placeholder="The minimum"')}
       ${adv ? box('repGrowth', 'Repayment growth, % a year', I.repGrowth, 'inputmode="decimal" autocomplete="off"') : ''}
       <p class="note" id="minhint"></p>
@@ -464,11 +466,27 @@ function inputsHtml() {
       ${folds.recycling ? '' : `<div class="two">${box('drShare', 'Share recycled, %', I.drShare, 'inputmode="decimal" autocomplete="off"')}${moneyBox('drFixed', 'Plus each year', I.drFixed)}</div>
       <div class="two">${box('drLvr', 'Max LVR, %', I.drLvr, 'inputmode="decimal" autocomplete="off"')}${box('drRate', 'Split rate, % a year', I.drRate, 'inputmode="decimal" autocomplete="off" placeholder="Home loan rate"')}</div>
       <div class="two">${box('drYield', 'Income yield, % a year', I.drYield, 'inputmode="decimal" autocomplete="off"')}${box('drGrowth', 'Portfolio growth, % a year', I.drGrowth, 'inputmode="decimal" autocomplete="off"')}</div>
-      ${box('drTax', 'Tax rate with the Medicare levy, %', I.drTax, 'inputmode="decimal" autocomplete="off"')}`}</div>` : ''}
+      ${box('drTax', 'Tax rate with the Medicare levy, %', I.drTax, 'inputmode="decimal" autocomplete="off"')}`}</div>` : ''}`}
     </div>
   </section>`;
 }
 
+const money2 = t => { const n = Number(String(t).replace(/,/g, '')); return t && isFinite(n) ? '$' + n.toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : ''; };
+/* What a linked property reads: the account's latest valuation, and its average growth a year since the first. */
+function propOf(id) {
+  const v = VALUATIONS[id] || [], first = v[0], last = v[v.length - 1];
+  return last ? { cents: last[1], date: last[0], growth: v.length > 1 ? yearGrowth(first[1], last[1], first[0], last[0]) : null, since: first[0] } : null;
+}
+function propNote(id) {
+  const P = propOf(id), name = acctName(id);
+  if (!P) return `${name} has no valuations yet.`;
+  return `Latest valuation of ${name}, ${longDate(dnOf(P.date))}.` + (P.growth === null ? '' : ` It has grown ${pctText(P.growth)} a year on average since ${monthYear(dnOf(P.since))}.`);
+}
+function strategySummary(I, per) {
+  const pay = I.repayment ? `Paying ${money2(I.repayment)} a ${per}` : 'Paying the minimum';
+  const extra = [I.offsetMonthly ? `${money2(I.offsetMonthly)} into the offset each month` : '', I.lumps.length ? `${I.lumps.length} lump sum${I.lumps.length > 1 ? 's' : ''}` : '', I.advanced && I.drOn ? 'debt recycling on' : ''].filter(Boolean);
+  return [pay, ...extra].join(', ');
+}
 function detailsSummary(I) {
   const n = Number(String(I.balance).replace(/,/g, ''));
   const bal = I.balance && isFinite(n) ? '$' + n.toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : 'No balance';
@@ -708,12 +726,14 @@ function answer(yes) {
 }
 /* Refresh from {loan}: the start endpoint again; it replaces only the boxes it fills, and among the rate changes only those from the loan. */
 function refresh() {
-  const L = LOAN_START[cur.accountId], I = cur.inputs, from = acctName(cur.accountId), changed = [];
-  const put = (k, word) => { if (I[k] !== L[k]) { I[k] = L[k]; changed.push(word); } };
+  const L = LOAN_START[cur.accountId], I = cur.inputs, changed = [];
+  const from = [cur.accountId ? acctName(cur.accountId) : '', I.advanced && I.propFrom ? acctName(I.propFrom) : ''].filter(Boolean).join(' and ');
+  const put = (k, word) => { if (L && I[k] !== L[k]) { I[k] = L[k]; changed.push(word); } };
   put('balance', 'Balance'); put('rate', 'rate'); put('freq', 'how often'); put('by', 'minimum repayment'); put('minimum', 'minimum repayment');
   put('start', 'start date'); put('first', 'first repayment'); put('offset', 'offset balance'); put('offsetMonthly', 'offset money each month');
+  if (I.advanced && I.propFrom) { const P = propOf(I.propFrom), now = P ? (P.cents / 100).toLocaleString('en-AU', { minimumFractionDigits: 2 }) : I.propValue; if (now !== I.propValue) { I.propValue = now; changed.push('property value'); } }
   const kept = I.rates.filter(r => !r.fromLoan), was = JSON.stringify(I.rates.filter(r => r.fromLoan));
-  if (was !== JSON.stringify(L.rates)) { I.rates = kept.concat(copy(L.rates)).sort((a, b) => a.date.localeCompare(b.date)); changed.push('rate changes'); }
+  if (L && was !== JSON.stringify(L.rates)) { I.rates = kept.concat(copy(L.rates)).sort((a, b) => a.date.localeCompare(b.date)); changed.push('rate changes'); }
   const words = [...new Set(changed)];
   if (words.length) { words[0] = words[0][0].toUpperCase() + words[0].slice(1); toast(`${words.length > 1 ? words.slice(0, -1).join(', ') + ' and ' + words[words.length - 1] : words[0]} refreshed from ${from}.`); }
   else toast(`Nothing has changed on ${from}.`);
@@ -760,6 +780,11 @@ function onEdit(e) {
     const k = el.dataset.k;
     if (el.type === 'radio' && !el.checked) return;
     cur.inputs[k] = el.type === 'checkbox' ? el.checked : el.value;
+    if (k === 'propFrom' && el.value) {
+      const P = propOf(el.value);
+      if (P) { cur.inputs.propValue = (P.cents / 100).toLocaleString('en-AU', { minimumFractionDigits: 2 }); if (P.growth !== null) cur.inputs.propGrowth = (P.growth * 100).toFixed(1); }
+      toast(`Value${P && P.growth !== null ? ' and growth' : ''} filled in from ${acctName(el.value)}.`);
+    }
     if (el.dataset.redraw) { render(); return; }
   } else if (el.dataset.l) cur.inputs[el.dataset.l][+el.dataset.i][el.dataset.f] = el.value;
   else return;
