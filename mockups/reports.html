@@ -36,6 +36,8 @@
 .rep .card { padding: 14px 16px; min-width: 0; }
 .rep .cardhead { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 16px; margin-bottom: 8px; }
 .rep .cardhead h2 { font-size: 17px; }
+/* A card head with no heading (the tab names the card): its legend or switch sits on the right. */
+.rep .cardhead.endonly { justify-content: flex-end; }
 .rep .cardhead .acts { display: flex; gap: 10px; align-items: center; }
 .rep .headline { padding: 0; display: block; }
 .rep .headline b { font: 700 28px/1.15 var(--display); letter-spacing: -0.02em; }
@@ -554,7 +556,7 @@ function profitLossHtml() {
   if (R.spending.uncategorised) body += `<tr class="rgrp"><td><span class="twist" aria-hidden="true"></span>Uncategorised</td>${figCells(R.spending.uncategorised)}</tr>`;
   body += `<tr class="rtot"><td>Total spending</td>${figCells({ months: R.spending.totalMonths, totalCents: R.spending.totalCents, averageCents: R.spending.averageCents })}</tr>`;
   body += `<tr class="rnet"><td>Net</td>${figCells(R.net)}</tr>`;
-  return `<section class="pane card"><div class="cardhead">${legend([[C.in, 'Income'], [C.out, 'Spending'], [C.net, 'Net', 'line']])}</div>
+  return `<section class="pane card"><div class="cardhead endonly">${legend([[C.in, 'Income'], [C.out, 'Spending'], [C.net, 'Net', 'line']])}</div>
       <div class="chart" id="ch-pl"><div class="rtip"></div></div></section>
     <section class="pane card"><div class="cardhead"><h2>By month ${tip('figures', 'About these figures', ['Whole dollars; hover for cents.', 'Spending is money out, less refunds.', 'A card counts when spent on, not when paid; a loan repayment counts in full.'])}</h2><div class="acts"><button type="button" class="btn ghost sm" data-go="csv">Download CSV</button></div></div>
       <div class="rtbl"><table><thead>${head}</thead><tbody>${body}</tbody></table></div></section>`;
@@ -601,7 +603,7 @@ function balancesHtml() {
   const R = A, many = R.accounts.length > 8, combinedOnly = many || total;
   if (R.combined.points.every(p => p.cents === 0) && R.accounts.every(x => x.points.every(p => p.cents === 0))) return nothing('Nothing in this range.');
   const items = combinedOnly ? [[C.net, many ? `Total of ${R.accounts.length} accounts` : 'Total', 'line']] : R.accounts.map(x => [colourOf(x.accountId), x.name, 'line']);
-  return `<section class="pane card"><div class="cardhead"><div class="acts"><label class="onsw"><input type="checkbox" id="f-total"${total ? ' checked' : ''}${many ? ' disabled' : ''}>Total</label></div></div>
+  return `<section class="pane card"><div class="cardhead endonly"><div class="acts"><label class="onsw"><input type="checkbox" id="f-total"${total ? ' checked' : ''}${many ? ' disabled' : ''}>Total</label></div></div>
       ${many ? `<p class="note" style="margin-bottom:8px">Choose 8 or fewer accounts to see each one.</p>` : ''}
       ${legend(items)}<div class="chart" id="ch-bal"><div class="rtip"></div></div>
       <p class="foot">End-of-day balances.</p></section>`;

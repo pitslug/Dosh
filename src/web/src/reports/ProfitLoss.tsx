@@ -44,7 +44,7 @@ export function ProfitLoss({ r }: { r: ProfitLossReport }) {
   return (
     <>
       <section className="pane card">
-        <div className="cardhead"><Legend items={[[C.in, 'Income'], [C.out, 'Spending'], [C.net, 'Net', 'line']]} /></div>
+        <div className="cardhead endonly"><Legend items={[[C.in, 'Income'], [C.out, 'Spending'], [C.net, 'Net', 'line']]} /></div>
         <ColumnChart height={280} cols={cols}
           label={`Profit and loss by month. Total income ${wholeMoney(r.income.totalCents)}, total spending ${wholeMoney(r.spending.totalCents)}, net ${wholeMoney(r.net.totalCents)}. The table below has every figure.`}
           bars={[{ slot: 0, color: C.in, vals: r.income.months }, { slot: 1, color: C.out, vals: r.spending.months }]} line={{ color: C.net, vals: r.net.months }}

@@ -571,6 +571,8 @@ describe('words (UI text review, 13 December 2026)', () => {
       await act(async () => { sent.at(-1)?.resolve(advanced); });
       await screen.findByRole('heading', { name: 'Debt recycling at payoff' });
       expect(screen.getByText('This is a projection, not financial or tax advice.')).toBeTruthy();
+      // A caution about the figures on screen never waits for a click.
+      expect(screen.getByText('Fees, fixed-rate and interest-only periods are left out.').closest('.infotip-pop')).toBeNull();
       const method = screen.getByRole('button', { name: 'About how this is worked out' });
       expect(document.getElementById(method.getAttribute('aria-controls') ?? '')?.hidden).toBe(true);
       expect(tipOf('About how this is worked out').textContent).toContain('Interest is worked out daily on the balance less the offset');

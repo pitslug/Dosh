@@ -238,6 +238,8 @@ tr.row:focus-visible { outline: 3px solid var(--mode); outline-offset: -3px; }
 .rep .card { padding: 14px 16px; min-width: 0; }
 .rep .cardhead { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 16px; margin-bottom: 8px; }
 .rep .cardhead h2 { font-size: 17px; }
+/* A card head with no heading (the tab names the card): its legend or switch sits on the right (mockups/reports.html). */
+.rep .cardhead.endonly { justify-content: flex-end; }
 .rep .cardhead .acts { display: flex; gap: 10px; align-items: center; }
 .rep .headline { padding: 0; display: block; }
 .rep .headline b { font: 700 28px/1.15 var(--display); letter-spacing: -0.02em; }

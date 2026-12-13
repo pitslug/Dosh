@@ -12,6 +12,8 @@ interface Shown { body: SimulationInputs; result: SimulationResult }
 
 const C = { min: 'var(--plan)', you: 'var(--now)', split: 'var(--plan)', port: 'var(--short)', target: 'var(--ink)' };
 export const NOT_ADVICE = 'This is a projection, not financial or tax advice.';
+/** A caution about the figures on screen: always shown, never behind the i. */
+export const LEFT_OUT = 'Fees, fixed-rate and interest-only periods are left out.';
 
 function Legend({ items }: { items: [string, string, boolean?][] }) {
   return (
@@ -234,8 +236,9 @@ function Notes({ advanced }: { advanced: boolean }) {
         {advanced && <span>Growth applies on each anniversary of the start date. The bonus is paid each year on its date; into the offset it lowers the interest and stays yours to use. Property and the portfolio grow a little each period.</span>}
         {advanced && <span>Debt recycling: on each anniversary the year’s tax on the split is settled first (a refund goes onto the home loan; tax to pay comes from elsewhere). Then that share of what was paid above the minimum is borrowed back as an interest-only split and invested, under the max LVR with room left for redraws still to come. Where the split’s interest is more than the income, the gap comes out of your repayments above the minimum.</span>}
         {advanced && <span>Franking credits, fees and capital gains tax before a sale are left out; check the structure with an accountant first.</span>}
-        <span>Effectively paid off is the first repayment date the offset reaches the balance; from then on no interest is charged. Fees, fixed-rate and interest-only periods are left out.</span>
+        <span>Effectively paid off is the first repayment date the offset reaches the balance; from then on no interest is charged.</span>
       </InfoTip></h2>
+      <p>{LEFT_OUT}</p>
       <p>{NOT_ADVICE}</p>
     </section>
   );

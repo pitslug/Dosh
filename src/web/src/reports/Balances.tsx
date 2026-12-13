@@ -25,7 +25,7 @@ export function Balances({ r, span }: { r: BalancesReport; span: string }) {
 
   return (
     <section className="pane card">
-      <div className="cardhead">
+      <div className="cardhead endonly">
         <div className="acts">
           <label className="onsw"><input type="checkbox" checked={combinedOnly} disabled={many} onChange={(e) => setTotal(e.target.checked)} />Total</label>
         </div>
