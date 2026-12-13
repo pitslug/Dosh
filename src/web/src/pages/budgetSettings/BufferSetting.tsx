@@ -7,6 +7,7 @@ import { toIsoMonth } from '../../dates';
 import { useBudget, useCategories, useInvalidatePlan } from '../../queries';
 import { fullCategoryName } from '../../register/lists';
 import { useToast } from '../../ui/Toast';
+import { InfoTip } from '../../ui/InfoTip';
 
 const NEW = 'new';
 
@@ -47,7 +48,7 @@ export function BufferSetting({ budget: b }: { budget: Budget }) {
   // Whether the nominated category is in effect is the budget read's word (SPEC 4.9).
   const { data: month } = useBudget(b.id, toIsoMonth(today()), 'month', 'now');
   // The setting keeps its place while the categories load.
-  if (!groups) return <div className="setting" aria-busy="true"><div><h2>Monthly buffer</h2><p className="note">{BUFFER_TEXT.chooserNote}</p></div></div>;
+  if (!groups) return <div className="setting" aria-busy="true"><div><h2>Monthly buffer <InfoTip label="About the monthly buffer"><span>{BUFFER_TEXT.chooserNote}</span></InfoTip></h2></div></div>;
 
   const current = groups.flatMap((g) => g.categories.flatMap((c) => [c, ...c.items])).find((c) => c.isMonthlyBuffer) ?? null;
   const value = choice ?? current?.id ?? '';
@@ -113,8 +114,10 @@ export function BufferSetting({ budget: b }: { budget: Budget }) {
   return (
     <div className="setting">
       <div>
-        <h2><label htmlFor="bs-buffer">Monthly buffer</label></h2>
-        <p className="note">{BUFFER_TEXT.chooserNote}</p>
+        <h2>
+          <label htmlFor="bs-buffer">Monthly buffer</label>{' '}
+          <InfoTip label="About the monthly buffer"><span>{BUFFER_TEXT.chooserNote}</span></InfoTip>
+        </h2>
       </div>
       <div className="field sm">
         <select id="bs-buffer" value={value} onChange={(e) => choose(e.target.value)}

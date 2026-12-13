@@ -235,6 +235,20 @@ describe('the Monthly buffer chooser', () => {
     expect(screen.getByText('Only categories with no Need and no line items can be the buffer.')).toBeTruthy();
   });
 
+  it('keeps what the buffer does behind an i in its heading', async () => {
+    const { BUFFER_TEXT } = await import('../../labels');
+    open(`/b/${FIXTURE_BUDGET_ID}/settings`);
+    await page();
+    await chooser();
+    const tip = screen.getByRole('button', { name: 'About the monthly buffer' });
+    expect(tip.closest('h2')).toBeTruthy();
+    expect(tip.closest('label')).toBeNull();
+    const words = document.getElementById(tip.getAttribute('aria-controls') ?? '');
+    expect(words?.hidden).toBe(true);
+    expect(words?.textContent).toBe(BUFFER_TEXT.chooserNote);
+    expect(document.querySelector('p.note')?.textContent).not.toBe(BUFFER_TEXT.chooserNote);
+  });
+
   it('nominates a category with the category PATCH, and the budget page then shows it as the buffer', async () => {
     const spare = await home().createCategory({ groupId: 'living', name: 'Spare money' });
     const update = vi.spyOn(home(), 'updateCategory');
