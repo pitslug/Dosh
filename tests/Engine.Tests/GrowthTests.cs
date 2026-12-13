@@ -51,12 +51,27 @@ public class GrowthTests
     }
 
     [Fact]
-    public void Of_two_rates_equally_near_the_lower_is_taken()
+    public void Of_rates_equally_near_the_one_nearest_zero_is_taken()
     {
-        // 1 cent over one year: 0 bp and 1 bp both leave 1 cent (round(1 x 10,001 / 10,000) = 1), and so does every rate
-        // down to -5,000 bp (round(0.5) = 1, half away from zero); the lowest of them is the answer.
-        Assert.Equal(-5_000, Rate(1, 1, "2025-01-01", "2026-01-01"));
+        // 100 cents to 101 over a year: every rate from 50 to 149 bp gives 101 (half away from zero); 50 is nearest zero.
+        Assert.Equal(50, Rate(100, 101, "2025-01-01", "2026-01-01"));
+        // 100 cents to 99: every rate from -150 to -51 bp gives 99; -51 is nearest zero.
+        Assert.Equal(-51, Rate(100, 99, "2025-01-01", "2026-01-01"));
     }
+
+    [Fact]
+    public void An_unchanged_value_grows_at_nothing_however_small_or_short()
+    {
+        // 1 cent over a year: every rate from -5,000 to 4,999 bp leaves 1 cent.
+        Assert.Equal(0, Rate(1, 1, "2025-01-01", "2026-01-01"));
+        // $1,000.00 over 10 days: -1 bp moves it by 0.27 cents, which rounds away.
+        Assert.Equal(0, Rate(100_000, 100_000, "2026-01-01", "2026-01-11"));
+    }
+
+    [Fact]
+    public void A_rise_reached_only_at_the_top_of_the_range_is_that_rate() =>
+        // 101x in a year is exactly 1,000,000 bp: a rate reaches it, so it is said.
+        Assert.Equal(1_000_000, Rate(1_000_000, 101_000_000, "2025-01-01", "2026-01-01"));
 
     [Fact]
     public void A_value_grown_to_nothing_is_minus_ten_thousand() =>
@@ -79,9 +94,13 @@ public class GrowthTests
         Assert.Null(Rate(100_000, -1, "2025-01-01", "2026-01-01"));
 
     [Fact]
-    public void A_rise_too_fast_to_say_has_no_rate() =>
+    public void A_rise_no_rate_up_to_the_top_of_the_range_reaches_has_no_rate()
+    {
+        // $1.00 to $2.00 in a day: even 1,000,000 bp adds only 27 cents in a day.
+        Assert.Null(Rate(100, 200, "2026-01-01", "2026-01-02"));
         // 1 cent to $10 billion in one day.
         Assert.Null(Rate(1, 1_000_000_000_000, "2026-01-01", "2026-01-02"));
+    }
 
     [Fact]
     public void A_rise_just_inside_the_top_of_the_range_has_a_rate() =>

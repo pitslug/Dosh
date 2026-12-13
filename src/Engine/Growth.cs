@@ -16,7 +16,7 @@ public static class Growth
     /// <summary>The lowest rate searched: a value grown to nothing in a year.</summary>
     public const int LowestBp = -10_000;
 
-    /// <summary>The highest rate searched; an answer at it is too fast to say.</summary>
+    /// <summary>The highest rate searched; a value no rate up to it reaches is too fast to say.</summary>
     public const int HighestBp = 1_000_000;
 
     /// <summary>The value at an anniversary: the last one's x (10,000 + g) / 10,000, rounded to the cent half away from zero.</summary>
@@ -45,9 +45,9 @@ public static class Growth
     /// <summary>
     /// Growth a year (docs/SPEC.md 4.29): the whole basis points g from -10,000 to 1,000,000 at which
     /// <paramref name="fromCents"/> on <paramref name="fromDate"/>, grown by this rule, comes nearest to
-    /// <paramref name="toCents"/> on <paramref name="toDate"/>; of rates equally near, the lowest. Null when the later date is
-    /// not after the earlier, when the first value is 0 or less, when the later one is below 0, or when the answer is
-    /// 1,000,000 (too fast to say).
+    /// <paramref name="toCents"/> on <paramref name="toDate"/>; of rates equally near, the one nearest zero, so an unchanged
+    /// value reads 0 however short the gap. Null when the later date is not after the earlier, when the first value is 0 or
+    /// less, when the later one is below 0, or when no rate up to 1,000,000 reaches the later value (too fast to say).
     /// </summary>
     public static int? AnnualRateBp(long fromCents, long toCents, DateOnly fromDate, DateOnly toDate)
     {
@@ -60,36 +60,45 @@ public static class Growth
         Int128 cap = 2 * (Int128)Math.Max(fromCents, toCents) + 1;
         Int128 At(int g) => Grow(fromCents, g, fromDate, toDate, cap);
 
-        // The lowest g whose value reaches toCents, if any.
-        int lo = LowestBp, hi = HighestBp;
-        if (At(hi) < toCents) return null; // every rate falls short: the nearest is the highest, too fast to say
-        while (lo < hi)
-        {
-            var mid = lo + (hi - lo) / 2;
-            if (At(mid) >= toCents) hi = mid;
-            else lo = mid + 1;
-        }
+        if (At(HighestBp) < toCents) return null; // no rate reaches it: too fast to say
 
-        // lo is the lowest rate reaching toCents; below it every value is short, the nearest of them at lo - 1. Values equal
-        // across a run of rates take the run's lowest: lo is already the lowest reaching toCents, and the lowest rate with the
-        // value of lo - 1 is found by a second search.
-        var answer = lo;
+        // lo: the lowest rate whose value reaches toCents. Every rate below it falls short, the nearest of them having the
+        // value of lo - 1. Rates with one value form a run, so the rates nearest toCents are the run of lo's value, the run of
+        // lo - 1's, or both (one run of rates, since they meet); of them the answer is the one nearest zero.
+        var lo = FirstReaching(toCents, LowestBp, HighestBp, At);
+        var above = At(lo);
+        int first = lo, last = LastWith(above, lo, HighestBp, At);
         if (lo > LowestBp)
         {
             var below = At(lo - 1);
-            if (toCents - below <= At(lo) - toCents) answer = LowestWith(below, LowestBp, lo - 1, At);
+            var shortBy = toCents - below;
+            var overBy = above - toCents;
+            if (shortBy <= overBy) first = FirstReaching(below, LowestBp, lo - 1, At);
+            if (shortBy < overBy) last = lo - 1;
         }
-        return answer == HighestBp ? null : answer;
+        return Math.Clamp(0, first, last);
     }
 
-    /// <summary>The lowest g in [lo, hi] whose value is <paramref name="value"/>, given that hi's is.</summary>
-    private static int LowestWith(Int128 value, int lo, int hi, Func<int, Int128> at)
+    /// <summary>The lowest g in [lo, hi] whose value is at least <paramref name="value"/>, given that hi's is.</summary>
+    private static int FirstReaching(Int128 value, int lo, int hi, Func<int, Int128> at)
     {
         while (lo < hi)
         {
             var mid = lo + (hi - lo) / 2;
             if (at(mid) >= value) hi = mid;
             else lo = mid + 1;
+        }
+        return lo;
+    }
+
+    /// <summary>The highest g in [lo, hi] whose value is at most <paramref name="value"/>, given that lo's is.</summary>
+    private static int LastWith(Int128 value, int lo, int hi, Func<int, Int128> at)
+    {
+        while (lo < hi)
+        {
+            var mid = lo + (hi - lo + 1) / 2;
+            if (at(mid) <= value) lo = mid;
+            else hi = mid - 1;
         }
         return lo;
     }
