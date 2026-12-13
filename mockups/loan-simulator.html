@@ -42,7 +42,15 @@
 .sim .modeswitch { display: grid; gap: 6px; padding-bottom: 12px; }
 .sim .modeswitch .seg { width: fit-content; }
 .sim .sec { padding: 12px 0 2px; border-top: 1px solid var(--line); display: grid; gap: 10px; }
-.sim .sec h2 { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 28px; }
+.sim .sec h3 { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 28px; margin: 0; font-size: calc(15px * var(--type-scale)); font-weight: 700; }
+.sim .sec h3 > span { display: inline-flex; align-items: center; gap: 6px; }
+/* Two groups: Loan details (folds away once it is right) and Strategy. */
+.sim .simgroup + .simgroup { margin-top: 10px; border-top: 2px solid var(--line); }
+.sim .ghead { margin: 0; padding: 12px 0 6px; display: flex; align-items: baseline; gap: 8px; font: 700 calc(12.5px * var(--type-scale)) var(--body); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.sim .ghead button, .sim .fold { display: inline-flex; align-items: baseline; gap: 6px; border: 0; background: none; padding: 0; font: inherit; text-transform: inherit; letter-spacing: inherit; color: inherit; cursor: pointer; }
+.sim .fold { font-weight: 700; color: var(--ink); }
+.sim .ghead button { white-space: nowrap; }
+.sim .gsum { margin: -2px 0 6px; font-size: calc(13px * var(--type-scale)); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sim .sec .two { gap: 10px; }
 .sim .sec .note { font-size: calc(12.5px * var(--type-scale)); }
 .sim .field.sm label { font-size: calc(12.5px * var(--type-scale)); }
@@ -87,7 +95,7 @@
 .sim .ms { display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 0 22px; margin: 0; }
 .sim .ms div { display: flex; justify-content: space-between; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: calc(14px * var(--type-scale)); }
 .sim .ms dt { color: var(--muted); }
-.sim .ms dd { margin: 0; font-weight: 600; text-align: right; }
+.sim .ms dd { margin: 0; font-weight: 600; text-align: right; white-space: nowrap; }
 .sim .finder { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-top: 14px; align-items: end; }
 .sim .finder-out { margin: 10px 0 0; font-size: calc(14px * var(--type-scale)); }
 .sim .finder-row { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin: 10px 0 12px; }
@@ -397,6 +405,9 @@ function entriesHtml(list, kind) {
       ${e.fromLoan ? `<span class="tag now">From ${esc(acctName(cur.accountId) || 'the loan')}</span>` : ''}</div>`).join('')}</div>`;
 }
 const addBtn = (kind, what) => `<button type="button" class="btn ghost sm" data-add="${kind}" aria-label="Add a ${what}">+ Add</button>`;
+let folds = { details: false, recycling: false };
+try { const k = JSON.parse(localStorage.getItem('sim-folds') || '{}'); for (const n of Object.keys(folds)) if (typeof k[n] === 'boolean') folds[n] = k[n]; } catch (e) {}
+const arrow = open => `<span aria-hidden="true">${open ? '\u25BE' : '\u25B8'}</span>`;
 function inputsHtml() {
   const I = cur.inputs, adv = I.advanced, per = PER[I.freq];
   const freqSel = `<div class="field sm"><label for="i-freq">How often</label><select id="i-freq" data-k="freq" data-redraw="1">${['weekly', 'fortnightly', 'monthly'].map(f => `<option value="${f}"${f === I.freq ? ' selected' : ''}>${f[0].toUpperCase() + f.slice(1)}</option>`).join('')}</select></div>`;
@@ -410,7 +421,10 @@ function inputsHtml() {
     <div class="modeswitch"><div class="seg" role="group" aria-label="Which settings are counted">
       <button type="button" data-mode="simple" aria-pressed="${!adv}">Simple</button><button type="button" data-mode="advanced" aria-pressed="${adv}">Advanced</button></div>
 </div>
-    <div class="sec"><h2>Loan</h2>
+    <div class="simgroup">
+    <h2 class="ghead"><button type="button" data-fold="details" aria-expanded="${!folds.details}">${arrow(!folds.details)} Loan details</button></h2>
+    ${folds.details ? `<p class="gsum">${esc(detailsSummary(I))}</p>` : ''}
+    ${folds.details ? '' : `<div class="sec"><h3>Loan</h3>
       ${moneyBox('balance', 'Balance owing', I.balance, 'placeholder="0.00"')}
       <div class="two">${box('rate', 'Interest rate, % a year', I.rate, 'inputmode="decimal" autocomplete="off" placeholder="0.00"')}${freqSel}</div>
       <div class="two">${dateBox('start', 'Start date', I.start)}${dateBox('first', 'First repayment', I.first)}</div>
@@ -420,31 +434,46 @@ function inputsHtml() {
         <label class="check"><input type="radio" name="by" value="minimum" data-k="by" data-redraw="1"${byTerm ? '' : ' checked'}>Minimum repayment</label></fieldset>
       ${termBoxes}
     </div>
-    <div class="sec"><h2>Offset account ${tip('offset', 'About the offset', ['Interest is charged on the balance less the offset.'])}</h2>
-      <div class="two">${moneyBox('offset', 'Balance today', I.offset)}${moneyBox('offsetMonthly', 'Added each month', I.offsetMonthly)}</div>
-      ${adv ? box('offGrowth', 'Offset money growth, % a year', I.offGrowth, 'inputmode="decimal" autocomplete="off"') : ''}
-      <p class="note">A negative monthly amount takes money out.</p>
+    <div class="sec"><h3><span>Offset account ${tip('offset', 'About the offset', ['Interest is charged on the balance less the offset.'])}</span></h3>
+      ${moneyBox('offset', 'Balance today', I.offset)}
     </div>
-    <div class="sec"><h2>Your repayment</h2>
-      ${moneyBox('repayment', `What you pay, per ${per}`, I.repayment, 'placeholder="The minimum"')}
+    <div class="sec"><h3>Rate changes ${addBtn('rates', 'rate change')}</h3>${entriesHtml(I.rates, 'rates')}</div>
+    ${adv ? `<div class="sec"><h3><span>Property ${tip('lvr', 'About LVR', ['LVR is all debt on the property over its value; the offset is not taken off.'])}</span></h3>
+      <div class="two">${moneyBox('propValue', 'Value today', I.propValue, 'placeholder="None"')}${box('propGrowth', 'Growth, % a year', I.propGrowth, 'inputmode="decimal" autocomplete="off"')}</div></div>` : ''}`}
+    </div>
+    <div class="simgroup">
+    <h2 class="ghead">Strategy</h2>
+    <div class="sec"><h3>What you choose to pay</h3>
+      ${moneyBox('repayment', `Your repayment, per ${per}`, I.repayment, 'placeholder="The minimum"')}
       ${adv ? box('repGrowth', 'Repayment growth, % a year', I.repGrowth, 'inputmode="decimal" autocomplete="off"') : ''}
       <p class="note" id="minhint"></p>
     </div>
-    ${adv ? `<div class="sec"><h2>Yearly bonus</h2>
+    <div class="sec"><h3>Into the offset</h3>
+      ${moneyBox('offsetMonthly', 'Added each month', I.offsetMonthly)}
+      ${adv ? box('offGrowth', 'Offset money growth, % a year', I.offGrowth, 'inputmode="decimal" autocomplete="off"') : ''}
+      <p class="note">A negative monthly amount takes money out.</p>
+    </div>
+    ${adv ? `<div class="sec"><h3>Yearly bonus</h3>
       <div class="two">${moneyBox('bonus', 'Amount', I.bonus, 'placeholder="None"')}${dateBox('bonusDate', 'First paid', I.bonusDate)}</div>
       <div class="two">${box('bonusGrowth', 'Growth, % a year', I.bonusGrowth, 'inputmode="decimal" autocomplete="off"')}
         <div class="field sm"><label for="i-bonusTo">Goes to</label><select id="i-bonusTo" data-k="bonusTo"><option value="loan"${I.bonusTo === 'loan' ? ' selected' : ''}>The loan</option><option value="offset"${I.bonusTo === 'offset' ? ' selected' : ''}>The offset account</option></select></div></div></div>` : ''}
-    <div class="sec"><h2>Lump sums ${addBtn('lumps', 'lump sum')}</h2>${entriesHtml(I.lumps, 'lumps')}</div>
-    ${adv ? `<div class="sec"><h2>Redraws ${addBtn('redraws', 'redraw')}</h2>${entriesHtml(I.redraws, 'redraws')}<p class="note">Money taken back out of the loan.</p></div>` : ''}
-    <div class="sec"><h2>Rate changes ${addBtn('rates', 'rate change')}</h2>${entriesHtml(I.rates, 'rates')}</div>
-    ${adv ? `<div class="sec"><h2>Property ${tip('lvr', 'About LVR', ['LVR is all debt on the property over its value; the offset is not taken off.'])}</h2>
-      <div class="two">${moneyBox('propValue', 'Value today', I.propValue, 'placeholder="None"')}${box('propGrowth', 'Growth, % a year', I.propGrowth, 'inputmode="decimal" autocomplete="off"')}</div></div>
-    <div class="sec"><h2>Debt recycling <label class="onsw"><input type="checkbox" id="i-drOn" data-k="drOn" data-redraw="1"${I.drOn ? ' checked' : ''}>On</label>${I.drOn ? ' ' + tip('recycling', 'About debt recycling', ['Each year that share of what you paid above the minimum is borrowed back as an interest-only split and invested, within the max LVR.', 'Income and tax refunds go onto the home loan.']) : ''}</h2>
-      <div class="two">${box('drShare', 'Share recycled, %', I.drShare, 'inputmode="decimal" autocomplete="off"')}${moneyBox('drFixed', 'Plus each year', I.drFixed)}</div>
+    <div class="sec"><h3>Lump sums ${addBtn('lumps', 'lump sum')}</h3>${entriesHtml(I.lumps, 'lumps')}</div>
+    ${adv ? `<div class="sec"><h3>Redraws ${addBtn('redraws', 'redraw')}</h3>${entriesHtml(I.redraws, 'redraws')}<p class="note">Money taken back out of the loan.</p></div>
+    <div class="sec"><h3><span><button type="button" class="fold" data-fold="recycling" aria-expanded="${!folds.recycling}">${arrow(!folds.recycling)} Debt recycling</button> ${tip('recycling', 'About debt recycling', ['Each year that share of what you paid above the minimum is borrowed back as an interest-only split and invested, within the max LVR.', 'Income and tax refunds go onto the home loan.'])}</span>
+        <label class="onsw"><input type="checkbox" id="i-drOn" data-k="drOn" data-redraw="1"${I.drOn ? ' checked' : ''}>On</label></h3>
+      ${folds.recycling ? '' : `<div class="two">${box('drShare', 'Share recycled, %', I.drShare, 'inputmode="decimal" autocomplete="off"')}${moneyBox('drFixed', 'Plus each year', I.drFixed)}</div>
       <div class="two">${box('drLvr', 'Max LVR, %', I.drLvr, 'inputmode="decimal" autocomplete="off"')}${box('drRate', 'Split rate, % a year', I.drRate, 'inputmode="decimal" autocomplete="off" placeholder="Home loan rate"')}</div>
       <div class="two">${box('drYield', 'Income yield, % a year', I.drYield, 'inputmode="decimal" autocomplete="off"')}${box('drGrowth', 'Portfolio growth, % a year', I.drGrowth, 'inputmode="decimal" autocomplete="off"')}</div>
-      ${box('drTax', 'Tax rate with the Medicare levy, %', I.drTax, 'inputmode="decimal" autocomplete="off"')}</div>` : ''}
+      ${box('drTax', 'Tax rate with the Medicare levy, %', I.drTax, 'inputmode="decimal" autocomplete="off"')}`}</div>` : ''}
+    </div>
   </section>`;
+}
+
+function detailsSummary(I) {
+  const n = Number(String(I.balance).replace(/,/g, ''));
+  const bal = I.balance && isFinite(n) ? '$' + n.toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : 'No balance';
+  const rate = I.rate ? I.rate + '%' : 'no rate';
+  return `${bal} at ${rate}, paid ${I.freq}`;
 }
 
 /* ---------- drawing: the results ---------- */
@@ -466,7 +495,7 @@ function milestonesHtml(R) {
   const p = R.strat.pts, P0 = R.v.bal, last = p[p.length - 1];
   const below = f => { const x = p.find(q => q.bal <= P0 * f); return x ? monthYear(x.dn) : '–'; };
   const half = p.find(q => q.bal > 0 && q.offset >= q.bal / 2);
-  const rows = [['Effectively paid off (offset reaches the balance)', R.strat.eff ? longDate(R.strat.eff) : '–'], ['Paid off', R.strat.cleared ? longDate(R.strat.payoff) : 'Not within the term plus 10 years'],
+  const rows = [['Effectively paid off<br>(offset reaches the balance)', R.strat.eff ? longDate(R.strat.eff) : '–'], ['Paid off', R.strat.cleared ? longDate(R.strat.payoff) : 'Not within the term plus 10 years'],
     ['Balance under 75% of today’s', below(.75)], ['Balance under 50% of today’s', below(.5)], ['Balance under 25% of today’s', below(.25)],
     ['Offset covers half the loan', half ? monthYear(half.dn) : '–'], ['Total repaid', whole(last.paid)], ['Interest as a share of repayments', last.paid ? pct1(R.strat.totalInt / last.paid) : '–']];
   return `<section class="pane card"><div class="cardhead"><h2>Milestones</h2></div><dl class="ms">${rows.map(r => `<div><dt>${r[0]}</dt><dd>${r[1]}</dd></div>`).join('')}</dl></section>`;
@@ -632,7 +661,7 @@ function drawResults() {
   if ($('#i-minout')) $('#i-minout').value = T ? fmt(T.min0) + ' a ' + per : '';
   if ($('#i-termout')) $('#i-termout').value = T ? span(lastRun.v.start, T.end) + ', ' + T.n + ' repayments' : '';
   const own = lastRun && lastRun.v.repayment;
-  $('#minhint').textContent = T ? `Minimum now: ${fmt(T.min0)} a ${per}.${own !== null && own < T.min0 ? ' Yours is below it, so the minimum is paid.' : ''}` : '';
+  if ($('#minhint')) $('#minhint').textContent = T ? `The minimum is ${fmt(T.min0)} a ${per} now.${own !== null && own < T.min0 ? ' Yours is below it, so the minimum is paid.' : ''}` : '';
   res.scrollTop = top; putFocus(f);
 }
 function schedule() { clearTimeout(timer); timer = setTimeout(drawResults, 300); }
@@ -700,6 +729,8 @@ document.addEventListener('click', e => {
     lastGood = null; render(); $('#picker').focus(); return;
   }
   if (pickerOpen && !t.closest('#sc-menu')) { pickerOpen = false; drawHead(); }
+  const fd = t.closest('[data-fold]');
+  if (fd) { const k = fd.dataset.fold; folds[k] = !folds[k]; try { localStorage.setItem('sim-folds', JSON.stringify(folds)); } catch (e) {} render(); $(`[data-fold="${k}"]`).focus(); return; }
   const md = t.closest('[data-mode]');
   if (md) { cur.inputs.advanced = md.dataset.mode === 'advanced'; render(); $(`[data-mode="${md.dataset.mode}"]`).focus(); return; }
   const add = t.closest('[data-add]');
