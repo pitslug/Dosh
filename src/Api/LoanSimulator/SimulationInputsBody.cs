@@ -152,6 +152,13 @@ public sealed record SimulationInputsBody
     }
 
     /// <summary>
+    /// These inputs as a scenario stores them: in Simple a property <c>accountId</c> is stored as null, since only Advanced
+    /// checks it (docs/SPEC.md 4.27); the figures stay as sent.
+    /// </summary>
+    public SimulationInputsBody AsStored() =>
+        Advanced != true && Property is { AccountId: not null } property ? this with { Property = property with { AccountId = null } } : this;
+
+    /// <summary>
     /// These inputs as a stored scenario reads them: a property <c>accountId</c> that is no longer an open property tracking
     /// account in this budget reads null, and the figures stay.
     /// </summary>

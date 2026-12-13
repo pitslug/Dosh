@@ -42,6 +42,12 @@ public sealed class AccountService(AppDbContext db, TimeProvider time, Budget.Bu
         var asAt = DateBounds.Check(input.AsAt ?? throw ApiProblem.BadInput("asAt is required: the date of the opening figure."), "asAt");
         var opening = input.OpeningCents ?? 0;
         var trackingKind = RequireTrackingKind(group, input.TrackingKind);
+        // A tracking account's opening figure is its first valuation, held to a valuation's rules (docs/SPEC.md 4.29).
+        if (group == AccountGroup.Tracking)
+        {
+            Valuations.ValuationService.CheckDate(asAt, "asAt", Today());
+            Valuations.ValuationService.CheckAmount(opening, "The opening figure");
+        }
         // Only an import may add a loan without its terms (SPEC 4.8); by hand they come with the loan.
         if (group == AccountGroup.Loan && input.Loan is null)
             throw ApiProblem.BadInput("A loan needs its terms: rateBasisPoints, repaymentCents, frequency and nextDue.");

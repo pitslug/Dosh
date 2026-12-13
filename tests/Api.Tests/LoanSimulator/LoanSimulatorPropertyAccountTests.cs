@@ -56,12 +56,22 @@ public class LoanSimulatorPropertyAccountTests(TestHost host) : IClassFixture<Te
     }
 
     [Fact]
-    public async Task In_Simple_the_account_is_not_checked()
+    public async Task In_Simple_the_account_is_not_checked_and_is_stored_as_null()
     {
         var cash = await _api.CreateAccount(BudgetKit.Name("Sim simple cash"));
+        var house = await Tracking(_api, "Sim simple house");
 
         await _api.Ok(Run(_api, WithProperty(cash, advanced: false)));
-        await _api.Ok(Send(_api, HttpMethod.Post, "/api/loan-scenarios", Scenario(BudgetKit.Name("Simple kept"), WithProperty(cash, advanced: false))));
+        foreach (var account in new[] { cash, house })
+        {
+            var saved = await _api.Ok(Send(_api, HttpMethod.Post, "/api/loan-scenarios", Scenario(BudgetKit.Name("Simple kept"), WithProperty(account, advanced: false))));
+            Assert.Equal(JsonValueKind.Null, saved.GetProperty("inputs").GetProperty("property").GetProperty("accountId").ValueKind);
+            string? stored = null;
+            await host.WithDbAsync(async db => stored = (await db.Set<Budgeting.Api.LoanSimulator.LoanScenario>().SingleAsync(x => x.Id == saved.Id())).Inputs);
+            Assert.DoesNotContain(account.ToString(), stored);
+            // The figures are kept as sent.
+            Assert.Equal(110_000_000, saved.GetProperty("inputs").GetProperty("property").Cents("valueCents"));
+        }
     }
 
     [Fact]

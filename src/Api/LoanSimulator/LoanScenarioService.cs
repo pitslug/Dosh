@@ -169,7 +169,7 @@ public sealed class LoanScenarioService(AppDbContext db, TimeProvider time)
     {
         if (inputs is null) throw SimulationInputsBody.Invalid("Enter the loan's figures.");
         await inputs.RunAsync(db);
-        return inputs;
+        return inputs.AsStored();
     }
 
     private DateTimeOffset Now() => Timestamps.ToMicroseconds(time.GetUtcNow());

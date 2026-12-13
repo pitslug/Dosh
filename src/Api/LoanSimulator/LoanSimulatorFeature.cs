@@ -4,7 +4,7 @@ using Budgeting.Api.Infrastructure;
 namespace Budgeting.Api.LoanSimulator;
 
 /// <summary>
-/// The loan simulator (docs/SPEC.md 4.27): a projection that reads the budget's loans and writes only saved scenarios; no
+/// The loan simulator (docs/SPEC.md 4.27): a projection that reads the budget's loans (and whether a linked property account exists) and writes only saved scenarios; no
 /// budget figure reads either. No handler binds <c>budgetId</c>: the budget is the request's <c>CurrentBudget</c>.
 /// </summary>
 public sealed class LoanSimulatorFeature : IFeature
@@ -21,7 +21,8 @@ public sealed class LoanSimulatorFeature : IFeature
 
     public void MapBudgetEndpoints(RouteGroupBuilder budget)
     {
-        // A run reads and writes nothing; it runs in the budget only so that it answers only to a member.
+        // A run writes nothing and reads only whether a linked property account exists (in Advanced, never its value); it runs
+        // in the budget so that it answers only to a member and the account is found through the budget filter.
         budget.MapGroup("/loan-simulator").AddEndpointFilter<ApiErrorFilter>()
             .MapPost("/run", (SimulationInputsBody inputs, AppDbContext db) => inputs.RunAsync(db));
         budget.MapGroup("/accounts").AddEndpointFilter<ApiErrorFilter>()

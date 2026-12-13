@@ -120,7 +120,7 @@ public class ValuationHistoryTests
     {
         using var app = new FixedDateApp(Today);
         var house = await House(app.Api, asAt: "2026-06-01", opening: 50_000_000);
-        // Stored before the rule refusing dates after today: moved directly in the database.
+        // No write makes this since 13 December 2026, but data stored before then may hold it: moved directly in the database.
         await app.WithDbAsync(async db =>
         {
             var v = await db.Set<Valuation>().SingleAsync(x => x.AccountId == house);
@@ -260,6 +260,112 @@ public class ValuationHistoryTests
 
         Assert.Equal(49_000_000, (await app.Api.Ok(app.Api.Patch($"/api/valuations/{twin}", new { amountCents = 49_000_000 }))).Cents("amountCents"));
         Assert.Equal(48_000_000, (await app.Api.Ok(app.Api.Patch($"/api/valuations/{twin}", new { date = "2026-01-10", amountCents = 48_000_000 }))).Cents("amountCents"));
+    }
+
+    [Fact]
+    public async Task Growth_and_its_since_date_are_null_when_nothing_older_than_the_latest_counts()
+    {
+        using var app = new FixedDateApp(Today);
+        // One valuation on or before today, and one after it (stored before the rule).
+        var house = await House(app.Api, asAt: "2026-06-01", opening: 50_000_000);
+        await app.WithDbAsync(async db =>
+        {
+            db.Add(new Valuation { AccountId = house, Date = D("2027-01-05"), AmountCents = 55_000_000 });
+            await db.SaveChangesAsync();
+        });
+
+        var read = await app.Api.Get($"/api/accounts/{house}/valuations");
+
+        Assert.Equal("2026-06-01", read.Str("latestDate"));
+        Assert.Equal(JsonValueKind.Null, read.GetProperty("growthBp").ValueKind);
+        Assert.Equal(JsonValueKind.Null, read.GetProperty("growthSince").ValueKind);
+    }
+
+    [Fact]
+    public async Task Growth_and_its_since_date_are_null_with_same_day_twins_only()
+    {
+        using var app = new FixedDateApp(Today);
+        var house = await House(app.Api, asAt: "2026-06-01", opening: 50_000_000);
+        await app.WithDbAsync(async db =>
+        {
+            db.Add(new Valuation { AccountId = house, Date = D("2026-06-01"), AmountCents = 51_000_000 });
+            await db.SaveChangesAsync();
+        });
+
+        var read = await app.Api.Get($"/api/accounts/{house}/valuations");
+
+        Assert.Equal(JsonValueKind.Null, read.GetProperty("growthBp").ValueKind);
+        Assert.Equal(JsonValueKind.Null, read.GetProperty("growthSince").ValueKind);
+    }
+
+    [Fact]
+    public async Task Same_day_twins_are_listed_greater_id_first_and_the_greater_id_is_the_value()
+    {
+        using var app = new FixedDateApp(Today);
+        var house = await House(app.Api, asAt: "2026-01-10", opening: 50_000_000);
+        var low = Guid.Parse("00000000-0000-0000-0000-000000000001");
+        var high = Guid.Parse("ffffffff-ffff-ffff-ffff-fffffffffff1");
+        await app.WithDbAsync(async db =>
+        {
+            db.Add(new Valuation { Id = high, AccountId = house, Date = D("2026-11-20"), AmountCents = 53_000_000 });
+            db.Add(new Valuation { Id = low, AccountId = house, Date = D("2026-11-20"), AmountCents = 52_000_000 });
+            await db.SaveChangesAsync();
+        });
+
+        var read = await app.Api.Get($"/api/accounts/{house}/valuations");
+
+        var rows = read.GetProperty("valuations").EnumerateArray().ToList();
+        Assert.Equal([high, low], rows.Take(2).Select(r => r.Id()));
+        Assert.Equal(53_000_000, read.Cents("valueCents"));
+        // The greater id's row reads its change from its twin.
+        Assert.Equal(1_000_000, rows[0].Cents("changeCents"));
+        Assert.Equal(JsonValueKind.Null, rows[0].GetProperty("growthBp").ValueKind);
+    }
+
+    [Fact]
+    public async Task A_patch_emptying_the_date_or_the_value_is_refused()
+    {
+        using var app = new FixedDateApp(Today);
+        var house = await House(app.Api, asAt: "2026-01-10", opening: 50_000_000);
+        var first = (await app.Api.Get($"/api/accounts/{house}/valuations")).GetProperty("valuations")[0].Id();
+
+        await Refused(await app.Api.Send(HttpMethod.Patch, $"/api/valuations/{first}", """{"date":null}"""), HttpStatusCode.BadRequest);
+        await Refused(await app.Api.Send(HttpMethod.Patch, $"/api/valuations/{first}", """{"amountCents":null}"""), HttpStatusCode.BadRequest);
+
+        var only = Assert.Single((await app.Api.Get($"/api/accounts/{house}/valuations")).GetProperty("valuations").EnumerateArray());
+        Assert.Equal(("2026-01-10", 50_000_000L), (only.Str("date"), only.Cents("amountCents")));
+    }
+
+    [Fact]
+    public async Task Another_budgets_valuation_answers_an_edit_exactly_as_one_that_does_not_exist()
+    {
+        using var app = new FixedDateApp(Today);
+        var other = app.Api.ForBudget(await Budgets.BudgetKit.CreateBudgetAsync(app.Api.Client, "Valuations elsewhere"));
+        var theirs = await House(other, asAt: "2026-01-10", opening: 50_000_000);
+        var theirValuation = (await other.Get($"/api/accounts/{theirs}/valuations")).GetProperty("valuations")[0].Id();
+
+        var foreign = await app.Api.Patch($"/api/valuations/{theirValuation}", new { amountCents = 1 });
+        var unknown = await app.Api.Patch($"/api/valuations/{Guid.NewGuid()}", new { amountCents = 1 });
+
+        Assert.Equal(HttpStatusCode.NotFound, foreign.StatusCode);
+        Assert.Equal(await Budgets.BudgetKit.RefusalAsync(unknown), await Budgets.BudgetKit.RefusalAsync(foreign));
+        Assert.Equal(50_000_000, (await other.Get($"/api/accounts/{theirs}/valuations")).Cents("valueCents"));
+    }
+
+    [Fact]
+    public async Task A_new_tracking_account_s_first_valuation_follows_the_same_rules()
+    {
+        using var app = new FixedDateApp(Today);
+
+        Assert.Equal("A valuation cannot be dated after today.", await Refused(await app.Api.Post("/api/accounts",
+            new { name = "Future house", group = "tracking", trackingKind = "property", openingCents = 1, asAt = "2026-12-14" }), HttpStatusCode.BadRequest));
+        Assert.Equal("A value cannot be below $0.00.", await Refused(await app.Api.Post("/api/accounts",
+            new { name = "Negative house", group = "tracking", trackingKind = "property", openingCents = -1, asAt = "2026-12-01" }), HttpStatusCode.BadRequest));
+        Assert.DoesNotContain("house", (await app.Api.Get("/api/accounts")).GetRawText());
+
+        // Today and nothing are allowed.
+        await app.Api.Ok(app.Api.Post("/api/accounts",
+            new { name = "Empty block", group = "tracking", trackingKind = "property", openingCents = 0, asAt = Today }));
     }
 
     /// <summary>Records the isolation level of every database transaction the app begins.</summary>

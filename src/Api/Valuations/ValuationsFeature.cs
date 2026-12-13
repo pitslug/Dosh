@@ -92,14 +92,15 @@ public sealed class ValuationService(AppDbContext db, TimeProvider time)
         var then = AccountBalances.Latest(stored, yearAgoDay);
         var value = latest?.AmountCents ?? 0;
         var oldest = newestFirst.Count > 1 ? newestFirst[^1] : null;
+        var growth = oldest is null || latest is null ? null : Growth.AnnualRateBp(oldest.AmountCents, latest.AmountCents, oldest.Date, latest.Date);
 
         return new ValuationHistory(
             value,
             latest?.Date,
             then is null ? null : new ValuationYearAgo(yearAgoDay, then.AmountCents),
             then is null ? null : value - then.AmountCents,
-            oldest is null || latest is null ? null : Growth.AnnualRateBp(oldest.AmountCents, latest.AmountCents, oldest.Date, latest.Date),
-            oldest?.Date,
+            growth,
+            growth is null ? null : oldest!.Date,
             rows);
     }
 
@@ -188,15 +189,21 @@ public sealed class ValuationService(AppDbContext db, TimeProvider time)
             throw ApiProblem.Conflict(DateTakenText(date), DateTakenCode);
     }
 
-    private DateOnly CheckDate(DateOnly date)
+    private DateOnly CheckDate(DateOnly date) => CheckDate(date, "date", Today());
+
+    private static long CheckAmount(long cents) => CheckAmount(cents, "The value");
+
+    /// <summary>A valuation's date: within <see cref="DateBounds"/> (naming <paramref name="field"/>) and not after today.</summary>
+    public static DateOnly CheckDate(DateOnly date, string field, DateOnly today)
     {
-        DateBounds.Check(date, "date");
-        return date > Today() ? throw ApiProblem.BadInput(AfterTodayText) : date;
+        DateBounds.Check(date, field);
+        return date > today ? throw ApiProblem.BadInput(AfterTodayText) : date;
     }
 
-    private static long CheckAmount(long cents)
+    /// <summary>A valuation's amount: within <see cref="AmountBounds"/> (naming <paramref name="subject"/>) and 0 or more.</summary>
+    public static long CheckAmount(long cents, string subject)
     {
-        AmountBounds.Require(cents, "The value");
+        AmountBounds.Require(cents, subject);
         return cents < 0 ? throw ApiProblem.BadInput(BelowNothingText) : cents;
     }
 
