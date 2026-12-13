@@ -13,7 +13,7 @@ describe('the allocations question', () => {
       ] }],
       leftOut: [{ month: '2026-10', words: 'October 2026\'s allocations were left where they were: moving them would change other figures there, such as what a card payment holds.' }],
     }} />);
-    const bar = screen.getByRole('alertdialog', { name: 'Move the allocations too?' });
+    const bar = screen.getByRole('alertdialog', { name: 'Move past allocations too, so those months keep their figures?' });
     expect(bar.textContent).toContain('November 2026: $184.20 from Groceries, $184.20 to Eating out.');
     expect(bar.textContent).toContain('October 2026\'s allocations were left where they were: moving them would change other figures there, such as what a card payment holds.');
     // A month left out will change, so the bar promises only what it moves.
@@ -26,7 +26,7 @@ describe('the allocations question', () => {
       months: [{ month: '2026-11', changes: [{ categoryId: 'g', name: 'Groceries', changeCents: -500 }, { categoryId: 'e', name: 'Eating out', changeCents: 500 }] }],
       leftOut: [],
     }} />);
-    const bar = screen.getByRole('alertdialog', { name: 'Move the allocations too?' });
+    const bar = screen.getByRole('alertdialog', { name: 'Move past allocations too, so those months keep their figures?' });
     expect(bar.textContent).toContain('Past months keep their figures.');
     expect(bar.textContent).not.toContain('The months moved keep their figures.');
   });
@@ -34,10 +34,10 @@ describe('the allocations question', () => {
   it('answers each button once, and the second click of a double click not at all', () => {
     const onYes = vi.fn(), onNo = vi.fn(), onCancel = vi.fn();
     render(<MoveAllocationsBar onYes={onYes} onNo={onNo} onCancel={onCancel} moves={{ months: [], leftOut: [] }} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Yes, move them' }), { detail: 2 });
+    fireEvent.click(screen.getByRole('button', { name: 'Yes' }), { detail: 2 });
     expect(onYes).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Yes, move them' }));
-    fireEvent.click(screen.getByRole('button', { name: 'No, only the category' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Yes' }));
+    fireEvent.click(screen.getByRole('button', { name: 'No' }));
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect([onYes.mock.calls.length, onNo.mock.calls.length, onCancel.mock.calls.length]).toEqual([1, 1, 1]);
   });

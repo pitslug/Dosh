@@ -54,7 +54,7 @@ describe('the headline controls', () => {
     open('2026-12');
     // Fund it and Fund to next pay alike.
     const funds = await within(await headline()).findAllByRole('button', { name: /^Fund / });
-    expect(funds.map((f) => f.textContent)).toEqual(['Fund it', 'Fund to next pay']);
+    expect(funds.map((f) => f.textContent)).toEqual(['Fund it', 'Fund until next pay']);
     for (const fund of funds) {
       expect(fund.classList.contains('linkbtn')).toBe(true);
       expect(fund.classList.contains('btn')).toBe(false);

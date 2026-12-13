@@ -73,7 +73,7 @@ export const RUNWAY_TEXT = {
   billFalls: 'Falls due here',
   billNotCovered: 'Due, not covered',
   fundedLine: 'Funded-ahead line',
-  planNote: `Every column is the same averaged amount a week. Switch to ${L.now} to see when money is really needed.`,
+  planNote: `Averaged amount a week. ${L.now} shows when money is needed.`,
 } as const;
 export const payFlagText = (names: string[]): string => `${L.pay}: ${names.join(', ')}`;
 
@@ -112,8 +112,8 @@ export const STATE_TEXT = {
 
 /** The register's legend, on both registers (SPEC 4.20). */
 export const LEGEND_TEXT = {
-  uncleared: 'Not at the bank yet',
-  toApprove: 'From the bank, for you to approve',
+  uncleared: 'Not cleared',
+  toApprove: 'To approve (bold)',
   cleared: 'Cleared',
   reconciled: 'Reconciled',
 } as const;
@@ -209,7 +209,9 @@ export const UNDO_TEXT = {
  */
 export const BUFFER_TEXT = {
   mark: 'This budget’s monthly buffer',
-  about: `This budget’s monthly buffer. It takes the difference between ${L.plan} and ${L.needed} for weekly and fortnightly categories, so they keep round figures.`,
+  /** What the buffer does: behind the i icon beside its name, and the why text of its need. */
+  about: `Holds the difference between ${L.plan} and ${L.needed} for weekly and fortnightly categories, so they keep round figures.`,
+  aboutLabel: 'About the monthly buffer',
   shortSub: 'Buffer for weekly and fortnightly Needs',
   releasesSub: (money: string, month: string) => `Releases ${money} in ${month}`,
   putsIn: (month: string) => `${month} puts in`,
@@ -218,7 +220,7 @@ export const BUFFER_TEXT = {
   drawsWhy: (weeks: number, days: string) => `${weeks} ${days}: weekly and fortnightly categories need a fifth week`,
   fund: (money: string) => `Fund buffer: ${money}`,
   funded: '✓ Buffer funded',
-  release: (money: string) => `Release for the long month: ${money}`,
+  release: (money: string) => `Release ${money}`,
   /** A long month with nothing to release: the read cannot tell released from nothing to spare, so no tick. */
   nothingToRelease: 'Nothing to release',
   nothingToSpare: 'The buffer has nothing to spare for this month.',
@@ -226,7 +228,7 @@ export const BUFFER_TEXT = {
   laterNeedAll: 'Later months need what it holds.',
   /** A month whose Needed for the buffer is zero. */
   nothingToFund: 'Nothing to fund',
-  releaseHint: `Puts it back in ${L.unallocated}, then fund as usual. One step to undo.`,
+  releaseHint: `Goes back to ${L.unallocated}.`,
   /** The release is capped (releaseSetToCents above monthCents): only releaseCents can go, and why, from holdsCents. */
   onlyNow: (release: string) => `Only ${release} can be released now.`,
   laterNeedRest: 'Later months need the rest.',
@@ -239,18 +241,18 @@ export const BUFFER_TEXT = {
   shortBy: (money: string, month: string) => `Short by ${money} in ${month}.`,
   /** Why the nominated category is not in effect, by the server's word. No figures. */
   notInEffect: (word: BufferNotInEffect, name: string): string => {
-    const settings = 'choose another category as the buffer in Budget settings.';
+    const off = 'The buffer is not in effect:';
     switch (word) {
-      case 'hidden': return `${name} is nominated as the monthly buffer, but it is hidden, so it is not in effect. Show it, or ${settings}`;
-      case 'hasItems': return `${name} is nominated as the monthly buffer, but it holds line items, so it is not in effect. Choose another category as the buffer in Budget settings.`;
-      case 'notNormal': return `${name} is nominated as the monthly buffer, but it is a payment category, so it is not in effect. Choose another category as the buffer in Budget settings.`;
-      case 'hasNeed': return `${name} is nominated as the monthly buffer, but it has a ${L.needed} amount or a need by a date, so it is not in effect. Remove it, or ${settings}`;
-      case 'several': return 'More than one category is nominated as the monthly buffer, so none is in effect. Choose one in Budget settings.';
+      case 'hidden': return `${off} ${name} is hidden. Show it, or choose another in Budget settings.`;
+      case 'hasItems': return `${off} ${name} holds line items. Choose another in Budget settings.`;
+      case 'notNormal': return `${off} ${name} is a payment category. Choose another in Budget settings.`;
+      case 'hasNeed': return `${off} ${name} has a ${L.needed} amount or a need by a date. Remove it, or choose another in Budget settings.`;
+      case 'several': return `${off} more than one category is set as the buffer. Choose one in Budget settings.`;
     }
   },
   /** The server's words for a Needed amount on the buffer (`buffer_takes_no_need`), shown where Set Needs would be. */
-  takesNoNeed: (name: string) => `${name} is nominated as the monthly buffer, so it takes no ${L.needed} amount.`,
-  chooserNote: 'Weekly and fortnightly categories then keep round figures (4 or 5 weeks of money): the buffer is funded in four-week months and releases the fifth week in long months. One per budget.',
+  takesNoNeed: (name: string) => `${name} is the monthly buffer, so it takes no ${L.needed} amount.`,
+  chooserNote: 'Lets weekly and fortnightly categories keep round figures: funded in four-week months, it releases the fifth week in long ones.',
   chooserRule: 'Only categories with no Need and no line items can be the buffer.',
 } as const;
 
@@ -260,7 +262,7 @@ export const BUFFER_TEXT = {
  */
 export const MOVES_TEXT = {
   heading: 'Changes this month',
-  empty: 'No changes recorded for this month.',
+  empty: 'None yet.',
   set: (after: string) => `Set to ${after}`,
   movedOut: (name: string) => `Moved to ${name}`,
   movedIn: (name: string) => `Moved from ${name}`,
@@ -293,7 +295,7 @@ export const HIDE_TEXT = {
   holds: (name: string, amount: string) => `${name} holds ${amount}.`,
   holdsNothing: (name: string) => `${name} holds nothing this month.`,
   /** Later months' allocations add up to more than zero: clearing them gives that back. */
-  later: (amount: string) => `Its allocations in later months, ${amount} in all, go back to ${L.unallocated} as well.`,
+  later: (amount: string) => `Later months' ${amount} goes back to ${L.unallocated} too.`,
   /** They add up to less than zero: clearing them takes that from Unallocated. `amount` is the size, without a sign. */
   laterTakes: (amount: string) => `Its later months take ${amount} from ${L.unallocated} when cleared.`,
   /** They add up to zero, but there are some. */
@@ -307,7 +309,7 @@ export const HIDE_TEXT = {
   /** Escape or Cancel on a question whose hide is on its way, or Hide pressed again: the hide completes. */
   stillOnWay: (name: string) => `${name} is still being hidden.`,
   /** This month could not be read when Hide was pressed (every read was overtaken by another). */
-  notRead: 'Wait for this month to load, then try again.',
+  notRead: 'Wait for the month to load, then try again.',
   overspent: (name: string, amount: string) => `${name} is overspent by ${amount}. Cover it first.`,
   items: (name: string) => `${name} has line items holding money. Hide each line item first.`,
   /** A line item already hidden still holds money or is overspent: show it and deal with its money first. */
@@ -321,16 +323,14 @@ export const HIDE_TEXT = {
   go: `Return to ${L.unallocated}, then hide`,
   cover: 'Cover overspending',
   /** The budget page's toast once a category is hidden: `n` is the Hidden list's count afterwards. */
-  hidden: (name: string, n: number) => `${name} hidden. Show it again from Hidden (${n}), under the table.`,
+  hidden: (name: string, n: number) => `${name} hidden. Show it from Hidden (${n}).`,
   /** Shown from the Hidden list. */
   shown: (name: string, group: string) => `${name} shown, back in ${group}.`,
   /** The Hidden control under the last group. */
   list: (n: number) => `Hidden (${n})`,
-  listTitle: 'Hidden',
-  listHint: 'Choose one to show it again.',
+  listTitle: 'Show a hidden category',
   /** The name panel (mockups/hidden.html). */
   nameButton: 'Rename, hide or edit',
-  nameHint: 'Enter saves, Escape cancels.',
   editCategories: 'Edit categories…',
 } as const;
 
@@ -345,7 +345,7 @@ export const GROUP_TEXT = {
   /** Several overspent categories in the group, named. */
   overspentMany: (names: string) => `${names} are overspent. Cover them first.`,
   /** The toast once a group is hidden: `n` is the Hidden list's count afterwards. */
-  hidden: (name: string, n: number) => `${name} hidden. Show its categories again from Hidden (${n}), under the table.`,
+  hidden: (name: string, n: number) => `${name} hidden. Show its categories from Hidden (${n}).`,
   deleted: (name: string) => `${name} deleted`,
   deleteAsk: (name: string) => `Delete ${name}?`,
 } as const;
@@ -356,10 +356,10 @@ export const MERGE_TEXT = {
   buttonLabel: (name: string) => `Merge ${name} into another category`,
   pickerLabel: (name: string) => `Merge ${name} into`,
   find: 'Type to find a category',
-  pickerNote: 'Its transactions and allocations move to the category you choose; then it is deleted.',
+  pickerNote: 'Moves its transactions and allocations there, then deletes it.',
   nothing: 'Nothing matches.',
-  go: 'Merge',
-  keep: 'Keep',
+  go: 'Yes, merge',
+  keep: 'Cancel',
   /** The question, from the preview's counts only. */
   ask: (name: string, into: string, moves: string, reconciled: number, need: 'none' | 'moves' | 'targetKeepsOwn' | 'targetTakesNone' | 'targetTakesNoOneOff') =>
     `Merge ${name} into ${into}? ${moves}`
@@ -388,7 +388,7 @@ export const FUND_BOX = {
   done: '✓ Funded',
   /** The Plan box when money held covers Plan with nothing allocated this month (owner, 3 December 2026). */
   covered: 'Covered',
-  planHint: (name: string) => `${L.plan}’s extra carries over in ${name} for the long months.`,
+  planHint: `${L.plan}’s extra carries over for five-week months.`,
 } as const;
 
 /**
@@ -411,17 +411,21 @@ export const IMPORT_ITEM_GROUPS: readonly { title: string; takes: (code: string)
   { title: 'Other things to know', takes: () => true },
 ];
 
-/** "If money is short": the priority choices, the list marker (important shows none) and the explain panel's line. */
+/**
+ * "If money is short": the priority choices, the list marker (important shows none) and the explain panel's line, whose
+ * meaning sits behind an i icon. Important, the default, has no line.
+ */
 export const PRIORITY_OPTION = { critical: 'Critical: fund this first', important: 'Important', flexible: 'Flexible: fund this last' } as const;
 export const PRIORITY_MARK = { critical: 'critical', important: '', flexible: 'flexible' } as const;
 export const PRIORITY_LINE = {
-  critical: 'Critical: funded first when money is short.',
-  important: 'Important: funded after critical categories.',
-  flexible: 'Flexible: funded last when money is short.',
+  critical: { name: 'Critical', about: 'Funded first when money is short.' },
+  important: null,
+  flexible: { name: 'Flexible', about: 'Funded last when money is short.' },
 } as const;
+export const PRIORITY_ABOUT_LABEL = 'About priority';
 /** Fund until next pay's link (owner, 6 December 2026): the accessible name is its label; this is only a description. */
-export const UNTIL_PAY_TOOLTIP = 'Funds every category through the day before the next pay, most critical first, from Unallocated or from a category’s spare money. Asks before taking Unallocated below zero.';
-export const FUND_TOOLTIP = 'Tops up underfunded categories, most critical first, from Unallocated or from a category’s spare money. Asks before taking Unallocated below zero.';
+export const UNTIL_PAY_TOOLTIP = 'Funds every category to the day before next pay, most critical first. Asks before taking Unallocated below zero.';
+export const FUND_TOOLTIP = 'Tops up underfunded categories, most critical first. Asks before taking Unallocated below zero.';
 
 /** Messages for the codes the server puts on /login?error= when single sign-on is refused (SPEC 4.1, 4.1d). */
 export const SIGN_IN_ERROR: Record<string, string> = {
@@ -454,24 +458,26 @@ export const PAYEE_RULE_TEXT = {
 };
 
 /** The payment an edit of a waiting bank row taught its payee (SPEC 4.24), worded only from the answer's `paymentLearned`. */
-export const PAYMENT_LEARNED = (payeeName: string, accountName: string) => `${payeeName} will come in as Payment: ${accountName} from now on.`;
+export const PAYMENT_LEARNED = (payeeName: string, accountName: string) => `${payeeName} will come in as Payment: ${accountName}.`;
 
 /**
  * "Move the allocations too?" (owner, 5 December 2026; SPEC 4.4): asked when a change of category reaches a row dated before this
  * month. The figures beside it are the server's preview (`movesWords`); nothing here adds up.
  */
 export const MOVE_ALLOCATIONS_TEXT = {
-  question: 'Move the allocations too?',
+  question: 'Move past allocations too, so those months keep their figures?',
+  /** Asked instead of question when a month is left out: its figures change, so the promise covers only the months moved. */
+  questionMoved: 'Move past allocations too, so the months moved keep their figures?',
+  /** Superseded by the question's own promise (R26): kept only until the bar above the list stops drawing it. */
   keeps: 'Past months keep their figures.',
-  /** Said instead of keeps when a month is left out: its figures change, so the promise covers only the months moved. */
   keepsMoved: 'The months moved keep their figures.',
-  yes: 'Yes, move them',
-  no: 'No, only the category',
+  yes: 'Yes',
+  no: 'No',
   cancel: 'Cancel',
   /** A toast's last words after a change that moved them (`withWords`). */
-  movedOne: 'Its allocations moved with it.',
-  movedMany: 'Allocations moved with them.',
+  movedOne: 'Allocations moved.',
+  movedMany: 'Allocations moved.',
   /** A tick or bulk clear that gave a past loan payment its payment category, which never moves allocations (owner to confirm). */
-  stayedOne: 'Its allocations stayed where they were.',
-  stayedMany: 'Their allocations stayed where they were.',
+  stayedOne: 'Allocations not moved.',
+  stayedMany: 'Allocations not moved.',
 };

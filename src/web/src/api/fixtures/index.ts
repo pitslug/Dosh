@@ -2068,7 +2068,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       throw new ApiError(409, words, null, BUFFER_NOT_ALLOWED);
     };
     const refuseBillOnBuffer = (categoryId: string) => {
-      if (buffers.has(categoryId)) throw new ApiError(409, `${findCat(categoryId)?.c.name ?? 'It'} is nominated as the monthly buffer, so it takes no need by a date.`, null, BUFFER_TAKES_NO_NEED);
+      if (buffers.has(categoryId)) throw new ApiError(409, `${findCat(categoryId)?.c.name ?? 'It'} is the monthly buffer, so it takes no need by a date.`, null, BUFFER_TAKES_NO_NEED);
     };
     const refuseItemsUnderBuffer = (parent: SeedCategory) => {
       if (buffers.has(parent.id)) throw new ApiError(409, `${parent.name} is nominated as the monthly buffer, so it cannot hold line items.`, null, BUFFER_TAKES_NO_ITEMS);

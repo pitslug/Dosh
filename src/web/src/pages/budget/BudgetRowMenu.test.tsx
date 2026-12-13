@@ -142,7 +142,7 @@ describe('the budget row menu', () => {
     await waitFor(() => expect(toast()).toBe('Utilities holds line items. Set Needed amounts on its line items instead.'));
     fireEvent.keyDown(document.activeElement as Element, { key: 'Escape' });
     fireEvent.contextMenu(await rowOf('Credit card payment'), { clientX: 10, clientY: 10 });
-    expect(item('Set Needs').getAttribute('title')).toBe("Credit card payment is a card's payment category; it fills itself as you spend on the card, so it takes no Needed amount.");
+    expect(item('Set Needs').getAttribute('title')).toBe('Credit card payment fills itself from card spending, so it takes no Needed amount.');
     expect(item('Move money').getAttribute('aria-disabled')).toBeNull();
   });
 
@@ -154,7 +154,7 @@ describe('the budget row menu', () => {
     fireEvent.contextMenu(await rowOf('Spare'), { clientX: 10, clientY: 10 });
     fireEvent.keyDown(document.activeElement as Element, { key: 'h' });
     await waitFor(() => expect(hideSpy).toHaveBeenCalledWith('2026-12', spare.id, 'month', 'now'));
-    await waitFor(() => expect(toast()).toBe('Spare hidden. Show it again from Hidden (1), under the table.'));
+    await waitFor(() => expect(toast()).toBe('Spare hidden. Show it from Hidden (1).'));
     await waitFor(async () => expect(within(await categories()).queryByText('Spare', { selector: 'td.name, td.name *' })).toBeNull());
     expect(update).not.toHaveBeenCalled();
     expect(screen.queryByRole('dialog')).toBeNull();
@@ -163,7 +163,7 @@ describe('the budget row menu', () => {
 
 // Owner, 4 December 2026 (mockups/hidden.html): hiding is one write that clears the category out from the month on screen
 // (its Available and every later month's allocation back to Unallocated) and hides it; an overspent one is covered first; a
-// hidden category has no row on the page and is shown again from Hidden, under the table.
+// hidden category has no row on the page and is shown again from Hidden.
 describe('Hide on a category that holds money', () => {
   // Every hide a test sent has answered by its end: none is left on its way for the next.
   afterEach(async () => { await waitFor(() => expect(anyHideSending()).toBe(false)); });
@@ -203,14 +203,14 @@ describe('Hide on a category that holds money', () => {
     ] });
     open('list', thisMonth());
     const box = await hide('Fuel');
-    expect(within(box).getByText('Its allocations in later months, $600.00 in all, go back to Unallocated as well.')).toBeTruthy();
+    expect(within(box).getByText("Later months\' $600.00 goes back to Unallocated too.")).toBeTruthy();
     fireEvent.click(within(box).getByRole('button', { name: 'Cancel' }));
     expect(await figure('phones')).toBe(0);
     const next = await hide('Phones');
     expect(within(next).getByText('Phones holds nothing this month.')).toBeTruthy();
-    expect(within(next).getByText('Its allocations in later months, $50.00 in all, go back to Unallocated as well.')).toBeTruthy();
+    expect(within(next).getByText("Later months\' $50.00 goes back to Unallocated too.")).toBeTruthy();
     fireEvent.click(go(next), { detail: 1 });
-    await waitFor(() => expect(toast()).toBe('Returned $0.00 and $50.00 from later months to Unallocated. Phones hidden. Show it again from Hidden (1), under the table.'));
+    await waitFor(() => expect(toast()).toBe('Returned $0.00 and $50.00 from later months to Unallocated. Phones hidden. Show it from Hidden (1).'));
   });
 
   it('asks when later months hold allocations that add up to zero, saying they are cleared too', async () => {
@@ -233,7 +233,7 @@ describe('Hide on a category that holds money', () => {
     const box = await hide('Phones');
     expect(within(box).getByText('Its later months take $5.00 from Unallocated when cleared.')).toBeTruthy();
     fireEvent.click(go(box), { detail: 1 });
-    await waitFor(() => expect(toast()).toBe('Clearing later months took $5.00 from Unallocated. Phones hidden. Show it again from Hidden (1), under the table.'));
+    await waitFor(() => expect(toast()).toBe('Clearing later months took $5.00 from Unallocated. Phones hidden. Show it from Hidden (1).'));
   });
 
   it('the press sends one hide to the month on screen, says what it returned, and the row leaves the page for Hidden, which takes the focus', async () => {
@@ -243,7 +243,7 @@ describe('Hide on a category that holds money', () => {
     const move = vi.spyOn(home(), 'moveMoney');
     open('list', thisMonth());
     fireEvent.click(go(await hide('Fuel')), { detail: 1 });
-    await waitFor(() => expect(toast()).toBe(`Returned ${formatMoney(holds)} to Unallocated. Fuel hidden. Show it again from Hidden (1), under the table.`));
+    await waitFor(() => expect(toast()).toBe(`Returned ${formatMoney(holds)} to Unallocated. Fuel hidden. Show it from Hidden (1).`));
     expect(hideSpy).toHaveBeenCalledTimes(1);
     expect(hideSpy).toHaveBeenCalledWith(thisMonth(), 'fuel', 'month', 'now');
     expect(update).not.toHaveBeenCalled();
@@ -623,7 +623,7 @@ describe('the name panel', () => {
     await openPanel('Spare');
     fireEvent.change(nameBox(), { target: { value: 'Odds and ends' } });
     fireEvent.click(within(panel()).getByRole('button', { name: 'Hide' }), { detail: 1 });
-    await waitFor(() => expect(toast()).toBe('Odds and ends hidden. Show it again from Hidden (1), under the table.'));
+    await waitFor(() => expect(toast()).toBe('Odds and ends hidden. Show it from Hidden (1).'));
     expect(hideSpy).toHaveBeenCalledWith('2026-12', spare.id, 'month', 'now');
     expect(findCategory((await home().getBudget('2026-12', 'month', 'now')).groups, spare.id)?.name).toBe('Odds and ends');
   });
@@ -645,7 +645,7 @@ describe('the name panel', () => {
     open();
     await openPanel('Spare');
     fireEvent.click(within(panel()).getByRole('button', { name: 'Hide' }), { detail: 1 });
-    await waitFor(() => expect(toast()).toBe('Spare hidden. Show it again from Hidden (1), under the table.'));
+    await waitFor(() => expect(toast()).toBe('Spare hidden. Show it from Hidden (1).'));
     expect(hideSpy).toHaveBeenCalledTimes(1);
     await waitFor(async () => expect(within(await categories()).queryByText('Spare', { selector: 'td.name, td.name *' })).toBeNull());
   });
@@ -664,7 +664,7 @@ describe('the name panel', () => {
 // Owner, 4 December 2026: hidden categories have no rows; Hidden (n), under the last group, lists them and shows one again.
 describe('Hidden, under the table', () => {
   const control = (n: number) => screen.findByRole('button', { name: `Hidden (${n})` });
-  const list = () => screen.getByRole('dialog', { name: 'Hidden' });
+  const list = () => screen.getByRole('dialog', { name: 'Show a hidden category' });
   const entries = () => within(list()).getAllByRole('button');
 
   it('is there only while something is hidden', async () => {
@@ -718,7 +718,7 @@ describe('Hidden, under the table', () => {
     await waitFor(() => expect(entries().map((b) => b.getAttribute('aria-label'))).toEqual([expect.stringMatching(/^Show Cleaner/)]));
     await waitFor(() => expect(document.activeElement).toBe(entries()[0]));
     fireEvent.click(must(entries()[0]), { detail: 1 });
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Hidden' })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Show a hidden category' })).toBeNull());
     expect(screen.queryByRole('button', { name: /^Hidden \(/ })).toBeNull();
     expect(await rowOf('Cleaner')).toBeTruthy();
   });
@@ -737,12 +737,12 @@ describe('Hidden, under the table', () => {
     expect(document.activeElement).toBe(entries()[0]);
     for (const key of ['Escape', 'Tab']) {
       expect(fireEvent.keyDown(document.activeElement as Element, { key })).toBe(false);
-      expect(screen.queryByRole('dialog', { name: 'Hidden' })).toBeNull();
+      expect(screen.queryByRole('dialog', { name: 'Show a hidden category' })).toBeNull();
       expect(document.activeElement).toBe(button);
       fireEvent.click(button);
     }
     fireEvent.mouseDown(document.body);
-    expect(screen.queryByRole('dialog', { name: 'Hidden' })).toBeNull();
+    expect(screen.queryByRole('dialog', { name: 'Show a hidden category' })).toBeNull();
   });
 
   it('a held Enter on an entry shows nothing', async () => {

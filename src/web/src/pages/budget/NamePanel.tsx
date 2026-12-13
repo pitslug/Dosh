@@ -78,10 +78,10 @@ export function NamePanel({ name, state, anchor, nameButton, onDraft, onOk, onCa
       onKeyDown={onKeyDown} onKeyDownCapture={holdRepeat} style={{ visibility: 'hidden' }}>
       <label htmlFor="np-name">Name</label>
       <input ref={input} id="np-name" value={state.draft} autoComplete="off"
-        aria-invalid={state.err ? true : undefined} aria-describedby={state.err ? 'np-err' : 'np-hint'}
+        aria-invalid={state.err ? true : undefined} aria-describedby={state.err ? 'np-err' : undefined}
         onChange={(e) => onDraft(e.target.value)}
         onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); if (!e.repeat) onOk(); } }} />
-      {state.err ? <span className="renameerr" id="np-err" role="alert">{state.err}</span> : <small className="hint" id="np-hint">{HIDE_TEXT.nameHint}</small>}
+      {state.err && <span className="renameerr" id="np-err" role="alert">{state.err}</span>}
       <div className="btnrow">
         <button type="button" className="btn" onClick={onOk}>OK</button>
         <button type="button" className="btn ghost" onClick={() => onCancel()}>Cancel</button>

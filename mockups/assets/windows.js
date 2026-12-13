@@ -21,6 +21,11 @@
   const TITLES = { categories: 'Categories', income: 'Income', payees: 'Payees' };
   const XICON = '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
   const pageRefresh = () => { if (typeof window.pageRefresh === 'function') window.pageRefresh(); };
+  /* The windows use the "i" tip (assets/infotip.js): loaded here for a page that does not link it itself. */
+  if (!document.querySelector('script[src$="infotip.js"]')) { const s = document.createElement('script'); s.src = 'assets/infotip.js'; document.head.appendChild(s); }
+  /* The "i" that opens a short explanation (assets/infotip.js; src/web/src/ui/InfoTip.tsx). */
+  const infoTip = (id, label, parts) => `<button type="button" class="infotip" aria-label="${label}" title="${label}" aria-expanded="false" aria-controls="tip-${id}"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="6.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 7.2v4.3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="8" cy="4.9" r="1" fill="currentColor"/></svg></button><span class="infotip-pop" id="tip-${id}" hidden>${parts.map(p => `<span>${p}</span>`).join('')}</span>`;
+  window.infoTip = infoTip;
 
   /* ================= Categories ================= */
   /* rename: the id being renamed (group or category), draft its text. err: { at, text } a refusal under row `at` (an id,
@@ -50,11 +55,11 @@
     const payment = it.kind === 'system';
     const name = C.rename === it.id ? nameBox(it, `New name for ${it.name}`) : `<span class="mname">${esc(it.name)}</span>`;
     const acts = C.confirm === it.id
-      ? `<span role="alert">Delete ${esc(it.name)}?</span><button type="button" class="btn sm" data-w="cat-delete" data-id="${it.id}">Yes, delete</button><button type="button" class="btn ghost sm" data-w="cat-keep" data-id="${it.id}">Keep</button>`
+      ? `<span role="alert">Delete ${esc(it.name)}?</span><button type="button" class="btn sm" data-w="cat-delete" data-id="${it.id}">Yes, delete</button><button type="button" class="btn ghost sm" data-w="cat-keep" data-id="${it.id}">Cancel</button>`
       : C.mergeAsk && C.mergeAsk.id === it.id
-      ? `<span role="alert">${mergeWords(it, find(C.mergeAsk.into), C.mergeAsk.preview)}</span><button type="button" class="btn sm" data-w="cat-merge" data-id="${it.id}">Merge</button><button type="button" class="btn ghost sm" data-w="cat-mergekeep" data-id="${it.id}">Keep</button>`
+      ? `<span role="alert">${mergeWords(it, find(C.mergeAsk.into), C.mergeAsk.preview)}</span><button type="button" class="btn sm" data-w="cat-merge" data-id="${it.id}">Yes, merge</button><button type="button" class="btn ghost sm" data-w="cat-mergekeep" data-id="${it.id}">Cancel</button>`
       : C.hide && C.hide.id === it.id
-      ? `<span role="alert">${C.hide.cents ? `${esc(it.name)} holds ${fmt(C.hide.cents)}.` : `${esc(it.name)} holds nothing this month.`}${C.hide.later ? ` Its allocations in later months, ${fmt(C.hide.later)} in all, go back to Unallocated as well.` : ''}</span><button type="button" class="btn sm" data-w="cat-return" data-id="${it.id}">Return to Unallocated, then hide</button><button type="button" class="btn ghost sm" data-w="cat-hidekeep" data-id="${it.id}">Cancel</button>`
+      ? `<span role="alert">${C.hide.cents ? `${esc(it.name)} holds ${fmt(C.hide.cents)}.` : `${esc(it.name)} holds nothing this month.`}${C.hide.later ? ` Later months' ${fmt(C.hide.later)} goes back to Unallocated too.` : ''}</span><button type="button" class="btn sm" data-w="cat-return" data-id="${it.id}">Return to Unallocated, then hide</button><button type="button" class="btn ghost sm" data-w="cat-hidekeep" data-id="${it.id}">Cancel</button>`
       : `<button type="button" class="btn ghost sm" aria-label="Move ${esc(it.name)} up" data-w="cat-up" data-id="${it.id}" ${i === 0 ? 'disabled' : ''}>↑</button>
          <button type="button" class="btn ghost sm" aria-label="Move ${esc(it.name)} down" data-w="cat-down" data-id="${it.id}" ${i === list.length - 1 ? 'disabled' : ''}>↓</button>
          <button type="button" class="btn ghost sm" aria-label="Rename ${esc(it.name)}" data-w="rename" data-id="${it.id}">Rename</button>
@@ -87,7 +92,7 @@
       <ul>${g.items.map((c, ci) => `<li class="mcat"><ul>${catLine(c, g.items, ci)}${(c.children || []).map((k, ki) => catLine(k, c.children, ki, true)).join('')}</ul>
         ${C.ask && C.ask.at === 'additem:' + c.id ? askLine() : C.addingTo === c.id ? addLine('additem:' + c.id, `New line item in ${c.name}`, 'cat-additem', c.id, true) : ''}</li>`).join('')}</ul>
       ${addLine('add:' + g.id, `New category in ${g.name}`, 'cat-add', g.id)}</div>`).join('');
-    return `<p class="note">The groups and categories money is allocated to. Money goes to a category, or to its line items when it has some. Hidden categories leave the budget page and its group totals; Show brings one back, as does Hidden under the budget table. Each name is used once, by one category or line item.</p>
+    return `<p class="note">Money goes to a category, or to its line items if it has any.${infoTip('hiding', 'About hiding categories', ['Hidden categories leave the budget page and its totals.', 'Show brings one back, as does Hidden under the budget table.'])}</p>
       ${groups}${addLine('grp-add', 'New group, such as Bills or Living', 'grp-add')}`;
   }
 
@@ -96,7 +101,7 @@
   function groupDeleteHtml(g) {
     if (g.items.length || g.system) return '';
     return C.gconfirm === g.id
-      ? `<span role="alert">Delete ${esc(g.name)}?</span><button type="button" class="btn sm" data-w="grp-delete" data-id="${g.id}">Yes, delete</button><button type="button" class="btn ghost sm" data-w="grp-keep" data-id="${g.id}">Keep</button>`
+      ? `<span role="alert">Delete ${esc(g.name)}?</span><button type="button" class="btn sm" data-w="grp-delete" data-id="${g.id}">Yes, delete</button><button type="button" class="btn ghost sm" data-w="grp-keep" data-id="${g.id}">Cancel</button>`
       : `<button type="button" class="btn ghost sm" aria-label="Delete group ${esc(g.name)}" data-w="grp-ask" data-id="${g.id}">Delete</button>`;
   }
 
@@ -119,7 +124,7 @@
     const it = find(C.merge.id), list = mergeChoices(it.id), active = Math.min(C.merge.active, list.length - 1);
     return `<div class="pop list moveto mergeto" role="dialog" aria-label="Merge ${esc(it.name)} into" style="visibility:hidden">
       <div class="pfind"><input id="mg-q" role="combobox" aria-expanded="true" aria-controls="mg-l" aria-activedescendant="${active >= 0 ? 'mg-o' + active : ''}" aria-label="Merge ${esc(it.name)} into" placeholder="Type to find a category" value="${esc(C.merge.q)}" autocomplete="off"></div>
-      <div class="pscroll"><div class="pnote" role="presentation">Its transactions and allocations move to the category you choose; then it is deleted.</div>
+      <div class="pscroll"><div class="pnote" role="presentation">Moves its transactions and allocations there, then deletes it.</div>
         <div id="mg-l" role="listbox" aria-label="Categories">${list.map((x, i) => `<div class="opt in1" role="option" id="mg-o${i}" data-mg="${i}" aria-selected="${i === active}"><span>${esc(x.label)}</span>${x.c.hidden ? '<span class="pwhat">hidden</span>' : ''}</div>`).join('')
           || '<div class="pnote" role="presentation">Nothing matches.</div>'}</div></div></div>`;
   }
@@ -349,26 +354,26 @@
   const payInvalid = f => P.err && P.err.field === f ? ' aria-invalid="true" aria-describedby="pf-err"' : '';
   function payFields(p, isNew) {
     const v = (k, fallback) => P.draft[k] ?? fallback;
-    return `<div class="two"><div class="field sm"><label for="pf-name">Who or what pays it</label><input id="pf-name" data-pf="who" value="${esc(v('who', p.who))}" placeholder="For example, Alex" autocomplete="off"${payInvalid('who')}>${payErr('who')}</div>
-        <div class="field sm"><label for="pf-amount">Amount each time</label><input id="pf-amount" data-pf="amount" inputmode="decimal" placeholder="0.00" value="${esc(v('amount', p.amount ? (p.amount / 100).toFixed(2) : ''))}" autocomplete="off"${payInvalid('amount')}>${payErr('amount')}</div></div>
+    return `<div class="two"><div class="field sm"><label for="pf-name">Name</label><input id="pf-name" data-pf="who" value="${esc(v('who', p.who))}" placeholder="For example, Alex" autocomplete="off"${payInvalid('who')}>${payErr('who')}</div>
+        <div class="field sm"><label for="pf-amount">Amount</label><input id="pf-amount" data-pf="amount" inputmode="decimal" placeholder="0.00" value="${esc(v('amount', p.amount ? (p.amount / 100).toFixed(2) : ''))}" autocomplete="off"${payInvalid('amount')}>${payErr('amount')}</div></div>
       <div class="field sm"><label for="pf-often">How often</label><select id="pf-often" data-pf="rule">${HOW_OFTEN.map(([r]) => `<option ${r === v('rule', p.rule) ? 'selected' : ''}>${r}</option>`).join('')}</select></div>
       <p class="note">The app has the full schedule here: start date, pattern and weekend rule, as in the need window.</p>
-      <p class="note">About this much on each date. It shows when money comes in; the real deposit may be more or less, and it never changes what you have to allocate.${isNew ? '' : ' Each change is saved as you make it.'}</p>`;
+      <p class="note">An estimate, used only to show when money comes in. It never changes Unallocated.</p>`;
   }
   function payBody() {
     const list = PAYS.map((p, i) => {
       const open = P.edit === i;
       return `<li class="${open ? 'editing' : ''}"><span class="mmain"><b>${esc(p.who)}</b><small>${esc(p.rule)}. Next ${day(iso(p.next))}</small></span>
       <span class="mamt">${fmt(p.amount)}</span><span class="acts">${P.confirm === i
-        ? `<span role="alert">Delete ${esc(p.who)}?</span><button type="button" class="btn sm" data-w="pay-delete" data-i="${i}">Yes, delete</button><button type="button" class="btn ghost sm" data-w="pay-keep" data-i="${i}">Keep</button>`
+        ? `<span role="alert">Delete ${esc(p.who)}?</span><button type="button" class="btn sm" data-w="pay-delete" data-i="${i}">Yes, delete</button><button type="button" class="btn ghost sm" data-w="pay-keep" data-i="${i}">Cancel</button>`
         : `<button type="button" class="btn ghost sm" data-w="pay-edit" data-i="${i}" aria-expanded="${open}" aria-label="${open ? 'Close' : 'Edit'} ${esc(p.who)}">${open ? 'Close' : 'Edit'}</button><button type="button" class="btn ghost sm" data-w="pay-ask" data-i="${i}" aria-label="Delete ${esc(p.who)}">Delete</button>`}</span></li>
       ${open ? `<li class="payedit" role="group" aria-label="Edit ${esc(p.who)}">${payFields(p)}</li>` : ''}`;
     }).join('');
     const add = P.edit === 'new'
-      ? `<form class="subform" data-pw-form="add"><h3>Add a pay</h3>${payFields({ who: '', amount: 0, rule: HOW_OFTEN[0][0] }, true)}
-          <div class="btnrow" style="margin-top:0"><button class="btn blue" type="submit">Add pay</button><button class="btn ghost" type="button" data-w="pay-cancel">Cancel</button></div></form>`
+      ? `<form class="subform" data-pw-form="add" aria-label="Add a pay">${payFields({ who: '', amount: 0, rule: HOW_OFTEN[0][0] }, true)}
+          <div class="btnrow" style="margin-top:0"><button class="btn blue" type="submit">Add</button><button class="btn ghost" type="button" data-w="pay-cancel">Cancel</button></div></form>`
       : `<div class="btnrow" style="margin-top:0"><button type="button" class="btn blue" data-w="pay-new">Add a pay</button></div>`;
-    return `<p class="note">Each pay and when it arrives. It feeds the weeks until pay, the coming-up strip, the Runway and the Plan totals.</p>
+    return `<p class="note">Pays feed weeks until pay, Coming up, the Runway and Plan.</p>
       ${PAYS.length ? `<ul class="mlist">${list}</ul>` : '<p class="note">No pay set up yet.</p>'}${add}`;
   }
   /* One field of a pay being edited, saved on its own. */
@@ -376,7 +381,7 @@
     const p = PAYS[P.edit]; if (!p || P.draft[k] === undefined) return;
     const raw = P.draft[k]; P.err = null;
     if (k === 'who') {
-      const v = raw.trim(); if (!v) { P.err = { field: 'who', text: 'Say who or what pays it, such as a name or an employer.' }; return; }
+      const v = raw.trim(); if (!v) { P.err = { field: 'who', text: 'Enter a name, such as an employer.' }; return; }
       if (v !== p.who) { p.who = v; toast(`Saved: ${v}`); }
     } else if (k === 'amount') {
       const c = applyEntry(raw, p.amount); if (c === null || c < 0) { P.err = { field: 'amount', text: 'Enter the amount of each pay.' }; return; }
@@ -417,60 +422,60 @@
     const shown = [...PAYEES].sort(byName).filter(p => matches(p, Y.filter));
     return `<ul class="pylist" aria-label="Payees">${shown.map(p => `<li><button type="button" id="py-${p.id}" data-w="py-pick" data-id="${p.id}" ${Y.sel === p.id ? 'aria-current="true"' : ''}>
         <b>${esc(p.name)}</b><small>${p.count ? txWords(p.count) : esc(usedBy(p)) || 'Not used'}</small>${p.other.length ? `<small>Also ${p.other.map(n => esc(n.name)).join(', ')}</small>` : ''}</button></li>`).join('')}</ul>
-      ${shown.length ? '' : '<p class="emptynote">No payee matches that search.</p>'}`;
+      ${shown.length ? '' : '<p class="emptynote">Nothing matches.</p>'}`;
   }
   function pyDetailHtml() {
     const p = payeeById(Y.sel);
-    if (!p) return '<p class="note">Choose a payee to rename it, merge it, choose how it picks its category or remove a name it answers to.</p>';
+    if (!p) return '<p class="note">Choose a payee.</p>';
     const into = payeeById(Y.into), others = PAYEES.filter(x => x.id !== p.id).sort(byName), c = Y.confirm;
     const nameRow = `<div class="prow"><span class="lbl"><label for="py-name">Name</label></span><div>
         <input id="py-name" class="field-in" data-py-name="1" value="${esc(Y.draft ?? p.name)}" autocomplete="off" style="font:500 15px var(--body);padding:7px 9px;border:1px solid var(--line);border-radius:8px;width:100%">
-        <small>Saved when you press Enter or leave the box. The old name stays as an other name, so rows that arrive with it still come to this payee.</small></div></div>`;
+        <small>The old name is kept as an other name.</small></div></div>`;
     const catRow = `<div class="prow"><span class="lbl"><label for="py-cat">Category</label></span><div class="field sm">
         <select id="py-cat" data-py-cat="1">${Object.entries(CHOICE_WORDS).map(([k, w]) => `<option value="${k}" ${k === p.choice ? 'selected' : ''}>${w}</option>`).join('')}</select>
-        <small>A row that arrives for this payee, and a row you enter for it, takes the category on most of its rows, or on its latest row.</small></div></div>`;
+        <small>New rows for this payee take this category.</small></div></div>`;
     const payRow = `<div class="prow"><span class="lbl"><label for="py-pays">From the bank</label></span><div class="field sm">
         <select id="py-pays" data-py-pays="1"><option value="">An ordinary transaction</option>${ACCOUNTS.filter(a => (a.group === 'credit' || a.group === 'loan') && (!a.closed || a.id === p.pays)).map(a => `<option value="${a.id}" ${a.id === p.pays ? 'selected' : ''}>Payment: ${esc(a.name)}</option>`).join('')}</select>
-        <small>Money out of a cash account that arrives for this payee comes in as this payment.</small></div></div>`;
+        ${p.pays ? '<small>Bank rows paying this payee come in as this payment.</small>' : ''}</div></div>`;
     const mergeBody = c === 'merge' && into
       ? `<div class="warnbox" role="group" aria-label="Confirm merge"><p><b>Merge ${esc(p.name)} into ${esc(into.name)}?</b></p>
-          <p>${txWords(p.count)} will move from ${esc(p.name)} to ${esc(into.name)}, and every name ${esc(p.name)} answers to will then mean ${esc(into.name)}. ${esc(p.name)} is then gone. This cannot be undone.</p>
+          <p>${txWords(p.count)} and ${esc(p.name)}’s names move to ${esc(into.name)}, and ${esc(p.name)} is deleted. This cannot be undone.</p>
           <div class="btnrow"><button type="button" class="btn blue sm" data-w="py-merge-yes">Yes, merge</button><button type="button" class="btn ghost sm" data-w="py-cancel">Cancel</button></div></div>`
       : `<div class="inline field sm"><select id="py-into" data-py-into="1"><option value="">Choose a payee</option>${others.map(x => `<option value="${x.id}" ${x.id === Y.into ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>
           <button type="button" class="btn ghost sm" data-w="py-merge" ${Y.into ? '' : 'disabled'}>Merge</button></div>
-        <small>Moves its transactions and names to the payee you choose. Use it when one shop has come in under two names.</small>`;
+        <small>For one shop that came in under two names.</small>`;
     const ask = c && c.name ? p.other.find(n => n.id === c.name) : null;
     const nameList = !p.other.length ? '<p class="note">No other names.</p>'
       : `<ul class="mlist">${p.other.map(n => `<li><span class="mmain">${esc(n.name)}</span><span class="acts"><button type="button" class="btn ghost sm" data-w="py-name-ask" data-id="${n.id}" aria-label="Remove ${esc(n.name)}">Remove</button></span></li>`).join('')}</ul>`;
     const removeBox = !ask ? '' : `<div class="warnbox" role="group" aria-label="Confirm removing a name"><p><b>Remove ${esc(ask.name)}?</b></p>
-        <p>A transaction that arrives with this name will make a new payee again. The next time an import is run again, imported rows that came in under ${esc(ask.name)} and have not been changed here will move to whatever ${esc(ask.name)} means then.</p>
-        <div class="btnrow"><button type="button" class="btn blue sm" data-w="py-name-yes" data-id="${ask.id}">Yes, remove</button><button type="button" class="btn ghost sm" data-w="py-cancel">Keep it</button></div></div>`;
+        <p>New rows named ${esc(ask.name)} will make a new payee. Re-running an import moves its unchanged rows named ${esc(ask.name)} to whatever ${esc(ask.name)} means then.</p>
+        <div class="btnrow"><button type="button" class="btn blue sm" data-w="py-name-yes" data-id="${ask.id}">Yes, remove</button><button type="button" class="btn ghost sm" data-w="py-cancel">Cancel</button></div></div>`;
     const sorted = [...p.rules].sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'equals' ? -1 : 1) || a.text.localeCompare(b.text, 'en-AU', { sensitivity: 'base' }));
     const ruleList = !sorted.length ? '<p class="note">No rules.</p>'
       : `<ul class="mlist" aria-label="Rules of ${esc(p.name)}">${sorted.map(r => `<li><span class="mmain">${KIND_WORDS[r.kind]} ${esc(r.text)}</span><span class="acts"><button type="button" class="btn ghost sm" data-w="py-rule-remove" data-id="${r.id}" aria-label="Remove ${KIND_WORDS[r.kind]} ${esc(r.text)}">Remove</button></span></li>`).join('')}</ul>`;
     const ruleAdd = `<form class="inline field sm pyrule" data-py-rule="1"><label class="sr-only" for="py-rule-kind">Kind of rule</label><select id="py-rule-kind" data-py-rule-kind="1">${Object.entries(KIND_WORDS).map(([k, w]) => `<option value="${k}" ${Y.ruleKind === k ? 'selected' : ''}>${w}</option>`).join('')}</select>
         <label class="sr-only" for="py-rule-text">Rule text</label><input id="py-rule-text" data-py-rule-text="1" value="${esc(Y.ruleText)}" placeholder="Name from the bank" autocomplete="off">
         <button type="submit" class="btn ghost sm" aria-label="Add rule">Add</button></form>`;
-    const rulesRow = `<div class="prow"><span class="lbl">Rules</span><div>${ruleList}${ruleAdd}
-        <small>A row from a bank feed whose name matches a rule arrives with this payee. Equals matches the whole name; Contains matches it anywhere in the name. Changing a payee on a waiting bank row adds an Equals rule by itself.</small></div></div>`;
+    const rulesRow = `<div class="prow"><span class="lbl">Rules${infoTip('rules', 'About rules', ['Bank feed rows that match a rule get this payee.',
+        'Equals matches the whole name; Contains matches it anywhere in the name.', 'Changing the payee on a waiting bank row adds an Equals rule.'])}</span><div>${ruleList}${ruleAdd}</div></div>`;
     const delRow = `<div class="prow"><span class="lbl">Delete</span><div>${usedBy(p)
-        ? `<p class="note">${esc(usedBy(p))}, so it cannot be deleted. Merge it into another payee instead.</p>`
+        ? '<p class="note">In use, so it cannot be deleted. Merge it instead.</p>'
         : c === 'delete'
           ? `<div class="warnbox" role="group" aria-label="Confirm delete"><p><b>Delete ${esc(p.name)}?</b> It and its names are removed. This cannot be undone.</p>
-              <div class="btnrow"><button type="button" class="btn blue sm" data-w="py-delete-yes">Yes, delete</button><button type="button" class="btn ghost sm" data-w="py-cancel">Keep</button></div></div>`
-          : `<p>Not used by any transaction.</p><div class="btnrow"><button type="button" class="btn ghost sm" data-w="py-delete">Delete payee</button></div>`}</div></div>`;
-    return `<div class="ptitle"><div><h3 id="py-title" tabindex="-1">${esc(p.name)}</h3><small>${esc(usedBy(p)) || 'Not used by any transaction'}</small></div></div>
+              <div class="btnrow"><button type="button" class="btn blue sm" data-w="py-delete-yes">Yes, delete</button><button type="button" class="btn ghost sm" data-w="py-cancel">Cancel</button></div></div>`
+          : '<div class="btnrow"><button type="button" class="btn ghost sm" data-w="py-delete">Delete</button></div>'}</div></div>`;
+    return `<div class="ptitle"><div><h3 id="py-title" tabindex="-1">${esc(p.name)}</h3><small>${esc(usedBy(p)) || 'Not used'}</small></div></div>
       ${Y.problem ? `<p class="err" role="alert">${esc(Y.problem)}</p>` : ''}${nameRow}${catRow}${payRow}
       <div class="prow"><span class="lbl"><label for="py-into">Merge into</label></span><div>${mergeBody}</div></div>
-      <div class="prow"><span class="lbl">Other names</span><div>${nameList}${removeBox}<small>Other names are names this payee also answers to, such as the one on a bank statement.</small></div></div>${rulesRow}${delRow}`;
+      <div class="prow"><span class="lbl">Other names</span><div>${nameList}${removeBox}<small>Names this payee also answers to, such as a bank statement’s.</small></div></div>${rulesRow}${delRow}`;
   }
   /* Delete unused: every payee no transaction or rule uses, after one question. */
   function pyFootHtml() {
     const n = PAYEES.filter(p => !usedBy(p)).length, words = n === 1 ? '1 payee' : `${n} payees`;
     return `<div class="pyfoot">${Y.unusedAsk
-      ? `<div class="warnbox" role="group" aria-label="Confirm deleting unused payees"><p><b>Delete ${words} that no transaction or rule uses?</b> They are removed, and their other names go with them. This cannot be undone.</p>
-          <div class="btnrow"><button type="button" class="btn blue sm" data-w="py-unused-yes">Delete</button><button type="button" class="btn ghost sm" data-w="py-unused-no">Cancel</button></div></div>`
-      : `<div class="btnrow"><button type="button" class="btn ghost sm" data-w="py-unused" ${n ? '' : 'disabled aria-describedby="py-unused-none"'}>Delete unused (${n})</button></div>${n ? '' : '<small id="py-unused-none">Every payee is used by a transaction, a rule or a payment.</small>'}`}</div>`;
+      ? `<div class="warnbox" role="group" aria-label="Confirm deleting unused payees"><p><b>Delete ${n} unused ${n === 1 ? 'payee and its' : 'payees and their'} other names?</b> This cannot be undone.</p>
+          <div class="btnrow"><button type="button" class="btn blue sm" data-w="py-unused-yes">Yes, delete</button><button type="button" class="btn ghost sm" data-w="py-unused-no">Cancel</button></div></div>`
+      : `<div class="btnrow"><button type="button" class="btn ghost sm" data-w="py-unused" ${n ? '' : 'disabled title="Every payee is used by a transaction, a rule or a payment."'}>Delete unused (${n})</button></div>`}</div>`;
   }
   function pyBody() {
     return `<div class="pyside"><div class="field sm pyfilter"><label for="py-filter">Search payees</label><input id="py-filter" type="search" placeholder="Name or other name" value="${esc(Y.filter)}" data-py-filter="1" autocomplete="off"></div>
@@ -735,7 +740,7 @@
       if (f.dataset.cwForm) { const key = f.querySelector('input').dataset.cwAdd; submitAdd(f); return draw(C.ask ? '#cw-hold' : f.dataset.cwForm === 'cat-additem' && !C.addingTo ? `[data-w="cat-additem"][data-id="${f.dataset.id}"]` : `[data-cw-add="${key}"]`); }
       if (f.dataset.pwForm === 'add') {
         const who = (P.draft.who || '').trim(), cents = applyEntry(P.draft.amount || '', 0), rule = P.draft.rule || HOW_OFTEN[0][0];
-        if (!who) { P.err = { field: 'who', text: 'Say who or what pays it, such as a name or an employer.' }; return draw('#pf-name'); }
+        if (!who) { P.err = { field: 'who', text: 'Enter a name, such as an employer.' }; return draw('#pf-name'); }
         if (cents === null || cents < 0) { P.err = { field: 'amount', text: 'Enter the amount of each pay.' }; return draw('#pf-amount'); }
         PAYS.push({ who, amount: cents, rule, perYear: HOW_OFTEN.find(([r]) => r === rule)[1], next: '2026-12-18', dates: ['2026-12-18'] });
         P.edit = null; P.draft = {}; P.err = null; toast(who + ' added'); pageRefresh(); draw('[data-w="pay-new"]');

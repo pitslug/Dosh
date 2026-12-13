@@ -33,11 +33,11 @@ describe('scheduleFromForm', () => {
     expect(ok(form({ offsetDays: '-2' })).offsetDays).toBe(-2);
   });
   it('says what is wrong with the form', () => {
-    expect(scheduleFromForm(form({ choice: 'weeks', everyWeeks: '0' }))).toEqual({ error: 'Every how many weeks must be 1 or more.' });
+    expect(scheduleFromForm(form({ choice: 'weeks', everyWeeks: '0' }))).toEqual({ error: 'Weeks apart must be 1 or more.' });
     expect(scheduleFromForm(form({ choice: 'monthDay', day: '32' }))).toEqual({ error: 'The day must be from 1 to 31.' });
     expect(scheduleFromForm(form({ offsetDays: '1.5' }))).toEqual({ error: 'Days after must be a whole number.' });
     expect(scheduleFromForm(form({ choice: 'twice', day: '5', secondDay: '5' }))).toEqual({ error: 'Choose two different days.' });
-    expect(scheduleFromForm(form({ startDate: '' }))).toEqual({ error: 'Enter the first date that counts.' });
+    expect(scheduleFromForm(form({ startDate: '' }))).toEqual({ error: 'Enter the start date.' });
   });
 });
 

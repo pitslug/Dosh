@@ -38,14 +38,14 @@ function useSchedulePreview(budgetId: Id, form: ScheduleForm): Preview {
  * "How often" for a pay: every pattern of SPEC 2.1 in plain words, with a live preview of the next dates. (A need by a
  * date has its own Repeats in the need window.)
  */
-export function ScheduleFields({ budgetId, idPrefix, form, onChange, startLabel = 'First date that counts', nextDue }: {
+export function ScheduleFields({ budgetId, idPrefix, form, onChange, startLabel = 'Start date', nextDue }: {
   budgetId: Id; idPrefix: string; form: ScheduleForm; onChange: (f: ScheduleForm) => void; startLabel?: string; nextDue?: IsoDate | null;
 }) {
   const set = <K extends keyof ScheduleForm>(k: K, v: ScheduleForm[K]) => onChange({ ...form, [k]: v });
   const id = (s: string) => `${idPrefix}-${s}`;
   const preview = useSchedulePreview(budgetId, form);
   const months = (
-    <Field id={id('months')} label="Every how many months">
+    <Field id={id('months')} label="Months apart">
       <input id={id('months')} inputMode="numeric" value={form.everyMonths} onChange={(e) => set('everyMonths', e.target.value)} />
     </Field>
   );
@@ -64,7 +64,7 @@ export function ScheduleFields({ budgetId, idPrefix, form, onChange, startLabel 
       </div>
       {form.choice === 'weeks' && (
         <div className="two">
-          <Field id={id('weeks')} label="Every how many weeks">
+          <Field id={id('weeks')} label="Weeks apart">
             <input id={id('weeks')} inputMode="numeric" value={form.everyWeeks} onChange={(e) => set('everyWeeks', e.target.value)} />
           </Field>
           <p className="note">Counted from the first date.</p>

@@ -280,7 +280,7 @@ export function loanNeedWarnings(
     if (choice.covers === false) out.push(short);
   }
   if (choice.kind !== 'none' && choice.priority !== 'critical')
-    out.push('A loan repayment is normally Critical. At a lower priority it is funded after the Critical categories when money is short.');
+    out.push('A loan repayment is normally Critical; at a lower priority it is funded later when money is short.');
   return out;
 }
 
@@ -310,10 +310,10 @@ export function fundingChoices(c: BudgetCategory): { shortfall: FundingChoice | 
     ],
     takeBack: [
       // With no need there is nothing to trim back to: the server sends no target.
-      ...(f.trimToCents === null ? [] : [choice('trim', "Trim back to this month's Needed", f.overfundedCents, f.trimToCents)]),
+      ...(f.trimToCents === null ? [] : [choice('trim', 'Trim to Needed', f.overfundedCents, f.trimToCents)]),
       // Never below zero, so money carried in stays (the server's figures).
       choice('left', 'Take back what is left', f.takeBackCents, f.takeBackToCents),
-      choice('clear', "Clear this month's allocation", allocated, 0),
+      choice('clear', 'Clear allocation', allocated, 0),
     ],
   };
 }

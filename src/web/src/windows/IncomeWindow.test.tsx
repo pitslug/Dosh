@@ -48,21 +48,20 @@ afterEach(() => { cleanup(); localStorage.clear(); });
 describe('the Income window', () => {
   it('describes Income as each pay and when it arrives, then what it feeds', async () => {
     await income();
-    expect(win().getByText(/^Each pay and when it arrives\./).textContent)
-      .toBe('Each pay and when it arrives. It feeds the weeks until pay, the coming-up strip, the Runway and the Plan totals.');
+    expect(win().getByText('Pays feed weeks until pay, Coming up, the Runway and Plan.')).toBeTruthy();
   });
 
   it('adds a pay with its Add pay button, in the budget on screen', async () => {
     const create = vi.spyOn(trial(), 'createScheduledItem');
     await income();
     fireEvent.click(win().getByRole('button', { name: 'Add a pay' }));
-    expect(document.activeElement).toBe(win().getByLabelText('Who or what pays it'));
-    fireEvent.change(win().getByLabelText('Who or what pays it'), { target: { value: 'Tutoring' } });
-    fireEvent.change(win().getByLabelText('Amount each time'), { target: { value: '250' } });
+    expect(document.activeElement).toBe(win().getByLabelText('Name'));
+    fireEvent.change(win().getByLabelText('Name'), { target: { value: 'Tutoring' } });
+    fireEvent.change(win().getByLabelText('Amount'), { target: { value: '250' } });
     // Nothing is saved before Add pay: a new pay needs all its fields first.
-    fireEvent.blur(win().getByLabelText('Amount each time'));
+    fireEvent.blur(win().getByLabelText('Amount'));
     expect(create).not.toHaveBeenCalled();
-    fireEvent.click(win().getByRole('button', { name: 'Add pay' }));
+    fireEvent.click(win().getByRole('button', { name: 'Add' }));
     await waitFor(() => expect(create).toHaveBeenCalledWith(expect.objectContaining({ kind: 'pay', name: 'Tutoring', amountCents: 25000 })));
     expect(await win().findByText('Tutoring')).toBeTruthy();
   });
@@ -80,7 +79,7 @@ describe('the Income window', () => {
     fireEvent.click(win().getByRole('button', { name: 'Add a pay' }));
     expect(win().queryByText(/Paid into/)).toBeNull();
     expect(win().queryByRole('combobox', { name: /account/i })).toBeNull();
-    expect(win().getByText('About this much on each date. It shows when money comes in; the real deposit may be more or less, and it never changes what you have to allocate.')).toBeTruthy();
+    expect(win().getByText('An estimate, used only to show when money comes in. It never changes Unallocated.')).toBeTruthy();
   });
 
   it('opens a pay for editing under its row, and saves its name on leaving the box, with no Save button', async () => {
@@ -89,7 +88,7 @@ describe('the Income window', () => {
     fireEvent.click(win().getByRole('button', { name: 'Edit Casual work' }));
     expect(win().getByRole('button', { name: 'Close Casual work' }).getAttribute('aria-expanded')).toBe('true');
     expect(editor('Casual work').queryByRole('button', { name: /Save/ })).toBeNull();
-    const name = editor('Casual work').getByLabelText('Who or what pays it');
+    const name = editor('Casual work').getByLabelText('Name');
     expect(document.activeElement).toBe(name);
     fireEvent.change(name, { target: { value: 'Weekend shifts' } });
     fireEvent.blur(name);
@@ -102,7 +101,7 @@ describe('the Income window', () => {
     const update = vi.spyOn(trial(), 'updateScheduledItem');
     await income();
     fireEvent.click(win().getByRole('button', { name: 'Edit Casual work' }));
-    const amount = editor('Casual work').getByLabelText('Amount each time');
+    const amount = editor('Casual work').getByLabelText('Amount');
     fireEvent.change(amount, { target: { value: '1900' } });
     fireEvent.keyDown(amount, { key: 'Enter' });
     await waitFor(() => expect(update).toHaveBeenCalledWith('si-tr-pay', expect.objectContaining({ amountCents: 190000 })));
@@ -115,7 +114,7 @@ describe('the Income window', () => {
     const update = vi.spyOn(trial(), 'updateScheduledItem');
     await income();
     fireEvent.click(win().getByRole('button', { name: 'Edit Casual work' }));
-    const name = editor('Casual work').getByLabelText('Who or what pays it');
+    const name = editor('Casual work').getByLabelText('Name');
     fireEvent.blur(name);
     expect(update).not.toHaveBeenCalled();
     fireEvent.change(name, { target: { value: 'Shifts' } });
@@ -131,7 +130,7 @@ describe('the Income window', () => {
     const update = vi.spyOn(trial(), 'updateScheduledItem');
     await income();
     fireEvent.click(win().getByRole('button', { name: 'Edit Casual work' }));
-    const amount = editor('Casual work').getByLabelText('Amount each time') as HTMLInputElement;
+    const amount = editor('Casual work').getByLabelText('Amount') as HTMLInputElement;
     amount.focus();
     fireEvent.change(amount, { target: { value: '12' } });
     fireEvent.keyDown(amount, { key: 'Escape' });
@@ -149,7 +148,7 @@ describe('the Income window', () => {
     const update = vi.spyOn(trial(), 'updateScheduledItem');
     await income();
     fireEvent.click(win().getByRole('button', { name: 'Edit Casual work' }));
-    const name = editor('Casual work').getByLabelText('Who or what pays it');
+    const name = editor('Casual work').getByLabelText('Name');
     name.focus();
     fireEvent.keyDown(name, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Income' })).toBeNull());
@@ -160,7 +159,7 @@ describe('the Income window', () => {
     const update = vi.spyOn(trial(), 'updateScheduledItem');
     await income();
     fireEvent.click(win().getByRole('button', { name: 'Edit Casual work' }));
-    const amount = editor('Casual work').getByLabelText('Amount each time');
+    const amount = editor('Casual work').getByLabelText('Amount');
     amount.focus();
     fireEvent.change(amount, { target: { value: '12' } });
     // The key reaches the window itself (as from a box that does not handle Escape) while the changed field has the focus.
@@ -187,7 +186,7 @@ describe('the Income window', () => {
       act(editor('Casual work'));
       expect(update).toHaveBeenCalledTimes(1);
       // A text field changed meanwhile: Escape puts back what is being sent, not what was saved before it.
-      const name = editor('Casual work').getByLabelText('Who or what pays it') as HTMLInputElement;
+      const name = editor('Casual work').getByLabelText('Name') as HTMLInputElement;
       name.focus();
       fireEvent.change(name, { target: { value: 'Shifts' } });
       fireEvent.keyDown(name, { key: 'Escape' });
@@ -212,7 +211,7 @@ describe('the Income window', () => {
       const update = vi.spyOn(trial(), 'updateScheduledItem');
       await income();
       fireEvent.click(win().getByRole('button', { name: 'Edit Casual work' }));
-      const amount = editor('Casual work').getByLabelText('Amount each time');
+      const amount = editor('Casual work').getByLabelText('Amount');
       amount.focus();
       fireEvent.change(amount, { target: { value: '1900' } });
       // Pressing the button takes the focus from the box first, then clicks.
@@ -238,7 +237,7 @@ describe('the Income window', () => {
       fireEvent.click(win().getByRole('button', { name: 'Edit Casual work' }));
       fireEvent.change(editor('Casual work').getByLabelText('If it lands on a weekend'), { target: { value: 'nextWeekday' } });
       expect(update).toHaveBeenCalledTimes(1);
-      const amount = editor('Casual work').getByLabelText('Amount each time');
+      const amount = editor('Casual work').getByLabelText('Amount');
       fireEvent.change(amount, { target: { value: '1900' } });
       fireEvent.blur(amount);
       expect(update).toHaveBeenCalledTimes(1);
@@ -258,7 +257,7 @@ describe('the Income window', () => {
       const qc = await income();
       fireEvent.click(win().getByRole('button', { name: 'Edit Casual work' }));
       fireEvent.change(editor('Casual work').getByLabelText('If it lands on a weekend'), { target: { value: 'nextWeekday' } });
-      const amount = editor('Casual work').getByLabelText('Amount each time');
+      const amount = editor('Casual work').getByLabelText('Amount');
       amount.focus();
       fireEvent.change(amount, { target: { value: '1900' } });
       const done = win().getByRole('button', { name: 'Done' });
@@ -277,7 +276,7 @@ describe('the Income window', () => {
     const update = vi.spyOn(trial(), 'updateScheduledItem');
     await income();
     fireEvent.click(win().getByRole('button', { name: 'Edit Casual work' }));
-    const amount = editor('Casual work').getByLabelText('Amount each time');
+    const amount = editor('Casual work').getByLabelText('Amount');
     fireEvent.change(amount, { target: { value: 'lots' } });
     fireEvent.blur(amount);
     expect(editor('Casual work').getByRole('alert').textContent).toBe('Enter the amount of each pay.');
@@ -289,7 +288,7 @@ describe('the Income window', () => {
     vi.spyOn(trial(), 'updateScheduledItem').mockRejectedValue(new ApiError(400, 'That schedule never falls due.'));
     await income();
     fireEvent.click(win().getByRole('button', { name: 'Edit Casual work' }));
-    const name = editor('Casual work').getByLabelText('Who or what pays it');
+    const name = editor('Casual work').getByLabelText('Name');
     fireEvent.change(name, { target: { value: 'Shifts' } });
     fireEvent.keyDown(name, { key: 'Enter' });
     expect((await editor('Casual work').findByText('That schedule never falls due.')).getAttribute('role')).toBe('alert');
@@ -299,7 +298,7 @@ describe('the Income window', () => {
     const update = vi.spyOn(trial(), 'updateScheduledItem').mockRejectedValueOnce(new ApiError(400, 'That schedule never falls due.'));
     await income();
     fireEvent.click(win().getByRole('button', { name: 'Edit Casual work' }));
-    const name = editor('Casual work').getByLabelText('Who or what pays it');
+    const name = editor('Casual work').getByLabelText('Name');
     fireEvent.change(name, { target: { value: 'Shifts' } });
     fireEvent.blur(name);
     await editor('Casual work').findByText('That schedule never falls due.');
@@ -321,7 +320,7 @@ describe('the Income window', () => {
     });
     held.qc = await income();
     fireEvent.click(win().getByRole('button', { name: 'Edit Casual work' }));
-    const name = editor('Casual work').getByLabelText('Who or what pays it');
+    const name = editor('Casual work').getByLabelText('Name');
     fireEvent.change(name, { target: { value: 'Shifts' } });
     fireEvent.keyDown(name, { key: 'Enter' });
     await waitFor(() => expect(document.getElementById('toast')?.textContent).toBe('Saved: Shifts'));

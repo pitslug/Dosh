@@ -56,7 +56,7 @@ async function renameWaitingRow(payeeName: string) {
 }
 
 describe('The register’s toast after making a waiting bank row a payment', () => {
-  it('says the payee will come in as that payment from now on, from the answer', async () => {
+  it('says the payee will come in as that payment, from the answer', async () => {
     serve([fed('2026-12-08', -1234)]);
     open();
     await clickTwice(/^Select INVENTED MART 5434 NOWHERE, −\$12\.34/);
@@ -65,7 +65,7 @@ describe('The register’s toast after making a waiting bank row a payment', () 
     type(payee, 'Payment: Credit card');
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
-    await waitFor(() => expect(toastText()).toBe('Saved and approved. INVENTED MART 5434 NOWHERE will come in as Payment: Credit card from now on.'));
+    await waitFor(() => expect(toastText()).toBe('Saved and approved. INVENTED MART 5434 NOWHERE will come in as Payment: Credit card.'));
   });
 });
 

@@ -4,6 +4,7 @@ import { api, errorText } from '../api';
 import type { Account, Budget, CategoryChoice, PayeeDetail, PayeeOtherName, PayeeRuleKind, PayeeRuleView } from '../api/types';
 import { L } from '../labels';
 import { keys, useAccounts, useInvalidatePayees } from '../queries';
+import { InfoTip } from '../ui/InfoTip';
 import { useToast } from '../ui/Toast';
 import { useSaveOnBlur, WAITING_TEXT } from './useSaveOnBlur';
 import { withWords } from '../pages/account/useRegisterActions';
@@ -106,7 +107,7 @@ export function PayeesWindow({ budget }: { budget: Budget }) {
               })}
             </ul>
           )}
-          {payees.length > 0 && shown.length === 0 && <p className="emptynote">No payee matches that search.</p>}
+          {payees.length > 0 && shown.length === 0 && <p className="emptynote">Nothing matches.</p>}
         </div>
         {list.data && <DeleteUnused budget={budget} payees={list.data} onDeleted={() => { if (selected?.unused) setSel(null); }} />}
       </div>
@@ -124,7 +125,7 @@ export function PayeesWindow({ budget }: { budget: Budget }) {
               }} />
           : <>
             {refused && refused.payeeId === sel && <p className="err" role="alert">{refused.text}</p>}
-            <p className="note">Choose a payee to rename it, merge it, choose how it picks its category or remove a name it answers to.</p>
+            <p className="note">Choose a payee.</p>
           </>}
       </section>
     </>
@@ -196,19 +197,18 @@ function DeleteUnused({ budget, payees, onDeleted }: { budget: Budget; payees: P
       {problem && <p className="err" role="alert">{problem}</p>}
       {asking ? (
         <div className="warnbox" role="group" aria-label="Confirm deleting unused payees" onKeyDown={questionKeys}>
-          <p><b>Delete {payeeWords(count)} that no transaction or rule uses?</b> They are removed, and their other names go with them. This cannot be undone.</p>
+          <p><b>Delete {count} unused {count === 1 ? 'payee and its' : 'payees and their'} other names?</b> This cannot be undone.</p>
           <div className="btnrow">
-            <button type="button" ref={yes} className="btn blue sm" disabled={busy} onClick={(e) => void send(e)}>Delete</button>
+            <button type="button" ref={yes} className="btn blue sm" disabled={busy} onClick={(e) => void send(e)}>Yes, delete</button>
             <button type="button" className="btn ghost sm" disabled={busy} onClick={close}>Cancel</button>
           </div>
         </div>
       ) : (
         <>
           <div className="btnrow">
-            <button type="button" ref={opener} className="btn ghost sm" disabled={count === 0} aria-describedby={count === 0 ? 'py-unused-none' : undefined}
+            <button type="button" ref={opener} className="btn ghost sm" disabled={count === 0} title={count === 0 ? 'Every payee is used by a transaction, a rule or a payment.' : undefined}
               onClick={() => { setProblem(''); setAsking(true); }}>Delete unused ({count})</button>
           </div>
-          {count === 0 && <small id="py-unused-none">Every payee is used by a transaction, a rule or a payment.</small>}
         </>
       )}
     </div>
@@ -417,7 +417,7 @@ function PayeePanel({ budget, p, payees, accounts, initial, onGone, onRefused, o
       <div className="ptitle">
         <div>
           <h3 id="py-title" tabIndex={-1}>{p.name}</h3>
-          <small>{used ? usedWords(p, accounts) : 'Not used by any transaction'}</small>
+          <small>{used ? usedWords(p, accounts) : 'Not used'}</small>
         </div>
       </div>
       {problem && <p className="err" role="alert">{problem}</p>}
@@ -429,7 +429,7 @@ function PayeePanel({ budget, p, payees, accounts, initial, onGone, onRefused, o
             // Left because the window is closing by Escape: nothing is saved (`useSaveOnBlur` asks `useWindowClosing`).
             onBlur={() => rename(true)}
             style={{ font: '500 15px var(--body)', padding: '7px 9px', border: '1px solid var(--line)', borderRadius: 8, width: '100%' }} />
-          <small>Saved when you press Enter or leave the box. The old name stays as an other name, so rows that arrive with it still come to this payee.</small>
+          <small>The old name is kept as an other name.</small>
           {/* A press made while the rename is on its way waits for it: said, since a rename that never answers would hold it silently. */}
           {nameBox.waiting('name') && <p className="quiet" role="status">{WAITING_TEXT}</p>}
         </div>
@@ -441,7 +441,7 @@ function PayeePanel({ budget, p, payees, accounts, initial, onGone, onRefused, o
           <select id="py-cat" value={p.categoryChoice} disabled={busy} onChange={(e) => choose(e.target.value as CategoryChoice)}>
             {(Object.keys(CHOICE_WORDS) as CategoryChoice[]).map((c) => <option key={c} value={c}>{CHOICE_WORDS[c]}</option>)}
           </select>
-          <small>A row that arrives for this payee, and a row you enter for it, takes the category on most of its rows, or on its latest row.</small>
+          <small>New rows for this payee take this category.</small>
         </div>
       </div>
 
@@ -454,7 +454,7 @@ function PayeePanel({ budget, p, payees, accounts, initial, onGone, onRefused, o
             {accounts?.filter((a) => a.id === p.paymentAccountId || (!a.isClosed && (a.group === 'credit' || a.group === 'loan')))
               .map((a) => <option key={a.id} value={a.id}>Payment: {a.name}</option>)}
           </select>
-          <small>Money out of a cash account that arrives for this payee comes in as this payment.</small>
+          {p.paymentAccountId && <small>Bank rows paying this payee come in as this payment.</small>}
         </div>
       </div>
 
@@ -465,8 +465,8 @@ function PayeePanel({ budget, p, payees, accounts, initial, onGone, onRefused, o
             <div className="warnbox" role="group" aria-label="Confirm merge">
               <p><b>Merge {confirm.from.name} into {confirm.into.name}?</b></p>
               <p>
-                {txWords(confirm.from.transactionCount)} will move from {confirm.from.name} to {confirm.into.name}, and every name {confirm.from.name} answers
-                to will then mean {confirm.into.name}. {confirm.from.name} is then gone. This cannot be undone.
+                {txWords(confirm.from.transactionCount)} and {confirm.from.name}’s names move to {confirm.into.name}, and {confirm.from.name} is deleted. This
+                cannot be undone.
               </p>
               <div className="btnrow">
                 <button type="button" className="btn blue sm" disabled={busy} onClick={() => merge(confirm)}>Yes, merge</button>
@@ -482,7 +482,7 @@ function PayeePanel({ budget, p, payees, accounts, initial, onGone, onRefused, o
                 </select>
                 <button type="button" className="btn ghost sm" disabled={!into || busy} onClick={() => into && ask({ kind: 'merge', from: p, into })}>Merge</button>
               </div>
-              <small>Moves its transactions and names to the payee you choose. Use it when one shop has come in under two names.</small>
+              <small>For one shop that came in under two names.</small>
             </>
           )}
         </div>
@@ -507,21 +507,28 @@ function PayeePanel({ budget, p, payees, accounts, initial, onGone, onRefused, o
             <div className="warnbox" role="group" aria-label="Confirm removing a name">
               <p><b>Remove {confirm.name.name}?</b></p>
               <p>
-                A transaction that arrives with this name will make a new payee again. The next time an import is run again, imported rows that came
-                in under {confirm.name.name} and have not been changed here will move to whatever {confirm.name.name} means then.
+                New rows named {confirm.name.name} will make a new payee. Re-running an import moves its unchanged rows named {confirm.name.name} to
+                whatever {confirm.name.name} means then.
               </p>
               <div className="btnrow">
                 <button type="button" className="btn blue sm" disabled={busy} onClick={() => removeName(confirm.name)}>Yes, remove</button>
-                <button type="button" className="btn ghost sm" disabled={busy} onClick={() => setConfirm(null)}>Keep it</button>
+                <button type="button" className="btn ghost sm" disabled={busy} onClick={() => setConfirm(null)}>Cancel</button>
               </div>
             </div>
           )}
-          <small>Other names are names this payee also answers to, such as the one on a bank statement.</small>
+          <small>Names this payee also answers to, such as a bank statement’s.</small>
         </div>
       </div>
 
       <div className="prow">
-        <span className="lbl">Rules</span>
+        <span className="lbl">
+          Rules
+          <InfoTip label="About rules">
+            <span>Bank feed rows that match a rule get this payee.</span>
+            <span>Equals matches the whole name; Contains matches it anywhere in the name.</span>
+            <span>Changing the payee on a waiting bank row adds an Equals rule.</span>
+          </InfoTip>
+        </span>
         <div>
           {p.rules.length === 0 ? <p className="note">No rules.</p> : (
             <ul className="mlist" aria-label={`Rules of ${p.name}`}>
@@ -546,7 +553,6 @@ function PayeePanel({ budget, p, payees, accounts, initial, onGone, onRefused, o
               onKeyDown={(e) => { if (e.key === 'Enter' && e.repeat) e.preventDefault(); }} />
             <button type="submit" className="btn ghost sm" aria-label="Add rule" disabled={busy}>Add</button>
           </form>
-          <small>A row from a bank feed whose name matches a rule arrives with this payee. Equals matches the whole name; Contains matches it anywhere in the name. Changing a payee on a waiting bank row adds an Equals rule by itself.</small>
         </div>
       </div>
 
@@ -554,20 +560,17 @@ function PayeePanel({ budget, p, payees, accounts, initial, onGone, onRefused, o
         <span className="lbl">Delete</span>
         <div>
           {used ? (
-            <p className="note">{usedWords(p, accounts)}, so it cannot be deleted. Merge it into another payee instead.</p>
+            <p className="note">In use, so it cannot be deleted. Merge it instead.</p>
           ) : confirm?.kind === 'delete' ? (
             <div className="warnbox" role="group" aria-label="Confirm delete">
               <p><b>Delete {confirm.payee.name}?</b> It and its names are removed. This cannot be undone.</p>
               <div className="btnrow">
                 <button type="button" className="btn blue sm" disabled={busy} onClick={() => remove(confirm.payee)}>Yes, delete</button>
-                <button type="button" className="btn ghost sm" disabled={busy} onClick={() => setConfirm(null)}>Keep</button>
+                <button type="button" className="btn ghost sm" disabled={busy} onClick={() => setConfirm(null)}>Cancel</button>
               </div>
             </div>
           ) : (
-            <>
-              <p>Not used by any transaction.</p>
-              <div className="btnrow"><button type="button" className="btn ghost sm" onClick={() => ask({ kind: 'delete', payee: p })}>Delete payee</button></div>
-            </>
+            <div className="btnrow"><button type="button" className="btn ghost sm" onClick={() => ask({ kind: 'delete', payee: p })}>Delete</button></div>
           )}
         </div>
       </div>

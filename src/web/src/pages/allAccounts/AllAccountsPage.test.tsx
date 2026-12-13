@@ -105,7 +105,7 @@ const idle = async () => { await act(async () => {}); await waitFor(() => expect
  * too?" (owner, 5 December 2026; SPEC 4.4) in the bar above the list, unless the move is card spending, whose month the invented
  * server leaves out. No sends the change alone.
  */
-const onlyTheCategory = async () => fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'Move the allocations too?' })).getByRole('button', { name: 'No, only the category' }));
+const onlyTheCategory = async () => fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'Move past allocations too, so those months keep their figures?' })).getByRole('button', { name: 'No' }));
 
 describe('All accounts', () => {
   it('lists rows from several accounts, with an Account column after Date and no running total', async () => {
@@ -942,11 +942,11 @@ describe('All accounts, changing ticked rows to Unallocated', () => {
     const { fingerprint } = await unrecorded.forBudget(FIXTURE_BUDGET_ID).listAllTransactions({ accountId: 'everyday' });
     choose(box(), 'Living: Household');
     fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Yes, change' }));
-    const moves = await screen.findByRole('alertdialog', { name: 'Move the allocations too?' });
+    const moves = await screen.findByRole('alertdialog', { name: 'Move past allocations too, so those months keep their figures?' });
     expect(writes('previewBulkMoves')[0]?.args[0]).toEqual({ action: 'setCategory', categoryId: 'household', filter: { accountId: 'everyday' }, expectedCount: total, fingerprint });
-    expect(moves.textContent).toMatch(/^Move the allocations too\?November 2026: /);
+    expect(moves.textContent).toMatch(/^Move past allocations too, so those months keep their figures\?November 2026: /);
     expect(writes('bulkTransactions')).toHaveLength(0);
-    fireEvent.click(within(moves).getByRole('button', { name: 'Yes, move them' }));
+    fireEvent.click(within(moves).getByRole('button', { name: 'Yes' }));
     await waitFor(() => expect(writes('bulkTransactions')).toHaveLength(1));
     expect(writes('bulkTransactions')[0]?.args[0]).toEqual({ action: 'setCategory', categoryId: 'household', filter: { accountId: 'everyday' }, expectedCount: total, fingerprint, moveAllocations: true });
   });

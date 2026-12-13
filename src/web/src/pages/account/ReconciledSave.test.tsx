@@ -69,8 +69,8 @@ const clickTwice = (el: HTMLElement) => act(() => { fireEvent.click(el); fireEve
 const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 const WORDS = 'Harvest Lane Grocer is reconciled. Saving changes its amount, so it will be unlocked and go back to cleared, and the account will need reconciling again.';
 /** The November rows are in a past month, so a category change asks "Move the allocations too?" beneath the row: No sends it alone. */
-const onlyTheCategoryInRow = async () => fireEvent.click(within(await screen.findByRole('group', { name: 'Move the allocations too?' })).getByRole('button', { name: 'No, only the category' }));
-const onlyTheCategory = async () => fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'Move the allocations too?' })).getByRole('button', { name: 'No, only the category' }));
+const onlyTheCategoryInRow = async () => fireEvent.click(within(await screen.findByRole('group', { name: 'Move past allocations too, so those months keep their figures?' })).getByRole('button', { name: 'No' }));
+const onlyTheCategory = async () => fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'Move past allocations too, so those months keep their figures?' })).getByRole('button', { name: 'No' }));
 
 describe('Edit on a reconciled row', () => {
   it('opens the edit row at once on the box that was clicked, with no prompt', async () => {

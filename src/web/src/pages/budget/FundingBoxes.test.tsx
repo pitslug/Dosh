@@ -204,7 +204,7 @@ describe('the Plan box', () => {
     open();
     const panel = await select('Cleaner');
     expect(await within(panel).findByRole('button', { name: /^Fund to Plan: \$260\.00/ })).toBeTruthy();
-    expect(within(panel).getByText('Plan’s extra carries over in Cleaner for the long months.')).toBeTruthy();
+    expect(within(panel).getByText('Plan’s extra carries over for five-week months.')).toBeTruthy();
   });
 
   it('is the plain figure for a monthly Need and a need by a date, with no hint', async () => {
@@ -214,7 +214,7 @@ describe('the Plan box', () => {
       await within(panel).findByRole('button', { name: /^Fund this month/ });
       expect(within(panel).queryByRole('button', { name: /^Fund to Plan/ })).toBeNull();
       expect(panel.querySelector('.pair .p')?.textContent).toMatch(/^Plan, a month\$/);
-      expect(within(panel).queryByText(/carries over in/)).toBeNull();
+      expect(within(panel).queryByText(/carries over/)).toBeNull();
     }
   });
 });

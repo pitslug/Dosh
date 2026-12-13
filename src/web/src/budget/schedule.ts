@@ -8,10 +8,10 @@ import { WEEKDAY_NAME } from '../dates';
 export type PatternChoice = 'weeks' | 'monthDay' | 'lastDay' | 'nthWeekday' | 'twice';
 
 export const PATTERN_CHOICES: readonly (readonly [PatternChoice, string])[] = [
-  ['weeks', 'Every 2 weeks from a date (or every week, every 4 weeks)'],
+  ['weeks', 'Every week or few weeks'],
   ['monthDay', 'Monthly on a day'],
   ['lastDay', 'Last day of the month'],
-  ['nthWeekday', 'A weekday of the month, such as the last Friday'],
+  ['nthWeekday', 'A weekday of the month (last Friday)'],
   ['twice', 'Twice a month'],
 ];
 
@@ -67,7 +67,7 @@ const whole = (text: string): number | null => (/^-?\d+$/.test(text.trim()) ? Nu
  * is checked here; the server is the judge of a valid schedule.
  */
 export function scheduleFromForm(f: ScheduleForm): { schedule: Schedule } | { error: string } {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(f.startDate)) return { error: 'Enter the first date that counts.' };
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(f.startDate)) return { error: 'Enter the start date.' };
   const offset = whole(f.offsetDays || '0');
   if (offset === null) return { error: 'Days after must be a whole number.' };
   const blank: Schedule = {
@@ -75,12 +75,12 @@ export function scheduleFromForm(f: ScheduleForm): { schedule: Schedule } | { er
     offsetDays: offset, weekendRule: f.weekendRule,
   };
   const months = whole(f.everyMonths || '1');
-  if (f.choice !== 'weeks' && f.choice !== 'twice' && (months === null || months < 1)) return { error: 'Every how many months must be 1 or more.' };
+  if (f.choice !== 'weeks' && f.choice !== 'twice' && (months === null || months < 1)) return { error: 'Months apart must be 1 or more.' };
   const monthsN = months ?? 1;
   switch (f.choice) {
     case 'weeks': {
       const n = whole(f.everyWeeks);
-      if (n === null || n < 1) return { error: 'Every how many weeks must be 1 or more.' };
+      if (n === null || n < 1) return { error: 'Weeks apart must be 1 or more.' };
       return { schedule: { ...blank, pattern: 'everyNWeeks', anchor: f.startDate, everyN: n } };
     }
     case 'monthDay': {

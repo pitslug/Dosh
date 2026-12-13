@@ -74,7 +74,9 @@ describe('the Categories window', () => {
     await categories(FIXTURE_SECOND_BUDGET_ID, 'Day to day');
     expect(win().getByText('Food and drink')).toBeTruthy();
     expect(win().getByLabelText('New group, such as Bills or Living')).toBeTruthy();
-    expect(win().getByText(/^The groups and categories money is allocated to\./).textContent).toContain('Each name is used once, by one category or line item.');
+    expect(win().getByText(/^Money goes to a category, or to its line items if it has any\./)).toBeTruthy();
+    const tip = win().getByRole('button', { name: 'About hiding categories' });
+    expect(document.getElementById(tip.getAttribute('aria-controls') ?? '')?.textContent).toContain('Hidden categories leave the budget page and its totals.');
   });
 
   it('sends each change to a group to the budget on screen, and to no other', async () => {
@@ -141,11 +143,11 @@ describe('the Categories window', () => {
     for (const spy of homeCalls) expect(spy).not.toHaveBeenCalled();
   });
 
-  it('Keep puts the row back as it was and sends nothing', async () => {
+  it('Cancel puts the row back as it was and sends nothing', async () => {
     const remove = vi.spyOn(trial(), 'deleteCategory');
     await categories(FIXTURE_SECOND_BUDGET_ID, 'Day to day');
     fireEvent.click(win().getByRole('button', { name: 'Delete Hobbies' }));
-    fireEvent.click(win().getByRole('button', { name: 'Keep' }));
+    fireEvent.click(win().getByRole('button', { name: 'Cancel' }));
     expect(win().getByRole('button', { name: 'Delete Hobbies' })).toBeTruthy();
     expect(remove).not.toHaveBeenCalled();
   });
@@ -367,13 +369,13 @@ describe('a rename box left while its save is on its way (one save-on-blur rule 
       await categories(FIXTURE_SECOND_BUDGET_ID, 'Day to day');
       const box = renameTo('Hobbies', 'Crafts');
       await waitFor(() => expect(hold.update).toHaveBeenCalledTimes(1));
-      expect(win().queryByText('Waiting for the new name to be saved first.')).toBeNull();
+      expect(win().queryByText('Saving the name first…')).toBeNull();
       fireEvent.change(box, { target: { value: 'Crafty' } });
       fireEvent.keyDown(box, { key: 'Enter' });
-      expect(win().getByText('Waiting for the new name to be saved first.')).toBeTruthy();
+      expect(win().getByText('Saving the name first…')).toBeTruthy();
       await hold.release();
       expect(await win().findByText('Crafty')).toBeTruthy();
-      expect(win().queryByText('Waiting for the new name to be saved first.')).toBeNull();
+      expect(win().queryByText('Saving the name first…')).toBeNull();
     } finally { hold.releaseAll(); }
   });
 
@@ -958,7 +960,7 @@ describe('Hide in the window', () => {
     await categories();
     fireEvent.click(win().getByRole('button', { name: 'Hide Fuel' }));
     expect((await row('Fuel').findByRole('alert')).textContent)
-      .toBe(`Fuel holds ${formatMoney(holds)}. Its allocations in later months, $120.00 in all, go back to Unallocated as well.`);
+      .toBe(`Fuel holds ${formatMoney(holds)}. Later months' $120.00 goes back to Unallocated too.`);
     fireEvent.click(row('Fuel').getByRole('button', { name: GO }), { detail: 1 });
     await waitFor(() => expect(document.getElementById('toast')?.textContent).toBe(`Returned ${formatMoney(holds)} and $120.00 from later months to Unallocated. Fuel hidden`));
   });

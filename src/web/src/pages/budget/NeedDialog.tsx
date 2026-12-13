@@ -14,17 +14,16 @@ import { dropsStored, initialValues, needBody, removesStored, saveFromMonths, sc
 import { Field } from './ScheduleFields';
 
 const KIND_TEXT: Record<NeedChoice, string> = {
-  none: 'Nothing', weekly: 'An amount each week', fortnightly: 'An amount each fortnight', monthly: 'An amount each month', byDate: 'An amount by a date',
+  none: 'Nothing', weekly: 'Each week', fortnightly: 'Each fortnight', monthly: 'Each month', byDate: 'By a date',
 };
 const KINDS = Object.keys(KIND_TEXT) as NeedChoice[];
-const AMOUNT_LABEL: Record<NeedChoice, string> = { none: '', weekly: 'Amount a week', fortnightly: 'Amount a fortnight', monthly: 'Amount a month', byDate: 'Amount' };
 
 /** The two ways a need treats money left over, in the owner's words. */
 const MODE_LABEL: Record<NeedMode, string> = { topUp: 'Top up to this amount', setAside: 'Set aside this much every time' };
 const MODE_HINT: Record<'month' | 'cycle', Record<NeedMode, string>> = {
-  month: { topUp: 'Money left over from last month counts towards it.', setAside: 'Adds the full amount whatever is left over. Builds a balance.' },
+  month: { topUp: 'Left-over money counts towards it.', setAside: 'Left-over money is kept and a balance builds.' },
   // A need by a date (docs/SPEC.md 4.15): judged by what is assigned in each cycle of its dates.
-  cycle: { topUp: 'Money left over when a new cycle starts counts towards it.', setAside: 'Asks for the full amount every cycle, whatever is left over.' },
+  cycle: { topUp: 'Left-over money counts towards it when a new cycle starts.', setAside: 'Left-over money is kept; every cycle asks for the full amount.' },
 };
 const MODES: readonly NeedMode[] = ['topUp', 'setAside'];
 
@@ -338,7 +337,7 @@ function NeedForm({ budgetId, category: c, read, onClose, onReread }: {
           </select>
         </Field>
         {kind !== 'none' && kind !== 'byDate' && (
-          <Field id="nd-amount" label={AMOUNT_LABEL[kind]}>
+          <Field id="nd-amount" label="Amount">
             <input id="nd-amount" inputMode="decimal" placeholder="0.00" value={v.amount} onChange={(e) => set('amount', e.target.value)} />
           </Field>
         )}
@@ -410,7 +409,7 @@ function NeedForm({ budgetId, category: c, read, onClose, onReread }: {
         )}
         {kind !== 'none' && (
           <fieldset className="modes">
-            <legend>{kind === 'byDate' ? 'Money left over' : 'Money left over from last month'}</legend>
+            <legend>Money left over</legend>
             {MODES.map((m) => (
               <label key={m} className="check">
                 <input type="radio" name="nd-mode" value={m} checked={v.mode === m} onChange={() => set('mode', m)} aria-describedby={`nd-mode-${m}`} />
@@ -420,7 +419,11 @@ function NeedForm({ budgetId, category: c, read, onClose, onReread }: {
           </fieldset>
         )}
         {kind === 'byDate' && (
-          <label className="check"><input type="checkbox" checked={v.active} onChange={(e) => set('active', e.target.checked)} /> Active (an inactive need asks for nothing)</label>
+          <>
+            <label className="check"><input type="checkbox" checked={v.active} onChange={(e) => set('active', e.target.checked)} /> Active</label>
+            {/* Said only when it matters: an inactive need asks for nothing. */}
+            {!v.active && <p className="quiet">Asks for nothing while inactive.</p>}
+          </>
         )}
         {dropWords && <p className="quiet">{dropWords}</p>}
         {removeWords && <p className="quiet">{removeWords}</p>}

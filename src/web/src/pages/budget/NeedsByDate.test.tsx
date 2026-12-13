@@ -112,8 +112,8 @@ describe('the need window', () => {
     expect(dialog.queryByText(/Usually paid from/)).toBeNull();
     expect(dialog.queryByText(/bill/i)).toBeNull();
     expect(dialog.getByRole<HTMLInputElement>('radio', { name: /Top up to this amount/ }).checked).toBe(true);
-    expect(dialog.getByText('Money left over when a new cycle starts counts towards it.')).toBeTruthy();
-    expect(dialog.getByText('Asks for the full amount every cycle, whatever is left over.')).toBeTruthy();
+    expect(dialog.getByText('Left-over money counts towards it when a new cycle starts.')).toBeTruthy();
+    expect(dialog.getByText('Left-over money is kept; every cycle asks for the full amount.')).toBeTruthy();
   });
 
   it('sends the mode chosen in its one PUT, and refreshes the page', async () => {

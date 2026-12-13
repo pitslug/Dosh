@@ -12,8 +12,8 @@ import { Field, ScheduleFields } from '../pages/budget/ScheduleFields';
 import { useSaveOnBlur } from './useSaveOnBlur';
 
 /** Under the pay form (docs/SPEC.md 4.15): a pay is an estimate for the cash projection, never a budget figure. */
-export const PAY_NOTE = 'About this much on each date. It shows when money comes in; the real deposit may be more or less, and it never changes what you have to allocate.';
-const NAME_NEEDED = 'Say who or what pays it, such as a name or an employer.';
+export const PAY_NOTE = `An estimate, used only to show when money comes in. It never changes ${L.unallocated}.`;
+const NAME_NEEDED = 'Enter a name, such as an employer.';
 const AMOUNT_NEEDED = 'Enter the amount of each pay.';
 
 interface Draft { name: string; amount: string; active: boolean; form: ScheduleForm }
@@ -59,13 +59,12 @@ function AddPay({ budgetId, onDone }: { budgetId: string; onDone: () => void }) 
   }
 
   return (
-    <form onSubmit={(e) => void save(e)} className="subform">
-      <h3>Add a pay</h3>
+    <form onSubmit={(e) => void save(e)} className="subform" aria-label="Add a pay">
       <PayFields budgetId={budgetId} d={d} onChange={setD} problem={problem} autoFocus />
       <p className="note">{PAY_NOTE}</p>
       {problem && (problem.field === 'schedule' || problem.field === 'server') && <p className="err" role="alert">{problem.text}</p>}
       <div className="btnrow" style={{ marginTop: 0 }}>
-        <button className="btn blue" type="submit" disabled={busy}>Add pay</button>
+        <button className="btn blue" type="submit" disabled={busy}>Add</button>
         <button className="btn ghost" type="button" onClick={onDone}>Cancel</button>
       </div>
     </form>
@@ -79,13 +78,13 @@ function PayFields({ budgetId, d, onChange, problem, nextDue, autoFocus }: {
   return (
     <>
       <div className="two">
-        <Field id="pf-name" label="Who or what pays it">
+        <Field id="pf-name" label="Name">
           <input id="pf-name" data-pf="name" value={d.name} placeholder="For example, Alex" autoComplete="off" autoFocus={autoFocus}
             aria-invalid={nameErr ? true : undefined} aria-describedby={nameErr ? 'pf-err' : undefined}
             onChange={(e) => onChange({ ...d, name: e.target.value })} />
           {nameErr && <small role="alert" id="pf-err">{nameErr}</small>}
         </Field>
-        <Field id="pf-amount" label="Amount each time">
+        <Field id="pf-amount" label="Amount">
           <input id="pf-amount" data-pf="amount" inputMode="decimal" placeholder="0.00" value={d.amount} autoComplete="off"
             aria-invalid={amountErr ? true : undefined} aria-describedby={amountErr ? 'pf-err' : undefined}
             onChange={(e) => onChange({ ...d, amount: e.target.value })} />
@@ -186,7 +185,7 @@ function EditPay({ budgetId, pay }: { budgetId: string; pay: ScheduledItem }) {
   return (
     <li className="payedit" role="group" aria-label={`Edit ${pay.name}`} onChange={onChange} onBlur={onBlur} onKeyDown={onKeyDown}>
       <PayFields budgetId={budgetId} d={d} onChange={change} problem={problem} nextDue={pay.nextDue} autoFocus />
-      <p className="note">{PAY_NOTE} Each change is saved as you make it.</p>
+      <p className="note">{PAY_NOTE}</p>
       {problem && (problem.field === 'schedule' || problem.field === 'server') && <p className="err" role="alert">{problem.text}</p>}
     </li>
   );
@@ -227,7 +226,7 @@ export function IncomeWindow({ budgetId }: { budgetId: string }) {
 
   return (
     <>
-      <p className="note">Each pay and when it arrives. It feeds the weeks until pay, the coming-up strip, the Runway and the {L.plan} totals.</p>
+      <p className="note">Pays feed weeks until pay, Coming up, the Runway and {L.plan}.</p>
       {!items && <p aria-busy="true">Loading</p>}
       {items && !pays.length && <p className="note">No pay set up yet.</p>}
       {pays.length > 0 && (
@@ -243,7 +242,7 @@ export function IncomeWindow({ budgetId }: { budgetId: string }) {
                     <>
                       <span role="alert">Delete {p.name}?</span>
                       <button type="button" className="btn sm" onClick={() => void remove(p)}>Yes, delete</button>
-                      <button type="button" className="btn ghost sm" data-w="pay-keep" data-id={p.id} onClick={() => { setConfirm(null); focusNext.current = `[data-w="pay-ask"][data-id="${p.id}"]`; }}>Keep</button>
+                      <button type="button" className="btn ghost sm" data-w="pay-keep" data-id={p.id} onClick={() => { setConfirm(null); focusNext.current = `[data-w="pay-ask"][data-id="${p.id}"]`; }}>Cancel</button>
                     </>
                   ) : (
                     <>

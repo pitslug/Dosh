@@ -29,7 +29,7 @@ function menuItems(c: BudgetCategory, holdsItems: boolean, isBuffer: boolean): M
     {
       go: 'needs', label: 'Set Needs', key: 'N',
       off: holdsItems ? `${c.name} holds line items. Set Needed amounts on its line items instead.`
-        : card ? `${c.name} is a card's payment category; it fills itself as you spend on the card, so it takes no Needed amount.`
+        : card ? `${c.name} fills itself from card spending, so it takes no Needed amount.`
         // The server's words for a Needed amount on the buffer in effect (SPEC 4.9, buffer_takes_no_need).
         : isBuffer ? BUFFER_TEXT.takesNoNeed(c.name) : '',
     },

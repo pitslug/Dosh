@@ -4,6 +4,7 @@ import { findCategory } from '../../budget/logic';
 import { monthName, monthTitle, weekdayPlural } from '../../dates';
 import { BUFFER_TEXT, L } from '../../labels';
 import { formatMoney } from '../../money';
+import { InfoTip } from '../../ui/InfoTip';
 import { AllocCell } from './AllocCell';
 import { ChangesThisMonth } from './ChangesThisMonth';
 import { MoveFigure } from './MoveBox';
@@ -99,8 +100,7 @@ export function BufferPanel({ category: c, buffer: b, data, allocate, mover }: {
   const first = b.outlook[0], last = b.outlook[b.outlook.length - 1];
   return (
     <aside className="pane pad detail" id="category-panel" aria-live="polite" aria-label={`About ${c.name}`}>
-      <h2>{c.name}<BufferMark /></h2>
-      <p className="sub">{BUFFER_TEXT.about}</p>
+      <h2>{c.name}<BufferMark /><InfoTip label={BUFFER_TEXT.aboutLabel}><span>{BUFFER_TEXT.about}</span></InfoTip></h2>
       {top}
       <Fold title={long ? BUFFER_TEXT.goesTo : BUFFER_TEXT.comesFrom} total={formatMoney(Math.abs(monthCents))}>
         <table className="buftab">
@@ -110,7 +110,6 @@ export function BufferPanel({ category: c, buffer: b, data, allocate, mover }: {
               <tr key={p.categoryId}><td>{nameOf(p.categoryId)}</td><td className="num">{formatMoney(p.planCents)}</td><td className="num">{formatMoney(p.baseCents)}</td><td className="num">{formatMoney(p.differenceCents)}</td></tr>
             ))}
           </tbody>
-          <tfoot><tr><td colSpan={3}>{long ? 'Draws' : 'Puts in'}</td><td className="num">{formatMoney(monthCents)}</td></tr></tfoot>
         </table>
       </Fold>
       {first && last && (

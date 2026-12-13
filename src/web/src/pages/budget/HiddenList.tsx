@@ -133,7 +133,6 @@ export function HiddenList({ groups, budgetId }: { groups: BudgetGroup[]; budget
       {open && createPortal(
         <div ref={box} className="move-box hid-list" role="dialog" aria-modal="true" aria-labelledby={`${id}-t`} onKeyDown={onKeyDown} style={{ visibility: 'hidden' }}>
           <h2 id={`${id}-t`}>{HIDE_TEXT.listTitle}</h2>
-          <p className="sub">{HIDE_TEXT.listHint}</p>
           <ul className="move-list">
             {list.map((g) => [
               <li key={`g-${g.id}`} className="mhead" role="presentation">{g.name}</li>,

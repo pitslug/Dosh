@@ -28,15 +28,15 @@ export function FundingOptions({ category: c, allocate }: { category: BudgetCate
         </button>
       )}
       <details className="fundmore">
-        <summary>More funding options</summary>
+        <summary>More options</summary>
         {earlier.length > 0 ? (
           <>
             <ul aria-label="Set this month's allocation from earlier months">{earlier.map(row)}</ul>
             <small className="hint">
-              {c.funding.averageMonths === 1 ? 'Averages cover the one month before this.' : `Averages cover the ${c.funding.averageMonths} months before this.`}
+              {c.funding.averageMonths === 1 ? 'Averages: the one month before.' : `Averages: the ${c.funding.averageMonths} months before.`}
             </small>
           </>
-        ) : <small className="hint">No earlier months to copy from yet.</small>}
+        ) : <small className="hint">No earlier months yet.</small>}
         <ul aria-label="Take money back">{takeBack.map(row)}</ul>
       </details>
     </div>

@@ -50,7 +50,7 @@ function withUntilPay(untilPay: FundUntilPay | null | (() => FundUntilPay | null
 const PERIOD = { payName: 'Jordan', payDate: '2026-12-17', throughDate: '2026-12-16' };
 const headline = () => screen.findByRole('region', { name: 'Headline figures' });
 const toastText = () => document.getElementById('toast')?.textContent ?? '';
-const fundPayButton = async () => within(await headline()).findByRole('button', { name: 'Fund to next pay' });
+const fundPayButton = async () => within(await headline()).findByRole('button', { name: 'Fund until next pay' });
 const spyFund = () => vi.spyOn(home(), 'fundUntilPay');
 const optionTexts = (d: HTMLElement) => within(d).getAllByRole('option').map((o) => o.textContent);
 const selected = (d: HTMLElement) => within(d).getAllByRole('option').filter((o) => o.getAttribute('aria-selected') === 'true').map((o) => o.textContent);
@@ -66,7 +66,7 @@ describe('Fund until next pay in the headline', () => {
     const fact = (await head.findByText(/^Needed before/)).closest('.fact') as HTMLElement;
     expect(fact.querySelector('span')?.textContent).toBe('Needed before Thu, 17 Dec');
     expect(fact.textContent).not.toContain('until then');
-    expect(within(fact).getByRole('button', { name: 'Fund to next pay' }).classList.contains('linkbtn')).toBe(true);
+    expect(within(fact).getByRole('button', { name: 'Fund until next pay' }).classList.contains('linkbtn')).toBe(true);
   });
 
   it('with nothing to add says so, as Underfunded does, with no Fund (owner, 6 December 2026)', async () => {
@@ -74,7 +74,7 @@ describe('Fund until next pay in the headline', () => {
     open();
     const head = within(await headline());
     const fact = (await head.findByText('Needed before Thu, 17 Dec')).closest('.fact') as HTMLElement;
-    expect([...fact.children].map((c) => c.textContent)).toEqual(['Needed before Thu, 17 Dec', 'Nothing', 'funded to next pay']);
+    expect([...fact.children].map((c) => c.textContent)).toEqual(['Needed before Thu, 17 Dec', 'Nothing', 'funded until next pay']);
     expect(within(fact).queryByRole('button')).toBeNull();
   });
 
@@ -83,7 +83,7 @@ describe('Fund until next pay in the headline', () => {
     open();
     await within(await headline()).findByRole('button', { name: 'Fund it' });
     expect(screen.queryByText(/^Needed before/)).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Fund to next pay' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Fund until next pay' })).toBeNull();
   });
 
   it('a press that funds everything gives the focus to the fact, which now says it is funded', async () => {
@@ -101,7 +101,7 @@ describe('Fund until next pay in the headline', () => {
     button.focus();
     fireEvent.click(button);
     const head = within(await headline());
-    const fact = (await head.findByText('funded to next pay')).closest('.fact') as HTMLElement;
+    const fact = (await head.findByText('funded until next pay')).closest('.fact') as HTMLElement;
     await waitFor(() => expect(document.activeElement).toBe(fact));
   });
 
@@ -168,6 +168,6 @@ describe('Fund until next pay in the headline', () => {
     open('2027-01');
     await within(await headline()).findByRole('button', { name: 'Undo' });
     expect(screen.queryByText(/^Needed before/)).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Fund to next pay' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Fund until next pay' })).toBeNull();
   });
 });

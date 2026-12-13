@@ -3,9 +3,10 @@ import type { BudgetCategory, BudgetMonth } from '../../api/types';
 import { bufferInEffect } from '../../budget/logic';
 import { cadenceText, dueText, whyText, type TextContext } from '../../budget/text';
 import { monthName, shortDate } from '../../dates';
-import { BUFFER_TEXT, L, PRIORITY_LINE, STATUS_TEXT } from '../../labels';
+import { BUFFER_TEXT, L, PRIORITY_ABOUT_LABEL, PRIORITY_LINE, STATUS_TEXT } from '../../labels';
 import { formatMoney } from '../../money';
 import { useCategoryTransactions } from '../../queries';
+import { InfoTip } from '../../ui/InfoTip';
 import { accountPath } from '../../budgets/paths';
 import { AllocCell } from './AllocCell';
 import { BufferPanel } from './BufferPanel';
@@ -23,7 +24,7 @@ function LatestSpending({ budgetId, categoryId, ctx }: { budgetId: string; categ
   const { data, error } = useCategoryTransactions(budgetId, categoryId);
   if (error) return <p role="alert">{error.message}</p>;
   if (!data) return null;
-  if (!data.length) return <p className="sub">Nothing spent from it yet.</p>;
+  if (!data.length) return <p className="sub">None yet.</p>;
   const accountName = (id: string) => ctx.accounts.find((a) => a.id === id)?.name ?? '';
   return (
     <ul className="mini">
@@ -63,6 +64,9 @@ function CategoryPanel({ category: c, data, ctx, allocate, mover, onEditNeed }: 
   // category is never here: the page shows none (owner, 4 December 2026).
   const leaf = allocate.mayAllocate(c);
   const fundable = leaf;
+  const why = whyText(c, ctx, f.monthNeededCents);
+  // Important, the default, has no line; what each priority means sits behind the i.
+  const priority = leaf ? PRIORITY_LINE[c.priority] : null;
 
   return (
     <aside className="pane pad detail" id="category-panel" aria-live="polite" aria-label={`About ${c.name}`}>
@@ -75,19 +79,24 @@ function CategoryPanel({ category: c, data, ctx, allocate, mover, onEditNeed }: 
       {data.buffer && !data.buffer.inEffect && data.buffer.notInEffect && data.buffer.categoryId === c.id && (
         <p className="why" role="note">{BUFFER_TEXT.notInEffect(data.buffer.notInEffect, c.name)}</p>
       )}
-      <p className="why">{whyText(c, ctx, f.monthNeededCents)}</p>
-      {leaf && <p className="sub prioline">{PRIORITY_LINE[c.priority]}</p>}
+      {why && <p className="why">{why}</p>}
+      {priority && (
+        <p className="sub prioline">
+          {priority.name}<InfoTip label={PRIORITY_ABOUT_LABEL}><span>{priority.about}</span></InfoTip>
+        </p>
+      )}
+      <h3 className="minihead">{month}</h3>
       <dl>
-        <dt>{L.allocated} in {month}</dt>
+        <dt>{L.allocated}</dt>
         <dd><AllocCell category={c} where="detail" allocate={allocate} /></dd>
-        <dt>{L.needed} in {month}</dt><dd>{formatMoney(f.monthNeededCents)}</dd>
-        <dt>{L.spent} in {month}</dt><dd>{formatMoney(-f.activityCents)}</dd>
+        <dt>{L.needed}</dt><dd>{formatMoney(f.monthNeededCents)}</dd>
+        <dt>{L.spent}</dt><dd>{formatMoney(-f.activityCents)}</dd>
         <dt>{L.available}</dt>
         <dd className={f.availableCents < 0 ? 'neg' : undefined}><MoveFigure category={c} mover={mover} className="edit move">{formatMoney(f.availableCents)}</MoveFigure></dd>
         {f.cashOverspentCents > 0 && <><dt>Overspent in cash</dt><dd className="neg">{formatMoney(f.cashOverspentCents)}</dd></>}
         {f.creditOverspentCents > 0 && <><dt>Overspent on a card</dt><dd className="neg">{formatMoney(f.creditOverspentCents)}</dd></>}
         {weekly && toPay && (
-          <><dt>A week until pay ({toPay.weeks} {toPay.weeks === 1 ? 'week' : 'weeks'})</dt><dd>{formatMoney(Math.floor(f.availableCents / toPay.weeks))}</dd></>
+          <><dt>Each week until pay ({toPay.weeks} {toPay.weeks === 1 ? 'week' : 'weeks'})</dt><dd>{formatMoney(Math.floor(f.availableCents / toPay.weeks))}</dd></>
         )}
         {f.fundedWeeks !== null && <><dt>{L.fundedFor}</dt><dd>{f.fundedWeeks} {f.fundedWeeks === 1 ? 'week' : 'weeks'}</dd></>}
       </dl>
