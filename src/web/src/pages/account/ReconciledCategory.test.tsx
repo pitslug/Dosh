@@ -55,7 +55,7 @@ afterEach(() => { cleanup(); localStorage.clear(); });
 const grocer = async () => (await screen.findByRole('checkbox', { name: /^Select Harvest Lane Grocer, −\$184\.20/ })).closest('tr') as HTMLTableRowElement;
 /** A double click: both clicks inside one `act`, so the second reads the first's current row before React draws again. */
 const clickTwice = (el: HTMLElement) => act(() => { fireEvent.click(el); fireEvent.click(el); });
-/** "Move the allocations too?" beneath the edit row (SPEC 4.4). */
+/** "Move past allocations too?" beneath the edit row (SPEC 4.4). */
 const moves = () => screen.findByRole('group', { name: MOVE_ALLOCATIONS_TEXT.question });
 /** Edit on a reconciled row opens at once (owner, 8 December 2026): there is no prompt to answer first. */
 const changeCategory = async () => { expect(screen.queryByRole('button', { name: 'Change category' })).toBeNull(); };

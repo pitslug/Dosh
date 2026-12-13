@@ -17,7 +17,7 @@ public sealed record CreateTransactionInput(
 /// <summary>
 /// Any of the create fields, or <c>state</c>, or <c>unlock: true</c>. Read through a PatchBody. <c>approveIfReady: true</c>
 /// (the register's Save on a row waiting for approval) also approves and clears the row if it may then be cleared, and is
-/// ignored on a row that is not waiting. <c>moveAllocations: true</c> (the person answered Yes to "Move the allocations too?")
+/// ignored on a row that is not waiting. <c>moveAllocations: true</c> (the person answered Yes to "Move past allocations too?")
 /// moves past months' allocations with the category change in the same write and undo step (docs/SPEC.md 4.4); absent or false
 /// leaves them as they are.
 /// </summary>

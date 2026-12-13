@@ -5,7 +5,7 @@ import { MOVE_ALLOCATIONS_TEXT } from '../../labels';
 
 afterEach(cleanup);
 
-// "Move the allocations too?" (owner, 5 December 2026; SPEC 4.4): the server's figures, and the months it leaves out in its own words.
+// "Move past allocations too?" (owner, 5 December 2026; SPEC 4.4): the server's figures, and the months it leaves out in its own words.
 describe('the allocations question', () => {
   it('shows each moved month in the server’s figures and each month left out in the server’s words', () => {
     render(<MoveAllocationsBar onYes={vi.fn()} onNo={vi.fn()} onCancel={vi.fn()} moves={{

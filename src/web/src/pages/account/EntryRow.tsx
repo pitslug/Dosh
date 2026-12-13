@@ -374,7 +374,7 @@ export function EntryRow({ accountId: givenAccountId, accounts, groups, options:
   // Save pressed while it must wait, so the note beside it says why.
   const [waited, setWaited] = useState(false);
   /**
-   * "Move the allocations too?" beneath the row (owner, 5 December 2026; SPEC 4.4): Save on an edit that changes a category asks
+   * "Move past allocations too?" beneath the row (owner, 5 December 2026; SPEC 4.4): Save on an edit that changes a category asks
    * the server what it would move of past months' allocations, and asks when that is anything. `body` is the PATCH it asked
    * about; Yes or No sends exactly that. Anything typed into the row takes the question away, so Save asks again.
    */

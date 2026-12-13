@@ -199,7 +199,7 @@ export function UnlockBar({ title, yes, words, onYes, onKeep }: { title: string;
 }
 
 /**
- * "Move the allocations too?" in the bar above the list (owner, 5 December 2026; SPEC 4.4), after any reconciled question: Yes
+ * "Move past allocations too?" in the bar above the list (owner, 5 December 2026; SPEC 4.4), after any reconciled question: Yes
  * sends the change with the moves, No sends the change alone, Cancel sends nothing. Delete's keys (`useRegisterList`): Enter is
  * Yes, Escape is Cancel. The focus starts on Yes.
  */

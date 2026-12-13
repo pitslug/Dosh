@@ -499,7 +499,7 @@ function catYes() {
 }
 function setCat(t, name, moved = false) {
   remember(`gave ${about(t)} a category${moved ? ', moving its allocations' : ''}`); (t.transfer && isLoanPayment(t) ? cashLegOf(t) : t).cat = name;
-  toast(t.payee + ' is now ' + fullCat(name) + (moved ? '. Its allocations moved with it.' : ''));
+  toast(t.payee + ' is now ' + fullCat(name) + (moved ? '. Allocations moved.' : ''));
 }
 const pickCat = (t, name) => askMoves([t], name, moved => setCat(t, name, moved));
 function duplicate(id) { const t = byId(id); if (entry || !t) return; entry = { ...editEntry(t), at: null, rec: false, date: numDate(TODAY_ISO) }; focusAfter = '#nd'; selectAfter = true; }
@@ -617,7 +617,7 @@ function bulkCat(name, ts = [...picked], asked = false, moved = null) {
   ok.forEach(t => { const leg = t.transfer && ACCT(t.acct).group !== 'cash' ? pairOf(t) : t; leg.cat = name; });
   /* Rows the filters no longer show leave the selection, so it never acts on something out of sight. */
   [...picked].forEach(t => { if (!shows(t)) picked.delete(t); });
-  toast(`${ok.length} now ${fullCat(name)}${rec ? `, ${rec} of them reconciled (category only)` : ''}${left ? `. ${left} left alone: ${ts.filter(noBulkCat).some(t => t.splits) ? 'edit a split to change its lines' : 'they take no category'}` : ''}${moved ? '. Allocations moved with them.' : ''}`);
+  toast(`${ok.length} now ${fullCat(name)}${rec ? `, ${rec} of them reconciled (category only)` : ''}${left ? `. ${left} left alone: ${ts.filter(noBulkCat).some(t => t.splits) ? 'edit a split to change its lines' : 'they take no category'}` : ''}${moved ? '. Allocations moved.' : ''}`);
 }
 function selBar() {
   if (delAsk) return delBar();

@@ -315,7 +315,7 @@ describe('a question in the bar above the list (review, 4 December 2026)', () =>
   });
 });
 
-// "Move the allocations too?" (owner, 5 December 2026; SPEC 4.4), from the server's preview.
+// "Move past allocations too?" (owner, 5 December 2026; SPEC 4.4), from the server's preview.
 describe('the allocations question in the bar above the list', () => {
   const tick = async (name: RegExp) => fireEvent.click(await screen.findByRole('checkbox', { name }));
   const apply = async (category: string) => {

@@ -69,7 +69,7 @@ const grocer = () => rowOf(/^Select Harvest Lane Grocer, −\$184\.20/);
 const clickTwice = (el: HTMLElement) => act(() => { fireEvent.click(el); fireEvent.click(el); });
 const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 const WORDS = 'Harvest Lane Grocer is reconciled. This changes its amount, so it goes back to cleared and the account will need reconciling again.';
-/** The November rows are in a past month, so a category change asks "Move the allocations too?" beneath the row: No sends it alone. */
+/** The November rows are in a past month, so a category change asks "Move past allocations too?" beneath the row: No sends it alone. */
 const onlyTheCategoryInRow = async () => fireEvent.click(within(await screen.findByRole('group', { name: MOVE_ALLOCATIONS_TEXT.question })).getByRole('button', { name: MOVE_ALLOCATIONS_TEXT.no }));
 const onlyTheCategory = async () => fireEvent.click(within(await screen.findByRole('alertdialog', { name: MOVE_ALLOCATIONS_TEXT.question })).getByRole('button', { name: MOVE_ALLOCATIONS_TEXT.no }));
 

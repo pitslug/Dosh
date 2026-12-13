@@ -368,7 +368,7 @@ function saveEntry() {
   remember((was ? 'changed ' : 'added ') + about(t) + (moved ? ', moving its allocations' : ''));
   if (was) { TXNS[e.at] = t; cur = e.at; }
   else { TXNS.push(t); cur = TXNS.length - 1; }
-  entry = null; toast((approving ? 'Saved and approved' : 'Saved') + (moved ? '. Its allocations moved with it.' : '')); afterChange();
+  entry = null; toast((approving ? 'Saved and approved' : 'Saved') + (moved ? '. Allocations moved.' : '')); afterChange();
 }
 function openEdit(i, box) {
   const t = TXNS[i]; if (!t) return;
@@ -430,7 +430,7 @@ function moveBar() {
 function moveAnswer(a) { const ask = moveAsk; moveAsk = null; if (ask && a !== 'cancel') ask.then(a === 'yes'); }
 function setCat(t, cat, moved = false) {
   remember(`gave ${about(t)} a category${moved ? ', moving its allocations' : ''}`); t.cat = cat;
-  toast(t.payee + ' is now ' + fullCat(cat) + (moved ? '. Its allocations moved with it.' : ''));
+  toast(t.payee + ' is now ' + fullCat(cat) + (moved ? '. Allocations moved.' : ''));
 }
 const pickCat = (t, cat) => askMoves([t], cat, moved => setCat(t, cat, moved));
 /* Filter: which dates and columns the register shows. A floating window; changes apply straight away. */
