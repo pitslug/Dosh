@@ -137,10 +137,12 @@ describe('Bank feed connections in budget settings', () => {
     open(`/b/${B}/settings`);
     const s = await section();
     await waitFor(() => expect(s.getAllByRole('heading', { name: 'Example Bank' })).toHaveLength(2));
+    expect(s.getByText('Each is one person’s sharing at openfeed. Link bank accounts from Edit account (the pencil beside an account).')).toBeTruthy();
     for (const c of await server.api.forBudget(B).listBankConnections()) await server.api.forBudget(B).removeBankConnection(c.id);
     cleanup();
     open(`/b/${B}/settings`);
-    expect(await (await section()).findByText('No banks are connected. Connect one from an account’s settings: choose Connect a bank… under Bank feed.')).toBeTruthy();
+    expect(await (await section()).findByText('No banks connected. In Edit account, choose Connect a bank… under Bank feed.')).toBeTruthy();
+    expect((await section()).queryByText(/^Each is one person/)).toBeNull();
   });
 
   it('is not shown to a member', async () => {

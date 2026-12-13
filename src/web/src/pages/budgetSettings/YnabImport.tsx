@@ -22,8 +22,8 @@ export function YnabImportSection({ budget }: { budget: Budget }) {
       <div className="sechead">
         <h2 id="import-title">{IMPORT_TITLE}</h2>
         <p>
-          Bring this budget's accounts, categories, transactions and allocations across from a budget in YNAB. Nothing is changed in YNAB.
-          Run it again during the changeover month to bring across what changed there since.
+          Brings accounts, categories, transactions and allocations across from YNAB. Nothing changes in YNAB. Run it again to bring
+          across later changes.
         </p>
       </div>
       <div className="btnrow" style={{ marginTop: 0 }}>
@@ -282,7 +282,7 @@ function ImportDialog({ budget: b, onClose }: { budget: Budget; onClose: () => v
   let before: ReactNode;
   let after: ReactNode;
   if (step === 'start' && listedSource) {
-    before = <p className="note">{`${b.name} was brought in from a budget in YNAB before. Paste a token for that YNAB account to see what changed there since.`}</p>;
+    before = <p className="note">Imported from YNAB before. Paste a token for that YNAB account to see what changed since.</p>;
     after = (
       <>
         {error}
@@ -293,7 +293,7 @@ function ImportDialog({ budget: b, onClose }: { budget: Budget; onClose: () => v
       </>
     );
   } else if (step === 'start') {
-    before = <p className="note">Bring {b.name} across from a budget in YNAB. This only reads from YNAB and changes nothing there.</p>;
+    before = null;
     after = (
       <>
         {offered && (offered.length === 0
@@ -327,10 +327,10 @@ function ImportDialog({ budget: b, onClose }: { budget: Budget; onClose: () => v
         <p className="note">{`From ${shown.planName} in YNAB. Nothing has been imported yet.`}</p>
         {!shown.report.firstImport && (
           <>
-            <p className="warnbox">{`This budget was brought in from ${shown.planName} before. This run brings across what changed in YNAB since, and leaves alone anything changed or reconciled here.`}</p>
+            <p className="warnbox">This run brings across what changed in YNAB since the last import, and leaves alone anything changed or reconciled here.</p>
             <label className="check">
               <input type="checkbox" checked={shown.replace} disabled={busy || lost} onChange={(e) => void previewAgain(e.target.checked, shown.choices)} />
-              <span>Also replace allocations with YNAB's<small className="note" style={{ display: 'block' }}>Every month's allocations are replaced with YNAB's. Leave it off to keep the allocations made here.</small></span>
+              <span>Also replace allocations with YNAB's<small className="note" style={{ display: 'block' }}>Every month's. Leave off to keep the allocations made here.</small></span>
             </label>
           </>
         )}
@@ -396,7 +396,7 @@ function ImportDialog({ budget: b, onClose }: { budget: Budget; onClose: () => v
             id="imp-token" ref={tokenRef} type="password" autoComplete="off" spellCheck={false} readOnly={busy}
             onChange={(e) => setHasToken(e.target.value.trim() !== '')}
           />
-          <small>Make one in YNAB's settings and paste it here. It is used for this import only and is never kept.</small>
+          <small>From YNAB's settings. Used for this import only, never kept.</small>
         </div>
       )}
       {after}
@@ -441,9 +441,9 @@ function PaymentChooser({ report: r, disabled, gone, onChoose }: {
         );
       })}
       <p className="note">
-        If you budgeted for this loan or card in an ordinary category in YNAB, choose it. Its transactions and allocations come across in the
-        account's own payment category, so there is one place to fund it.
-        {card && ' Card spending in it comes across without a category, waiting for you to choose one.'}
+        If you set money aside for this loan or card in an ordinary YNAB category, choose it: its transactions and allocations come across in the
+        account's payment category.
+        {card && ' Card spending in it comes across without a category.'}
       </p>
     </fieldset>
   );
@@ -495,7 +495,7 @@ function ReportView({ report: r }: { report: ImportReport }) {
           ? <p className="okbox">{r.applied ? "Every account's balance here matches YNAB." : "Every account's balance here will match YNAB."}</p>
           : (
             <>
-              <p className="note">These accounts {r.applied ? 'differ' : 'will differ'} from YNAB, for the reasons given.</p>
+              <p className="note">{r.applied ? 'Differ' : 'Will differ'} from YNAB:</p>
               <ul className="ilines">
                 {differing.map((x, i) => (
                   <li key={i}>
@@ -510,7 +510,7 @@ function ReportView({ report: r }: { report: ImportReport }) {
       </div>
       <div className="ipart">
         <h3>{L.available} this month</h3>
-        <p className="note">For information only: the two apps treat cards and overspending differently, so some categories differ.</p>
+        <p className="note">The two apps treat cards and overspending differently, so some differ.</p>
         {r.available.length === 0
           ? <p className="note">Every category's {L.available} matches YNAB.</p>
           : (

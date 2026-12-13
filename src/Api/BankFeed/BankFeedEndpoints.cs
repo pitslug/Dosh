@@ -23,9 +23,9 @@ public static class BankFeedEndpoints
 
     public const string ChangedText = "Bank feed settings were changed in the meantime. Reload and try again.";
     public const string KeysExistText =
-        "Bank feed keys already exist. Replacing them stops any bank connection made with the old ones until it is made again.";
+        "Replacing the keys stops every bank connection made with the old ones until each is made again.";
     public const string KeysNotKeptText =
-        "Bank feed keys cannot be made while the signing keys are not being kept in the data directory: they could not be read back after a restart. Set DATA_DIR to a kept volume first.";
+        "Bank feed keys cannot be made until the server keeps its signing keys. Set DATA_DIR to a kept volume first.";
     public const string KeysUnreadableText = "The bank feed keys can no longer be read. Set it up again.";
 
     public const string MissingText = "Send both the name and the contact email. To clear them, send both empty.";

@@ -170,7 +170,7 @@ public class BankFeedLoanDetailsTests
         var member = await app.MemberAsync();
         await BudgetKit.GrantAsync(app.Factory.Services, Guid.Parse(member.DefaultRequestHeaders.GetValues(TestHost.UserHeader).Single()), TestHost.DefaultBudgetId);
         var refused = await Get(app, loan, member);
-        Assert.Equal((HttpStatusCode.Forbidden, "Only an admin can manage bank feeds."), (refused.StatusCode, await BankFeedApp.Detail(refused)));
+        Assert.Equal((HttpStatusCode.Forbidden, "Only an administrator can manage bank feeds."), (refused.StatusCode, await BankFeedApp.Detail(refused)));
         Assert.Empty(app.Openfeed.Requests);
     }
 

@@ -139,7 +139,7 @@ public static class SignInSettingsEndpoints
         if (passwordChanged && !passwordOn)
         {
             if (!oidcOn) return Conflict("Password sign-in cannot be turned off until single sign-on is set up.");
-            if (!keys.KeysInDataDir) return Conflict("Password sign-in cannot be turned off while the signing keys are not being kept in the data directory.");
+            if (!keys.KeysInDataDir) return Conflict("Password sign-in cannot be turned off while the signing keys are not being kept in the data folder.");
             if (acting.OidcSubject is null || !string.Equals(acting.OidcIssuer, issuer, StringComparison.Ordinal))
                 return Conflict("Connect your own account to single sign-on before turning password sign-in off.");
         }
@@ -149,7 +149,7 @@ public static class SignInSettingsEndpoints
         if (actingLosesLink && !(passwordOn && acting.PasswordHash is not null))
             return Conflict("This change would leave you no way to sign in, because your only way in is your single sign-on link. Set a password for your own account first.");
         if (newSecret is not null && !keys.KeysInDataDir)
-            return Conflict("A client secret cannot be stored while the signing keys are not being kept in the data directory: it could not be read back after a restart.");
+            return Conflict("A client secret cannot be stored while the signing keys are not being kept in the data folder: it could not be read back after a restart.");
 
         // 5. Changes to who the app trusts need a fresh sign-in in this request.
         if (passwordChanged || issuerChanged || clientIdChanged || secretChanged || autoCreateChanged)

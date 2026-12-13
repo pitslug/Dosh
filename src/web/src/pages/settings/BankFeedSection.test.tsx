@@ -41,10 +41,10 @@ function open(url = '/settings?section=bankfeed') {
   return qc;
 }
 const type = (el: HTMLElement, value: string) => fireEvent.change(el, { target: { value } });
-const section = () => within(screen.getByRole('region', { name: 'Bank feed' }));
+const section = () => within(screen.getByRole('region', { name: /^Bank feed/ }));
 /** The operator form's Save (the app IDs card has one of its own). */
 const operatorSave = () => within(screen.getByRole('form', { name: 'Who runs this instance' })).getByRole('button', { name: 'Save' });
-const keysCard = () => within(screen.getByRole('heading', { name: 'Public key' }).closest('.card') as HTMLElement);
+const keysCard = () => within(screen.getByRole('heading', { name: /^Public key/ }).closest('.card') as HTMLElement);
 
 beforeEach(() => { sessionStorage.clear(); start(); });
 afterEach(cleanup);
@@ -52,12 +52,20 @@ afterEach(cleanup);
 describe('bank feed section', () => {
   it('not set up: empty operator, Save off, the notice unpublished, and the set-up button', async () => {
     open();
-    expect(await screen.findByRole('heading', { level: 1, name: 'Bank feed' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { level: 1, name: /^Bank feed/ })).toBeTruthy();
     expect(await screen.findByRole('button', { name: 'Set up bank feed' })).toBeTruthy();
     expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('');
     expect((screen.getByLabelText('Contact email') as HTMLInputElement).value).toBe('');
     expect((operatorSave() as HTMLButtonElement).disabled).toBe(true);
-    expect(screen.getByText('Fill in who runs this instance to publish it. Until then the address answers “not found”.')).toBeTruthy();
+    expect(screen.getByText('Not published yet.')).toBeTruthy();
+    // The set-up notes are behind an i each: the headings stay, the words are one press away.
+    const tip = (label: string) => document.getElementById(screen.getByRole('button', { name: label }).getAttribute('aria-controls') ?? '')?.textContent;
+    expect(tip('About setting up the bank feed')).toBe('Register this instance as an app in openfeed’s developer portal; it asks for the two addresses below.');
+    expect(tip('About who runs this instance')).toBe('Shown on the privacy notice.');
+    expect(tip('About the privacy notice')).toBe('Published once you fill in who runs this instance.');
+    expect(tip('About the public key')).toBe('Makes this instance’s keys and publishes the public one for openfeed.');
+    expect(tip('About the App IDs')).toBe('Once this instance is registered, copy both from openfeed’s developer portal.');
+    expect(screen.queryByText(/Fill in who runs this instance to publish it/)).toBeNull();
     expect(screen.queryByRole('link', { name: 'Open the notice' })).toBeNull();
     expect(screen.queryByLabelText('Privacy notice address')).toBeNull();
     expect(screen.queryByLabelText('Public key address')).toBeNull();
@@ -75,6 +83,8 @@ describe('bank feed section', () => {
     expect(screen.getByRole('link', { name: 'Open the notice' }).getAttribute('href')).toBe(s.privacyUrl);
     expect(screen.getByRole('button', { name: 'Copy privacy notice address' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Copy public key address' })).toBeTruthy();
+    const keyTip = screen.getByRole('button', { name: 'About the public key' }).getAttribute('aria-controls') ?? '';
+    expect(document.getElementById(keyTip)?.textContent).toBe('The other key, which proves each request is this instance’s own, is never published.');
     expect(screen.getByRole('button', { name: 'Replace keys' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Set up bank feed' })).toBeNull();
     expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Alex Example');
@@ -84,7 +94,7 @@ describe('bank feed section', () => {
     start({ ...NAMED, keys: 'unreadable' });
     const s = await served();
     open();
-    await screen.findByRole('heading', { name: 'Public key' });
+    await screen.findByRole('heading', { name: /^Public key/ });
     expect(await keysCard().findByRole('alert')).toHaveProperty('textContent', s.keysUnreadableText);
     expect(keysCard().getByRole('button', { name: 'Set up bank feed' })).toBeTruthy();
     expect(screen.queryByLabelText('Public key address')).toBeNull();
@@ -94,7 +104,7 @@ describe('bank feed section', () => {
     start({ ...NAMED, keysInDataDir: false });
     const s = await served();
     open();
-    await screen.findByRole('heading', { name: 'Public key' });
+    await screen.findByRole('heading', { name: /^Public key/ });
     expect(await keysCard().findByRole('alert')).toHaveProperty('textContent', s.keysNotKeptText);
     expect(screen.queryByRole('button', { name: 'Set up bank feed' })).toBeNull();
   });
@@ -304,7 +314,7 @@ describe('bank feed section', () => {
     open();
     expect(await screen.findByRole('button', { name: /^Your account/ })).toBeTruthy();
     expect(screen.queryByRole('button', { name: /^Bank feed/ })).toBeNull();
-    expect(screen.queryByRole('heading', { name: 'Bank feed' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: /^Bank feed/ })).toBeNull();
     expect(get).not.toHaveBeenCalled();
   });
 
@@ -312,16 +322,16 @@ describe('bank feed section', () => {
     open('/settings?section=people');
     const nav = within(await screen.findByRole('navigation', { name: 'Settings sections' }));
     const names = nav.getAllByRole('button').map((b) => b.textContent);
-    expect(names.at(-1)).toBe('Bank feedConnect accounts through openfeed');
+    expect(names.at(-1)).toBe('Bank feed');
     fireEvent.click(nav.getByRole('button', { name: /^Bank feed/ }));
-    expect(await screen.findByRole('heading', { level: 1, name: 'Bank feed' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { level: 1, name: /^Bank feed/ })).toBeTruthy();
   });
 });
 
 describe('the app IDs from openfeed (docs/SPEC.md 4.18, Set-up)', () => {
   const CLIENT_ID = 'app-3f6c2a9e-0b41-4d7a-9c55-1e8f20d4b7a6';
   const APP_ID = '3f6c2a9e-0b41-4d7a-9c55-1e8f20d4b7a6';
-  const appCard = async () => within((await screen.findByRole('heading', { name: 'App IDs from openfeed' })).closest('.card') as HTMLElement);
+  const appCard = async () => within((await screen.findByRole('heading', { name: /^App IDs from openfeed/ })).closest('.card') as HTMLElement);
 
   it('saves both IDs as typed and says connecting is ready only when the server says so', async () => {
     start({ ...NAMED, keys: 'ready' });

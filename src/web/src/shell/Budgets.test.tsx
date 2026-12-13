@@ -426,14 +426,16 @@ describe('a budget that is gone', () => {
 });
 
 describe('someone with no budget', () => {
-  it('as a member, is told to ask an admin, with Settings and Sign out still there', async () => {
+  it('as a member, is told to ask an administrator, with Settings and Sign out still there', async () => {
     const member = fixtures('member');
     server.api = new Proxy(member, { get: (t, key: string) => (key === 'listBudgets' ? () => Promise.resolve([]) : (t as unknown as Record<string, unknown>)[key]) });
     open('/');
     expect(await screen.findByText(NO_BUDGET_TEXT)).toBeTruthy();
     expect(screen.getByRole('link', { name: 'Settings' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Sign out' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Create a budget' })).toBeNull();
+    expect(NO_BUDGET_TEXT).toBe('You have not been given a budget yet. Ask an administrator.');
+    expect(screen.queryByText(/in the bar above/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Create' })).toBeNull();
   });
 
   it('as an administrator, is offered Create a budget, which opens the new budget', async () => {
@@ -443,8 +445,9 @@ describe('someone with no budget', () => {
     const create = vi.spyOn(server.api, 'createBudget');
     open('/accounts');
     expect(await screen.findByRole('heading', { name: 'Create a budget' })).toBeTruthy();
+    expect(screen.getByText('There are no budgets yet. Name the first one.')).toBeTruthy();
     fireEvent.change(screen.getByLabelText('Name of the budget'), { target: { value: 'Fresh start' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Create a budget' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create' }));
     await waitFor(() => expect(where()).toMatch(/^\/b\/[^/]+\/budget$/));
     expect(create).toHaveBeenCalledWith('Fresh start');
     expect(await screen.findByRole('button', { name: 'Fresh start: budget menu' })).toBeTruthy();

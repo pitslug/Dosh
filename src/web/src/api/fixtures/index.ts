@@ -254,8 +254,8 @@ const bankFeedSeedOf = (state: BankFeedState): FixtureBankFeedSeed => ({
 }[state]);
 
 // The bank feed's words and codes, as the server's (src/Api/BankFeed/BankFeedEndpoints.cs, PublicAddress.cs).
-const BF_KEYS_EXIST = 'Bank feed keys already exist. Replacing them stops any bank connection made with the old ones until it is made again.';
-const BF_KEYS_NOT_KEPT = 'Bank feed keys cannot be made while the signing keys are not being kept in the data directory: they could not be read back after a restart. Set DATA_DIR to a kept volume first.';
+const BF_KEYS_EXIST = 'Replacing the keys stops every bank connection made with the old ones until each is made again.';
+const BF_KEYS_NOT_KEPT = 'Bank feed keys cannot be made until the server keeps its signing keys. Set DATA_DIR to a kept volume first.';
 const BF_KEYS_UNREADABLE = 'The bank feed keys can no longer be read. Set it up again.';
 const BF_NOT_PUBLIC = 'These addresses are not public. openfeed needs addresses it can reach over HTTPS: open Settings through your public address.';
 const BF_NOT_HTTPS = 'These addresses are not HTTPS. openfeed needs addresses it can reach over HTTPS: open Settings through your public address.';
@@ -483,11 +483,11 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     const clientId = 'clientId' in o ? o.clientId ?? null : cur.oidc.clientId.value;
     if (body.passwordEnabled === false) {
       if (!issuer || !clientId) throw new ApiError(409, 'Password sign-in cannot be turned off until single sign-on is set up.');
-      if (!cur.keysInDataDir) throw new ApiError(409, 'Password sign-in cannot be turned off while the signing keys are not being kept in the data directory.');
+      if (!cur.keysInDataDir) throw new ApiError(409, 'Password sign-in cannot be turned off while the signing keys are not being kept in the data folder.');
       if (!me().hasOidc) throw new ApiError(409, 'Connect your own account to single sign-on before turning password sign-in off.');
     }
     if (o.clientSecret && !cur.keysInDataDir) {
-      throw new ApiError(409, 'A client secret cannot be stored while the signing keys are not being kept in the data directory: it could not be read back after a restart.');
+      throw new ApiError(409, 'A client secret cannot be stored while the signing keys are not being kept in the data folder: it could not be read back after a restart.');
     }
     const sensitive = 'passwordEnabled' in body || 'issuer' in o || 'clientId' in o || 'clientSecret' in o || 'autoCreate' in o;
     if (sensitive) requireFresh(body.currentPassword);

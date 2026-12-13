@@ -3,6 +3,19 @@ const APP_NAME = 'Dosh';
 const RUNNING_VERSION = '0.1.0';                /* invented: the app takes it from the server */
 const LABELS = { unallocated: 'Unallocated', needed: 'Needed', allocated: 'Allocated', spent: 'Spent', available: 'Available' };
 
+/* The "i" that opens a short explanation (assets/infotip.js; src/web/src/ui/InfoTip.tsx). `parts` are its short
+   paragraphs, already escaped. The account dialog drawn here uses one on every page, so infotip.js is loaded once the
+   page has been read, unless the page links it itself. */
+function infoTipHtml(id, label, parts) {
+  return `<button type="button" class="infotip" aria-label="${label}" title="${label}" aria-expanded="false" aria-controls="${id}"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="6.6" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M8 7.2v4.3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="8" cy="4.9" r="1" fill="currentColor"/></svg></button><span class="infotip-pop" id="${id}" hidden>${parts.map(p => `<span>${p}</span>`).join('')}</span>`;
+}
+document.addEventListener('DOMContentLoaded', () => {
+  if (document.querySelector('script[src$="infotip.js"]')) return;
+  const s = document.createElement('script');
+  s.src = 'assets/infotip.js';
+  document.head.appendChild(s);
+});
+
 const TODAY = new Date(2026, 11, 10);          // Thursday 10 December 2026
 const WEEKS_IN_MONTH = 4;                      // December 2026 has 4 Fridays
 const WEEKS_TO_PAY = 3;                        // Fridays left before 30 December
@@ -39,7 +52,7 @@ const FEED_WORDS = {
   notUpdating: `Not updating since ${FEED_TROUBLE_SINCE}.`,
   noLongerShared: 'This account is no longer shared.',
 };
-const FEED_PAUSED = 'An admin can fix this.';
+const FEED_PAUSED = 'An administrator can fix this.';
 const FEED_STOPPED_TEXT = 'Bank feed stopped';
 const GROUP_FEED = 'Holds an account whose bank feed stopped';
 /* Everyday's feed state: one of FEED_STATES, 'busy' (working, and Sync now answers bank_feed_busy) or 'none' (not fed). */
@@ -75,9 +88,9 @@ const LINKED_BANK_ACCOUNTS = [
 const bankLabel = b => `${b.institution} · ${b.name} · ${b.maskedNumber}`;
 /* Words for a refused connect, shown in the Bank feed box on return (?bankFeedError=<code>). Only these codes get words. */
 const BANK_FEED_ERRORS = {
-  declined: 'The bank was not connected, so nothing was changed. Choose Connect a bank… to try again.',
-  state_invalid: 'That connection attempt had expired or was already used. Choose Connect a bank… to start again.',
-  issuer_mismatch: 'The answer did not come from openfeed, so it was ignored. Choose Connect a bank… to start again.',
+  declined: 'Bank not connected. Nothing changed.',
+  state_invalid: 'That connection attempt expired or was already used. Connect again.',
+  issuer_mismatch: 'The reply did not come from openfeed and was ignored. Connect again.',
   exchange_failed: 'openfeed did not finish the connection. Try again in a few minutes.',
   not_admin: 'Only an administrator can connect a bank.',
 };
@@ -312,7 +325,7 @@ function feedBannerHtml(id) {
   const a = ACCOUNTS.find(x => x.id === id);
   if (!feedStopped(a) || a.closed) return '';
   return `<div class="failbox feedstop" role="status">` + (mockViewer() === 'admin'
-    ? `<span><b>${FEED_STOPPED_TEXT}.</b> ${esc(FEED_WORDS[a.feed])}</span><button type="button" class="btn ghost" data-feed-fix="${id}">Fix bank feed…</button>`
+    ? `<span><b>${FEED_STOPPED_TEXT}.</b> ${esc(FEED_WORDS[a.feed])}</span><button type="button" class="btn ghost" data-feed-fix="${id}">Fix…</button>`
     : `<span>This account’s bank feed has stopped. ${FEED_PAUSED}</span>`) + `</div>`;
 }
 function accountsHtml(activeId) {
@@ -376,9 +389,9 @@ function feedBoxHtml(f) {
       : `<dl class="feedfigs"><div><dt>Current balance</dt><dd>${fmt(b.currentCents)}</dd></div><div><dt>Available</dt><dd>${fmt(b.availableCents)}</dd></div>${b.limitCents === null ? '' : `<div><dt>Limit</dt><dd>${fmt(b.limitCents)}</dd></div>`}</dl>
          <small>Read ${b.balanceReadAt}.</small>`;
     const opening = isNew || !f.hasTxns
-      ? 'The starting balance comes from the bank: its current balance less the transactions brought in, dated the day before the start date.'
-      : 'This account already has transactions, so no starting balance is added. If it differs from the bank, the next reconcile settles it. '
-        + (f.group === 'loan' ? 'Choose a date after the last transaction you have here, or the ones the bank sends will show twice.' : 'Transactions entered by hand that the bank also sends will show twice.');
+      ? 'The starting balance comes from the bank, dated the day before the start date.'
+      : 'No starting balance is added; a reconcile settles any difference. '
+        + (f.group === 'loan' ? "Choose a date after your last transaction here, or the bank's will show twice." : 'Transactions typed here that the bank also sends will show twice.');
     below = `<div>${figs}</div>
       <div class="field sm"><label for="af-feedStart">Start date</label><input id="af-feedStart" type="date" data-af="feedStart" value="${esc(f.feedStart || '2026-12-01')}">
         <small>Transactions the bank posted from this date come in, waiting for approval.</small></div>
@@ -424,25 +437,25 @@ function acctFormHtml() {
   const opening = isNew && feedChosen(f) ? ''
     : isNew
     ? `<div class="two">${inp('amount', amountLabel, 'inputmode="decimal" placeholder="0.00"')}${inp('asAt', 'As at', 'type="date"')}</div>
-       <p class="note">${f.group === 'tracking' ? 'Saved as the first valuation. You update the value from time to time; it is never part of the budget.' : 'Saved as a starting transaction on that date, so the balance always comes from transactions.'}</p>`
-    : `<p class="note">${f.group === 'tracking' ? `Valued at ${fmt(f.balance)}. Add a new valuation from the account page.` : `Balance ${fmt(f.balance)}. It comes from the transactions, so it is not edited here. If it is wrong, reconcile the account.`}</p>`;
-  const extra = f.group === 'credit' ? `<p class="note">${isNew ? 'Creates' : 'Has'} a payment category in the budget, named after the card. Spending on the card moves money into it.</p>`
+       <p class="note">${f.group === 'tracking' ? 'Saved as the first valuation. Never part of the budget.' : 'Saved as a starting transaction on that date.'}</p>`
+    : `<p class="note">${f.group === 'tracking' ? `Valued at ${fmt(f.balance)}. Add a new valuation from the account page.` : `Balance ${fmt(f.balance)}. ${infoTipHtml('tip-af-balance', 'About the balance', ["It comes from the account's transactions, so it is not edited here."])} If it is wrong, reconcile the account.`}</p>`;
+  const extra = f.group === 'credit' ? (isNew ? '<p class="note">Creates a payment category in the budget, named after the card.</p>' : '')
     : f.group === 'loan' ? `<div class="two">${inp('rate', 'Interest rate, % a year', 'inputmode="decimal" placeholder="0.00"')}${isNew ? '' : inp('rateFrom', 'Rate applies from', 'type="date"')}</div>
         <div class="two">${inp('repay', 'Repayment', 'inputmode="decimal" placeholder="0.00"')}
           <div class="field sm"><label for="af-every">How often</label><select id="af-every" data-af="every">${['Weekly', 'Fortnightly', 'Monthly'].map(o => `<option ${o === (f.every || 'Monthly') ? 'selected' : ''}>${o}</option>`).join('')}</select></div></div>
         <div class="two">${inp('nextDue', 'Next repayment', 'type="date"')}
           <div class="field sm"><label for="af-offset">Linked offset account</label><select id="af-offset" data-af="offset"><option value="">None</option>${ACCOUNTS.filter(a => a.group === 'cash' && !a.closed).map(a => `<option value="${a.id}" ${a.id === f.offset ? 'selected' : ''}>${esc(a.name)}</option>`).join('')}</select></div></div>
-        <p class="note">${isNew ? 'Creates' : 'Has'} a payment category in the budget. Each repayment splits into interest and principal using the rate.${isNew ? '' : ' Changing the rate keeps the old rate for earlier repayments.'}</p>`
+        <p class="note">${isNew ? 'Creates a payment category in the budget.' : 'Has a payment category in the budget. Changing the rate keeps the old rate for earlier repayments.'}</p>`
     : '';
   const closeBtn = isNew ? '' : f.closed ? `<button class="btn ghost" data-af-go="reopen">Reopen account</button>`
-    : `<button class="btn ghost" data-af-go="close" ${f.balance ? 'disabled title="Bring the balance to zero first"' : ''}>Close account</button>`;
+    : `<button class="btn ghost" data-af-go="close" ${f.balance ? 'disabled' : ''}>Close account</button>`;
   return `<div class="veil"><div class="dialog" role="dialog" aria-modal="true" aria-label="${isNew ? 'Add an account' : 'Edit ' + esc(f.name)}">
     <h2>${isNew ? 'Add an account' : 'Edit account'}</h2>
     ${inp('name', 'Name', 'placeholder="For example, Everyday"')}
     <div class="field sm"><label for="af-kind">Kind of account</label><select id="af-kind" data-af="kind" ${locked ? 'disabled' : ''}>${sections}</select></div>
     ${locked ? '<p class="note">The kind cannot change once the account has transactions.</p>' : ''}
     ${opening}${extra}${feedBoxHtml(f)}
-    ${!isNew && f.balance && !f.closed ? '<p class="note">An account closes once its balance is zero. It is hidden, not deleted, so its history stays.</p>' : ''}
+    ${!isNew && f.balance && !f.closed ? '<p class="note">Close account needs a zero balance.</p>' : ''}
     <div class="btnrow"><button class="btn blue" data-af-go="save">${isNew ? 'Add account' : 'Save changes'}</button><button class="btn ghost" data-af-go="cancel">Cancel</button><span style="margin-left:auto">${closeBtn}</span></div>
   </div></div>`;
 }

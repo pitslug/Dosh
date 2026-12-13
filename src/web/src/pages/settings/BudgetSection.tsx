@@ -36,7 +36,7 @@ export function BudgetSection({ titleRef, notice }: SectionProps) {
     setParams(rest, { replace: true });
   }, [params, setParams]);
 
-  const intro = 'Each budget is a separate set of accounts, categories and transactions. Its own settings, such as its name and pay, are on its Budget settings page.';
+  const intro = 'Each budget is a separate set of accounts, categories and transactions.';
   const add = !adding ? <button type="button" className="btn ghost" id="badd-btn" onClick={() => setAdding(true)}>+ New budget</button> : undefined;
 
   return (

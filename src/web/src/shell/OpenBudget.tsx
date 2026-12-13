@@ -7,7 +7,7 @@ import { accountPath, budgetPath, budgetToOpen, lastBudget, type BudgetPage } fr
 import { keys, useBudgets, useMe } from '../queries';
 
 /** What a member with no budget is told (SPEC 4.10). */
-export const NO_BUDGET_TEXT = 'You have not been given a budget yet. Ask an admin.';
+export const NO_BUDGET_TEXT = 'You have not been given a budget yet. Ask an administrator.';
 
 /**
  * `/`, `/budget` and `/accounts` open a budget (SPEC 4.10): the one last opened in this browser if GET /budgets still
@@ -37,7 +37,6 @@ function NoBudget({ isAdmin }: { isAdmin: boolean }) {
           <>
             <h1 id="nb-title">No budget yet</h1>
             <p>{NO_BUDGET_TEXT}</p>
-            <p className="note">Settings and Sign out are in the bar above.</p>
           </>
         )}
       </section>
@@ -71,10 +70,10 @@ function CreateFirst() {
   return (
     <>
       <h1 id="nb-title">Create a budget</h1>
-      <p>There are no budgets here yet. A budget is a separate set of accounts, categories and transactions; it starts empty.</p>
+      <p>There are no budgets yet. Name the first one.</p>
       <form className="inline" style={{ maxWidth: 460 }} onSubmit={(e) => void create(e)}>
         <input id="nb-name" aria-label="Name of the budget" value={name} autoComplete="off" autoFocus onChange={(e) => setName(e.target.value)} />
-        <button type="submit" className="btn blue" disabled={busy || !name.trim()}>Create a budget</button>
+        <button type="submit" className="btn blue" disabled={busy || !name.trim()}>Create</button>
       </form>
       {problem && <p className="err" role="alert">{problem}</p>}
     </>
