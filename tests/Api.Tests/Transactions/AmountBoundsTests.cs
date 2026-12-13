@@ -134,7 +134,7 @@ public class AmountBoundsTests(TestHost host) : IClassFixture<TestHost>
         var response = await _api.Post($"/api/accounts/{house}/valuations", new { date = "2026-11-20", amountCents = -Max - 1 });
 
         Assert.Equal($"The value {Beyond}", await TestApi.Problem(response, HttpStatusCode.BadRequest));
-        Assert.Single((await _api.Get($"/api/accounts/{house}/valuations")).EnumerateArray());
+        Assert.Single((await _api.Get($"/api/accounts/{house}/valuations")).GetProperty("valuations").EnumerateArray());
     }
 
     [Fact]

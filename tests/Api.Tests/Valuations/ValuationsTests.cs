@@ -20,7 +20,7 @@ public class ValuationsTests(TestHost host) : IClassFixture<TestHost>
         Assert.Equal("2026-11-20", added.Str("date"));
         Assert.Equal(67000000, added.Cents("amountCents"));
         var list = await _api.Get($"/api/accounts/{house}/valuations");
-        Assert.Equal(["2026-11-20", "2026-09-01", "2026-06-01"], list.EnumerateArray().Select(v => v.Str("date")));
+        Assert.Equal(["2026-11-20", "2026-09-01", "2026-06-01"], list.GetProperty("valuations").EnumerateArray().Select(v => v.Str("date")));
         Assert.Equal(67000000, (await _api.Account(house)).Cents("balanceCents"));
     }
 
@@ -32,7 +32,7 @@ public class ValuationsTests(TestHost host) : IClassFixture<TestHost>
 
         Assert.Equal(HttpStatusCode.NoContent, (await _api.Delete($"/api/valuations/{later.Id()}")).StatusCode);
 
-        var only = Assert.Single((await _api.Get($"/api/accounts/{super}/valuations")).EnumerateArray());
+        var only = Assert.Single((await _api.Get($"/api/accounts/{super}/valuations")).GetProperty("valuations").EnumerateArray());
         await TestApi.Problem(await _api.Delete($"/api/valuations/{only.Id()}"), HttpStatusCode.Conflict);
         await TestApi.Problem(await _api.Delete($"/api/valuations/{Guid.NewGuid()}"), HttpStatusCode.NotFound);
     }
