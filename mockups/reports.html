@@ -104,11 +104,11 @@
 <script src="assets/common.js"></script>
 <script src="assets/infotip.js"></script>
 <script>
-/* Reports (SPEC 4.28, owner 12 December 2026; not built). Four reports over the budget's own transactions: Profit and loss,
-   Net worth, Spending and Balance over time. In the app every figure, total, share, average and change comes from
+/* Reports (SPEC 4.28, owner 12 December 2026). Four reports over the budget's own transactions: Net worth (the one it opens
+   on), Profit and loss, Spending and Balance over time. In the app every figure, total, share, average and change comes from
    GET /reports/{report}; this mock-up stands in for the server with a ledger of invented transactions (31 Dec 2025 to today,
    10 Dec 2026) and works the answers out in the browser, then draws only from the answer.
-   The address carries the tab and the filters: ?tab=profit-loss|net-worth|spending|balances, range, from, to, accounts, by, focus.
+   The address carries the tab and the filters: ?tab=net-worth|profit-loss|spending|balances (Net worth when left out), range, from, to, accounts, by, focus.
    Mock only: ?empty=1 (a budget with no transactions), ?cut=1 (a budget older than 10 years, with Dates on All). */
 (function () {
 const q0 = new URLSearchParams(location.search);
@@ -497,11 +497,11 @@ function serverAnswer(s) {
 }
 
 /* ---------- the page: state in the address ---------- */
-const TABS = [['profit-loss', 'Profit and loss'], ['net-worth', 'Net worth'], ['spending', 'Spending'], ['balances', 'Balance over time']];
+const TABS = [['net-worth', 'Net worth'], ['profit-loss', 'Profit and loss'], ['spending', 'Spending'], ['balances', 'Balance over time']];
 const S = {};
 function readAddress() {
   const q = new URLSearchParams(location.search);
-  S.tab = TABS.some(t => t[0] === q.get('tab')) ? q.get('tab') : 'profit-loss';
+  S.tab = TABS.some(t => t[0] === q.get('tab')) ? q.get('tab') : 'net-worth';
   S.range = RANGE_IDS.includes(q.get('range')) ? q.get('range') : 'last-12-months';
   S.from = q.get('from') || ''; S.to = q.get('to') || '';
   S.accounts = q.has('accounts') ? q.get('accounts') : null;
@@ -512,7 +512,7 @@ function readAddress() {
 /* A tab change keeps the filters the tabs share; by and focus belong to Spending. */
 function writeAddress(push = true) {
   const q = new URLSearchParams();
-  if (S.tab !== 'profit-loss') q.set('tab', S.tab);
+  if (S.tab !== 'net-worth') q.set('tab', S.tab);
   if (S.range !== 'last-12-months') q.set('range', S.range);
   if (S.range === 'custom') { q.set('from', S.from); q.set('to', S.to); }
   if (S.accounts !== null) q.set('accounts', S.accounts);

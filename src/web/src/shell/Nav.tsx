@@ -3,7 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../api';
 import { SIGN_IN_PATH } from '../api/http';
-import { budgetIdOf, budgetPath, budgetToOpen, lastBudget, loanSimulatorPath, reportsPath } from '../budgets/paths';
+import { budgetIdOf, budgetPath, budgetToOpen, DEFAULT_REPORT_TAB, lastBudget, loanSimulatorPath, reportsPath } from '../budgets/paths';
 import { L } from '../labels';
 import { useAuthConfig, useBudgets } from '../queries';
 import { SETTINGS_PATH } from '../settings/logic';
@@ -48,7 +48,7 @@ export function Nav() {
         {/* SPEC 4.27: after Accounts (owner). Only a budget's page has it to go to. */}
         {current && <Link to={loanSimulatorPath(current.id)} aria-current={active === 'simulator' ? 'page' : undefined}>{L.loanSimulator}</Link>}
         {/* SPEC 4.28: after Loan simulator, current on any tab. */}
-        {current && <Link to={reportsPath(current.id, 'profit-loss')} aria-current={active === 'reports' ? 'page' : undefined}>{L.reports}</Link>}
+        {current && <Link to={reportsPath(current.id, DEFAULT_REPORT_TAB)} aria-current={active === 'reports' ? 'page' : undefined}>{L.reports}</Link>}
         <Link to={SETTINGS_PATH} className="right" aria-current={active === 'settings' ? 'page' : undefined}>{L.settings}</Link>
         <button type="button" className="navlink" onClick={() => void signOut()}>{L.signOut}</button>
       </nav>

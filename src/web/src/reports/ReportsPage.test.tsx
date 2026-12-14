@@ -75,16 +75,18 @@ afterEach(() => { cleanup(); localStorage.clear(); vi.restoreAllMocks(); });
 const tab = (name: string) => screen.getByRole('tab', { name });
 
 describe('reports page', () => {
-  it('opens Profit and loss at /reports, linked as Reports in the top bar after Loan simulator', async () => {
+  it('opens Net worth at /reports, its first tab, linked as Reports in the top bar after Loan simulator', async () => {
     open(PAGE);
-    await waitFor(() => expect(where()).toBe(`${PAGE}/profit-loss`));
+    await waitFor(() => expect(where()).toBe(`${PAGE}/net-worth`));
     const nav = screen.getByRole('navigation', { name: 'Main' });
     await within(nav).findByRole('link', { name: 'Reports' });
     const links = within(nav).getAllByRole('link').map((a) => a.textContent);
     expect(links.indexOf('Reports')).toBe(links.indexOf('Loan simulator') + 1);
     expect(within(nav).getByRole('link', { name: 'Reports' }).getAttribute('aria-current')).toBe('page');
-    expect(tab('Profit and loss').getAttribute('aria-selected')).toBe('true');
-    expect(await screen.findByRole('columnheader', { name: 'Average (whole months)' })).toBeTruthy();
+    expect(within(nav).getByRole('link', { name: 'Reports' }).getAttribute('href')).toBe(`${PAGE}/net-worth`);
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Net worth', 'Profit and loss', 'Spending', 'Balance over time']);
+    expect(tab('Net worth').getAttribute('aria-selected')).toBe('true');
+    expect(await screen.findByRole('cell', { name: 'Net worth' })).toBeTruthy();
   });
 
   it('draws the server’s figures as whole dollars with the cents in the title, and sums nothing', async () => {

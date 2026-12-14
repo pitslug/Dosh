@@ -27,8 +27,10 @@ export const budgetSettingsPath = (budgetId: string): string => budgetPath(budge
 export const loanSimulatorPath = (budgetId: string, fromLoanId?: string): string =>
   budgetPath(budgetId, 'loan-simulator') + (fromLoanId ? `?loan=${encodeURIComponent(fromLoanId)}` : '');
 
-/** The reports' tabs (SPEC 4.28), in the page's order; the first is the default. */
-export const REPORT_TABS: readonly ReportTab[] = ['profit-loss', 'net-worth', 'spending', 'balances'];
+/** The reports' tabs (SPEC 4.28), in the page's order; the first, Net worth, is the default (owner, 14 December 2026). */
+export const REPORT_TABS = ['net-worth', 'profit-loss', 'spending', 'balances'] as const satisfies readonly ReportTab[];
+/** What `/reports`, the top bar link and a budget switch open: always the first tab, never named apart from the list. */
+export const DEFAULT_REPORT_TAB: ReportTab = REPORT_TABS[0];
 export const isReportTab = (s: string | undefined): s is ReportTab => REPORT_TABS.includes(s as ReportTab);
 /** The reports (SPEC 4.28): one tab, with its filters in `search` (`?range=...`, the API's own names) when given. */
 export const reportsPath = (budgetId: string, tab: ReportTab, search = ''): string => `${budgetPath(budgetId, 'reports')}/${tab}${search}`;
@@ -73,7 +75,7 @@ export function switchPath(pathname: string, search: string, toBudgetId: string)
   // The other budget's simulator, from its picker: a loan in the address belongs to the old budget.
   if (m?.[1] === 'loan-simulator' && !m[2]) return loanSimulatorPath(toBudgetId);
   // The other budget's same report, without the filters: account ids and a focus belong to the old budget.
-  if (m?.[1] === 'reports') { const t = m[2]?.slice(1); return reportsPath(toBudgetId, isReportTab(t) ? t : 'profit-loss'); }
+  if (m?.[1] === 'reports') { const t = m[2]?.slice(1); return reportsPath(toBudgetId, isReportTab(t) ? t : DEFAULT_REPORT_TAB); }
   return budgetPath(toBudgetId);
 }
 
