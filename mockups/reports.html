@@ -73,6 +73,8 @@
 .rep .rtbl tr.rnet td { font-weight: 700; border-top: 2px solid var(--ink); font-size: calc(14px * var(--type-scale)); }
 .rep .rtbl td.i1 { padding-left: 28px; } .rep .rtbl td.i2 { padding-left: 46px; }
 .rep .rtbl td.z { color: var(--muted); }
+.rep .rtbl tr.rsec th .twist { color: var(--ink); }
+.rep .rtbl tr.nwpart td small { display: inline; margin-left: 8px; font-weight: 400; color: var(--muted); }
 .rep .rtbl .twist { border: 0; background: none; padding: 0 4px 0 0; width: 18px; color: var(--muted); }
 .rep .rtbl .tag { margin-left: 6px; background: var(--paper); color: var(--muted); font-weight: 500; }
 .rep .rtbl button.rowpick { border: 0; background: none; padding: 0; text-align: left; color: inherit; font: inherit; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
@@ -421,7 +423,20 @@ function netWorth(a, b, ids) {
   };
   const opening = point(-1), months = cols.map((c, i) => ({ month: c.ym, ...point(i) }));
   const end = months.length ? months[months.length - 1].netCents : opening.netCents;
-  return { cols, opening, months, accounts, change: { netCents: end - opening.netCents, sinceOpeningBp: opening.netCents ? halfAway((end - opening.netCents) * 10000, Math.abs(opening.netCents)) : null } };
+  /* The parts of each side the table folds: Cash and Tracking under Assets, and Closed under either side. Each part's figures
+     come from the server, signed as its side shows them; the page adds nothing up. */
+  const partOf = x => x.isClosed ? 'closed' : isAsset(x) ? x.group : 'open';
+  const parts = [];
+  [['assets', 1], ['debts', -1]].forEach(([side, sign]) => {
+    const mine = accounts.filter(x => (side === 'assets') === isAsset(x));
+    (side === 'assets' ? ['cash', 'tracking', 'closed'] : ['open', 'closed']).forEach(part => {
+      const list = mine.filter(x => partOf(x) === part);
+      if (!list.length) return;
+      parts.push({ side, part, accountIds: list.map(x => x.accountId), openingCents: sign * list.reduce((t, x) => t + x.openingCents, 0),
+        months: cols.map((c, i) => sign * list.reduce((t, x) => t + x.months[i], 0)) });
+    });
+  });
+  return { cols, opening, months, accounts, parts, change: { netCents: end - opening.netCents, sinceOpeningBp: opening.netCents ? halfAway((end - opening.netCents) * 10000, Math.abs(opening.netCents)) : null } };
 }
 
 const TXN_CAP = 200;
@@ -509,6 +524,7 @@ function writeAddress(push = true) {
 readAddress();
 let pickerOpen = false, total = false, A = null, refusal = '';
 const shut = new Set();   /* collapsed spending groups: display only, for this page view */
+const nwShut = new Set(['assets-closed', 'debts-closed']);   /* Net worth's folded sides and parts: Closed starts folded */
 
 /* ---------- drawing ---------- */
 const C = { in: 'var(--now)', out: 'var(--plan)', net: 'var(--ink)' };
@@ -587,17 +603,31 @@ function netWorthHtml() {
   const last = R.months[R.months.length - 1] || R.opening, ch = R.change.netCents;
   const since = longDate(R.from);
   const head = `<tr><th scope="col"><span class="sr-only">Account</span></th><th scope="col" class="num">Start<small>${shortDate(R.from - 1)}</small></th>${R.cols.map(colHead).join('')}</tr>`;
-  const row = (x, sign) => `<tr><td class="i1">${esc(x.name)}${x.isClosed ? '<span class="tag">Closed</span>' : ''}</td>${[x.openingCents, ...x.months].map(v => cell(sign * v)).join('')}</tr>`;
-  const sec = (title, list, sign, key, words) => `<tr class="rsec"><th colspan="${R.cols.length + 2}" scope="rowgroup">${title}</th></tr>${list.map(x => row(x, sign)).join('')}
-    <tr class="rtot"><td>${words}</td>${all.map(p => cell(p[key])).join('')}</tr>`;
+  /* Folding is display only, for this page view (nwShut): Closed starts folded; Assets, Debts, Cash and Tracking start open.
+     A folded side keeps its total row; a folded part keeps its own row with its figures. */
+  const twist = (id, open, what) => `<button type="button" class="twist" data-nwshut="${id}" aria-expanded="${open}" aria-label="${open ? 'Hide' : 'Show'} ${what}">${open ? '▾' : '▸'}</button>`;
+  const row = (x, sign, indent) => `<tr><td class="${indent}">${esc(x.name)}</td>${[x.openingCents, ...x.months].map(v => cell(sign * v)).join('')}</tr>`;
+  const PART = { cash: 'Cash', tracking: 'Tracking', closed: 'Closed' };
+  const sec = (side, title, sign, key, words) => {
+    const open = !nwShut.has(side);
+    let body = `<tr class="rsec"><th colspan="${R.cols.length + 2}" scope="rowgroup">${twist(side, open, title.toLowerCase())}${title}</th></tr>`;
+    if (open) R.parts.filter(p => p.side === side).forEach(p => {
+      const list = p.accountIds.map(id => R.accounts.find(x => x.accountId === id));
+      if (p.part === 'open') { body += list.map(x => row(x, sign, 'i1')).join(''); return; }
+      const id = side + '-' + p.part, pOpen = !nwShut.has(id);
+      body += `<tr class="rgrp nwpart"><td class="i1">${twist(id, pOpen, `${PART[p.part].toLowerCase()} ${title.toLowerCase()}`)}${PART[p.part]}<small>${list.length} account${list.length === 1 ? '' : 's'}</small></td>${[p.openingCents, ...p.months].map(v => cell(v)).join('')}</tr>`;
+      if (pOpen) body += list.map(x => row(x, sign, 'i2')).join('');
+    });
+    return body + `<tr class="rtot"><td>${words}</td>${all.map(p => cell(p[key])).join('')}</tr>`;
+  };
   const assets = R.accounts.filter(isAsset), debts = R.accounts.filter(x => !isAsset(x));
   return `<section class="pane card"><div class="headline"><b>Net worth ${whole(last.netCents)}</b>, <span>${ch === 0 ? 'no change' : (ch > 0 ? 'up ' : 'down ') + whole(Math.abs(ch))} since ${since}</span></div></section>
     <section class="pane card"><div class="cardhead"><h2>Assets and debts ${tip('sides', 'About assets and debts', ['Assets: cash and tracking accounts, tracking at their latest valuation; an overdrawn account shows below zero.', 'Debts: cards and loans, as amounts owed.'])}</h2>${legend([[C.in, 'Assets'], [C.out, 'Debts'], [C.net, 'Net worth', 'line']])}</div>
       <div class="chart" id="ch-nw"><div class="rtip"></div></div></section>
     <section class="pane card"><div class="cardhead"><h2>By account</h2><small>Month-end balances</small></div>
       <div class="rtbl"><table><thead>${head}</thead><tbody>
-      ${assets.length ? sec('Assets', assets, 1, 'assetsCents', 'Total assets') : ''}
-      ${debts.length ? sec('Debts', debts, -1, 'debtsCents', 'Total debts') : ''}
+      ${assets.length ? sec('assets', 'Assets', 1, 'assetsCents', 'Total assets') : ''}
+      ${debts.length ? sec('debts', 'Debts', -1, 'debtsCents', 'Total debts') : ''}
       <tr class="rnet"><td>Net worth</td>${all.map(p => cell(p.netCents)).join('')}</tr></tbody></table></div></section>`;
 }
 
@@ -852,6 +882,8 @@ document.addEventListener('click', e => {
   if (f) { const key = f.dataset.focus, was = S.focus; setFocus(key || S.focus); const back = (key || was) && $(`button.rowpick[data-focus="${CSS.escape(key || was)}"]`); if (back && !t.closest('svg')) back.focus(); return; }
   const tw = t.closest('[data-shut]');
   if (tw) { const id = tw.dataset.shut; shut.has(id) ? shut.delete(id) : shut.add(id); render(); $(`[data-shut="${id}"]`).focus(); return; }
+  const nw = t.closest('[data-nwshut]');
+  if (nw) { const id = nw.dataset.nwshut; nwShut.has(id) ? nwShut.delete(id) : nwShut.add(id); render(); $(`[data-nwshut="${id}"]`).focus(); return; }
   const g = t.closest('[data-go]');
   if (g && g.dataset.go === 'csv') csv();
 });
