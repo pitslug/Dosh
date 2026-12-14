@@ -13,7 +13,7 @@ const LAST_HINT = 'when they last signed in, not when they last used it; a sessi
 type Sel = { kind: 'user' | 'invite'; id: string } | { kind: 'add' };
 
 /**
- * People (SPEC 4.1b). An administrator sees everyone, invited people included, in a table with the selected person
+ * Users (SPEC 4.1b; its address word stays `people`). An administrator sees everyone, invited people included, in a table with the selected person
  * in a panel beside it; a member sees only their own account.
  */
 export function PeopleSection(props: SectionProps) {
@@ -113,13 +113,13 @@ function AdminPeople({ me, titleRef, notice, go }: SectionProps) {
   const error = users.error ?? invites.error;
   return (
     <section aria-labelledby="sec-title">
-      <SectionHead title="People" titleRef={titleRef} notice={notice}
-        intro="Select a person to change how they sign in."
-        action={<button type="button" className="btn ghost" id="add-btn" onClick={() => pick({ kind: 'add' })}>+ Add a person</button>} />
+      <SectionHead title="Users" titleRef={titleRef} notice={notice}
+        intro="Select a user to change their role or how they sign in."
+        action={<button type="button" className="btn ghost" id="add-btn" onClick={() => pick({ kind: 'add' })}>+ Add a user</button>} />
       <div className="pinner">
         <div className="pane plist">
           {error && <p className="err" role="alert">{error.message}</p>}
-          <table aria-label="People">
+          <table aria-label="Users">
             <thead>
               <tr>
                 <th scope="col">Name</th><th scope="col">Role</th><th scope="col">Password</th><th scope="col">Single sign-on</th>
@@ -163,7 +163,7 @@ function AdminPeople({ me, titleRef, notice, go }: SectionProps) {
           </table>
           {(users.isPending || invites.isPending) && !error && <p className="emptynote" aria-busy="true">Loading</p>}
         </div>
-        <aside className="pane ppanel" id="ppanel" ref={panelRef} aria-label={sel.kind === 'add' ? 'Add a person' : 'Selected person'}>{panel}</aside>
+        <aside className="pane ppanel" id="ppanel" ref={panelRef} aria-label={sel.kind === 'add' ? 'Add a user' : 'Selected user'}>{panel}</aside>
       </div>
     </section>
   );

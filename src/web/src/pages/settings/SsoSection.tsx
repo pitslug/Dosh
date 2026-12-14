@@ -287,7 +287,7 @@ function SsoBody({ settings, users, meLinked, mode, setMode, go, draft, returned
         <dt>Callback address</dt><dd><CallbackCopy url={o.callbackUrl} inline /></dd>
         <dt>Button icon</dt><dd><IconField prefix="s" settings={settings} label={label} /></dd>
         <dt>Connected</dt>
-        <dd>{o.linkedUsers} of {users.length} {users.length === 1 ? 'person' : 'people'} <button type="button" className="linkbtn" onClick={() => go('people')}>See People</button></dd>
+        <dd>{o.linkedUsers} of {users.length} {users.length === 1 ? 'person' : 'people'} <button type="button" className="linkbtn" onClick={() => go('people')}>See Users</button></dd>
         <dt>Password sign-in</dt>
         <dd>
           {passwordOn

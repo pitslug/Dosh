@@ -127,6 +127,65 @@ function SignsIn({ u, ways }: { u: Pick<UserSummary, 'isDisabled' | 'hasPassword
   return text.startsWith('Has no way') ? <span className="neg">{text}</span> : <>{text}</>;
 }
 
+export const ROLE_HINT = 'An administrator can add users and change sign-in, and sees every budget.';
+
+/**
+ * A person's role (SPEC 4.1b, "Users and Role"): a box with Administrator and Member. Choosing sends nothing, so moving
+ * through the box with the keyboard never changes a role; Change role and Cancel appear while the choice differs from
+ * the stored role, and only Change role writes (`send`, the same request the old buttons sent). A change of choice drops
+ * a request held for a fresh sign-in. The last administrator's box is disabled, with the reason.
+ */
+function RoleRow({ id, isAdmin, self, last, guard, send, children }: {
+  id: Id; isAdmin: boolean; self: boolean; last: boolean; guard: ReturnType<typeof useGuarded>;
+  /** Sends the change; `done` runs once the server took it, on the first send or on a resend after a fresh sign-in. */
+  send: (isAdmin: boolean, done: () => void) => void;
+  children?: ReactNode;
+}) {
+  const stored = isAdmin ? 'admin' : 'member';
+  const [chosen, setChosen] = useState<'admin' | 'member' | null>(null);
+  const box = useRef<HTMLSelectElement>(null);
+  const choice = chosen ?? stored;
+  const changed = choice !== stored;
+  function choose(v: string) {
+    guard.drop();
+    setChosen(v === 'admin' ? 'admin' : 'member');
+  }
+  function cancel() {
+    guard.drop();
+    setChosen(null);
+    box.current?.focus();
+  }
+  function save() {
+    send(choice === 'admin', () => {
+      // The stored role is the one shown now; the buttons (or the proof box) go, so the focus goes back to the box.
+      setChosen(null);
+      box.current?.focus();
+    });
+  }
+  const whyId = `la-${id}`;
+  return (
+    <Row label="Role">
+      <div className="inline" style={{ maxWidth: 420 }}>
+        <select id={`role-${id}`} ref={box} aria-label="Role" value={choice} disabled={last} aria-describedby={last ? whyId : undefined}
+          onChange={(e) => choose(e.target.value)}>
+          <option value="admin">Administrator</option>
+          <option value="member">Member</option>
+        </select>
+        {changed && (
+          <>
+            <button type="button" className="btn blue sm" disabled={guard.fresh.busy} onClick={save}>Change role</button>
+            <button type="button" className="btn ghost sm" onClick={cancel}>Cancel</button>
+          </>
+        )}
+      </div>
+      {last ? <small id={whyId}>{self ? 'You are' : 'They are'} the only administrator. Make someone else one first.</small>
+        : changed && choice === 'member' && !self ? <small>Making them a member also cancels any invite links they made.</small>
+        : <small>{ROLE_HINT}</small>}
+      {children}
+    </Row>
+  );
+}
+
 /** Checks the session after your own password changed; if this browser was signed out after all, says so on the sign-in page. */
 function useAfterOwnPassword() {
   const qc = useQueryClient();
@@ -339,16 +398,12 @@ export function SelfPanel({ me, users, go }: { me: Me; users: UserSummary[] | un
       <Row label="Budgets">
         <p>{me.isAdmin ? 'Every budget, as an administrator.' : ownBudgets ? `You can use ${ownBudgets}.` : NO_BUDGET_TEXT}</p>
       </Row>
-      {me.isAdmin && (
-        <Row label="Administrator">
-          <div className="btnrow">
-            <button type="button" className="btn ghost sm" disabled={role.fresh.busy} aria-describedby={lastAdmin ? 'why-admin' : undefined} onClick={() => void stepDown()}>
-              Stop being an administrator
-            </button>
-          </div>
-          {lastAdmin && <small id="why-admin">You are the only administrator. Make someone else one first.</small>}
+      {me.isAdmin ? (
+        <RoleRow id={me.id} isAdmin self last={lastAdmin} guard={role} send={(admin) => { if (!admin) void stepDown(); }}>
           <FreshProof fresh={role.fresh} idPrefix="self-admin" section="people" onRetry={() => void role.retry()} onCancel={role.drop} />
-        </Row>
+        </RoleRow>
+      ) : (
+        <Row label="Role"><p>Member.</p></Row>
       )}
       <Row label="Sessions">
         <div className="btnrow"><button type="button" className="btn ghost sm" aria-disabled={leaving || undefined} onClick={() => void signOutEverywhere()}>Sign out everywhere</button></div>
@@ -369,8 +424,9 @@ export function OtherPanel({ u, users }: { u: UserSummary; users: UserSummary[] 
   const last = isLastAdmin(u, users);
   const label = ways.oidcLabel;
 
-  function update(body: UpdateUserRequest, done: string) {
-    return g.act((proof) => api.updateUser(u.id, proof ? { ...body, currentPassword: proof } : body), () => {
+  function update(body: UpdateUserRequest, done: string, after?: (saved: UserSummary) => void) {
+    return g.act((proof) => api.updateUser(u.id, proof ? { ...body, currentPassword: proof } : body), (saved) => {
+      after?.(saved);
       void qc.invalidateQueries({ queryKey: keys.users });
       void qc.invalidateQueries({ queryKey: keys.invites });
       toast(done);
@@ -396,16 +452,13 @@ export function OtherPanel({ u, users }: { u: UserSummary; users: UserSummary[] 
           ? <p><span className="ok">Has connected {label}.</span></p>
           : <p>Has not connected {label}. Only they can, from Settings.</p>)}
       </Row>
-      <Row label="Administrator">
-        {!u.isAdmin && <p>Not an administrator.</p>}
-        <div className="btnrow">
-          {u.isAdmin
-            ? <button type="button" className="btn ghost sm" disabled={g.fresh.busy} onClick={() => void update({ isAdmin: false }, `${u.displayName} is no longer an administrator`)}>Remove administrator</button>
-            : <button type="button" className="btn ghost sm" disabled={g.fresh.busy} onClick={() => void update({ isAdmin: true }, `${u.displayName} is now an administrator`)}>Make administrator</button>}
-        </div>
-        {last && <small>They are the only administrator. Make someone else one first.</small>}
-        {u.isAdmin && !last && <small>Removing it also cancels any invite links they made.</small>}
-      </Row>
+      <RoleRow id={u.id} isAdmin={u.isAdmin} self={false} last={last} guard={g}
+        send={(isAdmin, done) => void update({ isAdmin }, isAdmin ? `${u.displayName} is now an administrator` : `${u.displayName} is no longer an administrator`,
+          (saved) => {
+            // The stored role on screen at once, so the box shows what the server now holds.
+            qc.setQueryData<UserSummary[]>(keys.users, (old) => old?.map((x) => (x.id === saved.id ? saved : x)));
+            done();
+          })} />
       <BudgetsRow key={u.budgetIds.join() + String(u.isAdmin)} u={u} />
       <Row label="Access">
         {u.isDisabled ? (
@@ -526,7 +579,7 @@ export function InvitePanel({ inv, token, onRenewed, onCancelled }: {
 }
 
 /**
- * Add a person: an invite link by default, or a username and temporary password (the existing POST /users).
+ * Add a user: an invite link by default, or a username and temporary password (the existing POST /users).
  * Both need the administrator's fresh sign-in.
  */
 export function AddPanel({ onInvited, onAdded, onCancel }: {
@@ -567,16 +620,20 @@ export function AddPanel({ onInvited, onAdded, onCancel }: {
   return (
     <div style={{ display: 'grid', gap: 12 }} onKeyDown={(e) => { if (e.key === 'Escape' && !g.fresh.need) cancel(); }}>
       <form className="addcard" role="group" aria-labelledby="add-title" onSubmit={(e) => void submit(e)}>
-        <h2 id="add-title">Add a person</h2>
+        <h2 id="add-title">Add a user</h2>
         <div className="field sm">
           <label htmlFor="add-name">Their name</label>
           <input id="add-name" autoComplete="off" value={f.name} autoFocus onChange={(e) => edit({ name: e.target.value })} />
           <small>They can change it later.</small>
         </div>
-        <label className="check" htmlFor="add-admin">
-          <input type="checkbox" id="add-admin" checked={f.isAdmin} onChange={(e) => edit({ isAdmin: e.target.checked })} />
-          <span>Make them an administrator (they can add people and change sign-in)</span>
-        </label>
+        <div className="field sm">
+          <label htmlFor="add-role">Role</label>
+          <select id="add-role" value={f.isAdmin ? 'admin' : 'member'} onChange={(e) => edit({ isAdmin: e.target.value === 'admin' })}>
+            <option value="member">Member</option>
+            <option value="admin">Administrator</option>
+          </select>
+          <small>{ROLE_HINT}</small>
+        </div>
         <fieldset className="choice">
           <legend>How they get in</legend>
           <label>
@@ -605,7 +662,7 @@ export function AddPanel({ onInvited, onAdded, onCancel }: {
         )}
         <div className="btnrow" style={{ marginTop: 0 }}>
           <button type="submit" className="btn blue sm" disabled={!f.name.trim() || (pwMode && !f.username.trim()) || g.fresh.busy}>
-            {pwMode ? 'Add person' : 'Create invite link'}
+            {pwMode ? 'Add user' : 'Create invite link'}
           </button>
           <button type="button" className="btn ghost sm" onClick={cancel}>Cancel</button>
         </div>
