@@ -1263,7 +1263,7 @@ export type ReportTab = 'profit-loss' | 'net-worth' | 'spending' | 'balances';
  * which the server refuses.
  */
 export type ReportFilterValue = string | string[];
-export interface ReportFilters { range?: ReportFilterValue; from?: ReportFilterValue; to?: ReportFilterValue; accounts?: ReportFilterValue; by?: ReportFilterValue; focus?: ReportFilterValue }
+export interface ReportFilters { range?: ReportFilterValue; from?: ReportFilterValue; to?: ReportFilterValue; accounts?: ReportFilterValue; by?: ReportFilterValue; focus?: ReportFilterValue; month?: ReportFilterValue }
 /** What every report answers first: the dates the server worked out, the accounts it read, and whether `all` was cut. */
 export interface ReportBase { from: IsoDate; to: IsoDate; accountIds: Id[]; cut: boolean }
 /** A month column, `yyyy-MM`; whole when the range covers it from its first day to its last. */
@@ -1281,14 +1281,25 @@ export interface ProfitLossReport extends ReportBase {
 }
 export interface NetWorthPoint { assetsCents: Cents; debtsCents: Cents; netCents: Cents }
 export interface NetWorthAccount { accountId: Id; name: string; group: AccountGroup; isClosed: boolean; side: 'assets' | 'debts'; openingCents: Cents; months: Cents[] }
+/** A part Net worth's table folds: its accounts and their figures, from the server, signed as its side shows them. */
+export interface NetWorthPart { side: 'assets' | 'debts'; part: 'cash' | 'tracking' | 'open' | 'closed'; accountIds: Id[]; openingCents: Cents; months: Cents[] }
 export interface NetWorthReport extends ReportBase {
   opening: NetWorthPoint & { date: IsoDate };
   months: (NetWorthPoint & { month: IsoMonth })[];
   accounts: NetWorthAccount[];
+  parts: NetWorthPart[];
   changeCents: Cents;
 }
 export interface SpendingItem { key: string; name: string; totalCents: Cents; shareBp: number }
-export interface SpendingFocus { key: string; name: string; months: (ReportMonth & { cents: Cents })[]; averageCents: Cents | null }
+/** One spending line of the chosen item: a split line under its parent's id with its own memo; a refund is below zero. */
+export interface SpendingTransaction {
+  transactionId: Id; accountId: Id; accountName: string; date: IsoDate; payeeName: string; categoryName: string; memo: string; cents: Cents;
+}
+/** The chosen item's lines in one month column (`month`) or the whole range (null): `count` and `totalCents` cover every line, `rows` the newest 200. */
+export interface SpendingTransactions { month: string | null; count: number; totalCents: Cents; rows: SpendingTransaction[] }
+export interface SpendingFocus {
+  key: string; name: string; months: (ReportMonth & { cents: Cents })[]; averageCents: Cents | null; transactions: SpendingTransactions;
+}
 export interface SpendingReport extends ReportBase { items: SpendingItem[]; totalCents: Cents; restCents: Cents; restCount: number; focus: SpendingFocus | null }
 export interface BalancePoint { date: IsoDate; cents: Cents }
 export interface BalancesReport extends ReportBase {

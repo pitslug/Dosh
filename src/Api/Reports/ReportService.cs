@@ -26,6 +26,9 @@ public sealed class ReportService(AppDbContext db, TimeProvider clock)
     /// <summary>The largest items Spending draws on their own; the rest are one bar.</summary>
     public const int Largest = 15;
 
+    /// <summary>The most rows a focus's transactions list; its count and total cover every line chosen.</summary>
+    public const int TransactionsCap = 200;
+
     public async Task<ProfitLossReport> ProfitLossAsync(IQueryCollection query)
     {
         var dates = await ReportQuery.DatesAsync(query, clock.Today(), db);
@@ -96,6 +99,7 @@ public sealed class ReportService(AppDbContext db, TimeProvider clock)
     {
         var byPayee = ReportQuery.ByPayee(query);
         var focusKey = ReportQuery.Text(query, "focus");
+        var month = ReportQuery.Month(query);
         var dates = await ReportQuery.DatesAsync(query, clock.Today(), db);
         var accounts = await AccountsAsync();
         var chosen = ReportQuery.Accounts(query, accounts, _ => true);
@@ -120,7 +124,8 @@ public sealed class ReportService(AppDbContext db, TimeProvider clock)
         {
             var cells = months.Sum(chosenItem.Lines);
             focus = new SpendingFocus(chosenItem.Key, chosenItem.Name,
-                months.Columns.Select((c, i) => new FocusMonth(c.Month, c.Whole, cells[i])).ToList(), months.Average(cells));
+                months.Columns.Select((c, i) => new FocusMonth(c.Month, c.Whole, cells[i])).ToList(), months.Average(cells),
+                ledger.Transactions(chosenItem.Lines, months, month));
         }
 
         return new SpendingReport(dates.From, dates.To, Ids(chosen), dates.Cut, answerItems,
@@ -154,7 +159,8 @@ public sealed class ReportService(AppDbContext db, TimeProvider clock)
             var (assets, debts) = Sections(r => r.Months[i]);
             return new NetWorthMonth(c.Month, assets, debts, checked(assets - debts));
         }).ToList();
-        return new NetWorthReport(dates.From, dates.To, Ids(chosen), dates.Cut, opening, monthRows, rows, checked(monthRows[^1].NetCents - opening.NetCents));
+        return new NetWorthReport(dates.From, dates.To, Ids(chosen), dates.Cut, opening, monthRows, rows, Parts(rows),
+            checked(monthRows[^1].NetCents - opening.NetCents));
     }
 
     public async Task<BalancesReport> BalancesAsync(IQueryCollection query)
@@ -179,6 +185,36 @@ public sealed class ReportService(AppDbContext db, TimeProvider clock)
         var everyDay = chosen.SelectMany(a => balances.DaysWithEntries(a.Id, dates.From, dates.To)).Distinct().Order();
         var combined = new BalanceLine(Points(everyDay, day => chosen.Aggregate(0L, (sum, a) => checked(sum + balances.Cents(a.Id, day)))));
         return new BalancesReport(dates.From, dates.To, Ids(chosen), dates.Cut, lines, combined);
+    }
+
+    /// <summary>
+    /// The parts Net worth's table folds (docs/SPEC.md 4.28, "Folding Net worth's table"), in order, each only when it holds an
+    /// account: the figures are its accounts' rows added up, already signed as their side shows them.
+    /// </summary>
+    private static List<NetWorthPart> Parts(IReadOnlyList<NetWorthAccount> rows)
+    {
+        static NetWorthPartKind PartOf(NetWorthAccount a) =>
+            a.IsClosed ? NetWorthPartKind.Closed
+            : a.Side == ReportSide.Debts ? NetWorthPartKind.Open
+            : a.Group == AccountGroup.Tracking ? NetWorthPartKind.Tracking : NetWorthPartKind.Cash;
+
+        (ReportSide Side, NetWorthPartKind Part)[] order =
+        [
+            (ReportSide.Assets, NetWorthPartKind.Cash), (ReportSide.Assets, NetWorthPartKind.Tracking), (ReportSide.Assets, NetWorthPartKind.Closed),
+            (ReportSide.Debts, NetWorthPartKind.Open), (ReportSide.Debts, NetWorthPartKind.Closed),
+        ];
+        var parts = new List<NetWorthPart>();
+        foreach (var (side, part) in order)
+        {
+            var mine = rows.Where(r => r.Side == side && PartOf(r) == part).ToList();
+            if (mine.Count == 0) continue;
+            var months = new long[mine[0].Months.Length];
+            foreach (var r in mine)
+                for (var i = 0; i < months.Length; i++) months[i] = checked(months[i] + r.Months[i]);
+            parts.Add(new NetWorthPart(side, part, mine.Select(r => r.AccountId).ToList(),
+                mine.Aggregate(0L, (sum, r) => checked(sum + r.OpeningCents)), months));
+        }
+        return parts;
     }
 
     private static List<Guid> Ids(IEnumerable<Account> accounts) => accounts.Select(a => a.Id).ToList();
@@ -213,6 +249,7 @@ public sealed class ReportService(AppDbContext db, TimeProvider clock)
                 Id = t.Id, AccountId = t.AccountId, Date = t.Date, AmountCents = t.AmountCents, PayeeId = t.PayeeId, CategoryId = t.CategoryId,
                 IsIncome = t.IsIncome, IsStartingBalance = t.IsStartingBalance, IsBalancing = t.IsBalancing,
                 TransferAccountId = t.TransferAccountId, TransferPairId = t.TransferPairId, SplitParentId = t.SplitParentId,
+                Memo = t.Memo,
             })
             .ToListAsync();
         var categories = await db.Set<Category>().AsNoTracking().ToListAsync();
@@ -224,10 +261,11 @@ public sealed class ReportService(AppDbContext db, TimeProvider clock)
         var payeeOf = rows.Where(t => t.SplitParentId is null).ToDictionary(t => t.Id, t => t.PayeeId);
         var splitParents = rows.Where(t => t.SplitParentId is not null).Select(t => t.SplitParentId!.Value).ToHashSet();
         var children = categories.Where(c => c.ParentId is not null).ToLookup(c => c.ParentId!.Value);
+        var entryRows = rows.Where(t => !splitParents.Contains(t.Id)).ToList();
         var inputs = new ReportInputs(
             accounts.Select(BudgetSnapshot.EngineAccount).ToList(),
             categories.Select(c => new E.Category(c.Id, BudgetSnapshot.KindOf(c.Kind), !children[c.Id].Any())).ToList(),
-            rows.Where(t => !splitParents.Contains(t.Id))
+            entryRows
                 .Select(t => new ReportEntry(TransferLegs.EntryOf(t), t.SplitParentId is Guid parent ? payeeOf.GetValueOrDefault(parent) : t.PayeeId, t.IsBalancing))
                 .ToList());
 
@@ -240,12 +278,15 @@ public sealed class ReportService(AppDbContext db, TimeProvider clock)
         {
             throw BudgetComputation.CouldNotWorkOut(e);
         }
-        return new Ledger(lines, accounts, categories, groups, payees, children);
+        return new Ledger(lines, entryRows, accounts, categories, groups, payees, children);
     }
 
-    /// <summary>The lines and the names they are listed under.</summary>
+    /// <summary>
+    /// The lines, the stored row behind each entry (index for index with <see cref="ReportInputs.Entries"/>), and the names they
+    /// are listed under.
+    /// </summary>
     private sealed class Ledger(
-        IReadOnlyList<ReportLine> lines, IReadOnlyList<Account> accounts, IReadOnlyList<Category> categories, IReadOnlyList<CategoryGroup> groups,
+        IReadOnlyList<ReportLine> lines, IReadOnlyList<Transaction> entryRows, IReadOnlyList<Account> accounts, IReadOnlyList<Category> categories, IReadOnlyList<CategoryGroup> groups,
         IReadOnlyDictionary<Guid, string> payees, ILookup<Guid, Category> children)
     {
         private readonly Dictionary<Guid, string> _accountNames = accounts.ToDictionary(a => a.Id, a => a.Name);
@@ -274,6 +315,27 @@ public sealed class ReportService(AppDbContext db, TimeProvider clock)
             ReportPayeeKind.Transfer => _accountNames.GetValueOrDefault(payee.Id, "") + TransferSuffix,
             _ => NoPayeeName,
         };
+
+        /// <summary>
+        /// An item's spending lines as rows (docs/SPEC.md 4.28, "The chosen item's transactions"): within the column whose month is
+        /// <paramref name="month"/> when it names one, otherwise every line; newest first, ties by the row a register shows and then
+        /// the stored line's own id (compared in memory), at most <see cref="TransactionsCap"/> listed while the count and total
+        /// cover every line. Each line's stored row is found by its entry index; nothing is read.
+        /// </summary>
+        public SpendingTransactions Transactions(IEnumerable<ReportLine> itemLines, MonthColumns months, string? month)
+        {
+            var column = month is null ? -1 : months.IndexOf(month);
+            var chosen = column < 0 ? itemLines.ToList() : itemLines.Where(l => months.ColumnOf(l.Date) == column).ToList();
+            var total = chosen.Aggregate(0L, (sum, l) => checked(sum + l.Amount.Cents));
+            var rows = chosen
+                .Select(l => (Line: l, Row: entryRows[l.EntryIndex]))
+                .OrderByDescending(x => x.Line.Date).ThenBy(x => x.Row.SplitParentId ?? x.Row.Id).ThenBy(x => x.Row.Id)
+                .Take(TransactionsCap)
+                .Select(x => new SpendingTransaction(x.Row.SplitParentId ?? x.Row.Id, x.Line.AccountId, _accountNames.GetValueOrDefault(x.Line.AccountId, ""),
+                    x.Line.Date, PayeeName(x.Line.Payee), LeafName(x.Line.CategoryId!.Value), x.Row.Memo, x.Line.Amount.Cents))
+                .ToList();
+            return new SpendingTransactions(column < 0 ? null : months.Columns[column].Month, chosen.Count, total, rows);
+        }
 
         /// <summary>A leaf as Spending names it: a line item as "Parent: Item" (the register's full name without the group).</summary>
         public string LeafName(Guid categoryId)
@@ -310,7 +372,15 @@ public sealed class ReportService(AppDbContext db, TimeProvider clock)
             return end < _to ? end : _to;
         }
 
-        private int ColumnOf(DateOnly date) => (date.Year - _first.Year) * 12 + date.Month - _first.Month;
+        public int ColumnOf(DateOnly date) => (date.Year - _first.Year) * 12 + date.Month - _first.Month;
+
+        /// <summary>The column whose month is <paramref name="month"/> (<c>yyyy-MM</c>), or -1 when it is not a column.</summary>
+        public int IndexOf(string month)
+        {
+            for (var i = 0; i < Columns.Count; i++)
+                if (string.Equals(Columns[i].Month, month, StringComparison.Ordinal)) return i;
+            return -1;
+        }
 
         public long[] Sum(IEnumerable<ReportLine> lines)
         {

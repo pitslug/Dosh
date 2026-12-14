@@ -282,6 +282,8 @@ tr.row:focus-visible { outline: 3px solid var(--mode); outline-offset: -3px; }
 .rep .rtbl tr.rnet td { font-weight: 700; border-top: 2px solid var(--ink); font-size: calc(14px * var(--type-scale)); }
 .rep .rtbl td.i1 { padding-left: 28px; } .rep .rtbl td.i2 { padding-left: 46px; }
 .rep .rtbl td.z { color: var(--muted); }
+.rep .rtbl tr.rsec th .twist { color: var(--ink); }
+.rep .rtbl tr.nwpart td small { display: inline; margin-left: 8px; font-weight: 400; color: var(--muted); }
 .rep .rtbl .twist { border: 0; background: none; padding: 0 4px 0 0; width: 18px; color: var(--muted); }
 .rep .rtbl .tag { margin-left: 6px; background: var(--paper); color: var(--muted); font-weight: 500; }
 .rep .rtbl button.rowpick { border: 0; background: none; padding: 0; text-align: left; color: inherit; font: inherit; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
@@ -290,6 +292,15 @@ tr.row:focus-visible { outline: 3px solid var(--mode); outline-offset: -3px; }
 .rep .rtbl tr.low td { color: var(--muted); }
 .rep .rtbl td small { display: block; }
 .rep .foot { margin: 10px 0 0; font-size: calc(12.5px * var(--type-scale)); color: var(--muted); }
+/* The chosen category's or payee's transactions, under its months. */
+.rep .txns th.t, .rep .txns td.t { text-align: left; }
+.rep .txns td.memo { color: var(--muted); max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+.rep .txns td a { color: inherit; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }
+.rep .txns td a:hover { text-decoration-color: currentColor; }
+.rep .txns tr.refund td.amt { color: var(--now); }
+.rep .txns tfoot td { font-weight: 700; border-top: 1px solid var(--ink); }
+.rep .txnsum { margin: 0 0 8px; font-size: calc(13.5px * var(--type-scale)); color: var(--muted); }
+.rep .txnsum b { color: var(--ink); }
 .rep .focusavg { font-size: calc(14px * var(--type-scale)); }
 .rep .onsw { display: inline-flex; align-items: center; gap: 6px; font: 500 calc(13.5px * var(--type-scale)) var(--body); }
 .rep .onsw input { width: 16px; height: 16px; accent-color: var(--ink); margin: 0; }

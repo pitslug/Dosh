@@ -15,6 +15,7 @@ const MARKERS = [
   // answer, which the client only ever shows from an answer.
   'Skyways Airline', 'Sparkle Cleaning', 'Gearbox Mechanics', 'payee-harvest-lane-grocer', 'Dates need the Custom range.',
   'A custom range needs both from and to.', 'Choose dates no more than 10 years apart.', 'by must be category or payee.',
+  'month must be a month, as yyyy-MM.',
   // The loan simulator (SPEC 4.27): the server's refusals the fixtures answer, which the client only ever shows from an answer.
   'A budget keeps at most 50 scenarios.', 'Another scenario was being saved at the same moment.', 'This scenario was changed elsewhere.',
   'There is already a scenario called', 'Only a loan can be simulated.', 'This loan has nothing owing.', 'A scenario starts from a loan in this budget.',

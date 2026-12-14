@@ -810,8 +810,8 @@ function drawCharts() {
   if (S.tab === 'spending' && A.items) {
     const pos = A.items.filter(x => x.totalCents > 0), top = pos.slice(0, 15).map(x => ({ key: x.key, name: x.name, cents: x.totalCents, on: A.focus && A.focus.id === x.key,
       tip: [['Total', fmt(x.totalCents)], ['Share', pctText(x.shareBp)]].concat(x.groupName ? [['Group', esc(x.groupName)]] : []) }));
-    if (A.restCount) top.push({ rest: true, name: `Everything else (${A.restCount})`, cents: A.restCents, tip: [['Total', fmt(A.restCents)], [`${A.restCount} more`, 'listed in the table']] });
-    barList($('#ch-sp'), { items: top, label: `Spending by ${S.by}, the ${Math.min(15, pos.length)} largest${A.restCount ? ' and everything else' : ''}. The table below lists every one.`, onPick: key => setFocus(key) });
+    if (A.restCount) top.push({ rest: true, name: `Everything else (${A.restCount})`, cents: A.restCents, tip: [['Total', fmt(A.restCents)], [`${A.restCount} more`, A.focus ? `listed when you close ${A.focus.name}` : 'listed in the table']] });
+    barList($('#ch-sp'), { items: top, label: `Spending by ${S.by}, the ${Math.min(15, pos.length)} largest${A.restCount ? ' and everything else' : ''}. ${A.focus ? `Close ${A.focus.name} to list every one.` : 'The table below lists every one.'}`, onPick: key => setFocus(key) });
     if (A.focus) {
       const f = A.focus, cols = A.cols.map(monthCol);
       columnChart($('#ch-focus'), { h: 220, cols, level: f.averageCents, label: `${f.name} month by month${f.averageCents !== null ? ', averaging ' + whole(f.averageCents) : ''}.`,

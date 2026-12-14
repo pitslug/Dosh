@@ -57,11 +57,13 @@ function Tip({ at, title, rows }: { at: Hover; title: ReactNode; rows: TipRow[] 
 export interface Column { label: string; year: string; title: ReactNode }
 
 /** Columns of bars (slot 0, 1, ... side by side; a negative value hangs below the axis), with an optional line and dashed level. */
-export function ColumnChart({ label, height, cols, bars, line, level, rows, onPick }: {
+export function ColumnChart({ label, height, cols, bars, line, level, rows, onPick, on }: {
   label: string; height: number; cols: Column[];
   bars: { slot: number; color: string; vals: number[] }[];
   line?: { color: string; vals: number[] }; level?: number | null;
   rows: (i: number) => TipRow[]; onPick?: (i: number) => void;
+  /** The chosen column, drawn as if hovered. */
+  on?: number;
 }) {
   const { ref, width: W } = useWidth();
   const [hover, setHover] = useState<{ i: number; at: Hover } | null>(null);
@@ -77,7 +79,7 @@ export function ColumnChart({ label, height, cols, bars, line, level, rows, onPi
       <svg viewBox={`0 0 ${W} ${H}`} width={W} height={H} role="img" aria-label={label}>
         <Grid Y={Y} x0={m.l} x1={W - m.r} />
         {cols.map((_c, i) => (
-          <g key={i} className={'col' + (hover?.i === i ? ' on' : '')} style={onPick ? { cursor: 'pointer' } : undefined}
+          <g key={i} className={'col' + (hover?.i === i || on === i ? ' on' : '')} style={onPick ? { cursor: 'pointer' } : undefined}
             onMouseMove={(e) => { const at = hoverAt(e, ref.current); if (at) setHover({ i, at }); }} onMouseLeave={() => setHover(null)}
             onClick={onPick ? () => onPick(i) : undefined}>
             <rect className="band" x={m.l + bw * i} y={m.t} width={bw} height={H - m.b - m.t} />
