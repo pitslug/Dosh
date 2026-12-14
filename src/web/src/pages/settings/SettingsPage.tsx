@@ -11,11 +11,11 @@ import type { SectionProps } from './SectionHead';
 import { SsoSection } from './SsoSection';
 
 const SECTIONS: readonly (readonly [SettingsSection, string])[] = [
-  ['people', 'People'], ['sso', 'Single sign-on'], ['budget', 'Budgets'], ['bankfeed', 'Bank feed'],
+  ['people', 'Users'], ['sso', 'Single sign-on'], ['budget', 'Budgets'], ['bankfeed', 'Bank feed'],
 ];
 
 /**
- * Settings (SPEC 4.1b): the app's settings. People (a member's "Your account") and, for an administrator, Single sign-on,
+ * Settings (SPEC 4.1b): the app's settings. Users (a member's "Your account") and, for an administrator, Single sign-on,
  * Budgets and Bank feed, chosen by `?section=`. A budget's own settings are on its Budget settings page, not here.
  * A single-sign-on round trip comes back to `/settings?section=...` with `error=<code>` if it was refused
  * and `step=` when the single sign-on steps started it; both are read once and taken out of the address.

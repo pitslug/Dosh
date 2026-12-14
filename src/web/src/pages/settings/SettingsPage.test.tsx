@@ -17,6 +17,7 @@ const { ToastProvider } = await import('../../ui/Toast');
 const { UndoProvider } = await import('../../shell/UndoProvider');
 const { SettingsPage } = await import('./SettingsPage');
 const { FIXTURE_TODAY } = await import('../../api/fixtures/seed');
+const { ApiError } = await import('../../api');
 
 function open(url: string) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -88,7 +89,7 @@ describe('settings page', () => {
   it('names every control: the section list and each person’s row button, with the selected one marked', async () => {
     open('/settings?section=people');
     expect(await screen.findByRole('button', { name: /^Budget/ })).toBeTruthy();
-    expect(screen.getByRole('button', { name: /^People/ }).getAttribute('aria-current')).toBe('page');
+    expect(screen.getByRole('button', { name: /^Users/ }).getAttribute('aria-current')).toBe('page');
     expect(screen.getByRole('button', { name: /^Single sign-on/ })).toBeTruthy();
     const jordan = await screen.findByRole('button', { name: 'Jordan' });
     expect(screen.getByRole('button', { name: 'Alex' }).getAttribute('aria-current')).toBe('true');
@@ -99,7 +100,7 @@ describe('settings page', () => {
 
   it('shows an invite link only straight after it is made, and forgets it once another row is selected', async () => {
     open('/settings?section=people');
-    fireEvent.click(await screen.findByRole('button', { name: '+ Add a person' }));
+    fireEvent.click(await screen.findByRole('button', { name: '+ Add a user' }));
     type(screen.getByLabelText('Their name'), 'Robin');
     fireEvent.click(screen.getByRole('button', { name: 'Create invite link' }));
     type(await screen.findByLabelText('Your current password'), 'right');
@@ -132,7 +133,7 @@ describe('settings page', () => {
   it('drops a held request when its form is edited: Confirm only ever sends what the form shows', async () => {
     const create = vi.spyOn(server.api, 'createInvite');
     open('/settings?section=people');
-    fireEvent.click(await screen.findByRole('button', { name: '+ Add a person' }));
+    fireEvent.click(await screen.findByRole('button', { name: '+ Add a user' }));
     type(screen.getByLabelText('Their name'), 'Robin');
     fireEvent.click(screen.getByRole('button', { name: 'Create invite link' }));
     expect(await screen.findByLabelText('Your current password')).toBeTruthy();
@@ -163,14 +164,15 @@ describe('settings page', () => {
     ]);
   });
 
-  it('leaves the last administrator’s buttons to the server, and shows its refusal', async () => {
+  it('disables the last administrator’s Role box, described by why', async () => {
     open('/settings?section=people');
     await screen.findByRole('button', { name: 'Alex' });
-    const stepDown = await panel().findByRole('button', { name: 'Stop being an administrator' });
-    expect((stepDown as HTMLButtonElement).disabled).toBe(false);
-    expect(panel().getByText(/You are the only administrator/)).toBeTruthy();
-    fireEvent.click(stepDown);
-    expect((await panel().findByRole('alert')).textContent).toMatch(/at least one enabled administrator/);
+    const box = (await panel().findByRole('combobox', { name: 'Role' })) as HTMLSelectElement;
+    expect(box.disabled).toBe(true);
+    expect(box.value).toBe('admin');
+    const why = document.getElementById(box.getAttribute('aria-describedby') ?? '');
+    expect(why?.textContent).toBe('You are the only administrator. Make someone else one first.');
+    expect(panel().queryByRole('button', { name: 'Change role' })).toBeNull();
   });
 
   const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d]);
@@ -243,7 +245,7 @@ describe('settings page', () => {
     open('/settings?section=sso&step=3&error=oidc_failed');
     expect(await screen.findByRole('heading', { name: /Step 3\. Connect your own account/ })).toBeTruthy();
     expect(screen.getByText(/Single sign-on did not complete/)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: /^People/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Users/ }));
     fireEvent.click(await screen.findByRole('button', { name: /^Single sign-on/ }));
     expect(await screen.findByRole('button', { name: 'Test connection' })).toBeTruthy();
     expect(screen.queryByRole('heading', { name: /Step 3/ })).toBeNull();
@@ -400,9 +402,13 @@ describe('the Budgets tick list (SPEC 4.10)', () => {
     qc.setQueryData(['b', 'b-trial', 'accounts'], []);
     qc.setQueryData(['b', 'b-home', 'budget', '2026-12', 'month', 'now'], {});
     await waitFor(() => expect(qc.getQueryData<{ id: string }[]>(['budgets'])?.map((b) => b.id)).toEqual(['b-home', 'b-trial']));
-    fireEvent.click(await panel().findByRole('button', { name: 'Stop being an administrator' }));
+    fireEvent.change(await panel().findByRole('combobox', { name: 'Role' }), { target: { value: 'member' } });
+    fireEvent.click(panel().getByRole('button', { name: 'Change role' }));
     // Alex, now a member, has been given no budget.
     await waitFor(() => expect(qc.getQueryData(['budgets'])).toEqual([]));
+    // The focus does not fall to the page: it goes to the heading of the member's own panel, once that has drawn.
+    await waitFor(() => expect(document.activeElement?.id).toBe('pp-title'));
+    expect(document.activeElement?.closest('.ppanel.solo')).toBeTruthy();
     expect(qc.getQueryData(['b', 'b-trial', 'accounts'])).toBeUndefined();
     expect(qc.getQueryData(['b', 'b-home', 'budget', '2026-12', 'month', 'now'])).toBeUndefined();
   });
@@ -410,7 +416,7 @@ describe('the Budgets tick list (SPEC 4.10)', () => {
   it('sends the budgets ticked on the invite form with the invite', async () => {
     const create = vi.spyOn(server.api, 'createInvite');
     open('/settings?section=people');
-    fireEvent.click(await screen.findByRole('button', { name: '+ Add a person' }));
+    fireEvent.click(await screen.findByRole('button', { name: '+ Add a user' }));
     type(screen.getByLabelText('Their name'), 'Robin');
     const ticks = await screen.findByRole('group', { name: 'Budgets they can use' });
     fireEvent.click(within(ticks).getByLabelText('Trying things out'));
@@ -419,5 +425,348 @@ describe('the Budgets tick list (SPEC 4.10)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
     await waitFor(() => expect(create).toHaveBeenLastCalledWith({ displayName: 'Robin', isAdmin: false, budgetIds: ['b-trial'], currentPassword: 'right' }));
     expect(await panel().findByText('Trying things out.')).toBeTruthy();
+  });
+});
+
+describe('Users and Role (SPEC 4.1b)', () => {
+  const role = () => panel().findByRole('combobox', { name: 'Role' }) as Promise<HTMLSelectElement>;
+  const choose = (box: HTMLElement, value: 'admin' | 'member') => fireEvent.change(box, { target: { value } });
+  const HINT = 'An administrator can add users and change sign-in, and sees every budget.';
+
+  it('calls the section Users on screen, keeps its address word, and names the add form a user', async () => {
+    open('/settings?section=people');
+    expect(await screen.findByRole('heading', { name: 'Users', level: 1 })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^Users/ }).getAttribute('aria-current')).toBe('page');
+    expect(screen.getByText('Select a user to change their role or how they sign in.')).toBeTruthy();
+    expect(screen.getByRole('table', { name: 'Users' })).toBeTruthy();
+    expect(screen.getByRole('complementary', { name: 'Selected user' })).toBeTruthy();
+    expect(screen.queryByText(/People/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '+ Add a user' }));
+    expect(await screen.findByRole('heading', { name: 'Add a user' })).toBeTruthy();
+    expect(screen.getByRole('complementary', { name: 'Add a user' })).toBeTruthy();
+    const pwMode = screen.getByLabelText(/Give them a username and temporary password/) as HTMLInputElement;
+    await waitFor(() => expect(pwMode.disabled).toBe(false));
+    fireEvent.click(pwMode);
+    expect(screen.getByRole('button', { name: 'Add user' })).toBeTruthy();
+  });
+
+  it('links to Users from the single sign-on summary', async () => {
+    sessionStorage.setItem('fixtures-sign-in-setup', 'environment');
+    open('/settings?section=sso');
+    fireEvent.click(await screen.findByRole('button', { name: 'See Users' }));
+    expect(await screen.findByRole('heading', { name: 'Users', level: 1 })).toBeTruthy();
+  });
+
+  it('sends nothing when the Role box changes; Change role and Cancel appear only while the choice differs', async () => {
+    const update = vi.spyOn(server.api, 'updateUser');
+    open('/settings?section=people');
+    fireEvent.click(await screen.findByRole('button', { name: 'Jordan' }));
+    const box = await role();
+    expect(box.value).toBe('member');
+    expect([...box.options].map((o) => o.textContent)).toEqual(['Administrator', 'Member']);
+    expect(panel().getByText(HINT)).toBeTruthy();
+    expect(panel().queryByRole('button', { name: 'Change role' })).toBeNull();
+    choose(box, 'admin');
+    expect(panel().getByRole('button', { name: 'Change role' })).toBeTruthy();
+    expect(panel().getByRole('button', { name: 'Cancel' })).toBeTruthy();
+    choose(box, 'member');
+    expect(panel().queryByRole('button', { name: 'Change role' })).toBeNull();
+    expect(panel().queryByRole('button', { name: 'Cancel' })).toBeNull();
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('Cancel puts the stored role back and leaves the focus on the box', async () => {
+    open('/settings?section=people');
+    fireEvent.click(await screen.findByRole('button', { name: 'Jordan' }));
+    const box = await role();
+    choose(box, 'admin');
+    fireEvent.click(panel().getByRole('button', { name: 'Cancel' }));
+    expect(box.value).toBe('member');
+    expect(document.activeElement).toBe(box);
+    expect(panel().queryByRole('button', { name: 'Change role' })).toBeNull();
+  });
+
+  it('Change role makes someone an administrator with a fresh sign-in, then shows the stored role', async () => {
+    const update = vi.spyOn(server.api, 'updateUser');
+    open('/settings?section=people');
+    fireEvent.click(await screen.findByRole('button', { name: 'Jordan' }));
+    choose(await role(), 'admin');
+    fireEvent.click(panel().getByRole('button', { name: 'Change role' }));
+    type(await panel().findByLabelText('Your current password'), 'right');
+    fireEvent.click(panel().getByRole('button', { name: 'Confirm' }));
+    expect(await screen.findByText('Jordan is now an administrator')).toBeTruthy();
+    expect(update.mock.calls).toEqual([['u2', { isAdmin: true }], ['u2', { isAdmin: true, currentPassword: 'right' }]]);
+    await waitFor(() => expect(panel().getByText('Every budget, as an administrator.')).toBeTruthy());
+    const box = await role();
+    expect(box.value).toBe('admin');
+    expect(panel().queryByRole('button', { name: 'Change role' })).toBeNull();
+    expect(document.activeElement).toBe(box);
+  });
+
+  it('Change role makes an administrator a member, saying first that it cancels their invite links', async () => {
+    await server.api.updateUser('u2', { isAdmin: true, currentPassword: 'right' });
+    const update = vi.spyOn(server.api, 'updateUser');
+    open('/settings?section=people');
+    fireEvent.click(await screen.findByRole('button', { name: 'Jordan' }));
+    const box = await role();
+    expect(box.value).toBe('admin');
+    choose(box, 'member');
+    expect(panel().getByText('Making them a member also cancels any invite links they made.')).toBeTruthy();
+    expect(panel().queryByText(HINT)).toBeNull();
+    fireEvent.click(panel().getByRole('button', { name: 'Change role' }));
+    expect(await screen.findByText('Jordan is no longer an administrator')).toBeTruthy();
+    expect(update).toHaveBeenCalledWith('u2', { isAdmin: false });
+    await waitFor(async () => expect((await role()).value).toBe('member'));
+    expect(panel().queryByRole('button', { name: 'Change role' })).toBeNull();
+  });
+
+  it('drops a role change held for a fresh sign-in when the choice changes', async () => {
+    const update = vi.spyOn(server.api, 'updateUser');
+    open('/settings?section=people');
+    fireEvent.click(await screen.findByRole('button', { name: 'Jordan' }));
+    const box = await role();
+    choose(box, 'admin');
+    fireEvent.click(panel().getByRole('button', { name: 'Change role' }));
+    expect(await panel().findByLabelText('Your current password')).toBeTruthy();
+    choose(box, 'member');
+    expect(panel().queryByLabelText('Your current password')).toBeNull();
+    choose(box, 'admin');
+    expect(panel().queryByLabelText('Your current password')).toBeNull();
+    expect(update).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows a member their own role in words, with no box', async () => {
+    server.api = createFixtureApi({ signedIn: true, viewer: 'member' });
+    open('/settings?section=people');
+    expect(await screen.findByRole('heading', { name: 'Your account', level: 1 })).toBeTruthy();
+    const row = (await panel().findByText('Role', { selector: '.lbl' })).closest('.prow') as HTMLElement;
+    expect(within(row).getByText('Member.')).toBeTruthy();
+    expect(panel().queryByRole('combobox')).toBeNull();
+  });
+
+  it('has a Role box on the Add form, Member first and chosen; Administrator sends isAdmin', async () => {
+    const create = vi.spyOn(server.api, 'createInvite');
+    open('/settings?section=people');
+    fireEvent.click(await screen.findByRole('button', { name: '+ Add a user' }));
+    const box = screen.getByLabelText('Role') as HTMLSelectElement;
+    expect([...box.options].map((o) => o.textContent)).toEqual(['Member', 'Administrator']);
+    expect(box.value).toBe('member');
+    expect(screen.getByText(HINT)).toBeTruthy();
+    expect(await screen.findByRole('group', { name: 'Budgets they can use' })).toBeTruthy();
+    type(screen.getByLabelText('Their name'), 'Robin');
+    choose(box, 'admin');
+    expect(screen.getByText('Every budget, as an administrator.')).toBeTruthy();
+    expect(screen.queryByRole('group', { name: 'Budgets they can use' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Create invite link' }));
+    type(await screen.findByLabelText('Your current password'), 'right');
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(create).toHaveBeenLastCalledWith({ displayName: 'Robin', isAdmin: true, budgetIds: [], currentPassword: 'right' }));
+  });
+
+  /** A promise the test releases, for an answer held in flight. */
+  function hold() {
+    let release = () => {};
+    const gate = new Promise<void>((r) => { release = r; });
+    return { gate, release: () => release() };
+  }
+
+  it('locks the Role box and Cancel while Change role is on its way', async () => {
+    const h = hold();
+    const real = server.api.updateUser.bind(server.api);
+    vi.spyOn(server.api, 'updateUser').mockImplementationOnce(async (id, body) => { await h.gate; return real(id, body); });
+    open('/settings?section=people');
+    fireEvent.click(await screen.findByRole('button', { name: 'Jordan' }));
+    const box = await role();
+    choose(box, 'admin');
+    fireEvent.click(panel().getByRole('button', { name: 'Change role' }));
+    try {
+      await waitFor(() => expect(box.disabled).toBe(true));
+      expect((panel().getByRole('button', { name: 'Cancel' }) as HTMLButtonElement).disabled).toBe(true);
+    } finally { h.release(); }
+    expect(await panel().findByLabelText('Your current password')).toBeTruthy();
+    expect(box.disabled).toBe(false);
+  });
+
+  it('opens no proof box for a request dropped while it was on its way (Display name)', async () => {
+    const h = hold();
+    const update = vi.spyOn(server.api, 'updateMe').mockImplementationOnce(async () => {
+      await h.gate;
+      throw new ApiError(403, 'Enter your current password to make this change.', 'password');
+    });
+    open('/settings?section=people');
+    await screen.findByRole('button', { name: 'Jordan' });
+    const name = panel().getByLabelText('Display name');
+    type(name, 'Alexandra');
+    fireEvent.click(within(name.closest('form') as HTMLElement).getByRole('button', { name: 'Save' }));
+    try {
+      await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+      type(name, 'Alexis'); // drops the request on its way
+    } finally { h.release(); }
+    await waitFor(() => expect(update.mock.results[0]?.type).toBe('return'));
+    await act(async () => { await update.mock.results[0]?.value.catch(() => undefined); });
+    expect(panel().queryByLabelText('Your current password')).toBeNull();
+  });
+
+  it('a role choice drops only the role’s held request, not a password reset held in the same panel', async () => {
+    const update = vi.spyOn(server.api, 'updateUser');
+    open('/settings?section=people');
+    fireEvent.click(await screen.findByRole('button', { name: 'Jordan' }));
+    fireEvent.click(await panel().findByRole('button', { name: 'Give them a password' }));
+    type(panel().getByLabelText('New password for Jordan'), 'new-password-1');
+    fireEvent.click(panel().getByRole('button', { name: 'Set password' }));
+    expect(await panel().findByLabelText('Your current password')).toBeTruthy();
+    choose(await role(), 'admin');
+    expect(panel().getByLabelText('Your current password')).toBeTruthy();
+    type(panel().getByLabelText('Your current password'), 'right');
+    fireEvent.click(panel().getByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(update).toHaveBeenLastCalledWith('u2', { password: 'new-password-1', currentPassword: 'right' }));
+  });
+
+  it('forgets a choice once the stored role changes underneath it', async () => {
+    const qc = open('/settings?section=people');
+    fireEvent.click(await screen.findByRole('button', { name: 'Jordan' }));
+    const box = await role();
+    choose(box, 'admin');
+    expect(panel().getByRole('button', { name: 'Change role' })).toBeTruthy();
+    const flip = (isAdmin: boolean) => act(() => {
+      qc.setQueryData<{ id: string; isAdmin: boolean }[]>(['users'], (old) => old?.map((u) => (u.id === 'u2' ? { ...u, isAdmin } : u)));
+    });
+    // Each flip is drawn before the next (the cache tells its readers on a timer).
+    flip(true);
+    await panel().findByText('Every budget, as an administrator.');
+    flip(false);
+    await panel().findByRole('group', { name: 'Budgets Jordan can use' });
+    expect(box.value).toBe('member');
+    expect(panel().queryByRole('button', { name: 'Change role' })).toBeNull();
+  });
+
+  it('shows the new role as soon as the server says yes, before the list is read again', async () => {
+    open('/settings?section=people');
+    fireEvent.click(await screen.findByRole('button', { name: 'Jordan' }));
+    const box = await role();
+    vi.spyOn(server.api, 'listUsers').mockImplementation(() => new Promise(() => {})); // a refetch never lands
+    choose(box, 'admin');
+    fireEvent.click(panel().getByRole('button', { name: 'Change role' }));
+    type(await panel().findByLabelText('Your current password'), 'right');
+    fireEvent.click(panel().getByRole('button', { name: 'Confirm' }));
+    expect(await screen.findByText('Jordan is now an administrator')).toBeTruthy();
+    expect(box.value).toBe('admin');
+    expect(panel().queryByRole('button', { name: 'Change role' })).toBeNull();
+    expect(panel().getByText('Every budget, as an administrator.')).toBeTruthy();
+  });
+
+  it('the row’s Cancel drops a role change held for a fresh sign-in', async () => {
+    const update = vi.spyOn(server.api, 'updateUser');
+    open('/settings?section=people');
+    fireEvent.click(await screen.findByRole('button', { name: 'Jordan' }));
+    choose(await role(), 'admin');
+    fireEvent.click(panel().getByRole('button', { name: 'Change role' }));
+    expect(await panel().findByLabelText('Your current password')).toBeTruthy();
+    fireEvent.click(panel().getAllByRole('button', { name: 'Cancel' })[0] as HTMLElement); // the row's, not the proof box's
+    expect(panel().queryByLabelText('Your current password')).toBeNull();
+    expect(panel().queryByRole('button', { name: 'Change role' })).toBeNull();
+    expect(update).toHaveBeenCalledTimes(1);
+  });
+
+  it('stepping down yourself sends isAdmin false, and a refusal shows the server’s words on the Role row', async () => {
+    await server.api.updateUser('u2', { isAdmin: true, currentPassword: 'right' });
+    const update = vi.spyOn(server.api, 'updateUser');
+    open('/settings?section=people');
+    await screen.findByRole('button', { name: 'Jordan' });
+    const box = await role();
+    await waitFor(() => expect(box.disabled).toBe(false));
+    // Jordan stops being an administrator elsewhere, so the server now refuses Alex's step-down.
+    await server.api.updateUser('u2', { isAdmin: false });
+    choose(box, 'member');
+    fireEvent.click(panel().getByRole('button', { name: 'Change role' }));
+    const row = box.closest('.prow') as HTMLElement;
+    expect((await within(row).findByRole('alert')).textContent)
+      .toBe('There must always be at least one enabled administrator. Make someone else an administrator first.');
+    expect(update).toHaveBeenLastCalledWith('u1', { isAdmin: false });
+  });
+
+  /**
+   * Releases a held answer as a real network answer arrives: with no event under way. jsdom keeps the last click as
+   * `window.event`, which makes React commit at once; without it React commits later, as in a browser.
+   */
+  async function releaseWithNoEvent(release: () => void, until: () => unknown) {
+    vi.stubGlobal('event', undefined);
+    try {
+      release();
+      await waitFor(until);
+      await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    } finally { vi.unstubAllGlobals(); }
+  }
+
+  it('after Change role the focus ends on the Role box, once it is enabled again (first send)', async () => {
+    await server.api.updateUser('u2', { isAdmin: true, currentPassword: 'right' });
+    const h = hold();
+    const real = server.api.updateUser.bind(server.api);
+    vi.spyOn(server.api, 'updateUser').mockImplementationOnce(async (id, body) => { await h.gate; return real(id, body); });
+    open('/settings?section=people');
+    fireEvent.click(await screen.findByRole('button', { name: 'Jordan' }));
+    const box = await role();
+    choose(box, 'member');
+    const change = panel().getByRole('button', { name: 'Change role' });
+    change.focus();
+    fireEvent.click(change);
+    await waitFor(() => expect(box.disabled).toBe(true));
+    await releaseWithNoEvent(h.release, () => expect(screen.getByText('Jordan is no longer an administrator')).toBeTruthy());
+    expect(box.disabled).toBe(false);
+    expect(document.activeElement).toBe(box);
+  });
+
+  it('after Change role the focus ends on the Role box, once it is enabled again (resend after proof)', async () => {
+    const h = hold();
+    const real = server.api.updateUser.bind(server.api);
+    const update = vi.spyOn(server.api, 'updateUser').mockImplementation(async (id, body) => {
+      if (body.currentPassword) await h.gate;
+      return real(id, body);
+    });
+    open('/settings?section=people');
+    fireEvent.click(await screen.findByRole('button', { name: 'Jordan' }));
+    const box = await role();
+    choose(box, 'admin');
+    fireEvent.click(panel().getByRole('button', { name: 'Change role' }));
+    type(await panel().findByLabelText('Your current password'), 'right');
+    fireEvent.click(panel().getByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
+    await releaseWithNoEvent(h.release, () => expect(screen.getByText('Jordan is now an administrator')).toBeTruthy());
+    expect(box.disabled).toBe(false);
+    expect(document.activeElement).toBe(box);
+  });
+
+  it('typing a new password does not swallow a Turn back on that is on its way', async () => {
+    await server.api.updateUser('u2', { isDisabled: true });
+    const h = hold();
+    const real = server.api.updateUser.bind(server.api);
+    vi.spyOn(server.api, 'updateUser').mockImplementationOnce(async (id, body) => { await h.gate; return real(id, body); });
+    open('/settings?section=people');
+    fireEvent.click(await screen.findByRole('button', { name: 'Jordan' }));
+    fireEvent.click(await panel().findByRole('button', { name: 'Turn back on' }));
+    fireEvent.click(panel().getByRole('button', { name: 'Give them a password' }));
+    try {
+      type(panel().getByLabelText('New password for Jordan'), 'new-password-1');
+    } finally { h.release(); }
+    type(await panel().findByLabelText('Your current password'), 'right');
+    fireEvent.click(panel().getByRole('button', { name: 'Confirm' }));
+    expect(await screen.findByText('Jordan turned back on')).toBeTruthy();
+    expect((panel().getByLabelText('New password for Jordan') as HTMLInputElement).value).toBe('new-password-1');
+  });
+
+  it('drops a role change held for proof once the stored role changes, so Confirm cannot send it', async () => {
+    const update = vi.spyOn(server.api, 'updateUser');
+    const qc = open('/settings?section=people');
+    fireEvent.click(await screen.findByRole('button', { name: 'Jordan' }));
+    choose(await role(), 'admin');
+    fireEvent.click(panel().getByRole('button', { name: 'Change role' }));
+    expect(await panel().findByLabelText('Your current password')).toBeTruthy();
+    act(() => {
+      qc.setQueryData<{ id: string; isAdmin: boolean }[]>(['users'], (old) => old?.map((u) => (u.id === 'u2' ? { ...u, isAdmin: true } : u)));
+    });
+    await panel().findByText('Every budget, as an administrator.');
+    expect(panel().queryByLabelText('Your current password')).toBeNull();
+    expect(panel().queryByRole('button', { name: 'Confirm' })).toBeNull();
+    expect(update).toHaveBeenCalledTimes(1);
   });
 });
