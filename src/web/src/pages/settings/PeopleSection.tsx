@@ -6,6 +6,7 @@ import { now } from '../../clock';
 import { keys, useAuthConfig } from '../../queries';
 import { inviteStatusText, lastSignedInText, lastUsedText } from '../../settings/logic';
 import { AddPanel, InvitePanel, OtherPanel, SelfPanel } from './PersonPanels';
+import { useFocusTarget } from '../../ui/useFocusTarget';
 import { SectionHead, type SectionProps } from './SectionHead';
 
 const LAST_HINT = 'when they last signed in, not when they last used it; a session lasts at most 90 days';
@@ -18,15 +19,19 @@ type Sel = { kind: 'user' | 'invite'; id: string } | { kind: 'add' };
  */
 export function PeopleSection(props: SectionProps) {
   const { me, titleRef, notice, go } = props;
+  // Held here, above both views: stepping down swaps the administrator's view for the member's, and the heading of the
+  // member's own panel takes the focus once it has drawn.
+  const focusTo = useFocusTarget();
+  const steppedDown = () => focusTo(() => document.querySelector<HTMLElement>('.ppanel.solo #pp-title'));
   if (!me.isAdmin) {
     return (
       <section aria-labelledby="sec-title">
         <SectionHead title="Your account" intro="How you sign in." titleRef={titleRef} notice={notice} />
-        <div className="pane ppanel solo" id="ppanel"><SelfPanel me={me} users={undefined} go={go} /></div>
+        <div className="pane ppanel solo" id="ppanel"><SelfPanel me={me} users={undefined} go={go} onSteppedDown={steppedDown} /></div>
       </section>
     );
   }
-  return <AdminPeople {...props} />;
+  return <AdminPeople {...props} onSteppedDown={steppedDown} />;
 }
 
 function NameCell({ id, name, selected, extra, sub, onPick }: {
@@ -54,7 +59,7 @@ function NameCell({ id, name, selected, extra, sub, onPick }: {
 
 const NA = <span aria-label="Not applicable">—</span>;
 
-function AdminPeople({ me, titleRef, notice, go }: SectionProps) {
+function AdminPeople({ me, titleRef, notice, go, onSteppedDown }: SectionProps & { onSteppedDown: () => void }) {
   const qc = useQueryClient();
   const users = useQuery({ queryKey: keys.users, queryFn: () => api.listUsers() });
   const invites = useQuery({ queryKey: keys.invites, queryFn: () => api.listInvites() });
@@ -107,7 +112,7 @@ function AdminPeople({ me, titleRef, notice, go }: SectionProps) {
   } else if (selectedUser && selectedUser.id !== me.id) {
     panel = <OtherPanel key={selectedUser.id} u={selectedUser} users={userList} />;
   } else {
-    panel = <SelfPanel me={me} users={userList} go={go} />;
+    panel = <SelfPanel me={me} users={userList} go={go} onSteppedDown={onSteppedDown} />;
   }
 
   const error = users.error ?? invites.error;

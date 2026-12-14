@@ -13,10 +13,15 @@ type Send<T> = (currentPassword?: string) => Promise<T>;
 export function useGuarded() {
   const fresh = useFreshSignIn();
   const pending = useRef<{ send: Send<unknown>; done: (v: unknown) => void; refused?: (e: unknown) => void } | null>(null);
+  // Raised by `drop`: an answer to a request sent before the drop opens no proof box, since nothing is held to resend.
+  const generation = useRef(0);
 
   async function send<T>(s: Send<T>, done: (v: T) => void, withPassword: boolean, refused?: (e: unknown) => void): Promise<boolean> {
+    const sentAt = generation.current;
     const r = await fresh.run(async (pw) => ({ v: await s(pw) }), withPassword, (e) => {
-      if (!(e instanceof ApiError && e.status === 403 && e.freshSignIn)) pending.current = null;
+      const askedForProof = e instanceof ApiError && e.status === 403 && !!e.freshSignIn;
+      if (!askedForProof) pending.current = null;
+      else if (sentAt !== generation.current) fresh.reset();
       refused?.(e);
     });
     if (!r) return false;
@@ -34,7 +39,7 @@ export function useGuarded() {
     return p ? send(p.send, p.done, true, p.refused) : false;
   }
   /** Forget the held request and close the proof box. Call it as soon as the form the request came from is edited or cancelled, so Confirm only ever resends what the form shows. */
-  function drop() { pending.current = null; fresh.reset(); }
+  function drop() { generation.current += 1; pending.current = null; fresh.reset(); }
   /** Whether a request is being held for a fresh sign-in (for tests and callers that need to know). */
   const holding = () => pending.current !== null;
   return { fresh, act, retry, drop, holding };

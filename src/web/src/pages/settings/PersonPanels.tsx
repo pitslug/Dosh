@@ -133,7 +133,9 @@ export const ROLE_HINT = 'An administrator can add users and change sign-in, and
  * A person's role (SPEC 4.1b, "Users and Role"): a box with Administrator and Member. Choosing sends nothing, so moving
  * through the box with the keyboard never changes a role; Change role and Cancel appear while the choice differs from
  * the stored role, and only Change role writes (`send`, the same request the old buttons sent). A change of choice drops
- * a request held for a fresh sign-in. The last administrator's box is disabled, with the reason.
+ * the row's own request held for a fresh sign-in, so the box and Cancel are locked while it is on its way. A choice is
+ * forgotten whenever the stored role changes (a write, a refresh), so the box then shows what is stored.
+ * The last administrator's box is disabled, with the reason.
  */
 function RoleRow({ id, isAdmin, self, last, guard, send, children }: {
   id: Id; isAdmin: boolean; self: boolean; last: boolean; guard: ReturnType<typeof useGuarded>;
@@ -143,8 +145,12 @@ function RoleRow({ id, isAdmin, self, last, guard, send, children }: {
 }) {
   const stored = isAdmin ? 'admin' : 'member';
   const [chosen, setChosen] = useState<'admin' | 'member' | null>(null);
+  // Any change of the stored role (a write, a refresh) forgets the choice, even one that comes back to where it was.
+  const [seen, setSeen] = useState(stored);
+  if (seen !== stored) { setSeen(stored); setChosen(null); }
   const box = useRef<HTMLSelectElement>(null);
   const choice = chosen ?? stored;
+  const busy = guard.fresh.busy;
   const changed = choice !== stored;
   function choose(v: string) {
     guard.drop();
@@ -156,25 +162,22 @@ function RoleRow({ id, isAdmin, self, last, guard, send, children }: {
     box.current?.focus();
   }
   function save() {
-    send(choice === 'admin', () => {
-      // The stored role is the one shown now; the buttons (or the proof box) go, so the focus goes back to the box.
-      setChosen(null);
-      box.current?.focus();
-    });
+    // Once the server takes it the stored role is the choice, so the buttons (or the proof box) go: the focus goes to the box.
+    send(choice === 'admin', () => box.current?.focus());
   }
   const whyId = `la-${id}`;
   return (
     <Row label="Role">
       <div className="inline" style={{ maxWidth: 420 }}>
-        <select id={`role-${id}`} ref={box} aria-label="Role" value={choice} disabled={last} aria-describedby={last ? whyId : undefined}
+        <select id={`role-${id}`} ref={box} aria-label="Role" value={choice} disabled={last || busy} aria-describedby={last ? whyId : undefined}
           onChange={(e) => choose(e.target.value)}>
           <option value="admin">Administrator</option>
           <option value="member">Member</option>
         </select>
         {changed && (
           <>
-            <button type="button" className="btn blue sm" disabled={guard.fresh.busy} onClick={save}>Change role</button>
-            <button type="button" className="btn ghost sm" onClick={cancel}>Cancel</button>
+            <button type="button" className="btn blue sm" disabled={busy} onClick={save}>Change role</button>
+            <button type="button" className="btn ghost sm" disabled={busy} onClick={cancel}>Cancel</button>
           </>
         )}
       </div>
@@ -207,7 +210,11 @@ function useAfterOwnPassword() {
  * Your own account: your name and password (PATCH /auth/me), connecting or disconnecting single sign-on, and, for an
  * administrator, stepping down. `users` is the people list when an administrator is looking, for the last-administrator rule.
  */
-export function SelfPanel({ me, users, go }: { me: Me; users: UserSummary[] | undefined; go: (s: SettingsSection) => void }) {
+export function SelfPanel({ me, users, go, onSteppedDown }: {
+  me: Me; users: UserSummary[] | undefined; go: (s: SettingsSection) => void;
+  /** After you stop being an administrator: the section draws your member view, which takes the focus. */
+  onSteppedDown?: () => void;
+}) {
   const ways = useWays();
   const loaded = useWaysLoaded();
   const qc = useQueryClient();
@@ -290,6 +297,7 @@ export function SelfPanel({ me, users, go }: { me: Me; users: UserSummary[] | un
       void qc.invalidateQueries({ queryKey: keys.me });
       // A member sees only the budgets given to them: drop what was read as an administrator.
       void ownBudgetsChanged();
+      onSteppedDown?.();
     });
   }
 
@@ -419,13 +427,14 @@ export function OtherPanel({ u, users }: { u: UserSummary; users: UserSummary[] 
   const qc = useQueryClient();
   const toast = useToast();
   const g = useGuarded();
+  const roleG = useGuarded(); // the role row's own: a role choice drops only a held role change
   const [resetting, setResetting] = useState(false);
   const [password, setPassword] = useState('');
   const last = isLastAdmin(u, users);
   const label = ways.oidcLabel;
 
-  function update(body: UpdateUserRequest, done: string, after?: (saved: UserSummary) => void) {
-    return g.act((proof) => api.updateUser(u.id, proof ? { ...body, currentPassword: proof } : body), (saved) => {
+  function update(body: UpdateUserRequest, done: string, after?: (saved: UserSummary) => void, guard = g) {
+    return guard.act((proof) => api.updateUser(u.id, proof ? { ...body, currentPassword: proof } : body), (saved) => {
       after?.(saved);
       void qc.invalidateQueries({ queryKey: keys.users });
       void qc.invalidateQueries({ queryKey: keys.invites });
@@ -452,13 +461,15 @@ export function OtherPanel({ u, users }: { u: UserSummary; users: UserSummary[] 
           ? <p><span className="ok">Has connected {label}.</span></p>
           : <p>Has not connected {label}. Only they can, from Settings.</p>)}
       </Row>
-      <RoleRow id={u.id} isAdmin={u.isAdmin} self={false} last={last} guard={g}
+      <RoleRow id={u.id} isAdmin={u.isAdmin} self={false} last={last} guard={roleG}
         send={(isAdmin, done) => void update({ isAdmin }, isAdmin ? `${u.displayName} is now an administrator` : `${u.displayName} is no longer an administrator`,
           (saved) => {
             // The stored role on screen at once, so the box shows what the server now holds.
             qc.setQueryData<UserSummary[]>(keys.users, (old) => old?.map((x) => (x.id === saved.id ? saved : x)));
             done();
-          })} />
+          }, roleG)}>
+        <FreshProof fresh={roleG.fresh} idPrefix={`role-${u.id}`} section="people" onRetry={() => void roleG.retry()} onCancel={roleG.drop} />
+      </RoleRow>
       <BudgetsRow key={u.budgetIds.join() + String(u.isAdmin)} u={u} />
       <Row label="Access">
         {u.isDisabled ? (
