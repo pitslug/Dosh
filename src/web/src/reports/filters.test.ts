@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { filtersOf, forTab, searchOf, withAccounts, withBy, withDate, withFocus, withRange } from './filters';
+import { filtersOf, forTab, searchOf, withAccounts, withBy, withDate, withFocus, withMonth, withRange } from './filters';
 
 describe('report filters in the address', () => {
   it('reads the API’s own names, keeping an empty accounts apart from one left out', () => {
@@ -49,5 +49,34 @@ describe('report filters in the address', () => {
     expect(withFocus({ range: 'all' }, 'k')).toEqual({ range: 'all', focus: 'k' });
     expect(withFocus({ focus: 'k' }, 'k')).toEqual({});
     expect(withFocus({ focus: 'k' }, null)).toEqual({});
+  });
+
+  it('reads and writes month on Spending only, and only beside focus', () => {
+    expect(filtersOf('spending', '?focus=k&month=2026-06')).toEqual({ focus: 'k', month: '2026-06' });
+    expect(filtersOf('spending', '?month=2026-06')).toEqual({});
+    expect(filtersOf('net-worth', '?focus=k&month=2026-06')).toEqual({});
+    expect(searchOf({ month: '2026-06', focus: 'k', by: 'payee' })).toBe('?by=payee&focus=k&month=2026-06');
+    expect(searchOf({ month: '2026-06' })).toBe('');
+    expect(filtersOf('spending', '?focus=k&month=a&month=b')).toEqual({ focus: 'k', month: ['a', 'b'] });
+  });
+
+  it('sets the month, and takes it out for the same month again or Every month', () => {
+    expect(withMonth({ focus: 'k' }, '2026-06')).toEqual({ focus: 'k', month: '2026-06' });
+    expect(withMonth({ focus: 'k', month: '2026-06' }, '2026-05')).toEqual({ focus: 'k', month: '2026-05' });
+    expect(withMonth({ focus: 'k', month: '2026-06' }, '2026-06')).toEqual({ focus: 'k' });
+    expect(withMonth({ focus: 'k', month: '2026-06' }, null)).toEqual({ focus: 'k' });
+  });
+
+  it('drops the month whenever the focus changes or goes, and with every filter change that drops the focus', () => {
+    const f = { range: 'all', focus: 'k', month: '2026-06' };
+    expect(withFocus(f, 'j')).toEqual({ range: 'all', focus: 'j' });
+    expect(withFocus(f, 'k')).toEqual({ range: 'all' });
+    expect(withFocus(f, null)).toEqual({ range: 'all' });
+    expect(withRange(f, 'last-month', null)).toEqual({ range: 'last-month' });
+    expect(withDate({ ...f, range: 'custom', from: '2026-01-01', to: '2026-06-30' }, 'to', '2026-05-31')).toEqual({ range: 'custom', from: '2026-01-01', to: '2026-05-31' });
+    expect(withAccounts(f, ['a'])).toEqual({ range: 'all', accounts: 'a' });
+    expect(withBy(f, 'payee')).toEqual({ range: 'all', by: 'payee' });
+    expect(forTab(f, 'net-worth')).toEqual({ range: 'all' });
+    expect(forTab(f, 'spending')).toEqual(f);
   });
 });

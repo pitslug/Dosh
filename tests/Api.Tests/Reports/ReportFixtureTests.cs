@@ -29,6 +29,7 @@ public class ReportFixtureTests
         { "/api/reports/spending", "reports.spending.json" },
         { "/api/reports/spending?by=payee", "reports.spendingByPayee.json" },
         { "/api/reports/spending?focus=groceries", "reports.spendingFocus.json" },
+        { "/api/reports/spending?focus=groceries&month=2026-06", "reports.spendingFocusMonth.json" },
         { "/api/reports/balances", "reports.balances.json" },
     };
 
@@ -227,6 +228,11 @@ public class ReportFixtureTests
             var old = await db.Set<Account>().SingleAsync(a => a.Id == oldsave);
             old.IsClosed = true;
             await db.SaveChangesAsync();
+            // Transactions are named in the order they were stored (each stored row is a minute later than the one before), so
+            // a focus's rows name the same ids on every run.
+            var stored = await db.Set<Budgeting.Api.Transactions.Transaction>().Select(t => new { t.Id, t.CreatedAt }).ToListAsync();
+            var n = 0;
+            foreach (var t in stored.OrderBy(t => t.CreatedAt).ThenBy(t => t.Id)) ids[t.Id] = $"txn-{++n}";
         });
         return ids;
     }

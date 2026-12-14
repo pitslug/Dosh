@@ -59,7 +59,20 @@ public sealed record SpendingItem(string Key, string Name, long TotalCents, long
 
 public sealed record FocusMonth(string Month, bool Whole, long Cents);
 
-public sealed record SpendingFocus(string Key, string Name, IReadOnlyList<FocusMonth> Months, long? AverageCents);
+/// <summary>
+/// One spending line of the chosen item: a split line is its own row under its parent's <c>TransactionId</c> (the row a register
+/// shows) with its own memo. <c>Cents</c> is spending, positive for money out, so a refund is below zero.
+/// </summary>
+public sealed record SpendingTransaction(
+    Guid TransactionId, Guid AccountId, string AccountName, DateOnly Date, string PayeeName, string CategoryName, string Memo, long Cents);
+
+/// <summary>
+/// The chosen item's spending lines: within the column whose month is <c>Month</c>, or every line of the range when it is null.
+/// <c>Count</c> and <c>TotalCents</c> cover every line chosen; <c>Rows</c> lists the newest <see cref="ReportService.TransactionsCap"/>.
+/// </summary>
+public sealed record SpendingTransactions(string? Month, int Count, long TotalCents, IReadOnlyList<SpendingTransaction> Rows);
+
+public sealed record SpendingFocus(string Key, string Name, IReadOnlyList<FocusMonth> Months, long? AverageCents, SpendingTransactions Transactions);
 
 /// <summary>
 /// <c>GET /reports/spending</c>: items above zero by total (descending), then the rest; <c>RestCents</c> and <c>RestCount</c> are
