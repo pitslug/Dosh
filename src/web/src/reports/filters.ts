@@ -59,6 +59,10 @@ export const withBy = (f: ReportFilters, by: 'category' | 'payee'): ReportFilter
 export const withFocus = (f: ReportFilters, key: string | null): ReportFilters =>
   key === null || f.focus === key ? without(f, 'focus', 'month') : { ...without(f, 'month'), focus: key };
 
-/** Chooses the month of the focus's transactions; the same month again, or none (Every month), takes it out. */
+/** A repeat click on the month chart's column: chooses the month, and the same month again takes it out. */
 export const withMonth = (f: ReportFilters, month: string | null): ReportFilters =>
   month === null || f.month === month ? without(f, 'month') : { ...f, month };
+
+/** The Month box: sets the month it names, or takes it out for Every month (null); it never toggles. */
+export const atMonth = (f: ReportFilters, month: string | null): ReportFilters =>
+  month === null ? without(f, 'month') : { ...f, month };

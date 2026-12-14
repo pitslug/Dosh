@@ -4,6 +4,7 @@ import { accountPath } from '../budgets/paths';
 import { useBudgetId } from '../budgets/scope';
 import { longDate } from '../dates';
 import { InfoTip } from '../ui/InfoTip';
+import { useFocusTarget } from '../ui/useFocusTarget';
 import { C } from './chartData';
 import { BarList, ColumnChart, type Bar } from './charts';
 import { Fig, Legend, Nothing } from './parts';
@@ -11,17 +12,33 @@ import { columnLabel, columnTitle, exact, monthWords, REPORT_TEXT, shareText, wh
 
 /** How many items the chart draws before "Everything else" (the server's restCents and restCount are the rest). */
 const TOP = 15;
+/** The chosen item's heading, where the focus goes when the table it was chosen from goes. */
+const FOCUS_HEADING = 'focus-head';
 
 /**
  * Spending (docs/SPEC.md 4.28): bars for the 15 largest items above zero and one for everything else, the table of every item,
  * and the item chosen (its key is `focus` in the address) month by month with its average and its transactions, in place of the
  * table. A month (`month` in the address) is chosen from the Month box or a column of the month chart.
  */
-export function Spending({ r, byPayee, onFocus, onMonth }: {
-  r: SpendingReport; byPayee: boolean; onFocus: (key: string | null) => void; onMonth: (month: string | null) => void;
+export function Spending({ r, byPayee, onFocus, onMonth, onSetMonth }: {
+  r: SpendingReport; byPayee: boolean; onFocus: (key: string | null) => void;
+  /** A column of the month chart: the same month again takes it out. */
+  onMonth: (month: string | null) => void;
+  /** The Month box: sets the month it names, or takes it out for Every month. */
+  onSetMonth: (month: string | null) => void;
 }) {
+  const focusTo = useFocusTarget();
   if (!r.items.length) return <Nothing>{REPORT_TEXT.nothing}</Nothing>;
   const f = r.focus;
+  // Choosing an item hides the table it may have been chosen from, so the focus goes to the item's heading; Close, or the
+  // same item again, puts the table back with the focus on that item's row. Held until the element is drawn by the next read.
+  const choose = (key: string | null) => {
+    const back = key === null || key === f?.key ? (key ?? f?.key) : null;
+    focusTo(back != null
+      ? () => Array.from(document.querySelectorAll<HTMLButtonElement>('button.rowpick')).find((b) => b.dataset.key === back) ?? null
+      : FOCUS_HEADING);
+    onFocus(key);
+  };
   const above = r.items.filter((x) => x.totalCents > 0);
   const bars: Bar[] = above.slice(0, TOP).map((x) => ({
     key: x.key, name: x.name, cents: x.totalCents, on: f?.key === x.key,
@@ -29,7 +46,7 @@ export function Spending({ r, byPayee, onFocus, onMonth }: {
   }));
   if (r.restCount > 0) {
     bars.push({ key: null, name: `Everything else (${r.restCount})`, cents: r.restCents,
-      tip: [{ key: 'Total', value: exact(r.restCents) }, { key: `${r.restCount} more`, value: 'listed in the table' }] });
+      tip: [{ key: 'Total', value: exact(r.restCents) }, { key: `${r.restCount} more`, value: f ? `listed when you close ${f.name}` : 'listed in the table' }] });
   }
   const what = byPayee ? 'payee' : 'category';
   const n = f?.months.length ?? 0;
@@ -38,15 +55,15 @@ export function Spending({ r, byPayee, onFocus, onMonth }: {
     <>
       <section className="pane card">
         <div className="cardhead"><h2>Spending by {what}</h2><small>Total {wholeMoney(r.totalCents)}. {f ? 'Choose another, or the same one again to see the list.' : 'Choose one for its months and transactions.'}</small></div>
-        <BarList items={bars} onPick={onFocus}
-          label={`Spending by ${what}, the ${Math.min(TOP, above.length)} largest${r.restCount > 0 ? ' and everything else' : ''}. The table below lists every one.`} />
+        <BarList items={bars} onPick={choose}
+          label={`Spending by ${what}, the ${Math.min(TOP, above.length)} largest${r.restCount > 0 ? ' and everything else' : ''}. ${f ? `Close ${f.name} to list every one.` : 'The table below lists every one.'}`} />
       </section>
       {f && (
         <section className="pane card" id="focuscard">
-          <div className="cardhead"><h2>{f.name}, month by month</h2>
+          <div className="cardhead"><h2 id={FOCUS_HEADING} tabIndex={-1}>{f.name}, month by month</h2>
             <div className="acts">
               <span className="focusavg">{f.averageCents === null ? REPORT_TEXT.noWholeMonths : <>Average <b title={exact(f.averageCents)}>{wholeMoney(f.averageCents)}</b> a month</>}</span>
-              <button type="button" className="btn ghost sm" onClick={() => onFocus(null)}>Close</button>
+              <button type="button" className="btn ghost sm" onClick={() => choose(null)}>Close</button>
             </div>
           </div>
           <Legend items={[[C.out, 'Spent'], [C.net, 'Average (whole months)', 'dash']]} />
@@ -62,7 +79,7 @@ export function Spending({ r, byPayee, onFocus, onMonth }: {
             ]} />
         </section>
       )}
-      {f ? <Transactions r={r} f={f} byPayee={byPayee} onMonth={onMonth} /> : (
+      {f ? <Transactions r={r} f={f} byPayee={byPayee} onSetMonth={onSetMonth} /> : (
       <section className="pane card">
         <div className="rtbl">
           <table>
@@ -75,7 +92,7 @@ export function Spending({ r, byPayee, onFocus, onMonth }: {
                 // The table is drawn only while no item is chosen.
                 return (
                   <tr key={x.key} className={x.totalCents <= 0 ? 'low' : undefined}>
-                    <td><button type="button" className="rowpick" aria-pressed={false} onClick={() => onFocus(x.key)}>{x.name}</button></td>
+                    <td><button type="button" className="rowpick" data-key={x.key} aria-pressed={false} onClick={() => choose(x.key)}>{x.name}</button></td>
                     <Fig c={x.totalCents} />
                     <td>{x.totalCents > 0 ? shareText(x.shareBp) : '–'}</td>
                   </tr>
@@ -95,7 +112,7 @@ export function Spending({ r, byPayee, onFocus, onMonth }: {
  * rows are the newest the server lists, so a count above their number says the list is cut (and then there is no total row).
  * Each Payee (or Category) opens the row's account register.
  */
-function Transactions({ r, f, byPayee, onMonth }: { r: SpendingReport; f: SpendingFocus; byPayee: boolean; onMonth: (month: string | null) => void }) {
+function Transactions({ r, f, byPayee, onSetMonth }: { r: SpendingReport; f: SpendingFocus; byPayee: boolean; onSetMonth: (month: string | null) => void }) {
   const budgetId = useBudgetId();
   const t = f.transactions;
   const cut = t.count > t.rows.length;
@@ -106,7 +123,7 @@ function Transactions({ r, f, byPayee, onMonth }: { r: SpendingReport; f: Spendi
       <div className="cardhead"><h2>Transactions{where}</h2>
         <div className="acts">
           <label className="onsw" htmlFor="f-month">Month
-            <select id="f-month" value={t.month ?? ''} onChange={(e) => onMonth(e.target.value || null)}>
+            <select id="f-month" value={t.month ?? ''} onChange={(e) => onSetMonth(e.target.value || null)}>
               <option value="">Every month</option>
               {f.months.map((m, i) => <option key={m.month} value={m.month}>{columnTitle(m, i, n, r.from, r.to)}</option>)}
             </select>

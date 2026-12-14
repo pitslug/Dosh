@@ -88,4 +88,16 @@ describe('fixture reports', () => {
     expect(await refusal(b.getReport('spending', { focus: ['a', 'b'], range: 'nonsense' }))).toEqual([400, BAD_QUERY, givenOnce('focus')]);
     expect(await refusal(b.getReport('spending', { range: 'custom', from: ['2026-01-01', '2026-01-02'], to: '2026-02-01' }))).toEqual([400, BAD_QUERY, givenOnce('from')]);
   });
+
+  it('refuses a malformed month and one given twice in the server’s words, and answers a month it has not recorded with none', async () => {
+    const b = home();
+    for (const month of ['2026-6', '2026-13', '2026-06-01', 'June', '', '0000-01'])
+      expect(await refusal(b.getReport('spending', { focus: 'groceries', month }))).toEqual([400, BAD_QUERY, REPORT_WORDS.month]);
+    expect(await refusal(b.getReport('spending', { focus: 'groceries', month: ['2026-05', '2026-06'] }))).toEqual([400, BAD_QUERY, givenOnce('month')]);
+    const june = await b.getReport('spending', { focus: 'groceries', month: '2026-06' });
+    expect(june.focus?.transactions.month).toBe('2026-06');
+    const may = await b.getReport('spending', { focus: 'groceries', month: '2026-05' });
+    expect(may.focus?.transactions.month).toBeNull();
+    expect(may.focus?.transactions.count).toBeGreaterThan(june.focus?.transactions.count ?? 0);
+  });
 });

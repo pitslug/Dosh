@@ -10,7 +10,7 @@ import { ACCOUNT_GROUP_LABEL } from '../labels';
 import { keys, useAccounts } from '../queries';
 import { groupAccounts } from '../shell/accountGroups';
 import { Balances } from './Balances';
-import { filtersOf, forTab, one, searchOf, withAccounts, withBy, withDate, withFocus, withMonth, withRange } from './filters';
+import { atMonth, filtersOf, forTab, one, searchOf, withAccounts, withBy, withDate, withFocus, withMonth, withRange } from './filters';
 import { NetWorth } from './NetWorth';
 import { Nothing } from './parts';
 import { ProfitLoss } from './ProfitLoss';
@@ -98,7 +98,8 @@ function Report({ tab, answer, filters, asked, go }: {
   // By category or by payee as the figures shown were read, which a read on its way can differ from.
   if (tab === 'spending') {
     return <Spending r={answer as ReportAnswers['spending']} byPayee={one(asked.by) === 'payee'}
-      onFocus={(key) => go(withFocus(filters, key))} onMonth={(month) => go(withMonth(filters, month))} />;
+      onFocus={(key) => go(withFocus(filters, key))} onMonth={(month) => go(withMonth(filters, month))}
+      onSetMonth={(month) => go(atMonth(filters, month))} />;
   }
   return <Balances r={answer as ReportAnswers['balances']} span={spanText(answer.from, answer.to)} />;
 }

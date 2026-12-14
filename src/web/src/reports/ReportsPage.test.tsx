@@ -494,6 +494,49 @@ describe('the chosen item’s transactions (SPEC 4.28)', () => {
     await waitFor(() => expect(where()).toBe(`${PAGE}/spending?focus=groceries`));
   });
 
+  it('moves the focus to the chosen item’s heading when the table goes, and back to its row when the table returns', async () => {
+    open(`${PAGE}/spending`);
+    await screen.findByRole('columnheader', { name: 'Category' });
+    const pick = screen.getByRole('button', { name: 'Groceries' });
+    pick.focus();
+    fireEvent.click(pick);
+    const heading = await screen.findByRole('heading', { name: 'Groceries, month by month' });
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+    expect(heading.getAttribute('tabindex')).toBe('-1');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Groceries' })));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Groceries' }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Groceries, month by month' })));
+    // Choosing the same bar again brings the table back with the focus on that item.
+    const bars = screen.getByRole('img', { name: /^Spending by category/ });
+    fireEvent.click(within(bars).getByText('Groceries').closest('g') as Element);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Groceries' })));
+  });
+
+  it('sets the month the Month box names, never toggling it off: only a repeat click on a column does', async () => {
+    // The fixtures answer May with no month (only June is recorded), so the box shows Every month while the address names May.
+    open(`${PAGE}/spending?focus=groceries&month=2026-05`);
+    await screen.findByRole('heading', { name: 'Transactions' });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Month' }), { target: { value: '2026-05' } });
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Month' })).toBeTruthy());
+    expect(where()).toBe(`${PAGE}/spending?focus=groceries&month=2026-05`);
+    fireEvent.change(screen.getByRole('combobox', { name: 'Month' }), { target: { value: '2026-06' } });
+    await waitFor(() => expect(where()).toBe(`${PAGE}/spending?focus=groceries&month=2026-06`));
+  });
+
+  it('points the bars at Close while the table is hidden', async () => {
+    open(`${PAGE}/spending`);
+    expect(await screen.findByRole('img', { name: /The table below lists every one\.$/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Groceries' }));
+    await screen.findByRole('heading', { name: 'Transactions' });
+    const bars = screen.getByRole('img', { name: /^Spending by category/ });
+    expect(bars.getAttribute('aria-label')).toMatch(/\. Close Groceries to list every one\.$/);
+    fireEvent.mouseMove(within(bars).getByText(/^Everything else/).closest('g') as Element, { clientX: 10, clientY: 10 });
+    expect(await screen.findByText('listed when you close Groceries')).toBeTruthy();
+  });
+
   it('drops the month when the focus or any filter that drops it changes', async () => {
     open(`${PAGE}/spending?focus=groceries&month=2026-06`);
     await screen.findByRole('heading', { name: 'Transactions in June 2026' });

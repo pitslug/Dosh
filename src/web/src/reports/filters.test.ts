@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { filtersOf, forTab, searchOf, withAccounts, withBy, withDate, withFocus, withMonth, withRange } from './filters';
+import { atMonth, filtersOf, forTab, searchOf, withAccounts, withBy, withDate, withFocus, withMonth, withRange } from './filters';
 
 describe('report filters in the address', () => {
   it('reads the API’s own names, keeping an empty accounts apart from one left out', () => {
@@ -65,6 +65,12 @@ describe('report filters in the address', () => {
     expect(withMonth({ focus: 'k', month: '2026-06' }, '2026-05')).toEqual({ focus: 'k', month: '2026-05' });
     expect(withMonth({ focus: 'k', month: '2026-06' }, '2026-06')).toEqual({ focus: 'k' });
     expect(withMonth({ focus: 'k', month: '2026-06' }, null)).toEqual({ focus: 'k' });
+  });
+
+  it('the Month box sets the month it names, the one already set included, and Every month takes it out', () => {
+    expect(atMonth({ focus: 'k', month: '2026-06' }, '2026-06')).toEqual({ focus: 'k', month: '2026-06' });
+    expect(atMonth({ focus: 'k' }, '2026-05')).toEqual({ focus: 'k', month: '2026-05' });
+    expect(atMonth({ focus: 'k', month: '2026-06' }, null)).toEqual({ focus: 'k' });
   });
 
   it('drops the month whenever the focus changes or goes, and with every filter change that drops the focus', () => {

@@ -228,6 +228,16 @@ public class ReportFixtureTests
             var old = await db.Set<Account>().SingleAsync(a => a.Id == oldsave);
             old.IsClosed = true;
             await db.SaveChangesAsync();
+            // Rows of one date are listed in the order of their ids, which are new on every run: a recorded focus with two lines
+            // on one date would record a different order each time. The seed keeps each focus's lines on dates of their own.
+            var focused = Files.Select(row => (string)row[0]).SelectMany(url => Regex.Matches(url, "focus=([a-z-]+)").Select(m => m.Groups[1].Value))
+                .Distinct().Select(seedId => cats[seedId]).ToList();
+            foreach (var category in focused)
+            {
+                var dates = await db.Set<Budgeting.Api.Transactions.Transaction>().Where(t => t.CategoryId == category).Select(t => t.Date).ToListAsync();
+                Assert.True(dates.Count == dates.Distinct().Count(),
+                    $"Two lines of the recorded focus {ids[category]} share a date; their order would be random per run. Give each a date of its own.");
+            }
             // Transactions are named in the order they were stored (each stored row is a minute later than the one before), so
             // a focus's rows name the same ids on every run.
             var stored = await db.Set<Budgeting.Api.Transactions.Transaction>().Select(t => new { t.Id, t.CreatedAt }).ToListAsync();

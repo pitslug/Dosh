@@ -197,6 +197,54 @@ public class SpendingTransactionsTests
         Assert.Equal(93, may.Cents("count"));
     }
 
+    [Fact]
+    public async Task Two_lines_of_one_split_in_one_category_are_listed_by_their_own_ids()
+    {
+        using var app = new FixedDateApp("2026-06-17");
+        var cash = await app.Api.CreateAccount("Everyday", openingCents: 100_000, asAt: "2026-01-01");
+        var food = await app.Api.NewCategory("Groceries");
+        var lines = new List<Transaction>();
+        await app.StoreAsync(r =>
+        {
+            var split = r.Add(cash, "2026-06-04", -9_000);
+            // Same date, same register row, same category: only the lines' own ids order them.
+            for (var i = 0; i < 4; i++)
+                lines.Add(r.Add(cash, "2026-06-04", -(1_000 + i), t => { t.SplitParentId = split.Id; t.CategoryId = food; t.Memo = $"Line {i}"; }));
+            r.Add(cash, "2026-06-04", -4_994, t => { t.SplitParentId = split.Id; t.CategoryId = food; t.Memo = "Rest"; });
+        });
+        var t = (await app.Api.Get($"/api/reports/spending?{Range}&focus={food}")).GetProperty("focus").GetProperty("transactions");
+        List<Transaction> stored = [];
+        await app.WithDbAsync(db => { stored = db.Set<Transaction>().Where(x => x.CategoryId == food).ToList(); return Task.CompletedTask; });
+        Assert.Equal(5, stored.Count);
+        var expected = stored.OrderBy(x => x.Id).Select(x => x.Memo).ToArray();
+        Assert.Equal(expected, Rows(t).Select(r => r.Memo).ToArray());
+    }
+
+    [Fact]
+    public async Task A_split_that_straddles_the_cut_keeps_its_line_with_the_lower_id()
+    {
+        using var app = new FixedDateApp("2026-06-17");
+        var cash = await app.Api.CreateAccount("Everyday", openingCents: 10_000_000, asAt: "2026-01-01");
+        var food = await app.Api.NewCategory("Groceries");
+        Transaction split = null!;
+        var splitLines = new List<Transaction>();
+        await app.StoreAsync(r =>
+        {
+            for (var i = 0; i < ReportService.TransactionsCap - 1; i++)
+                r.Add(cash, new DateOnly(2026, 4, 10).AddDays(i / 3).ToString("yyyy-MM-dd"), -(100 + i), t => t.CategoryId = food);
+            // The oldest: a split of two lines, which the 200th place cuts between.
+            split = r.Add(cash, "2026-04-02", -3_000);
+            splitLines.Add(r.Add(cash, "2026-04-02", -1_000, t => { t.SplitParentId = split.Id; t.CategoryId = food; t.Memo = "A"; }));
+            splitLines.Add(r.Add(cash, "2026-04-02", -2_000, t => { t.SplitParentId = split.Id; t.CategoryId = food; t.Memo = "B"; }));
+        });
+        var t = (await app.Api.Get($"/api/reports/spending?{Range}&focus={food}")).GetProperty("focus").GetProperty("transactions");
+        Assert.Equal(ReportService.TransactionsCap + 1, t.Cents("count"));
+        var rows = Rows(t);
+        Assert.Equal(ReportService.TransactionsCap, rows.Count);
+        var kept = splitLines.OrderBy(x => x.Id).First();
+        Assert.Equal((split.Id.ToString(), kept.Memo, -kept.AmountCents), (rows[^1].TransactionId, rows[^1].Memo, rows[^1].Cents));
+    }
+
     [Theory]
     [InlineData("2026-6")]
     [InlineData("2026-13")]
