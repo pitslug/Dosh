@@ -1,0 +1,984 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Budget page cleanup (proposal)</title>
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="assets/dosh.css">
+<link rel="stylesheet" href="assets/app-rules.css">
+<style>
+/* The empty note, from src/web/src/styles/app.css, repeated so the mock-up shows it as the app does. */
+.emptynote { padding: 20px 16px; color: var(--muted); }
+.emptynote p { margin: 0; }
+.emptynote p + p { margin-top: 8px; }
+/* ---------- Proposal only: the top of the budget page, tidied (budget-cleanup.html) ----------
+   Nothing below is in dosh.css or the app yet. Built from the existing tokens; every text size goes through --type-scale. */
+
+/* Today's month control, from src/web/src/styles/app.css, repeated so "Today" shows the top of the page as the app has it. */
+.seg.monthnav { align-items: center; }
+.seg.monthnav .m { padding: 6px 10px; font-weight: 600; min-width: 9.5em; text-align: center; }
+.seg.monthnav button[aria-label] { font-size: calc(17px * var(--type-scale)); line-height: 1; padding: 5px 10px; }
+
+/* The page bar: the month is the page's heading, with the mode's sentence under it (the mode bar, without its band);
+   the view controls sit at its right. The coloured rule is the mode bar's own, so Now and Plan still cannot be confused. */
+.pagebar { display: flex; align-items: center; gap: 10px 20px; }
+.monthblock { flex: 1 1 0; min-width: 0; border-left: 5px solid var(--mode); padding: 1px 0 1px 12px; }
+.monthline { display: flex; align-items: center; gap: 10px; }
+.monthline h1 { margin: 0; font: 700 calc(24px * var(--type-scale))/1.15 var(--display); letter-spacing: -0.02em; white-space: nowrap; }
+.mstep { display: inline-flex; gap: 4px; flex: none; }
+.mstep button { width: 28px; height: 28px; padding: 0 0 2px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); color: var(--ink); font-size: calc(18px * var(--type-scale)); line-height: 1; }
+.mstep button:hover { border-color: var(--muted); }
+.monthline .linkbtn { font-size: calc(13px * var(--type-scale)); white-space: nowrap; }
+.modeline { margin: 3px 0 0; color: var(--muted); font-size: calc(13px * var(--type-scale)); }
+.modeline > b:first-child { color: var(--mode); }
+.modeline b { color: var(--ink); }
+.pagebar .controls { flex: none; flex-wrap: nowrap; gap: 8px; }
+/* Undo and Redo: the same buttons, shown by their icons; each one's title still says what it would undo. */
+.btn.ic.only { padding: 8px 9px; }
+.btn.ic.only svg { display: block; }
+/* Layout: a small menu named by the layout in use. */
+.viewmenu { position: relative; display: inline-flex; }
+.viewbtn { display: inline-flex; align-items: center; gap: 6px; background: var(--surface); padding: 8px 10px 8px 12px; font-weight: 500; }
+.viewbtn .car { color: var(--muted); font-size: calc(12px * var(--type-scale)); }
+.viewpop { position: absolute; top: calc(100% + 4px); right: 0; min-width: 150px; }
+.viewpop [role="menuitemradio"] { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 18px; height: 28px; padding: 0 12px; border: 0; border-radius: 0; background: none; font: inherit; color: var(--ink); text-align: left; }
+.viewpop [role="menuitemradio"]:hover, .viewpop [role="menuitemradio"]:focus { background: var(--mode-bg); outline: none; }
+.viewpop [aria-checked="true"] > span:first-child { font-weight: 600; }
+
+/* The headline: one row, in groups parted by a hairline. Unallocated; what still wants funding (each with its Fund);
+   how long the money lasts (Funded ahead and Days of cash, a pair); Next pay. A group wraps whole. The outer box cuts
+   off the hairline of whichever group starts a row, and its padding leaves room for a focus ring. */
+.hlwrap { overflow: hidden; padding: 6px; margin: -6px; }
+.hl { display: flex; flex-wrap: wrap; align-items: stretch; gap: 14px 0; margin-left: -23px; }
+/* The last two groups wrap together, so a narrow page gets two even rows and never one figure on its own. */
+.hlpair { display: flex; align-items: stretch; }
+.hlg { display: flex; align-items: flex-end; gap: 26px; padding: 0 22px; border-left: 1px solid color-mix(in srgb, var(--muted) 32%, transparent); }
+.hlpair > .hlg:last-child { padding-right: 0; }
+.hl .fact, .hl .unalloc { white-space: nowrap; }
+.hl .fact > a, .hl .fact .linkbtn { display: block; font-size: calc(13px * var(--type-scale)); line-height: 1.45; }
+.hl .unalloc b { font-size: calc(40px * var(--type-scale)); }
+@media (max-width: 1240px) {
+  .hl { margin-left: -15px; }
+  .hlg { gap: 18px; padding: 0 14px; }
+  .hl .unalloc b { font-size: calc(34px * var(--type-scale)); }
+  .hl .fact b { font-size: calc(18px * var(--type-scale)); }
+}
+@media (max-width: 1000px) {
+  .hl { margin-left: -11px; }
+  .hlg { gap: 14px; padding: 0 10px; }
+  .hl .unalloc b { font-size: calc(30px * var(--type-scale)); }
+}
+
+/* Mock only: the switch in the top bar. Not ported. */
+.fake.mock { display: inline-flex; align-items: center; gap: 8px; color: #c9d6d4; }
+.fake.mock button { border: 1px solid #3b5058; background: none; color: #c9d6d4; border-radius: 999px; padding: 3px 11px; font-size: calc(12.5px * var(--type-scale)); }
+.fake.mock button[aria-pressed="true"] { background: #fff; border-color: #fff; color: var(--ink); font-weight: 600; }
+.fake.mock button:focus-visible { outline-color: #fff; }
+</style>
+</head>
+<body class="app">
+<div id="app"></div>
+<script src="assets/common.js"></script>
+<script src="assets/infotip.js"></script>
+<script src="assets/windows.js"></script>
+<script>
+const DIRS = [['a', 'List'], ['b', 'Runway'], ['c', 'Board']];
+let dir = (location.hash || '#a').slice(1);
+if (!DIRS.some(d => d[0] === dir)) dir = 'a';
+const per = () => ({ week: 'week', fortnight: 'fortnight', month: 'month', year: 'year' }[state.scale]);
+/* Mock only: budget.html?empty shows a budget with no groups yet, as a new budget is; ?empty=groups one with groups
+   but no categories; ?empty=hidden one whose categories are all hidden. */
+const EMPTY = new URLSearchParams(location.search).get('empty');
+let ALL_HIDDEN = false;
+if (EMPTY === 'groups') GROUPS.forEach(g => { g.items.length = 0; });
+else if (EMPTY === 'hidden') { ALL_HIDDEN = true; GROUPS.forEach(g => { g.items.length = 0; }); }
+else if (EMPTY !== null) GROUPS.length = 0;
+/* Categories are edited in the Categories window, opened from the budget menu (and from a row's menu). With nothing to
+   show, every layout says why, decided from every group and category (hidden ones included), and opens that window. */
+function emptyNote() {
+  if (GROUPS.some(g => g.items.length)) return '';
+  const [note, link] = !GROUPS.length ? ['No categories yet.', 'Add groups and categories']
+    : ALL_HIDDEN ? ['Every category is hidden.', 'Show them in Categories']
+    : ['No categories yet.', 'Add categories'];
+  return `<div class="emptynote"><p>${note}</p><p><a href="budget.html?window=categories" data-win-open="categories">${link}</a></p></div>`;
+}
+
+/* ---------- shared parts ---------- */
+/* Underfunded: what each line still needs this month. Fund tops them up, most critical first. When Unallocated covers it
+   all it funds at once; otherwise it asks: what Unallocated holds, a category's spare money, or all of it, taking
+   Unallocated below zero. The app takes every figure from the server (fund.underfundedCents, fund.fromUnallocatedCents
+   and each category's funding.spareCents). */
+function shortfalls() { return allItems().flatMap(leaves).map(l => ({ l, short: Math.max(0, targetOf(l) - l.allocated) })).filter(x => x.short > 0); }
+const fundFigures = () => { const total = shortfalls().reduce((t, x) => t + x.short, 0); return { total, can: Math.min(total, Math.max(0, state.unallocated)) }; };
+function underfundedButton() {
+  const { total } = fundFigures();
+  if (!total) return `<div class="fact"><span>Underfunded</span><b style="color:var(--ok)">Nothing</b><span>every need is met</span></div>`;
+  return `<div class="fact"><span>Underfunded</span><b>${fmt(total)}</b>
+    <button class="linkbtn" data-act="fund" aria-haspopup="dialog" aria-expanded="${!!state.fund}" title="Tops up underfunded categories, most critical first. Asks before taking Unallocated below zero.">Fund it</button></div>`;
+}
+/* Fund until next pay (owner, 6 December 2026): from today through the day before the soonest pay strictly after today,
+   each line funded as Fund this week funds it, through that day instead. Shown beside Underfunded in this month whenever a
+   pay is set up (owner, 6 December 2026); with nothing to add it says so, as Underfunded does. The app takes every figure from the server (fund.untilPay); here, simplified: each
+   line's month target in shares per Friday of December, through the day before the pay, less what is allocated. */
+function untilPay() {
+  const pay = PAYS.filter(p => p.dates.some(d => iso(d) > TODAY)).map(p => ({ who: p.who, date: p.dates.find(d => iso(d) > TODAY) }))
+    .sort((a, b) => a.date.localeCompare(b.date) || a.who.localeCompare(b.who, 'en', { sensitivity: 'base' }))[0];
+  if (!pay) return null;
+  const through = addDays(new Date(pay.date + 'T00:00'), -1), fridays = [4, 11, 18, 25].map(d => new Date(2026, 11, d));
+  const share = fridays.filter(f => f <= through).length / fridays.length;
+  const parts = allItems().flatMap(leaves).map(l => ({ l, add: Math.max(0, Math.round(Math.max(0, targetOf(l)) * share) - l.allocated) })).filter(x => x.add > 0);
+  return { ...pay, through, parts, total: parts.reduce((t, x) => t + x.add, 0) };
+}
+function untilPayFact() {
+  const u = untilPay();
+  if (!u) return '';
+  const label = `<span>Needed before ${day(new Date(u.date + 'T00:00'))}</span>`;
+  if (!u.total) return `<div class="fact untilpay">${label}<b style="color:var(--ok)">Nothing</b><span>funded until next pay</span></div>`;
+  return `<div class="fact untilpay">${label}<b>${fmt(u.total)}</b>
+    <button class="linkbtn" data-act="fundpay" aria-haspopup="dialog" aria-expanded="${!!(state.fund && state.fund.pay)}" title="Funds every category to the day before next pay, most critical first. Asks before taking Unallocated below zero.">Fund until next pay</button></div>`;
+}
+/* The same choices as Fund it, with this period's figures. */
+function fundUntilPay(belowZero, source) {
+  const u = untilPay(); if (!u) return;
+  let left = source ? source.spare : belowZero ? Infinity : Math.max(0, state.unallocated), n = 0, moved = 0;
+  const before = snapAlloc();
+  for (const { l, add } of u.parts) { if (!left) break; if (source && l === source.l) continue; const give = Math.min(add, left); l.allocated += give; l.available += give; left -= give; moved += give; n++; }
+  if (source) { source.l.allocated -= moved; source.l.available -= moved; } else state.unallocated -= moved;
+  const from = source ? ` from ${source.l.name}` : '';
+  if (n) rememberFrom(before, `funded ${n} ${n === 1 ? 'category' : 'categories'}${from} until next pay`);
+  toast(moved ? `Allocated ${fmt(moved)} across ${n} ${n === 1 ? 'category' : 'categories'}${from}, through ${day(u.through)}` : 'Nothing to fund until the next pay');
+}
+function pressFundPay() {
+  if (state.fund) return closeFund();
+  const u = untilPay(); if (!u) return;
+  const can = Math.min(u.total, Math.max(0, state.unallocated));
+  if (can === u.total) return fundUntilPay(false);
+  state.fund = { active: can > 0 ? 0 : -1, pay: true };
+}
+/* Spare money: what a category can give without dropping below what it needs or below zero. The app takes it from the
+   server (funding.spareCents); here, simplified: Available, and with a need no more than what is allocated above its
+   target (the month's need less what was carried in beyond it, for top up). Only shown categories of the ordinary kind. */
+const targetOf = l => { const carry = Math.max(0, l.available + l.spent - l.allocated); return l.kind !== 'bill' && l.mode !== 'setAside' && carry > l.need ? l.need - carry : l.need; };
+function spares() {
+  return GROUPS.flatMap(g => g.items.flatMap(c => c.children ? c.children.map(k => ({ l: k, name: `${g.name}: ${c.name}: ${k.name}`, hidden: c.hidden || k.hidden }))
+    : [{ l: c, name: `${g.name}: ${c.name}`, hidden: c.hidden }]))
+    .filter(x => !x.hidden && x.l.kind !== 'system')
+    .map(x => ({ ...x, spare: Math.max(0, x.l.need ? Math.min(x.l.available, x.l.allocated - targetOf(x.l)) : x.l.available) }))
+    .filter(x => x.spare > 0);
+}
+/* From Unallocated, or from one category's spare money (source); belowZero takes Unallocated below zero by choice. */
+function fundUnderfunded(belowZero, source) {
+  let left = source ? source.spare : belowZero ? Infinity : Math.max(0, state.unallocated), n = 0, moved = 0;
+  const before = snapAlloc();
+  for (const { l, short } of shortfalls()) { if (!left) break; if (source && l === source.l) continue; const give = Math.min(short, left); l.allocated += give; l.available += give; left -= give; moved += give; n++; }
+  if (source) { source.l.allocated -= moved; source.l.available -= moved; } else state.unallocated -= moved;
+  const from = source ? ` from ${source.l.name}` : '';
+  /* The words use the count of categories funded, as the server gives it. */
+  if (n) rememberFrom(before, `funded ${n} ${n === 1 ? 'category' : 'categories'}${from} in ${MONTH_NAME}`);
+  toast(moved ? `Allocated ${fmt(moved)} across ${n} ${n === 1 ? 'category' : 'categories'}${from}` : !shortfalls().length ? 'Nothing was underfunded'
+    : source ? `Nothing spare in ${source.l.name} to give` : 'Nothing left in Unallocated to give');
+}
+/* The Fund button: at once when Unallocated covers it all, otherwise the box. */
+function pressFund() {
+  if (state.fund) return closeFund();
+  const { total, can } = fundFigures();
+  if (can === total) return fundUnderfunded(false);
+  /* Below zero is never the default: with nothing unallocated nothing is chosen, and Enter waits for a choice. */
+  state.fund = { active: can > 0 ? 0 : -1 };
+}
+function fundChoicesOf() {
+  const u = state.fund && state.fund.pay ? untilPay() : null;
+  const can = u ? Math.min(u.total, Math.max(0, state.unallocated)) : fundFigures().can;
+  return [...(can > 0 ? [{ key: 'unallocated', words: `From Unallocated: funds ${fmt(can)}`, belowZero: false }] : []),
+    ...spares().map(x => ({ key: 'c-' + x.l.id, words: `From ${x.name}: ${fmt(x.spare)} spare`, belowZero: false, source: x })),
+    { key: 'all', words: 'All of it: takes Unallocated below zero', belowZero: true }];
+}
+/* Named apart from the category panel's fundBox(it), which would otherwise replace it. */
+function fundUnderfundedBox() {
+  if (!state.fund) return '';
+  const u = state.fund.pay ? untilPay() : null, list = fundChoicesOf(), active = list[state.fund.active];
+  const title = u ? `Fund ${fmt(u.total)} until next pay` : `Fund ${fmt(fundFigures().total)} underfunded`;
+  return `<div class="move-box fund-box" role="dialog" aria-modal="true" aria-labelledby="fd-t" style="visibility:hidden">
+    <h2 id="fd-t">${title}</h2>
+    <ul id="fd-l" class="move-list" role="listbox" tabindex="0" aria-label="Fund from"${active ? ` aria-activedescendant="fd-${active.key}"` : ''}>${list.map((c, i) =>
+      `<li id="fd-${c.key}" role="option" data-fchoose="${i}" aria-selected="${c === active}"><span>${c.words}</span></li>`).join('')}</ul>
+    <div class="btnrow"><button class="btn" data-act="fundgo">Fund</button><button class="btn ghost" data-act="fundcancel">Cancel</button></div></div>`;
+}
+function closeFund(keepFocus) { const pay = state.fund && state.fund.pay; state.fund = null; if (!keepFocus) state.refocus = pay ? '[data-act="fundpay"]' : '[data-act="fund"]'; }
+function doFund() {
+  const pick = fundChoicesOf()[state.fund.active];
+  if (!pick) return;
+  const pay = state.fund.pay;
+  closeFund();
+  (pay ? fundUntilPay : fundUnderfunded)(pick.belowZero, pick.source);
+}
+function placeFund() {
+  const box = $('.fund-box'), btn = $(state.fund && state.fund.pay ? '[data-act="fundpay"]' : '[data-act="fund"]'); if (!box) return;
+  if (!btn) { state.fund = null; box.remove(); return; }
+  const r = btn.getBoundingClientRect(), b = box.getBoundingClientRect();
+  box.style.top = (r.bottom + 6) + 'px';
+  box.style.left = Math.max(8, Math.min(r.left, innerWidth - b.width - 8)) + 'px';
+  box.style.visibility = '';
+  if (document.activeElement !== $('#fd-l')) $('#fd-l').focus();
+}
+/* Undo and redo for allocations: the last 5 changes, each with the words for what it did. */
+const undoStack = [], redoStack = [], KEEP = 5;
+const UICON = {
+  undo: '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M5.5 3 2.5 6l3 3M2.5 6h6.5a3.5 3.5 0 0 1 0 7H6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  redo: '<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M10.5 3l3 3-3 3M13.5 6H7a3.5 3.5 0 0 0 0 7h3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+};
+const snapAlloc = () => ({ u: state.unallocated, a: allItems().flatMap(leaves).map(l => [l.id, l.allocated, l.available]) });
+const MONTH_NAME = 'December';
+function rememberFrom(st, label) { undoStack.push({ label, st }); if (undoStack.length > KEEP) undoStack.shift(); redoStack.length = 0; }
+function remember(label) { rememberFrom(snapAlloc(), label); }
+/* An allocation's words: the figure it was set to, never a difference worked out on screen. */
+const setToLabel = (it, cents) => `${it.name} set to ${fmt(cents)} in ${MONTH_NAME}`;
+function restore(from, to, word) {
+  if (!from.length || state.editing) return;
+  const step = from.pop(); to.push({ label: step.label, st: snapAlloc() });
+  state.unallocated = step.st.u; step.st.a.forEach(([id, al, av]) => { const l = find(id); if (l) { l.allocated = al; l.available = av; } });
+  toast((word === 'Undo' ? 'Undone: ' : 'Redone: ') + step.label);
+}
+const stepTitle = (word, stack, keys) => state.editing || state.move ? 'Finish the amount first' : state.hide ? 'Answer the question first' : stack.length ? `${word} ${esc(stack[stack.length - 1].label)} (${keys})` : `Nothing to ${word.toLowerCase()}`;
+function undoButtons() {
+  return `<span class="undo-pair"><button class="btn ghost ic" data-act="undo" ${undoStack.length && !state.editing ? '' : 'disabled'} title="${stepTitle('Undo', undoStack, 'Ctrl+Z')}">${UICON.undo}Undo</button>
+      <button class="btn ghost ic" data-act="redo" ${redoStack.length && !state.editing ? '' : 'disabled'} title="${stepTitle('Redo', redoStack, 'Ctrl+Y')}">${UICON.redo}Redo</button></span>`;
+}
+/* ---------- The proposal: the top of the page, tidied ----------
+   Mock only: the switch in the top bar shows the top of the page as the app has it today, or as proposed
+   (?view=today opens on today's); Uncategorised adds the figure the app shows only while something has no category
+   (?uncat), to judge the row at its fullest. The month arrows change the month's name only: every figure stays December's. */
+const Q0 = new URLSearchParams(location.search);
+let proposal = Q0.get('view') !== 'today', showUncat = Q0.has('uncat'), monthOff = 0, viewMenu = false;
+const monthDate = () => addMonths(new Date(2026, 11, 1), monthOff);
+const monthTitle = () => monthDate().toLocaleDateString('en-AU', { month: 'long', year: 'numeric' });
+const monthWord = () => monthDate().toLocaleDateString('en-AU', { month: 'long' });
+/* Days of cash (TODO.md, after 1.0.0): cash held divided by average daily spending over the last 90 days, in whole days.
+   The app will take the figure from the server; here the average is invented. */
+const DAILY_SPEND = 20600;
+const cashHeld = () => ACCOUNTS.filter(a => a.group === 'cash').reduce((t, a) => t + a.balance, 0);
+const daysOfCash = () => Math.floor(cashHeld() / DAILY_SPEND);
+function uncatFact() {
+  return showUncat ? `<div class="fact"><span>Uncategorised</span><b class="neg">${fmt(8420)}</b><a href="all-accounts.html">Spent. Choose categories</a></div>` : '';
+}
+function fundedAheadFact() { return `<div class="fact"><span>Funded ahead</span><b>${FUNDED_WEEKS} weeks</b><span>to ${day(fundedUntil())}</span></div>`; }
+function nextPayFact(cls) {
+  const next = PAYS.slice().sort((a, b) => a.next.localeCompare(b.next))[0];
+  return next ? `<div class="fact${cls}"><span>Next pay</span><b>${fmt(next.amount, true)}</b><span>${esc(next.who)}, ${day(iso(next.next))}</span></div>`
+    : `<div class="fact"><span>Next pay</span><b>None set</b><a href="budget.html?window=income" data-win-open="income">Set up pay</a></div>`;
+}
+/* Today's month control, as the app draws it: This month before the arrows. */
+function monthNavToday() {
+  return `<div class="seg monthnav" role="group" aria-label="Month">${monthOff ? '<button data-act="thismonth">This month</button>' : ''}
+    <button data-act="prevmonth" aria-label="Previous month">‹</button><span class="m" aria-live="polite">${monthTitle()}</span><button data-act="nextmonth" aria-label="Next month">›</button></div>`;
+}
+/* The arrows come first, so they never move whatever the month's name; This month follows the name. */
+function pagebar() {
+  const cur = DIRS.find(d => d[0] === dir)[1];
+  const step = (word, stack, keys, icon, act) => `<button class="btn ghost ic only" data-act="${act}" ${stack.length && !state.editing ? '' : 'disabled'} aria-label="${word}" title="${stepTitle(word, stack, keys)}">${icon}</button>`;
+  return `<section class="pagebar" aria-label="Month and view">
+    <div class="monthblock">
+      <div class="monthline">
+        <span class="mstep" role="group" aria-label="Month"><button data-act="prevmonth" aria-label="Previous month" title="Previous month">‹</button><button data-act="nextmonth" aria-label="Next month" title="Next month">›</button></span>
+        <h1 aria-live="polite">${monthTitle()}</h1>
+        ${monthOff ? '<button class="linkbtn" data-act="thismonth">This month</button>' : ''}
+      </div>
+      <p class="modeline">${modeWords()}</p>
+    </div>
+    <div class="controls">
+      <span class="undo-pair">${step('Undo', undoStack, 'Ctrl+Z', UICON.undo, 'undo')}${step('Redo', redoStack, 'Ctrl+Y', UICON.redo, 'redo')}</span>
+      <span class="viewmenu"><button class="btn ghost viewbtn" data-act="viewmenu" aria-haspopup="menu" aria-expanded="${viewMenu}" aria-label="Layout: ${cur}" title="Layout">${cur}<span class="car" aria-hidden="true">▾</span></button>${viewMenu
+        ? `<div class="ctx viewpop" role="menu" aria-label="Layout">${DIRS.map(([v, t]) => `<button type="button" role="menuitemradio" aria-checked="${v === dir}" data-dir="${v}" tabindex="-1"><span>${t}</span><span class="ctxkey" aria-hidden="true">${v === dir ? '✓' : ''}</span></button>`).join('')}</div>` : ''}</span>
+      <span class="seg mode" role="group" aria-label="mode">
+        <button data-mode="now" aria-pressed="${state.mode === 'now'}">Now</button>
+        <button data-mode="plan" aria-pressed="${state.mode === 'plan'}">Plan</button></span>
+    </div></section>`;
+}
+function headlineNew() {
+  const u = state.unallocated, cls = u === 0 ? 'zero' : u < 0 ? 'negv' : 'pos';
+  const toFund = underfundedButton() + (monthOff ? '' : untilPayFact()) + uncatFact();
+  return `<div class="hlwrap"><section class="hl" aria-label="Headline figures">
+    <div class="hlg"><div class="unalloc ${cls}"><span>${LABELS.unallocated}</span><b>${fmt(u)}</b></div></div>
+    <div class="hlg">${toFund}</div>
+    <div class="hlpair"><div class="hlg">${fundedAheadFact()}
+      <div class="fact"><span>Days of cash${infoTip('cashdays', 'About days of cash', ['Cash held, divided by what you spent a day on average over the last 90 days.'])}</span><b>${daysOfCash()} days</b><span>at ${fmt(DAILY_SPEND, true)} a day</span></div></div>
+    <div class="hlg">${nextPayFact('')}</div></div>
+  </section></div>`;
+}
+function viewKey(e) {
+  const items = [...document.querySelectorAll('.viewpop [role=menuitemradio]')], at = items.indexOf(document.activeElement), n = items.length;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') items[at < 0 ? 0 : (at + (e.key === 'ArrowDown' ? 1 : n - 1)) % n].focus();
+  else if (e.key === 'Home' || e.key === 'End') items[e.key === 'Home' ? 0 : n - 1].focus();
+  else if (e.key === 'Escape' || e.key === 'Tab') { viewMenu = false; state.refocus = '[data-act="viewmenu"]'; render(); }
+  else return;   /* Enter and Space press the choice, as a button's own keys do */
+  e.preventDefault();
+}
+function mockSwitch() {
+  return `<span class="fake mock">Mock only:<button data-act="mockview" data-v="today" aria-pressed="${!proposal}">Today</button><button data-act="mockview" data-v="proposal" aria-pressed="${proposal}">Proposal</button><button data-act="mockuncat" aria-pressed="${showUncat}" title="The figure the app shows only while something has no category">Uncategorised</button></span>`;
+}
+function mockAddress() {
+  const q = new URLSearchParams(location.search);
+  if (proposal) q.delete('view'); else q.set('view', 'today');
+  if (showUncat) q.set('uncat', ''); else q.delete('uncat');
+  const s = q.toString().replace(/=(?=&|$)/g, '');
+  history.replaceState(null, '', location.pathname + (s ? '?' + s : '') + '#' + dir);
+}
+
+function headline() {
+  const u = state.unallocated, cls = u === 0 ? 'zero' : u < 0 ? 'negv' : 'pos';
+  const next = PAYS.slice().sort((a, b) => a.next.localeCompare(b.next))[0];
+  return `<section class="headline">
+    <div class="unalloc ${cls}"><span>${LABELS.unallocated}</span><b>${fmt(u)}</b></div>
+    ${underfundedButton()}
+    ${monthOff ? '' : untilPayFact()}
+    ${uncatFact()}
+    <div class="fact"><span>Funded ahead</span><b>${FUNDED_WEEKS} weeks</b><span>to ${day(fundedUntil())}</span></div>
+    ${next ? `<div class="fact hide-s"><span>Next pay</span><b>${fmt(next.amount, true)}</b><span>${esc(next.who)}, ${day(iso(next.next))}</span></div>`
+      : `<div class="fact"><span>Next pay</span><b>None set</b><a href="budget.html?window=income" data-win-open="income">Set up pay</a></div>`}
+    <div class="controls">
+      ${monthNavToday()}
+      ${undoButtons()}
+      ${segHtml('dir', DIRS, dir)}
+      <span class="seg mode" role="group" aria-label="mode">
+        <button data-mode="now" aria-pressed="${state.mode === 'now'}">Now</button>
+        <button data-mode="plan" aria-pressed="${state.mode === 'plan'}">Plan</button></span>
+    </div></section>`;
+}
+function modeWords() {
+  if (state.mode === 'now') {
+    return `<b>Now: actual figures.</b> ${WEEKS_IN_MONTH} Fridays in ${monthWord()}.${infoTip('weeks', 'About weeks counted',
+      [`Weekly and fortnightly needs count one week of money for each Friday: ${WEEKS_IN_MONTH} weeks in ${monthWord()}.`])}${monthOff ? '' : ` ${WEEKS_TO_PAY} weeks until Alex is paid.`}`;
+  }
+  const inc = planIncome(state.scale), cost = planCosts(state.scale);
+  return `<b>Plan: averaged figures.</b>${infoTip('plan', 'About Plan', [`A year of pay and costs, averaged to a ${per()}.`])}
+    Pay ${fmt(inc, true)}, costs ${fmt(cost, true)}, left over <b>${fmt(inc - cost, true)}</b> a ${per()}.`;
+}
+function modebar() { return `<p class="modebar">${modeWords()}</p>`; }
+function why(it) {
+  if (it.children) return 'Total of its line items. Allocate to them, not here.';
+  if (it.note) return it.note;
+  if (it.kind === 'weekly') return `${fmt(it.perWeek, true)} a week × ${WEEKS_IN_MONTH} Fridays = ${fmt(it.perWeek * WEEKS_IN_MONTH, true)}.`;
+  if (it.kind === 'fortnightly') return `Half of ${fmt(it.perFortnight, true)} a fortnight × ${WEEKS_IN_MONTH} Fridays = ${fmt(Math.ceil(it.perFortnight * WEEKS_IN_MONTH / 2), true)}.`;
+  /* A need by a date: what has been assigned towards it this cycle, never what is left after spending. The figures come from the server. */
+  if (it.kind === 'bill') return `${fmt(it.assigned)} of ${fmt(it.amount)} assigned towards ${day(iso(it.due), { day: 'numeric', month: 'long' })}; ${it.monthsLeft === 1 ? '1 month' : it.monthsLeft + ' months'} left, this one included.`;
+  return `A flat ${fmt(it.perMonth, true)} every month.`;
+}
+const canAlloc = it => !it.children && !(it.kind === 'system' && !it.perMonth);
+function allocCell(it, where) {
+  const key = where + ':' + it.id;
+  if (!canAlloc(it)) return fmt(it.children ? figures(it).monthAllocated : it.allocated);
+  if (state.editing === key) return `<span class="edit alloc-box"><span class="alloc-fig" aria-hidden="true">${fmt(it.allocated)}</span><input class="alloc" data-commit="${it.id}" value="${(it.allocated / 100).toFixed(2)}" inputmode="decimal" aria-label="${LABELS.allocated} for ${esc(it.name)}. Type +23.15 to add to it."></span>`;
+  return `<button class="edit" data-edit="${key}" title="Click, then type +23.15 to add to it">${fmt(it.allocated)}</button>`;
+}
+function commit(input) {
+  const it = find(input.dataset.commit), v = applyEntry(input.value, it.allocated);
+  state.editing = null;
+  if (v === null) return toast('Could not read that amount');
+  const delta = v - it.allocated; if (!delta) return;
+  remember(setToLabel(it, v));
+  it.allocated = v; it.available += delta; state.unallocated -= delta;
+  toast(`${it.name}: ${delta > 0 ? 'added ' + fmt(delta) : 'took back ' + fmt(-delta)}, now ${fmt(v)}`);
+}
+/* Quick funding: fund to Needed in view, the rest collapsed. Earlier-month figures are invented from the need. */
+function fundChoices(it) {
+  const short = Math.max(0, it.need - it.allocated), over = it.need > 0 ? Math.max(0, it.allocated - it.need) : 0, left = Math.max(0, it.available);
+  const last = it.need || it.spent || 0, spent = Math.round((it.spent || last) * 1.04);
+  /* Fund shortfall (owner, 2 December 2026): adds the larger of what the need still asks and the overspend, so the need
+     is met and Available is not below zero. The server gives the figure; shown only when it adds something. */
+  const shortfall = Math.max(short, Math.max(0, -it.available));
+  return { short, shortfall,
+    earlier: [['Allocated last month', last, last], ['Spent last month', spent, spent], ['Average allocated', Math.round(last * 0.97), Math.round(last * 0.97)], ['Average spent', Math.round(spent * 0.96), Math.round(spent * 0.96)]],
+    back: [['Trim to Needed', over, it.allocated - over], ['Take back what is left', left, it.allocated - left], ['Clear allocation', it.allocated, 0]] };
+}
+function fundBox(it) {
+  if (!canAlloc(it)) return '';
+  const c = fundChoices(it), row = ([label, show, to]) =>
+    `<li><button data-fundset="${it.id}:${to}" ${to === it.allocated ? 'disabled' : ''}><span>${label}</span><span>${fmt(show)}</span></button></li>`;
+  return `<div class="fund">
+    <button class="btn blue" data-fundset="${it.id}:${it.allocated + c.short}" ${c.short ? '' : 'disabled'}>${c.short ? 'Fund to ' + LABELS.needed + ': ' + fmt(c.short) : 'Funded to ' + LABELS.needed}</button>
+    ${c.shortfall ? `<button class="btn blue" data-fundset="${it.id}:${it.allocated + c.shortfall}" title="Meets this month's need and brings Available up to zero">Fund shortfall: ${fmt(c.shortfall)}</button>` : ''}
+    <details class="fundmore" ${state.fundOpen ? 'open' : ''}><summary>More options</summary>
+      <ul aria-label="Set this month's allocation from earlier months">${c.earlier.map(row).join('')}</ul>
+      <small class="hint">Averages: the 3 months before.</small>
+      <ul aria-label="Take money back">${c.back.map(row).join('')}</ul></details></div>`;
+}
+function fundSet(id, to) {
+  const it = find(id), delta = to - it.allocated; if (!delta) return;
+  remember(setToLabel(it, to));
+  it.allocated = to; it.available += delta; state.unallocated -= delta;
+  toast(`${it.name}: ${delta > 0 ? 'added ' + fmt(delta) : 'took back ' + fmt(-delta)}, now ${fmt(to)}`);
+}
+/* Move money (owner, 2 December 2026): click a category's Available figure. Positive or zero: Move, the whole Available,
+   To. Overspent: Cover, the overspend, From. Unallocated first, then categories under their groups, line items indented;
+   the category itself and categories holding line items are not offered. One step to undo. */
+const canMove = it => !it.children;
+const moveName = it => { const a = figures(it).available; return a < 0 ? `Cover ${it.name}, overspent by ${fmt(-a)}` : `Move money out of ${it.name}, ${fmt(a)} available`; };
+function moveFig(it, cls, where) {
+  const a = figures(it).available;
+  if (!canMove(it)) return `<span class="${cls}">${fmt(a)}</span>`;
+  return `<button class="${cls}" data-move="${it.id}" data-where="${where}" aria-haspopup="dialog" aria-label="${esc(moveName(it))}">${fmt(a)}</button>`;
+}
+function moveChoices(selfId, sources) {
+  const out = [{ head: false, id: null, name: LABELS.unallocated, available: state.unallocated }];
+  for (const g of GROUPS) {
+    out.push({ head: 'group', name: g.name });
+    /* A hidden category has no row on the page and is never offered, either way: show it first (Hidden, hidden.html). */
+    const items = shownOf(g.items);
+    for (const it of items) {
+      const kids = it.children && shownOf(it.children);
+      if (it.children) { out.push({ head: 'parent', name: it.name }); kids.forEach(k => { if (k.id !== selfId) out.push({ head: false, id: k.id, name: k.name, available: k.available, item: true }); }); }
+      else if (it.id !== selfId) out.push({ head: false, id: it.id, name: it.name, available: it.available });
+    }
+  }
+  const q = state.move.q.trim().toLowerCase();
+  if (!q) return out;
+  let group = null, parent = null; const shown = [];
+  for (const x of out) {
+    if (x.head === 'group') { group = x; parent = null; continue; }
+    if (x.head === 'parent') { parent = x; continue; }
+    if (!x.item) parent = null;
+    if (!x.name.toLowerCase().includes(q)) continue;
+    [group, parent].forEach(h => { if (h && !shown.includes(h)) shown.push(h); });
+    shown.push(x);
+  }
+  return shown;
+}
+function moveBox() {
+  if (!state.move) return '';
+  const it = find(state.move.id), cover = it.available < 0, title = cover ? 'Cover' : 'Move', side = cover ? 'From' : 'To';
+  const list = moveChoices(it.id, cover), opts = list.filter(x => !x.head), active = opts[Math.min(state.move.active, opts.length - 1)];
+  return `<div class="move-box" role="dialog" aria-modal="true" aria-labelledby="mv-t" style="visibility:hidden">
+    <h2 id="mv-t">${title}</h2><p class="sub">${esc(it.name)}, ${MONTH_NAME}</p>
+    <label for="mv-a">Amount</label><input id="mv-a" class="move-amt" inputmode="decimal" value="${esc(state.move.amount)}">
+    <label for="mv-c">${side}</label><input id="mv-c" class="move-q" role="combobox" aria-expanded="true" aria-controls="mv-l" placeholder="Type to find a category" value="${esc(state.move.q)}">
+    <ul id="mv-l" class="move-list" role="listbox" aria-label="${side}">${list.map(x => x.head
+      ? `<li role="presentation" class="mhead${x.head === 'parent' ? ' parent' : ''}">${esc(x.name)}</li>`
+      : `<li role="option" data-mchoose="${opts.indexOf(x)}" aria-selected="${x === active}"${x.item ? ' class="item"' : ''}><span>${esc(x.name)}</span><span${x.available < 0 ? ' class="neg"' : ''}>${fmt(x.available)}</span></li>`).join('')
+      || '<li role="presentation" class="mhead">Nothing matches.</li>'}</ul>
+    ${state.move.error ? `<p class="move-err" role="alert">${esc(state.move.error)}</p>` : ''}
+    <div class="btnrow"><button class="btn" data-act="movego">${title}</button><button class="btn ghost" data-act="movecancel">Cancel</button></div></div>`;
+}
+function openMove(id, where) {
+  if (state.move && state.move.id === id && state.move.where === where) return closeMove();
+  const it = find(id);
+  state.move = { id, where, amount: (Math.abs(it.available) / 100).toFixed(2), q: '', active: 0, error: '', focus: 'amount' };
+}
+function closeMove(keepFocus) {
+  const m = state.move; state.move = null;
+  if (m && !keepFocus) state.refocus = `[data-move="${m.id}"][data-where="${m.where}"]`;
+}
+function doMove() {
+  const m = state.move, it = find(m.id), cover = it.available < 0, cents = applyEntry(m.amount, Math.abs(it.available));
+  if (cents === null || cents <= 0) { m.error = 'Enter an amount more than zero.'; return; }
+  const opts = moveChoices(it.id, cover).filter(x => !x.head), pick = opts[Math.min(m.active, opts.length - 1)];
+  if (!pick) { m.error = `Choose where the money ${cover ? 'comes from' : 'goes'}.`; return; }
+  const from = cover ? pick : it, to = cover ? it : pick;
+  const before = snapAlloc();
+  /* Two ordinary allocation changes; a null side is Unallocated. Never refused for want of money. */
+  for (const [side, change] of [[from, -cents], [to, cents]]) {
+    if (side.id === null) continue;
+    const l = find(side.id); l.allocated += change; l.available += change; state.unallocated -= change;
+  }
+  rememberFrom(before, `moved ${fmt(cents)} from ${from.name} to ${to.name} in ${MONTH_NAME}`);
+  closeMove();
+  toast(`Moved ${fmt(cents)} from ${from.name} to ${to.name}`);
+}
+function placeMove() {
+  const box = $('.move-box'); if (!box) return;
+  const fig = $(`[data-move="${state.move.id}"][data-where="${state.move.where}"]`); if (!fig) { state.move = null; box.remove(); return; }
+  const r = fig.getBoundingClientRect(), b = box.getBoundingClientRect();
+  /* Above, it hangs from its bottom edge, so a shorter list after filtering stays against the figure. */
+  const below = r.bottom + 6;
+  if (below + b.height > innerHeight && r.top - 6 - b.height > 0) box.style.bottom = (innerHeight - r.top + 6) + 'px';
+  else box.style.top = below + 'px';
+  box.style.left = Math.max(8, Math.min(r.right - b.width, innerWidth - b.width - 8)) + 'px';
+  box.style.visibility = '';
+  const f = state.move.focus === 'q' ? $('#mv-c') : $('#mv-a');
+  if (document.activeElement !== f) { f.focus(); if (state.move.focus === 'amount' && !state.move.typed) f.select(); else f.setSelectionRange(f.value.length, f.value.length); }
+}
+
+/* "Changes this month" (owner, 3 December 2026): what was done to this month's allocation, newest first. Where the list
+   cannot explain a change (an import, or before the list began) a plain line says so with the figure. Invented rows. */
+function changesList(it) {
+  const rows = { groceries: [['3 Dec', 'Moved to Eating out', -4000], ['1 Dec', 'Funded', 30000], ['', '$350.00 before this list began', 35000]],
+    eating: [['3 Dec', 'Moved from Groceries', 4000], ['30 Nov', 'Set to $400.00', 40000]] }[it.id];
+  if (!rows) return '<p class="sub">None yet.</p>';
+  const signed = c => (c > 0 ? '+' : '') + fmt(c);
+  return `<ul class="changes">${rows.map(r => `<li${r[0] ? '' : ' class="gap"'}><span class="when">${r[0]}</span><span>${r[1]}</span><span>${signed(r[2])}</span></li>`).join('')}</ul>`;
+}
+function detail() {
+  const it = find(state.sel) || find('groceries') || allItems()[0];
+  if (!it) return '';
+  const f = figures(it), st = status(it);
+  const perWeek = it.kind === 'weekly' && f.available > 0 ? `<dt>Each week until pay (${WEEKS_TO_PAY} weeks)</dt><dd>${fmt(Math.floor(f.available / WEEKS_TO_PAY))}</dd>` : '';
+  const txns = { groceries: [['Sat 5 Dec', 'Harvest Lane Grocer', 21840], ['Tue 8 Dec', 'Corner Fruit Shop', 3460], ['Wed 9 Dec', 'Harvest Lane Grocer', 17980]],
+    eating: [['Fri 4 Dec', 'Saltbush Kitchen', 14200], ['Sun 6 Dec', 'Pier Fish and Chips', 5850], ['Wed 9 Dec', 'Laneway Dumplings', 16500]] }[it.id] || [];
+  return `<aside class="pane pad detail" id="category-panel" aria-live="polite">
+    <h2>${esc(it.name)}</h2>
+    <p class="sub">${cadence(it)}${it.due ? '. ' + dueText(it) : ''}</p>
+    <span class="pill ${st}" style="text-align:left">${STATUS_TEXT[st]}</span>
+    <div class="pair">
+      <div class="n"><small>Now, this ${per()}</small><b>${fmt(f.need, true)}</b><small>actual</small></div>
+      <div class="p"><small>Plan, a ${per()}</small><b>${fmt(f.plan, true)}</b><small>averaged</small></div>
+    </div>
+    ${fundBox(it)}
+    <p class="why">${why(it)}</p>
+    <h3 style="font-size:calc(14px * var(--type-scale))">December</h3>
+    <dl><dt>${LABELS.allocated}</dt><dd>${allocCell(it, 'detail')}</dd>
+      <dt>${LABELS.needed}</dt><dd>${fmt(f.monthNeed)}</dd>
+      <dt>${LABELS.available} now</dt><dd class="${f.available < 0 ? 'neg' : ''}">${moveFig(it, 'edit move', 'detail')}</dd>${perWeek}
+      <dt>Funded for</dt><dd>${Math.min(...leaves(it).map(l => l.cover))} weeks</dd></dl>
+    ${txns.length ? `<h3 style="font-size:calc(14px * var(--type-scale))">Latest spending</h3><ul class="mini">${txns.map(t => `<li><span>${t[0]}, ${t[1]}</span><span>${fmt(t[2])}</span></li>`).join('')}</ul>` : ''}
+    <h3 style="font-size:calc(14px * var(--type-scale))">Changes this month</h3>${changesList(it)}
+    <div class="btnrow">
+      <button class="btn ghost" data-act="edit">Edit schedule</button></div>
+  </aside>`;
+}
+
+/* Hidden categories and line items have no rows on the budget page, and a group's heading adds up only what is shown in
+   it (owner, 4 December 2026). Hidden (n), under the last group, lists them and shows one again: drawn in hidden.html, the
+   reference for it and for the name panel; this page leaves both out. A hidden category's line items are hidden with it. */
+const shownOf = list => list.filter(i => !i.hidden);
+const shownTotal = items => figures({ children: shownOf(items).map(i => i.children ? { ...i, children: shownOf(i.children) } : i) });
+/* A category's name, or the box Rename puts in its place. */
+function nameOrBox(it) {
+  if (!renaming || renaming.id !== it.id) return esc(it.name);
+  return `<input class="rowrename" data-rename="${it.id}" value="${esc(renaming.draft)}" autocomplete="off" aria-label="Name of ${esc(it.name)}. Enter saves, Escape puts it back."${renaming.err ? ' aria-invalid="true" aria-describedby="rn-err"' : ''}>${renaming.err ? `<span class="renameerr" id="rn-err" role="alert">${esc(renaming.err)}</span>` : ''}`;
+}
+
+/* ---------- A: list ---------- */
+function rowA(it, child) {
+  const f = figures(it), st = status(it), kids = it.children;
+  const twist = kids ? `<button class="twist" data-twist="${it.id}" aria-expanded="${!!state.open[it.id]}" aria-label="Show line items">${state.open[it.id] ? '▾' : '▸'}</button>` : '';
+  const cols = state.mode === 'now'
+    ? `<td class="num">${fmt(f.need)}</td><td class="num hide-s">${state.scale === 'month' ? allocCell(it, 'row') : fmt(f.allocated)}</td><td class="num hide-s">${fmt(f.spent)}</td>`
+    : `<td class="num">${fmt(f.plan)}</td><td class="num hide-s">${(f.plan / planIncome(state.scale) * 100).toFixed(1)}%</td>`;
+  let h = `<tr class="row${child ? ' child' : ''}${state.sel === it.id ? ' sel' : ''}" data-sel="${it.id}" tabindex="0">
+    <td class="name">${twist}${nameOrBox(it)}<small>${cadence(it)}${it.due ? ', ' + dueText(it).replace(/^./, c => c.toLowerCase()) : ''}</small></td>${cols}
+    <td class="num">${moveFig(it, 'pill ' + st, 'row')}</td></tr>`;
+  if (kids && state.open[it.id]) h += shownOf(kids).map(k => rowA(k, true)).join('');
+  return h;
+}
+function viewA() {
+  const head = state.mode === 'now'
+    ? `<th class="num">${LABELS.needed}</th><th class="num hide-s">${LABELS.allocated}</th><th class="num hide-s">${LABELS.spent}</th><th class="num">${LABELS.available}</th>`
+    : `<th class="num">Averaged cost a ${per()}</th><th class="num hide-s">Share of pay</th><th class="num">${LABELS.available} <span class="tag now">actual</span></th>`;
+  const body = GROUPS.map(g => {
+    const t = shownTotal(g.items);
+    const tot = state.mode === 'now'
+      ? `<td class="num">${fmt(t.need)}</td><td class="num hide-s">${fmt(t.allocated)}</td><td class="num hide-s">${fmt(t.spent)}</td>`
+      : `<td class="num">${fmt(t.plan)}</td><td class="num hide-s">${(t.plan / planIncome(state.scale) * 100).toFixed(1)}%</td>`;
+    return `<tr class="group"><td>${groupTwist(g)}${esc(g.name)}</td>${tot}<td class="num">${fmt(t.available)}</td></tr>` + (groupShut(g.id) ? '' : shownOf(g.items).map(i => rowA(i)).join(''));
+  }).join('');
+  return `<div class="inner">
+    <section class="pane" style="overflow:auto"><table><thead><tr><th>Category</th>${head}</tr></thead><tbody>${body}</tbody></table>${emptyNote()}</section>${detail()}${detailGripHtml()}</div>`;
+}
+
+/* ---------- B: runway ----------
+   Owner, 3 December 2026: the Runway always shows weeks, eight of them from this week's Monday, whatever the table shows. */
+const RUNWAY_SCALE = 'week';
+function periods() {
+  const out = [];
+  for (let i = 0; i < 8; i++) { const a = addDays(new Date(2026, 11, 7), i * 7); out.push({ start: a, end: addDays(a, 7), label: day(a, { day: 'numeric', month: 'short' }) }); }
+  return out;
+}
+const colScale = () => RUNWAY_SCALE;
+const inP = (d, p) => d >= p.start && d < p.end;
+function fridays(p) { let n = 0; for (let d = p.start; d < p.end; d = addDays(d, 1)) if (d.getDay() === 5) n++; return n; }
+function dues(it) { if (!it.due) return []; const o = [], step = it.everyMonths || 1; for (let i = 0; i < 24; i++) o.push(addMonths(iso(it.due), i * step)); return o; }
+function cellB(it, p) {
+  const ls = leaves(it);
+  if (state.mode === 'plan') return `<td class="cell full"><i>${fmt(ls.reduce((t, l) => t + planNeed(l, colScale()), 0), true)}</i></td>`;
+  let amt = 0, due = false;
+  for (const l of ls) {
+    if (l.kind === 'weekly') amt += l.perWeek * fridays(p);
+    else if (l.kind === 'fortnightly') amt += Math.ceil(l.perFortnight * fridays(p) / 2);
+    else if (l.due) { const n = dues(l).filter(d => inP(d, p)).length; if (n) { due = true; amt += n * (l.amount || l.perMonth); } }
+    else if (l.perMonth) { for (let d = p.start; d < p.end; d = addDays(d, 1)) if (d.getDate() === 1 || +d === +new Date(2026, 11, 7)) { amt += l.perMonth; break; } }
+  }
+  const cover = addDays(TODAY, Math.min(...ls.map(l => l.cover)) * 7), full = addDays(p.end, -1) <= cover || (p.start <= TODAY && cover > TODAY);
+  return `<td class="cell${full ? ' full' : ''}${due ? ' due' : ''}${due && !full ? (p.start <= fundedUntil() ? ' gap' : ' later') : ''}"><i>${amt ? fmt(amt, true) : '&nbsp;'}</i></td>`;
+}
+function rowB(it, ps, child) {
+  const f = figures(it), st = status(it), kids = it.children;
+  const twist = kids ? `<button class="twist" data-twist="${it.id}" aria-expanded="${!!state.open[it.id]}" aria-label="Show line items">${state.open[it.id] ? '▾' : '▸'}</button>` : '';
+  let h = `<tr class="row${child ? ' child' : ''}${state.sel === it.id ? ' sel' : ''}" data-sel="${it.id}" tabindex="0"><td class="name">${twist}${nameOrBox(it)}</td>
+    <td class="num"><span class="pill ${st}">${fmt(f.available, true)}</span></td>${ps.map(p => cellB(it, p)).join('')}</tr>`;
+  if (kids && state.open[it.id]) h += shownOf(kids).map(k => rowB(k, ps, true)).join('');
+  return h;
+}
+function viewB() {
+  const ps = periods(), edge = fundedUntil();
+  const head = ps.map(p => {
+    const pays = PAYS.filter(pay => pay.dates.some(d => inP(iso(d), p))).map(pay => pay.who);
+    return `<th class="per${inP(TODAY, p) ? ' cur' : ''}${inP(edge, p) && state.mode === 'now' ? ' edge' : ''}">${p.label}${state.mode === 'now' && pays.length ? `<span class="payflag">Pay: ${pays.join(', ')}</span>` : ''}</th>`;
+  }).join('');
+  const payrow = `<tr class="payrow"><td>Pay coming in</td><td></td>${ps.map(p => {
+    const amt = state.mode === 'plan' ? planIncome(colScale()) : PAYS.reduce((t, pay) => t + pay.amount * pay.dates.filter(d => inP(iso(d), p)).length, 0);
+    return `<td class="cell">${amt ? fmt(amt, true) : ''}</td>`; }).join('')}</tr>`;
+  const body = GROUPS.map(g => `<tr class="group"><td colspan="${ps.length + 2}">${groupTwist(g)}${esc(g.name)}</td></tr>` + (groupShut(g.id) ? '' : shownOf(g.items).map(i => rowB(i, ps)).join(''))).join('');
+  const legend = state.mode === 'now'
+    ? `<span><i style="background:var(--now-bg)"></i>Money is there</span><span><i style="background:repeating-linear-gradient(135deg,#fff 0 5px,#c9d2d0 5px 6px)"></i>Not funded yet</span>
+       <span><i style="outline:2px solid var(--ink);outline-offset:-2px"></i>Falls due here</span><span><i style="outline:2px solid var(--over);outline-offset:-2px"></i>Due, not covered</span>
+       <span><i style="width:3px;background:var(--over)"></i>Funded-ahead line, ${day(edge)}</span>`
+    : `<span><i style="background:var(--plan-bg)"></i>Averaged amount a week. Now shows when money is needed.</span>`;
+  return `<div class="inner"><section class="pane runway"><table><thead><tr><th>Category</th><th class="num">${LABELS.available}</th>${head}</tr></thead>
+    <tbody>${payrow}${body}</tbody></table>${emptyNote()}<div class="legend">${legend}</div></section>${detail()}${detailGripHtml()}</div>`;
+}
+
+/* ---------- C: board ---------- */
+function coming() {
+  const ev = [];
+  PAYS.forEach(p => p.dates.forEach(d => ev.push({ d: iso(d), t: 'Pay, ' + p.who, a: p.amount, k: 'in' })));
+  const end = addDays(TODAY, 21);
+  /* A need's entry is covered while what has been assigned towards it reaches this date's amount, its dates taken in order. */
+  allItems().flatMap(leaves).forEach(l => { let sum = 0; dues(l).filter(d => d >= TODAY && d < end).forEach(d => { sum += l.amount || l.perMonth; ev.push({ d, t: l.name, a: -(l.amount || l.perMonth), k: 'out', covered: sum <= Math.max(0, l.available) }); }); });
+  return `<div class="coming" aria-label="Coming up in the next three weeks">${ev.filter(e => e.d >= TODAY && e.d < end).sort((a, b) => a.d - b.d).map(e =>
+    `<div class="${e.k}"><small>${day(e.d)}</small><b>${esc(e.t)}</b>${e.a > 0 ? '+' : ''}${fmt(e.a, true)}${e.covered ? '<span class="covered">Covered</span>' : ''}</div>`).join('')}</div>`;
+}
+function tile(it) {
+  const f = figures(it), st = status(it), pct = f.monthNeed ? Math.min(100, Math.round(f.monthAllocated / f.monthNeed * 100)) : 100;
+  const line = state.mode === 'now' ? `${fmt(f.allocated, true)} of ${fmt(f.need, true)} ${LABELS.needed.toLowerCase()}` : `Averages ${fmt(f.plan, true)} a ${per()}`;
+  const kids = it.children ? `<span class="kids">${shownOf(it.children).map(k => `<span class="kid"><span>${esc(k.name)}</span><span>${fmt(k.available, true)}</span></span>`).join('')}</span>` : '';
+  /* While Rename's box is in it, the tile is not a button: a box cannot sit inside one. */
+  const tag = renaming && renaming.id === it.id ? 'div' : 'button';
+  return `<${tag} class="tile ${st}${it.children ? ' wide' : ''}${state.sel === it.id ? ' sel' : ''}" data-sel="${it.id}">
+    <span>${nameOrBox(it)}</span><span class="big">${fmt(f.available, true)}</span>${kids}
+    <small>${line}</small><small>${it.due ? dueText(it) : cadence(it)}</small>
+    <span class="meter" aria-hidden="true"><i style="width:${pct}%"></i></span></${tag}>`;
+}
+function viewC() {
+  const groups = GROUPS.map(g => { const t = shownTotal(g.items);
+    /* The heading is named by the group's name and total; the fold button has its own name. */
+    return `<h2 aria-labelledby="bg-${g.id}-name bg-${g.id}-total"><span class="gname">${groupTwist(g)}<span id="bg-${g.id}-name">${esc(g.name)}</span></span><span id="bg-${g.id}-total">${fmt(t.available, true)} ${LABELS.available.toLowerCase()}</span></h2>${groupShut(g.id) ? '' : `<div class="tiles">${shownOf(g.items).map(tile).join('')}</div>`}`; }).join('');
+  return `${coming()}<div class="inner"><section class="board">${groups}${emptyNote()}</section>${detail()}${detailGripHtml()}</div>`;
+}
+
+/* ---------- The row menu (owner, 2 December 2026) ----------
+   Right-click a category or line item (a List or Runway row, or a Board tile), or press the Menu key or Shift+F10 on it.
+   It is the register's row menu in look and keys: Up and Down move round it, Home and End go to either end, Enter or Space
+   chooses, a choice's letter chooses it, Escape or Tab closes it and the focus goes back. A click outside, a scroll, a
+   resize or the window losing the focus closes it. No Delete: that stays in the Categories window, which asks first.
+   Mock-up flags: budget.html?menu=row opens it on Groceries; ?rename=row puts Groceries in Rename; ?rename=refused shows
+   Rename refused (Groceries renamed Fuel). */
+let rmenu = null, rmenuByKey = 0;
+/* renaming: null, or { id, draft, err, select }: Rename's box in place of a name. Enter or leaving it saves; Escape puts the
+   name back. A refusal shows under the box, which stays. */
+let renaming = null;
+function rmenuItems(it) {
+  const kids = !!(it.children && it.children.length), card = it.kind === 'system' && !it.perMonth;
+  /* A choice that cannot act says why, in the server's words. */
+  return [
+    { go: 'needs', label: 'Set Needs', key: 'N', off: kids ? `${it.name} holds line items. Set Needed amounts on its line items instead.`
+      : card ? `${it.name} fills itself from card spending, so it takes no Needed amount.` : '' },
+    { go: 'move', label: figures(it).available < 0 ? 'Cover overspending' : 'Move money', key: 'M', off: kids ? `${it.name} holds line items. Move money from one of its line items.` : '' },
+    { go: 'rename', label: 'Rename', key: 'R', off: '' },
+    { go: 'hide', label: 'Hide', key: 'H', off: '' },
+    { sep: true },
+    { go: 'cats', label: 'Edit categories', key: 'E', off: '' },
+  ];
+}
+function drawRmenu() {
+  let m = $('#ctx');
+  if (!m) {
+    m = document.createElement('div'); m.id = 'ctx'; m.className = 'ctx'; m.setAttribute('role', 'menu'); m.hidden = true; document.body.appendChild(m);
+    m.addEventListener('click', ev => { const b = ev.target.closest('[data-ctx]'); if (b) rmenuGo(b); });
+    m.addEventListener('contextmenu', ev => ev.preventDefault());
+  }
+  if (!rmenu) { m.hidden = true; m.innerHTML = ''; return; }
+  const it = find(rmenu.id);
+  m.setAttribute('aria-label', `Actions for ${it.name}`);
+  m.innerHTML = rmenuItems(it).map(x => x.sep ? '<div class="ctxsep" role="separator"></div>'
+    : `<button type="button" role="menuitem" tabindex="-1" data-ctx="${x.go}" aria-keyshortcuts="${x.key}"${x.off ? ` aria-disabled="true" title="${esc(x.off)}"` : ''}><span>${x.label}</span><span class="ctxkey" aria-hidden="true">${x.key}</span></button>`).join('');
+  m.hidden = false;
+  const w = m.offsetWidth, h = m.offsetHeight;
+  m.style.left = Math.max(8, Math.min(rmenu.x, innerWidth - w - 8)) + 'px';
+  m.style.top = Math.max(8, rmenu.y + h > innerHeight - 8 ? rmenu.y - h : rmenu.y) + 'px';
+  (m.querySelector('[role=menuitem]:not([aria-disabled])') || m.querySelector('[role=menuitem]')).focus();
+}
+/* The row becomes the selected one, as a click on it would make it, and the menu opens at (x, y); from the keyboard
+   (no x and y) under the row's name, once the redraw has put the row in view. */
+function openRmenu(id, x, y) {
+  if (state.move) closeMove(true);
+  state.sel = id; state.refocus = `[data-sel="${id}"]`; render();
+  const back = $(`[data-sel="${id}"]`);
+  if (x === undefined) { const b = (back.querySelector('td.name > span, td.name') || back).getBoundingClientRect(); x = b.left + 24; y = b.bottom; }
+  rmenu = { id, x, y, at: Date.now(), back }; drawRmenu();
+}
+function closeRmenu(refocus) { if (!rmenu) return; const back = rmenu.back; rmenu = null; drawRmenu(); if (refocus && back && back.isConnected) back.focus(); }
+function rmenuGo(b) {
+  if (b.getAttribute('aria-disabled')) return toast(b.title);
+  const go = b.dataset.ctx, id = rmenu.id, it = find(id);
+  const ask = go === 'hide' ? hideAskOf(it) : null;
+  closeRmenu(go !== 'rename' && go !== 'move' && go !== 'cats' && !(ask && ask.kind !== 'now'));
+  if (go === 'needs') return toast(`The need window opens here for ${it.name}. Not built in the mock-up.`);
+  if (go === 'move') { openMove(id, dir === 'a' ? 'row' : 'detail'); return render(); }
+  if (go === 'rename') { renaming = { id, draft: it.name, err: '', select: true }; return render(); }
+  if (go === 'hide') {
+    if (ask.kind !== 'now') { state.hide = { id, ...ask }; return render(); }
+    return hideNow(it);
+  }
+  if (go === 'cats') openWin('categories', { at: id, back: `[data-sel="${id}"]` });
+}
+
+/* ---------- Hide (owner, 4 December 2026; hidden.html is the reference) ----------
+   Hiding a category that holds money this month, or has anything allocated in later months (it.later stands in for the
+   server's funding.laterAllocatedCents), asks first; Return to Unallocated, then hide is one write that clears it out from
+   this month on (this month's Available and every later month's allocation go back to Unallocated; one undo step) and hides
+   it. An overspent one is covered first. A parent is judged by its line items: while any holds money or is overspent, hide
+   those one by one first. A payment category and the monthly buffer go straight to the server, which answers as before.
+   Mock-up flag: budget.html?hide=money asks on Groceries; ?hide=later on Holiday (with later allocations); ?hide=over asks
+   on Eating out. */
+function hideAskOf(it) {
+  if (it.kind === 'system') return { kind: 'now' };
+  if (it.children) {
+    const held = it.children.filter(k => k.available || k.later), hid = held.find(k => k.hidden);
+    return hid ? { kind: 'hiddenItem', item: hid, cents: hid.available } : held.length ? { kind: 'items' } : { kind: 'now' };
+  }
+  if (it.available < 0) return { kind: 'over', cents: -it.available };
+  if (it.available || it.later) return { kind: 'return', cents: it.available, later: it.later || 0 };
+  return { kind: 'now' };
+}
+function hideNow(it, words) {
+  /* The server's answer: a payment category is hidden only by closing its account. */
+  if (it.kind === 'system') return toast(`${it.name} is the payment category of ${it.id === 'cardpay' ? 'Credit card' : 'Home loan'}. Close the account to hide it.`);
+  it.hidden = true;
+  state.refocus = '.inner > section';
+  toast(`${words || ''}${it.name} hidden. Show it from Hidden.`); return render();
+}
+function hideBox() {
+  const h = state.hide; if (!h) return '';
+  const it = find(h.id);
+  const q = h.kind === 'return' ? (h.cents ? `${esc(it.name)} holds ${fmt(h.cents)}.` : `${esc(it.name)} holds nothing this month.`)
+      + (h.later ? `</p><p class="sub">Later months' ${fmt(h.later)} goes back to ${LABELS.unallocated} too.` : '')
+    : h.kind === 'over' ? `${esc(it.name)} is overspent by ${fmt(h.cents)}. Cover it first.`
+    : h.kind === 'hiddenItem' ? (h.cents > 0 ? `${esc(h.item.name)}, a hidden line item of ${esc(it.name)}, still holds ${fmt(h.cents)}. Show it and return its money first.`
+      : `${esc(h.item.name)}, a hidden line item of ${esc(it.name)}, is overspent by ${fmt(-h.cents)}. Show it and cover it first.`)
+    : `${esc(it.name)} has line items holding money. Hide each line item first.`;
+  const go = h.kind === 'return' ? `<button class="btn" data-act="hidego">Return to ${LABELS.unallocated}, then hide</button>`
+    : h.kind === 'over' ? '<button class="btn" data-act="hidecover">Cover overspending</button>' : '';
+  return `<div class="move-box hide-box name-box" role="dialog" aria-modal="true" aria-labelledby="hd-t" aria-describedby="hd-q" style="visibility:hidden">
+    <h2 id="hd-t">Hide ${esc(it.name)}</h2><p class="sub" id="hd-q">${q}</p>
+    <div class="btnrow">${go}<button class="btn ghost" data-act="hidecancel">Cancel</button></div></div>`;
+}
+function closeHide(keepFocus) { const h = state.hide; state.hide = null; if (h && !keepFocus) state.refocus = `[data-sel="${h.id}"]`; }
+function doHide() {
+  const h = state.hide, it = find(h.id); state.hide = null;
+  const before = snapAlloc();
+  /* One write: this month's Available and every later month's allocation back to Unallocated, then hidden. */
+  it.allocated -= h.cents; it.available -= h.cents; state.unallocated += h.cents; it.later = 0;
+  rememberFrom(before, `returned ${it.name} to ${LABELS.unallocated}`);
+  hideNow(it, `Returned ${fmt(h.cents)}${h.later ? ` and ${fmt(h.later)} from later months` : ''} to ${LABELS.unallocated}. `);
+}
+function placeHide() {
+  const box = $('.hide-box'); if (!box) return;
+  const row = $(`[data-sel="${state.hide.id}"]`); if (!row) { state.hide = null; box.remove(); return; }
+  row.scrollIntoView({ block: 'nearest' });
+  const r =(row.querySelector('td.name') || row).getBoundingClientRect(), b = box.getBoundingClientRect();
+  box.style.top = (r.bottom + 6 + b.height > innerHeight ? Math.max(8, r.top - 6 - b.height) : r.bottom + 6) + 'px';
+  box.style.left = Math.max(8, Math.min(r.left, innerWidth - b.width - 8)) + 'px';
+  box.style.visibility = '';
+  const f = box.querySelector('.btn'); if (document.activeElement !== f) f.focus();
+}
+function rmenuKey(e) {
+  const items = [...$('#ctx').querySelectorAll('[role=menuitem]')], at = items.indexOf(document.activeElement), n = items.length;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') items[at < 0 ? 0 : (at + (e.key === 'ArrowDown' ? 1 : n - 1)) % n].focus();
+  else if (e.key === 'Home' || e.key === 'End') items[e.key === 'Home' ? 0 : n - 1].focus();
+  else if (e.key === 'Enter' || e.key === ' ') { if (at >= 0 && !e.repeat) rmenuGo(items[at]); }
+  else if (e.key === 'Escape' || e.key === 'Tab') closeRmenu(true);
+  else { const b = !e.ctrlKey && !e.metaKey && !e.altKey && items.find(x => x.getAttribute('aria-keyshortcuts') === (e.key.length === 1 ? e.key.toUpperCase() : e.key)); if (b) rmenuGo(b); else if (e.key === 'Shift') return; }
+  e.preventDefault();
+}
+/* Rename: the server's one rule for names (each used once, by one category or line item) answers here as in the window. */
+function commitRename() {
+  const r = renaming, it = find(r.id), v = r.draft.trim().replace(/\s+/g, ' ');
+  if (!v || v === it.name) { renaming = null; state.refocus = `[data-sel="${r.id}"]`; return; }
+  const why = window.categoryNameRefusal(v, r.id);
+  if (why) { r.err = why; return; }
+  it.name = v; renaming = null; state.refocus = `[data-sel="${r.id}"]`; toast(`Renamed to ${v}`);
+}
+document.addEventListener('contextmenu', e => {
+  if (e.target.closest('#ctx') || Date.now() - rmenuByKey < 800) return e.preventDefault();   /* the Menu key or Shift+F10 opened it already */
+  const r = e.target.closest('tr.row[data-sel], .tile[data-sel]');
+  if (!r || e.target.closest('input')) return;   /* anywhere else: the browser's own menu */
+  e.preventDefault();
+  openRmenu(r.dataset.sel, e.clientX, e.clientY);
+});
+document.addEventListener('mousedown', e => { if (rmenu && !e.target.closest('#ctx')) closeRmenu(false); }, true);
+document.addEventListener('scroll', () => { if (rmenu && Date.now() - rmenu.at > 300) closeRmenu(false); }, true);   /* the redraw that opened it puts the scroll back */
+addEventListener('resize', () => closeRmenu(false));
+addEventListener('blur', () => closeRmenu(false));
+/* Under the row's name, as the register opens it under the current row's date. */
+function openRmenuByKey(id) { rmenuByKey = Date.now(); openRmenu(id); }
+
+/* ---------- wiring ---------- */
+function render() {
+  document.body.classList.toggle('plan', state.mode === 'plan');
+  const pos = ['.inner > section', '.inner > .detail'].map(q => $(q) ? [$(q).scrollTop, $(q).scrollLeft] : [0, 0]);
+  render.busy = true;
+  $('#app').innerHTML = navHtml('Budget').replace(/<span class="fake">[^<]*<\/span>/, mockSwitch()) + `<main class="shell side top budget"><aside class="pane accounts" id="accounts-panel">${accountsHtml()}</aside>${budgetBarHtml()}<div class="col">${proposal ? pagebar() + headlineNew() : headline() + modebar()}${{ a: viewA, b: viewB, c: viewC }[dir]()}</div></main>`;
+  render.busy = false;
+  ['.inner > section', '.inner > .detail'].forEach((q, i) => { if ($(q)) { $(q).scrollTop = pos[i][0]; $(q).scrollLeft = pos[i][1]; } });
+  const inp = $('input.alloc'); if (inp) { inp.focus(); inp.select(); }
+  if (state.move) { $('#app').insertAdjacentHTML('beforeend', moveBox()); placeMove(); }
+  if (state.fund) { $('#app').insertAdjacentHTML('beforeend', fundUnderfundedBox()); placeFund(); }
+  if (state.hide) { $('#app').insertAdjacentHTML('beforeend', hideBox()); placeHide(); }
+  if (state.refocus) { const back = $(state.refocus); state.refocus = null; if (back) back.focus(); }
+  if (viewMenu && !document.activeElement.closest('.viewpop')) $('.viewpop [aria-checked="true"]').focus();
+  const rn = $('input.rowrename');
+  if (rn) { rn.focus(); if (renaming.select) { rn.select(); renaming.select = false; } else rn.setSelectionRange(rn.value.length, rn.value.length); }
+}
+/* The windows redraw this page after a change they make (a rename, a hide, a move). */
+window.pageRefresh = () => { const a = document.activeElement; render(); if (a && a.isConnected) a.focus({ preventScroll: true }); };
+document.addEventListener('click', e => {
+  if (e.target.matches('input.alloc, input.rowrename')) return;
+  /* The Layout menu: a click anywhere else closes it, and that click still does its own thing. */
+  const menuShut = viewMenu && !e.target.closest('[data-act="viewmenu"]');
+  if (menuShut) { viewMenu = false; if (e.target.closest('.viewpop')) state.refocus = '[data-act="viewmenu"]'; }
+  /* Hide's question: Return and hide confirms (a second click of a double click does nothing); a click elsewhere closes it. */
+  if (e.target.closest('.hide-box')) {
+    const h = e.target.closest('[data-act]');
+    if (!h) return;
+    if (h.dataset.act === 'hidego') { if (e.detail > 1) return; return doHide(); }
+    if (h.dataset.act === 'hidecover') { const id = state.hide.id; closeHide(true); openMove(id, dir === 'a' ? 'row' : 'detail'); return render(); }
+    closeHide(); return render();
+  }
+  if (state.hide && e.target.isConnected) closeHide(true);   /* the menu's own Hide click (its button is gone by now) opened it */
+  /* The move box: a click inside it acts on it; a click anywhere else closes it, and that click still does its own thing. */
+  if (e.target.closest('.move-box')) {
+    const m = e.target.closest('[data-mchoose],[data-act]');
+    if (!m) return;
+    if (m.dataset.mchoose) { state.move.active = Number(m.dataset.mchoose); state.move.focus = 'q'; }
+    else if (m.dataset.act === 'movego') doMove();
+    else if (m.dataset.act === 'movecancel') closeMove();
+    return render();
+  }
+  /* The Fund box: a choice is chosen by pointing at it; Fund confirms (a second click of a double click does nothing). */
+  if (e.target.closest('.fund-box')) {
+    const f = e.target.closest('[data-fchoose],[data-act]');
+    if (!f) return;
+    if (f.dataset.fchoose) state.fund.active = Number(f.dataset.fchoose);
+    else if (f.dataset.act === 'fundgo') { if (e.detail > 1) return; doFund(); }
+    else if (f.dataset.act === 'fundcancel') closeFund();
+    return render();
+  }
+  if (state.fund && !e.target.closest('[data-act="fund"],[data-act="fundpay"]')) closeFund(true);
+  const mv = e.target.closest('[data-move]');
+  if (mv) { openMove(mv.dataset.move, mv.dataset.where); return render(); }
+  const closed = !!state.move && e.target.isConnected;   /* not the row menu's Move money click that opened it */
+  if (closed) closeMove(true);
+  const more = e.target.closest('.fundmore summary'); if (more) { state.fundOpen = !more.parentElement.open; return; }
+  const t = e.target.closest('[data-fundset],[data-edit],[data-mode],[data-dir],[data-gtwist],[data-twist],[data-act],[data-sel]'); if (!t) return closed || menuShut ? render() : undefined;
+  const d = t.dataset;
+  if (d.fundset) { const [id, to] = d.fundset.split(':'); fundSet(id, Number(to)); }
+  else if (d.edit) { state.editing = d.edit; state.sel = d.edit.split(':')[1]; }
+  else if (d.mode) state.mode = d.mode;
+  else if (d.dir) { dir = d.dir; mockAddress(); }
+  else if (d.twist) state.open[d.twist] = !state.open[d.twist];
+  else if (d.gtwist) toggleGroup(d.gtwist);   /* the selection and every figure stay as they are */
+  else if (d.act === 'fund') pressFund();
+  else if (d.act === 'fundpay') pressFundPay();
+  else if (d.act === 'undo') restore(undoStack, redoStack, 'Undo');
+  else if (d.act === 'redo') restore(redoStack, undoStack, 'Redo');
+  else if (d.act === 'viewmenu') viewMenu = !viewMenu;
+  else if (d.act === 'prevmonth' || d.act === 'nextmonth') { monthOff += d.act === 'nextmonth' ? 1 : -1; state.refocus = `[data-act="${d.act}"]`; }
+  else if (d.act === 'thismonth') { monthOff = 0; state.refocus = '[data-act="nextmonth"]'; }
+  else if (d.act === 'mockview') { proposal = d.v === 'proposal'; viewMenu = false; mockAddress(); state.refocus = `[data-act="mockview"][data-v="${d.v}"]`; }
+  else if (d.act === 'mockuncat') { showUncat = !showUncat; mockAddress(); state.refocus = '[data-act="mockuncat"]'; }
+  else if (d.act) return toast('Not built in the mock-up');
+  else if (d.sel) state.sel = d.sel;
+  save(); render();
+});
+document.addEventListener('keydown', e => {
+  if (rmenu) return rmenuKey(e);
+  if (viewMenu) { viewKey(e); if (e.defaultPrevented) return; }
+  if (e.target.matches('input.rowrename')) {
+    if (e.key === 'Enter') { e.preventDefault(); if (!e.repeat) { commitRename(); render(); } }
+    else if (e.key === 'Escape') { e.preventDefault(); const id = renaming.id; renaming = null; state.refocus = `[data-sel="${id}"]`; render(); }
+    return;
+  }
+  /* The Menu key or Shift+F10 on a row or tile opens its menu. */
+  if ((e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey)) && e.target.matches('tr.row[data-sel], .tile[data-sel]')) {
+    e.preventDefault(); return openRmenuByKey(e.target.dataset.sel);
+  }
+  /* A held Enter or Space never opens, advances or sends: on a figure or anywhere in the move box, a repeat is dropped
+     (stopping its default also stops the click a button would make of it). */
+  if (e.repeat && (e.key === 'Enter' || e.key === ' ') && (e.target.closest('.move-box') || e.target.closest('[data-move]') || e.target.closest('[data-act="fund"],[data-act="fundpay"]'))
+      && (e.key === 'Enter' || e.target.matches('button'))) { e.preventDefault(); return; }
+  if (state.hide && e.target.closest('.hide-box')) {
+    if (e.key === 'Escape') { e.preventDefault(); closeHide(); return render(); }
+    if (e.repeat && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); return; }
+    if (e.key === 'Tab') {   /* focus stays inside the box */
+      const stops = [...$('.hide-box').querySelectorAll('button')], i = stops.indexOf(e.target);
+      if (e.shiftKey && i === 0) { e.preventDefault(); stops[stops.length - 1].focus(); }
+      else if (!e.shiftKey && i === stops.length - 1) { e.preventDefault(); stops[0].focus(); }
+    }
+    return;
+  }
+  if (state.fund && e.target.closest('.fund-box')) {
+    if (e.key === 'Escape') { e.preventDefault(); closeFund(); return render(); }
+    if (e.key === 'Tab') {   /* focus stays inside the box */
+      const stops = [...$('.fund-box').querySelectorAll('[tabindex="0"], button')], i = stops.indexOf(e.target);
+      if (e.shiftKey && i === 0) { e.preventDefault(); stops[stops.length - 1].focus(); }
+      else if (!e.shiftKey && i === stops.length - 1) { e.preventDefault(); stops[0].focus(); }
+      return;
+    }
+    if (e.target.id === 'fd-l') {
+      const n = fundChoicesOf().length;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); state.fund.active = Math.min(n - 1, Math.max(0, state.fund.active + (e.key === 'ArrowDown' ? 1 : -1))); return render(); }
+      if (e.key === 'Enter') { e.preventDefault(); if (!e.repeat) doFund(); return render(); }
+    }
+    return;
+  }
+  if (state.move && e.target.closest('.move-box')) {
+    const m = state.move;
+    if (e.key === 'Escape') { closeMove(); return render(); }
+    if (e.key === 'Tab') {   /* focus stays inside the box */
+      const stops = [...$('.move-box').querySelectorAll('input, button')], i = stops.indexOf(e.target);
+      if (e.shiftKey && i === 0) { e.preventDefault(); stops[stops.length - 1].focus(); }
+      else if (!e.shiftKey && i === stops.length - 1) { e.preventDefault(); stops[0].focus(); }
+      return;
+    }
+    if (e.target.id === 'mv-a' && e.key === 'Enter') { e.preventDefault(); m.focus = 'q'; return render(); }
+    if (e.target.id === 'mv-c') {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); m.active = Math.max(0, m.active + (e.key === 'ArrowDown' ? 1 : -1)); m.focus = 'q'; return render(); }
+      if (e.key === 'Enter') { e.preventDefault(); doMove(); return render(); }
+    }
+    return;
+  }
+  if (e.target.matches('input.alloc')) {
+    if (e.key === 'Enter') { commit(e.target); render(); }
+    else if (e.key === 'Escape') { state.editing = null; render(); }
+    return;
+  }
+  if (e.key === 'Enter' && e.target.matches('tr[data-sel]')) { state.sel = e.target.dataset.sel; render(); }
+  /* Undo keys: never while typing in a field, where the browser's own text undo applies. */
+  const z = (e.ctrlKey || e.metaKey) && !e.repeat && !e.target.matches('input:not([type=checkbox]), textarea, select') ? e.key.toLowerCase() : '';
+  if (z === 'z' && !e.shiftKey) { e.preventDefault(); restore(undoStack, redoStack, 'Undo'); render(); }
+  else if (z === 'y' || (z === 'z' && e.shiftKey)) { e.preventDefault(); restore(redoStack, undoStack, 'Redo'); render(); }
+});
+document.addEventListener('input', e => {
+  if (e.target.matches('input.rowrename')) { renaming.draft = e.target.value; if (renaming.err) { renaming.err = ''; render(); } return; }
+  if (!state.move) return;
+  if (e.target.id === 'mv-a') { state.move.amount = e.target.value; state.move.typed = true; state.move.error = ''; }
+  else if (e.target.id === 'mv-c') { state.move.q = e.target.value; state.move.active = 0; state.move.focus = 'q'; state.move.error = ''; render(); }
+});
+document.addEventListener('focusout', e => {
+  if (e.target.matches('input.alloc') && state.editing) { commit(e.target); setTimeout(render, 0); }
+  /* Leaving Rename's box saves it; a redraw that removes the box is not leaving it. */
+  if (e.target.matches('input.rowrename') && renaming && !render.busy) { commitRename(); setTimeout(render, 0); }
+});
+render();
+{
+  const q = new URLSearchParams(location.search);
+  if (q.get('rename') === 'row') { renaming = { id: 'groceries', draft: 'Groceries', err: '', select: true }; render(); }
+  else if (q.get('rename') === 'refused') { renaming = { id: 'groceries', draft: 'Fuel', err: window.categoryNameRefusal('Fuel', 'groceries') }; render(); }
+  if (q.get('menu') === 'row') openRmenuByKey('groceries');
+  if (q.get('hide') === 'money') { state.hide = { id: 'groceries', ...hideAskOf(find('groceries')) }; render(); }
+  else if (q.get('hide') === 'over') { state.hide = { id: 'eating', ...hideAskOf(find('eating')) }; render(); }
+  else if (q.get('hide') === 'later') { find('holiday').later = 60000; state.hide = { id: 'holiday', ...hideAskOf(find('holiday')) }; render(); }
+}
+</script>
+</body>
+</html>
