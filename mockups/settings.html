@@ -25,7 +25,7 @@ const SITE = 'https://budget.example.net';
 const CALLBACK = SITE + '/signin-oidc';
 /* App settings. A budget's own settings (its name, the weekday weeks are counted by, its pay) are on its Budget
    settings page, reached from the budget menu at the top of its side panel. */
-const SECTIONS = [['people', 'People'], ['sso', 'Single sign-on'], ['budget', 'Budgets'], ['bankfeed', 'Bank feed']];
+const SECTIONS = [['people', 'Users'], ['sso', 'Single sign-on'], ['budget', 'Budgets'], ['bankfeed', 'Bank feed']];
 const PRIVACY_URL = SITE + '/privacy', JWKS_URL = SITE + '/.well-known/jwks.json';
 const EXAMPLE = { issuer: 'https://id.example.net/application/o/household/', clientId: 'household-budget', secret: 'invented-secret-for-the-mock', label: 'Household sign-in', scopes: 'openid profile email', autoCreate: false };
 const INVITE_DAYS = 7;
@@ -146,7 +146,24 @@ function ticksHtml(prefix, bind, legend) {
 const sameSet = (a, b) => a.length === b.length && a.every(x => b.includes(x));
 const budgetNames = ids => BUDGETS.filter(b => ids.includes(b.id)).map(b => esc(b.name)).join(', ');
 
-/* ---------- People ---------- */
+/* ---------- Users (the section's id stays people) ---------- */
+/* Role (owner, 14 December 2026): a choice of Administrator or Member, sent only by Change role, so moving through the
+   list with the keyboard sends nothing. Making someone an administrator needs a fresh sign-in, as before; the last
+   administrator's box is disabled with the reason. A member's own panel says their role and offers nothing. */
+function roleRow(p) {
+  const id = p.id, key = 'role-' + id, self = id === meId(), stored = p.admin ? 'admin' : 'member';
+  if (self && !p.admin) return `<div class="prow"><span class="lbl">Role</span><div><p>Member.</p></div></div>`;
+  if (S.draft[key] === undefined) S.draft[key] = stored;
+  const chosen = S.draft[key], changed = chosen !== stored, last = lastAdmin(p);
+  const opt = (v, t) => `<option value="${v}"${chosen === v ? ' selected' : ''}>${t}</option>`;
+  const why = last ? `<small id="la-${id}">${self ? 'You are' : 'They are'} the only administrator. Make someone else one first.</small>`
+    : changed && chosen === 'member' && !self ? '<small>Making them a member also cancels any invite links they made.</small>'
+    : '<small>An administrator can add users and change sign-in, and sees every budget.</small>';
+  return `<div class="prow"><span class="lbl">Role</span><div>
+      <div class="inline" style="max-width:420px"><select id="${key}" aria-label="Role" data-bind="draft.${key}" ${last ? `disabled aria-describedby="la-${id}"` : ''}>${opt('admin', 'Administrator')}${opt('member', 'Member')}</select>
+      ${changed ? btn('role-save', 'Change role', 'blue sm', id) + btn('role-cancel', 'Cancel', 'ghost sm', id) : ''}</div>
+      ${why}</div></div>`;
+}
 function signsInWith(p) {
   if (p.off) return 'Cannot sign in while turned off';
   const ways = [p.hasPassword && passwordsOn() && 'a password', p.hasOidc && ssoLive() && esc(label())].filter(Boolean);
@@ -210,9 +227,7 @@ function selfBody(p) {
       <div class="btnrow">${btn('sso-connect', ssoIcon(S.icon) + 'Connect ' + esc(label()), 'blue sm' + ssoClass(S.icon), id)}</div>`;
   const ssoRow = `<div class="prow"><span class="lbl">Single sign-on</span><div>${sso}${proofHtml('sso-' + id)}</div></div>`;
 
-  const adminRow = !p.admin ? '' : `<div class="prow"><span class="lbl">Administrator</span><div>
-      <div class="btnrow">${btn('admin-remove', 'Stop being an administrator', 'ghost sm', id, lastAdmin(p) ? 'disabled aria-describedby="la-' + id + '"' : '')}</div>
-      ${lastAdmin(p) ? `<small id="la-${id}">You are the only administrator. Make someone else one first.</small>` : ''}</div></div>`;
+  const adminRow = roleRow(p);
   const budgets = `<div class="prow"><span class="lbl">Budgets</span><div>${p.admin ? '<p>Every budget, as an administrator.</p>'
       : `<p>${p.budgets.length ? 'You can use ' + budgetNames(p.budgets) + '.' : 'You have not been given a budget yet. Ask an administrator.'}</p>`}</div></div>`;
   /* Ends every session of this person on the server, this browser included (SPEC 4.1d). */
@@ -238,8 +253,7 @@ function otherBody(p) {
   const ssoLine = !ssoLive() ? '' : p.hasOidc ? `<p><span class="ok">Has connected ${esc(label())}.</span></p>`
     : `<p>Has not connected ${esc(label())}. Only they can, from Settings.</p>`;
   const signin = `<div class="prow"><span class="lbl">Signing in</span><div><p>${signsInWith(p)}.</p>${ssoLine}</div></div>`;
-  const admin = `<div class="prow"><span class="lbl">Administrator</span><div>${p.admin ? '' : '<p>Not an administrator.</p>'}
-      <div class="btnrow">${p.admin ? btn('admin-remove', 'Remove administrator', 'ghost sm', id, lastAdmin(p) ? 'disabled' : '') : btn('admin-make', 'Make administrator', 'ghost sm', id)}</div></div></div>`;
+  const admin = roleRow(p);
   const access = `<div class="prow"><span class="lbl">Access</span><div>${p.off
       ? `<p>Turned off.</p><div class="btnrow">${btn('turn-on', 'Turn back on', 'ghost sm', id)}</div>`
       : `<p>Can sign in.</p><div class="btnrow">${btn('turn-off', 'Turn off', 'ghost sm', id, lastAdmin(p) ? 'disabled' : '')}</div><small>Turning off signs them out everywhere. Their history stays.</small>`}</div></div>`;
@@ -268,22 +282,25 @@ function invitedBody(p) {
     <div class="prow"><span class="lbl">Invite</span><div><div class="btnrow">${btn('inv-renew', 'Make a new link', 'ghost sm', id)}${btn('inv-cancel', 'Cancel invite', 'ghost sm', id)}${btn('inv-preview', 'See what they see (mock only)', 'ghost sm', id)}</div>
       <small>A new link replaces the old one and lasts ${INVITE_DAYS} days.</small></div></div>${proofHtml('row-' + id)}`;
 }
+const addAdmin = () => S.draft['add-role'] === 'admin';
 function addHtml() {
   if (!S.adding) return '';
   const d = S.draft;
   const pwOnly = d['add-mode'] === 'password';
-  return `<div class="addcard" role="group" aria-labelledby="add-title"><h2 id="add-title">Add a person</h2>
+  return `<div class="addcard" role="group" aria-labelledby="add-title"><h2 id="add-title">Add a user</h2>
     ${fld('add-name', 'Their name', 'draft.add-name', 'autocomplete="off"', '<small>They can change it later.</small>')}
-    ${chk('add-admin', 'Make them an administrator (they can add people and change sign-in)', 'draft.add-admin')}
+    <div class="field sm"><label for="add-role">Role</label><select id="add-role" data-bind="draft.add-role">
+      <option value="member"${addAdmin() ? '' : ' selected'}>Member</option><option value="admin"${addAdmin() ? ' selected' : ''}>Administrator</option></select>
+      <small>An administrator can add users and change sign-in, and sees every budget.</small></div>
     <fieldset class="choice"><legend>How they get in</legend>
       <label><input type="radio" name="add-mode" value="invite" data-bind="draft.add-mode" ${!pwOnly ? 'checked' : ''}><span><b>Send them an invite link</b><small>They choose ${waysIn()} themselves.</small></span></label>
       <label><input type="radio" name="add-mode" value="password" data-bind="draft.add-mode" ${pwOnly ? 'checked' : ''} ${passwordsOn() ? '' : 'disabled'}><span><b>Give them a username and temporary password</b><small>${passwordsOn() ? 'For someone beside you. They change it after signing in.' : 'Not available while password sign-in is off.'}</small></span></label>
     </fieldset>
     ${pwOnly ? `<div class="two">${fld('add-user', 'Username', 'draft.add-user', 'autocomplete="off"')}${fld('add-temp', 'Temporary password', 'draft.add-temp', 'type="password" autocomplete="new-password"', '<small>At least 10 characters.</small>')}</div>` : ''}
-    ${d['add-admin'] ? '<p class="note">Every budget, as an administrator.</p>'
+    ${addAdmin() ? '<p class="note">Every budget, as an administrator.</p>'
       : pwOnly ? '<p class="note">Give them budgets from their row once they are added.</p>'
       : ticksHtml('add-b', 'draft.add-budgets', 'Budgets they can use')}
-    <div class="btnrow" style="margin-top:0">${pwOnly ? btn('add-password', 'Add person', 'blue sm') : btn('add-invite', 'Create invite link', 'blue sm')}${btn('add-cancel', 'Cancel')}</div>
+    <div class="btnrow" style="margin-top:0">${pwOnly ? btn('add-password', 'Add user', 'blue sm') : btn('add-invite', 'Create invite link', 'blue sm')}${btn('add-cancel', 'Cancel')}</div>
     ${proofHtml('add')}</div>`;
 }
 function peopleSection() {
@@ -291,12 +308,12 @@ function peopleSection() {
       <p>How you sign in.</p></div>
     <div class="pane ppanel solo" id="ppanel">${personPanel(me())}</div></section>`;
   const panel = S.adding ? addHtml() : personPanel(P(S.sel) || me());
-  return `<section aria-labelledby="sec-title"><div class="sechead withbtn"><div><h1 id="sec-title" tabindex="-1">People</h1>
-      <p>Select a person to change how they sign in.</p></div>
-      <button type="button" class="btn ghost" id="add-btn" data-go="add-open">+ Add a person</button></div>
-    <div class="pinner"><div class="pane plist"><table aria-label="People"><thead><tr><th>Name</th><th>Role</th><th>Password</th><th>Single sign-on</th><th>Last signed in</th><th>Last used</th><th>Status</th></tr></thead>
+  return `<section aria-labelledby="sec-title"><div class="sechead withbtn"><div><h1 id="sec-title" tabindex="-1">Users</h1>
+      <p>Select a user to change their role or how they sign in.</p></div>
+      <button type="button" class="btn ghost" id="add-btn" data-go="add-open">+ Add a user</button></div>
+    <div class="pinner"><div class="pane plist"><table aria-label="Users"><thead><tr><th>Name</th><th>Role</th><th>Password</th><th>Single sign-on</th><th>Last signed in</th><th>Last used</th><th>Status</th></tr></thead>
       <tbody>${PEOPLE.map(rowHtml).join('')}</tbody></table></div>
-      <aside class="pane ppanel" id="ppanel" aria-label="${S.adding ? 'Add a person' : 'Selected person'}">${panel}</aside></div></section>`;
+      <aside class="pane ppanel" id="ppanel" aria-label="${S.adding ? 'Add a user' : 'Selected user'}">${panel}</aside></div></section>`;
 }
 
 /* ---------- Single sign-on ---------- */
@@ -406,7 +423,7 @@ function summary() {
       <dt>Client secret</dt><dd>Saved, never shown</dd>
       <dt>Callback address</dt><dd>${esc(CALLBACK)} <button type="button" class="linkbtn" data-go="cb-copy">Copy</button></dd>
       <dt>Button icon</dt><dd>${iconField('s')}</dd>
-      <dt>Connected</dt><dd>${n} of ${total} people <button type="button" class="linkbtn" data-sec="people">See People</button></dd>
+      <dt>Connected</dt><dd>${n} of ${total} people <button type="button" class="linkbtn" data-sec="people">See Users</button></dd>
       <dt>Password sign-in</dt><dd>${pwRow}</dd>
       ${w.autoCreate ? '<dt>New people</dt><dd>Anyone the provider lets in gets an account automatically</dd>' : ''}</dl>
     ${actions}${panel}</div>`;
@@ -577,8 +594,10 @@ const GO = {
     needProof('sso-' + id, `Connecting ${label()} changes how you sign in.`, () => { P(id).hasOidc = true; toast(`Went to ${label()} and back: your account is connected`); if (!S.wiz.finished) { S.wiz.step = 4; S.wiz.fail = false; S.focus = 'step-4'; } });
   },
   'sso-disconnect'(id) { needProof('sso-' + id, `Disconnecting ${label()} changes how you sign in.`, () => { P(id).hasOidc = false; toast('Single sign-on disconnected. Your other devices have been signed out.'); }); },
-  'admin-make'(id) { needProof('row-' + id, `Making ${P(id).name} an administrator lets them change people and sign-in.`, () => { P(id).admin = true; toast(`${P(id).name} is now an administrator`); }); },
-  'admin-remove'(id) { const p = P(id); if (lastAdmin(p)) return; p.admin = false; toast(id === meId() ? 'You are no longer an administrator' : `${p.name} is no longer an administrator`); if (id === meId() && S.section === 'sso') S.section = 'people'; },
+  'role-save'(id) { if (S.draft['role-' + id] === 'admin') GO['admin-make'](id); else GO['admin-remove'](id); },
+  'role-cancel'(id) { delete S.draft['role-' + id]; S.pending = null; S.focus = 'role-' + id; },
+  'admin-make'(id) { needProof('row-' + id, `Making ${P(id).name} an administrator lets them change users and sign-in.`, () => { P(id).admin = true; delete S.draft['role-' + id]; S.focus = 'role-' + id; toast(`${P(id).name} is now an administrator`); }); },
+  'admin-remove'(id) { const p = P(id); if (lastAdmin(p)) return; p.admin = false; delete S.draft['role-' + id]; S.focus = id === meId() ? 'pp-title' : 'role-' + id; toast(id === meId() ? 'You are no longer an administrator' : `${p.name} is no longer an administrator`); if (id === meId() && S.section === 'sso') S.section = 'people'; },
   'signout-everywhere'() { toast('Signed out on every device. In the app this goes to the sign-in page (mock only).'); },
   'turn-off'(id) { const p = P(id); p.off = true; toast(`${p.name} turned off and signed out everywhere`); },
   'turn-on'(id) { needProof('row-' + id, `Turning ${P(id).name} back on lets them sign in again.`, () => { P(id).off = false; toast(`${P(id).name} turned back on`); }); },
@@ -595,11 +614,11 @@ const GO = {
   'inv-preview'(id) { S.landing = { id, state: 'open' }; },
 
   'add-open'() { S.adding = {}; S.pending = null; S.edit = {}; S.draft['add-mode'] = 'invite'; S.panelReset = true; S.focus = 'add-name'; },
-  'add-cancel'() { S.adding = null; S.pending = null; clearPw(); ['add-name', 'add-admin', 'add-user'].forEach(k => delete S.draft[k]); S.draft['add-budgets'] = []; S.focus = 'add-btn'; },
+  'add-cancel'() { S.adding = null; S.pending = null; clearPw(); ['add-name', 'add-role', 'add-user'].forEach(k => delete S.draft[k]); S.draft['add-budgets'] = []; S.focus = 'add-btn'; },
   'add-invite'() {
     const name = (S.draft['add-name'] || '').trim(); if (!name) { S.focus = 'add-name'; return toast('Give their name'); }
-    needProof('add', `An invite link lets whoever holds it join${S.draft['add-admin'] ? ' as an administrator' : ''}.`, () => {
-      const p = makeInvite(name, !!S.draft['add-admin'], S.draft['add-admin'] ? [] : [...S.draft['add-budgets']]); S.adding = null; S.sel = p.id; S.shown = { id: p.id, link: inviteLink() }; S.panelReset = true; ['add-name', 'add-admin'].forEach(k => delete S.draft[k]); S.draft['add-budgets'] = []; S.focus = 'link-' + p.id; toast(`Invite link made for ${name}`);
+    needProof('add', `An invite link lets whoever holds it join${addAdmin() ? ' as an administrator' : ''}.`, () => {
+      const p = makeInvite(name, addAdmin(), addAdmin() ? [] : [...S.draft['add-budgets']]); S.adding = null; S.sel = p.id; S.shown = { id: p.id, link: inviteLink() }; S.panelReset = true; ['add-name', 'add-role'].forEach(k => delete S.draft[k]); S.draft['add-budgets'] = []; S.focus = 'link-' + p.id; toast(`Invite link made for ${name}`);
     });
   },
   'add-password'() {
@@ -607,8 +626,8 @@ const GO = {
     if (!name || !user) return toast('Give their name and a username');
     if ((d['add-temp'] || '').length < 10) return toast('Use a password of at least 10 characters');
     needProof('add', `Adding ${name} lets them sign in.`, () => {
-      const np = { id: 'p-' + token().slice(0, 6), name, username: user, admin: !!d['add-admin'], hasPassword: true, hasOidc: false, last: 'Never', used: 'Never', budgets: [] }; PEOPLE.push(np);
-      ['add-name', 'add-admin', 'add-user'].forEach(k => delete d[k]); pick(np.id); S.focus = 'pr-' + np.id; toast(`${name} added`);
+      const np = { id: 'p-' + token().slice(0, 6), name, username: user, admin: addAdmin(), hasPassword: true, hasOidc: false, last: 'Never', used: 'Never', budgets: [] }; PEOPLE.push(np);
+      ['add-name', 'add-role', 'add-user'].forEach(k => delete d[k]); pick(np.id); S.focus = 'pr-' + np.id; toast(`${name} added`);
     });
   },
 
@@ -747,6 +766,7 @@ document.addEventListener('change', e => {
   const v = el.type === 'checkbox' ? el.checked : el.value;
   if (el.type !== 'checkbox' && el.type !== 'radio' && el.tagName !== 'SELECT') return;
   if (b.startsWith('S.')) S[b.slice(2)] = v; else set(b, v);
+  if (b.startsWith('draft.role-')) S.pending = null;
   if (el.dataset.goChange) GO[el.dataset.goChange]();
   S.focus = el.id || null; if (el.type === 'radio') S.focus = null;
   render();
