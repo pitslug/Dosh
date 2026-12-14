@@ -684,4 +684,89 @@ describe('Users and Role (SPEC 4.1b)', () => {
       .toBe('There must always be at least one enabled administrator. Make someone else an administrator first.');
     expect(update).toHaveBeenLastCalledWith('u1', { isAdmin: false });
   });
+
+  /**
+   * Releases a held answer as a real network answer arrives: with no event under way. jsdom keeps the last click as
+   * `window.event`, which makes React commit at once; without it React commits later, as in a browser.
+   */
+  async function releaseWithNoEvent(release: () => void, until: () => unknown) {
+    vi.stubGlobal('event', undefined);
+    try {
+      release();
+      await waitFor(until);
+      await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+    } finally { vi.unstubAllGlobals(); }
+  }
+
+  it('after Change role the focus ends on the Role box, once it is enabled again (first send)', async () => {
+    await server.api.updateUser('u2', { isAdmin: true, currentPassword: 'right' });
+    const h = hold();
+    const real = server.api.updateUser.bind(server.api);
+    vi.spyOn(server.api, 'updateUser').mockImplementationOnce(async (id, body) => { await h.gate; return real(id, body); });
+    open('/settings?section=people');
+    fireEvent.click(await screen.findByRole('button', { name: 'Jordan' }));
+    const box = await role();
+    choose(box, 'member');
+    const change = panel().getByRole('button', { name: 'Change role' });
+    change.focus();
+    fireEvent.click(change);
+    await waitFor(() => expect(box.disabled).toBe(true));
+    await releaseWithNoEvent(h.release, () => expect(screen.getByText('Jordan is no longer an administrator')).toBeTruthy());
+    expect(box.disabled).toBe(false);
+    expect(document.activeElement).toBe(box);
+  });
+
+  it('after Change role the focus ends on the Role box, once it is enabled again (resend after proof)', async () => {
+    const h = hold();
+    const real = server.api.updateUser.bind(server.api);
+    const update = vi.spyOn(server.api, 'updateUser').mockImplementation(async (id, body) => {
+      if (body.currentPassword) await h.gate;
+      return real(id, body);
+    });
+    open('/settings?section=people');
+    fireEvent.click(await screen.findByRole('button', { name: 'Jordan' }));
+    const box = await role();
+    choose(box, 'admin');
+    fireEvent.click(panel().getByRole('button', { name: 'Change role' }));
+    type(await panel().findByLabelText('Your current password'), 'right');
+    fireEvent.click(panel().getByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(2));
+    await releaseWithNoEvent(h.release, () => expect(screen.getByText('Jordan is now an administrator')).toBeTruthy());
+    expect(box.disabled).toBe(false);
+    expect(document.activeElement).toBe(box);
+  });
+
+  it('typing a new password does not swallow a Turn back on that is on its way', async () => {
+    await server.api.updateUser('u2', { isDisabled: true });
+    const h = hold();
+    const real = server.api.updateUser.bind(server.api);
+    vi.spyOn(server.api, 'updateUser').mockImplementationOnce(async (id, body) => { await h.gate; return real(id, body); });
+    open('/settings?section=people');
+    fireEvent.click(await screen.findByRole('button', { name: 'Jordan' }));
+    fireEvent.click(await panel().findByRole('button', { name: 'Turn back on' }));
+    fireEvent.click(panel().getByRole('button', { name: 'Give them a password' }));
+    try {
+      type(panel().getByLabelText('New password for Jordan'), 'new-password-1');
+    } finally { h.release(); }
+    type(await panel().findByLabelText('Your current password'), 'right');
+    fireEvent.click(panel().getByRole('button', { name: 'Confirm' }));
+    expect(await screen.findByText('Jordan turned back on')).toBeTruthy();
+    expect((panel().getByLabelText('New password for Jordan') as HTMLInputElement).value).toBe('new-password-1');
+  });
+
+  it('drops a role change held for proof once the stored role changes, so Confirm cannot send it', async () => {
+    const update = vi.spyOn(server.api, 'updateUser');
+    const qc = open('/settings?section=people');
+    fireEvent.click(await screen.findByRole('button', { name: 'Jordan' }));
+    choose(await role(), 'admin');
+    fireEvent.click(panel().getByRole('button', { name: 'Change role' }));
+    expect(await panel().findByLabelText('Your current password')).toBeTruthy();
+    act(() => {
+      qc.setQueryData<{ id: string; isAdmin: boolean }[]>(['users'], (old) => old?.map((u) => (u.id === 'u2' ? { ...u, isAdmin: true } : u)));
+    });
+    await panel().findByText('Every budget, as an administrator.');
+    expect(panel().queryByLabelText('Your current password')).toBeNull();
+    expect(panel().queryByRole('button', { name: 'Confirm' })).toBeNull();
+    expect(update).toHaveBeenCalledTimes(1);
+  });
 });
