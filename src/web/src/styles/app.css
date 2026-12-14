@@ -282,6 +282,8 @@ tr.row:focus-visible { outline: 3px solid var(--mode); outline-offset: -3px; }
 .rep .rtbl tr.rnet td { font-weight: 700; border-top: 2px solid var(--ink); font-size: calc(14px * var(--type-scale)); }
 .rep .rtbl td.i1 { padding-left: 28px; } .rep .rtbl td.i2 { padding-left: 46px; }
 .rep .rtbl td.z { color: var(--muted); }
+.rep .rtbl tr.rsec th .twist { color: var(--ink); }
+.rep .rtbl tr.nwpart td small { display: inline; margin-left: 8px; font-weight: 400; color: var(--muted); }
 .rep .rtbl .twist { border: 0; background: none; padding: 0 4px 0 0; width: 18px; color: var(--muted); }
 .rep .rtbl .tag { margin-left: 6px; background: var(--paper); color: var(--muted); font-weight: 500; }
 .rep .rtbl button.rowpick { border: 0; background: none; padding: 0; text-align: left; color: inherit; font: inherit; text-decoration: underline; text-decoration-color: var(--line); text-underline-offset: 3px; }

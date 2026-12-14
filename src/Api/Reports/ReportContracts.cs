@@ -46,13 +46,30 @@ public sealed record NetWorthMonth(string Month, long AssetsCents, long DebtsCen
 /// <summary>An account's balances signed as its section shows them: a debt is a positive amount owed (minus the balance).</summary>
 public sealed record NetWorthAccount(Guid AccountId, string Name, AccountGroup Group, bool IsClosed, ReportSide Side, long OpeningCents, long[] Months);
 
+/// <summary>The parts Net worth's table folds: Assets' Cash, Tracking and Closed; Debts' Open and Closed.</summary>
+public enum NetWorthPartKind
+{
+    Cash,
+    Tracking,
+    Open,
+    Closed,
+}
+
+/// <summary>
+/// A part of one side: its accounts in <c>Accounts</c>' order, and their figures added up as their side shows them, so a side's
+/// parts add up to its <c>AssetsCents</c> or <c>DebtsCents</c>.
+/// </summary>
+public sealed record NetWorthPart(ReportSide Side, NetWorthPartKind Part, IReadOnlyList<Guid> AccountIds, long OpeningCents, long[] Months);
+
 /// <summary>
 /// <c>GET /reports/net-worth</c>: balances at the end of the day before <c>from</c> (the opening) and at the end of each month
-/// (at <c>to</c> for the last). <c>ChangeCents</c> is the net at the end less the net at the opening.
+/// (at <c>to</c> for the last). <c>ChangeCents</c> is the net at the end less the net at the opening. <c>Parts</c> lists, in order,
+/// Assets' cash, tracking and closed and Debts' open and closed, each only when it holds an account.
 /// </summary>
 public sealed record NetWorthReport(
     DateOnly From, DateOnly To, IReadOnlyList<Guid> AccountIds, bool Cut,
-    NetWorthOpening Opening, IReadOnlyList<NetWorthMonth> Months, IReadOnlyList<NetWorthAccount> Accounts, long ChangeCents);
+    NetWorthOpening Opening, IReadOnlyList<NetWorthMonth> Months, IReadOnlyList<NetWorthAccount> Accounts, IReadOnlyList<NetWorthPart> Parts,
+    long ChangeCents);
 
 /// <summary>An item's share of the total of the items above zero, in basis points; 0 at or below zero.</summary>
 public sealed record SpendingItem(string Key, string Name, long TotalCents, long ShareBp);

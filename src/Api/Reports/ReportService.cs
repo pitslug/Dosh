@@ -159,7 +159,8 @@ public sealed class ReportService(AppDbContext db, TimeProvider clock)
             var (assets, debts) = Sections(r => r.Months[i]);
             return new NetWorthMonth(c.Month, assets, debts, checked(assets - debts));
         }).ToList();
-        return new NetWorthReport(dates.From, dates.To, Ids(chosen), dates.Cut, opening, monthRows, rows, checked(monthRows[^1].NetCents - opening.NetCents));
+        return new NetWorthReport(dates.From, dates.To, Ids(chosen), dates.Cut, opening, monthRows, rows, Parts(rows),
+            checked(monthRows[^1].NetCents - opening.NetCents));
     }
 
     public async Task<BalancesReport> BalancesAsync(IQueryCollection query)
@@ -184,6 +185,36 @@ public sealed class ReportService(AppDbContext db, TimeProvider clock)
         var everyDay = chosen.SelectMany(a => balances.DaysWithEntries(a.Id, dates.From, dates.To)).Distinct().Order();
         var combined = new BalanceLine(Points(everyDay, day => chosen.Aggregate(0L, (sum, a) => checked(sum + balances.Cents(a.Id, day)))));
         return new BalancesReport(dates.From, dates.To, Ids(chosen), dates.Cut, lines, combined);
+    }
+
+    /// <summary>
+    /// The parts Net worth's table folds (docs/SPEC.md 4.28, "Folding Net worth's table"), in order, each only when it holds an
+    /// account: the figures are its accounts' rows added up, already signed as their side shows them.
+    /// </summary>
+    private static List<NetWorthPart> Parts(IReadOnlyList<NetWorthAccount> rows)
+    {
+        static NetWorthPartKind PartOf(NetWorthAccount a) =>
+            a.IsClosed ? NetWorthPartKind.Closed
+            : a.Side == ReportSide.Debts ? NetWorthPartKind.Open
+            : a.Group == AccountGroup.Tracking ? NetWorthPartKind.Tracking : NetWorthPartKind.Cash;
+
+        (ReportSide Side, NetWorthPartKind Part)[] order =
+        [
+            (ReportSide.Assets, NetWorthPartKind.Cash), (ReportSide.Assets, NetWorthPartKind.Tracking), (ReportSide.Assets, NetWorthPartKind.Closed),
+            (ReportSide.Debts, NetWorthPartKind.Open), (ReportSide.Debts, NetWorthPartKind.Closed),
+        ];
+        var parts = new List<NetWorthPart>();
+        foreach (var (side, part) in order)
+        {
+            var mine = rows.Where(r => r.Side == side && PartOf(r) == part).ToList();
+            if (mine.Count == 0) continue;
+            var months = new long[mine[0].Months.Length];
+            foreach (var r in mine)
+                for (var i = 0; i < months.Length; i++) months[i] = checked(months[i] + r.Months[i]);
+            parts.Add(new NetWorthPart(side, part, mine.Select(r => r.AccountId).ToList(),
+                mine.Aggregate(0L, (sum, r) => checked(sum + r.OpeningCents)), months));
+        }
+        return parts;
     }
 
     private static List<Guid> Ids(IEnumerable<Account> accounts) => accounts.Select(a => a.Id).ToList();

@@ -1281,10 +1281,13 @@ export interface ProfitLossReport extends ReportBase {
 }
 export interface NetWorthPoint { assetsCents: Cents; debtsCents: Cents; netCents: Cents }
 export interface NetWorthAccount { accountId: Id; name: string; group: AccountGroup; isClosed: boolean; side: 'assets' | 'debts'; openingCents: Cents; months: Cents[] }
+/** A part Net worth's table folds: its accounts and their figures, from the server, signed as its side shows them. */
+export interface NetWorthPart { side: 'assets' | 'debts'; part: 'cash' | 'tracking' | 'open' | 'closed'; accountIds: Id[]; openingCents: Cents; months: Cents[] }
 export interface NetWorthReport extends ReportBase {
   opening: NetWorthPoint & { date: IsoDate };
   months: (NetWorthPoint & { month: IsoMonth })[];
   accounts: NetWorthAccount[];
+  parts: NetWorthPart[];
   changeCents: Cents;
 }
 export interface SpendingItem { key: string; name: string; totalCents: Cents; shareBp: number }

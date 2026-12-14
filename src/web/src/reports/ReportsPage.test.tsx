@@ -353,6 +353,70 @@ describe('reports page', () => {
   });
 });
 
+describe('folding Net worth’s table (SPEC 4.28)', () => {
+  const fold = (name: string) => screen.getByRole('button', { name });
+  /** A part's row: its first cell is the fold, the part's name and its count. */
+  const partRow = (name: string) => Array.from(document.querySelectorAll<HTMLTableRowElement>('.rep tr.nwpart'))
+    .find((tr) => tr.cells[0]?.textContent?.replace(/^[▾▸]/, '').startsWith(name)) ?? null;
+  const rowOf = (name: string) => partRow(name) as HTMLElement;
+
+  it('starts with Assets, Debts, Cash and Tracking open and Closed folded, with no Closed tag', async () => {
+    open(`${PAGE}/net-worth`);
+    await screen.findByRole('cell', { name: 'Total assets' });
+    for (const name of ['Hide assets', 'Hide debts', 'Hide cash assets', 'Hide tracking assets']) expect(fold(name).getAttribute('aria-expanded')).toBe('true');
+    expect(fold('Show closed assets').getAttribute('aria-expanded')).toBe('false');
+    expect(screen.getByRole('cell', { name: 'Everyday' })).toBeTruthy();
+    expect(screen.queryByRole('cell', { name: 'Old savings' })).toBeNull();
+    expect(rowOf('Closed').textContent).toContain('1 account');
+    expect(rowOf('Cash').textContent).toContain('3 accounts');
+    expect(screen.queryByRole('button', { name: /open debts/ })).toBeNull();
+    // Debts' open accounts sit directly under Debts.
+    expect(screen.getByRole('cell', { name: 'Credit card' })).toBeTruthy();
+    expect(document.querySelector('.rep .rtbl .tag')).toBeNull();
+  });
+
+  it('folds and shows each side and part, display only: a folded side keeps its total, a folded part its row', async () => {
+    open(`${PAGE}/net-worth`);
+    await screen.findByRole('cell', { name: 'Total assets' });
+    const address = where();
+    fireEvent.click(fold('Show closed assets'));
+    expect(screen.getByRole('cell', { name: 'Old savings' })).toBeTruthy();
+    expect(fold('Hide closed assets').getAttribute('aria-expanded')).toBe('true');
+
+    fireEvent.click(fold('Hide cash assets'));
+    expect(screen.queryByRole('cell', { name: 'Everyday' })).toBeNull();
+    expect(rowOf('Cash')).toBeTruthy();
+    expect(fold('Show cash assets').getAttribute('aria-expanded')).toBe('false');
+
+    fireEvent.click(fold('Hide assets'));
+    expect(partRow('Cash')).toBeNull();
+    expect(screen.queryByRole('cell', { name: 'Old savings' })).toBeNull();
+    expect(screen.getByRole('cell', { name: 'Total assets' })).toBeTruthy();
+    expect(fold('Show assets').getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(fold('Hide debts'));
+    expect(screen.queryByRole('cell', { name: 'Credit card' })).toBeNull();
+    expect(screen.getByRole('cell', { name: 'Total debts' })).toBeTruthy();
+
+    fireEvent.click(fold('Show assets'));
+    // The parts inside keep the fold they had.
+    expect(fold('Show cash assets')).toBeTruthy();
+    expect(screen.getByRole('cell', { name: 'Old savings' })).toBeTruthy();
+    expect(where()).toBe(address);
+  });
+
+  it('shows the answer’s figures on a part’s row, never its accounts added up', async () => {
+    watchReports(async (t, _f, real) => {
+      const r = (await real()) as ReportAnswers['net-worth'];
+      return t !== 'net-worth' ? r : { ...r, parts: r.parts.map((p) => p.part !== 'cash' ? p : { ...p, openingCents: 123_456, months: p.months.map(() => 7_777) }) };
+    });
+    open(`${PAGE}/net-worth`);
+    await screen.findByRole('cell', { name: 'Total assets' });
+    const cells = within(rowOf('Cash')).getAllByRole('cell').slice(1);
+    expect(cells[0]?.getAttribute('title')).toBe(formatMoney(123_456));
+    expect(cells.slice(1).every((c) => c.getAttribute('title') === formatMoney(7_777))).toBe(true);
+  });
+});
+
 describe('the chosen item’s transactions (SPEC 4.28)', () => {
   const focus = spendingFocus.focus as NonNullable<SpendingReport['focus']>;
   const june = focus.months.findIndex((m) => m.month === '2026-06');
