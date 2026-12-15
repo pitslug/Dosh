@@ -97,8 +97,8 @@
   .hlbar .hlg { gap: 20px; padding: 0 16px; }
 }
 
-/* Month at right (15 December 2026): the figures at the left; at the right, the month with its arrows, the mode's
-   sentence under it, and under that every control for the table in one row. No mode band and no coloured rule: the
+/* Month at right (15 December 2026): the figures at the left (Funded ahead left out, Days of cash kept); at the right,
+   the month with its arrows, every control for the table in one row under it, and the mode's line under those. No mode band and no coloured rule: the
    sentence's first words and the pressed Now or Plan carry the mode's colour. The arrows follow the month's name, so
    they stay put at the right edge whatever the month is called. The sentence takes the column's width and wraps
    inside it, rather than widening the column (contain: inline-size gives it no width of its own). */
@@ -108,6 +108,7 @@
 .mcol .mline .linkbtn { font-size: calc(13px * var(--type-scale)); white-space: nowrap; }
 .mcol .modeline { contain: inline-size; justify-self: stretch; margin: 0; text-align: right; }
 .mcol .row { display: flex; gap: 10px; align-items: center; margin-top: 6px; }
+.mcol .row + .modeline { margin-top: 2px; }
 .mcol .undo-pair .btn { padding: 8px 9px; }
 .mcol .undo-pair svg { display: block; }
 
@@ -380,20 +381,30 @@ function headlineMonthbar() {
     <div class="hlwrap"><div class="hl">
       <div class="hlg"><div class="unalloc ${cls}"><span>${LABELS.unallocated}</span><b>${fmt(u)}</b></div></div>
       <div class="hlg">${underfundedButton()}${monthOff ? '' : noPay ? setUpPayFact() : untilPayFact()}${uncatFact()}</div>
-      <div class="hlg">${fundedAheadFact()}${daysOfCashFact()}</div>
+      <div class="hlg">${daysOfCashFact()}</div>
     </div></div>
     <div class="mcol">
       <div class="mline">${monthOff ? '<button class="linkbtn" data-act="thismonth">This month</button>' : ''}
         <h1 aria-live="polite">${monthTitle()}</h1>
         <span class="mstep" role="group" aria-label="Month"><button data-act="prevmonth" aria-label="Previous month" title="Previous month">‹</button><button data-act="nextmonth" aria-label="Next month" title="Next month">›</button></span>
       </div>
-      <p class="modeline">${modeWords()}</p>
       <div class="row"><span class="undo-pair">${step('Undo', undoStack, 'Ctrl+Z', UICON.undo, 'undo')}${step('Redo', redoStack, 'Ctrl+Y', UICON.redo, 'redo')}</span>
         ${segHtml('dir', DIRS, dir)}
         <span class="seg mode" role="group" aria-label="mode">
           <button data-mode="now" aria-pressed="${state.mode === 'now'}">Now</button>
           <button data-mode="plan" aria-pressed="${state.mode === 'plan'}">Plan</button></span></div>
+      <p class="modeline">${modeShort()}</p>
     </div></section>`;
+}
+/* Month at right: the mode's line, under the controls. The pressed Now or Plan already names the mode, and the date of
+   next pay is in Needed before next pay, so Now says only how many weeks the month counts; Plan keeps its sums. */
+function modeShort() {
+  if (state.mode === 'now') {
+    return `${WEEKS_IN_MONTH} Fridays in ${monthWord()}.${infoTip('weeks', 'About weeks counted',
+      [`Weekly and fortnightly needs count one week of money for each Friday: ${WEEKS_IN_MONTH} weeks in ${monthWord()}.`])}`;
+  }
+  const inc = planIncome(state.scale), cost = planCosts(state.scale);
+  return `Pay ${fmt(inc, true)}, costs ${fmt(cost, true)}, left over <b>${fmt(inc - cost, true)}</b> a ${per()}.${infoTip('plan', 'About Plan', [`A year of pay and costs, averaged to a ${per()}.`])}`;
 }
 function viewKey(e) {
   const items = [...document.querySelectorAll('.viewpop [role=menuitemradio]')], at = items.indexOf(document.activeElement), n = items.length;
