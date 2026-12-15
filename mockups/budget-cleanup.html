@@ -97,8 +97,8 @@
   .hlbar .hlg { gap: 20px; padding: 0 16px; }
 }
 
-/* Month at left (15 December 2026): two rows. Above, the figures across the width (Funded ahead left out, Days of cash
-   kept, Next pay at the end; with no pay set up, Set up pay in its place). Below, the month, larger, at the left with its
+/* Month at left (15 December 2026): two rows. Above, the figures across the width (Funded ahead and Days of cash a pair,
+   Next pay at the end; with no pay set up, Set up pay in its place). Below, the month, larger, at the left with its
    arrows first so they never move whatever the month is called, a small line of words beside it (the weeks counted, or
    Plan's sums), and every control for the table in one row at the right. No mode band and no coloured rule: the pressed
    Now or Plan carries the mode's colour. */
@@ -108,6 +108,7 @@
 .subbar .mline .linkbtn { font-size: calc(13px * var(--type-scale)); white-space: nowrap; }
 .subline { flex: 1 1 auto; margin: 0; color: var(--muted); font-size: calc(13.5px * var(--type-scale)); }
 .subline b { color: var(--ink); }
+.subline > b:first-child { color: var(--mode); }
 .subright { margin-left: auto; }
 .subright .row { display: flex; gap: 10px; align-items: center; }
 .subright .undo-pair .btn { padding: 8px 9px; }
@@ -353,6 +354,8 @@ function headlineNew() {
    is in Needed before next pay and the mode sentence, and the Runway shows each pay. With no pay set up, Set up pay
    takes the place of Needed before next pay, which cannot be worked out without one (mock only: ?nopay). */
 const noPay = Q0.has('nopay');
+/* Mock only: ?plan opens in Plan, for a screenshot. */
+if (Q0.has('plan')) state.mode = 'plan';
 function setUpPayFact() { return `<div class="fact"><span>Next pay</span><b>None set</b><a href="budget.html?window=income" data-win-open="income">Set up pay</a></div>`; }
 function daysOfCashFact() {
   return `<div class="fact"><span>Days of cash${infoTip('cashdays', 'About days of cash', ['Cash held, divided by what you spent a day on average over the last 90 days.'])}</span><b>${daysOfCash()} days</b><span>at ${fmt(DAILY_SPEND, true)} a day</span></div>`;
@@ -382,7 +385,7 @@ function headlineMonthbar() {
     <div class="hlwrap"><div class="hl">
       <div class="hlg"><div class="unalloc ${cls}"><span>${LABELS.unallocated}</span><b>${fmt(u)}</b></div></div>
       <div class="hlg">${underfundedButton()}${monthOff || noPay ? '' : untilPayFact()}${uncatFact()}</div>
-      <div class="hlg">${daysOfCashFact()}</div>
+      <div class="hlg">${fundedAheadFact()}${daysOfCashFact()}</div>
       <div class="hlg">${noPay ? setUpPayFact() : nextPayFact('')}</div>
     </div></div></section>
   <section class="subbar" aria-label="Month and view">
@@ -401,14 +404,15 @@ function headlineMonthbar() {
     </div></section>`;
 }
 /* Month at left: one small line of words beside the month, where the mode band's sentence was. The pressed Now or Plan
-   already names the mode, so Now says how many weeks the month counts and Plan keeps its sums. */
+   names the mode; Plan's line also starts with its name in the mode's colour, so averaged figures are never taken for
+   actual ones without the band. Now says how many weeks the month counts. */
 function modeShort() {
   if (state.mode === 'now') {
     return `${WEEKS_IN_MONTH} Fridays in ${monthWord()}.${infoTip('weeks', 'About weeks counted',
       [`Weekly and fortnightly needs count one week of money for each Friday: ${WEEKS_IN_MONTH} weeks in ${monthWord()}.`])}`;
   }
   const inc = planIncome(state.scale), cost = planCosts(state.scale);
-  return `Pay ${fmt(inc, true)}, costs ${fmt(cost, true)}, left over <b>${fmt(inc - cost, true)}</b> a ${per()}.${infoTip('plan', 'About Plan', [`A year of pay and costs, averaged to a ${per()}.`])}`;
+  return `<b>Plan: averaged figures.</b> Pay ${fmt(inc, true)}, costs ${fmt(cost, true)}, left over <b>${fmt(inc - cost, true)}</b> a ${per()}.${infoTip('plan', 'About Plan', [`A year of pay and costs, averaged to a ${per()}.`])}`;
 }
 function viewKey(e) {
   const items = [...document.querySelectorAll('.viewpop [role=menuitemradio]')], at = items.indexOf(document.activeElement), n = items.length;
