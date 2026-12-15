@@ -107,6 +107,17 @@
 .subbar .mline h1 { margin: 0; width: 5.2em; text-align: center; font: 700 calc(24px * var(--type-scale))/1.1 var(--display); letter-spacing: -0.02em; white-space: nowrap; }
 .mbtn { width: 28px; height: 28px; padding: 0 0 2px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); color: var(--ink); font-size: calc(18px * var(--type-scale)); line-height: 1; }
 .mbtn:hover { border-color: var(--muted); }
+/* The month's name is a button that opens the month grid; it looks like the heading it is. */
+.mpick { border: 0; background: none; padding: 2px 6px; margin: -2px -6px; border-radius: 7px; font: inherit; color: inherit; letter-spacing: inherit; cursor: pointer; }
+.mpick:hover, .mpick[aria-expanded="true"] { background: color-mix(in srgb, var(--muted) 14%, transparent); }
+.mpop { position: absolute; z-index: 30; top: calc(100% + 20px); left: 50%; transform: translateX(-50%); width: 232px; padding: 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(15, 30, 35, .16); }
+.mpyear { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.mpyear b { font: 700 calc(16px * var(--type-scale)) var(--display); }
+.mpgrid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+.mpgrid button { height: 32px; border: 0; border-radius: 6px; background: none; color: var(--ink); font-size: calc(13.5px * var(--type-scale)); }
+.mpgrid button:hover { background: color-mix(in srgb, var(--muted) 14%, transparent); }
+.mpgrid button[aria-current="date"] { box-shadow: inset 0 0 0 1px var(--mode); font-weight: 600; }
+.mpgrid button[aria-pressed="true"] { background: var(--ink); color: #fff; font-weight: 600; }
 /* This month hangs just under the month's name, outside the row's flow, so showing it moves nothing. */
 .mname { position: relative; }
 .mname .linkbtn { position: absolute; left: 50%; top: 100%; transform: translate(-50%, -1px); font-size: calc(12px * var(--type-scale)); line-height: 1.2; }
@@ -305,6 +316,38 @@ const monthTitle = () => monthDate().toLocaleDateString('en-AU', { month: 'long'
 /* Month at left: the month's short name, centred between its arrows in a box of fixed width, so neither arrow moves
    from month to month; the heading's words for a screen reader stay the full name. */
 const monthShort = () => monthDate().toLocaleDateString('en-AU', { month: 'short', year: 'numeric' }).replace('.', '');
+/* The month grid (owner, 15 December 2026): the month's name opens a small box with the year and its arrows above
+   and the twelve months below. The month on screen is pressed; this month carries an outline. Arrows move a month
+   (up and down a row), Page Up and Page Down a year, Home and End the year's ends, Enter or a click chooses, Escape
+   or a click outside closes it and puts the focus back on the name. Years run 1900 to 2999 (DateBounds). */
+let mpick = null;
+const BASE_Y = 2026, BASE_M = 11;
+const mDate = (y, m) => new Date(y, m, 1);
+function monthGrid() {
+  const cur = monthDate(), y = mpick.year;
+  const cells = Array.from({ length: 12 }, (_, m) => {
+    const d = mDate(y, m), short = d.toLocaleDateString('en-AU', { month: 'short' }).replace('.', '');
+    const on = y === cur.getFullYear() && m === cur.getMonth(), now = y === BASE_Y && m === BASE_M;
+    return `<button data-act="mpchoose" data-mp="${m}" tabindex="${m === mpick.at ? 0 : -1}" aria-pressed="${on}"${now ? ' aria-current="date"' : ''} aria-label="${d.toLocaleDateString('en-AU', { month: 'long', year: 'numeric' })}">${short}</button>`;
+  }).join('');
+  return `<div class="mpop" role="dialog" aria-label="Choose a month">
+    <div class="mpyear"><button class="mbtn" data-act="mpyear" data-d="-1" aria-label="Previous year" title="Previous year"${y <= 1900 ? ' disabled' : ''}>‹</button><b aria-live="polite">${y}</b><button class="mbtn" data-act="mpyear" data-d="1" aria-label="Next year" title="Next year"${y >= 2999 ? ' disabled' : ''}>›</button></div>
+    <div class="mpgrid">${cells}</div></div>`;
+}
+function shutPick() { mpick = null; const p = $('.mpop'); if (p) p.remove(); const b = $('[data-act="mpick"]'); if (b) b.setAttribute('aria-expanded', 'false'); }
+function mpickKey(e) {
+  if (e.key === 'Escape') { e.preventDefault(); mpick = null; state.refocus = '[data-act="mpick"]'; return render(); }
+  if (!e.target.closest('[data-mp]')) return;
+  const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -4, ArrowDown: 4, PageUp: -12, PageDown: 12 }[e.key];
+  let y = mpick.year, at = mpick.at;
+  if (step !== undefined) { const t = y * 12 + at + step; y = Math.floor(t / 12); at = ((t % 12) + 12) % 12; }
+  else if (e.key === 'Home') at = 0; else if (e.key === 'End') at = 11; else return;
+  e.preventDefault();
+  if (e.repeat && (e.key === 'PageUp' || e.key === 'PageDown')) return;
+  if (y < 1900 || y > 2999) return;
+  mpick = { year: y, at }; state.refocus = `[data-mp="${at}"]`; render();
+}
+document.addEventListener('focusin', e => { if (mpick && !e.target.closest('.mpop, [data-act="mpick"]')) shutPick(); });
 const monthWord = () => monthDate().toLocaleDateString('en-AU', { month: 'long' });
 /* Days of cash (TODO.md, after 1.0.0): cash held divided by average daily spending over the last 90 days, in whole days.
    The app will take the figure from the server; here the average is invented. */
@@ -364,6 +407,8 @@ function headlineNew() {
 const noPay = Q0.has('nopay');
 /* Mock only: ?plan opens in Plan, and ?away a month back, for a screenshot. */
 if (Q0.has('plan')) state.mode = 'plan';
+/* Mock only: ?pick opens the month grid, for a screenshot. */
+if (Q0.has('pick')) mpick = { year: BASE_Y, at: BASE_M };
 function setUpPayFact() { return `<div class="fact"><span>Next pay</span><b>None set</b><a href="budget.html?window=income" data-win-open="income">Set up pay</a></div>`; }
 function daysOfCashFact() {
   return `<div class="fact"><span>Days of cash${infoTip('cashdays', 'About days of cash', ['Cash held, divided by what you spent a day on average over the last 90 days.'])}</span><b>${daysOfCash()} days</b><span>at ${fmt(DAILY_SPEND, true)} a day</span></div>`;
@@ -399,7 +444,7 @@ function headlineMonthbar() {
   <section class="subbar" aria-label="Month and view">
     <div class="mline">
       <button class="mbtn" data-act="prevmonth" aria-label="Previous month" title="Previous month">‹</button>
-      <span class="mname"><h1 aria-live="polite"><span aria-hidden="true">${monthShort()}</span><span class="sr-only">${monthTitle()}</span></h1>${monthOff ? '<button class="linkbtn" data-act="thismonth">This month</button>' : ''}</span>
+      <span class="mname"><h1 aria-live="polite"><button class="mpick" data-act="mpick" aria-haspopup="dialog" aria-expanded="${!!mpick}" title="Choose a month"><span aria-hidden="true">${monthShort()}</span><span class="sr-only">${monthTitle()}, choose a month</span></button></h1>${monthOff ? '<button class="linkbtn" data-act="thismonth">This month</button>' : ''}${mpick ? monthGrid() : ''}</span>
       <button class="mbtn" data-act="nextmonth" aria-label="Next month" title="Next month">›</button>
     </div>
     <p class="subline">${modeShort()}</p>
@@ -950,6 +995,7 @@ window.pageRefresh = () => { const a = document.activeElement; render(); if (a &
 document.addEventListener('click', e => {
   if (e.target.matches('input.alloc, input.rowrename')) return;
   /* The Layout menu: a click anywhere else closes it, and that click still does its own thing. */
+  if (mpick && !e.target.closest('.mpop, [data-act="mpick"]')) shutPick();
   const menuShut = viewMenu && !e.target.closest('[data-act="viewmenu"]');
   if (menuShut) { viewMenu = false; if (e.target.closest('.viewpop')) state.refocus = '[data-act="viewmenu"]'; }
   /* Hide's question: Return and hide confirms (a second click of a double click does nothing); a click elsewhere closes it. */
@@ -1000,6 +1046,9 @@ document.addEventListener('click', e => {
   else if (d.act === 'viewmenu') viewMenu = !viewMenu;
   else if (d.act === 'prevmonth' || d.act === 'nextmonth') { monthOff += d.act === 'nextmonth' ? 1 : -1; state.refocus = `[data-act="${d.act}"]`; }
   else if (d.act === 'thismonth') { monthOff = 0; state.refocus = '[data-act="nextmonth"]'; }
+  else if (d.act === 'mpick') { const c = monthDate(); mpick = mpick ? null : { year: c.getFullYear(), at: c.getMonth() }; state.refocus = mpick ? `[data-mp="${mpick.at}"]` : '[data-act="mpick"]'; }
+  else if (d.act === 'mpyear') { const y = mpick.year + Number(d.d); if (y >= 1900 && y <= 2999) mpick.year = y; state.refocus = `[data-act="mpyear"][data-d="${d.d}"]`; }
+  else if (d.act === 'mpchoose') { if (e.detail > 1) return; monthOff = (mpick.year - BASE_Y) * 12 + (Number(d.mp) - BASE_M); mpick = null; state.refocus = '[data-act="mpick"]'; }
   else if (d.act === 'mockview') { look = d.v; viewMenu = false; mockAddress(); state.refocus = `[data-act="mockview"][data-v="${d.v}"]`; }
   else if (d.act === 'mockuncat') { showUncat = !showUncat; mockAddress(); state.refocus = '[data-act="mockuncat"]'; }
   else if (d.act) return toast('Not built in the mock-up');
@@ -1009,6 +1058,7 @@ document.addEventListener('click', e => {
 document.addEventListener('keydown', e => {
   if (rmenu) return rmenuKey(e);
   if (viewMenu) { viewKey(e); if (e.defaultPrevented) return; }
+  if (mpick && (e.target.closest('.mpop') || e.key === 'Escape')) { mpickKey(e); if (e.defaultPrevented) return; }
   if (e.target.matches('input.rowrename')) {
     if (e.key === 'Enter') { e.preventDefault(); if (!e.repeat) { commitRename(); render(); } }
     else if (e.key === 'Escape') { e.preventDefault(); const id = renaming.id; renaming = null; state.refocus = `[data-sel="${id}"]`; render(); }
