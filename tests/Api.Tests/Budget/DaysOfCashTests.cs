@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Budgeting.Api.Accounts;
+using Budgeting.Api.Tests.Import;
 using Budgeting.Api.Tests.Reports;
 using Budgeting.Api.Transactions;
 
@@ -242,6 +243,58 @@ public class DaysOfCashTests
         Assert.Equal(Budgeting.Api.Reports.Rounding.HalfAwayFromZero(spending, 90), d.Cents("dailySpendCents"));
         // 213,200 / 90 = 2,368.9 rounds to 2,369. Held: 988,351 on cash, nothing on the card; 417.2 rounds down.
         Figure(month, 417, 2_369, "2026-03-20");
+    }
+}
+
+/// <summary>Stored amounts whose cash held cannot be added up (docs/SPEC.md 4.30): the budget read's 409, as Net worth answers.</summary>
+public class DaysOfCashOverflowTests
+{
+    private const string CouldNotWorkOut = "The budget could not be worked out from the stored data: an amount is beyond the largest amount the app can hold.";
+
+    [Fact]
+    public async Task Cash_held_that_cannot_be_added_up_answers_the_month_read_with_409_and_words_not_a_bare_500()
+    {
+        using var app = new FixedDateApp("2026-06-17");
+        var cash = await app.Api.CreateAccount("Everyday", openingCents: 100_000, asAt: "2026-01-01");
+        var savingsA = await app.Api.CreateAccount("Savings A", openingCents: 0);
+        var savingsB = await app.Api.CreateAccount("Savings B", openingCents: 0);
+        var groceries = await app.Api.NewCategory("Groceries");
+        // Stored past AmountBounds, as only old or hand-made data can be: transfers between cash accounts have no budget effect,
+        // so the budget itself adds nothing up, but Everyday's balance passes the largest long.
+        const long Huge = long.MaxValue / 2 + 1;
+        await app.StoreAsync(r =>
+        {
+            r.Add(cash, "2026-05-01", -9_000, t => t.CategoryId = groceries);
+            r.Pair(savingsA, cash, "2026-02-01", Huge);
+            r.Pair(savingsB, cash, "2026-02-02", Huge);
+        });
+
+        Assert.Equal(CouldNotWorkOut, await TestApi.Problem(await app.Api.GetResponse("/api/budget/2026-06"), System.Net.HttpStatusCode.Conflict));
+        var netWorth = await app.Api.GetResponse("/api/reports/net-worth?range=custom&from=2026-06-01&to=2026-06-17");
+        Assert.Equal(CouldNotWorkOut, await TestApi.Problem(netWorth, System.Net.HttpStatusCode.Conflict));
+    }
+}
+
+/// <summary>
+/// How long a budget read takes over 50,000 transactions with Days of cash (docs/SPEC.md 4.30). A measurement, skipped unless
+/// <c>DAYS_OF_CASH_MEASURE=1</c>.
+/// </summary>
+public class DaysOfCashMeasurement(Xunit.Abstractions.ITestOutputHelper output)
+{
+    [MeasurementFact("DAYS_OF_CASH_MEASURE")]
+    public async Task A_budget_read_over_fifty_thousand_transactions()
+    {
+        using var app = new FixedDateApp("2026-12-10");
+        await ReportReadCostTests.ArrangeAsync(app, 50_000, wide: true);
+        output.WriteLine($"daysOfCash: {(await app.Month("2026-12")).GetProperty("daysOfCash")}");
+        var times = new List<long>();
+        for (var i = 0; i < 5; i++)
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            await app.Month("2026-12");
+            times.Add(clock.ElapsedMilliseconds);
+        }
+        output.WriteLine($"GET /budget/2026-12: {string.Join(", ", times)} ms (best {times.Min()} ms).");
     }
 }
 

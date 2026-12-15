@@ -40,7 +40,8 @@ public partial class NeedsSourceTests
     [Fact]
     public void Under_Budget_only_the_snapshot_and_the_feature_refer_to_transactions()
     {
-        // The computation takes the data months from the engine (owner, 3 December 2026), never from the rows.
-        Assert.Equal(["BudgetFeature.cs", "BudgetSnapshot.cs"], FilesReferringToTransactions("Budget"));
+        // The computation takes the data months from the engine (owner, 3 December 2026), never from the rows. Days of cash
+        // (docs/SPEC.md 4.30) reads the loaded rows for its window, spending and cash held, and no need or schedule.
+        Assert.Equal(["BudgetFeature.cs", "BudgetSnapshot.cs", "DaysOfCash.cs"], FilesReferringToTransactions("Budget"));
     }
 }
