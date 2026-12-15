@@ -70,6 +70,38 @@
   .hl .unalloc b { font-size: calc(30px * var(--type-scale)); }
 }
 
+/* Stacked (the owner's sketch, 15 December 2026): today's headline, its groups parted by Fable's hairlines, with the
+   controls in two rows at its right: List, Runway, Board and Now, Plan above; Undo, Redo and the month under them.
+   Freeing the month and Undo from the headline's row gives the figures their width back, and the two rows of controls
+   give them height, so the figures grow and their labels and links stay as they are. The month keeps its size and is
+   set off from Redo by a hairline, so a press meant for the previous month does not land on Undo. */
+.hlbar { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 28px; }
+.hlbar > .hlwrap { flex: 1 1 520px; min-width: 0; }
+.hlbar .hl { align-items: center; }
+.hlbar .hlg { align-items: center; }
+.hlbar .hl .fact b { font-size: calc(25px * var(--type-scale)); line-height: 1.15; }
+.hlbar .hl .unalloc b { font-size: calc(48px * var(--type-scale)); }
+.stackctl { flex: none; margin-left: auto; display: grid; gap: 8px; justify-items: end; }
+.stackctl .row { display: flex; gap: 10px; align-items: center; }
+.stackctl .seg.monthnav { border: 0; background: none; padding: 0 0 0 12px; margin-left: 4px; border-left: 1px solid color-mix(in srgb, var(--muted) 32%, transparent); border-radius: 0; }
+.stackctl .seg.monthnav .m { color: var(--ink); font-size: calc(17px * var(--type-scale)); font-weight: 700; min-width: 8.6em; }
+/* A laptop's width: the figures a step smaller and closer, and Undo and Redo show their icons only (each keeps its
+   name and title). Where the figures still do not fit beside the controls they take two rows, Unallocated and what
+   wants funding above, Funded ahead and Next pay below, and the controls stay stacked at the right. */
+@media (max-width: 1600px) {
+  .hlbar .hl { margin-left: -17px; }
+  .hlbar .hlg { gap: 20px; padding: 0 16px; }
+  .hlbar .hl .fact b { font-size: calc(22px * var(--type-scale)); }
+  .hlbar .hl .unalloc b { font-size: calc(42px * var(--type-scale)); }
+  .stackctl .undo-pair .w { display: none; }
+  .stackctl .undo-pair .btn { padding: 8px 9px; }
+  .stackctl .undo-pair svg { display: block; }
+}
+@media (max-width: 1240px) {
+  .hlbar .hl .fact b { font-size: calc(20px * var(--type-scale)); }
+  .hlbar .hl .unalloc b { font-size: calc(36px * var(--type-scale)); }
+}
+
 /* Mock only: the switch in the top bar. Not ported. */
 .fake.mock { display: inline-flex; align-items: center; gap: 8px; color: #c9d6d4; }
 .fake.mock button { border: 1px solid #3b5058; background: none; color: #c9d6d4; border-radius: 999px; padding: 3px 11px; font-size: calc(12.5px * var(--type-scale)); }
@@ -246,11 +278,11 @@ function undoButtons() {
       <button class="btn ghost ic" data-act="redo" ${redoStack.length && !state.editing ? '' : 'disabled'} title="${stepTitle('Redo', redoStack, 'Ctrl+Y')}">${UICON.redo}Redo</button></span>`;
 }
 /* ---------- The proposal: the top of the page, tidied ----------
-   Mock only: the switch in the top bar shows the top of the page as the app has it today, or as proposed
-   (?view=today opens on today's); Uncategorised adds the figure the app shows only while something has no category
+   Mock only: the switch in the top bar shows the top of the page as the app has it today (?view=today), the owner's
+   stacked controls (the default), or Fable's month-as-heading proposal (?view=heading); Uncategorised adds the figure the app shows only while something has no category
    (?uncat), to judge the row at its fullest. The month arrows change the month's name only: every figure stays December's. */
 const Q0 = new URLSearchParams(location.search);
-let proposal = Q0.get('view') !== 'today', showUncat = Q0.has('uncat'), monthOff = 0, viewMenu = false;
+let look = ['today', 'heading'].includes(Q0.get('view')) ? Q0.get('view') : 'stacked', showUncat = Q0.has('uncat'), monthOff = 0, viewMenu = false;
 const monthDate = () => addMonths(new Date(2026, 11, 1), monthOff);
 const monthTitle = () => monthDate().toLocaleDateString('en-AU', { month: 'long', year: 'numeric' });
 const monthWord = () => monthDate().toLocaleDateString('en-AU', { month: 'long' });
@@ -306,6 +338,24 @@ function headlineNew() {
     <div class="hlg">${nextPayFact('')}</div></div>
   </section></div>`;
 }
+/* Stacked: the figures in their groups; the controls in two rows at the right. */
+function headlineStacked() {
+  const u = state.unallocated, cls = u === 0 ? 'zero' : u < 0 ? 'negv' : 'pos';
+  const step = (word, stack, keys, icon, act) => `<button class="btn ghost ic" data-act="${act}" ${stack.length && !state.editing ? '' : 'disabled'} aria-label="${word}" title="${stepTitle(word, stack, keys)}">${icon}<span class="w">${word}</span></button>`;
+  return `<section class="hlbar" aria-label="Headline figures and view">
+    <div class="hlwrap"><div class="hl">
+      <div class="hlg"><div class="unalloc ${cls}"><span>${LABELS.unallocated}</span><b>${fmt(u)}</b></div></div>
+      <div class="hlg">${underfundedButton()}${monthOff ? '' : untilPayFact()}${uncatFact()}</div>
+      <div class="hlpair"><div class="hlg">${fundedAheadFact()}</div><div class="hlg">${nextPayFact('')}</div></div>
+    </div></div>
+    <div class="stackctl">
+      <div class="row">${segHtml('dir', DIRS, dir)}
+        <span class="seg mode" role="group" aria-label="mode">
+          <button data-mode="now" aria-pressed="${state.mode === 'now'}">Now</button>
+          <button data-mode="plan" aria-pressed="${state.mode === 'plan'}">Plan</button></span></div>
+      <div class="row"><span class="undo-pair">${step('Undo', undoStack, 'Ctrl+Z', UICON.undo, 'undo')}${step('Redo', redoStack, 'Ctrl+Y', UICON.redo, 'redo')}</span>${monthNavToday()}</div>
+    </div></section>`;
+}
 function viewKey(e) {
   const items = [...document.querySelectorAll('.viewpop [role=menuitemradio]')], at = items.indexOf(document.activeElement), n = items.length;
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') items[at < 0 ? 0 : (at + (e.key === 'ArrowDown' ? 1 : n - 1)) % n].focus();
@@ -315,11 +365,11 @@ function viewKey(e) {
   e.preventDefault();
 }
 function mockSwitch() {
-  return `<span class="fake mock">Mock only:<button data-act="mockview" data-v="today" aria-pressed="${!proposal}">Today</button><button data-act="mockview" data-v="proposal" aria-pressed="${proposal}">Proposal</button><button data-act="mockuncat" aria-pressed="${showUncat}" title="The figure the app shows only while something has no category">Uncategorised</button></span>`;
+  return `<span class="fake mock">Mock only:${[['today', 'Today'], ['stacked', 'Stacked'], ['heading', 'Month as heading']].map(([v, t]) => `<button data-act="mockview" data-v="${v}" aria-pressed="${look === v}">${t}</button>`).join('')}<button data-act="mockuncat" aria-pressed="${showUncat}" title="The figure the app shows only while something has no category">Uncategorised</button></span>`;
 }
 function mockAddress() {
   const q = new URLSearchParams(location.search);
-  if (proposal) q.delete('view'); else q.set('view', 'today');
+  if (look === 'stacked') q.delete('view'); else q.set('view', look);
   if (showUncat) q.set('uncat', ''); else q.delete('uncat');
   const s = q.toString().replace(/=(?=&|$)/g, '');
   history.replaceState(null, '', location.pathname + (s ? '?' + s : '') + '#' + dir);
@@ -817,7 +867,7 @@ function render() {
   document.body.classList.toggle('plan', state.mode === 'plan');
   const pos = ['.inner > section', '.inner > .detail'].map(q => $(q) ? [$(q).scrollTop, $(q).scrollLeft] : [0, 0]);
   render.busy = true;
-  $('#app').innerHTML = navHtml('Budget').replace(/<span class="fake">[^<]*<\/span>/, mockSwitch()) + `<main class="shell side top budget"><aside class="pane accounts" id="accounts-panel">${accountsHtml()}</aside>${budgetBarHtml()}<div class="col">${proposal ? pagebar() + headlineNew() : headline() + modebar()}${{ a: viewA, b: viewB, c: viewC }[dir]()}</div></main>`;
+  $('#app').innerHTML = navHtml('Budget').replace(/<span class="fake">[^<]*<\/span>/, mockSwitch()) + `<main class="shell side top budget"><aside class="pane accounts" id="accounts-panel">${accountsHtml()}</aside>${budgetBarHtml()}<div class="col">${look === 'heading' ? pagebar() + headlineNew() : look === 'stacked' ? headlineStacked() + modebar() : headline() + modebar()}${{ a: viewA, b: viewB, c: viewC }[dir]()}</div></main>`;
   render.busy = false;
   ['.inner > section', '.inner > .detail'].forEach((q, i) => { if ($(q)) { $(q).scrollTop = pos[i][0]; $(q).scrollLeft = pos[i][1]; } });
   const inp = $('input.alloc'); if (inp) { inp.focus(); inp.select(); }
@@ -884,7 +934,7 @@ document.addEventListener('click', e => {
   else if (d.act === 'viewmenu') viewMenu = !viewMenu;
   else if (d.act === 'prevmonth' || d.act === 'nextmonth') { monthOff += d.act === 'nextmonth' ? 1 : -1; state.refocus = `[data-act="${d.act}"]`; }
   else if (d.act === 'thismonth') { monthOff = 0; state.refocus = '[data-act="nextmonth"]'; }
-  else if (d.act === 'mockview') { proposal = d.v === 'proposal'; viewMenu = false; mockAddress(); state.refocus = `[data-act="mockview"][data-v="${d.v}"]`; }
+  else if (d.act === 'mockview') { look = d.v; viewMenu = false; mockAddress(); state.refocus = `[data-act="mockview"][data-v="${d.v}"]`; }
   else if (d.act === 'mockuncat') { showUncat = !showUncat; mockAddress(); state.refocus = '[data-act="mockuncat"]'; }
   else if (d.act) return toast('Not built in the mock-up');
   else if (d.sel) state.sel = d.sel;
