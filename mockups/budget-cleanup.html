@@ -85,17 +85,16 @@
 .stackctl .row { display: flex; gap: 10px; align-items: center; }
 .stackctl .seg.monthnav { border: 0; background: none; padding: 0 0 0 12px; margin-left: 4px; border-left: 1px solid color-mix(in srgb, var(--muted) 32%, transparent); border-radius: 0; }
 .stackctl .seg.monthnav .m { color: var(--ink); font-size: calc(17px * var(--type-scale)); font-weight: 700; min-width: 8.6em; }
-/* A laptop's width: the figures a step smaller and closer, and Undo and Redo show their icons only (each keeps its
-   name and title). Where the figures still do not fit beside the controls they take two rows, Unallocated and what
-   wants funding above, Funded ahead and Next pay below, and the controls stay stacked at the right. */
+/* Undo and Redo show their arrows only; each keeps its name and its title, which says what it would undo. */
+.stackctl .undo-pair .btn { padding: 8px 9px; }
+.stackctl .undo-pair svg { display: block; }
+/* A laptop's width: the figures a step smaller and closer. Where the figures still do not fit beside the controls they take two rows, Unallocated and what
+   wants funding above, Funded ahead and Days of cash below, and the controls stay stacked at the right. */
 @media (max-width: 1600px) {
   .hlbar .hl { margin-left: -17px; }
   .hlbar .hlg { gap: 20px; padding: 0 16px; }
   .hlbar .hl .fact b { font-size: calc(22px * var(--type-scale)); }
   .hlbar .hl .unalloc b { font-size: calc(42px * var(--type-scale)); }
-  .stackctl .undo-pair .w { display: none; }
-  .stackctl .undo-pair .btn { padding: 8px 9px; }
-  .stackctl .undo-pair svg { display: block; }
 }
 @media (max-width: 1240px) {
   .hlbar .hl .fact b { font-size: calc(20px * var(--type-scale)); }
@@ -338,15 +337,22 @@ function headlineNew() {
     <div class="hlg">${nextPayFact('')}</div></div>
   </section></div>`;
 }
-/* Stacked: the figures in their groups; the controls in two rows at the right. */
+/* Stacked: the figures in their groups; the controls in two rows at the right. Next pay is not a figure here: its date
+   is in Needed before next pay and the mode sentence, and the Runway shows each pay. With no pay set up, Set up pay
+   takes the place of Needed before next pay, which cannot be worked out without one (mock only: ?nopay). */
+const noPay = Q0.has('nopay');
+function setUpPayFact() { return `<div class="fact"><span>Next pay</span><b>None set</b><a href="budget.html?window=income" data-win-open="income">Set up pay</a></div>`; }
+function daysOfCashFact() {
+  return `<div class="fact"><span>Days of cash${infoTip('cashdays', 'About days of cash', ['Cash held, divided by what you spent a day on average over the last 90 days.'])}</span><b>${daysOfCash()} days</b><span>at ${fmt(DAILY_SPEND, true)} a day</span></div>`;
+}
 function headlineStacked() {
   const u = state.unallocated, cls = u === 0 ? 'zero' : u < 0 ? 'negv' : 'pos';
-  const step = (word, stack, keys, icon, act) => `<button class="btn ghost ic" data-act="${act}" ${stack.length && !state.editing ? '' : 'disabled'} aria-label="${word}" title="${stepTitle(word, stack, keys)}">${icon}<span class="w">${word}</span></button>`;
+  const step = (word, stack, keys, icon, act) => `<button class="btn ghost ic" data-act="${act}" ${stack.length && !state.editing ? '' : 'disabled'} aria-label="${word}" title="${stepTitle(word, stack, keys)}">${icon}</button>`;
   return `<section class="hlbar" aria-label="Headline figures and view">
     <div class="hlwrap"><div class="hl">
       <div class="hlg"><div class="unalloc ${cls}"><span>${LABELS.unallocated}</span><b>${fmt(u)}</b></div></div>
-      <div class="hlg">${underfundedButton()}${monthOff ? '' : untilPayFact()}${uncatFact()}</div>
-      <div class="hlpair"><div class="hlg">${fundedAheadFact()}</div><div class="hlg">${nextPayFact('')}</div></div>
+      <div class="hlg">${underfundedButton()}${monthOff ? '' : noPay ? setUpPayFact() : untilPayFact()}${uncatFact()}</div>
+      <div class="hlg">${fundedAheadFact()}${daysOfCashFact()}</div>
     </div></div>
     <div class="stackctl">
       <div class="row">${segHtml('dir', DIRS, dir)}
@@ -398,7 +404,7 @@ function headline() {
 function modeWords() {
   if (state.mode === 'now') {
     return `<b>Now: actual figures.</b> ${WEEKS_IN_MONTH} Fridays in ${monthWord()}.${infoTip('weeks', 'About weeks counted',
-      [`Weekly and fortnightly needs count one week of money for each Friday: ${WEEKS_IN_MONTH} weeks in ${monthWord()}.`])}${monthOff ? '' : ` ${WEEKS_TO_PAY} weeks until Alex is paid.`}`;
+      [`Weekly and fortnightly needs count one week of money for each Friday: ${WEEKS_IN_MONTH} weeks in ${monthWord()}.`])}${monthOff || (look === 'stacked' && noPay) ? '' : ` ${WEEKS_TO_PAY} weeks until Alex is paid.`}`;
   }
   const inc = planIncome(state.scale), cost = planCosts(state.scale);
   return `<b>Plan: averaged figures.</b>${infoTip('plan', 'About Plan', [`A year of pay and costs, averaged to a ${per()}.`])}
