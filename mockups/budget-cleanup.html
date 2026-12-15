@@ -352,7 +352,7 @@ const monthWord = () => monthDate().toLocaleDateString('en-AU', { month: 'long' 
 /* Days of cash (TODO.md, after 1.0.0): cash held divided by average daily spending over the last 90 days, in whole days.
    The app will take the figure from the server; here the average is invented. */
 const DAILY_SPEND = 20600;
-const cashHeld = () => ACCOUNTS.filter(a => a.group === 'cash').reduce((t, a) => t + a.balance, 0);
+const cashHeld = () => ACCOUNTS.filter(a => a.group === 'cash' || a.group === 'credit').reduce((t, a) => t + a.balance, 0);
 const daysOfCash = () => Math.floor(cashHeld() / DAILY_SPEND);
 function uncatFact() {
   return showUncat ? `<div class="fact"><span>Uncategorised</span><b class="neg">${fmt(8420)}</b><a href="all-accounts.html">Spent. Choose categories</a></div>` : '';

@@ -232,7 +232,7 @@ function chooseMonth(y, m) { monthOff = (y - BASE_Y) * 12 + (m - BASE_M); mpick 
 document.addEventListener('focusin', e => { if (mpick && !e.target.closest('.mpop, [data-act="mpick"]')) shutPick(); });
 /* Days of cash (SPEC 4.30): the app takes the figure from the server (daysOfCash); here the average is invented. */
 const DAILY_SPEND = 20600;
-const cashHeld = () => ACCOUNTS.filter(a => a.group === 'cash').reduce((t, a) => t + a.balance, 0);
+const cashHeld = () => ACCOUNTS.filter(a => a.group === 'cash' || a.group === 'credit').reduce((t, a) => t + a.balance, 0);
 const daysOfCash = () => Math.floor(cashHeld() / DAILY_SPEND);
 function daysOfCashFact() {
   return `<div class="fact"><span>Days of cash${infoTip('cashdays', 'About days of cash', ['Cash held, less what you owe on cards, divided by what you spent a day on average over the last 90 days.'])}</span><b>${daysOfCash()} days</b><span>at ${fmt(DAILY_SPEND, true)} a day</span></div>`;

@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react';
-import { placeUnder, useCloseOnScroll } from './floating';
+import { keepFixedInPlace, placeUnder, useCloseOnScroll } from './floating';
 import { InfoIcon } from './icons';
 
 /**
@@ -8,7 +8,8 @@ import { InfoIcon } from './icons';
  *
  * - A real button: a click, Enter or Space opens and closes it, never a hover. `label` names it ("About LVR").
  * - The tip sits under the button, or above it when there is more room there, kept inside the window (`placeUnder`, then
- *   held 8 px inside the top and bottom; a tip taller than the window scrolls inside itself).
+ *   held 8 px inside the top and bottom; a tip taller than the window scrolls inside itself), and drawn there even inside
+ *   a size container or a transform (`keepFixedInPlace`).
  * - Escape (from the button or inside the tip) closes it with the focus on the button, and is `preventDefault`ed, so a
  *   `Dialog` or budget window around it stays open. While it is closed Escape is left alone.
  * - A press outside, a page scroll or a resize closes it, and if the focus was in the tip it goes to the button; a press
@@ -42,6 +43,7 @@ export function InfoTip({ label, children }: { label: string; children: ReactNod
     placeUnder(b, t, null);
     const top = parseFloat(t.style.top);
     t.style.top = `${Math.max(8, Math.min(top, innerHeight - t.offsetHeight - 8))}px`;
+    keepFixedInPlace(t);
   }, [open]);
   useCloseOnScroll(open, () => tip.current, () => closeRef.current());
   useEffect(() => {

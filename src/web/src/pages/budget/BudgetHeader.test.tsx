@@ -182,6 +182,44 @@ describe('the month on the budget page', () => {
     await waitFor(() => expect(document.activeElement).toBe(name));
   });
 
+  it('gives the name a box of fixed width, so neither arrow moves from month to month', async () => {
+    expect(await tokensCss()).toMatch(/\.subbar \.mline h1 \{ margin: 0; width: 5\.2em; text-align: center;/);
+  });
+
+  it('still takes Escape after a press left the focus on nothing, and keeps the focus on a press on its unfocusable parts', async () => {
+    open('?month=2026-12');
+    const name = await nameButton('December 2026');
+    fireEvent.click(name);
+    await waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toBe('December 2026'));
+    // A press on the year's figure keeps the focus on the month it was on.
+    expect(fireEvent.mouseDown(within(grid()).getByText('2026'))).toBe(false);
+    // Focus gone to nothing (a press jsdom cannot show): the grid stays open and Escape still closes it.
+    act(() => (document.activeElement as HTMLElement).blur());
+    expect(grid()).toBeTruthy();
+    expect(fireEvent.keyDown(document.body, { key: 'Escape' })).toBe(false);
+    expect(screen.queryByRole('dialog', { name: 'Choose a month' })).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(name));
+  });
+
+  it('takes Escape from This month while the grid is open', async () => {
+    open('?month=2026-11');
+    const name = await nameButton('November 2026');
+    fireEvent.click(name);
+    const back = within(await bar()).getByRole('button', { name: 'This month' });
+    act(() => back.focus());
+    expect(fireEvent.keyDown(back, { key: 'Escape' })).toBe(false);
+    expect(screen.queryByRole('dialog', { name: 'Choose a month' })).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(name));
+  });
+
+  it('steps no year on a held Enter or Space on a year arrow', async () => {
+    open('?month=2026-12');
+    fireEvent.click(await nameButton('December 2026'));
+    const next = within(grid()).getByRole('button', { name: 'Next year' });
+    expect(fireEvent.keyDown(next, { key: 'Enter', repeat: true })).toBe(false);
+    expect(fireEvent.keyDown(next, { key: ' ', repeat: true })).toBe(false);
+  });
+
   it('keeps its years within 1900 to 2999', async () => {
     open('?month=1900-02');
     fireEvent.click(await nameButton('February 1900'));
@@ -211,7 +249,7 @@ describe('the month on the budget page', () => {
 });
 
 describe('the mode on the budget page', () => {
-  for (const layout of ['list', 'runway'] as const) {
+  for (const layout of ['list', 'runway', 'board'] as const) {
     it(`draws the purple band under the second row in Plan, in the ${layout} layout`, async () => {
       open('?month=2026-12', { mode: 'plan', layout });
       const second = await bar();
@@ -232,7 +270,9 @@ describe('the mode on the budget page', () => {
     expect(screen.queryByText(/until .* is paid/)).toBeNull();
     const line = second.querySelector('.subline') as HTMLElement;
     expect(line.textContent).toMatch(/^4 Fridays in December\./);
-    expect(within(line).getByRole('button', { name: 'About weeks counted' })).toBeTruthy();
+    const tip = within(line).getByRole('button', { name: 'About weeks counted' });
+    expect(document.getElementById(tip.getAttribute('aria-controls') ?? '')?.textContent)
+      .toBe('Weekly and fortnightly needs count one week of money for each Friday: 4 weeks in December.');
   });
 });
 

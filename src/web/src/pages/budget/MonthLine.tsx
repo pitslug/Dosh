@@ -9,6 +9,11 @@ const LAST_YEAR = 2999;
 /** Moves for the grid's keys, in months (SPEC 4.30): a month, a row of four, a year. */
 const STEPS: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -4, ArrowDown: 4, PageUp: -12, PageDown: 12 };
 
+/** A held Enter or Space does nothing: stopping its default stops the click the button would make of it. */
+function holdRepeat(e: KeyboardEvent<HTMLElement>) {
+  if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault();
+}
+
 const yearOf = (m: IsoMonth) => Number(m.slice(0, 4));
 const indexOf = (m: IsoMonth) => Number(m.slice(5, 7)) - 1;
 
@@ -39,7 +44,8 @@ export function MonthLine({ month, current, onMonth }: { month: IsoMonth; curren
   };
 
   // A press outside closes it. The focus goes back to the name only when the press lands on nothing that takes the focus;
-  // a press on another control keeps the focus that control takes.
+  // a press on another control keeps the focus that control takes. Escape closes it wherever the focus is while it is open
+  // (on nothing, or on This month), unless something nearer already handled it.
   const open = pick !== null;
   useEffect(() => {
     if (!open) return;
@@ -48,8 +54,14 @@ export function MonthLine({ month, current, onMonth }: { month: IsoMonth; curren
       if (!t || box.current?.contains(t)) return;
       close(!t.closest('button, a, input, select, textarea, [tabindex]'));
     };
+    const escape = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      e.preventDefault();
+      close(true);
+    };
     document.addEventListener('mousedown', down);
-    return () => document.removeEventListener('mousedown', down);
+    document.addEventListener('keydown', escape);
+    return () => { document.removeEventListener('mousedown', down); document.removeEventListener('keydown', escape); };
     // close reads only refs and setters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -120,13 +132,16 @@ export function MonthLine({ month, current, onMonth }: { month: IsoMonth; curren
           <button type="button" className="linkbtn" onClick={() => { onMonth(current); focusTo(() => next.current); }}>This month</button>
         )}
         {pick && (
-          <div className="mpop" role="dialog" aria-label="Choose a month" onKeyDown={onGridKey}>
+          // A press on a part that takes no focus (the year's figure, the padding) leaves the focus where it was, so the
+          // grid's keys still work.
+          <div className="mpop" role="dialog" aria-label="Choose a month" onKeyDown={onGridKey}
+            onMouseDown={(e) => { if (!(e.target as Element).closest('button')) e.preventDefault(); }}>
             <div className="mpyear">
               <button type="button" className="mbtn" aria-label="Previous year" title="Previous year" aria-disabled={pick.year <= FIRST_YEAR || undefined}
-                onClick={() => stepYear(-1)}>‹</button>
+                onKeyDown={holdRepeat} onClick={() => stepYear(-1)}>‹</button>
               <b aria-live="polite">{pick.year}</b>
               <button type="button" className="mbtn" aria-label="Next year" title="Next year" aria-disabled={pick.year >= LAST_YEAR || undefined}
-                onClick={() => stepYear(1)}>›</button>
+                onKeyDown={holdRepeat} onClick={() => stepYear(1)}>›</button>
             </div>
             <div className="mpgrid">
               {MONTH_SHORT_NAMES.map((short, m) => (
