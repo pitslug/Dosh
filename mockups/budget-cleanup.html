@@ -101,6 +101,15 @@
   .hlbar .hl .unalloc b { font-size: calc(36px * var(--type-scale)); }
 }
 
+/* Month bar (15 December 2026): the stacked figures across the whole width, and under them, in place of the mode band,
+   the month as the table's heading with the mode's sentence under it (Fable's month block), and every control that
+   changes the table at its right in one row: Undo and Redo, List, Runway, Board, and Now, Plan. */
+.mbar { margin-top: 2px; }
+.mbar .monthblock { flex: 1 1 auto; }
+.mbar .controls { margin-left: auto; align-items: center; }
+.mbar .undo-pair .btn { padding: 8px 9px; }
+.mbar .undo-pair svg { display: block; }
+
 /* Mock only: the switch in the top bar. Not ported. */
 .fake.mock { display: inline-flex; align-items: center; gap: 8px; color: #c9d6d4; }
 .fake.mock button { border: 1px solid #3b5058; background: none; color: #c9d6d4; border-radius: 999px; padding: 3px 11px; font-size: calc(12.5px * var(--type-scale)); }
@@ -281,7 +290,7 @@ function undoButtons() {
    stacked controls (the default), or Fable's month-as-heading proposal (?view=heading); Uncategorised adds the figure the app shows only while something has no category
    (?uncat), to judge the row at its fullest. The month arrows change the month's name only: every figure stays December's. */
 const Q0 = new URLSearchParams(location.search);
-let look = ['today', 'heading'].includes(Q0.get('view')) ? Q0.get('view') : 'stacked', showUncat = Q0.has('uncat'), monthOff = 0, viewMenu = false;
+let look = ['today', 'heading', 'monthbar'].includes(Q0.get('view')) ? Q0.get('view') : 'stacked', showUncat = Q0.has('uncat'), monthOff = 0, viewMenu = false;
 const monthDate = () => addMonths(new Date(2026, 11, 1), monthOff);
 const monthTitle = () => monthDate().toLocaleDateString('en-AU', { month: 'long', year: 'numeric' });
 const monthWord = () => monthDate().toLocaleDateString('en-AU', { month: 'long' });
@@ -362,6 +371,32 @@ function headlineStacked() {
       <div class="row"><span class="undo-pair">${step('Undo', undoStack, 'Ctrl+Z', UICON.undo, 'undo')}${step('Redo', redoStack, 'Ctrl+Y', UICON.redo, 'redo')}</span>${monthNavToday()}</div>
     </div></section>`;
 }
+/* Month bar: the figures first, across the whole width; then the month and the controls for the table under it. */
+function headlineMonthbar() {
+  const u = state.unallocated, cls = u === 0 ? 'zero' : u < 0 ? 'negv' : 'pos';
+  const step = (word, stack, keys, icon, act) => `<button class="btn ghost ic" data-act="${act}" ${stack.length && !state.editing ? '' : 'disabled'} aria-label="${word}" title="${stepTitle(word, stack, keys)}">${icon}</button>`;
+  return `<section class="hlbar" aria-label="Headline figures"><div class="hlwrap"><div class="hl">
+      <div class="hlg"><div class="unalloc ${cls}"><span>${LABELS.unallocated}</span><b>${fmt(u)}</b></div></div>
+      <div class="hlg">${underfundedButton()}${monthOff ? '' : noPay ? setUpPayFact() : untilPayFact()}${uncatFact()}</div>
+      <div class="hlg">${fundedAheadFact()}${daysOfCashFact()}</div>
+    </div></div></section>
+    <section class="pagebar mbar" aria-label="Month and view">
+      <div class="monthblock">
+        <div class="monthline">
+          <span class="mstep" role="group" aria-label="Month"><button data-act="prevmonth" aria-label="Previous month" title="Previous month">‹</button><button data-act="nextmonth" aria-label="Next month" title="Next month">›</button></span>
+          <h1 aria-live="polite">${monthTitle()}</h1>
+          ${monthOff ? '<button class="linkbtn" data-act="thismonth">This month</button>' : ''}
+        </div>
+        <p class="modeline">${modeWords()}</p>
+      </div>
+      <div class="controls">
+        <span class="undo-pair">${step('Undo', undoStack, 'Ctrl+Z', UICON.undo, 'undo')}${step('Redo', redoStack, 'Ctrl+Y', UICON.redo, 'redo')}</span>
+        ${segHtml('dir', DIRS, dir)}
+        <span class="seg mode" role="group" aria-label="mode">
+          <button data-mode="now" aria-pressed="${state.mode === 'now'}">Now</button>
+          <button data-mode="plan" aria-pressed="${state.mode === 'plan'}">Plan</button></span>
+      </div></section>`;
+}
 function viewKey(e) {
   const items = [...document.querySelectorAll('.viewpop [role=menuitemradio]')], at = items.indexOf(document.activeElement), n = items.length;
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') items[at < 0 ? 0 : (at + (e.key === 'ArrowDown' ? 1 : n - 1)) % n].focus();
@@ -371,7 +406,7 @@ function viewKey(e) {
   e.preventDefault();
 }
 function mockSwitch() {
-  return `<span class="fake mock">Mock only:${[['today', 'Today'], ['stacked', 'Stacked'], ['heading', 'Month as heading']].map(([v, t]) => `<button data-act="mockview" data-v="${v}" aria-pressed="${look === v}">${t}</button>`).join('')}<button data-act="mockuncat" aria-pressed="${showUncat}" title="The figure the app shows only while something has no category">Uncategorised</button></span>`;
+  return `<span class="fake mock">Mock only:${[['today', 'Today'], ['stacked', 'Stacked'], ['monthbar', 'Month bar'], ['heading', 'Month as heading']].map(([v, t]) => `<button data-act="mockview" data-v="${v}" aria-pressed="${look === v}">${t}</button>`).join('')}<button data-act="mockuncat" aria-pressed="${showUncat}" title="The figure the app shows only while something has no category">Uncategorised</button></span>`;
 }
 function mockAddress() {
   const q = new URLSearchParams(location.search);
@@ -404,7 +439,7 @@ function headline() {
 function modeWords() {
   if (state.mode === 'now') {
     return `<b>Now: actual figures.</b> ${WEEKS_IN_MONTH} Fridays in ${monthWord()}.${infoTip('weeks', 'About weeks counted',
-      [`Weekly and fortnightly needs count one week of money for each Friday: ${WEEKS_IN_MONTH} weeks in ${monthWord()}.`])}${monthOff || (look === 'stacked' && noPay) ? '' : ` ${WEEKS_TO_PAY} weeks until Alex is paid.`}`;
+      [`Weekly and fortnightly needs count one week of money for each Friday: ${WEEKS_IN_MONTH} weeks in ${monthWord()}.`])}${monthOff || ((look === 'stacked' || look === 'monthbar') && noPay) ? '' : ` ${WEEKS_TO_PAY} weeks until Alex is paid.`}`;
   }
   const inc = planIncome(state.scale), cost = planCosts(state.scale);
   return `<b>Plan: averaged figures.</b>${infoTip('plan', 'About Plan', [`A year of pay and costs, averaged to a ${per()}.`])}
@@ -873,7 +908,7 @@ function render() {
   document.body.classList.toggle('plan', state.mode === 'plan');
   const pos = ['.inner > section', '.inner > .detail'].map(q => $(q) ? [$(q).scrollTop, $(q).scrollLeft] : [0, 0]);
   render.busy = true;
-  $('#app').innerHTML = navHtml('Budget').replace(/<span class="fake">[^<]*<\/span>/, mockSwitch()) + `<main class="shell side top budget"><aside class="pane accounts" id="accounts-panel">${accountsHtml()}</aside>${budgetBarHtml()}<div class="col">${look === 'heading' ? pagebar() + headlineNew() : look === 'stacked' ? headlineStacked() + modebar() : headline() + modebar()}${{ a: viewA, b: viewB, c: viewC }[dir]()}</div></main>`;
+  $('#app').innerHTML = navHtml('Budget').replace(/<span class="fake">[^<]*<\/span>/, mockSwitch()) + `<main class="shell side top budget"><aside class="pane accounts" id="accounts-panel">${accountsHtml()}</aside>${budgetBarHtml()}<div class="col">${look === 'heading' ? pagebar() + headlineNew() : look === 'monthbar' ? headlineMonthbar() : look === 'stacked' ? headlineStacked() + modebar() : headline() + modebar()}${{ a: viewA, b: viewB, c: viewC }[dir]()}</div></main>`;
   render.busy = false;
   ['.inner > section', '.inner > .detail'].forEach((q, i) => { if ($(q)) { $(q).scrollTop = pos[i][0]; $(q).scrollLeft = pos[i][1]; } });
   const inp = $('input.alloc'); if (inp) { inp.focus(); inp.select(); }
