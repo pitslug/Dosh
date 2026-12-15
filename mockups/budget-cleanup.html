@@ -109,8 +109,6 @@
 .subline { flex: 1 1 auto; margin: 0; color: var(--muted); font-size: calc(13.5px * var(--type-scale)); }
 .subline b { color: var(--ink); }
 .subline > b:first-child { color: var(--mode); }
-/* Plan's cue in List is the column it adds: its heading in the mode's colour, with what averaged means behind its (i). */
-th.planhead { color: var(--mode); font-weight: 700; }
 .subright { margin-left: auto; }
 .subright .row { display: flex; gap: 10px; align-items: center; }
 .subright .undo-pair .btn { padding: 8px 9px; }
@@ -673,7 +671,6 @@ function rowA(it, child) {
 function viewA() {
   const head = state.mode === 'now'
     ? `<th class="num">${LABELS.needed}</th><th class="num hide-s">${LABELS.allocated}</th><th class="num hide-s">${LABELS.spent}</th><th class="num">${LABELS.available}</th>`
-    : look === 'monthbar' ? `<th class="num planhead">Averaged cost a ${per()}${infoTip('plan', 'About Plan', [`A year of pay and costs, averaged to a ${per()}.`])}</th><th class="num hide-s">Share of pay</th><th class="num">${LABELS.available} <span class="tag now">actual</span></th>`
     : `<th class="num">Averaged cost a ${per()}</th><th class="num hide-s">Share of pay</th><th class="num">${LABELS.available} <span class="tag now">actual</span></th>`;
   const body = GROUPS.map(g => {
     const t = shownTotal(g.items);
