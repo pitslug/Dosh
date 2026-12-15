@@ -103,8 +103,11 @@
    Plan's sums), and every control for the table in one row at the right. No mode band and no coloured rule: the pressed
    Now or Plan carries the mode's colour. */
 .subbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; }
-.subbar .mline { flex: none; display: flex; align-items: center; gap: 10px; }
-.subbar .mline h1 { margin: 0; font: 700 calc(24px * var(--type-scale))/1.1 var(--display); letter-spacing: -0.02em; white-space: nowrap; }
+.subbar .mline { flex: none; display: flex; align-items: center; gap: 6px; }
+.subbar .mline h1 { margin: 0; width: 5.2em; text-align: center; font: 700 calc(24px * var(--type-scale))/1.1 var(--display); letter-spacing: -0.02em; white-space: nowrap; }
+.mbtn { width: 28px; height: 28px; padding: 0 0 2px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); color: var(--ink); font-size: calc(18px * var(--type-scale)); line-height: 1; }
+.mbtn:hover { border-color: var(--muted); }
+.subbar .mline .linkbtn { margin-left: 6px; }
 .subbar .mline .linkbtn { font-size: calc(13px * var(--type-scale)); white-space: nowrap; }
 .subline { flex: 1 1 auto; margin: 0; color: var(--muted); font-size: calc(13.5px * var(--type-scale)); }
 .subline b { color: var(--ink); }
@@ -297,6 +300,9 @@ const Q0 = new URLSearchParams(location.search);
 let look = ['today', 'heading', 'monthbar'].includes(Q0.get('view')) ? Q0.get('view') : 'stacked', showUncat = Q0.has('uncat'), monthOff = 0, viewMenu = false;
 const monthDate = () => addMonths(new Date(2026, 11, 1), monthOff);
 const monthTitle = () => monthDate().toLocaleDateString('en-AU', { month: 'long', year: 'numeric' });
+/* Month at left: the month's short name, centred between its arrows in a box of fixed width, so neither arrow moves
+   from month to month; the heading's words for a screen reader stay the full name. */
+const monthShort = () => monthDate().toLocaleDateString('en-AU', { month: 'short', year: 'numeric' }).replace('.', '');
 const monthWord = () => monthDate().toLocaleDateString('en-AU', { month: 'long' });
 /* Days of cash (TODO.md, after 1.0.0): cash held divided by average daily spending over the last 90 days, in whole days.
    The app will take the figure from the server; here the average is invented. */
@@ -390,8 +396,9 @@ function headlineMonthbar() {
     </div></div></section>
   <section class="subbar" aria-label="Month and view">
     <div class="mline">
-      <span class="mstep" role="group" aria-label="Month"><button data-act="prevmonth" aria-label="Previous month" title="Previous month">‹</button><button data-act="nextmonth" aria-label="Next month" title="Next month">›</button></span>
-      <h1 aria-live="polite">${monthTitle()}</h1>
+      <button class="mbtn" data-act="prevmonth" aria-label="Previous month" title="Previous month">‹</button>
+      <h1 aria-live="polite"><span aria-hidden="true">${monthShort()}</span><span class="sr-only">${monthTitle()}</span></h1>
+      <button class="mbtn" data-act="nextmonth" aria-label="Next month" title="Next month">›</button>
       ${monthOff ? '<button class="linkbtn" data-act="thismonth">This month</button>' : ''}
     </div>
     <p class="subline">${modeShort()}</p>
