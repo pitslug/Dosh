@@ -28,11 +28,6 @@
 tr.row:focus-visible td { background: var(--mode-bg); }
 tr.row:focus-visible { outline: 3px solid var(--mode); outline-offset: -3px; }
 
-/* Month navigation sits beside the scale toggle, in the same segmented style. */
-.seg.monthnav { align-items: center; }
-.seg.monthnav .m { padding: 6px 10px; font-weight: 600; min-width: 9.5em; text-align: center; }
-.seg.monthnav button[aria-label] { font-size: calc(17px * var(--type-scale)); line-height: 1; padding: 5px 10px; }
-
 /* Budget list: a footer under the table, empty state, explain panel extras. */
 .emptynote { padding: 20px 16px; color: var(--muted); }
 .emptynote p { margin: 0; }

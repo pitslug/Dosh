@@ -27,6 +27,19 @@ export function placeUnder(box: HTMLElement, pop: HTMLElement, minWidth: number 
 }
 
 /**
+ * Moves a fixed surface by the difference between where its style places it and where it is drawn. Its coordinates are the
+ * window's, but an ancestor with a transform or containment (a size container, such as the budget page's `.hlbar`) becomes
+ * its containing block and offsets it. A surface not laid out (no size, as in jsdom) is left alone.
+ */
+export function keepFixedInPlace(pop: HTMLElement) {
+  const r = pop.getBoundingClientRect();
+  if (r.width === 0 && r.height === 0) return;
+  const left = parseFloat(pop.style.left), top = parseFloat(pop.style.top);
+  if (Number.isFinite(left)) pop.style.left = `${left - (r.left - left)}px`;
+  if (Number.isFinite(top)) pop.style.top = `${top - (r.top - top)}px`;
+}
+
+/**
  * Closes a floating surface when the page really scrolls (not the popup itself) or the window is resized. Listening
  * starts a frame after opening, so scrolls that come from the page laying itself out as the row opens never count.
  */

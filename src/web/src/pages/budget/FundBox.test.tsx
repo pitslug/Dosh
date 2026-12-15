@@ -43,6 +43,8 @@ async function setUnallocated(cents: number) {
 }
 
 const headline = () => screen.findByRole('region', { name: 'Headline figures' });
+// Undo, Redo, the layouts and the modes sit in the header's second row (SPEC 4.30).
+const bar = () => screen.findByRole('region', { name: 'Month and view' });
 const toastText = () => document.getElementById('toast')?.textContent ?? '';
 const fundButton = async () => within(await headline()).findByRole('button', { name: 'Fund it' });
 const spyFund = () => vi.spyOn(home(), 'fundUnderfunded');
@@ -176,8 +178,8 @@ describe('the headline Fund', () => {
     await waitFor(() => expect(fund).toHaveBeenCalledWith('2026-12', undefined, 'month', 'now', false, 'holiday'));
     expect(fund).toHaveBeenCalledTimes(1);
     expect(await screen.findByText(/^Allocated \$361\.67 across \d+ categories from Holiday\.$/)).toBeTruthy();
-    const head = within(await headline());
-    await waitFor(() => expect(head.getByRole('button', { name: 'Undo' }).getAttribute('title')).toContain('from Holiday in December'));
+    const second = within(await bar());
+    await waitFor(() => expect(second.getByRole('button', { name: 'Undo' }).getAttribute('title')).toContain('from Holiday in December'));
   });
 
   it('says the source is itself short when the server funded nothing and reports the source short', async () => {
@@ -300,7 +302,7 @@ describe('the headline Fund', () => {
     try {
       open();
       fireEvent.click(await fundButton());
-      const undo = () => within(screen.getByRole('region', { name: 'Headline figures' })).getByRole('button', { name: 'Undo' });
+      const undo = () => within(screen.getByRole('region', { name: 'Month and view' })).getByRole('button', { name: 'Undo' });
       await waitFor(() => expect(undo().getAttribute('aria-disabled')).not.toBe('true'));
       fireEvent.click(undo());
       await act(async () => { holding = false; release(); await gate; });
@@ -326,7 +328,7 @@ describe('the headline Fund', () => {
     open();
     await openBox();
     // A click event alone (no mousedown), so only the change of mode can close it.
-    fireEvent.click(within(await headline()).getByRole('button', { name: 'Plan' }));
+    fireEvent.click(within(await bar()).getByRole('button', { name: 'Plan' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 

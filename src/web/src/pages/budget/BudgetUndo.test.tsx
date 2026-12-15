@@ -30,6 +30,8 @@ function open(layout: 'list' | 'runway' | 'board') {
   );
 }
 const headline = () => screen.findByRole('region', { name: 'Headline figures' });
+// Undo, Redo and the layouts sit in the header's second row (SPEC 4.30).
+const bar = () => screen.findByRole('region', { name: 'Month and view' });
 const undoButton = () => screen.getByRole('button', { name: 'Undo' });
 const enabled = (b: HTMLElement) => b.getAttribute('aria-disabled') !== 'true';
 const toastText = () => document.getElementById('toast')?.textContent ?? '';
@@ -38,15 +40,16 @@ const groceriesCell = () => screen.getAllByRole('button', { name: /^Allocated fo
 
 describe('undo and redo on the budget page', () => {
   for (const layout of ['list', 'runway', 'board'] as const) {
-    it(`sit in the headline controls before the layout switch, in the ${layout} layout`, async () => {
+    it(`sit in the header's second row before the layout switch, as icons keeping their names, in the ${layout} layout`, async () => {
       open(layout);
-      const head = await headline();
+      const head = await bar();
       const undo = within(head).getByRole('button', { name: 'Undo' });
       const redo = within(head).getByRole('button', { name: 'Redo' });
       const layoutSwitch = within(head).getByRole('group', { name: 'Layout' });
       expect(undo.closest('.undo-pair')).toBe(redo.closest('.undo-pair'));
       expect(undo.compareDocumentPosition(layoutSwitch) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(undo.title).toBe('Nothing to undo');
+      expect(undo.textContent).toBe('');
     });
   }
 

@@ -5,8 +5,10 @@ import type { BudgetCategory, BudgetMonth, IsoMonth, Mode } from '../../api/type
 import { findCategory, nextPay, uncategorisedSpend } from '../../budget/logic';
 import { fundAnswerMessage, untilPayMessage } from './fundFrom';
 import { fullCategoryName } from '../../register/lists';
-import { addMonths, dayText, monthName, monthTitle } from '../../dates';
-import { FUND_TOOLTIP, L, UNDO_TEXT, UNTIL_PAY_TOOLTIP } from '../../labels';
+import { dayText, monthName, WEEKDAY_NAME, weekdayPlural } from '../../dates';
+import { DAYS_OF_CASH_TIP, FUND_TOOLTIP, L, UNDO_TEXT, UNTIL_PAY_TOOLTIP } from '../../labels';
+import { InfoTip } from '../../ui/InfoTip';
+import { MonthLine } from './MonthLine';
 import { budgetUndoPage } from '../../register/undo';
 import { useUndoHistory } from '../../shell/UndoProvider';
 import type { UndoControls } from '../../shell/useUndoControls';
@@ -251,27 +253,41 @@ function Uncategorised({ budgetId, cents }: { budgetId: string; cents: number })
   );
 }
 
-/**
- * Back to this month, then previous and next month: beside the other controls, in
- * the same style. It steps from the month asked for (the URL), not the month
- * still on screen while the next loads, so two quick clicks move two months.
- */
-function MonthNav({ month, current, onMonth }: { month: IsoMonth; current: IsoMonth; onMonth: (m: IsoMonth) => void }) {
+/** Days of cash (SPEC 4.30), from the read's `daysOfCash`; the client works nothing out. */
+function DaysOfCash({ data }: { data: BudgetMonth }) {
+  const d = data.daysOfCash;
   return (
-    <div className="seg monthnav" role="group" aria-label="Month">
-      {/* Before the arrows, so they stay where they are whichever month is on screen (owner, 3 December 2026). */}
-      {month !== current && <button type="button" onClick={() => onMonth(current)}>This month</button>}
-      <button type="button" aria-label="Previous month" onClick={() => onMonth(addMonths(month, -1))}>‹</button>
-      <span className="m" aria-live="polite">{monthTitle(month)}</span>
-      <button type="button" aria-label="Next month" onClick={() => onMonth(addMonths(month, 1))}>›</button>
+    <div className="fact">
+      <span>{L.daysOfCash}<InfoTip label="About days of cash"><span>{DAYS_OF_CASH_TIP}</span></InfoTip></span>
+      {d ? <><b>{d.days} {d.days === 1 ? 'day' : 'days'}</b><span>at {formatMoney(d.dailySpendCents, true)} a day</span></>
+        : <><b aria-label="No figure">—</b><span>Not enough spending yet</span></>}
     </div>
   );
 }
 
+/** Now's small line beside the month (SPEC 4.30): the weeks counted, with why behind its i. Plan has none here. */
+function NowLine({ data, view }: { data: BudgetMonth; view: BudgetView }) {
+  if (view.mode !== 'now') return <p className="subline" />;
+  const month = monthName(data.month);
+  return (
+    <p className="subline">
+      {data.weeksInMonth} {weekdayPlural(data.weekCountWeekday)} in {month}.
+      <InfoTip label="About weeks counted">
+        <span>Weekly and fortnightly needs count one week of money for each {WEEKDAY_NAME[data.weekCountWeekday]}: {data.weeksInMonth} weeks in {month}.</span>
+      </InfoTip>
+    </p>
+  );
+}
+
+/**
+ * The top of the budget page (SPEC 4.30), the same on List, Runway and Board. Above, the figures in groups parted by
+ * hairlines: Unallocated; what still wants funding; Funded ahead and Days of cash; Next pay. Below, the month at the left,
+ * Now's line beside it, and the table's controls at the right. Plan's band is the page's (`ModeBar`), under both rows.
+ */
 export function Headline({ data, target, month, view, onView, currentMonth, onMonth, undo, layoutSwitch = true }: {
   data: BudgetMonth; target: WriteTarget | null; month: IsoMonth; view: BudgetView; onView: (patch: Partial<BudgetView>) => void;
   currentMonth: IsoMonth; onMonth: (m: IsoMonth) => void;
-  /** Undo and Redo, in the controls before the layout switch (SPEC 4.14). */
+  /** Undo and Redo, as icons before the layout switch (SPEC 4.14, 4.30). */
   undo: UndoControls;
   /** False on a phone, which always shows the Board. */
   layoutSwitch?: boolean;
@@ -279,33 +295,49 @@ export function Headline({ data, target, month, view, onView, currentMonth, onMo
   const u = data.unallocatedCents;
   const pay = nextPay(data.pays);
   return (
-    <section className="headline" aria-label="Headline figures">
-      <div className={'unalloc ' + (u === 0 ? 'zero' : u < 0 ? 'negv' : 'pos')}><span>{L.unallocated}</span><b>{formatMoney(u)}</b></div>
-      <Underfunded data={data} target={target} />
-      <UntilPay data={data} target={target} />
-      <Uncategorised budgetId={data.budgetId} cents={data.uncategorisedCents} />
-      <div className="fact">
-        <span>{L.fundedAhead}</span>
-        {data.fundedAhead ? (
-          <><b>{data.fundedAhead.weeks} {data.fundedAhead.weeks === 1 ? 'week' : 'weeks'}</b><span>to {dayText(data.fundedAhead.until)}</span></>
-        ) : (
-          // No category has a need yet, so there is nothing to count weeks against.
-          <><b aria-label="No figure">–</b><span>set what your categories need</span></>
-        )}
-      </div>
-      <div className="fact">
-        <span>{L.nextPay}</span>
-        {/* Pay is managed in Budget settings, reached from the budget menu; with none set up, a link goes there. */}
-        {pay ? <><b>{formatMoney(pay.amountCents, true)}</b><span className="hide-s">{pay.name}, {dayText(pay.nextDate)}</span></>
-          : <><b>None set</b><SetUpPay /></>}
-      </div>
-      <div className="controls">
-        <MonthNav month={month} current={currentMonth} onMonth={onMonth} />
-        <span className="undo-pair"><UndoButtons controls={undo} /></span>
-        {layoutSwitch && <Seg label="Layout" options={LAYOUTS} value={view.layout} onChange={(layout) => onView({ layout })} />}
-        <Seg label="Mode" className="mode" options={MODES} value={view.mode} onChange={(mode) => onView({ mode })} />
-      </div>
-    </section>
+    <>
+      <section className="hlbar" aria-label="Headline figures">
+        <div className="hlwrap"><div className="hl">
+          <div className="hlg">
+            <div className={'unalloc ' + (u === 0 ? 'zero' : u < 0 ? 'negv' : 'pos')}><span>{L.unallocated}</span><b>{formatMoney(u)}</b></div>
+          </div>
+          <div className="hlg">
+            <Underfunded data={data} target={target} />
+            <UntilPay data={data} target={target} />
+            <Uncategorised budgetId={data.budgetId} cents={data.uncategorisedCents} />
+          </div>
+          <div className="hlg">
+            <div className="fact">
+              <span>{L.fundedAhead}</span>
+              {data.fundedAhead ? (
+                <><b>{data.fundedAhead.weeks} {data.fundedAhead.weeks === 1 ? 'week' : 'weeks'}</b><span>to {dayText(data.fundedAhead.until)}</span></>
+              ) : (
+                // No category has a need yet, so there is nothing to count weeks against.
+                <><b aria-label="No figure">–</b><span>set what your categories need</span></>
+              )}
+            </div>
+            <DaysOfCash data={data} />
+          </div>
+          <div className="hlg">
+            <div className="fact">
+              <span>{L.nextPay}</span>
+              {/* Pay is managed in the Income window, reached from the budget menu; with none set up, a link opens it. */}
+              {pay ? <><b>{formatMoney(pay.amountCents, true)}</b><span className="hide-s">{pay.name}, {dayText(pay.nextDate)}</span></>
+                : <><b>None set</b><SetUpPay /></>}
+            </div>
+          </div>
+        </div></div>
+      </section>
+      <section className="subbar" aria-label="Month and view">
+        <MonthLine month={month} current={currentMonth} onMonth={onMonth} />
+        <NowLine data={data} view={view} />
+        <div className="subright">
+          <span className="undo-pair"><UndoButtons controls={undo} iconOnly /></span>
+          {layoutSwitch && <Seg label="Layout" options={LAYOUTS} value={view.layout} onChange={(layout) => onView({ layout })} />}
+          <Seg label="Mode" className="mode" options={MODES} value={view.mode} onChange={(mode) => onView({ mode })} />
+        </div>
+      </section>
+    </>
   );
 }
 
