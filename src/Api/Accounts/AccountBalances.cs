@@ -81,34 +81,44 @@ public static class AccountBalances
         public static async Task<AsAt> LoadAsync(AppDbContext db, IReadOnlyCollection<Account> accounts)
         {
             var summed = accounts.Where(a => a.Group != AccountGroup.Tracking).Select(a => a.Id).ToList();
-            var tracking = accounts.Where(a => a.Group == AccountGroup.Tracking).Select(a => a.Id).ToHashSet();
-            var series = new Dictionary<Guid, (DateOnly[], long[])>();
-
-            if (summed.Count > 0)
-            {
-                var days = await db.Set<Transaction>().AsNoTracking()
+            var tracking = accounts.Any(a => a.Group == AccountGroup.Tracking);
+            var days = summed.Count == 0 ? [] : (await db.Set<Transaction>().AsNoTracking()
                     .Where(t => t.SplitParentId == null && summed.Contains(t.AccountId))
                     .GroupBy(t => new { t.AccountId, t.Date })
                     .Select(g => new { g.Key.AccountId, g.Key.Date, Cents = g.Sum(t => t.AmountCents) })
-                    .ToListAsync();
-                foreach (var account in days.GroupBy(d => d.AccountId))
-                {
-                    var ordered = account.OrderBy(d => d.Date).ToList();
-                    var values = new long[ordered.Count];
-                    var running = 0L;
-                    for (var i = 0; i < ordered.Count; i++) values[i] = running = checked(running + ordered[i].Cents);
-                    series[account.Key] = (ordered.Select(d => d.Date).ToArray(), values);
-                }
+                    .ToListAsync())
+                .Select(d => (d.AccountId, d.Date, d.Cents)).ToList();
+            var valuations = tracking ? await db.Set<Valuation>().AsNoTracking().ToListAsync() : [];
+            return Build(accounts, days, valuations);
+        }
+
+        /// <summary>
+        /// The same balances from rows already loaded (the budget read's, for Days of cash, docs/SPEC.md 4.30): split lines are
+        /// skipped here, so a split counts once, through its parent. Reads nothing.
+        /// </summary>
+        public static AsAt From(IReadOnlyCollection<Account> accounts, IEnumerable<Transaction> rows, IEnumerable<Valuation> valuations) =>
+            Build(accounts, rows.Where(t => t.SplitParentId == null).Select(t => (t.AccountId, t.Date, t.AmountCents)), valuations);
+
+        private static AsAt Build(IReadOnlyCollection<Account> accounts, IEnumerable<(Guid AccountId, DateOnly Date, long Cents)> rows, IEnumerable<Valuation> valuations)
+        {
+            var summed = accounts.Where(a => a.Group != AccountGroup.Tracking).Select(a => a.Id).ToHashSet();
+            var tracking = accounts.Where(a => a.Group == AccountGroup.Tracking).Select(a => a.Id).ToHashSet();
+            var series = new Dictionary<Guid, (DateOnly[], long[])>();
+
+            foreach (var account in rows.Where(r => summed.Contains(r.AccountId)).GroupBy(r => r.AccountId))
+            {
+                var ordered = account.GroupBy(r => r.Date).OrderBy(g => g.Key)
+                    .Select(g => (Date: g.Key, Cents: g.Aggregate(0L, (sum, r) => checked(sum + r.Cents)))).ToList();
+                var values = new long[ordered.Count];
+                var running = 0L;
+                for (var i = 0; i < ordered.Count; i++) values[i] = running = checked(running + ordered[i].Cents);
+                series[account.Key] = (ordered.Select(d => d.Date).ToArray(), values);
             }
 
-            if (tracking.Count > 0)
+            foreach (var account in valuations.Where(v => tracking.Contains(v.AccountId)).GroupBy(v => v.AccountId))
             {
-                var valuations = await db.Set<Valuation>().AsNoTracking().ToListAsync();
-                foreach (var account in valuations.Where(v => tracking.Contains(v.AccountId)).GroupBy(v => v.AccountId))
-                {
-                    var byDay = account.GroupBy(v => v.Date).OrderBy(g => g.Key).Select(g => Latest(g)!).ToList();
-                    series[account.Key] = (byDay.Select(v => v.Date).ToArray(), byDay.Select(v => v.AmountCents).ToArray());
-                }
+                var byDay = account.GroupBy(v => v.Date).OrderBy(g => g.Key).Select(g => Latest(g)!).ToList();
+                series[account.Key] = (byDay.Select(v => v.Date).ToArray(), byDay.Select(v => v.AmountCents).ToArray());
             }
 
             foreach (var account in accounts) series.TryAdd(account.Id, ([], []));

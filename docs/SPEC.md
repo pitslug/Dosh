@@ -846,11 +846,14 @@ Idempotent on (account, importId): posting the same batch twice creates nothing 
 ```
 { month, scale, mode, unallocatedCents, incomeCents,
   fundedAhead: { weeks, until },
+  daysOfCash: { days, dailySpendCents, fromDate, toDate } | null,
   weeksInMonth, weekCountWeekday,
   pays: [{ scheduledItemId, name, amountCents, nextDate }],
   comingUp: [{ kind: pay | bill, scheduledItemId, categoryId, name, date, amountCents, covered }],
   groups: [{ id, name, totals: F, categories: [{ id, name, kind, need, figures: F, items: [same, no nesting] }] }] }
 ```
+
+`daysOfCash` (15 December 2026) reads today, never the viewed month; its rules are 4.30.
 
 Changed 1 December 2026 (4.15): `overdueCount` and the category's `dueDate` are removed; a need by a date's next due date is `bill.nextDue` (4.9). `pays` and the pay entries of `comingUp` and the Runway are estimates for the cash projection only and change no figure in F or Unallocated.
 
