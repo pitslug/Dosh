@@ -406,15 +406,15 @@ function headlineMonthbar() {
     </div></section>`;
 }
 /* Month at left: one small line of words beside the month, where the mode band's sentence was. The pressed Now or Plan
-   names the mode, and in List the Averaged cost heading carries the mode's colour and says what averaged means, so
-   the line holds only figures: Now, how many weeks the month counts; Plan, its sums. */
+   names the mode. Now's line says how many weeks the month counts. Plan has no line here: in Plan, and only in Plan,
+   the purple mode band comes back under the row on every layout, with Plan's name and sums (owner, 15 December 2026),
+   so averaged figures are never taken for actual ones; the table moves down only when someone chooses Plan. */
 function modeShort() {
   if (state.mode === 'now') {
     return `${WEEKS_IN_MONTH} Fridays in ${monthWord()}.${infoTip('weeks', 'About weeks counted',
       [`Weekly and fortnightly needs count one week of money for each Friday: ${WEEKS_IN_MONTH} weeks in ${monthWord()}.`])}`;
   }
-  const inc = planIncome(state.scale), cost = planCosts(state.scale);
-  return `Pay ${fmt(inc, true)}, costs ${fmt(cost, true)}, left over <b>${fmt(inc - cost, true)}</b> a ${per()}.`;
+  return '';
 }
 function viewKey(e) {
   const items = [...document.querySelectorAll('.viewpop [role=menuitemradio]')], at = items.indexOf(document.activeElement), n = items.length;
@@ -928,7 +928,7 @@ function render() {
   document.body.classList.toggle('plan', state.mode === 'plan');
   const pos = ['.inner > section', '.inner > .detail'].map(q => $(q) ? [$(q).scrollTop, $(q).scrollLeft] : [0, 0]);
   render.busy = true;
-  $('#app').innerHTML = navHtml('Budget').replace(/<span class="fake">[^<]*<\/span>/, mockSwitch()) + `<main class="shell side top budget"><aside class="pane accounts" id="accounts-panel">${accountsHtml()}</aside>${budgetBarHtml()}<div class="col">${look === 'heading' ? pagebar() + headlineNew() : look === 'monthbar' ? headlineMonthbar() : look === 'stacked' ? headlineStacked() + modebar() : headline() + modebar()}${{ a: viewA, b: viewB, c: viewC }[dir]()}</div></main>`;
+  $('#app').innerHTML = navHtml('Budget').replace(/<span class="fake">[^<]*<\/span>/, mockSwitch()) + `<main class="shell side top budget"><aside class="pane accounts" id="accounts-panel">${accountsHtml()}</aside>${budgetBarHtml()}<div class="col">${look === 'heading' ? pagebar() + headlineNew() : look === 'monthbar' ? headlineMonthbar() + (state.mode === 'plan' ? modebar() : '') : look === 'stacked' ? headlineStacked() + modebar() : headline() + modebar()}${{ a: viewA, b: viewB, c: viewC }[dir]()}</div></main>`;
   render.busy = false;
   ['.inner > section', '.inner > .detail'].forEach((q, i) => { if ($(q)) { $(q).scrollTop = pos[i][0]; $(q).scrollLeft = pos[i][1]; } });
   const inp = $('input.alloc'); if (inp) { inp.focus(); inp.select(); }
