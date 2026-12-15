@@ -97,15 +97,15 @@
   .hlbar .hlg { gap: 20px; padding: 0 16px; }
 }
 
-/* Month at right (15 December 2026): two rows. Above, the figures at the left (Funded ahead left out, Days of cash
-   kept) and the month, larger, at the right, its arrows after its name so they stay put whatever the month is called.
-   Below, one small line of words at the left (next pay and the weeks counted, or Plan's sums), and every control for
-   the table in one row at the right. No mode band and no coloured rule: the pressed Now or Plan carries the mode's
-   colour. */
-.mtop .mline { flex: none; margin-left: auto; display: flex; align-items: center; gap: 10px; }
-.mtop .mline h1 { margin: 0; font: 700 calc(30px * var(--type-scale))/1.1 var(--display); letter-spacing: -0.02em; white-space: nowrap; }
-.mtop .mline .linkbtn { font-size: calc(13px * var(--type-scale)); white-space: nowrap; }
-.subbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 28px; container-type: inline-size; }
+/* Month at left (15 December 2026): two rows. Above, the figures across the width (Funded ahead left out, Days of cash
+   kept, Next pay at the end; with no pay set up, Set up pay in its place). Below, the month, larger, at the left with its
+   arrows first so they never move whatever the month is called, a small line of words beside it (the weeks counted, or
+   Plan's sums), and every control for the table in one row at the right. No mode band and no coloured rule: the pressed
+   Now or Plan carries the mode's colour. */
+.subbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; }
+.subbar .mline { flex: none; display: flex; align-items: center; gap: 10px; }
+.subbar .mline h1 { margin: 0; font: 700 calc(28px * var(--type-scale))/1.1 var(--display); letter-spacing: -0.02em; white-space: nowrap; }
+.subbar .mline .linkbtn { font-size: calc(13px * var(--type-scale)); white-space: nowrap; }
 .subline { flex: 1 1 auto; margin: 0; color: var(--muted); font-size: calc(13.5px * var(--type-scale)); }
 .subline b { color: var(--ink); }
 .subright { margin-left: auto; }
@@ -378,17 +378,19 @@ function headlineStacked() {
 function headlineMonthbar() {
   const u = state.unallocated, cls = u === 0 ? 'zero' : u < 0 ? 'negv' : 'pos';
   const step = (word, stack, keys, icon, act) => `<button class="btn ghost ic" data-act="${act}" ${stack.length && !state.editing ? '' : 'disabled'} aria-label="${word}" title="${stepTitle(word, stack, keys)}">${icon}</button>`;
-  return `<section class="hlbar mtop" aria-label="Headline figures and month">
+  return `<section class="hlbar mtop" aria-label="Headline figures">
     <div class="hlwrap"><div class="hl">
       <div class="hlg"><div class="unalloc ${cls}"><span>${LABELS.unallocated}</span><b>${fmt(u)}</b></div></div>
-      <div class="hlg">${underfundedButton()}${monthOff ? '' : noPay ? setUpPayFact() : untilPayFact()}${uncatFact()}</div>
+      <div class="hlg">${underfundedButton()}${monthOff || noPay ? '' : untilPayFact()}${uncatFact()}</div>
       <div class="hlg">${daysOfCashFact()}</div>
-    </div></div>
-    <div class="mline">${monthOff ? '<button class="linkbtn" data-act="thismonth">This month</button>' : ''}
-      <h1 aria-live="polite">${monthTitle()}</h1>
+      <div class="hlg">${noPay ? setUpPayFact() : nextPayFact('')}</div>
+    </div></div></section>
+  <section class="subbar" aria-label="Month and view">
+    <div class="mline">
       <span class="mstep" role="group" aria-label="Month"><button data-act="prevmonth" aria-label="Previous month" title="Previous month">‹</button><button data-act="nextmonth" aria-label="Next month" title="Next month">›</button></span>
-    </div></section>
-  <section class="subbar" aria-label="Next pay and view">
+      <h1 aria-live="polite">${monthTitle()}</h1>
+      ${monthOff ? '<button class="linkbtn" data-act="thismonth">This month</button>' : ''}
+    </div>
     <p class="subline">${modeShort()}</p>
     <div class="subright">
       <div class="row"><span class="undo-pair">${step('Undo', undoStack, 'Ctrl+Z', UICON.undo, 'undo')}${step('Redo', redoStack, 'Ctrl+Y', UICON.redo, 'redo')}</span>
@@ -398,13 +400,11 @@ function headlineMonthbar() {
           <button data-mode="plan" aria-pressed="${state.mode === 'plan'}">Plan</button></span></div>
     </div></section>`;
 }
-/* Month at right: one small line of words at the left of the controls, where the mode band's sentence was. The pressed
-   Now or Plan already names the mode. Now gives next pay (who, when, how much) and how many weeks the month counts;
-   Plan keeps its sums. With no pay set up, Set up pay is in the figures above, so the line leaves next pay out. */
+/* Month at left: one small line of words beside the month, where the mode band's sentence was. The pressed Now or Plan
+   already names the mode, so Now says how many weeks the month counts and Plan keeps its sums. */
 function modeShort() {
   if (state.mode === 'now') {
-    const next = noPay || monthOff ? null : PAYS.slice().sort((a, b) => a.next.localeCompare(b.next))[0];
-    return `${next ? `Next pay <b>${fmt(next.amount, true)}</b>, ${esc(next.who)}, ${day(iso(next.next))}. ` : ''}${WEEKS_IN_MONTH} Fridays in ${monthWord()}.${infoTip('weeks', 'About weeks counted',
+    return `${WEEKS_IN_MONTH} Fridays in ${monthWord()}.${infoTip('weeks', 'About weeks counted',
       [`Weekly and fortnightly needs count one week of money for each Friday: ${WEEKS_IN_MONTH} weeks in ${monthWord()}.`])}`;
   }
   const inc = planIncome(state.scale), cost = planCosts(state.scale);
@@ -419,7 +419,7 @@ function viewKey(e) {
   e.preventDefault();
 }
 function mockSwitch() {
-  return `<span class="fake mock">Mock only:${[['today', 'Today'], ['stacked', 'Stacked'], ['monthbar', 'Month at right'], ['heading', 'Month as heading']].map(([v, t]) => `<button data-act="mockview" data-v="${v}" aria-pressed="${look === v}">${t}</button>`).join('')}<button data-act="mockuncat" aria-pressed="${showUncat}" title="The figure the app shows only while something has no category">Uncategorised</button></span>`;
+  return `<span class="fake mock">Mock only:${[['today', 'Today'], ['stacked', 'Stacked'], ['monthbar', 'Month at left'], ['heading', 'Month as heading']].map(([v, t]) => `<button data-act="mockview" data-v="${v}" aria-pressed="${look === v}">${t}</button>`).join('')}<button data-act="mockuncat" aria-pressed="${showUncat}" title="The figure the app shows only while something has no category">Uncategorised</button></span>`;
 }
 function mockAddress() {
   const q = new URLSearchParams(location.search);
