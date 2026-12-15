@@ -6,15 +6,13 @@ import type { BudgetView } from './useBudgetView';
 
 afterEach(cleanup);
 
-describe('the Now mode bar', () => {
-  it('shows the week count, with why weeks are counted behind its i', () => {
+describe('the mode band in Now', () => {
+  it('is not drawn: Now has no band (SPEC 4.30), its weeks counted sit beside the month', () => {
     const data = { month: '2026-12', weeksInMonth: 4, weekCountWeekday: 'friday', weeksToPay: { weeks: 2, name: 'Alex' } } as unknown as BudgetMonth;
     const view: BudgetView = { mode: 'now', layout: 'list' };
     const { container } = render(<ModeBar data={data} view={view} />);
-    expect(container.querySelector('.modebar')?.textContent).toMatch(/^Now: actual figures\. 4 Fridays in December\..* 2 weeks until Alex is paid\.$/);
-    const tip = screen.getByRole('button', { name: 'About weeks counted' });
-    expect(document.getElementById(tip.getAttribute('aria-controls') ?? '')?.textContent)
-      .toBe('Weekly and fortnightly needs count one week of money for each Friday: 4 weeks in December.');
+    expect(container.querySelector('.modebar')).toBeNull();
+    expect(container.textContent).toBe('');
   });
 });
 

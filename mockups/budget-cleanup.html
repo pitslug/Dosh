@@ -397,7 +397,7 @@ function headlineNew() {
     <div class="hlg"><div class="unalloc ${cls}"><span>${LABELS.unallocated}</span><b>${fmt(u)}</b></div></div>
     <div class="hlg">${toFund}</div>
     <div class="hlpair"><div class="hlg">${fundedAheadFact()}
-      <div class="fact"><span>Days of cash${infoTip('cashdays', 'About days of cash', ['Cash held, divided by what you spent a day on average over the last 90 days.'])}</span><b>${daysOfCash()} days</b><span>at ${fmt(DAILY_SPEND, true)} a day</span></div></div>
+      <div class="fact"><span>Days of cash${infoTip('cashdays', 'About days of cash', ['Cash held, less what you owe on cards, divided by what you spent a day on average over the last 90 days.'])}</span><b>${daysOfCash()} days</b><span>at ${fmt(DAILY_SPEND, true)} a day</span></div></div>
     <div class="hlg">${nextPayFact('')}</div></div>
   </section></div>`;
 }
@@ -411,7 +411,7 @@ if (Q0.has('plan')) state.mode = 'plan';
 if (Q0.has('pick')) mpick = { year: BASE_Y, at: BASE_M };
 function setUpPayFact() { return `<div class="fact"><span>Next pay</span><b>None set</b><a href="budget.html?window=income" data-win-open="income">Set up pay</a></div>`; }
 function daysOfCashFact() {
-  return `<div class="fact"><span>Days of cash${infoTip('cashdays', 'About days of cash', ['Cash held, divided by what you spent a day on average over the last 90 days.'])}</span><b>${daysOfCash()} days</b><span>at ${fmt(DAILY_SPEND, true)} a day</span></div>`;
+  return `<div class="fact"><span>Days of cash${infoTip('cashdays', 'About days of cash', ['Cash held, less what you owe on cards, divided by what you spent a day on average over the last 90 days.'])}</span><b>${daysOfCash()} days</b><span>at ${fmt(DAILY_SPEND, true)} a day</span></div>`;
 }
 function headlineStacked() {
   const u = state.unallocated, cls = u === 0 ? 'zero' : u < 0 ? 'negv' : 'pos';

@@ -178,34 +178,102 @@ function restore(from, to, word) {
   toast((word === 'Undo' ? 'Undone: ' : 'Redone: ') + step.label);
 }
 const stepTitle = (word, stack, keys) => state.editing || state.move ? 'Finish the amount first' : state.hide ? 'Answer the question first' : stack.length ? `${word} ${esc(stack[stack.length - 1].label)} (${keys})` : `Nothing to ${word.toLowerCase()}`;
-function undoButtons() {
-  return `<span class="undo-pair"><button class="btn ghost ic" data-act="undo" ${undoStack.length && !state.editing ? '' : 'disabled'} title="${stepTitle('Undo', undoStack, 'Ctrl+Z')}">${UICON.undo}Undo</button>
-      <button class="btn ghost ic" data-act="redo" ${redoStack.length && !state.editing ? '' : 'disabled'} title="${stepTitle('Redo', redoStack, 'Ctrl+Y')}">${UICON.redo}Redo</button></span>`;
+/* ---------- The top of the page (SPEC 4.30, owner 15 December 2026; from budget-cleanup.html, "Month at left") ----------
+   Above, the figures in groups parted by hairlines. Below, the month between its arrows, the weeks counted in Now, and the
+   table's controls at the right. Plan, and only Plan, brings the mode band back under them. The arrows and the month grid
+   change the month's name only here: every figure stays December's. ?away opens a month back, ?pick with the grid open,
+   ?plan in Plan, ?nopay with no pay set up. */
+const Q0 = new URLSearchParams(location.search);
+const noPay = Q0.has('nopay');
+let monthOff = Q0.has('away') ? -1 : 0;
+if (Q0.has('plan')) state.mode = 'plan';
+const BASE_Y = 2026, BASE_M = 11;
+const monthDate = () => addMonths(new Date(BASE_Y, BASE_M, 1), monthOff);
+/* Short names are a fixed list, never the browser's locale names; the heading's accessible name is the full month. */
+const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const MONTH_LONG = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const monthTitle = (d = monthDate()) => `${MONTH_LONG[d.getMonth()]} ${d.getFullYear()}`;
+const monthShort = (d = monthDate()) => `${MONTH_SHORT[d.getMonth()]} ${d.getFullYear()}`;
+const monthWord = () => MONTH_LONG[monthDate().getMonth()];
+/* The month grid: the month's name opens a small box with the year and its arrows above and the twelve months below.
+   The month on screen is pressed; this month carries an outline; only the highlighted month is in the tab order. Arrows
+   move a month (up and down a row), Page Up and Page Down a year, Home and End the year's ends, Enter or a click chooses,
+   Escape or a click or focus outside closes it and puts the focus back on the name. Years run 1900 to 2999 (DateBounds).
+   A held key's repeat chooses nothing. */
+let mpick = Q0.has('pick') ? { year: BASE_Y, at: BASE_M } : null;
+function monthGrid() {
+  const cur = monthDate(), y = mpick.year;
+  const cells = MONTH_SHORT.map((short, m) => {
+    const on = y === cur.getFullYear() && m === cur.getMonth(), now = y === BASE_Y && m === BASE_M;
+    return `<button type="button" data-act="mpchoose" data-mp="${m}" tabindex="${m === mpick.at ? 0 : -1}" aria-pressed="${on}"${now ? ' aria-current="date"' : ''} aria-label="${MONTH_LONG[m]} ${y}">${short}</button>`;
+  }).join('');
+  return `<div class="mpop" role="dialog" aria-label="Choose a month">
+    <div class="mpyear"><button type="button" class="mbtn" data-act="mpyear" data-d="-1" aria-label="Previous year" title="Previous year"${y <= 1900 ? ' aria-disabled="true"' : ''}>‹</button><b aria-live="polite">${y}</b><button type="button" class="mbtn" data-act="mpyear" data-d="1" aria-label="Next year" title="Next year"${y >= 2999 ? ' aria-disabled="true"' : ''}>›</button></div>
+    <div class="mpgrid">${cells}</div></div>`;
+}
+function shutPick() { mpick = null; const p = $('.mpop'); if (p) p.remove(); const b = $('[data-act="mpick"]'); if (b) b.setAttribute('aria-expanded', 'false'); }
+function mpickKey(e) {
+  if (e.key === 'Escape') { e.preventDefault(); mpick = null; state.refocus = '[data-act="mpick"]'; return render(); }
+  if (!e.target.closest('[data-mp]')) return;
+  if (e.key === 'Enter' || e.key === ' ') {   /* a held key's repeat chooses nothing */
+    e.preventDefault();
+    if (!e.repeat) chooseMonth(mpick.year, Number(e.target.dataset.mp));
+    return;
+  }
+  const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -4, ArrowDown: 4, PageUp: -12, PageDown: 12 }[e.key];
+  let y = mpick.year, at = mpick.at;
+  if (step !== undefined) { const t = y * 12 + at + step; y = Math.floor(t / 12); at = ((t % 12) + 12) % 12; }
+  else if (e.key === 'Home') at = 0; else if (e.key === 'End') at = 11; else return;
+  e.preventDefault();
+  if (y < 1900 || y > 2999) return;
+  mpick = { year: y, at }; state.refocus = `[data-mp="${at}"]`; render();
+}
+function chooseMonth(y, m) { monthOff = (y - BASE_Y) * 12 + (m - BASE_M); mpick = null; state.refocus = '[data-act="mpick"]'; render(); }
+document.addEventListener('focusin', e => { if (mpick && !e.target.closest('.mpop, [data-act="mpick"]')) shutPick(); });
+/* Days of cash (SPEC 4.30): the app takes the figure from the server (daysOfCash); here the average is invented. */
+const DAILY_SPEND = 20600;
+const cashHeld = () => ACCOUNTS.filter(a => a.group === 'cash').reduce((t, a) => t + a.balance, 0);
+const daysOfCash = () => Math.floor(cashHeld() / DAILY_SPEND);
+function daysOfCashFact() {
+  return `<div class="fact"><span>Days of cash${infoTip('cashdays', 'About days of cash', ['Cash held, less what you owe on cards, divided by what you spent a day on average over the last 90 days.'])}</span><b>${daysOfCash()} days</b><span>at ${fmt(DAILY_SPEND, true)} a day</span></div>`;
+}
+function nextPayFact() {
+  const next = PAYS.slice().sort((a, b) => a.next.localeCompare(b.next))[0];
+  return next && !noPay ? `<div class="fact"><span>Next pay</span><b>${fmt(next.amount, true)}</b><span>${esc(next.who)}, ${day(iso(next.next))}</span></div>`
+    : `<div class="fact"><span>Next pay</span><b>None set</b><a href="budget.html?window=income" data-win-open="income">Set up pay</a></div>`;
 }
 function headline() {
   const u = state.unallocated, cls = u === 0 ? 'zero' : u < 0 ? 'negv' : 'pos';
-  const next = PAYS.slice().sort((a, b) => a.next.localeCompare(b.next))[0];
-  return `<section class="headline">
-    <div class="unalloc ${cls}"><span>${LABELS.unallocated}</span><b>${fmt(u)}</b></div>
-    ${underfundedButton()}
-    ${untilPayFact()}
-    <div class="fact"><span>Funded ahead</span><b>${FUNDED_WEEKS} weeks</b><span>to ${day(fundedUntil())}</span></div>
-    ${next ? `<div class="fact hide-s"><span>Next pay</span><b>${fmt(next.amount, true)}</b><span>${esc(next.who)}, ${day(iso(next.next))}</span></div>`
-      : `<div class="fact"><span>Next pay</span><b>None set</b><a href="budget.html?window=income" data-win-open="income">Set up pay</a></div>`}
-    <div class="controls">
-      ${undoButtons()}
+  const step = (word, stack, keys, icon, act) => `<button class="btn ghost ic" data-act="${act}" ${stack.length && !state.editing ? '' : 'disabled'} aria-label="${word}" title="${stepTitle(word, stack, keys)}">${icon}</button>`;
+  return `<section class="hlbar" aria-label="Headline figures">
+    <div class="hlwrap"><div class="hl">
+      <div class="hlg"><div class="unalloc ${cls}"><span>${LABELS.unallocated}</span><b>${fmt(u)}</b></div></div>
+      <div class="hlg">${underfundedButton()}${monthOff || noPay ? '' : untilPayFact()}</div>
+      <div class="hlg"><div class="fact"><span>Funded ahead</span><b>${FUNDED_WEEKS} weeks</b><span>to ${day(fundedUntil())}</span></div>${daysOfCashFact()}</div>
+      <div class="hlg">${nextPayFact()}</div>
+    </div></div></section>
+  <section class="subbar" aria-label="Month and view">
+    <div class="mline">
+      <button type="button" class="mbtn" data-act="prevmonth" aria-label="Previous month" title="Previous month">‹</button>
+      <span class="mname"><h1 aria-live="polite"><button type="button" class="mpick" data-act="mpick" aria-haspopup="dialog" aria-expanded="${!!mpick}" title="Choose a month"><span aria-hidden="true">${monthShort()}</span><span class="sr-only">${monthTitle()}</span></button></h1>${monthOff ? '<button type="button" class="linkbtn" data-act="thismonth">This month</button>' : ''}${mpick ? monthGrid() : ''}</span>
+      <button type="button" class="mbtn" data-act="nextmonth" aria-label="Next month" title="Next month">›</button>
+    </div>
+    <p class="subline">${modeShort()}</p>
+    <div class="subright"><span class="undo-pair">${step('Undo', undoStack, 'Ctrl+Z', UICON.undo, 'undo')}${step('Redo', redoStack, 'Ctrl+Y', UICON.redo, 'redo')}</span>
       ${segHtml('dir', DIRS, dir)}
       <span class="seg mode" role="group" aria-label="mode">
         <button data-mode="now" aria-pressed="${state.mode === 'now'}">Now</button>
-        <button data-mode="plan" aria-pressed="${state.mode === 'plan'}">Plan</button></span>
-    </div></section>`;
+        <button data-mode="plan" aria-pressed="${state.mode === 'plan'}">Plan</button></span></div></section>`;
 }
+/* Now's small line beside the month: the weeks counted, with why behind its i. Plan has none here. */
+function modeShort() {
+  if (state.mode !== 'now') return '';
+  return `${WEEKS_IN_MONTH} Fridays in ${monthWord()}.${infoTip('weeks', 'About weeks counted',
+    [`Weekly and fortnightly needs count one week of money for each Friday: ${WEEKS_IN_MONTH} weeks in ${monthWord()}.`])}`;
+}
+/* The mode band, in Plan only, under the second row on every layout, so averaged figures are never taken for actual ones. */
 function modebar() {
-  if (state.mode === 'now') {
-    if (state.scale === 'year') return `<p class="modebar"><b>Now: actual figures.</b> ${PERIOD_LABEL[state.scale]}. The whole year at each item’s real cadence.</p>`;
-    return `<p class="modebar"><b>Now: actual figures.</b> ${WEEKS_IN_MONTH} Fridays in December.${infoTip('weeks', 'About weeks counted',
-      [`Weekly and fortnightly needs count one week of money for each Friday: ${WEEKS_IN_MONTH} weeks in December.`])} ${WEEKS_TO_PAY} weeks until Alex is paid.</p>`;
-  }
+  if (state.mode !== 'plan') return '';
   const inc = planIncome(state.scale), cost = planCosts(state.scale);
   return `<p class="modebar"><b>Plan: averaged figures.</b>${infoTip('plan', 'About Plan', [`A year of pay and costs, averaged to a ${per()}.`])}
     Pay ${fmt(inc, true)}, costs ${fmt(cost, true)}, left over <b>${fmt(inc - cost, true)}</b> a ${per()}.</p>`;
@@ -687,6 +755,8 @@ function render() {
 window.pageRefresh = () => { const a = document.activeElement; render(); if (a && a.isConnected) a.focus({ preventScroll: true }); };
 document.addEventListener('click', e => {
   if (e.target.matches('input.alloc, input.rowrename')) return;
+  /* The month grid: a click anywhere else closes it, and that click still does its own thing. */
+  if (mpick && !e.target.closest('.mpop, [data-act="mpick"]')) shutPick();
   /* Hide's question: Return and hide confirms (a second click of a double click does nothing); a click elsewhere closes it. */
   if (e.target.closest('.hide-box')) {
     const h = e.target.closest('[data-act]');
@@ -732,12 +802,18 @@ document.addEventListener('click', e => {
   else if (d.act === 'fundpay') pressFundPay();
   else if (d.act === 'undo') restore(undoStack, redoStack, 'Undo');
   else if (d.act === 'redo') restore(redoStack, undoStack, 'Redo');
+  else if (d.act === 'prevmonth' || d.act === 'nextmonth') { monthOff += d.act === 'nextmonth' ? 1 : -1; state.refocus = `[data-act="${d.act}"]`; }
+  else if (d.act === 'thismonth') { monthOff = 0; state.refocus = '[data-act="nextmonth"]'; }
+  else if (d.act === 'mpick') { const c = monthDate(); mpick = mpick ? null : { year: c.getFullYear(), at: c.getMonth() }; state.refocus = mpick ? `[data-mp="${mpick.at}"]` : '[data-act="mpick"]'; }
+  else if (d.act === 'mpyear') { const y = mpick.year + Number(d.d); if (y >= 1900 && y <= 2999) mpick.year = y; state.refocus = `[data-act="mpyear"][data-d="${d.d}"]`; }
+  else if (d.act === 'mpchoose') { if (e.detail > 1) return; return chooseMonth(mpick.year, Number(d.mp)); }
   else if (d.act) return toast('Not built in the mock-up');
   else if (d.sel) state.sel = d.sel;
   save(); render();
 });
 document.addEventListener('keydown', e => {
   if (rmenu) return rmenuKey(e);
+  if (mpick && (e.target.closest('.mpop') || e.key === 'Escape')) { mpickKey(e); if (e.defaultPrevented) return; }
   if (e.target.matches('input.rowrename')) {
     if (e.key === 'Enter') { e.preventDefault(); if (!e.repeat) { commitRename(); render(); } }
     else if (e.key === 'Escape') { e.preventDefault(); const id = renaming.id; renaming = null; state.refocus = `[data-sel="${id}"]`; render(); }

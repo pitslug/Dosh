@@ -30,7 +30,8 @@ function open(stored: Record<string, string>, search = '?month=2026-12') {
     </QueryClientProvider>,
   );
 }
-const headline = () => screen.findByRole('region', { name: 'Headline figures' });
+// The layouts and the modes sit in the header's second row (SPEC 4.30).
+const headline = () => screen.findByRole('region', { name: 'Month and view' });
 
 describe('the budget page is the month only', () => {
   it('draws no scale control, and keeps Now and Plan and the layouts', async () => {

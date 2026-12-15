@@ -973,6 +973,9 @@ export interface ComingUpEntry {
   kind: 'pay' | 'bill'; scheduledItemId: Id; categoryId: Id | null; name: string; date: IsoDate; amountCents: Cents; covered: boolean | null;
 }
 
+/** Days of cash on the month read (SPEC 4.30). Every figure is the server's. */
+export interface DaysOfCash { days: number; dailySpendCents: Cents; fromDate: IsoDate; toDate: IsoDate }
+
 export interface BudgetMonth {
   /** The budget these figures are for (SPEC 4.10): writes from the page go to it, never to the budget in the address. */
   budgetId: Id;
@@ -990,6 +993,12 @@ export interface BudgetMonth {
   planCostsCents: Cents;
   /** Null when no category has a need: there is nothing to be funded ahead for. */
   fundedAhead: { weeks: number; until: IsoDate } | null;
+  /**
+   * Days of cash (SPEC 4.30): cash held as at today, divided by the average daily spending over the last 90 days (or since
+   * the first transaction), in whole days. Reads today, never the viewed month. Null when there is not enough spending
+   * to judge: the page shows a dash and "Not enough spending yet".
+   */
+  daysOfCash: DaysOfCash | null;
   weeksInMonth: number;
   weekCountWeekday: Weekday;
   weeksToPay: WeeksToPay | null;
