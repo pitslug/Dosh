@@ -133,6 +133,12 @@ public sealed record BudgetGroupView(Guid Id, string Name, FiguresView Totals, I
 
 public sealed record FundedAheadView(int Weeks, DateOnly Until);
 
+/// <summary>
+/// Days of cash (docs/SPEC.md 4.30): cash held today over <c>DailySpendCents</c>, what was spent a day on average from
+/// <c>FromDate</c> to <c>ToDate</c> (today), both included.
+/// </summary>
+public sealed record DaysOfCashView(long Days, long DailySpendCents, DateOnly FromDate, DateOnly ToDate);
+
 public sealed record PayView(Guid ScheduledItemId, string Name, long AmountCents, DateOnly? NextDate);
 
 public sealed record WeeksToPayView(string Name, DateOnly Date, int Weeks);
@@ -171,6 +177,9 @@ public sealed record BudgetMonthView(
 
     /// <summary>The monthly buffer for the viewed month (docs/SPEC.md 4.9), or null when no category is nominated.</summary>
     public BufferView? Buffer { get; init; }
+
+    /// <summary>Days of cash as at today, whatever month is viewed (docs/SPEC.md 4.30), or null when there is no figure.</summary>
+    public DaysOfCashView? DaysOfCash { get; init; }
 
     /// <summary>The headline's Fund figures over visible leaves (docs/SPEC.md 4.6), from fund underfunded's own plan.</summary>
     public FundView Fund { get; init; } = new(0, 0);

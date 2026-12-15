@@ -92,6 +92,7 @@ public static class BudgetMonthShaper
         {
             Buffer = Buffer(c),
             Fund = Fund(c, leafFigures),
+            DaysOfCash = Reports.DaysOfCash.For(s),
         };
     }
 
