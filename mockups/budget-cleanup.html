@@ -107,8 +107,10 @@
 .subbar .mline h1 { margin: 0; width: 5.2em; text-align: center; font: 700 calc(24px * var(--type-scale))/1.1 var(--display); letter-spacing: -0.02em; white-space: nowrap; }
 .mbtn { width: 28px; height: 28px; padding: 0 0 2px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); color: var(--ink); font-size: calc(18px * var(--type-scale)); line-height: 1; }
 .mbtn:hover { border-color: var(--muted); }
-.subbar .mline .linkbtn { margin-left: 6px; }
-.subbar .mline .linkbtn { font-size: calc(13px * var(--type-scale)); white-space: nowrap; }
+/* This month hangs just under the month's name, outside the row's flow, so showing it moves nothing. */
+.mname { position: relative; }
+.mname .linkbtn { position: absolute; left: 50%; top: 100%; transform: translate(-50%, -1px); font-size: calc(12px * var(--type-scale)); line-height: 1.2; }
+.subbar .mline .linkbtn { white-space: nowrap; }
 .subline { flex: 1 1 auto; margin: 0; color: var(--muted); font-size: calc(13.5px * var(--type-scale)); }
 .subline b { color: var(--ink); }
 .subline > b:first-child { color: var(--mode); }
@@ -297,7 +299,7 @@ function undoButtons() {
    stacked controls (the default), or Fable's month-as-heading proposal (?view=heading); Uncategorised adds the figure the app shows only while something has no category
    (?uncat), to judge the row at its fullest. The month arrows change the month's name only: every figure stays December's. */
 const Q0 = new URLSearchParams(location.search);
-let look = ['today', 'heading', 'monthbar'].includes(Q0.get('view')) ? Q0.get('view') : 'stacked', showUncat = Q0.has('uncat'), monthOff = 0, viewMenu = false;
+let look = ['today', 'heading', 'monthbar'].includes(Q0.get('view')) ? Q0.get('view') : 'stacked', showUncat = Q0.has('uncat'), monthOff = Q0.has('away') ? -1 : 0, viewMenu = false;
 const monthDate = () => addMonths(new Date(2026, 11, 1), monthOff);
 const monthTitle = () => monthDate().toLocaleDateString('en-AU', { month: 'long', year: 'numeric' });
 /* Month at left: the month's short name, centred between its arrows in a box of fixed width, so neither arrow moves
@@ -360,7 +362,7 @@ function headlineNew() {
    is in Needed before next pay and the mode sentence, and the Runway shows each pay. With no pay set up, Set up pay
    takes the place of Needed before next pay, which cannot be worked out without one (mock only: ?nopay). */
 const noPay = Q0.has('nopay');
-/* Mock only: ?plan opens in Plan, for a screenshot. */
+/* Mock only: ?plan opens in Plan, and ?away a month back, for a screenshot. */
 if (Q0.has('plan')) state.mode = 'plan';
 function setUpPayFact() { return `<div class="fact"><span>Next pay</span><b>None set</b><a href="budget.html?window=income" data-win-open="income">Set up pay</a></div>`; }
 function daysOfCashFact() {
@@ -397,9 +399,8 @@ function headlineMonthbar() {
   <section class="subbar" aria-label="Month and view">
     <div class="mline">
       <button class="mbtn" data-act="prevmonth" aria-label="Previous month" title="Previous month">‹</button>
-      <h1 aria-live="polite"><span aria-hidden="true">${monthShort()}</span><span class="sr-only">${monthTitle()}</span></h1>
+      <span class="mname"><h1 aria-live="polite"><span aria-hidden="true">${monthShort()}</span><span class="sr-only">${monthTitle()}</span></h1>${monthOff ? '<button class="linkbtn" data-act="thismonth">This month</button>' : ''}</span>
       <button class="mbtn" data-act="nextmonth" aria-label="Next month" title="Next month">›</button>
-      ${monthOff ? '<button class="linkbtn" data-act="thismonth">This month</button>' : ''}
     </div>
     <p class="subline">${modeShort()}</p>
     <div class="subright">
