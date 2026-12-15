@@ -11,6 +11,7 @@ import { NO_BUDGET_TEXT } from '../../shell/OpenBudget';
 import { SsoButton } from '../../ui/SsoButton';
 import { now } from '../../clock';
 import { useToast } from '../../ui/Toast';
+import { useFocusTarget } from '../../ui/useFocusTarget';
 import { useCopy, useGuarded } from './useGuarded';
 
 /** After you change your own password: this browser stays signed in, every other session ends. */
@@ -127,6 +128,71 @@ function SignsIn({ u, ways }: { u: Pick<UserSummary, 'isDisabled' | 'hasPassword
   return text.startsWith('Has no way') ? <span className="neg">{text}</span> : <>{text}</>;
 }
 
+export const ROLE_HINT = 'An administrator can add users and change sign-in, and sees every budget.';
+
+/**
+ * A person's role (SPEC 4.1b, "Users and Role"): a box with Administrator and Member. Choosing sends nothing, so moving
+ * through the box with the keyboard never changes a role; Change role and Cancel appear while the choice differs from
+ * the stored role, and only Change role writes (`send`, the same request the old buttons sent). A change of choice drops
+ * the row's own request held for a fresh sign-in (the row has its own guard and proof box), so the box and Cancel are
+ * locked while it is on its way. Whenever the stored role changes (a write, a refresh) the choice is forgotten and a
+ * request held for proof is dropped, so the box shows what is stored and Confirm cannot send what it no longer shows.
+ * The last administrator's box is disabled, with the reason.
+ */
+function RoleRow({ id, isAdmin, self, last, send }: {
+  id: Id; isAdmin: boolean; self: boolean; last: boolean;
+  /** Sends the change through the row's guard; `done` runs once the server took it, on the first send or on a resend after a fresh sign-in. */
+  send: (isAdmin: boolean, guard: ReturnType<typeof useGuarded>, done: () => void) => void;
+}) {
+  const guard = useGuarded();
+  const focusTo = useFocusTarget();
+  const stored = isAdmin ? 'admin' : 'member';
+  const [chosen, setChosen] = useState<'admin' | 'member' | null>(null);
+  // Any change of the stored role (a write, a refresh) forgets the choice, even one that comes back to where it was.
+  const [seen, setSeen] = useState(stored);
+  if (seen !== stored) { setSeen(stored); setChosen(null); guard.drop(); }
+  const box = useRef<HTMLSelectElement>(null);
+  const choice = chosen ?? stored;
+  const busy = guard.fresh.busy;
+  const changed = choice !== stored;
+  function choose(v: string) {
+    guard.drop();
+    setChosen(v === 'admin' ? 'admin' : 'member');
+  }
+  function cancel() {
+    guard.drop();
+    setChosen(null);
+    box.current?.focus();
+  }
+  function save() {
+    // Once the server takes it the stored role is the choice, so the buttons (or the proof box) go: the focus goes to the
+    // box, after the commit that enables it again (a disabled box cannot take it).
+    send(choice === 'admin', guard, () => focusTo(() => (box.current && !box.current.disabled ? box.current : null)));
+  }
+  const whyId = `la-${id}`;
+  return (
+    <Row label="Role">
+      <div className="inline" style={{ maxWidth: 420 }}>
+        <select id={`role-${id}`} ref={box} aria-label="Role" value={choice} disabled={last || busy} aria-describedby={last ? whyId : undefined}
+          onChange={(e) => choose(e.target.value)}>
+          <option value="admin">Administrator</option>
+          <option value="member">Member</option>
+        </select>
+        {changed && (
+          <>
+            <button type="button" className="btn blue sm" disabled={busy} onClick={save}>Change role</button>
+            <button type="button" className="btn ghost sm" disabled={busy} onClick={cancel}>Cancel</button>
+          </>
+        )}
+      </div>
+      {last ? <small id={whyId}>{self ? 'You are' : 'They are'} the only administrator. Make someone else one first.</small>
+        : changed && choice === 'member' && !self ? <small>Making them a member also cancels any invite links they made.</small>
+        : <small>{ROLE_HINT}</small>}
+      <FreshProof fresh={guard.fresh} idPrefix={`role-${id}`} section="people" onRetry={() => void guard.retry()} onCancel={guard.drop} />
+    </Row>
+  );
+}
+
 /** Checks the session after your own password changed; if this browser was signed out after all, says so on the sign-in page. */
 function useAfterOwnPassword() {
   const qc = useQueryClient();
@@ -148,7 +214,11 @@ function useAfterOwnPassword() {
  * Your own account: your name and password (PATCH /auth/me), connecting or disconnecting single sign-on, and, for an
  * administrator, stepping down. `users` is the people list when an administrator is looking, for the last-administrator rule.
  */
-export function SelfPanel({ me, users, go }: { me: Me; users: UserSummary[] | undefined; go: (s: SettingsSection) => void }) {
+export function SelfPanel({ me, users, go, onSteppedDown }: {
+  me: Me; users: UserSummary[] | undefined; go: (s: SettingsSection) => void;
+  /** After you stop being an administrator: the section draws your member view, which takes the focus. */
+  onSteppedDown?: () => void;
+}) {
   const ways = useWays();
   const loaded = useWaysLoaded();
   const qc = useQueryClient();
@@ -158,7 +228,6 @@ export function SelfPanel({ me, users, go }: { me: Me; users: UserSummary[] | un
   const name = useGuarded();
   const pw = useGuarded();
   const sso = useGuarded();
-  const role = useGuarded();
   const [draftName, setDraftName] = useState(me.displayName);
   const [editingPw, setEditingPw] = useState(false);
   const [f, setF] = useState({ current: '', next: '', again: '' });
@@ -222,7 +291,7 @@ export function SelfPanel({ me, users, go }: { me: Me; users: UserSummary[] | un
       void refresh();
     });
   }
-  async function stepDown() {
+  async function stepDown(role: ReturnType<typeof useGuarded>) {
     await role.act((proof) => api.updateUser(me.id, proof ? { isAdmin: false, currentPassword: proof } : { isAdmin: false }), () => {
       toast('You are no longer an administrator');
       // Become a member on screen first, so the administrator-only lists unmount; then drop them rather than refetch (a member gets 403).
@@ -231,6 +300,7 @@ export function SelfPanel({ me, users, go }: { me: Me; users: UserSummary[] | un
       void qc.invalidateQueries({ queryKey: keys.me });
       // A member sees only the budgets given to them: drop what was read as an administrator.
       void ownBudgetsChanged();
+      onSteppedDown?.();
     });
   }
 
@@ -339,16 +409,10 @@ export function SelfPanel({ me, users, go }: { me: Me; users: UserSummary[] | un
       <Row label="Budgets">
         <p>{me.isAdmin ? 'Every budget, as an administrator.' : ownBudgets ? `You can use ${ownBudgets}.` : NO_BUDGET_TEXT}</p>
       </Row>
-      {me.isAdmin && (
-        <Row label="Administrator">
-          <div className="btnrow">
-            <button type="button" className="btn ghost sm" disabled={role.fresh.busy} aria-describedby={lastAdmin ? 'why-admin' : undefined} onClick={() => void stepDown()}>
-              Stop being an administrator
-            </button>
-          </div>
-          {lastAdmin && <small id="why-admin">You are the only administrator. Make someone else one first.</small>}
-          <FreshProof fresh={role.fresh} idPrefix="self-admin" section="people" onRetry={() => void role.retry()} onCancel={role.drop} />
-        </Row>
+      {me.isAdmin ? (
+        <RoleRow id={me.id} isAdmin self last={lastAdmin} send={(admin, guard) => { if (!admin) void stepDown(guard); }} />
+      ) : (
+        <Row label="Role"><p>Member.</p></Row>
       )}
       <Row label="Sessions">
         <div className="btnrow"><button type="button" className="btn ghost sm" aria-disabled={leaving || undefined} onClick={() => void signOutEverywhere()}>Sign out everywhere</button></div>
@@ -364,13 +428,15 @@ export function OtherPanel({ u, users }: { u: UserSummary; users: UserSummary[] 
   const qc = useQueryClient();
   const toast = useToast();
   const g = useGuarded();
+  const access = useGuarded(); // Turn off and Turn back on: typing a new password never drops one of these
   const [resetting, setResetting] = useState(false);
   const [password, setPassword] = useState('');
   const last = isLastAdmin(u, users);
   const label = ways.oidcLabel;
 
-  function update(body: UpdateUserRequest, done: string) {
-    return g.act((proof) => api.updateUser(u.id, proof ? { ...body, currentPassword: proof } : body), () => {
+  function update(body: UpdateUserRequest, done: string, after?: (saved: UserSummary) => void, guard = g) {
+    return guard.act((proof) => api.updateUser(u.id, proof ? { ...body, currentPassword: proof } : body), (saved) => {
+      after?.(saved);
       void qc.invalidateQueries({ queryKey: keys.users });
       void qc.invalidateQueries({ queryKey: keys.invites });
       toast(done);
@@ -396,30 +462,28 @@ export function OtherPanel({ u, users }: { u: UserSummary; users: UserSummary[] 
           ? <p><span className="ok">Has connected {label}.</span></p>
           : <p>Has not connected {label}. Only they can, from Settings.</p>)}
       </Row>
-      <Row label="Administrator">
-        {!u.isAdmin && <p>Not an administrator.</p>}
-        <div className="btnrow">
-          {u.isAdmin
-            ? <button type="button" className="btn ghost sm" disabled={g.fresh.busy} onClick={() => void update({ isAdmin: false }, `${u.displayName} is no longer an administrator`)}>Remove administrator</button>
-            : <button type="button" className="btn ghost sm" disabled={g.fresh.busy} onClick={() => void update({ isAdmin: true }, `${u.displayName} is now an administrator`)}>Make administrator</button>}
-        </div>
-        {last && <small>They are the only administrator. Make someone else one first.</small>}
-        {u.isAdmin && !last && <small>Removing it also cancels any invite links they made.</small>}
-      </Row>
+      <RoleRow id={u.id} isAdmin={u.isAdmin} self={false} last={last}
+        send={(isAdmin, guard, done) => void update({ isAdmin }, isAdmin ? `${u.displayName} is now an administrator` : `${u.displayName} is no longer an administrator`,
+          (saved) => {
+            // The stored role on screen at once, so the box shows what the server now holds.
+            qc.setQueryData<UserSummary[]>(keys.users, (old) => old?.map((x) => (x.id === saved.id ? saved : x)));
+            done();
+          }, guard)} />
       <BudgetsRow key={u.budgetIds.join() + String(u.isAdmin)} u={u} />
       <Row label="Access">
         {u.isDisabled ? (
           <>
             <p>Turned off.</p>
-            <div className="btnrow"><button type="button" className="btn ghost sm" disabled={g.fresh.busy} onClick={() => void update({ isDisabled: false }, `${u.displayName} turned back on`)}>Turn back on</button></div>
+            <div className="btnrow"><button type="button" className="btn ghost sm" disabled={access.fresh.busy} onClick={() => void update({ isDisabled: false }, `${u.displayName} turned back on`, undefined, access)}>Turn back on</button></div>
           </>
         ) : (
           <>
             <p>Can sign in.</p>
-            <div className="btnrow"><button type="button" className="btn ghost sm" disabled={g.fresh.busy} onClick={() => void update({ isDisabled: true }, `${u.displayName} turned off and signed out everywhere`)}>Turn off</button></div>
+            <div className="btnrow"><button type="button" className="btn ghost sm" disabled={access.fresh.busy} onClick={() => void update({ isDisabled: true }, `${u.displayName} turned off and signed out everywhere`, undefined, access)}>Turn off</button></div>
             <small>Turning off signs them out everywhere. Their history stays.</small>
           </>
         )}
+        <FreshProof fresh={access.fresh} idPrefix={`access-${u.id}`} section="people" onRetry={() => void access.retry()} onCancel={access.drop} />
       </Row>
       <Row label="Password">
         {!ways.passwordEnabled ? <p className="note">Password sign-in is turned off.</p>
@@ -526,7 +590,7 @@ export function InvitePanel({ inv, token, onRenewed, onCancelled }: {
 }
 
 /**
- * Add a person: an invite link by default, or a username and temporary password (the existing POST /users).
+ * Add a user: an invite link by default, or a username and temporary password (the existing POST /users).
  * Both need the administrator's fresh sign-in.
  */
 export function AddPanel({ onInvited, onAdded, onCancel }: {
@@ -567,16 +631,20 @@ export function AddPanel({ onInvited, onAdded, onCancel }: {
   return (
     <div style={{ display: 'grid', gap: 12 }} onKeyDown={(e) => { if (e.key === 'Escape' && !g.fresh.need) cancel(); }}>
       <form className="addcard" role="group" aria-labelledby="add-title" onSubmit={(e) => void submit(e)}>
-        <h2 id="add-title">Add a person</h2>
+        <h2 id="add-title">Add a user</h2>
         <div className="field sm">
           <label htmlFor="add-name">Their name</label>
           <input id="add-name" autoComplete="off" value={f.name} autoFocus onChange={(e) => edit({ name: e.target.value })} />
           <small>They can change it later.</small>
         </div>
-        <label className="check" htmlFor="add-admin">
-          <input type="checkbox" id="add-admin" checked={f.isAdmin} onChange={(e) => edit({ isAdmin: e.target.checked })} />
-          <span>Make them an administrator (they can add people and change sign-in)</span>
-        </label>
+        <div className="field sm">
+          <label htmlFor="add-role">Role</label>
+          <select id="add-role" value={f.isAdmin ? 'admin' : 'member'} onChange={(e) => edit({ isAdmin: e.target.value === 'admin' })}>
+            <option value="member">Member</option>
+            <option value="admin">Administrator</option>
+          </select>
+          <small>{ROLE_HINT}</small>
+        </div>
         <fieldset className="choice">
           <legend>How they get in</legend>
           <label>
@@ -605,7 +673,7 @@ export function AddPanel({ onInvited, onAdded, onCancel }: {
         )}
         <div className="btnrow" style={{ marginTop: 0 }}>
           <button type="submit" className="btn blue sm" disabled={!f.name.trim() || (pwMode && !f.username.trim()) || g.fresh.busy}>
-            {pwMode ? 'Add person' : 'Create invite link'}
+            {pwMode ? 'Add user' : 'Create invite link'}
           </button>
           <button type="button" className="btn ghost sm" onClick={cancel}>Cancel</button>
         </div>

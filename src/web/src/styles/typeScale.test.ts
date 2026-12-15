@@ -29,6 +29,9 @@ const SCALE = 0.9;
 
 const SCALED = /^calc\((\d+(?:\.\d+)?)px \* var\(--type-scale\)\)$/;
 const FLOORED = /^max\((\d+(?:\.\d+)?)px, calc\((\d+(?:\.\d+)?)px \* var\(--type-scale\)\)\)$/;
+// A size that follows its container's width between two px sizes (owner, 15 December 2026: Unallocated shrinks as
+// the window does); the dial scales both ends, and the smaller end stays at or above the floor.
+const FLUID = /^calc\(clamp\((\d+(?:\.\d+)?)px, (\d+(?:\.\d+)?)cqi, (\d+(?:\.\d+)?)px\) \* var\(--type-scale\)\)$/;
 
 /** Every px size named by a font or font-size declaration, as written. */
 function sizes(css: string): string[] {
@@ -46,7 +49,7 @@ function sizes(css: string): string[] {
 describe('text sizes', () => {
   it('all go through --type-scale: no font size in the app, its additions or the mock-up is a bare pixel figure', async () => {
     for (const { path, css } of await read(ALL)) {
-      const bare = sizes(css).filter((s) => !SCALED.test(s) && !FLOORED.test(s));
+      const bare = sizes(css).filter((s) => !SCALED.test(s) && !FLOORED.test(s) && !FLUID.test(s));
       expect(bare, path).toEqual([]);
     }
   });
@@ -68,6 +71,11 @@ describe('text sizes', () => {
           expect(held, `${path}: ${s}`).toBe(Math.min(size, FLOOR));
         }
         if (scaled) expect(Number(scaled[1]) * SCALE >= FLOOR, `${path}: ${s}`).toBe(true);
+        const fluid = FLUID.exec(s);
+        if (fluid) {
+          const [least, most] = [Number(fluid[1]), Number(fluid[3])];
+          expect(least * SCALE >= FLOOR && least < most, `${path}: ${s}`).toBe(true);
+        }
       }
     }
   });

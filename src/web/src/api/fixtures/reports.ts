@@ -1,7 +1,8 @@
 // The reports (docs/SPEC.md 4.28) as the invented server answers them. Each answer is the server's own, recorded by the API's
 // ReportFixtureTests for a budget built with the household seed's accounts, categories and names on the fixtures' day: one per
-// tab, Spending by payee, and Spending focused on Groceries. The filters are echoed (custom dates, the accounts asked for) but
-// change no figure; the server's first refusals are given in its words.
+// tab, Spending by payee, Spending focused on Groceries, and that focus in June 2026. The filters are echoed (custom dates, the
+// accounts asked for) but change no figure: another month answers the focus over the whole range, as the server answers a month
+// that is not a column; the server's first refusals are given in its words.
 import { ApiError } from '../api';
 import type { ReportAnswers, ReportFilters, ReportTab, SpendingReport } from '../types';
 import profitLoss from './reports.profitLoss.json';
@@ -9,6 +10,7 @@ import netWorth from './reports.netWorth.json';
 import spending from './reports.spending.json';
 import spendingByPayee from './reports.spendingByPayee.json';
 import spendingFocus from './reports.spendingFocus.json';
+import spendingFocusMonth from './reports.spendingFocusMonth.json';
 import balances from './reports.balances.json';
 
 /** TransactionQueries.BadQueryCode. */
@@ -21,6 +23,7 @@ export const REPORT_WORDS = {
   startAfterEnd: 'The start date must be on or before the end date.',
   tooFarApart: 'Choose dates no more than 10 years apart.',
   by: 'by must be category or payee.',
+  month: 'month must be a month, as yyyy-MM.',
   accounts: 'accounts must be a comma-separated list of account ids.',
 } as const;
 /** ReportQuery.Text's words for a filter given more than once. */
@@ -38,6 +41,12 @@ function validDate(text: string): boolean {
   const [y = 0, m = 0, d = 0] = text.split('-').map(Number);
   const t = new Date(Date.UTC(y, m - 1, d));
   return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d;
+}
+/** ReportQuery.Month: yyyy-MM, a real month (year 0001 to 9999). */
+function validMonth(text: string): boolean {
+  if (!/^\d{4}-\d{2}$/.test(text)) return false;
+  const y = Number(text.slice(0, 4)), m = Number(text.slice(5));
+  return y >= 1 && m >= 1 && m <= 12;
 }
 /** ReportQuery.EarliestFrom: the same day 10 years before (29 February falls back to the 28th). */
 function earliestFrom(to: string): string {
@@ -60,6 +69,8 @@ export function fixtureReports(accountIds: () => string[]) {
       const by = text(f, 'by');
       if (by !== undefined && by !== '' && by !== 'category' && by !== 'payee') throw bad(REPORT_WORDS.by);
       text(f, 'focus');
+      const month = text(f, 'month');
+      if (month !== undefined && !validMonth(month)) throw bad(REPORT_WORDS.month);
     }
     const range = text(f, 'range') || 'last-12-months';
     if (!RANGES.includes(range)) throw bad(REPORT_WORDS.range);
@@ -94,7 +105,9 @@ export function fixtureReports(accountIds: () => string[]) {
     if (f.by === 'payee') return spendingByPayee as SpendingReport;
     // Only the recorded focus answers a focus; any other key names nothing recorded, so it answers none.
     const focused = spendingFocus as SpendingReport;
-    return f.focus === focused.focus?.key ? focused : (spending as SpendingReport);
+    const inMonth = spendingFocusMonth as SpendingReport;
+    if (f.focus !== focused.focus?.key) return spending as SpendingReport;
+    return f.month === inMonth.focus?.transactions.month ? inMonth : focused;
   }
 
   return {

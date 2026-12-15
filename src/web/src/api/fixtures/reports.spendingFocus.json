@@ -197,6 +197,593 @@
         "cents": 40345
       }
     ],
-    "averageCents": 94779
+    "averageCents": 94779,
+    "transactions": {
+      "month": null,
+      "count": 58,
+      "totalCents": 1082917,
+      "rows": [
+        {
+          "transactionId": "txn-363",
+          "accountId": "card",
+          "accountName": "Credit card",
+          "date": "2026-12-10",
+          "payeeName": "Harvest Lane Grocer",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 18742
+        },
+        {
+          "transactionId": "txn-364",
+          "accountId": "everyday",
+          "accountName": "Everyday",
+          "date": "2026-12-08",
+          "payeeName": "Corner Fruit Shop",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 3540
+        },
+        {
+          "transactionId": "txn-362",
+          "accountId": "card",
+          "accountName": "Credit card",
+          "date": "2026-12-03",
+          "payeeName": "Harvest Lane Grocer",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 18063
+        },
+        {
+          "transactionId": "txn-341",
+          "accountId": "card",
+          "accountName": "Credit card",
+          "date": "2026-11-24",
+          "payeeName": "Harvest Lane Grocer",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 19369
+        },
+        {
+          "transactionId": "txn-340",
+          "accountId": "card",
+          "accountName": "Credit card",
+          "date": "2026-11-17",
+          "payeeName": "Harvest Lane Grocer",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 18690
+        },
+        {
+          "transactionId": "txn-339",
+          "accountId": "card",
+          "accountName": "Credit card",
+          "date": "2026-11-10",
+          "payeeName": "Harvest Lane Grocer",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 18011
+        },
+        {
+          "transactionId": "txn-342",
+          "accountId": "everyday",
+          "accountName": "Everyday",
+          "date": "2026-11-08",
+          "payeeName": "Corner Fruit Shop",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 3495
+        },
+        {
+          "transactionId": "txn-338",
+          "accountId": "card",
+          "accountName": "Credit card",
+          "date": "2026-11-03",
+          "payeeName": "Harvest Lane Grocer",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 26332
+        },
+        {
+          "transactionId": "txn-309",
+          "accountId": "card",
+          "accountName": "Credit card",
+          "date": "2026-10-24",
+          "payeeName": "Harvest Lane Grocer",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 18638
+        },
+        {
+          "transactionId": "txn-308",
+          "accountId": "card",
+          "accountName": "Credit card",
+          "date": "2026-10-17",
+          "payeeName": "Harvest Lane Grocer",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 26959
+        },
+        {
+          "transactionId": "txn-307",
+          "accountId": "card",
+          "accountName": "Credit card",
+          "date": "2026-10-10",
+          "payeeName": "Harvest Lane Grocer",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 26280
+        },
+        {
+          "transactionId": "txn-310",
+          "accountId": "everyday",
+          "accountName": "Everyday",
+          "date": "2026-10-08",
+          "payeeName": "Corner Fruit Shop",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 3450
+        },
+        {
+          "transactionId": "txn-306",
+          "accountId": "card",
+          "accountName": "Credit card",
+          "date": "2026-10-03",
+          "payeeName": "Harvest Lane Grocer",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 25601
+        },
+        {
+          "transactionId": "txn-279",
+          "accountId": "card",
+          "accountName": "Credit card",
+          "date": "2026-09-24",
+          "payeeName": "Harvest Lane Grocer",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 26907
+        },
+        {
+          "transactionId": "txn-278",
+          "accountId": "card",
+          "accountName": "Credit card",
+          "date": "2026-09-17",
+          "payeeName": "Harvest Lane Grocer",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 26228
+        },
+        {
+          "transactionId": "txn-277",
+          "accountId": "card",
+          "accountName": "Credit card",
+          "date": "2026-09-10",
+          "payeeName": "Harvest Lane Grocer",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 25549
+        },
+        {
+          "transactionId": "txn-280",
+          "accountId": "everyday",
+          "accountName": "Everyday",
+          "date": "2026-09-08",
+          "payeeName": "Corner Fruit Shop",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 3405
+        },
+        {
+          "transactionId": "txn-276",
+          "accountId": "card",
+          "accountName": "Credit card",
+          "date": "2026-09-03",
+          "payeeName": "Harvest Lane Grocer",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 24870
+        },
+        {
+          "transactionId": "txn-247",
+          "accountId": "card",
+          "accountName": "Credit card",
+          "date": "2026-08-24",
+          "payeeName": "Harvest Lane Grocer",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 26176
+        },
+        {
+          "transactionId": "txn-246",
+          "accountId": "card",
+          "accountName": "Credit card",
+          "date": "2026-08-17",
+          "payeeName": "Harvest Lane Grocer",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 25497
+        },
+        {
+          "transactionId": "txn-245",
+          "accountId": "card",
+          "accountName": "Credit card",
+          "date": "2026-08-10",
+          "payeeName": "Harvest Lane Grocer",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 24818
+        },
+        {
+          "transactionId": "txn-248",
+          "accountId": "everyday",
+          "accountName": "Everyday",
+          "date": "2026-08-08",
+          "payeeName": "Corner Fruit Shop",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 3360
+        },
+        {
+          "transactionId": "txn-244",
+          "accountId": "card",
+          "accountName": "Credit card",
+          "date": "2026-08-03",
+          "payeeName": "Harvest Lane Grocer",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 24139
+        },
+        {
+          "transactionId": "txn-216",
+          "accountId": "card",
+          "accountName": "Credit card",
+          "date": "2026-07-24",
+          "payeeName": "Harvest Lane Grocer",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 25445
+        },
+        {
+          "transactionId": "txn-215",
+          "accountId": "card",
+          "accountName": "Credit card",
+          "date": "2026-07-17",
+          "payeeName": "Harvest Lane Grocer",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 24766
+        },
+        {
+          "transactionId": "txn-214",
+          "accountId": "card",
+          "accountName": "Credit card",
+          "date": "2026-07-10",
+          "payeeName": "Harvest Lane Grocer",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 24087
+        },
+        {
+          "transactionId": "txn-217",
+          "accountId": "everyday",
+          "accountName": "Everyday",
+          "date": "2026-07-08",
+          "payeeName": "Corner Fruit Shop",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 3315
+        },
+        {
+          "transactionId": "txn-213",
+          "accountId": "card",
+          "accountName": "Credit card",
+          "date": "2026-07-03",
+          "payeeName": "Harvest Lane Grocer",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 23408
+        },
+        {
+          "transactionId": "txn-185",
+          "accountId": "card",
+          "accountName": "Credit card",
+          "date": "2026-06-24",
+          "payeeName": "Harvest Lane Grocer",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 24714
+        },
+        {
+          "transactionId": "txn-184",
+          "accountId": "card",
+          "accountName": "Credit card",
+          "date": "2026-06-17",
+          "payeeName": "Harvest Lane Grocer",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 24035
+        },
+        {
+          "transactionId": "txn-183",
+          "accountId": "card",
+          "accountName": "Credit card",
+          "date": "2026-06-10",
+          "payeeName": "Harvest Lane Grocer",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 23356
+        },
+        {
+          "transactionId": "txn-186",
+          "accountId": "everyday",
+          "accountName": "Everyday",
+          "date": "2026-06-08",
+          "payeeName": "Corner Fruit Shop",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 3270
+        },
+        {
+          "transactionId": "txn-182",
+          "accountId": "card",
+          "accountName": "Credit card",
+          "date": "2026-06-03",
+          "payeeName": "Harvest Lane Grocer",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 22677
+        },
+        {
+          "transactionId": "txn-154",
+          "accountId": "card",
+          "accountName": "Credit card",
+          "date": "2026-05-24",
+          "payeeName": "Harvest Lane Grocer",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 23983
+        },
+        {
+          "transactionId": "txn-153",
+          "accountId": "card",
+          "accountName": "Credit card",
+          "date": "2026-05-17",
+          "payeeName": "Harvest Lane Grocer",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 23304
+        },
+        {
+          "transactionId": "txn-152",
+          "accountId": "card",
+          "accountName": "Credit card",
+          "date": "2026-05-10",
+          "payeeName": "Harvest Lane Grocer",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 22625
+        },
+        {
+          "transactionId": "txn-155",
+          "accountId": "everyday",
+          "accountName": "Everyday",
+          "date": "2026-05-08",
+          "payeeName": "Corner Fruit Shop",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 3225
+        },
+        {
+          "transactionId": "txn-151",
+          "accountId": "card",
+          "accountName": "Credit card",
+          "date": "2026-05-03",
+          "payeeName": "Harvest Lane Grocer",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 21946
+        },
+        {
+          "transactionId": "txn-122",
+          "accountId": "card",
+          "accountName": "Credit card",
+          "date": "2026-04-24",
+          "payeeName": "Harvest Lane Grocer",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 23252
+        },
+        {
+          "transactionId": "txn-121",
+          "accountId": "card",
+          "accountName": "Credit card",
+          "date": "2026-04-17",
+          "payeeName": "Harvest Lane Grocer",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 22573
+        },
+        {
+          "transactionId": "txn-120",
+          "accountId": "card",
+          "accountName": "Credit card",
+          "date": "2026-04-10",
+          "payeeName": "Harvest Lane Grocer",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 21894
+        },
+        {
+          "transactionId": "txn-123",
+          "accountId": "everyday",
+          "accountName": "Everyday",
+          "date": "2026-04-08",
+          "payeeName": "Corner Fruit Shop",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 3180
+        },
+        {
+          "transactionId": "txn-119",
+          "accountId": "card",
+          "accountName": "Credit card",
+          "date": "2026-04-03",
+          "payeeName": "Harvest Lane Grocer",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 21215
+        },
+        {
+          "transactionId": "txn-92",
+          "accountId": "card",
+          "accountName": "Credit card",
+          "date": "2026-03-24",
+          "payeeName": "Harvest Lane Grocer",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 22521
+        },
+        {
+          "transactionId": "txn-91",
+          "accountId": "card",
+          "accountName": "Credit card",
+          "date": "2026-03-17",
+          "payeeName": "Harvest Lane Grocer",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 21842
+        },
+        {
+          "transactionId": "txn-90",
+          "accountId": "card",
+          "accountName": "Credit card",
+          "date": "2026-03-10",
+          "payeeName": "Harvest Lane Grocer",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 21163
+        },
+        {
+          "transactionId": "txn-93",
+          "accountId": "everyday",
+          "accountName": "Everyday",
+          "date": "2026-03-08",
+          "payeeName": "Corner Fruit Shop",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 3135
+        },
+        {
+          "transactionId": "txn-89",
+          "accountId": "card",
+          "accountName": "Credit card",
+          "date": "2026-03-03",
+          "payeeName": "Harvest Lane Grocer",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 20484
+        },
+        {
+          "transactionId": "txn-60",
+          "accountId": "card",
+          "accountName": "Credit card",
+          "date": "2026-02-24",
+          "payeeName": "Harvest Lane Grocer",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 21790
+        },
+        {
+          "transactionId": "txn-59",
+          "accountId": "card",
+          "accountName": "Credit card",
+          "date": "2026-02-17",
+          "payeeName": "Harvest Lane Grocer",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 21111
+        },
+        {
+          "transactionId": "txn-58",
+          "accountId": "card",
+          "accountName": "Credit card",
+          "date": "2026-02-10",
+          "payeeName": "Harvest Lane Grocer",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 20432
+        },
+        {
+          "transactionId": "txn-61",
+          "accountId": "everyday",
+          "accountName": "Everyday",
+          "date": "2026-02-08",
+          "payeeName": "Corner Fruit Shop",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 3090
+        },
+        {
+          "transactionId": "txn-57",
+          "accountId": "card",
+          "accountName": "Credit card",
+          "date": "2026-02-03",
+          "payeeName": "Harvest Lane Grocer",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 19753
+        },
+        {
+          "transactionId": "txn-29",
+          "accountId": "card",
+          "accountName": "Credit card",
+          "date": "2026-01-24",
+          "payeeName": "Harvest Lane Grocer",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 21059
+        },
+        {
+          "transactionId": "txn-28",
+          "accountId": "card",
+          "accountName": "Credit card",
+          "date": "2026-01-17",
+          "payeeName": "Harvest Lane Grocer",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 20380
+        },
+        {
+          "transactionId": "txn-27",
+          "accountId": "card",
+          "accountName": "Credit card",
+          "date": "2026-01-10",
+          "payeeName": "Harvest Lane Grocer",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 19701
+        },
+        {
+          "transactionId": "txn-30",
+          "accountId": "everyday",
+          "accountName": "Everyday",
+          "date": "2026-01-08",
+          "payeeName": "Corner Fruit Shop",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 3045
+        },
+        {
+          "transactionId": "txn-26",
+          "accountId": "card",
+          "accountName": "Credit card",
+          "date": "2026-01-03",
+          "payeeName": "Harvest Lane Grocer",
+          "categoryName": "Groceries",
+          "memo": "",
+          "cents": 19022
+        }
+      ]
+    }
   }
 }

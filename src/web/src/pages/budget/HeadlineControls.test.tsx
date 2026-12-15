@@ -42,12 +42,13 @@ const headline = () => screen.findByRole('region', { name: 'Headline figures' })
 afterEach(() => { cleanup(); localStorage.clear(); });
 
 describe('the headline controls', () => {
-  it('put This month before the arrows, so the arrows stay where they are in any month', async () => {
+  it('hang This month under the month’s name, between the arrows, so the arrows stay where they are in any month', async () => {
     open('2026-11');
-    const nav = within(await headline()).getByRole('group', { name: 'Month' });
+    const nav = (await screen.findByRole('region', { name: 'Month and view' })).querySelector('.mline') as HTMLElement;
     const back = await within(nav).findByRole('button', { name: 'This month' });
-    expect(nav.firstElementChild).toBe(back);
+    expect(within(nav).getByRole('button', { name: 'Previous month' })).toBe(nav.firstElementChild);
     expect(within(nav).getByRole('button', { name: 'Next month' })).toBe(nav.lastElementChild);
+    expect(back.closest('.mname')).toBe(nav.children[1]);
   });
 
   it('draw Fund as a line of the fact, like the other facts’ links, never a full button', async () => {

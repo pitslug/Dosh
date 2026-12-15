@@ -4,7 +4,7 @@
 // figures are canned, and its schedule preview dates are invented.
 import { ApiError, BUDGET_NOT_FOUND, type Api, type BudgetApi } from '../api';
 import type {
-  Account, AuthConfig, BankFeed, Budget, FreshSignIn, SignInSettings, SignInSettingsUpdate, BudgetBill, BudgetCategory, BudgetGroup, BudgetMonth, CategoryGroup, CategoryItem, CategorySummary, Figures, Funding, Mode,
+  Account, AuthConfig, BankFeed, Budget, FreshSignIn, SignInSettings, SignInSettingsUpdate, BudgetBill, BudgetCategory, BudgetGroup, BudgetMonth, DaysOfCash, CategoryGroup, CategoryItem, CategorySummary, Figures, Funding, Mode,
   BudgetBuffer, BufferNotInEffect, CategoryChoice, ComingUpEntry, Need, Payee, PayeeDetail, PayeeOtherName, UsedCategory, Priority, ProblemDetails, Runway, Scale, Schedule, ScheduledItem, Transaction, UndoResult, UpdateTransactionRequest, UserSummary, Invite, Me, Weekday,
   AllAccountsList, AllAccountsQuery, AllocationMoves, EditTransactionRequest, BulkFilter, BulkRequest, BulkResult, AllocationChangeKind, MoveLine, LoanFrequency, LoanRate, LoanTermsRequest, TransactionState, HideResult,
   HideGroupResult, MergeView, PayeeRuleKind, PaymentLearned, RuleMade,
@@ -1824,6 +1824,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const uncategorised = txns.filter((t) => needsCategory(t) && t.date.startsWith(month) && accounts.find((a) => a.id === t.accountId)?.group === 'cash')
         .reduce((s, t) => s + t.amountCents, 0);
       return {
+        daysOfCash: daysOfCash(),
         // Simplified: a later month shows today's Unallocated (allocating there comes off it, SPEC 4.6); an earlier one none.
         budgetId, month, scale, mode, unallocatedCents: monthUnallocated(month),
         incomeCents: txns.filter((t) => t.isIncome && t.date.startsWith(month)).reduce((s, t) => s + t.amountCents, 0),
@@ -1840,6 +1841,29 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         buffer: bufferView(month),
         fund: { underfundedCents: fundPlan(month, null).totalCents, fromUnallocatedCents: fundPlan(month, fundPurse(month)).totalCents, untilPay: untilPayView(month) },
       };
+    };
+
+    /**
+     * Days of cash (SPEC 4.30), as the server's rule, simplified: cash held is the balance of the open Cash and Credit
+     * accounts (a future-dated row counts here); spending is money out of an open Cash or Credit account with a category,
+     * or split, from the later of today less 89 days and the first transaction, to today, refunds taken off. The shape and
+     * the nulls are the server's.
+     */
+    const daysOfCash = (): DaysOfCash | null => {
+      const held = accounts.filter((a) => !a.isClosed && (a.group === 'cash' || a.group === 'credit'));
+      const cashHeld = held.reduce((t, a) => t + accountView(a.id).balanceCents, 0);
+      const earliest = txns.reduce<string | null>((m, t) => (m === null || t.date < m ? t.date : m), null);
+      if (!earliest) return null;
+      const windowStart = toIso(addDays(parseIso(FIXTURE_TODAY), -89));
+      const fromDate = earliest > windowStart ? earliest : windowStart;
+      const n = Math.round((parseIso(FIXTURE_TODAY).getTime() - parseIso(fromDate).getTime()) / 86_400_000) + 1;
+      const spent = -txns.filter((t) => held.some((a) => a.id === t.accountId) && t.date >= fromDate && t.date <= FIXTURE_TODAY
+        && !t.isIncome && !t.isStartingBalance && !t.transferAccountId && (t.categoryId || t.splits.length))
+        .reduce((s, t) => s + t.amountCents, 0);
+      if (n < 14 || spent <= 0) return null;
+      const daily = Math.round(spent / n);
+      if (daily === 0) return null;
+      return { days: cashHeld > 0 ? Math.floor(cashHeld / daily) : 0, dailySpendCents: daily, fromDate, toDate: FIXTURE_TODAY };
     };
 
     // ---------- runway (invented the simple way: the server's engine works these out properly) ----------

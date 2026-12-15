@@ -49,6 +49,8 @@ function withUntilPay(untilPay: FundUntilPay | null | (() => FundUntilPay | null
 
 const PERIOD = { payName: 'Jordan', payDate: '2026-12-17', throughDate: '2026-12-16' };
 const headline = () => screen.findByRole('region', { name: 'Headline figures' });
+// Undo and Redo sit in the header's second row (SPEC 4.30).
+const bar = () => screen.findByRole('region', { name: 'Month and view' });
 const toastText = () => document.getElementById('toast')?.textContent ?? '';
 const fundPayButton = async () => within(await headline()).findByRole('button', { name: 'Fund until next pay' });
 const spyFund = () => vi.spyOn(home(), 'fundUntilPay');
@@ -146,8 +148,8 @@ describe('Fund until next pay in the headline', () => {
     const answer = await fund.mock.results[0]?.value;
     const n = answer.funded.length as number;
     await waitFor(() => expect(toastText()).toMatch(/^Allocated \$[\d,.]+ across \d+ categor(y|ies) from Holiday, through Wed, 16 Dec\.$/));
-    const head = within(await headline());
-    await waitFor(() => expect(head.getByRole('button', { name: 'Undo' }).getAttribute('title'))
+    const second = within(await bar());
+    await waitFor(() => expect(second.getByRole('button', { name: 'Undo' }).getAttribute('title'))
       .toContain(`funded ${n} ${n === 1 ? 'category' : 'categories'} from Holiday until next pay`));
   });
 
@@ -166,7 +168,7 @@ describe('Fund until next pay in the headline', () => {
 
   it('is not offered in another month', async () => {
     open('2027-01');
-    await within(await headline()).findByRole('button', { name: 'Undo' });
+    await within(await bar()).findByRole('button', { name: 'Undo' });
     expect(screen.queryByText(/^Needed before/)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Fund until next pay' })).toBeNull();
   });

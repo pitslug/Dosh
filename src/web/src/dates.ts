@@ -71,6 +71,13 @@ export const weekdayPlural = (w: Weekday): string => WEEKDAY_PLURAL[w];
 /** "December 2026" from "2026-12" */
 export const monthTitle = (month: IsoMonth): string => `${monthName(month)} ${month.slice(0, 4)}`;
 
+/** "Dec 2026" from "2026-12": the fixed short names (SPEC 4.30), never the browser's own. */
+export const monthShortTitle = (month: IsoMonth): string => `${MONTH_SHORT[Number(month.slice(5, 7)) - 1] ?? month} ${month.slice(0, 4)}`;
+/** Jan to Dec, the fixed short names. */
+export const MONTH_SHORT_NAMES: readonly string[] = MONTH_SHORT;
+/** The yyyy-MM month of a year and a month index (0 for January). */
+export const isoMonthOf = (year: number, monthIndex: number): IsoMonth => `${String(year).padStart(4, '0')}-${String(monthIndex + 1).padStart(2, '0')}`;
+
 /** The months the server accepts (SPEC 4.9 follow-up): 1900-01 to 2999-12. */
 export const FIRST_MONTH = '1900-01';
 export const LAST_MONTH = '2999-12';

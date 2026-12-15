@@ -152,6 +152,24 @@ describe('the i icon', () => {
     expect(top + innerHeight - 16).toBeLessThanOrEqual(innerHeight - 8);
   });
 
+  it('is drawn where it was placed even when an ancestor is its containing block (a size container, a transform)', () => {
+    render(<InfoTip label="About an offset"><span>Words</span></InfoTip>);
+    const button = screen.getByRole('button', { name: 'About an offset' });
+    const tip = tipOf(button);
+    const rect = (left: number, top: number, width: number, height: number) =>
+      ({ top, bottom: top + height, left, right: left + width, width, height, x: left, y: top, toJSON: () => ({}) }) as DOMRect;
+    vi.spyOn(button, 'getBoundingClientRect').mockReturnValue(rect(100, 200, 20, 20));
+    Object.defineProperty(tip, 'offsetHeight', { configurable: true, value: 50 });
+    Object.defineProperty(tip, 'offsetWidth', { configurable: true, value: 200 });
+    // The containing block starts 40 px right of and 30 px below the window's corner, so the tip is drawn that far off
+    // whatever its style says.
+    vi.spyOn(tip, 'getBoundingClientRect').mockImplementation(() => rect(parseFloat(tip.style.left) + 40, parseFloat(tip.style.top) + 30, 200, 50));
+    fireEvent.click(button);
+    const drawn = tip.getBoundingClientRect();
+    expect(drawn.left).toBe(100);
+    expect(drawn.top).toBe(222);
+  });
+
   it('closes on a press outside, but not on one inside the tip', () => {
     const button = renderTip();
     fireEvent.click(button);

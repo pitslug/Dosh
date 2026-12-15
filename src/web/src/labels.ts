@@ -11,6 +11,7 @@ export const L = {
   available: 'Available',
   underfunded: 'Underfunded',
   fundedAhead: 'Funded ahead',
+  daysOfCash: 'Days of cash',
   fundedFor: 'Funded for',
   nextPay: 'Next pay',
   categories: 'Categories',
@@ -424,6 +425,8 @@ export const PRIORITY_LINE = {
 } as const;
 export const PRIORITY_ABOUT_LABEL = 'About priority';
 /** Fund until next pay's link (owner, 6 December 2026): the accessible name is its label; this is only a description. */
+/** The (i) beside Days of cash on the budget page (SPEC 4.30). */
+export const DAYS_OF_CASH_TIP = 'Cash held, less what you owe on cards, divided by what you spent a day on average over the last 90 days.';
 export const UNTIL_PAY_TOOLTIP = 'Funds every category to the day before next pay, most critical first. Asks before taking Unallocated below zero.';
 export const FUND_TOOLTIP = 'Tops up underfunded categories, most critical first. Asks before taking Unallocated below zero.';
 

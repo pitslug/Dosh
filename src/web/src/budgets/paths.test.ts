@@ -42,8 +42,8 @@ describe('budget addresses', () => {
     expect(reportsPath('b 1', 'net-worth')).toBe('/b/b%201/reports/net-worth');
     expect(reportsPath('b1', 'spending', '?range=all')).toBe('/b/b1/reports/spending?range=all');
     expect(switchPath('/b/a/reports/spending', '?accounts=x&focus=y', 'b')).toBe('/b/b/reports/spending');
-    expect(switchPath('/b/a/reports', '', 'b')).toBe('/b/b/reports/profit-loss');
-    expect(switchPath('/b/a/reports/nonsense', '', 'b')).toBe('/b/b/reports/profit-loss');
+    expect(switchPath('/b/a/reports', '', 'b')).toBe('/b/b/reports/net-worth');
+    expect(switchPath('/b/a/reports/nonsense', '', 'b')).toBe('/b/b/reports/net-worth');
   });
 
   it('puts a budget’s own settings at /b/{budgetId}/settings, and switches between budgets’ settings', () => {

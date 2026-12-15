@@ -727,6 +727,53 @@ details.igroup ul { margin: 0; padding: 8px 12px 10px 30px; display: grid; gap: 
 }
 /* Undo and redo on the budget page: a pair that stays together when the controls wrap. */
 .undo-pair { display: inline-flex; gap: 6px; }
+/* Budget page header (SPEC 4.30, owner 15 December 2026, from budget-cleanup.html "Month at left"): two rows. Above, the
+   figures across the width in groups parted by hairlines (Funded ahead and Days of cash a pair, Next pay at the end; with
+   no pay set up, Set up pay in its place). A group wraps whole. The outer box cuts off the hairline of whichever group
+   starts a row, and its padding leaves room for a focus ring. */
+.hlbar { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 28px; container-type: inline-size; }
+.hlwrap { overflow: hidden; padding: 6px; margin: -6px; }
+.hlbar > .hlwrap { flex: 1 1 520px; min-width: 0; }
+.hl { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 0; margin-left: -23px; }
+.hlg { display: flex; align-items: center; gap: 26px; padding: 0 22px; border-left: 1px solid color-mix(in srgb, var(--muted) 32%, transparent); }
+.hl .fact, .hl .unalloc { white-space: nowrap; }
+.hl .fact > a, .hl .fact .linkbtn { display: block; font-size: calc(13px * var(--type-scale)); line-height: 1.45; }
+/* The figures follow the bar's width between two sizes (cqi: a hundredth of the bar), so Unallocated shrinks as the
+   window does rather than in steps; both ends still go through the dial. */
+.hlbar .hl .fact b { font-size: calc(clamp(20px, 1.6cqi, 25px) * var(--type-scale)); line-height: 1.15; }
+.hlbar .hl .unalloc b { font-size: calc(clamp(32px, 3cqi, 48px) * var(--type-scale)); }
+@media (max-width: 1600px) {
+  .hl { margin-left: -17px; }
+  .hlg { gap: 20px; padding: 0 16px; }
+}
+/* Below, the month at the left with its arrows either side of its short name, centred in a box of fixed width so neither
+   arrow moves; a small line of words beside it in Now (the weeks counted); every control for the table in one row at the
+   right. No coloured rule: the pressed Now or Plan carries the mode's colour, and Plan alone brings back the mode band. */
+.subbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; }
+.subbar .mline { flex: none; display: flex; align-items: center; gap: 6px; }
+.subbar .mline h1 { margin: 0; width: 5.2em; text-align: center; font: 700 calc(24px * var(--type-scale))/1.1 var(--display); letter-spacing: -0.02em; white-space: nowrap; }
+.mbtn { width: 28px; height: 28px; padding: 0 0 2px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); color: var(--ink); font-size: calc(18px * var(--type-scale)); line-height: 1; }
+.mbtn:hover:not([aria-disabled="true"]) { border-color: var(--muted); }
+/* A year arrow at 1900 or 2999 is aria-disabled, never disabled, so the focus stays on it. */
+.mbtn[aria-disabled="true"] { color: var(--line); cursor: default; }
+/* The month's name is a button that opens the month grid; it looks like the heading it is. */
+.mpick { border: 0; background: none; padding: 2px 6px; margin: -2px -6px; border-radius: 7px; font: inherit; color: inherit; letter-spacing: inherit; cursor: pointer; }
+.mpick:hover, .mpick[aria-expanded="true"] { background: color-mix(in srgb, var(--muted) 14%, transparent); }
+.mpop { position: absolute; z-index: 30; top: calc(100% + 20px); left: 50%; transform: translateX(-50%); width: 232px; padding: 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(15, 30, 35, .16); }
+.mpyear { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.mpyear b { font: 700 calc(16px * var(--type-scale)) var(--display); }
+.mpgrid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+.mpgrid button { height: 32px; border: 0; border-radius: 6px; background: none; color: var(--ink); font-size: calc(13.5px * var(--type-scale)); }
+.mpgrid button:hover { background: color-mix(in srgb, var(--muted) 14%, transparent); }
+.mpgrid button[aria-current="date"] { box-shadow: inset 0 0 0 1px var(--mode); font-weight: 600; }
+.mpgrid button[aria-pressed="true"] { background: var(--ink); color: #fff; font-weight: 600; }
+/* This month hangs just under the month's name, outside the row's flow, so showing it moves nothing. */
+.mname { position: relative; }
+.mname > .linkbtn { position: absolute; left: 50%; top: 100%; transform: translate(-50%, -1px); font-size: calc(12px * var(--type-scale)); line-height: 1.2; white-space: nowrap; }
+.subline { flex: 1 1 auto; margin: 0; color: var(--muted); font-size: calc(13.5px * var(--type-scale)); }
+.subright { margin-left: auto; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.subright .undo-pair .btn { padding: 8px 9px; }
+.subright .undo-pair svg { display: block; }
 
 /* The register's own lists, calendar and row menu (owner, 1 December 2026): one small floating surface in the page's own type,
    normal weight whatever the row behind it, compact rows, a quiet shadow. Section headings are small, muted and cannot be chosen. */

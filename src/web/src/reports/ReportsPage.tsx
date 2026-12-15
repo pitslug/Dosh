@@ -3,14 +3,14 @@ import { Navigate, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query';
 import { api, errorText } from '../api';
 import type { Account, IsoDate, ReportAnswers, ReportFilters, ReportTab } from '../api/types';
-import { isReportTab, REPORT_TABS, reportsPath } from '../budgets/paths';
+import { DEFAULT_REPORT_TAB, isReportTab, REPORT_TABS, reportsPath } from '../budgets/paths';
 import { useBudgetId } from '../budgets/scope';
 import { shortDate, shortDateYear } from '../dates';
 import { ACCOUNT_GROUP_LABEL } from '../labels';
 import { keys, useAccounts } from '../queries';
 import { groupAccounts } from '../shell/accountGroups';
 import { Balances } from './Balances';
-import { filtersOf, forTab, one, searchOf, withAccounts, withBy, withDate, withFocus, withRange } from './filters';
+import { atMonth, filtersOf, forTab, one, searchOf, withAccounts, withBy, withDate, withFocus, withMonth, withRange } from './filters';
 import { NetWorth } from './NetWorth';
 import { Nothing } from './parts';
 import { ProfitLoss } from './ProfitLoss';
@@ -27,7 +27,7 @@ function spanText(from: IsoDate, to: IsoDate): string {
 const panelOrder = (accounts: Account[]) => groupAccounts(accounts).flatMap((g) => g.accounts);
 
 /**
- * The reports (docs/SPEC.md 4.28; mockups/reports.html): `/b/{budgetId}/reports/{tab}`, `/reports` opening Profit and loss.
+ * The reports (docs/SPEC.md 4.28; mockups/reports.html): `/b/{budgetId}/reports/{tab}`, `/reports` opening Net worth.
  * The filters live in the address under the API's own names and are sent as they are; every figure, total, share, average,
  * date and change comes from the server's answer, and the page sums nothing.
  */
@@ -35,7 +35,7 @@ export function ReportsPage() {
   const budgetId = useBudgetId();
   const { tab } = useParams();
   const { search } = useLocation();
-  if (!isReportTab(tab)) return <Navigate to={reportsPath(budgetId, 'profit-loss', search)} replace />;
+  if (!isReportTab(tab)) return <Navigate to={reportsPath(budgetId, DEFAULT_REPORT_TAB, search)} replace />;
   return <Reports key={budgetId} budgetId={budgetId} tab={tab} search={search} />;
 }
 
@@ -96,7 +96,11 @@ function Report({ tab, answer, filters, asked, go }: {
   if (tab === 'profit-loss') return <ProfitLoss r={answer as ReportAnswers['profit-loss']} />;
   if (tab === 'net-worth') return <NetWorth r={answer as ReportAnswers['net-worth']} />;
   // By category or by payee as the figures shown were read, which a read on its way can differ from.
-  if (tab === 'spending') return <Spending r={answer as ReportAnswers['spending']} byPayee={one(asked.by) === 'payee'} onFocus={(key) => go(withFocus(filters, key))} />;
+  if (tab === 'spending') {
+    return <Spending r={answer as ReportAnswers['spending']} byPayee={one(asked.by) === 'payee'}
+      onFocus={(key) => go(withFocus(filters, key))} onMonth={(month) => go(withMonth(filters, month))}
+      onSetMonth={(month) => go(atMonth(filters, month))} />;
+  }
   return <Balances r={answer as ReportAnswers['balances']} span={spanText(answer.from, answer.to)} />;
 }
 

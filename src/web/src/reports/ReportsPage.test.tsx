@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Api, BudgetApi } from '../api/api';
-import type { BalancesReport, ProfitLossReport, ReportAnswers, ReportFilters, ReportTab } from '../api/types';
+import type { BalancesReport, ProfitLossReport, ReportAnswers, ReportFilters, ReportTab, SpendingReport, SpendingTransaction } from '../api/types';
 
 // The whole app against the invented server, fresh for each test.
 const server = vi.hoisted(() => ({ api: null as unknown as Api }));
@@ -19,6 +19,8 @@ const { formatMoney } = await import('../money');
 const { App } = await import('../App');
 const profitLoss = (await import('../api/fixtures/reports.profitLoss.json')).default as unknown as ProfitLossReport;
 const balances = (await import('../api/fixtures/reports.balances.json')).default as unknown as BalancesReport;
+const spendingFocus = (await import('../api/fixtures/reports.spendingFocus.json')).default as unknown as SpendingReport;
+const { accountPath } = await import('../budgets/paths');
 
 const B = FIXTURE_BUDGET_ID;
 const PAGE = `/b/${B}/reports`;
@@ -73,16 +75,18 @@ afterEach(() => { cleanup(); localStorage.clear(); vi.restoreAllMocks(); });
 const tab = (name: string) => screen.getByRole('tab', { name });
 
 describe('reports page', () => {
-  it('opens Profit and loss at /reports, linked as Reports in the top bar after Loan simulator', async () => {
+  it('opens Net worth at /reports, its first tab, linked as Reports in the top bar after Loan simulator', async () => {
     open(PAGE);
-    await waitFor(() => expect(where()).toBe(`${PAGE}/profit-loss`));
+    await waitFor(() => expect(where()).toBe(`${PAGE}/net-worth`));
     const nav = screen.getByRole('navigation', { name: 'Main' });
     await within(nav).findByRole('link', { name: 'Reports' });
     const links = within(nav).getAllByRole('link').map((a) => a.textContent);
     expect(links.indexOf('Reports')).toBe(links.indexOf('Loan simulator') + 1);
     expect(within(nav).getByRole('link', { name: 'Reports' }).getAttribute('aria-current')).toBe('page');
-    expect(tab('Profit and loss').getAttribute('aria-selected')).toBe('true');
-    expect(await screen.findByRole('columnheader', { name: 'Average (whole months)' })).toBeTruthy();
+    expect(within(nav).getByRole('link', { name: 'Reports' }).getAttribute('href')).toBe(`${PAGE}/net-worth`);
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Net worth', 'Profit and loss', 'Spending', 'Balance over time']);
+    expect(tab('Net worth').getAttribute('aria-selected')).toBe('true');
+    expect(await screen.findByRole('cell', { name: 'Net worth' })).toBeTruthy();
   });
 
   it('draws the server’s figures as whole dollars with the cents in the title, and sums nothing', async () => {
@@ -351,6 +355,243 @@ describe('reports page', () => {
   });
 });
 
+describe('folding Net worth’s table (SPEC 4.28)', () => {
+  const fold = (name: string) => screen.getByRole('button', { name });
+  /** A part's row: its first cell is the fold, the part's name and its count. */
+  const partRow = (name: string) => Array.from(document.querySelectorAll<HTMLTableRowElement>('.rep tr.nwpart'))
+    .find((tr) => tr.cells[0]?.textContent?.replace(/^[▾▸]/, '').startsWith(name)) ?? null;
+  const rowOf = (name: string) => partRow(name) as HTMLElement;
+
+  it('starts with Assets, Debts, Cash and Tracking open and Closed folded, with no Closed tag', async () => {
+    open(`${PAGE}/net-worth`);
+    await screen.findByRole('cell', { name: 'Total assets' });
+    for (const name of ['Hide assets', 'Hide debts', 'Hide cash assets', 'Hide tracking assets']) expect(fold(name).getAttribute('aria-expanded')).toBe('true');
+    expect(fold('Show closed assets').getAttribute('aria-expanded')).toBe('false');
+    expect(screen.getByRole('cell', { name: 'Everyday' })).toBeTruthy();
+    expect(screen.queryByRole('cell', { name: 'Old savings' })).toBeNull();
+    expect(rowOf('Closed').textContent).toContain('1 account');
+    expect(rowOf('Cash').textContent).toContain('3 accounts');
+    expect(screen.queryByRole('button', { name: /open debts/ })).toBeNull();
+    // Debts' open accounts sit directly under Debts.
+    expect(screen.getByRole('cell', { name: 'Credit card' })).toBeTruthy();
+    expect(document.querySelector('.rep .rtbl .tag')).toBeNull();
+  });
+
+  it('folds and shows each side and part, display only: a folded side keeps its total, a folded part its row', async () => {
+    open(`${PAGE}/net-worth`);
+    await screen.findByRole('cell', { name: 'Total assets' });
+    const address = where();
+    fireEvent.click(fold('Show closed assets'));
+    expect(screen.getByRole('cell', { name: 'Old savings' })).toBeTruthy();
+    expect(fold('Hide closed assets').getAttribute('aria-expanded')).toBe('true');
+
+    fireEvent.click(fold('Hide cash assets'));
+    expect(screen.queryByRole('cell', { name: 'Everyday' })).toBeNull();
+    expect(rowOf('Cash')).toBeTruthy();
+    expect(fold('Show cash assets').getAttribute('aria-expanded')).toBe('false');
+
+    fireEvent.click(fold('Hide assets'));
+    expect(partRow('Cash')).toBeNull();
+    expect(screen.queryByRole('cell', { name: 'Old savings' })).toBeNull();
+    expect(screen.getByRole('cell', { name: 'Total assets' })).toBeTruthy();
+    expect(fold('Show assets').getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(fold('Hide debts'));
+    expect(screen.queryByRole('cell', { name: 'Credit card' })).toBeNull();
+    expect(screen.getByRole('cell', { name: 'Total debts' })).toBeTruthy();
+
+    fireEvent.click(fold('Show assets'));
+    // The parts inside keep the fold they had.
+    expect(fold('Show cash assets')).toBeTruthy();
+    expect(screen.getByRole('cell', { name: 'Old savings' })).toBeTruthy();
+    expect(where()).toBe(address);
+  });
+
+  it('shows the answer’s figures on a part’s row, never its accounts added up', async () => {
+    watchReports(async (t, _f, real) => {
+      const r = (await real()) as ReportAnswers['net-worth'];
+      return t !== 'net-worth' ? r : { ...r, parts: r.parts.map((p) => p.part !== 'cash' ? p : { ...p, openingCents: 123_456, months: p.months.map(() => 7_777) }) };
+    });
+    open(`${PAGE}/net-worth`);
+    await screen.findByRole('cell', { name: 'Total assets' });
+    const cells = within(rowOf('Cash')).getAllByRole('cell').slice(1);
+    expect(cells[0]?.getAttribute('title')).toBe(formatMoney(123_456));
+    expect(cells.slice(1).every((c) => c.getAttribute('title') === formatMoney(7_777))).toBe(true);
+  });
+});
+
+describe('the chosen item’s transactions (SPEC 4.28)', () => {
+  const focus = spendingFocus.focus as NonNullable<SpendingReport['focus']>;
+  const june = focus.months.findIndex((m) => m.month === '2026-06');
+  const focusChart = () => screen.getByRole('img', { name: /^Groceries month by month/ });
+  const columns = () => Array.from(focusChart().querySelectorAll('g.col'));
+  const row = (over: Partial<SpendingTransaction>): SpendingTransaction => ({
+    transactionId: 'txn-1', accountId: 'card', accountName: 'Credit card', date: '2026-06-18', payeeName: 'Corner Shop',
+    categoryName: 'Groceries', memo: '', cents: 1_000, ...over,
+  });
+  /** The recorded focus with other transactions: the figures shown must be these. */
+  const withTransactions = (transactions: NonNullable<SpendingReport['focus']>['transactions']) =>
+    watchReports(async (t, f, real) => {
+      const r = (await real()) as SpendingReport;
+      // The fixtures record one focus; any other asked for is drawn with the recorded months.
+      const shown = r.focus ?? (f.focus ? focus : null);
+      return t !== 'spending' || !shown ? r : { ...r, focus: { ...shown, transactions: { ...transactions, month: one(f.month) ?? null } } };
+    });
+  const one = (v: ReportFilters['month']) => (typeof v === 'string' ? v : undefined);
+
+  it('hides the table of items while an item is chosen, and brings it back on Close or choosing the same bar again', async () => {
+    open(`${PAGE}/spending`);
+    await screen.findByRole('columnheader', { name: 'Category' });
+    fireEvent.click(screen.getByRole('button', { name: 'Groceries' }));
+    await screen.findByRole('heading', { name: 'Transactions' });
+    expect(screen.queryByRole('columnheader', { name: 'Share About shares' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Groceries' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(where()).toBe(`${PAGE}/spending`));
+    expect(await screen.findByRole('button', { name: 'Groceries' })).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'Transactions' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Groceries' }));
+    await screen.findByRole('heading', { name: 'Transactions' });
+    const bars = screen.getByRole('img', { name: /^Spending by category/ });
+    fireEvent.click(within(bars).getByText('Groceries').closest('g') as Element);
+    await waitFor(() => expect(where()).toBe(`${PAGE}/spending`));
+    expect(await screen.findByRole('button', { name: 'Groceries' })).toBeTruthy();
+  });
+
+  it('lists the answer’s rows under the month chart with its count, total and a link to each row’s register', async () => {
+    open(`${PAGE}/spending?focus=groceries`);
+    const card = (await screen.findByRole('heading', { name: 'Transactions' })).closest('section') as HTMLElement;
+    const t = focus.transactions;
+    expect(card.querySelector('.txnsum')?.textContent).toBe(`${t.count} transactions, ${formatMoney(t.totalCents)} spent.`);
+    const first = t.rows[0] as SpendingTransaction;
+    const link = within(card).getAllByRole('link', { name: first.payeeName })[0] as HTMLElement;
+    expect(link.getAttribute('href')).toBe(accountPath(B, first.accountId));
+    expect(within(card).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Date', 'Payee', 'Account', 'Memo', 'Spent']);
+    const foot = card.querySelector('tfoot tr') as HTMLElement;
+    expect(foot.textContent).toBe(`Total${formatMoney(t.totalCents)}`);
+    expect(card.querySelectorAll('tbody tr')).toHaveLength(t.rows.length);
+  });
+
+  it('chooses a month from the Month box and from a column of the month chart, and the same month again takes it out', async () => {
+    const sent = watchReports();
+    open(`${PAGE}/spending?focus=groceries`);
+    await screen.findByRole('heading', { name: 'Transactions' });
+    const box = screen.getByRole('combobox', { name: 'Month' }) as HTMLSelectElement;
+    expect(Array.from(box.options).map((o) => o.textContent)[0]).toBe('Every month');
+    expect(Array.from(box.options).map((o) => o.textContent)).toContain('June 2026');
+    fireEvent.change(box, { target: { value: '2026-06' } });
+    await waitFor(() => expect(where()).toBe(`${PAGE}/spending?focus=groceries&month=2026-06`));
+    expect(await screen.findByRole('heading', { name: 'Transactions in June 2026' })).toBeTruthy();
+    expect(sent.at(-1)?.filters).toEqual({ focus: 'groceries', month: '2026-06' });
+    expect(columns()[june]?.getAttribute('class')).toContain('on');
+    expect(document.querySelector('#txncard tfoot')?.textContent).toMatch(/^Total in June 2026/);
+    fireEvent.change(screen.getByRole('combobox', { name: 'Month' }), { target: { value: '' } });
+    await waitFor(() => expect(where()).toBe(`${PAGE}/spending?focus=groceries`));
+
+    await screen.findByRole('heading', { name: 'Transactions' });
+    fireEvent.click(columns()[june] as Element);
+    await waitFor(() => expect(where()).toBe(`${PAGE}/spending?focus=groceries&month=2026-06`));
+    await screen.findByRole('heading', { name: 'Transactions in June 2026' });
+    fireEvent.click(columns()[june] as Element);
+    await waitFor(() => expect(where()).toBe(`${PAGE}/spending?focus=groceries`));
+  });
+
+  it('moves the focus to the chosen item’s heading when the table goes, and back to its row when the table returns', async () => {
+    open(`${PAGE}/spending`);
+    await screen.findByRole('columnheader', { name: 'Category' });
+    const pick = screen.getByRole('button', { name: 'Groceries' });
+    pick.focus();
+    fireEvent.click(pick);
+    const heading = await screen.findByRole('heading', { name: 'Groceries, month by month' });
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+    expect(heading.getAttribute('tabindex')).toBe('-1');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Groceries' })));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Groceries' }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Groceries, month by month' })));
+    // Choosing the same bar again brings the table back with the focus on that item.
+    const bars = screen.getByRole('img', { name: /^Spending by category/ });
+    fireEvent.click(within(bars).getByText('Groceries').closest('g') as Element);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Groceries' })));
+  });
+
+  it('sets the month the Month box names, never toggling it off: only a repeat click on a column does', async () => {
+    // The fixtures answer May with no month (only June is recorded), so the box shows Every month while the address names May.
+    open(`${PAGE}/spending?focus=groceries&month=2026-05`);
+    await screen.findByRole('heading', { name: 'Transactions' });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Month' }), { target: { value: '2026-05' } });
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Month' })).toBeTruthy());
+    expect(where()).toBe(`${PAGE}/spending?focus=groceries&month=2026-05`);
+    fireEvent.change(screen.getByRole('combobox', { name: 'Month' }), { target: { value: '2026-06' } });
+    await waitFor(() => expect(where()).toBe(`${PAGE}/spending?focus=groceries&month=2026-06`));
+  });
+
+  it('points the bars at Close while the table is hidden', async () => {
+    open(`${PAGE}/spending`);
+    expect(await screen.findByRole('img', { name: /The table below lists every one\.$/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Groceries' }));
+    await screen.findByRole('heading', { name: 'Transactions' });
+    const bars = screen.getByRole('img', { name: /^Spending by category/ });
+    expect(bars.getAttribute('aria-label')).toMatch(/\. Close Groceries to list every one\.$/);
+    fireEvent.mouseMove(within(bars).getByText(/^Everything else/).closest('g') as Element, { clientX: 10, clientY: 10 });
+    expect(await screen.findByText('listed when you close Groceries')).toBeTruthy();
+  });
+
+  it('drops the month when the focus or any filter that drops it changes', async () => {
+    open(`${PAGE}/spending?focus=groceries&month=2026-06`);
+    await screen.findByRole('heading', { name: 'Transactions in June 2026' });
+    fireEvent.click(screen.getByRole('button', { name: 'By payee' }));
+    await waitFor(() => expect(where()).toBe(`${PAGE}/spending?by=payee`));
+    cleanup();
+    open(`${PAGE}/spending?focus=groceries&month=2026-06`);
+    await screen.findByRole('heading', { name: 'Transactions in June 2026' });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Dates' }), { target: { value: 'all' } });
+    await waitFor(() => expect(where()).toBe(`${PAGE}/spending?range=all`));
+    cleanup();
+    open(`${PAGE}/spending?focus=groceries&month=2026-06`);
+    await screen.findByRole('heading', { name: 'Transactions in June 2026' });
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(where()).toBe(`${PAGE}/spending`));
+  });
+
+  it('says the list is cut, with no total row, and words a refund', async () => {
+    withTransactions({ month: null, count: 250, totalCents: 999_999, rows: [row({ cents: -2_500, memo: 'Returned lamp' }), row({ transactionId: 'txn-2' })] });
+    open(`${PAGE}/spending?focus=groceries`);
+    const card = (await screen.findByRole('heading', { name: 'Transactions' })).closest('section') as HTMLElement;
+    expect(card.querySelector('.txnsum')?.textContent).toBe(`250 transactions, ${formatMoney(999_999)} spent. The newest 2 are listed; choose a month to see the rest.`);
+    expect(card.querySelector('tfoot')).toBeNull();
+    const refund = within(card).getByText(`Refund ${formatMoney(2_500)}`);
+    expect(refund.closest('tr')?.className).toBe('refund');
+    expect(within(card).getByText('Returned lamp')).toBeTruthy();
+  });
+
+  it('shows the answer’s count and total, never the rows added up', async () => {
+    withTransactions({ month: null, count: 1, totalCents: 12_345, rows: [row({ cents: 1_000 }), row({ transactionId: 'txn-2', cents: 2_000 })] });
+    open(`${PAGE}/spending?focus=groceries`);
+    const card = (await screen.findByRole('heading', { name: 'Transactions' })).closest('section') as HTMLElement;
+    expect(card.querySelector('.txnsum')?.textContent).toBe(`1 transaction, ${formatMoney(12_345)} spent.`);
+    expect(card.querySelector('tfoot')?.textContent).toBe(`Total${formatMoney(12_345)}`);
+  });
+
+  it('says Nothing in a month with no transactions', async () => {
+    withTransactions({ month: null, count: 0, totalCents: 0, rows: [] });
+    open(`${PAGE}/spending?focus=groceries&month=2026-06`);
+    const card = (await screen.findByRole('heading', { name: 'Transactions in June 2026' })).closest('section') as HTMLElement;
+    expect(card.querySelector('.txnsum')?.textContent).toBe('Nothing in June 2026.');
+    expect(card.querySelector('table')).toBeNull();
+  });
+
+  it('names each row’s category when by payee', async () => {
+    withTransactions({ month: null, count: 1, totalCents: 1_000, rows: [row({ categoryName: 'Living: Groceries' })] });
+    open(`${PAGE}/spending?by=payee&focus=payee-harvest-lane-grocer`);
+    const card = (await screen.findByRole('heading', { name: 'Transactions' })).closest('section') as HTMLElement;
+    expect(within(card).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Date', 'Category', 'Account', 'Memo', 'Spent']);
+    expect(within(card).getByRole('link', { name: 'Living: Groceries' }).getAttribute('href')).toBe(accountPath(B, 'card'));
+  });
+});
+
 describe('words (UI text review, 13 December 2026)', () => {
   const tipOf = (name: string) => {
     const button = screen.getByRole('button', { name });
@@ -383,13 +624,17 @@ describe('words (UI text review, 13 December 2026)', () => {
   });
 
   it('Spending: one way to say each thing, no heading over the table, shares behind an i', async () => {
-    open(`${PAGE}/spending?focus=groceries`);
-    await screen.findByRole('heading', { name: 'Groceries, month by month' });
-    expect(screen.getByText(/^Total \$[\d,]+\. Choose one for its months\.$/)).toBeTruthy();
+    open(`${PAGE}/spending`);
+    await screen.findByRole('columnheader', { name: 'Category' });
+    expect(screen.getByText(/^Total \$[\d,]+\. Choose one for its months and transactions\.$/)).toBeTruthy();
     expect(screen.queryByRole('heading', { name: 'Every category' })).toBeNull();
-    expect(screen.getByText('Average (whole months)')).toBeTruthy();
     expect(document.querySelector('.rep p.foot')).toBeNull();
     expect(tipOf('About shares')?.textContent).toBe('Share is of spending above zero.A line item is named with its parent.');
+    cleanup();
+    open(`${PAGE}/spending?focus=groceries`);
+    await screen.findByRole('heading', { name: 'Groceries, month by month' });
+    expect(screen.getByText(/^Total \$[\d,]+\. Choose another, or the same one again to see the list\.$/)).toBeTruthy();
+    expect(screen.getByText('Average (whole months)')).toBeTruthy();
   });
 
   it('Spending with no whole months says it the same way as the table', async () => {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, errorText } from '../../api';
 import type { BankFeed } from '../../api/types';
@@ -7,6 +7,7 @@ import { keys } from '../../queries';
 import { FreshProof } from '../../shell/FreshSignIn';
 import { useToast } from '../../ui/Toast';
 import { InfoTip } from '../../ui/InfoTip';
+import { useFocusTarget } from '../../ui/useFocusTarget';
 import { SectionHead, type SectionProps } from './SectionHead';
 import { useCopy, useGuarded } from './useGuarded';
 
@@ -28,20 +29,6 @@ export function BankFeedSection({ titleRef, notice }: SectionProps) {
       {data && <BankFeedBody feed={data} />}
     </section>
   );
-}
-
-/**
- * Where the focus goes next: held as state, so asking for it renders even when nothing else changes (an answer equal to
- * the read lands without a render), and kept until the element exists (the address appears with the new read).
- */
-function useFocusTarget() {
-  const target = useRef<string | null>(null);
-  const [, render] = useState(0);
-  useEffect(() => {
-    const el = target.current ? document.getElementById(target.current) : null;
-    if (el) { target.current = null; el.focus(); }
-  });
-  return useCallback((id: string) => { target.current = id; render((n) => n + 1); }, []);
 }
 
 function BankFeedBody({ feed }: { feed: BankFeed }) {

@@ -27,6 +27,7 @@ public static class ReportQuery
     public const string TooFarApart = "Choose dates no more than 10 years apart.";
     public const string AccountsWords = "accounts must be a comma-separated list of account ids.";
     public const string ByWords = "by must be category or payee.";
+    public const string MonthWords = "month must be a month, as yyyy-MM.";
 
     private static readonly string[] Words =
         ["this-month", "last-month", "last-3-months", "last-6-months", "last-12-months", "this-year", "last-year", "this-fy", "last-fy", "all", "custom"];
@@ -117,6 +118,17 @@ public static class ReportQuery
         "payee" => true,
         _ => throw Bad(ByWords),
     };
+
+    /// <summary>
+    /// Spending's <c>month</c>, <c>yyyy-MM</c>, null when left out. Whether it names a column of the answer is the report's to judge
+    /// (a month outside the range is ignored).
+    /// </summary>
+    public static string? Month(IQueryCollection query)
+    {
+        if (Text(query, "month") is not string text) return null;
+        return DateOnly.TryParseExact(text + "-01", "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.None, out _) && text.Length == 7 ? text : throw Bad(MonthWords);
+    }
 
     /// <summary>
     /// The accounts a report reads: left out, <paramref name="byDefault"/>; empty, none; otherwise every id, each of which must be

@@ -110,6 +110,9 @@ public class ReportReadCostTests
     [InlineData("profit-loss?range=all")]
     [InlineData("spending?range=last-12-months&by=payee&focus=no-payee")]
     [InlineData("spending?range=all")]
+    [InlineData("spending?range=last-12-months&focus={first}")]
+    [InlineData("spending?range=last-12-months&focus={first}&month=2026-11")]
+    [InlineData("spending?range=all&by=payee&focus={first}")]
     [InlineData("net-worth?range=last-12-months")]
     [InlineData("net-worth?range=all")]
     [InlineData("balances?range=last-12-months")]
@@ -121,12 +124,22 @@ public class ReportReadCostTests
             var counter = new CommandCounter();
             using var app = new FixedDateApp("2026-12-10", counter);
             await ArrangeAsync(app, rows, wide: rows > 10);
-            await app.Api.Get($"/api/reports/{path}");
+            // {first} is the largest item of the answer without a focus, so the focus names an item, and its transactions are
+            // read, at both sizes.
+            var asked = path;
+            if (path.Contains("{first}", StringComparison.Ordinal))
+            {
+                var plain = await app.Api.Get($"/api/reports/{path.Replace("&focus={first}", "", StringComparison.Ordinal)}");
+                asked = path.Replace("{first}", plain.GetProperty("items")[0].GetProperty("key").GetString(), StringComparison.Ordinal);
+            }
+            await app.Api.Get($"/api/reports/{asked}");
             counter.Commands.Clear();
             counter.Count = 0;
             counter.Counting = true;
-            await app.Api.Get($"/api/reports/{path}");
+            var answer = await app.Api.Get($"/api/reports/{asked}");
             counter.Counting = false;
+            if (path.Contains("{first}", StringComparison.Ordinal))
+                Assert.True(answer.GetProperty("focus").GetProperty("transactions").GetProperty("count").GetInt32() > 0, asked);
             return (counter.Count, counter.Commands.ToList());
         }
 
