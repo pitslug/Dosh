@@ -413,6 +413,10 @@ export interface MergeRequest { intoId: Id; expectedTransactions?: number; expec
 export interface CategorySummary extends CategoryItem { groupId: Id; parentId: Id | null }
 
 export interface CategoryGroupRequest { name?: string; sortOrder?: number }
+/** PUT /categories/order (SPEC 4.32): with `parentId` null, every top-level category of the group; otherwise every line item under it. */
+export interface CategoryOrderRequest { groupId: Id; parentId: Id | null; ids: Id[] }
+/** PUT /accounts/order (SPEC 4.32): one group's open accounts in their new order. */
+export interface AccountOrderRequest { group: AccountGroup; ids: Id[] }
 /** `holdExistingAs`: "Name what is there" (SPEC 4.9), the name for the parent's history; sent only after a `category_has_history` refusal. */
 export interface CreateCategoryRequest { groupId: Id; parentId?: Id; name: string; sortOrder?: number; holdExistingAs?: string }
 /** PATCH /categories/{id}: any of these; `parentId: null` moves a line item back to the top level. */

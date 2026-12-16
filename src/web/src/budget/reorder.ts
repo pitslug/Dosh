@@ -1,15 +1,14 @@
 /**
- * Moving one item up or down a list ordered by `sortOrder`. The server sorts
- * siblings by sortOrder and then by name, so two equal sortOrders cannot be
- * swapped: the whole list is renumbered 0, 1, 2... in the new order, and only
- * the items whose number changes are returned, to be saved one PATCH each.
+ * Moving one item up or down a list (SPEC 4.32): the whole list's ids in the new order, the item at `index` moved one place,
+ * for the one write that saves an order (`PUT /accounts/order`, `/category-groups/order`, `/categories/order`). Null when it
+ * cannot move (past either end).
  */
-export function reorderChanges<T extends { id: string; sortOrder: number }>(list: readonly T[], index: number, direction: -1 | 1): { id: string; sortOrder: number }[] {
+export function movedOrder(list: readonly { id: string }[], index: number, direction: -1 | 1): string[] | null {
   const target = index + direction;
-  if (index < 0 || index >= list.length || target < 0 || target >= list.length) return [];
-  const order = [...list];
-  const [moved] = order.splice(index, 1);
-  if (!moved) return [];
-  order.splice(target, 0, moved);
-  return order.flatMap((item, i) => (item.sortOrder === i ? [] : [{ id: item.id, sortOrder: i }]));
+  if (index < 0 || index >= list.length || target < 0 || target >= list.length) return null;
+  const ids = list.map((x) => x.id);
+  const [moved] = ids.splice(index, 1);
+  if (moved === undefined) return null;
+  ids.splice(target, 0, moved);
+  return ids;
 }

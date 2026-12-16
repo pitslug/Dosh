@@ -4,7 +4,7 @@ import { api, ApiError, errorText } from '../api';
 import type { BudgetMonth, Category, CategoryGroup, CategoryItem, MergeView } from '../api/types';
 import { beginHide, endHide, isHideSending, useHidesSending } from '../budget/hideSending';
 import { findCategory, hideAsk, hideReturnedWords, hideWords, type HideAsk } from '../budget/logic';
-import { reorderChanges } from '../budget/reorder';
+import { movedOrder } from '../budget/reorder';
 import { today } from '../clock';
 import { toIsoMonth } from '../dates';
 import { GROUP_TEXT, HIDE_TEXT, L, MERGE_TEXT } from '../labels';
@@ -626,10 +626,12 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
     MERGE_TEXT.ask(item.name, m.into.label, MERGE_TEXT.moves(item.name, m.into.label, m.view.transactionCount, m.view.allocationMonths), m.view.reconciledCount, m.view.need);
 
   // ---------- rows ----------
-  function line(item: CategoryItem | Category, siblings: readonly (CategoryItem | Category)[], index: number, child: boolean) {
+  function line(item: CategoryItem | Category, siblings: readonly (CategoryItem | Category)[], index: number, child: boolean, groupId: string, parentId: string | null) {
     const payment = item.kind !== 'normal';
+    // One write with the whole list in its new order (SPEC 4.32): the group's top-level categories, or the line items beside this one.
     const reorder = (dir: -1 | 1) => run(async () => {
-      for (const c of reorderChanges(siblings, index, dir)) await b.updateCategory(c.id, { sortOrder: c.sortOrder });
+      const ids = movedOrder(siblings, index, dir);
+      if (ids) await b.orderCategories({ groupId, parentId, ids });
     }, `${item.name} moved`, item.id);
     const cls = ['mrow', child && 'child', item.isHidden && 'hidden', found === item.id && 'found'].filter(Boolean).join(' ');
     const holdsItems = 'items' in item && item.items.length > 0;
@@ -708,8 +710,10 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
   }
 
   function groupBlock(g: CategoryGroup, gi: number, all: CategoryGroup[]) {
+    // One write with every group in its new order (SPEC 4.32).
     const reorder = (dir: -1 | 1) => run(async () => {
-      for (const c of reorderChanges(all, gi, dir)) await b.updateCategoryGroup(c.id, { sortOrder: c.sortOrder });
+      const ids = movedOrder(all, gi, dir);
+      if (ids) await b.orderCategoryGroups(ids);
     }, `${g.name} moved`, g.id);
     return (
       // A group of controls, not a landmark.
@@ -742,8 +746,8 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
           {g.categories.map((c, ci) => (
             <li key={c.id} className="mcat">
               <ul>
-                {line(c, g.categories, ci, false)}
-                {c.items.map((it, ii) => line(it, c.items, ii, true))}
+                {line(c, g.categories, ci, false, g.id, null)}
+                {c.items.map((it, ii) => line(it, c.items, ii, true, g.id, c.id))}
               </ul>
               {ask?.at === addKey.item(c.id) ? askLine(ask) : addingTo === c.id && addLine(addKey.item(c.id), `New line item in ${c.name}`,
                 (name) => b.createCategory({ groupId: g.id, parentId: c.id, name }), (name) => `${name} added to ${c.name}`,

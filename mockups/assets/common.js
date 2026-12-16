@@ -441,6 +441,17 @@ function feedStateMockLine() {
   return `<div class="setting later" style="padding:10px 0 0">Mock only, this feed's state: <span class="seg" role="group" aria-label="This feed's state" style="flex-wrap:wrap;margin-top:4px">${states.map(([v, t]) =>
     `<button type="button" data-af-go="feed:${v}" aria-pressed="${v === mockFeed()}" style="white-space:nowrap;padding:3px 9px;font-size:calc(13px * var(--type-scale))">${t}</button>`).join('')}</span></div>`;
 }
+/* The account's place among its group's open accounts, as the side panel shows them, with Move up and Move down (SPEC 4.32): each saves
+   at once with PUT /accounts/order (the group's open accounts with this one moved one place), apart from the dialog's Save. A
+   button that cannot move is aria-disabled and keeps the focus. No line for a new or a closed account. */
+function acctOrderHtml(f) {
+  const stored = f.id && ACCOUNTS.find(a => a.id === f.id);
+  if (!stored || stored.closed) return '';
+  const list = ACCOUNTS.filter(a => !a.closed && a.group === stored.group), i = list.indexOf(stored);
+  const label = ACCT_GROUPS.find(g => g[0] === stored.group)[1];
+  const btn = (dir, text, can) => `<button type="button" class="btn ghost sm" data-af-go="order:${dir}" ${can ? '' : 'aria-disabled="true"'}>${text}</button>`;
+  return `<div class="ldline"><span>Order: ${i + 1} of ${list.length} in ${label}</span><div>${btn('up', 'Move up', i > 0)} ${btn('down', 'Move down', i < list.length - 1)}</div></div>`;
+}
 function acctFormHtml() {
   const f = acctForm; if (!f) return '';
   const isNew = !f.id, kind = kindOf(f), locked = !isNew && f.hasTxns;
@@ -468,7 +479,7 @@ function acctFormHtml() {
     ${inp('name', 'Name', 'placeholder="For example, Everyday"')}
     <div class="field sm"><label for="af-kind">Kind of account</label><select id="af-kind" data-af="kind" ${locked ? 'disabled' : ''}>${sections}</select></div>
     ${locked ? '<p class="note">The kind cannot change once the account has transactions.</p>' : ''}
-    ${opening}${extra}${feedBoxHtml(f)}
+    ${opening}${extra}${acctOrderHtml(f)}${feedBoxHtml(f)}
     ${!isNew && f.balance && !f.closed ? '<p class="note">Close account needs a zero balance.</p>' : ''}
     <div class="btnrow"><button class="btn blue" data-af-go="save">${isNew ? 'Add account' : 'Save changes'}</button><button class="btn ghost" data-af-go="cancel">Cancel</button><span style="margin-left:auto">${closeBtn}</span></div>
   </div></div>`;
@@ -515,6 +526,15 @@ function acctGo(what) {
     toast('Mock only: here the page goes to openfeed and comes back reconnected');
     f.feed = 'working'; if (f.id === 'everyday') setMockFeed('working'); else ACCOUNTS.find(a => a.id === f.id).feed = 'working';
     return redraw('#af-feedPick');
+  }
+  if (what === 'order:up' || what === 'order:down') {
+    const stored = ACCOUNTS.find(a => a.id === f.id), list = ACCOUNTS.filter(a => !a.closed && a.group === stored.group);
+    const i = list.indexOf(stored), j = i + (what === 'order:up' ? -1 : 1);
+    if (j < 0 || j >= list.length) return;
+    /* The mock's array order is the side panel's: swap the two places. */
+    const ai = ACCOUNTS.indexOf(stored), aj = ACCOUNTS.indexOf(list[j]);
+    [ACCOUNTS[ai], ACCOUNTS[aj]] = [ACCOUNTS[aj], ACCOUNTS[ai]];
+    return redraw(`[data-af-go="${what}"]`);
   }
   if (what === 'save') {
     if (!f.name || !f.name.trim()) return toast('Give the account a name');
