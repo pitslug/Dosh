@@ -70,7 +70,7 @@ internal static class CsvLines
         foreach (var (number, text) in lines)
         {
             var (cells, starts) = Split(text);
-            if (restIntoLast && width >= 1 && cells.Count > width && text[starts[width - 1]..].TrimStart() is var rest && !rest.StartsWith('"'))
+            if (restIntoLast && width >= 1 && cells.Count > width && text[starts[width - 1]] != '"')
             {
                 var columns = width;
                 var kept = cells.GetRange(0, columns - 1);

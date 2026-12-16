@@ -105,4 +105,78 @@ public class BankFileReaderFuzzTests
             }
         }
     }
+
+    /// <summary>The cells small files are built from: empty, a date, positive, negative and zero figures, a word, and a
+    /// quoted word holding a comma.</summary>
+    private static readonly string[] ShapeCells = { "", "05/12/2026", "5.00", "-3.00", "0.00", "word", "\"a, b\"" };
+
+    [Fact]
+    public void Every_small_CSV_shape_is_read_or_refused_and_any_columns_given_back_could_be_chosen()
+    {
+        var failures = new List<string>();
+        var checkedFiles = 0;
+
+        void Check(string file)
+        {
+            checkedFiles++;
+            try
+            {
+                var read = BankFileReader.Read(Encoding.UTF8.GetBytes(file), null);
+                if (read.Columns is { } columns && CsvRows.Problem(columns) is { } problem) failures.Add($"{problem} <- {file}");
+            }
+            catch (ApiProblem)
+            {
+            }
+            catch (Exception e)
+            {
+                failures.Add($"{e.GetType().Name} <- {file}");
+            }
+        }
+
+        IEnumerable<string> LinesOf(int columns)
+        {
+            var count = (int)Math.Pow(ShapeCells.Length, columns);
+            for (var n = 0; n < count; n++)
+            {
+                var cells = new string[columns];
+                var rest = n;
+                for (var c = 0; c < columns; c++) { cells[c] = ShapeCells[rest % ShapeCells.Length]; rest /= ShapeCells.Length; }
+                yield return string.Join(",", cells);
+            }
+        }
+
+        void CheckLines(IReadOnlyList<string> lines, int columns)
+        {
+            var body = string.Join("\n", lines) + "\n";
+            Check(body);
+            Check(string.Join(",", new[] { "Date", "Amount", "Description", "Note" }.Take(columns)) + "\n" + body);
+        }
+
+        // Every shape of one line of 2 to 4 columns, two lines of 2 or 3 columns, and three lines of 2 columns.
+        for (var columns = 2; columns <= 4; columns++)
+        {
+            foreach (var line in LinesOf(columns)) CheckLines(new[] { line }, columns);
+        }
+        for (var columns = 2; columns <= 3; columns++)
+        {
+            var all = LinesOf(columns).ToList();
+            foreach (var a in all) foreach (var b in all) CheckLines(new[] { a, b }, columns);
+        }
+        var two = LinesOf(2).ToList();
+        foreach (var a in two) foreach (var b in two) foreach (var c in two) CheckLines(new[] { a, b, c }, 2);
+
+        // Larger shapes drawn at random: up to three lines of 4 columns, three lines of 3.
+        var random = new Random(4031);
+        var three = LinesOf(3).ToList();
+        var four = LinesOf(4).ToList();
+        for (var i = 0; i < 20_000; i++)
+        {
+            var pool = i % 2 == 0 ? three : four;
+            var lines = Enumerable.Range(0, random.Next(2, 4)).Select(_ => pool[random.Next(pool.Count)]).ToList();
+            CheckLines(lines, i % 2 == 0 ? 3 : 4);
+        }
+
+        Assert.True(checkedFiles > 500_000, $"only {checkedFiles} files");
+        Assert.True(failures.Count == 0, $"{failures.Count} failed, for example:\n{string.Join("\n", failures.Take(5))}");
+    }
 }

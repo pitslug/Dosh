@@ -198,4 +198,15 @@ public class BankFileReaderGuessTests
         Assert.True(stopwatch.ElapsedMilliseconds < 1000, $"took {stopwatch.ElapsedMilliseconds} ms");
         Assert.True(read.Columns!.Width <= 50);
     }
+
+    [Theory]
+    [InlineData("5.00,\n,3.00\n")]
+    [InlineData("5.00,,hello\n,3.00,world\n")]
+    public void A_partial_guess_with_no_column_left_for_the_description_still_gives_columns_that_could_be_chosen(string file)
+    {
+        var read = Read(file);
+
+        Assert.NotNull(read.ColumnsProblem);
+        Assert.Null(CsvRows.Problem(read.Columns!));
+    }
 }
