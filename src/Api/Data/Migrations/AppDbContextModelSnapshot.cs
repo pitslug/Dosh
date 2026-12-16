@@ -1020,6 +1020,9 @@ namespace Budgeting.Api.Data.Migrations
                     b.Property<bool>("ReverseAmounts")
                         .HasColumnType("boolean");
 
+                    b.Property<int>("Width")
+                        .HasColumnType("integer");
+
                     b.HasKey("Id");
 
                     b.HasIndex("AccountId")

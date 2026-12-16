@@ -38,7 +38,7 @@ public class FileImportEndpointTests
     private static object Columns(bool reverse = false) => new
     {
         hasHeadings = false, date = 0, amount = 1, @out = (int?)null, @in = (int?)null, description = 2, note = (int?)null, dateOrder = "dayMonthYear",
-        reverseAmounts = reverse,
+        reverseAmounts = reverse, width = 3,
     };
 
     private static async Task<(string Code, string Detail)> Refused(HttpResponseMessage response, HttpStatusCode status)
@@ -230,7 +230,7 @@ public class FileImportEndpointTests
 
         var preview = await FileKit.PreviewAsync(api, account, Everyday, new
         {
-            hasHeadings = false, date = 2, amount = 1, description = 0, dateOrder = "dayMonthYear", reverseAmounts = false,
+            hasHeadings = false, date = 2, amount = 1, description = 0, dateOrder = "dayMonthYear", reverseAmounts = false, width = 3,
         });
 
         Assert.False(string.IsNullOrEmpty(preview.Str("columnsProblem")));
@@ -249,7 +249,7 @@ public class FileImportEndpointTests
         app.BeforeSave.Arm(db => db.ChangeTracker.Entries<FileImportColumns>().Any(e => e.State == EntityState.Added),
             () => app.DbIn(async db =>
             {
-                db.Add(new FileImportColumns { AccountId = account, DateColumn = 0, AmountColumn = 1, DescriptionColumn = 2, DateOrder = DateOrder.DayMonthYear });
+                db.Add(new FileImportColumns { AccountId = account, DateColumn = 0, AmountColumn = 1, DescriptionColumn = 2, DateOrder = DateOrder.DayMonthYear, Width = 3 });
                 await db.SaveChangesAsync();
             }));
 

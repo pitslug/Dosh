@@ -26,7 +26,8 @@ namespace Budgeting.Api.Data.Migrations
                     DescriptionColumn = table.Column<int>(type: "integer", nullable: false),
                     NoteColumn = table.Column<int>(type: "integer", nullable: true),
                     DateOrder = table.Column<string>(type: "character varying(20)", maxLength: 20, nullable: false),
-                    ReverseAmounts = table.Column<bool>(type: "boolean", nullable: false)
+                    ReverseAmounts = table.Column<bool>(type: "boolean", nullable: false),
+                    Width = table.Column<int>(type: "integer", nullable: false)
                 },
                 constraints: table =>
                 {

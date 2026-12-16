@@ -6,7 +6,7 @@ namespace Budgeting.Api.Tests.FileImport;
 public class FileImportPlannerTests
 {
     private static readonly Guid Account = Guid.Parse("6d1c1f0e-2b3a-4c5d-8e9f-0a1b2c3d4e5f");
-    private static readonly CsvColumns Columns = new(false, 0, 1, null, null, 2, null, DateOrder.DayMonthYear, false);
+    private static readonly CsvColumns Columns = new(false, 0, 1, null, null, 2, null, DateOrder.DayMonthYear, false, 3);
 
     private static BankFileRow R(int line, string date, long cents, string payee = "INVENTED SHOP") => new(line, FileKit.Day(date), cents, payee, null);
 
@@ -94,6 +94,7 @@ public class FileImportPlannerTests
         Assert.NotEqual(hash, Plan(read, tombstoned: [Id("2026-11-04", -600)]).PlanHash);
         Assert.NotEqual(hash, Plan(read, stored: [Id("2026-11-05", -700)]).PlanHash);
         Assert.NotEqual(hash, Plan(read with { Columns = Columns with { ReverseAmounts = true } }, stored: [Id("2026-11-05", -700)], tombstoned: [Id("2026-11-04", -600)]).PlanHash);
+        Assert.NotEqual(hash, Plan(read with { Columns = Columns with { Width = 4 } }, stored: [Id("2026-11-05", -700)], tombstoned: [Id("2026-11-04", -600)]).PlanHash);
         Assert.NotEqual(hash, FileImportPlanner.Plan(Guid.NewGuid(), read, new HashSet<string> { Id("2026-11-05", -700) }, new HashSet<string> { Id("2026-11-04", -600) }, null).PlanHash);
     }
 

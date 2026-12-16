@@ -12,7 +12,7 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 namespace Budgeting.Api.Data.Migrations
 {
     [DbContext(typeof(AppDbContext))]
-    [Migration("20261216073559_BankFileImportColumns")]
+    [Migration("20261216075426_BankFileImportColumns")]
     partial class BankFileImportColumns
     {
         /// <inheritdoc />
@@ -1022,6 +1022,9 @@ namespace Budgeting.Api.Data.Migrations
 
                     b.Property<bool>("ReverseAmounts")
                         .HasColumnType("boolean");
+
+                    b.Property<int>("Width")
+                        .HasColumnType("integer");
 
                     b.HasKey("Id");
 

@@ -92,7 +92,7 @@ public static class FileImportPlanner
     }
 
     private static string ColumnsText(CsvColumns c) => string.Join(' ',
-        c.HasHeadings, c.Date, Text(c.Amount), Text(c.Out), Text(c.In), c.Description, Text(c.Note), c.DateOrder, c.ReverseAmounts);
+        c.HasHeadings, c.Date, Text(c.Amount), Text(c.Out), Text(c.In), c.Description, Text(c.Note), c.DateOrder, c.ReverseAmounts, c.Width);
 
     private static string Text(int? column) => column?.ToString(CultureInfo.InvariantCulture) ?? "-";
 }

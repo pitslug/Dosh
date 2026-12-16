@@ -25,13 +25,16 @@ public sealed class FileImportColumns : IBudgetOwned
     public DateOrder DateOrder { get; set; }
     public bool ReverseAmounts { get; set; }
 
+    /// <summary>The number of columns the person confirmed (2 to 50).</summary>
+    public int Width { get; set; }
+
     /// <summary>The stored columns, or null when they do not make a reader's columns (a date order or a shape the app cannot read).</summary>
     public CsvColumns? Read()
     {
         if (!Enum.IsDefined(DateOrder)) return null;
         var amounts = AmountColumn is not null ? OutColumn is null && InColumn is null : OutColumn is not null || InColumn is not null;
-        if (!amounts || DateColumn < 0 || DescriptionColumn < 0) return null;
-        return new CsvColumns(HasHeadings, DateColumn, AmountColumn, OutColumn, InColumn, DescriptionColumn, NoteColumn, DateOrder, ReverseAmounts);
+        if (!amounts || DateColumn < 0 || DescriptionColumn < 0 || Width is < 2 or > 50) return null;
+        return new CsvColumns(HasHeadings, DateColumn, AmountColumn, OutColumn, InColumn, DescriptionColumn, NoteColumn, DateOrder, ReverseAmounts, Width);
     }
 
     /// <summary>Stores <paramref name="columns"/> as the account's.</summary>
@@ -46,6 +49,7 @@ public sealed class FileImportColumns : IBudgetOwned
         NoteColumn = columns.Note;
         DateOrder = columns.DateOrder;
         ReverseAmounts = columns.ReverseAmounts;
+        Width = columns.Width;
     }
 }
 

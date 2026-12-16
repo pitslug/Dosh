@@ -81,7 +81,7 @@ public class BudgetDeletionTests
         // A bank file import (4.31): its saved columns are budget data, removed before the account they belong to.
         await FileImport.FileKit.ImportAsync(api, everyday, "08/11/2026,\"-3.00\",NEWSAGENT EXAMPLE\n", new
         {
-            hasHeadings = false, date = 0, amount = 1, description = 2, dateOrder = "dayMonthYear", reverseAmounts = false,
+            hasHeadings = false, date = 0, amount = 1, description = 2, dateOrder = "dayMonthYear", reverseAmounts = false, width = 3,
         });
 
         var cleared = (await api.Account(everyday)).Cents("clearedBalanceCents");
