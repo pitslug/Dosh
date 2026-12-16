@@ -167,4 +167,19 @@ public class BankFileReaderOfxTests
 
         Assert.Equal("CAF\u00c9 GROCER", BankFileReader.Read(bytes, null).Rows[0].PayeeText);
     }
+
+    [Fact]
+    public void CDATA_values_are_read()
+    {
+        var read = Read("<OFX><STMTRS><CURDEF>AUD</CURDEF><BANKTRANLIST><STMTTRN><DTPOSTED>20261201</DTPOSTED><TRNAMT>-1.00</TRNAMT>" +
+            "<NAME><![CDATA[A > B & <C>]]></NAME></STMTTRN></BANKTRANLIST></STMTRS></OFX>");
+
+        Assert.Equal("A > B & <C>", Assert.Single(read.Rows).PayeeText);
+    }
+
+    [Fact]
+    public void An_OFX_amount_with_zero_decimals_beyond_two_reads()
+    {
+        Assert.Equal(-500, Read(Ofx2Card.Replace("<TRNAMT>-25.31", "<TRNAMT>-5.000")).Rows[0].AmountCents);
+    }
 }

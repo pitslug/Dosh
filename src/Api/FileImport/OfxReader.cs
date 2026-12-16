@@ -42,6 +42,13 @@ internal static class OfxReader
                 at = end + 3;
                 continue;
             }
+            if (string.CompareOrdinal(text, open, Cdata, 0, Cdata.Length) == 0)
+            {
+                var end = text.IndexOf("]]>", open + Cdata.Length, StringComparison.Ordinal);
+                if (end < 0) break;
+                at = end + 3;
+                continue;
+            }
             var close = text.IndexOf('>', open + 1);
             if (close < 0) break;
             at = close + 1;
@@ -141,9 +148,20 @@ internal static class OfxReader
         }
     }
 
-    /// <summary>An element's text: everything up to the next tag, with the five standard entities decoded.</summary>
+    private const string Cdata = "<![CDATA[";
+
+    /// <summary>An element's text: a CDATA section as it is, otherwise everything up to the next tag, with the five standard
+    /// entities decoded.</summary>
     private static string Value(string text, int from)
     {
+        var first = from;
+        while (first < text.Length && char.IsWhiteSpace(text[first])) first++;
+        if (string.CompareOrdinal(text, first, Cdata, 0, Cdata.Length) == 0)
+        {
+            var start = first + Cdata.Length;
+            var stop = text.IndexOf("]]>", start, StringComparison.Ordinal);
+            return text[start..(stop < 0 ? text.Length : stop)];
+        }
         var end = text.IndexOf('<', from);
         var raw = text.AsSpan(from, (end < 0 ? text.Length : end) - from);
         if (raw.IndexOf('&') < 0) return raw.ToString();

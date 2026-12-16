@@ -74,7 +74,7 @@ public class BankFileReaderGuessTests
     {
         var read = Read(OutIn);
 
-        Assert.Equal(Columns(date: 0, amount: null, description: 1, order: DateOrder.YearMonthDay, headings: true, @out: 2, @in: 3),
+        Assert.Equal(Columns(date: 0, amount: null, description: 1, order: DateOrder.YearMonthDay, headings: true, @out: 2, @in: 3, width: 5),
             read.Columns);
         Assert.Equal(new[] { -450L, 123456L, -2000L }, read.Rows.Select(r => r.AmountCents));
     }
@@ -94,7 +94,7 @@ public class BankFileReaderGuessTests
     {
         var read = Read("05/12/2026,Shop,3.00,,97.00\n06/12/2026,Pay,,100.00,197.00\n");
 
-        Assert.Equal(Columns(date: 0, amount: null, description: 1, @out: 2, @in: 3), read.Columns);
+        Assert.Equal(Columns(date: 0, amount: null, description: 1, @out: 2, @in: 3, width: 5), read.Columns);
         Assert.Equal(new[] { -300L, 10000L }, read.Rows.Select(r => r.AmountCents));
     }
 
@@ -120,16 +120,6 @@ public class BankFileReaderGuessTests
     }
 
     [Fact]
-    public void A_guess_that_reads_some_lines_but_not_all_answers_a_columns_problem()
-    {
-        var read = Read("05/12/2026,-3.00,Shop\n06/12/2026,oops,Other\n");
-
-        Assert.NotNull(read.ColumnsProblem);
-        Assert.Empty(read.Rows);
-        Assert.NotNull(read.Columns);
-    }
-
-    [Fact]
     public void A_file_of_only_headings_has_no_transactions_when_guessing()
     {
         AssertRefusal(Refused("Date,Amount,Description\n"), BankFileCodes.NoRows, "This file has no transactions.");
@@ -139,5 +129,73 @@ public class BankFileReaderGuessTests
     public void A_file_of_only_zero_amounts_has_no_transactions_when_guessing()
     {
         AssertRefusal(Refused("05/12/2026,0.00,A\n"), BankFileCodes.NoRows, "This file has no transactions.");
+    }
+
+    [Fact]
+    public void A_balance_column_before_the_amount_is_never_the_amount()
+    {
+        var read = Read("Date,Balance,Amount,Description\n05/12/2026,100.00,-3.00,Shop\n06/12/2026,97.00,-4.00,Other\n");
+
+        Assert.Equal(2, read.Columns!.Amount);
+        Assert.Equal(new[] { -300L, -400L }, read.Rows.Select(r => r.AmountCents));
+    }
+
+    [Fact]
+    public void Debit_and_credit_columns_filled_with_zero_are_Out_and_In_with_headings()
+    {
+        var read = Read("Date,Description,Debit,Credit\n05/12/2026,Shop,3.00,0.00\n06/12/2026,Pay,0.00,100.00\n");
+
+        Assert.Equal(Columns(0, null, 1, headings: true, @out: 2, @in: 3, width: 4), read.Columns);
+        Assert.Equal(new[] { -300L, 10000L }, read.Rows.Select(r => r.AmountCents));
+    }
+
+    [Fact]
+    public void Two_columns_filled_with_zero_where_the_other_has_money_are_Out_and_In_without_headings()
+    {
+        var read = Read("05/12/2026,Shop,3.00,0.00\n06/12/2026,Pay,0.00,100.00\n");
+
+        Assert.Equal(Columns(0, null, 1, @out: 2, @in: 3, width: 4), read.Columns);
+    }
+
+    [Fact]
+    public void A_reference_number_column_is_not_the_amount_when_another_column_has_decimals()
+    {
+        var read = Read("05/12/2026,12345,-3.00,Shop\n06/12/2026,12346,-4.00,Other\n");
+
+        Assert.Equal(2, read.Columns!.Amount);
+    }
+
+    [Theory]
+    [InlineData("hello,world\nfoo,bar\n")]
+    [InlineData("hello,world,again\nfoo,bar,baz\n")]
+    [InlineData("05/12/2026,Shop,Other\n06/12/2026,Pay,More\n")]
+    public void A_guess_that_fails_still_gives_columns_that_could_be_chosen(string file)
+    {
+        var read = Read(file);
+
+        Assert.NotNull(read.ColumnsProblem);
+        Assert.Null(CsvRows.Problem(read.Columns!));
+    }
+
+    [Fact]
+    public void A_guess_that_reads_some_lines_but_not_all_names_the_line_that_does_not_read()
+    {
+        var read = Read("05/12/2026,-3.00,Shop\n06/12/2026,oops,Other\n");
+
+        Assert.Equal("Line 2: \"oops\" is not an amount.", read.ColumnsProblem);
+        Assert.Equal(Columns(0, 1, 2), read.Columns);
+    }
+
+    [Fact]
+    public void A_file_of_two_lines_of_a_hundred_thousand_cells_is_answered_quickly()
+    {
+        var line = "05/12/2026," + string.Join(",", Enumerable.Repeat("1.00", 100_000));
+        var stopwatch = System.Diagnostics.Stopwatch.StartNew();
+
+        var read = Read(line + "\n" + line + "\n");
+
+        stopwatch.Stop();
+        Assert.True(stopwatch.ElapsedMilliseconds < 1000, $"took {stopwatch.ElapsedMilliseconds} ms");
+        Assert.True(read.Columns!.Width <= 50);
     }
 }

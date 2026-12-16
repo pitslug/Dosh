@@ -3,7 +3,9 @@ namespace Budgeting.Api.FileImport;
 /// <summary>
 /// Guessing an account's first columns from the file (docs/SPEC.md 4.31 "Columns"): the column whose values all read as
 /// dates (day/month/year unless a value proves another order); the one whose values all read as amounts, or two that are
-/// never both filled (Out and In); the text column with the longest values; no Note.
+/// never both filled (Out and In); the text column with the longest values; no Note. The caller bounds the width
+/// (<see cref="CsvRows.MaxWidth"/>), and each cell is read once, so the work grows with the file and not with pairs of
+/// cells.
 /// </summary>
 internal static class CsvGuess
 {
@@ -11,21 +13,41 @@ internal static class CsvGuess
     private static readonly string[] OutWords = { "debit", "debits", "withdrawal", "withdrawals", "out", "spent", "payment", "payments" };
     private static readonly string[] InWords = { "credit", "credits", "deposit", "deposits", "in", "received" };
 
-    /// <summary>What a guess found; any part may be missing.</summary>
-    public sealed record Partial(bool HasHeadings, int? Date, DateOrder Order, int? Amount, int? Out, int? In, int? Description)
-    {
-        public bool Complete => Date is not null && (Amount is not null || Out is not null || In is not null) && Description is not null;
+    /// <summary>What a cell holds, as far as amounts go.</summary>
+    private enum Kind { Missing, Empty, Zero, Money, Other }
 
-        public CsvColumns Columns(int width)
+    /// <summary>
+    /// What a guess found; any part may be missing. <see cref="AmountSure"/>: the amount (or Out and In) read on every line;
+    /// otherwise <see cref="Amount"/> may be the column that read on most lines, a best guess to show.
+    /// </summary>
+    public sealed record Partial(bool HasHeadings, int? Date, DateOrder Order, int? Amount, int? Out, int? In, int? Description, bool AmountSure)
+    {
+        public static readonly Partial Nothing = new(false, null, DateOrder.DayMonthYear, null, null, null, null, false);
+
+        public bool Complete => Date is not null && AmountSure && Description is not null;
+
+        /// <summary>The columns, every part filled with a distinct column (never failing <see cref="CsvRows.Problem"/>), so
+        /// a best guess can be shown and chosen from.</summary>
+        public CsvColumns Columns(int fileWidth)
         {
-            var date = Date ?? 0;
-            int? amount = Amount, @out = Out, @in = In;
-            if (amount is null && @out is null && @in is null) amount = date == 0 ? 1 : 0;
-            var used = new[] { date, amount, @out, @in }.Where(i => i is not null).Select(i => i!.Value).ToHashSet();
-            var description = Description
-                ?? Enumerable.Range(0, Math.Max(width, 0)).Where(i => !used.Contains(i)).Select(i => (int?)i).FirstOrDefault()
-                ?? Math.Max(width - 1, 0);
-            return new CsvColumns(HasHeadings, date, amount, @out, @in, description, null, Order, false);
+            var width = Complete ? fileWidth : Math.Clamp(fileWidth, 3, CsvRows.MaxWidth);
+            var used = new HashSet<int>();
+            int Take(int? found)
+            {
+                var column = found is { } f && f >= 0 && f < width && !used.Contains(f) ? f : Enumerable.Range(0, width).First(i => !used.Contains(i));
+                used.Add(column);
+                return column;
+            }
+            var date = Take(Date);
+            int? amount = null, @out = null, @in = null;
+            if (Out is not null) @out = Take(Out);
+            if (In is not null) @in = Take(In);
+            // The description keeps its own column before a filled-in amount takes the next free one.
+            int? description = Description is { } d && d < width && !used.Contains(d) ? d : null;
+            if (description is { } kept) used.Add(kept);
+            if (@out is null && @in is null) amount = Take(Amount);
+            description ??= Take(null);
+            return new CsvColumns(HasHeadings, date, amount, @out, @in, description.Value, null, Order, false, width);
         }
     }
 
@@ -33,8 +55,7 @@ internal static class CsvGuess
     public static Partial Guess(IReadOnlyList<CsvLine> data, CsvLine? heading, int width)
     {
         string? Cell(CsvLine line, int column) => column < line.Cells.Count ? line.Cells[column] : null;
-        string HeadingOf(int column) => heading is null ? "" : (Cell(heading, column) ?? "").ToLowerInvariant();
-        bool IsBalance(int column) => Words(HeadingOf(column)).Contains("balance");
+        HashSet<string> HeadingOf(int column) => heading is null ? new HashSet<string>() : Words((Cell(heading, column) ?? "").ToLowerInvariant());
 
         int? date = null;
         var order = DateOrder.DayMonthYear;
@@ -51,67 +72,105 @@ internal static class CsvGuess
             }
         }
 
-        bool IsAmount(string? text) => text is not null && BankFileValues.Amount(text, out _) == ValueRead.Ok;
-        bool IsEmpty(string? text) => text is not null && string.IsNullOrWhiteSpace(text);
-        var free = Enumerable.Range(0, width).Where(c => c != date && !IsBalance(c)).ToList();
-
-        int? single = free.Cast<int?>().FirstOrDefault(c => data.All(line => IsAmount(Cell(line, c!.Value))));
-        (int, int)? pair = null;
-        foreach (var i in free)
+        // Each cell read once.
+        var kinds = new Kind[width][];
+        var marked = new bool[width];
+        var lengths = new long[width];
+        for (var column = 0; column < width; column++)
         {
-            foreach (var j in free.Where(j => j > i))
+            kinds[column] = new Kind[data.Count];
+            for (var row = 0; row < data.Count; row++)
             {
-                var fits = data.All(line =>
+                var cell = Cell(data[row], column);
+                kinds[column][row] = KindOf(cell, out var isMarked);
+                marked[column] |= isMarked;
+                lengths[column] += cell?.Trim().Length ?? 0;
+            }
+        }
+        bool All(int column, Func<Kind, bool> test) => kinds[column].All(test);
+        static bool IsFigure(Kind k) => k is Kind.Zero or Kind.Money;
+
+        var free = Enumerable.Range(0, width).Where(c => c != date && !HeadingOf(c).Contains("balance")).ToList();
+        // A column of figures or blanks; only these can be an amount, or Out or In.
+        var figures = free.Where(c => All(c, k => IsFigure(k) || k == Kind.Empty)).ToList();
+        var singles = figures.Where(c => All(c, IsFigure)).ToList();
+        // A column whose figures carry a decimal point or a sign before one that might be a reference number.
+        int? single = singles.Where(c => marked[c]).Cast<int?>().FirstOrDefault() ?? singles.Cast<int?>().FirstOrDefault();
+
+        (int First, int Second)? pair = null;
+        for (var a = 0; a < figures.Count && pair is null; a++)
+        {
+            for (var b = a + 1; b < figures.Count; b++)
+            {
+                var (i, j) = (figures[a], figures[b]);
+                var fits = true;
+                for (var row = 0; row < data.Count && fits; row++)
                 {
-                    var a = Cell(line, i);
-                    var b = Cell(line, j);
-                    var aFilled = IsAmount(a);
-                    var bFilled = IsAmount(b);
-                    return (aFilled || IsEmpty(a)) && (bFilled || IsEmpty(b)) && aFilled != bFilled;
-                });
-                if (fits && data.Any(line => !IsEmpty(Cell(line, i))) && data.Any(line => !IsEmpty(Cell(line, j))))
+                    // A zero counts as not filled; a line needs something in one of the two.
+                    var x = kinds[i][row];
+                    var y = kinds[j][row];
+                    fits = !(x == Kind.Money && y == Kind.Money) && !(x == Kind.Empty && y == Kind.Empty);
+                }
+                if (fits && kinds[i].Contains(Kind.Money) && kinds[j].Contains(Kind.Money))
                 {
                     pair = (i, j);
                     break;
                 }
             }
-            if (pair is not null) break;
         }
 
         int? amount = null, @out = null, @in = null;
-        if (single is { } s && (pair is null || s < pair.Value.Item1)) amount = s;
-        else if (pair is (int first, int second))
+        var sure = true;
+        if (pair is (int first, int second))
         {
-            var a = Words(HeadingOf(first));
-            var b = Words(HeadingOf(second));
-            bool Names(HashSet<string> words, string[] list) => words.Overlaps(list);
-            var firstIsIn = (Names(a, InWords) && !Names(a, OutWords)) || (!Names(a, OutWords) && Names(b, OutWords) && !Names(b, InWords));
-            (@out, @in) = firstIsIn ? (second, first) : (first, second);
+            var a = HeadingOf(first);
+            var b = HeadingOf(second);
+            var named = a.Overlaps(OutWords) || a.Overlaps(InWords) || b.Overlaps(OutWords) || b.Overlaps(InWords);
+            if (single is { } s && !named && s < first) amount = s;
+            else
+            {
+                var firstIsIn = (a.Overlaps(InWords) && !a.Overlaps(OutWords)) || (!a.Overlaps(OutWords) && b.Overlaps(OutWords) && !b.Overlaps(InWords));
+                (@out, @in) = firstIsIn ? (second, first) : (first, second);
+            }
+        }
+        else if (single is { } s) amount = s;
+        else
+        {
+            // Nothing read on every line: the column with the most figures, as a best guess to show.
+            sure = false;
+            amount = free.Where(c => kinds[c].Contains(Kind.Money))
+                .OrderByDescending(c => kinds[c].Count(k => k == Kind.Money)).ThenBy(c => c).Cast<int?>().FirstOrDefault();
         }
 
         var rest = free.Where(c => c != amount && c != @out && c != @in).ToList();
-        var text = rest.Where(c => !data.All(line => IsAmount(Cell(line, c)))).ToList();
+        var text = rest.Where(c => !All(c, k => IsFigure(k) || k == Kind.Empty)).ToList();
         int? description = (text.Count > 0 ? text : rest)
-            .Select(c => (Column: (int?)c, Length: data.Sum(line => (long)(Cell(line, c)?.Trim().Length ?? 0))))
-            .OrderByDescending(x => x.Length).ThenBy(x => x.Column)
-            .Select(x => x.Column).FirstOrDefault();
+            .OrderByDescending(c => lengths[c]).ThenBy(c => c)
+            .Cast<int?>().FirstOrDefault();
 
-        return new Partial(heading is not null, date, order, amount, @out, @in, description);
+        return new Partial(heading is not null, date, order, amount, @out, @in, description, sure);
     }
 
-    private static HashSet<string> Words(string heading) =>
-        heading.SplitWhere(c => !char.IsLetter(c)).Where(w => w.Length > 0).ToHashSet();
-
-    private static string[] SplitWhere(this string text, Func<char, bool> isSeparator)
+    private static Kind KindOf(string? text, out bool marked)
     {
-        var words = new List<string>();
+        marked = false;
+        if (text is null) return Kind.Missing;
+        if (string.IsNullOrWhiteSpace(text)) return Kind.Empty;
+        if (BankFileValues.Amount(text, out var cents) != ValueRead.Ok) return Kind.Other;
+        marked = text.AsSpan().IndexOfAny(".-+(") >= 0;
+        return cents == 0 ? Kind.Zero : Kind.Money;
+    }
+
+    private static HashSet<string> Words(string heading)
+    {
+        var words = new HashSet<string>();
         var start = 0;
-        for (var i = 0; i <= text.Length; i++)
+        for (var i = 0; i <= heading.Length; i++)
         {
-            if (i < text.Length && !isSeparator(text[i])) continue;
-            words.Add(text[start..i]);
+            if (i < heading.Length && char.IsLetter(heading[i])) continue;
+            if (i > start) words.Add(heading[start..i]);
             start = i + 1;
         }
-        return words.ToArray();
+        return words;
     }
 }

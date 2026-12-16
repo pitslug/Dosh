@@ -18,9 +18,11 @@ public class BankFileReaderFuzzTests
     {
         null,
         Columns(0, 1, 2),
-        Columns(0, null, 1, DateOrder.YearMonthDay, headings: true, @out: 2, @in: 3),
-        Columns(0, 1, 2, DateOrder.MonthDayYear, note: 3, reverse: true),
-        Columns(5, 7, 9),
+        Columns(0, null, 1, DateOrder.YearMonthDay, headings: true, @out: 2, @in: 3, width: 5),
+        Columns(0, 1, 2, DateOrder.MonthDayYear, note: 3, reverse: true, width: 4),
+        Columns(5, 7, 9, width: 10),
+        Columns(int.MaxValue, 1, 2),
+        Columns(0, null, 2, @out: int.MaxValue, @in: 1),
     };
 
     private static void ReadsOrRefuses(byte[] bytes, CsvColumns? columns)

@@ -39,7 +39,13 @@ internal static class BankFileValues
         var point = s.IndexOf('.');
         var whole = point < 0 ? s : s[..point];
         var fraction = point < 0 ? "" : s[(point + 1)..];
-        if (point >= 0 && (fraction.Length is < 1 or > 2 || !AllDigits(fraction))) return ValueRead.NotRead;
+        if (point >= 0 && (fraction.Length < 1 || !AllDigits(fraction))) return ValueRead.NotRead;
+        // More than two decimals read only when the extra ones are all zero ("-5.0000").
+        if (fraction.Length > 2)
+        {
+            if (fraction[2..].Any(c => c != '0')) return ValueRead.NotRead;
+            fraction = fraction[..2];
+        }
         if (whole.Length == 0 && point < 0) return ValueRead.NotRead;
         if (!WholePart(whole)) return ValueRead.NotRead;
 
