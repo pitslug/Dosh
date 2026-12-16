@@ -343,9 +343,8 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         return approveIfReady ? approvedNow : null;
     }
 
-    /// <summary>A bank feed row: a top-level row whose import id the feed gave it (docs/SPEC.md 4.18). Edits reach top-level rows only.</summary>
-    private static bool IsBankFeedRow(Transaction row) =>
-        row.ImportId?.StartsWith(Budgeting.Api.BankFeed.FeedRows.ImportIdPrefix, StringComparison.Ordinal) == true;
+    /// <summary>A bank row: a top-level row whose import id the bank feed or a bank file gave it (docs/SPEC.md 4.18, 4.31). Edits reach top-level rows only.</summary>
+    private static bool IsBankFeedRow(Transaction row) => BankRows.IsBankImportId(row.ImportId);
 
     /// <summary>
     /// The payee rule a hand edit makes (docs/SPEC.md 4.12, "Payee rules", "Made automatically"): when <paramref name="row"/>, a
