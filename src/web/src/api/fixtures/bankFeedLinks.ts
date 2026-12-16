@@ -226,6 +226,15 @@ export function fixtureBankFeedLinks(deps: BankFeedDeps) {
   return {
     viewFor,
 
+    /** The linked account's newest posted date (BankLink.NewestPostedDate): here, the day before its last pull; null with no link. */
+    newestPostedOf(accountId: string): string | null {
+      const link = links.find((l) => l.accountId === accountId);
+      if (!link?.lastPullAt) return null;
+      const d = new Date(link.lastPullAt.getFullYear(), link.lastPullAt.getMonth(), link.lastPullAt.getDate() - 1);
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    },
+    isLinked: (accountId: string): boolean => links.some((l) => l.accountId === accountId),
+
     /** As AccountService: a linked account keeps its kind until the feed is stopped. */
     refuseKindChange(accountId: string): void {
       if (links.some((l) => l.accountId === accountId)) throw new ApiError(400, KIND_CHANGE, null, 'bank_feed_account_kind');

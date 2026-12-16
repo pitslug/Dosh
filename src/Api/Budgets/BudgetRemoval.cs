@@ -3,6 +3,7 @@ using Budgeting.Api.Accounts;
 using Budgeting.Api.BankFeed;
 using Budgeting.Api.Categories;
 using Budgeting.Api.Data;
+using Budgeting.Api.FileImport;
 using Budgeting.Api.LoanSimulator;
 using Budgeting.Api.Payees;
 using Budgeting.Api.Scheduled;
@@ -28,7 +29,7 @@ public sealed class BudgetRemoval(AppDbContext db, CurrentBudget current, ILogge
     /// </summary>
     public static readonly IReadOnlyList<Type> Deletes =
     [
-        typeof(BankMatch), typeof(Transaction), typeof(ImportTombstone), typeof(Reconciliation), typeof(Valuation), typeof(BankLink), typeof(BankConnection),
+        typeof(BankMatch), typeof(Transaction), typeof(ImportTombstone), typeof(Reconciliation), typeof(Valuation), typeof(BankLink), typeof(BankConnection), typeof(FileImportColumns),
         typeof(BankFeedStart), typeof(LoanRate), typeof(LoanScenario),
         typeof(LoanTerms), typeof(ScheduledItem), typeof(Allocation), typeof(AllocationChange), typeof(Need), typeof(PayeeRule), typeof(PayeeName), typeof(Payee), typeof(Account),
         typeof(CategoryAlias), typeof(Category), typeof(CategoryGroup), typeof(UndoStep),
@@ -57,6 +58,8 @@ public sealed class BudgetRemoval(AppDbContext db, CurrentBudget current, ILogge
             await db.Set<BankLink>().ExecuteDeleteAsync(ct);
             await db.Set<BankConnection>().ExecuteDeleteAsync(ct);
             await db.Set<BankFeedStart>().ExecuteDeleteAsync(ct);
+            // A bank file import's saved columns (docs/SPEC.md 4.31) before the accounts they belong to.
+            await db.Set<FileImportColumns>().ExecuteDeleteAsync(ct);
             await db.Set<LoanRate>().ExecuteDeleteAsync(ct);
             // Loan simulator scenarios (docs/SPEC.md 4.27) before the loans they name.
             await db.Set<LoanScenario>().ExecuteDeleteAsync(ct);

@@ -1,7 +1,7 @@
 import { useState, type ReactNode, type RefObject } from 'react';
 import { Link } from 'react-router-dom';
 import type { Account } from '../../api/types';
-import { ACCOUNT_KIND_TEXT, COMING_LATER, L } from '../../labels';
+import { ACCOUNT_KIND_TEXT, L } from '../../labels';
 import { formatMoney } from '../../money';
 import { today } from '../../clock';
 import { AddIcon, FilterIcon, ImportIcon } from '../../ui/icons';
@@ -9,7 +9,10 @@ import { LoanDetails } from '../../loan/LoanDetails';
 import { loanSimulatorPath } from '../../budgets/paths';
 import { UndoButtons } from '../../ui/UndoButtons';
 import type { UndoControls } from '../../shell/useUndoControls';
+import { takesBankFeed } from '../../bankFeed/logic';
 import { FeedBanner } from './FeedBanner';
+import { FileImportDialog } from './FileImportDialog';
+import { FILE_IMPORT_TEXT } from './fileImport';
 import { FilterPanel } from './FilterPanel';
 import { lastReconciledText } from './lastReconciled';
 import { isFiltered, viewLabel, type RegisterView } from './useRegisterView';
@@ -31,6 +34,9 @@ export function AccountHeader({ account, view, onView, query, onQuery, searchRef
 }) {
   const { clearedBalanceCents: cleared, toApproveCents: toApprove, notClearedCents: notCleared, balanceCents: balance } = account;
   const [loanOpen, setLoanOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  // SPEC 4.31: a file goes into an open account of a kind that takes a bank feed.
+  const takesFile = takesBankFeed(account.group) && !account.isClosed;
   const reconcile = <button type="button" className="btn blue" ref={reconcileRef} onClick={onReconcile}>{L.reconcile}</button>;
   return (
     <>
@@ -66,11 +72,13 @@ export function AccountHeader({ account, view, onView, query, onQuery, searchRef
             </button>
             {filterOpen && <FilterPanel view={view} onChange={onView} onClose={() => setFilterOpen(false)} columnsChanged={columnsChanged} onResetColumns={onResetColumns} />}
           </span>
-          <button type="button" className="btn ghost ic" disabled title={`Import a bank file. ${COMING_LATER}`}><ImportIcon />Import</button>
+          {takesFile && <button type="button" className="btn ghost ic" aria-haspopup="dialog" title={FILE_IMPORT_TEXT.buttonTitle}
+            onClick={(e) => { e.currentTarget.focus(); setImportOpen(true); }}><ImportIcon />{FILE_IMPORT_TEXT.button}</button>}
         </span>
       </div>
     </header>
     {loanOpen && <LoanDetails account={account} onClose={() => setLoanOpen(false)} />}
+    {importOpen && takesFile && <FileImportDialog key={account.id} account={account} onClose={() => setImportOpen(false)} />}
     </>
   );
 }

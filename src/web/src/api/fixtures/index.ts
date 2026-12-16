@@ -14,6 +14,7 @@ import { fixtureBankFeedLinks, type FixtureBankFeedLinksSeed } from './bankFeedL
 import { fixtureLoanSimulator, type FixtureScenarioSeed } from './loanSimulator';
 import { fixtureReports } from './reports';
 import { fixtureValuations } from './valuations';
+import { fixtureFileImport, type FixtureFileImportSeed } from './fileImport';
 import { datesFrom, isOccurrence, needEndpoints, type FixtureBill } from './needs';
 import { bulkCategorySkip, orderRegister, takesBulkIncome } from '../../register/logic';
 import { plainRowTakesNoCategory } from '../../register/entry';
@@ -221,6 +222,8 @@ export interface FixtureOptions {
   bankFeed?: FixtureBankFeedSeed;
   /** Tests only: where the household's bank feed connections and links start (docs/SPEC.md 4.18). */
   bankFeedLinks?: FixtureBankFeedLinksSeed;
+  /** Tests only: where the household's bank file import starts (docs/SPEC.md 4.31). */
+  fileImport?: FixtureFileImportSeed;
 }
 
 export interface FixtureBankFeedSeed {
@@ -2279,6 +2282,25 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       ...(simSeed?.busyOnce ? { busyOnce: true } : {}),
       scenarios: simSeed?.scenarios ?? (budgetId === FIXTURE_BUDGET_ID ? undefined : []),
     });
+    // Bank file import (SPEC 4.31): a new row enters as a bank feed row does (AddFedAsync), without matching or payments here.
+    const files = fixtureFileImport({
+      account: (id) => accounts.find((a) => a.id === id),
+      newestPosted: (id) => feeds.newestPostedOf(id),
+      linked: (id) => feeds.isLinked(id),
+      stored: (accountId, importId) => { const id = imported.get(importId); return !!id && txns.some((t) => t.id === id && t.accountId === accountId); },
+      tombstoned: (accountId, importId) => tombstones.has(`${accountId}|${importId}`),
+      add: (accountId, importId, row, restoring) => {
+        const found = row.payeeText ? payeeFor(row.payeeText) : undefined;
+        const p = row.payeeText ? found ?? rememberPayee(row.payeeText) : null;
+        if (p && !found) p.provisional = true;
+        const pick = p && found ? payeeCategoryOf(p, accountId) : null;
+        const t: SeedTransaction = { ...blankTx(accountId, row.date, row.amountCents), payeeId: p?.id ?? null, payeeName: p?.name ?? null,
+          categoryId: pick?.categoryId ?? null, isIncome: pick?.isIncome ?? false, memo: row.memo, needsApproval: true };
+        txns.push(t);
+        imported.set(importId, t.id);
+        if (restoring) tombstones.delete(`${accountId}|${importId}`);
+      },
+    }, budgetId === FIXTURE_BUDGET_ID ? options.fileImport : undefined);
     // The reports (SPEC 4.28): the server's recorded answers; the accounts in the side panel's order judge an accounts filter.
     const reports = fixtureReports(() => [...(['cash', 'credit', 'loan', 'tracking'] as const).flatMap((g) => accounts.filter((x) => !x.isClosed && x.group === g)),
       ...accounts.filter((x) => x.isClosed)].map((x) => x.id));
@@ -3703,6 +3725,10 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         if (!payeeRules.some((r) => r.id === id)) throw new ApiError(404, `There is no payee rule with id ${id}.`);
         payeeRules = payeeRules.filter((r) => r.id !== id);
       }),
+
+      // ---------- 4.31 ----------
+      previewFileImport: (accountId, body) => requireSignIn(() => files.preview(accountId, body)),
+      importFile: (accountId, body) => requireSignIn(() => files.importFile(accountId, body)),
 
       // ---------- 4.5 ----------
       ingest: (accountId, body) => requireSignIn(() => {

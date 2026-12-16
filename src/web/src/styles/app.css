@@ -337,3 +337,20 @@ tr.row:focus-visible { outline: 3px solid var(--mode); outline-offset: -3px; }
 .trk tr.editing input[aria-invalid="true"] { border-color: var(--over); }
 .trk .err { color: var(--over); margin: 6px 0 0; font-size: calc(13.5px * var(--type-scale)); }
 .trk .note { color: var(--muted); font-size: calc(13px * var(--type-scale)); margin: 8px 0 0; }
+/* Bank file import (SPEC 4.31), ported from the mock-up's own rules in mockups/register.html. */
+.imp .drop { border: 2px dashed var(--line); border-radius: 12px; padding: 22px; display: grid; gap: 8px; justify-items: center; text-align: center; }
+.imp .drop.over { border-color: var(--teal); background: var(--now-bg); }
+.imp .drop p { margin: 0; }
+.imp .cols { width: 100%; border-collapse: collapse; font-size: calc(13px * var(--type-scale)); table-layout: fixed; }
+.imp .cols th { padding: 0 6px 6px 0; text-align: left; font-weight: 400; }
+.imp .cols th select { width: 100%; }
+.imp .cols td { padding: 4px 6px 4px 0; border-top: 1px solid var(--line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.imp .opts { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; font-size: calc(13.5px * var(--type-scale)); }
+.imp .newrows { max-height: 260px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+.imp .newrows table { width: 100%; border-collapse: collapse; font-size: calc(13px * var(--type-scale)); table-layout: fixed; }
+.imp .newrows td { padding: 5px 8px; border-top: 1px solid var(--line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.imp .newrows tr:first-child td { border-top: 0; }
+.imp .newrows td:first-child { width: 8em; color: var(--muted); }
+.imp .newrows td:last-child { width: 7em; text-align: right; font-variant-numeric: tabular-nums; }
+.imp .isum b { font-variant-numeric: tabular-nums; }
+.imp .back { display: grid; gap: 8px; font-size: calc(13.5px * var(--type-scale)); }

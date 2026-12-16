@@ -46,22 +46,38 @@ export function problemMessage(status: number, problem: ProblemDetails | null): 
   return `The server answered ${status}.`;
 }
 
+/**
+ * The multipart body of a bank file import (docs/SPEC.md 4.31): the `file` part, `columns` as JSON when given, and for the
+ * import `planHash` and `restoreDeleted`. Built when the request is sent, never kept.
+ */
+export function fileImportForm(body: { file: Blob; columns?: unknown; planHash?: string; restoreDeleted?: boolean }): FormData {
+  const form = new FormData();
+  form.append('file', body.file);
+  if (body.columns !== undefined) form.append('columns', JSON.stringify(body.columns));
+  if (body.planHash !== undefined) form.append('planHash', body.planHash);
+  if (body.restoreDeleted !== undefined) form.append('restoreDeleted', body.restoreDeleted ? 'true' : 'false');
+  return form;
+}
+
 export function createHttpApi(options: HttpOptions = {}): Api {
   const doFetch = options.fetch ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init));
   const onUnauthorised = options.onUnauthorised ?? (() => window.location.assign(signInUrl(window.location)));
 
-  /** A body that is a Blob is sent as it is (an uploaded file); anything else as JSON. */
+  /**
+   * A body that is a Blob is sent as it is (an uploaded file); FormData as multipart, its boundary set by the browser;
+   * anything else as JSON.
+   */
   async function request<T>(method: Method, path: string, body?: unknown, redirectOn401 = true, budgetId?: string, signal?: AbortSignal): Promise<T> {
     const headers: Record<string, string> = { Accept: 'application/json' };
     // Cross-site request guard: every non-GET request carries this header (SPEC 4).
     if (method !== 'GET') headers['X-Requested-With'] = 'fetch';
-    const raw = body instanceof Blob;
-    if (body !== undefined) headers['Content-Type'] = raw ? 'application/octet-stream' : 'application/json';
+    const raw = body instanceof Blob || body instanceof FormData;
+    if (body !== undefined && !(body instanceof FormData)) headers['Content-Type'] = raw ? 'application/octet-stream' : 'application/json';
     const res = await doFetch('/api' + path, {
       method,
       headers,
       credentials: 'same-origin',
-      body: body === undefined ? undefined : raw ? body : JSON.stringify(body),
+      body: body === undefined ? undefined : raw ? (body as BodyInit) : JSON.stringify(body),
       ...(signal ? { signal } : {}),
     });
     if (res.status === 401 && redirectOn401) {
@@ -177,6 +193,9 @@ export function createHttpApi(options: HttpOptions = {}): Api {
       deletePayeeRule: (id) => del(`/payee-rules/${enc(id)}`),
 
       ingest: (accountId, body) => post(`/ingest/accounts/${enc(accountId)}/transactions`, body),
+
+      previewFileImport: (accountId, body) => post(`/accounts/${enc(accountId)}/file-import/preview`, fileImportForm(body)),
+      importFile: (accountId, body, signal) => r('POST', `/accounts/${enc(accountId)}/file-import`, fileImportForm(body), signal),
 
       getBudget: (month, scale, mode) => get(`/budget/${enc(month)}` + qs({ scale, mode })),
       setAllocation: (month, id, allocatedCents, scale, mode) =>

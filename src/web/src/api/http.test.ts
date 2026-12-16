@@ -42,6 +42,30 @@ describe('http api client', () => {
     expect(remove?.[1]?.body).toBeUndefined();
   });
 
+  it('sends a bank file import as multipart: the file, the columns as JSON only when given, the plan and the choice', async () => {
+    const f = fakeFetch(200, {});
+    const api = createHttpApi({ fetch: f }).forBudget('b1');
+    const file = new Blob(['07/12/2026,-4.00,TEA'], { type: 'text/csv' });
+    const columns = { hasHeadings: false, date: 0, amount: 1, out: null, in: null, description: 2, note: null, dateOrder: 'dayMonthYear' as const, reverseAmounts: false, width: 3 };
+    await api.previewFileImport('a 1', { file });
+    await api.importFile('a1', { file, columns, planHash: 'h', restoreDeleted: true });
+    const [preview, write] = f.mock.calls;
+    expect(preview?.[0]).toBe('/api/budgets/b1/accounts/a%201/file-import/preview');
+    expect(write?.[0]).toBe('/api/budgets/b1/accounts/a1/file-import');
+    for (const call of [preview, write]) {
+      expect(call?.[1]?.method).toBe('POST');
+      // The browser writes the multipart content type with its boundary.
+      expect(headersOf(call?.[1])['Content-Type']).toBeUndefined();
+      expect(headersOf(call?.[1])['X-Requested-With']).toBe('fetch');
+    }
+    const first = preview?.[1]?.body as FormData, second = write?.[1]?.body as FormData;
+    expect([...first.keys()]).toEqual(['file']);
+    expect([...second.keys()]).toEqual(['file', 'columns', 'planHash', 'restoreDeleted']);
+    expect(JSON.parse(String(second.get('columns')))).toEqual(columns);
+    expect(second.get('planHash')).toBe('h');
+    expect(second.get('restoreDeleted')).toBe('true');
+  });
+
   it('sends the payee management requests under the budget’s own prefix, with the category choice as a word', async () => {
     const f = fakeFetch(200, {});
     const api = createHttpApi({ fetch: f }).forBudget('b1');

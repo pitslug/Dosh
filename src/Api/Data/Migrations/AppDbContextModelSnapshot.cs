@@ -979,6 +979,60 @@ namespace Budgeting.Api.Data.Migrations
                     b.ToTable("Settings", (string)null);
                 });
 
+            modelBuilder.Entity("Budgeting.Api.FileImport.FileImportColumns", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("AccountId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int?>("AmountColumn")
+                        .HasColumnType("integer");
+
+                    b.Property<Guid>("BudgetId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("DateColumn")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("DateOrder")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<int>("DescriptionColumn")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("HasHeadings")
+                        .HasColumnType("boolean");
+
+                    b.Property<int?>("InColumn")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("NoteColumn")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("OutColumn")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("ReverseAmounts")
+                        .HasColumnType("boolean");
+
+                    b.Property<int>("Width")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AccountId")
+                        .IsUnique();
+
+                    b.HasIndex("BudgetId");
+
+                    b.ToTable("FileImportColumns", (string)null);
+                });
+
             modelBuilder.Entity("Budgeting.Api.LoanSimulator.LoanScenario", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1655,6 +1709,21 @@ namespace Budgeting.Api.Data.Migrations
                         .WithMany()
                         .HasForeignKey("CategoryId")
                         .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Budgeting.Api.FileImport.FileImportColumns", b =>
+                {
+                    b.HasOne("Budgeting.Api.Accounts.Account", null)
+                        .WithMany()
+                        .HasForeignKey("AccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Budgeting.Api.Budgets.Budget", null)
+                        .WithMany()
+                        .HasForeignKey("BudgetId")
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
 

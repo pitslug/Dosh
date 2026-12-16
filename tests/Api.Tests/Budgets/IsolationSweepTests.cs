@@ -63,6 +63,9 @@ public class IsolationSweepTests
         ["POST /accounts/{id:guid}/reopen"] = new(Shape.IdInPath, "/accounts/{id}/reopen", w => w.Cash),
         ["POST /accounts/{id:guid}/bank-link/sync"] = new(Shape.IdInPath, "/accounts/{id}/bank-link/sync", w => w.Cash),
         ["POST /accounts/{id:guid}/reconcile"] =new(Shape.IdInPath, "/accounts/{id}/reconcile", w => w.Cash, new { bankBalanceCents = 0 }),
+        // The account is found through the budget filter before the multipart body is read, so no body is needed.
+        ["POST /accounts/{id:guid}/file-import/preview"] = new(Shape.IdInPath, "/accounts/{id}/file-import/preview", w => w.Cash),
+        ["POST /accounts/{id:guid}/file-import"] = new(Shape.IdInPath, "/accounts/{id}/file-import", w => w.Cash),
         ["GET /accounts/{id:guid}/transactions"] = new(Shape.IdInPath, "/accounts/{id}/transactions", w => w.Cash),
         ["GET /accounts/{id:guid}/valuations"] = new(Shape.IdInPath, "/accounts/{id}/valuations", w => w.Tracking),
         ["POST /accounts/{id:guid}/valuations"] = new(Shape.IdInPath, "/accounts/{id}/valuations", w => w.Tracking, new { date = "2026-11-02", amountCents = 1 }),

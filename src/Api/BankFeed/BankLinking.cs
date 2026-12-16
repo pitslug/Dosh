@@ -44,7 +44,7 @@ public sealed record BankLinkMoved(BankFeedLinkView Link, int Added, string Star
 /// amount or a payee, and the log carries ids and counts only. No undo step is recorded.
 /// </summary>
 public sealed class BankLinking(AppDbContext db, BankFeedKeys keys, BankFeedPuller puller, OpenfeedClient client, BankFeedLocks locks,
-    IngestService ingest, TimeProvider time, ILoggerFactory loggers, BankFeedOptions options)
+    IngestService ingest, TimeProvider time, ILoggerFactory loggers, BankFeedOptions options, FileImport.FileImportGates fileGates)
 {
     public const string KindCode = "bank_feed_account_kind";
     public const string KindText = "Only cash accounts, cards and loans can take a bank feed.";
@@ -268,7 +268,7 @@ public sealed class BankLinking(AppDbContext db, BankFeedKeys keys, BankFeedPull
         var counts = prepared.Counts;
         AppEvents.BankFeedLinked(_logger, link.Id, link.ConnectionId, link.AccountId, prepared.WroteStartingBalance);
         AppEvents.BankFeedLinkPulled(_logger, link.Id, counts.Created, counts.Matched, counts.AlreadyIn, counts.PreviouslyDeleted, counts.Pending, counts.BeforeStart,
-            counts.NoDate, counts.BadAmount, counts.NotAud, counts.NoId);
+            counts.NoDate, counts.BadAmount, counts.NotAud, counts.NoId, counts.FromFile);
     }
 
     /// <summary>
@@ -276,9 +276,16 @@ public sealed class BankLinking(AppDbContext db, BankFeedKeys keys, BankFeedPull
     /// account's kind and state again (a kind change or close that landed while the bank was read refuses as the first check
     /// would have). A serialisation clash with a concurrent write (a kind-change PATCH is serialisable too) is 409
     /// <c>bank_feed_busy</c>, with nothing saved. Link and Move the start date earlier both commit through it.
+    /// <para>
+    /// It also holds the account's bank file import gate (<see cref="FileImport.FileImportGates"/>) while it stages and saves, so a
+    /// file import into the same account never interleaves with it (docs/SPEC.md 4.31). Lock order: the connection's lock (taken
+    /// earlier, in <see cref="OpenAsync"/>), then the gate. A file import takes the gate first and only ever tries the connection's
+    /// lock, never waiting for it, so the two cannot deadlock.
+    /// </para>
     /// </summary>
     private async Task InSerialisableAsync(Account account, bool accountIsNew, Func<Task> stage, CancellationToken ct)
     {
+        using var gate = await fileGates.EnterAsync(account.Id, ct);
         try
         {
             await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
@@ -451,7 +458,8 @@ public sealed class BankLinking(AppDbContext db, BankFeedKeys keys, BankFeedPull
         db.Add(link);
 
         // Read once for every row: the import ids already here, the payees the rows name and their last categories.
-        var known = await ingest.LoadFedLookupsAsync(account.Id, prepared.Rows, ct);
+        // A bank file's rows this link's rows are (docs/SPEC.md 4.31) are taken over, as a pull takes them over.
+        var known = await ingest.LoadFedLookupsAsync(account.Id, prepared.Rows, ct, takeOverFiles: true);
         var createdAt = Timestamps.ToMicroseconds(now);
         var order = 1;
         long created = 0;
@@ -468,6 +476,7 @@ public sealed class BankLinking(AppDbContext db, BankFeedKeys keys, BankFeedPull
                 case IngestStatus.Duplicate: prepared.Counts.AlreadyIn++; break;
                 case IngestStatus.PreviouslyDeleted: prepared.Counts.PreviouslyDeleted++; break;
                 case IngestStatus.Matched: prepared.Counts.Matched++; break;
+                case IngestStatus.FromFile: prepared.Counts.FromFile++; break;
             }
         }
         // The next pull starts from the newest posted date brought in, never later than today.

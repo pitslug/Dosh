@@ -34,6 +34,8 @@ internal static partial class ImportStateText
                 && e.ClrType != typeof(Budgeting.Api.Payees.PayeeRule)
                 // Nor a loan simulator scenario (docs/SPEC.md 4.27).
                 && e.ClrType != typeof(Budgeting.Api.LoanSimulator.LoanScenario)
+                // Nor a bank file import's saved columns (docs/SPEC.md 4.31).
+                && e.ClrType != typeof(Budgeting.Api.FileImport.FileImportColumns)
                 && e.ClrType.Namespace != typeof(Budgeting.Api.BankFeed.BankConnection).Namespace)
             .ToList();
         var rows = new Dictionary<Type, List<object>>();

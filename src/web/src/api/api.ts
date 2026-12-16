@@ -13,6 +13,7 @@ import type {
   CategoryNeed, NeedPreview, HideGroupResult, MergeRequest, MergeView,
   BankFeed, BankFeedKeysRequest, BankFeedOperator, BankFeedApp, BankAccountChoice, BankConnection, BankFeedLinkView, BankLinkMoved, LoanAtBank, LoanRate, LoanRateRequest, BankLinkRequest,
   LoanScenario, LoanScenarioListItem, SimulationInputs, SimulationResult, SimulationStart, ReportAnswers, ReportFilters, ReportTab,
+  FileImportPreview, FileImportPreviewRequest, FileImportRequest, FileImportResult,
   FreshSignIn, ImportApplyRequest, ImportPlanChoice, ImportPreviewRequest, ImportReport, ProblemDetails, AcceptInviteRequest, CreateInviteRequest, Invite, InviteLookup, InviteOidcStartRequest, InviteWithToken, UpdateMeRequest,
 } from './types';
 
@@ -208,6 +209,11 @@ export interface BudgetApi {
   updatePayeeRule(id: Id, body: UpdatePayeeRuleRequest): Promise<PayeeRuleAnswer>;
   /** Removes a rule; moves no row. */
   deletePayeeRule(id: Id): Promise<void>;
+
+  // 4.31 Bank file import: multipart, the file as the `file` part. A preview writes nothing.
+  previewFileImport(accountId: Id, body: FileImportPreviewRequest): Promise<FileImportPreview>;
+  /** A different plan is 409 `file_import_changed`; a pull on the account's bank feed is 409 `bank_feed_busy`. No undo step. */
+  importFile(accountId: Id, body: FileImportRequest, signal?: AbortSignal): Promise<FileImportResult>;
 
   // 4.5 Ingest
   ingest(accountId: Id, body: IngestRequest): Promise<IngestResult>;
