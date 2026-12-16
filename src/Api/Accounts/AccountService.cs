@@ -145,6 +145,24 @@ public sealed class AccountService(AppDbContext db, TimeProvider time, Budget.Bu
     }
 
     /// <summary>
+    /// Orders one group's open accounts (docs/SPEC.md 4.32): exactly those accounts, numbered in the order sent, in one
+    /// serialisable save. Every account of the list is held at its tokens (<see cref="Account.HoldKind"/>), even one whose
+    /// number stays, so a close or kind change landing after the read fails the save: 409 <c>order_changed</c>, nothing saved.
+    /// A closed account keeps its number.
+    /// </summary>
+    public Task OrderAsync(AccountOrderInput input)
+    {
+        var group = input.Group ?? throw ApiProblem.BadInput("group is required: cash, credit, loan or tracking.");
+        var ids = ListOrder.RequireIds(input.Ids);
+        return ListOrder.SaveAsync(db, async () =>
+        {
+            var accounts = await db.Set<Account>().Where(a => a.Group == group && !a.IsClosed).ToListAsync();
+            ListOrder.Apply(accounts, ids, a => a.Id, a => a.SortOrder, (a, order) => a.SortOrder = order);
+            foreach (var account in accounts) Account.HoldKind(db, account);
+        });
+    }
+
+    /// <summary>
     /// Closes the account (SPEC 4.8). The balance, the money ahead in its payment category (whether to hide it) and the save
     /// run in one serialisable transaction, so a write putting money into the payment category meanwhile makes one of the two
     /// fail. A close that loses to another close of the same account answers as the no-op it would have been.

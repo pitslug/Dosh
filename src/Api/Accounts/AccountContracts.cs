@@ -21,6 +21,9 @@ public sealed record CreateAccountInput(
 public sealed record UpdateAccountInput(string? Name, AccountGroup? Group, TrackingKind? TrackingKind, LoanInput? Loan, DateOnly? RateFrom);
 
 /// <summary>A rate and the date it starts (docs/SPEC.md 4.25).</summary>
+/// <summary>The body of <c>PUT /accounts/order</c> (docs/SPEC.md 4.32): one group's open accounts in their new order.</summary>
+public sealed record AccountOrderInput(AccountGroup? Group, List<Guid>? Ids);
+
 public sealed record LoanRateInput(DateOnly? FromDate, int? RateBasisPoints);
 
 /// <summary>One of a loan's rates, as the rate history lists them.</summary>
