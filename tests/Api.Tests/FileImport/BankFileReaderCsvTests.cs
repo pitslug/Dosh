@@ -422,4 +422,18 @@ public class BankFileReaderCsvTests
     {
         Assert.Equal("Line 1: \"-5.0010\" is not an amount.", Read("05/12/2026,-5.0010,A\n", ThreeColumns).ColumnsProblem);
     }
+
+    [Fact]
+    public void A_line_with_more_cells_than_the_width_when_the_description_is_not_last_does_not_read()
+    {
+        var read = Read("05/12/2026,Shop,-3.00\n06/12/2026,Smith, J,-4.00\n", Columns(0, 2, 1));
+
+        Assert.Equal("Line 2 has 4 columns, more than the 3 chosen.", read.ColumnsProblem);
+    }
+
+    [Fact]
+    public void A_quote_after_a_space_is_text_so_an_unquoted_last_description_takes_the_rest_of_the_line()
+    {
+        Assert.Equal("\"Smith, J\"", Assert.Single(Read("01/02/2026, -3.00, \"Smith, J\"\n", ThreeColumns).Rows).PayeeText);
+    }
 }

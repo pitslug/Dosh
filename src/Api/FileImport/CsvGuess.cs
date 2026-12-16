@@ -26,28 +26,52 @@ internal static class CsvGuess
 
         public bool Complete => Date is not null && AmountSure && Description is not null;
 
-        /// <summary>The columns, every part filled with a distinct column (never failing <see cref="CsvRows.Problem"/>), so
-        /// a best guess can be shown and chosen from.</summary>
-        public CsvColumns Columns(int fileWidth)
+        /// <summary>
+        /// The columns, every part in a distinct column, so a best guess can be shown and chosen from: never failing
+        /// <see cref="CsvRows.Problem"/>, or null when no such set exists. The width is the file's, widened to the parts a
+        /// set needs (a date, an amount or Out and In, a description) within 2 to <see cref="CsvRows.MaxWidth"/>; a part
+        /// with no free column left is dropped (In first, then Out), never assumed to fit.
+        /// </summary>
+        public CsvColumns? Columns(int fileWidth)
         {
-            var width = Complete ? fileWidth : Math.Clamp(fileWidth, 3, CsvRows.MaxWidth);
+            var parts = Out is not null && In is not null ? 4 : 3;
+            var width = Math.Clamp(Math.Max(fileWidth, parts), 2, CsvRows.MaxWidth);
             var used = new HashSet<int>();
-            int Take(int? found)
+            int? Take(int? found)
             {
-                var column = found is { } f && f >= 0 && f < width && !used.Contains(f) ? f : Enumerable.Range(0, width).First(i => !used.Contains(i));
-                used.Add(column);
+                int? column = found is { } f && f >= 0 && f < width && !used.Contains(f) ? f : null;
+                for (var i = 0; column is null && i < width; i++)
+                {
+                    if (!used.Contains(i)) column = i;
+                }
+                if (column is { } taken) used.Add(taken);
                 return column;
             }
-            var date = Take(Date);
+
+            if (Take(Date) is not { } date) return null;
             int? amount = null, @out = null, @in = null;
             if (Out is not null) @out = Take(Out);
             if (In is not null) @in = Take(In);
             // The description keeps its own column before a filled-in amount takes the next free one.
-            int? description = Description is { } d && d < width && !used.Contains(d) ? d : null;
+            int? description = Description is { } d && d >= 0 && d < width && !used.Contains(d) ? d : null;
             if (description is { } kept) used.Add(kept);
             if (@out is null && @in is null) amount = Take(Amount);
             description ??= Take(null);
-            return new CsvColumns(HasHeadings, date, amount, @out, @in, description.Value, null, Order, false, width);
+            if (description is null && @in is { } freedIn)
+            {
+                used.Remove(freedIn);
+                @in = null;
+                description = Take(null);
+            }
+            if (description is null && @out is { } freedOut && @in is not null)
+            {
+                used.Remove(freedOut);
+                @out = null;
+                description = Take(null);
+            }
+            if (description is null || (amount is null && @out is null && @in is null)) return null;
+            var columns = new CsvColumns(HasHeadings, date, amount, @out, @in, description.Value, null, Order, false, width);
+            return CsvRows.Problem(columns) is null ? columns : null;
         }
     }
 

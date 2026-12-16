@@ -71,7 +71,7 @@ public static class BankFileReader
         if (data.Count == 0) throw NoRows();
 
         var fitted = CsvLines.Fit(data, columns.Width, restIntoLast: columns.Description == columns.Width - 1);
-        var (rows, zero, words) = CsvRows.Read(fitted, columns);
+        var (rows, zero, words) = CsvRows.Read(fitted, columns, descriptionLast: columns.Description == columns.Width - 1);
         if (words is not null) return Problem(columns, guessed, words, firstLines);
         if (rows.Count == 0) throw NoRows();
         return new BankFileRead(BankFileFormat.Csv, rows, zero, columns, guessed, null, firstLines);
@@ -94,20 +94,23 @@ public static class BankFileReader
             var guess = CsvGuess.Guess(data, headings ? fitted[0] : null, width);
             if (guess.Complete)
             {
-                var read = Under(lines, guess.Columns(width), guessed: true, firstLines);
-                if (read.ColumnsProblem is null) return read;
+                if (guess.Columns(width) is { } guessed)
+                {
+                    var read = Under(lines, guessed, guessed: true, firstLines);
+                    if (read.ColumnsProblem is null) return read;
+                }
             }
             best ??= guess;
         }
         // A single line that reads under no guess is taken as headings with nothing under them.
         if (lines.Count == 1) throw NoRows();
-        var columns = (best ?? CsvGuess.Partial.Nothing).Columns(width);
-        if (best?.Date is null) return Problem(columns, true, GuessFailedWords, firstLines);
+        var columns = (best ?? CsvGuess.Partial.Nothing).Columns(width) ?? CsvGuess.Partial.Nothing.Columns(width);
+        if (columns is null || best?.Date is null) return Problem(columns, true, GuessFailedWords, firstLines);
         // A date was found: the best guess's own words name the first line that does not read.
         var under = Under(lines, columns, guessed: true, firstLines);
         return under.ColumnsProblem is null ? under : Problem(columns, true, under.ColumnsProblem, firstLines);
     }
 
-    private static BankFileRead Problem(CsvColumns columns, bool guessed, string words, IReadOnlyList<IReadOnlyList<string>> firstLines) =>
+    private static BankFileRead Problem(CsvColumns? columns, bool guessed, string words, IReadOnlyList<IReadOnlyList<string>> firstLines) =>
         new(BankFileFormat.Csv, Array.Empty<BankFileRow>(), 0, columns, guessed, words, firstLines);
 }

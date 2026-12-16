@@ -49,7 +49,8 @@ internal static class CsvRows
     /// <summary>The rows the lines give under the columns (zero amounts counted, not returned), or the words for the first
     /// line that does not read. The columns have passed <see cref="Problem"/>. A line with fewer than the columns' width does
     /// not read.</summary>
-    public static (List<BankFileRow> Rows, int ZeroSkipped, string? Problem) Read(IReadOnlyList<CsvLine> lines, CsvColumns c)
+    public static (List<BankFileRow> Rows, int ZeroSkipped, string? Problem) Read(IReadOnlyList<CsvLine> lines, CsvColumns c,
+        bool descriptionLast)
     {
         var rows = new List<BankFileRow>(lines.Count);
         var zero = 0;
@@ -59,6 +60,8 @@ internal static class CsvRows
             var n = line.Number;
             var cells = line.Cells;
             if (cells.Count < needed) return Fail(cells.Count == 1 ? $"Line {n} has only 1 column." : $"Line {n} has only {cells.Count} columns.");
+            // More cells than chosen are read only into an unquoted last description (a quoted one is its field).
+            if (cells.Count > needed && !descriptionLast) return Fail($"Line {n} has {cells.Count} columns, more than the {needed} chosen.");
 
             var dateText = cells[c.Date];
             if (string.IsNullOrWhiteSpace(dateText)) return Fail($"Line {n} has no date.");
