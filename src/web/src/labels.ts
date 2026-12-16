@@ -147,8 +147,6 @@ export const ACCOUNT_KIND_OPTIONS = [
 
 export const LOAN_FREQUENCY_LABEL = { weekly: 'Weekly', fortnightly: 'Fortnightly', monthly: 'Monthly' } as const;
 
-export const COMING_LATER = 'Coming in a later version';
-
 /**
  * Undo and redo (SPEC 4.14): the buttons, their titles, the toast, and the words for each step. A step's words are built
  * from what was on screen and the server's counts; the client works out no figure for them.

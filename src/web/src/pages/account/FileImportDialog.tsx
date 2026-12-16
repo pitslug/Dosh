@@ -51,11 +51,16 @@ export function FileImportDialog({ account, onClose }: { account: Account; onClo
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [lost, setLost] = useState(false);
+  // The newest preview request failed: what is on screen is an older answer than the selects, so nothing moves on from it.
+  const [failed, setFailed] = useState(false);
+  const previewAgain = useRef<HTMLButtonElement>(null);
   // Only the newest preview's answer lands; a press during an import does nothing, and nothing closes mid-import.
   const generation = useRef(0);
   const importing = useRef(false);
 
   useEffect(() => { chooseButton.current?.focus(); }, []);
+  // An import with no answer: the button pressed has gone, so the focus goes to the one way on.
+  useEffect(() => { if (lost) previewAgain.current?.focus(); }, [lost]);
   const seenStep = useRef(step);
   useEffect(() => {
     if (seenStep.current !== step) heading.current?.focus();
@@ -64,7 +69,10 @@ export function FileImportDialog({ account, onClose }: { account: Account; onClo
 
   const close = () => { if (!importing.current) onClose(); };
 
-  /** Previews the file held, with `columns` when the person changed them. `first`: the answer decides the step. */
+  /**
+   * Previews the file held, with `columns` when the person changed them. Every answer can move the step: a CSV whose columns
+   * do not read (no plan) opens the columns, whichever request it answers; `first` also opens them for a guess.
+   */
   async function preview(columns: BankFileColumns | undefined, first = false) {
     const body = file.current;
     if (!body) return;
@@ -75,6 +83,7 @@ export function FileImportDialog({ account, onClose }: { account: Account; onClo
       const p = await target.previewFileImport(account.id, { file: body, ...(columns ? { columns } : {}) });
       if (mine !== generation.current) return;
       setShown({ preview: p, columns });
+      setFailed(false);
       setLost(false);
       setBack(false);
       if (!columns) {
@@ -84,9 +93,11 @@ export function FileImportDialog({ account, onClose }: { account: Account; onClo
         setServerGuessed(p.columnsGuessed);
         setUnsendable('');
       }
-      if (first) setStep(p.format === 'csv' && (p.columnsGuessed || p.columnsProblem !== null) ? 'columns' : 'preview');
+      const unreadable = p.format === 'csv' && (p.columnsProblem !== null || p.planHash === null);
+      if (unreadable) setStep('columns');
+      else if (first) setStep(p.format === 'csv' && p.columnsGuessed ? 'columns' : 'preview');
     } catch (e) {
-      if (mine === generation.current) setError(errorText(e));
+      if (mine === generation.current) { setFailed(true); setError(errorText(e)); }
     } finally {
       if (mine === generation.current) setBusy(false);
     }
@@ -104,6 +115,7 @@ export function FileImportDialog({ account, onClose }: { account: Account; onClo
     if (input.current) input.current.value = '';
     setShown(null);
     setError('');
+    setFailed(false);
     setBusy(false);
     setStep('choose');
   }
@@ -119,7 +131,7 @@ export function FileImportDialog({ account, onClose }: { account: Account; onClo
   }
 
   async function runImport(e: MouseEvent<HTMLButtonElement>) {
-    if (e.detail > 1 || importing.current || busy || !shown?.preview.planHash) return;
+    if (e.detail > 1 || importing.current || busy || failed || !shown?.preview.planHash) return;
     const p = shown.preview;
     if (importCount(p, back) === 0 || !file.current) return;
     importing.current = true;
@@ -145,8 +157,9 @@ export function FileImportDialog({ account, onClose }: { account: Account; onClo
         setError(x.message);
         return;
       }
-      if (!(x instanceof ApiError)) {
-        // It may have been imported: read every figure again, as after one that was, and offer only a fresh preview.
+      if (!(x instanceof ApiError) || x.status >= 500) {
+        // No answer, or one from a proxy or a server that failed: it may have been imported. Read every figure again, as after
+        // one that was, and offer only a fresh preview.
         setLost(true);
         void invalidate(account.budgetId);
       } else {
@@ -172,7 +185,9 @@ export function FileImportDialog({ account, onClose }: { account: Account; onClo
         <div className={'drop' + (over ? ' over' : '')} onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={onDrop}>
           <p>{T.drop}</p><p className="note">{T.or}</p>
           <input ref={input} type="file" accept=".csv,.ofx,.qfx,text/csv" hidden onChange={(e) => take(e.target.files?.[0])} />
-          <button type="button" className="btn" ref={chooseButton} disabled={busy} onKeyDown={ignoreHeldEnter} onClick={() => input.current?.click()}>{T.choose}</button>
+          {/* aria-disabled, never disabled: the focus stays here while the file is read and after a refusal. */}
+          <button type="button" className="btn" ref={chooseButton} aria-disabled={busy || undefined} onKeyDown={ignoreHeldEnter}
+            onClick={() => { if (!busy) input.current?.click(); }}>{T.choose}</button>
         </div>
         <p className="note">{T.chooseNote(name)}</p>
         {busy && <p className="note" role="status">{T.checking}</p>}
@@ -184,7 +199,7 @@ export function FileImportDialog({ account, onClose }: { account: Account; onClo
     title = T.columnsTitle;
     const width = choices.length;
     const problem = unsendable || p.columnsProblem;
-    const cantPreview = !!problem || busy || !p.planHash;
+    const cantPreview = !!problem || busy || failed || !p.planHash;
     const cellsOf = (line: string[]) => Array.from({ length: width }, (_, i) => (i === width - 1 ? line.slice(i).join(', ') : line[i] ?? ''));
     body = (
       <>
@@ -224,7 +239,7 @@ export function FileImportDialog({ account, onClose }: { account: Account; onClo
   } else {
     const columnsNote = p.format === 'csv' && p.columns && (
       <p className="note">Columns: {columnsLine(p.columns)}{!p.columnsGuessed && !shown?.columns ? ', as last time' : ''}.{' '}
-        <button type="button" className="linkbtn" disabled={busy} onClick={() => setStep('columns')}>Change columns</button></p>
+        <button type="button" className="linkbtn" aria-disabled={busy || undefined} onClick={() => { if (!busy) setStep('columns'); }}>Change columns</button></p>
     );
     const total = importCount(p, back);
     if (lost) {
@@ -232,8 +247,10 @@ export function FileImportDialog({ account, onClose }: { account: Account; onClo
       body = (
         <>
           <p className="warnbox" role="alert">{T.lost}</p>
+          {alert}
           <div className="btnrow">
-            <button type="button" className="btn blue" disabled={busy} onKeyDown={ignoreHeldEnter} onClick={() => void preview(shown?.columns)}>Preview again</button>
+            <button type="button" className="btn blue" ref={previewAgain} aria-disabled={busy || undefined} onKeyDown={ignoreHeldEnter}
+              onClick={() => { if (!busy) void preview(shown?.columns); }}>Preview again</button>
             <button type="button" className="btn ghost" onClick={close}>Close</button>
           </div>
         </>
@@ -273,7 +290,7 @@ export function FileImportDialog({ account, onClose }: { account: Account; onClo
           {columnsNote}
           {alert}
           <div className="btnrow">
-            <button type="button" className="btn blue" aria-disabled={total === 0 || busy || undefined} onKeyDown={ignoreHeldEnter}
+            <button type="button" className="btn blue" aria-disabled={total === 0 || busy || failed || undefined} onKeyDown={ignoreHeldEnter}
               onClick={(e) => { if (total > 0) void runImport(e); }}>{importButton(total)}</button>
             <button type="button" className="btn ghost" onClick={close}>Cancel</button>
           </div>

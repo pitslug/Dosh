@@ -95,6 +95,11 @@ describe('fixture bank file import', () => {
     expect(p).toMatchObject({ format: 'ofx', columns: null, firstLines: [], counts: { rows: 2 } });
   });
 
+  it('refuses an OFX file whose every row is zero, as the server does', async () => {
+    const zero = OFX.replace('<TRNAMT>-42.10', '<TRNAMT>0.00').replace('<TRNAMT>-6.50', '<TRNAMT>-0.00');
+    expect(await refusal(budget().previewFileImport('card', { file: file(zero) }))).toEqual({ status: 400, code: 'file_no_rows', message: FILE_NO_ROWS_TEXT });
+  });
+
   it('answers columns that cannot read with words and no plan', async () => {
     const b = budget({ fileImport: { columns: { bills: { hasHeadings: false, date: 0, amount: 1, out: null, in: null, description: 2, note: null, dateOrder: 'yearMonthDay', reverseAmounts: false, width: 3 } } } });
     const p = await b.previewFileImport('bills', { file: file(CSV) });

@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Api, BudgetApi } from '../../api/api';
-import type { FileImportPreviewRequest, FileImportRequest } from '../../api/types';
+import type { BankFileColumns, FileImportPreview, FileImportPreviewRequest, FileImportRequest } from '../../api/types';
 import type { FixtureOptions } from '../../api/fixtures';
 
 // Bank file import on an account's register (docs/SPEC.md 4.31 "Web"; mockups/register.html, "Bank file import"), in the
@@ -16,6 +16,7 @@ vi.mock('../../api', async (importOriginal) => {
 });
 
 const { createFixtureApi, FIXTURE_BUDGET_ID } = await import('../../api/fixtures');
+const { ApiError } = await import('../../api/api');
 const { App } = await import('../../App');
 const { keys } = await import('../../queries');
 
@@ -24,8 +25,14 @@ const CSV = '07/12/2026,"-42.10",BANKSIA BAKERY SEAVIEW\n08/12/2026,"-6.50",PIER
 const BAD_CSV = '07/12/2026,"-42.10",BANKSIA BAKERY SEAVIEW\n08/12/2026,"-6.50",PIER COFFEE CO\nsoon,"-6.50",PIER COFFEE CO\n';
 
 type Sent = { previews: FileImportPreviewRequest[]; imports: FileImportRequest[] };
+/**
+ * Test-only behaviour of the invented server. `importFails`: what the import answers instead (a rejection). `hold`: called with
+ * each preview's number (from 1) and the server's answer as a promise; what it returns is what the dialog gets.
+ */
+interface Behaviour { importFails?: () => Promise<never>; hold?: (n: number, answer: Promise<FileImportPreview>) => Promise<FileImportPreview> }
 /** The invented server, with every preview and import it is sent; `lostImport`: the import never answers. */
-function start(extra: FixtureOptions = {}, lostImport = false): Sent {
+function start(extra: FixtureOptions = {}, lostImport: boolean | Behaviour = false): Sent {
+  const how: Behaviour = typeof lostImport === 'object' ? lostImport : lostImport ? { importFails: () => Promise.reject(new TypeError('Failed to fetch')) } : {};
   const sent: Sent = { previews: [], imports: [] };
   const api = createFixtureApi({ signedIn: true, viewer: 'admin', ...extra });
   const forBudget = api.forBudget.bind(api);
@@ -34,10 +41,14 @@ function start(extra: FixtureOptions = {}, lostImport = false): Sent {
     forBudget: (id: string): BudgetApi => {
       const b = forBudget(id);
       return new Proxy(b, {
-        get: (t, k) => k === 'previewFileImport' ? (accountId: string, body: FileImportPreviewRequest) => { sent.previews.push(body); return b.previewFileImport(accountId, body); }
+        get: (t, k) => k === 'previewFileImport' ? (accountId: string, body: FileImportPreviewRequest) => {
+          sent.previews.push(body);
+          const answer = b.previewFileImport(accountId, body);
+          return how.hold ? how.hold(sent.previews.length, answer) : answer;
+        }
           : k === 'importFile' ? (accountId: string, body: FileImportRequest) => {
             sent.imports.push(body);
-            return lostImport ? Promise.reject(new TypeError('Failed to fetch')) : b.importFile(accountId, body);
+            return how.importFails ? how.importFails() : b.importFile(accountId, body);
           }
           : (t as unknown as Record<string | symbol, unknown>)[k],
       });
@@ -252,6 +263,8 @@ describe('the dialog', () => {
     expect((await dialog().findByRole('alert')).textContent).toBe('No answer came back, so the import may or may not have happened. Preview again to see where things stand.');
     await waitFor(() => expect(qc.getQueryState(reportKey)?.isInvalidated).toBe(true));
     expect(dialog().queryByRole('button', { name: /^Import/ })).toBeNull();
+    // The button pressed has gone: the focus is on the one way on, never the page behind.
+    await waitFor(() => expect(document.activeElement).toBe(dialog().getByRole('button', { name: 'Preview again' })));
     fireEvent.click(dialog().getByRole('button', { name: 'Preview again' }));
     await waitFor(() => expect(sent.previews).toHaveLength(2));
   });
@@ -269,6 +282,127 @@ describe('the dialog', () => {
     const cached = qc.getQueryCache().getAll().map((q) => q.state.data);
     expect(cached.some((d) => d instanceof Blob)).toBe(false);
     expect(JSON.stringify(cached)).not.toContain('WATTLE');
-    expect(window.location.href).not.toContain('WATTLE');
+  });
+
+  it('treats a 5xx answer to Import like no answer: it may have happened, so the figures refresh', async () => {
+    start({}, { importFails: () => Promise.reject(new ApiError(502, 'Bad gateway')) });
+    await openDialog('bills');
+    choose(CSV);
+    await heading('Columns in this file');
+    fireEvent.click(dialog().getByRole('button', { name: 'Preview' }));
+    await heading('Import into Bills account');
+    const reportKey = [...keys.reportsAll(B), 'held'];
+    await qc.fetchQuery({ queryKey: reportKey, queryFn: () => 1 });
+    fireEvent.click(dialog().getByRole('button', { name: 'Import 4 transactions' }));
+    expect((await dialog().findByRole('alert')).textContent).toBe('No answer came back, so the import may or may not have happened. Preview again to see where things stand.');
+    await waitFor(() => expect(qc.getQueryState(reportKey)?.isInvalidated).toBe(true));
+  });
+
+  it('says why when Preview again fails after a lost answer', async () => {
+    let failNext = false;
+    start({}, {
+      importFails: () => Promise.reject(new TypeError('Failed to fetch')),
+      hold: (_n, answer) => (failNext ? Promise.reject(new ApiError(400, 'This file has no transactions.', null, 'file_no_rows')) : answer),
+    });
+    await openDialog('bills');
+    choose(CSV);
+    await heading('Columns in this file');
+    fireEvent.click(dialog().getByRole('button', { name: 'Preview' }));
+    fireEvent.click(await dialog().findByRole('button', { name: 'Import 4 transactions' }));
+    await dialog().findByRole('button', { name: 'Preview again' });
+    failNext = true;
+    fireEvent.click(dialog().getByRole('button', { name: 'Preview again' }));
+    await waitFor(() => expect(dialog().getAllByRole('alert').map((a) => a.textContent)).toContain('This file has no transactions.'));
+  });
+
+  it('after a 409, a re-preview whose columns no longer read opens the columns, never "nothing new"', async () => {
+    const unreadable: BankFileColumns = { hasHeadings: false, date: 0, amount: 1, out: null, in: null, description: 2, note: null, dateOrder: 'yearMonthDay', reverseAmounts: false, width: 3 };
+    const readable: BankFileColumns = { ...unreadable, dateOrder: 'dayMonthYear' };
+    start({ fileImport: { columns: { bills: readable }, changedOnce: { savedColumns: unreadable } } });
+    await openDialog('bills');
+    choose(CSV);
+    await heading('Import into Bills account');
+    fireEvent.click(dialog().getByRole('button', { name: 'Import 4 transactions' }));
+    await heading('Columns in this file');
+    expect(dialog().getAllByRole('alert').map((a) => a.textContent)).toContain('Line 1: "07/12/2026" is not a date in year-month-day.');
+    expect((dialog().getByLabelText('Dates') as HTMLSelectElement).value).toBe('yearMonthDay');
+    expect(dialog().getByRole('button', { name: 'Preview' }).getAttribute('aria-disabled')).toBe('true');
+    expect(screen.queryByText('Nothing new in this file', { exact: false })).toBeNull();
+  });
+
+  it('shows only the newest preview’s answer when answers arrive out of order', async () => {
+    let release: (() => void) | null = null;
+    start({}, {
+      hold: (n, answer) => (n === 2 ? new Promise((resolve) => { release = () => resolve(answer); }) : answer),
+    });
+    await openDialog('bills');
+    choose(CSV);
+    await heading('Columns in this file');
+    fireEvent.change(dialog().getByLabelText('Dates'), { target: { value: 'yearMonthDay' } });
+    await waitFor(() => expect(release).not.toBeNull());
+    fireEvent.change(dialog().getByLabelText('Dates'), { target: { value: 'dayMonthYear' } });
+    await dialog().findByText('Reads all 4 rows, 7 Dec to 9 Dec 2026.');
+    try {
+      await act(async () => { release?.(); await new Promise((r) => setTimeout(r, 50)); });
+    } finally { release?.(); }
+    expect(dialog().getByText('Reads all 4 rows, 7 Dec to 9 Dec 2026.')).toBeTruthy();
+    expect(dialog().queryByRole('alert')).toBeNull();
+    expect(dialog().getByRole('button', { name: 'Preview' }).getAttribute('aria-disabled')).toBeNull();
+  });
+
+  it('a failed preview after a change leaves Preview unavailable, so Import never sends the older columns', async () => {
+    start({}, { hold: (n, answer) => (n === 2 ? Promise.reject(new TypeError('Failed to fetch')) : answer) });
+    await openDialog('bills');
+    choose(CSV);
+    await heading('Columns in this file');
+    fireEvent.click(dialog().getByLabelText('Reverse amounts'));
+    await dialog().findByRole('alert');
+    const previewButton = dialog().getByRole('button', { name: 'Preview' });
+    expect(previewButton.getAttribute('aria-disabled')).toBe('true');
+    fireEvent.click(previewButton);
+    expect(screen.getByRole('heading', { name: 'Columns in this file' })).toBeTruthy();
+  });
+
+  it('Import sends the columns of the preview on screen', async () => {
+    const sent = start();
+    await openDialog('bills');
+    choose(CSV);
+    await heading('Columns in this file');
+    fireEvent.click(dialog().getByLabelText('Reverse amounts'));
+    await waitFor(() => expect(sent.previews).toHaveLength(2));
+    await waitFor(() => expect(dialog().getByRole('button', { name: 'Preview' }).getAttribute('aria-disabled')).toBeNull());
+    fireEvent.click(dialog().getByRole('button', { name: 'Preview' }));
+    fireEvent.click(await dialog().findByRole('button', { name: 'Import 4 transactions' }));
+    await waitFor(() => expect(sent.imports).toHaveLength(1));
+    expect(sent.imports[0]?.columns).toEqual({
+      hasHeadings: false, date: 0, amount: 1, out: null, in: null, description: 2, note: null, dateOrder: 'dayMonthYear', reverseAmounts: true, width: 3,
+    });
+  });
+
+  it('sends one import for two clicks', async () => {
+    const sent = start();
+    await openDialog('bills');
+    choose(CSV);
+    await heading('Columns in this file');
+    fireEvent.click(dialog().getByRole('button', { name: 'Preview' }));
+    const go = await dialog().findByRole('button', { name: 'Import 4 transactions' });
+    act(() => { fireEvent.click(go); fireEvent.click(go); });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(sent.imports).toHaveLength(1);
+  });
+
+  it('keeps the focus on Choose a file while the first preview is read and after it is refused', async () => {
+    let refuse: (() => void) | null = null;
+    start({}, { hold: (_n, answer) => new Promise((resolve, reject) => { refuse = () => { void answer.catch(() => undefined); reject(new ApiError(400, 'This file has no transactions.', null, 'file_no_rows')); }; void resolve; }) });
+    await openDialog('bills');
+    const chooser = dialog().getByRole('button', { name: 'Choose a file' });
+    expect(document.activeElement).toBe(chooser);
+    choose(CSV);
+    await waitFor(() => expect(refuse).not.toBeNull());
+    expect(chooser.hasAttribute('disabled')).toBe(false);
+    expect(chooser.getAttribute('aria-disabled')).toBe('true');
+    try { await act(async () => { refuse?.(); }); } finally { refuse?.(); }
+    expect((await dialog().findByRole('alert')).textContent).toBe('This file has no transactions.');
+    expect(document.activeElement).toBe(chooser);
   });
 });

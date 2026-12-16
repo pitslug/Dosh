@@ -44,8 +44,11 @@ export interface FixtureFileImportSeed {
   columns?: Record<string, BankFileColumns>;
   /** A linked account's newest posted date, by account id (default: the day before its last pull). */
   feedThrough?: Record<string, IsoDate | null>;
-  /** The next import answers 409 file_import_changed, as when the account changed since the preview. */
-  changedOnce?: boolean;
+  /**
+   * The next import answers 409 file_import_changed, as when the account changed since the preview; with `savedColumns`,
+   * another import saved those columns for the account meanwhile.
+   */
+  changedOnce?: boolean | { savedColumns: BankFileColumns };
   /** A pull holds the linked account's connection: an import answers 409 bank_feed_busy. */
   feedBusy?: boolean;
 }
@@ -241,7 +244,8 @@ function readOfx(text: string): Read {
     const name = element(block, 'NAME'), memo = element(block, 'MEMO');
     rows.push({ line: place, date, amountCents: cents, payeeText: (name || memo).slice(0, 100), memo: name ? memo.slice(0, 500) : '' });
   });
-  if (rows.length === 0 && zero === 0) throw bad(FILE_NO_ROWS_TEXT, FILE_CODES.noRows);
+  // As OfxReader: a file with no row that is not zero has no transactions.
+  if (rows.length === 0) throw bad(FILE_NO_ROWS_TEXT, FILE_CODES.noRows);
   return { format: 'ofx', rows, zero, columns: null, guessed: false, problem: null, firstLines: [] };
 }
 
@@ -264,7 +268,7 @@ async function textOf(file: Blob): Promise<string> {
 
 export function fixtureFileImport(d: Deps, seed: FixtureFileImportSeed = {}) {
   const saved = new Map<string, BankFileColumns>(Object.entries(seed.columns ?? {}));
-  let changedOnce = !!seed.changedOnce;
+  let changedOnce = seed.changedOnce ?? false;
 
   const requireAccount = (id: string) => {
     const a = d.account(id);
@@ -316,7 +320,11 @@ export function fixtureFileImport(d: Deps, seed: FixtureFileImportSeed = {}) {
       if (!req.planHash?.trim()) throw bad(FILE_HASH_TEXT);
       if (seed.feedBusy && d.linked(accountId)) throw new ApiError(409, FILE_FEED_BUSY_TEXT, null, FILE_CODES.busy);
       const { read, planned, preview } = await plan(accountId, req);
-      if (changedOnce) { changedOnce = false; throw new ApiError(409, FILE_CHANGED_TEXT, null, FILE_CODES.changed); }
+      if (changedOnce) {
+        if (typeof changedOnce === 'object') saved.set(accountId, changedOnce.savedColumns);
+        changedOnce = false;
+        throw new ApiError(409, FILE_CHANGED_TEXT, null, FILE_CODES.changed);
+      }
       if (preview.planHash === null || preview.planHash !== req.planHash.trim()) throw new ApiError(409, FILE_CHANGED_TEXT, null, FILE_CODES.changed);
       let imported = 0, restored = 0;
       for (const p of planned) {
