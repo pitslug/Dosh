@@ -268,7 +268,7 @@ public sealed class BankLinking(AppDbContext db, BankFeedKeys keys, BankFeedPull
         var counts = prepared.Counts;
         AppEvents.BankFeedLinked(_logger, link.Id, link.ConnectionId, link.AccountId, prepared.WroteStartingBalance);
         AppEvents.BankFeedLinkPulled(_logger, link.Id, counts.Created, counts.Matched, counts.AlreadyIn, counts.PreviouslyDeleted, counts.Pending, counts.BeforeStart,
-            counts.NoDate, counts.BadAmount, counts.NotAud, counts.NoId);
+            counts.NoDate, counts.BadAmount, counts.NotAud, counts.NoId, counts.FromFile);
     }
 
     /// <summary>

@@ -14,8 +14,11 @@ public sealed record IngestRow(string? ImportId, DateOnly? Date, long? AmountCen
 
 public sealed record IngestBatch(string? Source, List<IngestRow>? Transactions);
 
-/// <summary>What became of one arriving row. <see cref="Matched"/>: a bank feed row matched with a typed one (docs/SPEC.md 4.19); nothing was added.</summary>
-public enum IngestStatus { Created, Duplicate, PreviouslyDeleted, Matched }
+/// <summary>
+/// What became of one arriving row. <see cref="Matched"/>: a bank row matched with a typed one (docs/SPEC.md 4.19); nothing was added.
+/// <see cref="FromFile"/>: a bank feed row took over a bank file's row (4.31); nothing was added.
+/// </summary>
+public enum IngestStatus { Created, Duplicate, PreviouslyDeleted, Matched, FromFile }
 
 public sealed record IngestRowResult(string ImportId, IngestStatus Status, Guid? TransactionId);
 
@@ -56,6 +59,12 @@ public sealed class FedLookups(Guid accountId, HashSet<string> stored, HashSet<s
     /// nothing (Unmatch adding its bank row back).
     /// </summary>
     public FedCandidates? Typed { get; init; }
+
+    /// <summary>
+    /// The bank file's row each new bank feed row of a pull takes over (docs/SPEC.md 4.31, <see cref="BankMatching.PairFileRows"/>), by the
+    /// feed row's import id, tracked; null when the caller takes over nothing (anything but a pull).
+    /// </summary>
+    public Dictionary<string, Transaction>? FromFile { get; init; }
 
     /// <summary>What turns a row into a payment to a card or loan (docs/SPEC.md 4.24); null when no row may be one: not a pull, or no payee of its rows is set to be one.</summary>
     public FedPayments? Payments { get; init; }
@@ -224,7 +233,7 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
 
     /// <summary>
     /// What a pull's rows on <paramref name="accountId"/> need to know, read once (SPEC 4.18 "Pulling"): the bank feed import
-    /// ids stored and deleted (narrowed to the account and the <c>bank-feed:</c> prefix), the payees named by
+    /// ids stored and deleted (narrowed to the account and bank rows' import ids, <see cref="BankRows.IsBankImportId"/>: a pull or a bank file import alike), the payees named by
     /// <paramref name="payeeNames"/> that exist (<see cref="PayeeDirectory.PreloadAsync"/>), the budget's payee rules with their
     /// payees, judged once per name (<see cref="PayeeRules.Match"/>; docs/SPEC.md 4.12, "Payee rules"), the categories used with
     /// all those payees (<see cref="PayeeDirectory.UsedCategoriesAsync"/>), the categories their Suggested answers name
@@ -232,17 +241,30 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
     /// With <paramref name="matchTyped"/>, also the typed rows the rows could be matched with (docs/SPEC.md 4.19,
     /// <see cref="FedCandidates"/>): those on the account in the window of any row's date with any row's amount, their split
     /// lines and other legs, and the accounts they name. With <paramref name="payments"/> (a pull), also what makes a row a payment
-    /// (docs/SPEC.md 4.24, <see cref="FedPayments"/>). Twelve queries at most, however many rows, rules, candidates or payments.
+    /// (docs/SPEC.md 4.24, <see cref="FedPayments"/>). With <paramref name="takeOverFiles"/> (a pull), also the bank file's rows its
+    /// new rows take over (docs/SPEC.md 4.31, <see cref="FedLookups.FromFile"/>), read in one query. With <paramref name="bringBack"/> (a bank file import bringing back rows deleted
+    /// earlier, docs/SPEC.md 4.31), the tombstones of those import ids on the account are removed from the unit of work and the ids
+    /// are not read as deleted, so each row enters exactly as a new row does, in the caller's one save. Fourteen queries at most,
+    /// however many rows, rules, candidates, payments or rows brought back.
     /// </summary>
-    internal async Task<FedLookups> LoadFedLookupsAsync(Guid accountId, IReadOnlyCollection<FeedRow> rows, CancellationToken ct, bool matchTyped = true, bool payments = false)
+    internal async Task<FedLookups> LoadFedLookupsAsync(Guid accountId, IReadOnlyCollection<FeedRow> rows, CancellationToken ct, bool matchTyped = true, bool payments = false,
+        IReadOnlyCollection<string>? bringBack = null, bool takeOverFiles = false)
     {
         var names = rows.Select(r => r.PayeeName).ToList();
-        var stored = await db.Set<Transaction>()
-            .Where(t => t.AccountId == accountId && t.ImportId != null && t.ImportId.StartsWith(FeedRows.ImportIdPrefix))
+        var stored = await db.Set<Transaction>().Where(t => t.AccountId == accountId).WithBankImportId()
             .Select(t => t.ImportId!).ToListAsync(ct);
-        var deleted = await db.Set<ImportTombstone>()
-            .Where(t => t.AccountId == accountId && t.ImportId.StartsWith(FeedRows.ImportIdPrefix))
+        var deleted = await db.Set<ImportTombstone>().Where(t => t.AccountId == accountId).WithBankImportId()
             .Select(t => t.ImportId).ToListAsync(ct);
+        if (bringBack is { Count: > 0 })
+        {
+            // Rows deleted earlier that the import brings back (docs/SPEC.md 4.31): their tombstones go in the caller's save, and
+            // the rows enter as new ones do, matching included.
+            var ids = bringBack.ToList();
+            var tombstones = await db.Set<ImportTombstone>().Where(t => t.AccountId == accountId && ids.Contains(t.ImportId)).ToListAsync(ct);
+            db.RemoveRange(tombstones);
+            var back = tombstones.Select(t => t.ImportId).ToHashSet(StringComparer.Ordinal);
+            deleted = deleted.Where(id => !back.Contains(id)).ToList();
+        }
         var found = await payees.PreloadAsync(names, ct);
         var ruled = await RuledPayeesAsync(names, ct);
         var (candidates, related) = matchTyped ? await CandidatesAsync(accountId, rows, ct) : ([], []);
@@ -259,6 +281,11 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
             withItems = (await db.Set<Category>().Where(c => c.ParentId != null && lastIds.Contains(c.ParentId.Value))
                 .Select(c => c.ParentId!.Value).Distinct().ToListAsync(ct)).ToHashSet();
         }
+        // The new bank rows, judged once: a file row taken over (4.31) comes first, and a bank row that takes one matches no typed row.
+        var arriving = rows.Where(r => !stored.Contains(r.ImportId) && !deleted.Contains(r.ImportId))
+            .Select(r => new BankMatching.BankSide(r.ImportId, r.Date, r.AmountCents)).ToList();
+        var fromFile = takeOverFiles ? BankMatching.PairFileRows(await FileRowsNearAsync(accountId, rows, ct), arriving, accountId) : null;
+        if (fromFile is { Count: > 0 }) arriving = arriving.Where(b => !fromFile.ContainsKey(b.ImportId)).ToList();
         FedCandidates? typed = null;
         if (matchTyped)
         {
@@ -270,8 +297,6 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
             var sharing = candidates.Concat(related).Where(t => t.SplitParentId is null && t.TransferPairId is not null).DistinctBy(t => t.Id).ToLookup(t => t.TransferPairId!.Value);
             // Only a candidate whose shape the match allows, and only bank rows that will be new, take part in the pairing.
             var fitting = candidates.Where(t => Fits(t, lines, sharing, accounts, categories)).ToList();
-            var arriving = rows.Where(r => !stored.Contains(r.ImportId) && !deleted.Contains(r.ImportId))
-                .Select(r => new BankMatching.BankSide(r.ImportId, r.Date, r.AmountCents)).ToList();
             // A leg whose reconciled other leg would move takes only a bank row on its own date.
             var locked = fitting.Where(t => BankMatching.DateLocked(LegOf(t, sharing).Leg)).ToHashSet();
             // A leg whose other leg is a bank feed row may wait a week for its own (docs/SPEC.md 4.24).
@@ -281,8 +306,24 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
         var payeeCategory = new PayeeCategory(used, id => db.Set<Category>().Local.FindEntry(id)?.Entity, withItems);
         return new FedLookups(accountId, stored.ToHashSet(StringComparer.Ordinal), deleted.ToHashSet(StringComparer.Ordinal), found, withItems, ruled)
         {
-            Typed = typed, PayeeCategory = payeeCategory, Payments = pays,
+            Typed = typed, PayeeCategory = payeeCategory, Payments = pays, FromFile = fromFile,
         };
+    }
+
+    /// <summary>
+    /// The bank file's rows on the account (top level, <c>file:</c>) that any of <paramref name="rows"/> could take over: within
+    /// <see cref="BankMatching.FileDays"/> of some row's date and with some row's amount, tracked, reconciled ones included. One query.
+    /// </summary>
+    private async Task<List<Transaction>> FileRowsNearAsync(Guid accountId, IReadOnlyCollection<FeedRow> rows, CancellationToken ct)
+    {
+        if (rows.Count == 0) return [];
+        var from = rows.Min(r => r.Date).AddDays(-BankMatching.FileDays);
+        var to = rows.Max(r => r.Date).AddDays(BankMatching.FileDays);
+        var amounts = rows.Select(r => r.AmountCents).Distinct().ToList();
+        return await db.Set<Transaction>()
+            .Where(t => t.AccountId == accountId && t.SplitParentId == null && t.ImportId != null && t.ImportId.StartsWith(FileImport.FileRows.ImportIdPrefix)
+                && t.Date >= from && t.Date <= to && amounts.Contains(t.AmountCents))
+            .ToListAsync(ct);
     }
 
     /// <summary>The payments <paramref name="named"/> are set to make (docs/SPEC.md 4.24), or null for none: two queries at most, none when no payee is set.</summary>
@@ -296,8 +337,8 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
         var from = rows.Min(r => r.Date).AddDays(-BankMatching.PaymentDays);
         var to = rows.Max(r => r.Date).AddDays(BankMatching.PaymentDays);
         var otherSide = await db.Set<Transaction>()
-            .Where(t => ids.Contains(t.AccountId) && t.SplitParentId == null && t.TransferAccountId == null && t.Date >= from && t.Date <= to
-                && t.ImportId != null && t.ImportId.StartsWith(FeedRows.ImportIdPrefix))
+            .Where(t => ids.Contains(t.AccountId) && t.SplitParentId == null && t.TransferAccountId == null && t.Date >= from && t.Date <= to)
+            .WithBankImportId()
             .Select(t => new OtherSideBankRow(t.AccountId, t.Date, t.AmountCents)).ToListAsync(ct);
         return new FedPayments(targets, otherSide);
     }
@@ -373,6 +414,12 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
 
         if (known.Deleted.Contains(row.ImportId)) return IngestStatus.PreviouslyDeleted;
         if (known.Stored.Contains(row.ImportId)) return IngestStatus.Duplicate;
+        if (known.FromFile is { } files && files.Remove(row.ImportId, out var fileRow))
+        {
+            BankMatching.TakeOver(fileRow, row.ImportId);
+            known.Stored.Add(row.ImportId);
+            return IngestStatus.FromFile;
+        }
         if (known.Typed is { } typed && Match(row, typed))
         {
             known.Stored.Add(row.ImportId);
@@ -474,6 +521,9 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
     /// <summary>Why the ingest endpoint refuses a <c>bank-feed:</c> import id (docs/SPEC.md 4.5).</summary>
     public const string BankFeedPrefixRefusal = "import IDs starting bank-feed: are kept for the bank feed.";
 
+    /// <summary>Why the ingest endpoint refuses a <c>file:</c> import id (docs/SPEC.md 4.5, 4.31).</summary>
+    public const string FilePrefixRefusal = "import IDs starting file: are kept for bank file imports.";
+
     /// <summary>Checks every row before anything is added, so a bad row refuses the whole batch.</summary>
     private static void RequireComplete(List<IngestRow> rows)
     {
@@ -484,6 +534,8 @@ public sealed class IngestService(AppDbContext db, PayeeDirectory payees, Transa
             // The prefix is what makes a row a bank row (docs/SPEC.md 4.5, 4.19): only the bank feed writes one.
             if (row.ImportId.StartsWith(FeedRows.ImportIdPrefix, StringComparison.Ordinal))
                 throw ApiProblem.BadInput($"Transaction {i + 1}: {BankFeedPrefixRefusal} Nothing was imported.");
+            if (row.ImportId.StartsWith(FileImport.FileRows.ImportIdPrefix, StringComparison.Ordinal))
+                throw ApiProblem.BadInput($"Transaction {i + 1}: {FilePrefixRefusal} Nothing was imported.");
             if (row.Date is null) throw ApiProblem.BadInput($"Transaction {i + 1} ({row.ImportId}) has no date. Nothing was imported.");
             if (row.AmountCents is null) throw ApiProblem.BadInput($"Transaction {i + 1} ({row.ImportId}) has no amountCents. Nothing was imported.");
             // Bounded before anything is added (AmountBounds); TransactionShape.Check asks the same of every row it judges.

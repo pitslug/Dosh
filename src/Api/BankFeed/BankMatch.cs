@@ -82,9 +82,8 @@ public static class BankMatching
     public static bool IsTyped(Transaction t) =>
         t.SplitParentId is null && t.ImportId is null && !t.IsStartingBalance && !t.IsBalancing && t.State != TransactionState.Reconciled;
 
-    /// <summary>A bank feed row (a <c>bank-feed:</c> import id), top level.</summary>
-    public static bool IsBankRow(Transaction t) =>
-        t.SplitParentId is null && t.ImportId?.StartsWith(FeedRows.ImportIdPrefix, StringComparison.Ordinal) == true;
+    /// <summary>A bank row (a <c>bank-feed:</c> or <c>file:</c> import id, <see cref="BankRows.IsBankImportId"/>), top level.</summary>
+    public static bool IsBankRow(Transaction t) => t.SplitParentId is null && BankRows.IsBankImportId(t.ImportId);
 
     /// <summary>Whether a typed date falls in the window around the bank's date; <paramref name="payment"/>: that of a leg whose other leg is a bank feed row.</summary>
     public static bool InWindow(DateOnly typedDate, DateOnly bankDate, bool payment = false) =>
@@ -108,6 +107,40 @@ public static class BankMatching
         var open = typed.Where(t => t.AccountId == accountId && IsTyped(t)).ToList();
         bool Fits(Transaction t, BankSide b) =>
             t.AmountCents == b.AmountCents && InWindow(t.Date, b.Date, payment?.Invoke(t) == true) && (dateLocked?.Invoke(t) != true || t.Date == b.Date);
+        return Nearest(open, bank, Fits);
+    }
+
+    /// <summary>How far apart, either way, a bank feed row and the bank file's row it takes over may be (docs/SPEC.md 4.31).</summary>
+    public const int FileDays = 3;
+
+    /// <summary>A bank file's row (a <c>file:</c> import id), top level.</summary>
+    public static bool IsFileRow(Transaction t) =>
+        t.SplitParentId is null && t.ImportId?.StartsWith(FileImport.FileRows.ImportIdPrefix, StringComparison.Ordinal) == true;
+
+    /// <summary>
+    /// Pairs the bank file's rows on <paramref name="accountId"/> with one link's new bank feed rows of a pull (docs/SPEC.md 4.31, "An
+    /// account with a bank feed"): exactly the same amount, dated within <see cref="FileDays"/> either way, each the other's one
+    /// nearest, by <see cref="Pair"/>'s rule (a tie matches nothing). A reconciled file row takes part: taking over changes only its
+    /// import id, which <see cref="Transactions.ReconciledFields"/> does not lock. Answers the file row each paired bank row's import id takes.
+    /// </summary>
+    public static Dictionary<string, Transaction> PairFileRows(IReadOnlyCollection<Transaction> fileRows, IReadOnlyCollection<BankSide> bank, Guid accountId) =>
+        Nearest(fileRows.Where(t => t.AccountId == accountId && IsFileRow(t)).ToList(), bank,
+            (t, b) => t.AmountCents == b.AmountCents && Math.Abs(t.Date.DayNumber - b.Date.DayNumber) <= FileDays);
+
+    /// <summary>
+    /// Makes <paramref name="fileRow"/> the bank feed's row (docs/SPEC.md 4.31): it takes the feed row's import id and keeps everything
+    /// else (date, payee, category, state, approval). No record is kept. Changes the unit of work only.
+    /// </summary>
+    public static void TakeOver(Transaction fileRow, string importId)
+    {
+        if (!IsFileRow(fileRow)) throw new ArgumentException("Only a bank file's row is taken over.", nameof(fileRow));
+        fileRow.ImportId = importId;
+    }
+
+    /// <summary>The pairs of <paramref name="open"/> and <paramref name="bank"/> that <paramref name="fits"/>, each the other's one nearest by date.</summary>
+    private static Dictionary<string, Transaction> Nearest(List<Transaction> open, IReadOnlyCollection<BankSide> bank, Func<Transaction, BankSide, bool> fits)
+    {
+        bool Fits(Transaction t, BankSide b) => fits(t, b);
         var bankRows = bank.DistinctBy(b => b.ImportId).Select(b => new BankBox(b)).ToList();
         var pairs = new Dictionary<string, Transaction>(StringComparer.Ordinal);
         foreach (var b in bankRows)

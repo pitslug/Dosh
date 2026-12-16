@@ -16,6 +16,9 @@ public sealed class PullCounts
 
     /// <summary>Bank rows matched with a typed row (docs/SPEC.md 4.19): nothing was added for them.</summary>
     public int Matched { get; set; }
+
+    /// <summary>Bank rows that took over a bank file's row (docs/SPEC.md 4.31, "An account with a bank feed"): nothing was added for them.</summary>
+    public int FromFile { get; set; }
     public int AlreadyIn { get; set; }
     public int PreviouslyDeleted { get; set; }
     public int Pending { get; set; }
@@ -277,7 +280,7 @@ public sealed class BankFeedPuller(AppDbContext db, CurrentBudget current, IServ
             else rows.Add(row);
         }
         // Read once for every row: the import ids already here, the payees the rows name and their last categories.
-        var known = await ingest.LoadFedLookupsAsync(account.Id, rows, ct, payments: true);
+        var known = await ingest.LoadFedLookupsAsync(account.Id, rows, ct, payments: true, takeOverFiles: true);
         var createdAt = Timestamps.ToMicroseconds(now);
         var order = 0;
         var newest = link.NewestPostedDate;
@@ -292,6 +295,7 @@ public sealed class BankFeedPuller(AppDbContext db, CurrentBudget current, IServ
                     case IngestStatus.Duplicate: counts.AlreadyIn++; break;
                     case IngestStatus.PreviouslyDeleted: counts.PreviouslyDeleted++; break;
                     case IngestStatus.Matched: counts.Matched++; break;
+                    case IngestStatus.FromFile: counts.FromFile++; break;
                 }
             }
         }
@@ -310,7 +314,7 @@ public sealed class BankFeedPuller(AppDbContext db, CurrentBudget current, IServ
         if (!await SaveLinkAsync(linkDb, link, ct)) return await FailedAsync(linkId, now, ct);
         pulled[link.Id] = counts;
         AppEvents.BankFeedLinkPulled(_logger, link.Id, counts.Created, counts.Matched, counts.AlreadyIn, counts.PreviouslyDeleted, counts.Pending, counts.BeforeStart,
-            counts.NoDate, counts.BadAmount, counts.NotAud, counts.NoId);
+            counts.NoDate, counts.BadAmount, counts.NotAud, counts.NoId, counts.FromFile);
         return OpenfeedOutcome.Ok;
     }
 
