@@ -12,6 +12,7 @@ public static partial class AppEvents
     public const string ImportCategory = "Budgeting.Api.Import";
     public const string BudgetCategory = "Budgeting.Api.Budget";
     public const string BankFeedCategory = "Budgeting.Api.BankFeed";
+    public const string FileImportCategory = "Budgeting.Api.FileImport";
 
     public static ILogger Logger(HttpContext http, string category) =>
         http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(category);
@@ -297,4 +298,16 @@ public static partial class AppEvents
     public static partial void BankFeedStartMoved(ILogger logger, Guid linkId, int created, int alreadyIn, int previouslyDeleted, string startingBalance);
     [LoggerMessage(Level = LogLevel.Information, Message = "Bank feed scheduled run finished {Budgets} {Connections}")]
     public static partial void BankFeedRunFinished(ILogger logger, int budgets, int connections);
+
+    // Bank file import (docs/SPEC.md 4.31): ids and counts only. Never the file's text, an amount, a payee, a date or a name.
+
+    /// <summary>A bank file was imported into an account: its counts.</summary>
+    [LoggerMessage(Level = LogLevel.Information,
+        Message = "Bank file imported {AccountId} {Format} {Imported} {Restored} {Matched} {AlreadyHere} {SkippedFeed} {SkippedZero} {By}")]
+    public static partial void FileImported(ILogger logger, Guid accountId, string format, int imported, int restored, int matched, int alreadyHere,
+        int skippedFeed, int skippedZero, Guid? by);
+
+    /// <summary>A bank file import's save failed on a clash (a row it held changed): answered 409, nothing saved. The exception's type name only.</summary>
+    [LoggerMessage(Level = LogLevel.Information, Message = "Bank file import clashed {AccountId} {FailureType}")]
+    public static partial void FileImportClashed(ILogger logger, Guid accountId, string failureType);
 }

@@ -53,4 +53,31 @@ internal static class FileKit
 
     public static async Task<Transaction?> StoredAsync(BankFeedApp app, Guid account, string importId) =>
         (await MatchKit.AllOnAsync(app, account)).SingleOrDefault(t => t.ImportId == importId);
+
+    /// <summary>
+    /// Sends a bank file to <c>/accounts/{id}/file-import</c> (or its preview) as the web client does: multipart, the file and, when
+    /// given, the columns (JSON, choices as words), the plan hash and the restore choice.
+    /// </summary>
+    public static Task<HttpResponseMessage> SendAsync(TestApi api, Guid account, string file, bool preview, object? columns = null, string? planHash = null,
+        bool? restoreDeleted = null) => SendBytesAsync(api, account, System.Text.Encoding.UTF8.GetBytes(file), preview, columns, planHash, restoreDeleted);
+
+    public static Task<HttpResponseMessage> SendBytesAsync(TestApi api, Guid account, byte[] file, bool preview, object? columns = null, string? planHash = null,
+        bool? restoreDeleted = null)
+    {
+        var body = new MultipartFormDataContent { { new ByteArrayContent(file), "file", "export.csv" } };
+        if (columns is not null) body.Add(new StringContent(System.Text.Json.JsonSerializer.Serialize(columns)), "columns");
+        if (planHash is not null) body.Add(new StringContent(planHash), "planHash");
+        if (restoreDeleted is not null) body.Add(new StringContent(restoreDeleted.Value ? "true" : "false"), "restoreDeleted");
+        return api.Client.PostAsync(api.Url($"/api/accounts/{account}/file-import" + (preview ? "/preview" : "")), body);
+    }
+
+    public static async Task<System.Text.Json.JsonElement> PreviewAsync(TestApi api, Guid account, string file, object? columns = null) =>
+        await api.Ok(SendAsync(api, account, file, preview: true, columns));
+
+    /// <summary>Previews, then imports with the preview's hash.</summary>
+    public static async Task<System.Text.Json.JsonElement> ImportAsync(TestApi api, Guid account, string file, object? columns = null, bool? restoreDeleted = null)
+    {
+        var preview = await PreviewAsync(api, account, file, columns);
+        return await api.Ok(SendAsync(api, account, file, preview: false, columns, preview.Str("planHash"), restoreDeleted));
+    }
 }

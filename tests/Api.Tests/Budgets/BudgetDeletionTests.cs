@@ -78,6 +78,12 @@ public class BudgetDeletionTests
             budgetId: api.BudgetId)).TransactionId!.Value;
         await api.Ok(api.Post("/api/transactions/merge", new { bankId = fed, typedId = typed }));
 
+        // A bank file import (4.31): its saved columns are budget data, removed before the account they belong to.
+        await FileImport.FileKit.ImportAsync(api, everyday, "08/11/2026,\"-3.00\",NEWSAGENT EXAMPLE\n", new
+        {
+            hasHeadings = false, date = 0, amount = 1, description = 2, dateOrder = "dayMonthYear", reverseAmounts = false,
+        });
+
         var cleared = (await api.Account(everyday)).Cents("clearedBalanceCents");
         var reconciled = await api.Ok(api.Post($"/api/accounts/{everyday}/reconcile", new { bankBalanceCents = cleared, addBalancingTransaction = false }));
         Assert.True(reconciled.GetProperty("reconciled").GetBoolean());
@@ -122,6 +128,7 @@ public class BudgetDeletionTests
             await Check<Budgeting.Api.BankFeed.BankFeedStart>();
             await Check<Budgeting.Api.BankFeed.BankMatch>();
             await Check<Budgeting.Api.LoanSimulator.LoanScenario>();
+            await Check<Budgeting.Api.FileImport.FileImportColumns>();
         });
         return any;
     }
