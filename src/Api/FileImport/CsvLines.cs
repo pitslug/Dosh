@@ -59,18 +59,20 @@ internal static class CsvLines
     }
 
     /// <summary>
-    /// The lines split into cells. With <paramref name="lastColumns"/>, a line with more cells than that keeps the rest of
-    /// the line, as written, in its last column, so an unquoted last column (the description, docs/SPEC.md 4.31) may hold
-    /// commas. A line with fewer keeps the cells it has.
+    /// The lines split into cells. With <paramref name="restIntoLast"/>, a line with more than <paramref name="width"/> cells
+    /// whose cell at <c>width - 1</c> is not quoted keeps the rest of the line, as written, in that cell, so an unquoted last
+    /// column (the description, docs/SPEC.md 4.31) may hold commas; a quoted one is its quoted field. A line with fewer keeps
+    /// the cells it has.
     /// </summary>
-    public static List<CsvLine> Fit(IEnumerable<(int Number, string Text)> lines, int? lastColumns)
+    public static List<CsvLine> Fit(IEnumerable<(int Number, string Text)> lines, int width, bool restIntoLast)
     {
         var fitted = new List<CsvLine>();
         foreach (var (number, text) in lines)
         {
             var (cells, starts) = Split(text);
-            if (lastColumns is { } columns && columns >= 1 && cells.Count > columns)
+            if (restIntoLast && width >= 1 && cells.Count > width && text[starts[width - 1]..].TrimStart() is var rest && !rest.StartsWith('"'))
             {
+                var columns = width;
                 var kept = cells.GetRange(0, columns - 1);
                 kept.Add(text[starts[columns - 1]..]);
                 cells = kept;

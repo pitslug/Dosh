@@ -70,8 +70,7 @@ public static class BankFileReader
         if (data.Count > MaxRows) throw TooLarge();
         if (data.Count == 0) throw NoRows();
 
-        var width = Math.Max(CsvLines.Width(lines), CsvRows.Chosen(columns).Max() + 1);
-        var fitted = CsvLines.Fit(data, columns.Description == width - 1 ? width : null);
+        var fitted = CsvLines.Fit(data, columns.Width, restIntoLast: columns.Description == columns.Width - 1);
         var (rows, zero, words) = CsvRows.Read(fitted, columns);
         if (words is not null) return Problem(columns, guessed, words, firstLines);
         if (rows.Count == 0) throw NoRows();
@@ -84,8 +83,9 @@ public static class BankFileReader
     /// </summary>
     private static BankFileRead Guessed(List<(int Number, string Text)> lines, IReadOnlyList<IReadOnlyList<string>> firstLines)
     {
-        var width = CsvLines.Width(lines);
-        var fitted = CsvLines.Fit(lines, width);
+        // Never more than the most columns a file is read with, so the guess's work is bounded whatever the file holds.
+        var width = Math.Min(CsvLines.Width(lines), CsvRows.MaxWidth);
+        var fitted = CsvLines.Fit(lines, width, restIntoLast: true);
         CsvGuess.Partial? best = null;
         foreach (var headings in new[] { false, true })
         {
@@ -101,9 +101,11 @@ public static class BankFileReader
         }
         // A single line that reads under no guess is taken as headings with nothing under them.
         if (lines.Count == 1) throw NoRows();
-        var columns = (best ?? new CsvGuess.Partial(false, null, DateOrder.DayMonthYear, null, null, null, null)).Columns(width);
-        var words = best is { Complete: true } && Under(lines, columns, guessed: true, firstLines).ColumnsProblem is { } found ? found : GuessFailedWords;
-        return Problem(columns, true, words, firstLines);
+        var columns = (best ?? CsvGuess.Partial.Nothing).Columns(width);
+        if (best?.Date is null) return Problem(columns, true, GuessFailedWords, firstLines);
+        // A date was found: the best guess's own words name the first line that does not read.
+        var under = Under(lines, columns, guessed: true, firstLines);
+        return under.ColumnsProblem is null ? under : Problem(columns, true, under.ColumnsProblem, firstLines);
     }
 
     private static BankFileRead Problem(CsvColumns columns, bool guessed, string words, IReadOnlyList<IReadOnlyList<string>> firstLines) =>

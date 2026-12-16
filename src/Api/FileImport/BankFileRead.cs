@@ -8,10 +8,13 @@ public enum DateOrder { DayMonthYear, YearMonthDay, MonthDayYear }
 
 /// <summary>
 /// Which CSV columns hold what (docs/SPEC.md 4.31 "Columns"). Column indexes are 0-based. Exactly one of Amount, or Out
-/// and/or In (at least one of the two), is set.
+/// and/or In (at least one of the two), is set. Width: the number of columns the person confirmed (the guess sets it to the
+/// file's narrowest line, at most 50); 2 to 50, every chosen index below it. When Description == Width - 1 and its cell is
+/// not quoted, a line with more cells than Width puts the rest of the line, as written, into Description; a line with fewer
+/// than Width cells does not read. ReverseAmounts applies only to a single Amount column; Out and In give in minus out.
 /// </summary>
 public sealed record CsvColumns(bool HasHeadings, int Date, int? Amount, int? Out, int? In, int Description, int? Note,
-    DateOrder DateOrder, bool ReverseAmounts);
+    DateOrder DateOrder, bool ReverseAmounts, int Width);
 
 /// <summary>
 /// One transaction as the file gives it. Line: the 1-based line of the file (CSV) or the 1-based place of the STMTTRN (OFX),

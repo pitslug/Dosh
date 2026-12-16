@@ -24,8 +24,8 @@ internal static class BankFileReaderKit
     }
 
     public static CsvColumns Columns(int date, int? amount, int description, DateOrder order = DateOrder.DayMonthYear,
-        bool headings = false, int? @out = null, int? @in = null, int? note = null, bool reverse = false) =>
-        new(headings, date, amount, @out, @in, description, note, order, reverse);
+        bool headings = false, int? @out = null, int? @in = null, int? note = null, bool reverse = false, int width = 3) =>
+        new(headings, date, amount, @out, @in, description, note, order, reverse, width);
 
     /// <summary>An everyday account's export: no heading row, day/month/year, the amount quoted with its sign, the
     /// description unquoted (holding commas) and last, newest first, LF line ends and trailing blank lines.</summary>

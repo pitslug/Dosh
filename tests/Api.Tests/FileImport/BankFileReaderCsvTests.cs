@@ -70,7 +70,7 @@ public class BankFileReaderCsvTests
     [Fact]
     public void Out_and_In_columns_give_money_out_below_zero_and_money_in_above_after_a_heading_row()
     {
-        var columns = Columns(date: 0, amount: null, description: 1, order: DateOrder.YearMonthDay, headings: true, @out: 2, @in: 3);
+        var columns = Columns(date: 0, amount: null, description: 1, order: DateOrder.YearMonthDay, headings: true, @out: 2, @in: 3, width: 5);
 
         var read = Read(OutIn, columns);
 
@@ -126,7 +126,7 @@ public class BankFileReaderCsvTests
     [Fact]
     public void A_note_column_becomes_the_memo_and_an_empty_one_none()
     {
-        var read = Read("05/12/2026,-1.00,Shop,Ref 77\n06/12/2026,-2.00,Other,\n", Columns(0, 1, 2, note: 3));
+        var read = Read("05/12/2026,-1.00,Shop,Ref 77\n06/12/2026,-2.00,Other,\n", Columns(0, 1, 2, note: 3, width: 4));
 
         Assert.Equal("Ref 77", read.Rows[0].Memo);
         Assert.Null(read.Rows[1].Memo);
@@ -144,7 +144,7 @@ public class BankFileReaderCsvTests
     public void Text_is_cleaned_as_bank_feed_text_is_and_cut_to_the_field_limits()
     {
         var read = Read($"05/12/2026,-3.00,\"  A\tB   C  \",x\n06/12/2026,-3.00,{new string('D', 300)},{new string('M', 1100)}\n",
-            Columns(0, 1, 2, note: 3));
+            Columns(0, 1, 2, note: 3, width: 4));
 
         Assert.Equal("A B C", read.Rows[0].PayeeText);
         Assert.Equal(200, read.Rows[1].PayeeText.Length);
@@ -212,13 +212,13 @@ public class BankFileReaderCsvTests
     [InlineData("05/12/2026,A,x,\n", "Line 1: \"x\" is not an amount.")]
     public void Out_and_In_that_do_not_read_say_why(string file, string words)
     {
-        Assert.Equal(words, Read(file, Columns(0, null, 1, @out: 2, @in: 3)).ColumnsProblem);
+        Assert.Equal(words, Read(file, Columns(0, null, 1, @out: 2, @in: 3, width: 4)).ColumnsProblem);
     }
 
     [Fact]
     public void A_line_without_a_chosen_column_says_how_many_it_has()
     {
-        var read = Read("05/12/2026,-1.00,A,B\n06/12/2026,-2.00\n", Columns(0, 1, 2, note: 3));
+        var read = Read("05/12/2026,-1.00,A,B\n06/12/2026,-2.00\n", Columns(0, 1, 2, note: 3, width: 4));
 
         Assert.Equal("Line 2 has only 2 columns.", read.ColumnsProblem);
     }
@@ -232,7 +232,7 @@ public class BankFileReaderCsvTests
     [InlineData(-1, 1, null, null, 2, null, "Each chosen column must be one of the file's columns.")]
     public void Columns_that_cannot_be_used_are_a_columns_problem(int date, int? amount, int? @out, int? @in, int description, int? note, string words)
     {
-        var columns = new CsvColumns(false, date, amount, @out, @in, description, note, DateOrder.DayMonthYear, false);
+        var columns = new CsvColumns(false, date, amount, @out, @in, description, note, DateOrder.DayMonthYear, false, 4);
 
         var read = Read(Everyday, columns);
 
@@ -331,5 +331,95 @@ public class BankFileReaderCsvTests
         var file = "Date,Amount,Description\n" + string.Concat(Enumerable.Repeat("05/12/2026,-1.00,A\n", BankFileReader.MaxRows));
 
         Assert.Equal(BankFileReader.MaxRows, Read(file, Columns(0, 1, 2, headings: true)).Rows.Count);
+    }
+
+    [Fact]
+    public void Reverse_amounts_does_not_change_Out_and_In_columns()
+    {
+        var read = Read("05/12/2026,Shop,4.50,\n06/12/2026,Pay,,100.00\n",
+            Columns(0, null, 1, @out: 2, @in: 3, reverse: true, width: 4));
+
+        Assert.Equal(new[] { -450L, 10000L }, read.Rows.Select(r => r.AmountCents));
+    }
+
+    [Fact]
+    public void Under_saved_columns_a_one_line_file_keeps_the_whole_unquoted_payee()
+    {
+        Assert.Equal("SMITH, JOHN", Assert.Single(Read("05/12/2026,-3.00,SMITH, JOHN\n", ThreeColumns).Rows).PayeeText);
+    }
+
+    [Fact]
+    public void Under_saved_columns_a_file_where_every_payee_has_a_comma_keeps_the_whole_payees()
+    {
+        var read = Read("05/12/2026,-3.00,SMITH, JOHN\n06/12/2026,-4.00,DOE, JANE, JUNIOR\n", ThreeColumns);
+
+        Assert.Equal(new[] { "SMITH, JOHN", "DOE, JANE, JUNIOR" }, read.Rows.Select(r => r.PayeeText));
+    }
+
+    [Fact]
+    public void A_quoted_last_description_is_the_quoted_field_even_with_more_cells_after_it()
+    {
+        Assert.Equal("Coffee, Shop", Assert.Single(Read("05/12/2026,-3.00,\"Coffee, Shop\",\n", ThreeColumns).Rows).PayeeText);
+    }
+
+    [Fact]
+    public void A_line_with_fewer_cells_than_the_saved_width_does_not_read()
+    {
+        Assert.Equal("Line 2 has only 3 columns.", Read("05/12/2026,-3.00,A,x\n06/12/2026,-3.00,B\n", Columns(0, 1, 2, width: 4)).ColumnsProblem);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(51)]
+    [InlineData(0)]
+    [InlineData(int.MaxValue)]
+    public void A_width_outside_two_to_fifty_columns_is_a_columns_problem(int width)
+    {
+        Assert.Equal("A file can be read with 2 to 50 columns.", Read(Everyday, Columns(0, 1, 2, width: width)).ColumnsProblem);
+    }
+
+    [Theory]
+    [InlineData("date")]
+    [InlineData("amount")]
+    [InlineData("out")]
+    [InlineData("in")]
+    [InlineData("description")]
+    [InlineData("note")]
+    [InlineData("at width")]
+    public void A_column_index_outside_the_width_is_a_columns_problem(string which)
+    {
+        var columns = which switch
+        {
+            "date" => Columns(int.MaxValue, 1, 2),
+            "amount" => Columns(0, int.MaxValue, 2),
+            "out" => Columns(0, null, 2, @out: int.MaxValue, @in: 1),
+            "in" => Columns(0, null, 2, @out: 1, @in: int.MaxValue),
+            "description" => Columns(0, 1, int.MaxValue),
+            "note" => Columns(0, 1, 2, note: int.MaxValue),
+            _ => Columns(0, 1, 3),
+        };
+
+        var read = Read(Everyday, columns);
+
+        Assert.Equal("Each chosen column must be one of the file's columns.", read.ColumnsProblem);
+        Assert.Empty(read.Rows);
+    }
+
+    [Theory]
+    [InlineData("-5.0000", -500)]
+    [InlineData("12.500", 1250)]
+    [InlineData("3.", 0)]
+    public void Decimals_beyond_two_read_only_when_they_are_all_zero(string amount, long cents)
+    {
+        var read = Read($"05/12/2026,{amount},A\n06/12/2026,-1.00,B\n", ThreeColumns);
+
+        if (cents == 0) Assert.Equal($"Line 1: \"{amount}\" is not an amount.", read.ColumnsProblem);
+        else Assert.Equal(cents, read.Rows[0].AmountCents);
+    }
+
+    [Fact]
+    public void Decimals_beyond_two_that_are_not_zero_do_not_read()
+    {
+        Assert.Equal("Line 1: \"-5.0010\" is not an amount.", Read("05/12/2026,-5.0010,A\n", ThreeColumns).ColumnsProblem);
     }
 }

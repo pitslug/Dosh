@@ -12,13 +12,18 @@ internal static class CsvRows
     public const string ChooseAmountWords = "Choose which column is the Amount, or which are Out and In.";
     public const string OneThingWords = "Each column can be chosen for one thing only.";
     public const string NoSuchColumnWords = "Each chosen column must be one of the file's columns.";
+    public const string WidthWords = "A file can be read with 2 to 50 columns.";
+
+    /// <summary>The most columns a file is read with.</summary>
+    public const int MaxWidth = 50;
 
     /// <summary>Words for columns that could never read any file, or null.</summary>
     public static string? Problem(CsvColumns c)
     {
+        if (c.Width is < 2 or > MaxWidth) return WidthWords;
         if ((c.Amount is not null) == (c.Out is not null || c.In is not null)) return ChooseAmountWords;
         var chosen = Chosen(c).ToList();
-        if (chosen.Any(i => i < 0)) return NoSuchColumnWords;
+        if (chosen.Any(i => i < 0 || i >= c.Width)) return NoSuchColumnWords;
         if (chosen.Distinct().Count() != chosen.Count) return OneThingWords;
         return null;
     }
@@ -42,12 +47,13 @@ internal static class CsvRows
     };
 
     /// <summary>The rows the lines give under the columns (zero amounts counted, not returned), or the words for the first
-    /// line that does not read. The columns have passed <see cref="Problem"/>.</summary>
+    /// line that does not read. The columns have passed <see cref="Problem"/>. A line with fewer than the columns' width does
+    /// not read.</summary>
     public static (List<BankFileRow> Rows, int ZeroSkipped, string? Problem) Read(IReadOnlyList<CsvLine> lines, CsvColumns c)
     {
         var rows = new List<BankFileRow>(lines.Count);
         var zero = 0;
-        var needed = Chosen(c).Max() + 1;
+        var needed = c.Width;
         foreach (var line in lines)
         {
             var n = line.Number;
@@ -68,6 +74,7 @@ internal static class CsvRows
                 var text = cells[amountColumn];
                 if (string.IsNullOrWhiteSpace(text)) return Fail($"Line {n} has no amount.");
                 if (AmountWords(n, text, out cents) is { } words) return Fail(words);
+                if (c.ReverseAmounts) cents = -cents;
             }
             else
             {
@@ -86,7 +93,6 @@ internal static class CsvRows
                 if (@out is not 0 and not null && @in is not 0 and not null) return Fail($"Line {n} has an amount in both Out and In.");
                 cents = (@in ?? 0) - (@out ?? 0);
             }
-            if (c.ReverseAmounts) cents = -cents;
             if (cents == 0)
             {
                 zero++;
