@@ -12,7 +12,7 @@ namespace Budgeting.Api.Tests.Accounts;
 /// </summary>
 public class AccountOrderTests(TestHost host) : IClassFixture<TestHost>
 {
-    public const string ChangedText = "The list changed while you were ordering it. Try again.";
+    public const string ChangedText = "Something changed while this order was saving. Try again.";
 
     private async Task<TestApi> NewBudgetAsync()
     {
@@ -102,7 +102,24 @@ public class AccountOrderTests(TestHost host) : IClassFixture<TestHost>
         await TestApi.Problem(await api.Put("/api/accounts/order", new { group = "cash", ids = Array.Empty<Guid>() }), HttpStatusCode.BadRequest);
         await TestApi.Problem(await api.Put("/api/accounts/order", new { group = "cash" }), HttpStatusCode.BadRequest);
         await TestApi.Problem(await api.Put("/api/accounts/order", new { ids = new[] { a } }), HttpStatusCode.BadRequest);
-        await TestApi.Problem(await api.Put("/api/accounts/order", new { group = "savings", ids = new[] { a } }), HttpStatusCode.BadRequest);
+        Assert.Equal(Budgeting.Api.Logging.RequestLog.UnreadableDetail,
+            await TestApi.Problem(await api.Put("/api/accounts/order", new { group = "savings", ids = new[] { a } }), HttpStatusCode.BadRequest));
+    }
+
+    [Fact]
+    public async Task Accounts_with_the_same_number_and_name_list_by_id_so_every_database_agrees()
+    {
+        var api = await NewBudgetAsync();
+        var ids = new List<Guid>();
+        for (var i = 0; i < 6; i++) ids.Add(await api.CreateAccount($"Twin {i}"));
+        // Twins stored directly: six accounts with one number and one name, so only the id can order them.
+        await host.WithDbAsync(async db =>
+        {
+            foreach (var a in await db.Set<Account>().Where(a => ids.Contains(a.Id)).ToListAsync()) { a.SortOrder = 3; a.Name = "Twin"; }
+            await db.SaveChangesAsync();
+        }, api.BudgetId);
+
+        Assert.Equal(ids.Order().ToList(), await ListedAsync(api, "cash"));
     }
 
     [Fact]

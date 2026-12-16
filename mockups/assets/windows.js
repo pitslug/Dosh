@@ -60,8 +60,8 @@
       ? `<span role="alert">${mergeWords(it, find(C.mergeAsk.into), C.mergeAsk.preview)}</span><button type="button" class="btn sm" data-w="cat-merge" data-id="${it.id}">Yes, merge</button><button type="button" class="btn ghost sm" data-w="cat-mergekeep" data-id="${it.id}">Cancel</button>`
       : C.hide && C.hide.id === it.id
       ? `<span role="alert">${C.hide.cents ? `${esc(it.name)} holds ${fmt(C.hide.cents)}.` : `${esc(it.name)} holds nothing this month.`}${C.hide.later ? ` Later months' ${fmt(C.hide.later)} goes back to Unallocated too.` : ''}</span><button type="button" class="btn sm" data-w="cat-return" data-id="${it.id}">Return to Unallocated, then hide</button><button type="button" class="btn ghost sm" data-w="cat-hidekeep" data-id="${it.id}">Cancel</button>`
-      : `<button type="button" class="btn ghost sm" aria-label="Move ${esc(it.name)} up" data-w="cat-up" data-id="${it.id}" ${i === 0 ? 'disabled' : ''}>↑</button>
-         <button type="button" class="btn ghost sm" aria-label="Move ${esc(it.name)} down" data-w="cat-down" data-id="${it.id}" ${i === list.length - 1 ? 'disabled' : ''}>↓</button>
+      : `<button type="button" class="btn ghost sm" aria-label="Move ${esc(it.name)} up" data-w="cat-up" data-id="${it.id}" ${i === 0 ? 'aria-disabled="true"' : ''}>↑</button>
+         <button type="button" class="btn ghost sm" aria-label="Move ${esc(it.name)} down" data-w="cat-down" data-id="${it.id}" ${i === list.length - 1 ? 'aria-disabled="true"' : ''}>↓</button>
          <button type="button" class="btn ghost sm" aria-label="Rename ${esc(it.name)}" data-w="rename" data-id="${it.id}">Rename</button>
          <button type="button" class="btn ghost sm" aria-label="${it.hidden ? 'Show' : 'Hide'} ${esc(it.name)}" data-w="cat-hide" data-id="${it.id}">${it.hidden ? 'Show' : 'Hide'}</button>
          ${!child && !payment ? `<button type="button" class="btn ghost sm" aria-label="Add a line item to ${esc(it.name)}" data-w="cat-additem" data-id="${it.id}">+ Line item</button>` : ''}
@@ -86,8 +86,8 @@
   function catBody() {
     const groups = GROUPS.map((g, gi) => `<div class="mgroup" role="group" aria-label="Group ${esc(g.name)}" id="cw-grp-${g.id}">
       <div class="mrow head">${C.rename === g.id ? nameBox(g, `New name for ${g.name}`) : `<span class="mname">${esc(g.name)}</span>`}
-        <span class="acts"><button type="button" class="btn ghost sm" aria-label="Move group ${esc(g.name)} up" data-w="grp-up" data-id="${g.id}" ${gi === 0 ? 'disabled' : ''}>↑</button>
-          <button type="button" class="btn ghost sm" aria-label="Move group ${esc(g.name)} down" data-w="grp-down" data-id="${g.id}" ${gi === GROUPS.length - 1 ? 'disabled' : ''}>↓</button>
+        <span class="acts"><button type="button" class="btn ghost sm" aria-label="Move group ${esc(g.name)} up" data-w="grp-up" data-id="${g.id}" ${gi === 0 ? 'aria-disabled="true"' : ''}>↑</button>
+          <button type="button" class="btn ghost sm" aria-label="Move group ${esc(g.name)} down" data-w="grp-down" data-id="${g.id}" ${gi === GROUPS.length - 1 ? 'aria-disabled="true"' : ''}>↓</button>
           <button type="button" class="btn ghost sm" aria-label="Rename group ${esc(g.name)}" data-w="rename" data-id="${g.id}">Rename</button>${groupDeleteHtml(g)}</span>${errHtml(g.id)}</div>
       <ul>${g.items.map((c, ci) => `<li class="mcat"><ul>${catLine(c, g.items, ci)}${(c.children || []).map((k, ki) => catLine(k, c.children, ki, true)).join('')}</ul>
         ${C.ask && C.ask.at === 'additem:' + c.id ? askLine() : C.addingTo === c.id ? addLine('additem:' + c.id, `New line item in ${c.name}`, 'cat-additem', c.id, true) : ''}</li>`).join('')}</ul>
@@ -307,6 +307,7 @@
     C.err = null; C.found = null;
     if (what === 'grp-up' || what === 'grp-down' || what === 'cat-up' || what === 'cat-down') {
       const p = what.startsWith('grp') ? { list: GROUPS, i: GROUPS.findIndex(g => g.id === id) } : place(id), j = p.i + (what.endsWith('up') ? -1 : 1);
+      /* An end is aria-disabled, never disabled, so the focus stays on the button; the app also holds every up and down while an order is on its way (SPEC 4.32). */
       if (j < 0 || j >= p.list.length) return;
       [p.list[p.i], p.list[j]] = [p.list[j], p.list[p.i]]; toast(`${p.list[j].name} moved`); pageRefresh();
     } else if (what === 'cat-hide' || what === 'cat-return') {

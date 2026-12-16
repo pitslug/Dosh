@@ -22,7 +22,7 @@ public sealed class AccountService(AppDbContext db, TimeProvider time, Budget.Bu
         var accounts = await db.Set<Account>().ToListAsync();
         var views = await ViewsAsync(accounts);
         return accounts
-            .OrderBy(a => a.SortOrder).ThenBy(a => a.Name, StringComparer.OrdinalIgnoreCase)
+            .OrderBy(a => a.SortOrder).ThenBy(a => a.Name, StringComparer.OrdinalIgnoreCase).ThenBy(a => a.Id)
             .Select(a => views[a.Id])
             .ToList();
     }

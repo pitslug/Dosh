@@ -1356,20 +1356,67 @@ describe('the Categories window’s up and down buttons (SPEC 4.32)', () => {
     await waitFor(() => expect(names().indexOf(second.name)).toBeLessThan(names().indexOf(first.name)));
   });
 
+  it('do nothing while an order is on its way, until the categories are read again', async () => {
+    const t = trial();
+    const real = t.orderCategories.bind(t);
+    let release!: () => void;
+    const order = vi.spyOn(t, 'orderCategories').mockImplementation(async (body) => {
+      await new Promise<void>((r) => { release = r; });
+      return real(body);
+    });
+    const groupOrder = vi.spyOn(t, 'orderCategoryGroups');
+    await categories(FIXTURE_SECOND_BUDGET_ID, 'Day to day');
+    const day = () => group('Day to day');
+
+    fireEvent.click(day().getByRole('button', { name: 'Move Storage unit up' }));
+    await waitFor(() => expect(order).toHaveBeenCalledTimes(1));
+    try {
+      // A press worked out from the list on screen would undo the first move.
+      for (const name of ['Move Food and drink down', 'Move Storage unit up', 'Move Gym up']) {
+        expect(day().getByRole('button', { name }).getAttribute('aria-disabled')).toBe('true');
+        fireEvent.click(day().getByRole('button', { name }));
+      }
+      fireEvent.click(win().getByRole('button', { name: 'Move group Day to day down' }));
+      expect(order).toHaveBeenCalledTimes(1);
+      expect(groupOrder).not.toHaveBeenCalled();
+    } finally {
+      release();
+    }
+    await waitFor(() => expect(day().getByRole('button', { name: 'Move Food and drink down' }).getAttribute('aria-disabled')).toBeNull());
+    expect(order).toHaveBeenCalledWith({ groupId: 'tr-day', parentId: null, ids: ['tr-food', 'tr-storage', 'tr-hobbies', 'tr-locker', 'tr-gym'] });
+  });
+
+  it('at either end are aria-disabled, never disabled, so a move to the top keeps the focus on its button', async () => {
+    await categories(FIXTURE_SECOND_BUDGET_ID, 'Day to day');
+    const day = () => group('Day to day');
+    const first = day().getByRole('button', { name: 'Move Food and drink up' });
+    expect(first.getAttribute('aria-disabled')).toBe('true');
+    expect(first.hasAttribute('disabled')).toBe(false);
+    expect(win().getByRole('button', { name: 'Move group Day to day up' }).getAttribute('aria-disabled')).toBe('true');
+    expect(win().getByRole('button', { name: 'Move group Day to day up' }).hasAttribute('disabled')).toBe(false);
+
+    const hobbiesUp = day().getByRole('button', { name: 'Move Hobbies up' });
+    hobbiesUp.focus();
+    fireEvent.click(hobbiesUp);
+
+    await waitFor(() => expect(day().getByRole('button', { name: 'Move Hobbies up' }).getAttribute('aria-disabled')).toBe('true'));
+    expect(document.activeElement).toBe(day().getByRole('button', { name: 'Move Hobbies up' }));
+  });
+
   it('show a refusal under the row in the server’s words and read the categories again', async () => {
     const order = vi.spyOn(trial(), 'orderCategories').mockRejectedValueOnce(
-      new ApiError(409, 'The list changed while you were ordering it. Try again.', null, 'order_changed'));
+      new ApiError(409, 'Something changed while this order was saving. Try again.', null, 'order_changed'));
     const list = vi.spyOn(trial(), 'listCategories');
     await categories(FIXTURE_SECOND_BUDGET_ID, 'Day to day');
     const reads = list.mock.calls.length;
     fireEvent.click(group('Day to day').getByRole('button', { name: 'Move Hobbies up' }));
-    expect((await row('Hobbies').findByRole('alert')).textContent).toBe('The list changed while you were ordering it. Try again.');
+    expect((await row('Hobbies').findByRole('alert')).textContent).toBe('Something changed while this order was saving. Try again.');
     expect(order).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(list.mock.calls.length).toBeGreaterThan(reads));
   });
 
   it('a group’s refusal of the fixture shows the server’s words when the list is not exactly the groups', async () => {
-    await expect(trial().orderCategoryGroups(['tr-day'])).rejects.toMatchObject({ status: 409, code: 'order_changed', message: 'The list changed while you were ordering it. Try again.' });
+    await expect(trial().orderCategoryGroups(['tr-day'])).rejects.toMatchObject({ status: 409, code: 'order_changed', message: 'Something changed while this order was saving. Try again.' });
     await expect(trial().orderCategories({ groupId: 'tr-day', parentId: null, ids: ['tr-food', 'tr-food'] }))
       .rejects.toMatchObject({ status: 409, code: 'order_changed' });
     await expect(trial().orderCategories({ groupId: 'tr-day', parentId: null, ids: [] })).rejects.toMatchObject({ status: 400 });

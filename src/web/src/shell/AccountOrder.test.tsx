@@ -27,7 +27,7 @@ const { keys } = await import('../queries');
 const { ApiError } = await import('../api/api');
 
 const B = FIXTURE_BUDGET_ID;
-const CHANGED = 'The list changed while you were ordering it. Try again.';
+const CHANGED = 'Something changed while this order was saving. Try again.';
 let qc: QueryClient;
 
 async function open(id: string) {
@@ -150,6 +150,10 @@ describe('the account dialog’s Order line', () => {
     await expect(b.orderAccounts({ group: 'cash', ids: ['everyday', 'bills', 'offset', 'oldsave'] })).rejects.toMatchObject({ status: 409, code: 'order_changed' });
     await expect(b.orderAccounts({ group: 'cash', ids: ['everyday', 'bills', 'bills'] })).rejects.toMatchObject({ status: 409, code: 'order_changed' });
     await expect(b.orderAccounts({ group: 'cash', ids: [] })).rejects.toMatchObject({ status: 400 });
+    // An unknown group word is the server's bind refusal (EnumWordsConverter, RequestLog.UnreadableDetail); case is ignored.
+    await expect(b.orderAccounts({ group: 'savings' as AccountOrderRequest['group'], ids: ['everyday'] })).rejects.toMatchObject({
+      status: 400, message: 'The request could not be read: something is missing, has the wrong type, or is not one of the choices its field takes.' });
+    await expect(b.orderAccounts({ group: 'CASH' as AccountOrderRequest['group'], ids: ['everyday', 'bills', 'offset'] })).resolves.toBeUndefined();
   });
 
   it('has no Order line for a closed account or a new one', async () => {

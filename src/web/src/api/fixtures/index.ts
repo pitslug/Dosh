@@ -101,7 +101,7 @@ const ORDER_CHANGED = 'order_changed';
 function refuseOrder(listIds: readonly string[], ids: readonly string[] | undefined): void {
   if (!ids || ids.length === 0) throw new ApiError(400, 'ids is required: every row of the list, in its new order.');
   if (ids.length !== listIds.length || new Set(ids).size !== ids.length || !ids.every((id) => listIds.includes(id))) {
-    throw new ApiError(409, 'The list changed while you were ordering it. Try again.', null, ORDER_CHANGED);
+    throw new ApiError(409, 'Something changed while this order was saving. Try again.', null, ORDER_CHANGED);
   }
 }
 const NO_HISTORY = 'category_has_no_history';
@@ -3262,7 +3262,10 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       // take the places they held, in the order sent; closed accounts and other groups stay where they are.
       orderAccounts: (body) => requireSignIn(() => {
         if (!body.group) throw new ApiError(400, 'group is required: cash, credit, loan or tracking.');
-        const list = accounts.filter((a) => a.group === body.group && !a.isClosed);
+        // An unknown word is the server's bind refusal (EnumWordsConverter: case ignored; RequestLog.UnreadableDetail).
+        const group = (['cash', 'credit', 'loan', 'tracking'] as const).find((g) => g === String(body.group).toLowerCase());
+        if (!group) throw new ApiError(400, UNREADABLE_BODY);
+        const list = accounts.filter((a) => a.group === group && !a.isClosed);
         refuseOrder(list.map((a) => a.id), body.ids);
         const places = list.map((a) => accounts.indexOf(a));
         const byId = new Map(list.map((a) => [a.id, a]));

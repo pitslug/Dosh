@@ -12,7 +12,7 @@ namespace Budgeting.Api.Infrastructure;
 public static class ListOrder
 {
     public const string ChangedCode = "order_changed";
-    public const string ChangedText = "The list changed while you were ordering it. Try again.";
+    public const string ChangedText = "Something changed while this order was saving. Try again.";
 
     public static ApiProblem Changed() => ApiProblem.Conflict(ChangedText, ChangedCode);
 
