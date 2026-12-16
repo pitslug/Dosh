@@ -25,6 +25,7 @@
 .imp .newrows td:first-child { width: 8em; color: var(--muted); }
 .imp .newrows td:last-child { width: 7em; text-align: right; font-variant-numeric: tabular-nums; }
 .imp .isum b { font-variant-numeric: tabular-nums; }
+.imp .back { display: grid; gap: 8px; font-size: calc(13.5px * var(--type-scale)); }
 </style>
 </head>
 <body class="app">
@@ -595,9 +596,10 @@ const tips = editing => tipSet(TIPS_REGISTER, !editing, 'Register keys') + tipSe
 /* ---------- Bank file import (SPEC 4.31) ----------
    Import opens a dialog: choose a file, then (a CSV this account has no columns for) the columns, then the preview.
    The rows are invented, in the layouts real exports use: no heading row, dd/mm/yyyy, a signed amount in quotes, an unquoted
-   description. Mock only: ?imp opens it, ?imp=csv at the columns, ?imp=ofx at an OFX preview with the bank's balance,
-   ?imp=again a file already imported, ?imp=feed an account with a bank feed (rows the feed brought are skipped),
-   ?imp=off an OFX whose balance differs from the bank's. */
+   description. New rows are counted, never listed; rows deleted earlier are offered back on a tick, off by default.
+   Mock only: ?imp opens it, ?imp=csv at the columns, ?imp=ofx at an OFX preview, ?imp=again a file already imported,
+   ?imp=feed an account with a bank feed (rows the feed brought are skipped), ?imp=deleted a file holding two rows
+   deleted earlier. */
 const IMP_FILE = [
   ['15/12/2026', '-42.10', 'VISA DEBIT PURCHASE CARD 0000 HARVEST LANE GROCER SEAVIEW'],
   ['15/12/2026', '-6.50', 'VISA DEBIT PURCHASE CARD 0000 PIER COFFEE CO SEAVIEW'],
@@ -612,10 +614,12 @@ const IMP_FILE = [
 ];
 /* The last three are the bank rows already in Everyday (Bayside News, Evergas, Harvest Lane on 9 December). */
 const IMP_HERE = 3;
+/* With ?imp=deleted, Pier Coffee and City Parking were imported before and deleted: their tombstones are here. */
+const IMP_DELETED = [1, 3];
 const IMP_MODES = ['date', 'amount', 'out', 'in', 'desc', 'note', 'skip'];
 const IMP_MODE_NAME = { date: 'Date', amount: 'Amount', out: 'Out', in: 'In', desc: 'Description', note: 'Note', skip: 'Leave out' };
 let savedCols = null;          /* the account's saved columns; null until its first CSV import */
-let imp = null;                /* null | { step: choose | columns | preview, kind: csv | ofx, cols, guessed, again, feed, off } */
+let imp = null;                /* null | { step: choose | columns | preview, kind: csv | ofx, cols, guessed, again, feed, del, back } */
 const impGuess = () => ({ head: false, map: ['date', 'amount', 'desc'], order: 'dmy', reverse: false });
 function impOpen(kind, extra) {
   const base = { step: 'choose', kind: 'csv', cols: savedCols ? { ...savedCols, map: [...savedCols.map] } : impGuess(), guessed: !savedCols };
@@ -647,8 +651,10 @@ function impNew() {
   if (imp.again) return [];
   let rows = IMP_FILE.slice(0, IMP_FILE.length - IMP_HERE);
   if (imp.feed) rows = rows.filter(r => impDate(r[0]) > '2026-12-11');
+  if (imp.del) rows = rows.filter((r, i) => !IMP_DELETED.includes(i));
   return rows;
 }
+const impDeleted = () => imp.del ? IMP_DELETED.map(i => IMP_FILE[i]) : [];
 function impColsHtml() {
   const c = imp.cols, prob = impProblem();
   const sel = k => `<select data-impcol="${k}" aria-label="Column ${k + 1}">${IMP_MODES.map(x => `<option value="${x}" ${c.map[k] === x ? 'selected' : ''}>${IMP_MODE_NAME[x]}</option>`).join('')}</select>`;
@@ -666,32 +672,29 @@ function impColsHtml() {
     <div class="btnrow"><button class="btn blue" data-imp="preview" ${prob ? 'aria-disabled="true"' : ''}>Preview</button><button class="btn ghost" data-imp="choose">Back</button><button class="btn ghost" data-imp="close">Cancel</button></div>`;
 }
 function impPreviewHtml() {
-  const rows = impNew(), n = rows.length, sum = rows.reduce((s, r) => s + impCents(r[1]), 0);
+  const rows = impNew(), n = rows.length, gone = impDeleted(), d = gone.length, total = n + (imp.back ? d : 0);
   const skipped = imp.feed ? IMP_FILE.length - IMP_HERE - n : 0, here = imp.again ? IMP_FILE.length : IMP_HERE;
   const first = rows.length ? rows[rows.length - 1][0] : '', last = rows.length ? rows[0][0] : '';
   const dm = d => +d.slice(0, 2) + ' ' + ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][+d.slice(3, 5) - 1];
-  const after = OPENING + TXNS.reduce((s, t) => s + t.amt, 0) + sum;
-  const balance = imp.kind !== 'ofx' || !n ? '' : imp.off
-    ? `<div class="warnbox"><p><b>Differs from the bank's balance on 15 Dec by ${fmt(1240)}.</b></p><p>The bank shows ${fmt(after - 1240)}; Everyday will show ${fmt(after)} after this import. A transaction may be missing here, or be here twice. Reconcile Everyday to find it.</p></div>`
-    : `<p class="okbox">Matches the bank's balance on 15 Dec: ${fmt(after)}.</p>`;
+  const back = !d ? '' : `<div class="back"><label><input type="checkbox" data-impback ${imp.back ? 'checked' : ''}> Bring back ${d} you deleted</label>
+    ${imp.back ? `<div class="newrows" tabindex="0" aria-label="Transactions you deleted"><table><tbody>${gone.map(r => `<tr><td>${numDate(impDate(r[0]))}</td><td title="${esc(r[2])}">${esc(r[2])}</td><td>${fmt(impCents(r[1]))}</td></tr>`).join('')}</tbody></table></div>` : ''}</div>`;
   const colsLine = imp.kind === 'csv' ? `<p class="note">Columns: Date, Amount, Description${imp.guessed ? '' : ', as last time'}. <button class="linkbtn" data-imp="columns">Change columns</button></p>` : '';
-  if (!n) return `<h2 id="imp-title">Nothing new in this file</h2>
+  if (!n && !d) return `<h2 id="imp-title">Nothing new in this file</h2>
     <p>All ${here} of its transactions are already in Everyday.</p>${colsLine}
     <div class="btnrow"><button class="btn" data-imp="close">Close</button></div>`;
   return `<h2 id="imp-title">Import into Everyday</h2>
-    <p class="isum"><b>${n} new transaction${n === 1 ? '' : 's'}</b>, ${dm(first)} to ${dm(last)} 2026. ${here} already here.${skipped ? ` ${skipped} left out: the bank feed brought them (to 11 Dec).` : ''}</p>
-    ${balance}
-    <div class="newrows" tabindex="0" aria-label="New transactions"><table><tbody>${rows.map(r => `<tr><td>${numDate(impDate(r[0]))}</td><td title="${esc(r[2])}">${esc(r[2])}</td><td>${fmt(impCents(r[1]))}</td></tr>`).join('')}</tbody></table></div>
-    <p class="note">They come in waiting for approval. Your payee rules apply, and any that match a transaction you typed join it.</p>
+    <p class="isum">${n ? `<b>${n} new transaction${n === 1 ? '' : 's'}</b>, ${dm(first)} to ${dm(last)} 2026.` : '<b>No new transactions.</b>'} ${here} already here.${skipped ? ` ${skipped} left out: the bank feed brought them (to 11 Dec).` : ''}</p>
+    ${back}
+    <p class="note">They come in waiting for approval, so you can look them over in the register. Your payee rules apply, and any that match a transaction you typed join it.</p>
     ${colsLine}
-    <div class="btnrow"><button class="btn blue" data-imp="go">Import ${n} transaction${n === 1 ? '' : 's'}</button><button class="btn ghost" data-imp="close">Cancel</button></div>`;
+    <div class="btnrow"><button class="btn blue" data-imp="go" ${total ? '' : 'aria-disabled="true"'}>Import ${total} transaction${total === 1 ? '' : 's'}</button><button class="btn ghost" data-imp="close">Cancel</button></div>`;
 }
 function impChooseHtml() {
   return `<h2 id="imp-title">Import a bank file into Everyday</h2>
     <div class="drop" data-impdrop><p>Drop a CSV or OFX file here</p><p class="note">or</p>
       <label class="btn"><input type="file" accept=".csv,.ofx,.qfx,text/csv" hidden data-impfile>Choose a file</label></div>
     <p class="note">Export it from your bank's website. Transactions already in Everyday are left out, so a file that overlaps an earlier one is fine.</p>
-    <p class="mock">Mock only: <button class="linkbtn" data-imp="f:csv">a CSV</button><button class="linkbtn" data-imp="f:ofx">an OFX</button><button class="linkbtn" data-imp="f:again">a file already imported</button><button class="linkbtn" data-imp="f:off">an OFX that differs from the bank</button><button class="linkbtn" data-imp="f:feed">Everyday with a bank feed</button>${savedCols ? '<button class="linkbtn" data-imp="f:forget">forget Everyday\'s columns</button>' : ''}</p>
+    <p class="mock">Mock only: <button class="linkbtn" data-imp="f:csv">a CSV</button><button class="linkbtn" data-imp="f:ofx">an OFX</button><button class="linkbtn" data-imp="f:again">a file already imported</button><button class="linkbtn" data-imp="f:deleted">a file with rows you deleted</button><button class="linkbtn" data-imp="f:feed">Everyday with a bank feed</button>${savedCols ? '<button class="linkbtn" data-imp="f:forget">forget Everyday\'s columns</button>' : ''}</p>
     <div class="btnrow"><button class="btn ghost" data-imp="close">Cancel</button></div>`;
 }
 function impHtml() {
@@ -708,11 +711,12 @@ function impDo(what) {
   if (what.startsWith('f:')) {
     const k = what.slice(2);
     if (k === 'forget') { savedCols = null; imp.cols = impGuess(); imp.guessed = true; return; }
-    imp.again = k === 'again'; imp.feed = k === 'feed'; imp.off = k === 'off';
-    return impFile(k === 'ofx' || k === 'off' ? 'ofx' : 'csv');
+    imp.again = k === 'again'; imp.feed = k === 'feed'; imp.del = k === 'deleted'; imp.back = false;
+    return impFile(k === 'ofx' ? 'ofx' : 'csv');
   }
   if (what === 'go') {
-    const rows = impNew();
+    const rows = impNew().concat(imp.back ? impDeleted() : []);
+    if (!rows.length) return;
     if (imp.kind === 'csv') savedCols = { ...imp.cols, map: [...imp.cols.map] };
     rows.forEach(r => TXNS.push({ d: impDate(r[0]), payee: r[2], cat: '', amt: impCents(r[1]), state: 'u', fresh: true }));
     TXNS.sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : 0);
@@ -1252,10 +1256,11 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('change', e => {
   const col = e.target.closest('[data-impcol]'), opt = e.target.closest('[data-impopt]'), f = e.target.closest('[data-impfile]');
+  if (e.target.closest('[data-impback]')) { imp.back = e.target.checked; focusAfter = '[data-impback]'; render(); return; }
   if (!imp || !(col || opt || f)) return;
   if (col) { imp.cols.map[+col.dataset.impcol] = col.value; focusAfter = `[data-impcol="${col.dataset.impcol}"]`; }
   if (opt) { const k = opt.dataset.impopt; imp.cols[k] = opt.type === 'checkbox' ? opt.checked : opt.value; focusAfter = `[data-impopt="${k}"]`; }
-  if (f && f.files[0]) { imp.again = imp.feed = imp.off = false; impFile(/\.(ofx|qfx)$/i.test(f.files[0].name) ? 'ofx' : 'csv'); }
+  if (f && f.files[0]) { imp.again = imp.feed = imp.del = imp.back = false; impFile(/\.(ofx|qfx)$/i.test(f.files[0].name) ? 'ofx' : 'csv'); }
   render();
 });
 document.addEventListener('dragover', e => { const d = e.target.closest('[data-impdrop]'); if (!d) return; e.preventDefault(); d.classList.add('over'); });
@@ -1365,7 +1370,7 @@ document.addEventListener('keydown', e => {
   e.preventDefault(); render();
 });
 { const q = new URLSearchParams(location.search).get('imp');
-  if (q !== null) { impOpen(); if (q === 'csv' || q === 'ofx' || q === 'again' || q === 'feed' || q === 'off') { if (q !== 'csv') savedCols = impGuess(); impDo('f:' + q); } } }
+  if (q !== null) { impOpen(); if (q === 'csv' || q === 'ofx' || q === 'again' || q === 'feed' || q === 'deleted') { if (q !== 'csv') savedCols = impGuess(); impDo('f:' + q); } } }
 render();
 </script>
 </body>
