@@ -129,6 +129,31 @@ public class FileTakeoverTests
     }
 
     [Fact]
+    public async Task A_typed_row_holding_a_file_rows_id_is_taken_over_and_keeps_its_match_record()
+    {
+        await using var app = BankFeedApp.Start();
+        var api = new TestApi(app.Client());
+        var (account, connection, link) = await MatchKit.LinkedAsync(app, Bank, MatchKit.Bank("tx-1", "2026-11-12", "-42.50"));
+        var typed = await MatchKit.TypedAsync(api, account, "2026-11-11", -4250);
+        // The file's row joins the typed row (docs/SPEC.md 4.19): the typed row holds the file: id and a match record.
+        var held = Assert.Single(await FileKit.StoreAsync(app, account, FileKit.Row(account, "2026-11-12", -4250)));
+        Assert.Equal(typed, held.Id);
+        var before = (await MatchKit.RowAsync(app, typed))!;
+        var match = (await MatchKit.MatchOfAsync(app, typed))!;
+
+        var summary = await PullKit.PullAsync(app, connection);
+
+        Assert.Equal((1, 0, 0), (summary.Links[link].FromFile, summary.Links[link].Created, summary.Links[link].Matched));
+        var after = (await MatchKit.RowAsync(app, typed))!;
+        Assert.Equal(MatchKit.ImportIdOf(Bank, "tx-1"), after.ImportId);
+        Assert.Equal((before.Date, before.AmountCents, before.PayeeId, before.CategoryId, before.Memo, before.State, before.NeedsApproval),
+            (after.Date, after.AmountCents, after.PayeeId, after.CategoryId, after.Memo, after.State, after.NeedsApproval));
+        var kept = (await MatchKit.MatchOfAsync(app, typed))!;
+        Assert.Equal((match.Id, match.TypedDate, match.BankDate, match.BankAmountCents, match.BankPayeeName), (kept.Id, kept.TypedDate, kept.BankDate, kept.BankAmountCents, kept.BankPayeeName));
+        Assert.Single(await MatchKit.AllOnAsync(app, account), t => t.ImportId is not null);
+    }
+
+    [Fact]
     public async Task A_file_row_taken_over_is_not_taken_over_again()
     {
         await using var app = BankFeedApp.Start();

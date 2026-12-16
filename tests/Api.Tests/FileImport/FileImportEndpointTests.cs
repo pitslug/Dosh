@@ -278,7 +278,7 @@ public class FileImportEndpointTests
     }
 
     [Fact]
-    public async Task A_file_over_5_mb_is_refused_before_it_is_read()
+    public async Task A_file_one_byte_over_5_mb_is_refused_as_too_large_and_one_of_exactly_5_mb_is_read()
     {
         await using var app = BankFeedApp.Start();
         var api = new TestApi(app.Client());

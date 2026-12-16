@@ -67,7 +67,38 @@ public sealed class FileImportGates
 {
     private readonly ConcurrentDictionary<Guid, SemaphoreSlim> _gates = new();
 
+    private readonly ConcurrentDictionary<Guid, int> _waiting = new();
+
     public SemaphoreSlim For(Guid accountId) => _gates.GetOrAdd(accountId, _ => new SemaphoreSlim(1, 1));
+
+    /// <summary>Takes the account's gate, waiting for it; dispose the answer to let it go.</summary>
+    public async Task<IDisposable> EnterAsync(Guid accountId, CancellationToken ct)
+    {
+        var gate = For(accountId);
+        _waiting.AddOrUpdate(accountId, 1, (_, n) => n + 1);
+        try
+        {
+            await gate.WaitAsync(ct);
+        }
+        finally
+        {
+            _waiting.AddOrUpdate(accountId, 0, (_, n) => n - 1);
+        }
+        return new Held(gate);
+    }
+
+    /// <summary>How many are waiting for the account's gate now: for tests that hold it.</summary>
+    internal int Waiting(Guid accountId) => _waiting.GetValueOrDefault(accountId);
+
+    private sealed class Held(SemaphoreSlim gate) : IDisposable
+    {
+        private int _released;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _released, 1) == 0) gate.Release();
+        }
+    }
 }
 
 /// <summary>
@@ -91,6 +122,7 @@ public sealed class FileImportService(AppDbContext db, IngestService ingest, Ban
     public const string RestoreText = "restoreDeleted must be true or false.";
     public const string PartText = "The request has a part this import does not take, or a part twice.";
     public const string PartTooLargeText = "A part of the request is too large.";
+    public const string CutOffText = "The file did not arrive whole. Try again.";
 
     /// <summary>The most bytes a part other than the file may hold.</summary>
     public const int MaxPartBytes = 16 * 1024;
@@ -119,8 +151,10 @@ public sealed class FileImportService(AppDbContext db, IngestService ingest, Ban
         if (string.IsNullOrWhiteSpace(parts.PlanHash)) throw ApiProblem.BadInput(HashRequiredText);
         var restore = parts.RestoreDeleted ?? false;
 
-        var gate = gates.For(account.Id);
-        await gate.WaitAsync(ct);
+        // Lock order: the account's gate, then the connection's lock, which is only ever tried (TryEnter), never waited for. Link
+        // and Move the start date hold the connection's lock and then wait for the gate; neither ever waits for what the other
+        // holds while holding what the other waits for, so the two cannot deadlock.
+        var gate = await gates.EnterAsync(account.Id, ct);
         try
         {
             // A linked account: the connection's lock is held from reading the newest posted date to the save, so no pull can land
@@ -142,7 +176,7 @@ public sealed class FileImportService(AppDbContext db, IngestService ingest, Ban
         }
         finally
         {
-            gate.Release();
+            gate.Dispose();
         }
     }
 
@@ -212,7 +246,7 @@ public sealed class FileImportService(AppDbContext db, IngestService ingest, Ban
             AppEvents.FileImportClashed(_logger, account.Id, e.GetType().Name);
             throw ApiProblem.Conflict(ChangedText, BankFileCodes.Changed);
         }
-        catch (DbUpdateException e) when (IsRaced(e))
+        catch (DbUpdateException e) when (IsRaced(e) || Import.ImportFeature.IsRacedUnique(e))
         {
             // Another writer stored one of these import ids, or the account's columns, first: nothing was saved.
             AppEvents.FileImportClashed(_logger, account.Id, e.GetType().Name);
@@ -221,7 +255,22 @@ public sealed class FileImportService(AppDbContext db, IngestService ingest, Ban
         return new FileImportResult(imported, restored, matched, plan.Counts.AlreadyHere, plan.Counts.SkippedFeed, plan.Counts.SkippedZero);
     }
 
-    /// <summary>A unique index the import's own rows meet when another writer landed first: an import id on the account, or the account's columns.</summary>
+    /// <summary>The refusal for a body whose framing did not read.</summary>
+    internal static ApiProblem FramingProblem(Exception e) => e switch
+    {
+        // The server's own refusal of the body: too large for it, or the client stopped sending.
+        BadHttpRequestException { StatusCode: StatusCodes.Status413PayloadTooLarge } => ApiProblem.BadInput(TooLargeText, BankFileCodes.TooLarge),
+        BadHttpRequestException => ApiProblem.BadInput(CutOffText, BankFileCodes.Unreadable),
+        // The multipart reader's refusal of framing it could not read (a part's headers past the limit, a bad line).
+        InvalidDataException => ApiProblem.BadInput(NotMultipartText),
+        // The body ended before the closing boundary.
+        _ => ApiProblem.BadInput(CutOffText, BankFileCodes.Unreadable),
+    };
+
+    /// <summary>
+    /// A unique index the import's own rows meet when another writer landed first: an import id on the account, or the account's
+    /// columns. A payee name stored first is <see cref="Import.ImportFeature.IsRacedUnique"/>'s, asked beside this.
+    /// </summary>
     private static bool IsRaced(DbUpdateException e)
     {
         for (Exception? x = e; x is not null; x = x.InnerException)
@@ -273,10 +322,11 @@ public sealed class FileImportService(AppDbContext db, IngestService ingest, Ban
                 }
             }
         }
-        catch (Exception e) when (e is InvalidDataException or IOException && e is not OperationCanceledException)
+        catch (Exception e) when (e is InvalidDataException or IOException)
         {
-            // Framing that does not read (a part's headers past the limit, a body cut short). Its message is never shown.
-            throw ApiProblem.BadInput(NotMultipartText);
+            // Framing that does not read, or a body that did not arrive whole (BadHttpRequestException is an IOException). Its
+            // message is never shown.
+            throw FramingProblem(e);
         }
         if (file is null) throw ApiProblem.BadInput(NoFileText);
 
