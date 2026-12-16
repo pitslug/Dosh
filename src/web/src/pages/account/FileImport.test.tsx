@@ -331,7 +331,7 @@ describe('the dialog', () => {
   });
 
   it('shows only the newest preview’s answer when answers arrive out of order', async () => {
-    let release: (() => void) | null = null;
+    let release = null as (() => void) | null;
     start({}, {
       hold: (n, answer) => (n === 2 ? new Promise((resolve) => { release = () => resolve(answer); }) : answer),
     });
@@ -392,7 +392,7 @@ describe('the dialog', () => {
   });
 
   it('keeps the focus on Choose a file while the first preview is read and after it is refused', async () => {
-    let refuse: (() => void) | null = null;
+    let refuse = null as (() => void) | null;
     start({}, { hold: (_n, answer) => new Promise((resolve, reject) => { refuse = () => { void answer.catch(() => undefined); reject(new ApiError(400, 'This file has no transactions.', null, 'file_no_rows')); }; void resolve; }) });
     await openDialog('bills');
     const chooser = dialog().getByRole('button', { name: 'Choose a file' });
