@@ -7,6 +7,25 @@
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="assets/dosh.css">
 <link rel="stylesheet" href="assets/app-rules.css">
+<style>
+/* Bank file import (SPEC 4.31), mock-up only rules. */
+.imp .drop { border: 2px dashed var(--line); border-radius: 12px; padding: 22px; display: grid; gap: 8px; justify-items: center; text-align: center; }
+.imp .drop.over { border-color: var(--teal); background: var(--now-bg); }
+.imp .mock { font-size: calc(12.5px * var(--type-scale)); color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.imp .cols { width: 100%; border-collapse: collapse; font-size: calc(13px * var(--type-scale)); table-layout: fixed; }
+.imp .cols th { padding: 0 6px 6px 0; text-align: left; font-weight: 400; }
+.imp .cols th select { width: 100%; }
+.imp .cols td { padding: 4px 6px 4px 0; border-top: 1px solid var(--line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.imp .cols td.bad { color: var(--short); }
+.imp .opts { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; font-size: calc(13.5px * var(--type-scale)); }
+.imp .newrows { max-height: 260px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+.imp .newrows table { width: 100%; border-collapse: collapse; font-size: calc(13px * var(--type-scale)); table-layout: fixed; }
+.imp .newrows td { padding: 5px 8px; border-top: 1px solid var(--line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.imp .newrows tr:first-child td { border-top: 0; }
+.imp .newrows td:first-child { width: 8em; color: var(--muted); }
+.imp .newrows td:last-child { width: 7em; text-align: right; font-variant-numeric: tabular-nums; }
+.imp .isum b { font-variant-numeric: tabular-nums; }
+</style>
 </head>
 <body class="app">
 <div id="app"></div>
@@ -572,6 +591,135 @@ const TIPS_EDITING = [[caps('Enter') + ' ' + caps('Tab'), 'next'], [caps('Shift'
   [caps('Esc'), 'cancel'], [caps('+', '&minus;'), 'day']];
 const tipSet = (list, on, label) => `<div class="tipset${on ? '' : ' off'}"${on ? ` role="note" aria-label="${label}"` : ' aria-hidden="true"'}>${list.map(([keys, words]) => `<span>${keys} ${words}</span>`).join('')}</div>`;
 const tips = editing => tipSet(TIPS_REGISTER, !editing, 'Register keys') + tipSet(TIPS_EDITING, editing, 'Keys in the row being edited');
+
+/* ---------- Bank file import (SPEC 4.31) ----------
+   Import opens a dialog: choose a file, then (a CSV this account has no columns for) the columns, then the preview.
+   The rows are invented, in the layouts real exports use: no heading row, dd/mm/yyyy, a signed amount in quotes, an unquoted
+   description. Mock only: ?imp opens it, ?imp=csv at the columns, ?imp=ofx at an OFX preview with the bank's balance,
+   ?imp=again a file already imported, ?imp=feed an account with a bank feed (rows the feed brought are skipped),
+   ?imp=off an OFX whose balance differs from the bank's. */
+const IMP_FILE = [
+  ['15/12/2026', '-42.10', 'VISA DEBIT PURCHASE CARD 0000 HARVEST LANE GROCER SEAVIEW'],
+  ['15/12/2026', '-6.50', 'VISA DEBIT PURCHASE CARD 0000 PIER COFFEE CO SEAVIEW'],
+  ['14/12/2026', '-118.00', 'PAYMENT TO SOUTHERN WATER 4417730'],
+  ['14/12/2026', '-25.00', 'VISA DEBIT PURCHASE CARD 0000 CITY PARKING SEAVIEW'],
+  ['12/12/2026', '-9.90', 'EFTPOS BAYSIDE NEWS          SEAVIEW      AU'],
+  ['11/12/2026', '-64.35', 'VISA DEBIT PURCHASE CARD 0000 COASTLINE FUEL SEAVIEW'],
+  ['11/12/2026', '-14.20', 'VISA DEBIT PURCHASE CARD 0000 SALTBUSH KITCHEN SEAVIEW'],
+  ['10/12/2026', '-12.50', 'EFTPOS 4471 BAYSIDE NEWS     SEAVIEW      AU'],
+  ['10/12/2026', '-171.30', 'DIRECT DEBIT EVERGAS 0000000'],
+  ['09/12/2026', '-167.30', 'VISA DEBIT PURCHASE CARD 0000 HARVEST LANE GROCER SEAVIEW'],
+];
+/* The last three are the bank rows already in Everyday (Bayside News, Evergas, Harvest Lane on 9 December). */
+const IMP_HERE = 3;
+const IMP_MODES = ['date', 'amount', 'out', 'in', 'desc', 'note', 'skip'];
+const IMP_MODE_NAME = { date: 'Date', amount: 'Amount', out: 'Out', in: 'In', desc: 'Description', note: 'Note', skip: 'Leave out' };
+let savedCols = null;          /* the account's saved columns; null until its first CSV import */
+let imp = null;                /* null | { step: choose | columns | preview, kind: csv | ofx, cols, guessed, again, feed, off } */
+const impGuess = () => ({ head: false, map: ['date', 'amount', 'desc'], order: 'dmy', reverse: false });
+function impOpen(kind, extra) {
+  const base = { step: 'choose', kind: 'csv', cols: savedCols ? { ...savedCols, map: [...savedCols.map] } : impGuess(), guessed: !savedCols };
+  imp = Object.assign(base, extra || {});
+  if (kind) impFile(kind);
+}
+function impFile(kind) {
+  imp.kind = kind;
+  imp.step = kind === 'csv' && !savedCols ? 'columns' : 'preview';
+}
+/* What the columns read: the first row that fails, or null. The mock reads column 1 as dates and column 2 as amounts. */
+function impProblem() {
+  const c = imp.cols, m = c.map;
+  if (!m.includes('date')) return 'Choose which column is Date.';
+  if (!m.includes('desc')) return 'Choose which column is Description.';
+  const amt = m.includes('amount'), oi = m.includes('out') || m.includes('in');
+  if (!amt && !oi) return 'Choose which column is Amount, or which are Out and In.';
+  if (amt && oi) return 'Choose Amount, or Out and In, not both.';
+  if (m.filter(x => x !== 'skip').length !== new Set(m.filter(x => x !== 'skip')).size) return 'Each choice can be used once.';
+  if (c.head) return 'Row 1 does not read: "' + IMP_FILE[0][0] + '" looks like a date, not a heading. Untick First row is headings.';
+  if (m[0] !== 'date') return `Row 1 does not read as a date in the column you chose: "${IMP_FILE[0][m.indexOf('date')]}".`;
+  if (m[1] !== 'amount' && m[1] !== 'out' && m[1] !== 'in') return `Row 1 does not read as an amount in the column you chose: "${IMP_FILE[0][m.indexOf('amount') >= 0 ? m.indexOf('amount') : m.indexOf('out')]}".`;
+  if (c.order === 'mdy') return 'Row 1 does not read as month/day/year: "15/12/2026" has no month 15.';
+  return null;
+}
+const impCents = a => Math.round(parseFloat(a) * 100) * (imp.cols.reverse ? -1 : 1);
+const impDate = d => d.slice(6) + '-' + d.slice(3, 5) + '-' + d.slice(0, 2);
+function impNew() {
+  if (imp.again) return [];
+  let rows = IMP_FILE.slice(0, IMP_FILE.length - IMP_HERE);
+  if (imp.feed) rows = rows.filter(r => impDate(r[0]) > '2026-12-11');
+  return rows;
+}
+function impColsHtml() {
+  const c = imp.cols, prob = impProblem();
+  const sel = k => `<select data-impcol="${k}" aria-label="Column ${k + 1}">${IMP_MODES.map(x => `<option value="${x}" ${c.map[k] === x ? 'selected' : ''}>${IMP_MODE_NAME[x]}</option>`).join('')}</select>`;
+  const cell = (k, v) => `<td${prob && c.map[k] !== 'desc' && c.map[k] !== 'skip' && c.map[k] !== 'note' && prob.startsWith('Row 1') ? ' class="bad"' : ''} title="${esc(v)}">${esc(v)}</td>`;
+  return `<h2 id="imp-title">Columns in this file</h2>
+    <p class="note">${imp.guessed ? 'These are a guess from the file. Check them; Everyday keeps them for its next import.' : 'Everyday\'s columns from last time. A change is kept for its next import.'}</p>
+    <table class="cols"><colgroup><col style="width:22%"><col style="width:18%"><col></colgroup>
+      <thead><tr>${[0, 1, 2].map(k => `<th>${sel(k)}</th>`).join('')}</tr></thead>
+      <tbody>${IMP_FILE.slice(0, 5).map(r => `<tr>${r.map((v, k) => cell(k, v)).join('')}</tr>`).join('')}</tbody></table>
+    <div class="opts"><label><input type="checkbox" data-impopt="head" ${c.head ? 'checked' : ''}> First row is headings</label>
+      <label>Dates <select data-impopt="order"><option value="dmy" ${c.order === 'dmy' ? 'selected' : ''}>day/month/year</option><option value="ymd" ${c.order === 'ymd' ? 'selected' : ''}>year-month-day</option><option value="mdy" ${c.order === 'mdy' ? 'selected' : ''}>month/day/year</option></select></label>
+      <label><input type="checkbox" data-impopt="reverse" ${c.reverse ? 'checked' : ''}> Reverse amounts</label></div>
+    <p class="note">Tick Reverse amounts if your bank shows money out as a positive figure.</p>
+    ${prob ? `<p class="warnbox" role="alert">${esc(prob)}</p>` : `<p class="okbox">Reads all ${IMP_FILE.length} rows, 9 Dec to 15 Dec 2026.</p>`}
+    <div class="btnrow"><button class="btn blue" data-imp="preview" ${prob ? 'aria-disabled="true"' : ''}>Preview</button><button class="btn ghost" data-imp="choose">Back</button><button class="btn ghost" data-imp="close">Cancel</button></div>`;
+}
+function impPreviewHtml() {
+  const rows = impNew(), n = rows.length, sum = rows.reduce((s, r) => s + impCents(r[1]), 0);
+  const skipped = imp.feed ? IMP_FILE.length - IMP_HERE - n : 0, here = imp.again ? IMP_FILE.length : IMP_HERE;
+  const first = rows.length ? rows[rows.length - 1][0] : '', last = rows.length ? rows[0][0] : '';
+  const dm = d => +d.slice(0, 2) + ' ' + ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][+d.slice(3, 5) - 1];
+  const after = OPENING + TXNS.reduce((s, t) => s + t.amt, 0) + sum;
+  const balance = imp.kind !== 'ofx' || !n ? '' : imp.off
+    ? `<div class="warnbox"><p><b>Differs from the bank's balance on 15 Dec by ${fmt(1240)}.</b></p><p>The bank shows ${fmt(after - 1240)}; Everyday will show ${fmt(after)} after this import. A transaction may be missing here, or be here twice. Reconcile Everyday to find it.</p></div>`
+    : `<p class="okbox">Matches the bank's balance on 15 Dec: ${fmt(after)}.</p>`;
+  const colsLine = imp.kind === 'csv' ? `<p class="note">Columns: Date, Amount, Description${imp.guessed ? '' : ', as last time'}. <button class="linkbtn" data-imp="columns">Change columns</button></p>` : '';
+  if (!n) return `<h2 id="imp-title">Nothing new in this file</h2>
+    <p>All ${here} of its transactions are already in Everyday.</p>${colsLine}
+    <div class="btnrow"><button class="btn" data-imp="close">Close</button></div>`;
+  return `<h2 id="imp-title">Import into Everyday</h2>
+    <p class="isum"><b>${n} new transaction${n === 1 ? '' : 's'}</b>, ${dm(first)} to ${dm(last)} 2026. ${here} already here.${skipped ? ` ${skipped} left out: the bank feed brought them (to 11 Dec).` : ''}</p>
+    ${balance}
+    <div class="newrows" tabindex="0" aria-label="New transactions"><table><tbody>${rows.map(r => `<tr><td>${numDate(impDate(r[0]))}</td><td title="${esc(r[2])}">${esc(r[2])}</td><td>${fmt(impCents(r[1]))}</td></tr>`).join('')}</tbody></table></div>
+    <p class="note">They come in waiting for approval. Your payee rules apply, and any that match a transaction you typed join it.</p>
+    ${colsLine}
+    <div class="btnrow"><button class="btn blue" data-imp="go">Import ${n} transaction${n === 1 ? '' : 's'}</button><button class="btn ghost" data-imp="close">Cancel</button></div>`;
+}
+function impChooseHtml() {
+  return `<h2 id="imp-title">Import a bank file into Everyday</h2>
+    <div class="drop" data-impdrop><p>Drop a CSV or OFX file here</p><p class="note">or</p>
+      <label class="btn"><input type="file" accept=".csv,.ofx,.qfx,text/csv" hidden data-impfile>Choose a file</label></div>
+    <p class="note">Export it from your bank's website. Transactions already in Everyday are left out, so a file that overlaps an earlier one is fine.</p>
+    <p class="mock">Mock only: <button class="linkbtn" data-imp="f:csv">a CSV</button><button class="linkbtn" data-imp="f:ofx">an OFX</button><button class="linkbtn" data-imp="f:again">a file already imported</button><button class="linkbtn" data-imp="f:off">an OFX that differs from the bank</button><button class="linkbtn" data-imp="f:feed">Everyday with a bank feed</button>${savedCols ? '<button class="linkbtn" data-imp="f:forget">forget Everyday\'s columns</button>' : ''}</p>
+    <div class="btnrow"><button class="btn ghost" data-imp="close">Cancel</button></div>`;
+}
+function impHtml() {
+  if (!imp) return '';
+  const body = imp.step === 'choose' ? impChooseHtml() : imp.step === 'columns' ? impColsHtml() : impPreviewHtml();
+  return `<div class="veil"><div class="dialog wide imp" role="dialog" aria-modal="true" aria-labelledby="imp-title">${body}</div></div>`;
+}
+function impDo(what) {
+  if (what === 'open') { impOpen(); focusAfter = '[data-impfile]'; return; }
+  if (what === 'close') { imp = null; focusAfter = '[data-imp="open"]'; return; }
+  if (what === 'choose') { imp.step = 'choose'; return; }
+  if (what === 'columns') { imp.step = 'columns'; return; }
+  if (what === 'preview') { if (impProblem()) return; imp.step = 'preview'; return; }
+  if (what.startsWith('f:')) {
+    const k = what.slice(2);
+    if (k === 'forget') { savedCols = null; imp.cols = impGuess(); imp.guessed = true; return; }
+    imp.again = k === 'again'; imp.feed = k === 'feed'; imp.off = k === 'off';
+    return impFile(k === 'ofx' || k === 'off' ? 'ofx' : 'csv');
+  }
+  if (what === 'go') {
+    const rows = impNew();
+    if (imp.kind === 'csv') savedCols = { ...imp.cols, map: [...imp.cols.map] };
+    rows.forEach(r => TXNS.push({ d: impDate(r[0]), payee: r[2], cat: '', amt: impCents(r[1]), state: 'u', fresh: true }));
+    TXNS.sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : 0);
+    imp = null; focusAfter = '[data-imp="open"]';
+    toast(`${rows.length} transactions imported. They're waiting for approval.`);
+  }
+}
 function render() {
   const keep = $('.reg .scroll') ? $('.reg .scroll').scrollTop : 0;
   const rs = rows(), real = TXNS;
@@ -616,13 +764,13 @@ function render() {
           <button class="btn ghost ic" data-go="redo" ${redoStack.length && !entry ? '' : 'disabled'} title="${stepTitle('Redo', redoStack, 'Ctrl+Y')}">${ICON.redo}Redo</button>
           <span class="right"><input id="q" type="search" placeholder="Search" value="${esc(query)}" aria-label="Search">
             <span class="anchor"><button class="btn ghost ic" data-go="view" aria-expanded="${viewOpen}" aria-haspopup="dialog" title="${viewLabel()}">${ICON.filter}Filter${filtered() ? '<em class="dot" aria-label="filter is on"></em>' : ''}</button>${viewPanel()}</span>
-            <button class="btn ghost ic" data-act="import" title="Import a bank file">${ICON.import}Import</button></span></div>
+            <button class="btn ghost ic" data-imp="open" aria-haspopup="dialog" title="Import a bank file">${ICON.import}Import</button></span></div>
       </header>
       ${recPanel()}<section class="pane reg">${selBar()}<div class="scroll"><table class="${view.showRun ? '' : 'no-run'} ${view.showNote ? '' : 'no-note'}" style="${colStyle()}">
         <thead><tr><th><input type="checkbox" data-pick="all" ${allPicked ? 'checked' : ''} aria-label="Select all"></th><th class="mk"></th><th>Date${grip('date')}</th><th>Payee${grip('payee')}</th><th>Category${grip('category')}</th><th class="hide-s">Note</th><th class="num">Out${grip('out')}</th><th class="num">In${grip('in')}</th><th class="num hide-s">Running total${grip('run')}</th><th></th></tr></thead>
         <tbody>${addRow}${body}</tbody></table></div>
         <div class="keys"><span><span class="st u"></span>Not cleared</span><span><span class="st a"></span>To approve (bold)</span><span><span class="st c">&#10003;</span>Cleared</span><span><span class="st r">${PADLOCK}</span>Reconciled</span></div>
-        <div class="keys tips">${tips(!!entry)}</div></section></div></main>`;
+        <div class="keys tips">${tips(!!entry)}</div></section></div></main>${impHtml()}`;
   $('.reg .scroll').scrollTop = entry && entry.at < 0 ? 0 : keep;
   /* A box that is not drawn (a payment's or transfer's Category, which is words) falls back to Payee when a row opens. */
   if (focusAfter) { const f = $(focusAfter) || (selectAfter ? $('#np') : null); focusAfter = null; if (f) { f.focus(); if (selectAfter && f.select) f.select(); } selectAfter = false; }
@@ -1044,6 +1192,9 @@ document.addEventListener('pointerup', () => { if (!colDrag) return; colDrag = n
 document.addEventListener('dblclick', e => { const g = e.target.closest('[data-grip]'); if (!g) return; delete colW[g.dataset.grip]; saveCols(); render(); });
 document.addEventListener('click', e => {
   if (e.target.closest('[data-grip], #pop, #ctx')) return;
+  const im = e.target.closest('[data-imp]');
+  if (im) { if (im.getAttribute('aria-disabled') === 'true' || e.detail > 1 && im.dataset.imp === 'go') return; impDo(im.dataset.imp); return render(); }
+  if (imp) { if (!e.target.closest('.dialog')) e.preventDefault(); return; }
   const mk = e.target.closest('[data-match]');
   if (mk) { const r = mk.getBoundingClientRect(); closePop(); ctx = { list: [TXNS[+mk.dataset.match]], x: r.left, y: r.bottom, back: mk, top: $('.reg .scroll').scrollTop, only: 'unmatch' }; drawCtx(); return; }
   if (viewOpen && !e.target.closest('.anchor')) { viewOpen = false; render(); return; }
@@ -1099,6 +1250,18 @@ document.addEventListener('click', e => {
   else if (s) toggle(+s.dataset.st);
   if (p || ap || s || r) render();
 });
+document.addEventListener('change', e => {
+  const col = e.target.closest('[data-impcol]'), opt = e.target.closest('[data-impopt]'), f = e.target.closest('[data-impfile]');
+  if (!imp || !(col || opt || f)) return;
+  if (col) { imp.cols.map[+col.dataset.impcol] = col.value; focusAfter = `[data-impcol="${col.dataset.impcol}"]`; }
+  if (opt) { const k = opt.dataset.impopt; imp.cols[k] = opt.type === 'checkbox' ? opt.checked : opt.value; focusAfter = `[data-impopt="${k}"]`; }
+  if (f && f.files[0]) { imp.again = imp.feed = imp.off = false; impFile(/\.(ofx|qfx)$/i.test(f.files[0].name) ? 'ofx' : 'csv'); }
+  render();
+});
+document.addEventListener('dragover', e => { const d = e.target.closest('[data-impdrop]'); if (!d) return; e.preventDefault(); d.classList.add('over'); });
+document.addEventListener('dragleave', e => { const d = e.target.closest('[data-impdrop]'); if (d) d.classList.remove('over'); });
+document.addEventListener('drop', e => { const d = e.target.closest('[data-impdrop]'); if (!d || !imp) return; e.preventDefault();
+  const file = e.dataTransfer.files[0]; if (file) { impFile(/\.(ofx|qfx)$/i.test(file.name) ? 'ofx' : 'csv'); render(); } });
 document.addEventListener('change', e => { const v = e.target.closest('[data-view]'); if (!v) return;
   const k = v.dataset.view; if (v.type === 'checkbox') view[k] = v.checked; else if (v.value) { view[k] = v.value; view.range = 'custom'; if (view.from > view.to) view[k === 'from' ? 'to' : 'from'] = v.value; }
   render(); });
@@ -1135,6 +1298,8 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('input', e => { if (e.target.id === 'q') { query = e.target.value; render(); const q = $('#q'); q.focus(); q.setSelectionRange(query.length, query.length); } });
 document.addEventListener('keydown', e => {
+  /* While the import dialog is open, no key reaches the register; Escape closes it. */
+  if (imp) { if (e.key === 'Escape' && !e.defaultPrevented && !e.repeat) { impDo('close'); render(); } return; }
   if (ctx) return ctxKey(e);
   /* A column handle takes Left and Right (8 px, 32 with Shift) and Home (its floor); no key on it reaches the register's shortcuts. */
   const g = e.target.closest('[data-grip]');
@@ -1199,6 +1364,8 @@ document.addEventListener('keydown', e => {
   else return;
   e.preventDefault(); render();
 });
+{ const q = new URLSearchParams(location.search).get('imp');
+  if (q !== null) { impOpen(); if (q === 'csv' || q === 'ofx' || q === 'again' || q === 'feed' || q === 'off') { if (q !== 'csv') savedCols = impGuess(); impDo('f:' + q); } } }
 render();
 </script>
 </body>

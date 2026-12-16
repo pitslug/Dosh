@@ -277,7 +277,7 @@ The owner currently uses YNAB and wants to bring the budget across.
 
 ### 8.3 Bank file import
 
-CSV and OFX. Test against real export files from the owner's banks. Ask the owner for sample files (with sensitive values altered) before writing parsers. Column mapping should be saved per account.
+CSV and OFX. Test against real export files from the owner's banks. Ask the owner for sample files (with sensitive values altered) before writing parsers. Column mapping should be saved per account. Specified in `docs/SPEC.md` 4.31 (16 December 2026).
 
 ### 8.4 Later: feeder
 
