@@ -835,6 +835,37 @@ export interface IngestResult {
   results: { importId: string; status: 'created' | 'duplicate' | 'previouslyDeleted'; transactionId: Id | null }[];
 }
 
+// ---------- 4.31 Bank file import ----------
+
+export type BankFileDateOrder = 'dayMonthYear' | 'yearMonthDay' | 'monthDayYear';
+/** A CSV's columns (`CsvColumns`): indexes from 0; Amount, or Out and/or In; `width` the number of columns confirmed (2 to 50). */
+export interface BankFileColumns {
+  hasHeadings: boolean; date: number; amount: number | null; out: number | null; in: number | null; description: number; note: number | null;
+  dateOrder: BankFileDateOrder; reverseAmounts: boolean; width: number;
+}
+/** What a file holds and what an import would do with it. `counts.rows` equals the sum of the other five. */
+export interface FileImportPreview {
+  format: 'csv' | 'ofx';
+  columns: BankFileColumns | null;
+  columnsGuessed: boolean;
+  /** Plain words naming the first row the columns cannot read; then there is no `planHash`. */
+  columnsProblem: string | null;
+  /** A CSV's first five lines, split into cells as they are in the file. */
+  firstLines: string[][];
+  firstDate: IsoDate | null;
+  lastDate: IsoDate | null;
+  counts: { rows: number; new: number; alreadyHere: number; deletedEarlier: number; skippedZero: number; skippedFeed: number };
+  /** The bank feed's newest posted date, only when rows were skipped for it. */
+  feedThrough: IsoDate | null;
+  /** At most 500 of the rows deleted earlier; `counts.deletedEarlier` counts them all. */
+  deleted: { date: IsoDate; payeeText: string; amountCents: Cents }[];
+  planHash: string | null;
+}
+/** The file goes as the `file` part; `columns` only when the person changed them. */
+export interface FileImportPreviewRequest { file: Blob; columns?: BankFileColumns }
+export interface FileImportRequest extends FileImportPreviewRequest { planHash: string; restoreDeleted: boolean }
+export interface FileImportResult { imported: number; restored: number; matched: number; alreadyHere: number; skippedFeed: number; skippedZero: number }
+
 // ---------- 4.6 Budget ----------
 
 export type Scale = 'week' | 'fortnight' | 'month' | 'year';
