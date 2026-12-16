@@ -68,7 +68,13 @@ const MARKERS = [
   'so the start date cannot move earlier.', 'cannot reach its bank account just now.',
   // A loan's rates and its bank's figures (SPEC 4.25): refusals the client only ever shows from an answer.
   'Only a loan account has rates.', 'A loan keeps at least one rate.', 'A loan rate must be between', 'There is no such rate on this loan.', 'Only a loan account has loan details.',
-  'openfeed did not answer.'];
+  'openfeed did not answer.',
+  // Bank file import (SPEC 4.31): the server's refusals and column words the fixtures answer, which the client only ever shows
+  // from an answer.
+  'Choose a CSV or OFX file exported from your bank.', 'This file has no transactions.', 'Export one account at a time.',
+  'not Australian dollars.', 'The columns could not be worked out from this file.', 'Choose which column is the Amount, or which are Out and In.',
+  'Each column can be chosen for one thing only.', 'This account changed since the preview.', 'Reopen it before importing a file.',
+  'A bank file goes into a cash account', 'Preview the file first: planHash is required.', 'A file can be read with 2 to 50 columns.'];
 const dist = new URL('../dist/', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1');
 
 function files(dir) {
