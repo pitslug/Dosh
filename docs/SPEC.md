@@ -8,10 +8,15 @@ This turns `docs/BRIEF.md` into buildable rules. The brief says what and why; th
 Budgeting.sln
 Directory.Build.props         warnings are errors, nullable on
 src/Engine/                   Budgeting.Engine: pure library, no package references, no I/O
-src/Api/                      Budgeting.Api: ASP.NET Core 8, EF Core 8, Postgres
+src/Api/                      Budgeting.Api: ASP.NET Core 8, EF Core 8, Postgres or sqlite (4.33)
+src/Tray.Rules/               Budgeting.Tray.Rules: the Windows tray's rules, net8.0, no UI (4.34)
+src/Tray/                     the Windows tray, net8.0-windows, Windows Forms; only in Tray.sln (4.34)
 src/web/                      React + TypeScript + Vite client
 tests/Engine.Tests/           xUnit
 tests/Api.Tests/              xUnit, runs the real API in memory on sqlite (TestHost.cs)
+tests/Tray.Rules.Tests/       xUnit, in Budgeting.sln
+tests/Tray.Smoke/             console smoke test of the published server; only in Tray.sln
+Tray.sln                      src/Tray, src/Tray.Rules, their tests and the smoke test; built in CI's Windows job
 mockups/                      static design reference, the source of truth for look and behaviour
 ```
 
@@ -19,7 +24,7 @@ Already in place and not to be restructured: `Money` (src/Engine/Money.cs), `IFe
 
 Rules that keep parallel work from colliding:
 
-- A feature never edits `Program.cs` or `AppDbContext`. It adds an `IFeature` class and `IEntityTypeConfiguration<T>` classes in its own folder.
+- A feature never edits `Program.cs` or `AppDbContext`. (The one exception, made once for 4.33: `Program.cs` registers the context by provider.) It adds an `IFeature` class and `IEntityTypeConfiguration<T>` classes in its own folder.
 - Package references are already in the project files. If one is truly missing, add it and say so in the report.
 - The name "Dosh" appears in no identifier, namespace, file name or database object. The display name comes from the `APP_NAME` setting, default "Dosh".
 - .NET 8 only. No `float`, `double` or `decimal` anywhere money or a rate is calculated. Rates are integer basis points (5.50% is 550).
@@ -2479,7 +2484,7 @@ Everything for 1.0.0 collects on branches; nothing more is tagged until 1.0.0, w
 
 1. **S, sqlite for real (4.33).** Server only, and the riskiest. First task: the migration binding and `BEGIN IMMEDIATE` proven. Then the first sqlite migration and the test host's template, start-up migrating and the refusal for a development file, the shared snapshot decisions and the sqlite snapshot, write-ahead logging, the clean stop, clashes as 409 `database_busy`, keys on Windows, `MigrationTests` for both providers, and `TRUSTED_PROXIES=none`.
 2. **U, update available (4.36).** Server and web, independent of S; may run beside it.
-3. **T, the tray (4.34).** After S. `Tray.Rules` and its tests first, then `src/Tray`; in the server, `STOP_WHEN_STDIN_CLOSES`, `INSTALL_KIND`, `AUTH_RESET_OUTCOME_FILE` and the start-up line's data directory.
+3. **T, the tray (4.34).** After S. `Tray.Rules` and its tests first, then `src/Tray`; in the server, `STOP_WHEN_STDIN_CLOSES`, `AUTH_RESET_OUTCOME_FILE` and the start-up line's data directory. (`INSTALL_KIND` came with U, which reads it.)
 4. **P, packaging and CI (4.35).** After T. First task: Velopack's install folder and uninstall confirmed. Then the Windows job, the smoke test, releases and test builds, and `version.mjs`'s test version.
 5. **D, docs.** `docs/DEPLOY.md`'s Windows section (install, the SmartScreen warning, backups and restoring, the bank feed with a pasted key, snapshots and going back a version), the SignPath steps for the owner, the update line for Docker, and these AGENTS.md rules:
    - A file the app copies (a snapshot, a backup) is written under a name no rule judges and renamed into its judged shape only when complete, from a closed, unpooled connection.
