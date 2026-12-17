@@ -35,7 +35,6 @@ Open items found during the build that were not fixed in the slice that found th
 - Undo by hand not yet tried for a reconcile against the real server (desktop).
 
 ## Updating and versions (owner, 1 December 2026)
-- An in-app "update available" notice for admins. Build just before the image goes public: a private image cannot be checked without a stored token. No update button inside the app: replacing its own container would need Docker access. Owner, 5 December 2026: wait until the image is public, then read the public tag list; no token. Owner, 5 December 2026: Dosh only notifies; the person updates the container however they like (no Docker access, no update button).
 
 ## Ideas from the owner (1 December 2026)
 - **Plan on the Runway and the Board** (owner, 15 December 2026: after 1.0.0, a question). In Plan the Runway fills every week with the same averaged figure, which says nothing a date can, and the Board's tiles only change their line to 'Averages $X a month'. Decide whether Plan belongs to List alone (Now/Plan hidden or switched to Now on the other layouts), which would remove a feature, so not before 1.0.0.

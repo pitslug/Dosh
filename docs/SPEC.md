@@ -1875,7 +1875,7 @@ The start-up line (6.1) and the read below both take it from `AppVersion.Current
 
 Signed-in people only (401 otherwise), so nobody outside can tell which version an instance runs. It says the version and nothing else. The web client shows it as the last line of the accounts side panel, "Version 0.1.0", from this read, kept for the life of the page (a new image shows after a reload), and never from a value of its own; nothing is shown until it answers. The fixtures answer `9.9.9-fixtures`.
 
-**Not built.** An "update available" notice waits until the image is public (owner, 5 December 2026); see `TODO.md`.
+**Update available.** 4.36 adds the newest release to this read (owner, 17 December 2026).
 
 ### 4.17 Bank feed: the public key (owner, 6 December 2026; privacy notice removed 17 December 2026)
 
@@ -2333,6 +2333,123 @@ Each write sets `SortOrder` to 0, 1, 2 and so on in the order sent, and changes 
 
 **Packages.** One package, server then web in that order, tests first: each write's order and its one save; every 409 case (missing, extra, repeat, another budget's id, a closed account, a line item sent as a top-level category); a close racing an account order; the Categories window's buttons sending one write; the Accounts window: its menu entry, its groups with closed accounts last, one write per press, its ends and in-flight state, focus, a held key, refusals on the row, Edit… and Add account opening the dialog over it and the focus coming back, and the dialog with no Order line. Mock-up first: the Accounts window in `mockups/assets/windows.js` and the budget menu in `mockups/assets/common.js`.
 
+### 4.33 Sqlite as a production database (owner, 17 December 2026: for the Windows app, in 1.0.0)
+
+Until now sqlite was for tests and development only: start-up built its schema from the model when it created the file (`EnsureCreatedAsync`) and never changed it again, and 6.2's snapshot never ran on it. The Windows app (4.34) keeps its budget in a sqlite file on the person's PC, so every upgrade must carry that file forward. This section makes sqlite a database a release can run on, anywhere `DB_PROVIDER=sqlite` is set; the Docker set-up in `docs/DEPLOY.md` stays on Postgres.
+
+**Migrations.** Sqlite gets its own migration set, beside the Postgres one, in `src/Api/Data/SqliteMigrations` with its own model snapshot. It is bound to a context type of its own, `SqliteAppDbContext`, a subclass of `AppDbContext` that adds nothing (no sets, no configuration), registered as the `AppDbContext` service when the provider is sqlite, so every feature keeps injecting `AppDbContext`. The first sqlite migration creates the whole current schema. From then on a change to any entity adds two migrations of the same name in the same change, one per provider (the two `dotnet ef migrations add` commands go in AGENTS.md's validation notes), and `MigrationTests` fails when either provider's model snapshot differs from the model. (The package's first task proves this binding against EF Core 8 before anything else is built on it; if EF Core cannot find the sqlite set this way, the package stops and the coordinator chooses between separate migrations assemblies and a second design-time factory.)
+
+**Start-up.** On sqlite, start-up migrates (`MigrateAsync`), as Postgres does; `EnsureCreatedAsync` is no longer called anywhere in `src/Api`. A file that has tables but no migrations history (one made by a development build before this change) stops start-up with a fixed Error event: "This sqlite database was made by a development build and cannot be upgraded. Move it aside and start again." Nothing is altered. The AGENTS.md rule that a local sqlite database is never altered changes to: a local development database made before 4.33 is deleted, not upgraded. Tests keep building their sqlite databases from the model, as now (speed); migrations are proven by `MigrationTests` (an empty file migrated to the latest has no pending model changes, and each sqlite migration applies to a file holding rows of every budget-data entity).
+
+**Snapshot before a migration, on sqlite.** 6.2's model, keep the last good two, with files instead of databases, in `{DATA_DIR}/snapshots`:
+- A start with migrations pending and at least one applied copies the database with sqlite's online backup (`SqliteConnection.BackupDatabase`) to `<file>_snap_<yyyyMMddHHmmss>_<applied>_pending.db`, where `<file>` is the database file's name without its extension, the stamp is UTC from the injected `TimeProvider`, and `<applied>` is how many migrations were applied. A pending copy stamped within 24 hours is reused instead, the fewest applied then the oldest (a server restarted on a failing upgrade takes no new copy).
+- Every start whose database set-up succeeds renames each pending copy to `..._good.db`, keeps the copy this start took or reused, fills to two good copies by most applied (a tie to the newer stamp), and deletes the rest. Only names of exactly that shape are judged; anything else in the folder is never touched.
+- A copy that cannot be taken stops start-up before any migration, with a fixed Error event naming the failure's type and `DB_SNAPSHOT=off` as the way past. `DB_SNAPSHOT` works as on Postgres, and the start-up line says `Snapshot=on` or `off` for sqlite as it does for Postgres.
+- Restoring is by hand, documented in `docs/DEPLOY.md`'s Windows section: Quit, copy the snapshot over the database file, install the previous version.
+
+**Several connections at once.** A real install has more than one connection: a scheduled bank feed pull, a page's reads and a person's writes can overlap. (The test host shares one connection, so none of this was ever exercised.)
+- Start-up sets the database to write-ahead logging (`PRAGMA journal_mode=WAL`, kept in the file), so reads never wait for a write.
+- Every connection waits up to 30 seconds for another writer before giving up (the connection string's default timeout), and a transaction that will write begins by taking the write lock (`BEGIN IMMEDIATE`), so two writers queue rather than fail part-way.
+- A write still refused for want of the lock (sqlite's busy or locked result) is a clash: `BudgetService.IsSerialisationClash` recognises it anywhere in the exception chain, as it does Postgres's 40001, so every path that answers a clash with a 409 (or retries) does the same on sqlite, and none answers 500.
+- Tests on real files (not the shared test connection): two connections writing at once both land, one after the other; a writer held past the timeout makes the other answer the path's 409, never a 500; a read during a held write returns at once.
+
+**Keys on Windows.** On Windows the data-protection keys in `{DATA_DIR}/keys` are also encrypted with the Windows account's own key (`ProtectKeysWithDpapi`), and the Unix file-mode checks of `DataProtectionSetup` are skipped (the folder is in the person's own profile, which only they can read); `KeyStorageStatus.KeysInDataDir` is true there, so bank feed keys can be made. A copy of the data folder taken to another PC or Windows account cannot read them: sign-ins end, the single sign-on secret must be typed again, and bank feed keys must be made again (4.34, Backups).
+
+**Not changed.** No other rule changes with the provider. Sorting `DateTimeOffset` in memory, the snapshot's raw SQL only for Postgres, and every query shape stay as they are.
+
+### 4.34 The Windows app (owner, 17 December 2026: part of 1.0.0)
+
+The Windows app is the same server and the same web client, run on the person's own PC by a small tray program. It is for a household with no server of its own. The owner's decisions: a tray program started at sign-in (not a Windows service, so no administrator rights); normal sign-in, exactly as on a server; reachable from this PC only; the pages open in the default browser; daily backups to a folder the person chooses; released to anyone on GitHub.
+
+**Two programs.** `src/Desktop` (target `net8.0-windows`, Windows Forms for the tray icon and its few dialogs) is the tray program. It starts the server, `src/Api` published self-contained for `win-x64` with the web client in its `wwwroot`, as a child process. The server is the same code as the Docker image's; the tray only sets its configuration. The solution still builds on Linux (`EnableWindowsTargeting`); the tray's tests that need Windows run in CI's Windows job (4.35). "Dosh" stays out of code identifiers: names come from `APP_NAME`.
+
+**Where things live.** The program files are wherever the installer put them (4.35) and are replaced by each update. Everything the person owns is in `%LOCALAPPDATA%\<APP_NAME>`:
+- `budget.db` (the database), `snapshots\` (4.33), `config\` (the keys, `DATA_DIR`), `logs\`;
+- `desktop.json`: the port, the backup folder, the time of the last backup and its outcome, and whether this is the first start. Read on every start and validated (anything unreadable is treated as missing, and a missing port is chosen again).
+
+Uninstalling removes the program and leaves this folder.
+
+**The server's configuration** (environment, set by the tray only):
+- `DB_PROVIDER=sqlite`, `DB_SQLITE=Data Source=<data>\budget.db`, `DATA_DIR=<data>\config`;
+- `ASPNETCORE_URLS=http://127.0.0.1:<port>`: this PC only, never another address;
+- `AllowedHosts=127.0.0.1;localhost`, so a page that reaches the port under another name (DNS rebinding) is refused;
+- `TRUSTED_PROXIES=127.0.0.1/32`, so start-up gives no warning about private ranges;
+- `INSTALL_KIND=windows` (6; read only by 4.36's words);
+- `STOP_WHEN_STDIN_CLOSES=true` (6): the server stops gracefully when its standard input closes. The tray holds that pipe open, so Quit, and a tray that crashes or is killed, stop the server too.
+
+**Port.** The first start uses 47815, or the next free port up to 47835, and stores it; later starts always use the stored port (sign-ins and bookmarks belong to it). If the stored port is taken when the tray starts, the tray does not move: it says "Another program is using port <n>. Quit it, then choose Retry." with Retry and Open logs folder.
+
+**Starting and stopping.**
+- One tray per Windows account (a named mutex). Starting it again (the Start menu entry) while one runs opens Dosh in the browser and exits.
+- At start the tray launches the server and waits for `/api/health` (up to two minutes, since an upgrade migrates first). The icon shows starting, running or stopped.
+- The browser opens by itself only on the first start after install and when the person starts the program from the Start menu or double-clicks the icon, never when it starts at sign-in.
+- If the server exits on its own, the tray starts it again, at most three times in five minutes, each time with a notification; after that it stays stopped and says "Dosh stopped. Open logs folder to see why." with Start again.
+- Quit, and Windows signing out or shutting down, close the server's input and wait up to 15 seconds before ending it.
+- Logs: the server's output goes to `logs\server-<yyyyMMdd>.log`, the tray's own to `logs\tray-<yyyyMMdd>.log`; files older than 14 days are deleted. Neither holds anything the server's own logs would not (6.1).
+
+**Menu.** Open (the default, also a double-click), Back up now, Backup folder…, Start at sign-in (a tick, on after install; it writes the current user's Run entry), Reset password…, Open logs folder, Restart to update (only while an update is ready, 4.35), Quit.
+
+**Signing in.** Unchanged from the server: the first start shows the one-time set-up screen, and the person creates their user there. Single sign-on works as anywhere but is not suggested.
+
+**Reset password.** For a person who has forgotten theirs. A dialog asks for the username and a new password twice; it checks only that neither is empty and the two match, and the server judges the password as 4.1a's recovery does. The tray writes the two lines to `<data>\config\reset.txt`, restarts the server with `AUTH_RESET_ADMIN_PASSWORD_FILE` pointing at it (4.1a, Recovery: an existing user gets the password and admin, and is signed out everywhere), deletes the file as soon as the server is up again, and restarts it once more without the variable. It tells the person the outcome from the server's fixed recovery event in its log: applied ("Done. Sign in with the new password."), an unknown user ("No user is called <name>.") or a refused file ("That password was not accepted. Try a longer one."). Anyone signed in to this Windows account can already read the database, so this opens nothing new. The file never leaves the data folder and is deleted even when the reset fails.
+
+**Backups** (owner, 17 December 2026).
+- On the first start the tray asks: "Choose a folder for a daily copy of your budget. A OneDrive or other cloud folder keeps it safe if this PC is lost." with Choose folder… and Not now. Not now leaves the menu entry as "Backup folder… (not set)" and asks nothing again.
+- With a folder set, the tray copies the database with sqlite's online backup (safe while the server runs) on start when the last copy is more than 24 hours old, every 24 hours while running, and on Back up now. Each copy is `<APP_NAME>-backup-<yyyyMMdd-HHmmss>.db`, written under a temporary name and renamed when complete. The newest 14 of exactly that shape are kept; nothing else in the folder is ever deleted.
+- A failure (the folder gone, a full disk) is one notification a day, and the menu says "Last backup failed" until a copy succeeds.
+- A copy holds the budget, not the keys: restored on another PC, every sign-in works with its password, but single sign-on's secret must be typed again and the bank feed's keys made again (4.33). `docs/DEPLOY.md`'s Windows section says how to restore: Quit, copy the backup over `budget.db`, start Dosh.
+- The privacy notice (`docs/PRIVACY.md`) already says backups are the owner's own, kept where they choose.
+
+**Bank feed.** Works as on a server, with the key pasted into openfeed (4.17: the key address on this PC is not public, and Settings says so). Connecting returns the browser to `http://127.0.0.1:<port>`, which 4.18 allows on loopback. **Unverified, and a release blocker:** whether openfeed accepts a return address on `127.0.0.1` over plain HTTP. It is tried once, with a registration of the owner's, before 1.0.0 is tagged; if openfeed refuses it, the bank feed in the Windows app is the subject of a decision for the owner before the release.
+
+**Not in 1.0.0.** Reaching the app from another device (phone, another PC), its own window, a Windows service, an update button in the web client, and automatic restore.
+
+### 4.35 Windows packaging, releases and updates (owner, 17 December 2026)
+
+**Installer and updates: Velopack.** The tray program and the server's publish are packed into one Velopack package. Setup installs for the current Windows user only (no administrator), adds a Start menu entry, sets Start at sign-in, and starts the tray. Uninstall removes the program and the Run entry and leaves the data folder (4.34).
+
+**One version.** The Windows package takes the version from `.github/scripts/version.mjs` (4.16), exactly as the image does: the tray shows it in its menu's tooltip, and the server reads it as always.
+
+**Releases.** A push of a release tag `vX.Y.Z` (4.16's rules) also runs a Windows job: it publishes the server for `win-x64`, builds the tray, packs both with Velopack, and creates the GitHub Release `vX.Y.Z` with the setup program and Velopack's update files. That release is what 4.36 and the tray's updater read. It is a full release, never marked pre-release, signed or not: until signing is in place the setup program is unsigned (Windows SmartScreen warns; the person chooses More info, then Run anyway; the release notes and `docs/DEPLOY.md` say so). The release notes are written by the coordinator, in plain words, before the tag.
+
+**Test builds** (for testers before a release, such as the owner's friend before 1.0.0). A manually run workflow (`workflow_dispatch`) on any branch builds the Windows package with that commit's development version (4.16, `X.Y.Z-dev.n+sha`) and publishes it as a GitHub pre-release whose tag is `test-<version>`. No image is built, and no tag of 4.16's release shape is made, so 4.36's check and the image job never see it. A test build's tray updates from test builds; a release build's from releases only.
+
+**Signing.** The owner applies to the SignPath Foundation (free signing for open source projects). Once approved, a SignPath step signs the tray, the server's executable and the setup program in the same Windows job (test builds too). Nothing else changes. `docs/DEPLOY.md` gets a short section for the owner on applying.
+
+**Updates.** The tray checks GitHub's releases with Velopack at start and every 24 hours (a release build takes full releases only; a test build takes test builds), downloads quietly, and then shows "Update ready. It installs when you quit Dosh, or choose Restart to update." and the menu entry Restart to update. Applying is Quit's work: stop the server (4.34), let Velopack swap the program, start the tray again (on Restart to update) or not (on Quit). It never restarts on its own while running. The new server migrates at its first start, with a snapshot first (4.33). There is no downgrade; a bad update is undone by restoring the snapshot and installing the previous release by hand (`docs/DEPLOY.md`).
+
+**CI.** A Windows job (`windows-latest`) on every pull request builds the tray and runs its tests; on a release tag it also packs and publishes (above). On pull requests it also runs a smoke test: start the published server with the tray's configuration on a fresh sqlite file, create the first user through the set-up screen's API, read the budget, stop it through its input, and start it again on the same file.
+
+**Tests of the tray** (no Windows UI needed: the rules are plain classes the Forms code calls): the port choice and the stored port; one tray per account; restart limits; the backup schedule, file names, the temporary name, keeping 14 and touching nothing else; the reset file written and always deleted; `desktop.json` read and validated; the server's environment exactly as 4.34 lists it.
+
+### 4.36 Update available (owner, 17 December 2026: in 1.0.0, Windows and Docker)
+
+Replaces 4.16's "Not built" note and the `TODO.md` entry. The server finds out whether a newer release exists, and the web client says so under the version line.
+
+**The check.** A hosted service asks GitHub for the repository's releases once at start-up (after the first minute) and every 24 hours: `GET https://api.github.com/repos/<UPDATE_REPOSITORY>/releases` (default `pitslug/Dosh`, 6), no token, with a fixed `User-Agent` of the app name only. It reads only each release's `tag_name`, `prerelease` and `html_url`, through readers that cannot throw (AGENTS.md: outside JSON), keeps releases not marked pre-release whose tag has exactly 4.16's release shape, and picks the highest version. A development or test build compares as its version says (4.16 sorts it above the release it follows), so it is told of the next release only. The answer is held in memory only. Nothing about the budget, the people or the instance is sent: an anonymous request from the server's address. A failure of any kind (no network, GitHub's rate limit, a malformed answer) keeps the last answer, logs a fixed Debug event with the status or the exception's type name, and tries again at the next 24 hours. `UPDATE_CHECK=off` (6) makes no request at all. Every request goes through one `HttpClient` factory, which tests replace with a stub, as for openfeed and YNAB: nothing in the repo ever reaches GitHub's API.
+
+**The read.** `GET /version` (4.16) becomes `{ version, latest, releaseUrl, installKind }`: `latest` is the newest release's version only when it is above the running one (semantic version order), otherwise null; `releaseUrl` its `html_url` (kept only when it starts `https://github.com/`), or null; `installKind` is `windows` or `server` (`INSTALL_KIND`, 6). Signed-in people only, as before. The fixtures answer `latest: null` by default, and a fixture option gives one.
+
+**The web client.** Under "Version 1.0.0" in the accounts side panel, while `latest` is not null, one more line in the same style:
+- server: "Update available: 1.0.1", the version a link to `releaseUrl` (new tab);
+- Windows: "Update available: 1.0.1. It installs when you quit Dosh or choose Restart to update in the tray.", the version a link as above.
+
+The version read is kept for the life of the page, as now, so the line appears after a reload. Mock-up first (the side panel's last lines in the mock-ups).
+
+**Docker.** `docs/DEPLOY.md` explains the line and how to update the container (pull, then restart). The image's package on GitHub's registry is made public before 1.0.0 (the owner, in GitHub's settings; still open from 0.4.0), or nobody else can pull it. The GitHub Release that the check reads is created by 4.35's tag job, so a release tag gives Docker and Windows the same notice.
+
+### 4.37 Building 4.33 to 4.36 (1.0.0)
+
+Everything for 1.0.0 collects on branches; nothing more is tagged until 1.0.0, which ships the image and the Windows app together (owner, 17 December 2026: the self-hosted release waits for the Windows app). Packages, in this order, each tests first and each reviewed:
+
+1. **S, sqlite for real (4.33).** Server only, and the riskiest: the binding of the sqlite migration set first, then the first sqlite migration, start-up migrating, the refusal for a development file, the sqlite snapshot, write-ahead logging and the write lock, clashes as 409, keys on Windows, and `MigrationTests` for both providers. Its tests run in the existing jobs; the real-file concurrency tests run on sqlite only.
+2. **U, update available (4.36).** Server and web, independent of S; may run beside it.
+3. **T, the tray (4.34).** After S. `src/Desktop` and its tests, `STOP_WHEN_STDIN_CLOSES` and `INSTALL_KIND` in the server.
+4. **P, packaging and CI (4.35).** After T: Velopack, the Windows job, the smoke test, release and test-build publishing.
+5. **D, docs.** `docs/DEPLOY.md`'s Windows section (install, the SmartScreen warning, backups and restoring, the bank feed with a pasted key, snapshots and going back a version), the SignPath steps for the owner, the update line for Docker, and AGENTS.md's rules for every package.
+
+Before 1.0.0 is tagged: a test build installed on the owner's PC and checked by the coordinator (screenshots), then on the owner's friend's; the openfeed return address on `127.0.0.1` tried (4.34, Bank feed); the image package made public (4.36).
+
 ## 5. Web client
 
 `src/web`: React 18, TypeScript strict, Vite, React Router, TanStack Query. No component library. Headless primitives are allowed for accessibility (dialog, popover, combobox). Styling is plain CSS with custom properties.
@@ -2354,7 +2471,7 @@ Each write sets `SortOrder` to 0, 1, 2 and so on in the order sent, and changes 
 
 Every setting can also be given as `NAME_FILE` pointing at a file.
 
-`APP_NAME`, `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `AUTH_PASSWORD_ENABLED` (default true), `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_SCOPES` (default `openid profile email`), `OIDC_LABEL` (button text, default "Single sign-on"), `OIDC_AUTO_CREATE` (default false), `TRUSTED_PROXIES`, `DATA_DIR` (default `/config`, holds the data-protection keys), `DB_SNAPSHOT` (`on`, the default, or `off`; 6.2), `TZ`.
+`APP_NAME`, `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `AUTH_PASSWORD_ENABLED` (default true), `OIDC_ISSUER`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `OIDC_SCOPES` (default `openid profile email`), `OIDC_LABEL` (button text, default "Single sign-on"), `OIDC_AUTO_CREATE` (default false), `TRUSTED_PROXIES`, `DATA_DIR` (default `/config`, holds the data-protection keys), `DB_SNAPSHOT` (`on`, the default, or `off`; 6.2), `TZ`, `DB_PROVIDER` (`postgres`, the default, or `sqlite`, 4.33) with `DB_SQLITE` (the sqlite connection string), `UPDATE_CHECK` (`on`, the default, or `off`; 4.36), `UPDATE_REPOSITORY` (default `pitslug/Dosh`; 4.36), `INSTALL_KIND` (`server`, the default, or `windows`; set by the Windows app, 4.34) and `STOP_WHEN_STDIN_CLOSES` (default false; set by the Windows app, 4.34).
 
 OIDC is on when `OIDC_ISSUER` and `OIDC_CLIENT_ID` are both set.
 
@@ -2381,7 +2498,7 @@ What is never logged, at any level: an exception's message, amounts, payee names
 
 ### 6.2 Snapshot before a migration (owner, 6 December 2026)
 
-A new version applies its migrations at start-up (`DatabaseSetup.InitialiseAsync`). On Postgres, when migrations are pending **and** at least one is already applied, it first copies the database inside the same server; the code is `src/Api/Data/DatabaseSnapshot.cs`. A fresh database (nothing applied) has nothing to protect and takes none, and neither does a start with nothing pending. Sqlite (development only) never takes one, and its start-up line says so (`Snapshot=never (sqlite)`).
+A new version applies its migrations at start-up (`DatabaseSetup.InitialiseAsync`). On Postgres, when migrations are pending **and** at least one is already applied, it first copies the database inside the same server; the code is `src/Api/Data/DatabaseSnapshot.cs`. A fresh database (nothing applied) has nothing to protect and takes none, and neither does a start with nothing pending. Sqlite takes its copies as files, under the same model (4.33).
 
 - **How.** `CREATE DATABASE "<snapshot>" TEMPLATE "<db>"`, outside any transaction, with no command timeout, on its own unpooled connection to the server's maintenance database `postgres` (the configured host, port and credentials). The app's pooled connections to `<db>` are cleared first, because a copy needs no other session on its source; hosted services start only after this step and the sign-in keys are files, so nothing else of the app's is connected. Postgres itself waits about 5 seconds inside `CREATE DATABASE` for other sessions to leave before raising "another session" (SQLSTATE 55006); the app tries five times in all, pausing half a second longer each time, so a source that stays busy fails after about 30 seconds.
 - **Name.** `<db>_snap_<yyyyMMddHHmmss>`, UTC, from the injected `TimeProvider`. The `<db>` part is cut, whole characters only, so the name fits Postgres's 63-byte identifier limit. Names are always quoted identifiers (a double quote doubled); a database name with a double quote or a NUL stops start-up (fixed event naming `DB_NAME`), and any other character, a hyphen for instance, is accepted. Two databases on one server whose names share their first 43 bytes share a snapshot namespace: each start judges, reuses and prunes the other's copies as its own.
@@ -2398,11 +2515,11 @@ A new version applies its migrations at start-up (`DatabaseSetup.InitialiseAsync
 
 ## 7. Container and CI
 
-One image: the API serving the built web client from `wwwroot`. It listens on 8080 as a non-root user and exposes `/api/health`. GitHub Actions builds and tests on every push and pull request, runs the API tests a second time against a Postgres service, and publishes `ghcr.io/<owner>/<repo>` on pushes to `main` (tagged `sha-<short commit>`) and on a push of a release tag `vX.Y.Z` on a commit on `main` (tagged `X.Y.Z` and `latest`, so `latest` is always the newest release; owner, 6 December 2026). The version baked into each image is 4.16's.
+One image: the API serving the built web client from `wwwroot`. It listens on 8080 as a non-root user and exposes `/api/health`. GitHub Actions builds and tests on every push and pull request, runs the API tests a second time against a Postgres service, and publishes `ghcr.io/<owner>/<repo>` on pushes to `main` (tagged `sha-<short commit>`) and on a push of a release tag `vX.Y.Z` on a commit on `main` (tagged `X.Y.Z` and `latest`, so `latest` is always the newest release; owner, 6 December 2026). The version baked into each image is 4.16's. A Windows job builds and tests the tray, and on a release tag packs the Windows app and creates the GitHub Release (4.35).
 
 ## 8. Not in this pass
 
-Bank file import, the loan page, bank links, native apps. (The Runway and Board layouts, several budgets (4.10), the YNAB import (4.11), undo and redo (4.14) and needs by a date (4.15) were added after the first pass. Scheduled transactions on an account and matching with bank arrivals are later features, brief section 11.)
+Bank file import, the loan page, bank links, native apps (the Windows app came later, 4.34). (The Runway and Board layouts, several budgets (4.10), the YNAB import (4.11), undo and redo (4.14) and needs by a date (4.15) were added after the first pass. Scheduled transactions on an account and matching with bank arrivals are later features, brief section 11.)
 
 ## 9. Work packages
 
