@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The Windows tray program (docs/SPEC.md 4.34): wiring only. Every rule it follows is in Tray.Rules, tested in
+       Budgeting.sln. Built through Tray.sln, on Windows only. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <RootNamespace>Budgeting.Tray</RootNamespace>
+    <AssemblyName>Budgeting.Tray</AssemblyName>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Tray.Rules\Tray.Rules.csproj" />
+  </ItemGroup>
+
+</Project>
