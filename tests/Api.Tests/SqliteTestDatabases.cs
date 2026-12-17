@@ -35,7 +35,21 @@ internal static class SqliteTestDatabases
     private static SqliteConnection BuildTemplate()
     {
         var template = new SqliteConnection("Data Source=:memory:");
-        template.Open();
+        try
+        {
+            template.Open();
+            Migrate(template);
+            return template;
+        }
+        catch
+        {
+            template.Dispose();
+            throw;
+        }
+    }
+
+    private static void Migrate(SqliteConnection template)
+    {
         var services = new ServiceCollection();
         services.AddScoped<CurrentBudget>();
         services.AddDbContext<AppDbContext, SqliteAppDbContext>(o => o.UseSqlite(template));
@@ -52,6 +66,5 @@ internal static class SqliteTestDatabases
         if (applied.Count == 0 || !applied.SequenceEqual(known))
             throw new InvalidOperationException(
                 $"The sqlite test template has {applied.Count} of {known.Count} migrations applied; every host database would be wrong.");
-        return template;
     }
 }

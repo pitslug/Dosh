@@ -83,6 +83,30 @@ public sealed class SqliteStartupTests : IDisposable
     }
 
     [Fact]
+    public void An_interceptor_added_to_a_file_host_sees_its_saves()
+    {
+        var saves = new CountingSaves();
+        using var host = TestHost.OnSqliteFile(_path);
+        host.Interceptors.Add(saves);
+        _ = host.CreateClient(); // start-up seeds the default budget with a save
+
+        Assert.True(saves.Count >= 1, $"{saves.Count} saves seen");
+    }
+
+    private sealed class CountingSaves : Microsoft.EntityFrameworkCore.Diagnostics.SaveChangesInterceptor
+    {
+        public int Count;
+
+        public override ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int>> SavingChangesAsync(
+            Microsoft.EntityFrameworkCore.Diagnostics.DbContextEventData eventData,
+            Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            Interlocked.Increment(ref Count);
+            return ValueTask.FromResult(result);
+        }
+    }
+
+    [Fact]
     public void The_test_hosts_context_is_the_providers_own_and_its_start_up_found_nothing_to_apply()
     {
         using var app = new LoggedApp();
@@ -123,6 +147,48 @@ public sealed class SqliteStartupTests : IDisposable
         Assert.False(await SqliteFile.HasTablesWithoutHistoryAsync(migrated, default));
     }
 
+    /// <summary>sqlite makes sqlite_sequence for an AUTOINCREMENT table and keeps it when the table goes: not a table of ours.</summary>
+    [Fact]
+    public async Task A_file_holding_only_sqlites_sequence_table_has_no_tables_without_history()
+    {
+        await using var connection = await OpenInMemoryAsync();
+        await RunAsync(connection, "CREATE TABLE probe (id INTEGER PRIMARY KEY AUTOINCREMENT, x INTEGER)",
+            "INSERT INTO probe (x) VALUES (1)", "DROP TABLE probe");
+        Assert.Equal(["sqlite_sequence"], await TableNamesOfAsync(connection));
+        Assert.False(await SqliteFile.HasTablesWithoutHistoryAsync(connection, default));
+    }
+
+    /// <summary>ANALYZE makes sqlite_stat1 and keeps it when the table it describes goes: not a table of ours.</summary>
+    [Fact]
+    public async Task A_file_holding_only_sqlites_statistics_table_has_no_tables_without_history()
+    {
+        await using var connection = await OpenInMemoryAsync();
+        await RunAsync(connection, "CREATE TABLE probe (x INTEGER)", "CREATE INDEX probe_x ON probe (x)",
+            "INSERT INTO probe (x) VALUES (1), (2)", "ANALYZE", "DROP TABLE probe");
+        Assert.Equal(["sqlite_stat1"], await TableNamesOfAsync(connection));
+        Assert.False(await SqliteFile.HasTablesWithoutHistoryAsync(connection, default));
+    }
+
+    /// <summary>A history table with nothing else (a start cut short after EF Core made it) is no development file: start-up migrates it.</summary>
+    [Fact]
+    public async Task A_file_holding_only_an_empty_migrations_history_is_migrated_at_start_up()
+    {
+        await using (var connection = new SqliteConnection($"Data Source={_path};Pooling=False"))
+        {
+            await connection.OpenAsync();
+            await RunAsync(connection,
+                "CREATE TABLE [__EFMigrationsHistory] ([MigrationId] TEXT NOT NULL CONSTRAINT [PK___EFMigrationsHistory] PRIMARY KEY, [ProductVersion] TEXT NOT NULL)");
+            Assert.Equal(["__EFMigrationsHistory"], await TableNamesOfAsync(connection));
+            Assert.False(await SqliteFile.HasTablesWithoutHistoryAsync(connection, default));
+        }
+
+        using (var host = TestHost.OnSqliteFile(_path))
+            _ = host.CreateClient();
+
+        await using var db = FileContext();
+        Assert.Equal(db.Database.GetMigrations(), await db.Database.GetAppliedMigrationsAsync());
+    }
+
     /// <summary>
     /// What EF Core's transactions do on a sqlite file (S0's finding, kept for 4.33's several connections): beginning one
     /// takes the write lock at once (BEGIN IMMEDIATE), so a second writer waits, and with a one-second timeout is refused
@@ -153,6 +219,26 @@ public sealed class SqliteStartupTests : IDisposable
         await using var control = other.CreateCommand();
         control.CommandText = "CREATE TABLE probe_two (x INTEGER)";
         await control.ExecuteNonQueryAsync();
+    }
+
+    private static async Task RunAsync(SqliteConnection connection, params string[] statements)
+    {
+        foreach (var sql in statements)
+        {
+            await using var command = connection.CreateCommand();
+            command.CommandText = sql;
+            await command.ExecuteNonQueryAsync();
+        }
+    }
+
+    private static async Task<List<string>> TableNamesOfAsync(SqliteConnection connection)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name";
+        var names = new List<string>();
+        await using var reader = await command.ExecuteReaderAsync();
+        while (await reader.ReadAsync()) names.Add(reader.GetString(0));
+        return names;
     }
 
     private static async Task<SqliteConnection> OpenInMemoryAsync()

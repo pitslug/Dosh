@@ -13,7 +13,9 @@ internal static class SqliteSchemaKit
 {
     /// <summary>
     /// Every table (but EF Core's history and sqlite's own), its columns (name, type, not null, key, default), indexes (name,
-    /// columns, unique, filter) and foreign keys, one line each, sorted.
+    /// columns, unique, filter) and foreign keys, one line each, sorted; and the statement sqlite keeps for each table and
+    /// index (quotes removed, white space collapsed), which carries what the pragmas leave out: collation, CHECK,
+    /// AUTOINCREMENT, an index column's sort order.
     /// </summary>
     public static async Task<List<string>> SchemaOfAsync(SqliteConnection connection)
     {
@@ -36,9 +38,16 @@ internal static class SqliteSchemaKit
             foreach (var row in await RowsAsync(connection, "SELECT id, seq, [table], [from], [to], on_update, on_delete FROM pragma_foreign_key_list($t)", table))
                 lines.Add($"fk {table}.{row[3]} -> {row[2]}.{row[4]} seq={row[1]} update={row[5]} delete={row[6]}");
         }
+        foreach (var row in await RowsAsync(connection,
+                     "SELECT type, name, sql FROM sqlite_master WHERE type IN ('table', 'index') AND sql IS NOT NULL AND name NOT LIKE 'sqlite_%' AND tbl_name <> '__EFMigrationsHistory'", null))
+            lines.Add($"sql {row[0]} {row[1]}: {Normalised((string)row[2]!)}");
         lines.Sort(StringComparer.Ordinal);
         return lines;
     }
+
+    private static string Normalised(string sql) =>
+        string.Join(" ", sql.Replace('"', ' ').Replace('[', ' ').Replace(']', ' ').Replace('`', ' ')
+            .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
     /// <summary>
     /// Inserts one row into every table <paramref name="model"/> maps, values chosen from each column's property type

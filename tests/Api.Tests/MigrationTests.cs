@@ -76,6 +76,9 @@ public class MigrationTests
             Assert.NotEmpty(ids);
 
             var model = db.GetService<IDesignTimeModel>().Model;
+            // The insert before each migration first runs with the second sqlite migration: until then only the closing
+            // inserts below run. Whoever adds that migration watches this test fail once (for example by making a new
+            // column NOT NULL with no default) before trusting it.
             var step = 1;
             IModel? previous = null;
             foreach (var id in ids)

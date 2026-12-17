@@ -245,7 +245,7 @@ public static class DatabaseSetup
 
 /// <summary>
 /// The database as the start-up summary describes it: provider and where (never a user or password), how many migrations
-/// this start applied, the latest one in the schema (on sqlite, the latest the model has; the schema is built from it), and
+/// this start applied, the latest one applied to the schema (on either provider; sqlite is migrated too, docs/SPEC.md 4.33), and
 /// the snapshot taken before migrating: its name, or none, off, or never on sqlite (docs/SPEC.md 6.2).
 /// </summary>
 public sealed record DatabaseReady(IReadOnlyDictionary<string, object?> Description, int MigrationsApplied, string? LatestMigration, string Snapshot);

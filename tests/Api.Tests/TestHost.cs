@@ -64,6 +64,7 @@ public sealed class TestHost : WebApplicationFactory<Program>
     /// A host that runs the app's real start-up, with the app's own database registration, against the sqlite file at
     /// <paramref name="path"/> (created if missing), keeping every removal and stub of the default host. For tests of
     /// start-up and of real files (docs/SPEC.md 4.33); the connection is not pooled, so the file can be removed after.
+    /// <see cref="Interceptors"/> and <see cref="ContextOptions"/> apply here too, on top of the app's own configuration.
     /// </summary>
     public static TestHost OnSqliteFile(string path, bool useTestAuth = true) => new() { _sqliteFile = path, UseTestAuth = useTestAuth };
 
@@ -90,7 +91,8 @@ public sealed class TestHost : WebApplicationFactory<Program>
         if (postgres is not null) EnsurePostgresDatabase();
         builder.UseEnvironment("Testing");
         // Code that branches on the provider sees the truth; a file host uses the app's own registration on its file.
-        if (postgres is null) builder.UseSetting("DB_PROVIDER", "sqlite");
+        // On Postgres it is named too, so an ambient DB_PROVIDER=sqlite cannot flip the app's registration.
+        builder.UseSetting("DB_PROVIDER", postgres is null ? "sqlite" : "postgres");
         if (_sqliteFile is not null)
             builder.UseSetting("DB_SQLITE", new SqliteConnectionStringBuilder { DataSource = _sqliteFile, Pooling = false }.ConnectionString);
         foreach (var (key, value) in Settings) builder.UseSetting(key, value);
@@ -106,6 +108,20 @@ public sealed class TestHost : WebApplicationFactory<Program>
                 services.AddDbContext<AppDbContext, SqliteAppDbContext>(o =>
                 {
                     o.UseSqlite(_connection).AddInterceptors(Interceptors);
+                    foreach (var configure in ContextOptions) configure(o);
+                });
+            }
+            else if (_sqliteFile is not null && (Interceptors.Count > 0 || ContextOptions.Count > 0))
+            {
+                // The app's own registration on its file, with this host's interceptors and options added to it.
+                services.RemoveAll<AppDbContext>();
+                services.RemoveAll<DbContextOptions>();
+                services.RemoveAll<DbContextOptions<AppDbContext>>();
+                services.RemoveAll<DbContextOptions<SqliteAppDbContext>>();
+                services.AddDbContext<AppDbContext, SqliteAppDbContext>((sp, o) =>
+                {
+                    DatabaseSetup.Configure(o, sp.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>());
+                    o.AddInterceptors(Interceptors);
                     foreach (var configure in ContextOptions) configure(o);
                 });
             }
