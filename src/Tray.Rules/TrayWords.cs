@@ -22,6 +22,10 @@ public static class TrayWords
     public const string BackupAsk =
         "Choose a folder for a daily copy of your budget. A OneDrive or other cloud folder keeps it safe if this PC is lost.";
 
+    /// <summary>The first start's question when there is a Documents folder. {0}: <see cref="InstallIds.DefaultBackupFolderShown"/>.</summary>
+    public const string BackupAskDefault =
+        "Keep a daily copy of your budget in {0}? If Documents is in OneDrive or backed up, the copies are safe even if this PC is lost.";
+
     /// <summary>The menu entry while no backup folder is set.</summary>
     public const string BackupNotSet = "Backup folder… (not set)";
 
@@ -79,6 +83,8 @@ public static class TrayWords
     public const string StartAgain = "Start again";
     public const string ChooseFolder = "Choose folder…";
     public const string NotNow = "Not now";
+    public const string UseThisFolder = "Use this folder";
+    public const string ChooseAnother = "Choose another…";
 
     // The reset dialog's refusals.
     public const string ResetEmpty = "Fill in every box.";

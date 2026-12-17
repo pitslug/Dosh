@@ -37,6 +37,16 @@ public static partial class Backups
     }
 
     /// <summary>
+    /// The folder the first start offers for backups: <c>Dosh Backups</c> in the Documents folder Windows reports (which
+    /// may be in OneDrive), so the copies land where OneDrive folder backup and File History look, when either is on (docs/SPEC.md 4.34). Null
+    /// when there is no Documents folder or it is not a full path; the tray then asks for a folder instead.
+    /// </summary>
+    public static string? DefaultFolder(string? documents) =>
+        string.IsNullOrWhiteSpace(documents) || !Path.IsPathFullyQualified(documents)
+            ? null
+            : Path.Combine(documents, InstallIds.DefaultBackupFolderName);
+
+    /// <summary>
     /// Whether a copy is due: there has never been one, the last is more than 24 hours old, or the last is dated after now
     /// (the clock was put back), which would otherwise hold copies back until that time.
     /// </summary>

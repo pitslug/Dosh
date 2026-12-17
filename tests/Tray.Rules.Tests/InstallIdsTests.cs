@@ -9,6 +9,8 @@ public class InstallIdsTests
         Assert.Equal("DoshData", InstallIds.DataFolderName);
         Assert.Equal("Dosh", InstallIds.RunEntryName);
         Assert.Equal("Dosh-backup-", InstallIds.BackupPrefix);
+        Assert.Equal("Dosh Backups", InstallIds.DefaultBackupFolderName);
+        Assert.Equal(@"Documents\Dosh Backups", InstallIds.DefaultBackupFolderShown);
     }
 
     [Fact]

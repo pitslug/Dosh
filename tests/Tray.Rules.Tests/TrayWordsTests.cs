@@ -29,6 +29,7 @@ public class TrayWordsTests
         { nameof(TrayWords.UpgradingQuit), string.Format(TrayWords.UpgradingQuit, DisplayName) },
         { nameof(TrayWords.Stopped), string.Format(TrayWords.Stopped, DisplayName) },
         { nameof(TrayWords.BackupAsk), TrayWords.BackupAsk },
+        { nameof(TrayWords.BackupAskDefault), string.Format(TrayWords.BackupAskDefault, InstallIds.DefaultBackupFolderShown) },
         { nameof(TrayWords.BackupNotSet), TrayWords.BackupNotSet },
         { nameof(TrayWords.LastBackupFailed), TrayWords.LastBackupFailed },
         { nameof(TrayWords.UpdateReady), string.Format(TrayWords.UpdateReady, DisplayName) },
@@ -65,6 +66,8 @@ public class TrayWordsTests
         { nameof(TrayWords.UseAnotherPort), TrayWords.UseAnotherPort },
         { nameof(TrayWords.StartAgain), TrayWords.StartAgain },
         { nameof(TrayWords.ChooseFolder), TrayWords.ChooseFolder },
+        { nameof(TrayWords.UseThisFolder), TrayWords.UseThisFolder },
+        { nameof(TrayWords.ChooseAnother), TrayWords.ChooseAnother },
         { nameof(TrayWords.NotNow), TrayWords.NotNow },
     };
 

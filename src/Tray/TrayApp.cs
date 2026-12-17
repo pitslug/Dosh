@@ -508,24 +508,57 @@ internal sealed class TrayApp : ApplicationContext
 
     // ---- Backups ----------------------------------------------------------------------------------------------------
 
-    /// <summary>The first start's question; Not now asks nothing again.</summary>
+    /// <summary>
+    /// The first start's question; Not now asks nothing again. It offers Documents\Dosh Backups, where OneDrive and File
+    /// History look by default (docs/SPEC.md 4.34); with no Documents folder it asks for a folder instead.
+    /// </summary>
     private void AskAboutBackupsOnce()
     {
         if (askedAboutBackups || Settings().FirstStartDone) return;
         askedAboutBackups = true;
-        var choice = Modal(() => Question.Ask(displayName, TrayWords.BackupAsk, [TrayWords.ChooseFolder, TrayWords.NotNow]));
+        var documents = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+        var suggested = Backups.DefaultFolder(documents);
+        if (suggested is null)
+        {
+            var choice = Modal(() => Question.Ask(displayName, TrayWords.BackupAsk, [TrayWords.ChooseFolder, TrayWords.NotNow]));
+            if (exiting) return;
+            UpdateSettings(s => s with { FirstStartDone = true });
+            if (choice == 0) ChooseBackupFolder(null);
+            return;
+        }
+
+        var question = string.Format(TrayWords.BackupAskDefault, InstallIds.DefaultBackupFolderShown);
+        var answer = Modal(() => Question.Ask(displayName, question, [TrayWords.UseThisFolder, TrayWords.ChooseAnother, TrayWords.NotNow]));
         if (exiting) return;
         UpdateSettings(s => s with { FirstStartDone = true });
-        if (choice == 0) ChooseBackupFolder();
+        if (answer == 0) UseBackupFolder(suggested, documents);
+        else if (answer == 1) ChooseBackupFolder(documents);
+    }
+
+    /// <summary>Use this folder: makes the folder and sets it; if it cannot be made, the folder picker opens.</summary>
+    private void UseBackupFolder(string folder, string documents)
+    {
+        try
+        {
+            Directory.CreateDirectory(folder);
+        }
+        catch (Exception e)
+        {
+            log.Write("The suggested backup folder could not be made: " + e.GetType().Name + ".");
+            ChooseBackupFolder(documents);
+            return;
+        }
+        SetBackupFolder(folder);
     }
 
     private void BackupFolderPressed()
     {
         if (Busy || exiting) return;
-        ChooseBackupFolder();
+        ChooseBackupFolder(null);
     }
 
-    private void ChooseBackupFolder()
+    /// <summary>The folder picker, at the folder set now, else at <paramref name="startAt"/> when given.</summary>
+    private void ChooseBackupFolder(string? startAt)
     {
         using var dialog = new FolderBrowserDialog
         {
@@ -534,9 +567,15 @@ internal sealed class TrayApp : ApplicationContext
             ShowNewFolderButton = true,
         };
         if (Settings().BackupFolder is { } current) dialog.InitialDirectory = current;
+        else if (startAt is not null) dialog.InitialDirectory = startAt;
         var answer = Modal(dialog.ShowDialog);
         if (answer != DialogResult.OK || exiting || !Path.IsPathFullyQualified(dialog.SelectedPath)) return;
-        UpdateSettings(s => s with { BackupFolder = dialog.SelectedPath });
+        SetBackupFolder(dialog.SelectedPath);
+    }
+
+    private void SetBackupFolder(string folder)
+    {
+        UpdateSettings(s => s with { BackupFolder = folder });
         log.Write("A backup folder was chosen.");
         RefreshMenu();
         BackUpIfDue();

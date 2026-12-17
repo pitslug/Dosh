@@ -20,6 +20,12 @@ public static partial class InstallIds
     /// <summary>The start of every backup copy's file name.</summary>
     public const string BackupPrefix = "Dosh-backup-";
 
+    /// <summary>The folder the first start offers for backups, inside Documents (docs/SPEC.md 4.34).</summary>
+    public const string DefaultBackupFolderName = "Dosh Backups";
+
+    /// <summary>The default backup folder as the first start's question names it.</summary>
+    public const string DefaultBackupFolderShown = @"Documents\" + DefaultBackupFolderName;
+
     /// <summary>The single-instance mutex for one Windows account, named by its SID.</summary>
     public static string MutexName(string sid) => "Global\\" + PackageId + "-" + Checked(sid);
 

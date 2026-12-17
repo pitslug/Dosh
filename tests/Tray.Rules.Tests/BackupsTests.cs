@@ -8,6 +8,23 @@ public class BackupsTests
     private const string Other = "fedc9876";
 
     [Fact]
+    public void The_default_backup_folder_is_Dosh_Backups_in_the_documents_folder_windows_reports()
+    {
+        var documents = Path.Combine(Path.GetTempPath(), "Someone", "Documents");
+        Assert.Equal(Path.Combine(documents, "Dosh Backups"), Backups.DefaultFolder(documents));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("Documents")]
+    public void With_no_documents_folder_or_one_that_is_not_a_full_path_there_is_no_default(string? documents)
+    {
+        Assert.Null(Backups.DefaultFolder(documents));
+    }
+
+    [Fact]
     public void A_copys_name_is_the_fixed_prefix_the_install_id_and_the_local_time()
     {
         Assert.Equal("Dosh-backup-0123abcd-20261218-093015.db",
