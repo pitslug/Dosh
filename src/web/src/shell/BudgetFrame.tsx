@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Outlet, useLocation, useMatch, useNavigate, useParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { ALL_ACCOUNTS_SEGMENT, dropUnscopedViewKeys, rememberBudget } from '../budgets/paths';
@@ -9,7 +9,7 @@ import { useToast } from '../ui/Toast';
 import type { FeedReturn } from './BankFeedBox';
 import { PHONE_QUERY, useMediaQuery } from '../ui/useMediaQuery';
 import { AccountDialog, type DialogTarget } from './AccountDialog';
-import { EditAccount } from './editAccount';
+import { AddAccount, EditAccount } from './editAccount';
 import { AccountsPanel } from './AccountsPanel';
 import { PanelGrip } from './PanelGrip';
 import { accountsCapBudget, accountsCapPlain, panelStyle } from './panelWidth';
@@ -21,7 +21,7 @@ import { BudgetWindows } from '../windows/BudgetWindows';
 /**
  * The pages of one budget, `/b/{budgetId}/...` (SPEC 4.10): the accounts side panel from the top with the page
  * beside it (brief 9, "side panel from the top"), and the budget menu at the top of the panel. The budget's
- * Categories, Income and Payees windows open over whichever of its pages is open. The budget in the
+ * Accounts, Categories, Income and Payees windows open over whichever of its pages is open. The budget in the
  * address is what the pages read; it is remembered as the last-opened budget. Keyed by budget, so nothing on screen
  * (a dialog, a selection, a typed figure) survives a switch to another budget.
  */
@@ -50,6 +50,8 @@ function OneBudget({ budgetId }: { budgetId: string }) {
   useEffect(() => { rememberBudget(budgetId); dropUnscopedViewKeys(); }, [budgetId]);
 
   const editAccount = useCallback((id: string) => { setFeedReturn(undefined); setDialog({ mode: 'edit', id }); }, []);
+  // The side panel's add control and the Accounts window's Add account open the same dialog.
+  const addAccount = useMemo(() => (shown ? () => { setFeedReturn(undefined); setDialog({ mode: 'add', budgetId: shown.id }); } : null), [shown]);
   // The dialog gives the focus back to what opened it, unless that has gone meanwhile (an account page's feed strip, once
   // the feed works again): then the account's name on the page takes it.
   const wasOpen = useRef(false);
@@ -60,22 +62,28 @@ function OneBudget({ budgetId }: { budgetId: string }) {
 
   return (
     <BudgetScope.Provider value={budgetId}>
-      {/* The Categories, Income and Payees windows open over any page of the budget (owner, 2 December 2026). */}
+      {/* The Accounts, Categories, Income and Payees windows open over any page of the budget (owner, 2 December 2026; Accounts
+          17 December 2026). The Accounts window opens the account dialog, so both openers reach the windows too. */}
+      <EditAccount.Provider value={editAccount}>
+      <AddAccount.Provider value={addAccount}>
       <BudgetWindows budget={shown}>
       <main className={'shell side top' + (onBudget ? ' budget' : '')} style={panelStyle(panel.width)}>
         <aside className="pane accounts" id="accounts-panel" aria-label="Accounts">
           <AccountsPanel activeId={onAll ? undefined : accountMatch?.params.accountId} allActive={onAll} top={menuInPage ? null : <BudgetMenu />}
-            onAdd={shown ? () => { setFeedReturn(undefined); setDialog({ mode: 'add', budgetId: shown.id }); } : null}
+            onAdd={addAccount}
             onEdit={editAccount} />
           <PanelGrip panel={panel} controls="accounts-panel" />
         </aside>
         {/* Exactly one budget menu on every page of the budget, whatever state the page is in. */}
         {menuInPage && <div className="budgetbar"><BudgetMenu /></div>}
-        <EditAccount.Provider value={editAccount}><Outlet /></EditAccount.Provider>
+        <Outlet />
       </main>
+      </BudgetWindows>
+      </AddAccount.Provider>
+      </EditAccount.Provider>
+      {/* After the windows, so a dialog opened from the Accounts window draws over it. */}
       {dialog && <AccountDialog key={JSON.stringify(dialog)} target={dialog} feedReturn={feedReturn}
         onClose={() => { setDialog(null); setFeedReturn(undefined); }} />}
-      </BudgetWindows>
     </BudgetScope.Provider>
   );
 }

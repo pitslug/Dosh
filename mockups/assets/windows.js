@@ -1,4 +1,4 @@
-/* Dosh mock-ups: the Categories, Income and Payees windows (owner, 2 December 2026).
+/* Dosh mock-ups: the Accounts (owner, 17 December 2026), Categories, Income and Payees windows (owner, 2 December 2026).
    They were sections of Budget settings. Each is now a window over whatever page is open, opened from the budget menu.
    About 90% of the main window's height and half its width, at least 720 px (?wide makes it 70%). It closes only by Done,
    the X in its corner, or Escape; a click outside does nothing. It has no address and no back button: the query flags
@@ -6,7 +6,7 @@
    Enter or on leaving the box, Hide at once); Delete, Merge and removing a payee's name still ask first, inside the window.
 
    Query flags, on any page that loads this file (budget.html, register.html, budget-settings.html):
-     ?window=categories | income | payees    open that window
+     ?window=accounts | categories | income | payees    open that window
      &wide                                   the 70% width
      &at=<category id>                       Categories scrolled to that category, marked (the row menu's Edit categories)
      &move=<category id>                     Categories with Move to open for that category or line item
@@ -18,7 +18,7 @@
    Every refusal's words are the invented server's; the client does not judge them first. Invented data only. */
 (() => {
   const W = { open: null, wide: false, back: null };
-  const TITLES = { categories: 'Categories', income: 'Income', payees: 'Payees' };
+  const TITLES = { accounts: 'Accounts', categories: 'Categories', income: 'Income', payees: 'Payees' };
   const XICON = '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
   const pageRefresh = () => { if (typeof window.pageRefresh === 'function') window.pageRefresh(); };
   /* The windows use the "i" tip (assets/infotip.js): loaded here for a page that does not link it itself. */
@@ -520,9 +520,44 @@
     }
   }
 
+  /* ================= Accounts (SPEC 4.32, owner 17 December 2026) ================= */
+  /* Open accounts under the side panel's group headings, in its order, each with ↑ and ↓ and Edit…; closed accounts last under
+     Closed, with Edit… only (reopening is in the dialog). ↑ and ↓ save at once with PUT /accounts/order (the group's open
+     accounts, this one moved one place); an end is aria-disabled, never disabled, so the focus stays; the app also holds every ↑
+     and ↓ while an order is on its way. Edit… and Add account open the same dialog the side panel does, over the window. */
+  const A = { err: null };
+  function acBody() {
+    const row = (a, list, i) => {
+      const arrows = a.closed ? '' : `<button type="button" class="btn ghost sm" aria-label="Move ${esc(a.name)} up" data-w="ac-up" data-id="${a.id}" ${i === 0 ? 'aria-disabled="true"' : ''}>↑</button>
+          <button type="button" class="btn ghost sm" aria-label="Move ${esc(a.name)} down" data-w="ac-down" data-id="${a.id}" ${i === list.length - 1 ? 'aria-disabled="true"' : ''}>↓</button>`;
+      return `<li class="mrow" id="aw-row-${a.id}"><span class="mname">${esc(a.name)}</span>
+        <span class="acts">${arrows}<button type="button" class="btn ghost sm" aria-label="Edit ${esc(a.name)}" aria-haspopup="dialog" data-w="ac-edit" data-id="${a.id}">Edit…</button></span>
+        ${A.err && A.err.at === a.id ? `<p class="err" role="alert">${esc(A.err.text)}</p>` : ''}</li>`;
+    };
+    const groups = ACCT_GROUPS.map(([g, label]) => {
+      const list = ACCOUNTS.filter(a => g === 'closed' ? a.closed : !a.closed && a.group === g);
+      if (!list.length) return '';
+      return `<div class="mgroup" role="group" aria-label="${label}"><div class="mrow head"><span class="mname">${label}</span></div>
+        <ul>${list.map((a, i) => row(a, list, i)).join('')}</ul></div>`;
+    }).join('');
+    return `<p class="note">The order here is the side panel's.</p>${groups}
+      <p><button type="button" class="btn ghost" data-w="ac-add" aria-haspopup="dialog">Add account</button></p>`;
+  }
+  function acMove(what, id) {
+    A.err = null;
+    const a = ACCOUNTS.find(x => x.id === id), list = ACCOUNTS.filter(x => !x.closed && x.group === a.group);
+    const i = list.indexOf(a), j = i + (what === 'ac-up' ? -1 : 1);
+    if (j < 0 || j >= list.length) return;
+    const ai = ACCOUNTS.indexOf(a), aj = ACCOUNTS.indexOf(list[j]);
+    [ACCOUNTS[ai], ACCOUNTS[aj]] = [ACCOUNTS[aj], ACCOUNTS[ai]];
+    toast(`${a.name} moved`); pageRefresh();
+  }
+  /* After the account dialog opened from here closes: the list as it now stands, the focus on what opened the dialog. */
+  window.winRedraw = back => { if (!W.open) return; draw(); pageRefresh(); if (back && back.isConnected) back.focus(); else { const d = back && back.dataset, el = d && d.w ? $(`#win [data-w="${d.w}"]${d.id ? `[data-id="${d.id}"]` : ''}`) : null; (el || $('#win-title'))?.focus(); } };
+
   /* ================= The window ================= */
   function winHtml() {
-    const t = TITLES[W.open], body = { categories: catBody, income: payBody, payees: pyBody }[W.open]();
+    const t = TITLES[W.open], body = { accounts: acBody, categories: catBody, income: payBody, payees: pyBody }[W.open]();
     return `<div class="winveil"><div class="win${W.wide ? ' wide' : ''}" role="dialog" aria-modal="true" aria-labelledby="win-title" aria-describedby="win-sub">
       <header class="winhead"><div><h2 id="win-title" tabindex="-1">${t}</h2><p id="win-sub">${esc(currentBudget().name)}</p></div>
         <button type="button" class="winx" data-w="close" aria-label="Close ${t}" title="Close (Esc)">${XICON}</button></header>
@@ -578,6 +613,10 @@
     let focus = null;
     switch (d.w) {
       case 'close': return closeWin();
+      /* accounts */
+      case 'ac-up': case 'ac-down': acMove(d.w, id); focus = `[data-w="${d.w}"][data-id="${id}"]`; break;
+      case 'ac-edit': t.focus(); openAcctForm(id, t); return;
+      case 'ac-add': t.focus(); openAcctAdd(t); return;
       /* categories */
       case 'rename': if (C.rename) saveRename(); C.rename = id; C.draft = (GROUPS.find(g => g.id === id) || find(id)).name; C.err = null; C.confirm = null; draw.select = true; focus = '#cw-rename'; break;
       case 'cat-ask': C.confirm = id; C.err = null; focus = `[data-w="cat-keep"][data-id="${id}"]`; break;
@@ -635,7 +674,7 @@
     m.addEventListener('mousedown', e => { if (!e.target.closest('.win')) e.preventDefault(); });
     /* Should the focus be outside anyway, Escape still closes the window and no key reaches the page behind. */
     document.addEventListener('keydown', e => {
-      if (!W.open || m.contains(e.target)) return;
+      if (!W.open || m.contains(e.target) || (e.target.closest && e.target.closest('#modal'))) return;
       e.stopPropagation(); e.preventDefault();
       if (e.key === 'Escape') closeWin(); else $('#win-title', m)?.focus();
     }, true);

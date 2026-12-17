@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, errorText } from '../api';
 import type { Account, AccountGroup, BankLinkMoved, BankLinkRequest, CreateAccountRequest, LoanFrequency, LoanTermsRequest, TrackingKind, UpdateAccountRequest } from '../api/types';
-import { ACCOUNT_GROUP_LABEL, ACCOUNT_KIND_OPTIONS, LOAN_FREQUENCY_LABEL } from '../labels';
+import { ACCOUNT_KIND_OPTIONS, LOAN_FREQUENCY_LABEL } from '../labels';
 import { formatMoney, parseAmountEntry } from '../money';
 import { keys, refreshAfterWrite, useAccounts, useBankAccounts, useMe } from '../queries';
 import { accountPath } from '../budgets/paths';
@@ -18,7 +18,6 @@ import { loanLine } from '../loan/rates';
 import { useToast } from '../ui/Toast';
 import { BankFeedBox, type FeedReturn } from './BankFeedBox';
 import { canPull, choiceKey, FEED_NONE, FEED_OWN, firstOfMonth, takesBankFeed } from '../bankFeed/logic';
-import { movedOrder } from '../budget/reorder';
 
 /**
  * Adding goes to the budget named in the navigation bar (from GET /budgets, the data on screen); editing goes to the
@@ -95,10 +94,6 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
     return () => clearTimeout(t);
   }, [waitingForBank]);
   const [busy, setBusy] = useState(false);
-  // The Order line's write (docs/SPEC.md 4.32): on its way until the accounts are read again; a refusal in the server's words.
-  const [ordering, setOrdering] = useState(false);
-  const orderingNow = useRef(false);
-  const [orderError, setOrderError] = useState('');
   const [loanOpen, setLoanOpen] = useState(false);
   const qc = useQueryClient();
   const toast = useToast();
@@ -220,40 +215,11 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
     }
   }
 
-  /**
-   * Move up or Move down (docs/SPEC.md 4.32): saves at once, apart from Save, with the group's open accounts in the order the
-   * side panel shows them (the accounts read on screen) and this one moved one place. Nothing while a move is on its way or
-   * when it cannot move; the button keeps the focus (it is only ever aria-disabled).
-   */
-  async function moveAccount(acc: Account, dir: -1 | 1) {
-    if (orderingNow.current) return;
-    const list = accounts.filter((a) => !a.isClosed && a.group === acc.group);
-    const ids = movedOrder(list, list.findIndex((a) => a.id === acc.id), dir);
-    if (!ids) return;
-    orderingNow.current = true;
-    setOrdering(true);
-    setOrderError('');
-    try {
-      await b.orderAccounts({ group: acc.group, ids });
-    } catch (e) {
-      if (mounted.current) setOrderError(errorText(e));
-    } finally {
-      // The side panel and the reports' account lists follow the new order once read again.
-      await refreshAfterWrite(qc, acc.budgetId, [keys.accounts(acc.budgetId), keys.reportsAll(acc.budgetId)]);
-      orderingNow.current = false;
-      if (mounted.current) setOrdering(false);
-    }
-  }
-  /** A held key's repeat moves nothing. */
-  const noRepeat = (e: KeyboardEvent<HTMLButtonElement>) => { if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault(); };
-
   function closeOrReopen() {
     if (!account) return;
     void run(() => (account.isClosed ? b.reopenAccount(account.id) : b.closeAccount(account.id)), (a) => `${a.name} ${a.isClosed ? 'closed' : 'reopened'}`);
   }
 
-  const orderList = account && !account.isClosed ? accounts.filter((a) => !a.isClosed && a.group === account.group) : [];
-  const orderPlace = account ? orderList.findIndex((a) => a.id === account.id) : -1;
   const amountLabel = group === 'cash' ? 'Balance today' : group === 'credit' ? (f.inCredit ? 'Amount in credit' : 'Amount owing') : group === 'loan' ? 'Amount owing today' : 'Value today';
   const offsets = accounts.filter((a) => a.group === 'cash' && !a.isClosed);
 
@@ -326,21 +292,6 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
           </>
         )}
 
-        {account && orderPlace >= 0 && (
-          <>
-            <div className="ldline">
-              <span id="af-order">Order: {orderPlace + 1} of {orderList.length} in {ACCOUNT_GROUP_LABEL[account.group]}</span>
-              <div>
-                <button type="button" className="btn ghost sm" aria-describedby="af-order" aria-disabled={ordering || orderPlace === 0 || undefined}
-                  onKeyDown={noRepeat} onClick={() => void moveAccount(account, -1)}>Move up</button>
-                {' '}
-                <button type="button" className="btn ghost sm" aria-describedby="af-order" aria-disabled={ordering || orderPlace === orderList.length - 1 || undefined}
-                  onKeyDown={noRepeat} onClick={() => void moveAccount(account, 1)}>Move down</button>
-              </div>
-            </div>
-            {orderError && <p className="err" role="alert">{orderError}</p>}
-          </>
-        )}
         {takesFeed && (
           <BankFeedBox budgetId={budgetId} choices={choices} listError={listError} onWantList={() => setWantList(true)} account={account} isNew={isNew} target={account ? { mode: 'edit', id: account.id } : { mode: 'add', kind: group === 'credit' ? 'credit' : 'cash' }}
             pick={feedPick} onPick={setFeedPick} start={feedStart} onStart={setFeedStart} error={feedError} onError={setFeedError}

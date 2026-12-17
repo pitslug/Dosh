@@ -1,12 +1,13 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { Budget } from '../api/types';
 import { L } from '../labels';
+import { AccountsWindow } from './AccountsWindow';
 import { CategoriesWindow } from './CategoriesWindow';
 import { IncomeWindow } from './IncomeWindow';
 import { PayeesWindow } from './PayeesWindow';
 
-/** The three windows a budget's pages open over themselves (owner, 2 December 2026). */
-export type WindowKind = 'categories' | 'income' | 'payees';
+/** The windows a budget's pages open over themselves (owner, 2 December 2026; Accounts, 17 December 2026). */
+export type WindowKind = 'accounts' | 'categories' | 'income' | 'payees';
 
 export interface WindowRequest {
   kind: WindowKind;
@@ -31,10 +32,10 @@ export const useOpenWindow = () => useContext(OpenContext);
 // eslint-disable-next-line react-refresh/only-export-components
 export const useWindowClosing = () => useContext(ClosingContext);
 
-const TITLES: Record<WindowKind, string> = { categories: L.categories, income: L.income, payees: L.payees };
+const TITLES: Record<WindowKind, string> = { accounts: L.accounts, categories: L.categories, income: L.income, payees: L.payees };
 
 /**
- * The windows of one budget (mockups/assets/windows.js): Categories, Income and Payees, each over whatever page of the
+ * The windows of one budget (mockups/assets/windows.js): Accounts, Categories, Income and Payees, each over whatever page of the
  * budget is open. They have no address and no history entry. `budget` is the server's own entry for the budget in the
  * address, which every write in a window goes to; until the list has it, a request waits. Mounted inside the budget's
  * frame, which is keyed by budget, so a window never outlives a switch to another budget.
@@ -57,6 +58,7 @@ export function BudgetWindows({ budget, children }: { budget: Budget | undefined
       {children}
       {req && budget && (
         <WindowFrame title={TITLES[req.kind]} sub={budget.name} split={req.kind === 'payees'} onClose={close} focusTitle={!(req.kind === 'categories' && req.at)}>
+          {req.kind === 'accounts' && <AccountsWindow budgetId={budget.id} />}
           {req.kind === 'categories' && <CategoriesWindow budgetId={budget.id} at={req.at ?? null} />}
           {req.kind === 'income' && <IncomeWindow budgetId={budget.id} />}
           {req.kind === 'payees' && <PayeesWindow budget={budget} />}
@@ -97,6 +99,8 @@ function WindowFrame({ title, sub, split, onClose, focusTitle, children }: {
     // browser's own keys (F5, Ctrl+R and the like) keep their meaning, and the focus goes back into the window.
     const outside = (e: globalThis.KeyboardEvent) => {
       if (e.target instanceof Node && veil.current?.contains(e.target)) return;
+      // A dialog opened over the window (the Accounts window's account dialog) keeps its own keys, Escape included.
+      if (e.target instanceof Element && e.target.closest('[role="dialog"][aria-modal="true"]')) return;
       e.stopPropagation();
       if (e.key === 'Escape') { e.preventDefault(); escapeRef.current(); return; }
       const browsers = /^F\d+$/.test(e.key) || e.ctrlKey || e.metaKey || e.altKey;
