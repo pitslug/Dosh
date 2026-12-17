@@ -56,6 +56,7 @@ internal sealed class TrayApp : ApplicationContext
     private PendingExit pendingExit = PendingExit.None;
     private bool openBrowserWhenUp;
     private bool exiting;
+    private bool applyOnQuit = true;
     private volatile bool closed;
     private bool resetInProgress;
     private bool resetFilesLeft;
@@ -103,6 +104,8 @@ internal sealed class TrayApp : ApplicationContext
         quitWait = ThreadPool.RegisterWaitForSingleObject(quitEvent, (_, _) => Post(() =>
         {
             log.Write("The quit event was signalled.");
+            // The uninstall asks this: a ready update is never applied on the way out of an uninstall.
+            applyOnQuit = false;
             Quit();
         }), null, Timeout.Infinite, executeOnlyOnce: false);
 
@@ -349,7 +352,7 @@ internal sealed class TrayApp : ApplicationContext
             log.Write("Applying the update and starting again.");
             updates.ApplyAndRestart();
         }
-        else if (updates.IsReady)
+        else if (applyOnQuit && updates.IsReady)
         {
             log.Write("Applying the update.");
             updates.ApplyAndExit();

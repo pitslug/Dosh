@@ -1,9 +1,9 @@
 namespace Budgeting.Tray;
 
 /// <summary>
-/// The seam for updates (docs/SPEC.md 4.35), wired by package P3 with Velopack: checking GitHub's releases, the update
-/// that is ready, and applying it on Quit or Restart to update. The tray asks only this; until P3 lands it is
-/// <see cref="NoUpdates"/>, so Restart to update stays hidden and Quit applies nothing.
+/// The seam for updates (docs/SPEC.md 4.35): checking GitHub's releases, the update that is ready, and applying it on
+/// Quit or Restart to update. The tray asks only this: <see cref="VelopackUpdates"/> for an installed tray,
+/// <see cref="NoUpdates"/> otherwise, so Restart to update stays hidden and Quit applies nothing.
 /// </summary>
 internal interface IUpdates
 {
@@ -27,7 +27,7 @@ internal interface IUpdates
     void ApplyAndRestart();
 }
 
-/// <summary>No updates: the tray before P3.</summary>
+/// <summary>No updates: a hand run, a tray Velopack did not install, or update checks switched off.</summary>
 internal sealed class NoUpdates : IUpdates
 {
     public event Action? Ready { add { } remove { } }

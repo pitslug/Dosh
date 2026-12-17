@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using Budgeting.Tray.Rules;
+using Velopack;
 
 namespace Budgeting.Tray;
 
@@ -66,6 +67,13 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        // First of all: Velopack runs its install and uninstall hooks (and ends the process) here, and applies an update
+        // downloaded earlier, keeping this start's arguments (docs/SPEC.md 4.35).
+        VelopackApp.Build()
+            .OnAfterInstallFastCallback(_ => InstallHooks.AfterInstall())
+            .OnBeforeUninstallFastCallback(_ => InstallHooks.BeforeUninstall())
+            .Run();
+
         Application.SetHighDpiMode(HighDpiMode.SystemAware);
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
@@ -171,7 +179,8 @@ internal static class Program
         using var quitEvent = new EventWaitHandle(false, EventResetMode.AutoReset, InstallIds.QuitEventName(sid));
 
         SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
-        using var app = new TrayApp(arguments, paths, displayName, log, quitEvent, new NoUpdates());
+        using var app = new TrayApp(arguments, paths, displayName, log, quitEvent,
+            VelopackUpdates.For(arguments, paths, log));
         Application.Run(app);
         log.Write("The tray stopped.");
         return 0;
