@@ -61,6 +61,13 @@ public sealed class TestHost : WebApplicationFactory<Program>
     private string? _sqliteFile;
 
     /// <summary>
+    /// For each started host on a file: done when its stopped callbacks, the clean stop's checkpoint among them, have run.
+    /// Disposing a factory stops the host while the program's own run stops it too, and the stop that reaches the stopped
+    /// callbacks second returns without waiting for them; <see cref="Dispose"/> waits here, so a test can remove the file.
+    /// </summary>
+    private readonly System.Collections.Concurrent.ConcurrentBag<Task> _fileHostsStopped = new();
+
+    /// <summary>
     /// A host that runs the app's real start-up, with the app's own database registration, against the sqlite file at
     /// <paramref name="path"/> (created if missing), keeping every removal and stub of the default host. For tests of
     /// start-up and of real files (docs/SPEC.md 4.33); the connection is not pooled, so the file can be removed after.
@@ -101,6 +108,11 @@ public sealed class TestHost : WebApplicationFactory<Program>
         foreach (var (key, value) in Settings) builder.UseSetting(key, value);
         builder.ConfigureServices(services =>
         {
+            // First, so it starts first and its stopped callback runs last (they run in reverse order).
+            if (_sqliteFile is not null)
+                services.Insert(0, ServiceDescriptor.Singleton<IHostedService>(sp =>
+                    new StoppedWatch(sp.GetRequiredService<IHostApplicationLifetime>(), _fileHostsStopped)));
+
             if (_sqliteFile is null && postgres is null)
             {
                 // AddDbContext only adds what is missing, so the app's own context and options go first.
@@ -195,6 +207,8 @@ public sealed class TestHost : WebApplicationFactory<Program>
     {
         base.Dispose(disposing);
         if (!disposing) return;
+        foreach (var stopped in _fileHostsStopped)
+            stopped.Wait(TimeSpan.FromSeconds(30)); // the test's own wait for its own host, not a timeout in the app
         _connection.Dispose();
         lock (_postgresLock)
         {
@@ -202,6 +216,19 @@ public sealed class TestHost : WebApplicationFactory<Program>
             PostgresTestDatabases.Drop(_postgresDatabase);
             _postgresCreated = false;
         }
+    }
+
+    private sealed class StoppedWatch(IHostApplicationLifetime lifetime, System.Collections.Concurrent.ConcurrentBag<Task> stops) : IHostedService
+    {
+        public Task StartAsync(CancellationToken cancellationToken)
+        {
+            var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            lifetime.ApplicationStopped.Register(() => stopped.TrySetResult());
+            stops.Add(stopped.Task);
+            return Task.CompletedTask;
+        }
+
+        public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     }
 
     /// <summary>Creates the default budget once the schema exists.</summary>

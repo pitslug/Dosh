@@ -30,4 +30,81 @@ internal static class SqliteFile
         var builder = new SqliteConnectionStringBuilder(connectionString);
         return builder.Mode == SqliteOpenMode.Memory || string.Equals(builder.DataSource, ":memory:", StringComparison.Ordinal);
     }
+
+
+    /// <summary>
+    /// Whether <c>PRAGMA journal_mode=WAL</c> answered as it must (docs/SPEC.md 4.33, "Several connections at once"):
+    /// <c>wal</c> for a file, <c>memory</c> for an in-memory data source (which cannot change mode), case ignored.
+    /// </summary>
+    public static bool JournalModeAccepted(string? answer, bool inMemory) =>
+        string.Equals(answer, inMemory ? "memory" : "wal", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Begins a read-only snapshot transaction. On sqlite it begins deferred, so it never takes the write lock (EF Core's
+    /// own begin is <c>BEGIN IMMEDIATE</c>, which would wait for another writer and answer busy); with write-ahead logging a
+    /// deferred transaction reads one snapshot. On Postgres it is the ordinary transaction at <paramref name="isolation"/>.
+    /// Only for transactions that write nothing.
+    /// </summary>
+    public static async Task<ReadTransaction> BeginReadAsync(Microsoft.EntityFrameworkCore.Infrastructure.DatabaseFacade database, System.Data.IsolationLevel isolation)
+    {
+        if (!Microsoft.EntityFrameworkCore.SqliteDatabaseFacadeExtensions.IsSqlite(database))
+            return new ReadTransaction(await Microsoft.EntityFrameworkCore.RelationalDatabaseFacadeExtensions.BeginTransactionAsync(database, isolation), null, null);
+        await Microsoft.EntityFrameworkCore.RelationalDatabaseFacadeExtensions.OpenConnectionAsync(database);
+        var own = ((SqliteConnection)Microsoft.EntityFrameworkCore.RelationalDatabaseFacadeExtensions.GetDbConnection(database)).BeginTransaction(deferred: true);
+        var used = await Microsoft.EntityFrameworkCore.RelationalDatabaseFacadeExtensions.UseTransactionAsync(database, own);
+        return new ReadTransaction(used!, own, database);
+    }
+
+    /// <summary>
+    /// Sets write-ahead logging, which the file keeps, and judges the answer with <see cref="JournalModeAccepted"/>; any
+    /// other answer is the fixed Error event and a throw, so start-up stops. The connection must be open.
+    /// </summary>
+    public static async Task UseWriteAheadLogAsync(DbConnection connection, bool inMemory, ILogger logger, CancellationToken ct)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = "PRAGMA journal_mode=WAL";
+        var answer = await command.ExecuteScalarAsync(ct) as string;
+        if (JournalModeAccepted(answer, inMemory)) return;
+        Logging.AppEvents.SqliteJournalModeRefused(logger);
+        throw new InvalidOperationException("The sqlite database did not take write-ahead logging.");
+    }
+
+    /// <summary>
+    /// The clean stop (docs/SPEC.md 4.33): writes everything in the <c>-wal</c> into the file and empties it
+    /// (<c>wal_checkpoint(TRUNCATE)</c>) on a fresh connection of its own, then closes every pooled connection, so the last
+    /// one to close removes the <c>-wal</c>. Does nothing for an in-memory data source, and answers true. Answers false when
+    /// the checkpoint could not finish (its result row's first column, busy, is not zero: a reader or writer was still
+    /// open), which leaves recent changes in the <c>-wal</c>.
+    /// </summary>
+    public static bool CheckpointAndRelease(string connectionString)
+    {
+        if (IsInMemory(connectionString)) return true;
+        var own = new SqliteConnectionStringBuilder(connectionString) { Pooling = false }.ConnectionString;
+        bool finished;
+        using (var connection = new SqliteConnection(own))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "PRAGMA wal_checkpoint(TRUNCATE)";
+            using var result = command.ExecuteReader();
+            finished = result.Read() && result.GetInt64(0) == 0;
+        }
+        SqliteConnection.ClearAllPools();
+        return finished;
+    }
+}
+
+/// <summary>A read-only transaction from <see cref="SqliteFile.BeginReadAsync"/>; disposing it ends it and anything it opened.</summary>
+public sealed class ReadTransaction(Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction transaction, DbTransaction? own,
+    Microsoft.EntityFrameworkCore.Infrastructure.DatabaseFacade? opened) : IAsyncDisposable
+{
+    public Task CommitAsync() => transaction.CommitAsync();
+
+    public async ValueTask DisposeAsync()
+    {
+        await transaction.DisposeAsync();
+        if (own is null) return;
+        await own.DisposeAsync();
+        if (opened is not null) await Microsoft.EntityFrameworkCore.RelationalDatabaseFacadeExtensions.CloseConnectionAsync(opened);
+    }
 }

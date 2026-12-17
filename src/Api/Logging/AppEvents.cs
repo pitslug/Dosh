@@ -109,6 +109,15 @@ public static partial class AppEvents
     [LoggerMessage(Level = LogLevel.Error, Message = "This sqlite database was made by a development build and cannot be upgraded. Move it aside and start again.")]
     public static partial void SqliteMadeByDevelopmentBuild(ILogger logger);
 
+    [LoggerMessage(Level = LogLevel.Error, Message = "The sqlite database did not switch to write-ahead logging, so start-up stopped. Keep the database file on a local disk in a folder the app may write to.")]
+    public static partial void SqliteJournalModeRefused(ILogger logger);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The sqlite database could not be checkpointed when the server stopped {FailureType}; its -wal still holds recent changes, which the next start reads.")]
+    public static partial void SqliteStopCheckpointFailed(ILogger logger, string failureType);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The sqlite database's checkpoint at the stop could not finish, because another connection to it was still open; the write-ahead log may not have been emptied.")]
+    public static partial void SqliteStopCheckpointBusy(ILogger logger);
+
     [LoggerMessage(Level = LogLevel.Error, Message = "DB_SNAPSHOT must be on or off; start-up stopped")]
     public static partial void SnapshotSettingInvalid(ILogger logger);
 

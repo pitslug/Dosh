@@ -178,7 +178,7 @@ public static class DatabaseSetup
     {
         if (IsSqlite(config))
         {
-            options.UseSqlite(config["DB_SQLITE"] ?? "Data Source=local.db");
+            options.UseSqlite(WithDefaultTimeout(config["DB_SQLITE"] ?? "Data Source=local.db"));
             return;
         }
 
@@ -194,11 +194,26 @@ public static class DatabaseSetup
     }
 
     /// <summary>
+    /// The sqlite connection string with <c>Default Timeout=30</c> unless it sets a timeout of its own (docs/SPEC.md 4.33,
+    /// "Several connections at once"): how long a command waits for another connection's lock before it fails as busy.
+    /// </summary>
+    internal static string WithDefaultTimeout(string connectionString)
+    {
+        var given = new System.Data.Common.DbConnectionStringBuilder { ConnectionString = connectionString };
+        foreach (string key in given.Keys)
+            if (key.Replace(" ", "", StringComparison.Ordinal).ToLowerInvariant() is "defaulttimeout" or "commandtimeout")
+                return connectionString;
+        return new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder(connectionString) { DefaultTimeout = 30 }.ConnectionString;
+    }
+
+    /// <summary>
     /// Applies migrations on both providers (docs/SPEC.md 4.33). On Postgres it first takes a snapshot of the database when
     /// migrations are pending on one that already has some applied (<see cref="DatabaseSnapshot"/>, docs/SPEC.md 6.2). On
     /// sqlite it first refuses a file a development build made from the model (tables but no migrations history), with a
     /// fixed Error line and nothing altered, then takes the same snapshot as a file beside it (<see cref="SqliteSnapshot"/>,
-    /// docs/SPEC.md 4.33); an in-memory data source never takes one. <c>DB_SNAPSHOT</c> is read on every start, so a bad
+    /// docs/SPEC.md 4.33); an in-memory data source never takes one. Then it sets write-ahead logging, before migrating and
+    /// after the snapshot, so the copy is the file as the previous start left it (the backup that takes it reads either
+    /// mode); an answer other than <c>wal</c> (<c>memory</c> in memory) stops start-up. <c>DB_SNAPSHOT</c> is read on every start, so a bad
     /// value stops it whatever the database. Returns what the start-up summary says about the database.
     /// </summary>
     public static async Task<DatabaseReady> InitialiseAsync(IServiceProvider services)
@@ -230,6 +245,16 @@ public static class DatabaseSetup
             var pendingHere = (await db.Database.GetPendingMigrationsAsync()).Count();
             var copies = new SqliteSnapshot(db, logger, services.GetService<TimeProvider>() ?? TimeProvider.System);
             var copy = await copies.BeforeMigrateAsync(snapshotOn, appliedHere, pendingHere);
+            await db.Database.OpenConnectionAsync();
+            try
+            {
+                await SqliteFile.UseWriteAheadLogAsync(db.Database.GetDbConnection(),
+                    SqliteFile.IsInMemory(db.Database.GetConnectionString() ?? ""), logger, CancellationToken.None);
+            }
+            finally
+            {
+                await db.Database.CloseConnectionAsync();
+            }
             // A failure leaves the copy named pending: the next start reuses it rather than taking another.
             await db.Database.MigrateAsync();
             copy = await copies.SettleAsync(copy);

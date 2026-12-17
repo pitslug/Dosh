@@ -50,8 +50,9 @@ public sealed class AllocationMoves(AppDbContext db)
     /// </summary>
     public async Task<MovesView> ReadAsync(YearMonth month, Guid categoryId)
     {
-        // One snapshot for the rows and the allocation, so a write landing between the two reads cannot show as a gap.
-        await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead);
+        // One snapshot for the rows and the allocation, so a write landing between the two reads cannot show as a gap. A read
+        // never takes sqlite's write lock (docs/SPEC.md 4.33): it begins deferred there.
+        await using var transaction = await SqliteFile.BeginReadAsync(db.Database, IsolationLevel.RepeatableRead);
         if (!await db.Set<Category>().AnyAsync(c => c.Id == categoryId))
             throw ApiProblem.NotFound($"There is no category with id {categoryId}.");
         // In the order the writes were saved (the sequence), never by the clock's ticks, which are for display.

@@ -302,6 +302,11 @@ public sealed class BankLinking(AppDbContext db, BankFeedKeys keys, BankFeedPull
             await SaveAsync(ct);
             await transaction.CommitAsync(ct);
         }
+        catch (Exception busy) when (Budgeting.Api.Budget.BudgetService.IsDatabaseBusy(busy))
+        {
+            // A lock wait that ran out is not another person's change: never retried, never worded as one (docs/SPEC.md 4.33).
+            throw ApiProblem.DatabaseBusy();
+        }
         catch (Exception e) when (Budget.BudgetService.IsSerialisationClash(e))
         {
             AppEvents.BankFeedSaveLost(_logger, e.GetType().Name);
