@@ -46,7 +46,9 @@ public sealed class AuthFeature : IFeature
         services.AddAuthorizationBuilder()
             .AddPolicy(AuthNames.AdminPolicy, p => p.RequireAuthenticatedUser().RequireRole(AuthNames.AdminRole));
 
-        services.AddDataProtection().SetApplicationName(DataProtectionSetup.ApplicationName);
+        var dataProtection = services.AddDataProtection().SetApplicationName(DataProtectionSetup.ApplicationName);
+        // On Windows the key files are also encrypted for the current user (docs/SPEC.md 4.33); where they are kept is unchanged.
+        if (OperatingSystem.IsWindows()) dataProtection.ProtectKeysWithDpapi();
         services.AddSingleton<KeyStorageState>();
         services.AddSingleton<IConfigureOptions<KeyManagementOptions>, DataProtectionSetup>();
         services.AddSingleton<KeyStorageStatus>();

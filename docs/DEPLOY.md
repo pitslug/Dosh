@@ -13,7 +13,7 @@ One image, `ghcr.io/pitslug/dosh`, plus Postgres. The image is built and publish
 | `OIDC_SCOPES` | Default `openid profile email`. |
 | `OIDC_LABEL` | Text on the sign-on button. |
 | `OIDC_AUTO_CREATE` | Default `false`. When `true`, anyone the provider lets use this client gets an account. |
-| `TRUSTED_PROXIES` | Addresses or CIDR ranges whose forwarded headers are believed. Default: loopback, the private IPv4 ranges and `fc00::/7`, with a warning at start-up. Set it to your reverse proxy's address (see "Before exposing it to the internet"). A malformed value stops start-up. |
+| `TRUSTED_PROXIES` | Addresses or CIDR ranges whose forwarded headers are believed. Default: loopback, the private IPv4 ranges and `fc00::/7`, with a warning at start-up. Set it to your reverse proxy's address (see "Before exposing it to the internet"). `none` believes no forwarded header at all, for an app reached only directly, as the Windows app is; it cannot be combined with an address. A malformed value stops start-up. |
 | `DATA_DIR` | Where sign-in keys are kept. Default `/config`. Must be writable by the app and by nobody else. |
 | `DB_SNAPSHOT` | `on` (default) or `off`. Whether start-up copies the database before applying migrations (see "Snapshots before an update"). Any other value stops start-up. |
 | `UPDATE_CHECK` | `on` (default) or `off`. Whether the app asks GitHub once a day for the newest release, to show "Update available" under the version (see "Updating"). `off` makes no request at all. Any other value stops start-up. |
