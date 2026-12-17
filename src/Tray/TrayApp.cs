@@ -56,6 +56,8 @@ internal sealed class TrayApp : ApplicationContext
     private PendingExit pendingExit = PendingExit.None;
     private bool openBrowserWhenUp;
     private bool exiting;
+    private bool applyOnQuit = true;
+    private bool quitWhileExiting;
     private volatile bool closed;
     private bool resetInProgress;
     private bool resetFilesLeft;
@@ -103,6 +105,8 @@ internal sealed class TrayApp : ApplicationContext
         quitWait = ThreadPool.RegisterWaitForSingleObject(quitEvent, (_, _) => Post(() =>
         {
             log.Write("The quit event was signalled.");
+            // The uninstall asks this: a ready update is never applied on the way out of an uninstall.
+            applyOnQuit = false;
             Quit();
         }), null, Timeout.Infinite, executeOnlyOnce: false);
 
@@ -304,7 +308,12 @@ internal sealed class TrayApp : ApplicationContext
 
     private void Quit()
     {
-        if (exiting) return;
+        if (exiting)
+        {
+            // Honoured if Restart to update then fails to start the updater: the tray quits instead of staying.
+            quitWhileExiting = true;
+            return;
+        }
         pendingExit = PendingExit.Quit;
         log.Write("Quit.");
         // A question of the tray's own (the port question of a start or a reset, the reset dialog) answers as closed.
@@ -343,17 +352,38 @@ internal sealed class TrayApp : ApplicationContext
             LogStop(await Task.Run(() => run.Stop(ServerStops.QuitWait)), ServerStops.QuitWait);
         }
         DeleteResetFiles();
-        CloseTray();
+        // The updater is started before the tray closes, and waits for it to exit.
         if (pending == PendingExit.RestartToUpdate)
         {
             log.Write("Applying the update and starting again.");
-            updates.ApplyAndRestart();
+            if (!updates.ApplyAndRestart())
+            {
+                if (quitWhileExiting)
+                {
+                    // A quit (the uninstall's included) came while the server stopped: quit, applying nothing.
+                    log.Write("Restart to update could not start the update; quitting as asked meanwhile.");
+                    CloseTray();
+                    return;
+                }
+                // Keep the tray and start the server again; the update stays ready for Quit or the next start.
+                log.Write("Restart to update could not start the update; the server starts again.");
+                exiting = false;
+                pendingExit = PendingExit.None;
+                server?.Dispose();
+                server = null;
+                SetState(ServerState.Idle);
+                Notify(string.Format(CultureInfo.InvariantCulture, TrayWords.UpdateFailed, displayName));
+                Fire(StartAndFollowAsync);
+                return;
+            }
         }
-        else if (updates.IsReady)
+        else if (applyOnQuit && updates.IsReady)
         {
             log.Write("Applying the update.");
+            // A failed apply just quits (logged); the update is tried again at the next start.
             updates.ApplyAndExit();
         }
+        CloseTray();
     }
 
     /// <summary>
