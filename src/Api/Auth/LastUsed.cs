@@ -12,7 +12,9 @@ namespace Budgeting.Api.Auth;
 /// that update too; only the first changes the row and the rest change nothing. The update reads and raises no concurrency
 /// token (<see cref="User.PasswordRevision"/> is untouched), so it never makes another write to the
 /// row clash. It never fails or holds up the request it rides on: a failure is logged with the user id and the
-/// exception's type name only, and the request carries on.
+/// exception's type name only, and the request carries on. It runs on a context of its own scope (the same registration,
+/// so the same database), never the request's: on sqlite it waits at most one second for another connection's write lock
+/// (docs/SPEC.md 4.33), and the request's own context keeps its timeout.
 /// </summary>
 public static class LastUsed
 {
@@ -20,12 +22,14 @@ public static class LastUsed
     public static async Task WriteTodayAsync(IServiceProvider services, Guid userId, DateOnly? stored, DateOnly today)
     {
         if (stored is { } day && day >= today) return;
-        var db = services.GetRequiredService<AppDbContext>();
         // Nothing whose failure is swallowed runs inside an open transaction (Postgres would abort it). Cookie validation
         // runs before any handler opens one, so this only guards against a future caller.
-        if (db.Database.CurrentTransaction is not null) return;
+        if (services.GetRequiredService<AppDbContext>().Database.CurrentTransaction is not null) return;
         try
         {
+            await using var scope = services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            if (db.Database.IsSqlite()) db.Database.SetCommandTimeout(1);
             await db.Set<User>()
                 .Where(u => u.Id == userId && (u.LastUsedOn == null || u.LastUsedOn < today))
                 .ExecuteUpdateAsync(s => s.SetProperty(u => u.LastUsedOn, today), CancellationToken.None);

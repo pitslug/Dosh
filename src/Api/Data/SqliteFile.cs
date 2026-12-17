@@ -30,4 +30,45 @@ internal static class SqliteFile
         var builder = new SqliteConnectionStringBuilder(connectionString);
         return builder.Mode == SqliteOpenMode.Memory || string.Equals(builder.DataSource, ":memory:", StringComparison.Ordinal);
     }
+
+
+    /// <summary>
+    /// Whether <c>PRAGMA journal_mode=WAL</c> answered as it must (docs/SPEC.md 4.33, "Several connections at once"):
+    /// <c>wal</c> for a file, <c>memory</c> for an in-memory data source (which cannot change mode), case ignored.
+    /// </summary>
+    public static bool JournalModeAccepted(string? answer, bool inMemory) =>
+        string.Equals(answer, inMemory ? "memory" : "wal", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Sets write-ahead logging, which the file keeps, and judges the answer with <see cref="JournalModeAccepted"/>; any
+    /// other answer is the fixed Error event and a throw, so start-up stops. The connection must be open.
+    /// </summary>
+    public static async Task UseWriteAheadLogAsync(DbConnection connection, bool inMemory, ILogger logger, CancellationToken ct)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = "PRAGMA journal_mode=WAL";
+        var answer = await command.ExecuteScalarAsync(ct) as string;
+        if (JournalModeAccepted(answer, inMemory)) return;
+        Logging.AppEvents.SqliteJournalModeRefused(logger);
+        throw new InvalidOperationException("The sqlite database did not take write-ahead logging.");
+    }
+
+    /// <summary>
+    /// The clean stop (docs/SPEC.md 4.33): writes everything in the <c>-wal</c> into the file and empties it
+    /// (<c>wal_checkpoint(TRUNCATE)</c>) on a fresh connection of its own, then closes every pooled connection, so the last
+    /// one to close removes the <c>-wal</c>. Does nothing for an in-memory data source.
+    /// </summary>
+    public static void CheckpointAndRelease(string connectionString)
+    {
+        if (IsInMemory(connectionString)) return;
+        var own = new SqliteConnectionStringBuilder(connectionString) { Pooling = false }.ConnectionString;
+        using (var connection = new SqliteConnection(own))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "PRAGMA wal_checkpoint(TRUNCATE)";
+            command.ExecuteNonQuery();
+        }
+        SqliteConnection.ClearAllPools();
+    }
 }

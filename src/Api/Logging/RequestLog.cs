@@ -94,6 +94,15 @@ public static partial class RequestLog
                 await WriteProblemAsync(http, bad.StatusCode, "Bad request",
                     bad.StatusCode == StatusCodes.Status400BadRequest ? UnreadableDetail : "The request could not be read.");
             }
+            catch (Exception ex) when (!http.Response.HasStarted && Budget.BudgetService.IsDatabaseBusy(ex))
+            {
+                // A sqlite lock wait that ran out on a path that did not catch it: a clash, answered as one and logged as a
+                // refusal below, never a 500 (docs/SPEC.md 4.33, "Several connections at once").
+                var busy = Infrastructure.ApiProblem.DatabaseBusy();
+                http.Response.Clear();
+                http.Response.StatusCode = busy.Status;
+                await WriteProblemAsync(http, busy.Status, busy.Title, busy.Message, busy.Code);
+            }
             catch (Exception ex) when (!(ex is OperationCanceledException && http.RequestAborted.IsCancellationRequested))
             {
                 var path = PathOf(http);
@@ -234,15 +243,17 @@ public static partial class RequestLog
     /// <summary>
     /// Writes a problem body through the problem-details service, so it carries the request's <c>traceId</c> and the
     /// request log notes it; falls back to plain JSON with the same fields if the client accepts no JSON.
-    /// The caller sets the status code first.
+    /// The caller sets the status code first. A <paramref name="code"/> goes in the body as <c>code</c>.
     /// </summary>
-    public static async Task WriteProblemAsync(HttpContext http, int status, string title, string detail)
+    public static async Task WriteProblemAsync(HttpContext http, int status, string title, string detail, string? code = null)
     {
         var problem = new ProblemDetails { Status = status, Title = title, Detail = detail };
+        if (code is not null) problem.Extensions["code"] = code;
         var service = http.RequestServices.GetService<IProblemDetailsService>();
         if (service is not null && await service.TryWriteAsync(new ProblemDetailsContext { HttpContext = http, ProblemDetails = problem })) return;
         problem.Extensions["traceId"] = TraceId(http);
         http.Items[TraceItem] = TraceId(http);
+        if (code is not null) http.Items[CodeItem] = code;
         await http.Response.WriteAsJsonAsync(problem, options: null, contentType: "application/problem+json");
     }
 }

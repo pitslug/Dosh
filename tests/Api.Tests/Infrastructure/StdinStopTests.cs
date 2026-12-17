@@ -10,8 +10,8 @@ namespace Budgeting.Api.Tests.Infrastructure;
 
 /// <summary>
 /// <c>STOP_WHEN_STDIN_CLOSES</c> (docs/SPEC.md 4.34 and 6): the Windows app holds the server's standard input open, and the
-/// server stops gracefully when it closes. Off by default; any value but true or false stops start-up. (That the stop leaves
-/// the sqlite <c>-wal</c> empty is S3's checkpoint, asserted when S3 lands.)
+/// server stops gracefully when it closes. Off by default; any value but true or false stops start-up. On a sqlite file the
+/// stop is the clean stop of docs/SPEC.md 4.33: the <c>-wal</c> is empty afterwards.
 /// </summary>
 public sealed class StdinStopTests
 {
@@ -57,6 +57,62 @@ public sealed class StdinStopTests
         pipe.Writer.Dispose();
 
         await stopping.WaitAsync(TimeSpan.FromSeconds(30)); // the test's own wait, not a timeout in the app
+    }
+
+    [Fact]
+    public async Task On_a_sqlite_file_the_stop_when_standard_input_closes_leaves_the_wal_empty()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"stdin-{Guid.NewGuid():N}.db");
+        try
+        {
+            using var pipe = new Pipe();
+            using var host = TestHost.OnSqliteFile(path);
+            host.Settings["STOP_WHEN_STDIN_CLOSES"] = "true";
+            // Pooled, as the app's connections are: an open pooled connection keeps the -wal unless the stop clears it.
+            host.Settings["DB_SQLITE"] = new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder { DataSource = path }.ConnectionString;
+            var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var app = host.WithWebHostBuilder(b => b.ConfigureTestServices(s =>
+            {
+                s.AddSingleton(new StandardInput(() => pipe.Reader));
+                // Started first, so its stopped callback runs last (they run in reverse order), after the stop's checkpoint.
+                s.Insert(0, ServiceDescriptor.Singleton<IHostedService>(sp => new WhenStopped(sp.GetRequiredService<IHostApplicationLifetime>(), stopped)));
+            }));
+            var api = new TestApi(app.CreateClient());
+            // The test's own idle connection holds the file open across the stop, so only a checkpoint can empty the -wal
+            // (a last connection closing, or another test clearing every pool, would remove it).
+            await using var watcher = new Microsoft.Data.Sqlite.SqliteConnection(
+                new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ConnectionString);
+            await watcher.OpenAsync();
+            await using (var open = watcher.CreateCommand())
+            {
+                open.CommandText = "SELECT count(*) FROM sqlite_master";
+                await open.ExecuteScalarAsync();
+            }
+            await api.CreateAccount("Everyday " + Guid.NewGuid().ToString("N")[..6]);
+            Assert.True(new FileInfo(path + "-wal").Length > 0, "the test needs a -wal holding pages before the stop");
+
+            pipe.Writer.Dispose();
+            await stopped.Task.WaitAsync(TimeSpan.FromSeconds(30)); // the test's own wait, not a timeout in the app
+
+            var wal = new FileInfo(path + "-wal");
+            Assert.True(!wal.Exists || wal.Length == 0, $"The -wal holds {(wal.Exists ? wal.Length : 0)} bytes after the stop.");
+        }
+        finally
+        {
+            Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
+            foreach (var file in new[] { path, path + "-wal", path + "-shm" }) File.Delete(file);
+        }
+    }
+
+    private sealed class WhenStopped(IHostApplicationLifetime lifetime, TaskCompletionSource stopped) : IHostedService
+    {
+        public Task StartAsync(CancellationToken cancellationToken)
+        {
+            lifetime.ApplicationStopped.Register(() => stopped.TrySetResult());
+            return Task.CompletedTask;
+        }
+
+        public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     }
 
     [Theory]
