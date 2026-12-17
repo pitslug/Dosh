@@ -1,0 +1,94 @@
+namespace Budgeting.Tray.Rules.Tests;
+
+public class TrayWordsTests
+{
+    private const string DisplayName = "Dosh";
+
+    // docs/SPEC.md 4.34 and 4.35, read from the repository, so a change to the spec's words fails here until the tray's
+    // words follow.
+    private static readonly Lazy<string> SpecSection = new(() =>
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "Budgeting.sln"))) dir = dir.Parent;
+        Assert.NotNull(dir);
+        var spec = File.ReadAllText(Path.Combine(dir.FullName, "docs", "SPEC.md"));
+        var start = spec.IndexOf("### 4.34 ", StringComparison.Ordinal);
+        var end = spec.IndexOf("### 4.36 ", StringComparison.Ordinal);
+        Assert.True(start >= 0 && end > start, "SPEC.md has no 4.34 to 4.35.");
+        return spec[start..end];
+    });
+
+    // Each sentence with its {0} filled as the spec writes it: <n> for the port, <name> for a username, the display name
+    // as "Dosh".
+    public static TheoryData<string, string> Sentences() => new()
+    {
+        { nameof(TrayWords.PortTaken), string.Format(TrayWords.PortTaken, "<n>") },
+        { nameof(TrayWords.Upgrading), TrayWords.Upgrading },
+        { nameof(TrayWords.UpgradingQuit), string.Format(TrayWords.UpgradingQuit, DisplayName) },
+        { nameof(TrayWords.Stopped), string.Format(TrayWords.Stopped, DisplayName) },
+        { nameof(TrayWords.BackupAsk), TrayWords.BackupAsk },
+        { nameof(TrayWords.BackupNotSet), TrayWords.BackupNotSet },
+        { nameof(TrayWords.LastBackupFailed), TrayWords.LastBackupFailed },
+        { nameof(TrayWords.UpdateReady), string.Format(TrayWords.UpdateReady, DisplayName) },
+        { nameof(TrayWords.ResetDone), TrayWords.ResetDone },
+        { nameof(TrayWords.ResetUnknownUser), string.Format(TrayWords.ResetUnknownUser, "<name>") },
+        { nameof(TrayWords.ResetFailed), TrayWords.ResetFailed },
+    };
+
+    [Theory]
+    [MemberData(nameof(Sentences))]
+    public void Each_sentence_is_the_specs_own_in_quotes(string name, string filled)
+    {
+        Assert.True(SpecSection.Value.Contains("\"" + filled + "\"", StringComparison.Ordinal),
+            name + " is not in SPEC 4.34 or 4.35 as written: " + filled);
+    }
+
+    public static TheoryData<string, string> Labels() => new()
+    {
+        { nameof(TrayWords.Open), TrayWords.Open },
+        { nameof(TrayWords.BackUpNow), TrayWords.BackUpNow },
+        { nameof(TrayWords.BackupFolder), TrayWords.BackupFolder },
+        { nameof(TrayWords.StartAtSignIn), TrayWords.StartAtSignIn },
+        { nameof(TrayWords.ResetPassword), TrayWords.ResetPassword },
+        { nameof(TrayWords.OpenLogsFolder), TrayWords.OpenLogsFolder },
+        { nameof(TrayWords.RestartToUpdate), TrayWords.RestartToUpdate },
+        { nameof(TrayWords.Quit), TrayWords.Quit },
+        { nameof(TrayWords.Retry), TrayWords.Retry },
+        { nameof(TrayWords.UseAnotherPort), TrayWords.UseAnotherPort },
+        { nameof(TrayWords.StartAgain), TrayWords.StartAgain },
+        { nameof(TrayWords.ChooseFolder), TrayWords.ChooseFolder },
+        { nameof(TrayWords.NotNow), TrayWords.NotNow },
+    };
+
+    [Theory]
+    [MemberData(nameof(Labels))]
+    public void Each_label_is_written_in_the_spec(string name, string label)
+    {
+        Assert.True(SpecSection.Value.Contains(label, StringComparison.Ordinal), name + " is not in SPEC 4.34 or 4.35: " + label);
+    }
+
+    [Fact]
+    public void The_menu_lists_the_specs_entries_in_its_order()
+    {
+        var menu = string.Join(", ", TrayWords.Open + " (the default, also a double-click)", TrayWords.BackUpNow,
+            TrayWords.BackupFolder, TrayWords.StartAtSignIn + " (a tick, on after install)", TrayWords.ResetPassword,
+            TrayWords.OpenLogsFolder, TrayWords.RestartToUpdate + " (only while an update is ready, 4.35)", TrayWords.Quit);
+        Assert.Contains("**Menu.** " + menu + ".", SpecSection.Value);
+    }
+
+    [Fact]
+    public void The_display_name_is_never_written_into_the_words()
+    {
+        foreach (var field in typeof(TrayWords).GetFields())
+            Assert.DoesNotContain(DisplayName, (string)field.GetValue(null)!);
+    }
+
+    [Fact]
+    public void The_reset_dialogs_own_words_are_plain_sentences()
+    {
+        // The spec names what the dialog refuses but gives no words for it; these are the tray's.
+        Assert.Equal("Fill in every box.", TrayWords.ResetEmpty);
+        Assert.Equal("A username or password cannot hold a line break.", TrayWords.ResetLineBreak);
+        Assert.Equal("The two passwords are not the same.", TrayWords.ResetDiffer);
+    }
+}

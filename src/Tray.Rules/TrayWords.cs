@@ -1,0 +1,64 @@
+namespace Budgeting.Tray.Rules;
+
+/// <summary>
+/// Every sentence the tray shows, copied from docs/SPEC.md 4.34 and 4.35 (TrayWordsTests finds each in the spec). A
+/// <c>{0}</c> is the port, a username or the display name, which comes from <c>APP_NAME</c> and is never written here.
+/// </summary>
+public static class TrayWords
+{
+    /// <summary>{0}: the port.</summary>
+    public const string PortTaken = "Another program is using port {0}.";
+
+    /// <summary>The icon's tooltip while the server migrates.</summary>
+    public const string Upgrading = "Upgrading…";
+
+    /// <summary>{0}: the display name.</summary>
+    public const string UpgradingQuit = "{0} is upgrading and will quit when it finishes.";
+
+    /// <summary>{0}: the display name.</summary>
+    public const string Stopped = "{0} stopped. Open logs folder to see why.";
+
+    /// <summary>The first start's question about backups.</summary>
+    public const string BackupAsk =
+        "Choose a folder for a daily copy of your budget. A OneDrive or other cloud folder keeps it safe if this PC is lost.";
+
+    /// <summary>The menu entry while no backup folder is set.</summary>
+    public const string BackupNotSet = "Backup folder… (not set)";
+
+    /// <summary>The menu's line until a copy succeeds.</summary>
+    public const string LastBackupFailed = "Last backup failed";
+
+    /// <summary>{0}: the display name.</summary>
+    public const string UpdateReady = "Update ready. It installs when you quit {0}, or choose Restart to update.";
+
+    /// <summary>A reset that was applied.</summary>
+    public const string ResetDone = "Done. Sign in with the new password.";
+
+    /// <summary>{0}: the username typed.</summary>
+    public const string ResetUnknownUser = "No user is called {0}.";
+
+    /// <summary>Any other reset outcome.</summary>
+    public const string ResetFailed = "The password could not be set. Try again, or open the logs folder.";
+
+    // The menu, in its order.
+    public const string Open = "Open";
+    public const string BackUpNow = "Back up now";
+    public const string BackupFolder = "Backup folder…";
+    public const string StartAtSignIn = "Start at sign-in";
+    public const string ResetPassword = "Reset password…";
+    public const string OpenLogsFolder = "Open logs folder";
+    public const string RestartToUpdate = "Restart to update";
+    public const string Quit = "Quit";
+
+    // The buttons of the port, stopped and backup questions.
+    public const string Retry = "Retry";
+    public const string UseAnotherPort = "Use another port";
+    public const string StartAgain = "Start again";
+    public const string ChooseFolder = "Choose folder…";
+    public const string NotNow = "Not now";
+
+    // The reset dialog's refusals. The spec names what it refuses but gives no words, so these are the tray's own.
+    public const string ResetEmpty = "Fill in every box.";
+    public const string ResetLineBreak = "A username or password cannot hold a line break.";
+    public const string ResetDiffer = "The two passwords are not the same.";
+}

@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Every rule the Windows tray follows, as plain classes with no Windows UI, so they are tested on any system in
+       Budgeting.sln (docs/SPEC.md 4.34). The tray itself (src/Tray) is wiring only. -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <RootNamespace>Budgeting.Tray.Rules</RootNamespace>
+    <AssemblyName>Budgeting.Tray.Rules</AssemblyName>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- The same version the server's EF Core Sqlite provider brings. -->
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.11" />
+  </ItemGroup>
+
+</Project>

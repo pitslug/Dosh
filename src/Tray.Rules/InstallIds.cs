@@ -1,0 +1,36 @@
+namespace Budgeting.Tray.Rules;
+
+/// <summary>
+/// Every name that locates a person's install or data (docs/SPEC.md 4.34 "Fixed identities"). These are constants, never
+/// derived from the display name, so renaming the app never strands a budget.
+/// </summary>
+public static class InstallIds
+{
+    /// <summary>Velopack's package id; the install folder is <c>%LOCALAPPDATA%</c> plus this.</summary>
+    public const string PackageId = "HouseholdBudget";
+
+    /// <summary>The data folder's name under <c>%LOCALAPPDATA%</c>, never inside the install folder.</summary>
+    public const string DataFolderName = "HouseholdBudgetData";
+
+    /// <summary>The value name of the tray's entry under the current user's Run key.</summary>
+    public const string RunEntryName = "HouseholdBudget";
+
+    /// <summary>The start of every backup copy's file name.</summary>
+    public const string BackupPrefix = "HouseholdBudget-backup-";
+
+    /// <summary>The single-instance mutex for one Windows account, named by its SID.</summary>
+    public static string MutexName(string sid) => "Global\\" + PackageId + "-" + Checked(sid);
+
+    /// <summary>The event the uninstall signals to ask a running tray to quit (docs/SPEC.md 4.35).</summary>
+    public static string QuitEventName(string sid) => "Local\\" + PackageId + "-quit-" + Checked(sid);
+
+    /// <summary>The data folder, given the account's <c>%LOCALAPPDATA%</c>.</summary>
+    public static string DataFolder(string localAppData) => Path.Combine(localAppData, DataFolderName);
+
+    private static string Checked(string sid)
+    {
+        if (string.IsNullOrEmpty(sid) || sid.Contains('\\'))
+            throw new ArgumentException("A kernel object's name needs the account's SID.", nameof(sid));
+        return sid;
+    }
+}
