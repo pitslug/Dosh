@@ -135,6 +135,64 @@ jobs:
       - run: npm test
       - run: npm run build
 
+  windows:
+    name: Windows app
+    # Pull requests only, as every test job (AGENTS.md): the Windows-only tests, the tray's rules and a smoke test of the
+    # published server, started as the tray starts it (docs/SPEC.md 4.35 "CI").
+    if: github.event_name == 'pull_request'
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      # The whole history and every tag, for the version script.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: src/web/package-lock.json
+      - id: version
+        run: node .github/scripts/version.mjs
+      # The web client built and the server published for win-x64 with it in wwwroot, exactly as the package is made.
+      - name: Publish the server
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: pwsh .github/scripts/windows-pack.ps1 -Version $env:VERSION -OutputDir out/server -PublishOnly
+      - run: dotnet build Tray.sln -c Release
+      # Two runs, each with its own results file and its own check that it ran a test: dotnet test passes when a filter
+      # matches nothing, and one filter of two that matched would hide the other.
+      - name: Real-file sqlite tests
+        id: real-file-tests
+        run: >-
+          dotnet test tests/Api.Tests -c Release --logger "trx;LogFileName=sqlite-real-file.trx"
+          --filter "FullyQualifiedName~SqliteRealFile"
+      - name: Real-file sqlite tests ran
+        if: ${{ !cancelled() && steps.real-file-tests.outcome != 'skipped' }}
+        run: >-
+          python .github/scripts/test-times.py
+          'tests/Api.Tests/TestResults/sqlite-real-file.trx' 'tests/Api.Tests/TestResults/sqlite-real-file.trx'
+      - name: Windows-only API tests
+        id: windows-only-tests
+        if: ${{ !cancelled() }}
+        run: >-
+          dotnet test tests/Api.Tests -c Release --no-build --logger "trx;LogFileName=windows-only.trx"
+          --filter "FullyQualifiedName~WindowsOnlyTests"
+      - name: Windows-only API tests ran
+        if: ${{ !cancelled() && steps.windows-only-tests.outcome != 'skipped' }}
+        run: >-
+          python .github/scripts/test-times.py
+          'tests/Api.Tests/TestResults/windows-only.trx' 'tests/Api.Tests/TestResults/windows-only.trx'
+      - run: dotnet test tests/Tray.Rules.Tests -c Release --no-build
+      - name: Smoke test of the published server
+        run: dotnet run --project tests/Tray.Smoke -c Release --no-build -- out/server
+
   image:
     name: Container image
     needs: [dotnet, postgres, web]
@@ -144,6 +202,9 @@ jobs:
     permissions:
       contents: read
       packages: write
+    # The release job's version: the one this job checked and published under.
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     # Published on a push to main and on a release tag; a pull request only builds.
     env:
       PUBLISH: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
@@ -206,3 +267,48 @@ jobs:
           build-args: APP_VERSION=${{ steps.version.outputs.version }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  windows-release:
+    name: Windows release
+    needs: image
+    # A release tag only, after the image job has passed: so behind its checks (the tag's shape, a commit on main, the
+    # version not already published; docs/SPEC.md 4.35). The test jobs it skips on a push would skip this job too under
+    # the default condition, so the image's result is asked directly.
+    if: ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.image.result == 'success' }}
+    # The reusable workflow's job asks for contents: write; a caller can only pass on what it holds.
+    permissions:
+      contents: write
+    uses: ./.github/workflows/windows-release.yml
+    with:
+      version: ${{ needs.image.outputs.version }}
+      tag: ${{ github.ref_name }}
+      prerelease: false
+      # Written by the coordinator before tagging; missing, the release workflow stops before anything is created.
+      notes: docs/release-notes/v${{ needs.image.outputs.version }}.md
+
+  remove-test-builds:
+    name: Remove test builds
+    needs: windows-release
+    if: ${{ !cancelled() && needs.windows-release.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      # Once a release is out every test build's tray moves on to it, so every test-* release and tag goes. This never
+      # fails the release (docs/SPEC.md 4.35).
+      - name: Delete every test build's release and tag
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -uo pipefail
+          for tag in $(gh release list --limit 1000 --json tagName --jq '.[].tagName | select(startswith("test-"))'); do
+            echo "Deleting the test build $tag"
+            gh release delete "$tag" --cleanup-tag --yes || echo "::warning::Could not delete the release $tag."
+          done
+          # Tags left without a release.
+          for ref in $(gh api --paginate "repos/$GH_REPO/git/matching-refs/tags/test-" --jq '.[].ref'); do
+            echo "Deleting the tag ${ref#refs/tags/}"
+            gh api -X DELETE "repos/$GH_REPO/git/$ref" || echo "::warning::Could not delete $ref."
+          done

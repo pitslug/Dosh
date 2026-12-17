@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The smoke test of the published server (docs/SPEC.md 4.35 "CI"): started as the tray starts it, through Tray.Rules'
+       own ServerEnvironment and ServerLaunch, never a copy. In Tray.sln only; the Windows CI job runs it. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <RootNamespace>Budgeting.Tray.Smoke</RootNamespace>
+    <AssemblyName>Budgeting.Tray.Smoke</AssemblyName>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Tray.Rules\Tray.Rules.csproj" />
+  </ItemGroup>
+
+</Project>
