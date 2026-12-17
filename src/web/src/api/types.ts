@@ -30,9 +30,16 @@ export type FreshSignIn = 'password' | 'oidc';
 
 // ---------- 4.1 Sign-in ----------
 
-/** GET /version (SPEC 4.16): the version of the running app, as the server was built with it. */
-export interface AppVersion {
+/**
+ * GET /version (SPEC 4.16 and 4.36): the version of the running app, as the server was built with it; `latest`, a newer
+ * release (or Windows test build) when there is one above it, otherwise null; `releaseUrl`, its release page (null for a test
+ * build); and whether this is a server or the Windows app.
+ */
+export interface VersionView {
   version: string;
+  latest: string | null;
+  releaseUrl: string | null;
+  installKind: 'server' | 'windows';
 }
 
 export interface AuthConfig {

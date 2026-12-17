@@ -64,6 +64,9 @@ public sealed class TestHost : WebApplicationFactory<Program>
     /// <summary>More options on every context the app makes (a replaced EF Core service, for a counting test). Add before the first client.</summary>
     public List<Action<DbContextOptionsBuilder>> ContextOptions { get; } = new();
 
+    /// <summary>The running version this host reports, in place of the build's own (docs/SPEC.md 4.36). Set before the first client.</summary>
+    public Budgeting.Api.About.RunningVersion? Running { get; init; }
+
     /// <summary>Extra settings for this host, for example OIDC or sign-in options.</summary>
     public Dictionary<string, string?> Settings { get; } = new();
 
@@ -89,6 +92,12 @@ public sealed class TestHost : WebApplicationFactory<Program>
             // BankFeedScheduleTests starts one by hand, on a clock it moves.
             foreach (var schedule in services.Where(d => d.ImplementationType == typeof(Budgeting.Api.BankFeed.BankFeedSchedule)).ToList())
                 services.Remove(schedule);
+
+            // Nor GitHub (docs/SPEC.md 4.36): no host runs the release check, and a request to GitHub fails the test that made it.
+            services.AddSingleton<Budgeting.Api.About.GitHubHttpHandlerFactory, About.NoGitHubFactory>();
+            foreach (var check in services.Where(d => d.ImplementationType == typeof(Budgeting.Api.About.UpdateCheck)).ToList())
+                services.Remove(check);
+            if (Running is not null) services.AddSingleton(Running);
 
             if (!UseTestAuth) return;
             services.AddHostedService<DefaultBudgetSeeder>();

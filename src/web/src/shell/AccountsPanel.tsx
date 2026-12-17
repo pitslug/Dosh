@@ -2,13 +2,13 @@ import { useEffect, useId, useRef, useState, type MouseEvent, type KeyboardEvent
 import { Link } from 'react-router-dom';
 import { ACCOUNT_GROUP_LABEL, attentionText, GROUP_ATTENTION_TEXT, L } from '../labels';
 import { formatMoney } from '../money';
-import { useAccounts, useVersion } from '../queries';
+import { useAccounts, useAuthConfig, useVersion } from '../queries';
 import { accountPath, allAccountsPath } from '../budgets/paths';
 import { useBudgetId } from '../budgets/scope';
 import { PencilIcon } from '../ui/icons';
 import { groupAccounts, type PanelGroup } from './accountGroups';
 import { FEED_STOPPED_MEMBER_TEXT, FEED_STOPPED_TEXT, GROUP_FEED_TEXT } from '../bankFeed/logic';
-import type { Account } from '../api/types';
+import type { Account, VersionView } from '../api/types';
 
 const neg = (c: number) => (c < 0 ? 'neg' : undefined);
 
@@ -150,6 +150,7 @@ export function AccountsPanel({ activeId, allActive = false, top, onAdd, onEdit 
   const budgetId = useBudgetId();
   const { data: accounts } = useAccounts(budgetId);
   const { data: running } = useVersion();
+  const { data: config } = useAuthConfig();
   const [open, setOpen] = useState<Record<PanelGroup, boolean>>({ cash: true, credit: true, loan: true, tracking: true, closed: false });
   const uid = useId();
   const menu = useAccountEdit(onEdit);
@@ -209,7 +210,21 @@ export function AccountsPanel({ activeId, allActive = false, top, onAdd, onEdit 
       })}
       <button type="button" className="btn ghost addacct" disabled={!onAdd} onClick={() => onAdd?.()}>+ Add account</button>
       {running && <p className="version">{L.version(running.version)}</p>}
+      {running && <UpdateLine view={running} appName={config?.appName} />}
       </div>
     </div>
   );
+}
+
+/**
+ * The line under the version while the read names a newer one (SPEC 4.36), in the version line's style: on a server, that an
+ * update is available; on Windows, that the tray has one ready and when it installs, naming the app (so it waits for the app
+ * name). The version is a link to its release page in a new tab whenever the read gives one.
+ */
+function UpdateLine({ view, appName }: { view: VersionView; appName: string | undefined }) {
+  if (view.latest === null) return null;
+  const version = view.releaseUrl === null ? view.latest : <a href={view.releaseUrl} target="_blank" rel="noreferrer">{view.latest}</a>;
+  if (view.installKind === 'server') return <p className="version">{L.updateAvailable}{version}</p>;
+  if (!appName) return null;
+  return <p className="version">{L.updateReady}{version}{L.updateReadyAfter(appName)}</p>;
 }
