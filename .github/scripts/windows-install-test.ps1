@@ -47,6 +47,11 @@ function Get-StoredPort {
     catch { return 0 }
 }
 
+# A JSON array as a flat PowerShell array whether the read gives it whole or one item at a time.
+function Get-List([string]$Uri, $Session) {
+    return @(Invoke-RestMethod -Uri $Uri -WebSession $Session | ForEach-Object { $_ })
+}
+
 function Test-RunEntry {
     return $null -ne (Get-ItemProperty -Path $runKey -Name $runName -ErrorAction SilentlyContinue)
 }
@@ -79,13 +84,13 @@ try {
     $setupBody = @{ username = 'installtest'; displayName = 'Install test'; password = 'install-test-password' } | ConvertTo-Json
     Invoke-WebRequest -Method Post -Uri "$base/api/auth/setup" -Headers $headers -ContentType 'application/json' -Body $setupBody `
         -SessionVariable session -UseBasicParsing | Out-Null
-    $budgets = @(Invoke-RestMethod -Uri "$base/api/budgets" -WebSession $session)
+    $budgets = Get-List "$base/api/budgets" $session
     if ($budgets.Count -ne 1) { throw 'The budget list is not the one budget set-up makes.' }
     $budgetId = $budgets[0].id
     $accountBody = @{ name = 'Install test cash'; group = 'cash'; openingCents = 12345; asAt = (Get-Date).ToString('yyyy-MM-dd') } | ConvertTo-Json
     Invoke-WebRequest -Method Post -Uri "$base/api/budgets/$budgetId/accounts" -Headers $headers -ContentType 'application/json' `
         -Body $accountBody -WebSession $session -UseBasicParsing | Out-Null
-    $accounts = @(Invoke-RestMethod -Uri "$base/api/budgets/$budgetId/accounts" -WebSession $session)
+    $accounts = Get-List "$base/api/budgets/$budgetId/accounts" $session
     if (-not ($accounts | Where-Object { $_.name -eq 'Install test cash' })) { throw 'The account written is not in the account list.' }
 
     Write-Host '==> Silent uninstall with the tray running'
@@ -99,6 +104,20 @@ try {
     if (Test-RunEntry) { throw 'The start at sign-in entry is still there after the uninstall.' }
     if (-not (Test-Path $data)) { throw 'The uninstall removed the data folder.' }
     if (-not (Test-Path (Join-Path $data 'budget.db'))) { throw 'The uninstall removed budget.db.' }
+    # What was written is still in the kept file: read it read-only with Python's own sqlite3 (on every Windows runner),
+    # so nothing is installed for the check.
+    $check = @'
+import sqlite3, sys
+db = sqlite3.connect('file:' + sys.argv[1] + '?mode=ro', uri=True)
+users = db.execute("select count(*) from Users where Username = 'installtest'").fetchone()[0]
+accounts = db.execute("select count(*) from Accounts where Name = 'Install test cash'").fetchone()[0]
+print(users, accounts)
+sys.exit(0 if users == 1 and accounts == 1 else 1)
+'@
+    $checkFile = Join-Path ([System.IO.Path]::GetTempPath()) 'householdbudget-install-check.py'
+    Set-Content -Path $checkFile -Value $check
+    python $checkFile ((Join-Path $data 'budget.db') -replace '\\', '/')
+    if ($LASTEXITCODE -ne 0) { throw 'The user or the account written is not in the kept budget.db.' }
     Write-Host 'The install, write, uninstall test passed.'
 }
 finally {

@@ -90,6 +90,7 @@ internal static class Program
         // The tray creates the data folder's config folder before it starts the server (it holds the sign-in keys).
         Directory.CreateDirectory(environment["DATA_DIR"]);
         var baseAddress = new Uri("http://127.0.0.1:" + ServerPort.ToString(CultureInfo.InvariantCulture) + "/");
+        var planted = new Uri("http://127.0.0.1:" + PlantedPort.ToString(CultureInfo.InvariantCulture) + "/");
 
         if (await AnswersAsync(baseAddress))
             throw new SmokeFailure("something already answers on port " + ServerPort.ToString(CultureInfo.InvariantCulture) + ".");
@@ -97,7 +98,7 @@ internal static class Program
         // First start: a fresh file.
         var first = Server.Start(serverExe, environment, output);
         started(first);
-        await WaitForHealthAsync(first, baseAddress);
+        await WaitForHealthAsync(first, baseAddress, planted);
         Step("The server answers on its port.");
 
         using (var setupClient = Client(baseAddress))
@@ -115,7 +116,13 @@ internal static class Program
         await ReadBudgetAsync(signedIn);
         Step("Signed in and read the budget.");
 
-        var planted = new Uri("http://127.0.0.1:" + PlantedPort.ToString(CultureInfo.InvariantCulture) + "/");
+        // The server writes ahead (docs/SPEC.md 4.33): after set-up's write the log holds it, so the empty log after the
+        // stop below is the clean stop's checkpoint, not a database that never wrote one.
+        var wal = Path.Combine(dataFolder, "budget.db-wal");
+        if (!File.Exists(wal) || new FileInfo(wal).Length == 0)
+            throw new SmokeFailure("budget.db-wal is absent or empty while the server runs after a write.");
+        Step("The write-ahead log holds the writes while the server runs.");
+
         if (await AnswersAsync(planted))
             throw new SmokeFailure("the server answers on the port planted in the starter's environment.");
         Step("Nothing answers on the planted port.");
@@ -123,7 +130,6 @@ internal static class Program
         await StopAsync(first);
         Step("The server stopped when its input closed.");
 
-        var wal = Path.Combine(dataFolder, "budget.db-wal");
         if (File.Exists(wal) && new FileInfo(wal).Length != 0)
             throw new SmokeFailure("budget.db-wal is not empty after the server stopped.");
         Step("The write-ahead log is absent or empty.");
@@ -131,7 +137,7 @@ internal static class Program
         // Second start: the same file.
         var second = Server.Start(serverExe, environment, output);
         started(second);
-        await WaitForHealthAsync(second, baseAddress);
+        await WaitForHealthAsync(second, baseAddress, planted);
         await ReadBudgetAsync(signedIn);
         Step("Started again on the same file; the earlier session read the budget.");
         using (var client = Client(baseAddress))
@@ -183,12 +189,15 @@ internal static class Program
             throw new SmokeFailure("the budget read is not this month's.");
     }
 
-    private static async Task WaitForHealthAsync(Server server, Uri baseAddress)
+    private static async Task WaitForHealthAsync(Server server, Uri baseAddress, Uri planted)
     {
         var deadline = DateTime.UtcNow + HealthCap;
         while (DateTime.UtcNow < deadline)
         {
             if (server.HasExited) throw new SmokeFailure("the server exited before it answered (exit code " + server.ExitCode + ").");
+            // A server that took the starter's environment would answer only there, and never on its own port.
+            if (await AnswersAsync(planted))
+                throw new SmokeFailure("the server answers on the port planted in the starter's environment.");
             if (await AnswersAsync(baseAddress)) return;
             await Task.Delay(500);
         }

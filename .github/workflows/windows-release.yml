@@ -135,12 +135,18 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - name: Publish the release
+        id: publish
         run: |
           gh release edit $env:TAG --draft=false
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
-      # A draft this run made is removed when a later step failed, so a re-run is not refused by its own leftover. A draft
-      # has no tag yet, so no tag is removed.
+      # A draft this run made is removed when a later step failed or the run was cancelled, so a re-run is not refused by
+      # its own leftover; only while it is still a draft, so a published release is never removed. A draft has no tag
+      # yet, so no tag is removed.
       - name: Remove the draft after a failure
-        if: failure() && steps.create.outcome == 'success'
-        run: gh release delete $env:TAG --yes
+        if: ${{ !success() && steps.create.outcome == 'success' && steps.publish.outcome != 'success' }}
+        run: |
+          $draft = gh release view $env:TAG --json isDraft --jq '.isDraft'
+          if ($LASTEXITCODE -ne 0) { Write-Output "::error::Could not read the release $env:TAG; it is left as it is."; exit 1 }
+          if ($draft -eq 'true') { gh release delete $env:TAG --yes; exit $LASTEXITCODE }
+          Write-Output "The release $env:TAG is not a draft; it is left as it is."

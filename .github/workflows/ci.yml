@@ -166,15 +166,29 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: pwsh .github/scripts/windows-pack.ps1 -Version $env:VERSION -OutputDir out/server -PublishOnly
       - run: dotnet build Tray.sln -c Release
-      - name: Windows-only API tests
-        id: api-tests
+      # Two runs, each with its own results file and its own check that it ran a test: dotnet test passes when a filter
+      # matches nothing, and one filter of two that matched would hide the other.
+      - name: Real-file sqlite tests
+        id: real-file-tests
         run: >-
-          dotnet test tests/Api.Tests -c Release --logger "trx;LogFileName=windows.trx"
-          --filter "FullyQualifiedName~SqliteRealFile|FullyQualifiedName~WindowsOnlyTests"
-      # dotnet test passes when a filter matches nothing: fail if no API test ran.
-      - name: Slowest tests
-        if: ${{ !cancelled() && steps.api-tests.outcome != 'skipped' }}
-        run: python .github/scripts/test-times.py 'tests/Api.Tests/TestResults/*.trx' 'tests/Api.Tests/TestResults/*.trx'
+          dotnet test tests/Api.Tests -c Release --logger "trx;LogFileName=sqlite-real-file.trx"
+          --filter "FullyQualifiedName~SqliteRealFile"
+      - name: Real-file sqlite tests ran
+        if: ${{ !cancelled() && steps.real-file-tests.outcome != 'skipped' }}
+        run: >-
+          python .github/scripts/test-times.py
+          'tests/Api.Tests/TestResults/sqlite-real-file.trx' 'tests/Api.Tests/TestResults/sqlite-real-file.trx'
+      - name: Windows-only API tests
+        id: windows-only-tests
+        if: ${{ !cancelled() }}
+        run: >-
+          dotnet test tests/Api.Tests -c Release --no-build --logger "trx;LogFileName=windows-only.trx"
+          --filter "FullyQualifiedName~WindowsOnlyTests"
+      - name: Windows-only API tests ran
+        if: ${{ !cancelled() && steps.windows-only-tests.outcome != 'skipped' }}
+        run: >-
+          python .github/scripts/test-times.py
+          'tests/Api.Tests/TestResults/windows-only.trx' 'tests/Api.Tests/TestResults/windows-only.trx'
       - run: dotnet test tests/Tray.Rules.Tests -c Release --no-build
       - name: Smoke test of the published server
         run: dotnet run --project tests/Tray.Smoke -c Release --no-build -- out/server
@@ -294,7 +308,7 @@ jobs:
             gh release delete "$tag" --cleanup-tag --yes || echo "::warning::Could not delete the release $tag."
           done
           # Tags left without a release.
-          for ref in $(gh api "repos/$GH_REPO/git/matching-refs/tags/test-" --jq '.[].ref'); do
+          for ref in $(gh api --paginate "repos/$GH_REPO/git/matching-refs/tags/test-" --jq '.[].ref'); do
             echo "Deleting the tag ${ref#refs/tags/}"
             gh api -X DELETE "repos/$GH_REPO/git/$ref" || echo "::warning::Could not delete $ref."
           done

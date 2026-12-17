@@ -1,5 +1,7 @@
 name: Windows test build
 
+# GitHub offers a workflow_dispatch workflow only from the default branch: a test build can be started only once this
+# file is on main (then on any branch, from the Actions tab or `gh workflow run`).
 # A Windows test build for testers (docs/SPEC.md 4.35), run by hand on any branch: version X.Y.(Z+1)-test.<run number>
 # (.github/scripts/version.mjs test), published as the pre-release test-<version> through the same reusable workflow as
 # a release. No image is built and no release-shaped tag is made.
@@ -34,20 +36,30 @@ jobs:
       - id: version
         run: node .github/scripts/version.mjs test
       # Velopack's GitHub source reads only the 10 newest releases before it leaves out pre-releases, so too many test
-      # builds would hide a release. The four newest are kept (by when they were made); with this one, at most five.
-      # A failure here stops the build rather than publish beside too many.
+      # builds would hide a release. The four newest are kept, newest by the run number in the tag
+      # (test-X.Y.Z-test.<n>, the order the builds were made); with this one, at most five. Every delete is tried; any
+      # that failed stops the build afterwards rather than publish beside too many. A draft has no tag to remove.
       - name: Delete test builds beyond the newest four
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          set -euo pipefail
-          tags=$(gh release list --limit 1000 --json tagName,createdAt \
-            --jq '[.[] | select(.tagName | startswith("test-"))] | sort_by(.createdAt) | reverse | .[4:] | .[].tagName')
-          for tag in $tags; do
+          set -uo pipefail
+          list=$(gh release list --limit 1000 --json tagName,isDraft --jq '
+            [.[] | select(.tagName | test("^test-[0-9]+\\.[0-9]+\\.[0-9]+-test\\.[0-9]+$"))
+                 | {tag: .tagName, draft: .isDraft, run: (.tagName | capture("-test\\.(?<n>[0-9]+)$").n | tonumber)}]
+            | sort_by(.run) | reverse | .[4:] | .[] | "\(.tag) \(.draft)"') || { echo "::error::Could not list the releases."; exit 1; }
+          failed=0
+          while read -r tag draft; do
+            [ -n "$tag" ] || continue
             echo "Deleting the test build $tag"
-            gh release delete "$tag" --cleanup-tag --yes
-          done
+            if [ "$draft" = "true" ]; then
+              gh release delete "$tag" --yes || failed=1
+            else
+              gh release delete "$tag" --cleanup-tag --yes || failed=1
+            fi
+          done <<< "$list"
+          if [ "$failed" -ne 0 ]; then echo "::error::Some older test builds could not be deleted."; exit 1; fi
 
   publish:
     name: Publish
