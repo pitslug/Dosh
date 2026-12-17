@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -59,8 +60,12 @@ public static partial class DesktopSettingsFile
         catch (FileNotFoundException) { return DesktopSettings.Empty; }
         catch (DirectoryNotFoundException) { return DesktopSettings.Empty; }
 
+        // A file saved by an editor may start with a byte order mark, which the JSON reader refuses.
+        ReadOnlyMemory<byte> text = bytes;
+        if (bytes is [0xEF, 0xBB, 0xBF, ..]) text = text[3..];
+
         JsonDocument doc;
-        try { doc = JsonDocument.Parse(bytes); }
+        try { doc = JsonDocument.Parse(text); }
         catch (JsonException) { return DesktopSettings.Empty; }
 
         using (doc)
@@ -97,6 +102,11 @@ public static partial class DesktopSettingsFile
     /// <summary>Writes the file whole: a temporary file beside it, then moved over it.</summary>
     public static void Write(string path, DesktopSettings value)
     {
+        lock (LockFor(path)) WriteUnlocked(path, value);
+    }
+
+    private static void WriteUnlocked(string path, DesktopSettings value)
+    {
         using var buffer = new MemoryStream();
         using (var json = new Utf8JsonWriter(buffer, new JsonWriterOptions { Indented = true }))
         {
@@ -110,6 +120,26 @@ public static partial class DesktopSettingsFile
             json.WriteEndObject();
         }
         AtomicFile.WriteAllText(path, Encoding.UTF8.GetString(buffer.ToArray()));
+    }
+
+    // One lock per file: the tray is one process, so a read, change and write of the file never interleaves with another.
+    private static readonly ConcurrentDictionary<string, object> Locks = new(
+        OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+
+    private static object LockFor(string path) => Locks.GetOrAdd(Path.GetFullPath(path), _ => new object());
+
+    /// <summary>
+    /// Reads the file, applies <paramref name="change"/> and writes the result, under the file's lock, so two changes to
+    /// different fields at once both land. The tray changes the file only through this. Returns what was written.
+    /// </summary>
+    public static DesktopSettings Update(string path, Func<DesktopSettings, DesktopSettings> change)
+    {
+        lock (LockFor(path))
+        {
+            var next = change(Read(path));
+            Write(path, next);
+            return next;
+        }
     }
 
     /// <summary>A new install id: eight random lowercase hex characters, made at the first start.</summary>

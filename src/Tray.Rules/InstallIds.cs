@@ -1,10 +1,12 @@
+using System.Text.RegularExpressions;
+
 namespace Budgeting.Tray.Rules;
 
 /// <summary>
 /// Every name that locates a person's install or data (docs/SPEC.md 4.34 "Fixed identities"). These are constants, never
 /// derived from the display name, so renaming the app never strands a budget.
 /// </summary>
-public static class InstallIds
+public static partial class InstallIds
 {
     /// <summary>Velopack's package id; the install folder is <c>%LOCALAPPDATA%</c> plus this.</summary>
     public const string PackageId = "HouseholdBudget";
@@ -27,9 +29,13 @@ public static class InstallIds
     /// <summary>The data folder, given the account's <c>%LOCALAPPDATA%</c>.</summary>
     public static string DataFolder(string localAppData) => Path.Combine(localAppData, DataFolderName);
 
+    // A SID as Windows writes it: revision 1, then its numbers. Nothing else may reach a kernel object's name.
+    [GeneratedRegex("^S-1(-[0-9]+)+\\z", RegexOptions.CultureInvariant)]
+    private static partial Regex SidShape();
+
     private static string Checked(string sid)
     {
-        if (string.IsNullOrEmpty(sid) || sid.Contains('\\'))
+        if (sid is null || !SidShape().IsMatch(sid))
             throw new ArgumentException("A kernel object's name needs the account's SID.", nameof(sid));
         return sid;
     }

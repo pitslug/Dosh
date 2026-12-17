@@ -1,3 +1,5 @@
+using Microsoft.Data.Sqlite;
+
 namespace Budgeting.Tray.Rules.Tests;
 
 public class ServerEnvironmentTests
@@ -86,6 +88,30 @@ public class ServerEnvironmentTests
         Assert.Equal(reset.RequestFile, env["AUTH_RESET_ADMIN_PASSWORD_FILE"]);
         Assert.Equal(reset.OutcomeFile, env["AUTH_RESET_OUTCOME_FILE"]);
         Assert.Equal(WindowsList.Length + ServerList.Length + 2, env.Count);
+    }
+
+    [Fact]
+    public void A_plain_data_folder_gives_a_plain_data_source()
+    {
+        var plain = Path.Combine(Path.GetTempPath(), "plain");
+        var env = ServerEnvironment.For(plain, 47815, Everything, reset: null);
+        Assert.Equal("Data Source=" + plain + Path.DirectorySeparatorChar + "budget.db", env["DB_SQLITE"]);
+    }
+
+    [Theory]
+    [InlineData("with space")]
+    [InlineData("o'brien")]
+    [InlineData("semi;colon")]
+    [InlineData("quote\"d")]
+    [InlineData("equals=sign")]
+    public void Any_data_folder_reads_back_as_the_same_data_source(string folderName)
+    {
+        var folder = Path.Combine(Path.GetTempPath(), folderName, "HouseholdBudgetData");
+        var env = ServerEnvironment.For(folder, 47815, Everything, reset: null);
+
+        Assert.Equal(Path.Combine(folder, "budget.db"), new SqliteConnectionStringBuilder(env["DB_SQLITE"]).DataSource);
+        Assert.Single(new SqliteConnectionStringBuilder(env["DB_SQLITE"]).Keys.Cast<string>(),
+            k => new SqliteConnectionStringBuilder(env["DB_SQLITE"]).ShouldSerialize(k));
     }
 
     [Theory]

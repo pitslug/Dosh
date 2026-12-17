@@ -28,7 +28,10 @@ public class BackupsTests
         Assert.False(Backups.IsDue(now.AddHours(-1), now));
         Assert.False(Backups.IsDue(now.AddHours(-24), now));
         Assert.True(Backups.IsDue(now.AddHours(-24).AddSeconds(-1), now));
-        Assert.False(Backups.IsDue(now.AddHours(1), now));
+        // A last copy dated after now (the clock was put back) is due, or no copy would be taken until then.
+        Assert.True(Backups.IsDue(now.AddHours(1), now));
+        Assert.True(Backups.IsDue(now.AddTicks(1), now));
+        Assert.False(Backups.IsDue(now, now));
     }
 
     private static string Name(string id, int day, int second = 0) =>
@@ -82,27 +85,28 @@ public class BackupsTests
         string[] names =
         [
             Name(Id, 1) + ".partial", Name(Other, 1) + ".partial", Name(Id, 2), "notes.db.partial",
-            Name(Id, 3) + ".partial.partial",
+            Name(Id, 3) + ".partial.partial", Name(Id, 4) + ".partial-journal", Name(Other, 4) + ".partial-journal",
+            Name(Id, 5) + ".partial-wal",
         ];
 
-        Assert.Equal([Name(Id, 1) + ".partial"], Backups.PartialsToDelete(names, Id));
+        Assert.Equal([Name(Id, 1) + ".partial", Name(Id, 4) + ".partial-journal"], Backups.PartialsToDelete(names, Id));
     }
 
-    private static string Connection(string path, bool readOnly = false) => new SqliteConnectionStringBuilder
+    internal static string Connection(string path, bool readOnly = false) => new SqliteConnectionStringBuilder
     {
         DataSource = path,
         Pooling = false,
         Mode = readOnly ? SqliteOpenMode.ReadOnly : SqliteOpenMode.ReadWriteCreate,
     }.ToString();
 
-    private static void Run(SqliteConnection connection, string sql)
+    internal static void Run(SqliteConnection connection, string sql)
     {
         using var command = connection.CreateCommand();
         command.CommandText = sql;
         command.ExecuteNonQuery();
     }
 
-    private static long Count(string path)
+    internal static long Count(string path)
     {
         using var connection = new SqliteConnection(Connection(path, readOnly: true));
         connection.Open();
@@ -130,22 +134,26 @@ public class BackupsTests
     }
 
     [Fact]
-    public void A_copys_file_can_be_renamed_at_once()
+    public void A_copy_over_a_leftover_partial_and_its_journal_leaves_neither()
     {
         using var folder = new TestFolder();
         var source = folder.File("budget.db");
         using (var setup = new SqliteConnection(Connection(source)))
         {
             setup.Open();
-            Run(setup, "CREATE TABLE rows (n INTEGER); INSERT INTO rows VALUES (1);");
+            Run(setup, "CREATE TABLE rows (n INTEGER); INSERT INTO rows VALUES (1), (2);");
         }
+        var destination = folder.File(Backups.FileName(Id, new DateTime(2026, 12, 18, 9, 30, 15)));
+        File.WriteAllText(destination + ".partial", "a copy cut short");
+        File.WriteAllText(destination + ".partial-journal", "its journal");
 
-        var destination = folder.File("copy.db");
         Backups.Copy(source, destination);
-        File.Move(destination, folder.File("moved.db"));
-        File.Move(source, folder.File("source-moved.db"));
 
-        Assert.Equal(1, Count(folder.File("moved.db")));
+        Assert.Equal(2, Count(destination));
+        Assert.False(File.Exists(destination + ".partial"));
+        Assert.False(File.Exists(destination + ".partial-journal"));
+        Assert.Equal(new[] { destination, source }.Order(StringComparer.Ordinal),
+            Directory.GetFiles(folder.Path).Order(StringComparer.Ordinal));
     }
 
     [Fact]

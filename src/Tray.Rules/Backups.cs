@@ -18,10 +18,13 @@ public static partial class Backups
 
     private const string PartialSuffix = ".partial";
 
+    // sqlite's rollback journal beside a partial copy, left when a copy was cut short.
+    private const string JournalSuffix = "-journal";
+
     [GeneratedRegex("^HouseholdBudget-backup-(?<id>[0-9a-f]{8})-(?<stamp>[0-9]{8}-[0-9]{6})[.]db\\z", RegexOptions.CultureInvariant)]
     private static partial Regex CopyShape();
 
-    [GeneratedRegex("^HouseholdBudget-backup-(?<id>[0-9a-f]{8})-[0-9]{8}-[0-9]{6}[.]db[.]partial\\z", RegexOptions.CultureInvariant)]
+    [GeneratedRegex("^HouseholdBudget-backup-(?<id>[0-9a-f]{8})-[0-9]{8}-[0-9]{6}[.]db[.]partial(-journal)?\\z", RegexOptions.CultureInvariant)]
     private static partial Regex PartialShape();
 
     /// <summary>A copy's file name: the fixed prefix, this install's id and the local time.</summary>
@@ -33,8 +36,11 @@ public static partial class Backups
             + localNow.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + ".db";
     }
 
-    /// <summary>Whether a copy is due: there has never been one, or the last is more than 24 hours old.</summary>
-    public static bool IsDue(DateTimeOffset? last, DateTimeOffset now) => last is not { } at || now - at > Interval;
+    /// <summary>
+    /// Whether a copy is due: there has never been one, the last is more than 24 hours old, or the last is dated after now
+    /// (the clock was put back), which would otherwise hold copies back until that time.
+    /// </summary>
+    public static bool IsDue(DateTimeOffset? last, DateTimeOffset now) => last is not { } at || at > now || now - at > Interval;
 
     /// <summary>
     /// Of the given files (names or paths), the copies of exactly this install's shape beyond the newest 14 by the stamp in
@@ -49,7 +55,9 @@ public static partial class Backups
             .Select(x => x.File)
             .ToList();
 
-    /// <summary>Of the given files (names or paths), the partial copies of exactly this install's shape.</summary>
+    /// <summary>
+    /// Of the given files (names or paths), the partial copies of exactly this install's shape and their leftover journals.
+    /// </summary>
     public static IReadOnlyList<string> PartialsToDelete(IEnumerable<string> fileNames, string installId) =>
         fileNames
             .Where(f => PartialShape().Match(Path.GetFileName(f)) is { Success: true } m && m.Groups["id"].Value == installId)
@@ -58,11 +66,14 @@ public static partial class Backups
     /// <summary>
     /// Copies the database through sqlite's online backup, which is safe while the server writes: the source opened
     /// read-only, the copy written as <c>&lt;destination&gt;.partial</c> and renamed when complete, both connections closed
-    /// first so the file can be moved at once.
+    /// first so the file can be moved at once. A partial copy and its journal left at that name are removed first, so a
+    /// copy cut short is never resumed or rolled back into this one.
     /// </summary>
     public static void Copy(string databasePath, string destinationPath)
     {
         var partial = destinationPath + PartialSuffix;
+        File.Delete(partial + JournalSuffix);
+        File.Delete(partial);
         var source = new SqliteConnectionStringBuilder
         {
             DataSource = databasePath,
@@ -84,5 +95,6 @@ public static partial class Backups
             from.BackupDatabase(to);
         }
         File.Move(partial, destinationPath, overwrite: false);
+        File.Delete(partial + JournalSuffix);
     }
 }

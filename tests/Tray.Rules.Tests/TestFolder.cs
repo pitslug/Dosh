@@ -21,12 +21,26 @@ public sealed class TestFolder : IDisposable
     }
 }
 
-/// <summary>A clock the test moves by hand.</summary>
+/// <summary>
+/// A clock the test moves by hand. <see cref="Advance"/> moves time; <see cref="SetWallClock"/> moves only the wall clock,
+/// as a person or a time sync does, and leaves the monotonic timestamp alone.
+/// </summary>
 public sealed class ManualClock(DateTimeOffset start) : TimeProvider
 {
     private DateTimeOffset now = start;
+    private long ticks = 1_000_000;
 
     public override DateTimeOffset GetUtcNow() => now;
 
-    public void Advance(TimeSpan by) => now += by;
+    public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+    public override long GetTimestamp() => ticks;
+
+    public void Advance(TimeSpan by)
+    {
+        now += by;
+        ticks += by.Ticks;
+    }
+
+    public void SetWallClock(DateTimeOffset wall) => now = wall;
 }

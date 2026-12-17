@@ -25,7 +25,11 @@ public static partial class UpdateState
     /// </summary>
     public static bool IsTestBuild(string version) => TestShape().IsMatch(version);
 
-    /// <summary>Writes <c>{ "version": "X.Y.Z" }</c> whole, for a release or test version only.</summary>
+    /// <summary>
+    /// Writes <c>{ "version": "X.Y.Z" }</c> whole, for a release or test version only. Throws <see cref="IOException"/>
+    /// when the file is held open (the server reading it at that moment); the tray catches it and writes again at its next
+    /// check.
+    /// </summary>
     public static void WriteReady(string configDir, string version)
     {
         if (!ReleaseShape().IsMatch(version) && !IsTestBuild(version))
@@ -41,6 +45,9 @@ public static partial class UpdateState
         AtomicFile.WriteAllText(Path.Combine(configDir, FileName), Encoding.UTF8.GetString(buffer.ToArray()));
     }
 
-    /// <summary>Deletes the file: no update is ready.</summary>
+    /// <summary>
+    /// Deletes the file: no update is ready. Throws <see cref="IOException"/> when the file is held open; the tray catches
+    /// it and clears again at its next check.
+    /// </summary>
     public static void Clear(string configDir) => File.Delete(Path.Combine(configDir, FileName));
 }

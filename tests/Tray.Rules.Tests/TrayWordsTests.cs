@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 namespace Budgeting.Tray.Rules.Tests;
 
 public class TrayWordsTests
@@ -33,6 +35,11 @@ public class TrayWordsTests
         { nameof(TrayWords.ResetDone), TrayWords.ResetDone },
         { nameof(TrayWords.ResetUnknownUser), string.Format(TrayWords.ResetUnknownUser, "<name>") },
         { nameof(TrayWords.ResetFailed), TrayWords.ResetFailed },
+        { nameof(TrayWords.ResetEmpty), TrayWords.ResetEmpty },
+        { nameof(TrayWords.ResetLineBreak), TrayWords.ResetLineBreak },
+        { nameof(TrayWords.ResetDiffer), TrayWords.ResetDiffer },
+        { nameof(TrayWords.RestartedNotice), string.Format(TrayWords.RestartedNotice, DisplayName) },
+        { nameof(TrayWords.BackupFailedNotice), TrayWords.BackupFailedNotice },
     };
 
     [Theory]
@@ -62,9 +69,14 @@ public class TrayWordsTests
 
     [Theory]
     [MemberData(nameof(Labels))]
-    public void Each_label_is_written_in_the_spec(string name, string label)
+    public void Each_label_is_a_whole_item_of_the_specs_menu_or_a_questions_buttons(string name, string label)
     {
-        Assert.True(SpecSection.Value.Contains(label, StringComparison.Ordinal), name + " is not in SPEC 4.34 or 4.35: " + label);
+        // A label is an item of a list: after the menu's heading, a comma, "with" or "and", and before a comma, a
+        // bracket, "and" or a full stop. So a short label (Open, Quit) is never found as part of other words.
+        var before = "(?:" + Regex.Escape("**Menu.** ") + "|, |with | and )";
+        var after = "(?=, | [(]| and |[.])";
+        Assert.True(Regex.IsMatch(SpecSection.Value, before + Regex.Escape(label) + after),
+            name + " is not an item of SPEC 4.34's menu or a question's buttons: " + label);
     }
 
     [Fact]
@@ -81,14 +93,5 @@ public class TrayWordsTests
     {
         foreach (var field in typeof(TrayWords).GetFields())
             Assert.DoesNotContain(DisplayName, (string)field.GetValue(null)!);
-    }
-
-    [Fact]
-    public void The_reset_dialogs_own_words_are_plain_sentences()
-    {
-        // The spec names what the dialog refuses but gives no words for it; these are the tray's.
-        Assert.Equal("Fill in every box.", TrayWords.ResetEmpty);
-        Assert.Equal("A username or password cannot hold a line break.", TrayWords.ResetLineBreak);
-        Assert.Equal("The two passwords are not the same.", TrayWords.ResetDiffer);
     }
 }

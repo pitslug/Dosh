@@ -56,6 +56,22 @@ public class ResetRequestTests
     }
 
     [Fact]
+    public void The_file_is_written_in_place_as_utf8_with_no_byte_order_mark()
+    {
+        using var folder = new TestFolder();
+        var path = folder.File("reset.txt");
+        var nonce = ResetRequest.NewNonce();
+        var request = new ResetRequest("zoë", "a long new password");
+
+        request.WriteTo(path, nonce);
+
+        var bytes = File.ReadAllBytes(path);
+        Assert.NotEqual(0xEF, bytes[0]);
+        Assert.Equal(request.FileText(nonce), new System.Text.UTF8Encoding(false, true).GetString(bytes));
+        Assert.Equal([path], Directory.GetFiles(folder.Path));
+    }
+
+    [Fact]
     public void A_request_with_a_line_break_never_becomes_a_file()
     {
         var nonce = ResetRequest.NewNonce();

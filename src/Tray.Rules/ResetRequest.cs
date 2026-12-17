@@ -48,6 +48,14 @@ public sealed partial record ResetRequest(string Username, string Password)
         return Username + "\n" + Password + "\n" + nonceHex + "\n";
     }
 
+    /// <summary>
+    /// Writes <see cref="FileText"/> to <paramref name="path"/> as UTF-8 with no byte order mark (recovery would read one
+    /// as part of the username), straight to the file and never through a temporary one, so no copy of the password is
+    /// left beside it.
+    /// </summary>
+    public void WriteTo(string path, string nonceHex) =>
+        File.WriteAllText(path, FileText(nonceHex), new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+
     /// <summary>A new nonce: 32 random lowercase hex characters.</summary>
     public static string NewNonce() => Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
 

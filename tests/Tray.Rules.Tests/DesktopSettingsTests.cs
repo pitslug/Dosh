@@ -138,6 +138,61 @@ public class DesktopSettingsTests
     }
 
     [Fact]
+    public void A_file_starting_with_a_byte_order_mark_reads_every_field()
+    {
+        using var folder = new TestFolder();
+        var path = folder.File("desktop.json");
+        var value = new DesktopSettings(47815, folder.Path, "0123abcd",
+            new DateTimeOffset(2026, 12, 18, 9, 30, 15, TimeSpan.Zero), true, true);
+        DesktopSettingsFile.Write(path, value);
+        File.WriteAllBytes(path, [0xEF, 0xBB, 0xBF, .. File.ReadAllBytes(path)]);
+
+        Assert.Equal(value, DesktopSettingsFile.Read(path));
+    }
+
+    [Fact]
+    public async Task Two_updates_at_once_changing_different_fields_both_land()
+    {
+        using var folder = new TestFolder();
+        var path = folder.File("desktop.json");
+        DesktopSettingsFile.Write(path, DesktopSettings.Empty);
+
+        for (var round = 0; round < 10; round++)
+        {
+            var port = 47815 + round % 21;
+            var at = new DateTimeOffset(2026, 12, 18, 9, 0, 0, TimeSpan.Zero).AddMinutes(round);
+            using var bothReading = new Barrier(2);
+            var a = Task.Run(() => DesktopSettingsFile.Update(path, s =>
+            {
+                bothReading.SignalAndWait(TimeSpan.FromMilliseconds(100));
+                return s with { Port = port };
+            }));
+            var b = Task.Run(() => DesktopSettingsFile.Update(path, s =>
+            {
+                bothReading.SignalAndWait(TimeSpan.FromMilliseconds(100));
+                return s with { LastBackupAt = at };
+            }));
+            await Task.WhenAll(a, b);
+
+            var read = DesktopSettingsFile.Read(path);
+            Assert.Equal(port, read.Port);
+            Assert.Equal(at, read.LastBackupAt);
+        }
+    }
+
+    [Fact]
+    public void An_update_returns_what_it_wrote()
+    {
+        using var folder = new TestFolder();
+        var path = folder.File("desktop.json");
+
+        var written = DesktopSettingsFile.Update(path, s => s with { FirstStartDone = true });
+
+        Assert.Equal(DesktopSettings.Empty with { FirstStartDone = true }, written);
+        Assert.Equal(written, DesktopSettingsFile.Read(path));
+    }
+
+    [Fact]
     public void A_new_install_id_has_the_shape_the_file_keeps()
     {
         var ids = Enumerable.Range(0, 20).Select(_ => DesktopSettingsFile.NewInstallId()).ToList();

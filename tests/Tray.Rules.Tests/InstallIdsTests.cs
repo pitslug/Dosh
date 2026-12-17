@@ -30,6 +30,31 @@ public class InstallIdsTests
         Assert.Throws<ArgumentException>(() => InstallIds.QuitEventName(""));
     }
 
+    [Theory]
+    [InlineData("S-1-5-21-1000\\x")]
+    [InlineData("S-1-5-21-1000\\")]
+    [InlineData("S-1")]
+    [InlineData("S-2-5-21")]
+    [InlineData("s-1-5-21")]
+    [InlineData("S-1-5--21")]
+    [InlineData("S-1-5-21-")]
+    [InlineData("S-1-5-21-1000\n")]
+    [InlineData("S-1-5-x")]
+    [InlineData("Global")]
+    public void A_sid_of_any_other_shape_is_refused(string sid)
+    {
+        Assert.Throws<ArgumentException>(() => InstallIds.MutexName(sid));
+        Assert.Throws<ArgumentException>(() => InstallIds.QuitEventName(sid));
+    }
+
+    [Theory]
+    [InlineData("S-1-5-18")]
+    [InlineData("S-1-5-21-3623811015-3361044348-30300820-1013")]
+    public void A_sid_of_the_right_shape_is_accepted(string sid)
+    {
+        Assert.EndsWith("-" + sid, InstallIds.MutexName(sid));
+    }
+
     [Fact]
     public void The_data_folder_sits_in_local_app_data_under_its_fixed_name()
     {
@@ -40,7 +65,7 @@ public class InstallIdsTests
     [Fact]
     public void Written_names_hold_real_backslashes_and_no_control_characters()
     {
-        var name = InstallIds.MutexName("S-1");
+        var name = InstallIds.MutexName("S-1-5-18");
         Assert.Equal(6, name.IndexOf('\\'));
         Assert.DoesNotContain(name, char.IsControl);
     }

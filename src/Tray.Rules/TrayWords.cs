@@ -40,6 +40,12 @@ public static class TrayWords
     /// <summary>Any other reset outcome.</summary>
     public const string ResetFailed = "The password could not be set. Try again, or open the logs folder.";
 
+    /// <summary>The notification each time the server is started again after exiting on its own. {0}: the display name.</summary>
+    public const string RestartedNotice = "{0} stopped unexpectedly and was started again.";
+
+    /// <summary>The notification of a failed backup, at most once a day.</summary>
+    public const string BackupFailedNotice = "The daily backup could not be saved. Check the backup folder.";
+
     // The menu, in its order.
     public const string Open = "Open";
     public const string BackUpNow = "Back up now";
@@ -57,7 +63,7 @@ public static class TrayWords
     public const string ChooseFolder = "Choose folder…";
     public const string NotNow = "Not now";
 
-    // The reset dialog's refusals. The spec names what it refuses but gives no words, so these are the tray's own.
+    // The reset dialog's refusals.
     public const string ResetEmpty = "Fill in every box.";
     public const string ResetLineBreak = "A username or password cannot hold a line break.";
     public const string ResetDiffer = "The two passwords are not the same.";
