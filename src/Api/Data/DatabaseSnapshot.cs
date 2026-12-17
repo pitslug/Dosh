@@ -35,7 +35,7 @@ public sealed class DatabaseSnapshot
     /// <summary>What the start-up line says when <see cref="SettingKey"/> is off and migrations ran without a snapshot.</summary>
     public const string SwitchedOff = "off";
 
-    /// <summary>What the start-up line says on sqlite, which is for development only and never takes one.</summary>
+    /// <summary>What the start-up line says on sqlite, which takes none yet (docs/SPEC.md 4.33 adds it).</summary>
     public const string NeverOnSqlite = "never (sqlite)";
 
     private const string Marker = "_snap_";

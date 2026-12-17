@@ -78,8 +78,11 @@ internal static class InviteKit
     public static async Task<T> WithRaceBeforeSaveAsync<T>(AuthApp app, Func<Task> race, Func<InviteService, AppDbContext, Task<T>> act)
     {
         await using var scope = app.Factory.Services.CreateAsyncScope();
-        var options = scope.ServiceProvider.GetRequiredService<DbContextOptions<AppDbContext>>();
-        await using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>(options).AddInterceptors(new BeforeFirstSave(race)).Options);
+        // The host's own context type: sqlite's is SqliteAppDbContext, bound to its own options (docs/SPEC.md 4.33).
+        await using AppDbContext db = scope.ServiceProvider.GetService<DbContextOptions<SqliteAppDbContext>>() is { } sqlite
+            ? new SqliteAppDbContext(new DbContextOptionsBuilder<SqliteAppDbContext>(sqlite).AddInterceptors(new BeforeFirstSave(race)).Options)
+            : new AppDbContext(new DbContextOptionsBuilder<AppDbContext>(scope.ServiceProvider.GetRequiredService<DbContextOptions<AppDbContext>>())
+                .AddInterceptors(new BeforeFirstSave(race)).Options);
         var service = new InviteService(db, scope.ServiceProvider.GetRequiredService<TimeProvider>(), NullLogger<InviteService>.Instance, new SettingsVersionHold());
         return await act(service, db);
     }

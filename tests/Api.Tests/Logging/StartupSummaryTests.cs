@@ -53,7 +53,7 @@ public class StartupSummaryTests
         {
             Assert.Equal("sqlite", database["Provider"]);
             Assert.Equal(0, database["MigrationsApplied"]);
-            // sqlite is for development only and never takes a snapshot before a migration (docs/SPEC.md 6.2).
+            // The host is a copy of the migrated template (docs/SPEC.md 4.33); sqlite takes no snapshot yet.
             Assert.Equal("never (sqlite)", database["Snapshot"]);
         }
         else
