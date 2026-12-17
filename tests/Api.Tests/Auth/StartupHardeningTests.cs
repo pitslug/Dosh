@@ -109,6 +109,8 @@ public sealed class StartupHardeningTests : IDisposable
     [Theory]
     [InlineData("10.0.0.1,not-a-proxy-wombat")]
     [InlineData(",")]
+    [InlineData("none,10.0.0.0/8")]
+    [InlineData("10.0.0.0/8, none")]
     public void A_malformed_or_empty_trusted_proxies_value_stops_start_up_without_logging_the_value(string value)
     {
         using var app = new LoggedApp(true, ("TRUSTED_PROXIES", value));
@@ -140,6 +142,19 @@ public sealed class StartupHardeningTests : IDisposable
 
         var line = Assert.Single(app.Logs.Where("Trusted proxies"));
         Assert.Equal(("setting", "172.20.0.5/32"), ((string?)line["Source"], (string?)line["Networks"]));
+        Assert.DoesNotContain(app.Logs.Records, r => r.Text.StartsWith("TRUSTED_PROXIES is not set", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("none")]
+    [InlineData("  None ")]
+    public void Start_up_says_the_trusted_proxies_setting_is_none_without_a_warning(string setting)
+    {
+        using var app = new LoggedApp(true, ("TRUSTED_PROXIES", setting));
+        _ = app.Client();
+
+        var line = Assert.Single(app.Logs.Where("Trusted proxies"));
+        Assert.Equal(("setting", "none"), ((string?)line["Source"], (string?)line["Networks"]));
         Assert.DoesNotContain(app.Logs.Records, r => r.Text.StartsWith("TRUSTED_PROXIES is not set", StringComparison.Ordinal));
     }
 
