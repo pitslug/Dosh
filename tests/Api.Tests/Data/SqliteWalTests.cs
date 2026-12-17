@@ -206,7 +206,7 @@ public sealed class SqliteWalTests : IDisposable
         await StopAsync(app, stopped);
 
         Assert.Single(logs.Records, r => r.Level == Microsoft.Extensions.Logging.LogLevel.Warning
-            && r.Text.StartsWith("The sqlite database could not be fully checkpointed when the server stopped", StringComparison.Ordinal));
+            && r.Text.StartsWith("The sqlite database's checkpoint at the stop could not finish", StringComparison.Ordinal));
     }
 
     [Fact]

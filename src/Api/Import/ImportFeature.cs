@@ -190,6 +190,7 @@ public sealed class ImportFeature : IFeature
         catch (Exception busy) when (Budget.BudgetService.IsDatabaseBusy(busy))
         {
             // A lock wait that ran out: nothing was saved and no other change clashed (docs/SPEC.md 4.33).
+            logger.LogWarning("An import waited too long for the database ({FailureType}).", busy.GetType().Name);
             return Problem(StatusCodes.Status409Conflict, "Not allowed", ApiProblem.DatabaseBusyDetail, ApiProblem.DatabaseBusyCode);
         }
         catch (Exception clash) when (clash is DbUpdateConcurrencyException || Budget.BudgetService.IsSerialisationClash(clash) || IsRacedUnique(clash))

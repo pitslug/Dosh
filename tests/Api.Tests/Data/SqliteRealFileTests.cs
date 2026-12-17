@@ -144,6 +144,21 @@ public sealed class SqliteRealFileTests : IDisposable
     }
 
     [Fact]
+    public async Task A_moves_list_read_during_a_held_write_answers_at_once_and_never_takes_the_write_lock()
+    {
+        using var host = Host(timeoutSeconds: 1);
+        var api = new TestApi(host.CreateClient());
+        var category = await api.Spending();
+
+        HttpResponseMessage response;
+        await using (await HoldWriteAsync())
+            response = await api.GetResponse($"/api/budget/2026-11/categories/{category}/moves");
+
+        // A read's snapshot begins deferred on sqlite: as BEGIN IMMEDIATE it would wait for the write lock and run out.
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    [Fact]
     public async Task A_valuation_with_a_write_held_answers_database_busy_after_one_wait_and_never_date_taken()
     {
         var starts = new TransactionStarts();

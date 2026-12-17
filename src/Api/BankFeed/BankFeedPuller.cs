@@ -498,6 +498,7 @@ public sealed class BankFeedPuller(AppDbContext db, CurrentBudget current, IServ
             failure = e;
         }
 
+        // The one deliberate exception to "busy is never retried" (docs/SPEC.md 4.33): losing a rotated token is worse.
         for (var attempt = 1; attempt <= RotatedSaveRetries; attempt++)
         {
             await Task.Delay(TimeSpan.FromMilliseconds(100 * attempt), CancellationToken.None);

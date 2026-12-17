@@ -40,6 +40,22 @@ internal static class SqliteFile
         string.Equals(answer, inMemory ? "memory" : "wal", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
+    /// Begins a read-only snapshot transaction. On sqlite it begins deferred, so it never takes the write lock (EF Core's
+    /// own begin is <c>BEGIN IMMEDIATE</c>, which would wait for another writer and answer busy); with write-ahead logging a
+    /// deferred transaction reads one snapshot. On Postgres it is the ordinary transaction at <paramref name="isolation"/>.
+    /// Only for transactions that write nothing.
+    /// </summary>
+    public static async Task<ReadTransaction> BeginReadAsync(Microsoft.EntityFrameworkCore.Infrastructure.DatabaseFacade database, System.Data.IsolationLevel isolation)
+    {
+        if (!Microsoft.EntityFrameworkCore.SqliteDatabaseFacadeExtensions.IsSqlite(database))
+            return new ReadTransaction(await Microsoft.EntityFrameworkCore.RelationalDatabaseFacadeExtensions.BeginTransactionAsync(database, isolation), null, null);
+        await Microsoft.EntityFrameworkCore.RelationalDatabaseFacadeExtensions.OpenConnectionAsync(database);
+        var own = ((SqliteConnection)Microsoft.EntityFrameworkCore.RelationalDatabaseFacadeExtensions.GetDbConnection(database)).BeginTransaction(deferred: true);
+        var used = await Microsoft.EntityFrameworkCore.RelationalDatabaseFacadeExtensions.UseTransactionAsync(database, own);
+        return new ReadTransaction(used!, own, database);
+    }
+
+    /// <summary>
     /// Sets write-ahead logging, which the file keeps, and judges the answer with <see cref="JournalModeAccepted"/>; any
     /// other answer is the fixed Error event and a throw, so start-up stops. The connection must be open.
     /// </summary>
@@ -75,5 +91,20 @@ internal static class SqliteFile
         }
         SqliteConnection.ClearAllPools();
         return finished;
+    }
+}
+
+/// <summary>A read-only transaction from <see cref="SqliteFile.BeginReadAsync"/>; disposing it ends it and anything it opened.</summary>
+public sealed class ReadTransaction(Microsoft.EntityFrameworkCore.Storage.IDbContextTransaction transaction, DbTransaction? own,
+    Microsoft.EntityFrameworkCore.Infrastructure.DatabaseFacade? opened) : IAsyncDisposable
+{
+    public Task CommitAsync() => transaction.CommitAsync();
+
+    public async ValueTask DisposeAsync()
+    {
+        await transaction.DisposeAsync();
+        if (own is null) return;
+        await own.DisposeAsync();
+        if (opened is not null) await Microsoft.EntityFrameworkCore.RelationalDatabaseFacadeExtensions.CloseConnectionAsync(opened);
     }
 }
