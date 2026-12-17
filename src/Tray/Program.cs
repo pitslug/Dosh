@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using Budgeting.Tray.Rules;
+using Velopack;
 
 namespace Budgeting.Tray;
 
@@ -66,6 +67,18 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        // Read before VelopackApp.Run(), which clears it: a start the updater made after an apply never applies again.
+        var restartedByUpdater = UpdateRules.IsRestart(Environment.GetEnvironmentVariable(UpdateRules.RestartedVariable));
+
+        // First of all: Velopack runs its install and uninstall hooks here and ends the process (docs/SPEC.md 4.35).
+        VelopackApp.Build()
+            // A downloaded update is applied by the tray that holds the single-instance name, never by a second start
+            // (VelopackUpdates.ApplyPendingAtStart).
+            .SetAutoApplyOnStartup(false)
+            .OnAfterInstallFastCallback(_ => InstallHooks.AfterInstall())
+            .OnBeforeUninstallFastCallback(_ => InstallHooks.BeforeUninstall())
+            .Run();
+
         Application.SetHighDpiMode(HighDpiMode.SystemAware);
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
@@ -121,7 +134,7 @@ internal static class Program
 
             try
             {
-                return Run(arguments, paths, displayName, sid);
+                return Run(arguments, args, restartedByUpdater, paths, displayName, sid);
             }
             finally
             {
@@ -130,7 +143,8 @@ internal static class Program
         }
     }
 
-    private static int Run(Arguments arguments, TrayPaths paths, string displayName, string sid)
+    private static int Run(Arguments arguments, string[] args, bool restartedByUpdater, TrayPaths paths, string displayName,
+        string sid)
     {
         Directory.CreateDirectory(paths.DataFolder);
         Directory.CreateDirectory(paths.ConfigFolder);
@@ -143,6 +157,14 @@ internal static class Program
 
         log.Write("The tray started" + (arguments.StartedAtSignIn ? " at sign-in." : "."));
         log.Prune();
+
+        // Only here, holding the single-instance name and before the server starts: the updater swaps the program once
+        // this process has ended and starts the tray again with the same arguments.
+        if (VelopackUpdates.ApplyPendingAtStart(arguments, args, restartedByUpdater, log))
+        {
+            log.Write("The tray stopped to apply the update.");
+            return 0;
+        }
 
         // A crash mid-reset never leaves a password on disk past the next start.
         foreach (var leftover in Leftovers.ToDelete(paths.ConfigFolder))
@@ -171,7 +193,8 @@ internal static class Program
         using var quitEvent = new EventWaitHandle(false, EventResetMode.AutoReset, InstallIds.QuitEventName(sid));
 
         SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
-        using var app = new TrayApp(arguments, paths, displayName, log, quitEvent, new NoUpdates());
+        using var app = new TrayApp(arguments, paths, displayName, log, quitEvent,
+            VelopackUpdates.For(arguments, paths, log));
         Application.Run(app);
         log.Write("The tray stopped.");
         return 0;

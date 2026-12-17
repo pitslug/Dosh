@@ -13,6 +13,11 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- The installer and updates (docs/SPEC.md 4.35); the same version as the vpk tool that packs it. -->
+    <PackageReference Include="Velopack" Version="1.2.161" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\Tray.Rules\Tray.Rules.csproj" />
   </ItemGroup>
 

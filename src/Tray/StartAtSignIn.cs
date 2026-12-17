@@ -5,7 +5,7 @@ namespace Budgeting.Tray;
 
 /// <summary>
 /// The tray's entry under the current user's Run key (docs/SPEC.md 4.34 "Menu", Start at sign-in), named
-/// <see cref="InstallIds.RunEntryName"/>. Setup writes it (P3); the menu's tick reads and changes it.
+/// <see cref="InstallIds.RunEntryName"/>. Setup writes it (<see cref="InstallHooks"/>); the menu's tick reads and changes it.
 /// </summary>
 internal static class StartAtSignIn
 {
@@ -28,8 +28,7 @@ internal static class StartAtSignIn
 
     /// <summary>
     /// The command that starts this tray at sign-in: its own executable with <c>--at-sign-in</c>, plus the
-    /// <c>--server</c> and <c>--data</c> it was started with, so a hand run keeps pointing at its own folders. P3 may
-    /// point it at Velopack's stub instead.
+    /// <c>--server</c> and <c>--data</c> it was started with, so a hand run keeps pointing at its own folders.
     /// </summary>
     public static string CommandFor(string trayExe, string? serverExe, string? dataFolder)
     {

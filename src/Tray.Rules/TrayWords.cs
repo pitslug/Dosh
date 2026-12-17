@@ -31,6 +31,9 @@ public static class TrayWords
     /// <summary>{0}: the display name.</summary>
     public const string UpdateReady = "Update ready. It installs when you quit {0}, or choose Restart to update.";
 
+    /// <summary>{0}: the display name. Restart to update could not start the update; the server started again.</summary>
+    public const string UpdateFailed = "The update could not be installed. {0} will try again when you quit it.";
+
     /// <summary>A reset that was applied.</summary>
     public const string ResetDone = "Done. Sign in with the new password.";
 

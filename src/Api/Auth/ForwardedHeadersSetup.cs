@@ -11,16 +11,28 @@ namespace Budgeting.Api.Auth;
 /// (addresses or CIDR ranges, comma-separated; default loopback, the private IPv4 ranges and <c>fc00::/7</c>). This
 /// decides the client address used for rate limiting and whether the request counts as HTTPS for the Secure cookie flag.
 /// The options are resolved at start-up (<see cref="SignInStartup"/>), so a malformed value stops it (docs/SPEC.md 4.1d).
+/// <c>none</c> alone (case and surrounding spaces ignored) switches forwarded headers off entirely: never an empty trust
+/// list with the middleware on, which the framework reads as "believe every address" (docs/SPEC.md 4.34 and 6).
 /// </summary>
 public static class ForwardedHeadersSetup
 {
+    /// <summary>The <c>TRUSTED_PROXIES</c> word that believes no forwarded header from anyone.</summary>
+    public const string None = "none";
+
+    public static bool IsNone(string value) => value.Trim().Equals(None, StringComparison.OrdinalIgnoreCase);
+
     public static void Configure(ForwardedHeadersOptions options, AuthSettings settings)
     {
+        options.KnownProxies.Clear();
+        options.KnownNetworks.Clear();
+        if (IsNone(settings.TrustedProxies))
+        {
+            options.ForwardedHeaders = ForwardedHeaders.None;
+            return;
+        }
         options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost;
         // Walk back through every trusted hop and stop at the first untrusted one.
         options.ForwardLimit = null;
-        options.KnownProxies.Clear();
-        options.KnownNetworks.Clear();
         foreach (var network in ParseTrustedProxies(settings.TrustedProxies)) options.KnownNetworks.Add(network);
     }
 
@@ -45,8 +57,8 @@ public static class ForwardedHeadersSetup
         return networks;
     }
 
-    /// <summary>The networks as the start-up summary lists them, for example <c>10.0.0.0/8,fc00::/7</c>.</summary>
-    public static string Describe(ForwardedHeadersOptions options) =>
+    /// <summary>The networks as the start-up summary lists them, for example <c>10.0.0.0/8,fc00::/7</c>, or <c>none</c>.</summary>
+    public static string Describe(ForwardedHeadersOptions options) => options.ForwardedHeaders == ForwardedHeaders.None ? None :
         string.Join(",", options.KnownNetworks.Select(n => $"{n.Prefix}/{n.PrefixLength}")
             .Concat(options.KnownProxies.Select(p => $"{p}/{(p.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork ? 32 : 128)}")));
 
@@ -57,6 +69,7 @@ public static class ForwardedHeadersSetup
     /// </summary>
     public static bool IsTrusted(ForwardedHeadersOptions options, IPAddress remote)
     {
+        if (options.ForwardedHeaders == ForwardedHeaders.None) return false;
         bool Matches(IPAddress a) => options.KnownProxies.Contains(a) || options.KnownNetworks.Any(n => n.Contains(a));
         return Matches(remote) || (remote.IsIPv4MappedToIPv6 && Matches(remote.MapToIPv4()));
     }
