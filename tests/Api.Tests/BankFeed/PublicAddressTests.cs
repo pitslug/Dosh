@@ -70,8 +70,8 @@ public class PublicAddressTests
     [InlineData("2606:4700::1111", false)]
     public void An_address_is_private_or_loopback_only_inside_the_listed_ranges(string address, bool expected) =>
         Assert.Equal(expected, PublicAddress.IsPrivateOrLoopback(IPAddress.Parse(address)));
-    private const string NotHttps = "These addresses are not HTTPS. openfeed needs addresses it can reach over HTTPS: open Settings through your public address.";
-    private const string NotPublic = "These addresses are not public. openfeed needs addresses it can reach over HTTPS: open Settings through your public address.";
+    private const string NotHttps = "This key address is not HTTPS, so openfeed cannot use it. Open Settings through your public HTTPS address, or paste the public key into openfeed instead.";
+    private const string NotPublic = "This key address is not public, so openfeed cannot reach it. Open Settings through your public address, or paste the public key into openfeed instead.";
 
     [Theory]
     [InlineData("https", "budget.example.net", null)]

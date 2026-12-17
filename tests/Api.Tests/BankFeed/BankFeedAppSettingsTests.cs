@@ -5,6 +5,7 @@ using Budgeting.Api.BankFeed;
 using Budgeting.Api.Data;
 using Budgeting.Api.Tests.Auth;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using static Budgeting.Api.Tests.BankFeed.BankFeedApp;
 
 namespace Budgeting.Api.Tests.BankFeed;
@@ -186,14 +187,34 @@ public class BankFeedAppSettingsTests
     }
 
     [Fact]
-    public async Task A_PUT_that_changes_nothing_logs_no_event()
+    public async Task A_PUT_that_changes_nothing_saves_nothing_and_logs_no_event()
     {
         await using var app = Start();
         var admin = await app.AdminAsync();
         Assert.Equal(HttpStatusCode.OK, (await PutApp(admin, StubOpenfeed.ClientId, StubOpenfeed.AppId)).StatusCode);
+        var saves = new SaveCounter();
+        app.Host.Interceptors.Add(saves);
 
         Assert.Equal(HttpStatusCode.OK, (await PutApp(admin, StubOpenfeed.ClientId.ToUpperInvariant(), " " + StubOpenfeed.AppId)).StatusCode);
-
+        Assert.Equal(0, saves.Count);
         Assert.Single(app.Logs.Lines, l => l.Contains("Bank feed app IDs changed", StringComparison.Ordinal));
+
+        Assert.Equal(HttpStatusCode.OK, (await PutApp(admin, "", "")).StatusCode);
+        Assert.Equal(1, saves.Count);
+        Assert.Equal(HttpStatusCode.OK, (await PutApp(admin, "", "")).StatusCode); // clearing what is already clear
+        Assert.Equal(1, saves.Count);
+        Assert.Equal(2, app.Logs.Lines.Count(l => l.Contains("Bank feed app IDs changed", StringComparison.Ordinal)));
+    }
+
+    private sealed class SaveCounter : SaveChangesInterceptor
+    {
+        private int _count;
+        public int Count => _count;
+
+        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            if (eventData.Context is { } db && db.ChangeTracker.Entries<Setting>().Any()) Interlocked.Increment(ref _count);
+            return ValueTask.FromResult(result);
+        }
     }
 }

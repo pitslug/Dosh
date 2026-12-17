@@ -386,7 +386,7 @@ public static class BankFeedConnectEndpoints
 
     private static string Origin(HttpContext http) => $"{http.Request.Scheme}://{http.Request.Host}{http.Request.PathBase}";
 
-    /// <summary>The callback address, built from the request as the privacy notice's address is.</summary>
+    /// <summary>The callback address, built from the request as the key address is.</summary>
     private static Uri CallbackUri(HttpContext http, Guid budgetId) => new($"{Origin(http)}/api/budgets/{budgetId}/bank-feed/callback");
 
     /// <summary>32 random bytes, base64url (43 characters).</summary>

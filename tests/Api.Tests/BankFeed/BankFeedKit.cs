@@ -182,9 +182,6 @@ internal sealed class BankFeedApp : IAsyncDisposable
     public Task SetAppIdsAsync(string? clientId, string? appId) =>
         SetRowsAsync((BankFeedSettingKeys.ClientId, clientId), (BankFeedSettingKeys.AppId, appId));
 
-    public Task SetOperatorAsync(string? name, string? contact) =>
-        SetRowsAsync((BankFeedSettingKeys.OperatorName, name), (BankFeedSettingKeys.OperatorContact, contact));
-
     /// <summary>The modulus (base64url) of the private key stored under <paramref name="key"/>.</summary>
     public async Task<string> ModulusAsync(string key)
     {
