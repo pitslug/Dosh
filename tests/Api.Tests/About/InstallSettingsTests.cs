@@ -89,8 +89,10 @@ public class InstallSettingsTests
         using var app = new LoggedApp();
         _ = app.Client();
 
-        var line = Assert.Single(app.Logs.Where("Install"));
-        Assert.Equal("server", line["InstallKind"]);
-        Assert.Equal("on", line["UpdateCheck"]);
+        var lines = app.Logs.Where("Install ").ToList();
+        // Says every line recorded when it fails, so a failure under a loaded full run shows its cause.
+        Assert.True(lines.Count == 1, $"Expected one Install line, found {lines.Count}. Recorded: {string.Join(" | ", app.Logs.Records.Select(r => r.Text))}");
+        Assert.Equal("server", lines[0]["InstallKind"]);
+        Assert.Equal("on", lines[0]["UpdateCheck"]);
     }
 }
