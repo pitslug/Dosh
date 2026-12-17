@@ -111,7 +111,8 @@ public class UpdateRulesTests
     [InlineData("1", true)]
     [InlineData(null, false)]
     [InlineData("", false)]
-    public void Any_value_of_the_updaters_restart_variable_marks_a_restart(string? value, bool expected)
+    [InlineData("  ", false)]
+    public void Any_value_but_blank_of_the_updaters_restart_variable_marks_a_restart(string? value, bool expected)
     {
         Assert.Equal("VELOPACK_RESTART", UpdateRules.RestartedVariable as object);
         Assert.Equal(expected, UpdateRules.IsRestart(value));

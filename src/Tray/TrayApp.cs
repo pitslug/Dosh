@@ -57,6 +57,7 @@ internal sealed class TrayApp : ApplicationContext
     private bool openBrowserWhenUp;
     private bool exiting;
     private bool applyOnQuit = true;
+    private bool quitWhileExiting;
     private volatile bool closed;
     private bool resetInProgress;
     private bool resetFilesLeft;
@@ -307,7 +308,12 @@ internal sealed class TrayApp : ApplicationContext
 
     private void Quit()
     {
-        if (exiting) return;
+        if (exiting)
+        {
+            // Honoured if Restart to update then fails to start the updater: the tray quits instead of staying.
+            quitWhileExiting = true;
+            return;
+        }
         pendingExit = PendingExit.Quit;
         log.Write("Quit.");
         // A question of the tray's own (the port question of a start or a reset, the reset dialog) answers as closed.
@@ -352,6 +358,13 @@ internal sealed class TrayApp : ApplicationContext
             log.Write("Applying the update and starting again.");
             if (!updates.ApplyAndRestart())
             {
+                if (quitWhileExiting)
+                {
+                    // A quit (the uninstall's included) came while the server stopped: quit, applying nothing.
+                    log.Write("Restart to update could not start the update; quitting as asked meanwhile.");
+                    CloseTray();
+                    return;
+                }
                 // Keep the tray and start the server again; the update stays ready for Quit or the next start.
                 log.Write("Restart to update could not start the update; the server starts again.");
                 exiting = false;

@@ -54,8 +54,8 @@ public static class UpdateRules
     /// </summary>
     public const string RestartedVariable = "VELOPACK_RESTART";
 
-    /// <summary>Whether <see cref="RestartedVariable"/>'s value marks a start the updater made: any value at all.</summary>
-    public static bool IsRestart(string? value) => !string.IsNullOrEmpty(value);
+    /// <summary>Whether <see cref="RestartedVariable"/>'s value marks a start the updater made: any value but blank, as Velopack reads it.</summary>
+    public static bool IsRestart(string? value) => !string.IsNullOrWhiteSpace(value);
 
     /// <summary>
     /// Whether a downloaded update is applied at this start (docs/SPEC.md 4.35): only at an ordinary start. Never at a
