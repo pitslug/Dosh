@@ -26,7 +26,9 @@ $install = Join-Path $env:LOCALAPPDATA 'Dosh'
 $data = Join-Path $env:LOCALAPPDATA 'DoshData'
 $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $runName = 'Dosh'
-$setup = Join-Path ([System.IO.Path]::GetFullPath($ReleasesDir)) 'Dosh-win-Setup.exe'
+$setups = @(Get-ChildItem -LiteralPath ([System.IO.Path]::GetFullPath($ReleasesDir)) -Filter 'Dosh-*-Setup.exe' -File)
+if ($setups.Count -ne 1) { throw "Expected one Dosh-<version>-Setup.exe in the releases folder, found $($setups.Count)." }
+$setup = $setups[0].FullName
 
 function Wait-Until([int]$Seconds, [scriptblock]$Condition) {
     $deadline = (Get-Date).AddSeconds($Seconds)

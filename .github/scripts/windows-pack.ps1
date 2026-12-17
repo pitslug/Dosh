@@ -116,6 +116,12 @@ try {
         vpk pack --packId Dosh --packTitle $AppName --packAuthors $AppName --packVersion $Version `
             --packDir $layout --mainExe $trayExe --icon $icon --runtime win-x64 --shortcuts StartMenuRoot --outputDir $output
     }
+
+    # The setup program carries the version in its name (owner, 18 December 2026). vpk names it after the package id
+    # only; updates never read it (they read releases.win.json and the .nupkg), so renaming it changes nothing else.
+    $vpkSetup = Join-Path $output 'Dosh-win-Setup.exe'
+    if (-not (Test-Path -LiteralPath $vpkSetup -PathType Leaf)) { throw 'vpk wrote no Dosh-win-Setup.exe.' }
+    Move-Item -LiteralPath $vpkSetup -Destination (Join-Path $output "Dosh-$Version-Setup.exe") -Force
 }
 finally {
     Remove-Item -Recurse -Force -Path $layout -ErrorAction SilentlyContinue
