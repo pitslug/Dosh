@@ -3,17 +3,11 @@ import { createFixtureApi, type FixtureOptions } from '.';
 
 // The server's words (src/Api/BankFeed/BankFeedEndpoints.cs and PublicAddress.cs), copied here and checked against those
 // files on disk below, so a change on either side fails.
-const KEYS_EXIST = 'Replacing the keys stops every bank connection made with the old ones until each is made again.';
+const KEYS_EXIST = 'Replacing the keys stops every bank connection made with the old ones until each is made again. A key you pasted into openfeed must be pasted again.';
 const KEYS_NOT_KEPT = 'Bank feed keys cannot be made until the server keeps its signing keys. Set DATA_DIR to a kept volume first.';
 const KEYS_UNREADABLE = 'The bank feed keys can no longer be read. Set it up again.';
-const MISSING = 'Send both the name and the contact email. To clear them, send both empty.';
-const BOTH_OR_NEITHER = 'Fill in both the name and the contact email, or clear both.';
-const NAME_TOO_LONG = 'Use a name of at most 100 characters.';
-const NAME_CHARACTERS = 'The name cannot hold control or formatting characters.';
-const CONTACT_TOO_LONG = 'Use a contact email of at most 254 characters.';
-const CONTACT_SHAPE = 'The contact must be an email address, such as alex@example.net.';
-const NOT_PUBLIC = 'These addresses are not public. openfeed needs addresses it can reach over HTTPS: open Settings through your public address.';
-const NOT_HTTPS = 'These addresses are not HTTPS. openfeed needs addresses it can reach over HTTPS: open Settings through your public address.';
+const NOT_PUBLIC = 'This key address is not public, so openfeed cannot reach it. Open Settings through your public address, or paste the public key into openfeed instead.';
+const NOT_HTTPS = 'This key address is not HTTPS, so openfeed cannot use it. Open Settings through your public HTTPS address, or paste the public key into openfeed instead.';
 
 /** The two server files, read from disk (Node's types are not in the client's build, hence the casts). */
 async function serverSource(): Promise<string> {
@@ -24,66 +18,52 @@ async function serverSource(): Promise<string> {
 }
 
 const admin = (bankFeed?: FixtureOptions['bankFeed']) => createFixtureApi({ signedIn: true, viewer: 'admin', bankFeed });
-const invalid = (message: string) => ({ status: 400, code: 'operator_invalid', message });
 
 describe('fixture bank feed', () => {
   it('copies every word from the server’s own source, as one whole string literal there', async () => {
     const source = await serverSource();
-    for (const words of [KEYS_EXIST, KEYS_NOT_KEPT, KEYS_UNREADABLE, MISSING, BOTH_OR_NEITHER, NAME_TOO_LONG, NAME_CHARACTERS,
-      CONTACT_TOO_LONG, CONTACT_SHAPE, NOT_PUBLIC, NOT_HTTPS]) {
+    for (const words of [KEYS_EXIST, KEYS_NOT_KEPT, KEYS_UNREADABLE, NOT_PUBLIC, NOT_HTTPS]) {
       expect(source, words).toContain(`"${words}"`);
     }
-    for (const code of ['operator_invalid', 'bank_feed_keys_exist', 'bank_feed_keys_not_kept']) expect(source, code).toContain(`"${code}"`);
+    for (const code of ['bank_feed_keys_exist', 'bank_feed_keys_not_kept']) expect(source, code).toContain(`"${code}"`);
   });
 
   it('starts with nothing set, no keys, keys kept, public https addresses and the server’s own words', async () => {
     expect(await admin().getBankFeed()).toEqual({
-      operatorName: '', operatorContact: '', privacyLive: false, keys: 'none', keysInDataDir: true,
-      privacyUrl: 'https://budget.example.net/privacy', jwksUrl: 'https://budget.example.net/.well-known/jwks.json', addressWarning: null,
+      keys: 'none', keysInDataDir: true,
+      jwksUrl: 'https://budget.example.net/.well-known/jwks.json', jwksText: null, addressWarning: null,
       keysExistQuestion: KEYS_EXIST, keysNotKeptText: KEYS_NOT_KEPT, keysUnreadableText: KEYS_UNREADABLE,
       clientId: '', appId: '', connectReady: false,
     });
   });
 
   it('seeds each state the section shows', async () => {
-    expect(await admin({ keys: 'ready', operatorName: 'Alex Example', operatorContact: 'alex@example.net' }).getBankFeed())
-      .toMatchObject({ keys: 'ready', privacyLive: true, operatorName: 'Alex Example' });
-    expect(await admin({ keys: 'unreadable' }).getBankFeed()).toMatchObject({ keys: 'unreadable' });
+    expect(await admin({ keys: 'ready' }).getBankFeed()).toMatchObject({ keys: 'ready' });
+    expect(await admin({ keys: 'unreadable' }).getBankFeed()).toMatchObject({ keys: 'unreadable', jwksText: null });
     expect(await admin({ keysInDataDir: false }).getBankFeed()).toMatchObject({ keysInDataDir: false });
-    expect(await admin({ address: 'notPublic' }).getBankFeed()).toMatchObject({ addressWarning: NOT_PUBLIC, privacyUrl: 'http://budget/privacy' });
-    expect(await admin({ address: 'notHttps' }).getBankFeed()).toMatchObject({ addressWarning: NOT_HTTPS, privacyUrl: 'http://budget.example.net/privacy' });
+    expect(await admin({ address: 'notPublic' }).getBankFeed()).toMatchObject({ addressWarning: NOT_PUBLIC, jwksUrl: 'http://budget/.well-known/jwks.json' });
+    expect(await admin({ address: 'notHttps' }).getBankFeed()).toMatchObject({ addressWarning: NOT_HTTPS, jwksUrl: 'http://budget.example.net/.well-known/jwks.json' });
   });
 
-  it('is for an administrator only, on all three routes', async () => {
+  it('answers the key to paste as a key set of one public key while the keys are ready, and a new one after a replace', async () => {
+    const api = admin({ keys: 'ready' });
+    const text = (await api.getBankFeed()).jwksText;
+    const set = JSON.parse(text ?? '') as { keys: Record<string, string>[] };
+    expect(set.keys).toHaveLength(1);
+    expect(Object.keys(set.keys[0] ?? {})).toEqual(['kty', 'use', 'alg', 'kid', 'n', 'e']);
+    const replaced = await api.makeBankFeedKeys({ replace: true, currentPassword: 'right' });
+    expect(replaced.jwksText).toBeTruthy();
+    expect(replaced.jwksText).not.toBe(text);
+  });
+
+  it('is for an administrator only, on both routes', async () => {
     const member = createFixtureApi({ signedIn: true, viewer: 'member' });
     await expect(member.getBankFeed()).rejects.toMatchObject({ status: 403 });
-    await expect(member.setBankFeedOperator({ operatorName: 'A', operatorContact: 'a@example.net' })).rejects.toMatchObject({ status: 403 });
     await expect(member.makeBankFeedKeys({ replace: false, currentPassword: 'right' })).rejects.toMatchObject({ status: 403 });
   });
 
-  it('saves the operator trimmed, publishes the notice, and clears both with two empty values', async () => {
-    const api = admin();
-    expect(await api.setBankFeedOperator({ operatorName: '  Alex Example ', operatorContact: ' alex@example.net ' }))
-      .toMatchObject({ operatorName: 'Alex Example', operatorContact: 'alex@example.net', privacyLive: true });
-    expect(await api.setBankFeedOperator({ operatorName: ' ', operatorContact: '' }))
-      .toMatchObject({ operatorName: '', operatorContact: '', privacyLive: false });
-  });
-
-  it('refuses the operator with the server’s code and words, in the server’s order', async () => {
-    const api = admin();
-    const put = (operatorName: unknown, operatorContact: unknown) =>
-      api.setBankFeedOperator({ operatorName, operatorContact } as { operatorName: string; operatorContact: string });
-    await expect(put(null, 'a@example.net')).rejects.toMatchObject(invalid(MISSING));
-    await expect(put('Alex', undefined)).rejects.toMatchObject(invalid(MISSING));
-    await expect(put('Alex', '')).rejects.toMatchObject(invalid(BOTH_OR_NEITHER));
-    await expect(put('', 'a@example.net')).rejects.toMatchObject(invalid(BOTH_OR_NEITHER));
-    await expect(put('x'.repeat(101), 'a@example.net')).rejects.toMatchObject(invalid(NAME_TOO_LONG));
-    await expect(put('Al\u202Eex', 'a@example.net')).rejects.toMatchObject(invalid(NAME_CHARACTERS));
-    await expect(put('Alex', `${'a'.repeat(250)}@b.cd`)).rejects.toMatchObject(invalid(CONTACT_TOO_LONG));
-    for (const bad of ['alex', 'alex@', '@example.net', 'a@b@example.net', 'alex@example', 'alex@.net', 'al ex@example.net']) {
-      await expect(put('Alex', bad)).rejects.toMatchObject(invalid(CONTACT_SHAPE));
-    }
-    expect(await api.getBankFeed()).toMatchObject({ operatorName: '', privacyLive: false });
+  it('has no operator write: the privacy notice is not the server’s', () => {
+    expect('setBankFeedOperator' in admin()).toBe(false);
   });
 
   it('makes keys only with a fresh sign-in, refusing first when keys are not kept or already exist', async () => {
