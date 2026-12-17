@@ -10,7 +10,8 @@ namespace Budgeting.Tray;
 
 /// <summary>
 /// The tray (docs/SPEC.md 4.34): the icon and its menu, the server's runs, backups, the password reset, and quitting.
-/// Everything here runs on the tray's one thread; a server's exit, the quit event and a backup's end are posted to it.
+/// Everything here runs on the tray's one thread; a server's exit, the quit event and a backup's end are posted to it
+/// through <see cref="Post"/>.
 /// </summary>
 internal sealed class TrayApp : ApplicationContext
 {
@@ -26,6 +27,9 @@ internal sealed class TrayApp : ApplicationContext
         /// <summary>Gave up (restarts used up, the port question closed, the server could not start): Start again.</summary>
         Stopped,
     }
+
+    /// <summary>What the tray does once the server may be stopped: nothing yet, quit, or restart to update.</summary>
+    private enum PendingExit { None, Quit, RestartToUpdate }
 
     private static readonly TimeSpan Housekeeping = TimeSpan.FromHours(1);
     private static readonly TimeSpan UpdateCheckInterval = TimeSpan.FromHours(24);
@@ -49,13 +53,16 @@ internal sealed class TrayApp : ApplicationContext
 
     private ServerProcess? server;
     private ServerState state = ServerState.Idle;
+    private PendingExit pendingExit = PendingExit.None;
     private bool openBrowserWhenUp;
-    private bool quitRequested;
     private bool exiting;
-    private bool closed;
+    private volatile bool closed;
     private bool resetInProgress;
+    private bool resetFilesLeft;
     private bool backupRunning;
     private bool askedAboutBackups;
+    private int dialogsOpen;
+    private DesktopSettings lastSettings = DesktopSettings.Empty;
     private DateTimeOffset? lastFailureNotice;
     private DateTime prunedOn = DateTime.Today;
     private DateTimeOffset lastUpdateCheck = DateTimeOffset.MinValue;
@@ -73,14 +80,14 @@ internal sealed class TrayApp : ApplicationContext
         openBrowserWhenUp = !arguments.StartedAtSignIn;
 
         openItem = new ToolStripMenuItem(TrayWords.Open, null, (_, _) => Open()) { Font = new Font(menu.Font, FontStyle.Bold) };
-        backUpNowItem = new ToolStripMenuItem(TrayWords.BackUpNow, null, (_, _) => Fire(() => BackUpAsync(asked: true)));
-        backupFolderItem = new ToolStripMenuItem(TrayWords.BackupFolder, null, (_, _) => ChooseBackupFolder());
+        backUpNowItem = new ToolStripMenuItem(TrayWords.BackUpNow, null, (_, _) => BackUpNow());
+        backupFolderItem = new ToolStripMenuItem(TrayWords.BackupFolder, null, (_, _) => BackupFolderPressed());
         lastFailedItem = new ToolStripMenuItem(TrayWords.LastBackupFailed) { Enabled = false };
         startAtSignInItem = new ToolStripMenuItem(TrayWords.StartAtSignIn, null, (_, _) => ToggleStartAtSignIn());
         resetItem = new ToolStripMenuItem(TrayWords.ResetPassword, null, (_, _) => Fire(ResetAsync));
         logsItem = new ToolStripMenuItem(TrayWords.OpenLogsFolder, null, (_, _) => OpenLogsFolder());
         startAgainItem = new ToolStripMenuItem(TrayWords.StartAgain, null, (_, _) => StartAgain());
-        restartToUpdateItem = new ToolStripMenuItem(TrayWords.RestartToUpdate, null, (_, _) => Fire(RestartToUpdateAsync));
+        restartToUpdateItem = new ToolStripMenuItem(TrayWords.RestartToUpdate, null, (_, _) => RestartToUpdate());
         quitItem = new ToolStripMenuItem(TrayWords.Quit, null, (_, _) => Quit());
         // 4.34's order; Last backup failed sits under the backup entries, Start again under Open while stopped.
         menu.Items.AddRange([openItem, startAgainItem, backUpNowItem, backupFolderItem, lastFailedItem, startAtSignInItem,
@@ -91,22 +98,32 @@ internal sealed class TrayApp : ApplicationContext
         icon = new NotifyIcon { Icon = icons.Running, Text = displayName, ContextMenuStrip = menu, Visible = true };
         icon.DoubleClick += (_, _) => Open();
 
-        updates.Ready += () => ui.Post(_ => OnUpdateReady(), null);
+        updates.Ready += () => Post(OnUpdateReady);
 
-        quitWait = ThreadPool.RegisterWaitForSingleObject(quitEvent, (_, _) => ui.Post(_ =>
+        quitWait = ThreadPool.RegisterWaitForSingleObject(quitEvent, (_, _) => Post(() =>
         {
             log.Write("The quit event was signalled.");
             Quit();
-        }, null), null, Timeout.Infinite, executeOnlyOnce: false);
+        }), null, Timeout.Infinite, executeOnlyOnce: false);
 
-        SystemEvents.SessionEnding += OnSessionEnding;
+        // Only a session that is really ending: SessionEnding can still be cancelled by another program (SPEC 4.34).
+        SystemEvents.SessionEnded += OnSessionEnded;
         housekeeping.Tick += (_, _) => Housekeep();
         housekeeping.Start();
 
         RefreshMenu();
-        ui.Post(_ => Fire(StartAndFollowAsync), null);
-        ui.Post(_ => CheckForUpdates(), null);
+        Post(() => Fire(StartAndFollowAsync));
+        Post(CheckForUpdates);
     }
+
+    /// <summary>
+    /// A question of the tray's own is open, or the server is starting, upgrading or stopping, or a reset is under way.
+    /// Start again, Reset password…, Back up now and Backup folder… wait for it.
+    /// </summary>
+    private bool Busy => dialogsOpen > 0 || ServerBusy;
+
+    /// <summary>The server's part of <see cref="Busy"/>: what a reset's OK is judged on while its own dialog is open.</summary>
+    private bool ServerBusy => resetInProgress || state is ServerState.Starting or ServerState.Upgrading or ServerState.Stopping;
 
     // ---- The server -------------------------------------------------------------------------------------------------
 
@@ -114,15 +131,16 @@ internal sealed class TrayApp : ApplicationContext
     private async Task StartAndFollowAsync()
     {
         if (await StartServerAsync(reset: null)) AfterUp();
+        else if (pendingExit != PendingExit.None) Fire(FinishPendingAsync);
     }
 
     /// <summary>
     /// Chooses the port (asking when it is taken), starts the server and waits for it to answer. True when it answered;
-    /// false when it ended first, could not start, or the person closed the port question.
+    /// false when it ended first, could not start, the person closed the port question, or a quit came first.
     /// </summary>
     private async Task<bool> StartServerAsync(ResetPaths? reset)
     {
-        if (exiting || server is { HasExited: false }) return false;
+        if (exiting || pendingExit != PendingExit.None || server is { HasExited: false }) return false;
 
         int port;
         while (true)
@@ -134,9 +152,9 @@ internal sealed class TrayApp : ApplicationContext
             }
             var shown = Settings().Port ?? Ports.First;
             log.Write("Port " + shown.ToString(CultureInfo.InvariantCulture) + " is taken.");
-            var choice = PortDialog.Ask(displayName, shown, OpenLogsFolder);
-            // A quit while the question was open (the uninstall's event) closed it: nothing more to do.
-            if (exiting || quitRequested) return false;
+            var choice = Modal(() => PortDialog.Ask(displayName, shown, OpenLogsFolder));
+            // A quit while the question was open closed it: nothing more to do here.
+            if (exiting || pendingExit != PendingExit.None) return false;
             switch (choice)
             {
                 case PortChoice.Retry:
@@ -153,13 +171,12 @@ internal sealed class TrayApp : ApplicationContext
                     return false;
             }
         }
-        if (exiting || quitRequested) return false;
 
         ServerProcess run;
         try
         {
             run = ServerProcess.Start(paths.ServerExe, ServerEnvironment.For(paths.DataFolder, port,
-                Environment.GetEnvironmentVariable, reset), paths.LogsFolder, (r, code) => ui.Post(_ => OnExitedOnItsOwn(r, code), null));
+                Environment.GetEnvironmentVariable, reset), paths.LogsFolder, (r, code) => Post(() => OnExitedOnItsOwn(r, code)));
         }
         catch (Exception e) when (e is Win32Exception or IOException or InvalidOperationException or ArgumentException)
         {
@@ -213,9 +230,9 @@ internal sealed class TrayApp : ApplicationContext
     /// <summary>What follows the server's answer on an ordinary start.</summary>
     private void AfterUp()
     {
-        if (quitRequested)
+        if (pendingExit != PendingExit.None)
         {
-            Fire(FinishQuitAsync);
+            Fire(FinishPendingAsync);
             return;
         }
         if (openBrowserWhenUp)
@@ -233,9 +250,9 @@ internal sealed class TrayApp : ApplicationContext
         if (run != server) return;
         log.Write("The server exited by itself (code " + code.ToString(CultureInfo.InvariantCulture) + ").");
         if (exiting) return;
-        if (quitRequested)
+        if (pendingExit != PendingExit.None)
         {
-            Fire(FinishQuitAsync);
+            Fire(FinishPendingAsync);
             return;
         }
         // A reset's own start ending early is the reset's to handle.
@@ -262,90 +279,101 @@ internal sealed class TrayApp : ApplicationContext
     {
         if (server is not { } run) return;
         SetState(ServerState.Stopping);
-        var finished = await Task.Run(run.Stop);
-        log.Write(finished ? "The server stopped." : "The server did not stop within 15 seconds and was ended.");
+        LogStop(await Task.Run(() => run.Stop(ServerStops.QuitWait)), ServerStops.QuitWait);
         if (server == run) server = null;
         run.Dispose();
         SetState(ServerState.Idle);
     }
 
+    private void LogStop(bool finished, TimeSpan wait) => log.Write(finished
+        ? "The server stopped."
+        : "The server did not stop within " + ((int)wait.TotalSeconds).ToString(CultureInfo.InvariantCulture) + " seconds and was ended.");
+
     private void StartAgain()
     {
-        if (state != ServerState.Stopped || exiting) return;
+        if (state != ServerState.Stopped || exiting || pendingExit != PendingExit.None || Busy) return;
         log.Write("Start again.");
         SetState(ServerState.Idle);
         Fire(StartAndFollowAsync);
     }
 
-    // ---- Quitting ---------------------------------------------------------------------------------------------------
+    // ---- Quitting and restarting to update ----------------------------------------------------------------------------
+
+    /// <summary>True while the server has been started and has not answered: it may be migrating and is never stopped.</summary>
+    private bool WaitingForAnswer => state is ServerState.Starting or ServerState.Upgrading && server is { HasExited: false };
 
     private void Quit()
     {
         if (exiting) return;
-        quitRequested = true;
+        pendingExit = PendingExit.Quit;
         log.Write("Quit.");
-        if (state is ServerState.Starting or ServerState.Upgrading && server is { HasExited: false })
+        // A question of the tray's own (the port question of a start or a reset, the reset dialog) answers as closed.
+        OpenDialogs.CloseAll();
+        if (WaitingForAnswer)
         {
-            // Never cut a migration short: wait for the answer, then stop (AfterUp, or the reset, finishes the quit).
+            // Never cut a migration short: AfterUp, or the reset, finishes the quit once the server answers.
             Notify(string.Format(CultureInfo.InvariantCulture, TrayWords.UpgradingQuit, displayName));
             return;
         }
-        // A reset between its steps checks for a quit after each one.
+        // A reset between its steps finishes the quit after its next one.
         if (resetInProgress) return;
-        Fire(FinishQuitAsync);
+        Post(() => Fire(FinishPendingAsync));
     }
 
-    private async Task FinishQuitAsync()
+    private void RestartToUpdate()
+    {
+        if (exiting || pendingExit != PendingExit.None || !updates.IsReady) return;
+        pendingExit = PendingExit.RestartToUpdate;
+        log.Write("Restart to update.");
+        OpenDialogs.CloseAll();
+        // Waits silently for a server that has not answered; AfterUp, or the reset, finishes it.
+        if (WaitingForAnswer || resetInProgress) return;
+        Post(() => Fire(FinishPendingAsync));
+    }
+
+    /// <summary>Stops the server and then quits (applying a ready update) or restarts to update.</summary>
+    private async Task FinishPendingAsync()
     {
         if (exiting) return;
         exiting = true;
+        var pending = pendingExit;
         if (server is { } run)
         {
             SetState(ServerState.Stopping);
-            var finished = await Task.Run(run.Stop);
-            log.Write(finished ? "The server stopped." : "The server did not stop within 15 seconds and was ended.");
+            LogStop(await Task.Run(() => run.Stop(ServerStops.QuitWait)), ServerStops.QuitWait);
         }
         DeleteResetFiles();
         CloseTray();
-        if (updates.IsReady)
+        if (pending == PendingExit.RestartToUpdate)
+        {
+            log.Write("Applying the update and starting again.");
+            updates.ApplyAndRestart();
+        }
+        else if (updates.IsReady)
         {
             log.Write("Applying the update.");
             updates.ApplyAndExit();
         }
     }
 
-    private async Task RestartToUpdateAsync()
-    {
-        if (exiting || !updates.IsReady) return;
-        exiting = true;
-        log.Write("Restart to update.");
-        if (server is { } run) await Task.Run(run.Stop);
-        DeleteResetFiles();
-        CloseTray();
-        updates.ApplyAndRestart();
-    }
-
     /// <summary>
-    /// Windows signing out or shutting down: stop the server here and now (Windows waits for this handler), never apply
-    /// an update.
+    /// Windows signing out or shutting down, once the session is really ending (SPEC 4.34): close the server's input and
+    /// wait as long as Windows allows a program without a window, then end it. Never applies an update.
     /// </summary>
-    private void OnSessionEnding(object? sender, SessionEndingEventArgs e) => ui.Send(_ =>
+    private void OnSessionEnded(object? sender, SessionEndedEventArgs e) => RunOnUi(() =>
     {
         if (exiting) return;
         exiting = true;
         log.Write("Windows is signing out or shutting down.");
-        if (server is { } run)
-        {
-            var finished = run.Stop();
-            log.Write(finished ? "The server stopped." : "The server did not stop within 15 seconds and was ended.");
-        }
+        if (server is { } run) LogStop(run.Stop(ServerStops.SessionEndWait), ServerStops.SessionEndWait);
         DeleteResetFiles();
         CloseTray();
-    }, null);
+    });
 
     private void CloseTray()
     {
         closed = true;
+        quitWait.Unregister(null);
         housekeeping.Stop();
         icon.Visible = false;
         ExitThread();
@@ -353,28 +381,35 @@ internal sealed class TrayApp : ApplicationContext
 
     // ---- Reset password ---------------------------------------------------------------------------------------------
 
+    private bool MayReset => !exiting && pendingExit == PendingExit.None && !ServerBusy
+        && state is ServerState.Running or ServerState.Stopped;
+
     /// <summary>
-    /// Reset password (docs/SPEC.md 4.34): the request file written, the server started once with it, the outcome read,
-    /// both files deleted as soon as the server is up, and the server started again without them.
+    /// Reset password (docs/SPEC.md 4.34): the old server stopped, the request file written, the server started once with
+    /// it, the outcome read, both files deleted as soon as the server is up, and the server started again without them.
     /// </summary>
     private async Task ResetAsync()
     {
-        if (resetInProgress || exiting || quitRequested || state is not (ServerState.Running or ServerState.Stopped)) return;
-        if (ResetDialog.Ask(displayName) is not { } request) return;
-        if (resetInProgress || exiting || quitRequested || state is not (ServerState.Running or ServerState.Stopped)) return;
+        if (Busy || !MayReset) return;
+        // Judged again on OK: a crash's restart or a quit may have come while the dialog was open.
+        var request = Modal(() => ResetDialog.Ask(displayName,
+            () => MayReset ? null : string.Format(CultureInfo.InvariantCulture, TrayWords.Busy, displayName)));
+        if (request is null || !MayReset) return;
 
         resetInProgress = true;
+        RefreshMenu();
         var files = new ResetPaths(Path.Combine(paths.ConfigFolder, ResetRequest.RequestFileName),
             Path.Combine(paths.ConfigFolder, ResetRequest.OutcomeFileName));
         string? outcome = null;
         try
         {
-            DeleteResetFiles();
-            request.WriteTo(files.RequestFile, ResetRequest.NewNonce());
-            log.Write("A password reset was asked for.");
             await StopServerAsync();
-            if (!quitRequested && !exiting)
+            if (pendingExit == PendingExit.None && !exiting)
             {
+                // Written only now the old server has stopped, so it never sits beside a server that will not read it.
+                DeleteResetFiles();
+                request.WriteTo(files.RequestFile, ResetRequest.NewNonce());
+                log.Write("A password reset was asked for.");
                 await StartServerAsync(files);
                 outcome = ReadOutcome(files.OutcomeFile);
             }
@@ -387,20 +422,21 @@ internal sealed class TrayApp : ApplicationContext
         {
             DeleteResetFiles();
         }
-        log.Write("The password reset's outcome: " + OutcomeForLog(outcome) + ".");
 
         await StopServerAsync();
+        DeleteResetFiles();
         resetInProgress = false;
         if (exiting) return;
-        if (quitRequested)
+        if (pendingExit != PendingExit.None)
         {
-            await FinishQuitAsync();
+            await FinishPendingAsync();
             return;
         }
+        log.Write("The password reset's outcome: " + OutcomeForLog(outcome) + ".");
 
         var restart = StartAndFollowAsync();
-        MessageBox.Show(ResetRequest.OutcomeWords(outcome, request.Username), displayName, MessageBoxButtons.OK,
-            MessageBoxIcon.Information, MessageBoxDefaultButton.Button1, MessageBoxOptions.DefaultDesktopOnly);
+        var words = ResetRequest.OutcomeWords(outcome, request.Username);
+        Modal(() => MessageBox.Show(words, displayName, MessageBoxButtons.OK, MessageBoxIcon.Information));
         await restart;
     }
 
@@ -424,14 +460,20 @@ internal sealed class TrayApp : ApplicationContext
         _ => "unreadable",
     };
 
+    /// <summary>Deletes both reset files; one that cannot be deleted is tried again every hour until it goes.</summary>
     private void DeleteResetFiles()
     {
+        var left = false;
         foreach (var file in Leftovers.ToDelete(paths.ConfigFolder))
         {
             try { File.Delete(file); }
-            catch (IOException e) { log.Write("A password reset file could not be deleted: " + e.GetType().Name + "."); }
-            catch (UnauthorizedAccessException e) { log.Write("A password reset file could not be deleted: " + e.GetType().Name + "."); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                left = true;
+                log.Write("A password reset file could not be deleted: " + e.GetType().Name + ".");
+            }
         }
+        resetFilesLeft = left;
     }
 
     // ---- Backups ----------------------------------------------------------------------------------------------------
@@ -441,9 +483,16 @@ internal sealed class TrayApp : ApplicationContext
     {
         if (askedAboutBackups || Settings().FirstStartDone) return;
         askedAboutBackups = true;
-        var choice = Question.Ask(displayName, TrayWords.BackupAsk, [TrayWords.ChooseFolder, TrayWords.NotNow]);
+        var choice = Modal(() => Question.Ask(displayName, TrayWords.BackupAsk, [TrayWords.ChooseFolder, TrayWords.NotNow]));
+        if (exiting) return;
         UpdateSettings(s => s with { FirstStartDone = true });
-        if (choice == 0 && !exiting) ChooseBackupFolder();
+        if (choice == 0) ChooseBackupFolder();
+    }
+
+    private void BackupFolderPressed()
+    {
+        if (Busy || exiting) return;
+        ChooseBackupFolder();
     }
 
     private void ChooseBackupFolder()
@@ -455,17 +504,24 @@ internal sealed class TrayApp : ApplicationContext
             ShowNewFolderButton = true,
         };
         if (Settings().BackupFolder is { } current) dialog.InitialDirectory = current;
-        if (dialog.ShowDialog() != DialogResult.OK || exiting || !Path.IsPathFullyQualified(dialog.SelectedPath)) return;
+        var answer = Modal(dialog.ShowDialog);
+        if (answer != DialogResult.OK || exiting || !Path.IsPathFullyQualified(dialog.SelectedPath)) return;
         UpdateSettings(s => s with { BackupFolder = dialog.SelectedPath });
         log.Write("A backup folder was chosen.");
         RefreshMenu();
         BackUpIfDue();
     }
 
+    private void BackUpNow()
+    {
+        if (Busy || exiting) return;
+        Fire(() => BackUpAsync(asked: true));
+    }
+
     private void BackUpIfDue()
     {
         var settings = Settings();
-        if (state != ServerState.Running || settings.BackupFolder is null) return;
+        if (exiting || state != ServerState.Running || settings.BackupFolder is null) return;
         if (!Backups.IsDue(settings.LastBackupAt, DateTimeOffset.Now)) return;
         Fire(() => BackUpAsync(asked: false));
     }
@@ -501,9 +557,21 @@ internal sealed class TrayApp : ApplicationContext
 
     // ---- Menu, icon and the rest ------------------------------------------------------------------------------------
 
+    /// <summary>Open: the pages now when the server answers, once it answers while it starts, nothing while stopped.</summary>
     private void Open()
     {
-        if (Settings().Port is { } port) Program.OpenBrowser(port);
+        if (exiting) return;
+        switch (state)
+        {
+            case ServerState.Running:
+                if (Settings().Port is { } port) Program.OpenBrowser(port);
+                break;
+            case ServerState.Stopped:
+                break;
+            default:
+                openBrowserWhenUp = true;
+                break;
+        }
     }
 
     private void OpenLogsFolder()
@@ -539,13 +607,21 @@ internal sealed class TrayApp : ApplicationContext
         RefreshMenu();
     }
 
+    /// <summary>The update check; <see cref="IUpdates.CheckAsync"/> never throws, and a failure is logged by type name all the same.</summary>
     private void CheckForUpdates()
     {
         lastUpdateCheck = DateTimeOffset.Now;
-        Fire(updates.CheckAsync);
+        Fire(async () =>
+        {
+            try { await updates.CheckAsync(); }
+            catch (Exception e) { log.Write("The update check failed: " + e.GetType().Name + "."); }
+        });
     }
 
-    /// <summary>Hourly: yesterday's logs pruned once a day, a backup when one is due, the daily update check.</summary>
+    /// <summary>
+    /// Hourly: logs pruned once a day, a reset file that could not be deleted tried again, a backup when one is due, the
+    /// daily update check.
+    /// </summary>
     private void Housekeep()
     {
         if (exiting) return;
@@ -554,6 +630,7 @@ internal sealed class TrayApp : ApplicationContext
             prunedOn = DateTime.Today;
             log.Prune();
         }
+        if (resetFilesLeft && !resetInProgress) DeleteResetFiles();
         BackUpIfDue();
         var now = DateTimeOffset.Now;
         if (now - lastUpdateCheck >= UpdateCheckInterval || now < lastUpdateCheck) CheckForUpdates();
@@ -576,14 +653,16 @@ internal sealed class TrayApp : ApplicationContext
     {
         if (closed) return;
         var settings = Settings();
-        var running = state == ServerState.Running && !exiting;
-        backUpNowItem.Enabled = running && settings.BackupFolder is not null && !backupRunning;
+        var idle = !Busy && !exiting && pendingExit == PendingExit.None;
+        backUpNowItem.Enabled = idle && state == ServerState.Running && settings.BackupFolder is not null && !backupRunning;
+        backupFolderItem.Enabled = idle;
         backupFolderItem.Text = settings.BackupFolder is null ? TrayWords.BackupNotSet : TrayWords.BackupFolder;
         backupFolderItem.ToolTipText = settings.BackupFolder;
         lastFailedItem.Visible = settings.LastBackupFailed;
         startAtSignInItem.Checked = StartAtSignInIsOn();
-        resetItem.Enabled = !resetInProgress && !quitRequested && state is ServerState.Running or ServerState.Stopped;
+        resetItem.Enabled = idle && MayReset;
         startAgainItem.Visible = state == ServerState.Stopped;
+        startAgainItem.Enabled = idle;
         restartToUpdateItem.Visible = updates.IsReady;
     }
 
@@ -599,15 +678,70 @@ internal sealed class TrayApp : ApplicationContext
         icon.ShowBalloonTip(10_000, displayName, text, ToolTipIcon.None);
     }
 
-    private DesktopSettings Settings() => DesktopSettingsFile.Read(paths.SettingsFile);
+    /// <summary>The settings file; when it cannot be read, the last settings that were (logged by type name).</summary>
+    private DesktopSettings Settings()
+    {
+        try
+        {
+            return lastSettings = DesktopSettingsFile.Read(paths.SettingsFile);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            log.Write("The tray's settings could not be read: " + e.GetType().Name + ".");
+            return lastSettings;
+        }
+    }
 
     private void UpdateSettings(Func<DesktopSettings, DesktopSettings> change)
     {
-        try { DesktopSettingsFile.Update(paths.SettingsFile, change); }
+        try { lastSettings = DesktopSettingsFile.Update(paths.SettingsFile, change); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             log.Write("The tray's settings could not be saved: " + e.GetType().Name + ".");
         }
+    }
+
+    /// <summary>Shows one of the tray's modal questions, counted in <see cref="Busy"/> while it is open.</summary>
+    private T Modal<T>(Func<T> show)
+    {
+        dialogsOpen++;
+        RefreshMenu();
+        try { return show(); }
+        finally
+        {
+            dialogsOpen--;
+            RefreshMenu();
+        }
+    }
+
+    /// <summary>
+    /// Every post to the tray's thread goes through here: nothing once the tray has closed, and a context already gone
+    /// is ignored.
+    /// </summary>
+    private void Post(Action action)
+    {
+        if (closed) return;
+        try
+        {
+            ui.Post(_ =>
+            {
+                if (!closed) action();
+            }, null);
+        }
+        catch (InvalidOperationException) { }
+    }
+
+    /// <summary>Runs <paramref name="action"/> on the tray's thread and waits for it (Windows waits on the caller).</summary>
+    private void RunOnUi(Action action)
+    {
+        if (closed) return;
+        if (SynchronizationContext.Current == ui)
+        {
+            action();
+            return;
+        }
+        try { ui.Send(_ => action(), null); }
+        catch (InvalidOperationException) { }
     }
 
     /// <summary>Runs work started from an event; an unexpected failure is logged by type name and then ends the tray.</summary>
@@ -628,7 +762,7 @@ internal sealed class TrayApp : ApplicationContext
     {
         if (disposing)
         {
-            SystemEvents.SessionEnding -= OnSessionEnding;
+            SystemEvents.SessionEnded -= OnSessionEnded;
             quitWait.Unregister(null);
             housekeeping.Dispose();
             icon.Dispose();

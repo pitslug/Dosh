@@ -46,6 +46,20 @@ public static class TrayWords
     /// <summary>The notification of a failed backup, at most once a day.</summary>
     public const string BackupFailedNotice = "The daily backup could not be saved. Check the backup folder.";
 
+    /// <summary>
+    /// A press refused because the tray is busy (a question of its own open, or the server starting or stopping), as when
+    /// the reset dialog's OK meets a start under way. {0}: the display name. Proposed 18 December 2026, for the owner to
+    /// confirm; not yet in the spec.
+    /// </summary>
+    public const string Busy = "{0} is busy. Try again in a moment.";
+
+    /// <summary>
+    /// The single-instance name is held by another Windows account, so this tray cannot start. {0}: the display name.
+    /// Proposed 18 December 2026, for the owner to confirm; not yet in the spec.
+    /// </summary>
+    public const string NameHeldElsewhere =
+        "{0} could not start because another Windows account on this PC is holding its name. Sign out of that account, then try again.";
+
     // The menu, in its order.
     public const string Open = "Open";
     public const string BackUpNow = "Back up now";

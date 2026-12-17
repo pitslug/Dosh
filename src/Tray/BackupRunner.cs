@@ -16,7 +16,16 @@ internal sealed class BackupRunner(string databaseFile, TrayLog log)
     {
         try
         {
-            foreach (var partial in Backups.PartialsToDelete(Directory.GetFiles(folder), installId)) File.Delete(partial);
+            // A partial copy left by an earlier try that cannot be removed (held open, say) is skipped: this copy has a name
+            // of its own (its stamp), so it never meets it.
+            foreach (var partial in Backups.PartialsToDelete(Directory.GetFiles(folder), installId))
+            {
+                try { File.Delete(partial); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    log.Write("An earlier partial backup could not be removed and was left: " + e.GetType().Name + ".");
+                }
+            }
 
             var destination = Path.Combine(folder, Backups.FileName(installId, DateTime.Now));
             Backups.Copy(databaseFile, destination);

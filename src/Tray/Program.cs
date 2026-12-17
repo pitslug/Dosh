@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Security.AccessControl;
 using System.Security.Principal;
-using System.Text.Json;
 using Budgeting.Tray.Rules;
 
 namespace Budgeting.Tray;
@@ -64,12 +63,6 @@ internal sealed record TrayPaths(string ServerExe, string DataFolder)
 
 internal static class Program
 {
-    // The server's own default (AuthSettings.DefaultAppName), used when its publish sets no APP_NAME.
-    private const string DefaultDisplayName = "Dosh";
-
-    // The tooltip holds at most 127 characters; the longest sentence it shows adds about 40 to the name.
-    private const int MaxDisplayName = 60;
-
     [STAThread]
     private static int Main(string[] args)
     {
@@ -80,14 +73,14 @@ internal static class Program
         var arguments = Arguments.Parse(args, out var refusal);
         if (arguments is null)
         {
-            MessageBox.Show(refusal, DefaultDisplayName, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            MessageBox.Show(refusal, AppName.Default, MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 2;
         }
 
         var paths = new TrayPaths(
             arguments.ServerExe ?? Path.Combine(AppContext.BaseDirectory, "server", "Budgeting.Api.exe"),
             arguments.DataFolder ?? InstallIds.DataFolder(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)));
-        var displayName = DisplayName(paths.ServerFolder);
+        var displayName = AppName.FromServerFolder(paths.ServerFolder);
 
         using var identity = WindowsIdentity.GetCurrent();
         var user = identity.User!;
@@ -102,8 +95,13 @@ internal static class Program
         {
             mutex = MutexAcl.Create(initiallyOwned: true, InstallIds.MutexName(sid), out owned, security);
         }
-        catch (UnauthorizedAccessException)
+        catch (Exception e) when (e is UnauthorizedAccessException or WaitHandleCannotBeOpenedException)
         {
+            // Another Windows account created the name first, with an access list of its own.
+            Directory.CreateDirectory(paths.LogsFolder);
+            new TrayLog(paths.LogsFolder).Write("The single-instance name is held by another account; the tray did not start.");
+            MessageBox.Show(string.Format(CultureInfo.InvariantCulture, TrayWords.NameHeldElsewhere, displayName), displayName,
+                MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
         using (mutex)
@@ -115,8 +113,9 @@ internal static class Program
             }
             if (!owned)
             {
-                // Started again while one runs: open the pages and leave the running tray alone.
-                if (DesktopSettingsFile.Read(paths.SettingsFile).Port is { } port) OpenBrowser(port);
+                // Started again while one runs: open the pages (never for a start at sign-in) and leave the running tray
+                // alone.
+                if (!arguments.StartedAtSignIn && ReadPort(paths.SettingsFile) is { } port) OpenBrowser(port);
                 return 0;
             }
 
@@ -157,8 +156,16 @@ internal static class Program
             catch (UnauthorizedAccessException e) { log.Write("A password reset file could not be deleted: " + e.GetType().Name + "."); }
         }
 
-        DesktopSettingsFile.Update(paths.SettingsFile,
-            s => s.InstallId is null ? s with { InstallId = DesktopSettingsFile.NewInstallId() } : s);
+        try
+        {
+            DesktopSettingsFile.Update(paths.SettingsFile,
+                s => s.InstallId is null ? s with { InstallId = DesktopSettingsFile.NewInstallId() } : s);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // Backups wait for an id; the next start makes one.
+            log.Write("The tray's settings could not be saved: " + e.GetType().Name + ".");
+        }
 
         // The uninstall asks a running tray to quit through this event (docs/SPEC.md 4.35).
         using var quitEvent = new EventWaitHandle(false, EventResetMode.AutoReset, InstallIds.QuitEventName(sid));
@@ -168,6 +175,12 @@ internal static class Program
         Application.Run(app);
         log.Write("The tray stopped.");
         return 0;
+    }
+
+    private static int? ReadPort(string settingsFile)
+    {
+        try { return DesktopSettingsFile.Read(settingsFile).Port; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
     }
 
     /// <summary>Opens the pages in the default browser.</summary>
@@ -181,43 +194,5 @@ internal static class Program
             });
         }
         catch (System.ComponentModel.Win32Exception) { }
-    }
-
-    /// <summary>
-    /// The display name: <c>APP_NAME</c> as the server's publish sets it (its <c>appsettings.json</c>, then
-    /// <c>appsettings.Production.json</c>, as the server reads them; the tray gives the server no <c>APP_NAME</c> of its
-    /// own), otherwise the server's default.
-    /// </summary>
-    private static string DisplayName(string serverFolder)
-    {
-        var name = DefaultDisplayName;
-        foreach (var file in new[] { "appsettings.json", "appsettings.Production.json" })
-            if (ReadAppName(Path.Combine(serverFolder, file)) is { } found) name = found;
-        return name.Length > MaxDisplayName ? name[..MaxDisplayName] : name;
-    }
-
-    private static string? ReadAppName(string path)
-    {
-        try
-        {
-            if (!File.Exists(path)) return null;
-            // A stream, so a byte order mark an editor wrote is skipped.
-            using var stream = File.OpenRead(path);
-            using var doc = JsonDocument.Parse(stream,
-                new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true });
-            if (doc.RootElement.ValueKind != JsonValueKind.Object) return null;
-            string? found = null;
-            // Configuration keys are matched with case ignored.
-            foreach (var property in doc.RootElement.EnumerateObject())
-                if (string.Equals(property.Name, "APP_NAME", StringComparison.OrdinalIgnoreCase)
-                    && property.Value.ValueKind == JsonValueKind.String
-                    && property.Value.GetString()?.Trim() is { Length: > 0 } value)
-                    found = value;
-            return found;
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException)
-        {
-            return null;
-        }
     }
 }

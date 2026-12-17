@@ -12,9 +12,6 @@ namespace Budgeting.Tray;
 /// </summary>
 internal sealed class ServerProcess : IDisposable
 {
-    /// <summary>How long a stop waits for the server to finish after its input is closed, before it is ended.</summary>
-    public static readonly TimeSpan StopWait = TimeSpan.FromSeconds(15);
-
     /// <summary>How long the server may take to answer before the tray says it is upgrading.</summary>
     public static readonly TimeSpan SlowStart = TimeSpan.FromSeconds(30);
 
@@ -22,7 +19,8 @@ internal sealed class ServerProcess : IDisposable
 
     private readonly Process process;
     private readonly string logsFolder;
-    private readonly object logGate = new();
+    // One gate for every run, so two runs' lines (a stop overlapping the next start) never interleave in one file.
+    private static readonly object LogGate = new();
     private readonly object stopGate = new();
     private volatile bool stopAsked;
 
@@ -80,7 +78,7 @@ internal sealed class ServerProcess : IDisposable
     private void Append(string? line)
     {
         if (line is null) return;
-        lock (logGate)
+        lock (LogGate)
         {
             try
             {
@@ -123,10 +121,10 @@ internal sealed class ServerProcess : IDisposable
     }
 
     /// <summary>
-    /// Stops the server: closes its input, waits up to 15 seconds for it to finish, then ends it. Blocks; safe to call more
-    /// than once and from any thread. Returns true when it finished by itself.
+    /// Stops the server: closes its input, waits up to <paramref name="wait"/> for it to finish, then ends it. Blocks; safe
+    /// to call more than once and from any thread. Returns true when it finished by itself.
     /// </summary>
-    public bool Stop()
+    public bool Stop(TimeSpan wait)
     {
         lock (stopGate)
         {
@@ -136,11 +134,11 @@ internal sealed class ServerProcess : IDisposable
             catch (IOException) { }
             catch (InvalidOperationException) { }
 
-            if (process.WaitForExit(StopWait)) return true;
+            if (process.WaitForExit(wait)) return true;
             try { process.Kill(entireProcessTree: true); }
             catch (InvalidOperationException) { }
             catch (Win32Exception) { }
-            process.WaitForExit(TimeSpan.FromSeconds(5));
+            process.WaitForExit(TimeSpan.FromSeconds(1));
             return false;
         }
     }

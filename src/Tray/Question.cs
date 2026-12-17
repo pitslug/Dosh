@@ -43,6 +43,7 @@ internal sealed class Question : Form
         }
         layout.Controls.Add(row);
         Controls.Add(layout);
+        OpenDialogs.Track(this);
     }
 
     /// <summary>

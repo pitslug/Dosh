@@ -14,8 +14,12 @@ internal sealed class ResetDialog : Form
     private readonly TextBox again = new() { Width = 260, UseSystemPasswordChar = true };
     private readonly Label refusal = new() { AutoSize = true, ForeColor = Color.Firebrick, MaximumSize = new Size(360, 0) };
 
-    public ResetDialog(string displayName)
+    private readonly Func<string?> refuseNow;
+
+    /// <param name="refuseNow">Asked on OK: words when the tray cannot take the request now (busy), otherwise null.</param>
+    public ResetDialog(string displayName, Func<string?> refuseNow)
     {
+        this.refuseNow = refuseNow;
         Text = displayName + ": " + TrayWords.ResetPassword.TrimEnd('…');
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
@@ -46,6 +50,7 @@ internal sealed class ResetDialog : Form
         AcceptButton = ok;
         CancelButton = cancel;
         FormClosed += (_, _) => Empty();
+        OpenDialogs.Track(this);
     }
 
     private static void AddRow(TableLayoutPanel grid, string label, TextBox box)
@@ -58,7 +63,7 @@ internal sealed class ResetDialog : Form
 
     private void Send()
     {
-        var words = ResetRequest.Refusal(username.Text, password.Text, again.Text);
+        var words = ResetRequest.Refusal(username.Text, password.Text, again.Text) ?? refuseNow();
         if (words is not null)
         {
             refusal.Text = words;
@@ -77,9 +82,9 @@ internal sealed class ResetDialog : Form
     }
 
     /// <summary>Asks; the request when the person pressed OK with boxes the dialog accepts, otherwise null.</summary>
-    public static ResetRequest? Ask(string displayName)
+    public static ResetRequest? Ask(string displayName, Func<string?> refuseNow)
     {
-        using var dialog = new ResetDialog(displayName);
+        using var dialog = new ResetDialog(displayName, refuseNow);
         return dialog.ShowDialog() == DialogResult.OK ? dialog.request : null;
     }
 }

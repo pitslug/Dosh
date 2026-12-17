@@ -13,7 +13,10 @@ internal interface IUpdates
     /// <summary>Whether an update is downloaded and ready to apply.</summary>
     bool IsReady { get; }
 
-    /// <summary>Checks for an update and downloads it quietly (at start and every 24 hours).</summary>
+    /// <summary>
+    /// Checks for an update and downloads it quietly (at start and every 24 hours). Never throws: a failed check or
+    /// download logs the exception's type name only and is tried again at the next check.
+    /// </summary>
     Task CheckAsync();
 
     /// <summary>After the server has stopped, on Quit: applies the ready update and exits without starting again.</summary>
