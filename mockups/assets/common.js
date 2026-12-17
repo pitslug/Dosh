@@ -1,6 +1,14 @@
 /* Dosh mock-ups. Every figure here is invented. Money is integer cents. */
 const APP_NAME = 'Dosh';
 const RUNNING_VERSION = '0.1.0';                /* invented: the app takes it from the server */
+/* The update line under the version (docs/SPEC.md 4.36): ?update=server or ?update=windows shows it; invented figures. */
+const UPDATE_KIND = new URLSearchParams(location.search).get('update');
+function updateLineHtml() {
+  const link = '<a href="https://github.com/" target="_blank" rel="noreferrer">0.1.1</a>';
+  if (UPDATE_KIND === 'server') return `<p class="version">Update available: ${link}</p>`;
+  if (UPDATE_KIND === 'windows') return `<p class="version">Update ready: ${link}. It installs when you quit Dosh or choose Restart to update in the tray.</p>`;
+  return '';
+}
 const LABELS = { unallocated: 'Unallocated', needed: 'Needed', allocated: 'Allocated', spent: 'Spent', available: 'Available' };
 
 /* The "i" that opens a short explanation (assets/infotip.js; src/web/src/ui/InfoTip.tsx). `parts` are its short
@@ -364,7 +372,7 @@ function accountsHtml(activeId) {
   const all = `<div class="acct all${allOn ? ' on' : ''}"><a href="all-accounts.html"${allOn ? ' aria-current="page"' : ''}><span class="nm">All accounts</span></a></div>`;
   /* The running version (owner, 5 December 2026), the panel's last line: the app reads it from the server
      (GET /api/version, SPEC 4.16); nothing else is said about it. */
-  return `<div class="acct-list"><div class="panelgrip" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize the accounts panel" aria-controls="accounts-panel" ${gripAttrs(GRIPS.panel)} data-grip="--panel-w"></div>${budgetMenuHtml('side')}${attNote('acct-menu-hint', 'Right-click, long-press or press Shift+F10 to edit the account')}<div class="acct-scroll"><h2>Accounts</h2>${all}${groups}<button class="btn ghost addacct" data-acct-add="1">+ Add account</button><p class="version">Version ${RUNNING_VERSION}</p></div></div>`;
+  return `<div class="acct-list"><div class="panelgrip" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize the accounts panel" aria-controls="accounts-panel" ${gripAttrs(GRIPS.panel)} data-grip="--panel-w"></div>${budgetMenuHtml('side')}${attNote('acct-menu-hint', 'Right-click, long-press or press Shift+F10 to edit the account')}<div class="acct-scroll"><h2>Accounts</h2>${all}${groups}<button class="btn ghost addacct" data-acct-add="1">+ Add account</button><p class="version">Version ${RUNNING_VERSION}</p>${updateLineHtml()}</div></div>`;
 }
 
 /* The add and edit window. form: null, or the account being added or edited. */
