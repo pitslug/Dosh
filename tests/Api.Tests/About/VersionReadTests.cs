@@ -128,6 +128,7 @@ public sealed class VersionReadTests : IDisposable
         "{\"version\":5}",
         "{\"version\":\"v1.0.1\"}",
         "{\"version\":\"1.0.1-dev.2+abc\"}",
+        "{\"version\":\"1.0.1\\ud800\"}",
         "[\"1.0.1\"]",
         "",
     };
@@ -143,6 +144,27 @@ public sealed class VersionReadTests : IDisposable
 
         Assert.Null(Text(body, "latest"));
         Assert.Null(Text(body, "releaseUrl"));
+    }
+
+    [Fact]
+    public async Task On_windows_a_file_starting_with_a_byte_order_mark_is_read()
+    {
+        await using var host = Host("windows");
+        File.WriteAllText(Path.Combine(_dataDir, "update.json"), "{\"version\":\"1.0.1\"}", new UTF8Encoding(true));
+
+        Assert.Equal("1.0.1", Text(await ReadAsync(host), "latest"));
+    }
+
+    [Fact]
+    public async Task On_windows_a_file_held_open_by_another_with_no_sharing_is_no_update()
+    {
+        await using var host = Host("windows");
+        WriteUpdateFile("{\"version\":\"1.0.1\"}");
+        using var held = new FileStream(Path.Combine(_dataDir, "update.json"), FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+
+        var body = await ReadAsync(host);
+
+        Assert.Null(Text(body, "latest"));
     }
 
     [Fact]

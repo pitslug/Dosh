@@ -32,11 +32,11 @@ public class UpdateCheckTests
         private readonly ILoggerFactory _loggers;
         private readonly CancellationTokenSource _timeout = new(TimeSpan.FromSeconds(30));
 
-        public Check(InstallSettings? settings = null)
+        public Check(InstallSettings? settings = null, string appName = AppName)
         {
             _loggers = LoggerFactory.Create(b => b.AddProvider(Logs).SetMinimumLevel(LogLevel.Trace));
             Service = new UpdateCheck(new StubGitHubFactory(GitHub), settings ?? new InstallSettings(InstallKind.Server, true, Repository), Latest, Clock,
-                Options.Create(new AuthSettings { AppName = AppName }), _loggers);
+                Options.Create(new AuthSettings { AppName = appName }), _loggers);
         }
 
         public Task StartAsync() => Service.StartAsync(CancellationToken.None);
@@ -109,7 +109,7 @@ public class UpdateCheckTests
     public static TheoryData<string> Failures => new()
     {
         "over 64 KiB", "tag without v", "tag of two numbers", "tag of a test version", "tag with leading zero", "tag not a string",
-        "address on another host", "address over http", "address on a look-alike host", "lone surrogate in tag", "lone surrogate in address",
+        "address on another host", "address over http", "address on a look-alike host", "address in another repository", "address outside releases", "address over 300 characters", "lone surrogate in tag", "lone surrogate in address",
         "rate limited", "server error", "timeout", "no connection", "not JSON", "not an object", "no tag",
     };
 
@@ -124,6 +124,9 @@ public class UpdateCheckTests
         "address on another host" => StubGitHub.Json(StubGitHub.Release("1.0.2", url: "https://evil.example/" + StubGitHub.BodyMarker)),
         "address over http" => StubGitHub.Json(StubGitHub.Release("1.0.2", url: "http://github.com/example/app/releases/tag/v1.0.2")),
         "address on a look-alike host" => StubGitHub.Json(StubGitHub.Release("1.0.2", url: "https://github.com.evil.example/x")),
+        "address in another repository" => StubGitHub.Json(StubGitHub.Release("1.0.2", url: "https://github.com/evil-owner/app/releases/tag/v1.0.2")),
+        "address outside releases" => StubGitHub.Json(StubGitHub.Release("1.0.2", url: "https://github.com/example/app/evil/v1.0.2")),
+        "address over 300 characters" => StubGitHub.Json(StubGitHub.Release("1.0.2", url: LongAddress(301))),
         "lone surrogate in tag" => StubGitHub.Json(StubGitHub.Release("1.0.2", tag: "v1.0.2" + LoneSurrogate)),
         "lone surrogate in address" => StubGitHub.Json(StubGitHub.Release("1.0.2", url: "https://github.com/x" + LoneSurrogate)),
         "rate limited" => StubGitHub.Json("{\"message\":\"API rate limit exceeded " + StubGitHub.BodyMarker + "\"}", HttpStatusCode.Forbidden),
@@ -256,5 +259,86 @@ public class UpdateCheckTests
 
         Assert.DoesNotContain(host.Services.GetServices<IHostedService>(), s => s is UpdateCheck);
         Assert.IsType<NoGitHubFactory>(host.Services.GetRequiredService<GitHubHttpHandlerFactory>());
+    }
+
+    /// <summary>A release page address in the right repository, padded to exactly <paramref name="length"/> characters.</summary>
+    private static string LongAddress(int length)
+    {
+        const string start = "https://github.com/example/app/releases/tag/v1.0.2?";
+        return start + new string('x', length - start.Length);
+    }
+
+    [Fact]
+    public void The_check_waits_one_minute_after_start_and_24_hours_between_checks()
+    {
+        Assert.Equal(TimeSpan.FromMinutes(1), UpdateCheck.FirstCheckAfter);
+        Assert.Equal(TimeSpan.FromHours(24), UpdateCheck.Every);
+    }
+
+    [Fact]
+    public async Task An_address_of_exactly_300_characters_in_the_repository_with_its_case_changed_is_kept()
+    {
+        await using var check = new Check();
+        var address = LongAddress(300).Replace("example/app", "Example/App", StringComparison.Ordinal);
+        check.GitHub.Answer = _ => StubGitHub.Json(StubGitHub.Release("1.0.3", url: address));
+        await check.StartAsync();
+        await check.RunAsync(UpdateCheck.FirstCheckAfter);
+
+        Assert.Equal(("1.0.3", address), check.Latest.Current);
+    }
+
+    [Fact]
+    public async Task A_body_that_stalls_after_the_headers_ends_the_check_as_a_failure_within_the_timeout_and_the_next_check_runs()
+    {
+        await using var check = new Check();
+        check.Service.RequestTimeout = TimeSpan.FromMilliseconds(300);
+        check.GitHub.Answer = _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new StalledStream()) };
+        await check.StartAsync();
+        await check.RunAsync(UpdateCheck.FirstCheckAfter);
+
+        var failed = Assert.Single(check.Logs.Records.Where(r => r.Category == UpdateCheck.Category));
+        Assert.StartsWith("Update check failed", failed.Text, StringComparison.Ordinal);
+        Assert.Null(check.Latest.Current);
+
+        check.GitHub.Answer = _ => StubGitHub.Json(StubGitHub.Release("1.0.4"));
+        await check.RunAsync(UpdateCheck.Every);
+        Assert.Equal("1.0.4", check.Latest.Current?.Version);
+    }
+
+    /// <summary>A body that never sends a byte: every read waits until it is cancelled.</summary>
+    private sealed class StalledStream : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException("Read asynchronously.");
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(Timeout.Infinite, cancellationToken);
+            return 0;
+        }
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    [Theory]
+    [InlineData("Caf\u00e9 Budget", "Caf Budget")]
+    [InlineData("\u00e9\u00e9\u00e9", "Dosh")]
+    [InlineData("Home-Budget_2.0", "Home-Budget_2.0")]
+    [InlineData("Budget/1 (x)", "Budget1 x")]
+    public async Task The_user_agent_is_the_app_name_kept_to_plain_ascii_and_the_default_name_when_nothing_is_left(string appName, string sent)
+    {
+        await using var check = new Check(appName: appName);
+        await check.StartAsync();
+        await check.RunAsync(UpdateCheck.FirstCheckAfter);
+
+        Assert.Equal(sent, Assert.Single(check.GitHub.Requests).Headers["User-Agent"]);
+        Assert.Equal("1.0.1", check.Latest.Current?.Version);
     }
 }

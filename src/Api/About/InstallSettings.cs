@@ -66,11 +66,11 @@ public sealed record InstallSettings(InstallKind Kind, bool UpdateCheckOn, strin
 
     private static string? Word(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim().ToLowerInvariant();
 
-    /// <summary><c>owner/name</c>: an owner of ASCII letters, digits and hyphens; a name of those, dots and underscores.</summary>
+    /// <summary><c>owner/name</c>: an owner of ASCII letters, digits and hyphens; a name of those, dots and underscores; neither <c>.</c> nor <c>..</c>.</summary>
     private static bool IsRepository(string value)
     {
         var parts = value.Split('/');
-        return parts.Length == 2
+        return parts.Length == 2 && !parts.Any(p => p is "." or "..")
             && parts[0].Length > 0 && parts[0].All(c => IsAsciiLetterOrDigit(c) || c == '-')
             && parts[1].Length > 0 && parts[1].All(c => IsAsciiLetterOrDigit(c) || c is '-' or '.' or '_');
     }
