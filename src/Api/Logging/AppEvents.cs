@@ -13,6 +13,7 @@ public static partial class AppEvents
     public const string BudgetCategory = "Budgeting.Api.Budget";
     public const string BankFeedCategory = "Budgeting.Api.BankFeed";
     public const string FileImportCategory = "Budgeting.Api.FileImport";
+    public const string UpdateCategory = "Budgeting.Api.Update";
 
     public static ILogger Logger(HttpContext http, string category) =>
         http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(category);
@@ -307,4 +308,19 @@ public static partial class AppEvents
     /// <summary>A bank file import's save failed on a clash (a row it held changed): answered 409, nothing saved. The exception's type name only.</summary>
     [LoggerMessage(Level = LogLevel.Information, Message = "Bank file import clashed {AccountId} {FailureType}")]
     public static partial void FileImportClashed(ILogger logger, Guid accountId, string failureType);
+
+    // Update available (docs/SPEC.md 4.36): fixed words, a status or a type name. Never a body, a version or an address.
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "INSTALL_KIND must be server or windows; start-up stopped")]
+    public static partial void InstallKindInvalid(ILogger logger);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "UPDATE_CHECK must be on or off; start-up stopped")]
+    public static partial void UpdateCheckSettingInvalid(ILogger logger);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "UPDATE_REPOSITORY must be a GitHub owner and repository, as owner/name; start-up stopped")]
+    public static partial void UpdateRepositoryInvalid(ILogger logger);
+
+    /// <summary>A release check failed and the last answer is kept: GitHub's status, or the exception's type name, or a fixed word.</summary>
+    [LoggerMessage(Level = LogLevel.Debug, Message = "Update check failed {Status} {FailureType}")]
+    public static partial void UpdateCheckFailed(ILogger logger, int? status, string? failureType);
 }

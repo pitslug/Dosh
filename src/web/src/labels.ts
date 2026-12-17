@@ -31,6 +31,10 @@ export const L = {
   allAccounts: 'All accounts',
   /** The side panel's last line: the running version, from the server (SPEC 4.16). */
   version: (v: string) => `Version ${v}`,
+  /** The line under it while a newer release exists (SPEC 4.36): the words around the version, which is a link. */
+  updateAvailable: 'Update available: ',
+  updateReady: 'Update ready: ',
+  updateReadyAfter: (app: string) => `. It installs when you quit ${app} or choose Restart to update in the tray.`,
   settings: 'Settings',
   budgetSettings: 'Budget settings',
   newBudget: 'New budget',

@@ -3,12 +3,12 @@
 // budget-data endpoints (under /api/budgets/{budgetId}, SPEC 4.10) are on the
 // `BudgetApi` that `forBudget(id)` returns.
 import type {
-  Account, AccountOrderRequest, CategoryOrderRequest, AllAccountsList, AllAccountsQuery, AllocationMoves, AppVersion, AuthConfig, Budget, BudgetMonth, BulkRequest, BulkResult, MergeTransactionsRequest, CategoryGroup, CategoryGroupRequest, CategoryGroupSummary,
+  Account, AccountOrderRequest, CategoryOrderRequest, AllAccountsList, AllAccountsQuery, AllocationMoves, AuthConfig, Budget, BudgetMonth, BulkRequest, BulkResult, MergeTransactionsRequest, CategoryGroup, CategoryGroupRequest, CategoryGroupSummary,
   CategorySummary, CategoryTransaction, CreateAccountRequest, CreateCategoryRequest, CreateTransactionRequest,
   CreateUserRequest, DeleteResult, FundUnderfundedResult, FundUntilPayResult, HideResult, MoveRequest, UndoResult, Id, IngestRequest, IngestResult, IsoMonth, LoginRequest, Me, Mode, NeedRequest,
   Payee, PayeeDetail, DeleteUnusedPayeesResult, UpdatePayeeRequest, PayeeRuleKind, PayeeRuleAnswer, UpdatePayeeRuleRequest, ProviderTest, ReconcileRequest, SchedulePreview, SchedulePreviewRequest, SignInSettings, SignInSettingsUpdate, ReconcileResult, Register, RegisterQuery, Runway, Scale, ScheduledItem, ScheduledItemRequest,
   Settings, SetupRequest, Transaction, UpdateAccountRequest, UpdateCategoryRequest, UpdateTransactionRequest, EditTransactionRequest,
-  UpdateUserRequest, UserSummary, Valuation, ValuationEdit, ValuationHistory, ValuationRequest,
+  UpdateUserRequest, UserSummary, Valuation, VersionView, ValuationEdit, ValuationHistory, ValuationRequest,
   FundPeriodRequest, FundPeriodResult, CategoryMoves,
   CategoryNeed, NeedPreview, HideGroupResult, MergeRequest, MergeView,
   BankFeed, BankFeedKeysRequest, BankFeedApp, BankAccountChoice, BankConnection, BankFeedLinkView, BankLinkMoved, LoanAtBank, LoanRate, LoanRateRequest, BankLinkRequest,
@@ -22,7 +22,7 @@ export interface Api {
   forBudget(budgetId: Id): BudgetApi;
 
   /** 4.16: the running version, for the side panel. Signed in only. */
-  getVersion(): Promise<AppVersion>;
+  getVersion(): Promise<VersionView>;
 
   // 4.10 Budgets
   /** The budgets the caller may see, by name. */

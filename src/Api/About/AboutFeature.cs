@@ -1,23 +1,62 @@
 using System.Reflection;
+using Budgeting.Api.Auth;
 using Budgeting.Api.Infrastructure;
+using Budgeting.Api.Logging;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Options;
 
 namespace Budgeting.Api.About;
 
-/// <summary>The running version, as the side panel shows it (docs/SPEC.md 4.16).</summary>
-public sealed record VersionView(string Version);
+/// <summary>
+/// The version read (docs/SPEC.md 4.16 and 4.36): the running version; <c>latest</c>, a newer release or test version when
+/// there is one above it (otherwise null); <c>releaseUrl</c>, where that release is described (null for a test version);
+/// and <c>installKind</c>, <c>server</c> or <c>windows</c>.
+/// </summary>
+public sealed record VersionView(string Version, string? Latest, string? ReleaseUrl, string InstallKind);
 
 /// <summary>
-/// <c>GET /api/version</c>: the version of the running app, for signed-in people only (the group's default), so nobody
-/// outside can tell which version an instance runs. It says the version and nothing else.
+/// <c>GET /api/version</c>: the version of the running app and whether a newer release exists, for signed-in people only
+/// (the group's default), so nobody outside can tell which version an instance runs. On a server the newer release is what
+/// the release check (<see cref="UpdateCheck"/>) holds; on Windows it is what the tray wrote to <c>update.json</c>
+/// (<see cref="UpdateFile"/>), read on each request.
 /// </summary>
 public sealed class AboutFeature : IFeature
 {
     public void AddServices(IServiceCollection services, IConfiguration configuration)
     {
+        services.AddSingleton(sp => InstallSettings.Read(sp.GetRequiredService<IConfiguration>(),
+            sp.GetRequiredService<ILoggerFactory>().CreateLogger(StartupSummary.Category)));
+        services.AddHostedService<InstallStartup>();
+        services.AddSingleton<RunningVersion>();
+        services.AddSingleton<LatestRelease>();
+        services.AddSingleton<GitHubHttpHandlerFactory>();
+        services.TryAddSingleton(TimeProvider.System);
+
+        // Only a server with the check on asks GitHub. A bad value registers nothing here; InstallStartup then stops start-up.
+        if (InstallSettings.Parse(configuration, out _) is { ChecksForUpdates: true })
+            services.AddHostedService<UpdateCheck>();
     }
 
     public void MapEndpoints(IEndpointRouteBuilder api) =>
-        api.MapGet("/version", () => new VersionView(AppVersion.Current));
+        api.MapGet("/version", (RunningVersion running, InstallSettings install, LatestRelease latest, IOptions<AuthSettings> auth) =>
+            Read(running.Value, install, latest, auth.Value.DataDir));
+
+    /// <summary>The version read for this install.</summary>
+    public static VersionView Read(string running, InstallSettings install, LatestRelease latest, string dataDir)
+    {
+        if (install.Kind == InstallKind.Windows)
+        {
+            var downloaded = ReleaseVersions.Newer(running, UpdateFile.Read(dataDir));
+            var page = downloaded is not null && ReleaseVersions.IsRelease(downloaded)
+                ? "https://github.com/" + install.Repository + "/releases/tag/v" + downloaded
+                : null;
+            return new VersionView(running, downloaded, page, install.KindWord);
+        }
+
+        var held = latest.Current;
+        var newer = ReleaseVersions.Newer(running, held?.Version);
+        return new VersionView(running, newer, newer is null ? null : held?.Url, install.KindWord);
+    }
 }
 
 /// <summary>

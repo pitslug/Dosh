@@ -5,11 +5,16 @@ import type { Account } from '../api/types';
 
 // The panel reads the server's accounts and nothing else: no register, no rows. The counts here match no rows at all,
 // so a dot can only come from the server's attentionCount.
-const served = vi.hoisted(() => ({ accounts: [] as Account[], version: undefined as { version: string } | undefined }));
+const served = vi.hoisted(() => ({
+  accounts: [] as Account[],
+  version: undefined as { version: string; latest: string | null; releaseUrl: string | null; installKind: 'server' | 'windows' } | undefined,
+  appName: 'Household Budget' as string | undefined,
+}));
 vi.mock('../queries', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../queries')>()),
   useAccounts: () => ({ data: served.accounts }),
   useVersion: () => ({ data: served.version }),
+  useAuthConfig: () => ({ data: served.appName === undefined ? undefined : { appName: served.appName } }),
 }));
 
 const { AccountsPanel, ACCOUNT_EDIT_HINT } = await import('./AccountsPanel');
@@ -40,7 +45,7 @@ const dotIn = (el: HTMLElement) => el.querySelector<HTMLElement>('.att');
 /** A group's heading button, by the group's label at the start of its name. */
 const heading = (label: string) => screen.getByRole('button', { name: new RegExp(`^. ${label}`) });
 
-afterEach(() => { cleanup(); served.version = undefined; edited.mockClear(); vi.useRealTimers(); });
+afterEach(() => { cleanup(); served.version = undefined; served.appName = 'Household Budget'; edited.mockClear(); vi.useRealTimers(); });
 
 describe('the attention dot in the accounts panel', () => {
   it('names each account link by the account alone, and describes it with how many wait, singular and plural', () => {
@@ -215,7 +220,7 @@ describe('the version at the bottom of the panel', () => {
   };
 
   it('shows the version the server read gives, as the last thing in the panel, below Add account', () => {
-    served.version = { version: '4.5.6-dev+0a1b2c3' };
+    served.version = { version: '4.5.6-dev+0a1b2c3', latest: null, releaseUrl: null, installKind: 'server' };
     show([account('a1', 'Everyday', 0)]);
     const line = screen.getByText('Version 4.5.6-dev+0a1b2c3');
     expect(line.classList.contains('version')).toBe(true);
@@ -235,6 +240,66 @@ describe('the version at the bottom of the panel', () => {
     const mock = (await css('../../mockups/assets/dosh.css')).match(rule)?.[0];
     expect(mock).toBeTruthy();
     expect((await css('src/styles/tokens-and-layout.css')).match(rule)?.[0]).toBe(mock);
+  });
+  // Update available (SPEC 4.36): one more line under the version, in the same style, only while the read names a newer one.
+  const releasePage = 'https://github.com/example-owner/example-app/releases/tag/v4.6.0';
+  const updateLine = () => document.querySelector<HTMLElement>('.acct-scroll .version + .version');
+
+  it('shows no update line while the read names no newer version', () => {
+    served.version = { version: '4.5.6', latest: null, releaseUrl: null, installKind: 'server' };
+    show([account('a1', 'Everyday', 0)]);
+    expect(screen.getByText('Version 4.5.6')).toBeTruthy();
+    expect(updateLine()).toBeNull();
+    expect(document.querySelectorAll('.acct-list .version')).toHaveLength(1);
+  });
+
+  it('on a server, says an update is available, the version a link to the release page in a new tab, as the last line', () => {
+    served.version = { version: '4.5.6', latest: '4.6.0', releaseUrl: releasePage, installKind: 'server' };
+    show([account('a1', 'Everyday', 0)]);
+    const line = updateLine() as HTMLElement;
+    expect(line.textContent).toBe('Update available: 4.6.0');
+    expect(line.previousElementSibling?.textContent).toBe('Version 4.5.6');
+    expect((line.closest('.acct-scroll') as HTMLElement).lastElementChild).toBe(line);
+    const link = within(line).getByRole('link', { name: '4.6.0' });
+    expect(link.getAttribute('href')).toBe(releasePage);
+    expect(link.getAttribute('target')).toBe('_blank');
+    expect(link.getAttribute('rel')).toBe('noreferrer');
+  });
+
+  it('on Windows, says the update is ready and when it installs, naming the app, the version a link to its release', () => {
+    served.version = { version: '4.5.6', latest: '4.6.0', releaseUrl: releasePage, installKind: 'windows' };
+    show([account('a1', 'Everyday', 0)]);
+    const line = updateLine() as HTMLElement;
+    expect(line.textContent).toBe('Update ready: 4.6.0. It installs when you quit Household Budget or choose Restart to update in the tray.');
+    const link = within(line).getByRole('link', { name: '4.6.0' });
+    expect(link.getAttribute('href')).toBe(releasePage);
+    expect(link.getAttribute('target')).toBe('_blank');
+    expect(link.getAttribute('rel')).toBe('noreferrer');
+  });
+
+  it('on Windows, names a test build as plain text when the read gives no release page', () => {
+    served.version = { version: '4.5.6', latest: '4.6.0-test.3', releaseUrl: null, installKind: 'windows' };
+    show([account('a1', 'Everyday', 0)]);
+    const line = updateLine() as HTMLElement;
+    expect(line.textContent).toBe('Update ready: 4.6.0-test.3. It installs when you quit Household Budget or choose Restart to update in the tray.');
+    expect(within(line).queryByRole('link')).toBeNull();
+  });
+
+  it('on Windows, waits for the app name before drawing the line', () => {
+    served.appName = undefined;
+    served.version = { version: '4.5.6', latest: '4.6.0', releaseUrl: releasePage, installKind: 'windows' };
+    show([account('a1', 'Everyday', 0)]);
+    expect(screen.getByText('Version 4.5.6')).toBeTruthy();
+    expect(updateLine()).toBeNull();
+  });
+
+  it('styles the update line by the two rules ported from the mock-up, line for line, beside the version rule', async () => {
+    const mock = await css('../../mockups/assets/dosh.css');
+    const port = await css('src/styles/tokens-and-layout.css');
+    const block = /^\.acct-list \.version \{[^}]*\}\r?\n\.acct-list \.version \+ \.version \{[^}]*\}\r?\n\.acct-list \.version a \{[^}]*\}$/m;
+    const rules = mock.match(block)?.[0];
+    expect(rules).toBeTruthy();
+    expect(port.match(block)?.[0]).toBe(rules);
   });
 });
 

@@ -416,6 +416,8 @@ th { z-index: 3; }
 .addacct { width: calc(100% - 16px); margin: 12px 8px 2px; padding: 6px 10px; }
 /* The running version, the side panel's last line: small and quiet. */
 .acct-list .version { margin: 14px 8px 0; font-size: calc(12px * var(--type-scale)); color: var(--muted); }
+.acct-list .version + .version { margin-top: 4px; }
+.acct-list .version a { color: inherit; }
 
 /* Floating window for adding and editing an account */
 .veil { position: fixed; inset: 0; background: rgba(20, 38, 45, .38); display: grid; place-items: center; z-index: 50; padding: 16px; }

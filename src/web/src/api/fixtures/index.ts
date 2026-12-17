@@ -7,7 +7,7 @@ import type {
   Account, AuthConfig, BankFeed, Budget, FreshSignIn, SignInSettings, SignInSettingsUpdate, BudgetBill, BudgetCategory, BudgetGroup, BudgetMonth, DaysOfCash, CategoryGroup, CategoryItem, CategorySummary, Figures, Funding, Mode,
   BudgetBuffer, BufferNotInEffect, CategoryChoice, ComingUpEntry, Need, Payee, PayeeDetail, PayeeOtherName, UsedCategory, Priority, ProblemDetails, Runway, Scale, Schedule, ScheduledItem, Transaction, UndoResult, UpdateTransactionRequest, UserSummary, Invite, Me, Weekday,
   AllAccountsList, AllAccountsQuery, AllocationMoves, EditTransactionRequest, BulkFilter, BulkRequest, BulkResult, AllocationChangeKind, MoveLine, LoanFrequency, LoanRate, LoanTermsRequest, TransactionState, HideResult,
-  HideGroupResult, MergeView, PayeeRuleKind, PaymentLearned, RuleMade,
+  HideGroupResult, MergeView, PayeeRuleKind, PaymentLearned, RuleMade, VersionView,
 } from '../types';
 import { fixtureYnabImport } from './ynabImport';
 import { fixtureBankFeedLinks, type FixtureBankFeedLinksSeed } from './bankFeedLinks';
@@ -240,6 +240,13 @@ export interface FixtureOptions {
   bankFeedLinks?: FixtureBankFeedLinksSeed;
   /** Tests only: where the household's bank file import starts (docs/SPEC.md 4.31). */
   fileImport?: FixtureFileImportSeed;
+  /**
+   * A newer version for GET /version (SPEC 4.36), as a server's release check or the Windows app's update.json would give
+   * it; by default none (`latest: null`). Without it, the preview choice in session storage (`getUpdatePreview`) decides.
+   */
+  latestVersion?: string;
+  /** Whether the invented server is a server (the default) or the Windows app (SPEC 4.36). */
+  installKind?: 'server' | 'windows';
 }
 
 export interface FixtureBankFeedSeed {
@@ -297,6 +304,26 @@ export type FixtureUndoAnswer = 'undo_step_gone' | 'undo_stale' | 'undo_refused'
 
 /** The version the fixtures answer for GET /version: invented, so a screen showing it is plainly not a real build. */
 export const FIXTURE_VERSION = '9.9.9-fixtures';
+/** The invented repository whose release page a fixture update names (SPEC 4.36). */
+const FIXTURE_RELEASES = 'https://github.com/fixture-owner/fixture-app/releases/tag/v';
+/**
+ * Fixtures mode: which update line to preview, set in session storage by hand (`fixtures-update`: `server` or `windows`),
+ * as a newer release of 10.0.0. Read only when the options name no `latestVersion`.
+ */
+const UPDATE_PREVIEW_KEY = 'fixtures-update';
+function getUpdatePreview(): Pick<FixtureOptions, 'latestVersion' | 'installKind'> {
+  const v = store()?.getItem(UPDATE_PREVIEW_KEY);
+  return v === 'server' || v === 'windows' ? { latestVersion: '10.0.0', installKind: v } : {};
+}
+/** As the server's version read: a release page for a server's release, and for a Windows release only (never a test build). */
+function fixtureVersionView(options: FixtureOptions): VersionView {
+  const chosen = options.latestVersion !== undefined ? options : { ...options, ...getUpdatePreview() };
+  const latest = chosen.latestVersion ?? null;
+  const installKind = chosen.installKind ?? 'server';
+  const isRelease = latest !== null && /^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$/.test(latest);
+  const releaseUrl = latest === null ? null : installKind === 'server' || isRelease ? FIXTURE_RELEASES + latest : null;
+  return { version: FIXTURE_VERSION, latest, releaseUrl, installKind };
+}
 /** The invented server's two budgets: the household from the mock-ups, and a small second one. */
 export const FIXTURE_BUDGET_ID = 'b-home';
 export const FIXTURE_SECOND_BUDGET_ID = 'b-trial';
@@ -4042,7 +4069,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
   return {
     forBudget,
     // ---------- 4.16 ----------
-    getVersion: () => signedInOnly(() => ({ version: FIXTURE_VERSION })),
+    getVersion: () => signedInOnly(() => fixtureVersionView(options)),
     // ---------- 4.10 ----------
     listBudgets: () => signedInOnly(visibleBudgets),
     createBudget: (name) => signedInOnly(() => {
