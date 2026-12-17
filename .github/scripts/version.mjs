@@ -11,6 +11,9 @@
 //   commits since that tag, so it sorts above the release it follows and below the next one; 0.0.0-dev+<short commit>
 //   when there is no release tag at all (below the first release, which is all a build before it needs). No image tag
 //   of its own (main still gets `latest` and `sha-<short>` from the workflow).
+//
+// `node .github/scripts/version.mjs test` (the Windows test build workflow, with GITHUB_RUN_NUMBER set) writes only
+// `version`: X.Y.(Z+1)-test.<run number> after the nearest release tag vX.Y.Z (docs/SPEC.md 4.35).
 import { execFileSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -43,6 +46,18 @@ export function versionFor({ ref, sha, latest, onMain }) {
   const [x, y, z] = release(latest.tag);
   if (!Number.isInteger(latest.since) || latest.since < 0) throw new Error('The commits since the release tag must be a whole number.');
   return { version: `${x}.${y}.${z + 1}-dev.${latest.since}+${short}`, imageTag: '' };
+}
+
+/**
+ * The version of a Windows test build (docs/SPEC.md 4.16, 4.35): X.Y.(Z+1)-test.<run number>, where vX.Y.Z is the nearest
+ * release tag behind the commit (0.0.1-test.<n> when there is none) and the run number is the workflow's own, so test
+ * builds from any branch sort in the order they were made, above the release they follow and below the next. No build
+ * metadata, which update ordering ignores.
+ */
+export function testVersionFor({ latest, runNumber }) {
+  if (!Number.isInteger(runNumber) || runNumber < 1) throw new Error('The run number must be a whole number of at least 1.');
+  const [x, y, z] = latest ? release(latest.tag) : [0, 0, 0];
+  return `${x}.${y}.${z + 1}-test.${runNumber}`;
 }
 
 /** What the registry says when the version has no image: Docker's own words, and the registry API's error code. */
@@ -107,7 +122,20 @@ function published() {
   console.log(Number.isInteger(code) ? publishedState(code, process.env.INSPECT_OUTPUT ?? '') : 'unknown');
 }
 
+/** `version.mjs test`: writes the test build's version for GITHUB_RUN_NUMBER (the Windows test build workflow). */
+function testBuild() {
+  try {
+    const version = testVersionFor({ latest: nearestReleaseTag(process.cwd()), runNumber: Number(process.env.GITHUB_RUN_NUMBER) });
+    if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `version=${version}\n`);
+    console.log(`version=${version}`);
+  } catch (e) {
+    console.log(`::error::${e.message}`);
+    process.exit(1);
+  }
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   if (process.argv[2] === 'published') published();
+  else if (process.argv[2] === 'test') testBuild();
   else main();
 }
