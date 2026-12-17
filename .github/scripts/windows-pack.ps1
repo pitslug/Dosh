@@ -9,20 +9,31 @@ Layout: the tray at the package root, the server in server\ (the tray looks for 
 package installs to %LOCALAPPDATA%\HouseholdBudget, adds a Start menu entry only, and has the version given here, which
 both programs carry as their informational version. Any step that fails stops the script with a non-zero exit.
 
+With -PublishOnly it stops after the server's publish: the web client built and the server published, with the web
+client in its wwwroot, straight into -OutputDir (the Windows CI job's smoke test runs it from there). No tray, no vpk, and
+the version may carry build metadata (a pull request's X.Y.Z-dev.n+commit), since nothing is packed.
+
 .EXAMPLE
 pwsh .github/scripts/windows-pack.ps1 -Version 1.0.0 -OutputDir out/releases
+
+.EXAMPLE
+pwsh .github/scripts/windows-pack.ps1 -Version 0.11.2-dev.3+abc1234 -OutputDir out/server -PublishOnly
 #>
 param(
     [Parameter(Mandatory = $true)][string]$Version,
     [Parameter(Mandatory = $true)][string]$OutputDir,
-    [string]$AppName = 'Dosh'
+    [string]$AppName = 'Dosh',
+    [switch]$PublishOnly
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
-# A version vpk and Velopack can order: X.Y.Z with an optional pre-release part, never build metadata.
-if ($Version -notmatch '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$') {
+# A version vpk and Velopack can order: X.Y.Z with an optional pre-release part, never build metadata. A publish only
+# packs nothing, so it also takes the build metadata of a pull request's version.
+$shape = '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?'
+$shape += $(if ($PublishOnly) { '(\+[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$' } else { '$' })
+if ($Version -notmatch $shape) {
     throw "The version '$Version' is not X.Y.Z or X.Y.Z-<pre-release>."
 }
 if ([string]::IsNullOrWhiteSpace($AppName)) { throw 'The app name is empty.' }
@@ -40,14 +51,17 @@ $trayProject = [xml](Get-Content -Raw (Join-Path $repo 'src\Tray\Tray.csproj'))
 $libraryNode = $trayProject.SelectSingleNode("/Project/ItemGroup/PackageReference[@Include='Velopack']")
 if ($null -eq $libraryNode) { throw 'The tray has no Velopack package reference.' }
 $libraryVersion = $libraryNode.GetAttribute('Version')
-if (-not (Get-Command vpk -ErrorAction SilentlyContinue)) { throw 'vpk is not installed (dotnet tool install -g vpk, the version the tray uses).' }
-$vpkHelp = (vpk -h 2>&1 | Out-String)
-if ($vpkHelp -notmatch 'Velopack CLI ([0-9][0-9A-Za-z.\-]*)') { throw 'The version of vpk could not be read.' }
-if ($Matches[1] -ne $libraryVersion) { throw "vpk is $($Matches[1]) but the tray uses Velopack $libraryVersion." }
+if (-not $PublishOnly) {
+    if (-not (Get-Command vpk -ErrorAction SilentlyContinue)) { throw 'vpk is not installed (dotnet tool install -g vpk, the version the tray uses).' }
+    $vpkHelp = (vpk -h 2>&1 | Out-String)
+    if ($vpkHelp -notmatch 'Velopack CLI ([0-9][0-9A-Za-z.\-]*)') { throw 'The version of vpk could not be read.' }
+    if ($Matches[1] -ne $libraryVersion) { throw "vpk is $($Matches[1]) but the tray uses Velopack $libraryVersion." }
+}
 $web = Join-Path $repo 'src\web'
 $output = [System.IO.Path]::GetFullPath($OutputDir)
 $layout = Join-Path ([System.IO.Path]::GetTempPath()) ('householdbudget-pack-' + [guid]::NewGuid().ToString('N'))
-$server = Join-Path $layout 'server'
+# A publish only writes the server straight into the output folder.
+$server = $(if ($PublishOnly) { $output } else { Join-Path $layout 'server' })
 $trayExe = 'Budgeting.Tray.exe'
 
 New-Item -ItemType Directory -Force -Path $output | Out-Null
@@ -72,13 +86,18 @@ try {
     New-Item -ItemType Directory -Force -Path $wwwroot | Out-Null
     Copy-Item -Recurse -Force -Path (Join-Path $web 'dist\*') -Destination $wwwroot
     if (-not (Test-Path (Join-Path $server 'wwwroot\index.html'))) { throw 'The web client is missing from the server''s wwwroot.' }
+    if (-not (Test-Path (Join-Path $server 'Budgeting.Api.exe'))) { throw 'The server''s Budgeting.Api.exe is missing from the layout.' }
+    if ($PublishOnly) {
+        # return leaves the script here; the finally below still removes the unused layout folder.
+        Write-Host "Published the server $Version into $output"
+        return
+    }
 
     Invoke-Step 'Publish the tray' {
         dotnet publish (Join-Path $repo 'src\Tray\Tray.csproj') -c Release -r win-x64 --self-contained true `
             "-p:InformationalVersion=$Version" -o $layout
     }
     if (-not (Test-Path (Join-Path $layout $trayExe))) { throw "The tray's $trayExe is missing from the layout." }
-    if (-not (Test-Path (Join-Path $server 'Budgeting.Api.exe'))) { throw 'The server''s Budgeting.Api.exe is missing from the layout.' }
 
     # The setup program's icon: the web client's 32 px favicon in an .ico of one PNG image (an ICO header, one directory
     # entry, then the PNG's bytes), written outside the layout so it is not packed.

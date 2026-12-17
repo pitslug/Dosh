@@ -1,0 +1,63 @@
+name: Windows test build
+
+# A Windows test build for testers (docs/SPEC.md 4.35), run by hand on any branch: version X.Y.(Z+1)-test.<run number>
+# (.github/scripts/version.mjs test), published as the pre-release test-<version> through the same reusable workflow as
+# a release. No image is built and no release-shaped tag is made.
+on:
+  workflow_dispatch:
+
+# One test build at a time, so two runs never prune or publish over each other.
+concurrency:
+  group: windows-test-build
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    name: Version and older test builds
+    runs-on: ubuntu-latest
+    # Deletes older test builds' releases and tags.
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      # The whole history and every tag, so the version script finds the nearest release tag.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - id: version
+        run: node .github/scripts/version.mjs test
+      # Velopack's GitHub source reads only the 10 newest releases before it leaves out pre-releases, so too many test
+      # builds would hide a release. The four newest are kept (by when they were made); with this one, at most five.
+      # A failure here stops the build rather than publish beside too many.
+      - name: Delete test builds beyond the newest four
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tags=$(gh release list --limit 1000 --json tagName,createdAt \
+            --jq '[.[] | select(.tagName | startswith("test-"))] | sort_by(.createdAt) | reverse | .[4:] | .[].tagName')
+          for tag in $tags; do
+            echo "Deleting the test build $tag"
+            gh release delete "$tag" --cleanup-tag --yes
+          done
+
+  publish:
+    name: Publish
+    needs: prepare
+    # The reusable workflow's job asks for contents: write; a caller can only pass on what it holds.
+    permissions:
+      contents: write
+    uses: ./.github/workflows/windows-release.yml
+    with:
+      version: ${{ needs.prepare.outputs.version }}
+      tag: test-${{ needs.prepare.outputs.version }}
+      prerelease: true
+      notes: docs/release-notes/test-build.md
