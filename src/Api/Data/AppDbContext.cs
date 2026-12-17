@@ -197,7 +197,8 @@ public static class DatabaseSetup
     /// Applies migrations on both providers (docs/SPEC.md 4.33). On Postgres it first takes a snapshot of the database when
     /// migrations are pending on one that already has some applied (<see cref="DatabaseSnapshot"/>, docs/SPEC.md 6.2). On
     /// sqlite it first refuses a file a development build made from the model (tables but no migrations history), with a
-    /// fixed Error line and nothing altered, and takes no snapshot yet. <c>DB_SNAPSHOT</c> is read on every start, so a bad
+    /// fixed Error line and nothing altered, then takes the same snapshot as a file beside it (<see cref="SqliteSnapshot"/>,
+    /// docs/SPEC.md 4.33); an in-memory data source never takes one. <c>DB_SNAPSHOT</c> is read on every start, so a bad
     /// value stops it whatever the database. Returns what the start-up summary says about the database.
     /// </summary>
     public static async Task<DatabaseReady> InitialiseAsync(IServiceProvider services)
@@ -225,9 +226,16 @@ public static class DatabaseSetup
                 await db.Database.CloseConnectionAsync();
             }
 
+            var appliedHere = (await db.Database.GetAppliedMigrationsAsync()).ToList();
             var pendingHere = (await db.Database.GetPendingMigrationsAsync()).Count();
+            var copies = new SqliteSnapshot(db, logger, services.GetService<TimeProvider>() ?? TimeProvider.System);
+            var copy = await copies.BeforeMigrateAsync(snapshotOn, appliedHere, pendingHere);
+            // A failure leaves the copy named pending: the next start reuses it rather than taking another.
             await db.Database.MigrateAsync();
-            return new DatabaseReady(description, pendingHere, (await db.Database.GetAppliedMigrationsAsync()).LastOrDefault(), DatabaseSnapshot.NeverOnSqlite);
+            copy = await copies.SettleAsync(copy);
+
+            var saidHere = copy ?? (DatabaseSnapshot.ShouldTake(pendingHere, appliedHere.Count) && !snapshotOn ? DatabaseSnapshot.SwitchedOff : DatabaseSnapshot.NoneTaken);
+            return new DatabaseReady(description, pendingHere, (await db.Database.GetAppliedMigrationsAsync()).LastOrDefault(), saidHere);
         }
 
         var applied = (await db.Database.GetAppliedMigrationsAsync()).ToList();
@@ -246,6 +254,6 @@ public static class DatabaseSetup
 /// <summary>
 /// The database as the start-up summary describes it: provider and where (never a user or password), how many migrations
 /// this start applied, the latest one applied to the schema (on either provider; sqlite is migrated too, docs/SPEC.md 4.33), and
-/// the snapshot taken before migrating: its name, or none, off, or never on sqlite (docs/SPEC.md 6.2).
+/// the snapshot taken before migrating: its name (on sqlite, its file name), or none, or off (docs/SPEC.md 6.2, 4.33).
 /// </summary>
 public sealed record DatabaseReady(IReadOnlyDictionary<string, object?> Description, int MigrationsApplied, string? LatestMigration, string Snapshot);

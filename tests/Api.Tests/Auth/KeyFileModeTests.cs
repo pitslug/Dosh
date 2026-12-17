@@ -12,12 +12,12 @@ public sealed class UnixFactAttribute : FactAttribute
     }
 }
 
-/// <summary>A test of something only Windows has (DPAPI): skipped elsewhere. Its class name ends <c>WindowsOnlyTests</c> so the Windows job runs it.</summary>
+/// <summary>A test of Windows behaviour (DPAPI, file locking): skipped elsewhere. Its class name ends <c>WindowsOnlyTests</c> so the Windows job runs it.</summary>
 public sealed class WindowsFactAttribute : FactAttribute
 {
     public WindowsFactAttribute()
     {
-        if (!OperatingSystem.IsWindows()) Skip = "DPAPI exists only on Windows. Runs in the Windows job.";
+        if (!OperatingSystem.IsWindows()) Skip = "Windows behaviour (DPAPI, file locking). Runs in the Windows job.";
     }
 }
 

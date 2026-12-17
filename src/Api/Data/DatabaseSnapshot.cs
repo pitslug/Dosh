@@ -16,6 +16,8 @@ namespace Budgeting.Api.Data;
 /// failing (or is killed) reuses it and no pile grows. Every start that sets the database up marks pending copies good
 /// and keeps the two good copies with the most migrations applied (<see cref="Settle"/>). A copy whose note cannot be read
 /// is never dropped or reused. The note's version is for people only: no rule reads it.
+/// The decisions (<see cref="ToReuse"/>, <see cref="Settle"/>) take the provider-neutral <see cref="SnapshotCopy"/>, so
+/// sqlite's copies (<see cref="SqliteSnapshot"/>, docs/SPEC.md 4.33) are judged by the same rules.
 /// <para>
 /// This file is the one place in the running code that runs raw SQL (source guard: <c>BudgetFilterSourceTests</c>). Every
 /// statement runs through its own unpooled connection to the server's maintenance database (<c>postgres</c>), never
@@ -35,12 +37,9 @@ public sealed class DatabaseSnapshot
     /// <summary>What the start-up line says when <see cref="SettingKey"/> is off and migrations ran without a snapshot.</summary>
     public const string SwitchedOff = "off";
 
-    /// <summary>What the start-up line says on sqlite, which takes none yet (docs/SPEC.md 4.33 adds it).</summary>
-    public const string NeverOnSqlite = "never (sqlite)";
-
     private const string Marker = "_snap_";
-    private const string StampFormat = "yyyyMMddHHmmss";
-    private const int StampLength = 14;
+    internal const string StampFormat = "yyyyMMddHHmmss";
+    internal const int StampLength = 14;
     private const string MaintenanceDatabase = "postgres";
     private const int CopyAttempts = 5;
     private const int NameAttempts = 5;
@@ -116,63 +115,84 @@ public sealed class DatabaseSnapshot
     /// (docs/DEPLOY.md, "Snapshots before an update"). Copies taken from this release on name their source and are never
     /// confused.
     /// </summary>
-    public static IReadOnlyList<SnapshotCopy> CopiesOf(string database, IEnumerable<(string Name, string? Comment)> databases)
+    public static IReadOnlyList<NotedCopy> NotedCopiesOf(string database, IEnumerable<(string Name, string? Comment)> databases)
     {
         var cut = Prefix(database) != database;
-        var copies = new List<SnapshotCopy>();
+        var copies = new List<NotedCopy>();
         foreach (var (name, comment) in databases)
         {
             if (name == database || name == MaintenanceDatabase || !IsSnapshotOf(database, name)) continue;
             var note = ReadNote(comment);
             if (note?.Source is { } source && source != database) continue;
             if (note is { Source: null } && cut) note = null;
-            copies.Add(new SnapshotCopy(name, note));
+            var stamp = ReadStamp(name[^StampLength..]) ?? DateTimeOffset.MinValue;
+            copies.Add(new NotedCopy(note is null
+                ? new SnapshotCopy(name, stamp, 0, null, SnapshotState.Unknown)
+                : new SnapshotCopy(name, stamp, note.Applied, note.LastMigration, note.State), note));
         }
         return copies;
     }
+
+    /// <summary>The copies of the database on Postgres, read into the provider-neutral record the decisions take (<see cref="NotedCopiesOf"/>).</summary>
+    public static IReadOnlyList<SnapshotCopy> CopiesOf(string database, IEnumerable<(string Name, string? Comment)> databases) =>
+        NotedCopiesOf(database, databases).Select(c => c.Copy).ToList();
+
+    // The decisions, on the provider-neutral record (docs/SPEC.md 6.2 and 4.33): Postgres reads its notes into it, sqlite its
+    // file names (SqliteSnapshot.Read), so one set of rules and tests serves both.
 
     /// <summary>
     /// The pending copy a start with migrations pending reuses instead of taking a new one: one stamped within a day of
     /// <paramref name="now"/> (a restart loop on a failing upgrade), the fewest migrations applied, a tie to the oldest stamp.
     /// Null when there is none. An older pending copy (an image without the clean-start step ran since) is never reused,
-    /// because restoring it would lose everything entered since; nor is a copy with an unknown note.
+    /// because restoring it would lose everything entered since; nor is an unknown copy.
     /// </summary>
     public static string? ToReuse(IReadOnlyList<SnapshotCopy> copies, DateTimeOffset now)
-        => copies.Where(c => c.Note?.State == SnapshotState.Pending && IsRecent(c.Name, now))
-            .OrderBy(c => c.Note!.Applied).ThenBy(c => c.Name, StringComparer.Ordinal).Select(c => c.Name).FirstOrDefault();
+        => copies.Where(c => c.State == SnapshotState.Pending && IsRecent(c.Stamp, now))
+            .OrderBy(c => c.Applied).ThenBy(c => c.Stamp).ThenBy(c => c.Name, StringComparer.Ordinal).Select(c => c.Name).FirstOrDefault();
+
+    /// <summary>Pending copies older than a day (or with a stamp that is not a time): left as they are and never reused. Newest first.</summary>
+    public static IReadOnlyList<string> StalePending(IReadOnlyList<SnapshotCopy> copies, DateTimeOffset now) =>
+        NewestFirst(copies.Where(c => c.State == SnapshotState.Pending && !IsRecent(c.Stamp, now)));
+
+    private static readonly TimeSpan ReuseWindow = TimeSpan.FromHours(24);
+
+    private static bool IsRecent(DateTimeOffset stamp, DateTimeOffset now) =>
+        stamp != DateTimeOffset.MinValue && (now - stamp).Duration() <= ReuseWindow;
+
+    /// <summary>
+    /// A stamp of 14 ASCII digits read as a UTC time, or null when it is not one. A Postgres copy named by hand with digits
+    /// that are not a time reads as the earliest stamp, so among good copies with equal applied counts it ranks oldest, not by
+    /// its digits as before sqlite shared these rules (accepted in review, December 2026; no copy the app takes is named so).
+    /// </summary>
+    internal static DateTimeOffset? ReadStamp(string digits) =>
+        digits.Length == StampLength && digits.All(char.IsAsciiDigit)
+        && DateTimeOffset.TryParseExact(digits, StampFormat, CultureInfo.InvariantCulture,
+            DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var stamp)
+            ? stamp
+            : null;
+
+    private static List<string> NewestFirst(IEnumerable<SnapshotCopy> copies) =>
+        copies.OrderByDescending(c => c.Stamp).ThenByDescending(c => c.Name, StringComparer.Ordinal).Select(c => c.Name).ToList();
 
     /// <summary>
     /// What a start whose database set-up succeeded does with the copies: every pending copy becomes good and stays, and so
     /// does <paramref name="taken"/> (the copy this start took or reused); the rest of the good copies fill to two by most
-    /// migrations applied, a tie to the newer stamp, and the others are dropped. Copies with an unknown note are only
-    /// counted. Names newest first.
+    /// migrations applied, a tie to the newer stamp, and the others are dropped. Unknown copies are only counted. Names
+    /// newest first.
     /// </summary>
-    /// <summary>Pending copies older than a day (or with a stamp that is not a time): left as they are and never reused. Newest first.</summary>
-    public static IReadOnlyList<string> StalePending(IReadOnlyList<SnapshotCopy> copies, DateTimeOffset now) =>
-        copies.Where(c => c.Note?.State == SnapshotState.Pending && !IsRecent(c.Name, now))
-            .Select(c => c.Name).OrderByDescending(n => n, StringComparer.Ordinal).ToList();
-
-    private static readonly TimeSpan ReuseWindow = TimeSpan.FromHours(24);
-
-    private static bool IsRecent(string name, DateTimeOffset now) =>
-        DateTimeOffset.TryParseExact(name[^StampLength..], StampFormat, CultureInfo.InvariantCulture,
-            DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var stamp)
-        && (now - stamp).Duration() <= ReuseWindow;
-
     public static SettlePlan Settle(IReadOnlyList<SnapshotCopy> copies, string? taken)
     {
-        var known = copies.Where(c => c.Note is not null).ToList();
-        var keep = known.Where(c => c.Note!.State == SnapshotState.Pending || c.Name == taken)
+        var known = copies.Where(c => c.State != SnapshotState.Unknown).ToList();
+        var keep = known.Where(c => c.State == SnapshotState.Pending || c.Name == taken)
             .Select(c => c.Name).ToHashSet(StringComparer.Ordinal);
         foreach (var fill in known.Where(c => !keep.Contains(c.Name))
-                     .OrderByDescending(c => c.Note!.Applied).ThenByDescending(c => c.Name, StringComparer.Ordinal))
+                     .OrderByDescending(c => c.Applied).ThenByDescending(c => c.Stamp).ThenByDescending(c => c.Name, StringComparer.Ordinal))
         {
             if (keep.Count >= KeepGood) break;
             keep.Add(fill.Name);
         }
-        var drop = known.Where(c => !keep.Contains(c.Name)).Select(c => c.Name).OrderByDescending(n => n, StringComparer.Ordinal).ToList();
-        var markGood = known.Where(c => c.Note!.State == SnapshotState.Pending && keep.Contains(c.Name))
-            .Select(c => c.Name).OrderByDescending(n => n, StringComparer.Ordinal).ToList();
+        var drop = NewestFirst(known.Where(c => !keep.Contains(c.Name)));
+        var markGood = NewestFirst(known.Where(c => c.State == SnapshotState.Pending && keep.Contains(c.Name)));
         return new SettlePlan(markGood, drop, copies.Count - known.Count);
     }
 
@@ -352,12 +372,12 @@ public sealed class DatabaseSnapshot
         try
         {
             var source = SourceDatabase();
-            var copies = CopiesOf(source, await DatabasesAsync());
-            var plan = Settle(copies, taken);
+            var copies = NotedCopiesOf(source, await DatabasesAsync());
+            var plan = Settle(copies.Select(c => c.Copy).ToList(), taken);
             if (plan.Unknown > 0) AppEvents.SnapshotsUnknown(_logger, plan.Unknown);
             foreach (var name in plan.MarkGood)
             {
-                var note = copies.Single(c => c.Name == name).Note! with { State = SnapshotState.Good };
+                var note = copies.Single(c => c.Copy.Name == name).Note! with { State = SnapshotState.Good };
                 await RunAsync($"COMMENT ON DATABASE {Quote(name)} IS {Literal(NoteText(note))}");
             }
             if (plan.MarkGood.Count > 0) AppEvents.SnapshotsMarkedGood(_logger, plan.MarkGood.Count);
@@ -424,11 +444,15 @@ public sealed class DatabaseSnapshot
     }
 }
 
-/// <summary>Where a copy stands: taken before an upgrade attempt that has not yet been followed by a clean start, or good.</summary>
+/// <summary>
+/// Where a copy stands: taken before an upgrade attempt that has not yet been followed by a clean start, good, or unknown
+/// (its note or name could not be read: never reused or dropped). A note is only ever pending or good.
+/// </summary>
 public enum SnapshotState
 {
     Pending,
     Good,
+    Unknown,
 }
 
 /// <summary>
@@ -439,8 +463,16 @@ public enum SnapshotState
 /// </summary>
 public sealed record SnapshotNote(SnapshotState State, int Applied, string LastMigration, string Version, string? Source = null);
 
-/// <summary>A copy of the database, with its note or null when the note is missing or unreadable.</summary>
-public sealed record SnapshotCopy(string Name, SnapshotNote? Note);
+/// <summary>
+/// A copy of the database as the decisions see it, whichever the provider (docs/SPEC.md 4.33): its name, its stamp (UTC;
+/// <see cref="DateTimeOffset.MinValue"/> when the name's digits are not a time, so it is never recent), how many migrations
+/// were applied when it was taken and the last of them (null when unknown, and always on sqlite, whose names do not carry
+/// it), and its state. An unknown copy carries no applied count (0).
+/// </summary>
+public sealed record SnapshotCopy(string Name, DateTimeOffset Stamp, int Applied, string? LastMigration, SnapshotState State);
+
+/// <summary>A copy on Postgres with the note its comment holds, or null when the note is missing or unreadable.</summary>
+public sealed record NotedCopy(SnapshotCopy Copy, SnapshotNote? Note);
 
 /// <summary>What a clean start does with the copies: mark these good, drop these, and how many have an unknown note.</summary>
 public sealed record SettlePlan(IReadOnlyList<string> MarkGood, IReadOnlyList<string> Drop, int Unknown);
