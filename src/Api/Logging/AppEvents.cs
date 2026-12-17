@@ -100,6 +100,9 @@ public static partial class AppEvents
     [LoggerMessage(Level = LogLevel.Warning, Message = "A database snapshot file could not be renamed or deleted {Snapshot} {FailureType}")]
     public static partial void SnapshotFileNotChanged(ILogger logger, string snapshot, string failureType);
 
+    [LoggerMessage(Level = LogLevel.Warning, Message = "No snapshot is taken for a sqlite data source given as a file: address. Give DB_SQLITE a plain file path to have one taken before each upgrade.")]
+    public static partial void SqliteSnapshotUriSource(ILogger logger);
+
     [LoggerMessage(Level = LogLevel.Error, Message = "No snapshot of the database could be taken before migrating, so start-up stopped and nothing was migrated {FailureType}. The disk may be full, or the snapshots folder beside the database file may not be writable. Set DB_SNAPSHOT=off to skip the snapshot for this start.")]
     public static partial void SqliteSnapshotFailed(ILogger logger, string failureType);
 

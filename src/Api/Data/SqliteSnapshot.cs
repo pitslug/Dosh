@@ -26,6 +26,8 @@ public sealed class SqliteSnapshot
     private const string PendingWord = "pending";
     private const string GoodWord = "good";
     private const int NameAttempts = 5;
+    private const int MoveRetries = 3;
+    private static readonly TimeSpan MoveRetryPause = TimeSpan.FromMilliseconds(200);
 
     private readonly AppDbContext _db;
     private readonly ILogger _logger;
@@ -119,7 +121,22 @@ public sealed class SqliteSnapshot
     /// </summary>
     public async Task<string?> BeforeMigrateAsync(bool settingOn, IReadOnlyList<string> applied, int pending)
     {
-        if (FileOf() is not { } file) return null;
+        FileAndFolder? file;
+        try
+        {
+            file = FileOf();
+        }
+        catch (Exception ex)
+        {
+            AppEvents.SqliteSnapshotFailed(_logger, ex.GetType().Name);
+            throw new InvalidOperationException("No snapshot could be taken before migrating.", ex);
+        }
+        if (file is null) return null;
+        if (file == UriSource)
+        {
+            AppEvents.SqliteSnapshotUriSource(_logger);
+            return null;
+        }
         DeleteLeftoverPartials(file);
         if (!DatabaseSnapshot.ShouldTake(pending, applied.Count)) return null;
         if (!settingOn)
@@ -168,7 +185,7 @@ public sealed class SqliteSnapshot
             {
                 await _db.Database.CloseConnectionAsync();
             }
-            File.Move(Path.Combine(file.Folder, partial!), Path.Combine(file.Folder, name));
+            await MoveWithRetriesAsync(Path.Combine(file.Folder, partial!), Path.Combine(file.Folder, name));
             AppEvents.SnapshotTaken(_logger, name, pending, About.AppVersion.Current, applied[^1]);
             return name;
         }
@@ -187,9 +204,9 @@ public sealed class SqliteSnapshot
     /// </summary>
     public Task<string?> SettleAsync(string? taken)
     {
-        if (FileOf() is not { } file) return Task.FromResult(taken);
         try
         {
+            if (FileOf() is not { } file || file == UriSource) return Task.FromResult(taken);
             var copies = CopiesIn(file);
             var plan = DatabaseSnapshot.Settle(copies, taken);
             if (plan.Unknown > 0) AppEvents.SnapshotsUnknown(_logger, plan.Unknown);
@@ -210,7 +227,7 @@ public sealed class SqliteSnapshot
                 }
             }
             if (marked > 0) AppEvents.SnapshotsMarkedGood(_logger, marked);
-            var deleted = plan.Drop.Count(name => TryDelete(file, name));
+            var deleted = plan.Drop.Count(name => TryDelete(file, name, withSideFiles: true));
             if (deleted > 0) AppEvents.SnapshotsPruned(_logger, deleted);
         }
         catch (Exception ex)
@@ -222,13 +239,21 @@ public sealed class SqliteSnapshot
 
     private sealed record FileAndFolder(string Stem, string Folder);
 
-    /// <summary>The database file's stem and its snapshots folder; null for an in-memory or unnamed data source.</summary>
+    /// <summary>Stands for a data source given as a <c>file:</c> address: never read as a path, so no snapshot (with a Warning).</summary>
+    private static readonly FileAndFolder UriSource = new("", "");
+
+    /// <summary>
+    /// The database file's stem and its snapshots folder; null for an in-memory (<c>Mode=Memory</c> in any spelling, or
+    /// <c>:memory:</c>) or unnamed data source; <see cref="UriSource"/> for a <c>file:</c> address, which is never passed to
+    /// <see cref="Path.GetFullPath(string)"/>.
+    /// </summary>
     private FileAndFolder? FileOf()
     {
         var connectionString = _db.Database.GetConnectionString() ?? "";
         if (SqliteFile.IsInMemory(connectionString)) return null;
         var source = new SqliteConnectionStringBuilder(connectionString).DataSource;
         if (string.IsNullOrEmpty(source)) return null;
+        if (source.StartsWith("file:", StringComparison.OrdinalIgnoreCase)) return UriSource;
         var path = Path.GetFullPath(source);
         return new FileAndFolder(Path.GetFileNameWithoutExtension(path), Path.Combine(Path.GetDirectoryName(path)!, FolderName));
     }
@@ -255,11 +280,37 @@ public sealed class SqliteSnapshot
         }
     }
 
-    private bool TryDelete(FileAndFolder file, string name)
+    /// <summary>
+    /// Renames a written copy to its pending name, trying again up to <see cref="MoveRetries"/> times, 200 ms apart, while
+    /// something (a virus scanner, an indexer) holds the new file for a moment.
+    /// </summary>
+    private static async Task MoveWithRetriesAsync(string from, string to)
+    {
+        for (var retry = 0; ; retry++)
+        {
+            try
+            {
+                File.Move(from, to);
+                return;
+            }
+            catch (IOException) when (retry < MoveRetries)
+            {
+                await Task.Delay(MoveRetryPause);
+            }
+        }
+    }
+
+    /// <summary>Deletes a file in the folder; a copy takes its <c>-wal</c> and <c>-shm</c> side files with it. A failure is a Warning.</summary>
+    private bool TryDelete(FileAndFolder file, string name, bool withSideFiles = false)
     {
         try
         {
             File.Delete(Path.Combine(file.Folder, name));
+            if (withSideFiles)
+            {
+                File.Delete(Path.Combine(file.Folder, name + "-wal"));
+                File.Delete(Path.Combine(file.Folder, name + "-shm"));
+            }
             return true;
         }
         catch (Exception ex)

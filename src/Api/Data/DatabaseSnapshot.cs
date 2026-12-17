@@ -159,7 +159,11 @@ public sealed class DatabaseSnapshot
     private static bool IsRecent(DateTimeOffset stamp, DateTimeOffset now) =>
         stamp != DateTimeOffset.MinValue && (now - stamp).Duration() <= ReuseWindow;
 
-    /// <summary>A stamp of 14 ASCII digits read as a UTC time, or null when it is not one.</summary>
+    /// <summary>
+    /// A stamp of 14 ASCII digits read as a UTC time, or null when it is not one. A Postgres copy named by hand with digits
+    /// that are not a time reads as the earliest stamp, so among good copies with equal applied counts it ranks oldest, not by
+    /// its digits as before sqlite shared these rules (accepted in review, December 2026; no copy the app takes is named so).
+    /// </summary>
     internal static DateTimeOffset? ReadStamp(string digits) =>
         digits.Length == StampLength && digits.All(char.IsAsciiDigit)
         && DateTimeOffset.TryParseExact(digits, StampFormat, CultureInfo.InvariantCulture,

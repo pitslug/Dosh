@@ -269,6 +269,109 @@ public sealed class SqliteSnapshotTests : IDisposable
         Assert.Equal(before, Directory.GetFileSystemEntries(Environment.CurrentDirectory));
     }
 
+    [Theory]
+    [InlineData("Data Source=file:budget.db")]
+    [InlineData("Data Source=FILE:budget.db?cache=shared")]
+    [InlineData("Data Source=file::memory:?cache=shared")]
+    [InlineData("Data Source=file:budget.db?mode=memory")]
+    public async Task A_file_uri_data_source_takes_no_snapshot_and_says_so_once(string connectionString)
+    {
+        var logs = new RecordingLogs();
+        await using var db = new SqliteAppDbContext(new DbContextOptionsBuilder<SqliteAppDbContext>().UseSqlite(connectionString).Options);
+        var snapshot = new SqliteSnapshot(db, logs.CreateLogger("Budgeting.Api.Startup"), TimeProvider.System);
+        var before = Directory.GetFileSystemEntries(Environment.CurrentDirectory);
+
+        Assert.Null(await snapshot.BeforeMigrateAsync(true, [EarlierMigration], pending: 1));
+        Assert.Null(await snapshot.SettleAsync(null));
+
+        var warning = Assert.Single(logs.Where("No snapshot is taken for a sqlite data source given as a file: address"));
+        Assert.Equal(LogLevel.Warning, warning.Level);
+        Assert.Equal(before, Directory.GetFileSystemEntries(Environment.CurrentDirectory));
+    }
+
+    [Theory]
+    [InlineData("Data Source=shared;Mode=Memory")]
+    [InlineData("Data Source=shared;mode=memory")]
+    [InlineData("Data Source=shared;MODE=MEMORY;Cache=Shared")]
+    public async Task Memory_mode_in_any_spelling_takes_no_snapshot(string connectionString)
+    {
+        await using var db = new SqliteAppDbContext(new DbContextOptionsBuilder<SqliteAppDbContext>().UseSqlite(connectionString).Options);
+        var snapshot = new SqliteSnapshot(db, NullLogger.Instance, TimeProvider.System);
+        var before = Directory.GetFileSystemEntries(Environment.CurrentDirectory);
+
+        Assert.Null(await snapshot.BeforeMigrateAsync(true, [EarlierMigration], pending: 1));
+        Assert.Equal(before, Directory.GetFileSystemEntries(Environment.CurrentDirectory));
+    }
+
+    [Fact]
+    public async Task A_copys_stamp_is_the_injected_clocks_and_a_taken_name_moves_it_on_a_second_four_times()
+    {
+        await PrepareEarlierFileAsync();
+        Directory.CreateDirectory(Snapshots);
+        for (var i = 0; i < 4; i++)
+            Directory.CreateDirectory(Path.Combine(Snapshots, SqliteSnapshot.NameFor("budget", At.AddSeconds(i), 1, SnapshotState.Pending)));
+        await using var db = FileContext();
+        var snapshot = new SqliteSnapshot(db, NullLogger.Instance, new FixedClock(At));
+
+        var taken = await snapshot.BeforeMigrateAsync(true, [EarlierMigration], pending: 1);
+
+        Assert.Equal(SqliteSnapshot.NameFor("budget", At.AddSeconds(4), 1, SnapshotState.Pending), taken);
+        Assert.True(File.Exists(Path.Combine(Snapshots, taken!)));
+    }
+
+    [Fact]
+    public async Task Five_taken_names_stop_start_up_with_the_fixed_line_and_nothing_is_overwritten()
+    {
+        await PrepareEarlierFileAsync();
+        Directory.CreateDirectory(Snapshots);
+        var taken = Enumerable.Range(0, 5)
+            .Select(i => Path.Combine(Snapshots, SqliteSnapshot.NameFor("budget", At.AddSeconds(i), 1, SnapshotState.Pending))).ToList();
+        foreach (var path in taken)
+        {
+            Directory.CreateDirectory(path);
+            await File.WriteAllTextAsync(Path.Combine(path, "inside.txt"), "kept");
+        }
+        var logs = new RecordingLogs();
+        await using var db = FileContext();
+        var snapshot = new SqliteSnapshot(db, logs.CreateLogger("Budgeting.Api.Startup"), new FixedClock(At));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => snapshot.BeforeMigrateAsync(true, [EarlierMigration], pending: 1));
+
+        var error = Assert.Single(logs.Where("No snapshot of the database could be taken before migrating"));
+        Assert.Equal(LogLevel.Error, error.Level);
+        Assert.Equal(taken.Order(StringComparer.Ordinal), Directory.GetFileSystemEntries(Snapshots).Order(StringComparer.Ordinal));
+        Assert.All(taken, path => Assert.Equal("kept", File.ReadAllText(Path.Combine(path, "inside.txt"))));
+    }
+
+    [Fact]
+    public async Task A_deleted_copy_takes_its_wal_and_shm_files_with_it()
+    {
+        Start();
+        Directory.CreateDirectory(Snapshots);
+        string[] good =
+        [
+            SqliteSnapshot.NameFor("budget", At.AddDays(-3), 1, SnapshotState.Good),
+            SqliteSnapshot.NameFor("budget", At.AddDays(-2), 1, SnapshotState.Good),
+            SqliteSnapshot.NameFor("budget", At.AddDays(-1), 1, SnapshotState.Good),
+        ];
+        foreach (var name in good)
+            foreach (var suffix in new[] { "", "-wal", "-shm" })
+                await File.WriteAllBytesAsync(Path.Combine(Snapshots, name + suffix), [1]);
+
+        Start();
+
+        Assert.False(File.Exists(Path.Combine(Snapshots, good[0])));
+        Assert.False(File.Exists(Path.Combine(Snapshots, good[0] + "-wal")));
+        Assert.False(File.Exists(Path.Combine(Snapshots, good[0] + "-shm")));
+        Assert.True(File.Exists(Path.Combine(Snapshots, good[1] + "-wal")));
+        Assert.True(File.Exists(Path.Combine(Snapshots, good[2] + "-shm")));
+    }
+
+    private sealed class FixedClock(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
+
     // Helpers.
 
     private RecordingLogs Start(params (string Key, string Value)[] settings)
