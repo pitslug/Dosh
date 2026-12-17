@@ -326,4 +326,17 @@ public static partial class AppEvents
     /// <summary>A release check failed and the last answer is kept: GitHub's status, or the exception's type name, or a fixed word.</summary>
     [LoggerMessage(Level = LogLevel.Debug, Message = "Update check failed {Status} {FailureType}")]
     public static partial void UpdateCheckFailed(ILogger logger, int? status, string? failureType);
+
+    // The Windows app (docs/SPEC.md 4.34): fixed words only.
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "STOP_WHEN_STDIN_CLOSES must be true or false; start-up stopped")]
+    public static partial void StopWhenStdinClosesInvalid(ILogger logger);
+
+    /// <summary>Standard input closed while <c>STOP_WHEN_STDIN_CLOSES</c> is on, so the app is stopping.</summary>
+    [LoggerMessage(Level = LogLevel.Information, Message = "Standard input closed; stopping")]
+    public static partial void StandardInputClosed(ILogger logger);
+
+    /// <summary>Recovery's outcome could not be written to <c>AUTH_RESET_OUTCOME_FILE</c>: the exception's type name only.</summary>
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The recovery outcome could not be written {FailureType}")]
+    public static partial void RecoveryOutcomeNotWritten(ILogger logger, string failureType);
 }

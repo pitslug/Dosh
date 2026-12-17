@@ -10,7 +10,7 @@ namespace Budgeting.Api.Auth;
 /// not exist or cannot be written, as in tests or development, start-up carries on with the default key ring and
 /// logs a warning; <see cref="KeyStorageStatus.KeysInDataDir"/> then reports false, which the no-lock-out rules check.
 /// </summary>
-public sealed class DataProtectionSetup(IOptions<AuthSettings> settings, ILoggerFactory loggerFactory, KeyStorageState state)
+public sealed class DataProtectionSetup(IOptions<AuthSettings> settings, ILoggerFactory loggerFactory, KeyStorageState state, IServiceProvider services)
     : IConfigureOptions<KeyManagementOptions>
 {
     public const string ApplicationName = "budgeting";
@@ -23,7 +23,8 @@ public sealed class DataProtectionSetup(IOptions<AuthSettings> settings, ILogger
         if (keysDirectory is null)
         {
             loggerFactory.CreateLogger<DataProtectionSetup>()
-                .LogWarning("Sign-in keys are not being kept in DATA_DIR ({DataDir}): {Reason}. Sessions will not survive a restart.", dataDir, reason);
+                .LogWarning("Sign-in keys are not being kept in DATA_DIR ({DataDir}): {Reason}. Sessions will not survive a restart.",
+                    Logging.StartupSummary.PathForLog(dataDir, services.GetService<Logging.HostPlatform>() ?? Logging.HostPlatform.Current), reason);
             return;
         }
         var logger = loggerFactory.CreateLogger(Logging.AppEvents.SignInCategory);
