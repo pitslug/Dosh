@@ -259,6 +259,13 @@ describe('the Accounts window', () => {
     await expect(b.orderAccounts({ group: 'cash', ids: ['bills', 'everyday', 'offset'], from: cash })).resolves.toBeUndefined();
   });
 
+  it('puts Add account at the top, above the first group, never below the list (owner, 17 December 2026)', async () => {
+    await accountsWindow();
+    const add = win().getByRole('button', { name: 'Add account' });
+    const first = must(screen.getByRole('dialog', { name: 'Accounts' }).querySelector('[role="group"]'));
+    expect(add.compareDocumentPosition(first) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it('Add account opens the new-account dialog, and closing it gives the focus back', async () => {
     await accountsWindow();
     const add = win().getByRole('button', { name: 'Add account' });

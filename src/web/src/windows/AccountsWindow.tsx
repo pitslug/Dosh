@@ -12,7 +12,7 @@ import { useToast } from '../ui/Toast';
 /**
  * The Accounts window (docs/SPEC.md 4.32; owner, 17 December 2026, over a line in the account dialog; mockups/assets/windows.js).
  * Open accounts under the side panel's group headings, in its order and words, each with ↑, ↓ and Edit…; closed accounts last
- * under Closed with Edit… only (reopening is in the dialog); and Add account. ↑ and ↓ save at once with one PUT
+ * under Closed with Edit… only (reopening is in the dialog); and Add account, at the top. ↑ and ↓ save at once with one PUT
  * /accounts/order: the group's open accounts as the window shows them, this one moved one place. While an order is on its way
  * every ↑ and ↓ is aria-disabled and does nothing until the accounts are read again, because the next order is worked out
  * from the list on screen; an end is aria-disabled too, never disabled, so the focus stays. Edit… and Add account open the
@@ -72,6 +72,11 @@ export function AccountsWindow({ budgetId }: { budgetId: string }) {
   if (!accounts) return <p aria-busy="true">Loading</p>;
   return (
     <div ref={root} style={{ display: 'contents' }}>
+      {/* At the top (owner, 17 December 2026): never below the list, past many closed accounts. */}
+      {addAccount && (
+        <p><button type="button" className="btn ghost" aria-haspopup="dialog" onKeyDown={noRepeat}
+          onClick={opening(() => { follow.current = null; addAccount(); })}>Add account</button></p>
+      )}
       <p className="note">The order here is the side panel's.</p>
       {groupAccounts(accounts).map(({ group, accounts: list }) => (
         // A group of controls, not a landmark.
@@ -99,10 +104,6 @@ export function AccountsWindow({ budgetId }: { budgetId: string }) {
           </ul>
         </div>
       ))}
-      {addAccount && (
-        <p><button type="button" className="btn ghost" aria-haspopup="dialog" onKeyDown={noRepeat}
-          onClick={opening(() => { follow.current = null; addAccount(); })}>Add account</button></p>
-      )}
     </div>
   );
 }

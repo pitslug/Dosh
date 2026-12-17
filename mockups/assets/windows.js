@@ -523,7 +523,7 @@
   /* ================= Accounts (SPEC 4.32, owner 17 December 2026) ================= */
   /* Open accounts under the side panel's group headings, in its order, each with ↑ and ↓ and Edit…; closed accounts last under
      Closed, with Edit… only (reopening is in the dialog). ↑ and ↓ save at once with PUT /accounts/order (the group's open
-     accounts, this one moved one place); an end is aria-disabled, never disabled, so the focus stays; the app also holds every ↑
+     accounts, this one moved one place); Add account sits at the top; an end is aria-disabled, never disabled, so the focus stays; the app also holds every ↑
      and ↓ while an order is on its way. Edit… and Add account open the same dialog the side panel does, over the window. */
   const A = { err: null };
   function acBody() {
@@ -540,8 +540,9 @@
       return `<div class="mgroup" role="group" aria-label="${label}"><div class="mrow head"><span class="mname">${label}</span></div>
         <ul>${list.map((a, i) => row(a, list, i)).join('')}</ul></div>`;
     }).join('');
-    return `<p class="note">The order here is the side panel's.</p>${groups}
-      <p><button type="button" class="btn ghost" data-w="ac-add" aria-haspopup="dialog">Add account</button></p>`;
+    /* Add account at the top (owner, 17 December 2026): never below the list, so it is not past many closed accounts. */
+    return `<p><button type="button" class="btn ghost" data-w="ac-add" aria-haspopup="dialog">Add account</button></p>
+      <p class="note">The order here is the side panel's.</p>${groups}`;
   }
   function acMove(what, id) {
     A.err = null;
