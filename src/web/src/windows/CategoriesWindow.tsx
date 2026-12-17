@@ -4,7 +4,7 @@ import { api, ApiError, errorText } from '../api';
 import type { BudgetMonth, Category, CategoryGroup, CategoryItem, MergeView } from '../api/types';
 import { beginHide, endHide, isHideSending, useHidesSending } from '../budget/hideSending';
 import { findCategory, hideAsk, hideReturnedWords, hideWords, type HideAsk } from '../budget/logic';
-import { reorderChanges } from '../budget/reorder';
+import { movedOrder } from '../budget/reorder';
 import { today } from '../clock';
 import { toIsoMonth } from '../dates';
 import { GROUP_TEXT, HIDE_TEXT, L, MERGE_TEXT } from '../labels';
@@ -151,6 +151,27 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
     row?.scrollIntoView?.({ block: 'center' });
     row?.focus();
   }, [loaded, at]);
+
+  // An order on its way (SPEC 4.32): every up and down does nothing until the categories are read again, because the next
+  // order is worked out from the list on screen and would otherwise undo this one.
+  const [ordering, setOrdering] = useState(false);
+  const orderingNow = useRef(false);
+  /**
+   * Saves a list's new order (`ids`, null when it cannot move), with `from`, the list as shown before the move, so the server
+   * refuses an order worked out from a stale list; once no other order is on its way.
+   */
+  async function sendOrder(list: readonly { id: string }[], ids: string[] | null, write: (ids: string[], from: string[]) => Promise<unknown>, done: string, where: string) {
+    if (!ids || orderingNow.current) return;
+    const from = list.map((x) => x.id);
+    orderingNow.current = true;
+    setOrdering(true);
+    try {
+      await run(() => write(ids, from), done, where);
+    } finally {
+      orderingNow.current = false;
+      if (mounted.current) setOrdering(false);
+    }
+  }
 
   /**
    * Sends one change; true when it was saved. `saved` runs as soon as the server answers yes (a box closes or empties
@@ -626,11 +647,10 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
     MERGE_TEXT.ask(item.name, m.into.label, MERGE_TEXT.moves(item.name, m.into.label, m.view.transactionCount, m.view.allocationMonths), m.view.reconciledCount, m.view.need);
 
   // ---------- rows ----------
-  function line(item: CategoryItem | Category, siblings: readonly (CategoryItem | Category)[], index: number, child: boolean) {
+  function line(item: CategoryItem | Category, siblings: readonly (CategoryItem | Category)[], index: number, child: boolean, groupId: string, parentId: string | null) {
     const payment = item.kind !== 'normal';
-    const reorder = (dir: -1 | 1) => run(async () => {
-      for (const c of reorderChanges(siblings, index, dir)) await b.updateCategory(c.id, { sortOrder: c.sortOrder });
-    }, `${item.name} moved`, item.id);
+    // One write with the whole list in its new order (SPEC 4.32): the group's top-level categories, or the line items beside this one.
+    const reorder = (dir: -1 | 1) => sendOrder(siblings, movedOrder(siblings, index, dir), (ids, from) => b.orderCategories({ groupId, parentId, ids, from }), `${item.name} moved`, item.id);
     const cls = ['mrow', child && 'child', item.isHidden && 'hidden', found === item.id && 'found'].filter(Boolean).join(' ');
     const holdsItems = 'items' in item && item.items.length > 0;
     const askingMerge = merging?.id === item.id ? merging : null;
@@ -672,8 +692,8 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
             </>
           ) : (
             <>
-              <button type="button" className="btn ghost sm" aria-label={`Move ${item.name} up`} disabled={index === 0} onClick={() => void reorder(-1)}>↑</button>
-              <button type="button" className="btn ghost sm" aria-label={`Move ${item.name} down`} disabled={index === siblings.length - 1} onClick={() => void reorder(1)}>↓</button>
+              <button type="button" className="btn ghost sm" aria-label={`Move ${item.name} up`} aria-disabled={ordering || index === 0 || undefined} onClick={() => void reorder(-1)}>↑</button>
+              <button type="button" className="btn ghost sm" aria-label={`Move ${item.name} down`} aria-disabled={ordering || index === siblings.length - 1 || undefined} onClick={() => void reorder(1)}>↓</button>
               <button type="button" className="btn ghost sm" aria-label={`Rename ${item.name}`} data-w="rename" data-id={item.id} onClick={() => startRename(item.id, item.name, false)}>Rename</button>
               <button type="button" className="btn ghost sm" aria-label={`${item.isHidden ? 'Show' : 'Hide'} ${item.name}`} data-w="cat-hide" data-id={item.id}
                 onClick={() => {
@@ -708,17 +728,16 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
   }
 
   function groupBlock(g: CategoryGroup, gi: number, all: CategoryGroup[]) {
-    const reorder = (dir: -1 | 1) => run(async () => {
-      for (const c of reorderChanges(all, gi, dir)) await b.updateCategoryGroup(c.id, { sortOrder: c.sortOrder });
-    }, `${g.name} moved`, g.id);
+    // One write with every group in its new order (SPEC 4.32).
+    const reorder = (dir: -1 | 1) => sendOrder(all, movedOrder(all, gi, dir), (ids, from) => b.orderCategoryGroups(ids, from), `${g.name} moved`, g.id);
     return (
       // A group of controls, not a landmark.
       <div key={g.id} className="mgroup" role="group" aria-label={`${L.group} ${g.name}`} id={`cw-grp-${g.id}`}>
         <div className="mrow head">
           {renaming?.id === g.id ? nameBox(`New name for ${g.name}`) : <span className="mname">{g.name}</span>}
           <span className="acts">
-            <button type="button" className="btn ghost sm" aria-label={`Move group ${g.name} up`} disabled={gi === 0} onClick={() => void reorder(-1)}>↑</button>
-            <button type="button" className="btn ghost sm" aria-label={`Move group ${g.name} down`} disabled={gi === all.length - 1} onClick={() => void reorder(1)}>↓</button>
+            <button type="button" className="btn ghost sm" aria-label={`Move group ${g.name} up`} aria-disabled={ordering || gi === 0 || undefined} onClick={() => void reorder(-1)}>↑</button>
+            <button type="button" className="btn ghost sm" aria-label={`Move group ${g.name} down`} aria-disabled={ordering || gi === all.length - 1 || undefined} onClick={() => void reorder(1)}>↓</button>
             <button type="button" className="btn ghost sm" aria-label={`Rename group ${g.name}`} data-w="rename" data-id={g.id} onClick={() => startRename(g.id, g.name, true)}>Rename</button>
             {/* Delete only while the group holds no category at all, and never on the card and loan payment group (owner, 4 December 2026). */}
             {g.categories.length === 0 && g.systemKind === null && (groupConfirm === g.id ? (
@@ -742,8 +761,8 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
           {g.categories.map((c, ci) => (
             <li key={c.id} className="mcat">
               <ul>
-                {line(c, g.categories, ci, false)}
-                {c.items.map((it, ii) => line(it, c.items, ii, true))}
+                {line(c, g.categories, ci, false, g.id, null)}
+                {c.items.map((it, ii) => line(it, c.items, ii, true, g.id, c.id))}
               </ul>
               {ask?.at === addKey.item(c.id) ? askLine(ask) : addingTo === c.id && addLine(addKey.item(c.id), `New line item in ${c.name}`,
                 (name) => b.createCategory({ groupId: g.id, parentId: c.id, name }), (name) => `${name} added to ${c.name}`,

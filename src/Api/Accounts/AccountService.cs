@@ -22,7 +22,7 @@ public sealed class AccountService(AppDbContext db, TimeProvider time, Budget.Bu
         var accounts = await db.Set<Account>().ToListAsync();
         var views = await ViewsAsync(accounts);
         return accounts
-            .OrderBy(a => a.SortOrder).ThenBy(a => a.Name, StringComparer.OrdinalIgnoreCase)
+            .OrderBy(a => a.SortOrder).ThenBy(a => a.Name, StringComparer.OrdinalIgnoreCase).ThenBy(a => a.Id)
             .Select(a => views[a.Id])
             .ToList();
     }
@@ -142,6 +142,25 @@ public sealed class AccountService(AppDbContext db, TimeProvider time, Budget.Bu
         }
 
         await db.SaveChangesAsync();
+    }
+
+    /// <summary>
+    /// Orders one group's open accounts (docs/SPEC.md 4.32): exactly those accounts, numbered in the order sent, in one
+    /// serialisable save. Every account of the list is held at its tokens (<see cref="Account.HoldKind"/>), even one whose
+    /// number stays, so a close or kind change landing after the read fails the save: 409 <c>order_changed</c>, nothing saved.
+    /// A closed account keeps its number.
+    /// </summary>
+    public Task OrderAsync(AccountOrderInput input)
+    {
+        var group = input.Group ?? throw ApiProblem.BadInput("group is required: cash, credit, loan or tracking.");
+        var ids = ListOrder.RequireIds(input.Ids);
+        var from = ListOrder.RequireFrom(input.From);
+        return ListOrder.SaveAsync(db, async () =>
+        {
+            var accounts = await db.Set<Account>().Where(a => a.Group == group && !a.IsClosed).ToListAsync();
+            ListOrder.Apply(accounts, ids, from, a => a.Id, a => a.SortOrder, a => a.Name, (a, order) => a.SortOrder = order);
+            foreach (var account in accounts) Account.HoldKind(db, account);
+        });
     }
 
     /// <summary>

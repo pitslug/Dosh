@@ -3,7 +3,7 @@
 // budget-data endpoints (under /api/budgets/{budgetId}, SPEC 4.10) are on the
 // `BudgetApi` that `forBudget(id)` returns.
 import type {
-  Account, AllAccountsList, AllAccountsQuery, AllocationMoves, AppVersion, AuthConfig, Budget, BudgetMonth, BulkRequest, BulkResult, MergeTransactionsRequest, CategoryGroup, CategoryGroupRequest, CategoryGroupSummary,
+  Account, AccountOrderRequest, CategoryOrderRequest, AllAccountsList, AllAccountsQuery, AllocationMoves, AppVersion, AuthConfig, Budget, BudgetMonth, BulkRequest, BulkResult, MergeTransactionsRequest, CategoryGroup, CategoryGroupRequest, CategoryGroupSummary,
   CategorySummary, CategoryTransaction, CreateAccountRequest, CreateCategoryRequest, CreateTransactionRequest,
   CreateUserRequest, DeleteResult, FundUnderfundedResult, FundUntilPayResult, HideResult, MoveRequest, UndoResult, Id, IngestRequest, IngestResult, IsoMonth, LoginRequest, Me, Mode, NeedRequest,
   Payee, PayeeDetail, DeleteUnusedPayeesResult, UpdatePayeeRequest, PayeeRuleKind, PayeeRuleAnswer, UpdatePayeeRuleRequest, ProviderTest, ReconcileRequest, SchedulePreview, SchedulePreviewRequest, SignInSettings, SignInSettingsUpdate, ReconcileResult, Register, RegisterQuery, Runway, Scale, ScheduledItem, ScheduledItemRequest,
@@ -95,6 +95,8 @@ export interface BudgetApi {
   updateAccount(id: Id, body: UpdateAccountRequest): Promise<Account>;
   closeAccount(id: Id): Promise<Account>;
   reopenAccount(id: Id): Promise<Account>;
+  /** Saves one group's open accounts in their new order, whole (SPEC 4.32); 409 `order_changed` when the list is not exactly them. */
+  orderAccounts(body: AccountOrderRequest): Promise<void>;
   /** A loan's rates (SPEC 4.25): each answers the list as it then stands, oldest first. Adding replaces the one starting that day. */
   listLoanRates(accountId: Id): Promise<LoanRate[]>;
   addLoanRate(accountId: Id, body: LoanRateRequest): Promise<LoanRate[]>;
@@ -147,6 +149,10 @@ export interface BudgetApi {
   createCategory(body: CreateCategoryRequest): Promise<CategorySummary>;
   updateCategory(id: Id, body: UpdateCategoryRequest): Promise<CategorySummary>;
   deleteCategory(id: Id): Promise<void>;
+  /** Saves every group in its new order, whole (SPEC 4.32), with `from`, the groups as the client saw them; 409 `order_changed` when the list is not exactly them or `from` is stale. */
+  orderCategoryGroups(ids: Id[], from: Id[]): Promise<void>;
+  /** Saves a group's top-level categories, or a category's line items, in their new order, whole (SPEC 4.32). */
+  orderCategories(body: CategoryOrderRequest): Promise<void>;
   /** Deletes a group with no categories at all (SPEC 4.9); a payment group never. */
   deleteCategoryGroup(id: Id): Promise<void>;
   /** Runs the merge's rules and saves nothing: what would move, or the refusal the merge would give. */

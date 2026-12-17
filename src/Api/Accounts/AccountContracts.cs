@@ -20,6 +20,9 @@ public sealed record CreateAccountInput(
 /// <summary><c>rateFrom</c> is the date a changed loan rate applies from; today if omitted.</summary>
 public sealed record UpdateAccountInput(string? Name, AccountGroup? Group, TrackingKind? TrackingKind, LoanInput? Loan, DateOnly? RateFrom);
 
+/// <summary>The body of <c>PUT /accounts/order</c> (docs/SPEC.md 4.32): one group's open accounts in their new order, and <c>From</c>, as the client saw them.</summary>
+public sealed record AccountOrderInput(AccountGroup? Group, List<Guid>? Ids, List<Guid>? From);
+
 /// <summary>A rate and the date it starts (docs/SPEC.md 4.25).</summary>
 public sealed record LoanRateInput(DateOnly? FromDate, int? RateBasisPoints);
 

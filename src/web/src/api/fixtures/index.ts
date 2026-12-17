@@ -93,6 +93,22 @@ const BUFFER_STAYS_SHOWN = 'buffer_stays_shown';
 /** A merge whose counts are no longer the ones the person was asked about (SPEC 4.9, "Merging a category"). */
 const MERGE_CHANGED = 'merge_changed';
 const HAS_HISTORY = 'category_has_history';
+/**
+ * The one rule of the three order writes (ListOrder on the server, SPEC 4.32), with its status, code and words: 400 for no ids or
+ * no `from`, then 409 `order_changed` unless `from` is the list in its current order (`listIds`) and the ids are exactly the
+ * list (no repeat, none missing, none extra).
+ */
+const ORDER_CHANGED = 'order_changed';
+function refuseOrder(listIds: readonly string[], ids: readonly string[] | undefined, from: readonly string[] | undefined): void {
+  if (!ids || ids.length === 0) throw new ApiError(400, 'ids is required: every row of the list, in its new order.');
+  if (!from) throw new ApiError(400, 'from is required: every row of the list, in the order you saw it.');
+  if (from.length !== listIds.length || from.some((id, i) => id !== listIds[i])) {
+    throw new ApiError(409, 'Something changed while this order was saving. Try again.', null, ORDER_CHANGED);
+  }
+  if (ids.length !== listIds.length || new Set(ids).size !== ids.length || !ids.every((id) => listIds.includes(id))) {
+    throw new ApiError(409, 'Something changed while this order was saving. Try again.', null, ORDER_CHANGED);
+  }
+}
 const NO_HISTORY = 'category_has_no_history';
 export type SignInCase = 'both' | 'password' | 'sso' | 'setup';
 export const SIGN_IN_CASES: [SignInCase, string][] = [
@@ -3247,6 +3263,19 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         if (a.paymentCategoryId) hidden.delete(a.paymentCategoryId);
         return accountView(id);
       }),
+      // As AccountService.OrderAsync (SPEC 4.32). The fixtures' list order is the accounts' number: the group's open accounts
+      // take the places they held, in the order sent; closed accounts and other groups stay where they are.
+      orderAccounts: (body) => requireSignIn(() => {
+        if (!body.group) throw new ApiError(400, 'group is required: cash, credit, loan or tracking.');
+        // An unknown word is the server's bind refusal (EnumWordsConverter: case ignored; RequestLog.UnreadableDetail).
+        const group = (['cash', 'credit', 'loan', 'tracking'] as const).find((g) => g === String(body.group).toLowerCase());
+        if (!group) throw new ApiError(400, UNREADABLE_BODY);
+        const list = accounts.filter((a) => a.group === group && !a.isClosed);
+        refuseOrder(list.map((a) => a.id), body.ids, body.from);
+        const places = list.map((a) => accounts.indexOf(a));
+        const byId = new Map(list.map((a) => [a.id, a]));
+        places.forEach((place, i) => { const a = byId.get(body.ids[i] ?? ''); if (a) accounts[place] = a; });
+      }),
       reconcileAccount: (id, body) => requireSignIn(() => {
         // Reconciler's words and status.
         { const a = seedAccount(id); if (a.group === 'tracking') throw new ApiError(409, `${a.name} is a tracking account; it is valued, not reconciled.`); }
@@ -3300,6 +3329,20 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         if (g.systemKind) throw new ApiError(409, `${g.name} is where ${g.systemKind === 'cardPayments' ? 'card payment' : 'loan repayment'} categories are kept, so it cannot be deleted.`);
         if (g.categories.length) throw new ApiError(409, `${g.name} still holds categories. Move or delete them first.`);
         groups.splice(groups.indexOf(g), 1);
+      }),
+      // As CategoryService.OrderGroupsAsync and OrderAsync (SPEC 4.32): another budget's group or parent holds nothing here.
+      orderCategoryGroups: (ids, from) => requireSignIn(() => {
+        refuseOrder(groups.map((g) => g.id), ids, from);
+        ids.forEach((id, i) => orders.set(id, i));
+        resort();
+      }),
+      orderCategories: (body) => requireSignIn(() => {
+        if (!body.groupId) throw new ApiError(400, 'groupId is required.');
+        const g = groups.find((x) => x.id === body.groupId);
+        const list = !g ? [] : body.parentId == null ? g.categories : g.categories.find((c) => c.id === body.parentId)?.items ?? [];
+        refuseOrder(list.map((c) => c.id), body.ids, body.from);
+        body.ids.forEach((id, i) => orders.set(id, i));
+        resort();
       }),
       previewMergeCategory: (id, intoId) => requireSignIn(() => planMerge(id, { intoId }).view),
       mergeCategory: (id, body) => requireSignIn(() => {

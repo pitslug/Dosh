@@ -35,3 +35,7 @@
 
 /* The Payees window's Name box. */
 .field-in { font: 500 calc(15px * var(--type-scale)) var(--body); padding: 7px 9px; border: 1px solid var(--line); border-radius: 8px; width: 100%; }
+
+/* A button that cannot act is aria-disabled, not disabled, so focus stays on it: drawn as .btn:disabled is (the Categories window's
+   up and down, the account dialog's Move up and Move down). */
+.btn[aria-disabled="true"] { opacity: .4; cursor: not-allowed; }

@@ -280,7 +280,7 @@ function budgetMenuHtml(where) {
   const menu = !open ? '' : `<div class="budgetmenu" id="${id}">
       <div role="group" aria-labelledby="${id}-this"><h3 id="${id}-this">This budget</h3>
         <a href="budget-settings.html">Budget settings</a>
-        <button type="button" class="bmwin" data-win-open="categories" aria-haspopup="dialog">Categories</button><button type="button" class="bmwin" data-win-open="income" aria-haspopup="dialog">Income</button><button type="button" class="bmwin" data-win-open="payees" aria-haspopup="dialog">Payees</button></div>
+        <button type="button" class="bmwin" data-win-open="accounts" aria-haspopup="dialog">Accounts</button><button type="button" class="bmwin" data-win-open="categories" aria-haspopup="dialog">Categories</button><button type="button" class="bmwin" data-win-open="income" aria-haspopup="dialog">Income</button><button type="button" class="bmwin" data-win-open="payees" aria-haspopup="dialog">Payees</button></div>
       ${others.length ? `<div role="group" aria-labelledby="${id}-switch"><h3 id="${id}-switch">Switch to</h3>${others.map(b =>
         `<a href="${switchTo}" data-budget-go="${b.id}">${esc(b.name)}</a>`).join('')}</div>` : ''}
       ${mockViewer() === 'admin' ? `<div class="bmfoot"><a href="settings.html#budget-new">New budget</a></div>` : ''}</div>`;
@@ -473,8 +473,14 @@ function acctFormHtml() {
     <div class="btnrow"><button class="btn blue" data-af-go="save">${isNew ? 'Add account' : 'Save changes'}</button><button class="btn ghost" data-af-go="cancel">Cancel</button><span style="margin-left:auto">${closeBtn}</span></div>
   </div></div>`;
 }
+/* Opened from the Accounts window (SPEC 4.32): the dialog draws over it, and on closing the window shows the list again and the
+   focus goes back to the Edit… or Add account pressed. */
+let acctFormBack = null;
 function drawAcctForm(focus) {
-  let m = $('#modal'); if (!m) {
+  let m = $('#modal');
+  if (!acctForm && acctFormBack) { const back = acctFormBack; acctFormBack = null; setTimeout(() => { if (typeof window.winRedraw === 'function') window.winRedraw(back); }); }
+  if (m) document.body.appendChild(m);
+  if (!m) {
     m = document.createElement('div'); m.id = 'modal'; document.body.appendChild(m);
     /* Keep clicks and keys inside the window away from the page behind it. */
     m.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Escape') { acctForm = null; drawAcctForm(); } if (e.key === 'Enter' && e.target.matches('input')) acctGo('save'); });
@@ -490,6 +496,8 @@ function drawAcctForm(focus) {
 }
 /* Connect a bank… starts Connect (POST /bank-feed/connect with returnTo this page) and goes to openfeed; on return the
    dialog opens again with the answer. The mock goes nowhere: it shows the return at once. */
+/* The new-account dialog: the side panel's + Add account and the Accounts window's Add account open the same one. */
+function openAcctAdd(back) { acctFormBack = back || null; acctForm = { name: '', group: 'cash', asAt: '2026-12-10', every: 'Monthly', feedPick: '', feedStart: '2026-12-01' }; drawAcctForm(true); }
 function feedPicked(v) {
   const f = acctForm; f.feedErr = '';
   if (v !== 'connect') { f.feedPick = v; return; }
@@ -497,7 +505,9 @@ function feedPicked(v) {
   if (f.feedMock === 'notsetup') { f.feedErr = BANK_FEED_NOT_SET_UP; return; }
   f.feedMock = 'connected'; toast('Mock only: here the page goes to openfeed and comes back to this window');
 }
-function openAcctForm(id) { const a = ACCOUNTS.find(x => x.id === id); feedBusyShown = false; acctForm = { ...a, feedPick: a.feedLink || '', feedStart: '2026-12-01' }; drawAcctForm(true); }
+function openAcctForm(id, back) { acctFormBack = back || null;
+  openAcctForm1(id); }
+function openAcctForm1(id) { const a = ACCOUNTS.find(x => x.id === id); feedBusyShown = false; acctForm = { ...a, feedPick: a.feedLink || '', feedStart: '2026-12-01' }; drawAcctForm(true); }
 function acctGo(what) {
   const f = acctForm; if (!f) return;
   if (what.startsWith('mock:')) { f.feedMock = what.slice(5); f.feedErr = ''; if (f.feedPick && !BANK_ACCOUNTS.concat(LINKED_BANK_ACCOUNTS).some(b => b.bankAccountId === f.feedPick)) f.feedPick = ''; if (['empty', 'declined', 'notsetup'].includes(f.feedMock) && f.feedPick !== f.feedLink) f.feedPick = ''; return drawAcctForm(); }
@@ -535,7 +545,7 @@ function acctGo(what) {
 document.addEventListener('click', e => {
   const g = e.target.closest('[data-grp]'), add = e.target.closest('[data-acct-add]');
   if (g) { acctOpen[g.dataset.grp] = !acctOpen[g.dataset.grp]; if (typeof render === 'function') render(); }
-  else if (add) { acctForm = { name: '', group: 'cash', asAt: '2026-12-10', every: 'Monthly', feedPick: '', feedStart: '2026-12-01' }; drawAcctForm(true); }
+  else if (add) openAcctAdd();
 });
 /* Editing an account (owner, 8 December 2026; no menu): a right-click anywhere on the row, a long press (about 500 ms, touch), the
    Menu key or Shift+F10 on the link, or the pencil that stands in the dot's place on hover, opens the Edit account dialog at

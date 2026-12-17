@@ -48,6 +48,15 @@ public sealed record CreateCategoryInput(Guid? GroupId, Guid? ParentId, string? 
 public sealed record PatchCategoryInput(Guid? GroupId, Guid? ParentId, string? Name, int? SortOrder, bool? IsHidden, CategoryPriority? Priority, bool? IsMonthlyBuffer = null,
     string? HoldExistingAs = null);
 
+/// <summary>The body of <c>PUT /category-groups/order</c> (docs/SPEC.md 4.32): every group in its new order.</summary>
+public sealed record GroupOrderInput(List<Guid>? Ids, List<Guid>? From);
+
+/// <summary>
+/// The body of <c>PUT /categories/order</c> (docs/SPEC.md 4.32): with <see cref="ParentId"/> null, every top-level category of
+/// the group; otherwise every line item under that category; in the new order.
+/// </summary>
+public sealed record CategoryOrderInput(Guid? GroupId, Guid? ParentId, List<Guid>? Ids, List<Guid>? From);
+
 public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget)
 {
     /// <summary>The refusal code of a delete of a category that holds a merged category's import id (docs/SPEC.md 4.9).</summary>
@@ -92,6 +101,36 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
         if (input.SortOrder is int sortOrder) group.SortOrder = sortOrder;
         await db.SaveChangesAsync();
         return new CategoryGroupView(group.Id, group.Name, group.SortOrder, group.SystemKind);
+    }
+
+    /// <summary>Orders every group, payment groups included (docs/SPEC.md 4.32); 409 <c>order_changed</c> unless the ids are exactly the groups.</summary>
+    public Task OrderGroupsAsync(GroupOrderInput input)
+    {
+        var ids = ListOrder.RequireIds(input.Ids);
+        var from = ListOrder.RequireFrom(input.From);
+        return ListOrder.SaveAsync(db, async () =>
+        {
+            var groups = await db.Set<CategoryGroup>().ToListAsync();
+            ListOrder.Apply(groups, ids, from, g => g.Id, g => g.SortOrder, g => g.Name, (g, order) => g.SortOrder = order);
+        });
+    }
+
+    /// <summary>
+    /// Orders a group's top-level categories, or a category's line items, hidden and payment categories included (docs/SPEC.md
+    /// 4.32); 409 <c>order_changed</c> unless the ids are exactly the rows that place holds. Another budget's group or parent
+    /// holds nothing here, so any id sent for it is extra.
+    /// </summary>
+    public Task OrderAsync(CategoryOrderInput input)
+    {
+        var groupId = input.GroupId ?? throw ApiProblem.BadInput("groupId is required.");
+        var parentId = input.ParentId;
+        var ids = ListOrder.RequireIds(input.Ids);
+        var from = ListOrder.RequireFrom(input.From);
+        return ListOrder.SaveAsync(db, async () =>
+        {
+            var rows = await db.Set<Category>().Where(c => c.GroupId == groupId && c.ParentId == parentId).ToListAsync();
+            ListOrder.Apply(rows, ids, from, c => c.Id, c => c.SortOrder, c => c.Name, (c, order) => c.SortOrder = order);
+        });
     }
 
     /// <summary>

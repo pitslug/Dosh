@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Api } from '../api/api';
-import type { BudgetMonth } from '../api/types';
+import type { BudgetMonth, CategoryOrderRequest } from '../api/types';
 
 // The Categories window (owner, 2 December 2026; mockups/assets/windows.js): what was the Categories section of Budget
 // settings, as a window over the page, saving every change as it is made, with Move to on every category and line item.
@@ -82,7 +82,8 @@ describe('the Categories window', () => {
   it('sends each change to a group to the budget on screen, and to no other', async () => {
     const createGroup = vi.spyOn(trial(), 'createCategoryGroup');
     const updateGroup = vi.spyOn(trial(), 'updateCategoryGroup');
-    const homeCalls = [vi.spyOn(home(), 'createCategoryGroup'), vi.spyOn(home(), 'updateCategoryGroup')];
+    const orderGroups = vi.spyOn(trial(), 'orderCategoryGroups');
+    const homeCalls = [vi.spyOn(home(), 'createCategoryGroup'), vi.spyOn(home(), 'updateCategoryGroup'), vi.spyOn(home(), 'orderCategoryGroups')];
     await categories(FIXTURE_SECOND_BUDGET_ID, 'Day to day');
 
     add(win().getByLabelText('New group, such as Bills or Living'), 'Fun');
@@ -98,7 +99,11 @@ describe('the Categories window', () => {
     expect(await win().findByRole('group', { name: 'Group Treats' })).toBeTruthy();
 
     fireEvent.click(win().getByRole('button', { name: 'Move group Day to day down' }));
-    await waitFor(() => expect(updateGroup).toHaveBeenCalledWith('tr-day', expect.objectContaining({ sortOrder: expect.any(Number) })));
+    // One write with every group in its new order (SPEC 4.32), the new group Treats included.
+    await waitFor(() => expect(orderGroups).toHaveBeenCalledTimes(1));
+    expect(orderGroups.mock.calls[0]?.[0]).toEqual(['tr-debt', 'tr-day', expect.any(String)]);
+    expect(orderGroups.mock.calls[0]?.[1]).toEqual(['tr-day', 'tr-debt', expect.any(String)]);
+    expect(updateGroup).toHaveBeenCalledTimes(1);
     for (const spy of homeCalls) expect(spy).not.toHaveBeenCalled();
   });
 
@@ -107,7 +112,9 @@ describe('the Categories window', () => {
     const update = vi.spyOn(trial(), 'updateCategory');
     const remove = vi.spyOn(trial(), 'deleteCategory');
     const hideSpy = vi.spyOn(trial(), 'hideCategory');
-    const homeCalls = [vi.spyOn(home(), 'createCategory'), vi.spyOn(home(), 'updateCategory'), vi.spyOn(home(), 'deleteCategory'), vi.spyOn(home(), 'hideCategory')];
+    const order = vi.spyOn(trial(), 'orderCategories');
+    const homeCalls = [vi.spyOn(home(), 'createCategory'), vi.spyOn(home(), 'updateCategory'), vi.spyOn(home(), 'deleteCategory'), vi.spyOn(home(), 'hideCategory'),
+      vi.spyOn(home(), 'orderCategories')];
     await categories(FIXTURE_SECOND_BUDGET_ID, 'Day to day');
     const day = () => group('Day to day');
 
@@ -120,7 +127,11 @@ describe('the Categories window', () => {
     expect(await day().findByText('Reading')).toBeTruthy();
 
     fireEvent.click(day().getByRole('button', { name: 'Move Food and drink down' }));
-    await waitFor(() => expect(update).toHaveBeenCalledWith('tr-food', expect.objectContaining({ sortOrder: expect.any(Number) })));
+    // One write with the group's top-level categories in their new order, the hidden Gym and the new Reading included (SPEC 4.32).
+    await waitFor(() => expect(order).toHaveBeenCalledTimes(1));
+    expect(order.mock.calls[0]?.[0]).toEqual({ groupId: 'tr-day', parentId: null, ids: ['tr-hobbies', 'tr-food', 'tr-storage', 'tr-locker', 'tr-gym', expect.any(String)],
+      from: ['tr-food', 'tr-hobbies', 'tr-storage', 'tr-locker', 'tr-gym', expect.any(String)] });
+    expect(update.mock.calls.some(([, body]) => 'sortOrder' in body)).toBe(false);
 
     // Hobbies holds money this month: Hide asks first (below), then returns it and hides in one write.
     fireEvent.click(day().getByRole('button', { name: 'Hide Hobbies' }));
@@ -1327,3 +1338,97 @@ function must<T>(v: T | null | undefined): T {
   if (v === null || v === undefined) throw new Error('missing');
   return v;
 }
+
+describe('the Categories window’s up and down buttons (SPEC 4.32)', () => {
+  it('send one write per press with the line items in their new order, and the window shows it', async () => {
+    const order = vi.spyOn(home(), 'orderCategories');
+    const groups = await home().listCategories();
+    const parent = must(groups.flatMap((g) => g.categories.map((c) => ({ g, c }))).find(({ c }) => c.items.length >= 2));
+    const [first, second] = [must(parent.c.items[0]), must(parent.c.items[1])];
+    await categories();
+    const names = () => [...screen.getByRole('dialog', { name: 'Categories' }).querySelectorAll('.mname')].map((n) => n.textContent);
+    expect(names().indexOf(first.name)).toBeLessThan(names().indexOf(second.name));
+
+    fireEvent.click(win().getByRole('button', { name: `Move ${second.name} up` }));
+
+    await waitFor(() => expect(order).toHaveBeenCalledTimes(1));
+    const ids = parent.c.items.map((i) => i.id);
+    const from = [...ids];
+    [ids[0], ids[1]] = [second.id, first.id];
+    expect(order).toHaveBeenCalledWith({ groupId: parent.g.id, parentId: parent.c.id, ids, from });
+    await waitFor(() => expect(names().indexOf(second.name)).toBeLessThan(names().indexOf(first.name)));
+  });
+
+  it('do nothing while an order is on its way, until the categories are read again', async () => {
+    const t = trial();
+    const real = t.orderCategories.bind(t);
+    let release!: () => void;
+    const order = vi.spyOn(t, 'orderCategories').mockImplementation(async (body) => {
+      await new Promise<void>((r) => { release = r; });
+      return real(body);
+    });
+    const groupOrder = vi.spyOn(t, 'orderCategoryGroups');
+    await categories(FIXTURE_SECOND_BUDGET_ID, 'Day to day');
+    const day = () => group('Day to day');
+
+    fireEvent.click(day().getByRole('button', { name: 'Move Storage unit up' }));
+    await waitFor(() => expect(order).toHaveBeenCalledTimes(1));
+    try {
+      // A press worked out from the list on screen would undo the first move.
+      for (const name of ['Move Food and drink down', 'Move Storage unit up', 'Move Gym up']) {
+        expect(day().getByRole('button', { name }).getAttribute('aria-disabled')).toBe('true');
+        fireEvent.click(day().getByRole('button', { name }));
+      }
+      fireEvent.click(win().getByRole('button', { name: 'Move group Day to day down' }));
+      expect(order).toHaveBeenCalledTimes(1);
+      expect(groupOrder).not.toHaveBeenCalled();
+    } finally {
+      release();
+    }
+    await waitFor(() => expect(day().getByRole('button', { name: 'Move Food and drink down' }).getAttribute('aria-disabled')).toBeNull());
+    expect(order).toHaveBeenCalledWith({ groupId: 'tr-day', parentId: null, ids: ['tr-food', 'tr-storage', 'tr-hobbies', 'tr-locker', 'tr-gym'],
+      from: ['tr-food', 'tr-hobbies', 'tr-storage', 'tr-locker', 'tr-gym'] });
+  });
+
+  it('at either end are aria-disabled, never disabled, so a move to the top keeps the focus on its button', async () => {
+    await categories(FIXTURE_SECOND_BUDGET_ID, 'Day to day');
+    const day = () => group('Day to day');
+    const first = day().getByRole('button', { name: 'Move Food and drink up' });
+    expect(first.getAttribute('aria-disabled')).toBe('true');
+    expect(first.hasAttribute('disabled')).toBe(false);
+    expect(win().getByRole('button', { name: 'Move group Day to day up' }).getAttribute('aria-disabled')).toBe('true');
+    expect(win().getByRole('button', { name: 'Move group Day to day up' }).hasAttribute('disabled')).toBe(false);
+
+    const hobbiesUp = day().getByRole('button', { name: 'Move Hobbies up' });
+    hobbiesUp.focus();
+    fireEvent.click(hobbiesUp);
+
+    await waitFor(() => expect(day().getByRole('button', { name: 'Move Hobbies up' }).getAttribute('aria-disabled')).toBe('true'));
+    expect(document.activeElement).toBe(day().getByRole('button', { name: 'Move Hobbies up' }));
+  });
+
+  it('show a refusal under the row in the server’s words and read the categories again', async () => {
+    const order = vi.spyOn(trial(), 'orderCategories').mockRejectedValueOnce(
+      new ApiError(409, 'Something changed while this order was saving. Try again.', null, 'order_changed'));
+    const list = vi.spyOn(trial(), 'listCategories');
+    await categories(FIXTURE_SECOND_BUDGET_ID, 'Day to day');
+    const reads = list.mock.calls.length;
+    fireEvent.click(group('Day to day').getByRole('button', { name: 'Move Hobbies up' }));
+    expect((await row('Hobbies').findByRole('alert')).textContent).toBe('Something changed while this order was saving. Try again.');
+    expect(order).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(list.mock.calls.length).toBeGreaterThan(reads));
+  });
+
+  it('a group’s refusal of the fixture shows the server’s words when the list is not exactly the groups', async () => {
+    const day = ['tr-food', 'tr-hobbies', 'tr-storage', 'tr-locker', 'tr-gym'];
+    await expect(trial().orderCategoryGroups(['tr-day'], ['tr-day', 'tr-debt'])).rejects.toMatchObject({ status: 409, code: 'order_changed', message: 'Something changed while this order was saving. Try again.' });
+    await expect(trial().orderCategories({ groupId: 'tr-day', parentId: null, ids: ['tr-food', 'tr-food'], from: day }))
+      .rejects.toMatchObject({ status: 409, code: 'order_changed' });
+    await expect(trial().orderCategories({ groupId: 'tr-day', parentId: null, ids: [], from: day })).rejects.toMatchObject({ status: 400 });
+    // An order worked out from a stale list moves nothing; one with no list as seen is refused before it is judged.
+    await expect(trial().orderCategoryGroups(['tr-debt', 'tr-day'], ['tr-debt', 'tr-day'])).rejects.toMatchObject({ status: 409, code: 'order_changed' });
+    await expect(trial().orderCategories({ groupId: 'tr-day', parentId: null, ids: [...day].reverse(), from: [...day].reverse() }))
+      .rejects.toMatchObject({ status: 409, code: 'order_changed' });
+    await expect(trial().orderCategories({ groupId: 'tr-day', parentId: null, ids: day } as unknown as CategoryOrderRequest)).rejects.toMatchObject({ status: 400 });
+  });
+});

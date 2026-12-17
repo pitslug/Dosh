@@ -24,6 +24,17 @@ public sealed class CategoriesFeature : IFeature
         group.MapGet("/categories", (CategoryService categories) => categories.TreeAsync());
 
         group.MapPost("/category-groups", (CategoryGroupInput input, CategoryService categories) => categories.CreateGroupAsync(input));
+        // An order saved whole (docs/SPEC.md 4.32).
+        group.MapPut("/category-groups/order", async (GroupOrderInput input, CategoryService categories) =>
+        {
+            await categories.OrderGroupsAsync(input);
+            return Results.NoContent();
+        });
+        group.MapPut("/categories/order", async (CategoryOrderInput input, CategoryService categories) =>
+        {
+            await categories.OrderAsync(input);
+            return Results.NoContent();
+        });
         group.MapPatch("/category-groups/{id:guid}", (Guid id, CategoryGroupInput input, CategoryService categories) => categories.UpdateGroupAsync(id, input));
         group.MapDelete("/category-groups/{id:guid}", async (Guid id, CategoryService categories) =>
         {

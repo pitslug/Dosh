@@ -38,7 +38,7 @@ const menuButton = () => screen.findByRole('button', { name: 'Household: budget 
 const dialog = (name: string) => screen.getByRole('dialog', { name });
 
 /** Opens the budget menu and chooses one of the three windows. Returns the menu's button, where focus goes back. */
-async function openWindow(name: 'Categories' | 'Income' | 'Payees') {
+async function openWindow(name: 'Accounts' | 'Categories' | 'Income' | 'Payees') {
   const button = await menuButton();
   fireEvent.click(button);
   const entry = screen.getByRole('button', { name });
@@ -52,12 +52,12 @@ beforeEach(() => { sessionStorage.clear(); server.api = fixtures(); });
 afterEach(() => { cleanup(); localStorage.clear(); });
 
 describe('the budget menu', () => {
-  it('lists Budget settings as a page, then Categories, Income and Payees as windows', async () => {
+  it('lists Budget settings as a page, then Accounts, Categories, Income and Payees as windows', async () => {
     open(`/b/${FIXTURE_BUDGET_ID}/budget`);
     fireEvent.click(await menuButton());
     const group = screen.getByRole('group', { name: 'This budget' });
     expect(within(group).getAllByRole('link').map((a) => a.textContent)).toEqual(['Budget settings']);
-    expect(within(group).getAllByRole('button').map((b) => b.textContent)).toEqual(['Categories', 'Income', 'Payees']);
+    expect(within(group).getAllByRole('button').map((b) => b.textContent)).toEqual(['Accounts', 'Categories', 'Income', 'Payees']);
   });
 
   for (const [page, url] of [['the budget page', `/b/${FIXTURE_BUDGET_ID}/budget`], ['an account page', `/b/${FIXTURE_BUDGET_ID}/accounts/everyday`]] as const) {
@@ -65,7 +65,7 @@ describe('the budget menu', () => {
       open(url);
       if (url.endsWith('everyday')) await screen.findByRole('heading', { name: 'Everyday' }); else await screen.findByRole('region', { name: 'Headline figures' });
       const before = where().textContent, key = where().dataset.key;
-      for (const name of ['Categories', 'Income', 'Payees'] as const) {
+      for (const name of ['Accounts', 'Categories', 'Income', 'Payees'] as const) {
         await openWindow(name);
         const win = dialog(name);
         expect(win.getAttribute('aria-modal')).toBe('true');

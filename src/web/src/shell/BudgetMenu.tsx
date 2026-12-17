@@ -9,7 +9,8 @@ import { useOpenWindow, type WindowKind } from '../windows/BudgetWindows';
 
 /**
  * The budget menu (SPEC 4.10): the open budget's name at the top of the side panel, opening a menu of this budget's
- * own settings, then its Categories, Income and Payees (each a window over the page, owner 2 December 2026), the other
+ * own settings, then its Accounts, Categories, Income and Payees (each a window over the page, owner 2 December 2026; Accounts
+ * 17 December 2026), the other
  * budgets the person can see (to switch to the same page of another), and for an administrator New budget. It is on
  * every page of a budget and on no other page.
  */
@@ -62,6 +63,7 @@ export function BudgetMenu() {
           <div role="group" aria-labelledby={`${id}-this`}>
             <h3 id={`${id}-this`}>This budget</h3>
             <Link to={budgetSettingsPath(budgetId)} onClick={close}>{L.budgetSettings}</Link>
+            {windowEntry('accounts', L.accounts)}
             {windowEntry('categories', L.categories)}
             {windowEntry('income', L.income)}
             {windowEntry('payees', L.payees)}

@@ -26,6 +26,13 @@ public sealed class AccountsFeature : IFeature
         group.MapPost("", async (CreateAccountInput input, AccountService accounts, CancellationToken ct) =>
             await accounts.GetAsync(await accounts.CreateAsync(input, ct)));
 
+        // The order of one group's open accounts, saved whole (docs/SPEC.md 4.32).
+        group.MapPut("/order", async (AccountOrderInput input, AccountService accounts) =>
+        {
+            await accounts.OrderAsync(input);
+            return Results.NoContent();
+        });
+
         group.MapPatch("/{id:guid}", async (Guid id, UpdateAccountInput input, AccountService accounts) =>
         {
             await accounts.UpdateAsync(id, input);
