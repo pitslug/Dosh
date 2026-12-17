@@ -53,8 +53,8 @@ public class StartupSummaryTests
         {
             Assert.Equal("sqlite", database["Provider"]);
             Assert.Equal(0, database["MigrationsApplied"]);
-            // The host is a copy of the migrated template (docs/SPEC.md 4.33); sqlite takes no snapshot yet.
-            Assert.Equal("never (sqlite)", database["Snapshot"]);
+            // The host is an in-memory copy of the migrated template (docs/SPEC.md 4.33): nothing pending, and never a snapshot.
+            Assert.Equal("none", database["Snapshot"]);
         }
         else
         {

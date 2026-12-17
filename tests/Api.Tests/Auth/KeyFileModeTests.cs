@@ -12,6 +12,15 @@ public sealed class UnixFactAttribute : FactAttribute
     }
 }
 
+/// <summary>A test of Windows behaviour (file locking): skipped elsewhere; CI's Windows job runs it. Its class name ends WindowsOnlyTests.</summary>
+public sealed class WindowsFactAttribute : FactAttribute
+{
+    public WindowsFactAttribute()
+    {
+        if (!OperatingSystem.IsWindows()) Skip = "Windows behaviour. Runs in the Windows job.";
+    }
+}
+
 /// <summary>
 /// The sign-in keys are readable by the app's own user only (docs/SPEC.md 4.1d): the keys directory is 0700 and every
 /// regular file directly in it 0600, at start-up and after each new key. A symbolic link and what it points to are left alone.
