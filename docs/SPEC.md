@@ -2408,6 +2408,8 @@ Tests: the environment is exactly this list (nothing inherited); a request from 
 
 **Menu.** Open (the default, also a double-click), Back up now, Backup folder…, Start at sign-in (a tick, on after install), Reset password…, Open logs folder, Restart to update (only while an update is ready, 4.35), Quit.
 
+**Words proposed while building (18 December 2026, for the owner to confirm).** A menu action refused while a dialog is open or the server is starting or stopping: "Dosh is busy. Try again in a moment." Another Windows account holding the tray's name: "Dosh could not start because another Windows account on this PC is holding its name. Sign out of that account, then try again." The reset dialog's boxes: Username, New password, New password again, with OK and Cancel. A menu line Start again appears only while the server is stopped.
+
 **Signing in.** Unchanged from the server: the first start shows the one-time set-up screen, and the person creates their user there. Single sign-on works as anywhere but is not suggested.
 
 **Reset password.** For a person who has forgotten theirs.
