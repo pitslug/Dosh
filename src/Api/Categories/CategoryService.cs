@@ -49,13 +49,13 @@ public sealed record PatchCategoryInput(Guid? GroupId, Guid? ParentId, string? N
     string? HoldExistingAs = null);
 
 /// <summary>The body of <c>PUT /category-groups/order</c> (docs/SPEC.md 4.32): every group in its new order.</summary>
-public sealed record GroupOrderInput(List<Guid>? Ids);
+public sealed record GroupOrderInput(List<Guid>? Ids, List<Guid>? From);
 
 /// <summary>
 /// The body of <c>PUT /categories/order</c> (docs/SPEC.md 4.32): with <see cref="ParentId"/> null, every top-level category of
 /// the group; otherwise every line item under that category; in the new order.
 /// </summary>
-public sealed record CategoryOrderInput(Guid? GroupId, Guid? ParentId, List<Guid>? Ids);
+public sealed record CategoryOrderInput(Guid? GroupId, Guid? ParentId, List<Guid>? Ids, List<Guid>? From);
 
 public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget)
 {
@@ -107,10 +107,11 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
     public Task OrderGroupsAsync(GroupOrderInput input)
     {
         var ids = ListOrder.RequireIds(input.Ids);
+        var from = ListOrder.RequireFrom(input.From);
         return ListOrder.SaveAsync(db, async () =>
         {
             var groups = await db.Set<CategoryGroup>().ToListAsync();
-            ListOrder.Apply(groups, ids, g => g.Id, g => g.SortOrder, (g, order) => g.SortOrder = order);
+            ListOrder.Apply(groups, ids, from, g => g.Id, g => g.SortOrder, g => g.Name, (g, order) => g.SortOrder = order);
         });
     }
 
@@ -124,10 +125,11 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
         var groupId = input.GroupId ?? throw ApiProblem.BadInput("groupId is required.");
         var parentId = input.ParentId;
         var ids = ListOrder.RequireIds(input.Ids);
+        var from = ListOrder.RequireFrom(input.From);
         return ListOrder.SaveAsync(db, async () =>
         {
             var rows = await db.Set<Category>().Where(c => c.GroupId == groupId && c.ParentId == parentId).ToListAsync();
-            ListOrder.Apply(rows, ids, c => c.Id, c => c.SortOrder, (c, order) => c.SortOrder = order);
+            ListOrder.Apply(rows, ids, from, c => c.Id, c => c.SortOrder, c => c.Name, (c, order) => c.SortOrder = order);
         });
     }
 

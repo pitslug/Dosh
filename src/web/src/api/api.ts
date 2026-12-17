@@ -149,8 +149,8 @@ export interface BudgetApi {
   createCategory(body: CreateCategoryRequest): Promise<CategorySummary>;
   updateCategory(id: Id, body: UpdateCategoryRequest): Promise<CategorySummary>;
   deleteCategory(id: Id): Promise<void>;
-  /** Saves every group in its new order, whole (SPEC 4.32); 409 `order_changed` when the list is not exactly them. */
-  orderCategoryGroups(ids: Id[]): Promise<void>;
+  /** Saves every group in its new order, whole (SPEC 4.32), with `from`, the groups as the client saw them; 409 `order_changed` when the list is not exactly them or `from` is stale. */
+  orderCategoryGroups(ids: Id[], from: Id[]): Promise<void>;
   /** Saves a group's top-level categories, or a category's line items, in their new order, whole (SPEC 4.32). */
   orderCategories(body: CategoryOrderRequest): Promise<void>;
   /** Deletes a group with no categories at all (SPEC 4.9); a payment group never. */

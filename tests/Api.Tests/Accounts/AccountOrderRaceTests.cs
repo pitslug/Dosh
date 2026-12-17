@@ -45,7 +45,7 @@ public sealed class AccountOrderRaceTests : IDisposable
         _app.Race.Race = () => orderDb!.Set<Account>().Where(a => a.Id == first).ExecuteUpdateAsync(s => s.SetProperty(a => a.IsClosed, true));
 
         // The first account keeps its number 0; only the other two change.
-        var response = await Api.Put("/api/accounts/order", new { group = "cash", ids = new[] { first, third, second } });
+        var response = await Api.Put("/api/accounts/order", new { group = "cash", ids = new[] { first, third, second }, from = new[] { first, second, third } });
 
         Assert.True(_app.Race.Ran);
         Assert.Equal(AccountOrderTests.ChangedText, await TestApi.Problem(response, HttpStatusCode.Conflict));
@@ -65,7 +65,7 @@ public sealed class AccountOrderRaceTests : IDisposable
         _app.Race.When = OrderSaving;
         _app.Race.Race = async () => closed = (await Api.Post($"/api/accounts/{first}/close", null)).StatusCode;
 
-        var response = await Api.Put("/api/accounts/order", new { group = "cash", ids = new[] { first, third, second } });
+        var response = await Api.Put("/api/accounts/order", new { group = "cash", ids = new[] { first, third, second }, from = new[] { first, second, third } });
 
         Assert.True(_app.Race.Ran);
         Assert.Equal(HttpStatusCode.OK, closed);
@@ -80,7 +80,7 @@ public sealed class AccountOrderRaceTests : IDisposable
         var first = await Api.CreateAccount("Acacia");
         _app.Levels.Clear();
 
-        await Api.Ok(Api.Put("/api/accounts/order", new { group = "cash", ids = new[] { first } }));
+        await Api.Ok(Api.Put("/api/accounts/order", new { group = "cash", ids = new[] { first }, from = new[] { first } }));
 
         Assert.Contains(System.Data.IsolationLevel.Serializable, _app.Levels.Seen);
     }

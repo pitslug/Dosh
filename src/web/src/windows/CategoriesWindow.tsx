@@ -152,28 +152,32 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
     row?.focus();
   }, [loaded, at]);
 
-  /**
-   * Sends one change; true when it was saved. `saved` runs as soon as the server answers yes (a box closes or empties
-   * then, so nothing typed while the views refresh is lost). A refusal shows under `where`, and `failed` runs as soon as
-   * it is known, before the refresh. Either way the budget's views refresh.
-   */
   // An order on its way (SPEC 4.32): every up and down does nothing until the categories are read again, because the next
   // order is worked out from the list on screen and would otherwise undo this one.
   const [ordering, setOrdering] = useState(false);
   const orderingNow = useRef(false);
-  /** Saves a list's new order (`ids`, null when it cannot move), once no other order is on its way. */
-  async function sendOrder(ids: string[] | null, write: (ids: string[]) => Promise<unknown>, done: string, where: string) {
+  /**
+   * Saves a list's new order (`ids`, null when it cannot move), with `from`, the list as shown before the move, so the server
+   * refuses an order worked out from a stale list; once no other order is on its way.
+   */
+  async function sendOrder(list: readonly { id: string }[], ids: string[] | null, write: (ids: string[], from: string[]) => Promise<unknown>, done: string, where: string) {
     if (!ids || orderingNow.current) return;
+    const from = list.map((x) => x.id);
     orderingNow.current = true;
     setOrdering(true);
     try {
-      await run(() => write(ids), done, where);
+      await run(() => write(ids, from), done, where);
     } finally {
       orderingNow.current = false;
       if (mounted.current) setOrdering(false);
     }
   }
 
+  /**
+   * Sends one change; true when it was saved. `saved` runs as soon as the server answers yes (a box closes or empties
+   * then, so nothing typed while the views refresh is lost). A refusal shows under `where`, and `failed` runs as soon as
+   * it is known, before the refresh. Either way the budget's views refresh.
+   */
   async function run(work: () => Promise<unknown>, done: string, where: string, saved?: () => void, history?: () => void, failed?: () => void): Promise<boolean> {
     setErr(null);
     setFound(null);
@@ -646,7 +650,7 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
   function line(item: CategoryItem | Category, siblings: readonly (CategoryItem | Category)[], index: number, child: boolean, groupId: string, parentId: string | null) {
     const payment = item.kind !== 'normal';
     // One write with the whole list in its new order (SPEC 4.32): the group's top-level categories, or the line items beside this one.
-    const reorder = (dir: -1 | 1) => sendOrder(movedOrder(siblings, index, dir), (ids) => b.orderCategories({ groupId, parentId, ids }), `${item.name} moved`, item.id);
+    const reorder = (dir: -1 | 1) => sendOrder(siblings, movedOrder(siblings, index, dir), (ids, from) => b.orderCategories({ groupId, parentId, ids, from }), `${item.name} moved`, item.id);
     const cls = ['mrow', child && 'child', item.isHidden && 'hidden', found === item.id && 'found'].filter(Boolean).join(' ');
     const holdsItems = 'items' in item && item.items.length > 0;
     const askingMerge = merging?.id === item.id ? merging : null;
@@ -725,7 +729,7 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
 
   function groupBlock(g: CategoryGroup, gi: number, all: CategoryGroup[]) {
     // One write with every group in its new order (SPEC 4.32).
-    const reorder = (dir: -1 | 1) => sendOrder(movedOrder(all, gi, dir), (ids) => b.orderCategoryGroups(ids), `${g.name} moved`, g.id);
+    const reorder = (dir: -1 | 1) => sendOrder(all, movedOrder(all, gi, dir), (ids, from) => b.orderCategoryGroups(ids, from), `${g.name} moved`, g.id);
     return (
       // A group of controls, not a landmark.
       <div key={g.id} className="mgroup" role="group" aria-label={`${L.group} ${g.name}`} id={`cw-grp-${g.id}`}>

@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Api } from '../api/api';
-import type { BudgetMonth } from '../api/types';
+import type { BudgetMonth, CategoryOrderRequest } from '../api/types';
 
 // The Categories window (owner, 2 December 2026; mockups/assets/windows.js): what was the Categories section of Budget
 // settings, as a window over the page, saving every change as it is made, with Move to on every category and line item.
@@ -102,6 +102,7 @@ describe('the Categories window', () => {
     // One write with every group in its new order (SPEC 4.32), the new group Treats included.
     await waitFor(() => expect(orderGroups).toHaveBeenCalledTimes(1));
     expect(orderGroups.mock.calls[0]?.[0]).toEqual(['tr-debt', 'tr-day', expect.any(String)]);
+    expect(orderGroups.mock.calls[0]?.[1]).toEqual(['tr-day', 'tr-debt', expect.any(String)]);
     expect(updateGroup).toHaveBeenCalledTimes(1);
     for (const spy of homeCalls) expect(spy).not.toHaveBeenCalled();
   });
@@ -128,7 +129,8 @@ describe('the Categories window', () => {
     fireEvent.click(day().getByRole('button', { name: 'Move Food and drink down' }));
     // One write with the group's top-level categories in their new order, the hidden Gym and the new Reading included (SPEC 4.32).
     await waitFor(() => expect(order).toHaveBeenCalledTimes(1));
-    expect(order.mock.calls[0]?.[0]).toEqual({ groupId: 'tr-day', parentId: null, ids: ['tr-hobbies', 'tr-food', 'tr-storage', 'tr-locker', 'tr-gym', expect.any(String)] });
+    expect(order.mock.calls[0]?.[0]).toEqual({ groupId: 'tr-day', parentId: null, ids: ['tr-hobbies', 'tr-food', 'tr-storage', 'tr-locker', 'tr-gym', expect.any(String)],
+      from: ['tr-food', 'tr-hobbies', 'tr-storage', 'tr-locker', 'tr-gym', expect.any(String)] });
     expect(update.mock.calls.some(([, body]) => 'sortOrder' in body)).toBe(false);
 
     // Hobbies holds money this month: Hide asks first (below), then returns it and hides in one write.
@@ -1351,8 +1353,9 @@ describe('the Categories window’s up and down buttons (SPEC 4.32)', () => {
 
     await waitFor(() => expect(order).toHaveBeenCalledTimes(1));
     const ids = parent.c.items.map((i) => i.id);
+    const from = [...ids];
     [ids[0], ids[1]] = [second.id, first.id];
-    expect(order).toHaveBeenCalledWith({ groupId: parent.g.id, parentId: parent.c.id, ids });
+    expect(order).toHaveBeenCalledWith({ groupId: parent.g.id, parentId: parent.c.id, ids, from });
     await waitFor(() => expect(names().indexOf(second.name)).toBeLessThan(names().indexOf(first.name)));
   });
 
@@ -1383,7 +1386,8 @@ describe('the Categories window’s up and down buttons (SPEC 4.32)', () => {
       release();
     }
     await waitFor(() => expect(day().getByRole('button', { name: 'Move Food and drink down' }).getAttribute('aria-disabled')).toBeNull());
-    expect(order).toHaveBeenCalledWith({ groupId: 'tr-day', parentId: null, ids: ['tr-food', 'tr-storage', 'tr-hobbies', 'tr-locker', 'tr-gym'] });
+    expect(order).toHaveBeenCalledWith({ groupId: 'tr-day', parentId: null, ids: ['tr-food', 'tr-storage', 'tr-hobbies', 'tr-locker', 'tr-gym'],
+      from: ['tr-food', 'tr-hobbies', 'tr-storage', 'tr-locker', 'tr-gym'] });
   });
 
   it('at either end are aria-disabled, never disabled, so a move to the top keeps the focus on its button', async () => {
@@ -1416,9 +1420,15 @@ describe('the Categories window’s up and down buttons (SPEC 4.32)', () => {
   });
 
   it('a group’s refusal of the fixture shows the server’s words when the list is not exactly the groups', async () => {
-    await expect(trial().orderCategoryGroups(['tr-day'])).rejects.toMatchObject({ status: 409, code: 'order_changed', message: 'Something changed while this order was saving. Try again.' });
-    await expect(trial().orderCategories({ groupId: 'tr-day', parentId: null, ids: ['tr-food', 'tr-food'] }))
+    const day = ['tr-food', 'tr-hobbies', 'tr-storage', 'tr-locker', 'tr-gym'];
+    await expect(trial().orderCategoryGroups(['tr-day'], ['tr-day', 'tr-debt'])).rejects.toMatchObject({ status: 409, code: 'order_changed', message: 'Something changed while this order was saving. Try again.' });
+    await expect(trial().orderCategories({ groupId: 'tr-day', parentId: null, ids: ['tr-food', 'tr-food'], from: day }))
       .rejects.toMatchObject({ status: 409, code: 'order_changed' });
-    await expect(trial().orderCategories({ groupId: 'tr-day', parentId: null, ids: [] })).rejects.toMatchObject({ status: 400 });
+    await expect(trial().orderCategories({ groupId: 'tr-day', parentId: null, ids: [], from: day })).rejects.toMatchObject({ status: 400 });
+    // An order worked out from a stale list moves nothing; one with no list as seen is refused before it is judged.
+    await expect(trial().orderCategoryGroups(['tr-debt', 'tr-day'], ['tr-debt', 'tr-day'])).rejects.toMatchObject({ status: 409, code: 'order_changed' });
+    await expect(trial().orderCategories({ groupId: 'tr-day', parentId: null, ids: [...day].reverse(), from: [...day].reverse() }))
+      .rejects.toMatchObject({ status: 409, code: 'order_changed' });
+    await expect(trial().orderCategories({ groupId: 'tr-day', parentId: null, ids: day } as unknown as CategoryOrderRequest)).rejects.toMatchObject({ status: 400 });
   });
 });

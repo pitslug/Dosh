@@ -24,6 +24,14 @@ public class AccountOrderTests(TestHost host) : IClassFixture<TestHost>
     private static async Task<List<Guid>> ListedAsync(TestApi api, string group) =>
         (await api.Get("/api/accounts")).EnumerateArray().Where(a => a.Str("group") == group).Select(a => a.Id()).ToList();
 
+    /// <summary>The group's open accounts in the order the list reads them: what a client sends as <c>from</c>.</summary>
+    private static async Task<List<Guid>> FromAsync(TestApi api, string group) =>
+        (await api.Get("/api/accounts")).EnumerateArray().Where(a => a.Str("group") == group && !a.GetProperty("isClosed").GetBoolean()).Select(a => a.Id()).ToList();
+
+    /// <summary>An account order sent with the list as the client last read it.</summary>
+    private static async Task<HttpResponseMessage> PutOrder(TestApi api, string group, IEnumerable<Guid> ids) =>
+        await api.Put("/api/accounts/order", new { group, ids, from = await FromAsync(api, group) });
+
     private async Task<Dictionary<Guid, int>> OrdersAsync(TestApi api)
     {
         var orders = new Dictionary<Guid, int>();
@@ -46,7 +54,7 @@ public class AccountOrderTests(TestHost host) : IClassFixture<TestHost>
         var c = await api.CreateAccount("Correa");
         var card = await api.CreateAccount("Daisy Card", group: "credit");
 
-        var response = await api.Put("/api/accounts/order", new { group = "cash", ids = new[] { c, a, b } });
+        var response = await PutOrder(api, "cash", new[] { c, a, b });
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         Assert.Equal([c, a, b], await ListedAsync(api, "cash"));
@@ -65,10 +73,10 @@ public class AccountOrderTests(TestHost host) : IClassFixture<TestHost>
         await api.Ok(api.Post($"/api/accounts/{closed}/close", null));
         var before = (await OrdersAsync(api))[closed];
 
-        Assert.Equal(HttpStatusCode.NoContent, (await api.Put("/api/accounts/order", new { group = "cash", ids = new[] { c, a } })).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await PutOrder(api, "cash", new[] { c, a })).StatusCode);
 
         Assert.Equal(before, (await OrdersAsync(api))[closed]);
-        await AssertChangedAsync(await api.Put("/api/accounts/order", new { group = "cash", ids = new[] { a, closed, c } }));
+        await AssertChangedAsync(await PutOrder(api, "cash", new[] { a, closed, c }));
     }
 
     [Fact]
@@ -82,15 +90,33 @@ public class AccountOrderTests(TestHost host) : IClassFixture<TestHost>
         var foreign = await other.CreateAccount("Elsewhere");
         var before = await OrdersAsync(api);
 
-        await AssertChangedAsync(await api.Put("/api/accounts/order", new { group = "cash", ids = new[] { b } }));
-        await AssertChangedAsync(await api.Put("/api/accounts/order", new { group = "cash", ids = new[] { b, a, b } }));
-        await AssertChangedAsync(await api.Put("/api/accounts/order", new { group = "cash", ids = new[] { b, b } }));
-        await AssertChangedAsync(await api.Put("/api/accounts/order", new { group = "cash", ids = new[] { b, a, card } }));
-        await AssertChangedAsync(await api.Put("/api/accounts/order", new { group = "cash", ids = new[] { b, a, foreign } }));
-        await AssertChangedAsync(await api.Put("/api/accounts/order", new { group = "cash", ids = new[] { b, a, Guid.NewGuid() } }));
-        await AssertChangedAsync(await api.Put("/api/accounts/order", new { group = "loan", ids = new[] { a } }));
+        await AssertChangedAsync(await PutOrder(api, "cash", new[] { b }));
+        await AssertChangedAsync(await PutOrder(api, "cash", new[] { b, a, b }));
+        await AssertChangedAsync(await PutOrder(api, "cash", new[] { b, b }));
+        await AssertChangedAsync(await PutOrder(api, "cash", new[] { b, a, card }));
+        await AssertChangedAsync(await PutOrder(api, "cash", new[] { b, a, foreign }));
+        await AssertChangedAsync(await PutOrder(api, "cash", new[] { b, a, Guid.NewGuid() }));
+        await AssertChangedAsync(await PutOrder(api, "loan", new[] { a }));
 
         Assert.Equal(before, await OrdersAsync(api));
+    }
+
+    [Fact]
+    public async Task An_order_worked_out_from_a_stale_list_is_409_and_saves_nothing()
+    {
+        var api = await NewBudgetAsync();
+        var a = await api.CreateAccount("Acacia");
+        var b = await api.CreateAccount("Boronia");
+        var c = await api.CreateAccount("Correa");
+        var before = await OrdersAsync(api);
+
+        // Another tab moved Correa to the top; this one still shows Acacia, Boronia, Correa and moves Boronia up.
+        var stale = await api.Put("/api/accounts/order", new { group = "cash", ids = new[] { b, a, c }, from = new[] { a, c, b } });
+        await AssertChangedAsync(stale);
+        Assert.Equal(before, await OrdersAsync(api));
+
+        Assert.Equal(HttpStatusCode.NoContent, (await api.Put("/api/accounts/order", new { group = "cash", ids = new[] { b, a, c }, from = new[] { a, b, c } })).StatusCode);
+        Assert.Equal([b, a, c], await ListedAsync(api, "cash"));
     }
 
     [Fact]
@@ -99,7 +125,9 @@ public class AccountOrderTests(TestHost host) : IClassFixture<TestHost>
         var api = await NewBudgetAsync();
         var a = await api.CreateAccount("Acacia");
 
-        await TestApi.Problem(await api.Put("/api/accounts/order", new { group = "cash", ids = Array.Empty<Guid>() }), HttpStatusCode.BadRequest);
+        await TestApi.Problem(await api.Put("/api/accounts/order", new { group = "cash", ids = Array.Empty<Guid>(), from = new[] { a } }), HttpStatusCode.BadRequest);
+        // The list as the client saw it is required (docs/SPEC.md 4.32).
+        await TestApi.Problem(await api.Put("/api/accounts/order", new { group = "cash", ids = new[] { a } }), HttpStatusCode.BadRequest);
         await TestApi.Problem(await api.Put("/api/accounts/order", new { group = "cash" }), HttpStatusCode.BadRequest);
         await TestApi.Problem(await api.Put("/api/accounts/order", new { ids = new[] { a } }), HttpStatusCode.BadRequest);
         Assert.Equal(Budgeting.Api.Logging.RequestLog.UnreadableDetail,
@@ -128,7 +156,7 @@ public class AccountOrderTests(TestHost host) : IClassFixture<TestHost>
         var api = await NewBudgetAsync();
         var a = await api.CreateAccount("Acacia");
 
-        Assert.Equal(HttpStatusCode.NoContent, (await api.Put("/api/accounts/order", new { group = "cash", ids = new[] { a } })).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await PutOrder(api, "cash", new[] { a })).StatusCode);
         Assert.Equal("Acacia", (await api.Account(a)).Str("name"));
     }
 }

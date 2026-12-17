@@ -32,6 +32,23 @@ public class CategoryOrderTests(TestHost host) : IClassFixture<TestHost>
         (await api.Get("/api/categories")).EnumerateArray().Single(g => g.Id() == group).GetProperty("categories").EnumerateArray()
             .Single(c => c.Id() == parent).GetProperty("items").EnumerateArray().Select(c => c.Id()).ToList();
 
+    /// <summary>The list a place holds as the tree reads it (empty for a group or parent this budget does not have): what a client sends as <c>from</c>.</summary>
+    private static async Task<List<Guid>> FromAsync(TestApi api, Guid groupId, Guid? parentId)
+    {
+        var g = (await api.Get("/api/categories")).EnumerateArray().FirstOrDefault(x => x.Id() == groupId);
+        if (g.ValueKind == System.Text.Json.JsonValueKind.Undefined) return [];
+        var top = g.GetProperty("categories").EnumerateArray().ToList();
+        if (parentId is null) return top.Select(c => c.Id()).ToList();
+        var parent = top.FirstOrDefault(c => c.Id() == parentId);
+        return parent.ValueKind == System.Text.Json.JsonValueKind.Undefined ? [] : parent.GetProperty("items").EnumerateArray().Select(c => c.Id()).ToList();
+    }
+
+    private static async Task<HttpResponseMessage> PutCategories(TestApi api, Guid groupId, Guid? parentId, IEnumerable<Guid> ids) =>
+        await api.Put("/api/categories/order", new { groupId, parentId, ids, from = await FromAsync(api, groupId, parentId) });
+
+    private static async Task<HttpResponseMessage> PutGroups(TestApi api, IEnumerable<Guid> ids) =>
+        await api.Put("/api/category-groups/order", new { ids, from = await GroupIdsAsync(api) });
+
     private async Task<Dictionary<Guid, int>> OrdersAsync(TestApi api)
     {
         var orders = new Dictionary<Guid, int>();
@@ -60,7 +77,7 @@ public class CategoryOrderTests(TestHost host) : IClassFixture<TestHost>
         Assert.True(groups.Count >= 3);
         var reversed = Enumerable.Reverse(groups).ToList();
 
-        Assert.Equal(HttpStatusCode.NoContent, (await api.Put("/api/category-groups/order", new { ids = reversed })).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await PutGroups(api, reversed)).StatusCode);
 
         Assert.Equal(reversed, await GroupIdsAsync(api));
         var orders = await OrdersAsync(api);
@@ -78,7 +95,7 @@ public class CategoryOrderTests(TestHost host) : IClassFixture<TestHost>
         await api.Ok(api.Patch($"/api/categories/{b}", new { isHidden = true }));
         await api.CreateCategory(group, "Phone line", parentId: c);
 
-        Assert.Equal(HttpStatusCode.NoContent, (await api.Put("/api/categories/order", new { groupId = group, parentId = (Guid?)null, ids = new[] { c, b, a } })).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await PutCategories(api, group, null, new[] { c, b, a })).StatusCode);
 
         Assert.Equal([c, b, a], await TopLevelAsync(api, group));
         var orders = await OrdersAsync(api);
@@ -95,7 +112,7 @@ public class CategoryOrderTests(TestHost host) : IClassFixture<TestHost>
         var tyres = await api.CreateCategory(group, "Tyres", parentId: car);
         var rego = await api.CreateCategory(group, "Rego", parentId: car);
 
-        Assert.Equal(HttpStatusCode.NoContent, (await api.Put("/api/categories/order", new { groupId = group, parentId = car, ids = new[] { rego, fuel, tyres } })).StatusCode);
+        Assert.Equal(HttpStatusCode.NoContent, (await PutCategories(api, group, car, new[] { rego, fuel, tyres })).StatusCode);
 
         Assert.Equal([rego, fuel, tyres], await ItemsAsync(api, group, car));
     }
@@ -118,21 +135,43 @@ public class CategoryOrderTests(TestHost host) : IClassFixture<TestHost>
         var before = await OrdersAsync(api);
 
         // Top-level categories of the group.
-        await AssertChangedAsync(await api.Put("/api/categories/order", new { groupId = group, ids = new[] { b } }));
-        await AssertChangedAsync(await api.Put("/api/categories/order", new { groupId = group, ids = new[] { b, a, b } }));
-        await AssertChangedAsync(await api.Put("/api/categories/order", new { groupId = group, ids = new[] { b, b } }));
-        await AssertChangedAsync(await api.Put("/api/categories/order", new { groupId = group, ids = new[] { b, a, item } }));
-        await AssertChangedAsync(await api.Put("/api/categories/order", new { groupId = group, ids = new[] { b, a, elsewhere } }));
-        await AssertChangedAsync(await api.Put("/api/categories/order", new { groupId = group, ids = new[] { b, a, foreign } }));
-        await AssertChangedAsync(await api.Put("/api/categories/order", new { groupId = foreignGroup, ids = new[] { foreign } }));
+        await AssertChangedAsync(await PutCategories(api, group, null, new[] { b }));
+        await AssertChangedAsync(await PutCategories(api, group, null, new[] { b, a, b }));
+        await AssertChangedAsync(await PutCategories(api, group, null, new[] { b, b }));
+        await AssertChangedAsync(await PutCategories(api, group, null, new[] { b, a, item }));
+        await AssertChangedAsync(await PutCategories(api, group, null, new[] { b, a, elsewhere }));
+        await AssertChangedAsync(await PutCategories(api, group, null, new[] { b, a, foreign }));
+        await AssertChangedAsync(await PutCategories(api, foreignGroup, null, new[] { foreign }));
         // Line items.
-        await AssertChangedAsync(await api.Put("/api/categories/order", new { groupId = group, parentId = b, ids = new[] { item2 } }));
-        await AssertChangedAsync(await api.Put("/api/categories/order", new { groupId = otherGroup, parentId = b, ids = new[] { item2, item } }));
+        await AssertChangedAsync(await PutCategories(api, group, b, new[] { item2 }));
+        await AssertChangedAsync(await PutCategories(api, otherGroup, b, new[] { item2, item }));
         // Groups.
-        await AssertChangedAsync(await api.Put("/api/category-groups/order", new { ids = groups.Skip(1) }));
-        await AssertChangedAsync(await api.Put("/api/category-groups/order", new { ids = groups.Append(groups[0]) }));
-        await AssertChangedAsync(await api.Put("/api/category-groups/order", new { ids = groups.Append(foreignGroup) }));
+        await AssertChangedAsync(await PutGroups(api, groups.Skip(1)));
+        await AssertChangedAsync(await PutGroups(api, groups.Append(groups[0])));
+        await AssertChangedAsync(await PutGroups(api, groups.Append(foreignGroup)));
 
+        Assert.Equal(before, await OrdersAsync(api));
+    }
+
+    [Fact]
+    public async Task An_order_worked_out_from_a_stale_list_is_409_and_saves_nothing()
+    {
+        var api = await NewBudgetAsync();
+        var group = await api.CreateGroup("Home");
+        var a = await api.CreateCategory(group, "Rent");
+        var b = await api.CreateCategory(group, "Power");
+        var c = await api.CreateCategory(group, "Water");
+        var car = await api.CreateCategory(group, "Running costs");
+        var fuel = await api.CreateCategory(group, "Fuel", parentId: car);
+        var tyres = await api.CreateCategory(group, "Tyres", parentId: car);
+        await api.CreateGroup("Fun");
+        var groups = await GroupIdsAsync(api);
+        var before = await OrdersAsync(api);
+
+        await AssertChangedAsync(await api.Put("/api/categories/order", new { groupId = group, parentId = (Guid?)null, ids = new[] { b, a, c, car }, from = new[] { a, c, b, car } }));
+        await AssertChangedAsync(await api.Put("/api/categories/order", new { groupId = group, parentId = car, ids = new[] { tyres, fuel }, from = new[] { tyres, fuel } }));
+        var reversed = Enumerable.Reverse(groups).ToList();
+        await AssertChangedAsync(await api.Put("/api/category-groups/order", new { ids = reversed, from = reversed }));
         Assert.Equal(before, await OrdersAsync(api));
     }
 
@@ -146,7 +185,10 @@ public class CategoryOrderTests(TestHost host) : IClassFixture<TestHost>
         await TestApi.Problem(await api.Put("/api/categories/order", new { groupId = group, ids = Array.Empty<Guid>() }), HttpStatusCode.BadRequest);
         await TestApi.Problem(await api.Put("/api/categories/order", new { groupId = group }), HttpStatusCode.BadRequest);
         await TestApi.Problem(await api.Put("/api/categories/order", new { ids = new[] { a } }), HttpStatusCode.BadRequest);
-        await TestApi.Problem(await api.Put("/api/category-groups/order", new { ids = Array.Empty<Guid>() }), HttpStatusCode.BadRequest);
+        await TestApi.Problem(await PutGroups(api, Array.Empty<Guid>()), HttpStatusCode.BadRequest);
+        // The list as the client saw it is required (docs/SPEC.md 4.32).
+        await TestApi.Problem(await api.Put("/api/categories/order", new { groupId = group, ids = new[] { a } }), HttpStatusCode.BadRequest);
+        await TestApi.Problem(await api.Put("/api/category-groups/order", new { ids = new[] { group } }), HttpStatusCode.BadRequest);
         await TestApi.Problem(await api.Put("/api/category-groups/order", new { }), HttpStatusCode.BadRequest);
     }
 
@@ -214,16 +256,16 @@ public class CategoryOrderTests(TestHost host) : IClassFixture<TestHost>
         app.Levels.Clear();
 
         // Swapping the middle two leaves the first and last where they are.
-        await api.Ok(api.Put("/api/categories/order", new { groupId = group, ids = new[] { a, c, b, d } }));
+        await api.Ok(PutCategories(api, group, null, new[] { a, c, b, d }));
 
         Assert.Equal(2, Updates(commands.Texts, "Categories"));
         Assert.Equal([System.Data.IsolationLevel.Serializable], app.Levels.Seen);
 
         // Groups: once numbered, the same order again writes nothing.
         var groups = (await api.Get("/api/categories")).EnumerateArray().Select(g => g.Id()).ToList();
-        await api.Ok(api.Put("/api/category-groups/order", new { ids = groups }));
+        await api.Ok(PutGroups(api, groups));
         commands.Clear();
-        await api.Ok(api.Put("/api/category-groups/order", new { ids = groups }));
+        await api.Ok(PutGroups(api, groups));
         Assert.Equal(0, Updates(commands.Texts, "CategoryGroups"));
     }
 }

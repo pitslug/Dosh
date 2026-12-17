@@ -154,10 +154,11 @@ public sealed class AccountService(AppDbContext db, TimeProvider time, Budget.Bu
     {
         var group = input.Group ?? throw ApiProblem.BadInput("group is required: cash, credit, loan or tracking.");
         var ids = ListOrder.RequireIds(input.Ids);
+        var from = ListOrder.RequireFrom(input.From);
         return ListOrder.SaveAsync(db, async () =>
         {
             var accounts = await db.Set<Account>().Where(a => a.Group == group && !a.IsClosed).ToListAsync();
-            ListOrder.Apply(accounts, ids, a => a.Id, a => a.SortOrder, (a, order) => a.SortOrder = order);
+            ListOrder.Apply(accounts, ids, from, a => a.Id, a => a.SortOrder, a => a.Name, (a, order) => a.SortOrder = order);
             foreach (var account in accounts) Account.HoldKind(db, account);
         });
     }

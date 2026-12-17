@@ -73,6 +73,12 @@ const XICON = (
     <path d="M3.5 3.5l9 9M12.5 3.5l-9 9" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
   </svg>
 );
+/** Whether an `aria-modal` dialog other than this window comes after its veil in the document, so is drawn over it. */
+function overWindow(veil: HTMLElement | null): boolean {
+  if (!veil) return false;
+  return [...document.querySelectorAll('[role="dialog"][aria-modal="true"]')]
+    .some((d) => !veil.contains(d) && !!(veil.compareDocumentPosition(d) & Node.DOCUMENT_POSITION_FOLLOWING));
+}
 const STOPS = 'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex="0"]';
 
 /**
@@ -99,8 +105,10 @@ function WindowFrame({ title, sub, split, onClose, focusTitle, children }: {
     // browser's own keys (F5, Ctrl+R and the like) keep their meaning, and the focus goes back into the window.
     const outside = (e: globalThis.KeyboardEvent) => {
       if (e.target instanceof Node && veil.current?.contains(e.target)) return;
-      // A dialog opened over the window (the Accounts window's account dialog) keeps its own keys, Escape included.
-      if (e.target instanceof Element && e.target.closest('[role="dialog"][aria-modal="true"]')) return;
+      // While a dialog is drawn over the window (the Accounts window's account dialog), every key is the dialog's, wherever
+      // the focus is (a click on its plain text leaves it on nothing): the window neither closes nor takes the focus. A
+      // dialog drawn before the window is under it, so a key there is still outside.
+      if (overWindow(veil.current)) return;
       e.stopPropagation();
       if (e.key === 'Escape') { e.preventDefault(); escapeRef.current(); return; }
       const browsers = /^F\d+$/.test(e.key) || e.ctrlKey || e.metaKey || e.altKey;

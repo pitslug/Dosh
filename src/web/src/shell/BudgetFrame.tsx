@@ -49,14 +49,24 @@ function OneBudget({ budgetId }: { budgetId: string }) {
   useReadAhead(budgetId);
   useEffect(() => { rememberBudget(budgetId); dropUnscopedViewKeys(); }, [budgetId]);
 
-  const editAccount = useCallback((id: string) => { setFeedReturn(undefined); setDialog({ mode: 'edit', id }); }, []);
+  // What the opener asked to run once the dialog has closed (`EditAccount`'s `closed`).
+  const afterDialog = useRef<(() => void) | null>(null);
+  const editAccount = useCallback((id: string, closed?: () => void) => {
+    afterDialog.current = closed ?? null;
+    setFeedReturn(undefined);
+    setDialog({ mode: 'edit', id });
+  }, []);
   // The side panel's add control and the Accounts window's Add account open the same dialog.
-  const addAccount = useMemo(() => (shown ? () => { setFeedReturn(undefined); setDialog({ mode: 'add', budgetId: shown.id }); } : null), [shown]);
+  const addAccount = useMemo(() => (shown ? () => { afterDialog.current = null; setFeedReturn(undefined); setDialog({ mode: 'add', budgetId: shown.id }); } : null), [shown]);
   // The dialog gives the focus back to what opened it, unless that has gone meanwhile (an account page's feed strip, once
   // the feed works again): then the account's name on the page takes it.
   const wasOpen = useRef(false);
   useEffect(() => {
-    if (wasOpen.current && !dialog && document.activeElement === document.body) document.querySelector<HTMLElement>('.acct-head h1')?.focus();
+    // Never while a window is open: the page's heading is behind it, and the window puts the focus back itself.
+    if (wasOpen.current && !dialog && document.activeElement === document.body && !document.querySelector('.win')) {
+      document.querySelector<HTMLElement>('.acct-head h1')?.focus();
+    }
+    if (wasOpen.current && !dialog) { const closed = afterDialog.current; afterDialog.current = null; closed?.(); }
     wasOpen.current = !!dialog;
   }, [dialog]);
 
