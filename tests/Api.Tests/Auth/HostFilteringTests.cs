@@ -11,18 +11,22 @@ namespace Budgeting.Api.Tests.Auth;
 /// Host filtering for the Windows app (docs/SPEC.md 4.34 "The server's environment"): with
 /// <c>AllowedHosts=127.0.0.1;localhost</c>, a page that reaches the port under another name (DNS rebinding) is refused,
 /// even when it sends <c>X-Forwarded-Host</c> naming an allowed host from a trusted address, because host filtering runs
-/// before the forwarded headers are read. Under the default <c>TRUSTED_PROXIES</c> (loopback trusted); the same under
-/// <c>none</c> is added with S4, which brings that setting.
+/// before the forwarded headers are read. Run under the default <c>TRUSTED_PROXIES</c> (loopback trusted, so the header
+/// would be believed if it were read first) and under <c>none</c>, the Windows app's setting.
 /// </summary>
-public sealed class HostFilteringTests : IDisposable
+public abstract class HostFilteringTests : IDisposable
 {
-    private readonly TestHost _host = new() { Settings = { ["AllowedHosts"] = "127.0.0.1;localhost" } };
+    private readonly TestHost _host;
     private readonly WebApplicationFactory<Program> _app;
 
-    public HostFilteringTests() =>
-        // Every request arrives from 127.0.0.1, which the default TRUSTED_PROXIES believes: set before anything else runs.
+    protected HostFilteringTests(string? trustedProxies)
+    {
+        _host = new() { Settings = { ["AllowedHosts"] = "127.0.0.1;localhost" } };
+        if (trustedProxies is not null) _host.Settings["TRUSTED_PROXIES"] = trustedProxies;
+        // Every request arrives from 127.0.0.1: set before anything else runs.
         _app = _host.WithWebHostBuilder(b => b.ConfigureTestServices(s =>
             s.Insert(0, ServiceDescriptor.Transient<IStartupFilter, FromLoopback>())));
+    }
 
     public void Dispose()
     {
@@ -77,3 +81,9 @@ public sealed class HostFilteringTests : IDisposable
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
     }
 }
+
+/// <summary>Host filtering under the default <c>TRUSTED_PROXIES</c>, which believes loopback.</summary>
+public sealed class HostFilteringDefaultProxiesTests() : HostFilteringTests(null);
+
+/// <summary>Host filtering under <c>TRUSTED_PROXIES=none</c>, as the Windows app starts the server (docs/SPEC.md 4.34).</summary>
+public sealed class HostFilteringNoProxiesTests() : HostFilteringTests("none");
