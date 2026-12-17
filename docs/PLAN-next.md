@@ -200,7 +200,7 @@ synced" and one action. SPEC 4.18 "Web client" is the record.
     `GET /bank-feed/connections`, `DELETE /bank-feed/connections/{id}`, exactly as SPEC 4.18 (codes `bank_feed_not_set_up`,
     `bank_feed_return_invalid`, `bank_feed_unreachable`; redirect codes `state_invalid`, `issuer_mismatch`,
     `exchange_failed`, `declined`, `not_admin`). The redirect address sent to openfeed is built from the request's scheme,
-    host and `PathBase` as `privacyUrl` is.
+    host and `PathBase` as `jwksUrl` is.
 
 - [ ] **Write failing tests first.** Connect: 409 before set-up; `returnTo` outside this budget 400; the PAR's
   `redirect_uri` is this budget's callback; a `BankFeedStart` row exists after and holds no token. Callback: an unknown,
