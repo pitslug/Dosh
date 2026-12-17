@@ -5,22 +5,22 @@ public class InstallIdsTests
     [Fact]
     public void The_names_that_locate_an_install_are_the_specs_fixed_words()
     {
-        Assert.Equal("HouseholdBudget", InstallIds.PackageId);
-        Assert.Equal("HouseholdBudgetData", InstallIds.DataFolderName);
-        Assert.Equal("HouseholdBudget", InstallIds.RunEntryName);
-        Assert.Equal("HouseholdBudget-backup-", InstallIds.BackupPrefix);
+        Assert.Equal("Dosh", InstallIds.PackageId);
+        Assert.Equal("DoshData", InstallIds.DataFolderName);
+        Assert.Equal("Dosh", InstallIds.RunEntryName);
+        Assert.Equal("Dosh-backup-", InstallIds.BackupPrefix);
     }
 
     [Fact]
     public void The_mutex_is_global_and_named_for_the_account()
     {
-        Assert.Equal("Global\\HouseholdBudget-S-1-5-21-1000", InstallIds.MutexName("S-1-5-21-1000"));
+        Assert.Equal("Global\\Dosh-S-1-5-21-1000", InstallIds.MutexName("S-1-5-21-1000"));
     }
 
     [Fact]
     public void The_quit_event_is_local_and_named_for_the_account()
     {
-        Assert.Equal("Local\\HouseholdBudget-quit-S-1-5-21-1000", InstallIds.QuitEventName("S-1-5-21-1000"));
+        Assert.Equal("Local\\Dosh-quit-S-1-5-21-1000", InstallIds.QuitEventName("S-1-5-21-1000"));
     }
 
     [Fact]
@@ -59,7 +59,7 @@ public class InstallIdsTests
     public void The_data_folder_sits_in_local_app_data_under_its_fixed_name()
     {
         var local = Path.Combine(Path.GetTempPath(), "local");
-        Assert.Equal(Path.Combine(local, "HouseholdBudgetData"), InstallIds.DataFolder(local));
+        Assert.Equal(Path.Combine(local, "DoshData"), InstallIds.DataFolder(local));
     }
 
     [Fact]

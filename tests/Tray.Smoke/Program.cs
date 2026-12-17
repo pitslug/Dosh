@@ -57,7 +57,7 @@ internal static class Program
         Environment.SetEnvironmentVariable("ASPNETCORE_URLS", plantedUrl);
         Environment.SetEnvironmentVariable("Kestrel__Endpoints__Planted__Url", plantedUrl);
 
-        var dataFolder = Path.Combine(Path.GetTempPath(), "householdbudget-smoke-" + Guid.NewGuid().ToString("N"));
+        var dataFolder = Path.Combine(Path.GetTempPath(), "dosh-smoke-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dataFolder);
         var output = new OutputTail(50);
         Server? server = null;

@@ -104,7 +104,7 @@ jobs:
       - name: List the files to publish
         run: |
           $dir = [System.IO.Path]::GetFullPath($env:RELEASES_DIR)
-          $files = @('HouseholdBudget-win-Setup.exe', 'releases.win.json', 'RELEASES', "HouseholdBudget-$env:VERSION-full.nupkg") |
+          $files = @('Dosh-win-Setup.exe', 'releases.win.json', 'RELEASES', "Dosh-$env:VERSION-full.nupkg") |
             ForEach-Object { Join-Path $dir $_ }
           foreach ($f in $files) { if (-not (Test-Path -LiteralPath $f)) { Write-Output "::error::vpk wrote no $f."; exit 1 } }
           $files += @(Get-ChildItem -Path $dir -Filter '*-delta.nupkg' | ForEach-Object { $_.FullName })

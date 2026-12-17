@@ -9,16 +9,16 @@ namespace Budgeting.Tray.Rules;
 public static partial class InstallIds
 {
     /// <summary>Velopack's package id; the install folder is <c>%LOCALAPPDATA%</c> plus this.</summary>
-    public const string PackageId = "HouseholdBudget";
+    public const string PackageId = "Dosh";
 
     /// <summary>The data folder's name under <c>%LOCALAPPDATA%</c>, never inside the install folder.</summary>
-    public const string DataFolderName = "HouseholdBudgetData";
+    public const string DataFolderName = "DoshData";
 
     /// <summary>The value name of the tray's entry under the current user's Run key.</summary>
-    public const string RunEntryName = "HouseholdBudget";
+    public const string RunEntryName = "Dosh";
 
     /// <summary>The start of every backup copy's file name.</summary>
-    public const string BackupPrefix = "HouseholdBudget-backup-";
+    public const string BackupPrefix = "Dosh-backup-";
 
     /// <summary>The single-instance mutex for one Windows account, named by its SID.</summary>
     public static string MutexName(string sid) => "Global\\" + PackageId + "-" + Checked(sid);

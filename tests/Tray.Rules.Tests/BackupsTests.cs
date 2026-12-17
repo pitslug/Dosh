@@ -10,7 +10,7 @@ public class BackupsTests
     [Fact]
     public void A_copys_name_is_the_fixed_prefix_the_install_id_and_the_local_time()
     {
-        Assert.Equal("HouseholdBudget-backup-0123abcd-20261218-093015.db",
+        Assert.Equal("Dosh-backup-0123abcd-20261218-093015.db",
             Backups.FileName(Id, new DateTime(2026, 12, 18, 9, 30, 15)));
     }
 
@@ -44,9 +44,9 @@ public class BackupsTests
         var theirs = Enumerable.Range(0, 20).Select(d => Name(Other, d)).ToList();
         string[] unrelated =
         [
-            "notes.db", "HouseholdBudget-backup-0123abcd-20261101-000000.db.partial",
-            "HouseholdBudget-backup-0123abcd-2026110-000000.db", "HouseholdBudget-backup-0123abcd-20261101-000000.db.old",
-            "householdbudget-backup-0123abcd-20261101-000000.db", "Dosh-backup-0123abcd-20261101-000000.db",
+            "notes.db", "Dosh-backup-0123abcd-20261101-000000.db.partial",
+            "Dosh-backup-0123abcd-2026110-000000.db", "Dosh-backup-0123abcd-20261101-000000.db.old",
+            "dosh-backup-0123abcd-20261101-000000.db", "Other-backup-0123abcd-20261101-000000.db",
         ];
         var all = mine.Concat(theirs).Concat(unrelated).Reverse().ToList();
 

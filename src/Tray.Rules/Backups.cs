@@ -21,10 +21,10 @@ public static partial class Backups
     // sqlite's rollback journal beside a partial copy, left when a copy was cut short.
     private const string JournalSuffix = "-journal";
 
-    [GeneratedRegex("^HouseholdBudget-backup-(?<id>[0-9a-f]{8})-(?<stamp>[0-9]{8}-[0-9]{6})[.]db\\z", RegexOptions.CultureInvariant)]
+    [GeneratedRegex("^Dosh-backup-(?<id>[0-9a-f]{8})-(?<stamp>[0-9]{8}-[0-9]{6})[.]db\\z", RegexOptions.CultureInvariant)]
     private static partial Regex CopyShape();
 
-    [GeneratedRegex("^HouseholdBudget-backup-(?<id>[0-9a-f]{8})-[0-9]{8}-[0-9]{6}[.]db[.]partial(-journal)?\\z", RegexOptions.CultureInvariant)]
+    [GeneratedRegex("^Dosh-backup-(?<id>[0-9a-f]{8})-[0-9]{8}-[0-9]{6}[.]db[.]partial(-journal)?\\z", RegexOptions.CultureInvariant)]
     private static partial Regex PartialShape();
 
     /// <summary>A copy's file name: the fixed prefix, this install's id and the local time.</summary>

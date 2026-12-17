@@ -16,17 +16,17 @@ public sealed class StartupPathTests
         new(IsWindows: true, Variable: name => name == "LOCALAPPDATA" ? localAppData : null);
 
     [Theory]
-    [InlineData(@"C:\Users\Someone\AppData\Local\HouseholdBudgetData\config", @"%LOCALAPPDATA%\HouseholdBudgetData\config")]
-    [InlineData(@"c:\users\someone\appdata\local\HouseholdBudgetData\budget.db", @"%LOCALAPPDATA%\HouseholdBudgetData\budget.db")]
+    [InlineData(@"C:\Users\Someone\AppData\Local\DoshData\config", @"%LOCALAPPDATA%\DoshData\config")]
+    [InlineData(@"c:\users\someone\appdata\local\DoshData\budget.db", @"%LOCALAPPDATA%\DoshData\budget.db")]
     [InlineData(@"C:\Users\Someone\AppData\Local", @"%LOCALAPPDATA%")]
     [InlineData(@"C:\Users\Someone\AppData\Local\", @"%LOCALAPPDATA%\")]
-    [InlineData(@"C:\Users\Someone\AppData\Local/HouseholdBudgetData", @"%LOCALAPPDATA%/HouseholdBudgetData")]
+    [InlineData(@"C:\Users\Someone\AppData\Local/DoshData", @"%LOCALAPPDATA%/DoshData")]
     public void On_Windows_a_path_under_LOCALAPPDATA_is_written_relative_to_it(string path, string written) =>
         Assert.Equal(written, StartupSummary.PathForLog(path, Windows(@"C:\Users\Someone\AppData\Local")));
 
     [Fact]
     public void A_LOCALAPPDATA_ending_in_a_separator_is_matched_the_same() =>
-        Assert.Equal(@"%LOCALAPPDATA%\HouseholdBudgetData", StartupSummary.PathForLog(@"C:\Users\Someone\AppData\Local\HouseholdBudgetData", Windows(@"C:\Users\Someone\AppData\Local\")));
+        Assert.Equal(@"%LOCALAPPDATA%\DoshData", StartupSummary.PathForLog(@"C:\Users\Someone\AppData\Local\DoshData", Windows(@"C:\Users\Someone\AppData\Local\")));
 
     [Theory]
     [InlineData(@"C:\Users\Someone\AppData\LocalLow\Data")] // a sibling that starts with the same letters
@@ -53,7 +53,7 @@ public sealed class StartupPathTests
     public void The_start_up_line_writes_the_data_directory_relative_to_LOCALAPPDATA_on_Windows()
     {
         var root = Path.Combine(Path.GetTempPath(), "someone-" + Guid.NewGuid().ToString("N"));
-        var dataDir = Path.Combine(root, "HouseholdBudgetData", "config");
+        var dataDir = Path.Combine(root, "DoshData", "config");
         var logs = new RecordingLogs();
         using var host = new TestHost { Settings = { ["DATA_DIR"] = dataDir } };
         using var app = host.WithWebHostBuilder(b => b
@@ -63,7 +63,7 @@ public sealed class StartupPathTests
 
         var data = Assert.Single(logs.Where("Data directory"));
         var written = (string?)data["DataDir"];
-        Assert.Equal("%LOCALAPPDATA%" + Path.DirectorySeparatorChar + Path.Combine("HouseholdBudgetData", "config"), written);
+        Assert.Equal("%LOCALAPPDATA%" + Path.DirectorySeparatorChar + Path.Combine("DoshData", "config"), written);
         Assert.DoesNotContain(root, logs.Everything, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -71,7 +71,7 @@ public sealed class StartupPathTests
     public void The_start_up_line_writes_the_data_directory_as_set_where_not_on_Windows()
     {
         var root = Path.Combine(Path.GetTempPath(), "someone-" + Guid.NewGuid().ToString("N"));
-        var dataDir = Path.Combine(root, "HouseholdBudgetData", "config");
+        var dataDir = Path.Combine(root, "DoshData", "config");
         var logs = new RecordingLogs();
         using var host = new TestHost { Settings = { ["DATA_DIR"] = dataDir } };
         using var app = host.WithWebHostBuilder(b => b

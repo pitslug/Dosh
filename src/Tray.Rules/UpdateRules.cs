@@ -17,13 +17,13 @@ public static class UpdateRules
     /// Set to exactly <c>1</c> in the tray's own environment, the tray makes no update check at all (CI's install test, so
     /// it never asks GitHub for releases).
     /// </summary>
-    public const string NoCheckVariable = "HOUSEHOLDBUDGET_NO_UPDATE_CHECK";
+    public const string NoCheckVariable = "DOSH_NO_UPDATE_CHECK";
 
     /// <summary>
     /// A test switch: a full path to a folder of packed releases, read instead of GitHub. Only a hand test sets it (an
     /// update tried on one PC before any release exists); nothing the installer writes ever does.
     /// </summary>
-    public const string LocalSourceVariable = "HOUSEHOLDBUDGET_UPDATE_SOURCE";
+    public const string LocalSourceVariable = "DOSH_UPDATE_SOURCE";
 
     /// <summary>The running version from the assembly's informational version, without build metadata (<c>+sha</c>).</summary>
     public static string? RunningVersion(string? informational)

@@ -4,7 +4,7 @@ namespace Budgeting.Tray.Rules.Tests;
 
 public class ServerEnvironmentTests
 {
-    private static readonly string Data = Path.Combine(Path.GetTempPath(), "local", "HouseholdBudgetData");
+    private static readonly string Data = Path.Combine(Path.GetTempPath(), "local", "DoshData");
 
     // A Windows that answers every name, the ones that could bind the server elsewhere included.
     private static string? Everything(string name) => "value-of-" + name;
@@ -106,7 +106,7 @@ public class ServerEnvironmentTests
     [InlineData("equals=sign")]
     public void Any_data_folder_reads_back_as_the_same_data_source(string folderName)
     {
-        var folder = Path.Combine(Path.GetTempPath(), folderName, "HouseholdBudgetData");
+        var folder = Path.Combine(Path.GetTempPath(), folderName, "DoshData");
         var env = ServerEnvironment.For(folder, 47815, Everything, reset: null);
 
         Assert.Equal(Path.Combine(folder, "budget.db"), new SqliteConnectionStringBuilder(env["DB_SQLITE"]).DataSource);
@@ -125,6 +125,6 @@ public class ServerEnvironmentTests
     [Fact]
     public void A_data_folder_that_is_not_a_full_path_is_refused()
     {
-        Assert.Throws<ArgumentException>(() => ServerEnvironment.For("HouseholdBudgetData", 47815, Everything, reset: null));
+        Assert.Throws<ArgumentException>(() => ServerEnvironment.For("DoshData", 47815, Everything, reset: null));
     }
 }

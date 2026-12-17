@@ -28,10 +28,10 @@ code.
 ## Global constraints
 
 - "Dosh" never appears in a code identifier. Names people see come from `APP_NAME`. The names that locate an install or its
-  data are the constants in 4.34 "Fixed identities", copied exactly: package id `HouseholdBudget`, data folder
-  `%LOCALAPPDATA%\HouseholdBudgetData`, Run entry `HouseholdBudget`, mutex `Global\HouseholdBudget-<SID>`, backup prefix
-  `HouseholdBudget-backup-`.
-- Backslashes in C# string literals (`Global\\HouseholdBudget-`, Windows paths) are written through a script, never the edit
+  data are the constants in 4.34 "Fixed identities", copied exactly: package id `Dosh`, data folder
+  `%LOCALAPPDATA%\DoshData`, Run entry `Dosh`, mutex `Global\Dosh-<SID>`, backup prefix
+  `Dosh-backup-`.
+- Backslashes in C# string literals (`Global\\Dosh-`, Windows paths) are written through a script, never the edit
   tools (AGENTS.md); check the file for raw characters after writing.
 - Nothing in the repo reaches GitHub's API, openfeed or YNAB. GitHub requests go through one handler factory that `TestHost`
   replaces with a stub; `TestHost` removes the update-check service.
@@ -462,9 +462,9 @@ uses the version line's style).
   `.github/scripts/test-filter.sh` handles a second test assembly, and say so in the report.
 
 **Interfaces (produced, namespace `Budgeting.Tray.Rules`):**
-- `static class InstallIds`: `const string PackageId = "HouseholdBudget"`, `DataFolderName = "HouseholdBudgetData"`,
-  `RunEntryName = "HouseholdBudget"`, `BackupPrefix = "HouseholdBudget-backup-"`; `static string MutexName(string sid)` →
-  `Global\HouseholdBudget-<sid>`; `static string QuitEventName(string sid)` → `Local\HouseholdBudget-quit-<sid>` (SPEC
+- `static class InstallIds`: `const string PackageId = "Dosh"`, `DataFolderName = "DoshData"`,
+  `RunEntryName = "Dosh"`, `BackupPrefix = "Dosh-backup-"`; `static string MutexName(string sid)` →
+  `Global\Dosh-<sid>`; `static string QuitEventName(string sid)` → `Local\Dosh-quit-<sid>` (SPEC
   4.35, the uninstall's request to quit); `static string DataFolder(string localAppData)`.
 - `sealed record DesktopSettings(int? Port, string? BackupFolder, string? InstallId, DateTimeOffset? LastBackupAt, bool
   LastBackupFailed, bool FirstStartDone)` and `static class DesktopSettingsFile { static DesktopSettings
@@ -480,7 +480,7 @@ uses the version line's style).
   4.34's list (`DB_PROVIDER`, `DB_SQLITE`, `DATA_DIR`, `ASPNETCORE_URLS`, `AllowedHosts`, `TRUSTED_PROXIES`,
   `INSTALL_KIND`, `STOP_WHEN_STDIN_CLOSES`, and the two reset settings only when `reset` is given).
 - `static class Backups`: `static string FileName(string installId, DateTime localNow)` →
-  `HouseholdBudget-backup-<id>-<yyyyMMdd-HHmmss>.db`; `static bool IsDue(DateTimeOffset? last, DateTimeOffset now)` (more
+  `Dosh-backup-<id>-<yyyyMMdd-HHmmss>.db`; `static bool IsDue(DateTimeOffset? last, DateTimeOffset now)` (more
   than 24 hours, or never); `static IReadOnlyList<string> ToDelete(IEnumerable<string> fileNames, string installId)` (of
   exactly this install's shape, all but the newest 14 by the name's stamp; nothing else); `static IReadOnlyList<string>
   PartialsToDelete(IEnumerable<string> fileNames, string installId)`; `static void Copy(string databasePath, string
@@ -564,7 +564,7 @@ uses the version line's style).
   `StartAtSignIn.cs` (the Run entry under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`), `TrayLog.cs`.
 - The server's publish is found at `<install folder>\server\` (P3 lays it out that way). For local runs `--server <path>`
   names it, and then `--data <folder>` is required (the tray refuses to start without it), so a hand check never touches the
-  real `%LOCALAPPDATA%\HouseholdBudgetData`.
+  real `%LOCALAPPDATA%\DoshData`.
 - Published self-contained for `win-x64` like the server, so a PC without .NET runs it, unless P0 shows that `vpk pack
   --framework` installs the desktop runtime reliably; the coordinator chooses from P0's answer and records it in 4.35.
 
@@ -605,8 +605,8 @@ uses the version line's style).
 ## Part P0: Velopack facts (spike, nothing kept)
 
 - [ ] In a scratch folder outside the repo, install the `vpk` tool (`dotnet tool install -g vpk`, from nuget.org), pack a
-  hello-world `net8.0-windows` app with `--packId HouseholdBudgetSpike`, install it, and record: the install folder; what
-  uninstall removes (create `%LOCALAPPDATA%\HouseholdBudgetSpikeData\x.txt` and a file inside the install folder first);
+  hello-world `net8.0-windows` app with `--packId DoshSpike`, install it, and record: the install folder; what
+  uninstall removes (create `%LOCALAPPDATA%\DoshSpikeData\x.txt` and a file inside the install folder first);
   whether a downloaded update is applied by Velopack at the next start without the app calling `ApplyUpdatesAndRestart`
   (pack 1.0.1, download it through `UpdateManager.DownloadUpdatesAsync` from a local folder source, quit, start); which hooks
   run at install and uninstall (`VelopackApp.Build().OnAfterInstallFastCallback`, `OnBeforeUninstallFastCallback`) for writing
@@ -669,7 +669,7 @@ ci.yml` (the release job after `image` on a tag), `.github/workflows/windows-rel
 pack`), `docs/release-notes/test-build.md` (a fixed note saying this is a test build for testers).
 
 **Behaviour:**
-- Layout: the tray at the package root, the server publish in `server\`. `vpk pack --packId HouseholdBudget --packTitle
+- Layout: the tray at the package root, the server publish in `server\`. `vpk pack --packId Dosh --packTitle
   <APP_NAME> --packVersion <version> --mainExe <tray exe> --packDir <layout> --runtime win-x64 --shortcuts StartMenuRoot`
   (P0: without `--runtime` vpk defaults to x86; the default shortcuts add a desktop one the spec does not want). Velopack
   replaces `current\` whole on update, so nothing is ever written inside the install folder.
@@ -703,7 +703,7 @@ pack`), `docs/release-notes/test-build.md` (a fixed note saying this is a test b
   API, then uninstall with `Update.exe --uninstall --silent` while the tray is still running, and assert the tray has exited,
   the install folder is gone, and the data folder and `budget.db` still exist. P0
   says how to run Velopack's setup and uninstall silently. The tray skips its update check when its own environment has
-  `HOUSEHOLDBUDGET_NO_UPDATE_CHECK=1`, which this step sets, so CI's install never asks GitHub for releases.
+  `DOSH_NO_UPDATE_CHECK=1`, which this step sets, so CI's install never asks GitHub for releases.
 - [ ] Run a test build from `windows-app` once (the coordinator starts it), install it on this PC, and check by hand: the
   Start menu entry and its name, the Run entry, start at sign-in (sign out and in), a second test build appearing as Update
   ready with `update.json` written and the web line showing it, Quit applying it, Restart to update applying it and opening

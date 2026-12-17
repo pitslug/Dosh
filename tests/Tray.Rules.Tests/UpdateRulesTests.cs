@@ -58,14 +58,14 @@ public class UpdateRulesTests
     [InlineData(" 1", false)]
     public void Only_the_exact_switch_skips_the_check(string? value, bool expected)
     {
-        Assert.Equal("HOUSEHOLDBUDGET_NO_UPDATE_CHECK", UpdateRules.NoCheckVariable as object);
+        Assert.Equal("DOSH_NO_UPDATE_CHECK", UpdateRules.NoCheckVariable as object);
         Assert.Equal(expected, UpdateRules.SkipsCheck(value));
     }
 
     [Fact]
     public void A_local_source_is_taken_only_as_a_full_path()
     {
-        Assert.Equal("HOUSEHOLDBUDGET_UPDATE_SOURCE", UpdateRules.LocalSourceVariable as object);
+        Assert.Equal("DOSH_UPDATE_SOURCE", UpdateRules.LocalSourceVariable as object);
         var full = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "releases"));
         Assert.Equal(full, UpdateRules.LocalSource(full));
         Assert.Null(UpdateRules.LocalSource(null));

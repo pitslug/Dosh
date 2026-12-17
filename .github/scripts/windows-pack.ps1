@@ -2,11 +2,11 @@
 .SYNOPSIS
 Packs the Windows app (docs/SPEC.md 4.35): the web client built, the server published self-contained for win-x64 with
 the web client in its wwwroot, the tray published beside it, and both packed by Velopack's vpk into one package with the
-package id HouseholdBudget.
+package id Dosh.
 
 .DESCRIPTION
 Layout: the tray at the package root, the server in server\ (the tray looks for it at <tray folder>\server\). The
-package installs to %LOCALAPPDATA%\HouseholdBudget, adds a Start menu entry only, and has the version given here, which
+package installs to %LOCALAPPDATA%\Dosh, adds a Start menu entry only, and has the version given here, which
 both programs carry as their informational version. Any step that fails stops the script with a non-zero exit.
 
 With -PublishOnly it stops after the server's publish: the web client built and the server published, with the web
@@ -59,7 +59,7 @@ if (-not $PublishOnly) {
 }
 $web = Join-Path $repo 'src\web'
 $output = [System.IO.Path]::GetFullPath($OutputDir)
-$layout = Join-Path ([System.IO.Path]::GetTempPath()) ('householdbudget-pack-' + [guid]::NewGuid().ToString('N'))
+$layout = Join-Path ([System.IO.Path]::GetTempPath()) ('dosh-pack-' + [guid]::NewGuid().ToString('N'))
 # A publish only writes the server straight into the output folder.
 $server = $(if ($PublishOnly) { $output } else { Join-Path $layout 'server' })
 $trayExe = 'Budgeting.Tray.exe'
@@ -102,7 +102,7 @@ try {
     # The setup program's icon: the web client's 32 px favicon in an .ico of one PNG image (an ICO header, one directory
     # entry, then the PNG's bytes), written outside the layout so it is not packed.
     $png = [System.IO.File]::ReadAllBytes((Join-Path $wwwroot 'favicon-32.png'))
-    $icon = Join-Path ([System.IO.Path]::GetTempPath()) ('householdbudget-icon-' + [guid]::NewGuid().ToString('N') + '.ico')
+    $icon = Join-Path ([System.IO.Path]::GetTempPath()) ('dosh-icon-' + [guid]::NewGuid().ToString('N') + '.ico')
     $ico = New-Object System.IO.MemoryStream
     $w = New-Object System.IO.BinaryWriter($ico)
     $w.Write([uint16]0); $w.Write([uint16]1); $w.Write([uint16]1)
@@ -113,7 +113,7 @@ try {
 
     # --runtime win-x64: without it vpk packs for x86. --shortcuts StartMenuRoot: no desktop shortcut (4.35).
     Invoke-Step 'vpk pack' {
-        vpk pack --packId HouseholdBudget --packTitle $AppName --packAuthors $AppName --packVersion $Version `
+        vpk pack --packId Dosh --packTitle $AppName --packAuthors $AppName --packVersion $Version `
             --packDir $layout --mainExe $trayExe --icon $icon --runtime win-x64 --shortcuts StartMenuRoot --outputDir $output
     }
 }

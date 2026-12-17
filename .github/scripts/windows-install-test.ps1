@@ -6,7 +6,7 @@ app or its data.
 
 .DESCRIPTION
 Runs the setup program silently (which starts nothing), starts the installed tray with update checks off
-(HOUSEHOLDBUDGET_NO_UPDATE_CHECK=1, so CI never asks GitHub for releases), waits for the server to answer on the port the
+(DOSH_NO_UPDATE_CHECK=1, so CI never asks GitHub for releases), waits for the server to answer on the port the
 tray stored, creates the first user and writes an account through the API, then uninstalls silently with the tray still
 running. It asserts the tray and its server have exited, the install folder and the Run entry are gone, and the data
 folder and budget.db are kept; then it deletes the data folder. Any failure stops with a non-zero exit.
@@ -22,11 +22,11 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
 # The fixed identities of docs/SPEC.md 4.34 (Tray.Rules' InstallIds).
-$install = Join-Path $env:LOCALAPPDATA 'HouseholdBudget'
-$data = Join-Path $env:LOCALAPPDATA 'HouseholdBudgetData'
+$install = Join-Path $env:LOCALAPPDATA 'Dosh'
+$data = Join-Path $env:LOCALAPPDATA 'DoshData'
 $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
-$runName = 'HouseholdBudget'
-$setup = Join-Path ([System.IO.Path]::GetFullPath($ReleasesDir)) 'HouseholdBudget-win-Setup.exe'
+$runName = 'Dosh'
+$setup = Join-Path ([System.IO.Path]::GetFullPath($ReleasesDir)) 'Dosh-win-Setup.exe'
 
 function Wait-Until([int]$Seconds, [scriptblock]$Condition) {
     $deadline = (Get-Date).AddSeconds($Seconds)
@@ -72,7 +72,7 @@ try {
     if (Get-Process -Name 'Budgeting.Tray' -ErrorAction SilentlyContinue) { throw 'The silent setup started the tray.' }
 
     Write-Host '==> Start the installed tray'
-    $env:HOUSEHOLDBUDGET_NO_UPDATE_CHECK = '1'
+    $env:DOSH_NO_UPDATE_CHECK = '1'
     # --at-sign-in, as the Run entry starts it: no browser is opened on the runner.
     $tray = Start-Process -FilePath $trayExe -ArgumentList '--at-sign-in' -PassThru
     if (-not (Wait-Until 60 { (Get-StoredPort) -gt 0 })) { throw 'The tray stored no port within 60 seconds.' }
@@ -114,7 +114,7 @@ accounts = db.execute("select count(*) from Accounts where Name = 'Install test 
 print(users, accounts)
 sys.exit(0 if users == 1 and accounts == 1 else 1)
 '@
-    $checkFile = Join-Path ([System.IO.Path]::GetTempPath()) 'householdbudget-install-check.py'
+    $checkFile = Join-Path ([System.IO.Path]::GetTempPath()) 'dosh-install-check.py'
     Set-Content -Path $checkFile -Value $check
     python $checkFile ((Join-Path $data 'budget.db') -replace '\\', '/')
     if ($LASTEXITCODE -ne 0) { throw 'The user or the account written is not in the kept budget.db.' }
