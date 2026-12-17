@@ -20,6 +20,9 @@ public sealed class AuthSettings
 
     public const string RecoveryFileKey = "AUTH_RESET_ADMIN_PASSWORD_FILE";
 
+    /// <summary>Where recovery writes its outcome as one word (docs/SPEC.md 4.34 "Reset password"); set by the Windows app.</summary>
+    public const string RecoveryOutcomeFileKey = "AUTH_RESET_OUTCOME_FILE";
+
     // Settings that only ever come from the environment.
     public string AppName { get; set; } = DefaultAppName;
     public string TrustedProxies { get; set; } = DefaultTrustedProxies;
@@ -28,6 +31,7 @@ public sealed class AuthSettings
     public bool TrustedProxiesFromSetting { get; set; }
     public string DataDir { get; set; } = DefaultDataDir;
     public string? RecoveryFile { get; set; }
+    public string? RecoveryOutcomeFile { get; set; }
 
     // The environment layer of settings an admin can also change in the app. Null means "not set in the environment".
     internal bool? EnvPasswordEnabled { get; set; }
@@ -46,6 +50,7 @@ public sealed class AuthSettings
         TrustedProxiesFromSetting = proxies is not null;
         DataDir = NonEmpty(config["DATA_DIR"]) ?? DefaultDataDir;
         RecoveryFile = NonEmpty(config[RecoveryFileKey]);
+        RecoveryOutcomeFile = NonEmpty(config[RecoveryOutcomeFileKey]);
 
         // A value that is present but not a clear yes or no keeps the safe default and still counts as set,
         // so the app shows it as fixed by the server rather than silently letting the database decide.

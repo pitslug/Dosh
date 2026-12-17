@@ -15,10 +15,17 @@ namespace Budgeting.Api.Tests.About;
 /// The release check on a server (docs/SPEC.md 4.36): one minute after start, then every 24 hours, on the injected clock;
 /// GitHub's newest full release, no token, the app name as the only user agent, an answer of at most 64 KiB, kept only when
 /// its tag and address have the right shapes. A failure keeps the last answer and logs a fixed event. Each test starts its
-/// own check on a clock it moves, against <see cref="StubGitHub"/>; nothing reaches GitHub. All values are invented.
+/// own check on a clock it moves, against <see cref="StubGitHub"/>; nothing reaches GitHub. All values are invented. Not run in
+/// parallel with other classes: the check's loop runs on the thread pool, which a full parallel run can starve.
 /// </summary>
+[Collection(UpdateCheckTests.Serial)]
 public class UpdateCheckTests
 {
+    public const string Serial = "UpdateCheckTests, not in parallel";
+
+    /// <summary>Only a hang reaches it: each wait gets its own, so slow earlier waits never shorten a later one.</summary>
+    private static readonly TimeSpan HangBound = TimeSpan.FromMinutes(2);
+
     private const string AppName = "Household Budget";
     private const string Repository = "example/app";
 
@@ -30,7 +37,6 @@ public class UpdateCheckTests
         public TimerClock Clock { get; } = new(DateTimeOffset.UtcNow);
         public UpdateCheck Service { get; }
         private readonly ILoggerFactory _loggers;
-        private readonly CancellationTokenSource _timeout = new(TimeSpan.FromSeconds(30));
 
         public Check(InstallSettings? settings = null, string appName = AppName)
         {
@@ -45,16 +51,16 @@ public class UpdateCheckTests
         public async Task RunAsync(TimeSpan by)
         {
             Clock.Advance(by);
-            await Service.WaitForRunAsync(_timeout.Token);
+            using var hang = new CancellationTokenSource(HangBound);
+            await Service.WaitForRunAsync(hang.Token);
         }
 
         public async ValueTask DisposeAsync()
         {
-            using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            using var stop = new CancellationTokenSource(HangBound);
             await Service.StopAsync(stop.Token);
             Service.Dispose();
             _loggers.Dispose();
-            _timeout.Dispose();
         }
     }
 
@@ -342,3 +348,6 @@ public class UpdateCheckTests
         Assert.Equal("1.0.1", check.Latest.Current?.Version);
     }
 }
+
+[CollectionDefinition(UpdateCheckTests.Serial, DisableParallelization = true)]
+public sealed class UpdateCheckSerialCollection;

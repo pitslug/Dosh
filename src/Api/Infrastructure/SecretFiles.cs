@@ -11,9 +11,10 @@ public static class SecretFiles
 
     /// <summary>
     /// Settings that end in _FILE but are not "read this file as the value". The recovery file is read by
-    /// sign-in itself, may legitimately be absent, and holds a password that must not be copied into configuration.
+    /// sign-in itself, may legitimately be absent, and holds a password that must not be copied into configuration. The
+    /// recovery outcome file is where recovery writes, and does not exist until it does (docs/SPEC.md 4.34).
     /// </summary>
-    private static readonly HashSet<string> NotSecretFiles = new(StringComparer.OrdinalIgnoreCase) { "AUTH_RESET_ADMIN_PASSWORD_FILE" };
+    private static readonly HashSet<string> NotSecretFiles = new(StringComparer.OrdinalIgnoreCase) { "AUTH_RESET_ADMIN_PASSWORD_FILE", "AUTH_RESET_OUTCOME_FILE" };
 
     public static IConfigurationBuilder AddSecretFiles(this IConfigurationBuilder builder) =>
         builder.AddSecretFiles(Environment.GetEnvironmentVariables());
