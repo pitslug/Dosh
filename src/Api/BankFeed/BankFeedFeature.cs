@@ -5,11 +5,12 @@ namespace Budgeting.Api.BankFeed;
 
 /// <summary>
 /// Bank feed, step 1 (docs/SPEC.md 4.17): what openfeed's developer portal asks for before this instance can be registered
-/// as an app. An admin fills in who runs the instance (published as the privacy notice at <c>/privacy</c>) and makes the
-/// instance's signing keys (the client key's public half published at <c>/.well-known/jwks.json</c>; the DPoP key never).
+/// as an app. An admin makes the instance's signing keys (the client key's public half published at
+/// <c>/.well-known/jwks.json</c>, and shown in Settings to paste into openfeed; the DPoP key never). The privacy notice is
+/// <c>docs/PRIVACY.md</c> on GitHub, not a page of the server.
 /// Everything here is an instance setting (<see cref="Data.Setting"/> rows), not budget data, so none of it is under
 /// <c>/api/budgets/{budgetId}</c> and <c>IsolationSweepTests</c> has no case for it. The database is the only state: the
-/// two anonymous routes read their rows on every hit, and <see cref="BankFeedKeys"/> only memoises what a stored value
+/// anonymous route reads its rows on every hit, and <see cref="BankFeedKeys"/> only memoises what a stored value
 /// yields.
 /// </summary>
 public sealed class BankFeedFeature : IFeature
@@ -51,15 +52,13 @@ public sealed class BankFeedFeature : IFeature
     public void MapPublicEndpoints(IEndpointRouteBuilder root) => BankFeedPublicEndpoints.Map(root);
 }
 
-/// <summary>The instance-wide <see cref="Data.Setting"/> rows the bank feed keeps. No migration: settings are key-value rows.</summary>
+/// <summary>
+/// The instance-wide <see cref="Data.Setting"/> rows the bank feed keeps. No migration: settings are key-value rows. The
+/// <c>operator_name</c> and <c>operator_contact</c> rows an older version kept for its privacy page are left where they are
+/// and read by nothing (owner, 17 December 2026).
+/// </summary>
 public static class BankFeedSettingKeys
 {
-    /// <summary>Who runs this instance, as typed by an admin (trimmed, 1 to 100 characters).</summary>
-    public const string OperatorName = "operator_name";
-
-    /// <summary>Their contact email (trimmed, at most 254 characters).</summary>
-    public const string OperatorContact = "operator_contact";
-
     /// <summary>The client authentication key: RSA 2048 PKCS#8, protected by <see cref="BankFeedKeys.Protector"/>, base64url.</summary>
     public const string ClientKey = "bank_feed_client_key";
 

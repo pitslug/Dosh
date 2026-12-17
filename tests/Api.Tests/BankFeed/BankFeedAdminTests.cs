@@ -6,43 +6,33 @@ using Budgeting.Api.BankFeed;
 using Budgeting.Api.Data;
 using Budgeting.Api.Tests.Auth;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Diagnostics;
 using static Budgeting.Api.Tests.BankFeed.BankFeedApp;
 
 namespace Budgeting.Api.Tests.BankFeed;
 
 /// <summary>
-/// The admin bank feed API (docs/SPEC.md 4.17): <c>GET /api/bank-feed</c>, <c>PUT /api/bank-feed/operator</c> and
-/// <c>POST /api/bank-feed/keys</c>. Admin only; making or replacing keys needs a fresh sign-in, checked after the cheaper
+/// The admin bank feed API (docs/SPEC.md 4.17): <c>GET /api/bank-feed</c> and <c>POST /api/bank-feed/keys</c>. Admin only; making or replacing keys needs a fresh sign-in, checked after the cheaper
 /// refusals; every write is one save with the tokens of its own read. These are instance settings, not budget data.
 /// </summary>
 public class BankFeedAdminTests
 {
     private const string NotKept = "Bank feed keys cannot be made until the server keeps its signing keys. Set DATA_DIR to a kept volume first.";
-    private const string Exists = "Replacing the keys stops every bank connection made with the old ones until each is made again.";
+    private const string Exists = "Replacing the keys stops every bank connection made with the old ones until each is made again. A key you pasted into openfeed must be pasted again.";
     private const string Unreadable = "The bank feed keys can no longer be read. Set it up again.";
     private const string Changed = "Bank feed settings were changed in the meantime. Reload and try again.";
-    private const string NotHttps = "These addresses are not HTTPS. openfeed needs addresses it can reach over HTTPS: open Settings through your public address.";
-    private const string Missing = "Send both the name and the contact email. To clear them, send both empty.";
-    private const string ContactShape = "The contact must be an email address, such as alex@example.net.";
-
-    private static Task<HttpResponseMessage> PutOperator(HttpClient client, string? name, string? contact) =>
-        client.PutAsJsonAsync("/api/bank-feed/operator", new { operatorName = name, operatorContact = contact });
-
+    private const string NotHttps = "This key address is not HTTPS, so openfeed cannot use it. Open Settings through your public HTTPS address, or paste the public key into openfeed instead.";
     private static async Task<JsonObject> ReadAsync(HttpClient client) => await Json(await client.GetAsync("/api/bank-feed"));
 
     // ---------- who may call ----------
 
     [Fact]
-    public async Task A_member_gets_403_on_all_three_admin_routes()
+    public async Task A_member_gets_403_on_the_admin_routes()
     {
         await using var app = Start();
         var member = await app.MemberAsync();
 
         Assert.Equal(HttpStatusCode.Forbidden, (await member.GetAsync("/api/bank-feed")).StatusCode);
-        Assert.Equal(HttpStatusCode.Forbidden, (await PutOperator(member, "Alex Example", "alex@example.net")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await PostKeys(member, false)).StatusCode);
-        Assert.Null(await app.RowAsync(BankFeedSettingKeys.OperatorName));
         Assert.Null(await app.RowAsync(BankFeedSettingKeys.ClientKey));
     }
 
@@ -76,145 +66,107 @@ public class BankFeedAdminTests
         var read = await ReadAsync(admin);
 
         Assert.Equal(
-            ["operatorName", "operatorContact", "privacyLive", "keys", "keysInDataDir", "privacyUrl", "jwksUrl", "addressWarning",
+            ["keys", "keysInDataDir", "jwksUrl", "jwksText", "addressWarning",
                 "keysExistQuestion", "keysNotKeptText", "keysUnreadableText", "clientId", "appId", "connectReady"],
             read.Select(p => p.Key));
-        Assert.Equal("", (string?)read["operatorName"]);
-        Assert.Equal("", (string?)read["operatorContact"]);
-        Assert.False((bool)read["privacyLive"]!);
         Assert.Equal("none", (string?)read["keys"]);
         Assert.True((bool)read["keysInDataDir"]!);
-        Assert.Equal("https://localhost/privacy", (string?)read["privacyUrl"]);
         Assert.Equal("https://localhost/.well-known/jwks.json", (string?)read["jwksUrl"]);
+        Assert.Null(read["jwksText"]);
         Assert.Equal(Exists, (string?)read["keysExistQuestion"]);
         Assert.Equal(NotKept, (string?)read["keysNotKeptText"]);
         Assert.Equal(Unreadable, (string?)read["keysUnreadableText"]);
     }
 
     [Fact]
-    public async Task The_addresses_and_their_warning_come_from_the_request()
+    public async Task The_key_address_and_its_warning_come_from_the_request()
     {
         // The warning's rule is a table in PublicAddressTests; this checks the read builds both from the request.
         await using var app = Start();
         var read = await ReadAsync(app.Client("http://budget.example.net"));
 
         Assert.Equal(NotHttps, (string?)read["addressWarning"]);
-        Assert.Equal("http://budget.example.net/privacy", (string?)read["privacyUrl"]);
         Assert.Equal("http://budget.example.net/.well-known/jwks.json", (string?)read["jwksUrl"]);
     }
 
-    // ---------- PUT operator ----------
+    // ---------- the key to paste ----------
 
     [Fact]
-    public async Task Saving_the_operator_publishes_the_notice_and_clearing_both_withdraws_it_on_the_next_hit()
+    public async Task The_key_to_paste_is_exactly_the_key_set_the_key_address_serves_and_changes_with_a_replace()
     {
         await using var app = Start();
         var admin = await app.AdminAsync();
+        var anonymous = app.Client();
 
-        var saved = await Json(await PutOperator(admin, "  Alex Example  ", " alex@example.net "));
-        Assert.Equal("Alex Example", (string?)saved["operatorName"]);
-        Assert.Equal("alex@example.net", (string?)saved["operatorContact"]);
-        Assert.True((bool)saved["privacyLive"]!);
-        Assert.Equal("Alex Example", await app.RowAsync(BankFeedSettingKeys.OperatorName));
-        Assert.Equal(HttpStatusCode.OK, (await app.Client().GetAsync("/privacy")).StatusCode);
+        var made = await Json(await PostKeys(admin, false));
+        var served = await anonymous.GetStringAsync("/.well-known/jwks.json");
+        Assert.Equal(served, (string?)made["jwksText"]);
+        Assert.Equal(served, (string?)(await ReadAsync(admin))["jwksText"]);
 
-        var cleared = await Json(await PutOperator(admin, " ", ""));
-        Assert.False((bool)cleared["privacyLive"]!);
-        Assert.Null(await app.RowAsync(BankFeedSettingKeys.OperatorName));
-        Assert.Null(await app.RowAsync(BankFeedSettingKeys.OperatorContact));
-        Assert.Equal(HttpStatusCode.NotFound, (await app.Client().GetAsync("/privacy")).StatusCode);
+        var replaced = await Json(await PostKeys(admin, true));
+        var servedAfter = await anonymous.GetStringAsync("/.well-known/jwks.json");
+        Assert.NotEqual(served, servedAfter);
+        Assert.Equal(servedAfter, (string?)replaced["jwksText"]);
     }
 
     [Fact]
-    public async Task A_refused_operator_is_400_operator_invalid_with_the_rules_words_and_a_missing_value_never_clears()
+    public async Task The_key_to_paste_holds_the_client_keys_public_half_only()
     {
-        // The rule itself is a pure table in OperatorRuleTests; this checks the HTTP shape, and that a body missing a value
-        // (an empty body, or a misspelt field) is refused rather than read as a clear that withdraws the live notice.
         await using var app = Start();
         var admin = await app.AdminAsync();
-        await app.SetOperatorAsync("Alex Example", "alex@example.net");
+        await Json(await PostKeys(admin, false));
 
-        foreach (var (body, words) in new (object Body, string Words)[]
-        {
-            (new { operatorName = "Alex Example", operatorContact = "not-an-email" }, ContactShape),
-            (new { }, Missing),
-            (new { operatorName = "", operatorContatc = "" }, Missing),
-            (new { operatorName = (string?)null, operatorContact = (string?)null }, Missing),
-        })
-        {
-            var response = await admin.PutAsJsonAsync("/api/bank-feed/operator", body);
-            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
-            Assert.Equal("operator_invalid", await Code(response));
-            Assert.Equal(words, await Detail(response));
-        }
-        Assert.Equal("Alex Example", await app.RowAsync(BankFeedSettingKeys.OperatorName));
-        Assert.Equal("alex@example.net", await app.RowAsync(BankFeedSettingKeys.OperatorContact));
-        Assert.Equal(HttpStatusCode.OK, (await app.Client().GetAsync("/privacy")).StatusCode);
+        var set = JsonNode.Parse((string)(await ReadAsync(admin))["jwksText"]!)!.AsObject();
+        var key = Assert.Single(set["keys"]!.AsArray())!.AsObject();
+        Assert.Equal(["kty", "use", "alg", "kid", "n", "e"], key.Select(p => p.Key));
+        Assert.Equal(await app.ModulusAsync(BankFeedSettingKeys.ClientKey), (string?)key["n"]);
+        Assert.DoesNotContain(await app.ModulusAsync(BankFeedSettingKeys.DpopKey), set.ToJsonString());
     }
 
     [Fact]
-    public async Task A_PUT_that_changes_nothing_saves_nothing_and_logs_no_event()
+    public async Task There_is_no_key_to_paste_while_the_keys_are_unreadable()
     {
         await using var app = Start();
         var admin = await app.AdminAsync();
-        Assert.Equal(HttpStatusCode.OK, (await PutOperator(admin, "Alex Example", "alex@example.net")).StatusCode);
-        Assert.Single(app.Logs.Lines, l => l.Contains("Bank feed operator changed", StringComparison.Ordinal));
-        var saves = new SaveCounter();
-        app.Host.Interceptors.Add(saves);
+        await app.SetRowsAsync((BankFeedSettingKeys.ClientKey, app.Protect([1, 2, 3])), (BankFeedSettingKeys.DpopKey, app.Protect([4, 5, 6])));
 
-        Assert.Equal(HttpStatusCode.OK, (await PutOperator(admin, " Alex Example", "alex@example.net ")).StatusCode); // the same once trimmed
-        Assert.Equal(0, saves.Count);
-        Assert.Single(app.Logs.Lines, l => l.Contains("Bank feed operator changed", StringComparison.Ordinal));
+        var read = await ReadAsync(admin);
 
-        Assert.Equal(HttpStatusCode.OK, (await PutOperator(admin, "", "")).StatusCode);
-        Assert.Equal(1, saves.Count);
-        Assert.Equal(2, app.Logs.Lines.Count(l => l.Contains("Bank feed operator changed", StringComparison.Ordinal)));
+        Assert.Equal("unreadable", (string?)read["keys"]);
+        Assert.Null(read["jwksText"]);
+    }
 
-        Assert.Equal(HttpStatusCode.OK, (await PutOperator(admin, "", "")).StatusCode); // clearing what is already clear
-        Assert.Equal(1, saves.Count);
-        Assert.Equal(2, app.Logs.Lines.Count(l => l.Contains("Bank feed operator changed", StringComparison.Ordinal)));
+    // ---------- the privacy notice and operator, removed (owner, 17 December 2026) ----------
+
+    [Fact]
+    public async Task The_server_has_no_privacy_notice_or_operator_write()
+    {
+        await using var app = Start();
+        var admin = await app.AdminAsync();
+
+        // /privacy is no route of its own: the web client answers it, as any path no route takes.
+        Assert.Contains(WebClientMarker, await app.Client().GetStringAsync("/privacy"));
+        var put = await admin.PutAsJsonAsync("/api/bank-feed/operator", new { operatorName = "Alex Example", operatorContact = "alex@example.net" });
+        Assert.Equal(HttpStatusCode.NotFound, put.StatusCode);
+        Assert.Null(await app.RowAsync("operator_name"));
     }
 
     [Fact]
-    public async Task Two_first_writes_racing_on_the_operator_rows_answer_409_bank_feed_changed()
+    public async Task Stored_operator_rows_are_left_alone_and_read_by_nothing()
     {
+        // Rows saved before the notice was removed stay as they are (no migration, no start-up step) and nothing shows them.
         await using var app = Start();
         var admin = await app.AdminAsync();
-        var hook = new SaveHook(db => db.ChangeTracker.Entries<Setting>().Any(e => e.State == EntityState.Added && e.Entity.Key == BankFeedSettingKeys.OperatorName),
-            () => app.SetOperatorAsync("Someone Else", "else@example.net"));
-        app.Host.Interceptors.Add(hook);
+        await app.SetRowsAsync(("operator_name", "Quentin Leftover"), ("operator_contact", "quentin.leftover@example.net"));
 
-        var response = await PutOperator(admin, "Alex Example", "alex@example.net");
+        await Json(await PostKeys(admin, false));
+        Assert.Equal(HttpStatusCode.OK, (await admin.PutAsJsonAsync("/api/bank-feed/app", new { clientId = "", appId = "" })).StatusCode);
+        var read = (await ReadAsync(admin)).ToJsonString();
 
-        Assert.True(hook.Ran);
-        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
-        Assert.Equal("bank_feed_changed", await Code(response));
-        Assert.Equal(Changed, await Detail(response));
-        Assert.Equal("Someone Else", await app.RowAsync(BankFeedSettingKeys.OperatorName));
-    }
-
-    [Fact]
-    public async Task A_write_over_a_value_changed_since_it_was_read_answers_409_bank_feed_changed()
-    {
-        await using var app = Start();
-        var admin = await app.AdminAsync();
-        await app.SetOperatorAsync("Alex Example", "alex@example.net");
-        var hook = new SaveHook(db => db.ChangeTracker.Entries<Setting>().Any(e => e.State == EntityState.Modified),
-            () => app.Db(async db =>
-            {
-                var row = await db.Set<Setting>().SingleAsync(s => s.Key == BankFeedSettingKeys.OperatorName);
-                row.Value = "Someone Else";
-                await db.SaveChangesAsync();
-            }));
-        app.Host.Interceptors.Add(hook);
-
-        var response = await PutOperator(admin, "Robin Sample", "robin@example.net");
-
-        Assert.True(hook.Ran);
-        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
-        Assert.Equal("bank_feed_changed", await Code(response));
-        Assert.Equal("Someone Else", await app.RowAsync(BankFeedSettingKeys.OperatorName));
-        Assert.Equal("alex@example.net", await app.RowAsync(BankFeedSettingKeys.OperatorContact));
+        Assert.DoesNotContain("Quentin", read);
+        Assert.DoesNotContain("quentin.leftover", read);
+        Assert.Equal("Quentin Leftover", await app.RowAsync("operator_name"));
+        Assert.Equal("quentin.leftover@example.net", await app.RowAsync("operator_contact"));
     }
 
     // ---------- POST keys ----------
@@ -385,11 +337,10 @@ public class BankFeedAdminTests
     // ---------- logs ----------
 
     [Fact]
-    public async Task Nothing_logs_a_key_or_an_operator_value()
+    public async Task Nothing_logs_a_key()
     {
         await using var app = Start();
         var admin = await app.AdminAsync();
-        await Json(await PutOperator(admin, "Quentin Logcheck", "quentin.logcheck@example.net"));
         await Json(await PostKeys(admin, false));
         var replacedPair = new[]
         {
@@ -398,7 +349,6 @@ public class BankFeedAdminTests
         };
         await Json(await PostKeys(admin, true));
         var anonymous = app.Client();
-        await anonymous.GetStringAsync("/privacy");
         var key = (await Json(await anonymous.GetAsync("/.well-known/jwks.json")))["keys"]![0]!;
         var current = new[]
         {
@@ -412,19 +362,7 @@ public class BankFeedAdminTests
 
         var logs = app.Logs.All;
         Assert.Contains("Bank feed keys replaced", logs); // the capture is live
-        foreach (var secret in replacedPair.Concat(current).Concat(["Quentin", "Logcheck", "quentin.logcheck"]))
+        foreach (var secret in replacedPair.Concat(current))
             Assert.DoesNotContain(secret, logs);
-    }
-
-    private sealed class SaveCounter : SaveChangesInterceptor
-    {
-        private int _count;
-        public int Count => _count;
-
-        public override ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
-        {
-            if (eventData.Context is { } db && db.ChangeTracker.Entries<Setting>().Any()) Interlocked.Increment(ref _count);
-            return ValueTask.FromResult(result);
-        }
     }
 }
