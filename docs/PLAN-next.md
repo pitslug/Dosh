@@ -464,7 +464,8 @@ uses the version line's style).
 **Interfaces (produced, namespace `Budgeting.Tray.Rules`):**
 - `static class InstallIds`: `const string PackageId = "HouseholdBudget"`, `DataFolderName = "HouseholdBudgetData"`,
   `RunEntryName = "HouseholdBudget"`, `BackupPrefix = "HouseholdBudget-backup-"`; `static string MutexName(string sid)` →
-  `Global\HouseholdBudget-<sid>`; `static string DataFolder(string localAppData)`.
+  `Global\HouseholdBudget-<sid>`; `static string QuitEventName(string sid)` → `Local\HouseholdBudget-quit-<sid>` (SPEC
+  4.35, the uninstall's request to quit); `static string DataFolder(string localAppData)`.
 - `sealed record DesktopSettings(int? Port, string? BackupFolder, string? InstallId, DateTimeOffset? LastBackupAt, bool
   LastBackupFailed, bool FirstStartDone)` and `static class DesktopSettingsFile { static DesktopSettings
   Read(string path); static void Write(string path, DesktopSettings value); static string NewInstallId(); }`: written to
@@ -570,6 +571,8 @@ uses the version line's style).
 **Behaviour (each line is 4.34's; the rules come from `Tray.Rules`):**
 - Mutex `InstallIds.MutexName(sid)` with a `MutexSecurity` granting only the current user; a second start opens the browser
   at the stored port and exits.
+- An `EventWaitHandle` named `InstallIds.QuitEventName(sid)` (auto-reset, created by the tray); when it is signalled the tray
+  quits exactly as Quit does (P3's uninstall hook signals it).
 - Creates the data folder and `config\` before the first server start; reads `desktop.json`; makes the install id on first
   start; deletes what `Leftovers.ToDelete` names.
 - Chooses the port (`Ports.FirstFree`, checked with a `TcpListener` on 127.0.0.1) on first start; later the stored one; taken
@@ -667,9 +670,14 @@ pack`), `docs/release-notes/test-build.md` (a fixed note saying this is a test b
 
 **Behaviour:**
 - Layout: the tray at the package root, the server publish in `server\`. `vpk pack --packId HouseholdBudget --packTitle
-  <APP_NAME> --packVersion <version> --mainExe <tray exe> --packDir <layout>`.
-- Hooks: after install, write the Run entry with `--at-sign-in` and start the tray (first start opens the browser); before
-  uninstall, remove the Run entry. Uninstall leaves the data folder (P0 confirmed it is outside the install folder).
+  <APP_NAME> --packVersion <version> --mainExe <tray exe> --packDir <layout> --runtime win-x64 --shortcuts StartMenuRoot`
+  (P0: without `--runtime` vpk defaults to x86; the default shortcuts add a desktop one the spec does not want). Velopack
+  replaces `current\` whole on update, so nothing is ever written inside the install folder.
+- Hooks: after install, write the Run entry with `--at-sign-in` (an interactive setup then starts the tray with no
+  arguments, so the browser opens; a silent setup starts nothing). Before uninstall: remove the Run entry, signal
+  `InstallIds.QuitEventName(sid)` if it exists, and wait up to 20 s for the mutex to be free (P0: an uninstall with the tray
+  running otherwise leaves the program's files behind). Uninstall leaves the data folder (P0 confirmed). Velopack applying a
+  downloaded update at the next start, keeping its arguments, is allowed (SPEC 4.35); the tray does not switch it off.
 - Updates: `UpdateManager(new GithubSource("https://github.com/<repo>", null, prerelease: <this build is a test build>))`;
   check at start and every 24 hours; download quietly; on a ready update `UpdateState.WriteReady` and the notification and
   menu entry; with none ready, `UpdateState.Clear`. Quit with an update ready: stop the server (T3), then
@@ -685,12 +693,15 @@ pack`), `docs/release-notes/test-build.md` (a fixed note saying this is a test b
   is created). Last, in its own step that cannot fail the job (`continue-on-error: true`), it deletes every release and tag
   named `test-*` (`gh release delete <tag> --cleanup-tag --yes`).
 - Test build: `windows-test-build.yml` on `workflow_dispatch`, any branch, computes `version.mjs --test` with
-  `github.run_number` and calls the same reusable workflow with `tag: test-<version>`, `prerelease: true` and a fixed notes
+  `github.run_number`, deletes `test-*` releases and tags beyond the newest four (so with the new one at most five exist;
+  Velopack's GitHub source reads only the 10 newest releases), and calls the same reusable workflow with `tag: test-<version>`, `prerelease: true` and a fixed notes
   file `docs/release-notes/test-build.md`. So every step a release runs has run in a test build before any tag: before
   tagging, a test build of the exact commit to be released must have passed (the coordinator's checklist, below).
 - Signing: a commented step naming where SignPath goes; nothing runs until the owner is approved.
-- [ ] The install, write, uninstall test (in the reusable workflow, so test builds run it): run the setup program silently,
-  wait for the tray's health, write a row through the API, uninstall, assert the data folder and `budget.db` still exist. P0
+- [ ] The install, write, uninstall test (in the reusable workflow, so test builds run it): run the setup program with
+  `--silent`, start the installed tray (a silent setup starts nothing), wait for the tray's health, write a row through the
+  API, then uninstall with `Update.exe --uninstall --silent` while the tray is still running, and assert the tray has exited,
+  the install folder is gone, and the data folder and `budget.db` still exist. P0
   says how to run Velopack's setup and uninstall silently. The tray skips its update check when its own environment has
   `HOUSEHOLDBUDGET_NO_UPDATE_CHECK=1`, which this step sets, so CI's install never asks GitHub for releases.
 - [ ] Run a test build from `windows-app` once (the coordinator starts it), install it on this PC, and check by hand: the
