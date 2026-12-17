@@ -165,15 +165,15 @@ public class AppDbContext : DbContext
 
 public static class DatabaseSetup
 {
-    /// <summary>
-    /// Settings: DB_PROVIDER (postgres, the default, or sqlite), then for postgres DB_HOST, DB_PORT, DB_NAME,
-    /// DB_USER, DB_PASSWORD; for sqlite DB_SQLITE (a connection string). Postgres is the only supported
-    /// production database. Sqlite exists so the test suite can run without a database server.
-    /// </summary>
     /// <summary>Whether <c>DB_PROVIDER</c> names sqlite (anything else is Postgres).</summary>
     public static bool IsSqlite(IConfiguration config) =>
         string.Equals(config["DB_PROVIDER"], "sqlite", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// Settings: DB_PROVIDER (postgres, the default, or sqlite), then for postgres DB_HOST, DB_PORT, DB_NAME,
+    /// DB_USER, DB_PASSWORD; for sqlite DB_SQLITE (a connection string). Postgres is the only supported
+    /// server database; sqlite is the Windows app's (docs/SPEC.md 4.33) and the test suite's.
+    /// </summary>
     public static void Configure(DbContextOptionsBuilder options, IConfiguration config)
     {
         if (IsSqlite(config))
