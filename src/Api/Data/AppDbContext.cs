@@ -14,17 +14,22 @@ namespace Budgeting.Api.Data;
 /// budget and refuses rows of any other. Never pooled: the filter depends on this instance's service.
 /// </para>
 /// </summary>
-public sealed class AppDbContext : DbContext
+public class AppDbContext : DbContext
 {
     private readonly CurrentBudget? _currentBudget;
 
-    public AppDbContext(DbContextOptions<AppDbContext> options, CurrentBudget currentBudget) : base(options) =>
-        _currentBudget = currentBudget;
-
-    /// <summary>For design-time tools and model tests only. A context made this way has no current budget.</summary>
-    public AppDbContext(DbContextOptions<AppDbContext> options) : base(options)
+    public AppDbContext(DbContextOptions<AppDbContext> options, CurrentBudget currentBudget) : this((DbContextOptions)options, currentBudget)
     {
     }
+
+    /// <summary>For design-time tools and model tests only. A context made this way has no current budget.</summary>
+    public AppDbContext(DbContextOptions<AppDbContext> options) : this((DbContextOptions)options, null)
+    {
+    }
+
+    /// <summary>For <see cref="SqliteAppDbContext"/>, whose options carry its own type (docs/SPEC.md 4.33).</summary>
+    protected AppDbContext(DbContextOptions options, CurrentBudget? currentBudget) : base(options) =>
+        _currentBudget = currentBudget;
 
     /// <summary>Read by the query filter each time a query runs. <see cref="Guid.Empty"/>, which no budget has, when unset.</summary>
     public Guid CurrentBudgetId => _currentBudget?.Id ?? Guid.Empty;
@@ -165,9 +170,13 @@ public static class DatabaseSetup
     /// DB_USER, DB_PASSWORD; for sqlite DB_SQLITE (a connection string). Postgres is the only supported
     /// production database. Sqlite exists so the test suite can run without a database server.
     /// </summary>
+    /// <summary>Whether <c>DB_PROVIDER</c> names sqlite (anything else is Postgres).</summary>
+    public static bool IsSqlite(IConfiguration config) =>
+        string.Equals(config["DB_PROVIDER"], "sqlite", StringComparison.OrdinalIgnoreCase);
+
     public static void Configure(DbContextOptionsBuilder options, IConfiguration config)
     {
-        if (string.Equals(config["DB_PROVIDER"], "sqlite", StringComparison.OrdinalIgnoreCase))
+        if (IsSqlite(config))
         {
             options.UseSqlite(config["DB_SQLITE"] ?? "Data Source=local.db");
             return;

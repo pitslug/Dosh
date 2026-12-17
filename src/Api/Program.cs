@@ -9,8 +9,12 @@ builder.Logging.AddAppLogging(); // LOG_LEVEL and LOG_FORMAT, docs/SPEC.md 6.1
 
 // The budget a request works in (docs/SPEC.md 4.10). The context reads it for every query, so it is never pooled.
 builder.Services.AddScoped<CurrentBudget>();
-builder.Services.AddDbContext<AppDbContext>((sp, options) =>
-    DatabaseSetup.Configure(options, sp.GetRequiredService<IConfiguration>()));
+if (DatabaseSetup.IsSqlite(builder.Configuration))
+    builder.Services.AddDbContext<AppDbContext, SqliteAppDbContext>((sp, options) =>
+        DatabaseSetup.Configure(options, sp.GetRequiredService<IConfiguration>()));
+else
+    builder.Services.AddDbContext<AppDbContext>((sp, options) =>
+        DatabaseSetup.Configure(options, sp.GetRequiredService<IConfiguration>()));
 builder.Services.AddProblemDetails(RequestLog.NoteProblems);
 builder.Services.AddAuthentication();
 builder.Services.AddAuthorization();
