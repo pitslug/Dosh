@@ -40,8 +40,9 @@ $trayProject = [xml](Get-Content -Raw (Join-Path $repo 'src\Tray\Tray.csproj'))
 $libraryNode = $trayProject.SelectSingleNode("/Project/ItemGroup/PackageReference[@Include='Velopack']")
 if ($null -eq $libraryNode) { throw 'The tray has no Velopack package reference.' }
 $libraryVersion = $libraryNode.GetAttribute('Version')
+if (-not (Get-Command vpk -ErrorAction SilentlyContinue)) { throw 'vpk is not installed (dotnet tool install -g vpk, the version the tray uses).' }
 $vpkHelp = (vpk -h 2>&1 | Out-String)
-if ($vpkHelp -notmatch 'Velopack CLI ([0-9][0-9A-Za-z.\-]*)') { throw 'vpk is not installed, or its version could not be read.' }
+if ($vpkHelp -notmatch 'Velopack CLI ([0-9][0-9A-Za-z.\-]*)') { throw 'The version of vpk could not be read.' }
 if ($Matches[1] -ne $libraryVersion) { throw "vpk is $($Matches[1]) but the tray uses Velopack $libraryVersion." }
 $web = Join-Path $repo 'src\web'
 $output = [System.IO.Path]::GetFullPath($OutputDir)

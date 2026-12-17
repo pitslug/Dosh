@@ -346,17 +346,31 @@ internal sealed class TrayApp : ApplicationContext
             LogStop(await Task.Run(() => run.Stop(ServerStops.QuitWait)), ServerStops.QuitWait);
         }
         DeleteResetFiles();
-        CloseTray();
+        // The updater is started before the tray closes, and waits for it to exit.
         if (pending == PendingExit.RestartToUpdate)
         {
             log.Write("Applying the update and starting again.");
-            updates.ApplyAndRestart();
+            if (!updates.ApplyAndRestart())
+            {
+                // Keep the tray and start the server again; the update stays ready for Quit or the next start.
+                log.Write("Restart to update could not start the update; the server starts again.");
+                exiting = false;
+                pendingExit = PendingExit.None;
+                server?.Dispose();
+                server = null;
+                SetState(ServerState.Idle);
+                Notify(string.Format(CultureInfo.InvariantCulture, TrayWords.UpdateFailed, displayName));
+                Fire(StartAndFollowAsync);
+                return;
+            }
         }
         else if (applyOnQuit && updates.IsReady)
         {
             log.Write("Applying the update.");
+            // A failed apply just quits (logged); the update is tried again at the next start.
             updates.ApplyAndExit();
         }
+        CloseTray();
     }
 
     /// <summary>

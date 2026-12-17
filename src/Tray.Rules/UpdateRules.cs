@@ -47,4 +47,21 @@ public static class UpdateRules
 
     /// <summary>Whether a ready update is one the tray has not yet announced: one notification per version.</summary>
     public static bool IsNewlyReady(string? lastAnnounced, string version) => !string.Equals(lastAnnounced, version, StringComparison.Ordinal);
+
+    /// <summary>
+    /// Set by Velopack's updater on the tray it starts after an apply (and cleared by <c>VelopackApp.Run</c>, so it is
+    /// read before that).
+    /// </summary>
+    public const string RestartedVariable = "VELOPACK_RESTART";
+
+    /// <summary>Whether <see cref="RestartedVariable"/>'s value marks a start the updater made: any value at all.</summary>
+    public static bool IsRestart(string? value) => !string.IsNullOrEmpty(value);
+
+    /// <summary>
+    /// Whether a downloaded update is applied at this start (docs/SPEC.md 4.35): only at an ordinary start. Never at a
+    /// start the updater made, because after a failed apply it starts the old tray again, which would apply, exit and be
+    /// restarted for ever; never with update checks switched off. The update stays ready for Quit, Restart to update or
+    /// the next ordinary start.
+    /// </summary>
+    public static bool AppliesAtStart(bool restarted, bool hasPending, bool checksOff) => hasPending && !restarted && !checksOff;
 }

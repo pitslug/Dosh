@@ -19,12 +19,13 @@ internal interface IUpdates
     /// </summary>
     Task CheckAsync();
 
-    /// <summary>After the server has stopped, on Quit: applies the ready update and exits without starting again.</summary>
-    void ApplyAndExit();
+    /// <summary>After the server has stopped, on Quit: starts applying the ready update once the tray has exited, without
+    /// starting again. False when the updater could not be started (logged).</summary>
+    bool ApplyAndExit();
 
-    /// <summary>After the server has stopped, on Restart to update: applies the ready update and starts the tray again,
-    /// opening the browser.</summary>
-    void ApplyAndRestart();
+    /// <summary>After the server has stopped, on Restart to update: starts applying the ready update once the tray has
+    /// exited, then starts the tray again, opening the browser. False when the updater could not be started (logged).</summary>
+    bool ApplyAndRestart();
 }
 
 /// <summary>No updates: a hand run, a tray Velopack did not install, or update checks switched off.</summary>
@@ -36,7 +37,7 @@ internal sealed class NoUpdates : IUpdates
 
     public Task CheckAsync() => Task.CompletedTask;
 
-    public void ApplyAndExit() { }
+    public bool ApplyAndExit() => false;
 
-    public void ApplyAndRestart() { }
+    public bool ApplyAndRestart() => false;
 }

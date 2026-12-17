@@ -21,8 +21,12 @@ internal sealed class TrayLog(string logsFolder)
             var now = DateTime.Now;
             try
             {
-                File.AppendAllText(Path.Combine(logsFolder, LogFiles.TrayLog(now)),
-                    now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + " " + line + Environment.NewLine);
+                // Shared for reading and writing: Velopack's hooks write here from a process of their own while the tray
+                // may be writing too.
+                using var file = new FileStream(Path.Combine(logsFolder, LogFiles.TrayLog(now)), FileMode.Append,
+                    FileAccess.Write, FileShare.ReadWrite);
+                using var writer = new StreamWriter(file);
+                writer.Write(now.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + " " + line + Environment.NewLine);
             }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }

@@ -81,4 +81,39 @@ public class UpdateRulesTests
         Assert.False(UpdateRules.IsNewlyReady("1.0.1", "1.0.1"));
         Assert.True(UpdateRules.IsNewlyReady("1.0.1", "1.0.2"));
     }
+
+    [Fact]
+    public void A_downloaded_update_is_applied_at_an_ordinary_start()
+    {
+        Assert.True(UpdateRules.AppliesAtStart(restarted: false, hasPending: true, checksOff: false));
+    }
+
+    [Fact]
+    public void A_start_with_nothing_downloaded_applies_nothing()
+    {
+        Assert.False(UpdateRules.AppliesAtStart(restarted: false, hasPending: false, checksOff: false));
+    }
+
+    [Fact]
+    public void A_start_the_updater_made_never_applies_so_a_failed_apply_cannot_loop()
+    {
+        Assert.False(UpdateRules.AppliesAtStart(restarted: true, hasPending: true, checksOff: false));
+    }
+
+    [Fact]
+    public void A_start_with_update_checks_off_applies_nothing()
+    {
+        Assert.False(UpdateRules.AppliesAtStart(restarted: false, hasPending: true, checksOff: true));
+    }
+
+    [Theory]
+    [InlineData("true", true)]
+    [InlineData("1", true)]
+    [InlineData(null, false)]
+    [InlineData("", false)]
+    public void Any_value_of_the_updaters_restart_variable_marks_a_restart(string? value, bool expected)
+    {
+        Assert.Equal("VELOPACK_RESTART", UpdateRules.RestartedVariable as object);
+        Assert.Equal(expected, UpdateRules.IsRestart(value));
+    }
 }

@@ -32,6 +32,7 @@ public class TrayWordsTests
         { nameof(TrayWords.BackupNotSet), TrayWords.BackupNotSet },
         { nameof(TrayWords.LastBackupFailed), TrayWords.LastBackupFailed },
         { nameof(TrayWords.UpdateReady), string.Format(TrayWords.UpdateReady, DisplayName) },
+        { nameof(TrayWords.UpdateFailed), string.Format(TrayWords.UpdateFailed, DisplayName) },
         { nameof(TrayWords.ResetDone), TrayWords.ResetDone },
         { nameof(TrayWords.ResetUnknownUser), string.Format(TrayWords.ResetUnknownUser, "<name>") },
         { nameof(TrayWords.ResetFailed), TrayWords.ResetFailed },

@@ -55,13 +55,20 @@ internal sealed class VelopackUpdates : IUpdates
     /// at start is switched off, because it would also run on a second start and end the running tray and its server.
     /// Returns true when the updater has been asked to apply it and start the tray again; the caller then exits.
     /// </summary>
-    public static bool ApplyPendingAtStart(Arguments arguments, string[] args, TrayLog log)
+    public static bool ApplyPendingAtStart(Arguments arguments, string[] args, bool restartedByUpdater, TrayLog log)
     {
         if (arguments.ServerExe is not null) return false;
         if (InstalledManager(log, sayLocalSource: false) is not { } manager) return false;
         try
         {
-            if (manager.UpdatePendingRestart is not { } pending) return false;
+            var pending = manager.UpdatePendingRestart;
+            var checksOff = UpdateRules.SkipsCheck(Environment.GetEnvironmentVariable(UpdateRules.NoCheckVariable));
+            if (!UpdateRules.AppliesAtStart(restartedByUpdater, pending is not null, checksOff))
+            {
+                if (pending is not null && restartedByUpdater)
+                    log.Write("A downloaded update was not applied: the updater started this tray, so an apply may have failed.");
+                return false;
+            }
             log.Write("A downloaded update is applied before the server starts.");
             manager.WaitExitThenApplyUpdates(pending, silent: true, restart: true, args);
             return true;
@@ -161,17 +168,25 @@ internal sealed class VelopackUpdates : IUpdates
         }
     }
 
-    // The updater waits for this process to end (60 seconds at most), so the tray closes as it always does: Application.Run
-    // returns, the last log line is written and the single-instance name is let go before the program is swapped.
-    public void ApplyAndExit() => Apply(restart: false);
+    public bool ApplyAndExit() => Apply(restart: false);
 
-    public void ApplyAndRestart() => Apply(restart: true);
+    public bool ApplyAndRestart() => Apply(restart: true);
 
-    private void Apply(bool restart)
+    // Starts the updater, which waits for this process to end (60 seconds at most): the tray then closes as it always
+    // does, so Application.Run returns, the last log line is written and the single-instance name is let go first.
+    private bool Apply(bool restart)
     {
-        if (Volatile.Read(ref ready) is not { } asset) return;
+        if (Volatile.Read(ref ready) is not { } asset) return false;
         // No arguments on a restart: the tray that starts again opens the browser (docs/SPEC.md 4.34).
-        try { manager.WaitExitThenApplyUpdates(asset, silent: true, restart, []); }
-        catch (Exception e) { log.Write("The update could not be applied: " + e.GetType().Name + "."); }
+        try
+        {
+            manager.WaitExitThenApplyUpdates(asset, silent: true, restart, []);
+            return true;
+        }
+        catch (Exception e)
+        {
+            log.Write("The update could not be applied: " + e.GetType().Name + ".");
+            return false;
+        }
     }
 }
