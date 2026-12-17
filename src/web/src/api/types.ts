@@ -95,21 +95,20 @@ export interface InviteOidcStartRequest { token: string; username: string; displ
 // ---------- Bank feed (admin, docs/SPEC.md 4.17) ----------
 
 /**
- * GET /bank-feed, and the answer of both writes. The addresses are built by the server from the request; the three texts
+ * GET /bank-feed, and the answer of both writes. The key address is built by the server from the request; the three texts
  * and `addressWarning` are the server's words, shown as they come, so the client keeps no copy of them.
  */
 export interface BankFeed {
-  /** "" when unset. */
-  operatorName: string;
-  operatorContact: string;
-  /** Whether the privacy notice is published (both operator values set). */
-  privacyLive: boolean;
   keys: 'none' | 'ready' | 'unreadable';
   /** False when the signing keys are not kept in the data directory: the server refuses to make bank feed keys. */
   keysInDataDir: boolean;
-  privacyUrl: string;
   jwksUrl: string;
-  /** Why openfeed may not reach these addresses, or null. */
+  /**
+   * The key to paste into openfeed instead of giving it `jwksUrl`: exactly the text that address serves. Null unless
+   * `keys` is ready.
+   */
+  jwksText: string | null;
+  /** Why openfeed may not reach the key address (and that the key can be pasted instead), or null. */
   addressWarning: string | null;
   /** The Replace question. */
   keysExistQuestion: string;
@@ -124,9 +123,6 @@ export interface BankFeed {
 
 /** PUT /bank-feed/app: both always sent; two empty strings clear them. Answers the GET shape. */
 export interface BankFeedApp { clientId: string; appId: string }
-
-/** PUT /bank-feed/operator: both values always sent; two empty strings clear them and withdraw the notice. */
-export interface BankFeedOperator { operatorName: string; operatorContact: string }
 
 // ---------- Bank feed: connecting, linking and pulling (docs/SPEC.md 4.18) ----------
 

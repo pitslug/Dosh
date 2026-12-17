@@ -13,16 +13,17 @@ import { useCopy, useGuarded } from './useGuarded';
 
 /**
  * Bank feed (docs/SPEC.md 4.17), for an administrator: what openfeed's developer portal asks for before this
- * instance can be registered as an app, namely a privacy notice address and the address of the public key it checks.
- * Every address and every word of state comes from the server (GET /bank-feed): the Replace question, the not-kept and
- * unreadable words and the address warning are its own fields, and the client keeps no copy of them.
+ * instance can be registered as an app, namely the public key it checks, given as its address or pasted as the key itself.
+ * The privacy notice is `docs/PRIVACY.md` on GitHub, not a page of the server. Every address, the key and every word of
+ * state come from the server (GET /bank-feed): the Replace question, the not-kept and unreadable words and the address
+ * warning are its own fields, and the client keeps no copy of them.
  */
 export function BankFeedSection({ titleRef, notice }: SectionProps) {
   const { data, error } = useQuery({ queryKey: keys.bankFeed, queryFn: () => api.getBankFeed() });
   return (
     <section aria-labelledby="sec-title">
       <SectionHead title="Bank feed" intro="" titleRef={titleRef} notice={notice} tip={
-        <InfoTip label="About setting up the bank feed"><span>Register this instance as an app in openfeed’s developer portal; it asks for the two addresses below.</span></InfoTip>} />
+        <InfoTip label="About setting up the bank feed"><span>Register this instance as an app in openfeed’s developer portal, then give it the public key below: its address, or the key pasted.</span></InfoTip>} />
       <BankFeedPreview />
       {error && <p className="err" role="alert">{error.message}</p>}
       {!data && !error && <p aria-busy="true">Loading</p>}
@@ -41,69 +42,9 @@ function BankFeedBody({ feed }: { feed: BankFeed }) {
 
   return (
     <>
-      <div className="card"><Operator feed={feed} onSaved={(a) => { landed(a); focus('bf-priv'); }} onRefused={stale} /></div>
-      <div className="card">
-        <h2 id="bf-priv" tabIndex={-1}>
-          Privacy notice{!feed.privacyLive && <> <InfoTip label="About the privacy notice"><span>Published once you fill in who runs this instance.</span></InfoTip></>}
-        </h2>
-        {feed.privacyLive ? (
-          <>
-            <CopyField id="bf-purl" url={feed.privacyUrl} label="Privacy notice address" />
-            <p className="note"><a href={feed.privacyUrl} target="_blank" rel="noopener noreferrer">Open the notice</a></p>
-          </>
-        ) : <p className="note">Not published yet.</p>}
-      </div>
       <div className="card"><Keys feed={feed} onMade={landed} onRefused={stale} /></div>
       <div className="card"><AppIds feed={feed} onSaved={(a) => { landed(a); focus('bf-app'); }} onRefused={stale} /></div>
-      {feed.addressWarning && <div className="warnbox" role="note"><p>{feed.addressWarning}</p></div>}
-      <p className="note">Both addresses must be reachable from the internet over HTTPS without signing in. Behind a reverse proxy with its own sign-in, let <code>/privacy</code> and <code>/.well-known/jwks.json</code> through.</p>
     </>
-  );
-}
-
-/** Who runs this instance: both values sent as typed, trimmed; the server judges them and its words show on a refusal. */
-function Operator({ feed, onSaved, onRefused }: { feed: BankFeed; onSaved: (answer: BankFeed) => void; onRefused: () => void }) {
-  const toast = useToast();
-  const [name, setName] = useState(feed.operatorName);
-  const [contact, setContact] = useState(feed.operatorContact);
-  const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState('');
-  const changed = name.trim() !== feed.operatorName || contact.trim() !== feed.operatorContact;
-
-  async function save(e: FormEvent) {
-    e.preventDefault();
-    if (busy || !changed) return;
-    setBusy(true);
-    setProblem('');
-    try {
-      const answer = await api.setBankFeedOperator({ operatorName: name.trim(), operatorContact: contact.trim() });
-      setName(answer.operatorName);
-      setContact(answer.operatorContact);
-      toast(answer.privacyLive ? 'Saved. The privacy notice is published.' : 'Cleared. The privacy notice is no longer published.');
-      onSaved(answer);
-    } catch (err) {
-      setProblem(errorText(err));
-      onRefused();
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    // noValidate: the browser's own email check would judge the contact before the server does.
-    <form noValidate aria-labelledby="bf-op" onSubmit={(e) => void save(e)}>
-      <h2 id="bf-op">Who runs this instance <InfoTip label="About who runs this instance"><span>Shown on the privacy notice.</span></InfoTip></h2>
-      {problem && <p className="err" role="alert">{problem}</p>}
-      <div className="field sm">
-        <label htmlFor="bf-name">Name</label>
-        <input id="bf-name" autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} />
-      </div>
-      <div className="field sm">
-        <label htmlFor="bf-contact">Contact email</label>
-        <input id="bf-contact" type="email" autoComplete="email" value={contact} onChange={(e) => setContact(e.target.value)} />
-      </div>
-      <div className="btnrow"><button type="submit" className="btn blue sm" disabled={busy || !changed}>Save</button></div>
-    </form>
   );
 }
 
@@ -163,7 +104,8 @@ function AppIds({ feed, onSaved, onRefused }: { feed: BankFeed; onSaved: (answer
 }
 
 /**
- * The public key. With none (or unreadable ones), Set up; once ready, its address and Replace keys, which asks first
+ * The public key. With none (or unreadable ones), Set up; once ready, its address (with the server's warning when openfeed
+ * could not reach it), the key itself to paste instead (the server's `jwksText`, shown and copied exactly), and Replace keys, which asks first
  * with the server's question in a confirm of its own. Both go through a fresh sign-in; Confirm resends only the held
  * request, which carries nothing but `replace`. While the signing keys are not kept, the server's words stand in for
  * the button.
@@ -190,7 +132,7 @@ function Keys({ feed, onMade, onRefused }: { feed: BankFeed; onMade: (answer: Ba
     (proof) => api.makeBankFeedKeys(proof ? { replace, currentPassword: proof } : { replace }),
     (answer) => {
       setReplacing(false);
-      toast(replace ? 'Bank feed keys replaced' : 'Bank feed keys made. Copy the public key address into openfeed.');
+      toast(replace ? 'Bank feed keys replaced' : 'Bank feed keys made. Give openfeed the key address or paste the key.');
       onMade(answer);
       focus('bf-jurl');
     },
@@ -207,6 +149,12 @@ function Keys({ feed, onMade, onRefused }: { feed: BankFeed; onMade: (answer: Ba
           Public key <InfoTip label="About the public key"><span>The other key, which proves each request is this instance’s own, is never published.</span></InfoTip>
         </h2>
         <CopyField id="bf-jurl" url={feed.jwksUrl} label="Public key address" />
+        {feed.addressWarning && <div className="warnbox" role="note"><p>{feed.addressWarning}</p></div>}
+        <p className="note">openfeed must reach this address over HTTPS without signing in. Behind a reverse proxy with its own sign-in, let <code>/.well-known/jwks.json</code> through.</p>
+        {feed.jwksText !== null && <>
+          <CopyField id="bf-jtext" url={feed.jwksText} label="Public key" />
+          <p className="note">Or paste the public key into openfeed instead of giving it the address. Nothing then needs to reach this server.</p>
+        </>}
         {!feed.keysInDataDir ? notKept : replacing ? (
           <div className="proof" role="group" aria-labelledby="bf-rq">
             <p id="bf-rq" tabIndex={-1}><b>Replace the keys?</b> {feed.keysExistQuestion}</p>
@@ -238,7 +186,7 @@ function Keys({ feed, onMade, onRefused }: { feed: BankFeed; onMade: (answer: Ba
   );
 }
 
-/** An address the server built, read-only, with a Copy button that copies exactly it. */
+/** An address or key the server gave, read-only, with a Copy button that copies exactly it. */
 function CopyField({ id, url, label }: { id: string; url: string; label: string }) {
   const copy = useCopy();
   return (

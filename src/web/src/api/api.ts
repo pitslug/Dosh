@@ -11,7 +11,7 @@ import type {
   UpdateUserRequest, UserSummary, Valuation, ValuationEdit, ValuationHistory, ValuationRequest,
   FundPeriodRequest, FundPeriodResult, CategoryMoves,
   CategoryNeed, NeedPreview, HideGroupResult, MergeRequest, MergeView,
-  BankFeed, BankFeedKeysRequest, BankFeedOperator, BankFeedApp, BankAccountChoice, BankConnection, BankFeedLinkView, BankLinkMoved, LoanAtBank, LoanRate, LoanRateRequest, BankLinkRequest,
+  BankFeed, BankFeedKeysRequest, BankFeedApp, BankAccountChoice, BankConnection, BankFeedLinkView, BankLinkMoved, LoanAtBank, LoanRate, LoanRateRequest, BankLinkRequest,
   LoanScenario, LoanScenarioListItem, SimulationInputs, SimulationResult, SimulationStart, ReportAnswers, ReportFilters, ReportTab,
   FileImportPreview, FileImportPreviewRequest, FileImportRequest, FileImportResult,
   FreshSignIn, ImportApplyRequest, ImportPlanChoice, ImportPreviewRequest, ImportReport, ProblemDetails, AcceptInviteRequest, CreateInviteRequest, Invite, InviteLookup, InviteOidcStartRequest, InviteWithToken, UpdateMeRequest,
@@ -77,8 +77,6 @@ export interface Api {
 
   // Bank feed (admin; docs/SPEC.md 4.17)
   getBankFeed(): Promise<BankFeed>;
-  /** Who runs this instance, shown on the privacy notice. Answers the GET shape. */
-  setBankFeedOperator(body: BankFeedOperator): Promise<BankFeed>;
   /** Makes (or, with `replace`, replaces) the bank feed keys. Needs a fresh sign-in. Answers the GET shape. */
   makeBankFeedKeys(body: BankFeedKeysRequest): Promise<BankFeed>;
   /** The two IDs openfeed's developer portal shows (docs/SPEC.md 4.18). Answers the GET shape. */

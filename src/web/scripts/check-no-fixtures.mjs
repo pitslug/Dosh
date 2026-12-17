@@ -47,13 +47,11 @@ const MARKERS = [
   'Another rule already uses this text.',
   // Payments from the bank (SPEC 4.24): the setting's refusal, shown only from the server's answer.
   'Choose an open card or loan.',
-  // The bank feed: the preview state's storage key and a label, the invented address, and the server's words the client
-  // only ever shows from the GET or a refusal, so a copy in the build means the client kept one.
-  'fixtures-bank-feed', 'Address not public', 'budget.example.net', 'Set DATA_DIR to a kept volume first.',
-  'stops every bank connection made with the old ones until each is made again.', 'The bank feed keys can no longer be read.',
-  'openfeed needs addresses it can reach over HTTPS', 'or clear both.', 'To clear them, send both empty.',
-  'The name cannot hold control or formatting characters.', 'such as alex@example.net.', 'Use a name of at most 100 characters.',
-  'Use a contact email of at most 254 characters.',
+  // The bank feed: the preview state's storage key and a label, the invented address and key set, and the server's words
+  // the client only ever shows from the GET or a refusal, so a copy in the build means the client kept one.
+  'fixtures-bank-feed', 'Address not public', 'budget.example.net', 'fixture-kid-', 'fixture-modulus-', 'Set DATA_DIR to a kept volume first.',
+  'stops every bank connection made with the old ones until each is made again.', 'A key you pasted into openfeed must be pasted again.',
+  'The bank feed keys can no longer be read.', 'or paste the public key into openfeed instead.', 'To clear them, send both empty.',
   // Bank feed step 2 (docs/SPEC.md 4.18): the invented banks, accounts, ids and preview label, and the server's state words
   // and refusals, which the client only ever shows from an answer, so a copy in the build means the client kept one.
   'Example Bank', 'Bills Saver', 'Low Rate Card', 'Rewards Card', 'ba-4410', 'Set up, IDs saved', 'app-3f6c2a9e-0b41-4d7a-9c55-1e8f20d4b7a6',
