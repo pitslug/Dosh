@@ -96,6 +96,9 @@ public static partial class AppEvents
     [LoggerMessage(Level = LogLevel.Warning, Message = "A snapshot left without its note could not be dropped {Snapshot} {FailureType}")]
     public static partial void SnapshotNotDropped(ILogger logger, string snapshot, string failureType);
 
+    [LoggerMessage(Level = LogLevel.Error, Message = "This sqlite database was made by a development build and cannot be upgraded. Move it aside and start again.")]
+    public static partial void SqliteMadeByDevelopmentBuild(ILogger logger);
+
     [LoggerMessage(Level = LogLevel.Error, Message = "DB_SNAPSHOT must be on or off; start-up stopped")]
     public static partial void SnapshotSettingInvalid(ILogger logger);
 

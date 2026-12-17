@@ -17,7 +17,8 @@ namespace Budgeting.Api.Tests;
 
 /// <summary>
 /// Runs the real API in memory against a private database. One instance per test class.
-/// The database is in-memory sqlite, unless the TEST_POSTGRES environment variable holds a Postgres
+/// The database is in-memory sqlite, a copy of a template the sqlite migrations built once per run
+/// (<see cref="SqliteTestDatabases"/>, on <see cref="SqliteAppDbContext"/>), unless the TEST_POSTGRES environment variable holds a Postgres
 /// connection string, in which case each host gets its own throwaway Postgres database (used in CI): a copy of a
 /// template migrated once per run, see <see cref="PostgresTestDatabases"/>.
 /// By default every request is signed in as a fixed test admin with no user row, so feature tests need no sign-in
@@ -56,6 +57,16 @@ public sealed class TestHost : WebApplicationFactory<Program>
         }
     }
 
+    /// <summary>The sqlite file of a host made by <see cref="OnSqliteFile"/>, or null for the default private database.</summary>
+    private string? _sqliteFile;
+
+    /// <summary>
+    /// A host that runs the app's real start-up, with the app's own database registration, against the sqlite file at
+    /// <paramref name="path"/> (created if missing), keeping every removal and stub of the default host. For tests of
+    /// start-up and of real files (docs/SPEC.md 4.33); the connection is not pooled, so the file can be removed after.
+    /// </summary>
+    public static TestHost OnSqliteFile(string path, bool useTestAuth = true) => new() { _sqliteFile = path, UseTestAuth = useTestAuth };
+
     public bool UseTestAuth { get; init; } = true;
 
     /// <summary>Interceptors on every context the app makes, for tests that interleave two requests by hand. Add before the first client.</summary>
@@ -69,19 +80,44 @@ public sealed class TestHost : WebApplicationFactory<Program>
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
-        _connection.Open();
-        if (_postgres is not null) EnsurePostgresDatabase();
+        var postgres = _sqliteFile is null ? _postgres : null;
+        if (_sqliteFile is null && _connection.State != System.Data.ConnectionState.Open)
+        {
+            _connection.Open();
+            // A copy of the migrated template (docs/SPEC.md 4.33): start-up finds nothing to apply.
+            if (postgres is null) SqliteTestDatabases.CopyTemplateInto(_connection);
+        }
+        if (postgres is not null) EnsurePostgresDatabase();
         builder.UseEnvironment("Testing");
+        // Code that branches on the provider sees the truth; a file host uses the app's own registration on its file.
+        if (postgres is null) builder.UseSetting("DB_PROVIDER", "sqlite");
+        if (_sqliteFile is not null)
+            builder.UseSetting("DB_SQLITE", new SqliteConnectionStringBuilder { DataSource = _sqliteFile, Pooling = false }.ConnectionString);
         foreach (var (key, value) in Settings) builder.UseSetting(key, value);
         builder.ConfigureServices(services =>
         {
-            services.RemoveAll<DbContextOptions<AppDbContext>>();
-            services.AddDbContext<AppDbContext>(o =>
+            if (_sqliteFile is null && postgres is null)
             {
-                if (_postgres is null) o.UseSqlite(_connection).AddInterceptors(Interceptors);
-                else o.UseNpgsql(PostgresTestDatabases.HostConnectionString(_postgresDatabase)).AddInterceptors(Interceptors);
-                foreach (var configure in ContextOptions) configure(o);
-            });
+                // AddDbContext only adds what is missing, so the app's own context and options go first.
+                services.RemoveAll<AppDbContext>();
+                services.RemoveAll<DbContextOptions>();
+                services.RemoveAll<DbContextOptions<AppDbContext>>();
+                services.RemoveAll<DbContextOptions<SqliteAppDbContext>>();
+                services.AddDbContext<AppDbContext, SqliteAppDbContext>(o =>
+                {
+                    o.UseSqlite(_connection).AddInterceptors(Interceptors);
+                    foreach (var configure in ContextOptions) configure(o);
+                });
+            }
+            else if (_sqliteFile is null)
+            {
+                services.RemoveAll<DbContextOptions<AppDbContext>>();
+                services.AddDbContext<AppDbContext>(o =>
+                {
+                    o.UseNpgsql(PostgresTestDatabases.HostConnectionString(_postgresDatabase)).AddInterceptors(Interceptors);
+                    foreach (var configure in ContextOptions) configure(o);
+                });
+            }
 
             // No test reaches openfeed: one that needs it swaps StubOpenfeed in through the factory (docs/SPEC.md 4.18).
             services.AddSingleton<Budgeting.Api.BankFeed.BankFeedHttpHandlerFactory, BankFeed.NoOpenfeedFactory>();

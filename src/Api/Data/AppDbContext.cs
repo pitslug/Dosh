@@ -194,9 +194,10 @@ public static class DatabaseSetup
     }
 
     /// <summary>
-    /// Applies migrations on Postgres, first taking a snapshot of the database when migrations are pending on one that
-    /// already has some applied (<see cref="DatabaseSnapshot"/>, docs/SPEC.md 6.2). On sqlite, or before the first migration
-    /// exists, creates the schema from the model and never snapshots. <c>DB_SNAPSHOT</c> is read on every start, so a bad
+    /// Applies migrations on both providers (docs/SPEC.md 4.33). On Postgres it first takes a snapshot of the database when
+    /// migrations are pending on one that already has some applied (<see cref="DatabaseSnapshot"/>, docs/SPEC.md 6.2). On
+    /// sqlite it first refuses a file a development build made from the model (tables but no migrations history), with a
+    /// fixed Error line and nothing altered, and takes no snapshot yet. <c>DB_SNAPSHOT</c> is read on every start, so a bad
     /// value stops it whatever the database. Returns what the start-up summary says about the database.
     /// </summary>
     public static async Task<DatabaseReady> InitialiseAsync(IServiceProvider services)
@@ -208,10 +209,25 @@ public static class DatabaseSetup
         await using var scope = services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var description = Logging.StartupSummary.DescribeDatabase(db.Database.GetDbConnection());
-        if (db.Database.IsSqlite() || !db.Database.GetMigrations().Any())
+        if (db.Database.IsSqlite())
         {
-            await db.Database.EnsureCreatedAsync();
-            return new DatabaseReady(description, 0, db.Database.GetMigrations().LastOrDefault(), DatabaseSnapshot.NeverOnSqlite);
+            await db.Database.OpenConnectionAsync();
+            try
+            {
+                if (await SqliteFile.HasTablesWithoutHistoryAsync(db.Database.GetDbConnection(), CancellationToken.None))
+                {
+                    Logging.AppEvents.SqliteMadeByDevelopmentBuild(logger);
+                    throw new InvalidOperationException("The sqlite database was made by a development build.");
+                }
+            }
+            finally
+            {
+                await db.Database.CloseConnectionAsync();
+            }
+
+            var pendingHere = (await db.Database.GetPendingMigrationsAsync()).Count();
+            await db.Database.MigrateAsync();
+            return new DatabaseReady(description, pendingHere, (await db.Database.GetAppliedMigrationsAsync()).LastOrDefault(), DatabaseSnapshot.NeverOnSqlite);
         }
 
         var applied = (await db.Database.GetAppliedMigrationsAsync()).ToList();
