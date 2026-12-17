@@ -79,7 +79,7 @@ public static class UserEndpoints
             db.ChangeTracker.Clear(); // the administrators changed after the roster was read
             return AdminRosterGuard.Conflict();
         }
-        catch (DbUpdateException)
+        catch (DbUpdateException ex) when (!Budgeting.Api.Budget.BudgetService.IsDatabaseBusy(ex))
         {
             return UsernameTaken(); // created by a concurrent request between the check and the insert
         }

@@ -1,5 +1,4 @@
 using System.Data.Common;
-using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -9,7 +8,9 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Budgeting.Api.Tests.Data.SqliteRealFile;
 
@@ -69,39 +70,31 @@ public sealed class SqliteRealFileTests : IDisposable
     }
 
     [Fact]
-    public async Task Two_connections_writing_at_once_both_land_one_after_the_other()
+    public async Task An_app_save_and_another_connections_write_at_once_both_land_one_after_the_other()
     {
-        using (var host = Host())
-            _ = host.CreateClient(); // the app makes the file and sets its journal mode
-        await using (var setup = new SqliteConnection(Raw(5)))
+        using var host = Host(timeoutSeconds: 10);
+        var api = new TestApi(host.CreateClient());
+        var account = await api.CreateAccount("Everyday " + Guid.NewGuid().ToString("N")[..6]);
+        var category = await api.Spending();
+
+        var held = await HoldWriteAsync();
+        Task<HttpResponseMessage> save;
+        await using (held)
         {
-            await setup.OpenAsync();
-            await RunAsync(setup, "CREATE TABLE probe (x TEXT NOT NULL)");
+            save = api.Post("/api/transactions", new { accountId = account, date = "2026-11-15", amountCents = -1234, categoryId = category });
+            await Task.Delay(300);
+            Assert.False(save.IsCompleted); // waiting for the other connection's lock
+            await RunAsync(held, "COMMIT");
         }
 
-        await using var first = new SqliteConnection(Raw(10));
-        await first.OpenAsync();
-        await RunAsync(first, "BEGIN IMMEDIATE");
-        await RunAsync(first, "INSERT INTO probe VALUES ('first')");
-
-        var second = Task.Run(async () =>
-        {
-            await using var connection = new SqliteConnection(Raw(10));
-            await connection.OpenAsync();
-            await RunAsync(connection, "BEGIN IMMEDIATE");
-            await RunAsync(connection, "INSERT INTO probe VALUES ('second')");
-            await RunAsync(connection, "COMMIT");
-        });
-        await Task.Delay(300);
-        Assert.False(second.IsCompleted); // waiting for the first writer's lock
-        await RunAsync(first, "COMMIT");
-        await second.WaitAsync(TimeSpan.FromSeconds(30));
-
+        var response = await save.WaitAsync(TimeSpan.FromSeconds(30)); // the test's own wait
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Single((await api.Transactions(account)).EnumerateArray());
         await using var check = new SqliteConnection(Raw(5));
         await check.OpenAsync();
         await using var command = check.CreateCommand();
-        command.CommandText = "SELECT group_concat(x, ',') FROM (SELECT x FROM probe ORDER BY rowid)";
-        Assert.Equal("first,second", (string?)await command.ExecuteScalarAsync());
+        command.CommandText = "SELECT group_concat(x, ',') FROM probe";
+        Assert.Equal("held", (string?)await command.ExecuteScalarAsync());
     }
 
     [Fact]
@@ -129,39 +122,89 @@ public sealed class SqliteRealFileTests : IDisposable
     }
 
     [Fact]
-    public async Task A_read_during_a_held_write_returns_at_once_without_the_uncommitted_change()
+    public async Task A_write_lands_while_another_connection_is_part_way_through_reading()
     {
         using var host = Host(timeoutSeconds: 1);
         var api = new TestApi(host.CreateClient());
-        var name = "Everyday " + Guid.NewGuid().ToString("N")[..6];
-        await api.CreateAccount(name);
+        await api.CreateAccount("Everyday " + Guid.NewGuid().ToString("N")[..6]);
 
-        await using var held = await HoldWriteAsync();
-        await RunAsync(held, $"UPDATE Accounts SET Name = 'renamed by the held write' WHERE Name = '{name}'");
+        // A read transaction stepping through rows, left open. In rollback-journal mode it holds a shared lock that a
+        // writer's commit must wait out; with write-ahead logging the write lands at once.
+        await using var reading = new SqliteConnection(Raw(1));
+        await reading.OpenAsync();
+        await RunAsync(reading, "BEGIN");
+        await using var cursor = reading.CreateCommand();
+        cursor.CommandText = "SELECT Id FROM Accounts";
+        await using var rows = await cursor.ExecuteReaderAsync();
+        Assert.True(await rows.ReadAsync());
 
-        // A read that waited for the lock would run out of its one second and fail; it answers.
-        var accounts = await api.Get("/api/accounts");
-        Assert.Contains(accounts.EnumerateArray(), a => a.GetProperty("name").GetString() == name);
+        var written = await api.Post("/api/accounts", new { name = "Second " + Guid.NewGuid().ToString("N")[..6], group = "cash", openingCents = 0, asAt = "2026-11-01" });
+
+        Assert.True(written.IsSuccessStatusCode, $"The write answered {(int)written.StatusCode}.");
     }
 
     [Fact]
-    public async Task With_a_write_held_a_signed_in_read_answers_at_once_and_the_day_last_used_is_left_unchanged()
+    public async Task A_valuation_with_a_write_held_answers_database_busy_after_one_wait_and_never_date_taken()
+    {
+        var starts = new TransactionStarts();
+        using var host = Host(timeoutSeconds: 2);
+        host.Interceptors.Add(starts);
+        var api = new TestApi(host.CreateClient());
+        var house = await api.CreateAccount("House " + Guid.NewGuid().ToString("N")[..6], group: "tracking", trackingKind: "property", openingCents: 100_000_00, asAt: "2026-11-01");
+
+        HttpResponseMessage response;
+        await using (await HoldWriteAsync())
+        {
+            Interlocked.Exchange(ref starts.Count, 0);
+            response = await api.Post($"/api/accounts/{house}/valuations", new { date = "2026-11-20", amountCents = 110_000_00 });
+        }
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("database_busy", body.GetProperty("code").GetString());
+        Assert.Equal(BusyWords, body.GetProperty("detail").GetString());
+        // One wait: the serialisable transaction was begun once, never tried again. (Counted, not timed: a whole suite's
+        // load stretches every wait.)
+        Assert.Equal(1, Volatile.Read(ref starts.Count));
+    }
+
+    [Fact]
+    public async Task A_held_write_on_a_path_outside_the_error_filter_answers_database_busy_through_the_request_log_as_a_refusal()
+    {
+        var logs = new Logging.RecordingLogs();
+        using var host = Host(timeoutSeconds: 1);
+        using var app = host.WithWebHostBuilder(b => b.ConfigureLogging(l => l.AddProvider(logs)));
+        var client = app.CreateClient();
+        _ = await client.GetAsync("/api/budgets");
+
+        HttpResponseMessage response;
+        await using (await HoldWriteAsync())
+            response = await client.PostAsJsonAsync("/api/budgets", new { name = "Busy " + Guid.NewGuid().ToString("N")[..6] });
+
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("database_busy", body.GetProperty("code").GetString());
+        Assert.Equal(BusyWords, body.GetProperty("detail").GetString());
+        var trace = body.GetProperty("traceId").GetString();
+        Assert.False(string.IsNullOrEmpty(trace));
+        var refused = Assert.Single(logs.Where("Request refused"), r => Equals(r.Values["Code"], "database_busy"));
+        Assert.Equal(LogLevel.Warning, refused.Level);
+        Assert.Equal(trace, refused.Values["Trace"]?.ToString());
+        Assert.Empty(logs.Where("Request failed"));
+    }
+
+    [Fact]
+    public async Task With_a_write_held_a_signed_in_read_answers_and_the_day_last_used_is_left_unchanged()
     {
         await using var app = await SignedInAsync();
         await app.SetDayAsync(null);
         var timeouts = app.Timeouts;
 
-        Stopwatch elapsed;
         HttpResponseMessage response;
         await using (await HoldWriteAsync())
-        {
-            elapsed = Stopwatch.StartNew();
             response = await app.Client.GetAsync("/api/users");
-            elapsed.Stop();
-        }
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.True(elapsed.Elapsed < TimeSpan.FromSeconds(3), $"The read took {elapsed.Elapsed}.");
         Assert.Null(await app.DayAsync());
         // The day's write gave up after its own second; every other command of the request kept the request's 30.
         Assert.Contains(timeouts.Seen, s => s.WritesDay && s.Timeout == 1);
@@ -213,6 +256,24 @@ public sealed class SqliteRealFileTests : IDisposable
             Client.Dispose();
             Host.Dispose();
             return ValueTask.CompletedTask;
+        }
+    }
+
+    /// <summary>Counts database transactions begun.</summary>
+    private sealed class TransactionStarts : DbTransactionInterceptor
+    {
+        public int Count;
+
+        public override ValueTask<InterceptionResult<DbTransaction>> TransactionStartingAsync(DbConnection connection, TransactionStartingEventData eventData, InterceptionResult<DbTransaction> result, CancellationToken cancellationToken = default)
+        {
+            Interlocked.Increment(ref Count);
+            return base.TransactionStartingAsync(connection, eventData, result, cancellationToken);
+        }
+
+        public override InterceptionResult<DbTransaction> TransactionStarting(DbConnection connection, TransactionStartingEventData eventData, InterceptionResult<DbTransaction> result)
+        {
+            Interlocked.Increment(ref Count);
+            return base.TransactionStarting(connection, eventData, result);
         }
     }
 

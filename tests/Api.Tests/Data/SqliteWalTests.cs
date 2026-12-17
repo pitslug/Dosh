@@ -1,5 +1,7 @@
 using Budgeting.Api.Data;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Logging;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -178,6 +180,33 @@ public sealed class SqliteWalTests : IDisposable
         Assert.True(await walBytes.Task > 0, "the late write must reach the -wal");
         AssertWalEmpty();
         Assert.Contains(written, await ProbeRowsAsync(Raw));
+    }
+
+    [Fact]
+    public async Task A_stop_whose_checkpoint_a_reader_left_open_blocks_says_so_in_the_log()
+    {
+        var logs = new Logging.RecordingLogs();
+        var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var host = PooledHost();
+        using var app = host.WithWebHostBuilder(b =>
+        {
+            b.ConfigureLogging(l => l.AddProvider(logs));
+            b.ConfigureTestServices(s => s.Insert(0, ServiceDescriptor.Singleton<IHostedService>(sp => new WhenStopped(sp, stopped))));
+        });
+        var api = new TestApi(app.CreateClient());
+        await using var reading = await WatchAsync();
+        await api.CreateAccount("Everyday " + Guid.NewGuid().ToString("N")[..6]);
+        // A read transaction part way through its rows: the checkpoint cannot truncate the -wal under it.
+        await RunAsync(reading, "BEGIN");
+        await using var cursor = reading.CreateCommand();
+        cursor.CommandText = "SELECT Id FROM Accounts";
+        await using var rows = await cursor.ExecuteReaderAsync();
+        Assert.True(await rows.ReadAsync());
+
+        await StopAsync(app, stopped);
+
+        Assert.Single(logs.Records, r => r.Level == Microsoft.Extensions.Logging.LogLevel.Warning
+            && r.Text.StartsWith("The sqlite database could not be fully checkpointed when the server stopped", StringComparison.Ordinal));
     }
 
     [Fact]

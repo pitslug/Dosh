@@ -115,6 +115,9 @@ public static partial class AppEvents
     [LoggerMessage(Level = LogLevel.Warning, Message = "The sqlite database could not be checkpointed when the server stopped {FailureType}; its -wal still holds recent changes, which the next start reads.")]
     public static partial void SqliteStopCheckpointFailed(ILogger logger, string failureType);
 
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The sqlite database could not be fully checkpointed when the server stopped, because another connection to it was still open; its -wal still holds recent changes, which the next start reads.")]
+    public static partial void SqliteStopCheckpointBusy(ILogger logger);
+
     [LoggerMessage(Level = LogLevel.Error, Message = "DB_SNAPSHOT must be on or off; start-up stopped")]
     public static partial void SnapshotSettingInvalid(ILogger logger);
 

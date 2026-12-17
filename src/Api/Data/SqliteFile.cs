@@ -56,19 +56,24 @@ internal static class SqliteFile
     /// <summary>
     /// The clean stop (docs/SPEC.md 4.33): writes everything in the <c>-wal</c> into the file and empties it
     /// (<c>wal_checkpoint(TRUNCATE)</c>) on a fresh connection of its own, then closes every pooled connection, so the last
-    /// one to close removes the <c>-wal</c>. Does nothing for an in-memory data source.
+    /// one to close removes the <c>-wal</c>. Does nothing for an in-memory data source, and answers true. Answers false when
+    /// the checkpoint could not finish (its result row's first column, busy, is not zero: a reader or writer was still
+    /// open), which leaves recent changes in the <c>-wal</c>.
     /// </summary>
-    public static void CheckpointAndRelease(string connectionString)
+    public static bool CheckpointAndRelease(string connectionString)
     {
-        if (IsInMemory(connectionString)) return;
+        if (IsInMemory(connectionString)) return true;
         var own = new SqliteConnectionStringBuilder(connectionString) { Pooling = false }.ConnectionString;
+        bool finished;
         using (var connection = new SqliteConnection(own))
         {
             connection.Open();
             using var command = connection.CreateCommand();
             command.CommandText = "PRAGMA wal_checkpoint(TRUNCATE)";
-            command.ExecuteNonQuery();
+            using var result = command.ExecuteReader();
+            finished = result.Read() && result.GetInt64(0) == 0;
         }
         SqliteConnection.ClearAllPools();
+        return finished;
     }
 }

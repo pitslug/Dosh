@@ -84,6 +84,11 @@ public sealed class LoanScenarioService(AppDbContext db, TimeProvider time)
             {
                 throw NameTaken(name);
             }
+            catch (Exception busy) when (Budgeting.Api.Budget.BudgetService.IsDatabaseBusy(busy))
+            {
+                // A lock wait that ran out is not another person's change: never retried, never worded as one (docs/SPEC.md 4.33).
+                throw ApiProblem.DatabaseBusy();
+            }
             catch (Exception e) when (BudgetService.IsSerialisationClash(e))
             {
                 db.ChangeTracker.Clear();

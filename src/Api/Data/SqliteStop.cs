@@ -26,7 +26,7 @@ internal sealed class SqliteStop(IHostApplicationLifetime lifetime, IServiceProv
         {
             try
             {
-                SqliteFile.CheckpointAndRelease(connectionString);
+                if (!SqliteFile.CheckpointAndRelease(connectionString)) AppEvents.SqliteStopCheckpointBusy(logger);
             }
             catch (Exception ex)
             {

@@ -213,7 +213,7 @@ public static class SignInSettingsEndpoints
                 await tx.RollbackAsync(ct);
                 return Conflict("Someone's password was changed while you were saving. Nothing was saved; try again.");
             }
-            catch (DbUpdateException)
+            catch (DbUpdateException ex) when (!Budgeting.Api.Budget.BudgetService.IsDatabaseBusy(ex))
             {
                 await tx.RollbackAsync(ct);
                 return SettingsChangedMeanwhile();
