@@ -10,9 +10,8 @@ async function read(paths: string[] | 'all'): Promise<{ path: string; css: strin
   const fs = (await import(/* @vite-ignore */ nodeFs)) as Fs;
   const cwd = (globalThis as unknown as { process: { cwd(): string } }).process.cwd();
   // Everything that can set a text size: the app's sheets, and every mock-up page, sheet and script.
-  // The one exception is the privacy notice, which the server serves on its own, without the dial.
   const mockups = (dir: string): string[] => fs.readdirSync(`${cwd}/../../${dir}`)
-    .filter((f) => /\.(html|css|js)$/.test(f) && f !== 'privacy.html').map((f) => `../../${dir}/${f}`);
+    .filter((f) => /\.(html|css|js)$/.test(f)).map((f) => `../../${dir}/${f}`);
   const list = paths === 'all'
     ? [...fs.readdirSync(`${cwd}/src/styles`).filter((f) => f.endsWith('.css')).map((f) => `src/styles/${f}`),
       ...mockups('mockups'), ...mockups('mockups/assets')]
