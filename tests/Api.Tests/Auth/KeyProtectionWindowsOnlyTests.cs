@@ -15,7 +15,6 @@ public class KeyProtectionWindowsOnlyTests
     [WindowsFact]
     public async Task A_key_file_under_DATA_DIR_holds_an_encrypted_secret_and_no_plain_master_key()
     {
-        if (!OperatingSystem.IsWindows()) return;
         var dataDir = Directory.CreateTempSubdirectory("auth-dpapi-").FullName;
         try
         {

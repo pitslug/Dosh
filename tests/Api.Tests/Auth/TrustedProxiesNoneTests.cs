@@ -3,6 +3,7 @@ using System.Text;
 using Budgeting.Api.Auth;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.Extensions.DependencyInjection;
 using static Budgeting.Api.Tests.Auth.AuthTestKit;
 
 namespace Budgeting.Api.Tests.Auth;
@@ -29,6 +30,42 @@ public class TrustedProxiesNoneTests
             c.Request.Body = new MemoryStream(body);
             c.Features.Set<IHttpRequestBodyDetectionFeature>(new HasBody());
         });
+
+    [Fact]
+    public void With_headers_off_no_address_is_trusted_even_one_in_the_known_networks()
+    {
+        var options = new Microsoft.AspNetCore.Builder.ForwardedHeadersOptions { ForwardedHeaders = Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.None };
+        options.KnownNetworks.Clear();
+        options.KnownProxies.Clear();
+        options.KnownNetworks.Add(new Microsoft.AspNetCore.HttpOverrides.IPNetwork(IPAddress.Parse("127.0.0.0"), 8));
+
+        Assert.False(ForwardedHeadersSetup.IsTrusted(options, IPAddress.Loopback));
+        Assert.False(ForwardedHeadersSetup.IsTrusted(options, IPAddress.Parse("::ffff:127.0.0.1")));
+    }
+
+    [Fact]
+    public async Task With_none_a_loopback_request_with_forwarded_headers_is_logged_once_by_its_address_only()
+    {
+        using var app = new Budgeting.Api.Tests.Logging.LoggedApp(true, ("TRUSTED_PROXIES", "none"));
+        _ = app.Client();
+        var server = (Microsoft.AspNetCore.TestHost.TestServer)app.Services.GetRequiredService<Microsoft.AspNetCore.Hosting.Server.IServer>();
+
+        for (var i = 0; i < 2; i++)
+            await server.SendAsync(c =>
+            {
+                c.Request.Method = HttpMethods.Get;
+                c.Request.Path = "/api/health";
+                c.Connection.RemoteIpAddress = IPAddress.Loopback;
+                c.Request.Headers["X-Forwarded-For"] = "203.0.113.9";
+                c.Request.Headers["X-Forwarded-Host"] = "forged-host.example";
+            });
+
+        var line = Assert.Single(app.Logs.Records, r => r.Text.Contains("Forwarded headers ignored", StringComparison.Ordinal));
+        Assert.Contains("127.0.0.1", line.Text, StringComparison.Ordinal);
+        var all = string.Join("\n", app.Logs.Records.Select(r => r.Formatted + "\n" + r.Json));
+        Assert.DoesNotContain("203.0.113.9", all, StringComparison.Ordinal);
+        Assert.DoesNotContain("forged-host", all, StringComparison.Ordinal);
+    }
 
     private sealed class HasBody : IHttpRequestBodyDetectionFeature
     {
