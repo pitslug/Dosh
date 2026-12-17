@@ -1,382 +1,739 @@
-# Plan: bank feed, step 2 (connect, link, pull)
+# Plan: the Windows app and 1.0.0 (sqlite for real, update available, the tray, packaging)
 
-> For agentic workers: each package below is one worktree agent (Opus, medium). The first line of every brief is
-> `git merge --ff-only batch-next`. Read `docs/SPEC.md` 4.17 and 4.18 and `AGENTS.md` before writing code. Tests first,
-> watched failing; every guard proven by removal; the report says which tests were watched failing and which guards were
-> proven. Packages land on `batch-next` with `--no-ff` after review, in the order given; a package starts only after the one
-> it depends on has merged.
+> For agentic workers: each package (or numbered part of one) below is one worktree agent (Opus, medium). The first line of
+> every brief is `git merge --ff-only windows-app`. Read `docs/SPEC.md` 4.33 to 4.37, the parts of 4.16, 6 and 6.2 they
+> name, and `AGENTS.md` before writing code. Tests first, watched failing; every guard proven by removal; the report says
+> which tests were watched failing and which guards were proven. Each part lands on `windows-app` with `--no-ff` after an
+> independent review whose findings are all fixed; a part starts only after the one it depends on has merged.
 
-**Goal:** an admin connects a bank through openfeed, links a bank account to a Dosh cash account or card from the account
-dialog, and the server pulls posted transactions into it every four hours through ingest, waiting for approval.
+**Goal:** Dosh 1.0.0 ships the Docker image and a Windows app together: a tray program, started at sign-in, that runs the same
+server on the person's own PC on a sqlite file, backs it up daily, updates itself from GitHub Releases, and a version line in
+the web client that says when a newer release exists.
 
-**Architecture:** everything runs inside the API (`src/Api/BankFeed/`, one `IFeature`). A protocol layer
-(`OpenfeedClient`) speaks PAR, `private_key_jwt`, DPoP and the Sharing API and returns typed outcomes, never throwing for an
-HTTP answer. Budget data holds connections, links and connect attempts. A pure mapper turns a bank transaction into an
-ingest row or a counted skip; a puller applies it per connection under a lock; a hosted service runs the puller every four
-hours. The web client adds a Bank feed box to the account dialog, turns the side panel's dot red for a stopped feed and adds a
-connections list, from approved mock-ups (approved 7 December 2026; the account page does not change).
+**Architecture:** sqlite becomes a production database (its own migration set bound to `SqliteAppDbContext`, start-up
+migrating with a snapshot first, write-ahead logging, busy waits as 409 clashes). The tray is a thin Windows Forms shell over
+`Tray.Rules`, a plain `net8.0` library holding every rule (names, settings file, port, the server's environment, backups,
+reset, restarts, update state) so the rules are tested on Linux in `Budgeting.sln`. The server is `src/Api` published for
+`win-x64`; the tray starts it as a child process and stops it by closing its standard input. Velopack packs both and updates
+from GitHub Releases; CI's new Windows job builds, smoke-tests and, on a release tag, publishes.
 
-**Tech stack:** ASP.NET Core 8, EF Core 8 (Postgres, sqlite in tests), `System.Security.Cryptography` (RSA PS256, no new
-package), React + TypeScript + TanStack Query + Vitest.
+**Tech stack:** ASP.NET Core 8, EF Core 8 (Npgsql and Sqlite providers), Microsoft.Data.Sqlite, Windows Forms
+(`net8.0-windows`), Velopack (`Velopack` package, `vpk` CLI), GitHub Actions `windows-latest`, React + TypeScript + TanStack
+Query + Vitest.
 
-**Spec:** `docs/SPEC.md` 4.18 (design, approved by the owner 7 December 2026) and 4.17 (keys and settings). Section 10 item
-9 lists what is unverified until the first real connection.
+**Spec:** `docs/SPEC.md` 4.33 (sqlite), 4.34 (the Windows app), 4.35 (packaging, releases, updates), 4.36 (update
+available), 4.37 (order), approved by the owner 17 December 2026. 4.34 "Bank feed" names the one release blocker that is not
+code.
 
 ## Global constraints
 
-- Nothing in the repo calls openfeed. Every outbound request goes through `BankFeedHttpHandlerFactory`; tests swap in
-  `StubOpenfeed`. All test data is synthetic. No real bank response is ever saved in the repo.
-- The refresh token is stored only protected (purpose `Budgeting.BankFeed.Tokens.v1`), never logged, returned, or put in an
-  address; access tokens live in memory only. Logs carry ids, counts and type names only: never an amount, payee, memo,
-  account or institution name, bank account id, token, or provider body.
-- Money is integer cents; amounts from openfeed are parsed from their string without `float`, `double` or `decimal` and
-  bounded by `ImportPlanner.MaxCents` before they are kept.
-- Outside ids (grant id, bank account id) match a fixed shape before they are stored or put in a request path, and a bank
-  account id is used only as openfeed listed it for that grant.
-- Budget data only under `/api/budgets/{budgetId}`; no handler binds `budgetId`; ids from a request load through the budget
-  filter. Admin is checked by an endpoint filter after `BudgetAccessFilter` (as `ImportFeature`), except the two browser
-  routes (callback, consent return), which check admin themselves and redirect with `not_admin`.
-- Every new entity joins `BudgetRemoval` (`Deletes` and statements), the migration's table list, the deletion test, the
-  Postgres migration test, and every new endpoint joins `IsolationSweepTests.Cases`, in the change that adds it.
-- A writer that decides on an earlier read writes with the `Revision` it read. A pull is the named exception to one save per
-  operation (SPEC 4.18): token first, then one save per link. Every other new write is one save.
-- Feed rows go through ingest's internal path (a method that changes the unit of work only), arrive Uncleared and waiting for
-  approval, and record no undo step.
-- Australian English in UI text and docs. No YNAB terminology in the UI. Refusal codes listed in SPEC 4.18 are contract:
-  fixtures answer with the same status, code and words, pinned to the `.cs` source.
+- "Dosh" never appears in a code identifier. Names people see come from `APP_NAME`. The names that locate an install or its
+  data are the constants in 4.34 "Fixed identities", copied exactly: package id `HouseholdBudget`, data folder
+  `%LOCALAPPDATA%\HouseholdBudgetData`, Run entry `HouseholdBudget`, mutex `Global\HouseholdBudget-<SID>`, backup prefix
+  `HouseholdBudget-backup-`.
+- Backslashes in C# string literals (`Global\\HouseholdBudget-`, Windows paths) are written through a script, never the edit
+  tools (AGENTS.md); check the file for raw characters after writing.
+- Nothing in the repo reaches GitHub's API, openfeed or YNAB. GitHub requests go through one handler factory that `TestHost`
+  replaces with a stub; `TestHost` removes the update-check service.
+- No real financial data, bank files, tokens or personal names in the repo; test data is synthetic. Grep every commit's added
+  lines for personal names before it is pushed.
+- Logs carry ids, counts, type names and fixed words only. A start-up refusal is a fixed Error event naming the setting,
+  written before the throw. The Windows start-up line writes the data directory relative to `%LOCALAPPDATA%`.
+- Every new setting (`INSTALL_KIND`, `UPDATE_CHECK`, `UPDATE_REPOSITORY`, `STOP_WHEN_STDIN_CLOSES`,
+  `AUTH_RESET_OUTCOME_FILE`, `TRUSTED_PROXIES=none`) is read once at start-up; a value outside its listed words stops start-up.
+- Australian English in UI text, tray text and docs. Tray words are exactly the spec's.
 - Build: `dotnet build Budgeting.sln` (warnings are errors). Tests: `dotnet test Budgeting.sln --no-build` with a
-  `--filter "FullyQualifiedName~BankFeed"` selector while iterating; never two dotnet commands at once in one tree. Web: in
-  `src/web`, `npm ci`, `npm run build`, `npm run lint`, `npm test`.
+  `--filter` selector while iterating; never two dotnet commands at once in one tree. Web: in `src/web`, `npm ci`,
+  `npm run build` (delete `node_modules/.tmp` first before handing over), `npm run lint`, `npm test`. Tray: `dotnet build
+  Tray.sln` (Windows only; this machine is Windows, so agents build it locally).
+- After any entity change from S1 on: two migrations of the same name, one per provider (with two context types every `dotnet
+  ef` command names its `--context`):
+  `dotnet ef migrations add <Name> --project src/Api --context AppDbContext --output-dir Data/Migrations` and
+  `dotnet ef migrations add <Name> --project src/Api --context SqliteAppDbContext --output-dir Data/Migrations/Sqlite -- --DB_PROVIDER sqlite`.
+  No package in this plan is expected to change an entity.
+- Delete `.devdata/dev.db` after S1 lands: a development file made before 4.33 is refused, never upgraded.
 
 ## Order and dependencies
 
-| Package | Depends on | Runs beside |
+| Part | Depends on | Runs beside |
 |---|---|---|
-| M. Mock-ups | none | A |
-| A. Protocol client and app IDs | none | M |
-| B. Connections and the connect flow | A | |
-| C. Pulling | B | |
-| D. Linking and the account views | C | |
-| W. Web client | D, and M approved by the owner | |
-| X. Docs and AGENTS (coordinator) | each package as it lands | |
+| S0. Proof: migration binding and `BEGIN IMMEDIATE` (spike) | none | U1, P0 |
+| S1. Sqlite migrations, test template, start-up | S0 | U1, U2 |
+| S2. Snapshot on sqlite (shared decisions) | S1 | U2 |
+| S3. Write-ahead logging, clean stop, busy as 409 | S2 | |
+| S4. Keys on Windows, `TRUSTED_PROXIES=none` | S1 | S2 or S3 |
+| U1. Mock-up of the update line (owner approves) | none | S0 |
+| U2. Update available, server and web | U1 approved | S1 to S3 |
+| T1. `Tray.Rules` and its tests | S3 | |
+| T2. Server: stdin stop, reset outcome, start-up line, host filtering | S3, U2 | T1 |
+| T3. `src/Tray` wiring | T1, T2 | |
+| P0. Velopack facts (spike) | none (its answers feed T3) | S0 |
+| P1. Version shape for test builds | none | anything |
+| P2. Windows CI job and smoke test | T3, P1 | |
+| P3. Packing, updates in the tray, releases and test builds | P0, P2 | |
+| D. Docs, AGENTS rules, SPEC corrections (coordinator) | each part as it lands | |
 
-CI runs only on the pull request to main when the batch ships (repo public since 7 December 2026, so runs are free, but each
-push to a branch with an open PR restarts its run).
+S4 and P1 are small; they may be one agent each or folded into the next agent's brief by the coordinator.
 
----
+**Deviation from 4.37, settled here:** 4.37 lists `INSTALL_KIND` under T, but U2 reads it for the version answer and runs
+first. U2 introduces `INSTALL_KIND`; T2 only uses it. D corrects 4.37's wording in the same commit as U2's merge.
 
-## Package M: mock-ups (owner approval before W)
-
-**Files:** modify `mockups/register.html` (the account page: a fed account's Bank feed panel above the register, with the
-states), `mockups/assets/` script that draws the account dialog (find it by searching for the account dialog's fields; add
-the Bank feed box), the side panel (red dot beside a stopped account, distinct from the teal attention dot), a budget
-settings mock-up for Bank feed connections, and the Settings mock-up's Bank feed section (Client ID and App ID boxes).
-`mockups/assets/dosh.css` for any new rule (a `--feed-stopped` red that passes contrast on the panel background).
-
-- [ ] Draw every state from SPEC 4.18's refusal table on the panel, as an admin and as a member, with synthetic figures
-  (institution "Example Bank", masked number "••1234").
-- [ ] Dialog: Bank feed box with None, two example accounts, "Connect a bank…", a chosen account showing current,
-  available and limit as served with the time read, and the Start date box.
-- [ ] Serve with `python -m http.server 5173 --bind 127.0.0.1 --directory mockups`, screenshot each state, send to the owner.
-- [ ] Commit only after the owner approves; the words on the mock-ups become the words W ports.
-
-**Done when:** the owner has approved the panel, dialog box, dot, connections list and settings boxes.
-
-**Done (7 December 2026), as revised by the owner:** no panel; the account page does not change. A stopped feed turns the
-side panel's dot red in its place, and the account dialog's Bank feed box shows the state, the bank's figures, "Last
-synced" and one action. SPEC 4.18 "Web client" is the record.
+CI runs on the pull request to main when 1.0.0 ships (P2's Windows job joins it). Open that pull request only when the batch
+is complete; each push restarts its run. Two earlier runs are rehearsals, not that pull request: after S3 merges, the
+coordinator opens a draft pull request from a throwaway copy of `windows-app` so Linux sqlite and Postgres run the new
+start-up once, then closes it and deletes the branch; P2 does the same for the Windows job.
 
 ---
 
-## Package A: protocol client and app IDs
+## Part S0: prove the migration binding and `BEGIN IMMEDIATE` (spike, nothing kept unless it passes)
+
+**Question:** can one assembly hold two migration sets, the Postgres one bound to `AppDbContext` and a sqlite one bound to a
+subclass `SqliteAppDbContext`, with EF Core 8 finding and applying each only for its own context, and the `dotnet ef`
+tooling working for both through `Program`'s host? And does Microsoft.Data.Sqlite begin EF Core's transactions with
+`BEGIN IMMEDIATE`?
+
+**Files (kept only if it passes, and then they become S1's starting point):**
+- Modify `src/Api/Data/AppDbContext.cs`: unseal the class; add
+  `protected AppDbContext(DbContextOptions options, CurrentBudget? currentBudget) : base(options) => _currentBudget = currentBudget;`
+  (keep both public constructors, which now delegate to it).
+- Create `src/Api/Data/SqliteAppDbContext.cs`:
+
+```csharp
+namespace Budgeting.Api.Data;
+
+/// <summary>
+/// The context type on sqlite (docs/SPEC.md 4.33): the same sets and configuration as <see cref="AppDbContext"/>, bound to
+/// its own migration set in Data/Migrations/Sqlite. Every feature injects <see cref="AppDbContext"/>.
+/// </summary>
+public sealed class SqliteAppDbContext : AppDbContext
+{
+    public SqliteAppDbContext(DbContextOptions<SqliteAppDbContext> options, CurrentBudget currentBudget)
+        : base(options, currentBudget) { }
+
+    /// <summary>For design-time tools and model tests only.</summary>
+    public SqliteAppDbContext(DbContextOptions<SqliteAppDbContext> options) : base(options, null) { }
+}
+```
+
+- Modify `src/Api/Program.cs`: register by provider:
+
+```csharp
+if (DatabaseSetup.IsSqlite(builder.Configuration))
+    builder.Services.AddDbContext<AppDbContext, SqliteAppDbContext>((sp, options) =>
+        DatabaseSetup.Configure(options, sp.GetRequiredService<IConfiguration>()));
+else
+    builder.Services.AddDbContext<AppDbContext>((sp, options) =>
+        DatabaseSetup.Configure(options, sp.GetRequiredService<IConfiguration>()));
+```
+
+  (`DatabaseSetup.IsSqlite(IConfiguration)` reads `DB_PROVIDER` the way `Configure` does now; `Configure` calls it.) This is
+  the one edit to `Program.cs` the plan makes; AGENTS.md's "a feature never edits Program.cs" is about features, and D notes
+  this in the SPEC's ownership table.
+
+- [ ] Add the sqlite migration: `dotnet tool restore`, then the sqlite command from Global constraints with the name
+  `SqliteInitial`. Expect a migration creating every table and a `SqliteAppDbContextModelSnapshot` in
+  `Data/Migrations/Sqlite`.
+- [ ] Check, in a scratch test file (not committed unless kept for S1): an `AppDbContext` on Npgsql options lists only the
+  Postgres migrations (`db.Database.GetMigrations()`); a `SqliteAppDbContext` on sqlite options lists only `SqliteInitial`;
+  `MigrateAsync` on an in-memory sqlite connection succeeds and creates `__EFMigrationsHistory`; `dotnet ef migrations list
+  --project src/Api --context AppDbContext` (Postgres) still lists the Postgres set and builds without connecting where it
+  did before. Expected and not a failure of the binding: without `--context` the tooling says there is more than one
+  context; and if it cannot choose a constructor of `SqliteAppDbContext` (it is not registered on Postgres), mark the
+  two-argument constructor `[ActivatorUtilitiesConstructor]` and run again.
+- [ ] Check `BEGIN IMMEDIATE`: on a temporary file database, a `DbCommandInterceptor` cannot see transaction starts, so
+  instead open two connections; in connection A begin an EF transaction (`db.Database.BeginTransactionAsync()`) and do no
+  write; from connection B with `Default Timeout=1` attempt a write and expect `SqliteException` with `SqliteErrorCode` 5
+  (busy). A deferred `BEGIN` would let B write. If B writes, the answer is no: add a `DbTransactionInterceptor`
+  (`TransactionStarting`) that issues `BEGIN IMMEDIATE` and report it.
+- [ ] Report to the coordinator: pass or fail for each question, with the commands run and their output. **On a failure of
+  the binding, stop.** The coordinator then chooses between a separate migrations assembly and a design-time factory and
+  amends 4.33 before S1 starts.
+
+**Done when:** both answers are known and written down in the report; nothing merges from S0 unless both pass, and then the
+three files above merge as the first commit of S1's branch.
+
+---
+
+## Part S1: sqlite migrations, the test template, start-up migrating
 
 **Files:**
-- Create `src/Api/BankFeed/BankFeedOptions.cs`, `BankFeedHttp.cs` (`BankFeedHttpHandlerFactory`), `BankFeedSigning.cs`,
-  `ClientAssertion.cs`, `DpopProof.cs`, `DpopNonces.cs`, `OpenfeedClient.cs`, `OpenfeedModels.cs`, `BankFeedIds.cs`.
-- Modify `src/Api/BankFeed/BankFeedKeys.cs` (add `LoadSigning`), `BankFeedEndpoints.cs` (app IDs), `BankFeedFeature.cs`
-  (registrations), `src/Api/Infrastructure/AppEvents.cs` (events).
-- Tests in `tests/Api.Tests/BankFeed/`: `StubOpenfeed.cs`, `ClientAssertionTests.cs`, `DpopProofTests.cs`,
-  `OpenfeedClientTests.cs`, `BankFeedAppSettingsTests.cs`; extend `BankFeedKit.cs`.
+- From S0: `AppDbContext.cs`, `SqliteAppDbContext.cs`, `Program.cs`, `Data/Migrations/Sqlite/*`.
+- Modify `src/Api/Data/AppDbContext.cs` (`DatabaseSetup.InitialiseAsync`: migrate on sqlite; refuse a development file).
+- Create `src/Api/Data/SqliteFile.cs` (the pragmas and raw commands on sqlite live here only; S3 adds to it).
+- Modify `tests/Api.Tests/TestHost.cs` (registration and the template), create `tests/Api.Tests/SqliteTestDatabases.cs`.
+- Modify every test helper that builds a context itself: find them with
+  `grep -rn "new AppDbContext(\|DbContextOptions<AppDbContext>" tests/` (`InviteKit` is one).
+- Modify `tests/Api.Tests/MigrationTests.cs`, `tests/Api.Tests/Budgets/BudgetFilterSourceTests.cs` (allow the command API,
+  `CreateCommand`, `ExecuteNonQuery`, `ExecuteScalar`, in `Data/SqliteFile.cs` only, as it allows `DatabaseSnapshot.cs` for
+  Npgsql), the startup summary tests if they assert `DatabaseSnapshot.NeverOnSqlite`.
+- Tests: `tests/Api.Tests/Data/SqliteStartupTests.cs`.
 
 **Interfaces (produced):**
-- `sealed record BankFeedOptions(Uri Issuer, Uri Api, Uri Consent)`: read at start-up from `BANK_FEED_ISSUER`,
-  `BANK_FEED_API`, `BANK_FEED_CONSENT` with SPEC 4.18's defaults; each must be absolute `https` (a bad value stops start-up
-  with a fixed Error event naming the setting, written before the throw).
-- `class BankFeedHttpHandlerFactory { public virtual HttpMessageHandler Create(); }`: the only source of handlers for
-  openfeed; singleton; `TestHost` can replace it.
-- `sealed class BankFeedSigning : IDisposable { RSA Client; RSA Dpop; string ClientKid; string DpopThumbprint; }` and
-  `BankFeedSigning? BankFeedKeys.LoadSigning(string? clientText, string? dpopText)`: null unless the pair is `ready`; the
-  DPoP thumbprint is RFC 7638 base64url.
-- `static string ClientAssertion.Create(RSA key, string kid, string clientId, string issuer, DateTimeOffset now, Guid jti)`:
-  PS256, header `{alg, typ: "JWT", kid}`, claims `iss`, `sub` = client ID, `aud` = issuer, `jti`, `iat`, `exp` = iat + 60.
-- `static string DpopProof.Create(RSA dpop, HttpMethod method, Uri url, DateTimeOffset now, Guid jti, string? accessToken,
-  string? nonce)` and `static string DpopProof.Htu(Uri url)` (scheme, host, port if not default, and the path exactly as
-  sent, no query or fragment; never percent-encodes `=`).
-- `sealed class DpopNonces` (singleton): latest nonce per endpoint URL.
-- `sealed record OpenfeedDiscovery(string Issuer, Uri Par, Uri Authorize, Uri Token)`.
-- `enum OpenfeedOutcome { Ok, Unauthorised, CreditsOut, GrantRevoked, NotShared, BalanceUnavailable, Transient }`.
-- `sealed record OpenfeedResult<T>(OpenfeedOutcome Outcome, T? Value)`.
-- `sealed record OpenfeedToken(string AccessToken, string? RefreshToken, DateTimeOffset ExpiresAt, string? GrantId)`.
-- `sealed record OpenfeedAccount(string Id, string Name, string? MaskedNumber, string? Institution, string? Status,
-  string? ProductCategory)`; `sealed record OpenfeedBalance(string? Current, string? Available, string? Limit, string?
-  Currency)`; `sealed record OpenfeedTransaction(string Id, string AccountId, string? Amount, string? Currency, string?
-  Status, string? PostedDateTime, string? ExecutionDateTime, string? ValueDateTime, string? TransactionDate, string?
-  Description, string? Reference, string? MerchantName)`.
-- `sealed class OpenfeedClient` (scoped):
-  - `Task<OpenfeedResult<OpenfeedDiscovery>> DiscoverAsync(CancellationToken ct)`: cached in memory per issuer; refuses
-    (`Transient`) when the document's `issuer` is not the configured issuer.
-  - `Task<OpenfeedResult<Uri>> PushAsync(BankFeedSigning keys, string clientId, Uri redirectUri, string codeChallenge,
-    string state, string nonce, CancellationToken ct)`: returns the authorisation address
-    (`{authorize}?client_id=...&request_uri=...`). Scope `openid openfeed-au:data:banking:read`, `resource` = Api,
-    `code_challenge_method=S256`, `response_type=code`, `grant_management_action=create`.
-  - `Task<OpenfeedResult<OpenfeedToken>> ExchangeAsync(BankFeedSigning keys, string clientId, string code, string
-    verifier, Uri redirectUri, CancellationToken ct)` and `RefreshAsync(BankFeedSigning keys, string clientId, string
-    refreshToken, CancellationToken ct)`: DPoP proof on each, `resource` sent, one retry on `use_dpop_nonce`.
-  - `Task<OpenfeedResult<List<OpenfeedAccount>>> AccountsAsync(BankFeedSigning keys, string accessToken, CancellationToken
-    ct)`, `BalanceAsync(..., string accountId, ...)`, `TransactionsAsync(..., string accountId, DateOnly oldest, ...)`: all
-    pages through `links.next` (only followed when it is on the configured Api host), DPoP with `ath`.
-  - Outcome mapping: 401 → `Unauthorised`; 402 → `CreditsOut`; 403 with `disclosure_grant_required` → `GrantRevoked`;
-    403 `balance_unavailable` → `BalanceUnavailable`; 403 with an empty body, 429, 5xx, timeout, unreadable JSON →
-    `Transient`; a 403 on one account's own path (not the grant) → `NotShared`. Never throws for an HTTP answer; never logs a
-    body or a message (one `[LoggerMessage]` event per refusal with the outcome and status only).
-- `static class BankFeedIds { bool IsClientId(string); bool IsAppId(string); bool IsGrantId(string); bool
-  IsBankAccountId(string); }` with the shapes from SPEC 4.18.
-- Settings: `bank_feed_client_id`, `bank_feed_app_id`; `PUT /api/bank-feed/app` and the GET's `clientId`, `appId`,
-  `connectReady`, exactly as SPEC 4.18 "Set-up".
+- `static bool DatabaseSetup.IsSqlite(IConfiguration config)`.
+- `static class SqliteFile` (internal to `Budgeting.Api.Data`):
+  - `static Task<bool> HasTablesWithoutHistoryAsync(DbConnection connection, CancellationToken ct)`: true when
+    `sqlite_master` holds a table other than `sqlite_sequence` and `__EFMigrationsHistory` is absent.
+  - `static bool IsInMemory(string connectionString)`: `Data Source=:memory:` or `Mode=Memory`.
+- Event `AppEvents.SqliteMadeByDevelopmentBuild` (Error, fixed words from 4.33: "This sqlite database was made by a
+  development build and cannot be upgraded. Move it aside and start again.").
+- `SqliteTestDatabases.CopyTemplateInto(SqliteConnection target)`: migrates a static in-memory template once per test run
+  (`SemaphoreSlim`-guarded lazy), then `template.BackupDatabase(target)` under the same lock.
+- `TestHost` on sqlite sets `DB_PROVIDER=sqlite` in its settings (so code that branches on the provider sees the truth), and
+  gains a file mode: `TestHost.OnSqliteFile(string path)` (a static factory) runs the real start-up against that file with
+  the app's own registration and keeps every removal and stub the default host has (`NoOpenfeedFactory`, the schedules, and
+  from U2 `NoGitHubFactory` and `UpdateCheck`). Every real-file test in this plan (S1, S2, S3, T2) uses it; no test builds a
+  host of its own.
 
-- [ ] **Write failing tests first.** `ClientAssertionTests`: header and claims, `aud` is the issuer never an endpoint, `exp`
-  is 60 s after `iat`, signature verifies with the published public key (`BankFeedKeys.Published`). `DpopProofTests`: `typ`
-  is `dpop+jwt`, `jwk` holds `kty`, `n`, `e` only (no private member: assert the JSON has no `d`, `p`, `q`), `htu` keeps a
-  raw `=` in the path and drops the query, `ath` is base64url SHA-256 of the token, `nonce` present only when given,
-  signature verifies. `OpenfeedClientTests` against `StubOpenfeed`: discovery issuer mismatch refused and nothing else sent;
-  the PAR form carries every field above with `client_assertion_type` and no secret; a `use_dpop_nonce` answer is retried
-  exactly once with the nonce and a second `use_dpop_nonce` is not retried again; three pages joined through `links.next`;
-  a `links.next` on another host is not followed; each status in the mapping gives its outcome; no response body appears in
-  the captured log. `BankFeedAppSettingsTests`: the PUT's refusals and words, both empty clears, clash 409, member 403,
-  `connectReady` only with keys ready and both IDs.
-- [ ] Run `dotnet build Budgeting.sln` then `dotnet test tests/Api.Tests --no-build --filter "FullyQualifiedName~BankFeed"`;
-  watch them fail.
-- [ ] Implement; run until green; run the whole API suite once.
-- [ ] Prove by removal: the nonce retry cap (remove it, a test fails), the `links.next` host check, the issuer check, the
-  `=` handling in `Htu`.
-- [ ] Commit: `Bank feed: openfeed protocol client (PAR, private_key_jwt, DPoP) and app IDs in Settings`.
+- [ ] **Write failing tests first** (`SqliteStartupTests`, each building its own host or context, never the shared one):
+  - start-up on an empty temporary sqlite file applies every sqlite migration (`GetAppliedMigrationsAsync` equals
+    `GetMigrations`) and leaves `__EFMigrationsHistory`;
+  - a second start on that file applies nothing and changes nothing (compare the file's bytes after a checkpoint, or the
+    schema text from `sqlite_master`);
+  - a file built with `EnsureCreatedAsync` (the development shape) stops start-up with the fixed event and is left
+    byte-for-byte unchanged;
+  - a source guard: `EnsureCreated` appears nowhere in `src/Api` (extend `BudgetFilterSourceTests` or add one beside it).
+  - `MigrationTests`: add `The_sqlite_migrations_match_the_current_model` mirroring the Postgres test with a
+    `SqliteAppDbContext` on sqlite options, and `Each_sqlite_migration_applies_to_a_file_holding_every_entity`: apply the
+    migrations one at a time to a temporary file, and before each one after the first insert one row of every budget-data
+    entity that exists at that point. With one migration that loop has no second step, so the same test also applies every
+    migration, inserts one row of every entity through the model, and reads each back: the inserter is proven now and runs
+    between real steps from the second migration on.
+  - `SqliteInitial` builds the same schema as `EnsureCreatedAsync` did: compare the tables, columns (name, type, null),
+    indexes (name, columns, unique, filter) and foreign keys read from `pragma_table_info`, `pragma_index_list` and
+    `pragma_foreign_key_list` on two in-memory databases, ignoring `__EFMigrationsHistory`. It stays until the second sqlite
+    migration lands (from then on the model, not `EnsureCreated`, is the reference), and D removes it then.
+  - The test host: a test that the host's context is a `SqliteAppDbContext` on sqlite and an `AppDbContext` on Postgres
+    (branch on `TEST_POSTGRES`), and that start-up applied nothing (the template was already migrated).
+- [ ] Watch them fail; then implement:
+  - `InitialiseAsync`: remove the `EnsureCreatedAsync` branch; on sqlite, before anything else, refuse a development file;
+    then the same `applied`/`pending`/`MigrateAsync` path as Postgres. Until S2, the sqlite path passes `snapshotOn: false`
+    to the snapshot step and the start-up line says `never`, exactly as now.
+  - `TestHost`: on sqlite, `services.RemoveAll<AppDbContext>()`, `RemoveAll<DbContextOptions<AppDbContext>>()`,
+    `RemoveAll<DbContextOptions<SqliteAppDbContext>>()`, then `AddDbContext<AppDbContext, SqliteAppDbContext>(...)` with the
+    same `UseSqlite(_connection).AddInterceptors(Interceptors)` and `ContextOptions`; call
+    `SqliteTestDatabases.CopyTemplateInto(_connection)` after opening it. Postgres is unchanged.
+  - Helpers that build a context: resolve `DbContextOptions<SqliteAppDbContext>` and construct `SqliteAppDbContext` on
+    sqlite; `AppDbContext` on Postgres.
+- [ ] Run the whole API suite on sqlite once; it must be as green as before (3566 passed, 61 skipped at bc790d3) with the
+  new tests added. Time it against the last run and say in the report how it changed.
+- [ ] Prove by removal: the development-file refusal; the template copy (remove it: start-up then migrates in every host and
+  the "applied nothing" test fails).
+- [ ] Commit: `Sqlite: its own migration set, start-up migrates, tests run on the shipped schema (SPEC 4.33)`.
 
-**Done when:** the client is complete against the stub, the app IDs save, nothing is reachable from a budget yet.
+**Done when:** sqlite starts by migrating, every test runs on the migrated schema, and both providers' snapshots are checked
+against the model.
 
 ---
 
-## Package B: connections and the connect flow
+## Part S2: the snapshot before a migration, on sqlite
 
 **Files:**
-- Create in `src/Api/BankFeed/`: `BankConnection.cs`, `BankLink.cs`, `BankFeedStart.cs` (entities and their
-  `IEntityTypeConfiguration`), `BankFeedTokens.cs`, `BankFeedConnectEndpoints.cs`, `BankFeedConnections.cs` (list, remove,
-  state words).
-- Migration `dotnet ef migrations add BankFeedConnections --project src/Api --output-dir Data/Migrations`.
-- Modify `src/Api/Budgets/BudgetRemoval.cs`, the migration table list, the deletion test, the Postgres migration test,
-  `tests/Api.Tests/IsolationSweepTests.cs`.
-- Tests: `tests/Api.Tests/BankFeed/BankFeedConnectTests.cs`, `BankFeedCallbackTests.cs`, `BankFeedConsentReturnTests.cs`,
-  `BankFeedConnectionsTests.cs`.
+- Modify `src/Api/Data/DatabaseSnapshot.cs`: move the decisions onto a provider-neutral record; Postgres keeps its comment
+  note and its raw SQL.
+- Create `src/Api/Data/SqliteSnapshot.cs` (copies, names, renames, deletes on sqlite).
+- Modify `DatabaseSetup.InitialiseAsync` to call the sqlite snapshot.
+- Tests: move the decision tests in `tests/Api.Tests/Data/` to the neutral record; create `SqliteSnapshotTests.cs`.
 
-**Interfaces:**
-- Consumes A: `OpenfeedClient`, `BankFeedSigning`, `BankFeedKeys.LoadSigning`, `BankFeedIds`, `BankFeedOptions`.
-- Produces:
-  - `BankConnection : IBudgetOwned` { `Id`, `GrantId?` (null only while `awaitingConsent`), `ClientId`,
-    `DpopThumbprint`, `RefreshTokenProtected`, `State` (`BankConnectionState { AwaitingConsent, Working, ReconnectNeeded,
-    SharingStopped, CreditsOut }`, stored by word through `StoredWordConverter`), `StateSince`, `TroubleSince?`,
-    `Institutions` (text), `ConsentHandle?`, `CreatedByUserId`, `CreatedAt`, `Revision` (concurrency token, raised only by
-    code that writes the token or the state: never by the save override) }.
-  - `BankLink : IBudgetOwned` { `Id`, `AccountId` (unique), `ConnectionId`, `BankAccountId` (unique with `ConnectionId`),
-    `BankAccountName`, `MaskedNumber?`, `Institution?`, `StartDate`, `State` (`BankLinkState { Working, NoLongerShared,
-    NotUpdating }`), `NewestPostedDate?`, `LastPullAt?` (the last successful pull; the counts are logged, never stored), `BankCurrentCents?`,
-    `BankAvailableCents?`, `BankLimitCents?`, `BalanceReadAt?`, `BalanceUnavailable`, `LinkedAt` }. Created in B so the
-    migration is one; only C and D write it.
-  - `BankFeedStart : IBudgetOwned` { `Id` (the state handle: 32 random bytes base64url), `UserId`, `ReturnTo`,
-    `CodeVerifier`, `Nonce`, `CreatedAt` }: one per connect attempt, deleted in the save that uses it; older than 10 minutes
-    is refused and removed.
-  - `BankFeedTokens` { `string Protect(string token)`; `string? Unprotect(string stored)` }.
-  - `static string BankFeedConnections.Words(BankConnectionState)` and `Words(BankLinkState, DateTimeOffset? since)`: the
-    exact words in SPEC 4.18's table; the client keeps no copy.
-  - Endpoints: `POST /bank-feed/connect`, `GET /bank-feed/callback`, `GET /bank-feed/consent-return/{handle}`,
-    `GET /bank-feed/connections`, `DELETE /bank-feed/connections/{id}`, exactly as SPEC 4.18 (codes `bank_feed_not_set_up`,
-    `bank_feed_return_invalid`, `bank_feed_unreachable`; redirect codes `state_invalid`, `issuer_mismatch`,
-    `exchange_failed`, `declined`, `not_admin`). The redirect address sent to openfeed is built from the request's scheme,
-    host and `PathBase` as `jwksUrl` is.
+**Interfaces (produced):**
+- `sealed record SnapshotCopy(string Name, DateTimeOffset Stamp, int Applied, string? LastMigration, SnapshotState State)`
+  with `enum SnapshotState { Pending, Good, Unknown }`; `DatabaseSnapshot.ToReuse(IReadOnlyList<SnapshotCopy>, DateTimeOffset
+  now)` and `DatabaseSnapshot.Settle(IReadOnlyList<SnapshotCopy>, string? taken)` returning what to mark good and what to
+  delete. Postgres reads its notes into `SnapshotCopy`; sqlite reads file names into it.
+- `static class SqliteSnapshot`:
+  - `static string NameFor(string fileStem, DateTimeOffset stampUtc, int applied, SnapshotState state)` →
+    `<stem>_snap_<yyyyMMddHHmmss>_<applied>_<pending|good>.db`;
+  - `static string PartialNameFor(string fileStem, DateTimeOffset stampUtc)` → `<stem>_snap_<yyyyMMddHHmmss>.partial`;
+  - `static SnapshotCopy? Read(string fileName, string fileStem)`: null for a name not of the judged shape (never judged),
+    `State = Unknown` for one of the shape whose parts do not parse;
+  - `static bool IsLeftoverPartial(string fileName, string fileStem)`;
+  - `Task<string?> BeforeMigrateAsync(...)` and `Task SettleAsync(string? taken)` with the same meaning as Postgres's.
+- The copy goes through `SqliteConnection.BackupDatabase` into a destination connection opened with `Pooling=False`, closed
+  before `File.Move` to the pending name.
 
-- [ ] **Write failing tests first.** Connect: 409 before set-up; `returnTo` outside this budget 400; the PAR's
-  `redirect_uri` is this budget's callback; a `BankFeedStart` row exists after and holds no token. Callback: an unknown,
-  used, expired, other person's or other budget's state redirects with `state_invalid` and saves nothing; `iss` other than
-  the issuer gives `issuer_mismatch`; an exchange refusal gives `exchange_failed`; an answer with a grant saves one `working`
-  connection (grant id shape checked, refresh token protected: the stored text is not the token) and redirects to
-  `returnTo?bankFeed=connected`; an answer without a grant saves `awaitingConsent` with a handle and redirects to the consent
-  address with `appId` and `redirectUri` = consent return for that handle; a member who is not admin gets `not_admin`; a
-  non-member gets the same 404 as an unknown budget. Consent return: `consented=true` and a grant the refresh confirms →
-  `working`; a refresh without that grant, `consented=false`, or an unknown handle → `declined`; an `awaitingConsent` row
-  older than an hour is removed by the next connect. Connections: the list's words; delete removes the connection and its
-  links and leaves transactions. Isolation sweep cases for all five routes. A search of every response body and the
-  captured log for the stub's refresh token, access token and code finds nothing.
-- [ ] Build, run the BankFeed filter, watch them fail.
-- [ ] Implement (entities, migration, endpoints); green; whole API suite once.
-- [ ] Prove by removal: single use of the state (skip the delete), the expiry, the person check, the issuer check, the
-  grant shape check, the token protection.
-- [ ] Commit: `Bank feed: connections, the connect flow and consent return`.
-
-**Done when:** an admin can complete the round trip against the stub and see the connection listed; nothing is pulled.
+- [ ] **Write failing tests first:**
+  - The neutral decisions: every existing Postgres decision test, now on `SnapshotCopy`, passes unchanged in meaning (reuse a
+    pending copy within 24 hours, fewest applied then oldest; settle marks pending good, keeps the taken copy, fills good to
+    two by most applied, tie to newer; an Unknown copy is never reused or deleted).
+  - Names: `NameFor`/`Read` round-trip; a name of the shape with a bad stamp or applied count reads Unknown; names of other
+    shapes (another stem, `.db-wal`, a `.partial`) read null.
+  - On real temporary files: a start with migrations pending on a file with some applied takes a pending copy in
+    `snapshots\` beside it before migrating, then marks it good; a leftover `.partial` of the shape is deleted at start and
+    never judged; a copy whose rename fails (a directory created by the test at the target name, which fails on every system)
+    logs a Warning and start-up goes on; a copy that cannot be taken (make `snapshots` a file, not a folder) stops start-up with the fixed Error event
+    naming the type and `DB_SNAPSHOT=off`; `DB_SNAPSHOT=off` takes none; an in-memory data source never takes one.
+  - Start-up summary: `Snapshot=on` or `off` on a sqlite file, as on Postgres.
+- [ ] Watch them fail; implement; run the `Data` and `Logging` tests, then the whole API suite once.
+- [ ] Prove by removal: the `.partial`-then-rename order (copy straight to the pending name and a test that a cut-short copy
+  is never reused must fail: simulate by leaving a truncated file of the pending shape and check it is reused, which is why
+  the partial exists; the test asserts only partials are ever left by an interrupted copy); the Unknown-never-deleted rule;
+  `Pooling=False` (assert the destination file can be renamed immediately after the copy; with pooling on it cannot on
+  Windows, so this test is Windows-only: its class name ends `WindowsOnlyTests`, it skips elsewhere, P2's job runs it, and
+  this proof runs on this machine and is named in the report).
+- [ ] Add to 4.33 in the same commit: "An in-memory data source never takes a snapshot." (the plan's decision; the stop's
+  rule already says the same for itself).
+- [ ] Commit: `Sqlite: snapshot before a migration, one set of decisions for both providers (SPEC 4.33, 6.2)`.
 
 ---
 
-## Package C: pulling
+## Part S3: write-ahead logging, the clean stop, busy waits as 409
 
 **Files:**
-- Create in `src/Api/BankFeed/`: `FeedRows.cs` (pure mapping), `FeedAmounts.cs`, `BankFeedPuller.cs`, `BankFeedLocks.cs`,
-  `BankFeedSchedule.cs` (hosted service), `BankFeedSyncEndpoint.cs` (or a method in an existing endpoints file).
-- Modify `src/Api/Ingest/IngestFeature.cs`: add `internal Task<IngestStatus> AddFedAsync(Account account, FeedRow row,
-  DateTimeOffset createdAt)` beside `AddImportedAsync`, with the same contract (changes the unit of work only, never saves),
-  honouring tombstones and existing import ids, Uncleared and waiting for approval, the payee's last category.
-- Tests: `tests/Api.Tests/BankFeed/FeedRowsTests.cs`, `FeedAmountsTests.cs`, `BankFeedPullTests.cs`,
-  `BankFeedPullRaceTests.cs`, `BankFeedScheduleTests.cs`.
+- Modify `src/Api/Data/SqliteFile.cs` (journal mode, checkpoint, pool clearing).
+- Create `src/Api/Data/SqliteStop.cs`: on sqlite, a registration that hooks `IHostApplicationLifetime.ApplicationStopped`
+  (raised after every hosted service has stopped, whatever order features registered them in; features register in name
+  order, so `Accounts`, `Auth` and `BankFeed` services would otherwise stop after a `Data` one) and there checkpoints and
+  clears pools. It is wired from the data feature's `IFeature` (an `IHostedService` whose `StartAsync` registers the
+  callback), never from a second `Program.cs` edit.
+- Modify `src/Api/Budget/BudgetService.cs` (`IsSerialisationClash`), the request log's problem mapping
+  (`src/Api/Logging/RequestLog.cs` or wherever the 500 path maps exceptions), `src/Api/Auth/LastUsed.cs`.
+- Modify `DatabaseSetup.Configure`: the sqlite connection string gets `Default Timeout=30` unless the string sets one.
+- Tests: `tests/Api.Tests/Data/SqliteRealFileTests.cs` (namespace `Budgeting.Api.Tests.Data.SqliteRealFile`, so CI's last
+  share picks it up and P2's Windows job can select it), `SqliteWalTests.cs`, `DatabaseBusyTests.cs`. Every test on a file
+  uses `TestHost.OnSqliteFile` (S1).
 
-**Interfaces:**
-- Consumes A (`OpenfeedClient`, models, outcomes) and B (entities, `BankFeedTokens`, words).
-- Produces:
-  - `static bool FeedAmounts.TryParseCents(string? text, out long cents)`: optional sign, digits, optional `.` and one or
-    two digits; nothing else; bounded by `ImportPlanner.MaxCents`.
-  - `sealed record FeedRow(string ImportId, DateOnly Date, long AmountCents, string PayeeName, string? Memo)`.
-  - `enum FeedSkip { Pending, BeforeStart, NoDate, BadAmount, NotAud }`.
-  - `static (FeedRow? Row, FeedSkip? Skip) FeedRows.Map(OpenfeedTransaction t, string bankAccountId, DateOnly startDate,
-    TimeZoneInfo zone)`: SPEC 4.18 "Pulling" steps 3 and 4 exactly (import id `bank-feed:` + base64url SHA-256 of
-    `bankAccountId + "\n" + t.Id`; payee and memo rules; cut to `FieldLimits`).
-  - `sealed class BankFeedPuller` (scoped): `Task<PullSummary> PullConnectionAsync(Guid connectionId, CancellationToken
-    ct)` and `Task<BankLink> PullLinkNowAsync(Guid linkId, CancellationToken ct)` (Sync now: the whole connection, then the
-    link's view). `PullSummary` carries per link the counts, for the log event only.
-  - `sealed class BankFeedLocks` (singleton): `bool TryEnter(Guid connectionId, out IDisposable release)`.
-  - `BankFeedSchedule : BackgroundService`: first run 5 minutes after start, then every 4 hours, on the injected
-    `TimeProvider`; for each budget with connections, a scope with `CurrentBudget.Set(budgetId)`; a failure in one
-    connection is logged by type name and never stops the others.
-  - `POST /accounts/{id}/bank-link/sync` (409 `bank_feed_busy`).
+**Interfaces (produced):**
+- `static bool SqliteFile.JournalModeAccepted(string? answer, bool inMemory)`: `wal` for a file, `memory` for an in-memory
+  source, case ignored; anything else false. Pure, so it is unit-tested directly (a command interceptor never sees
+  `SqliteFile`'s own commands).
+- `static Task SqliteFile.UseWriteAheadLogAsync(DbConnection connection, bool inMemory, ILogger logger, CancellationToken ct)`:
+  runs `PRAGMA journal_mode=WAL` and judges the answer with `JournalModeAccepted`; a refusal is the fixed Error event
+  `AppEvents.SqliteJournalModeRefused` and a throw.
+- `static void SqliteFile.CheckpointAndRelease(string connectionString)`: `PRAGMA wal_checkpoint(TRUNCATE)` on a fresh
+  connection, then `SqliteConnection.ClearAllPools()`; does nothing for an in-memory source.
+- `static bool BudgetService.IsSerialisationClash(Exception e)` also true when any exception in the chain is a
+  `SqliteException` with `SqliteErrorCode` 5 or 6.
+- Problem code `database_busy`, status 409, detail "Another change is being saved. Try again in a moment.": listed in SPEC
+  4.33 beside "any path"; the web client does not branch on it, it shows `detail` as every refusal does.
+- `LastUsed.WriteTodayAsync` on sqlite: its own scope (so its own `AppDbContext` on the same registration, which on the test
+  host is the same shared connection) with `db.Database.SetCommandTimeout(1)` before its update. Never a context built from a
+  connection string of its own: on the test host that would open a different, empty in-memory database. Microsoft.Data.Sqlite
+  retries a busy statement until the command timeout [Likely; the test below proves it].
 
-- [ ] **Write failing tests first.** `FeedAmountsTests` (table): `"-12.50"` → -1250, `"12"` → 1200, `"+0.5"` → 50,
-  `"1.234"`, `"1e3"`, `"12,50"`, `" 1"`, `""`, null, beyond the bound → refused. `FeedRowsTests` (table): pending skipped;
-  dated before start skipped; each date fallback in order, with `postedDateTime` `2026-12-06T15:30:00Z` read as 7 December in
-  `Australia/Brisbane`; all dates missing → `NoDate`; `AUD`, missing currency kept, `NZD` → `NotAud`; merchant name wins and
-  the description becomes the memo; blank merchant falls back to the description and the reference becomes the memo; the
-  import id is the same for the same bank account and transaction and differs across bank accounts; long text is cut.
-  `BankFeedPullTests` (stub, a seeded working connection and link): new rows Uncleared and waiting for approval with the
-  payee's last category; a second pull adds nothing (`alreadyIn`); a deleted row stays deleted (`previouslyDeleted`); the
-  window starts 14 days before the newest posted date and never before the start date (assert the stub's `oldestDate`); a
-  rotated refresh token is saved before the first data call (the stub fails the data call: the new token is still stored);
-  one link's failure leaves another link's rows saved; each refusal in SPEC 4.18's table sets its state and words, a grant
-  revocation stops the remaining links' calls (the stub records no further request), a successful pull clears trouble and
-  restores `working`; trouble for 24 hours shows `notUpdating`; a connection whose client ID or DPoP thumbprint changed is
-  `reconnectNeeded` without a request; a closed Dosh account is not pulled; an `awaitingConsent` connection older than an hour is removed by the pull; the balance read is kept, a failed balance read
-  sets `balanceUnavailable` and the rows still land; no undo step is recorded. `BankFeedPullRaceTests`: two pulls of one
-  connection interleaved by hand (`TestHost.Interceptors`) — only one refreshes, the other finds the lock or the
-  `Revision` clash and ends without writing. `BankFeedScheduleTests`: with a fake `TimeProvider`, no run before 5 minutes,
-  one after, the next after 4 hours; two budgets each pulled inside their own budget. Log search: no token, amount, payee or
-  bank account id in the captured log.
-- [ ] Build, run, watch them fail.
-- [ ] Implement; green; whole API suite once.
-- [ ] Prove by removal: posted-only filter, the start-date floor, the save-token-first order (swap it: the test fails), the
-  lock, the per-link save, the revocation stop.
-- [ ] Commit: `Bank feed: pull posted transactions every four hours through ingest`.
-
-**Done when:** a seeded link fills from the stub on schedule and on Sync now, with every state reachable.
+- [ ] **Write failing tests first:**
+  - `JournalModeAccepted`: `wal` and `WAL` for a file true, `memory` for a file false, `memory` in memory true, `delete`,
+    `truncate`, null false.
+  - `SqliteWalTests`: a file made beforehand in rollback-journal mode (the test sets `PRAGMA journal_mode=DELETE` on it, since
+    EF Core may already make new files in WAL) answers `wal` after start-up; the in-memory test host answers `memory` and
+    starts. After the host stops gracefully on a file, `budget.db-wal` is absent or zero bytes, and this holds with a test
+    hosted service registered after the data feature that writes a row in its own `StopAsync` (the late writer every
+    real install has in the bank feed schedule). The restore procedure: write rows, hold a second connection so the `-wal`
+    keeps unwritten pages, copy an older copy of the file, then delete `-wal` and `-shm`, copy the older file over, start, and
+    read exactly the older copy's rows.
+  - `SqliteRealFileTests` (real temporary files, each test its own file, connection strings with a short `Default
+    Timeout` of their own): two connections writing at once both land, one after the other; a write held open past the
+    timeout makes a register save (`POST` a transaction through a test host on that file) answer 409 `database_busy` with the
+    exact words, never 500; a read during a held write returns at once.
+  - `DatabaseBusyTests`: `IsSerialisationClash` is true for a bare `SqliteException` 5, a 6, and each wrapped by
+    `DbUpdateException` inside another exception; false for code 19 (constraint).
+  - `LastUsed` (file host): with a write held on the file, a signed-in read still answers 200 within three seconds and
+    `LastUsedOn` is unchanged; with no write held, `LastUsedOn` moves (so the write is not silently going elsewhere); the
+    request's own context keeps its 30-second timeout.
+- [ ] Watch them fail; implement: call `UseWriteAheadLogAsync` in `InitialiseAsync` before migrating on sqlite; wire
+  `SqliteStop`; add the sqlite codes to the clash check and the global mapping; change `LastUsed`.
+- [ ] Run the whole API suite on sqlite once, then `SqliteRealFile` five times in a row (`--filter
+  "FullyQualifiedName~SqliteRealFile"`); any flake is a finding.
+- [ ] Prove by removal: the sqlite codes in the clash check (the 409 test fails with 500); the stop's checkpoint (the empty
+  `-wal` test fails); moving the checkpoint into an ordinary `StopAsync` (the late-writer test fails); the `memory`
+  acceptance (the whole suite fails to start); `LastUsed`'s own scope (the "moves" test still passes and the held-write test
+  fails).
+- [ ] Commit: `Sqlite: write-ahead logging, a clean stop, and busy waits as 409 database_busy (SPEC 4.33)`.
 
 ---
 
-## Package D: linking and the account views
+## Part S4: keys on Windows, and `TRUSTED_PROXIES=none`
+
+**Files:** `src/Api/Auth/DataProtectionSetup.cs` (or wherever keys are configured; find `PersistKeysToFileSystem`),
+`src/Api/Auth/AuthSettings.cs`, `src/Api/Auth/ForwardedHeadersSetup.cs`; tests in `tests/Api.Tests/Auth/`.
+
+**Interfaces:** `TRUSTED_PROXIES=none` (exact word, case ignored) means an empty known-networks and known-proxies list with
+forwarded headers switched off entirely (`ForwardedHeaders.None`), which is distinct from the `,` refusal (AGENTS.md: an
+empty trust list makes the framework believe every address, so `none` must not produce an empty list with headers on).
+
+- [ ] **Write failing tests first:** with `TRUSTED_PROXIES=none`, a request from 127.0.0.1 carrying `X-Forwarded-For:
+  203.0.113.9` is throttled as 127.0.0.1 (exhaust the sign-in throttle from 127.0.0.1 with different forwarded addresses
+  and see the next one refused); `X-Forwarded-Proto: https` does not make the request HTTPS; the start-up line says the
+  proxies setting is `none`; `none,10.0.0.0/8` is refused at start-up. Keys: on Windows (`OperatingSystem.IsWindows()`, a
+  `[SkippableFact]` or the suite's equivalent skip on Linux, in a class whose name ends `WindowsOnlyTests` so P2's job runs it)
+  a key file written under `DATA_DIR` holds an
+  `encryptedSecret` element, not a plain `masterKey` value.
+- [ ] Implement; `ProtectKeysWithDpapi()` only when `OperatingSystem.IsWindows()`.
+- [ ] Prove by removal: `none` handled as an empty list with headers on (the throttle test must fail).
+- [ ] Commit: `Auth: TRUSTED_PROXIES=none, and keys protected with DPAPI on Windows (SPEC 4.33, 6)`.
+
+---
+
+## Part U1: mock-up of the update line (owner approval before U2)
+
+**Files:** `mockups/` page that draws the accounts side panel's last lines (find "Version" in `mockups/`); `mockups/assets/`
+script for a toggle that shows the server line and the Windows line. `dosh.css` only if a rule changes (expect none: the line
+uses the version line's style).
+
+- [ ] Draw, under "Version 1.0.0": "Update available: 1.0.1" with 1.0.1 a link; and "Update ready: 1.0.1. It installs when
+  you quit Dosh or choose Restart to update in the tray." Check both at 900, 1100 and 1400 px with the panel at its narrowest
+  and widest; the long Windows line wraps, never ellipsis.
+- [ ] Serve from the worktree on a free port, screenshot each, send to the owner. Commit after approval.
+
+---
+
+## Part U2: update available, server and web
 
 **Files:**
-- Create `src/Api/BankFeed/BankLinking.cs`, `BankFeedAccountView.cs`, `BankFeedLinkEndpoints.cs`.
-- Modify `src/Api/Accounts/AccountsFeature.cs` / `AccountContracts.cs` (optional `bankLink` on `POST /accounts`; the account
-  read and list gain the feed view), `AccountCreation.cs` only if the starting balance needs a parameter it lacks.
-- Tests: `tests/Api.Tests/BankFeed/BankFeedLinkTests.cs`, `BankFeedBankAccountsTests.cs`, `BankFeedAccountViewTests.cs`.
+- Create in `src/Api/About/`: `InstallSettings.cs`, `ReleaseVersions.cs`, `LatestRelease.cs`, `GitHubHttp.cs`
+  (`GitHubHttpHandlerFactory`), `UpdateCheck.cs` (the hosted service), `UpdateFile.cs` (the Windows reader).
+- Modify `src/Api/About/AboutFeature.cs` (`GET /version`), `src/Api/Logging/StartupSummary.cs` (install kind, update check
+  on/off), `src/Api/Logging/AppEvents.cs`.
+- Modify `tests/Api.Tests/TestHost.cs` (remove `UpdateCheck`; install `NoGitHubFactory`, which throws).
+- Tests: `tests/Api.Tests/About/StubGitHub.cs`, `ReleaseVersionsTests.cs`, `UpdateCheckTests.cs`, `VersionReadTests.cs`,
+  `InstallSettingsTests.cs`.
+- Web: `src/web/src/api/types.ts` (the version shape), `queries.ts` (`useVersion` unchanged in behaviour),
+  `shell/AccountsPanel.tsx` (the line), `api/fixtures/index.ts` (`latestVersion` and `installKind` options); port U1's CSS
+  lines if any. Tests beside the panel.
 
-**Interfaces:**
-- Consumes A, B, C (`BankFeedPuller` helpers to pull a link's rows before the save; `FeedRows`; `IngestService.AddFedAsync`).
-- Produces:
-  - `GET /bank-feed/bank-accounts`, `PUT /accounts/{id}/bank-link`, `DELETE /accounts/{id}/bank-link`, and `bankLink` on
-    `POST /accounts`, exactly as SPEC 4.18 (codes `bank_feed_account_kind`, `bank_feed_already_linked`,
-    `bank_feed_no_balance`).
-  - `sealed class BankLinking`: `Task<BankLink> LinkAsync(Account account, bool accountIsNew, Guid connectionId, string
-    bankAccountId, DateOnly startDate, CancellationToken ct)`: reads from openfeed first, then stages the link, the rows
-    (through `AddFedAsync`) and, only when the account holds no transactions, the starting balance row (the bank's current
-    balance less the staged rows' total, dated the day before `startDate`); the caller saves once.
-  - The link view (SPEC 4.18, after the endpoints table), also each account's `bankFeed` on the account list for admins:
-    `{ state, words, stopped, lastSyncAt, bank: { currentCents, availableCents, limitCents, unavailable } }`. Members get
-    `bankFeed: null`. Every account on the list carries `bankFeedStopped` for everyone, for the side panel's dot.
+**Interfaces (produced):**
+- `enum InstallKind { Server, Windows }`; `sealed record InstallSettings(InstallKind Kind, bool UpdateCheckOn, string
+  Repository)` read once at start-up by `InstallSettings.Read(IConfiguration, ILogger)`: `INSTALL_KIND` `server` (default) or
+  `windows`; `UPDATE_CHECK` `on` (default) or `off`; `UPDATE_REPOSITORY` matching `^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$`
+  (default `pitslug/Dosh`). Anything else stops start-up with a fixed event naming the setting.
+- `static class ReleaseVersions`: `bool IsRelease(string v)` (`^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$`),
+  `bool IsTest(string v)` (release shape plus `-test.<n>`), `int Compare(string a, string b)` in semantic-version order
+  (pre-release below its release, numeric identifiers compared as numbers, build metadata after `+` ignored), and
+  `string? Newer(string running, string? candidate)`: the candidate when it is a release or test version above `running`,
+  otherwise null. `running` may be a dev version (`X.Y.Z-dev.n+sha`) or `0.0.0-dev`.
+- `sealed class LatestRelease` (singleton): `(string Version, string Url)? Current`, set only by `UpdateCheck`.
+- `class GitHubHttpHandlerFactory { public virtual HttpMessageHandler Create(); }`.
+- `sealed class UpdateCheck : BackgroundService`: registered only when `Kind == Server && UpdateCheckOn`; loop on the thread
+  pool (`Task.Run`), first timer started before `StartAsync` returns, first request one minute after start, then every 24
+  hours, from the injected `TimeProvider`. Request: `GET https://api.github.com/repos/<Repository>/releases/latest`,
+  `User-Agent` = the app name only, `Accept: application/vnd.github+json`, no token; the body read into a buffer of 64 KiB
+  plus one byte (over that is a failure). Reads `tag_name` and `html_url` through readers that cannot throw; keeps them only
+  when the tag is `v` plus a release version and the URL starts `https://github.com/`. A failure keeps the last answer and
+  logs `AppEvents.UpdateCheckFailed` (Debug, the status or the exception's type name).
+- `static string? UpdateFile.Read(string dataDir)`: `<dataDir>\update.json`, at most 1 KiB, `{ "version": "..." }` of the
+  release or test shape; anything else null. Read on each version request when `Kind == Windows`.
+- `sealed class RunningVersion { public virtual string Value => AppVersion.Current; }` (singleton): the version read takes
+  the running version from it, so a test host can run as `1.0.0` (`AppVersion.Current` is `0.0.0-dev` in every local and
+  test build, below every release).
+- `GET /api/version` answers `record VersionView(string Version, string? Latest, string? ReleaseUrl, string InstallKind)`:
+  `Latest = ReleaseVersions.Newer(runningVersion.Value, candidate)`; `ReleaseUrl` the GitHub `html_url` on a server, and
+  `https://github.com/<Repository>/releases/tag/v<Latest>` on Windows when `Latest` is a release version (null for a test
+  version); `InstallKind` is `server` or `windows`.
+- Web: `type VersionView = { version: string; latest: string | null; releaseUrl: string | null; installKind: 'server' |
+  'windows' }`.
 
-- From package B's review (7 December 2026): the link write raises its connection's `Revision` (through `SetState` or a
-  hold), so a Remove racing a new link answers 409 `bank_feed_busy`, never a foreign-key 500; and listing a connection's
-  bank accounts fills `BankConnection.Institutions` (B leaves it empty), so the connections list names its banks.
-- From package C's review (7 December 2026): the link write takes `BankFeedLocks` for the connection before it raises
-  `Revision` (a pull renewing the token at the same moment must not lose a rotated token); an account PATCH refuses a change
-  of kind on a linked account (400 `bank_feed_account_kind`); linking loads `LoadFedLookupsAsync` once with the staged rows'
-  payee names and adds rows with `AddFedAsync`; the link view is `BankFeedLinkView.For` (C), reused for the account list.
-
-- [ ] **Write failing tests first.** Link a new account: one save holds the account, link, rows and starting balance; the
-  account's balance equals the stub's current balance; the starting balance is dated the day before the start date. Link an
-  existing account with rows: no starting balance. Relink after unlink: no second starting balance. A loan or tracking
-  account 400; a closed account refused; the same Dosh account or bank account twice 409; a bank account not listed for the
-  grant refused (and never put in a request path); no current balance on a new account 409 and nothing saved; the start
-  date outside `DateBounds` 400. Unlink keeps the rows. Bank accounts list leaves out linked ones and shows one failed
-  balance as unavailable without failing the list. The link view's figures and words, and a member's `bankFeed: null`;
-  `bankFeedStopped` follows the state. Isolation sweep cases for the new routes.
-- [ ] Build, run, watch them fail.
-- [ ] Implement; green; whole API suite once.
-- [ ] Prove by removal: the "holds no transactions" condition, the listed-for-grant check, the member reduction.
-- [ ] Commit: `Bank feed: link a bank account in the account dialog's write, and the feed view on accounts`.
-
-**Done when:** the server side of SPEC 4.18 is complete against the stub.
+- [ ] **Write failing tests first:**
+  - `ReleaseVersionsTests`: `0.11.2-dev.3+abc1234 < 0.11.2 < 0.11.3-test.7 < 0.11.3`; `1.0.0-test.10 > 1.0.0-test.9`
+    (numeric, not text); `Newer("1.0.0", "1.0.0")` is null; `Newer("1.0.1", "1.0.0")` is null; a candidate `v1.0.1`, `1.0`,
+    `01.0.0` is null.
+  - `UpdateCheckTests` with `StubGitHub` and a moved clock: no request before one minute; one at one minute; the next only
+    after 24 hours; a draft or pre-release is never asked for (the path is `/releases/latest`); an answer over 64 KiB, a
+    `tag_name` of another shape, an `html_url` on another host, a lone surrogate escape in `tag_name`, a 403 rate-limit, a
+    timeout each keep the previous answer and log only the fixed event (assert the captured log holds no body text);
+    `UPDATE_CHECK=off` and `INSTALL_KIND=windows` register no service (resolve `IHostedService`s and look); the request
+    carries no `Authorization` and a `User-Agent` of the app name only. The `NeverRunsContext` pattern from
+    `BankFeedSchedule`'s tests proves the loop runs off the synchronisation context.
+  - `VersionReadTests` (the host's `RunningVersion` replaced with one answering `1.0.0`): server, a newer release held →
+    `latest` and `releaseUrl`; an older one held → `latest: null`;
+    Windows with `update.json` of `1.0.1` → `latest: 1.0.1` and the tag address; of `1.0.1-test.3` → `releaseUrl: null`; a
+    2 KiB file, bad JSON, `"version": 5` → null; anonymous → 401 as before.
+  - `InstallSettingsTests`: each setting's bad value stops start-up with its fixed event.
+  - Web (`AccountsPanel` tests): no line when `latest` is null; the server words with a link to `releaseUrl` opening in a new
+    tab (`target="_blank"`, `rel="noreferrer"`); the Windows words, with a link only when `releaseUrl` is not null; the
+    fixtures answer `latest: null` by default; the new fixture words join `MARKERS` in `scripts/check-no-fixtures.mjs`.
+  - `TestHost`: no `UpdateCheck` among the default host's `IHostedService`s, even with `INSTALL_KIND=server` and
+    `UPDATE_CHECK=on`.
+- [ ] Watch them fail; implement; run the `About` tests, the whole API suite once, and the web build, lint and tests.
+- [ ] Prove by removal: the 64 KiB bound; the host check on `html_url`; `Newer`'s "above running" rule; `TestHost`'s removal
+  of the service (the `IHostedService` test fails).
+- [ ] Try it in fixtures mode with `latestVersion` set, from the worktree on a free port; screenshot both lines; stop the
+  server.
+- [ ] Commit: `Update available: a daily release check on a server, update.json on Windows, and the line under the version
+  (SPEC 4.36)`.
 
 ---
 
-## Package W: web client (after D, from M's approved mock-ups)
+## Part T1: `Tray.Rules` and its tests
 
 **Files:**
-- Modify `src/web/src/api/types.ts`, `api.ts`, `http.ts`, `queries.ts` (keys under `['b', budgetId]` for connections, bank
-  accounts and the account feed view; `keys.bankFeed` already exists), `src/web/src/pages/settings/BankFeedSection.tsx`
-  (Client ID and App ID), `src/web/src/shell/AccountDialog.tsx` (Bank feed box, including a linked account's state, figures,
-  last sync and actions), the side panel account row (the dot turns red; the account page does not change), budget settings
-  (create `src/web/src/pages/budgetSettings/BankFeedConnections.tsx`), `src/web/src/api/fixtures/index.ts` and a new
-  `fixtures/bankFeedLinks.ts`, `scripts/check-no-fixtures.mjs` (`MARKERS`), `styles/tokens-and-layout.css` (port M's
-  changed lines only) and `app.css`.
-- Tests beside each component, and `api/fixtures/bankFeedLinks.test.ts` pinning fixture words to the `.cs` files.
+- Create `src/Tray.Rules/Tray.Rules.csproj` (`net8.0`, references `Microsoft.Data.Sqlite` only), and in it
+  `InstallIds.cs`, `DesktopSettings.cs`, `Ports.cs`, `ServerEnvironment.cs`, `Backups.cs`, `ResetRequest.cs`,
+  `RestartLimiter.cs`, `UpdateState.cs`, `LogFiles.cs`, `TrayWords.cs`, `ServerLaunch.cs`, `Leftovers.cs`.
+- Create `tests/Tray.Rules.Tests/Tray.Rules.Tests.csproj` and one test file per class.
+- Add both projects to `Budgeting.sln` (`dotnet sln add`). CI's shares: the new test project runs in every .NET job; check
+  `.github/scripts/test-filter.sh` handles a second test assembly, and say so in the report.
 
-**Interfaces:** consumes D's routes and shapes and B's connect route; produces nothing for later packages.
+**Interfaces (produced, namespace `Budgeting.Tray.Rules`):**
+- `static class InstallIds`: `const string PackageId = "HouseholdBudget"`, `DataFolderName = "HouseholdBudgetData"`,
+  `RunEntryName = "HouseholdBudget"`, `BackupPrefix = "HouseholdBudget-backup-"`; `static string MutexName(string sid)` →
+  `Global\HouseholdBudget-<sid>`; `static string DataFolder(string localAppData)`.
+- `sealed record DesktopSettings(int? Port, string? BackupFolder, string? InstallId, DateTimeOffset? LastBackupAt, bool
+  LastBackupFailed, bool FirstStartDone)` and `static class DesktopSettingsFile { static DesktopSettings
+  Read(string path); static void Write(string path, DesktopSettings value); static string NewInstallId(); }`: written to
+  `<path>.tmp` then `File.Move(..., overwrite: true)`; on read, a port outside 1024 to 65535, a backup folder that is not
+  `Path.IsPathFullyQualified`, an id not `^[0-9a-f]{8}$`, or unreadable JSON reads as that field missing (the whole file
+  missing when it does not parse).
+- `static class Ports { const int First = 47815, Last = 47835; static int? FirstFree(Func<int, bool> isFree); static int?
+  NextFree(int current, Func<int, bool> isFree); }` (`NextFree` wraps within the range and never returns `current`).
+- `static class ServerEnvironment { static IReadOnlyDictionary<string, string> For(string dataFolder, int port,
+  Func<string, string?> windowsVariable, ResetPaths? reset); }` where `sealed record ResetPaths(string RequestFile, string
+  OutcomeFile)`: exactly `SystemRoot`, `windir`, `TEMP`, `TMP`, `USERPROFILE`, `LOCALAPPDATA` (those that exist) plus
+  4.34's list (`DB_PROVIDER`, `DB_SQLITE`, `DATA_DIR`, `ASPNETCORE_URLS`, `AllowedHosts`, `TRUSTED_PROXIES`,
+  `INSTALL_KIND`, `STOP_WHEN_STDIN_CLOSES`, and the two reset settings only when `reset` is given).
+- `static class Backups`: `static string FileName(string installId, DateTime localNow)` →
+  `HouseholdBudget-backup-<id>-<yyyyMMdd-HHmmss>.db`; `static bool IsDue(DateTimeOffset? last, DateTimeOffset now)` (more
+  than 24 hours, or never); `static IReadOnlyList<string> ToDelete(IEnumerable<string> fileNames, string installId)` (of
+  exactly this install's shape, all but the newest 14 by the name's stamp; nothing else); `static IReadOnlyList<string>
+  PartialsToDelete(IEnumerable<string> fileNames, string installId)`; `static void Copy(string databasePath, string
+  destinationPath)`: source `Mode=ReadOnly`, destination `Pooling=False`, `BackupDatabase`, both closed, then the `.partial`
+  renamed.
+- `sealed record ResetRequest(string Username, string Password)` with `static string? Refusal(string user, string password,
+  string again)` (the dialog's words for empty, a line break, two that differ) and `string FileText(string nonceHex)`
+  (three lines; the nonce 32 lowercase hex); `static string ResetRequest.NewNonce()`; `static string OutcomeWords(string?
+  outcome, string username)` with 4.34's three answers.
+- `sealed class RestartLimiter(TimeProvider time) { bool TryRestart(); }`: at most three in any five minutes.
+- `static class UpdateState { static void WriteReady(string configDir, string version); static void Clear(string
+  configDir); static bool IsTestBuild(string version); }`: `update.json` written atomically as `{ "version": "X.Y.Z" }`;
+  `IsTestBuild` is true for `X.Y.Z-test.<n>` (the same shape as `ReleaseVersions.IsTest` in `src/Api`; T1's tests use the same
+  cases as U2's, listed in both test files), and decides `prerelease:` for the update source (P3).
+- `static class ServerLaunch { static ProcessStartInfo StartInfo(string serverExe, IReadOnlyDictionary<string, string>
+  environment); }`: `UseShellExecute = false`, standard input, output and error redirected, no window, and
+  `Environment.Clear()` before the dictionary is copied in. The tray and the smoke test (P2) both start the server only
+  through it.
+- `static class Leftovers { static IReadOnlyList<string> ToDelete(string configDir); }`: `reset.txt` and `reset-outcome.txt`
+  in `configDir` when present, nothing else; the tray deletes them at its own start.
+- `static class LogFiles { static string ServerLog(DateTime localDay); static string TrayLog(DateTime localDay); static
+  IReadOnlyList<string> ToDelete(IEnumerable<string> fileNames, DateTime today); }` (older than 14 days, only the two
+  shapes).
+- `static class TrayWords`: every sentence the tray shows, copied verbatim from 4.34 and 4.35, with `{0}` for the port,
+  name or version (`PortTaken`, `Upgrading`, `UpgradingQuit`, `Stopped`, `BackupAsk`, `BackupNotSet`, `LastBackupFailed`,
+  `UpdateReady`, `ResetDone`, `ResetUnknownUser`, `ResetFailed`, and the menu labels). Display name is passed in, never a
+  constant.
 
-- [ ] **Write failing tests first.** Dialog: the box lists bank accounts, None and "Connect a bank…"; choosing one shows the
-  bank's figures as served and the start date; "Connect a bank…" posts connect with `returnTo` the current page and goes
-  to the answer; on return `?bankFeed=connected` reopens the dialog and `?bankFeedError=<code>` shows that code's words
-  (only known codes get words); saving a new account sends `bankLink` in the same POST; members see no box. A linked
-  account's box: every state's words from the server, "Last synced", one action per state (Reconnect, top-up link, Sync now
-  and its `bank_feed_busy` words). Dot: the same dot as the attention dot, red with `bankFeedStopped` (red wins),
-  `aria-hidden`, both descriptions kept. No "Mock only" control from the mock-ups is ported. Settings:
-  the two ID boxes, their refusal words. Connections list: states, Remove asks first. Fixtures answer every route with the
-  server's statuses, codes and words.
-- [ ] `npm run build`, `npm run lint`, `npm test`; watch the new tests fail, then implement until green.
-- [ ] Try it in fixtures mode (`npm run dev:fixtures`) on a free port from the worktree (`--strictPort --host 127.0.0.1`);
-  screenshot the dialog and the dot; stop the server.
-- [ ] Commit: `Web: bank feed box in the account dialog, the red dot and the connections list`.
-
-**Done when:** every screen from M is in the client and pinned to the server's words.
+- [ ] **Write failing tests first:** one test per rule above, with exact strings and the boundaries: port 1023 and 65536
+  read as missing; `FirstFree` skips taken ports and returns null when all 21 are taken; `NextFree` wraps from 47835; the
+  environment holds nothing from a stub `windowsVariable` that also answers `ASPNETCORE_URLS`, `Kestrel__Endpoints__X__Url`
+  and `DB_PASSWORD_FILE`; `ServerLaunch.StartInfo` holds exactly the dictionary's variables even when the test process's own
+  environment has `ASPNETCORE_URLS` set; `Leftovers.ToDelete` names both reset files and leaves `desktop.json` and the key
+  files; `DB_SQLITE` is `Data Source=<data>\budget.db`; backup retention keeps 14 of this id and touches
+  another id's 20 and an unrelated `notes.db`; a `.partial` of another id is kept; `Copy` on a database with a write held by
+  another connection succeeds and the copy opens with the same rows; the copy's destination can be renamed at once;
+  `RestartLimiter` refuses the fourth within five minutes and allows it after; the settings file survives a write killed
+  between the temporary file and the move (the old file still reads); `TrayWords` holds 4.34's sentences exactly (one test
+  fills each sentence's `{0}` with the spec's own placeholder (`<n>`, `<name>`, `1.0.1`) and the display name with "Dosh",
+  then finds it in `docs/SPEC.md`, so a spec change fails it until the words follow).
+- [ ] Watch them fail; implement; `dotnet test tests/Tray.Rules.Tests`.
+- [ ] Prove by removal: `ServerLaunch`'s `Environment.Clear()` (the inherited-variable test fails); retention's install-id
+  check; the `.partial` rename.
+- [ ] Commit: `Tray rules: names, settings, ports, the server's environment, backups, reset, restarts (SPEC 4.34)`.
 
 ---
 
-## Package X: docs and AGENTS (coordinator, as packages land) (done 8 December 2026)
+## Part T2: server changes for the tray
 
-- `docs/DEPLOY.md` "Bank feed (openfeed)": enter the Client ID and App ID; the three optional settings and their defaults;
-  connect from the account dialog; a feed pulls every four hours; openfeed credits (one per active grant a month, 10 free)
-  and what "credits ran out" means; reconnect when asked; the portal and consent screens block connections from outside
-  Australia.
-- `AGENTS.md`: rules for the refresh token (stored only protected, never logged, returned or in an address),
-  `BankFeedHttpHandlerFactory` and `StubOpenfeed` (no real call from the repo), outside-id shapes, the pull's save
-  exception, `FeedRows.Map` as the one mapping, `AddFedAsync` as the feed's one write path, the browser routes' own admin
-  check, and the new entities in the removal lists. Update the CI-minutes rule now the repo is public.
-- `docs/SPEC.md` 4.18: correct any detail the build changed, in the same commit as the change.
-- `TODO.md`: nothing from reviews (findings are fixed, not filed); the Later list stays in SPEC 4.18.
+**Files:** `src/Api/Infrastructure/StdinStop.cs` (new), `src/Api/Auth/RecoveryFile.cs`, `src/Api/Logging/StartupSummary.cs`,
+`AppEvents.cs`; tests in `tests/Api.Tests/Infrastructure/` and `tests/Api.Tests/Auth/`.
 
-## After the batch
+**Interfaces (produced):**
+- `STOP_WHEN_STDIN_CLOSES` (`true`/`false`, default `false`): when true, `StdinStop : BackgroundService` reads
+  `Console.OpenStandardInput()` (a `Func<Stream>` in its constructor so tests pass a pipe) on the thread pool until end of
+  stream, then calls `IHostApplicationLifetime.StopApplication()`. A graceful stop runs S3's checkpoint.
+- `AUTH_RESET_OUTCOME_FILE`: when set, `RecoveryFile` writes one word, `applied`, `unknown_user`, `invalid`, `missing` or
+  `already_applied`, for its outcome (`NotSet` writes nothing), atomically, and logs nothing new. Words map from the existing
+  outcomes one to one.
+- The start-up line on Windows (`OperatingSystem.IsWindows()` and the data directory under `%LOCALAPPDATA%`): the data
+  directory as `%LOCALAPPDATA%\...`; elsewhere unchanged.
 
-The first real run happens on the owner's instance after release: connect, link one account from the start of this month,
-compare the balance with the bank, wait for a pull, approve a row. Section 10 item 9's unknowns are settled then and SPEC
-4.18 updated with what was found.
+- [ ] **Write failing tests first:** a host with `STOP_WHEN_STDIN_CLOSES=true` and a pipe stops when the pipe's writer is
+  disposed, and its `-wal` is empty afterwards (temporary file); with `false` nothing reads stdin; a bad value stops start-up.
+  Each recovery outcome writes its word to the outcome file; with the setting unset nothing is written. The start-up line test
+  with a stubbed `LOCALAPPDATA`. Host filtering: with `AllowedHosts=127.0.0.1;localhost`, `Host: evil.example` is refused
+  (400) even with `X-Forwarded-Host: localhost` and `TRUSTED_PROXIES=none`; `Host: 127.0.0.1:47815` is served.
+- [ ] Watch them fail; implement; run the API suite once.
+- [ ] Prove by removal: the stdin stop (the host never stops); the outcome file write.
+- [ ] Commit: `Server: stop when standard input closes, reset outcome file, Windows start-up line (SPEC 4.34)`.
+
+---
+
+## Part T3: the tray program
+
+**Files:**
+- Create `src/Tray/Tray.csproj` (`net8.0-windows`, `<UseWindowsForms>true</UseWindowsForms>`, `<OutputType>WinExe</OutputType>`,
+  references `Tray.Rules`), `Tray.sln` at the root holding `src/Tray`, `src/Tray.Rules`, `tests/Tray.Rules.Tests`.
+- In `src/Tray/`: `Program.cs` (single instance, arguments), `TrayApp.cs` (`ApplicationContext`: icon, menu, timers),
+  `ServerProcess.cs` (start, health wait, restart, stop), `BackupRunner.cs`, `ResetDialog.cs`, `PortDialog.cs`,
+  `StartAtSignIn.cs` (the Run entry under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`), `TrayLog.cs`.
+- The server's publish is found at `<install folder>\server\` (P3 lays it out that way). For local runs `--server <path>`
+  names it, and then `--data <folder>` is required (the tray refuses to start without it), so a hand check never touches the
+  real `%LOCALAPPDATA%\HouseholdBudgetData`.
+- Published self-contained for `win-x64` like the server, so a PC without .NET runs it, unless P0 shows that `vpk pack
+  --framework` installs the desktop runtime reliably; the coordinator chooses from P0's answer and records it in 4.35.
+
+**Behaviour (each line is 4.34's; the rules come from `Tray.Rules`):**
+- Mutex `InstallIds.MutexName(sid)` with a `MutexSecurity` granting only the current user; a second start opens the browser
+  at the stored port and exits.
+- Creates the data folder and `config\` before the first server start; reads `desktop.json`; makes the install id on first
+  start; deletes what `Leftovers.ToDelete` names.
+- Chooses the port (`Ports.FirstFree`, checked with a `TcpListener` on 127.0.0.1) on first start; later the stored one; taken
+  → the port dialog (Retry, Use another port, Open logs folder).
+- Starts the server with `ServerLaunch.StartInfo(exe, ServerEnvironment.For(...))`, standard input
+  redirected and held, output appended to `logs\server-<day>.log`. Waits on `/api/health`; after 30 s says Upgrading…; never
+  kills a server that is still starting. Restart on exit through `RestartLimiter`; then the stopped state with Start again.
+- `--at-sign-in` never opens the browser; other starts open it once health answers (`Process.Start` with
+  `UseShellExecute = true` on `http://127.0.0.1:<port>/`).
+- Quit, sign-out and shutdown (`SystemEvents.SessionEnding`): close the server's input, wait 15 s, then kill. Quit while
+  upgrading shows `UpgradingQuit` and waits for health first.
+- Menu exactly as 4.34 lists; Restart to update hidden (P3 wires it).
+- Backups: first-start question (Choose folder…, Not now); `Backups.IsDue` after health, then every 24 hours, and on Back up
+  now; failures one notification a day and the menu label.
+- Reset password: `ResetDialog` → `ResetRequest`, file written, server restarted with `ResetPaths`, outcome read, both files
+  deleted, server restarted without them, words shown.
+- Logs: `logs\tray-<day>.log`; `LogFiles.ToDelete` at start and daily.
+
+- [ ] There is no UI test harness: every rule is already tested in T1. T3's own tests are none beyond the build; its check is
+  by hand, by the coordinator, on this PC with `--server` and `--data` pointing at a scratch folder, with screenshots: first
+  start (port chosen, browser opens, set-up screen), a
+  second start (browser opens, no second tray), Quit (server gone, `-wal` empty), the port taken (hold 47815 with a
+  `TcpListener` from PowerShell), Reset password with a wrong name and a right one, Back up now into a temporary folder, a
+  killed server restarting three times then stopping.
+- [ ] `dotnet build Tray.sln -c Release` with warnings as errors (the root `Directory.Build.props` applies).
+- [ ] Commit: `Tray: the Windows tray program (SPEC 4.34)`.
+
+---
+
+## Part P0: Velopack facts (spike, nothing kept)
+
+- [ ] In a scratch folder outside the repo, install the `vpk` tool (`dotnet tool install -g vpk`, from nuget.org), pack a
+  hello-world `net8.0-windows` app with `--packId HouseholdBudgetSpike`, install it, and record: the install folder; what
+  uninstall removes (create `%LOCALAPPDATA%\HouseholdBudgetSpikeData\x.txt` and a file inside the install folder first);
+  whether a downloaded update is applied by Velopack at the next start without the app calling `ApplyUpdatesAndRestart`
+  (pack 1.0.1, download it through `UpdateManager.DownloadUpdatesAsync` from a local folder source, quit, start); which hooks
+  run at install and uninstall (`VelopackApp.Build().OnAfterInstallFastCallback`, `OnBeforeUninstallFastCallback`) for writing
+  and removing the Run entry; how `GithubSource` chooses pre-releases, and whether it reads only one page of releases
+  before filtering them (so many test builds could hide a release); whether an update applied at start keeps the
+  arguments the start was given (`--at-sign-in`); what uninstall does to a tray that is running; whether `vpk pack
+  --framework` installs the .NET desktop runtime on a PC without it; and how to run setup and uninstall silently.
+- [ ] Uninstall the spike and delete its folders. Report the answers; the coordinator amends 4.35 if any differs.
+
+---
+
+## Part P1: the version of a test build
+
+**Files:** `.github/scripts/version.mjs`, `.github/scripts/version.test.mjs`.
+
+- [ ] **Failing tests first:** `testVersionFor({ latest: { tag: 'v0.11.1' }, runNumber: 42 })` → `0.11.2-test.42`; no release
+  tag → `0.0.1-test.42`; a run number that is not a positive whole number throws; the result never has a `+`.
+- [ ] Implement `export function testVersionFor({ latest, runNumber })` and a `--test` mode in the script's command line that
+  writes `version` to `GITHUB_OUTPUT`. 4.16 already names the shape.
+- [ ] `node --test .github/scripts/`; commit: `CI: the version of a Windows test build (SPEC 4.16, 4.35)`.
+
+---
+
+## Part P2: the Windows CI job and the smoke test
+
+**Files:** `.github/workflows/ci.yml` (job `windows`), create `tests/Tray.Smoke/Tray.Smoke.csproj` (`net8.0` console,
+references `Tray.Rules`; added to `Tray.sln` only), `tests/Tray.Smoke/Program.cs`.
+
+**Behaviour:** the job runs on pull requests (as every test job does) on `windows-latest`: checkout, set up .NET from
+`global.json` and Node as the web job does, build the web client, publish `src/Api` (`-c Release -r win-x64 --self-contained
+-p:InformationalVersion=<version.mjs>` with the web build in `wwwroot`), `dotnet build Tray.sln -c Release`,
+`dotnet test tests/Api.Tests --filter "FullyQualifiedName~SqliteRealFile|FullyQualifiedName~WindowsOnlyTests"` (the
+Windows-only tests skip in every Linux job and run here), `dotnet test tests/Tray.Rules.Tests`, then
+`dotnet run --project tests/Tray.Smoke -- <publish dir>`.
+
+`Tray.Smoke` uses `ServerEnvironment.For` and `ServerLaunch.StartInfo` (the tray's own, never a copy) with a temporary data
+folder and port 47815, and: sets `ASPNETCORE_URLS=http://127.0.0.1:47999` in its own process environment first (the server
+must still answer on 47815 and not on 47999, proving the clearing); starts the server; waits for health (90 s cap); creates the first user through the endpoint the web
+client's set-up screen calls (find it from the set-up page in `src/web/src/pages`); signs in; reads `GET
+/api/budgets/{id}/budget/<this month>` for the budget the set-up made (or creates one as the web client does); closes the
+server's input; waits for exit (15 s cap, else fail); asserts `budget.db-wal` is absent or empty; starts again on the same file
+and reads the budget again. Any failure exits non-zero with a fixed message and the last 50 lines of the server's output.
+From 1.0.1 on it also starts the new server on a file the previous release made (4.35); that step is added in the first
+change after 1.0.0 ships, and D puts it in `TODO.md` then.
+
+- [ ] Write `Tray.Smoke` and run it on this PC against a local publish first; it must pass, then fail when the stdin stop is
+  switched off (`STOP_WHEN_STDIN_CLOSES=false` passed by a hidden test flag), proving it checks the stop.
+- [ ] Add the job; open a draft pull request from a throwaway branch of `windows-app` to see it run once, then close the
+  draft and delete the branch (the coordinator does this; Auto-fix is not needed for a draft that is closed).
+- [ ] Commit: `CI: a Windows job with real-file sqlite tests and a smoke test of the published server (SPEC 4.35)`.
+
+---
+
+## Part P3: packing, updates in the tray, releases and test builds
+
+**Files:** `src/Tray/` (`Program.cs`: `VelopackApp.Build()` first, hooks for the Run entry; `Updates.cs`: the check,
+download, `UpdateState`, Restart to update, Quit applying), `src/Tray/Tray.csproj` (`Velopack` package), `.github/workflows/
+ci.yml` (the release job after `image` on a tag), `.github/workflows/windows-release.yml` (the shared steps),
+`.github/workflows/windows-test-build.yml` (`workflow_dispatch`), `.github/scripts/windows-pack.ps1` (publish layout, `vpk
+pack`), `docs/release-notes/test-build.md` (a fixed note saying this is a test build for testers).
+
+**Behaviour:**
+- Layout: the tray at the package root, the server publish in `server\`. `vpk pack --packId HouseholdBudget --packTitle
+  <APP_NAME> --packVersion <version> --mainExe <tray exe> --packDir <layout>`.
+- Hooks: after install, write the Run entry with `--at-sign-in` and start the tray (first start opens the browser); before
+  uninstall, remove the Run entry. Uninstall leaves the data folder (P0 confirmed it is outside the install folder).
+- Updates: `UpdateManager(new GithubSource("https://github.com/<repo>", null, prerelease: <this build is a test build>))`;
+  check at start and every 24 hours; download quietly; on a ready update `UpdateState.WriteReady` and the notification and
+  menu entry; with none ready, `UpdateState.Clear`. Quit with an update ready: stop the server (T3), then
+  `ApplyUpdatesAndExit`; Restart to update: stop the server, `ApplyUpdatesAndRestart` with arguments that open the browser.
+  Sign-out and shutdown stop the server only.
+- One path for both: `.github/workflows/windows-release.yml`, a reusable workflow (`workflow_call`) with inputs `version`,
+  `tag`, `prerelease` and `notes`, and `permissions: contents: write` on its job only (the rest of CI stays `contents:
+  read`). In order: `windows-pack.ps1`; the install, write, uninstall test (below) on the packed setup program; `gh release
+  create <tag> --draft [--prerelease] --notes-file <notes>`; `gh release upload` of the setup program and Velopack's files;
+  `gh release edit <tag> --draft=false`. A release or tag that already exists fails the job before anything is created.
+- Release (on a `vX.Y.Z` tag): a job in `ci.yml` with `needs: image` calls it with the release version, `prerelease:
+  false` and `docs/release-notes/vX.Y.Z.md` (the coordinator writes it before tagging; a missing file fails before anything
+  is created). Last, in its own step that cannot fail the job (`continue-on-error: true`), it deletes every release and tag
+  named `test-*` (`gh release delete <tag> --cleanup-tag --yes`).
+- Test build: `windows-test-build.yml` on `workflow_dispatch`, any branch, computes `version.mjs --test` with
+  `github.run_number` and calls the same reusable workflow with `tag: test-<version>`, `prerelease: true` and a fixed notes
+  file `docs/release-notes/test-build.md`. So every step a release runs has run in a test build before any tag: before
+  tagging, a test build of the exact commit to be released must have passed (the coordinator's checklist, below).
+- Signing: a commented step naming where SignPath goes; nothing runs until the owner is approved.
+- [ ] The install, write, uninstall test (in the reusable workflow, so test builds run it): run the setup program silently,
+  wait for the tray's health, write a row through the API, uninstall, assert the data folder and `budget.db` still exist. P0
+  says how to run Velopack's setup and uninstall silently. The tray skips its update check when its own environment has
+  `HOUSEHOLDBUDGET_NO_UPDATE_CHECK=1`, which this step sets, so CI's install never asks GitHub for releases.
+- [ ] Run a test build from `windows-app` once (the coordinator starts it), install it on this PC, and check by hand: the
+  Start menu entry and its name, the Run entry, start at sign-in (sign out and in), a second test build appearing as Update
+  ready with `update.json` written and the web line showing it, Quit applying it, Restart to update applying it and opening
+  the browser, uninstall leaving the data. Screenshots of each go to the owner.
+- [ ] Commit: `Windows: Velopack packing, updates in the tray, releases and test builds (SPEC 4.35)`.
+
+---
+
+## Part D: docs, AGENTS rules and SPEC corrections (coordinator, as parts land)
+
+- `docs/DEPLOY.md` "Windows": install from the release's setup program; the SmartScreen warning (More info, then Run anyway)
+  until signing; first start and set-up; the tray menu; backups (choosing a folder, a cloud folder, what a copy holds and does
+  not: keys); restoring (Quit; delete `budget.db-wal` and `budget.db-shm`; copy over `budget.db`; start), from a backup or a
+  snapshot, and which snapshot by applied count; going back a version (restore the snapshot, install the previous release by
+  hand); the bank feed with a pasted key; Reset password; where the logs are; uninstalling keeps the data folder.
+- `docs/DEPLOY.md` "Updates" for Docker: the line under the version, `UPDATE_CHECK=off`, updating (pull, then restart);
+  the GHCR package must be public.
+- `docs/DEPLOY.md` "Signing (for the owner)": applying to the SignPath Foundation, what it needs from the repository.
+- `AGENTS.md`: the validation notes gain the sqlite migration command, `dotnet build Tray.sln` (Windows only) and
+  `dotnet test tests/Tray.Rules.Tests`; the local sqlite rule becomes "a development database made before 4.33 is deleted,
+  not upgraded"; and 4.37's seven rules, copied verbatim, plus: `src/Api/Program.cs` registers the context by provider (the
+  one place it does); `TestHost` removes `UpdateCheck` and nothing in the repo reaches GitHub's API (`StubGitHub`); every `dotnet
+  ef` command names its `--context`; work that must follow every hosted service's stop hangs off `ApplicationStopped`, never
+  registration order; a release-only CI step runs first in a test build (the shared `windows-release.yml`), never first on a
+  tag; a test on a real sqlite file uses `TestHost.OnSqliteFile`; a Windows-only test's class name ends `WindowsOnlyTests`.
+- `docs/SPEC.md`: 4.37's `INSTALL_KIND` moves to U; 4.33's in-memory snapshot sentence (S2); 1 (layout and ownership) gains
+  `src/Tray`, `src/Tray.Rules`, `tests/Tray.Rules.Tests`, `tests/Tray.Smoke`, `Tray.sln`; any detail a part changed, in that
+  part's merge commit.
+- `TODO.md`: nothing from reviews (findings are fixed, not filed).
+
+## Before tagging 1.0.0 (coordinator and owner)
+
+1. Every part merged to `windows-app`; the holding batch (privacy notice, pasted key) is already in it.
+2. A test build installed on the owner's PC and checked (P3's list, screenshots); then on the owner's friend's PC.
+3. The openfeed return address on `127.0.0.1` tried once with the owner's registration (4.34 "Bank feed"); if refused, the
+   owner decides before release.
+4. The owner makes the image package public on GitHub and switches openfeed's privacy policy field to the GitHub address
+   once `docs/PRIVACY.md` is on main.
+5. Release notes written to `docs/release-notes/v1.0.0.md` on `windows-app`; then the pull request `windows-app` → main,
+   Auto-fix on, CI green (Windows job included); merge; main's image confirmed.
+6. A test build run on main's merge commit (the commit to be tagged, notes included) passes, install test included, and is
+   installed over the previous test build on the owner's PC as an update.
+7. The owner says go; tag `v1.0.0` on that commit; the image and the Windows release both confirmed published, and the test
+   pre-releases gone.
