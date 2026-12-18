@@ -207,6 +207,17 @@ describe('the red dot of a stopped bank feed (docs/SPEC.md 4.18)', () => {
     expect(cash.querySelectorAll('.att')).toHaveLength(1);
   });
 
+  it('runs the full height of the page whatever its list holds, by the rule ported from the mock-up (owner, 19 December 2026)', async () => {
+    // The version and the update box then sit at the window's foot, not under the last account.
+    const nodeFs = 'node:fs';
+    const fs = (await import(/* @vite-ignore */ nodeFs)) as { readFileSync(path: string, encoding: string): string };
+    const cwd = (globalThis as unknown as { process: { cwd(): string } }).process.cwd();
+    const rule = /^ {2}body\.app main\.shell > \.accounts \{[^}]*\}$/m;
+    const mock = fs.readFileSync(`${cwd}/../../mockups/assets/dosh.css`, 'utf8').match(rule)?.[0];
+    expect(mock).toContain('height: 100%');
+    expect(fs.readFileSync(`${cwd}/src/styles/tokens-and-layout.css`, 'utf8').match(rule)?.[0]).toBe(mock);
+  });
+
   it('is red by the rule ported from the mock-up', async () => {
     const nodeFs = 'node:fs';
     const fs = (await import(/* @vite-ignore */ nodeFs)) as { readFileSync(path: string, encoding: string): string };
@@ -684,7 +695,7 @@ describe('the side panel stylesheet rules', () => {
       expect(css).not.toMatch(/\.shell\.three > \.accounts \{ display: block/);
       expect(css).not.toMatch(/\.shell\.budget > \.accounts/);
       expect(css).not.toMatch(/\.shell\.budget \{ grid-template-columns: minmax\(0, 1fr\)/m);
-      expect(css).toMatch(/body\.app main\.shell > \.accounts \{ display: flex; flex-direction: column; overflow: visible; \}/);
+      expect(css).toMatch(/body\.app main\.shell > \.accounts \{ display: flex; flex-direction: column; overflow: visible; height: 100%; \}/);
       // Its width: one custom property, with the default beside it, and a handle drawn only above phone width.
       // One authority: the stylesheet only reads the property (the width shown is worked out in JS, usePanelWidth).
       expect(css).toMatch(/^\.shell\.side \{ grid-template-columns: var\(--panel-w, 264px\) minmax\(0, 1fr\); \}/m);

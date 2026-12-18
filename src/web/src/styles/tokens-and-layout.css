@@ -690,7 +690,8 @@ body.app main.shell > .budgetbar { overflow: visible; max-height: none; position
    pane stops scrolling and its list scrolls instead (.acct-scroll, below the budget name): the menu belongs to the pane,
    which clips nothing. */
 @media (min-width: 761px) {
-  body.app main.shell > .accounts { display: flex; flex-direction: column; overflow: visible; }
+  /* Full height whatever the list holds, so the version sits at the window's foot (owner, 19 December 2026). */
+  body.app main.shell > .accounts { display: flex; flex-direction: column; overflow: visible; height: 100%; }
   body.app .accounts > .acct-list { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
   body.app .accounts .acct-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; }
 }
