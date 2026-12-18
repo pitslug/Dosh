@@ -1,0 +1,4 @@
+# The project's public pages (GitHub Pages, published by .github/workflows/pages.yml from main).
+title: Dosh
+description: Self-hosted envelope budgeting for Australian households
+theme: jekyll-theme-primer
