@@ -67,17 +67,16 @@ public static class TrayWords
 
     /// <summary>
     /// A press refused because the tray is busy (a question of its own open, or the server starting or stopping), as when
-    /// the reset dialog's OK meets a start under way. {0}: the display name. Proposed 18 December 2026, for the owner to
-    /// confirm; not yet in the spec.
+    /// the reset dialog's Reset password meets a start under way. {0}: the display name. Owner, 19 December 2026.
     /// </summary>
     public const string Busy = "{0} is busy. Try again in a moment.";
 
     /// <summary>
     /// The single-instance name is held by another Windows account, so this tray cannot start. {0}: the display name.
-    /// Proposed 18 December 2026, for the owner to confirm; not yet in the spec.
+    /// Owner, 19 December 2026.
     /// </summary>
     public const string NameHeldElsewhere =
-        "{0} could not start because another Windows account on this PC is holding its name. Sign out of that account, then try again.";
+        "{0} is already running for another Windows account on this PC. Sign out of that account, then try again.";
 
     // The menu: Open, Restart to update, More and Quit at the top; More's entries after them, in their order.
     public const string Open = "Open";
@@ -98,8 +97,15 @@ public static class TrayWords
     public const string UseThisFolder = "Use this folder";
     public const string ChooseAnother = "Choose another…";
 
+    // The reset dialog's boxes and buttons.
+    public const string ResetUsername = "Username";
+    public const string ResetNewPassword = "New password";
+    public const string ResetNewPasswordAgain = "New password again";
+    public const string ResetConfirm = "Reset password";
+    public const string Cancel = "Cancel";
+
     // The reset dialog's refusals.
     public const string ResetEmpty = "Fill in every box.";
-    public const string ResetLineBreak = "A username or password cannot hold a line break.";
+    public const string ResetLineBreak = "A username or password can't contain a line break.";
     public const string ResetDiffer = "The two passwords are not the same.";
 }

@@ -31,14 +31,14 @@ internal sealed class ResetDialog : Form
         Padding = new Padding(12);
 
         var grid = new TableLayoutPanel { AutoSize = true, ColumnCount = 2, Dock = DockStyle.Fill };
-        AddRow(grid, "Username", username);
-        AddRow(grid, "New password", password);
-        AddRow(grid, "New password again", again);
+        AddRow(grid, TrayWords.ResetUsername, username);
+        AddRow(grid, TrayWords.ResetNewPassword, password);
+        AddRow(grid, TrayWords.ResetNewPasswordAgain, again);
         grid.Controls.Add(refusal);
         grid.SetColumnSpan(refusal, 2);
 
-        var ok = new Button { Text = "OK", AutoSize = true, MinimumSize = new Size(88, 0) };
-        var cancel = new Button { Text = "Cancel", AutoSize = true, MinimumSize = new Size(88, 0), DialogResult = DialogResult.Cancel };
+        var ok = new Button { Text = TrayWords.ResetConfirm, AutoSize = true, MinimumSize = new Size(88, 0) };
+        var cancel = new Button { Text = TrayWords.Cancel, AutoSize = true, MinimumSize = new Size(88, 0), DialogResult = DialogResult.Cancel };
         ok.Click += (_, _) => Send();
         var buttons = new FlowLayoutPanel { AutoSize = true, Anchor = AnchorStyles.Right };
         buttons.Controls.Add(ok);

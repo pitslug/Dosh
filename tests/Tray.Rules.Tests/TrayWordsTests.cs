@@ -46,6 +46,8 @@ public class TrayWordsTests
         { nameof(TrayWords.BackupFailedNotice), TrayWords.BackupFailedNotice },
         { nameof(TrayWords.UpToDate), string.Format(TrayWords.UpToDate, DisplayName) },
         { nameof(TrayWords.CheckFailed), TrayWords.CheckFailed },
+        { nameof(TrayWords.Busy), string.Format(TrayWords.Busy, DisplayName) },
+        { nameof(TrayWords.NameHeldElsewhere), string.Format(TrayWords.NameHeldElsewhere, DisplayName) },
     };
 
     [Theory]
@@ -73,15 +75,20 @@ public class TrayWordsTests
         { nameof(TrayWords.UseThisFolder), TrayWords.UseThisFolder },
         { nameof(TrayWords.ChooseAnother), TrayWords.ChooseAnother },
         { nameof(TrayWords.NotNow), TrayWords.NotNow },
+        { nameof(TrayWords.ResetUsername), TrayWords.ResetUsername },
+        { nameof(TrayWords.ResetNewPassword), TrayWords.ResetNewPassword },
+        { nameof(TrayWords.ResetNewPasswordAgain), TrayWords.ResetNewPasswordAgain },
+        { nameof(TrayWords.ResetConfirm), TrayWords.ResetConfirm },
+        { nameof(TrayWords.Cancel), TrayWords.Cancel },
     };
 
     [Theory]
     [MemberData(nameof(Labels))]
     public void Each_label_is_a_whole_item_of_the_specs_menu_or_a_questions_buttons(string name, string label)
     {
-        // A label is an item of a list: after the menu's heading, a comma, "with" or "and", and before a comma, a
+        // A label is an item of a list: after the menu's heading, a comma, a colon, "with" or "and", and before a comma, a
         // bracket, "and" or a full stop. So a short label (Open, Quit) is never found as part of other words.
-        var before = "(?:" + Regex.Escape("**Menu.** ") + "|, |with | and )";
+        var before = "(?:" + Regex.Escape("**Menu.** ") + "|, |with | and |: )";
         var after = "(?=, | [(]| and |[.])";
         Assert.True(Regex.IsMatch(SpecSection.Value, before + Regex.Escape(label) + after),
             name + " is not an item of SPEC 4.34's menu or a question's buttons: " + label);
@@ -112,5 +119,15 @@ public class TrayWordsTests
     {
         foreach (var field in typeof(TrayWords).GetFields())
             Assert.DoesNotContain(DisplayName, (string)field.GetValue(null)!);
+    }
+
+    [Fact]
+    public void The_words_the_owner_confirmed_on_19_December_2026_are_these()
+    {
+        // Owner, 19 December 2026: every tray sentence proposed while building is confirmed, three of them changed.
+        Assert.Equal("{0} is already running for another Windows account on this PC. Sign out of that account, then try again.", TrayWords.NameHeldElsewhere);
+        Assert.Equal("A username or password can't contain a line break.", TrayWords.ResetLineBreak);
+        Assert.Equal("Reset password", TrayWords.ResetConfirm);
+        Assert.DoesNotContain("for the owner to confirm", SpecSection.Value);
     }
 }
