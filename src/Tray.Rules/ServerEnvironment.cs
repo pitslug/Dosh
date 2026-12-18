@@ -16,12 +16,16 @@ public static class ServerEnvironment
     /// <summary>The variables Windows needs to run a program, copied when the tray has them.</summary>
     public static readonly IReadOnlyList<string> FromWindows = ["SystemRoot", "windir", "TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA"];
 
+    /// <summary>The variable naming the update event (<see cref="InstallIds.UpdateEventName"/>) the server signals for Install.</summary>
+    public const string UpdateEventVariable = "UPDATE_INSTALL_EVENT";
+
     /// <summary>
     /// The server's environment for a data folder and port. <paramref name="windowsVariable"/> is asked only for
-    /// <see cref="FromWindows"/>; an empty or missing answer leaves that variable out.
+    /// <see cref="FromWindows"/>; an empty or missing answer leaves that variable out. <paramref name="updateEvent"/>, when
+    /// given, is the event the server signals to ask the tray to Restart to update (docs/SPEC.md 4.36).
     /// </summary>
     public static IReadOnlyDictionary<string, string> For(string dataFolder, int port, Func<string, string?> windowsVariable,
-        ResetPaths? reset)
+        ResetPaths? reset, string? updateEvent = null)
     {
         if (!Path.IsPathFullyQualified(dataFolder))
             throw new ArgumentException("The data folder must be a full path.", nameof(dataFolder));
@@ -41,6 +45,7 @@ public static class ServerEnvironment
         env["TRUSTED_PROXIES"] = "none";
         env["INSTALL_KIND"] = "windows";
         env["STOP_WHEN_STDIN_CLOSES"] = "true";
+        if (updateEvent is { Length: > 0 }) env[UpdateEventVariable] = updateEvent;
         if (reset is not null)
         {
             env["AUTH_RESET_ADMIN_PASSWORD_FILE"] = reset.RequestFile;

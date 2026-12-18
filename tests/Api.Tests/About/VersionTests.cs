@@ -23,7 +23,7 @@ public class VersionTests(TestHost host) : IClassFixture<TestHost>
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
-        Assert.Equal(new[] { "version", "latest", "releaseUrl", "installKind" }, body.EnumerateObject().Select(p => p.Name).ToArray());
+        Assert.Equal(new[] { "version", "latest", "releaseUrl", "installKind", "canInstall" }, body.EnumerateObject().Select(p => p.Name).ToArray());
         Assert.Equal(Unversioned, body.GetProperty("version").GetString());
         // The test host holds no release (it never checks), and 4.36 adds the rest (VersionReadTests).
         Assert.Equal(JsonValueKind.Null, body.GetProperty("latest").ValueKind);

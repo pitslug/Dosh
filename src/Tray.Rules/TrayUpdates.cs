@@ -13,6 +13,9 @@ public interface IUpdates
     /// <summary>Whether an update is downloaded and ready to apply.</summary>
     bool IsReady { get; }
 
+    /// <summary>The version of the update ready to apply, or null.</summary>
+    string? ReadyVersion { get; }
+
     /// <summary>Whether this tray checks for updates at all; Check for updates is shown only while it does.</summary>
     bool Checks { get; }
 
@@ -35,16 +38,32 @@ public interface IUpdates
     bool ApplyAndExit();
 
     /// <summary>After the server has stopped, on Restart to update: starts applying the ready update once the tray has
-    /// exited, then starts the tray again, opening the browser. False when the updater could not be started (logged).</summary>
-    bool ApplyAndRestart();
+    /// exited, then starts the tray again, opening the browser only when <paramref name="openBrowser"/> (a Restart to update
+    /// the web page asked for opens none). False when the updater could not be started (logged).</summary>
+    bool ApplyAndRestart(bool openBrowser);
 }
 
-/// <summary>No updates: a hand run, a tray Velopack did not install, or update checks switched off.</summary>
+/// <summary>
+/// No updates: a hand run, a tray Velopack did not install, or update checks switched off. Given the data folder's
+/// <c>config</c>, it removes an <c>update.json</c> an earlier run left, so the server offers nothing this tray cannot apply.
+/// </summary>
 public sealed class NoUpdates : IUpdates
 {
+    public NoUpdates(string? configFolder = null, ITrayLog? log = null)
+    {
+        if (configFolder is null) return;
+        try { UpdateState.Clear(configFolder); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            log?.Write("The ready update's file could not be removed: " + e.GetType().Name + ".");
+        }
+    }
+
     public event Action? Ready { add { } remove { } }
 
     public bool IsReady => false;
+
+    public string? ReadyVersion => null;
 
     public bool Checks => false;
 
@@ -54,7 +73,7 @@ public sealed class NoUpdates : IUpdates
 
     public bool ApplyAndExit() => false;
 
-    public bool ApplyAndRestart() => false;
+    public bool ApplyAndRestart(bool openBrowser) => false;
 }
 
 /// <summary>An update downloaded (or waiting from an earlier download), ready to apply.</summary>
@@ -85,8 +104,11 @@ public interface IReleaseSource
     /// <summary>An update downloaded earlier and waiting, or null.</summary>
     IReadyUpdate? PendingRestart { get; }
 
-    /// <summary>Starts the updater, which waits for this process to exit; throws when it cannot be started.</summary>
-    void Apply(IReadyUpdate ready, bool restart);
+    /// <summary>
+    /// Starts the updater, which waits for this process to exit; throws when it cannot be started. With
+    /// <paramref name="restart"/> it then starts the tray with <paramref name="restartArguments"/>.
+    /// </summary>
+    void Apply(IReadyUpdate ready, bool restart, IReadOnlyList<string> restartArguments);
 }
 
 /// <summary>
@@ -94,15 +116,40 @@ public interface IReleaseSource
 /// downloaded quietly, <c>update.json</c> written for the server, and the notification once per version. Applying is only
 /// Quit's and Restart to update's work, after the server has stopped.
 /// </summary>
-public sealed class TrayUpdates(IReleaseSource source, string configFolder, ITrayLog log, TimeProvider time) : IUpdates
+public sealed class TrayUpdates : IUpdates
 {
+    private readonly IReleaseSource source;
+    private readonly string configFolder;
+    private readonly ITrayLog log;
+    private readonly TimeProvider time;
     private readonly OneAtATime<UpdateCheckOutcome> checks = new();
     private IReadyUpdate? ready;
     private string? announced;
 
+    /// <summary>
+    /// An update already downloaded (after an apply that failed, the updater starts this old tray again) is ready at once,
+    /// so Install and Restart to update need no check first, and <c>update.json</c> is written for it; with none, an
+    /// <c>update.json</c> left by an earlier run is removed, so the server offers nothing this tray cannot apply.
+    /// </summary>
+    public TrayUpdates(IReleaseSource source, string configFolder, ITrayLog log, TimeProvider time)
+    {
+        this.source = source;
+        this.configFolder = configFolder;
+        this.log = log;
+        this.time = time;
+        IReadyUpdate? pending = null;
+        try { pending = source.PendingRestart; }
+        catch (Exception e) { log.Write("The downloaded update could not be read: " + e.GetType().Name + "."); }
+        ready = pending;
+        if (pending is null) Clear();
+        else WriteReady(pending.Version);
+    }
+
     public event Action? Ready;
 
     public bool IsReady => Volatile.Read(ref ready) is not null;
+
+    public string? ReadyVersion => Volatile.Read(ref ready)?.Version;
 
     public bool Checks => true;
 
@@ -124,15 +171,7 @@ public sealed class TrayUpdates(IReleaseSource source, string configFolder, ITra
             }
 
             var version = asset.Version;
-            try
-            {
-                UpdateState.WriteReady(configFolder, version);
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
-            {
-                // Written again at the next check; the update is still ready for Quit and Restart to update.
-                log.Write("The ready update could not be written for the server: " + e.GetType().Name + ".");
-            }
+            WriteReady(version);
             var outcome = UpdateRules.ReadyOutcome(announced, version);
             if (outcome == UpdateCheckOutcome.NewlyReady)
             {
@@ -159,6 +198,19 @@ public sealed class TrayUpdates(IReleaseSource source, string configFolder, ITra
         return found.Target;
     }
 
+    private void WriteReady(string version)
+    {
+        try
+        {
+            UpdateState.WriteReady(configFolder, version);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            // Written again at the next check; the update is still ready for Quit and Restart to update.
+            log.Write("The ready update could not be written for the server: " + e.GetType().Name + ".");
+        }
+    }
+
     private void Clear()
     {
         try { UpdateState.Clear(configFolder); }
@@ -168,18 +220,18 @@ public sealed class TrayUpdates(IReleaseSource source, string configFolder, ITra
         }
     }
 
-    public bool ApplyAndExit() => Apply(restart: false);
+    public bool ApplyAndExit() => Apply(restart: false, []);
 
-    public bool ApplyAndRestart() => Apply(restart: true);
+    public bool ApplyAndRestart(bool openBrowser) => Apply(restart: true, openBrowser ? [] : [UpdateRules.NoBrowserArgument]);
 
     // Starts the updater, which waits for this process to end (60 seconds at most): the tray then closes as it always
     // does, so its message loop returns, the last log line is written and the single-instance name is let go first.
-    private bool Apply(bool restart)
+    private bool Apply(bool restart, IReadOnlyList<string> restartArguments)
     {
         if (Volatile.Read(ref ready) is not { } asset) return false;
         try
         {
-            source.Apply(asset, restart);
+            source.Apply(asset, restart, restartArguments);
             return true;
         }
         catch (Exception e)

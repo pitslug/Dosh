@@ -19,6 +19,8 @@ internal sealed class TrayApp : ApplicationContext, ITrayDesktop, ITrayThread
     private readonly TrayLog log;
     private readonly SynchronizationContext ui;
     private readonly RegisteredWaitHandle quitWait;
+    private readonly RegisteredWaitHandle updateWait;
+    private readonly EventWaitHandle updateAnswered;
     private readonly TrayIcons icons;
     private readonly NotifyIcon icon;
     private readonly ContextMenuStrip menu = new();
@@ -28,15 +30,20 @@ internal sealed class TrayApp : ApplicationContext, ITrayDesktop, ITrayThread
     private readonly TrayCore core;
     private volatile bool closed;
 
-    public TrayApp(Arguments arguments, TrayPaths paths, string displayName, TrayLog log, EventWaitHandle quitEvent,
-        IUpdates updates)
+    public TrayApp(TrayArguments arguments, TrayPaths paths, string displayName, TrayLog log, EventWaitHandle quitEvent,
+        EventWaitHandle updateEvent, EventWaitHandle updateAnswered, string updateEventName, IUpdates updates)
     {
         this.paths = paths;
+        this.updateAnswered = updateAnswered;
         this.displayName = displayName;
         this.log = log;
         ui = SynchronizationContext.Current ?? throw new InvalidOperationException("The tray needs its thread's context.");
         // First, so every handler below has it; it calls no port until Start, at the end, once the menu and icon exist.
-        core = new TrayCore(new TrayOptions(displayName, paths.DataFolder, arguments.StartedAtSignIn), new TrayPorts(
+        core = new TrayCore(new TrayOptions(displayName, paths.DataFolder, arguments.StartedAtSignIn)
+        {
+            NoBrowser = arguments.NoBrowser,
+            UpdateEventName = updateEventName,
+        }, new TrayPorts(
             Server: new ServerLauncher(paths),
             Updates: updates,
             Backups: new BackupRunner(paths.DatabaseFile, log),
@@ -68,9 +75,14 @@ internal sealed class TrayApp : ApplicationContext, ITrayDesktop, ITrayThread
         icons = new TrayIcons(paths.ServerFolder);
         icon = new NotifyIcon { Icon = icons.Running, Text = displayName, ContextMenuStrip = menu, Visible = true };
         icon.DoubleClick += (_, _) => core.Open();
+        // A click on a notification opens the pages (docs/SPEC.md 4.35): Windows cannot say which notification it was.
+        icon.BalloonTipClicked += (_, _) => core.NoticeClicked();
 
         // The core posts it to the tray's thread.
         quitWait = ThreadPool.RegisterWaitForSingleObject(quitEvent, (_, _) => core.QuitEventSignalled(), null,
+            Timeout.Infinite, executeOnlyOnce: false);
+        // The web page's Install, through the server (docs/SPEC.md 4.36); the core posts it to the tray's thread too.
+        updateWait = ThreadPool.RegisterWaitForSingleObject(updateEvent, (_, _) => core.UpdateEventSignalled(), null,
             Timeout.Infinite, executeOnlyOnce: false);
 
         // Only a session that is really ending: SessionEnding can still be cancelled by another program (SPEC 4.34).
@@ -112,6 +124,12 @@ internal sealed class TrayApp : ApplicationContext, ITrayDesktop, ITrayThread
 
     void ITrayDesktop.OpenBrowser(int port) => Program.OpenBrowser(port);
 
+    void ITrayDesktop.UpdateRequestAnswered()
+    {
+        try { updateAnswered.Set(); }
+        catch (ObjectDisposedException) { }
+    }
+
     string? ITrayDesktop.DocumentsFolder => Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
 
     bool ITrayDesktop.PortIsFree(int port)
@@ -133,6 +151,7 @@ internal sealed class TrayApp : ApplicationContext, ITrayDesktop, ITrayThread
     {
         closed = true;
         quitWait.Unregister(null);
+        updateWait.Unregister(null);
         housekeeping.Stop();
         icon.Visible = false;
         ExitThread();
@@ -173,6 +192,7 @@ internal sealed class TrayApp : ApplicationContext, ITrayDesktop, ITrayThread
         {
             SystemEvents.SessionEnded -= OnSessionEnded;
             quitWait.Unregister(null);
+            updateWait.Unregister(null);
             housekeeping.Dispose();
             icon.Dispose();
             menu.Dispose();

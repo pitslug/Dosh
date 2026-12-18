@@ -426,6 +426,25 @@ th { z-index: 3; }
 .update-box a { color: inherit; }
 .update-box .ub-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .update-box .btn { padding: 4px 11px; }
+/* Installing an update (docs/SPEC.md 4.36): a screen of its own, the steps ticked as the page sees them happen. */
+.update-screen { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 24px; background: var(--paper); }
+.us-card { width: min(400px, 100%); padding: 32px 32px 28px; border-radius: 16px; background: var(--surface); box-shadow: 0 20px 60px rgba(20, 38, 45, .14); }
+.us-logo { width: 40px; height: 40px; display: block; margin-bottom: 16px; }
+.us-card h1 { font-family: var(--display); font-size: calc(26px * var(--type-scale)); margin: 0 0 20px; }
+.us-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.us-steps li { display: flex; align-items: center; gap: 12px; font-size: calc(15px * var(--type-scale)); color: var(--muted); }
+.us-steps li.now { color: var(--ink); font-weight: 600; }
+.us-steps li.done { color: var(--ink); }
+.us-steps svg, .us-steps .spin, .us-steps .us-wait { flex: 0 0 20px; width: 20px; height: 20px; }
+.us-steps li.done svg { color: var(--ok); }
+.us-steps .us-wait { display: grid; place-items: center; }
+.us-steps .us-wait::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--line); }
+.us-steps .spin { box-sizing: border-box; border-radius: 50%; border: 2.5px solid var(--now-bg); border-top-color: var(--now); animation: us-spin .9s linear infinite; }
+@keyframes us-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .us-steps .spin { animation: none; border-color: var(--now); } }
+.us-safe { margin: 22px 0 0; padding-top: 14px; border-top: 1px solid var(--line); font-size: calc(13px * var(--type-scale)); color: var(--muted); }
+.us-slow { margin: 10px 0 0; padding: 10px 12px; border-radius: 8px; background: var(--short-bg); font-size: calc(13px * var(--type-scale)); line-height: 1.4; }
+
 /* Getting started (proposed 19 December 2026): one card above the budget for someone new to envelopes; the next step
    open with why and its button, the others one line each. */
 .getting-started { margin: 0 0 12px; padding: 16px 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
@@ -447,25 +466,6 @@ th { z-index: 3; }
 .gs-act { margin-top: 8px; }
 .gs-act .btn { padding: 5px 12px; }
 .gs-count { margin: 10px 0 0; color: var(--muted); font-size: calc(13px * var(--type-scale)); }
-
-/* Installing an update (docs/SPEC.md 4.36): a screen of its own, the steps ticked as the page sees them happen. */
-.update-screen { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 24px; background: var(--paper); }
-.us-card { width: min(400px, 100%); padding: 32px 32px 28px; border-radius: 16px; background: var(--surface); box-shadow: 0 20px 60px rgba(20, 38, 45, .14); }
-.us-logo { width: 40px; height: 40px; display: block; margin-bottom: 16px; }
-.us-card h1 { font-family: var(--display); font-size: calc(26px * var(--type-scale)); margin: 0 0 20px; }
-.us-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
-.us-steps li { display: flex; align-items: center; gap: 12px; font-size: calc(15px * var(--type-scale)); color: var(--muted); }
-.us-steps li.now { color: var(--ink); font-weight: 600; }
-.us-steps li.done { color: var(--ink); }
-.us-steps svg, .us-steps .spin, .us-steps .us-wait { flex: 0 0 20px; width: 20px; height: 20px; }
-.us-steps li.done svg { color: var(--ok); }
-.us-steps .us-wait { display: grid; place-items: center; }
-.us-steps .us-wait::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--line); }
-.us-steps .spin { box-sizing: border-box; border-radius: 50%; border: 2.5px solid var(--now-bg); border-top-color: var(--now); animation: us-spin .9s linear infinite; }
-@keyframes us-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .us-steps .spin { animation: none; border-color: var(--now); } }
-.us-safe { margin: 22px 0 0; padding-top: 14px; border-top: 1px solid var(--line); font-size: calc(13px * var(--type-scale)); color: var(--muted); }
-.us-slow { margin: 10px 0 0; padding: 10px 12px; border-radius: 8px; background: var(--short-bg); font-size: calc(13px * var(--type-scale)); line-height: 1.4; }
 
 /* Floating window for adding and editing an account */
 .veil { position: fixed; inset: 0; background: rgba(20, 38, 45, .38); display: grid; place-items: center; z-index: 50; padding: 16px; }

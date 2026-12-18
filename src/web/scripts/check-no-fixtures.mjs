@@ -40,6 +40,10 @@ const MARKERS = [
   'the whole number the settings were read with.', 'while you were editing them. Reload and try again.',
   // The version the fixtures answer for GET /version, and the update preview's storage key and invented repository (SPEC 4.36).
   '9.9.9-fixtures', 'fixtures-update', 'fixture-owner/fixture-app',
+  // Install's refusals the fixtures answer as the server does (SPEC 4.36); the client shows only the answer's words.
+  'Only the Windows app installs updates from here.', 'No update is ready to install.',
+  // The preview's record of an Install played through (`installed:<version>` under `fixtures-update`).
+  'installed:',
   // Matching bank rows with typed ones (SPEC 4.19): the trial budget's bank words, and the merge refusals the client only shows
   // from the server's answer.
   'KINGFISHER CRAFT 042', 'PAPERBARK BAKERY 7', 'did not come from a bank feed.', 'it came from an import or a bank feed.',

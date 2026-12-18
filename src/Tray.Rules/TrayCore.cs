@@ -21,8 +21,8 @@ public enum ServerState
 /// The tray's behaviour (docs/SPEC.md 4.34 and 4.35): the server's runs, what the menu shows and what each entry does,
 /// backups, the password reset, updates, quitting and restarting to update. Everything outside it is a port
 /// (<see cref="TrayPorts"/>), so src/Tray is the Windows shell only and this is tested with fakes.
-/// Every member runs on the tray's one thread, except <see cref="QuitEventSignalled"/>; a server's exit, the quit event
-/// and a ready update are posted to it through <see cref="Post"/>.
+/// Every member runs on the tray's one thread, except <see cref="QuitEventSignalled"/> and <see cref="UpdateEventSignalled"/>;
+/// a server's exit, the two events and a ready update are posted to it through <see cref="Post"/>.
 /// </summary>
 public sealed class TrayCore : IDisposable
 {
@@ -48,11 +48,14 @@ public sealed class TrayCore : IDisposable
     private readonly TimeProvider time;
     private readonly Func<string, string?> environmentVariable;
     private readonly RestartLimiter restarts;
+    private readonly string? updateEventName;
 
     private IServerRun? server;
     private ServerState state = ServerState.Idle;
     private PendingExit pendingExit = PendingExit.None;
     private bool openBrowserWhenUp;
+    /// <summary>Whether the tray a Restart to update starts again opens the browser: not when the web page asked for it.</summary>
+    private bool restartOpensBrowser = true;
     private bool exiting;
     private bool applyOnQuit = true;
     private bool quitWhileExiting;
@@ -88,7 +91,8 @@ public sealed class TrayCore : IDisposable
         environmentVariable = ports.EnvironmentVariable;
         restarts = new RestartLimiter(time);
         prunedOn = Today;
-        openBrowserWhenUp = !options.StartedAtSignIn;
+        openBrowserWhenUp = !options.StartedAtSignIn && !options.NoBrowser;
+        updateEventName = options.UpdateEventName;
         updates.Ready += () => Post(OnUpdateReady);
     }
 
@@ -176,7 +180,7 @@ public sealed class TrayCore : IDisposable
         IServerRun run;
         try
         {
-            run = launcher.Start(ServerEnvironment.For(dataFolder, port, environmentVariable, reset),
+            run = launcher.Start(ServerEnvironment.For(dataFolder, port, environmentVariable, reset, updateEventName),
                 (r, code) => Post(() => OnExitedOnItsOwn(r, code)));
         }
         catch (Exception e) when (e is Win32Exception or IOException or InvalidOperationException or ArgumentException)
@@ -327,11 +331,103 @@ public sealed class TrayCore : IDisposable
         Quit();
     });
 
-    /// <summary>Restart to update: only while an update is ready and no check runs.</summary>
-    public void RestartToUpdate()
+    /// <summary>
+    /// The update event, from any thread: the web page's Install (docs/SPEC.md 4.36), through the server, which writes its
+    /// request id (<see cref="UpdateState.RequestFileName"/>), sets the event and waits 2 seconds for the tray's answer
+    /// (<c>update-answer.json</c>, echoing the id, then <see cref="ITrayDesktop.UpdateRequestAnswered"/>). The moment is taken
+    /// here, off the tray's thread, on the monotonic clock; a request older than <see cref="UpdateRules.RequestFreshFor"/>
+    /// when judged, or once its answer is written (the answer is then taken back), is ignored: the server has stopped
+    /// waiting. Busy checking means no (owner, 19 December 2026): during a check the answer is "checking" and nothing is
+    /// done, then or later. While a Restart to update is already under way the answer is "taken" with the version it installs,
+    /// and nothing more is done. Otherwise the tray takes a request only when it acts on it at once: "taken" with the version
+    /// it installs, then Restart to update with all its rules, the tray that starts again opening no browser tab. Leaving,
+    /// a password reset, no update ready, no readable request id, or an answer that cannot be written: no answer at all.
+    /// </summary>
+    public void UpdateEventSignalled()
+    {
+        var signalledAt = time.GetTimestamp();
+        Post(() =>
+        {
+            log.Write("The update event was signalled.");
+            bool Late() => time.GetElapsedTime(signalledAt) > UpdateRules.RequestFreshFor;
+            if (Late())
+            {
+                log.Write("The update the page asked for was ignored: it came too late.");
+                return;
+            }
+            if (UpdateState.ReadRequest(configFolder) is not { } request)
+            {
+                log.Write("The update the page asked for was refused: its request could not be read.");
+                return;
+            }
+            var restarting = pendingExit == PendingExit.RestartToUpdate;
+            if (restarting && updates.ReadyVersion is { } installing)
+            {
+                if (Answer(() => UpdateState.WriteTaken(configFolder, installing, request), Late))
+                    log.Write("The update the page asked for is already being installed.");
+                return;
+            }
+            if (exiting || pendingExit != PendingExit.None || resetInProgress)
+            {
+                log.Write("The update the page asked for was refused: the tray is busy.");
+                return;
+            }
+            if (updates.IsChecking)
+            {
+                if (Answer(() => UpdateState.WriteChecking(configFolder, request), Late))
+                    log.Write("The update the page asked for was refused: a check is under way.");
+                return;
+            }
+            if (updates.ReadyVersion is not { } version)
+            {
+                log.Write("The update the page asked for was refused: no update is ready.");
+                return;
+            }
+            if (!Answer(() => UpdateState.WriteTaken(configFolder, version, request), Late)) return;
+            RestartToUpdate(openBrowser: false);
+        });
+    }
+
+    /// <summary>
+    /// Writes an answer, then, unless the request has turned late meanwhile (the answer is then taken back), sets the
+    /// answered event. False (logged) when the answer cannot be written or came too late.
+    /// </summary>
+    private bool Answer(Action write, Func<bool> late)
+    {
+        try { write(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            log.Write("The answer to the page's update request could not be written: " + e.GetType().Name + ".");
+            return false;
+        }
+        if (late())
+        {
+            try { UpdateState.ClearAnswer(configFolder); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                log.Write("A late answer to the page's update request could not be removed: " + e.GetType().Name + ".");
+            }
+            log.Write("The update the page asked for was ignored: it came too late.");
+            return false;
+        }
+        desktop.UpdateRequestAnswered();
+        return true;
+    }
+
+    /// <summary>
+    /// A click on a notification. Windows cannot say which one was clicked (an older one, or one in the notification
+    /// centre), so a click never restarts: it is Open, the pages where the update box is (docs/SPEC.md 4.35).
+    /// </summary>
+    public void NoticeClicked() => Open();
+
+    /// <summary>Restart to update, from the menu or the Update ready notice: only while an update is ready and no check runs.</summary>
+    public void RestartToUpdate() => RestartToUpdate(openBrowser: true);
+
+    private void RestartToUpdate(bool openBrowser)
     {
         if (exiting || pendingExit != PendingExit.None || !updates.IsReady || updates.IsChecking) return;
         pendingExit = PendingExit.RestartToUpdate;
+        restartOpensBrowser = openBrowser;
         log.Write("Restart to update.");
         leaves++;
         dialogs.CloseAll();
@@ -356,7 +452,7 @@ public sealed class TrayCore : IDisposable
         if (pending == PendingExit.RestartToUpdate)
         {
             log.Write("Applying the update and starting again.");
-            if (!updates.ApplyAndRestart())
+            if (!updates.ApplyAndRestart(restartOpensBrowser))
             {
                 if (quitWhileExiting)
                 {
@@ -369,6 +465,7 @@ public sealed class TrayCore : IDisposable
                 log.Write("Restart to update could not start the update; the server starts again.");
                 exiting = false;
                 pendingExit = PendingExit.None;
+                restartOpensBrowser = true;
                 server?.Dispose();
                 server = null;
                 SetState(ServerState.Idle);

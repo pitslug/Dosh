@@ -21,18 +21,18 @@ internal sealed class VelopackUpdates : IReleaseSource
     /// <see cref="UpdateRules.NoCheckVariable"/>; otherwise Velopack reading GitHub's releases, or the folder named by the
     /// test switch <see cref="UpdateRules.LocalSourceVariable"/>.
     /// </summary>
-    public static IUpdates For(Arguments arguments, TrayPaths paths, TrayLog log)
+    public static IUpdates For(TrayArguments arguments, TrayPaths paths, TrayLog log)
     {
-        if (arguments.ServerExe is not null) return new NoUpdates();
+        if (arguments.ServerExe is not null) return new NoUpdates(paths.ConfigFolder, log);
         if (UpdateRules.SkipsCheck(Environment.GetEnvironmentVariable(UpdateRules.NoCheckVariable)))
         {
             log.Write("Update checks are switched off for this run.");
-            return new NoUpdates();
+            return new NoUpdates(paths.ConfigFolder, log);
         }
 
         return InstalledManager(log, sayLocalSource: true) is { } manager
             ? new TrayUpdates(new VelopackUpdates(manager), paths.ConfigFolder, log, TimeProvider.System)
-            : new NoUpdates();
+            : new NoUpdates(paths.ConfigFolder, log);
     }
 
     /// <summary>
@@ -41,7 +41,7 @@ internal sealed class VelopackUpdates : IReleaseSource
     /// at start is switched off, because it would also run on a second start and end the running tray and its server.
     /// Returns true when the updater has been asked to apply it and start the tray again; the caller then exits.
     /// </summary>
-    public static bool ApplyPendingAtStart(Arguments arguments, string[] args, bool restartedByUpdater, TrayLog log)
+    public static bool ApplyPendingAtStart(TrayArguments arguments, string[] args, bool restartedByUpdater, TrayLog log)
     {
         if (arguments.ServerExe is not null) return false;
         if (InstalledManager(log, sayLocalSource: false) is not { } manager) return false;
@@ -106,10 +106,10 @@ internal sealed class VelopackUpdates : IReleaseSource
 
     public IReadyUpdate? PendingRestart => manager.UpdatePendingRestart is { } asset ? new Ready(asset) : null;
 
-    // Starts the updater, which waits for this process to end. No arguments on a restart: the tray that starts again
-    // opens the browser (docs/SPEC.md 4.34).
-    public void Apply(IReadyUpdate ready, bool restart) =>
-        manager.WaitExitThenApplyUpdates(((Ready)ready).Asset, silent: true, restart, []);
+    // Starts the updater, which waits for this process to end. The tray that starts again opens the browser unless the
+    // arguments hold --no-browser (a Restart to update the web page asked for, docs/SPEC.md 4.35 and 4.36).
+    public void Apply(IReadyUpdate ready, bool restart, IReadOnlyList<string> restartArguments) =>
+        manager.WaitExitThenApplyUpdates(((Ready)ready).Asset, silent: true, restart, restartArguments.ToArray());
 
     private sealed class Found(UpdateInfo info) : IFoundUpdate
     {

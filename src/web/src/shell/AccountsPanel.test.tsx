@@ -1,15 +1,43 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import type { Account } from '../api/types';
+import type { Account, VersionView } from '../api/types';
+import type { Api } from '../api/api';
+import { ApiError } from '../api/api';
 
 // The panel reads the server's accounts and nothing else: no register, no rows. The counts here match no rows at all,
 // so a dot can only come from the server's attentionCount.
 const served = vi.hoisted(() => ({
   accounts: [] as Account[],
-  version: undefined as { version: string; latest: string | null; releaseUrl: string | null; installKind: 'server' | 'windows' } | undefined,
+  version: undefined as VersionView | undefined,
   appName: 'Household Budget' as string | undefined,
+  /** Install's answers, first first: a version for 202 (from 4.5.6), an answer, an error for a refusal, or 'hold' until `release`. */
+  install: [] as (string | { from: string; version: string } | Error | 'hold')[],
+  installs: 0,
+  release: null as ((v: { from: string; version: string }) => void) | null,
+  /** The installing screen's reads: null holds them for ever (the default); otherwise what they answer. */
+  serverVersion: null as string | null,
+  polls: 0,
 }));
+vi.mock('../api', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../api')>();
+  const api = {
+    installUpdate: () => {
+      served.installs++;
+      const next = served.install.shift() ?? '4.6.0';
+      if (next === 'hold') return new Promise<{ from: string; version: string }>((resolve) => { served.release = resolve; });
+      if (next instanceof Error) return Promise.reject(next);
+      return Promise.resolve(typeof next === 'string' ? { from: '4.5.6', version: next } : next);
+    },
+    serverAnswers: () => served.serverVersion === null ? new Promise<boolean>(() => {}) : Promise.resolve(true),
+    pollVersion: () => {
+      if (served.serverVersion === null) return new Promise<VersionView>(() => {});
+      served.polls++;
+      return Promise.resolve({ version: served.serverVersion } as VersionView);
+    },
+  } as unknown as Api;
+  return { ...real, useFixtures: false, api };
+});
 vi.mock('../queries', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../queries')>()),
   useAccounts: () => ({ data: served.accounts }),
@@ -20,6 +48,8 @@ vi.mock('../queries', async (importOriginal) => ({
 const { AccountsPanel, ACCOUNT_EDIT_HINT } = await import('./AccountsPanel');
 const withHint = (d: string) => `${d} ${ACCOUNT_EDIT_HINT}`;
 const { BudgetScope } = await import('../budgets/scope');
+const { ToastProvider } = await import('../ui/Toast');
+const { INSTALLING_KEY, installFailed, readInstall, resetUpdateInstall, startInstalling } = await import('./updateInstall');
 
 const account = (id: string, name: string, attentionCount: number, extra: Partial<Account> = {}): Account => ({
   id, budgetId: 'b1', name, group: 'cash', trackingKind: null, balanceCents: 1000, clearedBalanceCents: 1000, toApproveCents: 0, notClearedCents: 0, isClosed: false,
@@ -30,11 +60,13 @@ const edited = vi.fn();
 function show(accounts: Account[]) {
   served.accounts = accounts;
   render(
-    <MemoryRouter>
-      <BudgetScope.Provider value="b1">
-        <AccountsPanel activeId={undefined} onAdd={null} onEdit={edited} />
-      </BudgetScope.Provider>
-    </MemoryRouter>,
+    <ToastProvider>
+      <MemoryRouter>
+        <BudgetScope.Provider value="b1">
+          <AccountsPanel activeId={undefined} onAdd={null} onEdit={edited} />
+        </BudgetScope.Provider>
+      </MemoryRouter>
+    </ToastProvider>,
   );
 }
 const ATTENTION = 'Holds transactions to approve or categorise';
@@ -45,7 +77,11 @@ const dotIn = (el: HTMLElement) => el.querySelector<HTMLElement>('.att');
 /** A group's heading button, by the group's label at the start of its name. */
 const heading = (label: string) => screen.getByRole('button', { name: new RegExp(`^. ${label}`) });
 
-afterEach(() => { cleanup(); served.version = undefined; served.appName = 'Household Budget'; edited.mockClear(); vi.useRealTimers(); });
+afterEach(() => {
+  cleanup(); served.version = undefined; served.appName = 'Household Budget'; edited.mockClear(); vi.useRealTimers();
+  served.install = []; served.installs = 0; served.release = null; served.serverVersion = null; served.polls = 0;
+  resetUpdateInstall(); sessionStorage.clear();
+});
 
 describe('the attention dot in the accounts panel', () => {
   it('names each account link by the account alone, and describes it with how many wait, singular and plural', () => {
@@ -219,14 +255,21 @@ describe('the version at the bottom of the panel', () => {
     return fs.readFileSync(`${cwd}/${file}`, 'utf8');
   };
 
-  it('shows the version the server read gives, as the last thing in the panel, below Add account', () => {
-    served.version = { version: '4.5.6-dev+0a1b2c3', latest: null, releaseUrl: null, installKind: 'server' };
+  const view = (v: Partial<VersionView>): VersionView => ({ version: '4.5.6', latest: null, releaseUrl: null, installKind: 'server', canInstall: false, ...v });
+
+  it('shows the version the server read gives, pinned at the foot of the panel below the scrolling list', () => {
+    served.version = view({ version: '4.5.6-dev+0a1b2c3' });
     show([account('a1', 'Everyday', 0)]);
     const line = screen.getByText('Version 4.5.6-dev+0a1b2c3');
     expect(line.classList.contains('version')).toBe(true);
-    const panel = line.closest('.acct-scroll') as HTMLElement; // the list under the budget name (it scrolls, the menu floats)
-    expect(panel.lastElementChild).toBe(line);
-    expect(line.previousElementSibling).toBe(screen.getByRole('button', { name: '+ Add account' }));
+    const foot = line.parentElement as HTMLElement;
+    expect(foot.className).toBe('acct-foot');
+    expect(foot.lastElementChild).toBe(line);
+    // Outside the list that scrolls, as the panel's last part.
+    expect(foot.closest('.acct-scroll')).toBeNull();
+    expect(foot.previousElementSibling?.className).toBe('acct-scroll');
+    expect((foot.closest('.acct-list') as HTMLElement).lastElementChild).toBe(foot);
+    expect(screen.getByRole('button', { name: '+ Add account' }).closest('.acct-scroll')).toBeTruthy();
   });
 
   it('shows no version line until the read has answered, and never one of its own', () => {
@@ -241,65 +284,199 @@ describe('the version at the bottom of the panel', () => {
     expect(mock).toBeTruthy();
     expect((await css('src/styles/tokens-and-layout.css')).match(rule)?.[0]).toBe(mock);
   });
-  // Update available (SPEC 4.36): one more line under the version, in the same style, only while the read names a newer one.
+
+  // Update available (SPEC 4.36, owner 18 December 2026): a box above the version while the read names a newer one.
   const releasePage = 'https://github.com/example-owner/example-app/releases/tag/v4.6.0';
-  const updateLine = () => document.querySelector<HTMLElement>('.acct-scroll .version + .version');
+  const box = () => document.querySelector<HTMLElement>('.acct-foot .update-box');
 
-  it('shows no update line while the read names no newer version', () => {
-    served.version = { version: '4.5.6', latest: null, releaseUrl: null, installKind: 'server' };
+  it('shows no box while the read names no newer version', () => {
+    served.version = view({});
     show([account('a1', 'Everyday', 0)]);
     expect(screen.getByText('Version 4.5.6')).toBeTruthy();
-    expect(updateLine()).toBeNull();
-    expect(document.querySelectorAll('.acct-list .version')).toHaveLength(1);
+    expect(box()).toBeNull();
   });
 
-  it('on a server, says an update is available, the version a link to the release page in a new tab, as the last line', () => {
-    served.version = { version: '4.5.6', latest: '4.6.0', releaseUrl: releasePage, installKind: 'server' };
+  it('on a server, says a new version is available with a link to what is new, and no button and no instructions', () => {
+    served.version = view({ latest: '4.6.0', releaseUrl: releasePage });
     show([account('a1', 'Everyday', 0)]);
-    const line = updateLine() as HTMLElement;
-    expect(line.textContent).toBe('Update available: 4.6.0');
-    expect(line.previousElementSibling?.textContent).toBe('Version 4.5.6');
-    expect((line.closest('.acct-scroll') as HTMLElement).lastElementChild).toBe(line);
-    const link = within(line).getByRole('link', { name: '4.6.0' });
+    const b = box() as HTMLElement;
+    expect(b.getAttribute('role')).toBe('status');
+    expect(b.nextElementSibling?.textContent).toBe('Version 4.5.6');
+    expect(b.querySelector('.ub-head')?.textContent).toBe('New version available: 4.6.0');
+    expect(b.querySelector('.ub-head b')?.textContent).toBe('4.6.0');
+    const link = within(b).getByRole('link', { name: "What's new" });
     expect(link.getAttribute('href')).toBe(releasePage);
     expect(link.getAttribute('target')).toBe('_blank');
     expect(link.getAttribute('rel')).toBe('noreferrer');
+    expect(within(b).queryByRole('button')).toBeNull();
+    expect(b.textContent).toBe("New version available: 4.6.0What's new");
   });
 
-  it('on Windows, says the update is ready and when it installs, naming the app, the version a link to its release', () => {
-    served.version = { version: '4.5.6', latest: '4.6.0', releaseUrl: releasePage, installKind: 'windows' };
+  it('on Windows, offers Install to someone the server says may install', () => {
+    served.version = view({ latest: '4.6.0', releaseUrl: releasePage, installKind: 'windows', canInstall: true });
     show([account('a1', 'Everyday', 0)]);
-    const line = updateLine() as HTMLElement;
-    expect(line.textContent).toBe('Update ready: 4.6.0. It installs when you quit Household Budget or choose Restart to update in the tray.');
-    const link = within(line).getByRole('link', { name: '4.6.0' });
-    expect(link.getAttribute('href')).toBe(releasePage);
-    expect(link.getAttribute('target')).toBe('_blank');
-    expect(link.getAttribute('rel')).toBe('noreferrer');
+    const b = box() as HTMLElement;
+    expect(b.querySelector('.ub-head')?.textContent).toBe('New version available: 4.6.0');
+    expect(within(b).getByRole('link', { name: "What's new" })).toBeTruthy();
+    expect(within(b).getByRole('button', { name: 'Install' }).closest('.ub-acts')).toBeTruthy();
   });
 
-  it('on Windows, names a test build as plain text when the read gives no release page', () => {
-    served.version = { version: '4.5.6', latest: '4.6.0-test.3', releaseUrl: null, installKind: 'windows' };
+  it('on Windows, offers no button to someone who may not install', () => {
+    served.version = view({ latest: '4.6.0', releaseUrl: releasePage, installKind: 'windows', canInstall: false });
     show([account('a1', 'Everyday', 0)]);
-    const line = updateLine() as HTMLElement;
-    expect(line.textContent).toBe('Update ready: 4.6.0-test.3. It installs when you quit Household Budget or choose Restart to update in the tray.');
-    expect(within(line).queryByRole('link')).toBeNull();
+    expect(within(box() as HTMLElement).queryByRole('button')).toBeNull();
+    expect(within(box() as HTMLElement).getByRole('link', { name: "What's new" })).toBeTruthy();
   });
 
-  it('on Windows, waits for the app name before drawing the line', () => {
+  it('on Windows, leaves out What\'s new for a test build the read gives no page for', () => {
+    served.version = view({ latest: '4.6.0-test.3', installKind: 'windows', canInstall: true });
+    show([account('a1', 'Everyday', 0)]);
+    expect(box()?.querySelector('.ub-head')?.textContent).toBe('New version available: 4.6.0-test.3');
+    expect(within(box() as HTMLElement).queryByRole('link')).toBeNull();
+  });
+
+  it('Install asks the server once, remembers the running and the answered version, and shows the screen for the answer', async () => {
+    // The answer is the one authority on what installs: here newer than the cached read's latest.
+    served.version = view({ latest: '4.6.0', releaseUrl: releasePage, installKind: 'windows', canInstall: true });
+    served.install = ['4.6.1'];
+    show([account('a1', 'Everyday', 0)]);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Install' })); });
+
+    expect(served.installs).toBe(1);
+    expect(screen.getByRole('dialog', { name: 'Updating to 4.6.1' })).toBeTruthy();
+    expect(JSON.parse(sessionStorage.getItem(INSTALLING_KEY) ?? 'null')).toEqual({ from: '4.5.6', to: '4.6.1' });
+  });
+
+  // Every fact the screen judges on comes from Install's answer (third review): the cached read's version is not the server's
+  // own when another tab already updated it.
+  it('judges on the answer\'s from, never the cached read\'s version: the server still on it is Closing, not installed', async () => {
+    served.version = view({ version: '4.5.6', latest: '4.6.1', installKind: 'windows', canInstall: true });
+    served.install = [{ from: '4.6.0', version: '4.6.1' }];
+    served.serverVersion = '4.6.0';
+    show([account('a1', 'Everyday', 0)]);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Install' })); });
+    await waitFor(() => expect(served.polls).toBeGreaterThan(0));
+    await act(async () => { await Promise.resolve(); });
+
+    expect(JSON.parse(sessionStorage.getItem(INSTALLING_KEY) ?? 'null')).toEqual({ from: '4.6.0', to: '4.6.1' });
+    expect(document.querySelector('[aria-current="step"]')?.textContent).toBe('Closing Household Budget');
+    expect(document.getElementById('toast')?.textContent).toBe('');
+  });
+
+  it('Install pressed again while the first is on its way asks nothing more', async () => {
+    served.version = view({ latest: '4.6.0', installKind: 'windows', canInstall: true });
+    served.install = ['hold'];
+    show([account('a1', 'Everyday', 0)]);
+    const install = screen.getByRole('button', { name: 'Install' });
+    await act(async () => { fireEvent.click(install); });
+    expect(install.getAttribute('aria-disabled')).toBe('true');
+    await act(async () => { fireEvent.click(install); });
+    expect(served.installs).toBe(1);
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    await act(async () => { served.release?.({ from: '4.5.6', version: '4.6.0' }); });
+    expect(screen.getByRole('dialog', { name: 'Updating to 4.6.0' })).toBeTruthy();
+  });
+
+  it('a refused Install says the server\'s words and opens nothing', async () => {
+    served.version = view({ latest: '4.6.0', installKind: 'windows', canInstall: true });
+    served.install = [new ApiError(409, 'No update is ready to install.', null, 'update_not_ready')];
+    show([account('a1', 'Everyday', 0)]);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Install' })); });
+
+    expect(document.getElementById('toast')?.textContent).toBe('No update is ready to install.');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(sessionStorage.getItem(INSTALLING_KEY)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Install' }).getAttribute('aria-disabled')).toBeNull();
+  });
+
+  it('when the version did not install, says so in amber with Try again, which installs again', async () => {
+    served.version = view({ latest: '4.6.0', installKind: 'windows', canInstall: true });
+    startInstalling('4.5.6', '4.6.0');
+    installFailed();
+    show([account('a1', 'Everyday', 0)]);
+    const b = box() as HTMLElement;
+    expect(b.className).toBe('update-box warn');
+    expect(b.querySelector('.ub-head')?.textContent).toBe('4.6.0 did not install');
+    expect(b.textContent).not.toContain('New version available');
+    await act(async () => { fireEvent.click(within(b).getByRole('button', { name: 'Try again' })); });
+
+    expect(served.installs).toBe(1);
+    expect(screen.getByRole('dialog', { name: 'Updating to 4.6.0' })).toBeTruthy();
+  });
+
+  it('when the installing screen closes on did not install, moves the focus to Try again', async () => {
+    served.version = view({ latest: '4.6.0', installKind: 'windows', canInstall: true });
+    startInstalling('4.5.6', '4.6.0');
+    show([account('a1', 'Everyday', 0)]);
+    expect(screen.getByRole('dialog', { name: 'Updating to 4.6.0' })).toBeTruthy();
+
+    await act(async () => { installFailed(); });
+
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Try again' }));
+  });
+
+  it('once the read no longer offers Install, a version that did not install shows the plain box, not amber with no button', () => {
+    served.version = view({ latest: '4.6.0', releaseUrl: releasePage, installKind: 'windows', canInstall: false });
+    startInstalling('4.5.6', '4.6.0');
+    installFailed();
+    show([account('a1', 'Everyday', 0)]);
+
+    const b = box() as HTMLElement;
+    expect(b.className).toBe('update-box');
+    expect(b.querySelector('.ub-head')?.textContent).toBe('New version available: 4.6.0');
+  });
+
+  const record = JSON.stringify({ from: '4.5.6', to: '4.6.0' });
+
+  it('after the page reloads on the new version, says so once and forgets what was installing', async () => {
+    sessionStorage.setItem(INSTALLING_KEY, record);
+    served.version = view({ version: '4.6.0' });
+    show([account('a1', 'Everyday', 0)]);
+
+    expect(document.getElementById('toast')?.textContent).toBe('Household Budget is now 4.6.0');
+    expect(sessionStorage.getItem(INSTALLING_KEY)).toBeNull();
+    expect(box()).toBeNull();
+  });
+
+  it('after the page reloads on a version newer than before, but not the one asked for, says it is now that version', () => {
+    sessionStorage.setItem(INSTALLING_KEY, record);
+    served.version = view({ version: '4.6.1' });
+    show([account('a1', 'Everyday', 0)]);
+
+    expect(document.getElementById('toast')?.textContent).toBe('Household Budget is now 4.6.1');
+    expect(readInstall()).toEqual({ installing: null, failed: null });
+  });
+
+  // A reload while the old version still answers (a session that ended) resumes the screen, whose own rules judge.
+  it('after the page reloads on the version before, resumes the installing screen rather than say did not install', () => {
+    sessionStorage.setItem(INSTALLING_KEY, record);
+    served.version = view({ latest: '4.6.0', installKind: 'windows', canInstall: true });
+    show([account('a1', 'Everyday', 0)]);
+
+    expect(screen.getByRole('dialog', { name: 'Updating to 4.6.0' })).toBeTruthy();
+    expect(readInstall()).toEqual({ installing: { from: '4.5.6', to: '4.6.0' }, failed: null });
+    expect(sessionStorage.getItem(INSTALLING_KEY)).toBe(record);
+    expect(document.getElementById('toast')?.textContent).toBe('');
+  });
+
+  it('waits for the app name before saying the new version is in', () => {
+    sessionStorage.setItem(INSTALLING_KEY, record);
     served.appName = undefined;
-    served.version = { version: '4.5.6', latest: '4.6.0', releaseUrl: releasePage, installKind: 'windows' };
+    served.version = view({ version: '4.6.0' });
     show([account('a1', 'Everyday', 0)]);
-    expect(screen.getByText('Version 4.5.6')).toBeTruthy();
-    expect(updateLine()).toBeNull();
+
+    expect(sessionStorage.getItem(INSTALLING_KEY)).toBe(record);
   });
 
-  it('styles the update line by the two rules ported from the mock-up, line for line, beside the version rule', async () => {
+  it('styles the foot, the box and the installing screen by the rules ported from the mock-up, line for line', async () => {
     const mock = await css('../../mockups/assets/dosh.css');
     const port = await css('src/styles/tokens-and-layout.css');
-    const block = /^\.acct-list \.version \{[^}]*\}\r?\n\.acct-list \.version \+ \.version \{[^}]*\}\r?\n\.acct-list \.version a \{[^}]*\}$/m;
+    const block = /^\/\* The panel's foot[^\n]*\n(?:[^\n]*\n)*?\.us-slow \{[^}]*\}$/m;
     const rules = mock.match(block)?.[0];
     expect(rules).toBeTruthy();
-    expect(port.match(block)?.[0]).toBe(rules);
+    expect(port.replace(/\r\n/g, '\n').match(block)?.[0]).toBe(rules?.replace(/\r\n/g, '\n'));
   });
 });
 

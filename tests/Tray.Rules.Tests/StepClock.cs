@@ -16,7 +16,14 @@ public sealed class StepClock(DateTimeOffset start) : TimeProvider
 
     public override long TimestampFrequency => TimeSpan.TicksPerSecond;
 
-    public override long GetTimestamp() => ticks;
+    /// <summary>Steps taken on the next timestamp reads, first first: a read moves time on by its step (no timer fires).</summary>
+    public Queue<TimeSpan> StepsOnTimestamp { get; } = new();
+
+    public override long GetTimestamp()
+    {
+        if (StepsOnTimestamp.TryDequeue(out var step)) Move(now + step);
+        return ticks;
+    }
 
     public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
     {

@@ -21,5 +21,5 @@ internal static class StartAtSignIn
     }
 
     /// <summary>The command that starts the installed tray at sign-in: its launcher with <c>--at-sign-in</c>.</summary>
-    public static string CommandFor(string trayExe) => '"' + trayExe + "\" " + Arguments.AtSignIn;
+    public static string CommandFor(string trayExe) => '"' + trayExe + "\" " + TrayArguments.AtSignIn;
 }
