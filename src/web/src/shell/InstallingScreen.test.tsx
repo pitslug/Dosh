@@ -215,6 +215,20 @@ describe('the installing screen', () => {
     expect(screen.getByText('Household Budget has not come back yet. If it does not, start it from the Start menu; this page carries on when it answers.')).toBeTruthy();
   });
 
+  it('says nothing about coming back while the server has not yet been seen gone', async () => {
+    showScreen();
+    await tick(0);
+    // The server answers, but every version read misses its deadline, so the page never learns it is the old version.
+    for (let waited = 0; waited <= SLOW_MS; waited += READ_MS + POLL_MS) {
+      await answerHealth(true);
+      await tick(READ_MS);
+      await tick();
+    }
+
+    expect(current()).toBe('Closing Household Budget');
+    expect(screen.queryByText(/has not come back yet/)).toBeNull();
+  });
+
   it('stops reading when it is closed, and gives the page back', async () => {
     const view = showScreen();
     await tick(0);

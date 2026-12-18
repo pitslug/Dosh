@@ -4095,8 +4095,10 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     forBudget,
     // ---------- 4.16 ----------
     getVersion: () => signedInOnly(() => fixtureVersionView(options, me().isAdmin, installedVersion)),
-    // SPEC 4.36: Install asks the invented tray; the server then goes away for a few health reads and comes back on the new
-    // version. In memory only, so a full page load (the installing screen's reload) starts afresh on the old version.
+    // SPEC 4.36: Install asks the invented tray, which always takes it; the server then goes away for a few health reads and
+    // comes back on the new version. With no `latestVersion` option (the preview), the version brought in is also kept in
+    // session storage (`installed:<version>` under `fixtures-update`), so the page's reload comes back on it; with the option
+    // (tests), only in memory.
     installUpdate: () => signedInOnly(() => {
       requireAdmin();
       const view = fixtureVersionView(options, true, installedVersion);

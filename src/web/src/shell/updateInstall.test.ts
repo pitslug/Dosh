@@ -51,4 +51,11 @@ describe('the install state', () => {
     startInstalling('1.0.1');
     expect(readInstall()).toEqual({ installing: '1.0.1', failed: null });
   });
+
+  it('settles only once per page load, and never while this page is installing', () => {
+    startInstalling('1.0.1');
+    expect(settleAfterLoad('1.0.0')).toBeNull();
+    expect(readInstall()).toEqual({ installing: '1.0.1', failed: null });
+    expect(sessionStorage.getItem(INSTALLING_KEY)).toBe('1.0.1');
+  });
 });

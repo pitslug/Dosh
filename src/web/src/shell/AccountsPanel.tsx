@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type MouseEvent, type KeyboardEvent, type ReactNode, type TouchEvent } from 'react';
+import { useEffect, useId, useRef, useState, type MouseEvent, type Ref, type KeyboardEvent, type ReactNode, type TouchEvent } from 'react';
 import { api, errorText } from '../api';
 import { useToast } from '../ui/Toast';
 import { InstallingScreen } from './InstallingScreen';
@@ -236,6 +236,15 @@ function UpdateBox({ view, appName }: { view: VersionView; appName: string | und
   const toast = useToast();
   const [sending, setSending] = useState(false);
   const sendingRef = useRef(false);
+  const tryAgain = useRef<HTMLButtonElement>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
+  // The installing screen held the focus; when it closes on did not install, the focus goes to Try again (or the box).
+  const wasInstalling = useRef(installing !== null);
+  useEffect(() => {
+    const was = wasInstalling.current;
+    wasInstalling.current = installing !== null;
+    if (was && installing === null && failed !== null) (tryAgain.current ?? boxRef.current)?.focus();
+  }, [installing, failed]);
 
   useEffect(() => {
     if (!appName) return;
@@ -251,19 +260,20 @@ function UpdateBox({ view, appName }: { view: VersionView; appName: string | und
       (e: unknown) => { toast(errorText(e)); },
     ).finally(() => { sendingRef.current = false; setSending(false); });
   };
-  const button = (label: string, version: string) => (
+  const button = (label: string, version: string, ref?: Ref<HTMLButtonElement>) => (
     <div className="ub-acts">
-      <button type="button" className="btn" aria-disabled={sending || undefined} onClick={() => install(version)}>{label}</button>
+      <button type="button" className="btn" ref={ref} aria-disabled={sending || undefined} onClick={() => install(version)}>{label}</button>
     </div>
   );
 
   const screen = installing !== null && appName ? <InstallingScreen target={installing} appName={appName} /> : null;
-  if (failed !== null) {
+  // Amber only while Try again can act: once the read offers no Install, the plain box (or nothing) instead.
+  if (failed !== null && view.canInstall) {
     return (
       <>
         <div className="update-box warn" role="status">
           <p className="ub-head">{L.didNotInstall(failed)}</p>
-          {view.canInstall && button(L.tryAgain, view.latest ?? failed)}
+          {button(L.tryAgain, view.latest ?? failed, tryAgain)}
         </div>
         {screen}
       </>
@@ -272,7 +282,7 @@ function UpdateBox({ view, appName }: { view: VersionView; appName: string | und
   if (view.latest === null) return screen;
   return (
     <>
-      <div className="update-box" role="status">
+      <div className="update-box" role="status" tabIndex={-1} ref={boxRef}>
         <p className="ub-head">{L.newVersion}<b>{view.latest}</b></p>
         {view.releaseUrl !== null && <p><a href={view.releaseUrl} target="_blank" rel="noreferrer">{L.whatsNew}</a></p>}
         {view.installKind === 'windows' && view.canInstall && button(L.install, view.latest)}

@@ -45,7 +45,7 @@ export const L = {
   installingVersion: (v: string) => `Installing ${v}`,
   openingBudget: 'Opening your budget',
   budgetCopied: 'Your budget is copied before the new version opens it.',
-  updateSlow: (app: string) => `This is taking longer than usual. ${app} may be upgrading a large budget; it opens as soon as it is ready.`,
+  updateSlow: (app: string) => `${app} has not come back yet. If it does not, start it from the Start menu; this page carries on when it answers.`,
   settings: 'Settings',
   budgetSettings: 'Budget settings',
   newBudget: 'New budget',

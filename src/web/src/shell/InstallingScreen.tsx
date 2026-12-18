@@ -9,8 +9,20 @@ import { installFailed } from './updateInstall';
 export const POLL_MS = 1000;
 /** How long Opening your budget shows before the page reloads. */
 export const OPEN_MS = 800;
-/** After this long still waiting, the note about a large budget is added. */
+/** After this long still waiting, while Installing, the note that the app has not come back is added. */
 export const SLOW_MS = 3 * 60 * 1000;
+/** Each read's deadline: a health read with no answer by then counts as no answer; a version read, as nothing read. */
+export const READ_MS = 5000;
+/** The old version still answering this long after Install, never seen gone: the tray did not act, so it did not install. */
+export const CLOSING_MS = 30 * 1000;
+
+/** The read's value, or `missed` when it has not answered by `ms` (the read itself is left to end on its own). */
+function within<T>(read: Promise<T>, ms: number): Promise<{ value: T } | 'missed'> {
+  return new Promise((resolve, reject) => {
+    const timer = window.setTimeout(() => resolve('missed'), ms);
+    read.then((value) => { window.clearTimeout(timer); resolve({ value }); }, (e: unknown) => { window.clearTimeout(timer); reject(e); });
+  });
+}
 
 type Phase = 'closing' | 'installing' | 'opening';
 const PHASES: Phase[] = ['closing', 'installing', 'opening'];
@@ -20,12 +32,14 @@ const Tick = () => (
 );
 
 /**
- * Installing an update (docs/SPEC.md 4.36): a screen of its own over everything, from the moment the server took Install
+ * Installing an update (docs/SPEC.md 4.36): a screen of its own over everything, from the moment the tray took Install
  * until the page reloads. Each step follows only what the page sees: Closing while the server still answers the old version,
  * Installing once `/api/health` stops answering (the tray has stopped the server; the new version also upgrades the budget
- * then), Opening once the version read answers `target`, then the page reloads. A server that comes back answering any other
- * version after it went away did not install `target` (`installFailed`, which closes this screen). A version read refused
- * for want of a session reloads too, so the page can sign in again. One read at a time; nothing is read once it closes.
+ * then), Opening once the version read answers `target`, then the page reloads. The old version answering after the server
+ * went away, or still answering `CLOSING_MS` after Install, did not install `target` (`installFailed`, which closes this
+ * screen). Every read has a deadline (`READ_MS`). After `SLOW_MS` Installing, it says the app has not come back yet and how
+ * to start it. A version read refused for want of a session reloads too, so the page can sign in again. One read at a time;
+ * nothing is read once it closes.
  */
 export function InstallingScreen({ target, appName }: { target: string; appName: string }) {
   const [phase, setPhase] = useState<Phase>('closing');
@@ -46,10 +60,12 @@ export function InstallingScreen({ target, appName }: { target: string; appName:
     let live = true;
     let timer: number | undefined;
     let seenDown = false;
+    let closingOver = false;
     const next = (ms: number) => { timer = window.setTimeout(() => { void poll(); }, ms); };
     const poll = async () => {
-      const up = await api.serverAnswers();
+      const answer = await within(api.serverAnswers(), READ_MS);
       if (!live) return;
+      const up = answer !== 'missed' && answer.value;
       if (!up) {
         seenDown = true;
         setPhase('installing');
@@ -58,7 +74,8 @@ export function InstallingScreen({ target, appName }: { target: string; appName:
       }
       let version: string | null = null;
       try {
-        version = (await api.pollVersion()).version;
+        const read = await within(api.pollVersion(), READ_MS);
+        version = read === 'missed' ? null : read.value.version;
       } catch (e) {
         if (!live) return;
         if (e instanceof ApiError && e.status === 401) { pageReload.now(); return; }
@@ -69,12 +86,13 @@ export function InstallingScreen({ target, appName }: { target: string; appName:
         timer = window.setTimeout(() => pageReload.now(), OPEN_MS);
         return;
       }
-      if (version !== null && seenDown) { installFailed(); return; }
+      if (version !== null && (seenDown || closingOver)) { installFailed(); return; }
       next(POLL_MS);
     };
     next(0);
     const slowTimer = window.setTimeout(() => setSlow(true), SLOW_MS);
-    return () => { live = false; window.clearTimeout(timer); window.clearTimeout(slowTimer); };
+    const closingTimer = window.setTimeout(() => { closingOver = true; }, CLOSING_MS);
+    return () => { live = false; window.clearTimeout(timer); window.clearTimeout(slowTimer); window.clearTimeout(closingTimer); };
   }, [target]);
 
   const at = PHASES.indexOf(phase);
@@ -96,7 +114,7 @@ export function InstallingScreen({ target, appName }: { target: string; appName:
           })}
         </ol>
         <p className="us-safe">{L.budgetCopied}</p>
-        {slow && <p className="us-slow">{L.updateSlow(appName)}</p>}
+        {slow && phase === 'installing' && <p className="us-slow">{L.updateSlow(appName)}</p>}
       </div>
     </div>,
     document.body,
