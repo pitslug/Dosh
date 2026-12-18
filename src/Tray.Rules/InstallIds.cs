@@ -46,6 +46,13 @@ public static partial class InstallIds
     /// </summary>
     public static string UpdateAnsweredEventName(string sid) => "Local\\" + PackageId + "-update-answered-" + Checked(sid);
 
+    /// <summary>
+    /// The event the server signals when an administrator presses Check for updates on the web page (docs/SPEC.md 4.36):
+    /// the tray runs its check (the one under way, if any), which writes <see cref="UpdateState.CheckFileName"/> when it ends.
+    /// Nothing answers on an event. The tray gives the server this name in its environment only while it checks for updates.
+    /// </summary>
+    public static string UpdateCheckEventName(string sid) => "Local\\" + PackageId + "-update-check-" + Checked(sid);
+
     /// <summary>The data folder, given the account's <c>%LOCALAPPDATA%</c>.</summary>
     public static string DataFolder(string localAppData) => Path.Combine(localAppData, DataFolderName);
 

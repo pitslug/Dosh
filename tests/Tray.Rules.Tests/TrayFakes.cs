@@ -401,7 +401,7 @@ public sealed class TrayRig : IDisposable
     private readonly SynchronizationContext? previous;
 
     public TrayRig(bool atSignIn = false, bool checksOff = false, Func<DesktopSettings, DesktopSettings>? settings = null,
-        bool noDocuments = false, bool noBrowser = false, string? updateEventName = null)
+        bool noDocuments = false, bool noBrowser = false, string? updateEventName = null, string? checkEventName = null)
     {
         previous = SynchronizationContext.Current;
         SynchronizationContext.SetSynchronizationContext(Thread);
@@ -415,17 +415,18 @@ public sealed class TrayRig : IDisposable
         // Through the context, not ITrayThread, so CorePosts counts only the core's own posts.
         Releases.Deliver = action => Thread.Post(_ => action(), null);
         Updates = checksOff ? new NoUpdates() : new TrayUpdates(Releases, ConfigFolder, Log, Clock);
-        Core = new TrayCore(new TrayOptions(DisplayName, Folder.Path, atSignIn) { NoBrowser = noBrowser, UpdateEventName = updateEventName },
+        Core = new TrayCore(new TrayOptions(DisplayName, Folder.Path, atSignIn) { NoBrowser = noBrowser, UpdateEventName = updateEventName, UpdateCheckEventName = checkEventName },
             new TrayPorts(Server, Updates, Copier, Dialogs, Desktop, SettingsFile, Log, Thread, Clock, _ => null));
     }
 
     /// <summary>A start with the port stored and the first start's question already answered.</summary>
     public static TrayRig Settled(bool atSignIn = false, bool checksOff = false,
-        Func<DesktopSettings, DesktopSettings>? settings = null, bool noBrowser = false, string? updateEventName = null)
+        Func<DesktopSettings, DesktopSettings>? settings = null, bool noBrowser = false, string? updateEventName = null,
+        string? checkEventName = null)
     {
         var change = settings ?? (s => s);
         return new TrayRig(atSignIn, checksOff, s => change(s with { Port = Ports.First, FirstStartDone = true }),
-            noBrowser: noBrowser, updateEventName: updateEventName);
+            noBrowser: noBrowser, updateEventName: updateEventName, checkEventName: checkEventName);
     }
 
     public TestFolder Folder { get; } = new();

@@ -45,6 +45,34 @@ public static partial class UpdateState
         AtomicFile.WriteAllText(Path.Combine(configDir, FileName), Encoding.UTF8.GetString(buffer.ToArray()));
     }
 
+    /// <summary>The last check's moment and outcome, read by the server for the version read's <c>lastCheck</c> (docs/SPEC.md 4.36).</summary>
+    public const string CheckFileName = "update-check.json";
+
+    /// <summary>
+    /// Writes <c>{ "at": moment, "outcome": "upToDate" | "found" | "failed" }</c> whole, at the end of every check: found for
+    /// an update ready (announced now or before). Throws <see cref="IOException"/> or <see cref="UnauthorizedAccessException"/>
+    /// when it cannot be written; the check is unaffected.
+    /// </summary>
+    public static void WriteCheck(string configDir, DateTimeOffset at, UpdateCheckOutcome outcome)
+    {
+        var word = outcome switch
+        {
+            UpdateCheckOutcome.UpToDate => "upToDate",
+            UpdateCheckOutcome.NewlyReady or UpdateCheckOutcome.StillReady => "found",
+            UpdateCheckOutcome.Failed => "failed",
+            _ => throw new ArgumentOutOfRangeException(nameof(outcome)),
+        };
+        using var buffer = new MemoryStream();
+        using (var json = new Utf8JsonWriter(buffer))
+        {
+            json.WriteStartObject();
+            json.WriteString("at", at);
+            json.WriteString("outcome", word);
+            json.WriteEndObject();
+        }
+        AtomicFile.WriteAllText(Path.Combine(configDir, CheckFileName), Encoding.UTF8.GetString(buffer.ToArray()));
+    }
+
     /// <summary>The tray's answer to the web page's update request, read by the server once the answered event is set.</summary>
     public const string AnswerFileName = "update-answer.json";
 

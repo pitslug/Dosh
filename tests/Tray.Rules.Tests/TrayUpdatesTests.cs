@@ -263,4 +263,69 @@ public class TrayUpdatesTests
         Assert.False(none.ApplyAndExit());
         Assert.False(none.ApplyAndRestart(openBrowser: true));
     }
+
+    private static string? CheckFile(TrayRig rig)
+    {
+        var path = Path.Combine(rig.ConfigFolder, UpdateState.CheckFileName);
+        return File.Exists(path) ? File.ReadAllText(path) : null;
+    }
+
+    private static (DateTimeOffset At, string Outcome) ReadCheckFile(TrayRig rig)
+    {
+        using var doc = System.Text.Json.JsonDocument.Parse(CheckFile(rig) ?? throw new InvalidOperationException("No update-check.json."));
+        return (doc.RootElement.GetProperty("at").GetDateTimeOffset(), doc.RootElement.GetProperty("outcome").GetString()!);
+    }
+
+    // Check for updates from the web page (docs/SPEC.md 4.36): every check ends by writing its moment (the tray's clock, as
+    // it ends) and outcome for the server, after update.json.
+    [Fact]
+    public void Every_check_ends_by_writing_when_it_ended_and_what_it_found()
+    {
+        using var rig = new TrayRig();
+        Assert.Null(CheckFile(rig));
+
+        rig.Releases.HoldChecks = true;
+        var check = rig.Updates.CheckAsync();
+        rig.Pump();
+        Assert.Null(CheckFile(rig));
+        rig.Clock.Advance(TimeSpan.FromSeconds(5));
+        rig.Releases.ReleaseChecks();
+        rig.Pump();
+        Assert.True(check.IsCompletedSuccessfully);
+        Assert.Equal((rig.Clock.GetUtcNow(), "upToDate"), ReadCheckFile(rig));
+
+        rig.Releases.Newer = "1.0.1";
+        rig.Clock.Advance(TimeSpan.FromSeconds(5));
+        Assert.Equal(UpdateCheckOutcome.NewlyReady, Check(rig));
+        Assert.Equal((rig.Clock.GetUtcNow(), "found"), ReadCheckFile(rig));
+
+        Assert.Equal(UpdateCheckOutcome.StillReady, Check(rig));
+        Assert.Equal("found", ReadCheckFile(rig).Outcome);
+
+        rig.Releases.FailNextCheck = new HttpRequestException("invented");
+        rig.Clock.Advance(TimeSpan.FromSeconds(5));
+        Assert.Equal(UpdateCheckOutcome.Failed, Check(rig));
+        Assert.Equal((rig.Clock.GetUtcNow(), "failed"), ReadCheckFile(rig));
+    }
+
+    [Fact]
+    public void An_outcome_that_cannot_be_written_is_logged_and_the_check_still_answers()
+    {
+        using var rig = new TrayRig();
+        // A folder by the file's name: the write fails as a held file would.
+        Directory.CreateDirectory(Path.Combine(rig.ConfigFolder, UpdateState.CheckFileName));
+
+        Assert.Equal(UpdateCheckOutcome.UpToDate, Check(rig));
+        Assert.Contains(rig.Log.Lines, l => l.StartsWith("The check's outcome could not be written for the server: ", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void No_updates_writes_no_outcome()
+    {
+        using var rig = new TrayRig(checksOff: true);
+
+        Check(rig);
+
+        Assert.Null(CheckFile(rig));
+    }
 }

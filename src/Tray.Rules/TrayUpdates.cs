@@ -156,7 +156,22 @@ public sealed class TrayUpdates : IUpdates
     public bool IsChecking => checks.IsRunning;
 
     /// <summary>Called on the tray's thread only: a check still under way is answered, not started again.</summary>
-    public Task<UpdateCheckOutcome> CheckAsync() => checks.Run(RunCheckAsync);
+    public Task<UpdateCheckOutcome> CheckAsync() => checks.Run(RunAndRecordAsync);
+
+    /// <summary>A check, then its moment and outcome written for the server (docs/SPEC.md 4.36), after <c>update.json</c>.</summary>
+    private async Task<UpdateCheckOutcome> RunAndRecordAsync()
+    {
+        var outcome = await RunCheckAsync();
+        try
+        {
+            UpdateState.WriteCheck(configFolder, time.GetUtcNow(), outcome);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            log.Write("The check's outcome could not be written for the server: " + e.GetType().Name + ".");
+        }
+        return outcome;
+    }
 
     private async Task<UpdateCheckOutcome> RunCheckAsync()
     {

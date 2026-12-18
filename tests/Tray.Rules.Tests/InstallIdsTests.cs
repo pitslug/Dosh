@@ -39,6 +39,13 @@ public class InstallIdsTests
     }
 
     [Fact]
+    public void The_update_check_event_is_local_and_named_for_the_account()
+    {
+        Assert.Equal("Local\\Dosh-update-check-S-1-5-21-1000", InstallIds.UpdateCheckEventName("S-1-5-21-1000"));
+        Assert.Throws<ArgumentException>(() => InstallIds.UpdateCheckEventName(""));
+    }
+
+    [Fact]
     public void A_name_needs_an_account()
     {
         Assert.Throws<ArgumentException>(() => InstallIds.MutexName(""));

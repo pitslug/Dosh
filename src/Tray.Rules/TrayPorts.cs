@@ -157,6 +157,12 @@ public sealed record TrayOptions(string DisplayName, string DataFolder, bool Sta
 
     /// <summary>The update event's name (<see cref="InstallIds.UpdateEventName"/>), given to the server; null for none.</summary>
     public string? UpdateEventName { get; init; }
+
+    /// <summary>
+    /// The update check event's name (<see cref="InstallIds.UpdateCheckEventName"/>), given to the server only while the tray
+    /// checks for updates; null for none.
+    /// </summary>
+    public string? UpdateCheckEventName { get; init; }
 }
 
 /// <summary>Every port the core is given.</summary>

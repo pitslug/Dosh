@@ -21,8 +21,9 @@ public enum ServerState
 /// The tray's behaviour (docs/SPEC.md 4.34 and 4.35): the server's runs, what the menu shows and what each entry does,
 /// backups, the password reset, updates, quitting and restarting to update. Everything outside it is a port
 /// (<see cref="TrayPorts"/>), so src/Tray is the Windows shell only and this is tested with fakes.
-/// Every member runs on the tray's one thread, except <see cref="QuitEventSignalled"/> and <see cref="UpdateEventSignalled"/>;
-/// a server's exit, the two events and a ready update are posted to it through <see cref="Post"/>.
+/// Every member runs on the tray's one thread, except <see cref="QuitEventSignalled"/>, <see cref="UpdateEventSignalled"/> and
+/// <see cref="UpdateCheckEventSignalled"/>; a server's exit, the three events and a ready update are posted to it through
+/// <see cref="Post"/>.
 /// </summary>
 public sealed class TrayCore : IDisposable
 {
@@ -49,6 +50,7 @@ public sealed class TrayCore : IDisposable
     private readonly Func<string, string?> environmentVariable;
     private readonly RestartLimiter restarts;
     private readonly string? updateEventName;
+    private readonly string? updateCheckEventName;
 
     private IServerRun? server;
     private ServerState state = ServerState.Idle;
@@ -93,6 +95,7 @@ public sealed class TrayCore : IDisposable
         prunedOn = Today;
         openBrowserWhenUp = !options.StartedAtSignIn && !options.NoBrowser;
         updateEventName = options.UpdateEventName;
+        updateCheckEventName = options.UpdateCheckEventName;
         updates.Ready += () => Post(OnUpdateReady);
     }
 
@@ -180,7 +183,9 @@ public sealed class TrayCore : IDisposable
         IServerRun run;
         try
         {
-            run = launcher.Start(ServerEnvironment.For(dataFolder, port, environmentVariable, reset, updateEventName),
+            // The check event only while this tray checks: otherwise the page's check has nothing to run (docs/SPEC.md 4.36).
+            run = launcher.Start(ServerEnvironment.For(dataFolder, port, environmentVariable, reset, updateEventName,
+                    updates.Checks ? updateCheckEventName : null),
                 (r, code) => Post(() => OnExitedOnItsOwn(r, code)));
         }
         catch (Exception e) when (e is Win32Exception or IOException or InvalidOperationException or ArgumentException)
@@ -387,6 +392,18 @@ public sealed class TrayCore : IDisposable
             RestartToUpdate(openBrowser: false);
         });
     }
+
+    /// <summary>
+    /// The update check event, from any thread: the web page's Check for updates (docs/SPEC.md 4.36), through the server,
+    /// which waits for nothing. Posted, then the same check as the daily one (the one under way when there is one), which
+    /// writes <see cref="UpdateState.CheckFileName"/> when it ends; nothing while the tray is leaving.
+    /// </summary>
+    public void UpdateCheckEventSignalled() => Post(() =>
+    {
+        log.Write("The update check event was signalled.");
+        if (exiting || pendingExit != PendingExit.None) return;
+        CheckForUpdates();
+    });
 
     /// <summary>
     /// Writes an answer, then, unless the request has turned late meanwhile (the answer is then taken back), sets the

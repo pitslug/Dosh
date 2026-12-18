@@ -20,6 +20,7 @@ internal sealed class TrayApp : ApplicationContext, ITrayDesktop, ITrayThread
     private readonly SynchronizationContext ui;
     private readonly RegisteredWaitHandle quitWait;
     private readonly RegisteredWaitHandle updateWait;
+    private readonly RegisteredWaitHandle checkWait;
     private readonly EventWaitHandle updateAnswered;
     private readonly TrayIcons icons;
     private readonly NotifyIcon icon;
@@ -31,7 +32,8 @@ internal sealed class TrayApp : ApplicationContext, ITrayDesktop, ITrayThread
     private volatile bool closed;
 
     public TrayApp(TrayArguments arguments, TrayPaths paths, string displayName, TrayLog log, EventWaitHandle quitEvent,
-        EventWaitHandle updateEvent, EventWaitHandle updateAnswered, string updateEventName, IUpdates updates)
+        EventWaitHandle updateEvent, EventWaitHandle updateAnswered, string updateEventName, EventWaitHandle checkEvent,
+        string checkEventName, IUpdates updates)
     {
         this.paths = paths;
         this.updateAnswered = updateAnswered;
@@ -43,6 +45,7 @@ internal sealed class TrayApp : ApplicationContext, ITrayDesktop, ITrayThread
         {
             NoBrowser = arguments.NoBrowser,
             UpdateEventName = updateEventName,
+            UpdateCheckEventName = checkEventName,
         }, new TrayPorts(
             Server: new ServerLauncher(paths),
             Updates: updates,
@@ -83,6 +86,9 @@ internal sealed class TrayApp : ApplicationContext, ITrayDesktop, ITrayThread
             Timeout.Infinite, executeOnlyOnce: false);
         // The web page's Install, through the server (docs/SPEC.md 4.36); the core posts it to the tray's thread too.
         updateWait = ThreadPool.RegisterWaitForSingleObject(updateEvent, (_, _) => core.UpdateEventSignalled(), null,
+            Timeout.Infinite, executeOnlyOnce: false);
+        // The web page's Check for updates, through the server; posted to the tray's thread as well.
+        checkWait = ThreadPool.RegisterWaitForSingleObject(checkEvent, (_, _) => core.UpdateCheckEventSignalled(), null,
             Timeout.Infinite, executeOnlyOnce: false);
 
         // Only a session that is really ending: SessionEnding can still be cancelled by another program (SPEC 4.34).
@@ -152,6 +158,7 @@ internal sealed class TrayApp : ApplicationContext, ITrayDesktop, ITrayThread
         closed = true;
         quitWait.Unregister(null);
         updateWait.Unregister(null);
+        checkWait.Unregister(null);
         housekeeping.Stop();
         icon.Visible = false;
         ExitThread();
@@ -193,6 +200,7 @@ internal sealed class TrayApp : ApplicationContext, ITrayDesktop, ITrayThread
             SystemEvents.SessionEnded -= OnSessionEnded;
             quitWait.Unregister(null);
             updateWait.Unregister(null);
+            checkWait.Unregister(null);
             housekeeping.Dispose();
             icon.Dispose();
             menu.Dispose();

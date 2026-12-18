@@ -78,4 +78,28 @@ public class UpdateStateTests
     {
         Assert.Equal(isTest, UpdateState.IsTestBuild(version));
     }
+
+    // Check for updates from the web page (docs/SPEC.md 4.36, owner 19 December 2026): the server reads the last check's
+    // moment and outcome from update-check.json.
+    [Theory]
+    [InlineData(UpdateCheckOutcome.UpToDate, "upToDate")]
+    [InlineData(UpdateCheckOutcome.NewlyReady, "found")]
+    [InlineData(UpdateCheckOutcome.StillReady, "found")]
+    [InlineData(UpdateCheckOutcome.Failed, "failed")]
+    public void A_checks_outcome_is_written_whole_as_its_moment_and_one_word(UpdateCheckOutcome outcome, string word)
+    {
+        using var folder = new TestFolder();
+        var at = new DateTimeOffset(2026, 12, 19, 1, 2, 3, 456, TimeSpan.Zero);
+        File.WriteAllText(folder.File("update-check.json.tmp"), "{\"at");
+
+        UpdateState.WriteCheck(folder.Path, at, outcome);
+
+        var path = folder.File(UpdateState.CheckFileName);
+        Assert.Equal("update-check.json", UpdateState.CheckFileName);
+        using var doc = JsonDocument.Parse(File.ReadAllText(path));
+        Assert.Equal(["at", "outcome"], doc.RootElement.EnumerateObject().Select(p => p.Name).ToArray());
+        Assert.Equal(at, doc.RootElement.GetProperty("at").GetDateTimeOffset());
+        Assert.Equal(word, doc.RootElement.GetProperty("outcome").GetString());
+        Assert.False(File.Exists(path + ".tmp"));
+    }
 }
