@@ -48,6 +48,9 @@ public static partial class UpdateState
     /// <summary>The tray's answer to the web page's update request, read by the server once the answered event is set.</summary>
     public const string AnswerFileName = "update-answer.json";
 
+    /// <summary>The server's request id, written before it signals the update event; the tray echoes it in its answer.</summary>
+    public const string RequestFileName = "update-request.txt";
+
     /// <summary>
     /// The answer "taken": <c>{ "answer": "taken", "version": "X.Y.Z" }</c>, the version this tray installs now. Throws
     /// <see cref="IOException"/> or <see cref="UnauthorizedAccessException"/> when it cannot be written; the tray then gives no

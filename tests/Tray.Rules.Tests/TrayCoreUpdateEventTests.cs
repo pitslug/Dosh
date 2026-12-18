@@ -9,6 +9,18 @@ namespace Budgeting.Tray.Rules.Tests;
 /// </summary>
 public class TrayCoreUpdateEventTests
 {
+    private const string RequestId = "0123456789abcdef0123456789abcdef";
+
+    /// <summary>The server's side of a request: its id in the request file, then the update event.</summary>
+    private static void Ask(TrayRig rig, string id = RequestId)
+    {
+        File.WriteAllText(Path.Combine(rig.ConfigFolder, UpdateState.RequestFileName), id);
+        rig.Core.UpdateEventSignalled();
+    }
+
+    private static string Taken(string version, string id = RequestId) =>
+        "{\"answer\":\"taken\",\"version\":\"" + version + "\",\"request\":\"" + id + "\"}";
+
     private static string? AnswerFile(TrayRig rig)
     {
         var path = Path.Combine(rig.ConfigFolder, UpdateState.AnswerFileName);
@@ -22,11 +34,11 @@ public class TrayCoreUpdateEventTests
         rig.Releases.Newer = "1.0.1";
         rig.BeginRunning();
 
-        rig.Core.UpdateEventSignalled();
+        Ask(rig);
         rig.Pump();
 
         Assert.Equal(1, rig.Desktop.UpdateRequestsAnswered);
-        Assert.Equal("{\"answer\":\"taken\",\"version\":\"1.0.1\"}", AnswerFile(rig));
+        Assert.Equal(Taken("1.0.1"), AnswerFile(rig));
         Assert.Equal([ServerStops.QuitWait], rig.Run.Stops);
         Assert.Equal([("1.0.1", true)], rig.Releases.Applies);
         Assert.Equal([UpdateRules.NoBrowserArgument], rig.Releases.ApplyArguments.Single());
@@ -54,7 +66,7 @@ public class TrayCoreUpdateEventTests
         using var rig = TrayRig.Settled();
         rig.BeginRunning();
 
-        rig.Core.UpdateEventSignalled();
+        Ask(rig);
         rig.Pump();
 
         Assert.Equal(0, rig.Desktop.UpdateRequestsAnswered);
@@ -75,10 +87,10 @@ public class TrayCoreUpdateEventTests
         rig.Core.CheckForUpdatesPressed();
         rig.Pump();
 
-        rig.Core.UpdateEventSignalled();
+        Ask(rig);
         rig.Pump();
         Assert.Equal(1, rig.Desktop.UpdateRequestsAnswered);
-        Assert.Equal("{\"answer\":\"checking\"}", AnswerFile(rig));
+        Assert.Equal("{\"answer\":\"checking\",\"request\":\"" + RequestId + "\"}", AnswerFile(rig));
 
         rig.Releases.ReleaseChecks();
         rig.Pump();
@@ -96,7 +108,7 @@ public class TrayCoreUpdateEventTests
         rig.BeginRunning();
 
         // The tray's thread was stalled: the request reaches it after the server stopped waiting and answered 409.
-        rig.Core.UpdateEventSignalled();
+        Ask(rig);
         rig.Clock.Advance(UpdateRules.RequestFreshFor + TimeSpan.FromMilliseconds(1));
         rig.Pump();
 
@@ -112,7 +124,7 @@ public class TrayCoreUpdateEventTests
         rig.Releases.Newer = "1.0.1";
         rig.BeginRunning();
 
-        rig.Core.UpdateEventSignalled();
+        Ask(rig);
         rig.Clock.Advance(UpdateRules.RequestFreshFor);
         rig.Pump();
 
@@ -128,10 +140,11 @@ public class TrayCoreUpdateEventTests
         // A folder by the answer's name: the write fails as a held file would.
         Directory.CreateDirectory(Path.Combine(rig.ConfigFolder, UpdateState.AnswerFileName));
 
-        rig.Core.UpdateEventSignalled();
+        Ask(rig);
         rig.Pump();
 
         Assert.Equal(0, rig.Desktop.UpdateRequestsAnswered);
+        Assert.False(File.Exists(Path.Combine(rig.ConfigFolder, UpdateState.AnswerFileName + ".tmp")));
         Assert.Empty(rig.Run.Stops);
         Assert.False(rig.Desktop.Closed);
     }
@@ -143,7 +156,7 @@ public class TrayCoreUpdateEventTests
         rig.Releases.Newer = "1.0.1";
         rig.Begin();
 
-        rig.Core.UpdateEventSignalled();
+        Ask(rig);
         rig.Pump();
         Assert.Equal(1, rig.Desktop.UpdateRequestsAnswered);
         Assert.Empty(rig.Run.Stops);
@@ -163,14 +176,38 @@ public class TrayCoreUpdateEventTests
         rig.Releases.Newer = "1.0.1";
         rig.BeginRunning();
 
-        rig.Core.UpdateEventSignalled();
+        Ask(rig);
         rig.Pump();
 
         Assert.Equal(1, rig.Dialogs.ClosedAll);
     }
 
+    // A restart to update already under way installs the ready update: a request then is answered taken, with that version,
+    // and starts nothing more (third review, 19 December 2026).
     [Fact]
-    public void A_request_after_a_restart_to_update_has_begun_gets_no_answer()
+    public void A_request_while_a_restart_to_update_is_under_way_is_answered_taken_and_starts_nothing_more()
+    {
+        using var rig = TrayRig.Settled();
+        rig.Releases.Newer = "1.0.1";
+        rig.BeginRunning();
+        rig.Run.HoldStops = true;
+        Ask(rig, "11111111111111111111111111111111");
+        rig.Pump();
+        Assert.Equal(1, rig.Desktop.UpdateRequestsAnswered);
+
+        Ask(rig);
+        rig.Pump();
+        Assert.Equal(2, rig.Desktop.UpdateRequestsAnswered);
+        Assert.Equal(Taken("1.0.1"), AnswerFile(rig));
+
+        rig.Run.ReleaseStops();
+        rig.Pump();
+        Assert.Equal([("1.0.1", true)], rig.Releases.Applies);
+        Assert.Equal([UpdateRules.NoBrowserArgument], rig.Releases.ApplyArguments.Single());
+    }
+
+    [Fact]
+    public void A_request_while_a_restart_from_the_menu_is_under_way_is_answered_taken_too()
     {
         using var rig = TrayRig.Settled();
         rig.Releases.Newer = "1.0.1";
@@ -179,13 +216,50 @@ public class TrayCoreUpdateEventTests
         rig.Core.RestartToUpdate();
         rig.Pump();
 
-        rig.Core.UpdateEventSignalled();
+        Ask(rig);
         rig.Pump();
         rig.Run.ReleaseStops();
         rig.Pump();
 
-        Assert.Equal(0, rig.Desktop.UpdateRequestsAnswered);
+        Assert.Equal(Taken("1.0.1"), AnswerFile(rig));
         Assert.Empty(rig.Releases.ApplyArguments.Single());
+    }
+
+    [Fact]
+    public void A_request_with_no_request_file_or_a_malformed_one_gets_no_answer()
+    {
+        using var rig = TrayRig.Settled();
+        rig.Releases.Newer = "1.0.1";
+        rig.BeginRunning();
+
+        rig.Core.UpdateEventSignalled();
+        rig.Pump();
+        Ask(rig, "not-a-request-id");
+        rig.Pump();
+        Ask(rig, RequestId + "\n" + RequestId);
+        rig.Pump();
+
+        Assert.Equal(0, rig.Desktop.UpdateRequestsAnswered);
+        Assert.Empty(rig.Run.Stops);
+    }
+
+    [Fact]
+    public void A_request_that_turns_late_while_its_answer_is_written_takes_the_answer_back_and_does_nothing()
+    {
+        using var rig = TrayRig.Settled();
+        rig.Releases.Newer = "1.0.1";
+        rig.BeginRunning();
+
+        Ask(rig);
+        // The check before the write finds it fresh; the check after the write finds it late.
+        rig.Clock.StepsOnTimestamp.Enqueue(TimeSpan.Zero);
+        rig.Clock.StepsOnTimestamp.Enqueue(UpdateRules.RequestFreshFor + TimeSpan.FromMilliseconds(1));
+        rig.Pump();
+
+        Assert.Equal(0, rig.Desktop.UpdateRequestsAnswered);
+        Assert.Null(AnswerFile(rig));
+        Assert.Empty(rig.Run.Stops);
+        Assert.False(rig.Desktop.Closed);
     }
 
     [Fact]
@@ -199,7 +273,7 @@ public class TrayCoreUpdateEventTests
         rig.Core.ResetPressed();
         rig.Pump();
 
-        rig.Core.UpdateEventSignalled();
+        Ask(rig);
         rig.Pump();
 
         Assert.Equal(0, rig.Desktop.UpdateRequestsAnswered);
@@ -216,7 +290,7 @@ public class TrayCoreUpdateEventTests
         Assert.True(rig.Desktop.Closed);
         var posts = rig.Thread.CorePosts;
 
-        rig.Core.UpdateEventSignalled();
+        Ask(rig);
         rig.Pump();
 
         Assert.Equal(posts, rig.Thread.CorePosts);
@@ -232,7 +306,7 @@ public class TrayCoreUpdateEventTests
         rig.BeginRunning();
         rig.Releases.FailApplies = new InvalidOperationException();
 
-        rig.Core.UpdateEventSignalled();
+        Ask(rig);
         rig.Pump();
 
         Assert.False(rig.Desktop.Closed);
