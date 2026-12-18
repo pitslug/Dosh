@@ -353,4 +353,20 @@ public class TrayCoreExitTests
         Assert.Equal([("1.0.1", true)], rig.Releases.Applies);
         Assert.Single(rig.Server.Runs);
     }
+
+    [Fact]
+    public void Quit_while_the_server_is_only_starting_says_it_is_starting_and_waits_for_the_answer()
+    {
+        // Owner, 18 December 2026: "upgrading" only once 30 seconds have passed without an answer.
+        using var rig = TrayRig.Settled();
+        rig.Begin();
+        Assert.Equal(ServerState.Starting, rig.Core.State);
+
+        rig.Core.Quit();
+        rig.Pump();
+
+        Assert.Equal([rig.Words(TrayWords.StartingQuit)], rig.Desktop.Notices);
+        Assert.Empty(rig.Run.Stops);
+        Assert.False(rig.Desktop.Closed);
+    }
 }

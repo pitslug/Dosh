@@ -241,4 +241,161 @@ public class TrayCoreStartTests
         Assert.Null(rig.Settings.BackupFolder);
         Assert.Empty(rig.Copier.Folders);
     }
+
+    [Fact]
+    public void A_quit_that_closes_the_first_start_backup_question_leaves_it_to_be_asked_at_the_next_start()
+    {
+        // Owner, 18 December 2026: closing the question by quitting is not an answer.
+        using var rig = new TrayRig();
+        rig.Dialogs.Question = (_, _) =>
+        {
+            rig.Core.Quit();
+            return -1;
+        };
+        rig.BeginRunning();
+
+        Assert.Single(rig.Dialogs.Questions);
+        Assert.False(rig.Settings.FirstStartDone);
+        Assert.Empty(rig.Dialogs.FoldersAsked);
+        Assert.Null(rig.Settings.BackupFolder);
+    }
+
+    [Fact]
+    public void A_quit_that_closes_the_backup_question_with_no_documents_folder_leaves_it_to_be_asked_again()
+    {
+        using var rig = new TrayRig(noDocuments: true);
+        rig.Dialogs.Question = (_, _) =>
+        {
+            rig.Core.Quit();
+            return -1;
+        };
+        rig.BeginRunning();
+
+        Assert.Equal(TrayWords.BackupAsk, Assert.Single(rig.Dialogs.Questions).Text);
+        Assert.False(rig.Settings.FirstStartDone);
+        Assert.Empty(rig.Dialogs.FoldersAsked);
+    }
+
+    [Fact]
+    public void Use_another_port_with_none_free_says_so_and_asks_again()
+    {
+        using var rig = TrayRig.Settled();
+        for (var port = Ports.First; port <= Ports.Last; port++) rig.Desktop.Taken.Add(port);
+        var asked = 0;
+        rig.Dialogs.Port = _ => ++asked == 1 ? PortChoice.UseAnotherPort : PortChoice.Closed;
+
+        rig.Begin();
+
+        Assert.Equal(2, rig.Dialogs.PortsAsked.Count);
+        Assert.Equal([string.Format(TrayWords.NoFreePort, Ports.First, Ports.Last)], rig.Desktop.Notices);
+        Assert.Equal(Ports.First, rig.Settings.Port);
+        Assert.Equal(ServerState.Stopped, rig.Core.State);
+    }
+
+    [Fact]
+    public void Use_another_port_after_the_shown_port_was_freed_says_nothing_false_and_starts_on_it()
+    {
+        // NextFree never offers the shown port, so "every port is in use" is said only while that one is taken too.
+        using var rig = TrayRig.Settled();
+        for (var port = Ports.First; port <= Ports.Last; port++) rig.Desktop.Taken.Add(port);
+        rig.Dialogs.Port = shown =>
+        {
+            rig.Desktop.Taken.Remove(shown);
+            return PortChoice.UseAnotherPort;
+        };
+
+        rig.Begin();
+
+        Assert.Empty(rig.Desktop.Notices);
+        Assert.Single(rig.Dialogs.PortsAsked);
+        Assert.Equal(Ports.First, rig.Run.Port);
+    }
+
+    [Fact]
+    public void A_failed_restart_to_update_that_closed_the_backup_question_asks_it_again_when_the_server_answers()
+    {
+        using var rig = new TrayRig();
+        rig.Releases.Newer = "1.0.1";
+        rig.Releases.FailApplies = new InvalidOperationException();
+        var asked = 0;
+        rig.Dialogs.Question = (_, _) =>
+        {
+            if (++asked > 1) return 2; // Not now
+            rig.Core.RestartToUpdate();
+            return -1;
+        };
+
+        rig.BeginRunning();
+        Assert.Equal(1, asked);
+        Assert.False(rig.Settings.FirstStartDone);
+
+        rig.Run.Answer();
+        rig.Pump();
+        Assert.Equal(2, rig.Dialogs.Questions.Count);
+        Assert.True(rig.Settings.FirstStartDone);
+    }
+
+    [Fact]
+    public void A_quit_that_closes_the_folder_picker_after_choose_another_leaves_the_question_to_be_asked_again()
+    {
+        using var rig = new TrayRig();
+        rig.Dialogs.Question = (_, _) => 1; // Choose another…
+        rig.Dialogs.Folder = _ =>
+        {
+            rig.Core.Quit();
+            return null;
+        };
+
+        rig.BeginRunning();
+
+        Assert.Single(rig.Dialogs.FoldersAsked);
+        Assert.False(rig.Settings.FirstStartDone);
+        Assert.Null(rig.Settings.BackupFolder);
+    }
+
+    [Fact]
+    public void A_leave_that_has_already_finished_when_the_question_returns_still_does_not_count_as_an_answer()
+    {
+        // In Windows a posted finish can run inside the closing question's own message loop: a failed Restart to
+        // update can be over, its flags clear again, before the question returns.
+        using var rig = new TrayRig();
+        rig.Releases.Newer = "1.0.1";
+        rig.Releases.FailApplies = new InvalidOperationException();
+        var asked = 0;
+        rig.Dialogs.Question = (_, _) =>
+        {
+            if (++asked > 1) return 2;
+            rig.Core.RestartToUpdate();
+            rig.Pump();
+            return -1;
+        };
+
+        rig.BeginRunning();
+
+        Assert.Equal(1, asked);
+        Assert.False(rig.Settings.FirstStartDone);
+    }
+
+    [Fact]
+    public void A_folder_chosen_after_a_failed_restart_to_update_is_an_answer()
+    {
+        // Windows' own folder picker is not one of the tray's forms, so Restart to update does not close it: a folder
+        // the person then picks answers the question, whatever left meanwhile.
+        using var rig = new TrayRig();
+        rig.Releases.Newer = "1.0.1";
+        rig.Releases.FailApplies = new InvalidOperationException();
+        var chosen = Path.Combine(rig.Folder.Path, "Backups");
+        rig.Dialogs.Question = (_, _) => 1; // Choose another…
+        rig.Dialogs.Folder = _ =>
+        {
+            rig.Core.RestartToUpdate();
+            rig.Pump();
+            return chosen;
+        };
+
+        rig.BeginRunning();
+
+        Assert.Equal(chosen, rig.Settings.BackupFolder);
+        Assert.True(rig.Settings.FirstStartDone);
+    }
 }

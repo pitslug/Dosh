@@ -63,6 +63,8 @@ public sealed class TrayCore : IDisposable
     private bool checkPressed;
     private bool copyAsked;
     private bool askedAboutBackups;
+    /// <summary>Raised by every Quit and Restart to update that closes the tray's questions (see <see cref="ClosedByLeaving"/>).</summary>
+    private int leaves;
     private int dialogsOpen;
     private DesktopSettings lastSettings = DesktopSettings.Empty;
     private DateTimeOffset? lastFailureNotice;
@@ -156,6 +158,13 @@ public sealed class TrayCore : IDisposable
                     {
                         UpdateSettings(s => s with { Port = next });
                         log.Write("Port " + next.ToString(CultureInfo.InvariantCulture) + " chosen instead.");
+                    }
+                    else if (!desktop.PortIsFree(shown))
+                    {
+                        // Owner, 18 December 2026: say why the question comes back rather than repeat it silently.
+                        // NextFree never offers the shown port, so it is checked too: freed meanwhile, it is used.
+                        log.Write("No port in the range is free.");
+                        Notify(string.Format(CultureInfo.InvariantCulture, TrayWords.NoFreePort, Ports.First, Ports.Last));
                     }
                     continue;
                 default:
@@ -292,11 +301,14 @@ public sealed class TrayCore : IDisposable
         pendingExit = PendingExit.Quit;
         log.Write("Quit.");
         // A question of the tray's own (the port question of a start or a reset, the reset dialog) answers as closed.
+        leaves++;
         dialogs.CloseAll();
         if (WaitingForAnswer)
         {
-            // Never cut a migration short: AfterUp, or the reset, finishes the quit once the server answers.
-            Notify(string.Format(CultureInfo.InvariantCulture, TrayWords.UpgradingQuit, displayName));
+            // Never cut a migration short: AfterUp, or the reset, finishes the quit once the server answers. "Upgrading"
+            // only once the 30 seconds have passed (owner, 18 December 2026); before that it is only starting.
+            var words = state == ServerState.Upgrading ? TrayWords.UpgradingQuit : TrayWords.StartingQuit;
+            Notify(string.Format(CultureInfo.InvariantCulture, words, displayName));
             return;
         }
         // A reset between its steps finishes the quit after its next one.
@@ -321,6 +333,7 @@ public sealed class TrayCore : IDisposable
         if (exiting || pendingExit != PendingExit.None || !updates.IsReady || updates.IsChecking) return;
         pendingExit = PendingExit.RestartToUpdate;
         log.Write("Restart to update.");
+        leaves++;
         dialogs.CloseAll();
         // Waits silently for a server that has not answered; AfterUp, or the reset, finishes it.
         if (WaitingForAnswer || resetInProgress) return;
@@ -508,23 +521,41 @@ public sealed class TrayCore : IDisposable
     {
         if (askedAboutBackups || Settings().FirstStartDone) return;
         askedAboutBackups = true;
+        var leftBefore = leaves;
         var documents = desktop.DocumentsFolder;
         var suggested = Backups.DefaultFolder(documents);
         if (suggested is null)
         {
             var choice = Modal(() => dialogs.Ask(TrayWords.BackupAsk, [TrayWords.ChooseFolder, TrayWords.NotNow]));
-            if (exiting) return;
-            UpdateSettings(s => s with { FirstStartDone = true });
+            if (ClosedByLeaving(leftBefore)) return;
             if (choice == 0) ChooseBackupFolder(null);
-            return;
         }
-
-        var question = string.Format(CultureInfo.InvariantCulture, TrayWords.BackupAskDefault, InstallIds.DefaultBackupFolderShown);
-        var answer = Modal(() => dialogs.Ask(question, [TrayWords.UseThisFolder, TrayWords.ChooseAnother, TrayWords.NotNow]));
-        if (exiting) return;
+        else
+        {
+            var question = string.Format(CultureInfo.InvariantCulture, TrayWords.BackupAskDefault, InstallIds.DefaultBackupFolderShown);
+            var answer = Modal(() => dialogs.Ask(question, [TrayWords.UseThisFolder, TrayWords.ChooseAnother, TrayWords.NotNow]));
+            if (ClosedByLeaving(leftBefore)) return;
+            if (answer == 0) UseBackupFolder(suggested, documents!);
+            else if (answer == 1) ChooseBackupFolder(documents);
+        }
+        // The folder picker a choice opened, closed by leaving, is no answer either; anything else is. A folder set is an
+        // answer whatever left meanwhile: Windows' folder picker is not one of the tray's forms, so CloseAll leaves it open.
+        if (Settings().BackupFolder is null && ClosedByLeaving(leftBefore)) return;
         UpdateSettings(s => s with { FirstStartDone = true });
-        if (answer == 0) UseBackupFolder(suggested, documents!);
-        else if (answer == 1) ChooseBackupFolder(documents);
+    }
+
+    /// <summary>
+    /// The backup question (or the folder picker it opened) was closed by Quit or Restart to update, not answered: it is
+    /// asked again at the next start (owner, 18 December 2026), and again in this run if a failed Restart to update
+    /// starts the server once more. Judged on <see cref="leaves"/> as well as the flags, because in Windows a posted
+    /// finish can run inside the closing question's own message loop, so a failed Restart to update may be over (its
+    /// flags clear again) before the question returns.
+    /// </summary>
+    private bool ClosedByLeaving(int leftBefore)
+    {
+        if (leaves == leftBefore && !exiting && pendingExit == PendingExit.None) return false;
+        askedAboutBackups = false;
+        return true;
     }
 
     /// <summary>Use this folder: makes the folder and sets it; if it cannot be made, the folder picker opens.</summary>

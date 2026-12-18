@@ -585,7 +585,7 @@ uses the version line's style).
 - `--at-sign-in` never opens the browser; other starts open it once health answers (`Process.Start` with
   `UseShellExecute = true` on `http://127.0.0.1:<port>/`).
 - Quit, sign-out and shutdown (`SystemEvents.SessionEnding`): close the server's input, wait 15 s, then kill. Quit while
-  upgrading shows `UpgradingQuit` and waits for health first.
+  upgrading shows `UpgradingQuit` (`StartingQuit` in the first 30 seconds) and waits for health first.
 - Menu exactly as 4.34 lists; Restart to update hidden (P3 wires it).
 - Backups: first-start question (Choose folder…, Not now); `Backups.IsDue` after health, then every 24 hours, and on Back up
   now; failures one notification a day and the menu label.

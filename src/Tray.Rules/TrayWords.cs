@@ -15,6 +15,12 @@ public static class TrayWords
     /// <summary>{0}: the display name.</summary>
     public const string UpgradingQuit = "{0} is upgrading and will quit when it finishes.";
 
+    /// <summary>Quit before the server has answered, in its first 30 seconds. {0}: the display name.</summary>
+    public const string StartingQuit = "{0} is starting and will quit when it is ready.";
+
+    /// <summary>Use another port found every port of the range in use. {0} and {1}: the range's first and last port.</summary>
+    public const string NoFreePort = "Every port from {0} to {1} is in use. Close a program using one, then choose Retry.";
+
     /// <summary>{0}: the display name.</summary>
     public const string Stopped = "{0} stopped. To see why, choose More, then Open logs folder.";
 

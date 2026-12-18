@@ -27,6 +27,8 @@ public class TrayWordsTests
         { nameof(TrayWords.PortTaken), string.Format(TrayWords.PortTaken, "<n>") },
         { nameof(TrayWords.Upgrading), TrayWords.Upgrading },
         { nameof(TrayWords.UpgradingQuit), string.Format(TrayWords.UpgradingQuit, DisplayName) },
+        { nameof(TrayWords.StartingQuit), string.Format(TrayWords.StartingQuit, DisplayName) },
+        { nameof(TrayWords.NoFreePort), string.Format(TrayWords.NoFreePort, Ports.First, Ports.Last) },
         { nameof(TrayWords.Stopped), string.Format(TrayWords.Stopped, DisplayName) },
         { nameof(TrayWords.BackupAsk), TrayWords.BackupAsk },
         { nameof(TrayWords.BackupAskDefault), string.Format(TrayWords.BackupAskDefault, InstallIds.DefaultBackupFolderShown) },
