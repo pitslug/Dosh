@@ -7,59 +7,6 @@ using Velopack;
 
 namespace Budgeting.Tray;
 
-/// <summary>
-/// The tray's command line: <c>--at-sign-in</c>, <c>--no-browser</c> (the start after a Restart to update the web page asked
-/// for, docs/SPEC.md 4.35), and for a hand run <c>--server &lt;exe&gt; --data &lt;folder&gt;</c>.
-/// </summary>
-internal sealed record Arguments(bool StartedAtSignIn, string? ServerExe, string? DataFolder, bool NoBrowser = false)
-{
-    public const string AtSignIn = "--at-sign-in";
-    public const string NoBrowserArgument = UpdateRules.NoBrowserArgument;
-    public const string Server = "--server";
-    public const string Data = "--data";
-
-    /// <summary>
-    /// Reads the arguments. <c>--server</c> needs <c>--data</c>, so a hand run never touches the real data folder.
-    /// Arguments it does not know are left alone (an installer may add its own).
-    /// </summary>
-    public static Arguments? Parse(IReadOnlyList<string> args, out string? refusal)
-    {
-        var atSignIn = false;
-        var noBrowser = false;
-        string? server = null, data = null;
-        for (var i = 0; i < args.Count; i++)
-        {
-            switch (args[i])
-            {
-                case AtSignIn:
-                    atSignIn = true;
-                    break;
-                case NoBrowserArgument:
-                    noBrowser = true;
-                    break;
-                case Server or Data when i + 1 >= args.Count || args[i + 1].Length == 0:
-                    refusal = args[i] + " needs a path after it.";
-                    return null;
-                case Server:
-                    server = FullPath(args[++i]);
-                    break;
-                case Data:
-                    data = FullPath(args[++i]);
-                    break;
-            }
-        }
-        if (server is not null && data is null)
-        {
-            refusal = Server + " needs " + Data + " <folder> too, so a hand run never uses the real data folder.";
-            return null;
-        }
-        refusal = null;
-        return new Arguments(atSignIn, server, data, noBrowser);
-    }
-
-    private static string FullPath(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
-}
-
 /// <summary>Where everything is for this run.</summary>
 internal sealed record TrayPaths(string ServerExe, string DataFolder)
 {
@@ -91,7 +38,7 @@ internal static class Program
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
 
-        var arguments = Arguments.Parse(args, out var refusal);
+        var arguments = TrayArguments.Parse(args, out var refusal);
         if (arguments is null)
         {
             MessageBox.Show(refusal, AppName.Default, MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -136,7 +83,7 @@ internal static class Program
             {
                 // Started again while one runs: open the pages (never for a start at sign-in) and leave the running tray
                 // alone.
-                if (!arguments.StartedAtSignIn && !arguments.NoBrowser && ReadPort(paths.SettingsFile) is { } port) OpenBrowser(port);
+                if (arguments.OpensBrowser && ReadPort(paths.SettingsFile) is { } port) OpenBrowser(port);
                 return 0;
             }
 
@@ -151,7 +98,7 @@ internal static class Program
         }
     }
 
-    private static int Run(Arguments arguments, string[] args, bool restartedByUpdater, TrayPaths paths, string displayName,
+    private static int Run(TrayArguments arguments, string[] args, bool restartedByUpdater, TrayPaths paths, string displayName,
         string sid)
     {
         Directory.CreateDirectory(paths.DataFolder);
@@ -203,9 +150,11 @@ internal static class Program
         // its name reaches the server only through the environment the tray gives it.
         var updateEventName = InstallIds.UpdateEventName(sid);
         using var updateEvent = new EventWaitHandle(false, EventResetMode.AutoReset, updateEventName);
+        // Set when the tray takes that request; the server waits on it before it answers the page.
+        using var updateAccepted = new EventWaitHandle(false, EventResetMode.AutoReset, InstallIds.UpdateAcceptedEventName(sid));
 
         SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
-        using var app = new TrayApp(arguments, paths, displayName, log, quitEvent, updateEvent, updateEventName,
+        using var app = new TrayApp(arguments, paths, displayName, log, quitEvent, updateEvent, updateAccepted, updateEventName,
             VelopackUpdates.For(arguments, paths, log));
         Application.Run(app);
         log.Write("The tray stopped.");

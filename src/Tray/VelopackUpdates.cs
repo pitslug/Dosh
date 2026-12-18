@@ -21,7 +21,7 @@ internal sealed class VelopackUpdates : IReleaseSource
     /// <see cref="UpdateRules.NoCheckVariable"/>; otherwise Velopack reading GitHub's releases, or the folder named by the
     /// test switch <see cref="UpdateRules.LocalSourceVariable"/>.
     /// </summary>
-    public static IUpdates For(Arguments arguments, TrayPaths paths, TrayLog log)
+    public static IUpdates For(TrayArguments arguments, TrayPaths paths, TrayLog log)
     {
         if (arguments.ServerExe is not null) return new NoUpdates();
         if (UpdateRules.SkipsCheck(Environment.GetEnvironmentVariable(UpdateRules.NoCheckVariable)))
@@ -41,7 +41,7 @@ internal sealed class VelopackUpdates : IReleaseSource
     /// at start is switched off, because it would also run on a second start and end the running tray and its server.
     /// Returns true when the updater has been asked to apply it and start the tray again; the caller then exits.
     /// </summary>
-    public static bool ApplyPendingAtStart(Arguments arguments, string[] args, bool restartedByUpdater, TrayLog log)
+    public static bool ApplyPendingAtStart(TrayArguments arguments, string[] args, bool restartedByUpdater, TrayLog log)
     {
         if (arguments.ServerExe is not null) return false;
         if (InstalledManager(log, sayLocalSource: false) is not { } manager) return false;

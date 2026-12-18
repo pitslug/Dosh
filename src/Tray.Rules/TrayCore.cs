@@ -56,8 +56,8 @@ public sealed class TrayCore : IDisposable
     private bool openBrowserWhenUp;
     /// <summary>Whether the tray a Restart to update starts again opens the browser: not when the web page asked for it.</summary>
     private bool restartOpensBrowser = true;
-    /// <summary>The last notification was the Update ready words, so clicking it is Restart to update.</summary>
-    private bool noticeRestarts;
+    /// <summary>The web page's update request was taken while a check ran: Restart to update (no browser) once it ends.</summary>
+    private bool restartAfterCheck;
     private bool exiting;
     private bool applyOnQuit = true;
     private bool quitWhileExiting;
@@ -334,21 +334,55 @@ public sealed class TrayCore : IDisposable
     });
 
     /// <summary>
-    /// The update event, from any thread: the web page's Install (docs/SPEC.md 4.36), through the server. Posted, and
-    /// answered as Restart to update with all its rules, except that the tray that starts again opens no browser tab.
+    /// The update event, from any thread: the web page's Install (docs/SPEC.md 4.36), through the server, which waits for
+    /// the tray to take it (<see cref="ITrayDesktop.AcceptUpdateRequest"/>). Posted. Refused (not taken) while the tray is
+    /// leaving, restarting, resetting a password, or has no update ready. Taken during a check: Restart to update follows
+    /// when the check ends with an update ready (<see cref="AfterCheck"/>). Otherwise taken and answered as Restart to
+    /// update with all its rules, except that the tray that starts again opens no browser tab.
     /// </summary>
     public void UpdateEventSignalled() => Post(() =>
     {
         log.Write("The update event was signalled.");
+        if (exiting || pendingExit != PendingExit.None || resetInProgress)
+        {
+            log.Write("The update the page asked for was refused: the tray is busy.");
+            return;
+        }
+        if (updates.IsChecking)
+        {
+            restartAfterCheck = true;
+            desktop.AcceptUpdateRequest();
+            log.Write("The update the page asked for waits for the check under way.");
+            return;
+        }
+        if (!updates.IsReady)
+        {
+            log.Write("The update the page asked for was refused: no update is ready.");
+            return;
+        }
+        desktop.AcceptUpdateRequest();
         RestartToUpdate(openBrowser: false);
     });
 
-    /// <summary>A click on the tray's notification: Restart to update when it was the Update ready words, otherwise nothing.</summary>
-    public void NoticeClicked()
+    /// <summary>A check has ended: a request the page made during it restarts to update now, or is dropped.</summary>
+    private void AfterCheck()
     {
-        if (!noticeRestarts) return;
-        RestartToUpdate();
+        if (!restartAfterCheck) return;
+        restartAfterCheck = false;
+        if (exiting || pendingExit != PendingExit.None) return;
+        if (!updates.IsReady)
+        {
+            log.Write("The update the page asked for was dropped: no update is ready.");
+            return;
+        }
+        RestartToUpdate(openBrowser: false);
     }
+
+    /// <summary>
+    /// A click on a notification. Windows cannot say which one was clicked (an older one, or one in the notification
+    /// centre), so a click never restarts: it is Open, the pages where the update box is (docs/SPEC.md 4.35).
+    /// </summary>
+    public void NoticeClicked() => Open();
 
     /// <summary>Restart to update, from the menu or the Update ready notice: only while an update is ready and no check runs.</summary>
     public void RestartToUpdate() => RestartToUpdate(openBrowser: true);
@@ -696,7 +730,7 @@ public sealed class TrayCore : IDisposable
     {
         if (exiting) return;
         log.Write("An update is ready.");
-        Notify(string.Format(CultureInfo.InvariantCulture, TrayWords.UpdateReady, displayName), restartsOnClick: true);
+        Notify(string.Format(CultureInfo.InvariantCulture, TrayWords.UpdateReady, displayName));
         RefreshMenu();
     }
 
@@ -708,6 +742,7 @@ public sealed class TrayCore : IDisposable
         {
             await CheckOnceAsync();
             RefreshMenu();
+            AfterCheck();
         });
         // After the check has begun (Fire runs to its first wait), so Restart to update is greyed while it runs.
         RefreshMenu();
@@ -741,9 +776,10 @@ public sealed class TrayCore : IDisposable
                 checkPressed = false;
                 RefreshMenu();
             }
+            AfterCheck();
             if (exiting) return;
             if (UpdateRules.CheckWords(outcome) is { } words)
-                Notify(string.Format(CultureInfo.InvariantCulture, words, displayName), restartsOnClick: words == TrayWords.UpdateReady);
+                Notify(string.Format(CultureInfo.InvariantCulture, words, displayName));
         });
         // After the check has begun: the entry and Restart to update are greyed while it runs.
         RefreshMenu();
@@ -806,11 +842,9 @@ public sealed class TrayCore : IDisposable
         desktop.Draw(menu);
     }
 
-    /// <summary>A notification; <paramref name="restartsOnClick"/> for the Update ready words, whose click is Restart to update.</summary>
-    private void Notify(string text, bool restartsOnClick = false)
+    private void Notify(string text)
     {
         if (closed) return;
-        noticeRestarts = restartsOnClick;
         desktop.Notify(text);
     }
 

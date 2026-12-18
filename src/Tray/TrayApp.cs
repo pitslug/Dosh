@@ -20,6 +20,7 @@ internal sealed class TrayApp : ApplicationContext, ITrayDesktop, ITrayThread
     private readonly SynchronizationContext ui;
     private readonly RegisteredWaitHandle quitWait;
     private readonly RegisteredWaitHandle updateWait;
+    private readonly EventWaitHandle updateAccepted;
     private readonly TrayIcons icons;
     private readonly NotifyIcon icon;
     private readonly ContextMenuStrip menu = new();
@@ -29,10 +30,11 @@ internal sealed class TrayApp : ApplicationContext, ITrayDesktop, ITrayThread
     private readonly TrayCore core;
     private volatile bool closed;
 
-    public TrayApp(Arguments arguments, TrayPaths paths, string displayName, TrayLog log, EventWaitHandle quitEvent,
-        EventWaitHandle updateEvent, string updateEventName, IUpdates updates)
+    public TrayApp(TrayArguments arguments, TrayPaths paths, string displayName, TrayLog log, EventWaitHandle quitEvent,
+        EventWaitHandle updateEvent, EventWaitHandle updateAccepted, string updateEventName, IUpdates updates)
     {
         this.paths = paths;
+        this.updateAccepted = updateAccepted;
         this.displayName = displayName;
         this.log = log;
         ui = SynchronizationContext.Current ?? throw new InvalidOperationException("The tray needs its thread's context.");
@@ -73,7 +75,7 @@ internal sealed class TrayApp : ApplicationContext, ITrayDesktop, ITrayThread
         icons = new TrayIcons(paths.ServerFolder);
         icon = new NotifyIcon { Icon = icons.Running, Text = displayName, ContextMenuStrip = menu, Visible = true };
         icon.DoubleClick += (_, _) => core.Open();
-        // Clicking the Update ready notice is Restart to update (docs/SPEC.md 4.35); any other notice's click does nothing.
+        // A click on a notification opens the pages (docs/SPEC.md 4.35): Windows cannot say which notification it was.
         icon.BalloonTipClicked += (_, _) => core.NoticeClicked();
 
         // The core posts it to the tray's thread.
@@ -121,6 +123,12 @@ internal sealed class TrayApp : ApplicationContext, ITrayDesktop, ITrayThread
     void ITrayDesktop.Notify(string text) => icon.ShowBalloonTip(10_000, displayName, text, ToolTipIcon.None);
 
     void ITrayDesktop.OpenBrowser(int port) => Program.OpenBrowser(port);
+
+    void ITrayDesktop.AcceptUpdateRequest()
+    {
+        try { updateAccepted.Set(); }
+        catch (ObjectDisposedException) { }
+    }
 
     string? ITrayDesktop.DocumentsFolder => Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
 

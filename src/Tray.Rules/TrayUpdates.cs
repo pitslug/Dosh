@@ -98,11 +98,34 @@ public interface IReleaseSource
 /// downloaded quietly, <c>update.json</c> written for the server, and the notification once per version. Applying is only
 /// Quit's and Restart to update's work, after the server has stopped.
 /// </summary>
-public sealed class TrayUpdates(IReleaseSource source, string configFolder, ITrayLog log, TimeProvider time) : IUpdates
+public sealed class TrayUpdates : IUpdates
 {
+    private readonly IReleaseSource source;
+    private readonly string configFolder;
+    private readonly ITrayLog log;
+    private readonly TimeProvider time;
     private readonly OneAtATime<UpdateCheckOutcome> checks = new();
     private IReadyUpdate? ready;
     private string? announced;
+
+    /// <summary>
+    /// An update already downloaded (after an apply that failed, the updater starts this old tray again) is ready at once,
+    /// so Install and Restart to update need no check first, and <c>update.json</c> is written for it; with none, an
+    /// <c>update.json</c> left by an earlier run is removed, so the server offers nothing this tray cannot apply.
+    /// </summary>
+    public TrayUpdates(IReleaseSource source, string configFolder, ITrayLog log, TimeProvider time)
+    {
+        this.source = source;
+        this.configFolder = configFolder;
+        this.log = log;
+        this.time = time;
+        IReadyUpdate? pending = null;
+        try { pending = source.PendingRestart; }
+        catch (Exception e) { log.Write("The downloaded update could not be read: " + e.GetType().Name + "."); }
+        ready = pending;
+        if (pending is null) Clear();
+        else WriteReady(pending.Version);
+    }
 
     public event Action? Ready;
 
@@ -128,15 +151,7 @@ public sealed class TrayUpdates(IReleaseSource source, string configFolder, ITra
             }
 
             var version = asset.Version;
-            try
-            {
-                UpdateState.WriteReady(configFolder, version);
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
-            {
-                // Written again at the next check; the update is still ready for Quit and Restart to update.
-                log.Write("The ready update could not be written for the server: " + e.GetType().Name + ".");
-            }
+            WriteReady(version);
             var outcome = UpdateRules.ReadyOutcome(announced, version);
             if (outcome == UpdateCheckOutcome.NewlyReady)
             {
@@ -161,6 +176,19 @@ public sealed class TrayUpdates(IReleaseSource source, string configFolder, ITra
         using var deadline = new CancellationTokenSource(UpdateRules.DownloadDeadline, time);
         await source.DownloadAsync(found, deadline.Token);
         return found.Target;
+    }
+
+    private void WriteReady(string version)
+    {
+        try
+        {
+            UpdateState.WriteReady(configFolder, version);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            // Written again at the next check; the update is still ready for Quit and Restart to update.
+            log.Write("The ready update could not be written for the server: " + e.GetType().Name + ".");
+        }
     }
 
     private void Clear()
