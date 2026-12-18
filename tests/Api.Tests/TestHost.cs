@@ -86,6 +86,9 @@ public sealed class TestHost : WebApplicationFactory<Program>
     /// <summary>The running version this host reports, in place of the build's own (docs/SPEC.md 4.36). Set before the first client.</summary>
     public Budgeting.Api.About.RunningVersion? Running { get; init; }
 
+    /// <summary>The tray to ask for Install (docs/SPEC.md 4.36), in place of the named event. Set before the first client.</summary>
+    public Budgeting.Api.About.IUpdateSignal? UpdateSignal { get; init; }
+
     /// <summary>Extra settings for this host, for example OIDC or sign-in options.</summary>
     public Dictionary<string, string?> Settings { get; } = new();
 
@@ -162,6 +165,7 @@ public sealed class TestHost : WebApplicationFactory<Program>
             foreach (var check in services.Where(d => d.ImplementationType == typeof(Budgeting.Api.About.UpdateCheck)).ToList())
                 services.Remove(check);
             if (Running is not null) services.AddSingleton(Running);
+            if (UpdateSignal is not null) services.AddSingleton(UpdateSignal);
 
             if (!UseTestAuth) return;
             services.AddHostedService<DefaultBudgetSeeder>();
