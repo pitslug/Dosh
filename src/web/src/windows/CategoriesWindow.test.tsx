@@ -4,6 +4,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Api } from '../api/api';
 import type { BudgetMonth, CategoryOrderRequest } from '../api/types';
+import { gettingStartedKey } from '../budgets/paths';
 
 // The Categories window (owner, 2 December 2026; mockups/assets/windows.js): what was the Categories section of Budget
 // settings, as a window over the page, saving every change as it is made, with Move to on every category and line item.
@@ -1322,6 +1323,8 @@ describe('the server’s refusals and the rest', () => {
 
   it('an empty budget’s page opens the window from Add groups and categories', async () => {
     const fresh = await server.api.createBudget('Fresh start');
+    // With Getting started hidden: while it shows, it takes the empty note's place (SPEC 4.38).
+    localStorage.setItem(gettingStartedKey(fresh.id), 'hidden');
     open(`/b/${fresh.id}/budget`);
     const opener = await screen.findByRole('button', { name: 'Add groups and categories' });
     expect(opener.getAttribute('aria-haspopup')).toBe('dialog');
