@@ -36,7 +36,8 @@ public class StarterCategoriesTests
     [Fact]
     public async Task A_budget_with_no_categories_gets_the_suggested_groups_and_categories_in_order_with_no_needs()
     {
-        using var app = new FixedDateApp("2026-12-19");
+        using var app = new FixedDateApp("2026-12-21");
+        await GettingStartedKit.MakeNewAsync(app);
 
         var answer = await app.Api.Ok(app.Api.Post("/api/categories/starter", null));
 
@@ -110,6 +111,34 @@ public class StarterCategoriesTests
             Assert.Equal(1, await db.Set<Category>().CountAsync());
             Assert.Equal(1, await db.Set<CategoryGroup>().CountAsync());
         });
+    }
+
+    [Fact]
+    public async Task A_budget_from_before_the_cut_over_with_no_categories_may_still_take_the_list()
+    {
+        // Only the card is for new budgets (docs/SPEC.md 4.38); the write keeps its own rule.
+        using var app = new FixedDateApp("2026-12-21");
+        await GettingStartedKit.MakeNewAsync(app, GettingStartedKit.CutOver.AddDays(-100));
+
+        Assert.Equal(13, (await app.Api.Ok(app.Api.Post("/api/categories/starter", null))).GetProperty("categoryCount").GetInt32());
+    }
+
+    [Fact]
+    public async Task The_list_reads_the_categories_and_groups_once_not_once_per_name()
+    {
+        var counter = new Budgeting.Api.Tests.Reports.ReportReadCostTests.CommandCounter();
+        using var app = new FixedDateApp("2026-12-21", counter);
+        await app.Api.CreateAccount("Visa", group: "credit", openingCents: 0, asAt: "2026-12-01");
+        counter.Commands.Clear();
+        counter.Count = 0;
+        counter.Counting = true;
+        await app.Api.Ok(app.Api.Post("/api/categories/starter", null));
+        counter.Counting = false;
+
+        var reads = counter.Commands.ToList();
+        var text = string.Join("\n---\n", reads);
+        Assert.True(reads.Count(c => c.Contains("FROM \"Categories\"", StringComparison.Ordinal)) == 1, text);
+        Assert.True(reads.Count(c => c.Contains("FROM \"CategoryGroups\"", StringComparison.Ordinal)) == 1, text);
     }
 
     [Fact]
