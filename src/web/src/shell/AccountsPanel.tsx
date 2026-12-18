@@ -248,32 +248,34 @@ function UpdateBox({ view, appName }: { view: VersionView; appName: string | und
 
   useEffect(() => {
     if (!appName) return;
-    if (settleAfterLoad(view.version) === 'updated') toast(L.nowVersion(appName, view.version));
+    const settled = settleAfterLoad(view.version);
+    if (settled !== null && settled !== 'failed') toast(L.nowVersion(appName, settled.updated));
   }, [appName, view.version, toast]);
 
-  const install = (version: string) => {
+  // The screen waits for the version the tray's answer names, never the cached read's `latest`.
+  const install = () => {
     if (sendingRef.current) return;
     sendingRef.current = true;
     setSending(true);
     api.installUpdate().then(
-      () => { startInstalling(version); },
+      (answer) => { startInstalling(view.version, answer.version); },
       (e: unknown) => { toast(errorText(e)); },
     ).finally(() => { sendingRef.current = false; setSending(false); });
   };
-  const button = (label: string, version: string, ref?: Ref<HTMLButtonElement>) => (
+  const button = (label: string, ref?: Ref<HTMLButtonElement>) => (
     <div className="ub-acts">
-      <button type="button" className="btn" ref={ref} aria-disabled={sending || undefined} onClick={() => install(version)}>{label}</button>
+      <button type="button" className="btn" ref={ref} aria-disabled={sending || undefined} onClick={install}>{label}</button>
     </div>
   );
 
-  const screen = installing !== null && appName ? <InstallingScreen target={installing} appName={appName} /> : null;
+  const screen = installing !== null && appName ? <InstallingScreen from={installing.from} target={installing.to} appName={appName} /> : null;
   // Amber only while Try again can act: once the read offers no Install, the plain box (or nothing) instead.
   if (failed !== null && view.canInstall) {
     return (
       <>
         <div className="update-box warn" role="status">
           <p className="ub-head">{L.didNotInstall(failed)}</p>
-          {button(L.tryAgain, view.latest ?? failed, tryAgain)}
+          {button(L.tryAgain, tryAgain)}
         </div>
         {screen}
       </>
@@ -285,7 +287,7 @@ function UpdateBox({ view, appName }: { view: VersionView; appName: string | und
       <div className="update-box" role="status" tabIndex={-1} ref={boxRef}>
         <p className="ub-head">{L.newVersion}<b>{view.latest}</b></p>
         {view.releaseUrl !== null && <p><a href={view.releaseUrl} target="_blank" rel="noreferrer">{L.whatsNew}</a></p>}
-        {view.installKind === 'windows' && view.canInstall && button(L.install, view.latest)}
+        {view.installKind === 'windows' && view.canInstall && button(L.install)}
       </div>
       {screen}
     </>

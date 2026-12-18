@@ -35,13 +35,13 @@ const Tick = () => (
  * Installing an update (docs/SPEC.md 4.36): a screen of its own over everything, from the moment the tray took Install
  * until the page reloads. Each step follows only what the page sees: Closing while the server still answers the old version,
  * Installing once `/api/health` stops answering (the tray has stopped the server; the new version also upgrades the budget
- * then), Opening once the version read answers `target`, then the page reloads. The old version answering after the server
- * went away, or still answering `CLOSING_MS` after Install, did not install `target` (`installFailed`, which closes this
- * screen). Every read has a deadline (`READ_MS`). After `SLOW_MS` Installing, it says the app has not come back yet and how
+ * then), Opening once the version read answers any version but `from` (the one running before Install; `target` is the one
+ * the tray's answer named, shown in the heading), then the page reloads. `from` answering after the server went away, or
+ * still answering `CLOSING_MS` after Install, did not install `target` (`installFailed`, which closes this screen). Every read has a deadline (`READ_MS`). After `SLOW_MS` Installing, it says the app has not come back yet and how
  * to start it. A version read refused for want of a session reloads too, so the page can sign in again. One read at a time;
  * nothing is read once it closes.
  */
-export function InstallingScreen({ target, appName }: { target: string; appName: string }) {
+export function InstallingScreen({ from, target, appName }: { from: string; target: string; appName: string }) {
   const [phase, setPhase] = useState<Phase>('closing');
   const [slow, setSlow] = useState(false);
   const dialog = useRef<HTMLDivElement>(null);
@@ -81,19 +81,20 @@ export function InstallingScreen({ target, appName }: { target: string; appName:
         if (e instanceof ApiError && e.status === 401) { pageReload.now(); return; }
       }
       if (!live) return;
-      if (version === target) {
+      // Any version but the one before has installed: updates never go back a version (docs/SPEC.md 4.36).
+      if (version !== null && version !== from) {
         setPhase('opening');
         timer = window.setTimeout(() => pageReload.now(), OPEN_MS);
         return;
       }
-      if (version !== null && (seenDown || closingOver)) { installFailed(); return; }
+      if (version === from && (seenDown || closingOver)) { installFailed(); return; }
       next(POLL_MS);
     };
     next(0);
     const slowTimer = window.setTimeout(() => setSlow(true), SLOW_MS);
     const closingTimer = window.setTimeout(() => { closingOver = true; }, CLOSING_MS);
     return () => { live = false; window.clearTimeout(timer); window.clearTimeout(slowTimer); window.clearTimeout(closingTimer); };
-  }, [target]);
+  }, [from, target]);
 
   const at = PHASES.indexOf(phase);
   const labels: Record<Phase, string> = { closing: L.closingApp(appName), installing: L.installingVersion(target), opening: L.openingBudget };

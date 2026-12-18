@@ -1,18 +1,22 @@
 import { useSyncExternalStore } from 'react';
 
 /**
- * Install (docs/SPEC.md 4.36): what the page knows about an update it asked for. The version being installed is carried
- * across the installing screen's reload in session storage, under `INSTALLING_KEY` alone, so the page that loads after it
- * can say "{app} is now X" or "X did not install"; nothing else is stored. In memory, for the life of the page: the version
- * the installing screen is showing (`installing`), and one that came back as the old version (`failed`). Only this module
- * reads or writes the key.
+ * Install (docs/SPEC.md 4.36): what the page knows about an update it asked for. The version running before Install
+ * (`from`) and the version the tray's answer named (`to`, Install's 202) are carried across the installing screen's reload
+ * in session storage, under `INSTALLING_KEY` alone, so the page that loads after it can say "{app} is now X" or
+ * "X did not install"; nothing else is stored. A server back on any version other than `from` has installed (updates never
+ * go back a version, so it is newer); back on `from`, it did not. In memory, for the life of the page: what the installing
+ * screen is showing (`installing`), and a version that did not install (`failed`). Only this module reads or writes the key.
  */
 export const INSTALLING_KEY = 'update-installing';
 
+/** The version running before Install, and the one the tray said it installs. */
+export interface Installing { from: string; to: string }
+
 export interface InstallState {
-  /** The version the installing screen is showing, or null when it is closed. */
-  installing: string | null;
-  /** The version that did not install (the server came back on the old one), or null. */
+  /** What the installing screen is showing, or null when it is closed. */
+  installing: Installing | null;
+  /** The version that did not install (the server came back on the version before), or null. */
   failed: string | null;
 }
 
@@ -30,43 +34,56 @@ function set(next: InstallState) {
 function storage(): Storage | null {
   try { return window.sessionStorage; } catch { return null; }
 }
-function remember(version: string | null) {
+function remember(record: Installing | null) {
   try {
-    if (version === null) storage()?.removeItem(INSTALLING_KEY);
-    else storage()?.setItem(INSTALLING_KEY, version);
+    if (record === null) storage()?.removeItem(INSTALLING_KEY);
+    else storage()?.setItem(INSTALLING_KEY, JSON.stringify(record));
   } catch { /* storage refused: the page simply says nothing after the reload */ }
+}
+function recalled(): Installing | null {
+  try {
+    const value: unknown = JSON.parse(storage()?.getItem(INSTALLING_KEY) ?? 'null');
+    if (typeof value !== 'object' || value === null) return null;
+    const { from, to } = value as Record<string, unknown>;
+    return typeof from === 'string' && typeof to === 'string' ? { from, to } : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The state now. */
 export const readInstall = (): InstallState => state;
 
-/** The server took Install for `version`: remember it across the reload and show the installing screen. */
-export function startInstalling(version: string) {
-  remember(version);
-  set({ installing: version, failed: null });
+/** The tray took Install: remember the version before and the one it installs across the reload, and show the screen. */
+export function startInstalling(from: string, to: string) {
+  const record = { from, to };
+  remember(record);
+  set({ installing: record, failed: null });
 }
 
-/** The server came back answering the old version: close the screen, say it did not install, forget the key. */
+/** The server came back on the version before: close the screen, say it did not install, forget the key. */
 export function installFailed() {
-  const version = state.installing;
+  const version = state.installing?.to ?? null;
   remember(null);
   set({ installing: null, failed: version });
 }
 
 /**
- * Once per page load, once the page has the running version (never while this page is installing): what to say about an install the page before the reload asked for,
- * and the key forgotten either way. `updated` when the running version is the one installed, `failed` (and `failed` set)
- * when it is not, null when nothing was installing.
+ * Once per page load, once the page has the running version (never while this page is installing): what to say about an
+ * install the page before the reload asked for, and the key forgotten either way. `{ updated }` with the running version
+ * when it is not the version before; `failed` (and `failed` set) when it is; null when nothing was installing.
  */
-export function settleAfterLoad(running: string): 'updated' | 'failed' | null {
+export function settleAfterLoad(running: string): { updated: string } | 'failed' | null {
   if (settled || state.installing !== null) return null;
   settled = true;
-  let version: string | null = null;
-  try { version = storage()?.getItem(INSTALLING_KEY) ?? null; } catch { version = null; }
-  if (version === null) return null;
+  let present = false;
+  try { present = storage()?.getItem(INSTALLING_KEY) != null; } catch { present = false; }
+  if (!present) return null;
+  const record = recalled();
   remember(null);
-  if (version === running) return 'updated';
-  set({ installing: null, failed: version });
+  if (record === null) return null;
+  if (running !== record.from) return { updated: running };
+  set({ installing: null, failed: record.to });
   return 'failed';
 }
 

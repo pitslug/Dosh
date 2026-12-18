@@ -4105,7 +4105,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       if (view.installKind !== 'windows') throw new ApiError(409, UPDATE_NOT_WINDOWS, null, 'update_not_windows');
       if (view.latest === null) throw new ApiError(409, UPDATE_NOT_READY, null, 'update_not_ready');
       restarting = { target: view.latest, downReads: FIXTURE_RESTART_READS };
-      return undefined;
+      return { version: view.latest };
     }),
     serverAnswers: () => {
       if (restarting && restarting.downReads > 0) { restarting.downReads--; return wait(false); }
