@@ -3,8 +3,8 @@ import { useSyncExternalStore } from 'react';
 /**
  * Install (docs/SPEC.md 4.36): what the page knows about an update it asked for. The version running before Install
  * (`from`) and the version the tray's answer named (`to`, Install's 202) are carried across the installing screen's reload
- * in session storage, under `INSTALLING_KEY` alone, so the page that loads after it can say "{app} is now X" or
- * "X did not install"; nothing else is stored. A server back on any version other than `from` has installed (updates never
+ * in session storage, under `INSTALLING_KEY` alone, so the page that loads after it can say "{app} is now X" or show the
+ * installing screen again; nothing else is stored. Both come from Install's answer, never the cached version read. A server back on any version other than `from` has installed (updates never
  * go back a version, so it is newer); back on `from`, it did not. In memory, for the life of the page: what the installing
  * screen is showing (`installing`), and a version that did not install (`failed`). Only this module reads or writes the key.
  */
@@ -70,21 +70,23 @@ export function installFailed() {
 
 /**
  * Once per page load, once the page has the running version (never while this page is installing): what to say about an
- * install the page before the reload asked for, and the key forgotten either way. `{ updated }` with the running version
- * when it is not the version before; `failed` (and `failed` set) when it is; null when nothing was installing.
+ * install the page before the reload asked for. `{ updated }` with the running version when it is not the version before
+ * (the key forgotten); `resumed` when it is: the installing screen shows again and its own rules (the 30 seconds, the
+ * server seen gone) judge, the key kept; null when nothing was installing.
  */
-export function settleAfterLoad(running: string): { updated: string } | 'failed' | null {
+export function settleAfterLoad(running: string): { updated: string } | 'resumed' | null {
   if (settled || state.installing !== null) return null;
   settled = true;
   let present = false;
   try { present = storage()?.getItem(INSTALLING_KEY) != null; } catch { present = false; }
   if (!present) return null;
   const record = recalled();
-  remember(null);
-  if (record === null) return null;
-  if (running !== record.from) return { updated: running };
-  set({ installing: null, failed: record.to });
-  return 'failed';
+  if (record === null || running !== record.from) {
+    remember(null);
+    return record === null ? null : { updated: running };
+  }
+  set({ installing: record, failed: null });
+  return 'resumed';
 }
 
 /** The state, drawn again when it changes. */

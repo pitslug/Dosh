@@ -249,16 +249,17 @@ function UpdateBox({ view, appName }: { view: VersionView; appName: string | und
   useEffect(() => {
     if (!appName) return;
     const settled = settleAfterLoad(view.version);
-    if (settled !== null && settled !== 'failed') toast(L.nowVersion(appName, settled.updated));
+    if (settled !== null && typeof settled === 'object') toast(L.nowVersion(appName, settled.updated));
   }, [appName, view.version, toast]);
 
-  // The screen waits for the version the tray's answer names, never the cached read's `latest`.
+  // Every fact the screen judges on comes from Install's answer: `from`, the server's own version, and `version`, the
+  // tray's; never the cached read's `version` or `latest`.
   const install = () => {
     if (sendingRef.current) return;
     sendingRef.current = true;
     setSending(true);
     api.installUpdate().then(
-      (answer) => { startInstalling(view.version, answer.version); },
+      (answer) => { startInstalling(answer.from, answer.version); },
       (e: unknown) => { toast(errorText(e)); },
     ).finally(() => { sendingRef.current = false; setSending(false); });
   };
