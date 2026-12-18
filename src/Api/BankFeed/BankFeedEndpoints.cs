@@ -1,4 +1,3 @@
-using System.Globalization;
 using Budgeting.Api.Auth;
 using Budgeting.Api.Data;
 using Budgeting.Api.Logging;
@@ -8,14 +7,13 @@ using Microsoft.EntityFrameworkCore;
 namespace Budgeting.Api.BankFeed;
 
 /// <summary>
-/// The admin bank feed API (docs/SPEC.md 4.17 and 4.18 "Set-up"): <c>GET /api/bank-feed</c>, <c>PUT /api/bank-feed/operator</c>,
-/// <c>POST /api/bank-feed/keys</c> and <c>PUT /api/bank-feed/app</c>. Each reads the six rows itself in one tracked query (never <see cref="BankFeedKeys"/>'s
+/// The admin bank feed API (docs/SPEC.md 4.17 and 4.18 "Set-up"): <c>GET /api/bank-feed</c>, <c>POST /api/bank-feed/keys</c>
+/// and <c>PUT /api/bank-feed/app</c>. Each reads the four rows itself in one tracked query (never <see cref="BankFeedKeys"/>'s
 /// memo), judges that read, and writes with the <c>Value</c> concurrency tokens it read, in one save. Making or replacing
 /// keys changes who the app trusts at openfeed, so it needs a fresh sign-in, checked after the cheaper refusals.
 /// </summary>
 public static class BankFeedEndpoints
 {
-    public const string OperatorInvalidCode = "operator_invalid";
     public const string ChangedCode = "bank_feed_changed";
     public const string KeysExistCode = "bank_feed_keys_exist";
     public const string KeysNotKeptCode = "bank_feed_keys_not_kept";
@@ -23,38 +21,27 @@ public static class BankFeedEndpoints
 
     public const string ChangedText = "Bank feed settings were changed in the meantime. Reload and try again.";
     public const string KeysExistText =
-        "Replacing the keys stops every bank connection made with the old ones until each is made again.";
+        "Replacing the keys stops every bank connection made with the old ones until each is made again. A key you pasted into openfeed must be pasted again.";
     public const string KeysNotKeptText =
         "Bank feed keys cannot be made until the server keeps its signing keys. Set DATA_DIR to a kept volume first.";
     public const string KeysUnreadableText = "The bank feed keys can no longer be read. Set it up again.";
-
-    public const string MissingText = "Send both the name and the contact email. To clear them, send both empty.";
-    public const string BothOrNeitherText = "Fill in both the name and the contact email, or clear both.";
-    public const string NameTooLongText = "Use a name of at most 100 characters.";
-    public const string NameCharactersText = "The name cannot hold control or formatting characters.";
-    public const string ContactTooLongText = "Use a contact email of at most 254 characters.";
-    public const string ContactShapeText = "The contact must be an email address, such as alex@example.net.";
 
     public const string AppMissingText = "Send both the client ID and the App ID. To clear them, send both empty.";
     public const string AppShapeText =
         "The client ID starts with app- and the App ID is the plain ID openfeed showed beside it. Copy both from openfeed's developer portal.";
 
-    public const int MaxNameLength = 100;
-    public const int MaxContactLength = 254;
-
     /// <summary>
-    /// What the GET, and every write, answers. <c>keys</c> is <c>none</c>, <c>ready</c> or <c>unreadable</c>. The two
-    /// addresses are built from the request (scheme, host, path base) for the admin to copy; the server never stores or
-    /// uses them. The three texts are the server's words, so the client keeps no copy. <c>clientId</c> and <c>appId</c> are
-    /// <c>""</c> when not stored; <c>connectReady</c> is true only with the keys <c>ready</c> and both IDs stored.
+    /// What the GET, and every write, answers. <c>keys</c> is <c>none</c>, <c>ready</c> or <c>unreadable</c>. The key
+    /// address is built from the request (scheme, host, path base) for the admin to copy; the server never stores or uses
+    /// it. <c>jwksText</c> is the key to paste into openfeed instead: exactly the text the key address serves
+    /// (<see cref="BankFeedPublicEndpoints.KeySet"/>), null unless the keys are <c>ready</c>. The three texts are the
+    /// server's words, so the client keeps no copy. <c>clientId</c> and <c>appId</c> are <c>""</c> when not stored;
+    /// <c>connectReady</c> is true only with the keys <c>ready</c> and both IDs stored.
     /// </summary>
     public sealed record BankFeedView(
-        string OperatorName, string OperatorContact, bool PrivacyLive, string Keys, bool KeysInDataDir,
-        string PrivacyUrl, string JwksUrl, string? AddressWarning,
+        string Keys, bool KeysInDataDir, string JwksUrl, string? JwksText, string? AddressWarning,
         string KeysExistQuestion, string KeysNotKeptText, string KeysUnreadableText,
         string ClientId, string AppId, bool ConnectReady);
-
-    public sealed record OperatorRequest(string? OperatorName, string? OperatorContact);
 
     public sealed record KeysRequest(bool Replace, string? CurrentPassword);
 
@@ -64,32 +51,12 @@ public static class BankFeedEndpoints
     {
         var group = api.MapGroup("/bank-feed").RequireAuthorization(AuthNames.AdminPolicy);
         group.MapGet("", GetAsync);
-        group.MapPut("/operator", PutOperatorAsync);
         group.MapPost("/keys", PostKeysAsync);
         group.MapPut("/app", PutAppAsync);
     }
 
     private static async Task<BankFeedView> GetAsync(HttpContext http, AppDbContext db, BankFeedKeys keys, KeyStorageStatus storage, CancellationToken ct) =>
         View(http, await ReadRowsAsync(db, ct), keys, storage);
-
-    private static async Task<IResult> PutOperatorAsync(OperatorRequest body, HttpContext http, AppDbContext db, BankFeedKeys keys,
-        KeyStorageStatus storage, CancellationToken ct)
-    {
-        if (OperatorRefusal(body.OperatorName, body.OperatorContact) is { } refusal)
-            return Problem(StatusCodes.Status400BadRequest, "Check the details", refusal, OperatorInvalidCode);
-        var name = body.OperatorName!.Trim();
-        var contact = body.OperatorContact!.Trim();
-
-        var rows = await ReadRowsAsync(db, ct);
-        var changed = Set(db, rows, BankFeedSettingKeys.OperatorName, name.Length == 0 ? null : name);
-        changed |= Set(db, rows, BankFeedSettingKeys.OperatorContact, contact.Length == 0 ? null : contact);
-        if (changed)
-        {
-            if (await SaveAsync(db, ct) is { } clash) return clash;
-            AppEvents.BankFeedOperatorChanged(AppEvents.Logger(http, AppEvents.BankFeedCategory), AuthPrincipal.UserId(http.User));
-        }
-        return Results.Ok(View(http, rows, keys, storage));
-    }
 
     /// <summary>
     /// The app IDs openfeed's developer portal showed (docs/SPEC.md 4.18 "Set-up"). Both are required; trimmed and lower-cased;
@@ -160,42 +127,10 @@ public static class BankFeedEndpoints
         return Results.Ok(View(http, rows, keys, storage));
     }
 
-    /// <summary>
-    /// The operator rule, on the values as sent. A missing (null) value is refused, so a body that leaves a field out, or
-    /// misspells one, never withdraws the notice; only two values that are empty once trimmed clear. Otherwise both are
-    /// needed, the name is 1 to 100 characters, the contact is an email address of at most 254 characters, and neither
-    /// holds a control or format (Cf, which covers the bidirectional controls) character.
-    /// </summary>
-    public static string? OperatorRefusal(string? rawName, string? rawContact)
-    {
-        if (rawName is null || rawContact is null) return MissingText;
-        var name = rawName.Trim();
-        var contact = rawContact.Trim();
-        if (name.Length == 0 && contact.Length == 0) return null;
-        if (name.Length == 0 || contact.Length == 0) return BothOrNeitherText;
-        if (name.Length > MaxNameLength) return NameTooLongText;
-        if (name.Any(IsControlOrFormat)) return NameCharactersText;
-        if (contact.Length > MaxContactLength) return ContactTooLongText;
-        return LooksLikeEmail(contact) ? null : ContactShapeText;
-    }
-
-    private static bool IsControlOrFormat(char c) => char.IsControl(c) || char.GetUnicodeCategory(c) == UnicodeCategory.Format;
-
-    /// <summary>One <c>@</c> with something either side, a dot inside the domain, and no whitespace, control or format characters.</summary>
-    private static bool LooksLikeEmail(string contact)
-    {
-        if (contact.Any(c => char.IsWhiteSpace(c) || IsControlOrFormat(c))) return false;
-        var at = contact.IndexOf('@');
-        if (at <= 0 || at != contact.LastIndexOf('@') || at == contact.Length - 1) return false;
-        var domain = contact[(at + 1)..];
-        return domain.Length >= 3 && domain[1..^1].Contains('.');
-    }
-
-    /// <summary>The six bank feed rows, tracked, in one query.</summary>
+    /// <summary>The four bank feed rows, tracked, in one query.</summary>
     private static Task<List<Setting>> ReadRowsAsync(AppDbContext db, CancellationToken ct) =>
         db.Set<Setting>()
-            .Where(s => s.Key == BankFeedSettingKeys.OperatorName || s.Key == BankFeedSettingKeys.OperatorContact
-                || s.Key == BankFeedSettingKeys.ClientKey || s.Key == BankFeedSettingKeys.DpopKey
+            .Where(s => s.Key == BankFeedSettingKeys.ClientKey || s.Key == BankFeedSettingKeys.DpopKey
                 || s.Key == BankFeedSettingKeys.ClientId || s.Key == BankFeedSettingKeys.AppId)
             .ToListAsync(ct);
 
@@ -258,15 +193,12 @@ public static class BankFeedEndpoints
 
     private static BankFeedView View(HttpContext http, List<Setting> rows, BankFeedKeys keys, KeyStorageStatus storage)
     {
-        var name = Value(rows, BankFeedSettingKeys.OperatorName) ?? "";
-        var contact = Value(rows, BankFeedSettingKeys.OperatorContact) ?? "";
-        var state = keys.Load(Value(rows, BankFeedSettingKeys.ClientKey), Value(rows, BankFeedSettingKeys.DpopKey)).State;
+        var pair = keys.Load(Value(rows, BankFeedSettingKeys.ClientKey), Value(rows, BankFeedSettingKeys.DpopKey));
+        var state = pair.State;
         var clientId = Value(rows, BankFeedSettingKeys.ClientId) ?? "";
         var appId = Value(rows, BankFeedSettingKeys.AppId) ?? "";
         var origin = $"{http.Request.Scheme}://{http.Request.Host}{http.Request.PathBase}";
         return new BankFeedView(
-            name, contact,
-            PrivacyLive: name.Length > 0 && contact.Length > 0,
             Keys: state switch
             {
                 BankFeedKeyState.None => "none",
@@ -274,8 +206,8 @@ public static class BankFeedEndpoints
                 _ => "unreadable",
             },
             storage.KeysInDataDir,
-            origin + BankFeedPublicEndpoints.PrivacyPath,
             origin + BankFeedPublicEndpoints.JwksPath,
+            JwksText: state == BankFeedKeyState.Ready ? BankFeedPublicEndpoints.KeySet(pair.Client!) : null,
             PublicAddress.WarningFor(http.Request),
             KeysExistText, KeysNotKeptText, KeysUnreadableText,
             clientId, appId,

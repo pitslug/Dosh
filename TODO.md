@@ -2,6 +2,8 @@
 
 Open items found during the build that were not fixed in the slice that found them. One line each. Decisions that need the owner are marked **owner**.
 
+- The Windows app (tray app at sign-in; owner, 17 December 2026). Its bank feed set-up is done: `docs/PRIVACY.md` on GitHub is the one privacy notice, the server's `/privacy` page and operator fields are gone, and Settings shows the public key to paste into openfeed beside the key address (`docs/SPEC.md` 4.17). Still to check for it: connecting a bank refuses plain HTTP unless the host is loopback (`bank_feed_needs_https`), so whether openfeed accepts a 127.0.0.1 or private HTTPS return address is unverified.
+
 - An import's Apply is tied to its request: it runs only while the request is open, and the person sees nothing (no progress, and no outcome if the answer is lost) until it answers. A separate later piece: progress and outcome, without changing what the apply writes. `src/Api/Import/ImportFeature.cs`, `src/web`.
 - Needs by a date, top up: a payment still outstanding when the next cycle begins leaves its money counted towards the new cycle, so that month asks too little (for a cycle longer than a month, the whole cycle asks nothing and shows covered) and the line goes short when both land; the forward figures do not show it. Cannot be fixed without tying payments to occurrences, which `docs/SPEC.md` 4.15 removed. Watch it in the parallel-run month. (owner, 5 December 2026: keep watching.)
 

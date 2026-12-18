@@ -193,16 +193,13 @@ public static partial class AppEvents
     [LoggerMessage(Level = LogLevel.Warning, Message = "Allocation moves not proposed: a stored row the budget engine refuses {Count} {ExceptionType}")]
     public static partial void AllocationMovesNotProposed(ILogger logger, int count, string exceptionType);
 
-    // Bank feed (docs/SPEC.md 4.17). The admin's id only: never an operator value, a key, a modulus or a thumbprint.
+    // Bank feed (docs/SPEC.md 4.17). The admin's id only: never a key, a modulus or a thumbprint.
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Bank feed keys created {By}")]
     public static partial void BankFeedKeysCreated(ILogger logger, Guid by);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Bank feed keys replaced {By}")]
     public static partial void BankFeedKeysReplaced(ILogger logger, Guid by);
-
-    [LoggerMessage(Level = LogLevel.Information, Message = "Bank feed operator changed {By}")]
-    public static partial void BankFeedOperatorChanged(ILogger logger, Guid? by);
 
     /// <summary>A stored bank feed key could not be read, written once per stored value: a type name or a fixed word only.</summary>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Bank feed key could not be read {FailureType}")]

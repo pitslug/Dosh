@@ -287,7 +287,6 @@ export function createHttpApi(options: HttpOptions = {}): Api {
     startInviteOidc: (body) => request('POST', '/auth/invites/oidc/start', body, false),
 
     getBankFeed: () => get('/bank-feed'),
-    setBankFeedOperator: (body) => put('/bank-feed/operator', body),
     makeBankFeedKeys: (body) => post('/bank-feed/keys', body),
     setBankFeedApp: (body) => put('/bank-feed/app', body),
   };

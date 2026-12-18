@@ -243,8 +243,6 @@ export interface FixtureOptions {
 }
 
 export interface FixtureBankFeedSeed {
-  operatorName?: string;
-  operatorContact?: string;
   keys?: 'none' | 'ready' | 'unreadable';
   keysInDataDir?: boolean;
   /** The address Settings was opened through: public https, a bare machine name over http, or a public name over http. */
@@ -265,20 +263,23 @@ export function getBankFeedState(): BankFeedState {
   return BANK_FEED_STATES.find(([s]) => s === v)?.[0] ?? 'new';
 }
 export function setBankFeedState(v: BankFeedState): void { store()?.setItem(BANK_FEED_KEY, v); }
-const NAMED = { operatorName: 'Alex Example', operatorContact: 'alex@example.net' };
 const bankFeedSeedOf = (state: BankFeedState): FixtureBankFeedSeed => ({
-  new: {}, ready: { ...NAMED, keys: 'ready' as const },
-  connect: { ...NAMED, keys: 'ready' as const, clientId: 'app-3f6c2a9e-0b41-4d7a-9c55-1e8f20d4b7a6', appId: '3f6c2a9e-0b41-4d7a-9c55-1e8f20d4b7a6' },
-  unreadable: { ...NAMED, keys: 'unreadable' as const },
-  notkept: { ...NAMED, keysInDataDir: false }, notpublic: { address: 'notPublic' as const },
+  new: {}, ready: { keys: 'ready' as const },
+  connect: { keys: 'ready' as const, clientId: 'app-3f6c2a9e-0b41-4d7a-9c55-1e8f20d4b7a6', appId: '3f6c2a9e-0b41-4d7a-9c55-1e8f20d4b7a6' },
+  unreadable: { keys: 'unreadable' as const },
+  notkept: { keysInDataDir: false }, notpublic: { keys: 'ready' as const, address: 'notPublic' as const },
 }[state]);
+/** An invented key set, as the server's jwksText: one public key, members in the server's order; `n` names the pair made. */
+const fixtureKeySet = (pair: number) => JSON.stringify({ keys: [{
+  kty: 'RSA', use: 'sig', alg: 'PS256', kid: `fixture-kid-${pair}`, n: `fixture-modulus-${pair}-0vx7agoebGcQSuuPiLJXZptN9nndrQmbXEps2aiAFbWhM78LhWx4cbbfAAtVT86zwu1RK7aPFFxuhDR1L6tSoc`, e: 'AQAB',
+}] });
 
 // The bank feed's words and codes, as the server's (src/Api/BankFeed/BankFeedEndpoints.cs, PublicAddress.cs).
-const BF_KEYS_EXIST = 'Replacing the keys stops every bank connection made with the old ones until each is made again.';
+const BF_KEYS_EXIST = 'Replacing the keys stops every bank connection made with the old ones until each is made again. A key you pasted into openfeed must be pasted again.';
 const BF_KEYS_NOT_KEPT = 'Bank feed keys cannot be made until the server keeps its signing keys. Set DATA_DIR to a kept volume first.';
 const BF_KEYS_UNREADABLE = 'The bank feed keys can no longer be read. Set it up again.';
-const BF_NOT_PUBLIC = 'These addresses are not public. openfeed needs addresses it can reach over HTTPS: open Settings through your public address.';
-const BF_NOT_HTTPS = 'These addresses are not HTTPS. openfeed needs addresses it can reach over HTTPS: open Settings through your public address.';
+const BF_NOT_PUBLIC = 'This key address is not public, so openfeed cannot reach it. Open Settings through your public address, or paste the public key into openfeed instead.';
+const BF_NOT_HTTPS = 'This key address is not HTTPS, so openfeed cannot use it. Open Settings through your public HTTPS address, or paste the public key into openfeed instead.';
 
 /** As the server's `BankFeedEndpoints.AppRefusal`: the words for a refused pair of app IDs, or null. */
 function bankFeedAppRefusal(rawClientId: unknown, rawAppId: unknown): string | null {
@@ -291,27 +292,6 @@ function bankFeedAppRefusal(rawClientId: unknown, rawAppId: unknown): string | n
 }
 const isClientId = (v: string) => /^app-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v);
 const isAppId = (v: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v);
-
-/** As the server's `BankFeedEndpoints.OperatorRefusal`, in its order: the words for a refused operator, or null. */
-function bankFeedOperatorRefusal(rawName: unknown, rawContact: unknown): string | null {
-  if (typeof rawName !== 'string' || typeof rawContact !== 'string') return 'Send both the name and the contact email. To clear them, send both empty.';
-  // JavaScript's trim also removes U+FEFF and keeps U+0085, where .NET's Trim keeps U+FEFF and removes U+0085.
-  const name = rawName.trim(), contact = rawContact.trim();
-  if (!name && !contact) return null;
-  if (!name || !contact) return 'Fill in both the name and the contact email, or clear both.';
-  // UTF-16 units, as .NET's char: a lone surrogate is neither a control nor a format character.
-  const units = (v: string) => Array.from({ length: v.length }, (_, i) => String.fromCharCode(v.charCodeAt(i)));
-  const controlOrFormat = (c: string) => /\p{Cc}|\p{Cf}/u.test(c);
-  if (name.length > 100) return 'Use a name of at most 100 characters.';
-  if (units(name).some(controlOrFormat)) return 'The name cannot hold control or formatting characters.';
-  if (contact.length > 254) return 'Use a contact email of at most 254 characters.';
-  const shape = 'The contact must be an email address, such as alex@example.net.';
-  if (units(contact).some((c) => /\s/.test(c) || controlOrFormat(c))) return shape;
-  const at = contact.indexOf('@');
-  if (at <= 0 || at !== contact.lastIndexOf('@') || at === contact.length - 1) return shape;
-  const domain = contact.slice(at + 1);
-  return domain.length >= 3 && domain.slice(1, -1).includes('.') ? null : shape;
-}
 
 export type FixtureUndoAnswer = 'undo_step_gone' | 'undo_stale' | 'undo_refused' | 'conflict' | 'no-answer';
 
@@ -450,8 +430,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
   // ---------- bank feed (docs/SPEC.md 4.17) ----------
   const bfSeed = options.bankFeed ?? bankFeedSeedOf(getBankFeedState());
   const bankFeed = {
-    operatorName: bfSeed.operatorName ?? '', operatorContact: bfSeed.operatorContact ?? '',
-    keys: bfSeed.keys ?? 'none', keysInDataDir: bfSeed.keysInDataDir ?? true, address: bfSeed.address ?? 'public',
+    keys: bfSeed.keys ?? 'none', pair: 1, keysInDataDir: bfSeed.keysInDataDir ?? true, address: bfSeed.address ?? 'public',
     clientId: bfSeed.clientId ?? '', appId: bfSeed.appId ?? '',
   };
   /** As the GET's connectReady: keys ready and both IDs stored in their shapes. */
@@ -459,10 +438,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
   const bankFeedView = (): BankFeed => {
     const origin = { public: 'https://budget.example.net', notPublic: 'http://budget', notHttps: 'http://budget.example.net' }[bankFeed.address];
     return {
-      operatorName: bankFeed.operatorName, operatorContact: bankFeed.operatorContact,
-      privacyLive: !!bankFeed.operatorName && !!bankFeed.operatorContact,
       keys: bankFeed.keys, keysInDataDir: bankFeed.keysInDataDir,
-      privacyUrl: `${origin}/privacy`, jwksUrl: `${origin}/.well-known/jwks.json`,
+      jwksUrl: `${origin}/.well-known/jwks.json`, jwksText: bankFeed.keys === 'ready' ? fixtureKeySet(bankFeed.pair) : null,
       addressWarning: { public: null, notPublic: BF_NOT_PUBLIC, notHttps: BF_NOT_HTTPS }[bankFeed.address],
       keysExistQuestion: BF_KEYS_EXIST, keysNotKeptText: BF_KEYS_NOT_KEPT, keysUnreadableText: BF_KEYS_UNREADABLE,
       clientId: bankFeed.clientId, appId: bankFeed.appId, connectReady: connectReady(),
@@ -4297,20 +4274,13 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     },
     // ---------- bank feed (admin; docs/SPEC.md 4.17) ----------
     getBankFeed: () => signedInOnly(() => { requireAdmin(); return bankFeedView(); }),
-    setBankFeedOperator: (body) => signedInOnly(() => {
-      requireAdmin();
-      const refusal = bankFeedOperatorRefusal(body.operatorName, body.operatorContact);
-      if (refusal) throw new ApiError(400, refusal, null, 'operator_invalid');
-      bankFeed.operatorName = body.operatorName.trim();
-      bankFeed.operatorContact = body.operatorContact.trim();
-      return bankFeedView();
-    }),
     makeBankFeedKeys: (body) => signedInOnly(() => {
       // The server's order: administrator, keys kept, readable keys replaced only when asked, then the fresh sign-in.
       requireAdmin();
       if (!bankFeed.keysInDataDir) throw new ApiError(409, BF_KEYS_NOT_KEPT, null, 'bank_feed_keys_not_kept');
       if (bankFeed.keys === 'ready' && !body.replace) throw new ApiError(409, BF_KEYS_EXIST, null, 'bank_feed_keys_exist');
       requireFresh(body.currentPassword);
+      if (bankFeed.keys !== 'none') bankFeed.pair += 1;
       bankFeed.keys = 'ready';
       return bankFeedView();
     }),
