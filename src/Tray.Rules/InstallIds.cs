@@ -39,6 +39,13 @@ public static partial class InstallIds
     /// </summary>
     public static string UpdateEventName(string sid) => "Local\\" + PackageId + "-update-" + Checked(sid);
 
+    /// <summary>
+    /// The event the tray sets when it takes an update request (docs/SPEC.md 4.36); the server waits on it after signalling
+    /// <see cref="UpdateEventName"/> and answers 202 only once it is set. Its name is the update event's with
+    /// <c>accepted-</c> after <c>-update-</c>, which the server works out from the name it was given.
+    /// </summary>
+    public static string UpdateAcceptedEventName(string sid) => "Local\\" + PackageId + "-update-accepted-" + Checked(sid);
+
     /// <summary>The data folder, given the account's <c>%LOCALAPPDATA%</c>.</summary>
     public static string DataFolder(string localAppData) => Path.Combine(localAppData, DataFolderName);
 

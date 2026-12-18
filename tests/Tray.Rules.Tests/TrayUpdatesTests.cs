@@ -197,6 +197,36 @@ public class TrayUpdatesTests
         Assert.Contains(rig.Log.Lines, l => l.StartsWith("The ready update could not be written for the server: ", StringComparison.Ordinal));
     }
 
+    // After an apply that failed (the updater started the old tray again), the update it downloaded is ready at once, so Install
+    // and Restart to update work without waiting for a check (docs/SPEC.md 4.35).
+    [Fact]
+    public void An_update_already_downloaded_is_ready_from_the_start_and_written_for_the_server()
+    {
+        using var rig = new TrayRig();
+        var releases = new FakeReleases { PendingRestart = new FakeReleases.Ready("1.0.1") };
+
+        var updates = new TrayUpdates(releases, rig.ConfigFolder, rig.Log, rig.Clock);
+
+        Assert.True(updates.IsReady);
+        Assert.Equal(0, releases.Checks);
+        Assert.Contains("\"1.0.1\"", File.ReadAllText(UpdateFile(rig)));
+        Assert.True(updates.ApplyAndRestart(openBrowser: false));
+        Assert.Equal([("1.0.1", true)], releases.Applies);
+    }
+
+    // update.json says only what this tray can apply: one left by an earlier run with nothing downloaded is removed at start.
+    [Fact]
+    public void With_nothing_downloaded_a_left_over_update_json_is_removed_at_the_start()
+    {
+        using var rig = new TrayRig();
+        UpdateState.WriteReady(rig.ConfigFolder, "1.0.1");
+
+        var updates = new TrayUpdates(new FakeReleases(), rig.ConfigFolder, rig.Log, rig.Clock);
+
+        Assert.False(updates.IsReady);
+        Assert.False(File.Exists(UpdateFile(rig)));
+    }
+
     [Fact]
     public void No_updates_checks_nothing_and_applies_nothing()
     {
