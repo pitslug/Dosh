@@ -26,34 +26,28 @@ The container listens on 8080, runs as a non-root user, and answers `GET /api/he
 
 ## First deployment behind Traefik
 
-1. **Registry access.** Only if pulling the image is refused (it is private until it is published): on the server, sign in once with a GitHub personal access token that has only `read:packages`:
-
-   ```
-   docker login ghcr.io -u pitslug
-   ```
-
-2. **Secrets.** Create two files in `$SECRETSDIR`, each holding one value and nothing else:
+1. **Secrets.** Create two files in `$SECRETSDIR`, each holding one value and nothing else:
    - `dosh_db_password`: a long random password for the database.
-   - `dosh_oidc_client_secret`: the client secret from the identity provider (step 3). If you are not using single sign-on yet, put any placeholder in it and leave `OIDC_ISSUER` unset.
+   - `dosh_oidc_client_secret`: the client secret from the identity provider (step 2). If you are not using single sign-on yet, put any placeholder in it and leave `OIDC_ISSUER` unset.
 
-3. **Identity provider.** Create an OIDC client for the app:
+2. **Identity provider.** Create an OIDC client for the app:
    - Callback URL: `https://dosh.<your domain>/signin-oidc`
    - Restrict who may use the client (a group) if `OIDC_AUTO_CREATE` is `true`.
-   - Put the client id in `.env` as `DOSH_OIDC_CLIENT_ID` and the secret in the file from step 2.
+   - Put the client id in `.env` as `DOSH_OIDC_CLIENT_ID` and the secret in the file from step 1.
 
-4. **Variables.** Add to the stack's `.env`: `DOSH_PORT` (a free host port), `DOSH_OIDC_CLIENT_ID` and `DOSH_TRUSTED_PROXIES` (the reverse proxy's fixed address as the app sees it, not the Docker network; see "Before exposing it to the internet"). The compose file requires it: without it `docker compose` stops with a message instead of starting the app on the wide default.
+3. **Variables.** Add to the stack's `.env`: `DOSH_PORT` (a free host port), `DOSH_OIDC_CLIENT_ID` and `DOSH_TRUSTED_PROXIES` (the reverse proxy's fixed address as the app sees it, not the Docker network; see "Before exposing it to the internet"). The compose file requires it: without it `docker compose` stops with a message instead of starting the app on the wide default.
 
-5. **Folders.** Create `$DATADIR/dosh/config` and `$DATADIR/dosh/db`. The config folder must be writable by `PUID:PGID` and by nobody else: `chmod 700 $DATADIR/dosh/config`. It holds the sign-in keys (see "Things to know").
+4. **Folders.** Create `$DATADIR/dosh/config` and `$DATADIR/dosh/db`. The config folder must be writable by `PUID:PGID` and by nobody else: `chmod 700 $DATADIR/dosh/config`. It holds the sign-in keys (see "Things to know").
 
-6. **Compose.** Copy `deploy/compose.traefik.yml` to `compose/dosh.yml`, add it to the root file's `include:` list, and add the two secrets to the root `secrets:` block if your set-up needs them declared there as well.
+5. **Compose.** Copy `deploy/compose.traefik.yml` to `compose/dosh.yml`, add it to the root file's `include:` list, and add the two secrets to the root `secrets:` block if your set-up needs them declared there as well.
 
-7. **Start.**
+6. **Start.**
 
    ```
    docker compose up -d dosh-db dosh
    ```
 
-8. **First user.** Open the site. With password sign-in enabled it shows a one-time set-up screen: create your user there. Single sign-on is refused until that is done, so nobody at the identity provider can claim the instance first. Once single sign-on works you can set `AUTH_PASSWORD_ENABLED` to `"false"`. If password sign-in is off and single sign-on is not set up, the app refuses to start: an error line just above the final one (the general start-up failure) says there is no way to sign in and names `AUTH_PASSWORD_ENABLED`.
+7. **First user.** Open the site. With password sign-in enabled it shows a one-time set-up screen: create your user there. Single sign-on is refused until that is done, so nobody at the identity provider can claim the instance first. Once single sign-on works you can set `AUTH_PASSWORD_ENABLED` to `"false"`. If password sign-in is off and single sign-on is not set up, the app refuses to start: an error line just above the final one (the general start-up failure) says there is no way to sign in and names `AUTH_PASSWORD_ENABLED`.
 
 ## Setting up sign-in in the app
 
