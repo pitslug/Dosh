@@ -3,8 +3,9 @@ name: Windows test build
 # GitHub offers a workflow_dispatch workflow only from the default branch: a test build can be started only once this
 # file is on main (then on any branch, from the Actions tab or `gh workflow run`).
 # A Windows test build for testers (docs/SPEC.md 4.35), run by hand on any branch: version X.Y.(Z+1)-test.<run number>
-# (.github/scripts/version.mjs test), published as the pre-release test-<version> through the same reusable workflow as
-# a release. No image is built and no release-shaped tag is made.
+# (.github/scripts/version.mjs test), published as the pre-release tagged with that version alone (owner, 18 December
+# 2026: one "test" in the name) through the same reusable workflow as a release, after which every older test build is
+# deleted. No image is built, and the tag never starts with v, so it is never release-shaped.
 on:
   workflow_dispatch:
 
@@ -18,11 +19,8 @@ permissions:
 
 jobs:
   prepare:
-    name: Version and older test builds
+    name: Version
     runs-on: ubuntu-latest
-    # Deletes older test builds' releases and tags.
-    permissions:
-      contents: write
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
@@ -35,20 +33,41 @@ jobs:
           node-version: 22
       - id: version
         run: node .github/scripts/version.mjs test
-      # Velopack's GitHub source reads only the 10 newest releases before it leaves out pre-releases, so too many test
-      # builds would hide a release. The four newest are kept, newest by the run number in the tag
-      # (test-X.Y.Z-test.<n>, the order the builds were made); with this one, at most five. Every delete is tried; any
-      # that failed stops the build afterwards rather than publish beside too many. A draft has no tag to remove.
-      - name: Delete test builds beyond the newest four
+
+  publish:
+    name: Publish
+    needs: prepare
+    # The reusable workflow's job asks for contents: write; a caller can only pass on what it holds.
+    permissions:
+      contents: write
+    uses: ./.github/workflows/windows-release.yml
+    with:
+      version: ${{ needs.prepare.outputs.version }}
+      tag: ${{ needs.prepare.outputs.version }}
+      prerelease: true
+      notes: docs/release-notes/test-build.md
+
+  # Only the newest test build stays on the Releases page (owner, 18 December 2026), deleted once this one is published,
+  # so a failed build leaves the last good one in place. Velopack's GitHub source reads only the 10 newest releases
+  # before it leaves out pre-releases, so this also keeps test builds from hiding a release. Both tag shapes are test
+  # builds: X.Y.Z-test.<n>, and test-X.Y.Z-test.<n> from before 18 December 2026. A draft has no tag to remove.
+  prune:
+    name: Delete older test builds
+    needs: [prepare, publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Delete every test build but this one
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          KEEP: ${{ needs.prepare.outputs.version }}
         run: |
           set -uo pipefail
           list=$(gh release list --limit 1000 --json tagName,isDraft --jq '
-            [.[] | select(.tagName | test("^test-[0-9]+\\.[0-9]+\\.[0-9]+-test\\.[0-9]+$"))
-                 | {tag: .tagName, draft: .isDraft, run: (.tagName | capture("-test\\.(?<n>[0-9]+)$").n | tonumber)}]
-            | sort_by(.run) | reverse | .[4:] | .[] | "\(.tag) \(.draft)"') || { echo "::error::Could not list the releases."; exit 1; }
+            .[] | select(.tagName | test("^(test-)?[0-9]+\\.[0-9]+\\.[0-9]+-test\\.[0-9]+$"))
+                | select(.tagName != env.KEEP) | "\(.tagName) \(.isDraft)"') || { echo "::error::Could not list the releases."; exit 1; }
           failed=0
           while read -r tag draft; do
             [ -n "$tag" ] || continue
@@ -60,16 +79,3 @@ jobs:
             fi
           done <<< "$list"
           if [ "$failed" -ne 0 ]; then echo "::error::Some older test builds could not be deleted."; exit 1; fi
-
-  publish:
-    name: Publish
-    needs: prepare
-    # The reusable workflow's job asks for contents: write; a caller can only pass on what it holds.
-    permissions:
-      contents: write
-    uses: ./.github/workflows/windows-release.yml
-    with:
-      version: ${{ needs.prepare.outputs.version }}
-      tag: test-${{ needs.prepare.outputs.version }}
-      prerelease: true
-      notes: docs/release-notes/test-build.md

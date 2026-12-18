@@ -294,7 +294,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      # Once a release is out every test build's tray moves on to it, so every test-* release and tag goes. This never
+      # Once a release is out every test build's tray moves on to it, so every test build's release and tag goes. This never
       # fails the release (docs/SPEC.md 4.35).
       - name: Delete every test build's release and tag
         continue-on-error: true
@@ -303,12 +303,13 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -uo pipefail
-          for tag in $(gh release list --limit 1000 --json tagName --jq '.[].tagName | select(startswith("test-"))'); do
+          # Both tag shapes: X.Y.Z-test.<n>, and test-X.Y.Z-test.<n> from before 18 December 2026.
+          for tag in $(gh release list --limit 1000 --json tagName --jq '.[].tagName | select(test("^(test-)?[0-9]+\\.[0-9]+\\.[0-9]+-test\\.[0-9]+$"))'); do
             echo "Deleting the test build $tag"
             gh release delete "$tag" --cleanup-tag --yes || echo "::warning::Could not delete the release $tag."
           done
           # Tags left without a release.
-          for ref in $(gh api --paginate "repos/$GH_REPO/git/matching-refs/tags/test-" --jq '.[].ref'); do
+          for ref in $(gh api --paginate "repos/$GH_REPO/git/matching-refs/tags/" --jq '.[].ref | select(test("^refs/tags/(test-)?[0-9]+\\.[0-9]+\\.[0-9]+-test\\.[0-9]+$"))'); do
             echo "Deleting the tag ${ref#refs/tags/}"
             gh api -X DELETE "repos/$GH_REPO/git/$ref" || echo "::warning::Could not delete $ref."
           done
