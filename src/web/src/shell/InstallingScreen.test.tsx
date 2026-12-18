@@ -31,7 +31,7 @@ beforeEach(() => {
   reads.version.length = 0;
   reloads = 0;
   vi.spyOn(pageReload, 'now').mockImplementation(() => { reloads++; });
-  startInstalling('1.0.1');
+  startInstalling('1.0.0', '1.0.1');
 });
 afterEach(async () => {
   await act(async () => { await vi.runOnlyPendingTimersAsync(); });
@@ -42,7 +42,7 @@ afterEach(async () => {
   sessionStorage.clear();
 });
 
-const showScreen = () => render(<div id="app"><p>The page behind</p></div>).container && render(<InstallingScreen target="1.0.1" appName="Household Budget" />);
+const showScreen = () => render(<div id="app"><p>The page behind</p></div>).container && render(<InstallingScreen from="1.0.0" target="1.0.1" appName="Household Budget" />);
 const step = (name: RegExp) => screen.getByText(name).closest('li') as HTMLElement;
 const current = () => document.querySelector('[aria-current="step"]')?.textContent;
 /** The next poll comes due. */
@@ -75,7 +75,7 @@ describe('the installing screen', () => {
     await answerVersion('1.0.0');
 
     expect(current()).toBe('Closing Household Budget');
-    expect(readInstall()).toEqual({ installing: '1.0.1', failed: null });
+    expect(readInstall()).toEqual({ installing: { from: '1.0.0', to: '1.0.1' }, failed: null });
     expect(reloads).toBe(0);
   });
 
@@ -89,7 +89,7 @@ describe('the installing screen', () => {
       await answerVersion('1.0.0');
       await tick();
     }
-    expect(readInstall()).toEqual({ installing: '1.0.1', failed: null });
+    expect(readInstall()).toEqual({ installing: { from: '1.0.0', to: '1.0.1' }, failed: null });
     await answerHealth(true);
     await answerVersion('1.0.0');
 
@@ -130,6 +130,20 @@ describe('the installing screen', () => {
     await tick(0);
     await answerHealth(true);
     await answerVersion('1.0.1');
+
+    expect(current()).toBe('Opening your budget');
+    await tick(OPEN_MS);
+    expect(reloads).toBe(1);
+  });
+
+  // A server back on any version newer than the one before Install has installed (owner, 19 December 2026).
+  it('opens when the server comes back on a newer version than the one asked for', async () => {
+    showScreen();
+    await tick(0);
+    await answerHealth(false);
+    await tick();
+    await answerHealth(true);
+    await answerVersion('1.0.2');
 
     expect(current()).toBe('Opening your budget');
     await tick(OPEN_MS);
@@ -199,7 +213,7 @@ describe('the installing screen', () => {
     await tick(READ_MS);
     await tick();
 
-    expect(readInstall()).toEqual({ installing: '1.0.1', failed: null });
+    expect(readInstall()).toEqual({ installing: { from: '1.0.0', to: '1.0.1' }, failed: null });
     expect(reads.health.length).toBeGreaterThan(0);
   });
 
