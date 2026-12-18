@@ -123,6 +123,16 @@ public class ServerEnvironmentTests
     }
 
     [Fact]
+    public void The_update_event_s_name_is_given_to_the_server_when_the_tray_has_one()
+    {
+        var env = ServerEnvironment.For(Data, 47815, Everything, reset: null, updateEvent: "Local\\Dosh-update-S-1-5-21-1000");
+
+        Assert.Equal("Local\\Dosh-update-S-1-5-21-1000", env["UPDATE_INSTALL_EVENT"]);
+        Assert.Equal(WindowsList.Length + ServerList.Length + 1, env.Count);
+        Assert.False(ServerEnvironment.For(Data, 47815, Everything, reset: null).ContainsKey("UPDATE_INSTALL_EVENT"));
+    }
+
+    [Fact]
     public void A_data_folder_that_is_not_a_full_path_is_refused()
     {
         Assert.Throws<ArgumentException>(() => ServerEnvironment.For("DoshData", 47815, Everything, reset: null));

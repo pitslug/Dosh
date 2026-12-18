@@ -180,6 +180,9 @@ public sealed class FakeReleases : IReleaseSource
 
     public List<(string Version, bool Restart)> Applies { get; } = [];
 
+    /// <summary>The arguments each apply gives the tray it starts again, in the order of <see cref="Applies"/>.</summary>
+    public List<IReadOnlyList<string>> ApplyArguments { get; } = [];
+
     public IReadyUpdate? PendingRestart { get; set; }
 
     public Task<IFoundUpdate?> CheckForUpdatesAsync()
@@ -232,9 +235,10 @@ public sealed class FakeReleases : IReleaseSource
 
     public void ReleaseDownload() => heldDownload?.TrySetResult();
 
-    public void Apply(IReadyUpdate ready, bool restart)
+    public void Apply(IReadyUpdate ready, bool restart, IReadOnlyList<string> restartArguments)
     {
         Applies.Add((ready.Version, restart));
+        ApplyArguments.Add(restartArguments);
         if (FailApplies is { } fail) throw fail;
     }
 
@@ -392,7 +396,7 @@ public sealed class TrayRig : IDisposable
     private readonly SynchronizationContext? previous;
 
     public TrayRig(bool atSignIn = false, bool checksOff = false, Func<DesktopSettings, DesktopSettings>? settings = null,
-        bool noDocuments = false)
+        bool noDocuments = false, bool noBrowser = false, string? updateEventName = null)
     {
         previous = SynchronizationContext.Current;
         SynchronizationContext.SetSynchronizationContext(Thread);
@@ -406,16 +410,17 @@ public sealed class TrayRig : IDisposable
         // Through the context, not ITrayThread, so CorePosts counts only the core's own posts.
         Releases.Deliver = action => Thread.Post(_ => action(), null);
         Updates = checksOff ? new NoUpdates() : new TrayUpdates(Releases, ConfigFolder, Log, Clock);
-        Core = new TrayCore(new TrayOptions(DisplayName, Folder.Path, atSignIn),
+        Core = new TrayCore(new TrayOptions(DisplayName, Folder.Path, atSignIn) { NoBrowser = noBrowser, UpdateEventName = updateEventName },
             new TrayPorts(Server, Updates, Copier, Dialogs, Desktop, SettingsFile, Log, Thread, Clock, _ => null));
     }
 
     /// <summary>A start with the port stored and the first start's question already answered.</summary>
     public static TrayRig Settled(bool atSignIn = false, bool checksOff = false,
-        Func<DesktopSettings, DesktopSettings>? settings = null)
+        Func<DesktopSettings, DesktopSettings>? settings = null, bool noBrowser = false, string? updateEventName = null)
     {
         var change = settings ?? (s => s);
-        return new TrayRig(atSignIn, checksOff, s => change(s with { Port = Ports.First, FirstStartDone = true }));
+        return new TrayRig(atSignIn, checksOff, s => change(s with { Port = Ports.First, FirstStartDone = true }),
+            noBrowser: noBrowser, updateEventName: updateEventName);
     }
 
     public TestFolder Folder { get; } = new();
