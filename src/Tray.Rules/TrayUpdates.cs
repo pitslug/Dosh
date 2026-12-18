@@ -125,7 +125,11 @@ public sealed class TrayUpdates : IUpdates
     private readonly OneAtATime<UpdateCheckOutcome> checks = new();
     private IReadyUpdate? ready;
     private string? announced;
-    /// <summary>A check is downloading what it found: a check that joins it writes "downloading" again, and a failure now is the download's.</summary>
+    /// <summary>
+    /// A check is downloading what it found: a check that joins it writes "downloading" again, and a failure now is the
+    /// download's. Safe without a lock only because every continuation of a check runs on the tray's thread; it is cleared
+    /// as soon as the download returns, before anything that writes the end.
+    /// </summary>
     private bool downloading;
     private bool failedDownloading;
 
@@ -242,6 +246,8 @@ public sealed class TrayUpdates : IUpdates
         Record(UpdateState.Downloading);
         using var deadline = new CancellationTokenSource(UpdateRules.DownloadDeadline, time);
         await source.DownloadAsync(found, deadline.Token);
+        // Downloaded: whatever fails after this (update.json, a Ready handler) is the check's, never the download's.
+        downloading = false;
         return found.Target;
     }
 
@@ -251,7 +257,7 @@ public sealed class TrayUpdates : IUpdates
         {
             UpdateState.WriteReady(configFolder, version);
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
             // Written again at the next check; the update is still ready for Quit and Restart to update.
             log.Write("The ready update could not be written for the server: " + e.GetType().Name + ".");

@@ -30,8 +30,9 @@ public sealed record LastCheckView(DateTimeOffset At, string Outcome)
 /// asked of GitHub or the tray at most once a minute (<see cref="MinimumGap"/>, judged on the wall clock, so a clock set back
 /// never holds a check off); and, on a server, when the release check (<see cref="UpdateCheck"/>) last ended and whether it
 /// read an answer. A singleton, thread-safe. Every moment it gives is UTC, cut to the millisecond (<see cref="Moment"/>), and
-/// later than every moment it gave before (<see cref="Stamp"/>), so on a server a check always ends after the press it
-/// serves and a press is after every check before it, whatever the clock does.
+/// on a server later than every moment it gave before (<see cref="Stamp"/>), so a check always ends after the press it serves
+/// and a press is after every check before it, whatever the clock does. On Windows the tray writes the end with the wall
+/// clock, so a press's moment there is the wall clock's too.
 /// </summary>
 public sealed class UpdateCheckState(TimeProvider time)
 {
@@ -65,15 +66,19 @@ public sealed class UpdateCheckState(TimeProvider time)
 
     /// <summary>
     /// A press: within <see cref="MinimumGap"/> of the last check's start (and not before it on the wall clock), that start and
-    /// not started; otherwise a new moment, started, and on a server the release check is woken.
+    /// not started; otherwise a new moment, started, and on a server the release check is woken. <paramref name="endedHere"/>:
+    /// the check's end is written by this server (a server), so the moment goes forward from every earlier one; otherwise
+    /// (Windows, the tray writes the end) it is the wall clock's.
     /// </summary>
-    public (DateTimeOffset Since, bool Started) Ask()
+    public (DateTimeOffset Since, bool Started) Ask(bool endedHere = true)
     {
         var wall = time.GetUtcNow();
         lock (_gate)
         {
             if (WithinGap(wall)) return (_began!.Value, false);
-            var since = Stamp(wall);
+            // On a server the end is written here too, so both go forward together; on Windows the tray writes the end with
+            // the wall clock, so since is the wall clock's as well: one clock line for what the page compares.
+            var since = endedHere ? Stamp(wall) : Moment(wall);
             _began = since;
             _beganWall = wall;
             _pending = true;
@@ -203,7 +208,9 @@ public sealed partial class NamedEventCheckSignal(string? name) : IUpdateCheckSi
 
 /// <summary>
 /// The tray's last check, <c>update-check.json</c> in the data directory beside <c>update.json</c> (docs/SPEC.md 4.36),
-/// written only by the tray at the end of every check: <c>{ "at": moment, "outcome": "upToDate" | "found" | "failed" }</c>.
+/// written only by the tray: <c>{ "at": moment, "outcome": word }</c>, at the end of every check (<c>upToDate</c>, <c>found</c>,
+/// <c>failed</c>) and at each phase of its download (<c>downloading</c>, written again when a check joins one, and
+/// <c>downloadFailed</c>).
 /// Read on each version read on Windows, as <c>update.json</c> is: at most <see cref="UpdateFile.MaxBytes"/>, anything else
 /// (no file, too long, not JSON, another shape, a moment later than now) read as no check, and nothing here ever throws.
 /// </summary>
@@ -290,7 +297,7 @@ public static class UpdateCheckNow
 
         var state = services.GetRequiredService<UpdateCheckState>();
         var logger = services.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(UpdateCheckNow).FullName!);
-        var (since, started) = state.Ask();
+        var (since, started) = state.Ask(endedHere: install.Kind != InstallKind.Windows);
         if (started && install.Kind == InstallKind.Windows && !signal.Signal())
         {
             state.Withdraw(since);

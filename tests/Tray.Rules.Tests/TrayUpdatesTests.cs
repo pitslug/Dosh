@@ -427,4 +427,30 @@ public class TrayUpdatesTests
         Assert.Equal(UpdateCheckOutcome.NewlyReady, Done(check));
         Assert.Contains(rig.Log.Lines, l => l.StartsWith("The check's outcome could not be written for the server: ", StringComparison.Ordinal));
     }
+
+    // Second review, 19 December 2026: once the download has returned, nothing that fails after it is the download's.
+    [Fact]
+    public void A_failure_after_the_download_returned_is_never_recorded_as_download_failed()
+    {
+        using var rig = new TrayRig();
+        rig.Releases.Newer = "1.0.1";
+        rig.Updates.Ready += () => throw new InvalidOperationException("invented");
+
+        Assert.Equal(UpdateCheckOutcome.Failed, Check(rig));
+
+        Assert.Equal("failed", ReadCheckFile(rig).Outcome);
+    }
+
+    // Second review: SPEC 4.35's "never throws" holds for the start too, with an update already downloaded.
+    [Fact]
+    public void An_update_already_downloaded_with_a_refused_path_never_makes_the_start_throw()
+    {
+        using var rig = new TrayRig();
+        rig.Releases.PendingRestart = new FakeReleases.Ready("1.0.1");
+
+        var updates = new TrayUpdates(rig.Releases, Path.Combine(rig.ConfigFolder, "bad\0name"), rig.Log, rig.Clock);
+
+        Assert.True(updates.IsReady);
+        Assert.Contains(rig.Log.Lines, l => l.StartsWith("The ready update could not be written for the server: ", StringComparison.Ordinal));
+    }
 }

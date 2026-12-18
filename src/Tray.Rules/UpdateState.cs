@@ -58,8 +58,8 @@ public static partial class UpdateState
     public static readonly IReadOnlyList<string> CheckRecords = ["upToDate", "found", "failed", Downloading, DownloadFailed];
 
     /// <summary>
-    /// Writes <c>{ "at": moment, "outcome": "upToDate" | "found" | "failed" }</c> whole, at the end of every check: found for
-    /// an update ready (announced now or before). Throws <see cref="IOException"/> or <see cref="UnauthorizedAccessException"/>
+    /// Writes the end of a check, <c>{ "at": moment, "outcome": "upToDate" | "found" | "failed" }</c>, whole: found for an
+    /// update ready (announced now or before). The download's two records go through the word overload. Throws <see cref="IOException"/> or <see cref="UnauthorizedAccessException"/>
     /// when it cannot be written; the check is unaffected.
     /// </summary>
     public static void WriteCheck(string configDir, DateTimeOffset at, UpdateCheckOutcome outcome) => WriteCheck(configDir, at, outcome switch

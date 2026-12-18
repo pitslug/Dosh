@@ -376,6 +376,23 @@ public sealed class UpdateCheckNowTests : IDisposable
         Assert.True(since > state.Last!.Value.At);
     }
 
+    // Second review, 19 December 2026: on Windows the tray writes the end with the wall clock, so since is the wall clock's
+    // too; only the server, which writes both, keeps them going forward.
+    [Fact]
+    public void On_windows_since_is_the_wall_clocks_moment_even_after_the_clock_was_set_back()
+    {
+        var start = new DateTimeOffset(2026, 12, 19, 1, 0, 0, TimeSpan.Zero);
+        var clock = new SettableClock(start);
+        var state = new UpdateCheckState(clock);
+        state.Ask(endedHere: false);
+
+        clock.Now -= TimeSpan.FromMinutes(10);
+        var (since, started) = state.Ask(endedHere: false);
+
+        Assert.True(started);
+        Assert.Equal(start - TimeSpan.FromMinutes(10), since);
+    }
+
     [Fact]
     public void A_timer_check_due_within_a_minute_of_a_press_check_is_left_out()
     {
