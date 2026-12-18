@@ -31,6 +31,9 @@ import { useGroupPanel } from './GroupPanel';
 import { PanelGrip } from '../../shell/PanelGrip';
 import { DETAIL_PANEL, detailCap, widthStyle } from '../../shell/panelWidth';
 import { usePanelWidth } from '../../shell/usePanelWidth';
+import { useFocusTarget } from '../../ui/useFocusTarget';
+import { GettingStartedCard } from './GettingStartedCard';
+import { useGettingStarted } from './useGettingStarted';
 
 /** The window open over the page. Categories are edited in the Categories window; the row menu offers Rename and Hide. */
 type Open = { kind: 'need'; categoryId: string } | null;
@@ -78,8 +81,11 @@ export function BudgetPage() {
   // Undo and redo for this budget's allocations (SPEC 4.14), on the budget whose figures are shown.
   const undo = useUndoControls(data ? budgetUndoPage(data.budgetId) : null,
     allocate.editing || mover.open ? UNDO_TEXT.amountOpen : rowMenu.asking || groupPanel.asking ? HIDE_TEXT.questionOpen : null);
-  // Why nothing shows, if nothing does: from every group and category, hidden ones included.
-  const empty = useMemo(() => (data ? emptyReason(data.groups) : null), [data]);
+  // Getting started (SPEC 4.38): ticked only from the server's facts, gone once all are done or it is hidden.
+  const [starting, hideStart] = useGettingStarted(budgetId, data?.gettingStarted);
+  const focusTo = useFocusTarget();
+  // Why nothing shows, if nothing does: from every group and category, hidden ones included. Getting started says it instead.
+  const empty = useMemo(() => (data && !starting ? emptyReason(data.groups) : null), [data, starting]);
   const shown = shownData;
   const ctx: TextContext | null = useMemo(() => data ? {
     month: data.month, weeksInMonth: data.weeksInMonth, weekCountWeekday: data.weekCountWeekday,
@@ -99,6 +105,9 @@ export function BudgetPage() {
   return (
     <div className="col">
       <Headline data={shown} target={target} month={month} view={view} onView={setView} currentMonth={currentMonth} onMonth={setMonth} undo={undo} layoutSwitch={!phone} />
+      {starting && data && (
+        <GettingStartedCard data={data} accounts={accounts} onHide={(next) => { hideStart(); focusTo(() => (next?.isConnected ? next : null)); }} />
+      )}
       <ModeBar data={shown} view={view} />
       {budget.error && (
         <p className="pane pad" role="alert">{budget.error.message}{' '}<button type="button" className="btn sm" onClick={() => void budget.refetch()}>Try again</button></p>

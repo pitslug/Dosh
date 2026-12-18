@@ -1011,6 +1011,19 @@ export interface ComingUpEntry {
   kind: 'pay' | 'bill'; scheduledItemId: Id; categoryId: Id | null; name: string; date: IsoDate; amountCents: Cents; covered: boolean | null;
 }
 
+/**
+ * Getting started (SPEC 4.38): which of the five steps the budget has done, as at today whatever month is viewed, what
+ * today's month still has to give a job (0 unless Unallocated is above zero), and whether the suggested list is offered.
+ * The client works none of it out.
+ */
+export interface GettingStarted {
+  accounts: boolean; pay: boolean; envelopes: boolean; everyDollarHasAJob: boolean; spending: boolean;
+  stillNeedsAJobCents: Cents; offersSuggestedList: boolean;
+}
+
+/** What `POST /categories/starter` added (SPEC 4.38). */
+export interface StarterResult { groupCount: number; categoryCount: number }
+
 /** Days of cash on the month read (SPEC 4.30). Every figure is the server's. */
 export interface DaysOfCash { days: number; dailySpendCents: Cents; fromDate: IsoDate; toDate: IsoDate }
 
@@ -1037,6 +1050,8 @@ export interface BudgetMonth {
    * to judge: the page shows a dash and "Not enough spending yet".
    */
   daysOfCash: DaysOfCash | null;
+  /** Getting started's facts (SPEC 4.38), on every month answer. */
+  gettingStarted: GettingStarted;
   weeksInMonth: number;
   weekCountWeekday: Weekday;
   weeksToPay: WeeksToPay | null;

@@ -4,7 +4,7 @@
 // figures are canned, and its schedule preview dates are invented.
 import { ApiError, BUDGET_NOT_FOUND, type Api, type BudgetApi } from '../api';
 import type {
-  Account, AuthConfig, BankFeed, Budget, FreshSignIn, SignInSettings, SignInSettingsUpdate, BudgetBill, BudgetCategory, BudgetGroup, BudgetMonth, DaysOfCash, CategoryGroup, CategoryItem, CategorySummary, Figures, Funding, Mode,
+  Account, AuthConfig, BankFeed, Budget, FreshSignIn, SignInSettings, SignInSettingsUpdate, BudgetBill, BudgetCategory, BudgetGroup, BudgetMonth, DaysOfCash, GettingStarted, StarterResult, CategoryGroup, CategoryItem, CategorySummary, Figures, Funding, Mode,
   BudgetBuffer, BufferNotInEffect, CategoryChoice, ComingUpEntry, Need, Payee, PayeeDetail, PayeeOtherName, UsedCategory, Priority, ProblemDetails, Runway, Scale, Schedule, ScheduledItem, Transaction, UndoResult, UpdateTransactionRequest, UserSummary, Invite, Me, Weekday,
   AllAccountsList, AllAccountsQuery, AllocationMoves, EditTransactionRequest, BulkFilter, BulkRequest, BulkResult, AllocationChangeKind, MoveLine, LoanFrequency, LoanRate, LoanTermsRequest, TransactionState, HideResult,
   HideGroupResult, MergeView, PayeeRuleKind, PaymentLearned, RuleMade, VersionView,
@@ -92,6 +92,14 @@ const BUFFER_TAKES_NO_ITEMS = 'buffer_takes_no_items';
 const BUFFER_STAYS_SHOWN = 'buffer_stays_shown';
 /** A merge whose counts are no longer the ones the person was asked about (SPEC 4.9, "Merging a category"). */
 const MERGE_CHANGED = 'merge_changed';
+/** The suggested list (SPEC 4.38), as the server's `StarterCategories`: its code, refusal and groups in order. */
+const STARTER_HAS_CATEGORIES = 'starter_has_categories';
+const STARTER_HAS_CATEGORIES_TEXT = 'This budget already has categories, so the suggested list was not added. Add more in Categories.';
+const STARTER: [group: string, categories: string[]][] = [
+  ['Bills', ['Rent or mortgage', 'Power', 'Water', 'Phone and internet', 'Insurance', 'Council rates']],
+  ['Everyday', ['Groceries', 'Fuel and transport', 'Eating out', 'Household']],
+  ['Goals', ['Emergency fund', 'Holiday', 'Christmas and gifts']],
+];
 const HAS_HISTORY = 'category_has_history';
 /**
  * The one rule of the three order writes (ListOrder on the server, SPEC 4.32), with its status, code and words: 400 for no ids or
@@ -1848,6 +1856,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         .reduce((s, t) => s + t.amountCents, 0);
       return {
         daysOfCash: daysOfCash(),
+        gettingStarted: gettingStarted(),
         // Simplified: a later month shows today's Unallocated (allocating there comes off it, SPEC 4.6); an earlier one none.
         budgetId, month, scale, mode, unallocatedCents: monthUnallocated(month),
         incomeCents: txns.filter((t) => t.isIncome && t.date.startsWith(month)).reduce((s, t) => s + t.amountCents, 0),
@@ -1872,6 +1881,21 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
      * or split, from the later of today less 89 days and the first transaction, to today, refunds taken off. The shape and
      * the nulls are the server's.
      */
+    /** Getting started (SPEC 4.38), as the server's `GettingStarted.For`, as at the fixtures' today whatever month is viewed. */
+    const gettingStarted = (): GettingStarted => {
+      const own = groups.flatMap((g) => g.categories.flatMap((c) => (c.items ? c.items.map((l) => ({ l, parent: c.id as string | null })) : c.leaf ? [{ l: c.leaf, parent: null }] : [])));
+      const now = monthUnallocated(FIXTURE_MONTH);
+      return {
+        accounts: accounts.some((a) => !a.isClosed),
+        pay: scheduled.some((x) => x.kind === 'pay' && x.isActive),
+        envelopes: own.some(({ l, parent }) => l.kind === 'normal' && !hidden.has(l.id) && (parent === null || !hidden.has(parent))),
+        everyDollarHasAJob: allLeaves().some((l) => leafFigures(l, FIXTURE_MONTH).allocatedCents !== 0) && now <= 0,
+        spending: txns.some((t) => !t.isStartingBalance && !t.isBalancing),
+        stillNeedsAJobCents: Math.max(0, now),
+        offersSuggestedList: starterOffered(),
+      };
+    };
+
     const daysOfCash = (): DaysOfCash | null => {
       const held = accounts.filter((a) => !a.isClosed && (a.group === 'cash' || a.group === 'credit'));
       const cashHeld = held.reduce((t, a) => t + accountView(a.id).balanceCents, 0);
@@ -2042,6 +2066,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       };
     };
     const blankLeaf = (id: string, name: string): SeedLeaf => ({ id, name, kind: 'normal', need: null, monthNeed: 0, allocated: 0, spent: 0, available: 0, cover: 0 });
+    /** As the server's `StarterCategories.Offered`: no category but card and loan payment categories (a hidden one counts). */
+    const starterOffered = () => !groups.some((g) => g.categories.some((c) => c.items || (c.leaf?.kind ?? 'normal') === 'normal'));
     /** The server's one rule for names (owner, 2 December 2026): one category or line item per name, case ignored; groups not counted. */
     const refuseUsedName = (name: string, selfId?: string) => {
       const want = name.trim().toLowerCase();
@@ -3317,6 +3343,23 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         groups.push(g);
         resort();
         return { id: g.id, name: g.name, sortOrder: orderOf(g.id), systemKind: null };
+      }),
+      // As CategoryService.AddStarterAsync (SPEC 4.38): the same rule, order, names check and words; nothing added on a refusal.
+      addStarterCategories: () => requireSignIn((): StarterResult => {
+        if (!starterOffered()) throw new ApiError(409, STARTER_HAS_CATEGORIES_TEXT, null, STARTER_HAS_CATEGORIES);
+        for (const [, names] of STARTER) for (const n of names) refuseUsedName(n);
+        for (const [name, names] of STARTER) {
+          const g: SeedGroup = { id: newId('g'), name, categories: [] };
+          orders.set(g.id, nextOrder(groups));
+          groups.push(g);
+          names.forEach((n, i) => {
+            const leaf = blankLeaf(newId('cat'), n);
+            orders.set(leaf.id, i);
+            g.categories.push({ id: leaf.id, name: leaf.name, leaf });
+          });
+        }
+        resort();
+        return { groupCount: STARTER.length, categoryCount: STARTER.reduce((t, [, names]) => t + names.length, 0) };
       }),
       updateCategoryGroup: (id, body) => requireSignIn(() => {
         const g = groups.find((x) => x.id === id);
