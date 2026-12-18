@@ -20,7 +20,7 @@ vi.mock('../api', async (importOriginal) => {
   return { ...real, useFixtures: false, api };
 });
 
-const { InstallingScreen, POLL_MS, OPEN_MS, SLOW_MS } = await import('./InstallingScreen');
+const { InstallingScreen, POLL_MS, OPEN_MS, SLOW_MS, READ_MS, CLOSING_MS } = await import('./InstallingScreen');
 const { pageReload } = await import('./pageReload');
 const { readInstall, resetUpdateInstall, startInstalling } = await import('./updateInstall');
 
@@ -65,7 +65,7 @@ describe('the installing screen', () => {
     expect(document.getElementById('app')?.hasAttribute('inert')).toBe(true);
   });
 
-  it('stays on Closing while the old version still answers', async () => {
+  it('stays on Closing while the old version still answers, for up to 30 seconds', async () => {
     showScreen();
     await tick(0);
     await answerHealth(true);
@@ -76,6 +76,24 @@ describe('the installing screen', () => {
 
     expect(current()).toBe('Closing Household Budget');
     expect(readInstall()).toEqual({ installing: '1.0.1', failed: null });
+    expect(reloads).toBe(0);
+  });
+
+  // The tray took the request but never stopped the server (it dropped it after a check found nothing): the page says so
+  // rather than wait for ever.
+  it('says the version did not install when the old version still answers 30 seconds after Install', async () => {
+    showScreen();
+    await tick(0);
+    for (let waited = 0; waited < CLOSING_MS; waited += POLL_MS) {
+      await answerHealth(true);
+      await answerVersion('1.0.0');
+      await tick();
+    }
+    expect(readInstall()).toEqual({ installing: '1.0.1', failed: null });
+    await answerHealth(true);
+    await answerVersion('1.0.0');
+
+    expect(readInstall()).toEqual({ installing: null, failed: '1.0.1' });
     expect(reloads).toBe(0);
   });
 
@@ -154,21 +172,47 @@ describe('the installing screen', () => {
     expect(reloads).toBe(0);
   });
 
-  it('starts no second read while one is on its way', async () => {
+  it('starts no second read while one is on its way within its deadline', async () => {
     showScreen();
     await tick(0);
-    await tick(POLL_MS * 10);
+    await tick(READ_MS - 1);
 
     expect(reads.health).toHaveLength(1);
   });
 
-  it('adds the note about a large budget after three minutes', async () => {
+  it('counts a health read with no answer by its deadline as the server not answering, and reads again', async () => {
     showScreen();
+    await tick(0);
+    await tick(READ_MS);
+
+    expect(current()).toBe('Installing 1.0.1');
+    await tick();
+    expect(reads.health).toHaveLength(2);
+  });
+
+  it('keeps reading when a version read has no answer by its deadline', async () => {
+    showScreen();
+    await tick(0);
+    await answerHealth(false);
+    await tick();
+    await answerHealth(true);
+    await tick(READ_MS);
+    await tick();
+
+    expect(readInstall()).toEqual({ installing: '1.0.1', failed: null });
+    expect(reads.health.length).toBeGreaterThan(0);
+  });
+
+  it('after three minutes Installing, says the app has not come back and how to start it, in words true either way', async () => {
+    showScreen();
+    await tick(0);
+    await answerHealth(false);
     await tick(SLOW_MS - 1);
-    expect(screen.queryByText(/taking longer than usual/)).toBeNull();
+    expect(screen.queryByText(/has not come back yet/)).toBeNull();
     await tick(1);
 
-    expect(screen.getByText('This is taking longer than usual. Household Budget may be upgrading a large budget; it opens as soon as it is ready.')).toBeTruthy();
+    expect(current()).toBe('Installing 1.0.1');
+    expect(screen.getByText('Household Budget has not come back yet. If it does not, start it from the Start menu; this page carries on when it answers.')).toBeTruthy();
   });
 
   it('stops reading when it is closed, and gives the page back', async () => {

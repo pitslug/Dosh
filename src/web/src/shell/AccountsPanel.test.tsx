@@ -379,6 +379,29 @@ describe('the version at the bottom of the panel', () => {
     expect(screen.getByRole('dialog', { name: 'Updating to 4.6.0' })).toBeTruthy();
   });
 
+  it('when the installing screen closes on did not install, moves the focus to Try again', async () => {
+    served.version = view({ latest: '4.6.0', installKind: 'windows', canInstall: true });
+    startInstalling('4.6.0');
+    show([account('a1', 'Everyday', 0)]);
+    expect(screen.getByRole('dialog', { name: 'Updating to 4.6.0' })).toBeTruthy();
+
+    await act(async () => { installFailed(); });
+
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Try again' }));
+  });
+
+  it('once the read no longer offers Install, a version that did not install shows the plain box, not amber with no button', () => {
+    served.version = view({ latest: '4.6.0', releaseUrl: releasePage, installKind: 'windows', canInstall: false });
+    startInstalling('4.6.0');
+    installFailed();
+    show([account('a1', 'Everyday', 0)]);
+
+    const b = box() as HTMLElement;
+    expect(b.className).toBe('update-box');
+    expect(b.querySelector('.ub-head')?.textContent).toBe('New version available: 4.6.0');
+  });
+
   it('after the page reloads on the new version, says so once and forgets what was installing', async () => {
     sessionStorage.setItem(INSTALLING_KEY, '4.6.0');
     served.version = view({ version: '4.6.0' });
