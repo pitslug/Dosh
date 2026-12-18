@@ -123,7 +123,7 @@ public sealed class SqliteWalTests : IDisposable
         Assert.Equal("wal", await JournalModeAsync());
     }
 
-    [Fact]
+    [Budgets.SqliteHostFact]
     public async Task The_in_memory_test_host_answers_memory_and_starts()
     {
         using var host = new TestHost();

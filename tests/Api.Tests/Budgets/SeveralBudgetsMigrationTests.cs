@@ -17,6 +17,19 @@ public sealed class PostgresFactAttribute : FactAttribute
 }
 
 /// <summary>
+/// A test of the default test host's own sqlite database: skipped when TEST_POSTGRES is set, because the host is then
+/// on Postgres (AGENTS: a test that describes the test host's database is right on both providers).
+/// </summary>
+public sealed class SqliteHostFactAttribute : FactAttribute
+{
+    public SqliteHostFactAttribute()
+    {
+        if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("TEST_POSTGRES")))
+            Skip = "The test host is on Postgres here; this test is about its sqlite database.";
+    }
+}
+
+/// <summary>
 /// The hand-edited <c>SeveralBudgets</c> migration (docs/SPEC.md 4.10). Only Postgres runs migrations, so these run
 /// only where TEST_POSTGRES is set. All rows are synthetic.
 /// </summary>
