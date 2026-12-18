@@ -251,6 +251,7 @@ export function createHttpApi(options: HttpOptions = {}): Api {
     forBudget,
     getVersion: () => get('/version'),
     installUpdate: () => post('/update/install'),
+    checkForUpdates: () => post('/update/check'),
     serverAnswers: async () => {
       try {
         const res = await doFetch('/api/health', { method: 'GET', headers: { Accept: 'application/json' }, credentials: 'same-origin', cache: 'no-store' });

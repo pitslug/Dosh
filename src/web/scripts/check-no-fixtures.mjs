@@ -42,6 +42,8 @@ const MARKERS = [
   '9.9.9-fixtures', 'fixtures-update', 'fixture-owner/fixture-app',
   // Install's refusals the fixtures answer as the server does (SPEC 4.36); the client shows only the answer's words.
   'Only the Windows app installs updates from here.', 'No update is ready to install.',
+  // Check for updates' refusal the fixtures answer as the server does (SPEC 4.36, owner 19 December 2026).
+  ' is set not to check for updates.',
   // The preview's record of an Install played through (`installed:<version>` under `fixtures-update`).
   'installed:',
   // Matching bank rows with typed ones (SPEC 4.19): the trial budget's bank words, and the merge refusals the client only shows

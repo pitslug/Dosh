@@ -7,7 +7,7 @@ import type {
   Account, AuthConfig, BankFeed, Budget, FreshSignIn, SignInSettings, SignInSettingsUpdate, BudgetBill, BudgetCategory, BudgetGroup, BudgetMonth, DaysOfCash, GettingStarted, StarterResult, CategoryGroup, CategoryItem, CategorySummary, Figures, Funding, Mode,
   BudgetBuffer, BufferNotInEffect, CategoryChoice, ComingUpEntry, Need, Payee, PayeeDetail, PayeeOtherName, UsedCategory, Priority, ProblemDetails, Runway, Scale, Schedule, ScheduledItem, Transaction, UndoResult, UpdateTransactionRequest, UserSummary, Invite, Me, Weekday,
   AllAccountsList, AllAccountsQuery, AllocationMoves, EditTransactionRequest, BulkFilter, BulkRequest, BulkResult, AllocationChangeKind, MoveLine, LoanFrequency, LoanRate, LoanTermsRequest, TransactionState, HideResult,
-  HideGroupResult, MergeView, PayeeRuleKind, PaymentLearned, RuleMade, VersionView,
+  HideGroupResult, MergeView, PayeeRuleKind, PaymentLearned, RuleMade, VersionView, LastCheck,
 } from '../types';
 import { fixtureYnabImport } from './ynabImport';
 import { fixtureBankFeedLinks, type FixtureBankFeedLinksSeed } from './bankFeedLinks';
@@ -261,6 +261,11 @@ export interface FixtureOptions {
   latestVersion?: string;
   /** Whether the invented server is a server (the default) or the Windows app (SPEC 4.36). */
   installKind?: 'server' | 'windows';
+  /**
+   * What the invented check for updates finds (SPEC 4.36): up to date by default; `found` brings in `latestVersion`, or
+   * 10.0.0; `off`, a copy that does not check.
+   */
+  updateCheck?: 'upToDate' | 'found' | 'failed' | 'off';
 }
 
 export interface FixtureBankFeedSeed {
@@ -346,15 +351,20 @@ function getUpdatePreview(): Pick<FixtureOptions, 'latestVersion' | 'installKind
  * `canInstall` for an administrator on Windows with an update ready (the invented tray is always there). `installed`: the
  * version an Install here has brought in, which then runs with nothing newer.
  */
-function fixtureVersionView(options: FixtureOptions, isAdmin: boolean, installed: string | null): VersionView {
+function fixtureVersionView(options: FixtureOptions, isAdmin: boolean, installed: string | null, lastCheck: LastCheck | null = null): VersionView {
   const chosen = options.latestVersion !== undefined ? options : { ...options, ...getUpdatePreview() };
   const installKind = chosen.installKind ?? 'server';
-  if (installed !== null) return { version: installed, latest: null, releaseUrl: null, installKind, canInstall: false };
-  const latest = chosen.latestVersion ?? null;
+  const canCheck = isAdmin && options.updateCheck !== 'off';
+  const checked = isAdmin ? lastCheck : null;
+  if (installed !== null) return { version: installed, latest: null, releaseUrl: null, installKind, canInstall: false, canCheck, lastCheck: checked };
+  const found = lastCheck?.outcome === 'found' ? chosen.latestVersion ?? '10.0.0' : null;
+  const latest = chosen.latestVersion ?? found;
   const isRelease = latest !== null && /^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$/.test(latest);
   const releaseUrl = latest === null ? null : installKind === 'server' || isRelease ? FIXTURE_RELEASES + latest : null;
-  return { version: FIXTURE_VERSION, latest, releaseUrl, installKind, canInstall: installKind === 'windows' && latest !== null && isAdmin };
+  return { version: FIXTURE_VERSION, latest, releaseUrl, installKind, canInstall: installKind === 'windows' && latest !== null && isAdmin, canCheck, lastCheck: checked };
 }
+// Check for updates' refusal, as the server's (src/Api/About/UpdateCheckNow.cs), with the app name before it.
+const UPDATE_CHECK_OFF = ' is set not to check for updates.';
 // Install's refusals, as the server's (src/Api/About/UpdateInstall.cs).
 const UPDATE_NOT_WINDOWS = 'Only the Windows app installs updates from here.';
 const UPDATE_NOT_READY = 'No update is ready to install.';
@@ -468,6 +478,14 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
   // Install (SPEC 4.36): a restart under way, and the version it brought in.
   let restarting: { target: string; downReads: number } | null = null;
   let installedVersion: string | null = previewInstalled(options);
+  // Check for updates (SPEC 4.36): the invented check's end, and the reads still to come before it shows (one, as a check
+  // takes a moment).
+  let lastCheck: LastCheck | null = null;
+  let checkPending: { check: LastCheck; reads: number } | null = null;
+  const versionRead = () => {
+    if (checkPending && checkPending.reads-- <= 0) { lastCheck = checkPending.check; checkPending = null; }
+    return fixtureVersionView(options, me().isAdmin, installedVersion, lastCheck);
+  };
   const me = (): UserSummary => {
     const u = users.find((x) => x.id === currentUserId);
     if (!u) throw new ApiError(401, 'Sign in first.');
@@ -4151,7 +4169,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
   return {
     forBudget,
     // ---------- 4.16 ----------
-    getVersion: () => signedInOnly(() => fixtureVersionView(options, me().isAdmin, installedVersion)),
+    getVersion: () => signedInOnly(versionRead),
     // SPEC 4.36: Install asks the invented tray, which always takes it; the server then goes away for a few health reads and
     // comes back on the new version. With no `latestVersion` option (the preview), the version brought in is also kept in
     // session storage (`installed:<version>` under `fixtures-update`), so the page's reload comes back on it; with the option
@@ -4164,6 +4182,15 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       restarting = { target: view.latest, downReads: FIXTURE_RESTART_READS };
       return { from: view.version, version: view.latest };
     }),
+    // SPEC 4.36: Check for updates asks the invented check, which ends at the press's own moment and shows from the second
+    // read after it. The minute rule is the server's alone: every press here checks.
+    checkForUpdates: () => signedInOnly(() => {
+      requireAdmin();
+      if (options.updateCheck === 'off') throw new ApiError(409, 'Dosh' + UPDATE_CHECK_OFF, null, 'update_check_off');
+      const at = new Date().toISOString().replace('Z', '+00:00');
+      checkPending = { check: { at, outcome: options.updateCheck ?? 'upToDate' }, reads: 1 };
+      return { since: at };
+    }),
     serverAnswers: () => {
       if (restarting && restarting.downReads > 0) { restarting.downReads--; return wait(false); }
       if (restarting) {
@@ -4173,7 +4200,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       }
       return wait(true);
     },
-    pollVersion: () => signedIn ? wait(fixtureVersionView(options, me().isAdmin, installedVersion)) : fail(401, 'Sign in first.'),
+    pollVersion: () => signedIn ? wait(fixtureVersionView(options, me().isAdmin, installedVersion, lastCheck)) : fail(401, 'Sign in first.'),
     // ---------- 4.10 ----------
     listBudgets: () => signedInOnly(visibleBudgets),
     createBudget: (name) => signedInOnly(() => {

@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type MouseEvent, type Ref, type Key
 import { api, errorText } from '../api';
 import { useToast } from '../ui/Toast';
 import { InstallingScreen } from './InstallingScreen';
+import { VersionCheck } from './VersionCheck';
 import { settleAfterLoad, startInstalling, useUpdateInstall } from './updateInstall';
 import { Link } from 'react-router-dom';
 import { ACCOUNT_GROUP_LABEL, attentionText, GROUP_ATTENTION_TEXT, L } from '../labels';
@@ -216,7 +217,7 @@ export function AccountsPanel({ activeId, allActive = false, top, onAdd, onEdit 
       </div>
       <div className="acct-foot">
         {running && <UpdateBox view={running} appName={config?.appName} />}
-        {running && <p className="version">{L.version(running.version)}</p>}
+        {running && <p className="version">{L.version(running.version)}{running.canCheck && <VersionCheck />}</p>}
       </div>
     </div>
   );

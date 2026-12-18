@@ -28,6 +28,11 @@ export interface Api {
    * `from` (the server's own running version) and `version` (the one the tray installs).
    */
   installUpdate(): Promise<{ from: string; version: string }>;
+  /**
+   * 4.36: Check for updates, administrators only; 202 once a check is asked for (at most once a minute), with `since`, the
+   * server's moment for it. The version read's `lastCheck` then says how it ended once its `at` is at or after `since`.
+   */
+  checkForUpdates(): Promise<{ since: string }>;
   /** 4.36: whether the server answers GET /api/health at all; false on any failure, never throws. */
   serverAnswers(): Promise<boolean>;
   /** 4.36: the version read while installing; a 401 is thrown as it is, without sending the browser to sign in. */

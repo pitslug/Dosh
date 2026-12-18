@@ -420,7 +420,13 @@ th { z-index: 3; }
 .acct-list .version a { color: inherit; }
 /* The panel's foot (docs/SPEC.md 4.36): the update box above the version, pinned below the scrolling list. */
 .acct-foot { flex: 0 0 auto; padding-top: 8px; border-top: 1px solid var(--line); margin-top: 8px; }
-.acct-foot .version { margin: 6px 8px 0; }
+.acct-foot .version { margin: 6px 8px 0; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.vcheck { display: inline-grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--muted); cursor: pointer; }
+.vcheck:hover { background: var(--paper); color: var(--ink); }
+.vcheck.spinning svg { animation: us-spin 1s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .vcheck.spinning svg { animation: none; } }
+.vcheck-said { font-size: calc(12px * var(--type-scale)); }
+.vcheck-said.vcheck-fail { color: var(--over); }
 .update-box { margin: 4px 0 0; padding: 10px 12px; border: 1px solid var(--now); border-radius: 8px; background: var(--now-bg); font-size: calc(13px * var(--type-scale)); line-height: 1.4; }
 .update-box.warn { border-color: var(--short); background: var(--short-bg); }
 .update-box p { margin: 0; }
