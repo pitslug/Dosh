@@ -14,12 +14,30 @@ public sealed class FakeUpdateSignal : IUpdateSignal
 
     public TrayAnswer? Answer { get; set; } = TrayAnswer.Taken("1.0.1");
 
-    public int Asks { get; private set; }
+    public int Asks => asks;
 
-    public Task<TrayAnswer?> AskAsync(CancellationToken cancellationToken)
+    /// <summary>The most asks under way at one moment.</summary>
+    public int MostAtOnce { get; private set; }
+
+    /// <summary>
+    /// When set, each ask is held until another ask arrives or the test's own bound passes, so two requests that are not
+    /// serialised are seen asking at once.
+    /// </summary>
+    public bool HoldForASecondAsk { get; set; }
+
+    private int asks;
+    private int atOnce;
+    private readonly SemaphoreSlim arrived = new(0);
+
+    public async Task<TrayAnswer?> AskAsync(CancellationToken cancellationToken)
     {
-        Asks++;
-        return Task.FromResult(Available ? Answer : null);
+        Interlocked.Increment(ref asks);
+        var now = Interlocked.Increment(ref atOnce);
+        lock (arrived) MostAtOnce = Math.Max(MostAtOnce, now);
+        arrived.Release();
+        if (HoldForASecondAsk) await arrived.WaitAsync(TimeSpan.FromMilliseconds(500), CancellationToken.None);
+        Interlocked.Decrement(ref atOnce);
+        return Available ? Answer : null;
     }
 }
 
@@ -134,9 +152,27 @@ public sealed class UpdateInstallTests : IDisposable
         var (status, body) = await InstallAsync(host.CreateClient());
 
         Assert.Equal(HttpStatusCode.Accepted, status);
-        Assert.Equal(new[] { "version" }, body!.Value.EnumerateObject().Select(p => p.Name).ToArray());
+        // Every fact the page judges on, stated by the process that owns it: the server's own version, and the tray's.
+        Assert.Equal(new[] { "from", "version" }, body!.Value.EnumerateObject().Select(p => p.Name).ToArray());
+        Assert.Equal("1.0.0", body.Value.GetProperty("from").GetString());
         Assert.Equal("1.0.2", body.Value.GetProperty("version").GetString());
         Assert.Equal(1, signal.Asks);
+    }
+
+    // One ask at a time: two Installs pressed together never ask the tray at once (third review, 19 December 2026).
+    [Fact]
+    public async Task Two_installs_at_once_ask_the_tray_one_after_the_other()
+    {
+        var signal = new FakeUpdateSignal { HoldForASecondAsk = true };
+        await using var host = Host("windows", signal);
+        UpdateReady();
+        var client = host.CreateClient();
+
+        var results = await Task.WhenAll(InstallAsync(client), InstallAsync(client));
+
+        Assert.All(results, r => Assert.Equal(HttpStatusCode.Accepted, r.Status));
+        Assert.Equal(2, signal.Asks);
+        Assert.Equal(1, signal.MostAtOnce);
     }
 
     // Busy checking means no (owner, 19 December 2026).
@@ -289,28 +325,33 @@ public sealed class UpdateInstallTests : IDisposable
         Assert.Equal("Local\\Dosh-update-answered-S-1-5-21-1000", NamedEventUpdateSignal.AnsweredNameFor("Local\\Dosh-update-S-1-5-21-1000"));
     }
 
+    private const string Id = "0123456789abcdef0123456789abcdef";
+    private const string Req = ",\"request\":\"" + Id + "\"";
+
     public static TheoryData<string, string?, string?> Answers => new()
     {
-        { "{\"answer\":\"taken\",\"version\":\"1.0.1\"}", "taken", "1.0.1" },
-        { "{\"answer\":\"taken\",\"version\":\"1.0.1-test.4\"}", "taken", "1.0.1-test.4" },
-        { "{\"answer\":\"checking\"}", "checking", null },
-        { "{\"answer\":\"taken\"}", null, null },
-        { "{\"answer\":\"taken\",\"version\":\"v1.0.1\"}", null, null },
-        { "{\"answer\":\"taken\",\"version\":\"1.0.1\\ud800\"}", null, null },
-        { "{\"answer\":\"later\"}", null, null },
+        { "{\"answer\":\"taken\",\"version\":\"1.0.1\"" + Req + "}", "taken", "1.0.1" },
+        { "{\"answer\":\"taken\",\"version\":\"1.0.1-test.4\"" + Req + "}", "taken", "1.0.1-test.4" },
+        { "{\"answer\":\"checking\"" + Req + "}", "checking", null },
+        { "{\"answer\":\"taken\",\"version\":\"1.0.1\"}", null, null },
+        { "{\"answer\":\"taken\",\"version\":\"1.0.1\",\"request\":\"ffffffffffffffffffffffffffffffff\"}", null, null },
+        { "{\"answer\":\"taken\"" + Req + "}", null, null },
+        { "{\"answer\":\"taken\",\"version\":\"v1.0.1\"" + Req + "}", null, null },
+        { "{\"answer\":\"taken\",\"version\":\"1.0.1\\ud800\"" + Req + "}", null, null },
+        { "{\"answer\":\"later\"" + Req + "}", null, null },
         { "[\"taken\"]", null, null },
-        { "{\"answer\":\"checking\"" + new string(' ', 2048) + "}", null, null },
+        { "{\"answer\":\"checking\"" + Req + new string(' ', 2048) + "}", null, null },
         { "", null, null },
     };
 
     // The tray's answer file (docs/SPEC.md 4.36), read as update.json is: bounded, never throwing, anything else no answer.
     [Theory]
     [MemberData(nameof(Answers))]
-    public void The_trays_answer_file_is_read_only_in_its_two_shapes(string text, string? kind, string? version)
+    public async Task The_trays_answer_file_is_read_only_in_its_two_shapes_for_this_request(string text, string? kind, string? version)
     {
         File.WriteAllText(Path.Combine(_dataDir, TrayAnswerFile.FileName), text, new UTF8Encoding(false));
 
-        var answer = TrayAnswerFile.Read(_dataDir);
+        var answer = await TrayAnswerFile.ReadAsync(_dataDir, Id);
 
         Assert.Equal(kind, answer is null ? null : answer.Checking ? "checking" : "taken");
         Assert.Equal(version, answer?.Version);

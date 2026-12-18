@@ -26,11 +26,16 @@ public sealed class UpdateSignalWindowsOnlyTests : IDisposable
 
     private void WriteAnswer(string text) => File.WriteAllText(Path.Combine(_folder, TrayAnswerFile.FileName), text, new UTF8Encoding(false));
 
-    /// <summary>The tray's side: once asked, writes <paramref name="answer"/> and sets the answered event.</summary>
-    private Task Tray(EventWaitHandle ask, EventWaitHandle answered, string answer) => Task.Run(() =>
+    /// <summary>
+    /// The tray's side: once asked, reads the server's request id, waits <paramref name="delay"/>, writes
+    /// <paramref name="answer"/> with that id (or <paramref name="otherId"/>) and sets the answered event.
+    /// </summary>
+    private Task Tray(EventWaitHandle ask, EventWaitHandle answered, string answer, TimeSpan delay = default, string? otherId = null) => Task.Run(async () =>
     {
         if (!ask.WaitOne(TimeSpan.FromSeconds(10))) return;
-        WriteAnswer(answer);
+        var id = otherId ?? File.ReadAllText(Path.Combine(_folder, TrayAnswerFile.RequestFileName)).Trim();
+        if (delay > TimeSpan.Zero) await Task.Delay(delay);
+        WriteAnswer(answer.Replace("}", ",\"request\":\"" + id + "\"}"));
         answered.Set();
     });
 
@@ -75,6 +80,7 @@ public sealed class UpdateSignalWindowsOnlyTests : IDisposable
         Assert.False(File.Exists(Path.Combine(_folder, TrayAnswerFile.FileName)));
     }
 
+    // Without the drop, the left-over event ends the wait at once and the answer, not yet written, reads as none.
     [WindowsFact]
     public async Task An_answered_event_left_from_an_earlier_request_is_not_taken_as_this_ones()
     {
@@ -82,8 +88,52 @@ public sealed class UpdateSignalWindowsOnlyTests : IDisposable
         using var ask = new EventWaitHandle(false, EventResetMode.AutoReset, name);
         using var answered = new EventWaitHandle(false, EventResetMode.AutoReset, NamedEventUpdateSignal.AnsweredNameFor(name));
         answered.Set(); // a tray that answered after the server stopped waiting
+        var tray = Tray(ask, answered, "{\"answer\":\"taken\",\"version\":\"1.0.2\"}", delay: TimeSpan.FromMilliseconds(200));
 
-        Assert.Null(await new NamedEventUpdateSignal(name, _folder, ShortWait).AskAsync(CancellationToken.None));
+        var answer = await new NamedEventUpdateSignal(name, _folder, TimeSpan.FromSeconds(10)).AskAsync(CancellationToken.None);
+        await tray;
+
+        Assert.Equal(TrayAnswer.Taken("1.0.2"), answer);
+    }
+
+    [WindowsFact]
+    public async Task An_answer_carrying_another_requests_id_is_no_answer()
+    {
+        var name = UniqueName();
+        using var ask = new EventWaitHandle(false, EventResetMode.AutoReset, name);
+        using var answered = new EventWaitHandle(false, EventResetMode.AutoReset, NamedEventUpdateSignal.AnsweredNameFor(name));
+        var tray = Tray(ask, answered, "{\"answer\":\"taken\",\"version\":\"1.0.2\"}", otherId: "ffffffffffffffffffffffffffffffff");
+
+        var answer = await new NamedEventUpdateSignal(name, _folder, TimeSpan.FromSeconds(10)).AskAsync(CancellationToken.None);
+        await tray;
+
+        Assert.Null(answer);
+    }
+
+    [WindowsFact]
+    public async Task A_request_cancelled_while_waiting_is_no_answer_and_does_not_throw()
+    {
+        var name = UniqueName();
+        using var ask = new EventWaitHandle(false, EventResetMode.AutoReset, name);
+        using var answered = new EventWaitHandle(false, EventResetMode.AutoReset, NamedEventUpdateSignal.AnsweredNameFor(name));
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+
+        Assert.Null(await new NamedEventUpdateSignal(name, _folder, TimeSpan.FromSeconds(10)).AskAsync(cancelled.Token));
+    }
+
+    // The server retries its one read once when the file is held at that moment (the tray's rename, an antivirus scan).
+    [WindowsFact]
+    public async Task An_answer_file_held_for_a_moment_is_read_on_the_retry()
+    {
+        const string id = "0123456789abcdef0123456789abcdef";
+        WriteAnswer("{\"answer\":\"taken\",\"version\":\"1.0.2\",\"request\":\"" + id + "\"}");
+        var held = new FileStream(Path.Combine(_folder, TrayAnswerFile.FileName), FileMode.Open, FileAccess.Read, FileShare.None);
+        var reading = TrayAnswerFile.ReadAsync(_folder, id);
+        await Task.Delay(20);
+        await held.DisposeAsync();
+
+        Assert.Equal(TrayAnswer.Taken("1.0.2"), await reading);
     }
 
     [WindowsFact]
