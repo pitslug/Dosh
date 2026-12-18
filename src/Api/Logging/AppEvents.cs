@@ -347,6 +347,14 @@ public static partial class AppEvents
 
     // The Windows app (docs/SPEC.md 4.34): fixed words only.
 
+    /// <summary>An administrator pressed Install (docs/SPEC.md 4.36) and the tray's update event was signalled.</summary>
+    [LoggerMessage(Level = LogLevel.Information, Message = "Install asked of the tray {UserId}")]
+    public static partial void UpdateInstallAsked(ILogger logger, Guid? userId);
+
+    /// <summary>Install was pressed with an update ready, but no tray could be reached through the update event.</summary>
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Install could not reach the tray")]
+    public static partial void UpdateInstallNoTray(ILogger logger);
+
     [LoggerMessage(Level = LogLevel.Error, Message = "STOP_WHEN_STDIN_CLOSES must be true or false; start-up stopped")]
     public static partial void StopWhenStdinClosesInvalid(ILogger logger);
 

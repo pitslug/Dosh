@@ -2,6 +2,7 @@ using System.Reflection;
 using Budgeting.Api.Auth;
 using Budgeting.Api.Infrastructure;
 using Budgeting.Api.Logging;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 
@@ -10,9 +11,10 @@ namespace Budgeting.Api.About;
 /// <summary>
 /// The version read (docs/SPEC.md 4.16 and 4.36): the running version; <c>latest</c>, a newer release or test version when
 /// there is one above it (otherwise null); <c>releaseUrl</c>, where that release is described (null for a test version);
-/// and <c>installKind</c>, <c>server</c> or <c>windows</c>.
+/// <c>installKind</c>, <c>server</c> or <c>windows</c>; and <c>canInstall</c>, whether the person reading may press Install
+/// now (<see cref="UpdateInstall.CanInstall"/>).
 /// </summary>
-public sealed record VersionView(string Version, string? Latest, string? ReleaseUrl, string InstallKind);
+public sealed record VersionView(string Version, string? Latest, string? ReleaseUrl, string InstallKind, bool CanInstall = false);
 
 /// <summary>
 /// <c>GET /api/version</c>: the version of the running app and whether a newer release exists, for signed-in people only
@@ -30,6 +32,9 @@ public sealed class AboutFeature : IFeature
         services.AddSingleton<RunningVersion>();
         services.AddSingleton<LatestRelease>();
         services.AddSingleton<GitHubHttpHandlerFactory>();
+        // The tray's update event, by the name the tray gave this server (docs/SPEC.md 4.36); none on a server.
+        services.AddSingleton<IUpdateSignal>(sp =>
+            new NamedEventUpdateSignal(sp.GetRequiredService<IConfiguration>()[NamedEventUpdateSignal.EventVariable]));
         services.TryAddSingleton(TimeProvider.System);
 
         // Only a server with the check on asks GitHub. A bad value registers nothing here; InstallStartup then stops start-up.
@@ -37,9 +42,17 @@ public sealed class AboutFeature : IFeature
             services.AddHostedService<UpdateCheck>();
     }
 
-    public void MapEndpoints(IEndpointRouteBuilder api) =>
-        api.MapGet("/version", (RunningVersion running, InstallSettings install, LatestRelease latest, IOptions<AuthSettings> auth) =>
-            Read(running.Value, install, latest, auth.Value.DataDir));
+    public void MapEndpoints(IEndpointRouteBuilder api)
+    {
+        api.MapGet("/version", async (HttpContext context, RunningVersion running, InstallSettings install, LatestRelease latest,
+            IOptions<AuthSettings> auth, IUpdateSignal signal, IAuthorizationService authorization) =>
+        {
+            var view = Read(running.Value, install, latest, auth.Value.DataDir);
+            var isAdmin = (await authorization.AuthorizeAsync(context.User, AuthNames.AdminPolicy)).Succeeded;
+            return view with { CanInstall = UpdateInstall.CanInstall(view, signal, isAdmin) };
+        });
+        UpdateInstall.Map(api);
+    }
 
     /// <summary>The version read for this install.</summary>
     public static VersionView Read(string running, InstallSettings install, LatestRelease latest, string dataDir)
