@@ -184,3 +184,52 @@ public class BackupsTests
         Assert.False(File.Exists(folder.File("copy.db")));
     }
 }
+
+public class BackupFailureNoticeTests
+{
+    private static readonly DateTimeOffset Now = new(2026, 12, 18, 10, 0, 0, TimeSpan.FromHours(10));
+
+    [Fact]
+    public void The_first_failure_is_announced()
+    {
+        Assert.True(Backups.AnnouncesFailure(asked: false, lastNotice: null, Now));
+    }
+
+    [Fact]
+    public void A_daily_copy_that_fails_again_within_a_day_is_not_announced_again()
+    {
+        Assert.False(Backups.AnnouncesFailure(asked: false, lastNotice: Now.AddHours(-1), Now));
+        Assert.True(Backups.AnnouncesFailure(asked: false, lastNotice: Now.AddHours(-24), Now));
+    }
+
+    [Fact]
+    public void A_copy_into_a_folder_just_chosen_that_fails_is_announced_at_once()
+    {
+        // The person has just acted, so they hear about it now, even an hour after the last notice.
+        Assert.True(Backups.AnnouncesFailure(asked: true, lastNotice: Now.AddHours(-1), Now));
+    }
+
+    [Fact]
+    public void A_notice_dated_after_now_does_not_silence_the_next_failure()
+    {
+        Assert.True(Backups.AnnouncesFailure(asked: false, lastNotice: Now.AddHours(1), Now));
+    }
+}
+
+public class BackupCopiesNowTests
+{
+    private static readonly DateTimeOffset Now = new(2026, 12, 18, 10, 0, 0, TimeSpan.FromHours(10));
+
+    [Fact]
+    public void A_copy_asked_for_is_taken_however_recent_the_last()
+    {
+        Assert.True(Backups.CopiesNow(asked: true, last: Now.AddMinutes(-5), Now));
+    }
+
+    [Fact]
+    public void A_daily_copy_is_taken_only_when_due()
+    {
+        Assert.False(Backups.CopiesNow(asked: false, last: Now.AddMinutes(-5), Now));
+        Assert.True(Backups.CopiesNow(asked: false, last: Now.AddHours(-25), Now));
+    }
+}

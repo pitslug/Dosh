@@ -53,6 +53,22 @@ public static partial class Backups
     public static bool IsDue(DateTimeOffset? last, DateTimeOffset now) => last is not { } at || at > now || now - at > Interval;
 
     /// <summary>
+    /// Whether a copy is taken now (docs/SPEC.md 4.34): one the person asked for (a folder just chosen) however recent the
+    /// last, otherwise only when due.
+    /// </summary>
+    public static bool CopiesNow(bool asked, DateTimeOffset? last, DateTimeOffset now) => asked || IsDue(last, now);
+
+    /// <summary>How often a failing daily copy is announced.</summary>
+    public static readonly TimeSpan FailureNoticeInterval = TimeSpan.FromHours(24);
+
+    /// <summary>
+    /// Whether a failed copy is announced (docs/SPEC.md 4.34): at once for a copy the person asked for (a folder just
+    /// chosen), otherwise at most once a day; a last notice dated after now (the clock was put back) silences nothing.
+    /// </summary>
+    public static bool AnnouncesFailure(bool asked, DateTimeOffset? lastNotice, DateTimeOffset now) =>
+        asked || lastNotice is not { } last || last > now || now - last >= FailureNoticeInterval;
+
+    /// <summary>
     /// Of the given files (names or paths), the copies of exactly this install's shape beyond the newest 14 by the stamp in
     /// the name. Nothing else is ever named: another install's copies, partial copies and other files stay.
     /// </summary>

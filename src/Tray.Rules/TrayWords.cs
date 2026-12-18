@@ -16,7 +16,7 @@ public static class TrayWords
     public const string UpgradingQuit = "{0} is upgrading and will quit when it finishes.";
 
     /// <summary>{0}: the display name.</summary>
-    public const string Stopped = "{0} stopped. Open logs folder to see why.";
+    public const string Stopped = "{0} stopped. To see why, choose More, then Open logs folder.";
 
     /// <summary>The first start's question about backups.</summary>
     public const string BackupAsk =
@@ -37,6 +37,12 @@ public static class TrayWords
 
     /// <summary>{0}: the display name. Restart to update could not start the update; the server started again.</summary>
     public const string UpdateFailed = "The update could not be installed. {0} will try again when you quit it.";
+
+    /// <summary>Check for updates found nothing newer. {0}: the display name.</summary>
+    public const string UpToDate = "{0} is up to date.";
+
+    /// <summary>Check for updates could not reach the releases.</summary>
+    public const string CheckFailed = "Could not check for updates. Try again later.";
 
     /// <summary>A reset that was applied.</summary>
     public const string ResetDone = "Done. Sign in with the new password.";
@@ -67,15 +73,15 @@ public static class TrayWords
     public const string NameHeldElsewhere =
         "{0} could not start because another Windows account on this PC is holding its name. Sign out of that account, then try again.";
 
-    // The menu, in its order.
+    // The menu: Open, Restart to update, More and Quit at the top; More's entries after them, in their order.
     public const string Open = "Open";
-    public const string BackUpNow = "Back up now";
-    public const string BackupFolder = "Backup folder…";
-    public const string StartAtSignIn = "Start at sign-in";
-    public const string ResetPassword = "Reset password…";
-    public const string OpenLogsFolder = "Open logs folder";
     public const string RestartToUpdate = "Restart to update";
+    public const string More = "More";
     public const string Quit = "Quit";
+    public const string CheckForUpdates = "Check for updates";
+    public const string ResetPassword = "Reset password…";
+    public const string BackupFolder = "Backup folder…";
+    public const string OpenLogsFolder = "Open logs folder";
 
     // The buttons of the port, stopped and backup questions.
     public const string Retry = "Retry";

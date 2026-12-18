@@ -33,9 +33,7 @@ internal sealed class TrayApp : ApplicationContext
 
     private static readonly TimeSpan Housekeeping = TimeSpan.FromHours(1);
     private static readonly TimeSpan UpdateCheckInterval = TimeSpan.FromHours(24);
-    private static readonly TimeSpan FailureNoticeInterval = TimeSpan.FromHours(24);
 
-    private readonly Arguments arguments;
     private readonly TrayPaths paths;
     private readonly string displayName;
     private readonly TrayLog log;
@@ -47,8 +45,8 @@ internal sealed class TrayApp : ApplicationContext
     private readonly TrayIcons icons;
     private readonly NotifyIcon icon;
     private readonly ContextMenuStrip menu = new();
-    private readonly ToolStripMenuItem openItem, backUpNowItem, backupFolderItem, lastFailedItem, startAtSignInItem,
-        resetItem, logsItem, startAgainItem, restartToUpdateItem, quitItem;
+    private readonly ToolStripMenuItem openItem, startAgainItem, restartToUpdateItem, lastFailedItem, moreItem, quitItem,
+        checkItem, resetItem, backupFolderItem, logsItem;
     private readonly System.Windows.Forms.Timer housekeeping = new() { Interval = (int)Housekeeping.TotalMilliseconds };
 
     private ServerProcess? server;
@@ -62,6 +60,8 @@ internal sealed class TrayApp : ApplicationContext
     private bool resetInProgress;
     private bool resetFilesLeft;
     private bool backupRunning;
+    private bool checkPressed;
+    private bool copyAsked;
     private bool askedAboutBackups;
     private int dialogsOpen;
     private DesktopSettings lastSettings = DesktopSettings.Empty;
@@ -72,7 +72,6 @@ internal sealed class TrayApp : ApplicationContext
     public TrayApp(Arguments arguments, TrayPaths paths, string displayName, TrayLog log, EventWaitHandle quitEvent,
         IUpdates updates)
     {
-        this.arguments = arguments;
         this.paths = paths;
         this.displayName = displayName;
         this.log = log;
@@ -82,19 +81,21 @@ internal sealed class TrayApp : ApplicationContext
         openBrowserWhenUp = !arguments.StartedAtSignIn;
 
         openItem = new ToolStripMenuItem(TrayWords.Open, null, (_, _) => Open()) { Font = new Font(menu.Font, FontStyle.Bold) };
-        backUpNowItem = new ToolStripMenuItem(TrayWords.BackUpNow, null, (_, _) => BackUpNow());
-        backupFolderItem = new ToolStripMenuItem(TrayWords.BackupFolder, null, (_, _) => BackupFolderPressed());
-        lastFailedItem = new ToolStripMenuItem(TrayWords.LastBackupFailed) { Enabled = false };
-        startAtSignInItem = new ToolStripMenuItem(TrayWords.StartAtSignIn, null, (_, _) => ToggleStartAtSignIn());
-        resetItem = new ToolStripMenuItem(TrayWords.ResetPassword, null, (_, _) => Fire(ResetAsync));
-        logsItem = new ToolStripMenuItem(TrayWords.OpenLogsFolder, null, (_, _) => OpenLogsFolder());
         startAgainItem = new ToolStripMenuItem(TrayWords.StartAgain, null, (_, _) => StartAgain());
         restartToUpdateItem = new ToolStripMenuItem(TrayWords.RestartToUpdate, null, (_, _) => RestartToUpdate());
+        lastFailedItem = new ToolStripMenuItem(TrayWords.LastBackupFailed) { Enabled = false };
+        moreItem = new ToolStripMenuItem(TrayWords.More);
         quitItem = new ToolStripMenuItem(TrayWords.Quit, null, (_, _) => Quit());
-        // 4.34's order; Last backup failed sits under the backup entries, Start again under Open while stopped.
-        menu.Items.AddRange([openItem, startAgainItem, backUpNowItem, backupFolderItem, lastFailedItem, startAtSignInItem,
-            resetItem, logsItem, restartToUpdateItem, quitItem]);
+        checkItem = new ToolStripMenuItem(TrayWords.CheckForUpdates, null, (_, _) => CheckForUpdatesPressed());
+        resetItem = new ToolStripMenuItem(TrayWords.ResetPassword, null, (_, _) => Fire(ResetAsync));
+        backupFolderItem = new ToolStripMenuItem(TrayWords.BackupFolder, null, (_, _) => BackupFolderPressed());
+        logsItem = new ToolStripMenuItem(TrayWords.OpenLogsFolder, null, (_, _) => OpenLogsFolder());
+        // 4.34's order: what a day needs at the top, Start again under Open while stopped, Last backup failed above More;
+        // the rest under More.
+        moreItem.DropDownItems.AddRange([checkItem, resetItem, backupFolderItem, logsItem]);
+        menu.Items.AddRange([openItem, startAgainItem, restartToUpdateItem, lastFailedItem, moreItem, quitItem]);
         menu.Opening += (_, _) => RefreshMenu();
+        moreItem.DropDownOpening += (_, _) => RefreshMenu();
 
         icons = new TrayIcons(paths.ServerFolder);
         icon = new NotifyIcon { Icon = icons.Running, Text = displayName, ContextMenuStrip = menu, Visible = true };
@@ -122,7 +123,7 @@ internal sealed class TrayApp : ApplicationContext
 
     /// <summary>
     /// A question of the tray's own is open, or the server is starting, upgrading or stopping, or a reset is under way.
-    /// Start again, Reset password…, Back up now and Backup folder… wait for it.
+    /// Start again, Check for updates, Reset password… and Backup folder… wait for it.
     /// </summary>
     private bool Busy => dialogsOpen > 0 || ServerBusy;
 
@@ -331,7 +332,7 @@ internal sealed class TrayApp : ApplicationContext
 
     private void RestartToUpdate()
     {
-        if (exiting || pendingExit != PendingExit.None || !updates.IsReady) return;
+        if (exiting || pendingExit != PendingExit.None || !updates.IsReady || updates.IsChecking) return;
         pendingExit = PendingExit.RestartToUpdate;
         log.Write("Restart to update.");
         OpenDialogs.CloseAll();
@@ -553,7 +554,7 @@ internal sealed class TrayApp : ApplicationContext
 
     private void BackupFolderPressed()
     {
-        if (Busy || exiting) return;
+        if (Busy || exiting || pendingExit != PendingExit.None) return;
         ChooseBackupFolder(null);
     }
 
@@ -573,45 +574,48 @@ internal sealed class TrayApp : ApplicationContext
         SetBackupFolder(dialog.SelectedPath);
     }
 
+    /// <summary>
+    /// A folder chosen asks for a copy, due or not, whose failure is said at once (docs/SPEC.md 4.34). The ask is kept until
+    /// a copy starts: one already running into the old folder, or a server not yet running, only puts it off.
+    /// </summary>
     private void SetBackupFolder(string folder)
     {
         UpdateSettings(s => s with { BackupFolder = folder });
         log.Write("A backup folder was chosen.");
+        copyAsked = true;
         RefreshMenu();
         BackUpIfDue();
-    }
-
-    private void BackUpNow()
-    {
-        if (Busy || exiting) return;
-        Fire(() => BackUpAsync(asked: true));
     }
 
     private void BackUpIfDue()
     {
         var settings = Settings();
         if (exiting || state != ServerState.Running || settings.BackupFolder is null) return;
-        if (!Backups.IsDue(settings.LastBackupAt, DateTimeOffset.Now)) return;
-        Fire(() => BackUpAsync(asked: false));
+        if (!Backups.CopiesNow(copyAsked, settings.LastBackupAt, DateTimeOffset.Now)) return;
+        Fire(BackUpAsync);
     }
 
     /// <summary>
     /// Takes a copy, only while the server has answered (never during a migration). A failure is one notification a day,
-    /// or at once when the person asked for the copy, and the menu says so until a copy succeeds.
+    /// or at once for a copy into a folder just chosen (<see cref="Backups.AnnouncesFailure"/>), and the menu says so
+    /// until a copy succeeds.
     /// </summary>
-    private async Task BackUpAsync(bool asked)
+    private async Task BackUpAsync()
     {
         if (backupRunning || state != ServerState.Running) return;
         var settings = Settings();
         if (settings.BackupFolder is not { } folder || settings.InstallId is not { } id) return;
 
+        // This copy reads the folder now, so it serves an ask made before it started.
+        var asked = copyAsked;
+        copyAsked = false;
         backupRunning = true;
         try
         {
             var saved = await Task.Run(() => backups.Run(folder, id));
             var now = DateTimeOffset.Now;
             UpdateSettings(s => saved ? s with { LastBackupAt = now, LastBackupFailed = false } : s with { LastBackupFailed = true });
-            if (!saved && (asked || lastFailureNotice is not { } last || now - last >= FailureNoticeInterval || now < last))
+            if (!saved && Backups.AnnouncesFailure(asked, lastFailureNotice, now))
             {
                 lastFailureNotice = now;
                 Notify(TrayWords.BackupFailedNotice);
@@ -621,6 +625,8 @@ internal sealed class TrayApp : ApplicationContext
         {
             backupRunning = false;
             RefreshMenu();
+            // A folder chosen while this copy ran: its copy now.
+            if (copyAsked) BackUpIfDue();
         }
     }
 
@@ -652,22 +658,6 @@ internal sealed class TrayApp : ApplicationContext
         catch (Win32Exception e) { log.Write("The logs folder could not be opened: " + e.GetType().Name + "."); }
     }
 
-    private void ToggleStartAtSignIn()
-    {
-        try
-        {
-            var on = !StartAtSignIn.IsOn();
-            StartAtSignIn.Set(on, StartAtSignIn.CommandFor(Environment.ProcessPath ?? Application.ExecutablePath,
-                arguments.ServerExe, arguments.DataFolder));
-            log.Write(on ? "Start at sign-in switched on." : "Start at sign-in switched off.");
-        }
-        catch (Exception e) when (e is UnauthorizedAccessException or IOException or System.Security.SecurityException)
-        {
-            log.Write("Start at sign-in could not be changed: " + e.GetType().Name + ".");
-        }
-        RefreshMenu();
-    }
-
     private void OnUpdateReady()
     {
         if (exiting) return;
@@ -682,9 +672,47 @@ internal sealed class TrayApp : ApplicationContext
         lastUpdateCheck = DateTimeOffset.Now;
         Fire(async () =>
         {
-            try { await updates.CheckAsync(); }
-            catch (Exception e) { log.Write("The update check failed: " + e.GetType().Name + "."); }
+            await CheckOnceAsync();
+            RefreshMenu();
         });
+        // After the check has begun (Fire runs to its first wait), so Restart to update is greyed while it runs.
+        RefreshMenu();
+    }
+
+    private async Task<UpdateCheckOutcome> CheckOnceAsync()
+    {
+        try { return await updates.CheckAsync(); }
+        catch (Exception e)
+        {
+            log.Write("The update check failed: " + e.GetType().Name + ".");
+            return UpdateCheckOutcome.Failed;
+        }
+    }
+
+    /// <summary>
+    /// Check for updates (docs/SPEC.md 4.35): the same check at once, or the one under way, then what it found in words
+    /// (<see cref="UpdateRules.CheckWords"/>). Greyed while its answer is awaited, so a press is answered once.
+    /// </summary>
+    private void CheckForUpdatesPressed()
+    {
+        if (Busy || exiting || pendingExit != PendingExit.None || checkPressed || !updates.Checks) return;
+        checkPressed = true;
+        lastUpdateCheck = DateTimeOffset.Now;
+        Fire(async () =>
+        {
+            UpdateCheckOutcome outcome;
+            try { outcome = await CheckOnceAsync(); }
+            finally
+            {
+                checkPressed = false;
+                RefreshMenu();
+            }
+            if (exiting) return;
+            if (UpdateRules.CheckWords(outcome) is { } words)
+                Notify(string.Format(CultureInfo.InvariantCulture, words, displayName));
+        });
+        // After the check has begun: the entry and Restart to update are greyed while it runs.
+        RefreshMenu();
     }
 
     /// <summary>
@@ -702,7 +730,9 @@ internal sealed class TrayApp : ApplicationContext
         if (resetFilesLeft && !resetInProgress) DeleteResetFiles();
         BackUpIfDue();
         var now = DateTimeOffset.Now;
-        if (now - lastUpdateCheck >= UpdateCheckInterval || now < lastUpdateCheck) CheckForUpdates();
+        // Not while Quit or Restart to update waits: a newer update fetched under it would be passed over.
+        if (pendingExit == PendingExit.None && (now - lastUpdateCheck >= UpdateCheckInterval || now < lastUpdateCheck))
+            CheckForUpdates();
     }
 
     private void SetState(ServerState next)
@@ -723,22 +753,18 @@ internal sealed class TrayApp : ApplicationContext
         if (closed) return;
         var settings = Settings();
         var idle = !Busy && !exiting && pendingExit == PendingExit.None;
-        backUpNowItem.Enabled = idle && state == ServerState.Running && settings.BackupFolder is not null && !backupRunning;
         backupFolderItem.Enabled = idle;
         backupFolderItem.Text = settings.BackupFolder is null ? TrayWords.BackupNotSet : TrayWords.BackupFolder;
         backupFolderItem.ToolTipText = settings.BackupFolder;
         lastFailedItem.Visible = settings.LastBackupFailed;
-        startAtSignInItem.Checked = StartAtSignInIsOn();
         resetItem.Enabled = idle && MayReset;
+        checkItem.Visible = updates.Checks;
+        checkItem.Enabled = idle && !checkPressed;
         startAgainItem.Visible = state == ServerState.Stopped;
         startAgainItem.Enabled = idle;
         restartToUpdateItem.Visible = updates.IsReady;
-    }
-
-    private static bool StartAtSignInIsOn()
-    {
-        try { return StartAtSignIn.IsOn(); }
-        catch (Exception e) when (e is UnauthorizedAccessException or IOException or System.Security.SecurityException) { return false; }
+        // Greyed while a check runs: a newer update may be on its way, and the older one must not be applied under it.
+        restartToUpdateItem.Enabled = !updates.IsChecking;
     }
 
     private void Notify(string text)

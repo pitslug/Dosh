@@ -117,4 +117,87 @@ public class UpdateRulesTests
         Assert.Equal("VELOPACK_RESTART", UpdateRules.RestartedVariable as object);
         Assert.Equal(expected, UpdateRules.IsRestart(value));
     }
+
+    [Fact]
+    public void Check_for_updates_says_up_to_date_when_there_is_nothing_newer()
+    {
+        Assert.Equal(TrayWords.UpToDate, UpdateRules.CheckWords(UpdateCheckOutcome.UpToDate));
+    }
+
+    [Fact]
+    public void Check_for_updates_says_when_the_check_failed()
+    {
+        Assert.Equal(TrayWords.CheckFailed, UpdateRules.CheckWords(UpdateCheckOutcome.Failed));
+    }
+
+    [Fact]
+    public void Check_for_updates_says_nothing_more_for_an_update_the_check_has_just_announced()
+    {
+        // The ready notification has just been shown once for this version; a second would repeat it.
+        Assert.Null(UpdateRules.CheckWords(UpdateCheckOutcome.NewlyReady));
+    }
+
+    [Fact]
+    public void Check_for_updates_says_the_update_is_ready_again_when_it_was_announced_before()
+    {
+        Assert.Equal(TrayWords.UpdateReady, UpdateRules.CheckWords(UpdateCheckOutcome.StillReady));
+    }
+
+    [Fact]
+    public void A_ready_update_not_yet_announced_is_newly_ready()
+    {
+        Assert.Equal(UpdateCheckOutcome.NewlyReady, UpdateRules.ReadyOutcome(null, "1.0.1"));
+        Assert.Equal(UpdateCheckOutcome.NewlyReady, UpdateRules.ReadyOutcome("1.0.1", "1.0.2"));
+    }
+
+    [Fact]
+    public void A_ready_update_already_announced_is_still_ready()
+    {
+        Assert.Equal(UpdateCheckOutcome.StillReady, UpdateRules.ReadyOutcome("1.0.1", "1.0.1"));
+    }
+
+    [Fact]
+    public void The_deadlines_are_the_specs_figures()
+    {
+        Assert.Equal(TimeSpan.FromMinutes(2), UpdateRules.CheckDeadline);
+        Assert.Equal(TimeSpan.FromMinutes(30), UpdateRules.DownloadDeadline);
+        var spec = File.ReadAllText(RepoFile("docs", "SPEC.md"));
+        Assert.Contains("`UpdateRules.CheckDeadline`, 2 minutes", spec);
+        Assert.Contains("`DownloadDeadline`, 30 minutes", spec);
+    }
+
+    [Fact]
+    public async Task A_check_that_never_answers_ends_at_its_deadline_as_a_failure()
+    {
+        var never = new TaskCompletionSource<string>().Task;
+        await Assert.ThrowsAsync<TimeoutException>(() => UpdateRules.Within(never, TimeSpan.FromMilliseconds(50)));
+    }
+
+    [Fact]
+    public async Task A_check_that_answers_in_time_gives_its_answer()
+    {
+        Assert.Equal("1.0.1", await UpdateRules.Within(Task.FromResult("1.0.1"), TimeSpan.FromMinutes(2)));
+    }
+
+    [Fact]
+    public void The_tray_checks_one_at_a_time_and_bounds_the_check_and_the_download_by_their_deadlines()
+    {
+        // The tray's Velopack calls live in src/Tray, which has no tests of its own: this pins that they use the rules
+        // tested here, so removing a deadline or the one-at-a-time hold fails.
+        var source = File.ReadAllText(RepoFile("src", "Tray", "VelopackUpdates.cs"));
+        Assert.Contains("UpdateRules.Within(manager.CheckForUpdatesAsync(), UpdateRules.CheckDeadline)", source);
+        Assert.Contains("new CancellationTokenSource(UpdateRules.DownloadDeadline)", source);
+        Assert.Contains("manager.DownloadUpdatesAsync(info, null, deadline.Token)", source);
+        Assert.Contains("checks.Run(RunCheckAsync)", source);
+        Assert.Single(Regex.Matches(source, @"manager\.CheckForUpdatesAsync\(").Cast<Match>());
+        Assert.Single(Regex.Matches(source, @"manager\.DownloadUpdatesAsync\(").Cast<Match>());
+    }
+
+    private static string RepoFile(params string[] parts)
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "Budgeting.sln"))) dir = dir.Parent;
+        Assert.NotNull(dir);
+        return Path.Combine([dir.FullName, .. parts]);
+    }
 }

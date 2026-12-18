@@ -1,3 +1,5 @@
+using Budgeting.Tray.Rules;
+
 namespace Budgeting.Tray;
 
 /// <summary>
@@ -13,11 +15,22 @@ internal interface IUpdates
     /// <summary>Whether an update is downloaded and ready to apply.</summary>
     bool IsReady { get; }
 
+    /// <summary>Whether this tray checks for updates at all; Check for updates is shown only while it does.</summary>
+    bool Checks { get; }
+
     /// <summary>
-    /// Checks for an update and downloads it quietly (at start and every 24 hours). Never throws: a failed check or
-    /// download logs the exception's type name only and is tried again at the next check.
+    /// Whether a check (and its download) is under way. Restart to update waits for it, so it never applies an older
+    /// ready update while a newer one is being fetched.
     /// </summary>
-    Task CheckAsync();
+    bool IsChecking { get; }
+
+    /// <summary>
+    /// Checks for an update and downloads it quietly (at start, every 24 hours and on Check for updates). A call while a
+    /// check is under way answers that check's outcome rather than starting another. Never throws: a failed check or
+    /// download logs the exception's type name only, answers <see cref="UpdateCheckOutcome.Failed"/> and is tried again
+    /// at the next check.
+    /// </summary>
+    Task<UpdateCheckOutcome> CheckAsync();
 
     /// <summary>After the server has stopped, on Quit: starts applying the ready update once the tray has exited, without
     /// starting again. False when the updater could not be started (logged).</summary>
@@ -35,7 +48,11 @@ internal sealed class NoUpdates : IUpdates
 
     public bool IsReady => false;
 
-    public Task CheckAsync() => Task.CompletedTask;
+    public bool Checks => false;
+
+    public bool IsChecking => false;
+
+    public Task<UpdateCheckOutcome> CheckAsync() => Task.FromResult(UpdateCheckOutcome.UpToDate);
 
     public bool ApplyAndExit() => false;
 

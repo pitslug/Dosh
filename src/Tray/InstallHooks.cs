@@ -28,11 +28,11 @@ internal static class InstallHooks
     {
         try
         {
-            StartAtSignIn.Set(true, StartAtSignIn.CommandFor(LauncherPath(), null, null));
+            StartAtSignIn.Set(true, StartAtSignIn.CommandFor(LauncherPath()));
         }
         catch (Exception e)
         {
-            // Never fail the install: the menu's tick can still switch it on.
+            // Never fail the install: the tray still starts from the Start menu.
             Log("The start at sign-in entry could not be written: " + e.GetType().Name + ".");
         }
     }

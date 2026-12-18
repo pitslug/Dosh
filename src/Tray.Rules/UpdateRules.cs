@@ -64,4 +64,51 @@ public static class UpdateRules
     /// the next ordinary start.
     /// </summary>
     public static bool AppliesAtStart(bool restarted, bool hasPending, bool checksOff) => hasPending && !restarted && !checksOff;
+
+    /// <summary>
+    /// Whether a check's ready update is one it announces now (once per version, <see cref="IsNewlyReady"/>) or one an
+    /// earlier check announced.
+    /// </summary>
+    public static UpdateCheckOutcome ReadyOutcome(string? lastAnnounced, string version) =>
+        IsNewlyReady(lastAnnounced, version) ? UpdateCheckOutcome.NewlyReady : UpdateCheckOutcome.StillReady;
+
+    /// <summary>
+    /// How long the releases may take to answer before the check counts as failed (docs/SPEC.md 4.35), so a dead
+    /// connection never holds Check for updates greyed or stops later checks.
+    /// </summary>
+    public static readonly TimeSpan CheckDeadline = TimeSpan.FromMinutes(2);
+
+    /// <summary>How long a download may take before it is cancelled and the check counts as failed.</summary>
+    public static readonly TimeSpan DownloadDeadline = TimeSpan.FromMinutes(30);
+
+    /// <summary>
+    /// The check's answer, or a <see cref="TimeoutException"/> once <paramref name="deadline"/> passes (a failed check).
+    /// The task itself is left to end: Velopack's check takes no cancellation token.
+    /// </summary>
+    public static Task<T> Within<T>(Task<T> task, TimeSpan deadline) => task.WaitAsync(deadline);
+
+    /// <summary>What Check for updates says for a check's outcome; null when the check has said it already.</summary>
+    public static string? CheckWords(UpdateCheckOutcome outcome) => outcome switch
+    {
+        UpdateCheckOutcome.UpToDate => TrayWords.UpToDate,
+        UpdateCheckOutcome.StillReady => TrayWords.UpdateReady,
+        UpdateCheckOutcome.Failed => TrayWords.CheckFailed,
+        _ => null,
+    };
+}
+
+/// <summary>How an update check ended (docs/SPEC.md 4.35).</summary>
+public enum UpdateCheckOutcome
+{
+    /// <summary>Nothing newer than the running version.</summary>
+    UpToDate,
+
+    /// <summary>An update is ready that this check announced.</summary>
+    NewlyReady,
+
+    /// <summary>An update is ready that an earlier check announced.</summary>
+    StillReady,
+
+    /// <summary>The releases could not be read, or the update not downloaded.</summary>
+    Failed,
 }

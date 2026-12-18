@@ -595,7 +595,7 @@ uses the version line's style).
   by hand, by the coordinator, on this PC with `--server` and `--data` pointing at a scratch folder, with screenshots: first
   start (port chosen, browser opens, set-up screen), a
   second start (browser opens, no second tray), Quit (server gone, `-wal` empty), the port taken (hold 47815 with a
-  `TcpListener` from PowerShell), Reset password with a wrong name and a right one, Back up now into a temporary folder, a
+  `TcpListener` from PowerShell), Reset password with a wrong name and a right one, a backup folder chosen under More (a copy at once), a
   killed server restarting three times then stopping.
 - [ ] `dotnet build Tray.sln -c Release` with warnings as errors (the root `Directory.Build.props` applies).
 - [ ] Commit: `Tray: the Windows tray program (SPEC 4.34)`.

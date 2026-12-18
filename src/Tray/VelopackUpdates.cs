@@ -6,9 +6,10 @@ using Velopack.Sources;
 namespace Budgeting.Tray;
 
 /// <summary>
-/// Updates through Velopack (docs/SPEC.md 4.35): GitHub's releases checked at start and every 24 hours, a newer one
-/// downloaded quietly, <c>update.json</c> written for the server, and the notification once per version. Applying is
-/// only Quit's and Restart to update's work, after the server has stopped.
+/// Updates through Velopack (docs/SPEC.md 4.35): GitHub's releases checked at start, every 24 hours and on Check for
+/// updates, one check at a time and each within its deadlines, a newer one downloaded quietly, <c>update.json</c>
+/// written for the server, and the notification once per version. Applying is only Quit's and Restart to update's work,
+/// after the server has stopped.
 /// </summary>
 internal sealed class VelopackUpdates : IUpdates
 {
@@ -17,7 +18,7 @@ internal sealed class VelopackUpdates : IUpdates
     private readonly TrayLog log;
     private VelopackAsset? ready;
     private string? announced;
-    private bool checking;
+    private readonly OneAtATime<UpdateCheckOutcome> checks = new();
 
     private VelopackUpdates(UpdateManager manager, string configFolder, TrayLog log)
     {
@@ -29,6 +30,10 @@ internal sealed class VelopackUpdates : IUpdates
     public event Action? Ready;
 
     public bool IsReady => Volatile.Read(ref ready) is not null;
+
+    public bool Checks => true;
+
+    public bool IsChecking => checks.IsRunning;
 
     /// <summary>
     /// The tray's updates: none for a hand run (<c>--server</c>), a tray Velopack did not install, or an environment holding
@@ -110,10 +115,11 @@ internal sealed class VelopackUpdates : IUpdates
         }
     }
 
-    public async Task CheckAsync()
+    /// <summary>Called on the tray's thread only: a check still under way is answered, not started again.</summary>
+    public Task<UpdateCheckOutcome> CheckAsync() => checks.Run(RunCheckAsync);
+
+    private async Task<UpdateCheckOutcome> RunCheckAsync()
     {
-        if (checking) return;
-        checking = true;
         try
         {
             var asset = await FindReadyAsync();
@@ -121,7 +127,7 @@ internal sealed class VelopackUpdates : IUpdates
             if (asset is null)
             {
                 Clear();
-                return;
+                return UpdateCheckOutcome.UpToDate;
             }
 
             var version = asset.Version.ToString();
@@ -134,28 +140,29 @@ internal sealed class VelopackUpdates : IUpdates
                 // Written again at the next check; the update is still ready for Quit and Restart to update.
                 log.Write("The ready update could not be written for the server: " + e.GetType().Name + ".");
             }
-            if (UpdateRules.IsNewlyReady(announced, version))
+            var outcome = UpdateRules.ReadyOutcome(announced, version);
+            if (outcome == UpdateCheckOutcome.NewlyReady)
             {
                 announced = version;
                 Ready?.Invoke();
             }
+            return outcome;
         }
         catch (Exception e)
         {
             log.Write("The update check failed: " + e.GetType().Name + ".");
-        }
-        finally
-        {
-            checking = false;
+            return UpdateCheckOutcome.Failed;
         }
     }
 
     /// <summary>A newer release downloaded now, or one already downloaded and waiting; null when there is none.</summary>
     private async Task<VelopackAsset?> FindReadyAsync()
     {
-        var info = await manager.CheckForUpdatesAsync();
+        // A check past its deadline throws TimeoutException (a failed check); Velopack's own request is left to end.
+        var info = await UpdateRules.Within(manager.CheckForUpdatesAsync(), UpdateRules.CheckDeadline);
         if (info is null) return manager.UpdatePendingRestart;
-        await manager.DownloadUpdatesAsync(info);
+        using var deadline = new CancellationTokenSource(UpdateRules.DownloadDeadline);
+        await manager.DownloadUpdatesAsync(info, null, deadline.Token);
         return info.TargetFullRelease;
     }
 

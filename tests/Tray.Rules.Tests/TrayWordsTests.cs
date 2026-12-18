@@ -42,6 +42,8 @@ public class TrayWordsTests
         { nameof(TrayWords.ResetDiffer), TrayWords.ResetDiffer },
         { nameof(TrayWords.RestartedNotice), string.Format(TrayWords.RestartedNotice, DisplayName) },
         { nameof(TrayWords.BackupFailedNotice), TrayWords.BackupFailedNotice },
+        { nameof(TrayWords.UpToDate), string.Format(TrayWords.UpToDate, DisplayName) },
+        { nameof(TrayWords.CheckFailed), TrayWords.CheckFailed },
     };
 
     [Theory]
@@ -55,9 +57,9 @@ public class TrayWordsTests
     public static TheoryData<string, string> Labels() => new()
     {
         { nameof(TrayWords.Open), TrayWords.Open },
-        { nameof(TrayWords.BackUpNow), TrayWords.BackUpNow },
+        { nameof(TrayWords.More), TrayWords.More },
+        { nameof(TrayWords.CheckForUpdates), TrayWords.CheckForUpdates },
         { nameof(TrayWords.BackupFolder), TrayWords.BackupFolder },
-        { nameof(TrayWords.StartAtSignIn), TrayWords.StartAtSignIn },
         { nameof(TrayWords.ResetPassword), TrayWords.ResetPassword },
         { nameof(TrayWords.OpenLogsFolder), TrayWords.OpenLogsFolder },
         { nameof(TrayWords.RestartToUpdate), TrayWords.RestartToUpdate },
@@ -86,10 +88,21 @@ public class TrayWordsTests
     [Fact]
     public void The_menu_lists_the_specs_entries_in_its_order()
     {
-        var menu = string.Join(", ", TrayWords.Open + " (the default, also a double-click)", TrayWords.BackUpNow,
-            TrayWords.BackupFolder, TrayWords.StartAtSignIn + " (a tick, on after install)", TrayWords.ResetPassword,
-            TrayWords.OpenLogsFolder, TrayWords.RestartToUpdate + " (only while an update is ready, 4.35)", TrayWords.Quit);
-        Assert.Contains("**Menu.** " + menu + ".", SpecSection.Value);
+        // Owner, 18 December 2026: Open and Quit at the top, what is needed now beside them, the rest under More.
+        var top = string.Join(", ", TrayWords.Open + " (the default, also a double-click)",
+            TrayWords.RestartToUpdate + " (only while an update is ready, 4.35)", TrayWords.More, TrayWords.Quit);
+        var more = string.Join(", ", TrayWords.CheckForUpdates + " (only while update checks are on, 4.35)",
+            TrayWords.ResetPassword, TrayWords.BackupFolder, TrayWords.OpenLogsFolder);
+        Assert.Contains("**Menu.** " + top + ". " + TrayWords.More + " is a submenu with " + more + ".", SpecSection.Value);
+    }
+
+    [Fact]
+    public void The_stopped_tooltip_fits_with_the_longest_display_name()
+    {
+        // NotifyIcon.Text throws above 127 characters, and the stopped words are the longest it shows.
+        var longest = new string('a', AppName.MaxLength);
+        Assert.True(string.Format(TrayWords.Stopped, longest).Length <= 127);
+        Assert.True(string.Format(TrayWords.Upgrading, longest).Length <= 127);
     }
 
     [Fact]
