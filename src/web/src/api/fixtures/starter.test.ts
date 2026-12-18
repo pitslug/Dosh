@@ -52,10 +52,18 @@ describe('fixture suggested list (SPEC 4.38)', () => {
     expect((await server.forBudget(second.id).getBudget('2026-12', 'month', 'now')).gettingStarted).toBeNull();
   });
 
-  it('the household, a budget made before the cut-over, may still take the list once it has no categories of its own', async () => {
+  it('takes the list on a budget the card is not shown on, once it has no categories of its own: the write ignores how old it is', async () => {
+    const server = createFixtureApi({ signedIn: true });
+    await firstBudget(server, 'First');
+    const second = server.forBudget((await server.createBudget('Second, no card')).id);
+    expect((await second.getBudget('2026-12', 'month', 'now')).gettingStarted).toBeNull();
+    expect(await second.addStarterCategories()).toEqual({ groupCount: 3, categoryCount: 13 });
+  });
+
+  it('refuses the list on the household, which has categories of its own', async () => {
     const b = createFixtureApi({ signedIn: true }).forBudget(FIXTURE_BUDGET_ID);
     const refused = await b.addStarterCategories().then(() => null, (e: unknown) => e);
-    expect(refused).toMatchObject({ status: 409, code: 'starter_has_categories' });
+    expect(refused).toMatchObject({ status: 409, message: REFUSAL, code: 'starter_has_categories' });
   });
 });
 

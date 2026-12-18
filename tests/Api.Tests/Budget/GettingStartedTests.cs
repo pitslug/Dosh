@@ -163,17 +163,16 @@ public class GettingStartedTests
         var cash = await app.Api.CreateAccount("Everyday", asAt: "2026-11-01");
         var rent = await app.Api.NewCategory("Rent");
         var groceries = await app.Api.NewCategory("Groceries");
+        // November's money, all given a job in November; none comes in December, so today's Unallocated is zero and only the
+        // month of the allocation can answer.
         await app.StoreAsync(r => r.Add(cash, "2026-11-05", 10_000, t => t.IsIncome = true));
-        await app.StoreAsync(r => r.Add(cash, "2026-12-05", 30_000, t => t.IsIncome = true));
-
-        // November's allocation used November's money; December's is still waiting.
         await app.Allocate("2026-11", groceries, 10_000);
-        Assert.False(Steps(await app.Month("2026-12")).EveryDollar);
-
-        await app.Allocate("2027-01", rent, 30_000);
         var month = await app.Month("2026-12");
-        Assert.True(Steps(month).EveryDollar);
         Assert.Equal(0, StillNeeds(month));
+        Assert.False(Steps(month).EveryDollar);
+
+        await app.Allocate("2027-01", rent, 1_000);
+        Assert.True(Steps(await app.Month("2026-12")).EveryDollar);
     }
 
     [Fact]
@@ -259,6 +258,28 @@ public class GettingStartedTests
         // The access filter's check, the budget row (weekday, created, imported) and, on a new budget, the budgets the person can
         // see: three in all, never once per fact.
         Assert.True(all.Commands.Count(c => c.Contains("FROM \"Budgets\"", StringComparison.Ordinal)) == 3, "Budgets:\n" + text);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task An_old_or_imported_budget_never_asks_which_budgets_the_person_can_see(bool imported)
+    {
+        // Only a new, not imported budget asks (docs/SPEC.md 4.38): the access filter's check and the budget row read Budgets, and
+        // nothing more.
+        var counter = new ReportReadCostTests.CommandCounter();
+        using var app = new FixedDateApp(Today, counter);
+        if (imported) await GettingStartedKit.MakeNewAsync(app, importSourceId: "plan-invented-2");
+        else await GettingStartedKit.MakeNewAsync(app, GettingStartedKit.CutOver.AddDays(-1));
+        await app.Month("2026-12");
+        counter.Commands.Clear();
+        counter.Count = 0;
+        counter.Counting = true;
+        var month = await app.Month("2026-12");
+        counter.Counting = false;
+
+        Assert.Equal(JsonValueKind.Null, Facts(month).ValueKind);
+        Assert.True(counter.Commands.Count(c => c.Contains("FROM \"Budgets\"", StringComparison.Ordinal)) == 2, string.Join("\n---\n", counter.Commands));
     }
 
     [Fact]

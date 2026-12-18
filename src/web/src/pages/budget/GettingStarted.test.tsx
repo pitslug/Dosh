@@ -175,6 +175,24 @@ describe('Getting started', () => {
     await waitFor(() => expect(document.activeElement).toBe(within(c).getByRole('button', { name: 'Use a suggested list' })));
   });
 
+  it('moves the focus on from a step’s button that goes while it has the focus, as when a window was closed before the refresh landed', async () => {
+    const { id, b } = await firstBudget('Closed early');
+    await b.createAccount({ name: 'Everyday', group: 'cash', openingCents: 0, asAt: '2026-12-01' });
+    const qc = open(id, 'list', true);
+    const c = await card();
+    const setUp = await within(c).findByRole('button', { name: 'Set up pay' });
+    setUp.focus();
+    fireEvent.click(setUp);
+    const win = await screen.findByRole('dialog', { name: 'Income' });
+    await act(async () => { await b.createScheduledItem({ kind: 'pay', name: 'Wages', amountCents: 100, categoryId: null, startDate: '2026-12-01', schedule: MONTHLY, isActive: true, mode: null }); });
+    fireEvent.click(within(win).getByRole('button', { name: 'Done' }));
+    await waitFor(() => expect(document.activeElement).toBe(setUp));
+    // Only now does the page read again, and the button with the focus goes.
+    await act(async () => { await qc.invalidateQueries(); });
+    await waitFor(() => expect(steps(c)[1]).toBe('Set up your pay: done'));
+    await waitFor(() => expect(document.activeElement).toBe(within(c).getByRole('button', { name: 'Use a suggested list' })));
+  });
+
   it('adds the suggested list from step 3, says what was added from the answer, stops offering it and puts the focus on the card', async () => {
     const { id } = await atEnvelopes('Starter');
     open(id);
