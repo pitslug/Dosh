@@ -123,4 +123,30 @@ describe('checking for updates', () => {
     expect(view.canInstall).toBe(true);
     expect((await createFixtureApi({ signedIn: true, viewer: 'member' }).getVersion()).lastCheck).toBeNull();
   });
+
+  // Review, 19 December 2026: the tray's download, played in the fixtures as two later records.
+  it('in the fixtures, a download says downloading first, then found or download failed', async () => {
+    const found = createFixtureApi({ signedIn: true, updateCheck: 'downloading', installKind: 'windows' });
+    await found.checkForUpdates();
+    expect((await found.getVersion()).lastCheck).toBeNull();
+    expect((await found.getVersion()).lastCheck?.outcome).toBe('downloading');
+    const view = await found.getVersion();
+    expect(view.lastCheck?.outcome).toBe('found');
+    expect(view.latest).toBe('10.0.0');
+
+    const failed = createFixtureApi({ signedIn: true, updateCheck: 'downloadFailed', installKind: 'windows' });
+    await failed.checkForUpdates();
+    await failed.getVersion();
+    expect((await failed.getVersion()).lastCheck?.outcome).toBe('downloading');
+    const after = await failed.getVersion();
+    expect(after.lastCheck?.outcome).toBe('downloadFailed');
+    expect(after.latest).toBeNull();
+  });
+
+  it('reads the version for a check with the signal it is given', async () => {
+    const f = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response('{"version":"1.2.3"}', { status: 200 })); // eslint-disable-line @typescript-eslint/no-unused-vars
+    const controller = new AbortController();
+    await createHttpApi({ fetch: f }).getVersion(controller.signal);
+    expect(f.mock.calls[0]?.[1]?.signal).toBe(controller.signal);
+  });
 });

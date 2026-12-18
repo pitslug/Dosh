@@ -263,9 +263,10 @@ export interface FixtureOptions {
   installKind?: 'server' | 'windows';
   /**
    * What the invented check for updates finds (SPEC 4.36): up to date by default; `found` brings in `latestVersion`, or
-   * 10.0.0; `off`, a copy that does not check.
+   * 10.0.0; `off`, a copy that does not check; `downloading` and `downloadFailed`, the Windows tray's download: downloading
+   * first, then found or download failed, each a read later.
    */
-  updateCheck?: 'upToDate' | 'found' | 'failed' | 'off';
+  updateCheck?: 'upToDate' | 'found' | 'failed' | 'off' | 'downloading' | 'downloadFailed';
 }
 
 export interface FixtureBankFeedSeed {
@@ -478,12 +479,14 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
   // Install (SPEC 4.36): a restart under way, and the version it brought in.
   let restarting: { target: string; downReads: number } | null = null;
   let installedVersion: string | null = previewInstalled(options);
-  // Check for updates (SPEC 4.36): the invented check's end, and the reads still to come before it shows (one, as a check
-  // takes a moment).
+  // Check for updates (SPEC 4.36): the invented check's records, each shown a read after the one before (the first a read
+  // after the press, as a check takes a moment).
   let lastCheck: LastCheck | null = null;
-  let checkPending: { check: LastCheck; reads: number } | null = null;
+  let checkRecords: LastCheck[] = [];
+  let checkWait = 0;
   const versionRead = () => {
-    if (checkPending && checkPending.reads-- <= 0) { lastCheck = checkPending.check; checkPending = null; }
+    if (checkWait > 0) checkWait--;
+    else if (checkRecords.length > 0) lastCheck = checkRecords.shift() ?? null;
     return fixtureVersionView(options, me().isAdmin, installedVersion, lastCheck);
   };
   const me = (): UserSummary => {
@@ -4187,9 +4190,14 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     checkForUpdates: () => signedInOnly(() => {
       requireAdmin();
       if (options.updateCheck === 'off') throw new ApiError(409, 'Dosh' + UPDATE_CHECK_OFF, null, 'update_check_off');
-      const at = new Date().toISOString().replace('Z', '+00:00');
-      checkPending = { check: { at, outcome: options.updateCheck ?? 'upToDate' }, reads: 1 };
-      return { since: at };
+      const now = Date.now();
+      const at = (ms: number) => new Date(ms).toISOString().replace('Z', '+00:00');
+      const kind = options.updateCheck ?? 'upToDate';
+      checkRecords = kind === 'downloading' ? [{ at: at(now), outcome: 'downloading' }, { at: at(now + 1), outcome: 'found' }]
+        : kind === 'downloadFailed' ? [{ at: at(now), outcome: 'downloading' }, { at: at(now + 1), outcome: 'downloadFailed' }]
+          : [{ at: at(now), outcome: kind as LastCheck['outcome'] }];
+      checkWait = 1;
+      return { since: at(now) };
     }),
     serverAnswers: () => {
       if (restarting && restarting.downReads > 0) { restarting.downReads--; return wait(false); }

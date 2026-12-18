@@ -11,14 +11,30 @@ export const CHECK_POLL_MS = 2000;
 export const CHECK_READ_MS = 5000;
 /** After this long with no read carrying the check, it says the check failed and reads nothing more. */
 export const CHECK_GIVE_UP_MS = 3 * 60 * 1000;
+/** While the tray downloads what it found, how long after one read has answered the next is made. */
+export const DOWNLOAD_POLL_MS = 10_000;
+/**
+ * How long, from the first read saying it downloads, before it says the download failed: the tray's download deadline
+ * (`UpdateRules.DownloadDeadline`, 30 minutes) and two more.
+ */
+export const DOWNLOAD_GIVE_UP_MS = 32 * 60 * 1000;
+
 /** How long Up to date shows before it fades. */
 export const UP_TO_DATE_MS = 5000;
 
-/** The read's value, or `missed` when it has not answered by `ms` or was refused. */
-function within<T>(read: Promise<T>, ms: number): Promise<{ value: T } | 'missed'> {
+/**
+ * One read with a deadline: its value, or `missed` when it has not answered by `ms` (it is then aborted, so no read is left
+ * on its way when the next begins) or was refused. `abort` holds the read's controller, so leaving the panel aborts it too.
+ */
+function readWithin(abort: { current: AbortController | null }, ms: number): Promise<{ value: VersionView } | 'missed'> {
+  const controller = new AbortController();
+  abort.current = controller;
   return new Promise((resolve) => {
-    const timer = window.setTimeout(() => resolve('missed'), ms);
-    read.then((value) => { window.clearTimeout(timer); resolve({ value }); }, () => { window.clearTimeout(timer); resolve('missed'); });
+    const timer = window.setTimeout(() => { controller.abort(); resolve('missed'); }, ms);
+    api.getVersion(controller.signal).then(
+      (value) => { window.clearTimeout(timer); resolve({ value }); },
+      () => { window.clearTimeout(timer); resolve('missed'); },
+    );
   });
 }
 
@@ -30,28 +46,34 @@ const CheckIcon = () => (
   </svg>
 );
 
-type Said = { kind: 'idle' } | { kind: 'checking' } | { kind: 'upToDate' } | { kind: 'failed'; words: string };
+type Said = { kind: 'idle' } | { kind: 'checking' } | { kind: 'downloading' } | { kind: 'upToDate' } | { kind: 'failed'; words: string };
 const IDLE: Said = { kind: 'idle' };
 
 /**
  * Check for updates beside the version (docs/SPEC.md 4.36, owner 19 December 2026), drawn only while the read's `canCheck`
  * (an administrator, where this copy checks). A press asks the server once (`POST /update/check`; a press while it checks,
  * or a held key, does nothing) and says Checking… with the arrow spinning, the button `aria-disabled` so the focus stays on
- * it. It then reads the version, one read at a time `CHECK_POLL_MS` apart, each within `CHECK_READ_MS`, until a read's
- * `lastCheck` ended at or after the server's `since`: Up to date (fading after `UP_TO_DATE_MS`), the failure words in red,
- * or for a newer version found, nothing beside the arrow: the read becomes the version read, so the update box shows above.
- * No read carrying it within `CHECK_GIVE_UP_MS` is the failure words; a refused press says the server's words. Nothing is
- * read once the panel has gone.
+ * it. It then reads the version, one read at a time `CHECK_POLL_MS` apart, each within `CHECK_READ_MS` (aborted
+ * then), until a read's `lastCheck` is at or after the server's `since`: Up to date (fading after `UP_TO_DATE_MS`), the
+ * failure words in red, or for a newer version found, nothing beside the arrow: the read becomes the version read, so the
+ * update box shows above (a found read naming no newer version, so no box, says the failure words). On Windows the tray may
+ * say it is downloading what it found: "Update found. Downloading…", the arrow still spinning, a read every
+ * `DOWNLOAD_POLL_MS` until a later record (found, or "Could not download the update…" in red), giving up with those words
+ * after `DOWNLOAD_GIVE_UP_MS`. No read carrying the check within `CHECK_GIVE_UP_MS` is the failure words; a refused press
+ * says the server's words. Nothing is read once the panel has gone, and a read on its way then is aborted.
  */
 export function VersionCheck() {
   const qc = useQueryClient();
   const [said, setSaid] = useState<Said>(IDLE);
   const busy = useRef(false);
   const live = useRef(true);
+  const reading = useRef<AbortController | null>(null);
 
   useEffect(() => {
     live.current = true;
-    return () => { live.current = false; };
+    // The read on its way when the panel goes (the newest controller, so the ref object itself is held).
+    const onItsWay = reading;
+    return () => { live.current = false; onItsWay.current?.abort(); };
   }, []);
 
   useEffect(() => {
@@ -76,21 +98,34 @@ export function VersionCheck() {
       finish({ kind: 'failed', words: errorText(e) });
       return;
     }
-    const began = Date.now();
+    let giveUpAt = Date.now() + CHECK_GIVE_UP_MS;
+    let downloading = false;
     while (live.current) {
-      const read = await within<VersionView>(api.getVersion(), CHECK_READ_MS);
+      const read = await readWithin(reading, CHECK_READ_MS);
       if (!live.current) return;
       const last = read === 'missed' ? null : read.value.lastCheck;
       if (read !== 'missed' && last !== null && Date.parse(last.at) >= since) {
-        qc.setQueryData(keys.version, read.value);
-        finish(last.outcome === 'upToDate' ? { kind: 'upToDate' } : last.outcome === 'failed' ? { kind: 'failed', words: L.checkFailed } : IDLE);
+        if (last.outcome === 'downloading') {
+          // The tray found a newer version and downloads it: the page waits as long as the tray may take.
+          if (!downloading) giveUpAt = Date.now() + DOWNLOAD_GIVE_UP_MS;
+          downloading = true;
+          setSaid({ kind: 'downloading' });
+        } else if (last.outcome === 'found' && read.value.latest === null) {
+          finish({ kind: 'failed', words: L.checkFailed });
+          return;
+        } else {
+          if (last.outcome === 'found') qc.setQueryData(keys.version, read.value);
+          finish(last.outcome === 'upToDate' ? { kind: 'upToDate' }
+            : last.outcome === 'failed' ? { kind: 'failed', words: L.checkFailed }
+              : last.outcome === 'downloadFailed' ? { kind: 'failed', words: L.downloadFailed } : IDLE);
+          return;
+        }
+      }
+      if (Date.now() >= giveUpAt) {
+        finish({ kind: 'failed', words: downloading ? L.downloadFailed : L.checkFailed });
         return;
       }
-      if (Date.now() - began >= CHECK_GIVE_UP_MS) {
-        finish({ kind: 'failed', words: L.checkFailed });
-        return;
-      }
-      await new Promise((resolve) => window.setTimeout(resolve, CHECK_POLL_MS));
+      await new Promise((resolve) => window.setTimeout(resolve, downloading ? DOWNLOAD_POLL_MS : CHECK_POLL_MS));
     }
     busy.current = false;
   };
@@ -100,7 +135,7 @@ export function VersionCheck() {
     if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault();
   };
 
-  const checking = said.kind === 'checking';
+  const checking = said.kind === 'checking' || said.kind === 'downloading';
   return (
     <>
       <button type="button" className={checking ? 'vcheck spinning' : 'vcheck'} aria-label={L.checkForUpdates} title={L.checkForUpdates}
@@ -108,6 +143,7 @@ export function VersionCheck() {
         <CheckIcon />
       </button>
       {said.kind === 'checking' && <span className="vcheck-said" role="status">{L.checking}</span>}
+      {said.kind === 'downloading' && <span className="vcheck-said" role="status">{L.downloading}</span>}
       {said.kind === 'upToDate' && <span className="vcheck-said" role="status">{L.upToDate}</span>}
       {said.kind === 'failed' && <span className="vcheck-said vcheck-fail" role="status">{said.words}</span>}
     </>

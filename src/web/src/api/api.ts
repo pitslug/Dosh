@@ -21,8 +21,8 @@ export interface Api {
   /** The budget-data endpoints of one budget. */
   forBudget(budgetId: Id): BudgetApi;
 
-  /** 4.16: the running version, for the side panel. Signed in only. */
-  getVersion(): Promise<VersionView>;
+  /** 4.16: the running version, for the side panel. Signed in only. A check for updates aborts a read past its deadline. */
+  getVersion(signal?: AbortSignal): Promise<VersionView>;
   /**
    * 4.36: Install, on Windows with an update ready, administrators only; 202 once the tray has taken the request, with
    * `from` (the server's own running version) and `version` (the one the tray installs).

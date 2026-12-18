@@ -50,6 +50,9 @@ export const L = {
   checking: 'Checking…',
   upToDate: 'Up to date',
   checkFailed: 'Could not check for updates. Try again later.',
+  /** While the Windows tray downloads what a check found, and when that download fails (owner, 19 December 2026). */
+  downloading: 'Update found. Downloading…',
+  downloadFailed: 'Could not download the update. Try again later.',
   updateSlow: (app: string) => `${app} has not come back yet. If it does not, start it from the Start menu; this page carries on when it answers.`,
   settings: 'Settings',
   budgetSettings: 'Budget settings',

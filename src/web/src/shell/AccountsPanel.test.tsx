@@ -24,6 +24,8 @@ const served = vi.hoisted(() => ({
   /** The version reads a check makes, first first: a read, or 'hold' for one that never answers. The last is repeated. */
   reads: [] as (VersionView | 'hold')[],
   readCount: 0,
+  /** The signal each check read was given, in order. */
+  signals: [] as (AbortSignal | undefined)[],
 }));
 vi.mock('../api', async (importOriginal) => {
   const real = await importOriginal<typeof import('../api')>();
@@ -40,8 +42,9 @@ vi.mock('../api', async (importOriginal) => {
       const next = served.check.shift() ?? '2026-12-19T01:00:00.000+00:00';
       return next instanceof Error ? Promise.reject(next) : Promise.resolve({ since: next });
     },
-    getVersion: () => {
+    getVersion: (signal?: AbortSignal) => {
       served.readCount++;
+      served.signals.push(signal);
       const next = served.reads.length > 1 ? served.reads.shift() : served.reads[0];
       if (next === undefined || next === 'hold') return new Promise<VersionView>(() => {});
       return Promise.resolve(next);
@@ -67,7 +70,7 @@ const withHint = (d: string) => `${d} ${ACCOUNT_EDIT_HINT}`;
 const { BudgetScope } = await import('../budgets/scope');
 const { ToastProvider } = await import('../ui/Toast');
 const { INSTALLING_KEY, installFailed, readInstall, resetUpdateInstall, startInstalling } = await import('./updateInstall');
-const { CHECK_GIVE_UP_MS, CHECK_POLL_MS, CHECK_READ_MS, UP_TO_DATE_MS } = await import('./VersionCheck');
+const { CHECK_GIVE_UP_MS, CHECK_POLL_MS, CHECK_READ_MS, DOWNLOAD_GIVE_UP_MS, DOWNLOAD_POLL_MS, UP_TO_DATE_MS } = await import('./VersionCheck');
 
 const account = (id: string, name: string, attentionCount: number, extra: Partial<Account> = {}): Account => ({
   id, budgetId: 'b1', name, group: 'cash', trackingKind: null, balanceCents: 1000, clearedBalanceCents: 1000, toApproveCents: 0, notClearedCents: 0, isClosed: false,
@@ -103,7 +106,7 @@ const heading = (label: string) => screen.getByRole('button', { name: new RegExp
 afterEach(() => {
   cleanup(); served.version = undefined; served.appName = 'Household Budget'; edited.mockClear(); vi.useRealTimers();
   served.install = []; served.installs = 0; served.release = null; served.serverVersion = null; served.polls = 0;
-  served.check = []; served.checks = 0; served.reads = []; served.readCount = 0;
+  served.check = []; served.checks = 0; served.reads = []; served.readCount = 0; served.signals = [];
   resetUpdateInstall(); sessionStorage.clear();
 });
 
@@ -510,7 +513,7 @@ describe('the version at the bottom of the panel', () => {
   // Check for updates (SPEC 4.36, owner 19 December 2026): a circular arrow beside the version, for an administrator.
   describe('Check for updates', () => {
     const SINCE = '2026-12-19T01:00:00.000+00:00';
-    const ended = (outcome: 'upToDate' | 'found' | 'failed', at = '2026-12-19T01:00:00.000+00:00') => view({ canCheck: true, lastCheck: { at, outcome } });
+    const ended = (outcome: 'upToDate' | 'found' | 'failed' | 'downloading' | 'downloadFailed', at = '2026-12-19T01:00:00.000+00:00') => view({ canCheck: true, lastCheck: { at, outcome } });
     const older = ended('upToDate', '2026-12-19T00:59:59.999+00:00');
     const arrow = () => screen.getByRole('button', { name: 'Check for updates' });
     const said = () => document.querySelector<HTMLElement>('.acct-foot .version .vcheck-said');
@@ -613,7 +616,12 @@ describe('the version at the bottom of the panel', () => {
       await press();
       await pass(CHECK_READ_MS - 1);
       expect(served.readCount).toBe(1);
-      await pass(1 + CHECK_POLL_MS);
+      expect(served.signals[0]?.aborted).toBe(false);
+      await pass(1);
+      // Its deadline aborts the read, so no read is left on its way when the next begins.
+      expect(served.signals[0]?.aborted).toBe(true);
+      expect(served.readCount).toBe(1);
+      await pass(CHECK_POLL_MS);
       expect(served.readCount).toBe(2);
       expect(said()?.textContent).toBe('Up to date');
     });
@@ -632,6 +640,77 @@ describe('the version at the bottom of the panel', () => {
       const reads = served.readCount;
       await pass(CHECK_POLL_MS * 5);
       expect(served.readCount).toBe(reads);
+    });
+
+    // Review, 19 December 2026: on Windows the tray downloads what it found before the box can show; the page waits for it.
+    it('while the tray downloads what it found, says so with the arrow still spinning and reads every ten seconds until the box can show', async () => {
+      vi.useFakeTimers();
+      served.version = view({ canCheck: true, installKind: 'windows' });
+      const found = { ...ended('found', '2026-12-19T01:03:00.000+00:00'), installKind: 'windows' as const, latest: '4.6.0', canInstall: true };
+      served.reads = [ended('downloading'), ended('downloading', '2026-12-19T01:01:00.000+00:00'), found];
+      show([account('a1', 'Everyday', 0)]);
+
+      await press();
+      await pass(0);
+      expect(said()?.textContent).toBe('Update found. Downloading…');
+      expect(said()?.classList.contains('vcheck-fail')).toBe(false);
+      expect(arrow().className).toBe('vcheck spinning');
+      expect(arrow().getAttribute('aria-disabled')).toBe('true');
+      expect(served.readCount).toBe(1);
+
+      await pass(DOWNLOAD_POLL_MS - 1);
+      expect(served.readCount).toBe(1);
+      await pass(1);
+      expect(served.readCount).toBe(2);
+      expect(said()?.textContent).toBe('Update found. Downloading…');
+
+      await pass(DOWNLOAD_POLL_MS);
+      expect(served.readCount).toBe(3);
+      expect(client.getQueryData(['version'])).toEqual(found);
+      expect(said()).toBeNull();
+      expect(arrow().getAttribute('aria-disabled')).toBeNull();
+    });
+
+    it('says the download failed in red when the tray could not download it', async () => {
+      vi.useFakeTimers();
+      served.version = view({ canCheck: true, installKind: 'windows' });
+      served.reads = [ended('downloading'), ended('downloadFailed', '2026-12-19T01:02:00.000+00:00')];
+      show([account('a1', 'Everyday', 0)]);
+
+      await press();
+      await pass(DOWNLOAD_POLL_MS);
+      expect(said()?.textContent).toBe('Could not download the update. Try again later.');
+      expect(said()?.className).toBe('vcheck-said vcheck-fail');
+      expect(arrow().getAttribute('aria-disabled')).toBeNull();
+    });
+
+    it('waits for a download as long as the tray may take, not three minutes, then says the download failed', async () => {
+      vi.useFakeTimers();
+      served.version = view({ canCheck: true, installKind: 'windows' });
+      served.reads = [ended('downloading')];
+      show([account('a1', 'Everyday', 0)]);
+
+      await press();
+      await pass(CHECK_GIVE_UP_MS * 2);
+      expect(said()?.textContent).toBe('Update found. Downloading…');
+      await pass(DOWNLOAD_GIVE_UP_MS);
+      expect(said()?.textContent).toBe('Could not download the update. Try again later.');
+      const reads = served.readCount;
+      await pass(DOWNLOAD_POLL_MS * 3);
+      expect(served.readCount).toBe(reads);
+    });
+
+    // Review, 19 December 2026 (advisory 5): a found check whose read gives no box is never left saying nothing.
+    it('says the failure words when a check found a version but the read names none, so there is no box', async () => {
+      vi.useFakeTimers();
+      served.version = view({ canCheck: true });
+      served.reads = [ended('found')];
+      show([account('a1', 'Everyday', 0)]);
+
+      await press();
+      await pass(0);
+      expect(said()?.textContent).toBe('Could not check for updates. Try again later.');
+      expect(client.getQueryData(['version'])).toBeUndefined();
     });
 
     it('a press while it checks asks nothing more, and a held key does nothing', async () => {
@@ -659,6 +738,7 @@ describe('the version at the bottom of the panel', () => {
       const reads = served.readCount;
       await pass(CHECK_POLL_MS * 5);
       expect(served.readCount).toBe(reads);
+      expect(served.signals.every((s) => s?.aborted)).toBe(true);
     });
   });
 

@@ -48,7 +48,7 @@ export interface VersionView {
   lastCheck: LastCheck | null;
 }
 
-export interface LastCheck { at: string; outcome: 'upToDate' | 'found' | 'failed' }
+export interface LastCheck { at: string; outcome: 'upToDate' | 'found' | 'failed' | 'downloading' | 'downloadFailed' }
 
 export interface AuthConfig {
   appName: string;

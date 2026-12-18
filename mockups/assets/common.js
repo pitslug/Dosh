@@ -24,14 +24,18 @@ function updateBoxHtml() {
 /* The panel's foot: the update box (when there is one) above the version, outside the scrolling list. */
 /* Check for updates beside the version (proposed 19 December 2026, for the owner to approve): an administrator's
    button, a circular arrow. On Windows the page asks the tray; on a server the server asks GitHub (at most once a
-   minute). &check=checking | uptodate | failed shows those moments; a check that finds one shows the box above. */
+   minute). &check=checking | uptodate | failed shows those moments; a check that finds one shows the box above. On Windows
+   the tray downloads what it found before the box shows: &check=downloading (the arrow still spinning) and downloadfailed
+   (review, 19 December 2026; both sentences confirmed by the owner, 19 December 2026). */
 const UPDATE_CHECK = UPDATE_PARAMS.get('check');
 const CHECK_ICON = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.5-3.55" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M13.2 2.6v2.9h-2.9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 function checkHtml() {
   if (UPDATE_MEMBER) return '';
-  const checking = UPDATE_CHECK === 'checking';
+  const checking = UPDATE_CHECK === 'checking' || UPDATE_CHECK === 'downloading';
   const said = UPDATE_CHECK === 'uptodate' ? '<span class="vcheck-said" role="status">Up to date</span>'
     : UPDATE_CHECK === 'failed' ? '<span class="vcheck-said vcheck-fail" role="status">Could not check for updates. Try again later.</span>'
+    : UPDATE_CHECK === 'downloadfailed' ? '<span class="vcheck-said vcheck-fail" role="status">Could not download the update. Try again later.</span>'
+    : UPDATE_CHECK === 'downloading' ? '<span class="vcheck-said" role="status">Update found. Downloading\u2026</span>'
     : checking ? '<span class="vcheck-said" role="status">Checking\u2026</span>' : '';
   return `<button type="button" class="vcheck${checking ? ' spinning' : ''}" aria-label="Check for updates" title="Check for updates"${checking ? ' aria-disabled="true"' : ''} data-check>${CHECK_ICON}</button>${said}`;
 }
@@ -42,7 +46,7 @@ function panelFootHtml() {
 document.addEventListener('click', e => {
   if (!e.target.closest('[data-check]')) return;
   const q = new URLSearchParams(location.search);
-  if (q.get('check') === 'checking') return;
+  if (q.get('check') === 'checking' || q.get('check') === 'downloading') return;
   q.set('check', 'checking'); location.search = q.toString();
 });
 document.addEventListener('DOMContentLoaded', () => {
