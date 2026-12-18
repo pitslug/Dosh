@@ -1,4 +1,8 @@
 import { useEffect, useId, useRef, useState, type MouseEvent, type KeyboardEvent, type ReactNode, type TouchEvent } from 'react';
+import { api, errorText } from '../api';
+import { useToast } from '../ui/Toast';
+import { InstallingScreen } from './InstallingScreen';
+import { settleAfterLoad, startInstalling, useUpdateInstall } from './updateInstall';
 import { Link } from 'react-router-dom';
 import { ACCOUNT_GROUP_LABEL, attentionText, GROUP_ATTENTION_TEXT, L } from '../labels';
 import { formatMoney } from '../money';
@@ -209,22 +213,71 @@ export function AccountsPanel({ activeId, allActive = false, top, onAdd, onEdit 
         );
       })}
       <button type="button" className="btn ghost addacct" disabled={!onAdd} onClick={() => onAdd?.()}>+ Add account</button>
-      {running && <p className="version">{L.version(running.version)}</p>}
-      {running && <UpdateLine view={running} appName={config?.appName} />}
+      </div>
+      <div className="acct-foot">
+        {running && <UpdateBox view={running} appName={config?.appName} />}
+        {running && <p className="version">{L.version(running.version)}</p>}
       </div>
     </div>
   );
 }
 
 /**
- * The line under the version while the read names a newer one (SPEC 4.36), in the version line's style: on a server, that an
- * update is available; on Windows, that the tray has one ready and when it installs, naming the app (so it waits for the app
- * name). The version is a link to its release page in a new tab whenever the read gives one.
+ * The update box above the version, pinned at the panel's foot (docs/SPEC.md 4.36, owner 18 December 2026): while the read
+ * names a newer version, "New version available: X", What's new (its release page, in a new tab, when the read gives one),
+ * and Install only when the server says this person may install now (`canInstall`: the Windows app, an update ready, an
+ * administrator). No instructions, and no button on a server. Install asks the server once (a press while it is on its way does
+ * nothing) and opens the installing screen; a refusal says the server's words. When the last install came back on the old
+ * version the box says "X did not install" in amber, with Try again. Once the read has answered after a load, an install the
+ * page before the reload asked for is settled: "{app} is now X" when it is running, otherwise did not install.
  */
-function UpdateLine({ view, appName }: { view: VersionView; appName: string | undefined }) {
-  if (view.latest === null) return null;
-  const version = view.releaseUrl === null ? view.latest : <a href={view.releaseUrl} target="_blank" rel="noreferrer">{view.latest}</a>;
-  if (view.installKind === 'server') return <p className="version">{L.updateAvailable}{version}</p>;
-  if (!appName) return null;
-  return <p className="version">{L.updateReady}{version}{L.updateReadyAfter(appName)}</p>;
+function UpdateBox({ view, appName }: { view: VersionView; appName: string | undefined }) {
+  const { installing, failed } = useUpdateInstall();
+  const toast = useToast();
+  const [sending, setSending] = useState(false);
+  const sendingRef = useRef(false);
+
+  useEffect(() => {
+    if (!appName) return;
+    if (settleAfterLoad(view.version) === 'updated') toast(L.nowVersion(appName, view.version));
+  }, [appName, view.version, toast]);
+
+  const install = (version: string) => {
+    if (sendingRef.current) return;
+    sendingRef.current = true;
+    setSending(true);
+    api.installUpdate().then(
+      () => { startInstalling(version); },
+      (e: unknown) => { toast(errorText(e)); },
+    ).finally(() => { sendingRef.current = false; setSending(false); });
+  };
+  const button = (label: string, version: string) => (
+    <div className="ub-acts">
+      <button type="button" className="btn" aria-disabled={sending || undefined} onClick={() => install(version)}>{label}</button>
+    </div>
+  );
+
+  const screen = installing !== null && appName ? <InstallingScreen target={installing} appName={appName} /> : null;
+  if (failed !== null) {
+    return (
+      <>
+        <div className="update-box warn" role="status">
+          <p className="ub-head">{L.didNotInstall(failed)}</p>
+          {view.canInstall && button(L.tryAgain, view.latest ?? failed)}
+        </div>
+        {screen}
+      </>
+    );
+  }
+  if (view.latest === null) return screen;
+  return (
+    <>
+      <div className="update-box" role="status">
+        <p className="ub-head">{L.newVersion}<b>{view.latest}</b></p>
+        {view.releaseUrl !== null && <p><a href={view.releaseUrl} target="_blank" rel="noreferrer">{L.whatsNew}</a></p>}
+        {view.installKind === 'windows' && view.canInstall && button(L.install, view.latest)}
+      </div>
+      {screen}
+    </>
+  );
 }

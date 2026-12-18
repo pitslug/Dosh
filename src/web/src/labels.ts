@@ -31,10 +31,21 @@ export const L = {
   allAccounts: 'All accounts',
   /** The side panel's last line: the running version, from the server (SPEC 4.16). */
   version: (v: string) => `Version ${v}`,
-  /** The line under it while a newer release exists (SPEC 4.36): the words around the version, which is a link. */
-  updateAvailable: 'Update available: ',
-  updateReady: 'Update ready: ',
-  updateReadyAfter: (app: string) => `. It installs when you quit ${app} or choose Restart to update in the tray.`,
+  /** The box above it while a newer release exists (SPEC 4.36, owner 18 December 2026): the words before the version, in bold. */
+  newVersion: 'New version available: ',
+  whatsNew: "What's new",
+  install: 'Install',
+  tryAgain: 'Try again',
+  didNotInstall: (v: string) => `${v} did not install`,
+  /** After the reload on the new version. */
+  nowVersion: (app: string, v: string) => `${app} is now ${v}`,
+  /** The installing screen (SPEC 4.36): its heading, its three steps, the line under them and the note after three minutes. */
+  updatingTo: (v: string) => `Updating to ${v}`,
+  closingApp: (app: string) => `Closing ${app}`,
+  installingVersion: (v: string) => `Installing ${v}`,
+  openingBudget: 'Opening your budget',
+  budgetCopied: 'Your budget is copied before the new version opens it.',
+  updateSlow: (app: string) => `This is taking longer than usual. ${app} may be upgrading a large budget; it opens as soon as it is ready.`,
   settings: 'Settings',
   budgetSettings: 'Budget settings',
   newBudget: 'New budget',

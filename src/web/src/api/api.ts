@@ -23,6 +23,12 @@ export interface Api {
 
   /** 4.16: the running version, for the side panel. Signed in only. */
   getVersion(): Promise<VersionView>;
+  /** 4.36: Install, on Windows with an update ready, administrators only; answers 202 once the tray has been asked. */
+  installUpdate(): Promise<void>;
+  /** 4.36: whether the server answers GET /api/health at all; false on any failure, never throws. */
+  serverAnswers(): Promise<boolean>;
+  /** 4.36: the version read while installing; a 401 is thrown as it is, without sending the browser to sign in. */
+  pollVersion(): Promise<VersionView>;
 
   // 4.10 Budgets
   /** The budgets the caller may see, by name. */
