@@ -26,7 +26,7 @@ The container listens on 8080, runs as a non-root user, and answers `GET /api/he
 
 ## First deployment behind Traefik
 
-1. **Registry access.** The repository is private, so the image is too. On the server, sign in once with a GitHub personal access token that has only `read:packages`:
+1. **Registry access.** Only if pulling the image is refused (it is private until it is published): on the server, sign in once with a GitHub personal access token that has only `read:packages`:
 
    ```
    docker login ghcr.io -u pitslug
@@ -50,7 +50,7 @@ The container listens on 8080, runs as a non-root user, and answers `GET /api/he
 7. **Start.**
 
    ```
-   docker compose -f slugworx-docker.yml up -d dosh-db dosh
+   docker compose up -d dosh-db dosh
    ```
 
 8. **First user.** Open the site. With password sign-in enabled it shows a one-time set-up screen: create your user there. Single sign-on is refused until that is done, so nobody at the identity provider can claim the instance first. Once single sign-on works you can set `AUTH_PASSWORD_ENABLED` to `"false"`. If password sign-in is off and single sign-on is not set up, the app refuses to start: an error line just above the final one (the general start-up failure) says there is no way to sign in and names `AUTH_PASSWORD_ENABLED`.
@@ -181,6 +181,17 @@ openfeed charges 1 credit per active connection per month, with 10 free (as of 7
 - **Refresh tokens.** Whether the feed keeps working past the first day, and past the first week, without a reconnect.
 - **History.** How far back the bank gives transactions. With a start date further back than that, the balance is still right, but the missing rows are folded into the starting balance, so those weeks show no spending.
 - **Top up.** Where Top up should land. It opens openfeed's dashboard (`app.openfeed.au`).
+
+## Logs
+
+`docker logs` shows one line per entry, for example:
+
+```
+Dec 01 07:42:11.305 INF Started app=Dosh version=1a2b3c4 area=Startup
+Dec 01 07:43:02.118 WRN Request refused method=POST path=/api/budgets/.../import/ynab/preview status=409 code=import-stopped ms=842 user=... trace=00-... area=Requests
+```
+
+A refused request's `trace` is the `traceId` in the error the browser received, so the two can be matched. `LOG_LEVEL` (`trace`, `debug`, `information`, `warning`, `error`; default `information`) sets how much is written, and `LOG_FORMAT=json` writes one JSON object per line instead. Logs never contain amounts, names, memos, tokens, passwords or query strings. Details are in `docs/SPEC.md` section 6.1.
 
 ## Before exposing it to the internet
 
