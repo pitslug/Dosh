@@ -45,7 +45,7 @@ function emptyNote() {
 /* ---------- getting started (proposed 19 December 2026, for the owner to approve) ---------- */
 /* For someone new to envelope budgeting (owner, 19 December 2026): one idea, then five steps, each with why it matters
    and the one button that does it. A step is ticked from what the budget holds (the app takes every tick from the
-   server); the card goes once all five are done, or when hidden. Mock only: ?start=N shows N steps done (0 to 5),
+   server); the card goes once all five are done, or when skipped. Only a new budget gets it (SPEC 4.38). Mock only: ?start=N shows N steps done (0 to 5),
    ?start=hidden the budget without it. With ?empty it shows at 0 in place of the empty note. */
 const START = new URLSearchParams(location.search).get('start') ?? (EMPTY !== null ? '0' : null);
 const START_STEPS = [
@@ -55,7 +55,7 @@ const START_STEPS = [
     '<button class="btn" type="button" data-win-open="income">Set up pay</button>'],
   ['Make your envelopes', 'A category for each thing your money is for: rent, groceries, petrol, a holiday. Start with a few; you can add more any time.',
     '<button class="btn" type="button" data-gs-starter>Use a suggested list</button> <button class="btn ghost" type="button" data-win-open="categories">Add my own</button>'],
-  ['Give every dollar a job', () => `Move money from Unallocated into your categories until Unallocated is $0. ${state.unallocated > 0 ? `<b>${fmt(state.unallocated)}</b> still needs a job.` : ''} Type an amount in a category\u2019s Allocated box, or use Fund it.`,
+  ['Give every dollar a job', () => `Move this month\u2019s money from Unallocated into your categories until it is $0. ${state.unallocated > 0 ? `<b>${fmt(state.unallocated)}</b> still needs a job.` : ''} Type an amount in a category\u2019s Allocated box, or use Fund it.`,
     ''],
   ['Spend from the envelopes', 'Add spending as it happens, or let a bank feed bring it in. Each one comes out of its category, so you always see what is left.',
     '<a class="btn ghost" href="register.html">Open an account</a>'],
@@ -77,7 +77,7 @@ function gettingStarted() {
     const text = typeof why === 'function' ? why() : why;
     return `<li class="gs-step ${state_}"${i === done ? ' aria-current="step"' : ''}><span class="gs-mark">${tick}</span><div class="gs-body"><b>${title}</b>${i < done ? '<span class="gs-done">Done</span>' : ''}${i === done ? `<p>${text}</p>${act ? `<div class="gs-act">${act}</div>` : ''}` : ''}</div></li>`;
   }).join('');
-  return `<section class="getting-started" aria-labelledby="gs-t"><div class="gs-head"><div><h2 id="gs-t">Getting started</h2><p>Dosh works like envelopes: every dollar you have goes into one, and you spend from the envelope. When one runs low, you choose which other envelope to take from.</p></div><button class="linkbtn" type="button" data-gs-hide>Hide</button></div><ol class="gs-steps">${items}</ol><p class="gs-count">${done} of ${START_STEPS.length} done</p></section>`;
+  return `<section class="getting-started" aria-labelledby="gs-t"><div class="gs-head"><div><h2 id="gs-t">Getting started</h2><p>Dosh works like envelopes: every dollar you have goes into one, and you spend from the envelope. When one runs low, you choose which other envelope to take from.</p></div><button class="linkbtn" type="button" data-gs-hide>Skip</button></div><ol class="gs-steps">${items}</ol><p class="gs-count">${done} of ${START_STEPS.length} done</p></section>`;
 }
 document.addEventListener('click', e => {
   if (!e.target.closest('[data-gs-starter]')) return;

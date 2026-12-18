@@ -1,3 +1,6 @@
+using Budgeting.Api.Auth;
+using Budgeting.Api.Data;
+using Budgeting.Api.Logging;
 using Budgeting.Api.Accounts;
 using Budgeting.Api.Infrastructure;
 using Microsoft.AspNetCore.Mvc;
@@ -43,6 +46,14 @@ public sealed class CategoriesFeature : IFeature
         });
 
         group.MapPost("/categories", (CreateCategoryInput input, CategoryService categories) => categories.CreateAsync(input));
+        // The suggested list (docs/SPEC.md 4.38): three groups and thirteen categories for a budget with none of its own.
+        group.MapPost("/categories/starter", async (HttpContext http, CategoryService categories, CurrentBudget current) =>
+        {
+            var added = await categories.AddStarterAsync();
+            AppEvents.StarterCategoriesAdded(AppEvents.Logger(http, AppEvents.BudgetCategory), current.Required, added.GroupCount, added.CategoryCount,
+                AuthPrincipal.UserId(http.User));
+            return added;
+        });
         group.MapPatch("/categories/{id:guid}", async (Guid id, HttpRequest request, CategoryService categories) =>
             await categories.UpdateAsync(id, await PatchBody.ReadAsync<PatchCategoryInput>(request)));
         group.MapDelete("/categories/{id:guid}", async (Guid id, CategoryService categories) =>

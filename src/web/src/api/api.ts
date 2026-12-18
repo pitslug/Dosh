@@ -4,7 +4,7 @@
 // `BudgetApi` that `forBudget(id)` returns.
 import type {
   Account, AccountOrderRequest, CategoryOrderRequest, AllAccountsList, AllAccountsQuery, AllocationMoves, AuthConfig, Budget, BudgetMonth, BulkRequest, BulkResult, MergeTransactionsRequest, CategoryGroup, CategoryGroupRequest, CategoryGroupSummary,
-  CategorySummary, CategoryTransaction, CreateAccountRequest, CreateCategoryRequest, CreateTransactionRequest,
+  CategorySummary, StarterResult, CategoryTransaction, CreateAccountRequest, CreateCategoryRequest, CreateTransactionRequest,
   CreateUserRequest, DeleteResult, FundUnderfundedResult, FundUntilPayResult, HideResult, MoveRequest, UndoResult, Id, IngestRequest, IngestResult, IsoMonth, LoginRequest, Me, Mode, NeedRequest,
   Payee, PayeeDetail, DeleteUnusedPayeesResult, UpdatePayeeRequest, PayeeRuleKind, PayeeRuleAnswer, UpdatePayeeRuleRequest, ProviderTest, ReconcileRequest, SchedulePreview, SchedulePreviewRequest, SignInSettings, SignInSettingsUpdate, ReconcileResult, Register, RegisterQuery, Runway, Scale, ScheduledItem, ScheduledItemRequest,
   Settings, SetupRequest, Transaction, UpdateAccountRequest, UpdateCategoryRequest, UpdateTransactionRequest, EditTransactionRequest,
@@ -154,6 +154,8 @@ export interface BudgetApi {
   createCategoryGroup(body: CategoryGroupRequest & { name: string }): Promise<CategoryGroupSummary>;
   updateCategoryGroup(id: Id, body: CategoryGroupRequest): Promise<CategoryGroupSummary>;
   createCategory(body: CreateCategoryRequest): Promise<CategorySummary>;
+  /** Adds the suggested list (SPEC 4.38) to a budget with no category of its own; otherwise 409 `starter_has_categories`. */
+  addStarterCategories(): Promise<StarterResult>;
   updateCategory(id: Id, body: UpdateCategoryRequest): Promise<CategorySummary>;
   deleteCategory(id: Id): Promise<void>;
   /** Saves every group in its new order, whole (SPEC 4.32), with `from`, the groups as the client saw them; 409 `order_changed` when the list is not exactly them or `from` is stale. */

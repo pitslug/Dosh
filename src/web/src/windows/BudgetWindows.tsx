@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { Budget } from '../api/types';
 import { L } from '../labels';
+import { focusHome } from '../shell/focusHome';
 import { AccountsWindow } from './AccountsWindow';
 import { CategoriesWindow } from './CategoriesWindow';
 import { IncomeWindow } from './IncomeWindow';
@@ -48,9 +49,9 @@ export function BudgetWindows({ budget, children }: { budget: Budget | undefined
   const close = useCallback(() => {
     const back = req?.back;
     setReq(null);
-    // Back where it was opened from; failing that, to the budget menu.
+    // Back where it was opened from; failing that, the page's own place to return to (`focusHome`).
     if (back?.isConnected) back.focus();
-    else document.querySelector<HTMLElement>('.budgetname')?.focus();
+    else focusHome();
   }, [req]);
 
   return (

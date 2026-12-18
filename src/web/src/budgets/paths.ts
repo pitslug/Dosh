@@ -108,5 +108,7 @@ export const budgetViewKey = (budgetId: string): string => `budget-view:${budget
 export const registerViewKey = (budgetId: string, accountId: string): string => `register-view:${budgetId}:${accountId}`;
 /** Which category groups are collapsed on the budget page, in every layout. */
 export const budgetGroupsKey = (budgetId: string): string => `budget-groups:${budgetId}`;
+/** Whether a budget's Getting started card has gone (SPEC 4.38): `done` or `hidden`. Read and written only through `pages/budget/useGettingStarted.ts`. */
+export const gettingStartedKey = (budgetId: string): string => `getting-started:${budgetId}`;
 /** The register's column widths the person set, one set for all of a budget's registers. Read and written only through `register/columns.ts`. */
 export const registerColumnsKey = (budgetId: string): string => `register-columns:${budgetId}`;

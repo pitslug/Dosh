@@ -151,6 +151,7 @@ export function createHttpApi(options: HttpOptions = {}): Api {
       createCategoryGroup: (body) => post('/category-groups', body),
       updateCategoryGroup: (id, body) => patch(`/category-groups/${enc(id)}`, body),
       createCategory: (body) => post('/categories', body),
+      addStarterCategories: () => post('/categories/starter'),
       updateCategory: (id, body) => patch(`/categories/${enc(id)}`, body),
       deleteCategory: (id) => del(`/categories/${enc(id)}`),
       orderCategoryGroups: (ids, from) => put<undefined>('/category-groups/order', { ids, from }).then(() => undefined),

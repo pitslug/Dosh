@@ -448,6 +448,28 @@ th { z-index: 3; }
 .us-safe { margin: 22px 0 0; padding-top: 14px; border-top: 1px solid var(--line); font-size: calc(13px * var(--type-scale)); color: var(--muted); }
 .us-slow { margin: 10px 0 0; padding: 10px 12px; border-radius: 8px; background: var(--short-bg); font-size: calc(13px * var(--type-scale)); line-height: 1.4; }
 
+/* Getting started (proposed 19 December 2026): one card above the budget for someone new to envelopes; the next step
+   open with why and its button, the others one line each. */
+.getting-started { margin: 0 0 12px; padding: 16px 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.gs-head { display: flex; align-items: flex-start; gap: 16px; }
+.gs-head > div { flex: 1; min-width: 0; }
+.gs-head h2 { font-family: var(--display); font-size: calc(19px * var(--type-scale)); margin: 0; }
+.gs-head p { margin: 4px 0 0; max-width: 62ch; color: var(--muted); font-size: calc(14px * var(--type-scale)); line-height: 1.45; }
+.gs-steps { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 4px; }
+.gs-step { display: flex; align-items: flex-start; gap: 12px; padding: 8px 10px; border-radius: 8px; font-size: calc(14px * var(--type-scale)); }
+.gs-step.next { background: var(--now-bg); }
+.gs-step.later { color: var(--muted); }
+.gs-mark { flex: 0 0 22px; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 50%; border: 1.5px solid var(--line); font-size: calc(12px * var(--type-scale)); font-weight: 600; }
+.gs-step.next .gs-mark { border-color: var(--now); color: var(--now); background: var(--surface); }
+.gs-step.done .gs-mark { border-color: var(--ok); background: var(--ok); color: #fff; }
+.gs-mark svg { width: 14px; height: 14px; }
+.gs-body { flex: 1; min-width: 0; padding-top: 2px; }
+.gs-body p { margin: 4px 0 0; max-width: 62ch; line-height: 1.45; }
+.gs-done { margin-left: 8px; color: var(--ok); font-size: calc(13px * var(--type-scale)); }
+.gs-act { margin-top: 8px; }
+.gs-act .btn { padding: 5px 12px; }
+.gs-count { margin: 10px 0 0; color: var(--muted); font-size: calc(13px * var(--type-scale)); }
+
 /* Floating window for adding and editing an account */
 .veil { position: fixed; inset: 0; background: rgba(20, 38, 45, .38); display: grid; place-items: center; z-index: 50; padding: 16px; }
 .dialog { background: var(--surface); border-radius: 14px; padding: 20px; width: min(520px, 100%); max-height: 100%; overflow: auto; box-shadow: 0 20px 60px rgba(20, 38, 45, .3); display: grid; gap: 12px; }

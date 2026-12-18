@@ -161,6 +161,10 @@ public static partial class AppEvents
     [LoggerMessage(Level = LogLevel.Information, Message = "Budget deleted {BudgetId} {By}")]
     public static partial void BudgetDeleted(ILogger logger, Guid budgetId, Guid? by);
 
+    /// <summary>The suggested list was added to a budget (docs/SPEC.md 4.38): counts only, never a name.</summary>
+    [LoggerMessage(Level = LogLevel.Information, Message = "Suggested categories added {BudgetId} {Groups} {Categories} {By}")]
+    public static partial void StarterCategoriesAdded(ILogger logger, Guid budgetId, int groups, int categories, Guid? by);
+
     // Import. A stop or refusal is logged by its code only: the stop message names accounts and categories. Accounts whose
     // source transactions do not add up to the source's balance are logged as a count, never by name or amount.
 
