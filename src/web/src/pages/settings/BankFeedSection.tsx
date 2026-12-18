@@ -51,7 +51,7 @@ function BankFeedBody({ feed }: { feed: BankFeed }) {
 }
 
 /** The one privacy notice for every self-run copy (docs/PRIVACY.md, owner 17 December 2026): fixed, not the server's. */
-const PRIVACY_NOTICE_URL = 'https://github.com/pitslug/Dosh/blob/main/docs/PRIVACY.md';
+const PRIVACY_NOTICE_URL = 'https://pitslug.github.io/Dosh/privacy';
 
 /** The address openfeed's portal asks for as the privacy policy, with Copy, and a link to read it first. */
 function Privacy() {

@@ -40,7 +40,7 @@ function open(url = '/settings?section=bankfeed') {
 }
 const type = (el: HTMLElement, value: string) => fireEvent.change(el, { target: { value } });
 const section = () => within(screen.getByRole('region', { name: /^Bank feed/ }));
-const PRIVACY_URL = 'https://github.com/pitslug/Dosh/blob/main/docs/PRIVACY.md';
+const PRIVACY_URL = 'https://pitslug.github.io/Dosh/privacy';
 const PROXY_NOTE = 'If a proxy asks for its own sign-in in front of this app, let /.well-known/jwks.json through, or openfeed cannot read the key.';
 const keysCard = () => within(screen.getByRole('heading', { name: /^Public key/ }).closest('.card') as HTMLElement);
 
