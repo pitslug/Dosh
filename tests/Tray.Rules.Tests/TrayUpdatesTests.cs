@@ -1,0 +1,200 @@
+namespace Budgeting.Tray.Rules.Tests;
+
+/// <summary>
+/// The tray's update checks (docs/SPEC.md 4.35) over a release source the test holds: one at a time, each within its
+/// deadlines, <c>update.json</c>, the ready announcement once per version, and applying.
+/// </summary>
+public class TrayUpdatesTests
+{
+    private static string UpdateFile(TrayRig rig) => Path.Combine(rig.ConfigFolder, UpdateState.FileName);
+
+    private static UpdateCheckOutcome Check(TrayRig rig)
+    {
+        var check = rig.Updates.CheckAsync();
+        rig.Pump();
+        Assert.True(check.IsCompleted);
+        return check.Result;
+    }
+
+    [Fact]
+    public void A_check_while_one_runs_gets_that_checks_outcome_and_asks_the_releases_once()
+    {
+        using var rig = new TrayRig();
+        rig.Releases.HoldChecks = true;
+
+        var first = rig.Updates.CheckAsync();
+        var second = rig.Updates.CheckAsync();
+        rig.Pump();
+        Assert.True(rig.Updates.IsChecking);
+        Assert.Same(first, second);
+
+        rig.Releases.ReleaseChecks();
+        rig.Pump();
+
+        Assert.False(rig.Updates.IsChecking);
+        Assert.Equal(UpdateCheckOutcome.UpToDate, first.Result);
+        Assert.Equal(1, rig.Releases.Checks);
+
+        Assert.Equal(UpdateCheckOutcome.UpToDate, Check(rig));
+        Assert.Equal(2, rig.Releases.Checks);
+    }
+
+    [Fact]
+    public void A_check_with_no_answer_by_its_deadline_fails_and_the_next_check_starts_afresh()
+    {
+        using var rig = new TrayRig();
+        rig.Releases.HoldChecks = true;
+        var check = rig.Updates.CheckAsync();
+        rig.Pump();
+
+        rig.Clock.Advance(UpdateRules.CheckDeadline - TimeSpan.FromTicks(1));
+        rig.Pump();
+        Assert.False(check.IsCompleted);
+
+        rig.Clock.Advance(TimeSpan.FromTicks(1));
+        rig.Pump();
+
+        Assert.Equal(UpdateCheckOutcome.Failed, check.Result);
+        Assert.False(rig.Updates.IsChecking);
+        Assert.Contains("The update check failed: TimeoutException.", rig.Log.Lines);
+
+        rig.Releases.Newer = "1.0.1";
+        Assert.Equal(UpdateCheckOutcome.NewlyReady, Check(rig));
+    }
+
+    [Fact]
+    public void A_download_is_cancelled_at_its_deadline_and_the_check_fails()
+    {
+        using var rig = new TrayRig();
+        rig.Releases.Newer = "1.0.1";
+        rig.Releases.HoldDownloads = true;
+        var check = rig.Updates.CheckAsync();
+        rig.Pump();
+        var token = Assert.Single(rig.Releases.DownloadTokens);
+
+        rig.Clock.Advance(UpdateRules.DownloadDeadline - TimeSpan.FromTicks(1));
+        rig.Pump();
+        Assert.False(token.IsCancellationRequested);
+        Assert.False(check.IsCompleted);
+
+        rig.Clock.Advance(TimeSpan.FromTicks(1));
+        rig.Pump();
+
+        Assert.True(token.IsCancellationRequested);
+        Assert.Equal(UpdateCheckOutcome.Failed, check.Result);
+        Assert.False(rig.Updates.IsReady);
+    }
+
+    [Fact]
+    public void A_downloaded_update_is_ready_written_for_the_server_and_announced_once_per_version()
+    {
+        using var rig = new TrayRig();
+        var announced = 0;
+        rig.Updates.Ready += () => announced++;
+        rig.Releases.Newer = "1.0.1";
+
+        Assert.Equal(UpdateCheckOutcome.NewlyReady, Check(rig));
+        Assert.True(rig.Updates.IsReady);
+        Assert.Contains("\"1.0.1\"", File.ReadAllText(UpdateFile(rig)));
+        Assert.Equal(1, announced);
+
+        Assert.Equal(UpdateCheckOutcome.StillReady, Check(rig));
+        Assert.Equal(1, announced);
+
+        rig.Releases.Newer = "1.0.2";
+        Assert.Equal(UpdateCheckOutcome.NewlyReady, Check(rig));
+        Assert.Contains("\"1.0.2\"", File.ReadAllText(UpdateFile(rig)));
+        Assert.Equal(2, announced);
+    }
+
+    [Fact]
+    public void Nothing_newer_removes_the_servers_file_and_leaves_nothing_ready()
+    {
+        using var rig = new TrayRig();
+        rig.Releases.Newer = "1.0.1";
+        Check(rig);
+        Assert.True(File.Exists(UpdateFile(rig)));
+
+        rig.Releases.Newer = null;
+        Assert.Equal(UpdateCheckOutcome.UpToDate, Check(rig));
+
+        Assert.False(File.Exists(UpdateFile(rig)));
+        Assert.False(rig.Updates.IsReady);
+        Assert.False(rig.Updates.ApplyAndExit());
+        Assert.Empty(rig.Releases.Applies);
+    }
+
+    [Fact]
+    public void Nothing_newer_but_an_update_already_downloaded_is_ready()
+    {
+        using var rig = new TrayRig();
+        rig.Releases.PendingRestart = new FakeReleases.Ready("1.0.1");
+
+        Assert.Equal(UpdateCheckOutcome.NewlyReady, Check(rig));
+
+        Assert.True(rig.Updates.IsReady);
+        Assert.Empty(rig.Releases.DownloadTokens);
+        Assert.True(rig.Updates.ApplyAndRestart());
+        Assert.Equal([("1.0.1", true)], rig.Releases.Applies);
+    }
+
+    [Fact]
+    public void A_check_that_throws_at_once_answers_failed_and_never_throws()
+    {
+        using var rig = new TrayRig();
+        rig.Releases.FailNextCheck = new InvalidOperationException();
+
+        Assert.Equal(UpdateCheckOutcome.Failed, Check(rig));
+        Assert.Contains("The update check failed: InvalidOperationException.", rig.Log.Lines);
+    }
+
+    [Fact]
+    public void A_failed_download_answers_failed()
+    {
+        using var rig = new TrayRig();
+        rig.Releases.Newer = "1.0.1";
+        rig.Releases.FailDownloads = new HttpRequestException();
+
+        Assert.Equal(UpdateCheckOutcome.Failed, Check(rig));
+        Assert.False(rig.Updates.IsReady);
+    }
+
+    [Fact]
+    public void An_apply_that_cannot_start_the_updater_answers_false_and_never_throws()
+    {
+        using var rig = new TrayRig();
+        rig.Releases.Newer = "1.0.1";
+        Check(rig);
+        rig.Releases.FailApplies = new IOException();
+
+        Assert.False(rig.Updates.ApplyAndExit());
+        Assert.False(rig.Updates.ApplyAndRestart());
+        Assert.Equal([("1.0.1", false), ("1.0.1", true)], rig.Releases.Applies);
+        Assert.Contains("The update could not be applied: IOException.", rig.Log.Lines);
+    }
+
+    [Fact]
+    public void An_update_json_that_cannot_be_written_leaves_the_update_ready()
+    {
+        using var rig = new TrayRig();
+        // A folder by the file's name: the write fails as a held file would.
+        Directory.CreateDirectory(UpdateFile(rig));
+        rig.Releases.Newer = "1.0.1";
+
+        Assert.Equal(UpdateCheckOutcome.NewlyReady, Check(rig));
+        Assert.True(rig.Updates.IsReady);
+        Assert.Contains(rig.Log.Lines, l => l.StartsWith("The ready update could not be written for the server: ", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void No_updates_checks_nothing_and_applies_nothing()
+    {
+        var none = new NoUpdates();
+        Assert.False(none.Checks);
+        Assert.False(none.IsReady);
+        Assert.False(none.IsChecking);
+        Assert.Equal(UpdateCheckOutcome.UpToDate, none.CheckAsync().Result);
+        Assert.False(none.ApplyAndExit());
+        Assert.False(none.ApplyAndRestart());
+    }
+}
