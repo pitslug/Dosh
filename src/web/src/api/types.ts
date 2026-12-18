@@ -33,8 +33,8 @@ export type FreshSignIn = 'password' | 'oidc';
 /**
  * GET /version (SPEC 4.16 and 4.36): the version of the running app, as the server was built with it; `latest`, a newer
  * release (or Windows test build) when there is one above it, otherwise null; `releaseUrl`, its release page (null for a test
- * build); whether this is a server or the Windows app; and `canInstall`, whether the person reading may press Install now
- * (the Windows app, an update ready, an administrator).
+ * build); whether this is a server or the Windows app; `canInstall`, whether the person reading may press Install now
+ * (the Windows app, an update ready, an administrator); `canCheck` and `lastCheck`, Check for updates (owner, 19 December 2026).
  */
 export interface VersionView {
   version: string;
@@ -42,7 +42,13 @@ export interface VersionView {
   releaseUrl: string | null;
   installKind: 'server' | 'windows';
   canInstall: boolean;
+  /** Whether the person reading may press Check for updates (SPEC 4.36): an administrator, where this copy checks. */
+  canCheck: boolean;
+  /** The last check's end (UTC, to the millisecond) and outcome, for an administrator only; otherwise null. */
+  lastCheck: LastCheck | null;
 }
+
+export interface LastCheck { at: string; outcome: 'upToDate' | 'found' | 'failed' | 'downloading' | 'downloadFailed' }
 
 export interface AuthConfig {
   appName: string;

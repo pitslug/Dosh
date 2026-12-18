@@ -363,6 +363,14 @@ public static partial class AppEvents
     [LoggerMessage(Level = LogLevel.Information, Message = "Install was not taken by the tray")]
     public static partial void UpdateInstallNotTaken(ILogger logger);
 
+    /// <summary>An administrator pressed Check for updates (docs/SPEC.md 4.36) and a check was asked for (not one within the minute).</summary>
+    [LoggerMessage(Level = LogLevel.Information, Message = "Update check asked {UserId}")]
+    public static partial void UpdateCheckAsked(ILogger logger, Guid? userId);
+
+    /// <summary>Check for updates was pressed on Windows, but the tray's update check event could not be set.</summary>
+    [LoggerMessage(Level = LogLevel.Information, Message = "Update check could not reach the tray")]
+    public static partial void UpdateCheckNotSignalled(ILogger logger);
+
     [LoggerMessage(Level = LogLevel.Error, Message = "STOP_WHEN_STDIN_CLOSES must be true or false; start-up stopped")]
     public static partial void StopWhenStdinClosesInvalid(ILogger logger);
 

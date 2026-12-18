@@ -8,7 +8,9 @@ namespace Budgeting.Api.About;
 /// <summary>
 /// The release check on a server (docs/SPEC.md 4.36): <see cref="FirstCheckAfter"/> after start-up and every
 /// <see cref="Every"/> after each check ends, on the injected <see cref="TimeProvider"/>, it asks GitHub for the newest full
-/// release (<c>/releases/latest</c>: never a draft or a pre-release) with no token and the app name as the only user agent.
+/// release (<c>/releases/latest</c>: never a draft or a pre-release) with no token and the app name as the only user agent;
+/// a press of Check for updates (<see cref="UpdateCheckState.Ask"/>, at most once a minute) runs one at once, leaving the
+/// timer where it is. Every check that ends records when and whether it read an answer (<see cref="UpdateCheckState.Ended"/>).
 /// The answer is read into a buffer of <see cref="MaxAnswerBytes"/> plus one byte (over that is a failure); only
 /// <c>tag_name</c> and <c>html_url</c> are read, through readers that cannot throw, and kept (in <see cref="LatestRelease"/>)
 /// only when the tag is <c>v</c> and a release version and the address is a release page of the repository (at most 300
@@ -18,7 +20,7 @@ namespace Budgeting.Api.About;
 /// host removes it. Nothing about the budget, the people or the instance is sent.
 /// </summary>
 public sealed class UpdateCheck(GitHubHttpHandlerFactory handlers, InstallSettings install, LatestRelease latest, TimeProvider time,
-    IOptions<AuthSettings> auth, ILoggerFactory loggers) : BackgroundService
+    IOptions<AuthSettings> auth, ILoggerFactory loggers, UpdateCheckState state) : BackgroundService
 {
     public const string Category = AppEvents.UpdateCategory;
     public const int MaxAnswerBytes = 64 * 1024;
@@ -31,10 +33,11 @@ public sealed class UpdateCheck(GitHubHttpHandlerFactory handlers, InstallSettin
     public const int MaxAddressLength = 300;
 
     private readonly ILogger _logger = loggers.CreateLogger(Category);
+    private readonly UpdateCheckState _state = state;
     // Only tests wait on it (WaitForRunAsync): a check's end is otherwise observable only as a change that may not happen.
     private readonly SemaphoreSlim _ran = new(0);
 
-    /// <summary>For tests: completes once per finished check, after the wait for the next one has begun.</summary>
+    /// <summary>For tests: completes once per turn (a check finished, or the timer's left out), after the next wait has begun.</summary>
     internal Task WaitForRunAsync(CancellationToken ct) => _ran.WaitAsync(ct);
 
     protected override Task ExecuteAsync(CancellationToken stoppingToken)
@@ -53,22 +56,24 @@ public sealed class UpdateCheck(GitHubHttpHandlerFactory handlers, InstallSettin
         var wait = first;
         while (true)
         {
-            try
-            {
-                await wait;
-            }
-            catch (OperationCanceledException)
-            {
-                return;
-            }
-            await CheckOnceAsync(client, stoppingToken);
+            await Task.WhenAny(wait, _state.Asked);
             if (stoppingToken.IsCancellationRequested) return;
-            wait = Task.Delay(Every, time, stoppingToken);
+            // Woken by the timer, a press (docs/SPEC.md 4.36), or both: one check serves whatever woke it. A press leaves the
+            // timer where it is; the timer's own check is left out when one began within a minute.
+            var timerDue = wait.IsCompleted;
+            if (_state.Starting())
+            {
+                var succeeded = await CheckOnceAsync(client, stoppingToken);
+                if (stoppingToken.IsCancellationRequested) return;
+                _state.Ended(succeeded);
+            }
+            if (timerDue) wait = Task.Delay(Every, time, stoppingToken);
             _ran.Release();
         }
     }
 
-    private async Task CheckOnceAsync(HttpClient client, CancellationToken stopping)
+    /// <summary>One check; true when GitHub's answer was read and kept.</summary>
+    private async Task<bool> CheckOnceAsync(HttpClient client, CancellationToken stopping)
     {
         try
         {
@@ -83,7 +88,7 @@ public sealed class UpdateCheck(GitHubHttpHandlerFactory handlers, InstallSettin
             if (!response.IsSuccessStatusCode)
             {
                 AppEvents.UpdateCheckFailed(_logger, (int)response.StatusCode, null);
-                return;
+                return false;
             }
 
             await using var stream = await response.Content.ReadAsStreamAsync(ct);
@@ -98,23 +103,26 @@ public sealed class UpdateCheck(GitHubHttpHandlerFactory handlers, InstallSettin
             if (read > MaxAnswerBytes)
             {
                 AppEvents.UpdateCheckFailed(_logger, (int)response.StatusCode, "TooLarge");
-                return;
+                return false;
             }
 
             if (Release(buffer.AsMemory(0, read), install.Repository) is not { } release)
             {
                 AppEvents.UpdateCheckFailed(_logger, (int)response.StatusCode, "Unreadable");
-                return;
+                return false;
             }
             latest.Set(release.Version, release.Url);
+            return true;
         }
         catch (Exception e) when (!stopping.IsCancellationRequested)
         {
             AppEvents.UpdateCheckFailed(_logger, null, e.GetType().Name);
+            return false;
         }
         catch (Exception) when (stopping.IsCancellationRequested)
         {
             // Stopping: nothing to log, and nothing may reach the host, which would log the exception's message.
+            return false;
         }
     }
 

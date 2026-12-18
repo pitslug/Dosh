@@ -35,14 +35,16 @@ public class UpdateCheckTests
         public RecordingLogs Logs { get; } = new();
         public LatestRelease Latest { get; } = new();
         public TimerClock Clock { get; } = new(DateTimeOffset.UtcNow);
+        public UpdateCheckState State { get; }
         public UpdateCheck Service { get; }
         private readonly ILoggerFactory _loggers;
 
         public Check(InstallSettings? settings = null, string appName = AppName)
         {
             _loggers = LoggerFactory.Create(b => b.AddProvider(Logs).SetMinimumLevel(LogLevel.Trace));
+            State = new UpdateCheckState(Clock);
             Service = new UpdateCheck(new StubGitHubFactory(GitHub), settings ?? new InstallSettings(InstallKind.Server, true, Repository), Latest, Clock,
-                Options.Create(new AuthSettings { AppName = appName }), _loggers);
+                Options.Create(new AuthSettings { AppName = appName }), _loggers, State);
         }
 
         public Task StartAsync() => Service.StartAsync(CancellationToken.None);
@@ -346,6 +348,86 @@ public class UpdateCheckTests
 
         Assert.Equal(sent, Assert.Single(check.GitHub.Requests).Headers["User-Agent"]);
         Assert.Equal("1.0.1", check.Latest.Current?.Version);
+    }
+
+    // Check for updates from the web page (docs/SPEC.md 4.36, owner 19 December 2026): a press asks the check to run now,
+    // at most once a minute, and every check records when it ended and whether it read an answer.
+
+    [Fact]
+    public async Task A_press_runs_a_check_at_once_without_waiting_for_the_timer_and_records_when_it_ended()
+    {
+        await using var check = new Check();
+        await check.StartAsync();
+
+        var (since, started) = check.State.Ask();
+        using (var hang = new CancellationTokenSource(HangBound)) await check.Service.WaitForRunAsync(hang.Token);
+
+        Assert.True(started);
+        Assert.Single(check.GitHub.Requests);
+        Assert.Equal(("1.0.1", "https://github.com/example/app/releases/tag/v1.0.1"), check.Latest.Current);
+        var last = check.State.Last;
+        Assert.NotNull(last);
+        Assert.True(last.Value.Succeeded);
+        // The clock did not move: the end is the press's moment and a millisecond, never at or before it.
+        Assert.Equal(since.AddMilliseconds(1), last.Value.At);
+
+        // The timer's own check still comes at its time.
+        await check.RunAsync(UpdateCheck.FirstCheckAfter);
+        Assert.Equal(2, check.GitHub.Requests.Count);
+    }
+
+    [Fact]
+    public async Task A_check_that_fails_is_recorded_as_failed()
+    {
+        await using var check = new Check();
+        check.GitHub.Answer = _ => StubGitHub.Json("{}", HttpStatusCode.BadGateway);
+        await check.StartAsync();
+
+        await check.RunAsync(UpdateCheck.FirstCheckAfter);
+
+        Assert.False(check.State.Last?.Succeeded);
+    }
+
+    // Review, 19 December 2026 (advisory 2): a press and the timer due together are one request, whichever the loop sees first.
+    [Fact]
+    public async Task A_press_and_the_timer_due_together_ask_github_once()
+    {
+        await using var check = new Check();
+        await check.StartAsync();
+        check.Clock.Advance(UpdateCheck.FirstCheckAfter - TimeSpan.FromSeconds(1));
+
+        Assert.True(check.State.Ask().Started);
+        check.Clock.Advance(TimeSpan.FromSeconds(1));
+        using (var hang = new CancellationTokenSource(HangBound)) await check.Service.WaitForRunAsync(hang.Token);
+        // A second request, if one were made, follows at once on the loop's own thread; this only bounds the wait for it.
+        using (var settle = new CancellationTokenSource(TimeSpan.FromSeconds(1)))
+        {
+            try { await check.Service.WaitForRunAsync(settle.Token); } catch (OperationCanceledException) { }
+        }
+        await Task.Delay(TimeSpan.FromMilliseconds(300));
+
+        Assert.Single(check.GitHub.Requests);
+    }
+
+    [Fact]
+    public async Task A_press_within_a_minute_of_the_last_check_starting_asks_github_nothing_more()
+    {
+        await using var check = new Check();
+        await check.StartAsync();
+        await check.RunAsync(UpdateCheck.FirstCheckAfter);
+        var scheduledAt = UpdateCheckState.Moment(check.Clock.GetUtcNow());
+
+        check.Clock.Advance(UpdateCheckState.MinimumGap - TimeSpan.FromSeconds(1));
+        var (since, started) = check.State.Ask();
+
+        Assert.False(started);
+        Assert.Equal(scheduledAt, since);
+        Assert.Single(check.GitHub.Requests);
+
+        check.Clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.True(check.State.Ask().Started);
+        using (var hang = new CancellationTokenSource(HangBound)) await check.Service.WaitForRunAsync(hang.Token);
+        Assert.Equal(2, check.GitHub.Requests.Count);
     }
 }
 

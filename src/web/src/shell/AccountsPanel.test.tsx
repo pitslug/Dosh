@@ -18,6 +18,14 @@ const served = vi.hoisted(() => ({
   /** The installing screen's reads: null holds them for ever (the default); otherwise what they answer. */
   serverVersion: null as string | null,
   polls: 0,
+  /** Check for updates (SPEC 4.36): the press's answers, first first (a since, or an error for a refusal). */
+  check: [] as (string | Error)[],
+  checks: 0,
+  /** The version reads a check makes, first first: a read, or 'hold' for one that never answers. The last is repeated. */
+  reads: [] as (VersionView | 'hold')[],
+  readCount: 0,
+  /** The signal each check read was given, in order. */
+  signals: [] as (AbortSignal | undefined)[],
 }));
 vi.mock('../api', async (importOriginal) => {
   const real = await importOriginal<typeof import('../api')>();
@@ -28,6 +36,18 @@ vi.mock('../api', async (importOriginal) => {
       if (next === 'hold') return new Promise<{ from: string; version: string }>((resolve) => { served.release = resolve; });
       if (next instanceof Error) return Promise.reject(next);
       return Promise.resolve(typeof next === 'string' ? { from: '4.5.6', version: next } : next);
+    },
+    checkForUpdates: () => {
+      served.checks++;
+      const next = served.check.shift() ?? '2026-12-19T01:00:00.000+00:00';
+      return next instanceof Error ? Promise.reject(next) : Promise.resolve({ since: next });
+    },
+    getVersion: (signal?: AbortSignal) => {
+      served.readCount++;
+      served.signals.push(signal);
+      const next = served.reads.length > 1 ? served.reads.shift() : served.reads[0];
+      if (next === undefined || next === 'hold') return new Promise<VersionView>(() => {});
+      return Promise.resolve(next);
     },
     serverAnswers: () => served.serverVersion === null ? new Promise<boolean>(() => {}) : Promise.resolve(true),
     pollVersion: () => {
@@ -50,6 +70,7 @@ const withHint = (d: string) => `${d} ${ACCOUNT_EDIT_HINT}`;
 const { BudgetScope } = await import('../budgets/scope');
 const { ToastProvider } = await import('../ui/Toast');
 const { INSTALLING_KEY, installFailed, readInstall, resetUpdateInstall, startInstalling } = await import('./updateInstall');
+const { CHECK_GIVE_UP_MS, CHECK_POLL_MS, CHECK_READ_MS, DOWNLOAD_GIVE_UP_MS, DOWNLOAD_POLL_MS, UP_TO_DATE_MS } = await import('./VersionCheck');
 
 const account = (id: string, name: string, attentionCount: number, extra: Partial<Account> = {}): Account => ({
   id, budgetId: 'b1', name, group: 'cash', trackingKind: null, balanceCents: 1000, clearedBalanceCents: 1000, toApproveCents: 0, notClearedCents: 0, isClosed: false,
@@ -57,16 +78,21 @@ const account = (id: string, name: string, attentionCount: number, extra: Partia
 });
 
 const edited = vi.fn();
+const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query');
+let client = new QueryClient();
 function show(accounts: Account[]) {
   served.accounts = accounts;
+  client = new QueryClient();
   render(
+    <QueryClientProvider client={client}>
     <ToastProvider>
       <MemoryRouter>
         <BudgetScope.Provider value="b1">
           <AccountsPanel activeId={undefined} onAdd={null} onEdit={edited} />
         </BudgetScope.Provider>
       </MemoryRouter>
-    </ToastProvider>,
+    </ToastProvider>
+    </QueryClientProvider>,
   );
 }
 const ATTENTION = 'Holds transactions to approve or categorise';
@@ -80,6 +106,7 @@ const heading = (label: string) => screen.getByRole('button', { name: new RegExp
 afterEach(() => {
   cleanup(); served.version = undefined; served.appName = 'Household Budget'; edited.mockClear(); vi.useRealTimers();
   served.install = []; served.installs = 0; served.release = null; served.serverVersion = null; served.polls = 0;
+  served.check = []; served.checks = 0; served.reads = []; served.readCount = 0; served.signals = [];
   resetUpdateInstall(); sessionStorage.clear();
 });
 
@@ -266,7 +293,9 @@ describe('the version at the bottom of the panel', () => {
     return fs.readFileSync(`${cwd}/${file}`, 'utf8');
   };
 
-  const view = (v: Partial<VersionView>): VersionView => ({ version: '4.5.6', latest: null, releaseUrl: null, installKind: 'server', canInstall: false, ...v });
+  const view = (v: Partial<VersionView>): VersionView => ({
+    version: '4.5.6', latest: null, releaseUrl: null, installKind: 'server', canInstall: false, canCheck: false, lastCheck: null, ...v,
+  });
 
   it('shows the version the server read gives, pinned at the foot of the panel below the scrolling list', () => {
     served.version = view({ version: '4.5.6-dev+0a1b2c3' });
@@ -479,6 +508,238 @@ describe('the version at the bottom of the panel', () => {
     show([account('a1', 'Everyday', 0)]);
 
     expect(sessionStorage.getItem(INSTALLING_KEY)).toBe(record);
+  });
+
+  // Check for updates (SPEC 4.36, owner 19 December 2026): a circular arrow beside the version, for an administrator.
+  describe('Check for updates', () => {
+    const SINCE = '2026-12-19T01:00:00.000+00:00';
+    const ended = (outcome: 'upToDate' | 'found' | 'failed' | 'downloading' | 'downloadFailed', at = '2026-12-19T01:00:00.000+00:00') => view({ canCheck: true, lastCheck: { at, outcome } });
+    const older = ended('upToDate', '2026-12-19T00:59:59.999+00:00');
+    const arrow = () => screen.getByRole('button', { name: 'Check for updates' });
+    const said = () => document.querySelector<HTMLElement>('.acct-foot .version .vcheck-said');
+    const press = async () => { await act(async () => { fireEvent.click(arrow()); await Promise.resolve(); }); };
+    const pass = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
+
+    it('shows the arrow beside the version only to someone the server says may check, named and titled', () => {
+      served.version = view({ canCheck: true });
+      show([account('a1', 'Everyday', 0)]);
+      const button = arrow();
+      expect(button.getAttribute('title')).toBe('Check for updates');
+      expect(button.className).toBe('vcheck');
+      expect(button.parentElement?.className).toBe('version');
+      expect(button.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+      expect(said()).toBeNull();
+      cleanup();
+      served.version = view({ canCheck: false });
+      show([account('a1', 'Everyday', 0)]);
+      expect(screen.queryByRole('button', { name: 'Check for updates' })).toBeNull();
+    });
+
+    it('says Checking… with the arrow spinning and aria-disabled, keeping the focus, until a read whose check ended at or after since: Up to date', async () => {
+      vi.useFakeTimers();
+      served.version = view({ canCheck: true });
+      served.check = [SINCE];
+      served.reads = [older, ended('upToDate')];
+      show([account('a1', 'Everyday', 0)]);
+      arrow().focus();
+
+      await press();
+      expect(arrow().className).toBe('vcheck spinning');
+      expect(arrow().getAttribute('aria-disabled')).toBe('true');
+      expect(document.activeElement).toBe(arrow());
+      expect(said()?.textContent).toBe('Checking…');
+      expect(said()?.getAttribute('role')).toBe('status');
+      expect(served.readCount).toBe(1);
+
+      await pass(CHECK_POLL_MS);
+      expect(served.readCount).toBe(2);
+      expect(said()?.textContent).toBe('Up to date');
+      expect(said()?.classList.contains('vcheck-fail')).toBe(false);
+      expect(arrow().className).toBe('vcheck');
+      expect(arrow().getAttribute('aria-disabled')).toBeNull();
+      expect(document.activeElement).toBe(arrow());
+
+      // It fades after a few seconds, and nothing more is read.
+      await pass(UP_TO_DATE_MS);
+      expect(said()).toBeNull();
+      expect(served.readCount).toBe(2);
+    });
+
+    it('says the failure words in red when the check failed, and they stay', async () => {
+      vi.useFakeTimers();
+      served.version = view({ canCheck: true });
+      served.reads = [ended('failed')];
+      show([account('a1', 'Everyday', 0)]);
+
+      await press();
+      await pass(0);
+      expect(said()?.textContent).toBe('Could not check for updates. Try again later.');
+      expect(said()?.className).toBe('vcheck-said vcheck-fail');
+      await pass(UP_TO_DATE_MS * 2);
+      expect(said()?.textContent).toBe('Could not check for updates. Try again later.');
+    });
+
+    it('when a newer version is found, keeps the read as the version read (the box shows above) and says nothing beside the arrow', async () => {
+      vi.useFakeTimers();
+      served.version = view({ canCheck: true });
+      const found = { ...ended('found'), latest: '4.6.0' };
+      served.reads = [found];
+      show([account('a1', 'Everyday', 0)]);
+
+      await press();
+      await pass(0);
+      expect(client.getQueryData(['version'])).toEqual(found);
+      expect(said()).toBeNull();
+      expect(arrow().getAttribute('aria-disabled')).toBeNull();
+    });
+
+    it('a refused press says the server\'s words in red and reads nothing', async () => {
+      vi.useFakeTimers();
+      served.version = view({ canCheck: true });
+      served.check = [new ApiError(409, 'Dosh is set not to check for updates.', null, 'update_check_off')];
+      show([account('a1', 'Everyday', 0)]);
+
+      await press();
+      await pass(0);
+      expect(said()?.textContent).toBe('Dosh is set not to check for updates.');
+      expect(said()?.className).toBe('vcheck-said vcheck-fail');
+      expect(served.readCount).toBe(0);
+      expect(arrow().getAttribute('aria-disabled')).toBeNull();
+    });
+
+    it('makes one read at a time: a read with no answer by its deadline counts as nothing read, then the next is made', async () => {
+      vi.useFakeTimers();
+      served.version = view({ canCheck: true });
+      served.reads = ['hold', ended('upToDate')];
+      show([account('a1', 'Everyday', 0)]);
+
+      await press();
+      await pass(CHECK_READ_MS - 1);
+      expect(served.readCount).toBe(1);
+      expect(served.signals[0]?.aborted).toBe(false);
+      await pass(1);
+      // Its deadline aborts the read, so no read is left on its way when the next begins.
+      expect(served.signals[0]?.aborted).toBe(true);
+      expect(served.readCount).toBe(1);
+      await pass(CHECK_POLL_MS);
+      expect(served.readCount).toBe(2);
+      expect(said()?.textContent).toBe('Up to date');
+    });
+
+    it('gives up with the failure words when no read carries the check within three minutes', async () => {
+      vi.useFakeTimers();
+      served.version = view({ canCheck: true });
+      served.reads = [older];
+      show([account('a1', 'Everyday', 0)]);
+
+      await press();
+      await pass(CHECK_GIVE_UP_MS - CHECK_POLL_MS);
+      expect(said()?.textContent).toBe('Checking…');
+      await pass(CHECK_POLL_MS * 2);
+      expect(said()?.textContent).toBe('Could not check for updates. Try again later.');
+      const reads = served.readCount;
+      await pass(CHECK_POLL_MS * 5);
+      expect(served.readCount).toBe(reads);
+    });
+
+    // Review, 19 December 2026: on Windows the tray downloads what it found before the box can show; the page waits for it.
+    it('while the tray downloads what it found, says so with the arrow still spinning and reads every ten seconds until the box can show', async () => {
+      vi.useFakeTimers();
+      served.version = view({ canCheck: true, installKind: 'windows' });
+      const found = { ...ended('found', '2026-12-19T01:03:00.000+00:00'), installKind: 'windows' as const, latest: '4.6.0', canInstall: true };
+      served.reads = [ended('downloading'), ended('downloading', '2026-12-19T01:01:00.000+00:00'), found];
+      show([account('a1', 'Everyday', 0)]);
+
+      await press();
+      await pass(0);
+      expect(said()?.textContent).toBe('Update found. Downloading…');
+      expect(said()?.classList.contains('vcheck-fail')).toBe(false);
+      expect(arrow().className).toBe('vcheck spinning');
+      expect(arrow().getAttribute('aria-disabled')).toBe('true');
+      expect(served.readCount).toBe(1);
+
+      await pass(DOWNLOAD_POLL_MS - 1);
+      expect(served.readCount).toBe(1);
+      await pass(1);
+      expect(served.readCount).toBe(2);
+      expect(said()?.textContent).toBe('Update found. Downloading…');
+
+      await pass(DOWNLOAD_POLL_MS);
+      expect(served.readCount).toBe(3);
+      expect(client.getQueryData(['version'])).toEqual(found);
+      expect(said()).toBeNull();
+      expect(arrow().getAttribute('aria-disabled')).toBeNull();
+    });
+
+    it('says the download failed in red when the tray could not download it', async () => {
+      vi.useFakeTimers();
+      served.version = view({ canCheck: true, installKind: 'windows' });
+      served.reads = [ended('downloading'), ended('downloadFailed', '2026-12-19T01:02:00.000+00:00')];
+      show([account('a1', 'Everyday', 0)]);
+
+      await press();
+      await pass(DOWNLOAD_POLL_MS);
+      expect(said()?.textContent).toBe('Could not download the update. Try again later.');
+      expect(said()?.className).toBe('vcheck-said vcheck-fail');
+      expect(arrow().getAttribute('aria-disabled')).toBeNull();
+    });
+
+    it('waits for a download as long as the tray may take, not three minutes, then says the download failed', async () => {
+      vi.useFakeTimers();
+      served.version = view({ canCheck: true, installKind: 'windows' });
+      served.reads = [ended('downloading')];
+      show([account('a1', 'Everyday', 0)]);
+
+      await press();
+      await pass(CHECK_GIVE_UP_MS * 2);
+      expect(said()?.textContent).toBe('Update found. Downloading…');
+      await pass(DOWNLOAD_GIVE_UP_MS);
+      expect(said()?.textContent).toBe('Could not download the update. Try again later.');
+      const reads = served.readCount;
+      await pass(DOWNLOAD_POLL_MS * 3);
+      expect(served.readCount).toBe(reads);
+    });
+
+    // Review, 19 December 2026 (advisory 5): a found check whose read gives no box is never left saying nothing.
+    it('says the failure words when a check found a version but the read names none, so there is no box', async () => {
+      vi.useFakeTimers();
+      served.version = view({ canCheck: true });
+      served.reads = [ended('found')];
+      show([account('a1', 'Everyday', 0)]);
+
+      await press();
+      await pass(0);
+      expect(said()?.textContent).toBe('Could not check for updates. Try again later.');
+      expect(client.getQueryData(['version'])).toBeUndefined();
+    });
+
+    it('a press while it checks asks nothing more, and a held key does nothing', async () => {
+      vi.useFakeTimers();
+      served.version = view({ canCheck: true });
+      served.reads = [older];
+      show([account('a1', 'Everyday', 0)]);
+
+      await press();
+      await press();
+      expect(served.checks).toBe(1);
+      expect(fireEvent.keyDown(arrow(), { key: 'Enter', repeat: true })).toBe(false);
+      expect(fireEvent.keyDown(arrow(), { key: ' ', repeat: true })).toBe(false);
+      expect(fireEvent.keyDown(arrow(), { key: 'Enter' })).toBe(true);
+    });
+
+    it('reads nothing more once the panel has gone', async () => {
+      vi.useFakeTimers();
+      served.version = view({ canCheck: true });
+      served.reads = [older];
+      show([account('a1', 'Everyday', 0)]);
+
+      await press();
+      cleanup();
+      const reads = served.readCount;
+      await pass(CHECK_POLL_MS * 5);
+      expect(served.readCount).toBe(reads);
+      expect(served.signals.every((s) => s?.aborted)).toBe(true);
+    });
   });
 
   it('styles the foot, the box and the installing screen by the rules ported from the mock-up, line for line', async () => {

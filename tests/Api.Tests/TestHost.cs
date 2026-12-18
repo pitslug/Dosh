@@ -89,6 +89,9 @@ public sealed class TestHost : WebApplicationFactory<Program>
     /// <summary>The tray to ask for Install (docs/SPEC.md 4.36), in place of the named event. Set before the first client.</summary>
     public Budgeting.Api.About.IUpdateSignal? UpdateSignal { get; init; }
 
+    /// <summary>The tray to ask for Check for updates (docs/SPEC.md 4.36), in place of the named event. Set before the first client.</summary>
+    public Budgeting.Api.About.IUpdateCheckSignal? CheckSignal { get; init; }
+
     /// <summary>Extra settings for this host, for example OIDC or sign-in options.</summary>
     public Dictionary<string, string?> Settings { get; } = new();
 
@@ -166,6 +169,7 @@ public sealed class TestHost : WebApplicationFactory<Program>
                 services.Remove(check);
             if (Running is not null) services.AddSingleton(Running);
             if (UpdateSignal is not null) services.AddSingleton(UpdateSignal);
+            if (CheckSignal is not null) services.AddSingleton(CheckSignal);
 
             if (!UseTestAuth) return;
             services.AddHostedService<DefaultBudgetSeeder>();

@@ -21,13 +21,18 @@ export interface Api {
   /** The budget-data endpoints of one budget. */
   forBudget(budgetId: Id): BudgetApi;
 
-  /** 4.16: the running version, for the side panel. Signed in only. */
-  getVersion(): Promise<VersionView>;
+  /** 4.16: the running version, for the side panel. Signed in only. A check for updates aborts a read past its deadline. */
+  getVersion(signal?: AbortSignal): Promise<VersionView>;
   /**
    * 4.36: Install, on Windows with an update ready, administrators only; 202 once the tray has taken the request, with
    * `from` (the server's own running version) and `version` (the one the tray installs).
    */
   installUpdate(): Promise<{ from: string; version: string }>;
+  /**
+   * 4.36: Check for updates, administrators only; 202 once a check is asked for (at most once a minute), with `since`, the
+   * server's moment for it. The version read's `lastCheck` then says how it ended once its `at` is at or after `since`.
+   */
+  checkForUpdates(): Promise<{ since: string }>;
   /** 4.36: whether the server answers GET /api/health at all; false on any failure, never throws. */
   serverAnswers(): Promise<boolean>;
   /** 4.36: the version read while installing; a 401 is thrown as it is, without sending the browser to sign in. */
