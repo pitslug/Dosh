@@ -1,0 +1,191 @@
+namespace Budgeting.Tray.Rules;
+
+/// <summary>
+/// The seam for updates (docs/SPEC.md 4.35): checking the releases, the update that is ready, and applying it on Quit or
+/// Restart to update. The tray asks only this: <see cref="TrayUpdates"/> for an installed tray, <see cref="NoUpdates"/>
+/// otherwise, so Restart to update stays hidden and Quit applies nothing. No method throws.
+/// </summary>
+public interface IUpdates
+{
+    /// <summary>Raised on the tray's thread when an update has been downloaded and is ready (once per version).</summary>
+    event Action? Ready;
+
+    /// <summary>Whether an update is downloaded and ready to apply.</summary>
+    bool IsReady { get; }
+
+    /// <summary>Whether this tray checks for updates at all; Check for updates is shown only while it does.</summary>
+    bool Checks { get; }
+
+    /// <summary>
+    /// Whether a check (and its download) is under way. Restart to update waits for it, so it never applies an older
+    /// ready update while a newer one is being fetched.
+    /// </summary>
+    bool IsChecking { get; }
+
+    /// <summary>
+    /// Checks for an update and downloads it quietly (at start, every 24 hours and on Check for updates), on the tray's
+    /// thread only. A call while a check is under way answers that check's outcome rather than starting another. Never
+    /// throws: a failed check or download logs the exception's type name only, answers
+    /// <see cref="UpdateCheckOutcome.Failed"/> and is tried again at the next check.
+    /// </summary>
+    Task<UpdateCheckOutcome> CheckAsync();
+
+    /// <summary>After the server has stopped, on Quit: starts applying the ready update once the tray has exited, without
+    /// starting again. False when the updater could not be started (logged).</summary>
+    bool ApplyAndExit();
+
+    /// <summary>After the server has stopped, on Restart to update: starts applying the ready update once the tray has
+    /// exited, then starts the tray again, opening the browser. False when the updater could not be started (logged).</summary>
+    bool ApplyAndRestart();
+}
+
+/// <summary>No updates: a hand run, a tray Velopack did not install, or update checks switched off.</summary>
+public sealed class NoUpdates : IUpdates
+{
+    public event Action? Ready { add { } remove { } }
+
+    public bool IsReady => false;
+
+    public bool Checks => false;
+
+    public bool IsChecking => false;
+
+    public Task<UpdateCheckOutcome> CheckAsync() => Task.FromResult(UpdateCheckOutcome.UpToDate);
+
+    public bool ApplyAndExit() => false;
+
+    public bool ApplyAndRestart() => false;
+}
+
+/// <summary>An update downloaded (or waiting from an earlier download), ready to apply.</summary>
+public interface IReadyUpdate
+{
+    string Version { get; }
+}
+
+/// <summary>What a check found newer than the running version.</summary>
+public interface IFoundUpdate
+{
+    /// <summary>The release it becomes once downloaded.</summary>
+    IReadyUpdate Target { get; }
+}
+
+/// <summary>
+/// The installer's three calls (Velopack, src/Tray): check, download and apply. Rules (one at a time, deadlines, what is
+/// ready, <c>update.json</c>) are <see cref="TrayUpdates"/>'s.
+/// </summary>
+public interface IReleaseSource
+{
+    /// <summary>The releases' newest, or null when nothing is newer. Takes no cancellation (Velopack 1.2.161).</summary>
+    Task<IFoundUpdate?> CheckForUpdatesAsync();
+
+    /// <summary>Downloads what a check found; <paramref name="token"/> carries the download's deadline.</summary>
+    Task DownloadAsync(IFoundUpdate found, CancellationToken token);
+
+    /// <summary>An update downloaded earlier and waiting, or null.</summary>
+    IReadyUpdate? PendingRestart { get; }
+
+    /// <summary>Starts the updater, which waits for this process to exit; throws when it cannot be started.</summary>
+    void Apply(IReadyUpdate ready, bool restart);
+}
+
+/// <summary>
+/// Updates (docs/SPEC.md 4.35): the releases checked one check at a time and each within its deadlines, a newer one
+/// downloaded quietly, <c>update.json</c> written for the server, and the notification once per version. Applying is only
+/// Quit's and Restart to update's work, after the server has stopped.
+/// </summary>
+public sealed class TrayUpdates(IReleaseSource source, string configFolder, ITrayLog log, TimeProvider time) : IUpdates
+{
+    private readonly OneAtATime<UpdateCheckOutcome> checks = new();
+    private IReadyUpdate? ready;
+    private string? announced;
+
+    public event Action? Ready;
+
+    public bool IsReady => Volatile.Read(ref ready) is not null;
+
+    public bool Checks => true;
+
+    public bool IsChecking => checks.IsRunning;
+
+    /// <summary>Called on the tray's thread only: a check still under way is answered, not started again.</summary>
+    public Task<UpdateCheckOutcome> CheckAsync() => checks.Run(RunCheckAsync);
+
+    private async Task<UpdateCheckOutcome> RunCheckAsync()
+    {
+        try
+        {
+            var asset = await FindReadyAsync();
+            Volatile.Write(ref ready, asset);
+            if (asset is null)
+            {
+                Clear();
+                return UpdateCheckOutcome.UpToDate;
+            }
+
+            var version = asset.Version;
+            try
+            {
+                UpdateState.WriteReady(configFolder, version);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                // Written again at the next check; the update is still ready for Quit and Restart to update.
+                log.Write("The ready update could not be written for the server: " + e.GetType().Name + ".");
+            }
+            var outcome = UpdateRules.ReadyOutcome(announced, version);
+            if (outcome == UpdateCheckOutcome.NewlyReady)
+            {
+                announced = version;
+                Ready?.Invoke();
+            }
+            return outcome;
+        }
+        catch (Exception e)
+        {
+            log.Write("The update check failed: " + e.GetType().Name + ".");
+            return UpdateCheckOutcome.Failed;
+        }
+    }
+
+    /// <summary>A newer release downloaded now, or one already downloaded and waiting; null when there is none.</summary>
+    private async Task<IReadyUpdate?> FindReadyAsync()
+    {
+        // A check past its deadline throws TimeoutException (a failed check); the installer's own request is left to end.
+        var found = await UpdateRules.Within(source.CheckForUpdatesAsync(), UpdateRules.CheckDeadline, time);
+        if (found is null) return source.PendingRestart;
+        using var deadline = new CancellationTokenSource(UpdateRules.DownloadDeadline, time);
+        await source.DownloadAsync(found, deadline.Token);
+        return found.Target;
+    }
+
+    private void Clear()
+    {
+        try { UpdateState.Clear(configFolder); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            log.Write("The ready update's file could not be removed: " + e.GetType().Name + ".");
+        }
+    }
+
+    public bool ApplyAndExit() => Apply(restart: false);
+
+    public bool ApplyAndRestart() => Apply(restart: true);
+
+    // Starts the updater, which waits for this process to end (60 seconds at most): the tray then closes as it always
+    // does, so its message loop returns, the last log line is written and the single-instance name is let go first.
+    private bool Apply(bool restart)
+    {
+        if (Volatile.Read(ref ready) is not { } asset) return false;
+        try
+        {
+            source.Apply(asset, restart);
+            return true;
+        }
+        catch (Exception e)
+        {
+            log.Write("The update could not be applied: " + e.GetType().Name + ".");
+            return false;
+        }
+    }
+}

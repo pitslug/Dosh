@@ -185,7 +185,9 @@ public sealed class FakeReleases : IReleaseSource
         }
         if (HoldChecks)
         {
-            var held = new TaskCompletionSource<IFoundUpdate?>(TaskCreationOptions.RunContinuationsAsynchronously);
+            // Completed inside a delivery the tray's thread runs (Deliver), so what follows runs there, in order: an
+            // asynchronous completion would send Task.WaitAsync's own continuation to the thread pool, out of the pump's reach.
+            var held = new TaskCompletionSource<IFoundUpdate?>();
             heldChecks.Add(held);
             return held.Task;
         }
@@ -194,19 +196,20 @@ public sealed class FakeReleases : IReleaseSource
 
     private IFoundUpdate? Answer() => Newer is { } version ? new Found(version) : null;
 
+    /// <summary>How a held answer arrives: the rig posts it to the tray's thread, as a late answer would come.</summary>
+    public Action<Action> Deliver { get; set; } = action => action();
+
     /// <summary>Answers every held check with <see cref="Newer"/>.</summary>
     public void ReleaseChecks()
     {
         HoldChecks = false;
-        foreach (var held in heldChecks) held.TrySetResult(Answer());
+        var answer = Answer();
+        var held = heldChecks.ToList();
         heldChecks.Clear();
-    }
-
-    public void FailHeldChecks(Exception e)
-    {
-        HoldChecks = false;
-        foreach (var held in heldChecks) held.TrySetException(e);
-        heldChecks.Clear();
+        Deliver(() =>
+        {
+            foreach (var check in held) check.TrySetResult(answer);
+        });
     }
 
     public Task DownloadAsync(IFoundUpdate found, CancellationToken token)
@@ -391,6 +394,7 @@ public sealed class TrayRig : IDisposable
         SettingsFile = new DesktopSettingsStore(Path.Combine(Folder.Path, DesktopSettingsFile.FileName));
         var change = settings ?? (s => s);
         SettingsFile.Update(s => change(s with { InstallId = InstallId }));
+        Releases.Deliver = Thread.Post;
         Updates = checksOff ? new NoUpdates() : new TrayUpdates(Releases, ConfigFolder, Log, Clock);
         Core = new TrayCore(new TrayOptions(DisplayName, Folder.Path, atSignIn),
             new TrayPorts(Server, Updates, Copier, Dialogs, Desktop, SettingsFile, Log, Thread, Clock, _ => null));

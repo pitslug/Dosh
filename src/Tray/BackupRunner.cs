@@ -9,8 +9,11 @@ namespace Budgeting.Tray;
 /// Nothing else in the folder is touched. The database is opened read-only for the copy and closed straight after, so the
 /// tray never holds it.
 /// </summary>
-internal sealed class BackupRunner(string databaseFile, TrayLog log)
+internal sealed class BackupRunner(string databaseFile, TrayLog log) : IBackupCopier
 {
+    /// <summary><see cref="Run"/> on a pool thread.</summary>
+    public Task<bool> CopyAsync(string folder, string installId) => Task.Run(() => Run(folder, installId));
+
     /// <summary>Takes a copy; true when it was saved. Never throws for a copy that could not be made.</summary>
     public bool Run(string folder, string installId)
     {

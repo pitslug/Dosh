@@ -180,15 +180,14 @@ public class UpdateRulesTests
     }
 
     [Fact]
-    public void The_tray_checks_one_at_a_time_and_bounds_the_check_and_the_download_by_their_deadlines()
+    public void Velopacks_adapter_passes_the_download_deadline_through_and_makes_each_call_once()
     {
-        // The tray's Velopack calls live in src/Tray, which has no tests of its own: this pins that they use the rules
-        // tested here, so removing a deadline or the one-at-a-time hold fails.
+        // One check at a time and both deadlines are TrayUpdates' (TrayUpdatesTests). What is left in src/Tray, which has no
+        // tests of its own, is the adapter: this pins that its download takes the deadline's token and that the check and
+        // the download each have one caller.
         var source = File.ReadAllText(RepoFile("src", "Tray", "VelopackUpdates.cs"));
-        Assert.Contains("UpdateRules.Within(manager.CheckForUpdatesAsync(), UpdateRules.CheckDeadline)", source);
-        Assert.Contains("new CancellationTokenSource(UpdateRules.DownloadDeadline)", source);
-        Assert.Contains("manager.DownloadUpdatesAsync(info, null, deadline.Token)", source);
-        Assert.Contains("checks.Run(RunCheckAsync)", source);
+        Assert.Contains("Task DownloadAsync(IFoundUpdate found, CancellationToken token) =>", source);
+        Assert.Contains("manager.DownloadUpdatesAsync(((Found)found).Info, null, token)", source);
         Assert.Single(Regex.Matches(source, @"manager\.CheckForUpdatesAsync\(").Cast<Match>());
         Assert.Single(Regex.Matches(source, @"manager\.DownloadUpdatesAsync\(").Cast<Match>());
     }

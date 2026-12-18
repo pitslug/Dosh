@@ -12,8 +12,16 @@ public class TrayUpdatesTests
     {
         var check = rig.Updates.CheckAsync();
         rig.Pump();
-        Assert.True(check.IsCompleted);
-        return check.Result;
+        return Done(check);
+    }
+
+    /// <summary>The outcome of a task the pumped thread has finished; never waits.</summary>
+    private static T Done<T>(Task<T> task)
+    {
+        Assert.True(task.IsCompletedSuccessfully);
+#pragma warning disable xUnit1031 // finished already: nothing is waited for
+        return task.Result;
+#pragma warning restore xUnit1031
     }
 
     [Fact]
@@ -32,7 +40,7 @@ public class TrayUpdatesTests
         rig.Pump();
 
         Assert.False(rig.Updates.IsChecking);
-        Assert.Equal(UpdateCheckOutcome.UpToDate, first.Result);
+        Assert.Equal(UpdateCheckOutcome.UpToDate, Done(first));
         Assert.Equal(1, rig.Releases.Checks);
 
         Assert.Equal(UpdateCheckOutcome.UpToDate, Check(rig));
@@ -54,12 +62,14 @@ public class TrayUpdatesTests
         rig.Clock.Advance(TimeSpan.FromTicks(1));
         rig.Pump();
 
-        Assert.Equal(UpdateCheckOutcome.Failed, check.Result);
+        Assert.Equal(UpdateCheckOutcome.Failed, Done(check));
         Assert.False(rig.Updates.IsChecking);
         Assert.Contains("The update check failed: TimeoutException.", rig.Log.Lines);
 
+        rig.Releases.HoldChecks = false;
         rig.Releases.Newer = "1.0.1";
         Assert.Equal(UpdateCheckOutcome.NewlyReady, Check(rig));
+        Assert.Equal(2, rig.Releases.Checks);
     }
 
     [Fact]
@@ -81,7 +91,7 @@ public class TrayUpdatesTests
         rig.Pump();
 
         Assert.True(token.IsCancellationRequested);
-        Assert.Equal(UpdateCheckOutcome.Failed, check.Result);
+        Assert.Equal(UpdateCheckOutcome.Failed, Done(check));
         Assert.False(rig.Updates.IsReady);
     }
 
@@ -193,7 +203,7 @@ public class TrayUpdatesTests
         Assert.False(none.Checks);
         Assert.False(none.IsReady);
         Assert.False(none.IsChecking);
-        Assert.Equal(UpdateCheckOutcome.UpToDate, none.CheckAsync().Result);
+        Assert.Equal(UpdateCheckOutcome.UpToDate, Done(none.CheckAsync()));
         Assert.False(none.ApplyAndExit());
         Assert.False(none.ApplyAndRestart());
     }

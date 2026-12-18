@@ -10,7 +10,7 @@ namespace Budgeting.Tray;
 /// standard input held open (closing it asks the server to stop), its output appended to <c>logs\server-&lt;day&gt;.log</c>.
 /// A run that exits without <see cref="Stop"/> having been asked reports it through the callback given at the start.
 /// </summary>
-internal sealed class ServerProcess : IDisposable
+internal sealed class ServerProcess : IServerRun
 {
     /// <summary>How long the server may take to answer before the tray says it is upgrading.</summary>
     public static readonly TimeSpan SlowStart = TimeSpan.FromSeconds(30);
@@ -47,7 +47,7 @@ internal sealed class ServerProcess : IDisposable
     /// started.
     /// </summary>
     public static ServerProcess Start(string serverExe, IReadOnlyDictionary<string, string> environment, string logsFolder,
-        Action<ServerProcess, int> exitedOnItsOwn)
+        Action<IServerRun, int> exitedOnItsOwn)
     {
         var process = new Process { StartInfo = ServerLaunch.StartInfo(serverExe, environment), EnableRaisingEvents = true };
         var run = new ServerProcess(process, logsFolder);
@@ -120,6 +120,9 @@ internal sealed class ServerProcess : IDisposable
         return false;
     }
 
+    /// <summary><see cref="Stop"/> on a pool thread, so the tray's thread is never held for the wait.</summary>
+    public Task<bool> StopAsync(TimeSpan wait) => Task.Run(() => Stop(wait));
+
     /// <summary>
     /// Stops the server: closes its input, waits up to <paramref name="wait"/> for it to finish, then ends it. Blocks; safe
     /// to call more than once and from any thread. Returns true when it finished by itself.
@@ -144,4 +147,11 @@ internal sealed class ServerProcess : IDisposable
     }
 
     public void Dispose() => process.Dispose();
+}
+
+/// <summary>Starts the server's runs from the install's executable, its output to the logs folder.</summary>
+internal sealed class ServerLauncher(TrayPaths paths) : IServerLauncher
+{
+    public IServerRun Start(IReadOnlyDictionary<string, string> environment, Action<IServerRun, int> exitedOnItsOwn) =>
+        ServerProcess.Start(paths.ServerExe, environment, paths.LogsFolder, exitedOnItsOwn);
 }

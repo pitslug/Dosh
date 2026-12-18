@@ -8,7 +8,7 @@ namespace Budgeting.Tray;
 /// exception type names only: never a password, a reset file's contents, a username or a path (a path carries the
 /// Windows account's name).
 /// </summary>
-internal sealed class TrayLog(string logsFolder)
+internal sealed class TrayLog(string logsFolder) : ITrayLog
 {
     private readonly object gate = new();
 
