@@ -90,6 +90,7 @@ public class IsolationSweepTests
         ["PUT /categories/order"] = new(Shape.Neither, Why: "Orders only the current budget's categories; another budget's group or category answers 409 with nothing saved (CategoryOrderTests)."),
         ["DELETE /category-groups/{id:guid}"] = new(Shape.IdInPath, "/category-groups/{id}", w => w.Group),
         ["POST /categories"] = new(Shape.Neither, Why: "Creates in the current budget; groupId and parentId are checked in CrossBudgetBodyTests."),
+        ["POST /categories/starter"] = new(Shape.Neither, Why: "Adds the suggested list to the current budget and names no id; refused once the budget has a category (StarterCategoriesTests)."),
         ["PATCH /categories/{id:guid}"] = new(Shape.IdInPath, "/categories/{id}", w => w.Category, new { name = "Renamed" }),
         ["DELETE /categories/{id:guid}"] = new(Shape.IdInPath, "/categories/{id}", w => w.Category),
         ["POST /categories/{id:guid}/merge"] = new(Shape.IdInPath, "/categories/{id}/merge", w => w.Category, new { intoId = Guid.Parse("00000000-0000-0000-0000-00000000abce") }),
