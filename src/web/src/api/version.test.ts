@@ -42,8 +42,8 @@ describe('the version read', () => {
 // Install (SPEC 4.36): POST /api/update/install, answered 202 with the version the tray installs, or 409 with a code and the server's words.
 describe('installing an update', () => {
   it('is POST /api/update/install with the cross-site header, and resolves with the version the tray installs', async () => {
-    const f = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response('{"version":"1.0.2"}', { status: 202 })); // eslint-disable-line @typescript-eslint/no-unused-vars
-    await expect(createHttpApi({ fetch: f }).installUpdate()).resolves.toEqual({ version: '1.0.2' });
+    const f = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response('{"from":"1.0.0","version":"1.0.2"}', { status: 202 })); // eslint-disable-line @typescript-eslint/no-unused-vars
+    await expect(createHttpApi({ fetch: f }).installUpdate()).resolves.toEqual({ from: '1.0.0', version: '1.0.2' });
     const [url, init] = f.mock.calls[0] ?? [];
     expect([url, init?.method]).toEqual(['/api/update/install', 'POST']);
     expect((init?.headers as Record<string, string>)['X-Requested-With']).toBe('fetch');
@@ -67,7 +67,7 @@ describe('installing an update', () => {
   });
 
   it('in the fixtures, answers as the server: Windows with an update ready, an administrator', async () => {
-    await expect(createFixtureApi({ signedIn: true, latestVersion: '10.0.0', installKind: 'windows' }).installUpdate()).resolves.toEqual({ version: '10.0.0' });
+    await expect(createFixtureApi({ signedIn: true, latestVersion: '10.0.0', installKind: 'windows' }).installUpdate()).resolves.toEqual({ from: FIXTURE_VERSION, version: '10.0.0' });
   });
 
   it('in the fixtures, refuses with the server\'s status, code and words', async () => {

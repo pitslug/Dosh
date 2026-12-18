@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import type { Account, VersionView } from '../api/types';
 import type { Api } from '../api/api';
@@ -11,10 +11,13 @@ const served = vi.hoisted(() => ({
   accounts: [] as Account[],
   version: undefined as VersionView | undefined,
   appName: 'Household Budget' as string | undefined,
-  /** Install's answers, first first: a version for 202, an error for a refusal, 'hold' for one held until `release`. */
-  install: [] as (string | Error | 'hold')[],
+  /** Install's answers, first first: a version for 202 (from 4.5.6), an answer, an error for a refusal, or 'hold' until `release`. */
+  install: [] as (string | { from: string; version: string } | Error | 'hold')[],
   installs: 0,
-  release: null as ((v: { version: string }) => void) | null,
+  release: null as ((v: { from: string; version: string }) => void) | null,
+  /** The installing screen's reads: null holds them for ever (the default); otherwise what they answer. */
+  serverVersion: null as string | null,
+  polls: 0,
 }));
 vi.mock('../api', async (importOriginal) => {
   const real = await importOriginal<typeof import('../api')>();
@@ -22,12 +25,16 @@ vi.mock('../api', async (importOriginal) => {
     installUpdate: () => {
       served.installs++;
       const next = served.install.shift() ?? '4.6.0';
-      if (next === 'hold') return new Promise<{ version: string }>((resolve) => { served.release = resolve; });
-      return next instanceof Error ? Promise.reject(next) : Promise.resolve({ version: next });
+      if (next === 'hold') return new Promise<{ from: string; version: string }>((resolve) => { served.release = resolve; });
+      if (next instanceof Error) return Promise.reject(next);
+      return Promise.resolve(typeof next === 'string' ? { from: '4.5.6', version: next } : next);
     },
-    // The installing screen's reads: the server keeps answering the old version.
-    serverAnswers: () => new Promise<boolean>(() => {}),
-    pollVersion: () => new Promise<VersionView>(() => {}),
+    serverAnswers: () => served.serverVersion === null ? new Promise<boolean>(() => {}) : Promise.resolve(true),
+    pollVersion: () => {
+      if (served.serverVersion === null) return new Promise<VersionView>(() => {});
+      served.polls++;
+      return Promise.resolve({ version: served.serverVersion } as VersionView);
+    },
   } as unknown as Api;
   return { ...real, useFixtures: false, api };
 });
@@ -72,7 +79,8 @@ const heading = (label: string) => screen.getByRole('button', { name: new RegExp
 
 afterEach(() => {
   cleanup(); served.version = undefined; served.appName = 'Household Budget'; edited.mockClear(); vi.useRealTimers();
-  served.install = []; served.installs = 0; served.release = null; resetUpdateInstall(); sessionStorage.clear();
+  served.install = []; served.installs = 0; served.release = null; served.serverVersion = null; served.polls = 0;
+  resetUpdateInstall(); sessionStorage.clear();
 });
 
 describe('the attention dot in the accounts panel', () => {
@@ -339,6 +347,22 @@ describe('the version at the bottom of the panel', () => {
     expect(JSON.parse(sessionStorage.getItem(INSTALLING_KEY) ?? 'null')).toEqual({ from: '4.5.6', to: '4.6.1' });
   });
 
+  // Every fact the screen judges on comes from Install's answer (third review): the cached read's version is not the server's
+  // own when another tab already updated it.
+  it('judges on the answer\'s from, never the cached read\'s version: the server still on it is Closing, not installed', async () => {
+    served.version = view({ version: '4.5.6', latest: '4.6.1', installKind: 'windows', canInstall: true });
+    served.install = [{ from: '4.6.0', version: '4.6.1' }];
+    served.serverVersion = '4.6.0';
+    show([account('a1', 'Everyday', 0)]);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Install' })); });
+    await waitFor(() => expect(served.polls).toBeGreaterThan(0));
+    await act(async () => { await Promise.resolve(); });
+
+    expect(JSON.parse(sessionStorage.getItem(INSTALLING_KEY) ?? 'null')).toEqual({ from: '4.6.0', to: '4.6.1' });
+    expect(document.querySelector('[aria-current="step"]')?.textContent).toBe('Closing Household Budget');
+    expect(document.getElementById('toast')?.textContent).toBe('');
+  });
+
   it('Install pressed again while the first is on its way asks nothing more', async () => {
     served.version = view({ latest: '4.6.0', installKind: 'windows', canInstall: true });
     served.install = ['hold'];
@@ -350,7 +374,7 @@ describe('the version at the bottom of the panel', () => {
     expect(served.installs).toBe(1);
     expect(screen.queryByRole('dialog')).toBeNull();
 
-    await act(async () => { served.release?.({ version: '4.6.0' }); });
+    await act(async () => { served.release?.({ from: '4.5.6', version: '4.6.0' }); });
     expect(screen.getByRole('dialog', { name: 'Updating to 4.6.0' })).toBeTruthy();
   });
 
@@ -425,13 +449,15 @@ describe('the version at the bottom of the panel', () => {
     expect(readInstall()).toEqual({ installing: null, failed: null });
   });
 
-  it('after the page reloads on the old version, says the version did not install', () => {
+  // A reload while the old version still answers (a session that ended) resumes the screen, whose own rules judge.
+  it('after the page reloads on the version before, resumes the installing screen rather than say did not install', () => {
     sessionStorage.setItem(INSTALLING_KEY, record);
     served.version = view({ latest: '4.6.0', installKind: 'windows', canInstall: true });
     show([account('a1', 'Everyday', 0)]);
 
-    expect(box()?.querySelector('.ub-head')?.textContent).toBe('4.6.0 did not install');
-    expect(readInstall()).toEqual({ installing: null, failed: '4.6.0' });
+    expect(screen.getByRole('dialog', { name: 'Updating to 4.6.0' })).toBeTruthy();
+    expect(readInstall()).toEqual({ installing: { from: '4.5.6', to: '4.6.0' }, failed: null });
+    expect(sessionStorage.getItem(INSTALLING_KEY)).toBe(record);
     expect(document.getElementById('toast')?.textContent).toBe('');
   });
 

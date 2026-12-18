@@ -42,11 +42,11 @@ describe('the install state', () => {
     expect(readInstall()).toEqual({ installing: null, failed: null });
   });
 
-  it('after a reload on the version before, says the version asked for did not install', () => {
+  it('after a reload on the version before, resumes the installing screen and keeps the key', () => {
     sessionStorage.setItem(INSTALLING_KEY, JSON.stringify({ from: '1.0.0', to: '1.0.1' }));
-    expect(settleAfterLoad('1.0.0')).toBe('failed');
-    expect(readInstall()).toEqual({ installing: null, failed: '1.0.1' });
-    expect(sessionStorage.length).toBe(0);
+    expect(settleAfterLoad('1.0.0')).toBe('resumed');
+    expect(readInstall()).toEqual({ installing: { from: '1.0.0', to: '1.0.1' }, failed: null });
+    expect(stored()).toEqual({ from: '1.0.0', to: '1.0.1' });
   });
 
   it('forgets a key that is not its record and says nothing', () => {
