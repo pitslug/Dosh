@@ -37,7 +37,7 @@ public sealed class UpdateCheck(GitHubHttpHandlerFactory handlers, InstallSettin
     // Only tests wait on it (WaitForRunAsync): a check's end is otherwise observable only as a change that may not happen.
     private readonly SemaphoreSlim _ran = new(0);
 
-    /// <summary>For tests: completes once per finished check, after the wait for the next one has begun.</summary>
+    /// <summary>For tests: completes once per turn (a check finished, or the timer's left out), after the next wait has begun.</summary>
     internal Task WaitForRunAsync(CancellationToken ct) => _ran.WaitAsync(ct);
 
     protected override Task ExecuteAsync(CancellationToken stoppingToken)
@@ -54,21 +54,20 @@ public sealed class UpdateCheck(GitHubHttpHandlerFactory handlers, InstallSettin
         // The client's own timeout ends once the headers arrive; CheckOnceAsync bounds the body too.
         using var client = new HttpClient(handlers.Create(), disposeHandler: true) { Timeout = Timeout.InfiniteTimeSpan };
         var wait = first;
-        // One wait for a press at a time, kept across turns: a new one each turn would leave the old one to take a press.
-        Task? asked = null;
         while (true)
         {
-            asked ??= _state.WaitForAskAsync(stoppingToken);
-            var woken = await Task.WhenAny(wait, asked);
+            await Task.WhenAny(wait, _state.Asked);
             if (stoppingToken.IsCancellationRequested) return;
-            // A press (docs/SPEC.md 4.36) runs a check now and leaves the timer's own where it is; the press marked the start.
-            var pressed = woken == asked;
-            if (pressed) asked = null;
-            else _state.Began();
-            var succeeded = await CheckOnceAsync(client, stoppingToken);
-            if (stoppingToken.IsCancellationRequested) return;
-            _state.Ended(succeeded);
-            if (!pressed) wait = Task.Delay(Every, time, stoppingToken);
+            // Woken by the timer, a press (docs/SPEC.md 4.36), or both: one check serves whatever woke it. A press leaves the
+            // timer where it is; the timer's own check is left out when one began within a minute.
+            var timerDue = wait.IsCompleted;
+            if (_state.Starting())
+            {
+                var succeeded = await CheckOnceAsync(client, stoppingToken);
+                if (stoppingToken.IsCancellationRequested) return;
+                _state.Ended(succeeded);
+            }
+            if (timerDue) wait = Task.Delay(Every, time, stoppingToken);
             _ran.Release();
         }
     }

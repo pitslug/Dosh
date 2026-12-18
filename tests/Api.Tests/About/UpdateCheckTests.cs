@@ -368,8 +368,8 @@ public class UpdateCheckTests
         var last = check.State.Last;
         Assert.NotNull(last);
         Assert.True(last.Value.Succeeded);
-        Assert.Equal(UpdateCheckState.Moment(check.Clock.GetUtcNow()), last.Value.At);
-        Assert.True(last.Value.At >= since);
+        // The clock did not move: the end is the press's moment and a millisecond, never at or before it.
+        Assert.Equal(since.AddMilliseconds(1), last.Value.At);
 
         // The timer's own check still comes at its time.
         await check.RunAsync(UpdateCheck.FirstCheckAfter);
@@ -386,6 +386,27 @@ public class UpdateCheckTests
         await check.RunAsync(UpdateCheck.FirstCheckAfter);
 
         Assert.False(check.State.Last?.Succeeded);
+    }
+
+    // Review, 19 December 2026 (advisory 2): a press and the timer due together are one request, whichever the loop sees first.
+    [Fact]
+    public async Task A_press_and_the_timer_due_together_ask_github_once()
+    {
+        await using var check = new Check();
+        await check.StartAsync();
+        check.Clock.Advance(UpdateCheck.FirstCheckAfter - TimeSpan.FromSeconds(1));
+
+        Assert.True(check.State.Ask().Started);
+        check.Clock.Advance(TimeSpan.FromSeconds(1));
+        using (var hang = new CancellationTokenSource(HangBound)) await check.Service.WaitForRunAsync(hang.Token);
+        // A second request, if one were made, follows at once on the loop's own thread; this only bounds the wait for it.
+        using (var settle = new CancellationTokenSource(TimeSpan.FromSeconds(1)))
+        {
+            try { await check.Service.WaitForRunAsync(settle.Token); } catch (OperationCanceledException) { }
+        }
+        await Task.Delay(TimeSpan.FromMilliseconds(300));
+
+        Assert.Single(check.GitHub.Requests);
     }
 
     [Fact]

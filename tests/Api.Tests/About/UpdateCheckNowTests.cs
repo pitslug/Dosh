@@ -60,6 +60,9 @@ public sealed class UpdateCheckNowTests : IDisposable
         return host;
     }
 
+    /// <summary>The moment the file reads are judged at: after every moment the tests write.</summary>
+    private static readonly DateTimeOffset Now = new(2026, 12, 19, 0, 0, 0, TimeSpan.Zero);
+
     private void WriteCheckFile(string text) =>
         File.WriteAllText(Path.Combine(_dataDir, "update-check.json"), text, new UTF8Encoding(false));
 
@@ -141,7 +144,8 @@ public sealed class UpdateCheckNowTests : IDisposable
         Assert.Equal(TimeSpan.Zero, since.Offset);
         Assert.Equal(0, since.Ticks % TimeSpan.TicksPerMillisecond);
         Assert.InRange(since, UpdateCheckState.Moment(before), DateTimeOffset.UtcNow);
-        Assert.True(state.WaitForAskAsync(CancellationToken.None).IsCompletedSuccessfully);
+        Assert.True(state.AskPending);
+        Assert.True(state.Asked.IsCompleted);
     }
 
     [Fact]
@@ -152,12 +156,14 @@ public sealed class UpdateCheckNowTests : IDisposable
         var state = host.Services.GetRequiredService<UpdateCheckState>();
 
         var first = Since((await PressAsync(admin)).Body);
-        await state.WaitForAskAsync(CancellationToken.None);
+        // The release check takes the ask (the test host runs none).
+        Assert.True(state.Starting());
         var second = await PressAsync(admin);
 
         Assert.Equal(HttpStatusCode.Accepted, second.Status);
         Assert.Equal(first, Since(second.Body));
-        Assert.False(state.WaitForAskAsync(CancellationToken.None).IsCompleted);
+        Assert.False(state.AskPending);
+        Assert.False(state.Asked.IsCompleted);
     }
 
     [Fact]
@@ -221,12 +227,12 @@ public sealed class UpdateCheckNowTests : IDisposable
         await using var host = Host("windows");
         var admin = host.CreateClient();
         var member = TestHost.As(host.CreateClient(), await BudgetKit.AddUserAsync(host.Services, BudgetKit.Name("member")));
-        WriteCheckFile("{\"at\":\"2026-12-19T01:02:03.4567891+00:00\",\"outcome\":\"found\"}");
+        WriteCheckFile("{\"at\":\"2026-12-01T01:02:03.4567891+00:00\",\"outcome\":\"found\"}");
 
         var last = (await ReadAsync(admin)).GetProperty("lastCheck");
 
         // Read to the millisecond, as since is.
-        Assert.Equal(new DateTimeOffset(2026, 12, 19, 1, 2, 3, 456, TimeSpan.Zero), last.GetProperty("at").GetDateTimeOffset());
+        Assert.Equal(new DateTimeOffset(2026, 12, 1, 1, 2, 3, 456, TimeSpan.Zero), last.GetProperty("at").GetDateTimeOffset());
         Assert.Equal("found", last.GetProperty("outcome").GetString());
         Assert.Equal(JsonValueKind.Null, (await ReadAsync(member)).GetProperty("lastCheck").ValueKind);
     }
@@ -237,12 +243,12 @@ public sealed class UpdateCheckNowTests : IDisposable
         "not json",
         "[]",
         "{\"outcome\":\"found\"}",
-        "{\"at\":\"2026-12-19T01:02:03+00:00\"}",
-        "{\"at\":\"2026-12-19T01:02:03+00:00\",\"outcome\":\"newer\"}",
+        "{\"at\":\"2026-12-01T01:02:03+00:00\"}",
+        "{\"at\":\"2026-12-01T01:02:03+00:00\",\"outcome\":\"newer\"}",
         "{\"at\":\"yesterday\",\"outcome\":\"found\"}",
         "{\"at\":20261219,\"outcome\":\"found\"}",
-        "{\"at\":\"2026-12-19T01:02:03+00:00\",\"outcome\":\"found\\uD800\"}",
-        "{\"at\":\"2026-12-19T01:02:03+00:00\",\"outcome\":\"found\",\"pad\":\"" + new string('x', 1024) + "\"}",
+        "{\"at\":\"2026-12-01T01:02:03+00:00\",\"outcome\":\"found\\uD800\"}",
+        "{\"at\":\"2026-12-01T01:02:03+00:00\",\"outcome\":\"found\",\"pad\":\"" + new string('x', 1024) + "\"}",
     };
 
     [Theory]
@@ -251,22 +257,44 @@ public sealed class UpdateCheckNowTests : IDisposable
     {
         WriteCheckFile(text);
 
-        Assert.Null(UpdateCheckFile.Read(_dataDir));
+        Assert.Null(UpdateCheckFile.Read(_dataDir, Now));
+    }
+
+    // Review, 19 December 2026: the tray's two records during a download.
+    [Theory]
+    [InlineData("downloading")]
+    [InlineData("downloadFailed")]
+    public void An_update_check_json_saying_the_download_reads(string word)
+    {
+        WriteCheckFile("{\"at\":\"2026-12-01T01:02:03+00:00\",\"outcome\":\"" + word + "\"}");
+
+        Assert.Equal(new LastCheckView(new DateTimeOffset(2026, 12, 1, 1, 2, 3, TimeSpan.Zero), word), UpdateCheckFile.Read(_dataDir, Now));
+    }
+
+    // Review, 19 December 2026 (advisory 3): a moment later than now was written before the clock went back; it is no check
+    // that serves a press now.
+    [Fact]
+    public void An_update_check_json_ended_later_than_now_reads_as_no_check()
+    {
+        WriteCheckFile("{\"at\":\"2026-12-19T00:00:00.001+00:00\",\"outcome\":\"upToDate\"}");
+
+        Assert.Null(UpdateCheckFile.Read(_dataDir, Now));
+        Assert.NotNull(UpdateCheckFile.Read(_dataDir, Now.AddMilliseconds(1)));
     }
 
     [Fact]
     public void No_update_check_json_reads_as_no_check()
     {
-        Assert.Null(UpdateCheckFile.Read(_dataDir));
-        Assert.Null(UpdateCheckFile.Read(Path.Combine(_dataDir, "missing")));
+        Assert.Null(UpdateCheckFile.Read(_dataDir, Now));
+        Assert.Null(UpdateCheckFile.Read(Path.Combine(_dataDir, "missing"), Now));
     }
 
     [Fact]
     public void An_update_check_json_with_a_byte_order_mark_reads()
     {
-        File.WriteAllText(Path.Combine(_dataDir, "update-check.json"), "{\"at\":\"2026-12-19T01:02:03+00:00\",\"outcome\":\"upToDate\"}", new UTF8Encoding(true));
+        File.WriteAllText(Path.Combine(_dataDir, "update-check.json"), "{\"at\":\"2026-12-01T01:02:03+00:00\",\"outcome\":\"upToDate\"}", new UTF8Encoding(true));
 
-        Assert.Equal(new LastCheckView(new DateTimeOffset(2026, 12, 19, 1, 2, 3, TimeSpan.Zero), "upToDate"), UpdateCheckFile.Read(_dataDir));
+        Assert.Equal(new LastCheckView(new DateTimeOffset(2026, 12, 1, 1, 2, 3, TimeSpan.Zero), "upToDate"), UpdateCheckFile.Read(_dataDir, Now));
     }
 
     [Theory]
@@ -314,6 +342,53 @@ public sealed class UpdateCheckNowTests : IDisposable
         state.Withdraw(first.Since);
 
         Assert.True(state.Ask().Started);
+    }
+
+    // Review, 19 December 2026 (advisory 3): the moments the server gives only go forward, so a check that ends after the
+    // clock was set back still ends after the press it serves, and a later press is after every earlier check.
+    [Fact]
+    public void A_check_ending_after_the_clock_was_set_back_still_ends_after_its_press()
+    {
+        var clock = new SettableClock(new DateTimeOffset(2026, 12, 19, 1, 0, 0, TimeSpan.Zero));
+        var state = new UpdateCheckState(clock);
+        var (since, _) = state.Ask();
+        Assert.True(state.Starting());
+
+        clock.Now -= TimeSpan.FromMinutes(10);
+        state.Ended(succeeded: true);
+
+        Assert.True(state.Last!.Value.At > since);
+    }
+
+    [Fact]
+    public void A_press_after_the_clock_was_set_back_is_after_every_earlier_check()
+    {
+        var clock = new SettableClock(new DateTimeOffset(2026, 12, 19, 1, 0, 0, TimeSpan.Zero));
+        var state = new UpdateCheckState(clock);
+        state.Ask();
+        state.Starting();
+        state.Ended(succeeded: true);
+
+        clock.Now -= TimeSpan.FromMinutes(10);
+        var (since, started) = state.Ask();
+
+        Assert.True(started);
+        Assert.True(since > state.Last!.Value.At);
+    }
+
+    [Fact]
+    public void A_timer_check_due_within_a_minute_of_a_press_check_is_left_out()
+    {
+        var clock = new SettableClock(new DateTimeOffset(2026, 12, 19, 1, 0, 0, TimeSpan.Zero));
+        var state = new UpdateCheckState(clock);
+        state.Ask();
+        Assert.True(state.Starting());
+        state.Ended(succeeded: true);
+
+        clock.Now += UpdateCheckState.MinimumGap - TimeSpan.FromMilliseconds(1);
+        Assert.False(state.Starting());
+        clock.Now += TimeSpan.FromMilliseconds(1);
+        Assert.True(state.Starting());
     }
 
     [Fact]

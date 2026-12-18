@@ -7,24 +7,31 @@ using Microsoft.Extensions.Options;
 namespace Budgeting.Api.About;
 
 /// <summary>
-/// The last check for updates, as the version read gives it to an administrator (docs/SPEC.md 4.36): when it ended, to the
-/// millisecond, and <c>upToDate</c>, <c>found</c> or <c>failed</c>.
+/// The last check for updates, as the version read gives it to an administrator (docs/SPEC.md 4.36): when it ended (or, for
+/// <c>downloading</c>, when it was last said), to the millisecond, and <c>upToDate</c>, <c>found</c> or <c>failed</c>; on
+/// Windows also <c>downloading</c> or <c>downloadFailed</c>, which a server never gives.
 /// </summary>
 public sealed record LastCheckView(DateTimeOffset At, string Outcome)
 {
     public const string UpToDate = "upToDate";
     public const string Found = "found";
     public const string Failed = "failed";
+    /// <summary>On Windows only (the tray's): a newer version was found and is being downloaded.</summary>
+    public const string Downloading = "downloading";
+    /// <summary>On Windows only (the tray's): a newer version was found but its download failed.</summary>
+    public const string DownloadFailed = "downloadFailed";
 
-    /// <summary>Whether a word is one of the three outcomes.</summary>
-    public static bool IsOutcome(string? word) => word is UpToDate or Found or Failed;
+    /// <summary>Whether a word is one of the five outcomes.</summary>
+    public static bool IsOutcome(string? word) => word is UpToDate or Found or Failed or Downloading or DownloadFailed;
 }
 
 /// <summary>
 /// Check for updates (docs/SPEC.md 4.36): when the last check was asked for or began, held in memory only, so a press is
-/// asked of GitHub or the tray at most once a minute (<see cref="MinimumGap"/>); and, on a server, when the release check
-/// (<see cref="UpdateCheck"/>) last ended and whether it read an answer. A singleton, thread-safe. Every moment it gives is
-/// UTC, cut to the millisecond (<see cref="Moment"/>), as the page compares them.
+/// asked of GitHub or the tray at most once a minute (<see cref="MinimumGap"/>, judged on the wall clock, so a clock set back
+/// never holds a check off); and, on a server, when the release check (<see cref="UpdateCheck"/>) last ended and whether it
+/// read an answer. A singleton, thread-safe. Every moment it gives is UTC, cut to the millisecond (<see cref="Moment"/>), and
+/// later than every moment it gave before (<see cref="Stamp"/>), so on a server a check always ends after the press it
+/// serves and a press is after every check before it, whatever the clock does.
 /// </summary>
 public sealed class UpdateCheckState(TimeProvider time)
 {
@@ -32,8 +39,11 @@ public sealed class UpdateCheckState(TimeProvider time)
     public static readonly TimeSpan MinimumGap = TimeSpan.FromMinutes(1);
 
     private readonly object _gate = new();
-    private readonly SemaphoreSlim _asked = new(0, 1);
+    private TaskCompletionSource _wake = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private bool _pending;
     private DateTimeOffset? _began;
+    private DateTimeOffset _beganWall;
+    private DateTimeOffset _lastStamp = DateTimeOffset.MinValue;
     private (DateTimeOffset At, bool Succeeded)? _last;
 
     /// <summary>A moment as given out: UTC, cut to the millisecond.</summary>
@@ -43,20 +53,32 @@ public sealed class UpdateCheckState(TimeProvider time)
         return new DateTimeOffset(utc.Ticks - utc.Ticks % TimeSpan.TicksPerMillisecond, TimeSpan.Zero);
     }
 
+    /// <summary>Now, cut to the millisecond, or a millisecond after the last moment given when that is not before it. Under the lock.</summary>
+    private DateTimeOffset Stamp(DateTimeOffset wall)
+    {
+        var now = Moment(wall);
+        if (now <= _lastStamp) now = _lastStamp.AddMilliseconds(1);
+        return _lastStamp = now;
+    }
+
+    private bool WithinGap(DateTimeOffset wall) => _began is not null && wall >= _beganWall && wall - _beganWall < MinimumGap;
+
     /// <summary>
-    /// A press: within <see cref="MinimumGap"/> of the last check's start (and not before it, should the clock go back), that
-    /// start and not started; otherwise now, started, and on a server the release check is woken.
+    /// A press: within <see cref="MinimumGap"/> of the last check's start (and not before it on the wall clock), that start and
+    /// not started; otherwise a new moment, started, and on a server the release check is woken.
     /// </summary>
     public (DateTimeOffset Since, bool Started) Ask()
     {
-        var now = Moment(time.GetUtcNow());
+        var wall = time.GetUtcNow();
         lock (_gate)
         {
-            if (_began is { } began && now >= began && now - began < MinimumGap) return (began, false);
-            _began = now;
-            // One wake at most is held: a check woken and not yet begun serves every press meanwhile.
-            if (_asked.CurrentCount == 0) _asked.Release();
-            return (now, true);
+            if (WithinGap(wall)) return (_began!.Value, false);
+            var since = Stamp(wall);
+            _began = since;
+            _beganWall = wall;
+            _pending = true;
+            _wake.TrySetResult();
+            return (since, true);
         }
     }
 
@@ -65,7 +87,9 @@ public sealed class UpdateCheckState(TimeProvider time)
     {
         lock (_gate)
         {
-            if (_began == since) _began = null;
+            if (_began != since) return;
+            _began = null;
+            _pending = false;
         }
     }
 
@@ -75,25 +99,48 @@ public sealed class UpdateCheckState(TimeProvider time)
         get { lock (_gate) return _last; }
     }
 
-    /// <summary>The release check begins on its timer: a press within a minute of it asks nothing more.</summary>
-    internal void Began()
+    /// <summary>Whether a press has asked for a check the release check has not yet started.</summary>
+    internal bool AskPending
     {
-        var now = Moment(time.GetUtcNow());
+        get { lock (_gate) return _pending; }
+    }
+
+    /// <summary>Completes once a press asks for a check; a new one is handed out after <see cref="Starting"/> takes the ask.</summary>
+    internal Task Asked
+    {
+        get { lock (_gate) return _wake.Task; }
+    }
+
+    /// <summary>
+    /// The release check is woken (by its timer, a press, or both): takes any press waiting, which that one check serves, and
+    /// says whether to run. A press always runs (its start is already marked); the timer alone runs unless a check began
+    /// within <see cref="MinimumGap"/>, and then marks its start, so a press within a minute of it asks nothing more.
+    /// </summary>
+    internal bool Starting()
+    {
+        var wall = time.GetUtcNow();
         lock (_gate)
         {
-            if (_began is not { } began || now >= began + MinimumGap || now < began) _began = now;
+            var pressed = _pending;
+            _pending = false;
+            if (_wake.Task.IsCompleted) _wake = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (pressed) return true;
+            if (WithinGap(wall)) return false;
+            _began = Stamp(wall);
+            _beganWall = wall;
+            return true;
         }
     }
+
+    /// <summary>The injected clock's now, for reading the tray's record.</summary>
+    internal DateTimeOffset Now => time.GetUtcNow();
 
     /// <summary>The release check ended now, having read an answer or not.</summary>
     internal void Ended(bool succeeded)
     {
-        var now = Moment(time.GetUtcNow());
-        lock (_gate) _last = (now, succeeded);
+        var wall = time.GetUtcNow();
+        lock (_gate) _last = (Stamp(wall), succeeded);
     }
-
-    /// <summary>Completes when a press asks the release check to run now.</summary>
-    internal Task WaitForAskAsync(CancellationToken ct) => _asked.WaitAsync(ct);
 
     /// <summary>The version read's <c>lastCheck</c> on a server: found while the read names a newer release.</summary>
     internal LastCheckView? View(bool newerHeld) => Last is { } last
@@ -158,7 +205,7 @@ public sealed partial class NamedEventCheckSignal(string? name) : IUpdateCheckSi
 /// The tray's last check, <c>update-check.json</c> in the data directory beside <c>update.json</c> (docs/SPEC.md 4.36),
 /// written only by the tray at the end of every check: <c>{ "at": moment, "outcome": "upToDate" | "found" | "failed" }</c>.
 /// Read on each version read on Windows, as <c>update.json</c> is: at most <see cref="UpdateFile.MaxBytes"/>, anything else
-/// (no file, too long, not JSON, another shape) read as no check, and nothing here ever throws.
+/// (no file, too long, not JSON, another shape, a moment later than now) read as no check, and nothing here ever throws.
 /// </summary>
 public static class UpdateCheckFile
 {
@@ -166,7 +213,7 @@ public static class UpdateCheckFile
 
     private static ReadOnlySpan<byte> Bom => [0xEF, 0xBB, 0xBF];
 
-    public static LastCheckView? Read(string dataDir)
+    public static LastCheckView? Read(string dataDir, DateTimeOffset now)
     {
         try
         {
@@ -189,6 +236,8 @@ public static class UpdateCheckFile
             if (!root.TryGetProperty("at", out var at) || at.ValueKind != JsonValueKind.String || !at.TryGetDateTimeOffset(out var moment)) return null;
             if (!root.TryGetProperty("outcome", out var outcome) || outcome.ValueKind != JsonValueKind.String) return null;
             var word = outcome.GetString();
+            // A moment later than now was written before the clock went back: it serves no press made now.
+            if (moment > now) return null;
             return LastCheckView.IsOutcome(word) ? new LastCheckView(UpdateCheckState.Moment(moment), word!) : null;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException
@@ -224,7 +273,7 @@ public static class UpdateCheckNow
     public static LastCheckView? LastCheck(VersionView view, InstallSettings install, UpdateCheckState state, string dataDir, bool isAdmin)
     {
         if (!isAdmin) return null;
-        return install.Kind == InstallKind.Windows ? UpdateCheckFile.Read(dataDir) : state.View(view.Latest is not null);
+        return install.Kind == InstallKind.Windows ? UpdateCheckFile.Read(dataDir, state.Now) : state.View(view.Latest is not null);
     }
 
     public static void Map(IEndpointRouteBuilder api) =>
