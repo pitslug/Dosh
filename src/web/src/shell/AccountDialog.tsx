@@ -17,7 +17,7 @@ import { LoanDetails } from '../loan/LoanDetails';
 import { loanLine } from '../loan/rates';
 import { useToast } from '../ui/Toast';
 import { BankFeedBox, type FeedReturn } from './BankFeedBox';
-import { canPull, choiceKey, FEED_NONE, FEED_OWN, firstOfMonth, takesBankFeed } from '../bankFeed/logic';
+import { canPull, choiceKey, FEED_NONE, FEED_OWN, takesBankFeed } from '../bankFeed/logic';
 
 /**
  * Adding goes to the budget named in the navigation bar (from GET /budgets, the data on screen); editing goes to the
@@ -78,7 +78,8 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
   const [pickedFeed, setFeedPick] = useState<string | null>(null);
   const feedPick = pickedFeed ?? (account?.bankFeed ? FEED_OWN : FEED_NONE);
   // A loan that has rows starts from today: an earlier start would bring in what its balance already counts (SPEC 4.22).
-  const [feedStart, setFeedStart] = useState(() => (account?.group === 'loan' && account.hasTransactions ? toIso(today()) : firstOfMonth(today())));
+  // Today (owner, 19 December 2026): start from what is there now; Move the start date earlier brings history in.
+  const [feedStart, setFeedStart] = useState(() => toIso(today()));
   // A linked account's own start date, which Save moves earlier when it was changed (docs/SPEC.md 4.18).
   const [ownStart, setOwnStart] = useState(() => account?.bankFeed?.startDate ?? '');
   const [feedError, setFeedError] = useState('');

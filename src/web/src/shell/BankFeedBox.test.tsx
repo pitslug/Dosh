@@ -104,7 +104,7 @@ describe('the Bank feed box on a new account', () => {
     expect(getFigure(box(), 'Limit').textContent).toBe(formatMoney(1000000));
     expect(box().getByText(/^Read .+\.$/)).toBeTruthy();
     const startBox = box().getByLabelText('Start date') as HTMLInputElement;
-    expect(startBox.value).toBe(`${toIso(today()).slice(0, 8)}01`);
+    expect(startBox.value).toBe(toIso(today()));
     expect(screen.queryByLabelText('Balance today')).toBeNull();
     expect(screen.queryByLabelText('As at')).toBeNull();
     expect(box().getByText('The starting balance comes from the bank, dated the day before the start date.')).toBeTruthy();
@@ -405,7 +405,9 @@ describe('the Bank feed box on a loan', () => {
     await pickFor('bills');
     expect(box().getByText(/Transactions typed here that the bank also sends will show twice\.$/)).toBeTruthy();
     expect(box().queryByText(/Choose a date after your last transaction/)).toBeNull();
-    expect((box().getByLabelText('Start date') as HTMLInputElement).value).toBe(`${toIso(today()).slice(0, 8)}01`);
+    // Owner, 19 December 2026: today, not the first of the month, so a new budget starts from what is there now and
+    // does not open with a month of transactions to categorise (Move the start date earlier brings history in).
+    expect((box().getByLabelText('Start date') as HTMLInputElement).value).toBe(toIso(today()));
   });
 
   it('says the starting balance comes from the bank on a loan with no rows', async () => {

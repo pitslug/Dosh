@@ -1,9 +1,8 @@
 // The bank feed's client-side words and the return from openfeed (docs/SPEC.md 4.18, "Web client"; mockups/assets/common.js).
 // A state's words come from the server; the client words only the callback's redirect codes, the connected notice and
 // the side panel's descriptions.
-import { toIso } from '../dates';
 import type { KeyboardEvent } from 'react';
-import type { AccountGroup, BankAccountChoice, BankFeedLinkView, IsoDate } from '../api/types';
+import type { AccountGroup, BankAccountChoice, BankFeedLinkView } from '../api/types';
 
 /** Words for a refused connect, shown on return (`?bankFeedError=<code>`). Only these codes get words. */
 const BANK_FEED_ERRORS: Readonly<Record<string, string>> = {
@@ -113,7 +112,3 @@ export function feedDayText(iso: string): string {
   return Number.isNaN(d.getTime()) ? iso : `${d.getDate()} ${MONTH_SHORT[d.getMonth()]} ${d.getFullYear()}`;
 }
 
-/** The Start date box's default: the first of this month. */
-export function firstOfMonth(today: Date): IsoDate {
-  return toIso(new Date(today.getFullYear(), today.getMonth(), 1));
-}
