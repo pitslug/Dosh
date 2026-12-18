@@ -7,19 +7,19 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Budgeting.Api.Tests.About;
 
-/// <summary>A tray to ask, as the test says: there or not, and taking the request or not. Counts the requests.</summary>
+/// <summary>A tray to ask, as the test says: there or not, and its answer (none, checking, or taken with a version). Counts the requests.</summary>
 public sealed class FakeUpdateSignal : IUpdateSignal
 {
     public bool Available { get; set; } = true;
 
-    public bool Accepts { get; set; } = true;
+    public TrayAnswer? Answer { get; set; } = TrayAnswer.Taken("1.0.1");
 
     public int Asks { get; private set; }
 
-    public Task<bool> AskAsync(CancellationToken cancellationToken)
+    public Task<TrayAnswer?> AskAsync(CancellationToken cancellationToken)
     {
         Asks++;
-        return Task.FromResult(Available && Accepts);
+        return Task.FromResult(Available ? Answer : null);
     }
 }
 
@@ -124,17 +124,34 @@ public sealed class UpdateInstallTests : IDisposable
     }
 
     [Fact]
-    public async Task Install_signals_the_tray_once_and_answers_202_with_no_body()
+    public async Task Install_signals_the_tray_once_and_answers_202_with_the_version_the_tray_installs()
     {
-        var signal = new FakeUpdateSignal();
+        // The tray's answer is the one authority on the version: here newer than the update.json the read saw.
+        var signal = new FakeUpdateSignal { Answer = TrayAnswer.Taken("1.0.2") };
+        await using var host = Host("windows", signal);
+        UpdateReady("1.0.1");
+
+        var (status, body) = await InstallAsync(host.CreateClient());
+
+        Assert.Equal(HttpStatusCode.Accepted, status);
+        Assert.Equal(new[] { "version" }, body!.Value.EnumerateObject().Select(p => p.Name).ToArray());
+        Assert.Equal("1.0.2", body.Value.GetProperty("version").GetString());
+        Assert.Equal(1, signal.Asks);
+    }
+
+    // Busy checking means no (owner, 19 December 2026).
+    [Fact]
+    public async Task Install_while_the_tray_checks_is_refused_with_the_checking_words()
+    {
+        var signal = new FakeUpdateSignal { Answer = TrayAnswer.CheckingNow };
         await using var host = Host("windows", signal);
         UpdateReady();
 
         var (status, body) = await InstallAsync(host.CreateClient());
 
-        Assert.Equal(HttpStatusCode.Accepted, status);
-        Assert.Null(body);
-        Assert.Equal(1, signal.Asks);
+        Assert.Equal(HttpStatusCode.Conflict, status);
+        Assert.Equal(UpdateInstall.CheckingCode, body!.Value.GetProperty("code").GetString());
+        Assert.Equal("Dosh is checking for updates. Try again in a moment.", body.Value.GetProperty("detail").GetString());
     }
 
     [Fact]
@@ -214,7 +231,7 @@ public sealed class UpdateInstallTests : IDisposable
     [Fact]
     public async Task Install_the_tray_does_not_take_is_refused_with_its_own_code()
     {
-        var signal = new FakeUpdateSignal { Accepts = false };
+        var signal = new FakeUpdateSignal { Answer = null };
         await using var host = Host("windows", signal);
         UpdateReady();
 
@@ -253,22 +270,49 @@ public sealed class UpdateInstallTests : IDisposable
     [InlineData("Local\\Other-update-S-1-5-21")]
     public async Task The_real_signal_takes_only_the_update_event_s_shape(string? name)
     {
-        var signal = new NamedEventUpdateSignal(name);
+        var signal = new NamedEventUpdateSignal(name, _dataDir);
 
         Assert.False(signal.Available);
-        Assert.False(await signal.AskAsync(CancellationToken.None));
+        Assert.Null(await signal.AskAsync(CancellationToken.None));
     }
 
     [Fact]
     public void The_real_signal_refuses_a_name_too_long_to_be_the_trays()
     {
-        Assert.True(new NamedEventUpdateSignal("Local\\Dosh-update-S-1-5-21-1000").Available);
-        Assert.False(new NamedEventUpdateSignal("Local\\Dosh-update-S-1" + string.Concat(Enumerable.Repeat("-1000", 60))).Available);
+        Assert.True(new NamedEventUpdateSignal("Local\\Dosh-update-S-1-5-21-1000", _dataDir).Available);
+        Assert.False(new NamedEventUpdateSignal("Local\\Dosh-update-S-1" + string.Concat(Enumerable.Repeat("-1000", 60)), _dataDir).Available);
     }
 
     [Fact]
-    public void The_accepted_event_is_the_update_event_s_name_with_accepted_after_update()
+    public void The_answered_event_is_the_update_event_s_name_with_answered_after_update()
     {
-        Assert.Equal("Local\\Dosh-update-accepted-S-1-5-21-1000", NamedEventUpdateSignal.AcceptedNameFor("Local\\Dosh-update-S-1-5-21-1000"));
+        Assert.Equal("Local\\Dosh-update-answered-S-1-5-21-1000", NamedEventUpdateSignal.AnsweredNameFor("Local\\Dosh-update-S-1-5-21-1000"));
+    }
+
+    public static TheoryData<string, string?, string?> Answers => new()
+    {
+        { "{\"answer\":\"taken\",\"version\":\"1.0.1\"}", "taken", "1.0.1" },
+        { "{\"answer\":\"taken\",\"version\":\"1.0.1-test.4\"}", "taken", "1.0.1-test.4" },
+        { "{\"answer\":\"checking\"}", "checking", null },
+        { "{\"answer\":\"taken\"}", null, null },
+        { "{\"answer\":\"taken\",\"version\":\"v1.0.1\"}", null, null },
+        { "{\"answer\":\"taken\",\"version\":\"1.0.1\\ud800\"}", null, null },
+        { "{\"answer\":\"later\"}", null, null },
+        { "[\"taken\"]", null, null },
+        { "{\"answer\":\"checking\"" + new string(' ', 2048) + "}", null, null },
+        { "", null, null },
+    };
+
+    // The tray's answer file (docs/SPEC.md 4.36), read as update.json is: bounded, never throwing, anything else no answer.
+    [Theory]
+    [MemberData(nameof(Answers))]
+    public void The_trays_answer_file_is_read_only_in_its_two_shapes(string text, string? kind, string? version)
+    {
+        File.WriteAllText(Path.Combine(_dataDir, TrayAnswerFile.FileName), text, new UTF8Encoding(false));
+
+        var answer = TrayAnswerFile.Read(_dataDir);
+
+        Assert.Equal(kind, answer is null ? null : answer.Checking ? "checking" : "taken");
+        Assert.Equal(version, answer?.Version);
     }
 }
