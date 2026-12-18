@@ -418,6 +418,7 @@ th { z-index: 3; }
 .acct-list .version { margin: 14px 8px 0; font-size: calc(12px * var(--type-scale)); color: var(--muted); }
 .acct-list .version + .version { margin-top: 4px; }
 .acct-list .version a { color: inherit; }
+
 /* Getting started (proposed 19 December 2026): one card above the budget for someone new to envelopes; the next step
    open with why and its button, the others one line each. */
 .getting-started { margin: 0 0 12px; padding: 16px 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }

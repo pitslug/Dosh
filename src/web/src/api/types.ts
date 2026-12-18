@@ -1050,8 +1050,11 @@ export interface BudgetMonth {
    * to judge: the page shows a dash and "Not enough spending yet".
    */
   daysOfCash: DaysOfCash | null;
-  /** Getting started's facts (SPEC 4.38), on every month answer. */
-  gettingStarted: GettingStarted;
+  /**
+   * Getting started's facts (SPEC 4.38), or null when the card is not for this budget: only one created on or after 20 December
+   * 2026, not imported, with no earlier budget the person can see, has it.
+   */
+  gettingStarted: GettingStarted | null;
   weeksInMonth: number;
   weekCountWeekday: Weekday;
   weeksToPay: WeeksToPay | null;

@@ -13,8 +13,11 @@ export interface WindowRequest {
   kind: WindowKind;
   /** Categories only: the category to scroll to and mark (the budget page's Edit categories). */
   at?: string;
-  /** Where the focus goes back to on close; by default whatever had it when the window opened. */
-  back?: HTMLElement | null;
+  /**
+   * Where the focus goes back to on close; by default whatever had it when the window opened. A function is asked on close,
+   * for an opener that a write in the window may remove (Getting started's step buttons).
+   */
+  back?: HTMLElement | (() => HTMLElement | null) | null;
 }
 
 const OpenContext = createContext<(r: WindowRequest) => void>(() => undefined);
@@ -46,7 +49,7 @@ export function BudgetWindows({ budget, children }: { budget: Budget | undefined
     setReq({ ...r, back: r.back ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null) });
   }, []);
   const close = useCallback(() => {
-    const back = req?.back;
+    const back = typeof req?.back === 'function' ? req.back() : req?.back;
     setReq(null);
     // Back where it was opened from; failing that, to the budget menu.
     if (back?.isConnected) back.focus();

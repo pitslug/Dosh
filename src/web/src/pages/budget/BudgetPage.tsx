@@ -82,7 +82,7 @@ export function BudgetPage() {
   const undo = useUndoControls(data ? budgetUndoPage(data.budgetId) : null,
     allocate.editing || mover.open ? UNDO_TEXT.amountOpen : rowMenu.asking || groupPanel.asking ? HIDE_TEXT.questionOpen : null);
   // Getting started (SPEC 4.38): ticked only from the server's facts, gone once all are done or it is hidden.
-  const [starting, hideStart] = useGettingStarted(budgetId, data?.gettingStarted);
+  const [starting, skipStart] = useGettingStarted(budgetId, data?.gettingStarted);
   const focusTo = useFocusTarget();
   // Why nothing shows, if nothing does: from every group and category, hidden ones included. Getting started says it instead.
   const empty = useMemo(() => (data && !starting ? emptyReason(data.groups) : null), [data, starting]);
@@ -105,8 +105,9 @@ export function BudgetPage() {
   return (
     <div className="col">
       <Headline data={shown} target={target} month={month} view={view} onView={setView} currentMonth={currentMonth} onMonth={setMonth} undo={undo} layoutSwitch={!phone} />
-      {starting && data && (
-        <GettingStartedCard data={data} accounts={accounts} onHide={(next) => { hideStart(); focusTo(() => (next?.isConnected ? next : null)); }} />
+      {starting && data?.gettingStarted && (
+        <GettingStartedCard data={data} facts={data.gettingStarted} accounts={accounts} focusTo={focusTo}
+          onSkip={(next) => { skipStart(); focusTo(() => (next?.isConnected ? next : document.body)); }} />
       )}
       <ModeBar data={shown} view={view} />
       {budget.error && (

@@ -18,11 +18,12 @@ function load(key: string): StartGone | null {
 export const allStepsDone = (g: GettingStarted): boolean => g.accounts && g.pay && g.envelopes && g.everyDollarHasAJob && g.spending;
 
 /**
- * Whether the Getting started card shows for a budget (SPEC 4.38): only from the server's facts, until all five are done
+ * Whether the Getting started card shows for a budget (SPEC 4.38): only while the server sends its facts (null for a budget
+ * that is not new), until all five are done
  * once or Hide is pressed; either is kept in this browser per budget, so a later month with money unallocated never brings
  * it back. A stored value it does not know reads as nothing.
  */
-export function useGettingStarted(budgetId: string, facts: GettingStarted | undefined): [show: boolean, hide: () => void] {
+export function useGettingStarted(budgetId: string, facts: GettingStarted | null | undefined): [show: boolean, hide: () => void] {
   const key = gettingStartedKey(budgetId);
   // What this page stored last; another budget's, or nothing yet, reads the browser's copy.
   const [stored, setStored] = useState<{ key: string; gone: StartGone } | null>(null);
