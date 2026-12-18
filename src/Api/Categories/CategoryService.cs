@@ -152,6 +152,33 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
 
     public Task<CategoryView> CreateAsync(CreateCategoryInput input) => SerialisableAsync(() => CreateInTransactionAsync(input));
 
+    /// <summary>
+    /// Adds the suggested list (docs/SPEC.md 4.38) after the budget's groups: each group and its categories in order, every
+    /// name through the one-name rule, no needs, in one serialisable transaction and one save. Refused (409
+    /// <see cref="StarterCategories.HasCategoriesCode"/>) once the budget holds a category of its own, so two presses at once
+    /// add it once. Records no undo step, as no category write does.
+    /// </summary>
+    public Task<StarterResult> AddStarterAsync() => SerialisableAsync(async () =>
+    {
+        if (!StarterCategories.Offered(await db.Set<Category>().AsNoTracking().ToListAsync()))
+            throw ApiProblem.Conflict(StarterCategories.HasCategoriesRefusal, StarterCategories.HasCategoriesCode);
+        var groupOrder = (await db.Set<CategoryGroup>().MaxAsync(g => (int?)g.SortOrder) ?? -1) + 1;
+        var count = 0;
+        foreach (var (groupName, names) in StarterCategories.List)
+        {
+            var group = new CategoryGroup { Name = groupName, SortOrder = groupOrder++ };
+            db.Add(group);
+            for (var i = 0; i < names.Count; i++)
+            {
+                await RequireNameFreeAsync(names[i], null);
+                db.Add(new Category { GroupId = group.Id, Name = names[i], Kind = CategoryKind.Normal, SortOrder = i });
+                count++;
+            }
+        }
+        await db.SaveChangesAsync();
+        return new StarterResult(StarterCategories.List.Count, count);
+    });
+
     private async Task<CategoryView> CreateInTransactionAsync(CreateCategoryInput input)
     {
         var groupId = input.GroupId ?? throw ApiProblem.BadInput("groupId is required.");

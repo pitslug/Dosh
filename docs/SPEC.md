@@ -2501,6 +2501,24 @@ Everything for 1.0.0 collects on branches; nothing more is tagged until 1.0.0, w
 
 Before 1.0.0 is tagged: a test build installed on the owner's PC and checked by the coordinator (screenshots), then on the owner's friend's; the openfeed return address on `127.0.0.1` tried (4.34, Bank feed); the image package made public (4.36).
 
+### 4.38 Getting started and the suggested list (owner, 19 December 2026)
+
+For someone new to envelope budgeting. One card on the budget page, above the table in every layout, between the headline and the mode bar (mock-up: `mockups/budget.html`, `gettingStarted`): the envelope idea in two sentences, five steps, "N of 5 done" and Hide. The first step not done is open, with its sentence and its button; a done step shows a tick and Done; any other step is one line. On a budget with no category to show, the card takes the place of the empty note.
+
+| Step | Done when (as at today, whatever month is viewed) | Button |
+| --- | --- | --- |
+| Add your accounts | any open account | Add an account (the add account dialog) |
+| Set up your pay | any active pay (a scheduled item of kind pay) | Set up pay (the Income window) |
+| Make your envelopes | any shown leaf category of kind Normal whose parent, if any, is shown (not a payment category; Uncategorised is no category) | Use a suggested list (only while offered), Add my own (the Categories window) |
+| Give every dollar a job | today's month holds an allocation that is not zero, and today's month's Unallocated is zero or less (a later month's allocation is drawn from it, as everywhere) | none; the sentence names `stillNeedsAJobCents` while it is above zero |
+| Spend from the envelopes | any transaction that is not a starting balance or a balancing row | Open an account (the register of the first open Cash account in the side panel's order, otherwise All accounts) |
+
+The month read and every write that answers with the month carry `gettingStarted`: `{ accounts, pay, envelopes, everyDollarHasAJob, spending, stillNeedsAJobCents, offersSuggestedList }`. `stillNeedsAJobCents` is today's month's Unallocated when above zero, otherwise 0. They are worked out only by `Budget/GettingStarted.For`, from the read's own snapshot and engine run (no query of its own), called only from `BudgetService.MonthAsync`. The client works none of them out.
+
+The card goes once all five are done, or when Hide is pressed. Both are kept in this browser per budget (`gettingStartedKey(budgetId)`, the words `done` or `hidden`, anything else read as nothing), so a later month whose Unallocated goes above zero never brings it back.
+
+**The suggested list.** `POST /categories/starter` (no body) adds, after the budget's groups, Bills (Rent or mortgage, Power, Water, Phone and internet, Insurance, Council rates), Everyday (Groceries, Fuel and transport, Eating out, Household) and Goals (Emergency fund, Holiday, Christmas and gifts), in that order, with no needs, in one serialisable transaction and one save (`CategoryService.AddStarterAsync`); every name goes through the one-name rule (4.9), so a card or loan whose payment category already has one of the names refuses the whole list with that rule's words. It is offered, and accepted, only while the budget holds no category but card and loan payment categories (`StarterCategories.Offered`, which `offersSuggestedList` reads too); a hidden category of the person's own counts. Otherwise 409 `starter_has_categories`: "This budget already has categories, so the suggested list was not added. Add more in Categories." The same rights as adding a category; no undo step, as no category write records one. It answers `{ groupCount, categoryCount }`; the page refreshes and says "Added {categoryCount} categories in {groupCount} groups. Rename or delete any in Categories." The event `Suggested categories added` logs the budget, the two counts and who.
+
 ## 5. Web client
 
 `src/web`: React 18, TypeScript strict, Vite, React Router, TanStack Query. No component library. Headless primitives are allowed for accessibility (dialog, popover, combobox). Styling is plain CSS with custom properties.

@@ -181,6 +181,9 @@ public sealed record BudgetMonthView(
     /// <summary>Days of cash as at today, whatever month is viewed (docs/SPEC.md 4.30), or null when there is no figure.</summary>
     public DaysOfCashView? DaysOfCash { get; init; }
 
+    /// <summary>Getting started's facts as at today, whatever month is viewed (docs/SPEC.md 4.38); set on every month answer.</summary>
+    public GettingStartedView? GettingStarted { get; init; }
+
     /// <summary>The headline's Fund figures over visible leaves (docs/SPEC.md 4.6), from fund underfunded's own plan.</summary>
     public FundView Fund { get; init; } = new(0, 0);
 }

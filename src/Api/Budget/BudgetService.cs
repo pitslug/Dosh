@@ -19,10 +19,12 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
     public async Task<BudgetMonthView> MonthAsync(YearMonth month, Scale scale, BudgetMode mode)
     {
         var snapshot = await loader.LoadAsync();
-        return BudgetMonthShaper.Shape(BudgetComputation.Run(snapshot, month), scale, mode) with
+        var computation = BudgetComputation.Run(snapshot, month);
+        return BudgetMonthShaper.Shape(computation, scale, mode) with
         {
             BudgetId = current.Required,
             DaysOfCash = DaysOfCash.For(snapshot),
+            GettingStarted = GettingStarted.For(snapshot, computation),
         };
     }
 
