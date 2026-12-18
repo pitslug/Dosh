@@ -48,20 +48,36 @@ public static partial class UpdateState
     /// <summary>The last check's moment and outcome, read by the server for the version read's <c>lastCheck</c> (docs/SPEC.md 4.36).</summary>
     public const string CheckFileName = "update-check.json";
 
+    /// <summary>A check found a newer version and is downloading it (written before the download, and again when a check joins it).</summary>
+    public const string Downloading = "downloading";
+
+    /// <summary>A check found a newer version but its download failed (or ran out of time).</summary>
+    public const string DownloadFailed = "downloadFailed";
+
+    /// <summary>The words a check record may hold: the three ends of a check and the two of its download.</summary>
+    public static readonly IReadOnlyList<string> CheckRecords = ["upToDate", "found", "failed", Downloading, DownloadFailed];
+
     /// <summary>
     /// Writes <c>{ "at": moment, "outcome": "upToDate" | "found" | "failed" }</c> whole, at the end of every check: found for
     /// an update ready (announced now or before). Throws <see cref="IOException"/> or <see cref="UnauthorizedAccessException"/>
     /// when it cannot be written; the check is unaffected.
     /// </summary>
-    public static void WriteCheck(string configDir, DateTimeOffset at, UpdateCheckOutcome outcome)
+    public static void WriteCheck(string configDir, DateTimeOffset at, UpdateCheckOutcome outcome) => WriteCheck(configDir, at, outcome switch
     {
-        var word = outcome switch
-        {
-            UpdateCheckOutcome.UpToDate => "upToDate",
-            UpdateCheckOutcome.NewlyReady or UpdateCheckOutcome.StillReady => "found",
-            UpdateCheckOutcome.Failed => "failed",
-            _ => throw new ArgumentOutOfRangeException(nameof(outcome)),
-        };
+        UpdateCheckOutcome.UpToDate => "upToDate",
+        UpdateCheckOutcome.NewlyReady or UpdateCheckOutcome.StillReady => "found",
+        UpdateCheckOutcome.Failed => "failed",
+        _ => throw new ArgumentOutOfRangeException(nameof(outcome)),
+    });
+
+    /// <summary>
+    /// Writes <c>{ "at": moment, "outcome": word }</c> whole for one of <see cref="CheckRecords"/>, any other word refused
+    /// (<see cref="ArgumentException"/>). The page waits on it (docs/SPEC.md 4.36): a record is written at each phase the page
+    /// has words for. Throws as the other writes do when it cannot be written.
+    /// </summary>
+    public static void WriteCheck(string configDir, DateTimeOffset at, string word)
+    {
+        if (!CheckRecords.Contains(word, StringComparer.Ordinal)) throw new ArgumentException("Not a check record's word.", nameof(word));
         using var buffer = new MemoryStream();
         using (var json = new Utf8JsonWriter(buffer))
         {

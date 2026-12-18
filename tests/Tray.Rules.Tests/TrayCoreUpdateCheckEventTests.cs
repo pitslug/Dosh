@@ -103,4 +103,24 @@ public class TrayCoreUpdateCheckEventTests
             Assert.False(off.Run.Environment.ContainsKey("UPDATE_CHECK_EVENT"));
         }
     }
+
+    // Review, 19 December 2026: a press after the daily check has begun downloading still sees a record it can wait on.
+    [Fact]
+    public void A_signal_while_the_daily_check_downloads_says_downloading_again_with_a_fresh_moment()
+    {
+        using var rig = TrayRig.Settled(checkEventName: CheckEvent);
+        rig.Releases.Newer = "1.0.1";
+        rig.Releases.HoldDownloads = true;
+        rig.BeginRunning();
+        Assert.Contains("\"outcome\":\"downloading\"", CheckFile(rig));
+
+        rig.Clock.Advance(TimeSpan.FromMinutes(5));
+        rig.Core.UpdateCheckEventSignalled();
+        rig.Pump();
+
+        using var doc = System.Text.Json.JsonDocument.Parse(CheckFile(rig)!);
+        Assert.Equal(rig.Clock.GetUtcNow(), doc.RootElement.GetProperty("at").GetDateTimeOffset());
+        Assert.Equal("downloading", doc.RootElement.GetProperty("outcome").GetString());
+        Assert.Equal(1, rig.Releases.Checks);
+    }
 }

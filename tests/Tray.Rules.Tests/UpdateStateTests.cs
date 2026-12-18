@@ -102,4 +102,32 @@ public class UpdateStateTests
         Assert.Equal(word, doc.RootElement.GetProperty("outcome").GetString());
         Assert.False(File.Exists(path + ".tmp"));
     }
+
+    // The two records the page waits on during a download (review, 19 December 2026).
+    [Theory]
+    [InlineData("downloading")]
+    [InlineData("downloadFailed")]
+    public void A_downloads_record_is_written_whole_as_its_moment_and_one_word(string word)
+    {
+        using var folder = new TestFolder();
+        var at = new DateTimeOffset(2026, 12, 19, 1, 2, 3, 456, TimeSpan.Zero);
+
+        UpdateState.WriteCheck(folder.Path, at, word);
+
+        using var doc = JsonDocument.Parse(File.ReadAllText(folder.File(UpdateState.CheckFileName)));
+        Assert.Equal(at, doc.RootElement.GetProperty("at").GetDateTimeOffset());
+        Assert.Equal(word, doc.RootElement.GetProperty("outcome").GetString());
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("Found")]
+    [InlineData("newer")]
+    public void Only_the_five_record_words_are_written(string word)
+    {
+        using var folder = new TestFolder();
+
+        Assert.Throws<ArgumentException>(() => UpdateState.WriteCheck(folder.Path, DateTimeOffset.UnixEpoch, word));
+        Assert.False(File.Exists(folder.File(UpdateState.CheckFileName)));
+    }
 }

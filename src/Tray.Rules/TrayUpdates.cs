@@ -53,7 +53,7 @@ public sealed class NoUpdates : IUpdates
     {
         if (configFolder is null) return;
         try { UpdateState.Clear(configFolder); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
             log?.Write("The ready update's file could not be removed: " + e.GetType().Name + ".");
         }
@@ -125,6 +125,9 @@ public sealed class TrayUpdates : IUpdates
     private readonly OneAtATime<UpdateCheckOutcome> checks = new();
     private IReadyUpdate? ready;
     private string? announced;
+    /// <summary>A check is downloading what it found: a check that joins it writes "downloading" again, and a failure now is the download's.</summary>
+    private bool downloading;
+    private bool failedDownloading;
 
     /// <summary>
     /// An update already downloaded (after an apply that failed, the updater starts this old tray again) is ready at once,
@@ -155,22 +158,43 @@ public sealed class TrayUpdates : IUpdates
 
     public bool IsChecking => checks.IsRunning;
 
-    /// <summary>Called on the tray's thread only: a check still under way is answered, not started again.</summary>
-    public Task<UpdateCheckOutcome> CheckAsync() => checks.Run(RunAndRecordAsync);
+    /// <summary>
+    /// Called on the tray's thread only: a check still under way is answered, not started again. A check that joins one
+    /// downloading writes "downloading" again with a fresh moment, so a page that asked after that download began has a
+    /// record at or after its press to wait on (docs/SPEC.md 4.36).
+    /// </summary>
+    public Task<UpdateCheckOutcome> CheckAsync()
+    {
+        if (checks.IsRunning && downloading) Record(UpdateState.Downloading);
+        return checks.Run(RunAndRecordAsync);
+    }
 
     /// <summary>A check, then its moment and outcome written for the server (docs/SPEC.md 4.36), after <c>update.json</c>.</summary>
     private async Task<UpdateCheckOutcome> RunAndRecordAsync()
     {
+        failedDownloading = false;
         var outcome = await RunCheckAsync();
+        if (outcome == UpdateCheckOutcome.Failed && failedDownloading) Record(UpdateState.DownloadFailed);
+        else Record(outcome switch
+        {
+            UpdateCheckOutcome.UpToDate => "upToDate",
+            UpdateCheckOutcome.Failed => "failed",
+            _ => "found",
+        });
+        return outcome;
+    }
+
+    /// <summary>Writes a check record for the server; a failure is logged by type name and changes nothing else.</summary>
+    private void Record(string word)
+    {
         try
         {
-            UpdateState.WriteCheck(configFolder, time.GetUtcNow(), outcome);
+            UpdateState.WriteCheck(configFolder, time.GetUtcNow(), word);
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
             log.Write("The check's outcome could not be written for the server: " + e.GetType().Name + ".");
         }
-        return outcome;
     }
 
     private async Task<UpdateCheckOutcome> RunCheckAsync()
@@ -197,8 +221,13 @@ public sealed class TrayUpdates : IUpdates
         }
         catch (Exception e)
         {
+            failedDownloading = downloading;
             log.Write("The update check failed: " + e.GetType().Name + ".");
             return UpdateCheckOutcome.Failed;
+        }
+        finally
+        {
+            downloading = false;
         }
     }
 
@@ -208,6 +237,9 @@ public sealed class TrayUpdates : IUpdates
         // A check past its deadline throws TimeoutException (a failed check); the installer's own request is left to end.
         var found = await UpdateRules.Within(source.CheckForUpdatesAsync(), UpdateRules.CheckDeadline, time);
         if (found is null) return source.PendingRestart;
+        // A page waiting on this check has words for a download (docs/SPEC.md 4.36): it is told before the download begins.
+        downloading = true;
+        Record(UpdateState.Downloading);
         using var deadline = new CancellationTokenSource(UpdateRules.DownloadDeadline, time);
         await source.DownloadAsync(found, deadline.Token);
         return found.Target;
@@ -229,7 +261,7 @@ public sealed class TrayUpdates : IUpdates
     private void Clear()
     {
         try { UpdateState.Clear(configFolder); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
             log.Write("The ready update's file could not be removed: " + e.GetType().Name + ".");
         }

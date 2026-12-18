@@ -328,4 +328,103 @@ public class TrayUpdatesTests
 
         Assert.Null(CheckFile(rig));
     }
+
+    // Review, 19 December 2026: a page waiting on a check must not give up while the tray downloads. A check that finds a newer
+    // version writes "downloading" before it downloads; the end is written later, with a later moment.
+    [Fact]
+    public void A_check_that_finds_a_newer_version_says_downloading_before_it_downloads_then_found()
+    {
+        using var rig = new TrayRig();
+        rig.Releases.Newer = "1.0.1";
+        rig.Releases.HoldDownloads = true;
+
+        var check = rig.Updates.CheckAsync();
+        rig.Pump();
+        Assert.Equal((rig.Clock.GetUtcNow(), "downloading"), ReadCheckFile(rig));
+
+        rig.Clock.Advance(TimeSpan.FromMinutes(3));
+        rig.Releases.ReleaseDownload();
+        rig.Pump();
+
+        Assert.Equal(UpdateCheckOutcome.NewlyReady, Done(check));
+        Assert.Equal((rig.Clock.GetUtcNow(), "found"), ReadCheckFile(rig));
+    }
+
+    [Fact]
+    public void A_check_joining_one_that_is_downloading_says_downloading_again_with_a_fresh_moment()
+    {
+        using var rig = new TrayRig();
+        rig.Releases.Newer = "1.0.1";
+        rig.Releases.HoldDownloads = true;
+        var first = rig.Updates.CheckAsync();
+        rig.Pump();
+
+        rig.Clock.Advance(TimeSpan.FromMinutes(4));
+        var joined = rig.Updates.CheckAsync();
+
+        Assert.Same(first, joined);
+        Assert.Equal(1, rig.Releases.Checks);
+        Assert.Equal((rig.Clock.GetUtcNow(), "downloading"), ReadCheckFile(rig));
+    }
+
+    [Fact]
+    public void A_check_joining_one_still_reading_the_releases_writes_nothing_yet()
+    {
+        using var rig = new TrayRig();
+        rig.Releases.HoldChecks = true;
+        rig.Updates.CheckAsync();
+        rig.Pump();
+
+        rig.Updates.CheckAsync();
+
+        Assert.Null(CheckFile(rig));
+    }
+
+    [Fact]
+    public void A_download_that_fails_says_download_failed_not_failed()
+    {
+        using var rig = new TrayRig();
+        rig.Releases.Newer = "1.0.1";
+        rig.Releases.FailDownloads = new HttpRequestException();
+
+        Assert.Equal(UpdateCheckOutcome.Failed, Check(rig));
+        Assert.Equal("downloadFailed", ReadCheckFile(rig).Outcome);
+
+        // The next check that fails before any download is a failed check again.
+        rig.Releases.FailDownloads = null;
+        rig.Releases.FailNextCheck = new HttpRequestException();
+        Assert.Equal(UpdateCheckOutcome.Failed, Check(rig));
+        Assert.Equal("failed", ReadCheckFile(rig).Outcome);
+    }
+
+    [Fact]
+    public void A_download_cancelled_at_its_deadline_says_download_failed()
+    {
+        using var rig = new TrayRig();
+        rig.Releases.Newer = "1.0.1";
+        rig.Releases.HoldDownloads = true;
+        var check = rig.Updates.CheckAsync();
+        rig.Pump();
+
+        rig.Clock.Advance(UpdateRules.DownloadDeadline);
+        rig.Pump();
+
+        Assert.Equal(UpdateCheckOutcome.Failed, Done(check));
+        Assert.Equal((rig.Clock.GetUtcNow(), "downloadFailed"), ReadCheckFile(rig));
+    }
+
+    // Review, 19 December 2026 (advisory 6): no method of TrayUpdates throws, whatever the folder's path does.
+    [Fact]
+    public void A_config_folder_whose_path_is_refused_never_makes_a_check_or_the_start_throw()
+    {
+        using var rig = new TrayRig();
+        rig.Releases.Newer = "1.0.1";
+
+        var updates = new TrayUpdates(rig.Releases, Path.Combine(rig.ConfigFolder, "bad\0name"), rig.Log, rig.Clock);
+        var check = updates.CheckAsync();
+        rig.Pump();
+
+        Assert.Equal(UpdateCheckOutcome.NewlyReady, Done(check));
+        Assert.Contains(rig.Log.Lines, l => l.StartsWith("The check's outcome could not be written for the server: ", StringComparison.Ordinal));
+    }
 }
