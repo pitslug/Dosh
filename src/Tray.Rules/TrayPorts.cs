@@ -103,10 +103,10 @@ public interface ITrayDesktop
     void OpenBrowser(int port);
 
     /// <summary>
-    /// The tray takes the web page's update request: sets the update-accepted event the server waits on
-    /// (<see cref="InstallIds.UpdateAcceptedEventName"/>, docs/SPEC.md 4.36). Not called for a request it refuses.
+    /// The tray has written its answer to the web page's update request: sets the update-answered event the server waits on
+    /// (<see cref="InstallIds.UpdateAnsweredEventName"/>, docs/SPEC.md 4.36). Not called for a request given no answer.
     /// </summary>
-    void AcceptUpdateRequest();
+    void UpdateRequestAnswered();
 
     /// <summary>The Documents folder Windows reports, or null.</summary>
     string? DocumentsFolder { get; }

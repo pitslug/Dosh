@@ -60,6 +60,12 @@ public static class UpdateRules
     /// </summary>
     public const string NoBrowserArgument = "--no-browser";
 
+    /// <summary>
+    /// How old a web page's update request may be when it reaches the tray's thread (docs/SPEC.md 4.36): the server waits 2
+    /// seconds for the answer, so a request older than this is ignored, never acted on after the server has said no.
+    /// </summary>
+    public static readonly TimeSpan RequestFreshFor = TimeSpan.FromSeconds(1.5);
+
     /// <summary>Whether <see cref="RestartedVariable"/>'s value marks a start the updater made: any value but blank, as Velopack reads it.</summary>
     public static bool IsRestart(string? value) => !string.IsNullOrWhiteSpace(value);
 

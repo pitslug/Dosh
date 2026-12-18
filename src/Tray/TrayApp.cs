@@ -20,7 +20,7 @@ internal sealed class TrayApp : ApplicationContext, ITrayDesktop, ITrayThread
     private readonly SynchronizationContext ui;
     private readonly RegisteredWaitHandle quitWait;
     private readonly RegisteredWaitHandle updateWait;
-    private readonly EventWaitHandle updateAccepted;
+    private readonly EventWaitHandle updateAnswered;
     private readonly TrayIcons icons;
     private readonly NotifyIcon icon;
     private readonly ContextMenuStrip menu = new();
@@ -31,10 +31,10 @@ internal sealed class TrayApp : ApplicationContext, ITrayDesktop, ITrayThread
     private volatile bool closed;
 
     public TrayApp(TrayArguments arguments, TrayPaths paths, string displayName, TrayLog log, EventWaitHandle quitEvent,
-        EventWaitHandle updateEvent, EventWaitHandle updateAccepted, string updateEventName, IUpdates updates)
+        EventWaitHandle updateEvent, EventWaitHandle updateAnswered, string updateEventName, IUpdates updates)
     {
         this.paths = paths;
-        this.updateAccepted = updateAccepted;
+        this.updateAnswered = updateAnswered;
         this.displayName = displayName;
         this.log = log;
         ui = SynchronizationContext.Current ?? throw new InvalidOperationException("The tray needs its thread's context.");
@@ -124,9 +124,9 @@ internal sealed class TrayApp : ApplicationContext, ITrayDesktop, ITrayThread
 
     void ITrayDesktop.OpenBrowser(int port) => Program.OpenBrowser(port);
 
-    void ITrayDesktop.AcceptUpdateRequest()
+    void ITrayDesktop.UpdateRequestAnswered()
     {
-        try { updateAccepted.Set(); }
+        try { updateAnswered.Set(); }
         catch (ObjectDisposedException) { }
     }
 

@@ -45,6 +45,37 @@ public static partial class UpdateState
         AtomicFile.WriteAllText(Path.Combine(configDir, FileName), Encoding.UTF8.GetString(buffer.ToArray()));
     }
 
+    /// <summary>The tray's answer to the web page's update request, read by the server once the answered event is set.</summary>
+    public const string AnswerFileName = "update-answer.json";
+
+    /// <summary>
+    /// The answer "taken": <c>{ "answer": "taken", "version": "X.Y.Z" }</c>, the version this tray installs now. Throws
+    /// <see cref="IOException"/> or <see cref="UnauthorizedAccessException"/> when it cannot be written; the tray then gives no
+    /// answer and acts on nothing.
+    /// </summary>
+    public static void WriteTaken(string configDir, string version)
+    {
+        if (!ReleaseShape().IsMatch(version) && !IsTestBuild(version))
+            throw new ArgumentException("An update's version is a release or test version.", nameof(version));
+        WriteAnswer(configDir, "taken", version);
+    }
+
+    /// <summary>The answer "checking": <c>{ "answer": "checking" }</c>; the tray acts on nothing.</summary>
+    public static void WriteChecking(string configDir) => WriteAnswer(configDir, "checking", null);
+
+    private static void WriteAnswer(string configDir, string answer, string? version)
+    {
+        using var buffer = new MemoryStream();
+        using (var json = new Utf8JsonWriter(buffer))
+        {
+            json.WriteStartObject();
+            json.WriteString("answer", answer);
+            if (version is not null) json.WriteString("version", version);
+            json.WriteEndObject();
+        }
+        AtomicFile.WriteAllText(Path.Combine(configDir, AnswerFileName), Encoding.UTF8.GetString(buffer.ToArray()));
+    }
+
     /// <summary>
     /// Deletes the file: no update is ready. Throws <see cref="IOException"/> when the file is held open; the tray catches
     /// it and clears again at its next check.

@@ -23,16 +23,16 @@ internal sealed class VelopackUpdates : IReleaseSource
     /// </summary>
     public static IUpdates For(TrayArguments arguments, TrayPaths paths, TrayLog log)
     {
-        if (arguments.ServerExe is not null) return new NoUpdates();
+        if (arguments.ServerExe is not null) return new NoUpdates(paths.ConfigFolder, log);
         if (UpdateRules.SkipsCheck(Environment.GetEnvironmentVariable(UpdateRules.NoCheckVariable)))
         {
             log.Write("Update checks are switched off for this run.");
-            return new NoUpdates();
+            return new NoUpdates(paths.ConfigFolder, log);
         }
 
         return InstalledManager(log, sayLocalSource: true) is { } manager
             ? new TrayUpdates(new VelopackUpdates(manager), paths.ConfigFolder, log, TimeProvider.System)
-            : new NoUpdates();
+            : new NoUpdates(paths.ConfigFolder, log);
     }
 
     /// <summary>

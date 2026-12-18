@@ -150,11 +150,11 @@ internal static class Program
         // its name reaches the server only through the environment the tray gives it.
         var updateEventName = InstallIds.UpdateEventName(sid);
         using var updateEvent = new EventWaitHandle(false, EventResetMode.AutoReset, updateEventName);
-        // Set when the tray takes that request; the server waits on it before it answers the page.
-        using var updateAccepted = new EventWaitHandle(false, EventResetMode.AutoReset, InstallIds.UpdateAcceptedEventName(sid));
+        // Set once the tray has written its answer to that request; the server waits on it before it answers the page.
+        using var updateAnswered = new EventWaitHandle(false, EventResetMode.AutoReset, InstallIds.UpdateAnsweredEventName(sid));
 
         SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
-        using var app = new TrayApp(arguments, paths, displayName, log, quitEvent, updateEvent, updateAccepted, updateEventName,
+        using var app = new TrayApp(arguments, paths, displayName, log, quitEvent, updateEvent, updateAnswered, updateEventName,
             VelopackUpdates.For(arguments, paths, log));
         Application.Run(app);
         log.Write("The tray stopped.");

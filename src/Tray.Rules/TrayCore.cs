@@ -56,8 +56,6 @@ public sealed class TrayCore : IDisposable
     private bool openBrowserWhenUp;
     /// <summary>Whether the tray a Restart to update starts again opens the browser: not when the web page asked for it.</summary>
     private bool restartOpensBrowser = true;
-    /// <summary>The web page's update request was taken while a check ran: Restart to update (no browser) once it ends.</summary>
-    private bool restartAfterCheck;
     private bool exiting;
     private bool applyOnQuit = true;
     private bool quitWhileExiting;
@@ -334,48 +332,58 @@ public sealed class TrayCore : IDisposable
     });
 
     /// <summary>
-    /// The update event, from any thread: the web page's Install (docs/SPEC.md 4.36), through the server, which waits for
-    /// the tray to take it (<see cref="ITrayDesktop.AcceptUpdateRequest"/>). Posted. Refused (not taken) while the tray is
-    /// leaving, restarting, resetting a password, or has no update ready. Taken during a check: Restart to update follows
-    /// when the check ends with an update ready (<see cref="AfterCheck"/>). Otherwise taken and answered as Restart to
-    /// update with all its rules, except that the tray that starts again opens no browser tab.
+    /// The update event, from any thread: the web page's Install (docs/SPEC.md 4.36), through the server, which waits 2
+    /// seconds for the tray's answer (<c>update-answer.json</c>, then <see cref="ITrayDesktop.UpdateRequestAnswered"/>). The
+    /// time is taken here, off the tray's thread, and a request that reaches the thread later than
+    /// <see cref="UpdateRules.RequestFreshFor"/> is ignored: the server has stopped waiting. Busy checking means no (owner,
+    /// 19 December 2026): during a check the answer is "checking" and nothing is done, then or later. The tray takes a
+    /// request only when it acts on it at once: the answer names the version it installs, then Restart to update with all
+    /// its rules, the tray that starts again opening no browser tab. Leaving, restarting, a password reset, no update ready,
+    /// or an answer that cannot be written: no answer at all.
     /// </summary>
-    public void UpdateEventSignalled() => Post(() =>
+    public void UpdateEventSignalled()
     {
-        log.Write("The update event was signalled.");
-        if (exiting || pendingExit != PendingExit.None || resetInProgress)
+        var signalledAt = time.GetUtcNow();
+        Post(() =>
         {
-            log.Write("The update the page asked for was refused: the tray is busy.");
-            return;
-        }
-        if (updates.IsChecking)
-        {
-            restartAfterCheck = true;
-            desktop.AcceptUpdateRequest();
-            log.Write("The update the page asked for waits for the check under way.");
-            return;
-        }
-        if (!updates.IsReady)
-        {
-            log.Write("The update the page asked for was refused: no update is ready.");
-            return;
-        }
-        desktop.AcceptUpdateRequest();
-        RestartToUpdate(openBrowser: false);
-    });
+            log.Write("The update event was signalled.");
+            if (time.GetUtcNow() - signalledAt > UpdateRules.RequestFreshFor)
+            {
+                log.Write("The update the page asked for was ignored: it came too late.");
+                return;
+            }
+            if (exiting || pendingExit != PendingExit.None || resetInProgress)
+            {
+                log.Write("The update the page asked for was refused: the tray is busy.");
+                return;
+            }
+            if (updates.IsChecking)
+            {
+                if (Answer(() => UpdateState.WriteChecking(configFolder)))
+                    log.Write("The update the page asked for was refused: a check is under way.");
+                return;
+            }
+            if (updates.ReadyVersion is not { } version)
+            {
+                log.Write("The update the page asked for was refused: no update is ready.");
+                return;
+            }
+            if (!Answer(() => UpdateState.WriteTaken(configFolder, version))) return;
+            RestartToUpdate(openBrowser: false);
+        });
+    }
 
-    /// <summary>A check has ended: a request the page made during it restarts to update now, or is dropped.</summary>
-    private void AfterCheck()
+    /// <summary>Writes an answer and sets the answered event; false (logged) when the answer cannot be written.</summary>
+    private bool Answer(Action write)
     {
-        if (!restartAfterCheck) return;
-        restartAfterCheck = false;
-        if (exiting || pendingExit != PendingExit.None) return;
-        if (!updates.IsReady)
+        try { write(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
         {
-            log.Write("The update the page asked for was dropped: no update is ready.");
-            return;
+            log.Write("The answer to the page's update request could not be written: " + e.GetType().Name + ".");
+            return false;
         }
-        RestartToUpdate(openBrowser: false);
+        desktop.UpdateRequestAnswered();
+        return true;
     }
 
     /// <summary>
@@ -742,7 +750,6 @@ public sealed class TrayCore : IDisposable
         {
             await CheckOnceAsync();
             RefreshMenu();
-            AfterCheck();
         });
         // After the check has begun (Fire runs to its first wait), so Restart to update is greyed while it runs.
         RefreshMenu();
@@ -776,7 +783,6 @@ public sealed class TrayCore : IDisposable
                 checkPressed = false;
                 RefreshMenu();
             }
-            AfterCheck();
             if (exiting) return;
             if (UpdateRules.CheckWords(outcome) is { } words)
                 Notify(string.Format(CultureInfo.InvariantCulture, words, displayName));

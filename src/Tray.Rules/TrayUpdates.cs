@@ -13,6 +13,9 @@ public interface IUpdates
     /// <summary>Whether an update is downloaded and ready to apply.</summary>
     bool IsReady { get; }
 
+    /// <summary>The version of the update ready to apply, or null.</summary>
+    string? ReadyVersion { get; }
+
     /// <summary>Whether this tray checks for updates at all; Check for updates is shown only while it does.</summary>
     bool Checks { get; }
 
@@ -40,12 +43,27 @@ public interface IUpdates
     bool ApplyAndRestart(bool openBrowser);
 }
 
-/// <summary>No updates: a hand run, a tray Velopack did not install, or update checks switched off.</summary>
+/// <summary>
+/// No updates: a hand run, a tray Velopack did not install, or update checks switched off. Given the data folder's
+/// <c>config</c>, it removes an <c>update.json</c> an earlier run left, so the server offers nothing this tray cannot apply.
+/// </summary>
 public sealed class NoUpdates : IUpdates
 {
+    public NoUpdates(string? configFolder = null, ITrayLog? log = null)
+    {
+        if (configFolder is null) return;
+        try { UpdateState.Clear(configFolder); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            log?.Write("The ready update's file could not be removed: " + e.GetType().Name + ".");
+        }
+    }
+
     public event Action? Ready { add { } remove { } }
 
     public bool IsReady => false;
+
+    public string? ReadyVersion => null;
 
     public bool Checks => false;
 
@@ -130,6 +148,8 @@ public sealed class TrayUpdates : IUpdates
     public event Action? Ready;
 
     public bool IsReady => Volatile.Read(ref ready) is not null;
+
+    public string? ReadyVersion => Volatile.Read(ref ready)?.Version;
 
     public bool Checks => true;
 
