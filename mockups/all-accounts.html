@@ -719,7 +719,7 @@ function render() {
     <main class="shell side top"><aside class="pane accounts" id="accounts-panel">${accountsHtml('all')}</aside>${budgetBarHtml()}
       <div class="col">
       <header class="acct-head">
-        <div class="titlerow"><div><h1>All accounts</h1><small>Open accounts, newest first.</small></div></div>
+        <div class="titlerow"><div><h1 tabindex="-1">All accounts</h1><small>Open accounts, newest first.</small></div></div>
         ${filterBar()}${todoBanner()}
         <div class="toolrow"><button class="btn ic" data-go="add">${ICON.add}Add transaction</button>
           <button class="btn ghost ic" data-go="undo" ${undoStack.length && !entry ? '' : 'disabled'} title="${stepTitle('Undo', undoStack, 'Ctrl+Z')}">${ICON.undo}Undo</button>

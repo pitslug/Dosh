@@ -755,7 +755,7 @@ function render() {
     <main class="shell side top"><aside class="pane accounts" id="accounts-panel">${accountsHtml('everyday')}</aside>${budgetBarHtml()}
       <div class="col">
       <header class="acct-head">
-        <div class="titlerow"><div><h1>Everyday</h1><small>Cash account. Last reconciled ${lastRec}</small></div>
+        <div class="titlerow"><div><h1 tabindex="-1">Everyday</h1><small>Cash account. Last reconciled ${lastRec}</small></div>
           <button class="btn blue" data-go="ask">Reconcile</button></div>
         <div class="sum" aria-label="Cleared${toApprove ? ' plus to approve' : ''} plus not cleared equals balance">
           <div class="fact"><span>Cleared</span><b>${fmt(cleared)}</b></div><i>+</i>

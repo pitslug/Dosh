@@ -217,7 +217,7 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
   return (
     <div className="col">
       <header className="acct-head">
-        <div className="titlerow"><div><h1>{L.allAccounts}</h1><small>Open accounts, newest first.</small></div></div>
+        <div className="titlerow"><div><h1 tabIndex={-1}>{L.allAccounts}</h1><small>Open accounts, newest first.</small></div></div>
         <FilterBar filters={filters} onChange={(patch) => { if ('search' in patch) setSearchText(patch.search ?? ''); setFilters(patch); }}
           groups={categoryGroups} payees={payees} accounts={accounts} onRefused={actions.toast} loaded={{ categories: categoryList.isSuccess, payees: payeesLoaded }} />
         {head && <TodoBanner toApprove={head.toApproveCount} toCategorise={head.toCategoriseCount} onlyTodo={filters.attention}

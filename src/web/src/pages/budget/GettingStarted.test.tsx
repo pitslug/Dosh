@@ -193,6 +193,61 @@ describe('Getting started', () => {
     await waitFor(() => expect(document.activeElement).toBe(within(c).getByRole('button', { name: 'Use a suggested list' })));
   });
 
+  // The card forgets its control once the focus has gone anywhere real outside it, even by way of nothing (a click on plain
+  // text first): a later removal of that other place leaves the focus where the page put it (review, 19 December 2026).
+  it('does not take the focus back once it went elsewhere, even after first going to nothing', async () => {
+    const { id, b } = await firstBudget('Went elsewhere');
+    await b.createAccount({ name: 'Everyday', group: 'cash', openingCents: 0, asAt: '2026-12-01' });
+    const qc = open(id);
+    const c = await card();
+    const setUp = await within(c).findByRole('button', { name: 'Set up pay' });
+    setUp.focus();
+    act(() => setUp.blur());
+    const elsewhere = document.createElement('button');
+    document.body.append(elsewhere);
+    act(() => elsewhere.focus());
+    act(() => elsewhere.remove());
+    expect(document.activeElement).toBe(document.body);
+
+    await act(async () => {
+      await b.createScheduledItem({ kind: 'pay', name: 'Wages', amountCents: 100, categoryId: null, startDate: '2026-12-01', schedule: MONTHLY, isActive: true, mode: null });
+      await qc.invalidateQueries();
+    });
+    await waitFor(() => expect(steps(c)[1]).toBe('Set up your pay: done'));
+    expect(setUp.isConnected).toBe(false);
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  // A window or dialog over the page owns the focus: the card never pulls it behind one (review, 19 December 2026).
+  it('does not take the focus while a window or dialog is open over the page', async () => {
+    const { id, b } = await firstBudget('Window open');
+    await b.createAccount({ name: 'Everyday', group: 'cash', openingCents: 0, asAt: '2026-12-01' });
+    const qc = open(id);
+    const c = await card();
+    const setUp = await within(c).findByRole('button', { name: 'Set up pay' });
+    setUp.focus();
+    act(() => setUp.blur());
+    for (const over of ['<div class="win" role="dialog" aria-label="Income"></div>', '<div class="dialog" role="dialog" aria-modal="true" aria-label="Add an account"></div>']) {
+      const holder = document.createElement('div');
+      holder.innerHTML = over;
+      document.body.append(holder);
+      try {
+        const step = steps(c).findIndex((x) => x.endsWith(': next'));
+        await act(async () => {
+          if (step === 1) await b.createScheduledItem({ kind: 'pay', name: 'Wages', amountCents: 100, categoryId: null, startDate: '2026-12-01', schedule: MONTHLY, isActive: true, mode: null });
+          else await b.addStarterCategories();
+          await qc.invalidateQueries();
+        });
+        await waitFor(() => expect(steps(c)[step]).toMatch(/: done$/));
+        expect(document.activeElement).toBe(document.body);
+      } finally { holder.remove(); }
+      // The next step's button takes the focus and lets it go to nothing, as the first did.
+      const next = must(c.querySelector<HTMLElement>('[data-focus-home]'));
+      next.focus();
+      act(() => next.blur());
+    }
+  });
+
   it('adds the suggested list from step 3, says what was added from the answer, stops offering it and puts the focus on the card', async () => {
     const { id } = await atEnvelopes('Starter');
     open(id);

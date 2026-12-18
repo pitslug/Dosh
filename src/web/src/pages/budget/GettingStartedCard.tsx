@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type MouseEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, type MouseEvent, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { api, errorText } from '../../api';
 import type { Account, BudgetMonth, GettingStarted } from '../../api/types';
@@ -61,8 +61,18 @@ export function GettingStartedCard({ data, facts, accounts, onSkip }: { data: Bu
   const toast = useToast();
   const root = useRef<HTMLElement>(null);
   const sending = useRef(false);
-  /** The control in the card that last took the focus, until the focus leaves for somewhere else. */
+  /** The control in the card that last took the focus, until the focus lands anywhere real outside the card. */
   const focused = useRef<HTMLElement | null>(null);
+
+  // Forgotten once the focus lands outside the card, even by way of nothing first (a click on plain text), so a later
+  // removal elsewhere never brings it back here (review, 19 December 2026).
+  useEffect(() => {
+    const landed = (e: FocusEvent) => {
+      if (e.target instanceof Node && !root.current?.contains(e.target)) focused.current = null;
+    };
+    document.addEventListener('focusin', landed);
+    return () => document.removeEventListener('focusin', landed);
+  }, []);
 
   // After every render: the card's place to return to is the open step's first button, or the heading when it has none (an
   // attribute React does not manage); and a button that went while it had the focus (its step done) hands it there.
@@ -74,6 +84,8 @@ export function GettingStartedCard({ data, facts, accounts, onSkip }: { data: Bu
     const was = focused.current;
     if (!was || was.isConnected) return;
     focused.current = null;
+    // A window or dialog over the page owns the focus: never pulled behind one.
+    if (document.querySelector('.win, [aria-modal="true"]')) return;
     if (document.activeElement === document.body || document.activeElement === null) focusHome();
   });
   // The card going with the focus in it hands it to the first control after it.
@@ -147,8 +159,7 @@ export function GettingStartedCard({ data, facts, accounts, onSkip }: { data: Bu
 
   return (
     <section className="getting-started" aria-labelledby="gs-t" ref={root}
-      onFocus={(e) => { focused.current = e.target; }}
-      onBlur={(e) => { if (e.relatedTarget instanceof Node && !root.current?.contains(e.relatedTarget)) focused.current = null; }}>
+      onFocus={(e) => { focused.current = e.target; }}>
       <div className="gs-head">
         <div><h2 id="gs-t" tabIndex={-1}>Getting started</h2><p>{INTRO}</p></div>
         <button className="linkbtn" type="button" onClick={onSkip}>Skip</button>

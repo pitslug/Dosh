@@ -19,6 +19,7 @@ const { createFixtureApi, FIXTURE_BUDGET_ID } = await import('../../api/fixtures
 const { App } = await import('../../App');
 const { SEARCH_PAUSE_MS } = await import('./AllAccountsPage');
 const { ApiError } = await import('../../api');
+const { focusHome } = await import('../../shell/focusHome');
 
 interface Call { method: string; args: unknown[] }
 let calls: Call[] = [];
@@ -109,6 +110,14 @@ const idle = async () => { await act(async () => {}); await waitFor(() => expect
 const onlyTheCategory = async () => fireEvent.click(within(await screen.findByRole('alertdialog', { name: MOVE_ALLOCATIONS_TEXT.question })).getByRole('button', { name: MOVE_ALLOCATIONS_TEXT.no }));
 
 describe('All accounts', () => {
+  // A dialog or window whose opener has gone returns to the page's heading, as on an account's register (SPEC 4.38).
+  it('is a place the focus comes home to: its heading takes the focus', async () => {
+    open();
+    const heading = await screen.findByRole('heading', { level: 1, name: 'All accounts' });
+    act(() => focusHome());
+    expect(document.activeElement).toBe(heading);
+  });
+
   it('lists rows from several accounts, with an Account column after Date and no running total', async () => {
     open();
     await screen.findAllByRole('checkbox', { name: /^Select Bayside Aquatic Centre/ });
