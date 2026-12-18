@@ -27,15 +27,17 @@ public sealed class FakeUpdateSignal : IUpdateSignal
 
     private int asks;
     private int atOnce;
-    private readonly SemaphoreSlim arrived = new(0);
+    private readonly object sync = new();
+    private readonly TaskCompletionSource secondAsk = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public async Task<TrayAnswer?> AskAsync(CancellationToken cancellationToken)
     {
-        Interlocked.Increment(ref asks);
+        var asked = Interlocked.Increment(ref asks);
         var now = Interlocked.Increment(ref atOnce);
-        lock (arrived) MostAtOnce = Math.Max(MostAtOnce, now);
-        arrived.Release();
-        if (HoldForASecondAsk) await arrived.WaitAsync(TimeSpan.FromMilliseconds(500), CancellationToken.None);
+        lock (sync) MostAtOnce = Math.Max(MostAtOnce, now);
+        if (asked >= 2) secondAsk.TrySetResult();
+        // The test's own bound: long enough for a second request to arrive, if nothing holds it back.
+        if (HoldForASecondAsk && asked == 1) await Task.WhenAny(secondAsk.Task, Task.Delay(TimeSpan.FromSeconds(1)));
         Interlocked.Decrement(ref atOnce);
         return Available ? Answer : null;
     }

@@ -15,8 +15,8 @@ public interface IUpdateSignal
 
     /// <summary>
     /// Asks the tray to Restart to update and waits a short while for its answer: taken, with the version it installs now,
-    /// or checking (it does nothing). Null when it gave no answer (it refused, could not be reached, or did not answer in
-    /// time). Never throws.
+    /// or checking (it does nothing). Null when it gave no answer (it refused, could not be reached, did not answer in time,
+    /// or the request was cancelled). Never throws, a cancelled request included.
     /// </summary>
     Task<TrayAnswer?> AskAsync(CancellationToken cancellationToken);
 }
@@ -31,15 +31,38 @@ public sealed record TrayAnswer(bool Checking, string? Version)
 
 /// <summary>
 /// The tray's answer file, <c>update-answer.json</c> in the data directory beside <c>update.json</c> (docs/SPEC.md 4.36),
-/// written by the tray before it sets the answered event: <c>{ "answer": "taken", "version": "X.Y.Z" }</c> or
-/// <c>{ "answer": "checking" }</c>. Read as <c>update.json</c> is: at most 1 KiB, a version of 4.16's release or test shape,
-/// anything else no answer, never throwing.
+/// written by the tray before it sets the answered event: <c>{ "answer": "taken", "version": "X.Y.Z", "request": id }</c> or
+/// <c>{ "answer": "checking", "request": id }</c>, echoing the id the server wrote to <see cref="RequestFileName"/> for this
+/// ask. Read as <c>update.json</c> is: at most 1 KiB, a version of 4.16's release or test shape, this ask's id, anything
+/// else no answer, never throwing; a read that finds the file held is tried once more after <see cref="RetryAfter"/>.
 /// </summary>
 public static class TrayAnswerFile
 {
     public const string FileName = "update-answer.json";
+    public const string RequestFileName = "update-request.txt";
 
-    public static TrayAnswer? Read(string dataDir)
+    /// <summary>How long the one retry waits after a read finds the file held.</summary>
+    public static readonly TimeSpan RetryAfter = TimeSpan.FromMilliseconds(200);
+
+    /// <summary>A new request id: 32 random lowercase hex characters, which the tray echoes in its answer.</summary>
+    public static string NewRequestId() => Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
+
+    /// <summary>Writes the request id for the tray to echo. Throws as <see cref="File.WriteAllText(string, string?)"/>.</summary>
+    public static void WriteRequest(string dataDir, string id) => File.WriteAllText(Path.Combine(dataDir, RequestFileName), id);
+
+    public static async Task<TrayAnswer?> ReadAsync(string dataDir, string request)
+    {
+        try { return ReadOnce(dataDir, request); }
+        catch (IOException) when (File.Exists(Path.Combine(dataDir, FileName)))
+        {
+            await Task.Delay(RetryAfter);
+            try { return ReadOnce(dataDir, request); }
+            catch (IOException) { return null; }
+        }
+    }
+
+    /// <summary>One read; throws <see cref="IOException"/> only for a file there but held, never for anything else.</summary>
+    private static TrayAnswer? ReadOnce(string dataDir, string request)
     {
         try
         {
@@ -56,7 +79,9 @@ public static class TrayAnswerFile
             using var document = System.Text.Json.JsonDocument.Parse(buffer.AsMemory(0, read));
             var root = document.RootElement;
             if (root.ValueKind != System.Text.Json.JsonValueKind.Object
-                || !root.TryGetProperty("answer", out var answer) || answer.ValueKind != System.Text.Json.JsonValueKind.String) return null;
+                || !root.TryGetProperty("answer", out var answer) || answer.ValueKind != System.Text.Json.JsonValueKind.String
+                || !root.TryGetProperty("request", out var echoed) || echoed.ValueKind != System.Text.Json.JsonValueKind.String
+                || echoed.GetString() != request) return null;
             switch (answer.GetString())
             {
                 case "checking":
@@ -69,7 +94,11 @@ public static class TrayAnswerFile
                     return null;
             }
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidOperationException
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return null;
+        }
+        catch (Exception e) when (e is UnauthorizedAccessException or System.Text.Json.JsonException or InvalidOperationException
             or ArgumentException or NotSupportedException or System.Security.SecurityException)
         {
             // GetString throws InvalidOperationException, not JsonException, on a lone surrogate escape (AGENTS.md).
@@ -98,8 +127,8 @@ public static class TrayAnswerFile
 /// never from configuration, which a settings file or switch could set), and <c>Local\Dosh-update-answered-&lt;SID&gt;</c>,
 /// which the tray sets once it has written its answer (<see cref="TrayAnswerFile"/>). A name of any other shape (the tray's
 /// <c>InstallIds.UpdateEventName</c>) is ignored: there is then no tray to ask. Each ask opens both afresh, removes an answer
-/// file and drops an answered event left from an earlier ask, sets the first, waits up to <see cref="AcceptWait"/> for the
-/// second and then reads the answer.
+/// file and drops an answered event left from an earlier ask, writes a new request id, sets the first, waits up to
+/// <see cref="AcceptWait"/> for the second and then reads the answer, taking it only when it echoes that id.
 /// </summary>
 public sealed partial class NamedEventUpdateSignal : IUpdateSignal
 {
@@ -148,12 +177,16 @@ public sealed partial class NamedEventUpdateSignal : IUpdateSignal
             if (!EventWaitHandle.TryOpenExisting(name, out ask)) return null;
             if (!EventWaitHandle.TryOpenExisting(AnsweredNameFor(name), out answered)) return null;
             if (!TrayAnswerFile.Clear(answerFolder)) return null;
+            var request = TrayAnswerFile.NewRequestId();
+            TrayAnswerFile.WriteRequest(answerFolder, request);
             answered.WaitOne(0);
             ask.Set();
             var done = answered;
-            return await Task.Run(() => done.WaitOne(wait), cancellationToken) ? TrayAnswerFile.Read(answerFolder) : null;
+            return await Task.Run(() => done.WaitOne(wait), cancellationToken)
+                ? await TrayAnswerFile.ReadAsync(answerFolder, request)
+                : null;
         }
-        catch (Exception e) when (e is UnauthorizedAccessException or IOException or ArgumentException
+        catch (Exception e) when (e is UnauthorizedAccessException or IOException or ArgumentException or OperationCanceledException
             or WaitHandleCannotBeOpenedException or ObjectDisposedException or PlatformNotSupportedException)
         {
             return null;
@@ -213,7 +246,12 @@ public static class UpdateInstall
             AppEvents.UpdateInstallNoTray(logger);
             return Refused(NoTrayCode, NoTrayDetail);
         }
-        var answer = await signal.AskAsync(context.RequestAborted);
+        // One ask at a time: the tray's answer file and events serve one request at once.
+        var gate = services.GetRequiredService<UpdateAskGate>();
+        await gate.Semaphore.WaitAsync(context.RequestAborted);
+        TrayAnswer? answer;
+        try { answer = await signal.AskAsync(context.RequestAborted); }
+        finally { gate.Semaphore.Release(); }
         if (answer is null)
         {
             AppEvents.UpdateInstallNotTaken(logger);
@@ -223,7 +261,7 @@ public static class UpdateInstall
             return Refused(CheckingCode, CheckingDetail(services.GetRequiredService<IOptions<AuthSettings>>().Value.AppName));
         AppEvents.UpdateInstallAsked(logger, AuthPrincipal.UserId(context.User));
         // The tray's answer is the one authority on the version it installs; the page waits for it.
-        return Results.Json(new InstallAnswer(answer.Version!), statusCode: StatusCodes.Status202Accepted);
+        return Results.Json(new InstallAnswer(running, answer.Version!), statusCode: StatusCodes.Status202Accepted);
     }
 
     private static IResult Refused(string code, string detail) =>
@@ -231,5 +269,14 @@ public static class UpdateInstall
             extensions: new Dictionary<string, object?> { ["code"] = code });
 }
 
-/// <summary>Install's answer (docs/SPEC.md 4.36): the version the tray installs.</summary>
-public sealed record InstallAnswer(string Version);
+/// <summary>
+/// Install's answer (docs/SPEC.md 4.36), every fact the page judges on stated by the process that owns it: <c>from</c>, this
+/// server's own running version, and <c>version</c>, the one the tray says it installs.
+/// </summary>
+public sealed record InstallAnswer(string From, string Version);
+
+/// <summary>Serialises Install's asks of the tray (one answer file and one pair of events serve one ask at a time).</summary>
+public sealed class UpdateAskGate
+{
+    public SemaphoreSlim Semaphore { get; } = new(1, 1);
+}

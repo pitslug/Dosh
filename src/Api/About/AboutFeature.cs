@@ -33,6 +33,7 @@ public sealed class AboutFeature : IFeature
         services.AddSingleton<LatestRelease>();
         services.AddSingleton<GitHubHttpHandlerFactory>();
         // The tray's update event, by the name the tray gave this server (docs/SPEC.md 4.36); none on a server.
+        services.AddSingleton<UpdateAskGate>();
         services.AddSingleton<IUpdateSignal>(sp =>
             NamedEventUpdateSignal.FromEnvironment(sp.GetRequiredService<IOptions<AuthSettings>>().Value.DataDir));
         services.TryAddSingleton(TimeProvider.System);
