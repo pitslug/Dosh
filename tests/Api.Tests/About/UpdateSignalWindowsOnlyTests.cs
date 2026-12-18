@@ -142,6 +142,9 @@ public sealed class UpdateSignalWindowsOnlyTests : IDisposable
         var id = File.ReadAllText(Path.Combine(_folder, TrayAnswerFile.RequestFileName)).Trim();
 
         cancelled.Cancel();
+        // Still waiting for the tray after the cancel: the cancel did not end the exchange.
+        await Task.Delay(TimeSpan.FromMilliseconds(300));
+        Assert.False(asking.IsCompleted);
         WriteAnswer("{\"answer\":\"taken\",\"version\":\"1.0.2\",\"request\":\"" + id + "\"}");
         answered.Set();
 

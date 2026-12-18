@@ -193,7 +193,8 @@ public sealed partial class NamedEventUpdateSignal : IUpdateSignal
                 : null;
         }
         catch (Exception e) when (e is UnauthorizedAccessException or IOException or ArgumentException or OperationCanceledException
-            or WaitHandleCannotBeOpenedException or ObjectDisposedException or PlatformNotSupportedException)
+            or WaitHandleCannotBeOpenedException or ObjectDisposedException or PlatformNotSupportedException
+            or NotSupportedException or System.Security.SecurityException)
         {
             return null;
         }
@@ -212,9 +213,9 @@ public sealed partial class NamedEventUpdateSignal : IUpdateSignal
 /// running version, and the version the tray says it installs) only once the tray has taken the request; the page then
 /// watches the server go and come back. A tray that is checking answers 409 <see cref="CheckingCode"/>; anything else is a
 /// 409 with a fixed code and words. A request whose caller has gone (while it waited its turn, or while the tray was asked)
-/// is answered at once with status <see cref="StatusCodes.Status499ClientClosedRequest"/>, never a 500 or an Error event. A
-/// 499 after the ask does not withdraw it: the exchange runs to its end holding the gate, and when the tray takes it the app
-/// restarts and <c>Install asked of the tray</c> is logged all the same.
+/// is answered with status <see cref="StatusCodes.Status499ClientClosedRequest"/> once the exchange ends (within the wait),
+/// never a 500 or an Error event. A 499 after the ask does not withdraw it: when the tray takes it the app restarts and
+/// <c>Install asked of the tray</c> is logged all the same.
 /// </summary>
 public static class UpdateInstall
 {
@@ -259,24 +260,21 @@ public static class UpdateInstall
         // One ask at a time: the tray's answer file and events serve one request at once.
         var gate = services.GetRequiredService<UpdateAskGate>();
         if (!await gate.EnterAsync(context.RequestAborted)) return CallerGone();
-        // The gate is held for the whole exchange with the tray, not for this request (review, 19 December 2026).
-        var exchange = AskHoldingAsync(signal, gate, context.RequestAborted);
-        var userId = AuthPrincipal.UserId(context.User);
-        if (!await EndsBeforeCallerGoesAsync(exchange, context.RequestAborted))
-        {
-            _ = AfterCallerWentAsync(exchange, logger, userId);
-            return CallerGone();
-        }
-        var answer = await exchange;
+        // The whole exchange with the tray, bounded by its wait and one read retry; the gate is held for the exchange, never
+        // only for this request (review, 19 December 2026), and nothing runs after the response.
+        var answer = await AskHoldingAsync(signal, gate, context.RequestAborted);
+        var gone = context.RequestAborted.IsCancellationRequested;
         if (answer is null)
         {
-            if (context.RequestAborted.IsCancellationRequested) return CallerGone();
+            if (gone) return CallerGone();
             AppEvents.UpdateInstallNotTaken(logger);
             return Refused(NotTakenCode, NotTakenDetail);
         }
         if (answer.Checking)
-            return Refused(CheckingCode, CheckingDetail(services.GetRequiredService<IOptions<AuthSettings>>().Value.AppName));
-        AppEvents.UpdateInstallAsked(logger, userId);
+            return gone ? CallerGone() : Refused(CheckingCode, CheckingDetail(services.GetRequiredService<IOptions<AuthSettings>>().Value.AppName));
+        // Logged even for a caller who has gone: the ask was not withdrawn, and the log says why the app restarts.
+        AppEvents.UpdateInstallAsked(logger, AuthPrincipal.UserId(context.User));
+        if (gone) return CallerGone();
         // The tray's answer is the one authority on the version it installs; the page waits for it.
         return Results.Json(new InstallAnswer(running, answer.Version!), statusCode: StatusCodes.Status202Accepted);
     }
@@ -289,20 +287,6 @@ public static class UpdateInstall
     {
         try { return await signal.AskAsync(cancellationToken); }
         finally { gate.Exit(); }
-    }
-
-    /// <summary>True when the exchange ends first; false when the caller goes first.</summary>
-    private static async Task<bool> EndsBeforeCallerGoesAsync(Task exchange, CancellationToken cancellationToken)
-    {
-        var gone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        using (cancellationToken.Register(() => gone.TrySetResult()))
-            return await Task.WhenAny(exchange, gone.Task) == exchange;
-    }
-
-    /// <summary>A 499 does not withdraw the ask: when the tray takes it the app restarts, and the event says why.</summary>
-    private static async Task AfterCallerWentAsync(Task<TrayAnswer?> exchange, ILogger logger, Guid? userId)
-    {
-        if (await exchange is { Checking: false }) AppEvents.UpdateInstallAsked(logger, userId);
     }
 
     private static IResult Refused(string code, string detail) =>

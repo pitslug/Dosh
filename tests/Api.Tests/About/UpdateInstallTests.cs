@@ -34,11 +34,15 @@ public sealed class FakeUpdateSignal : IUpdateSignal
     /// <summary>Done when a second ask has begun.</summary>
     public Task SecondAsk => secondAsk.Task;
 
+    /// <summary>Done when the first ask's request has been cancelled (its caller has gone) while it was asked.</summary>
+    public Task FirstCancelled => firstCancelled.Task;
+
     private int asks;
     private int atOnce;
     private readonly object sync = new();
     private readonly TaskCompletionSource firstAsked = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource secondAsk = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource firstCancelled = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public async Task<TrayAnswer?> AskAsync(CancellationToken cancellationToken)
     {
@@ -49,6 +53,7 @@ public sealed class FakeUpdateSignal : IUpdateSignal
         lock (sync) MostAtOnce = Math.Max(MostAtOnce, now);
         if (asked == 1) firstAsked.TrySetResult();
         if (asked >= 2) secondAsk.TrySetResult();
+        using var seen = asked == 1 ? cancellationToken.Register(() => firstCancelled.TrySetResult()) : default;
         if (HoldFirstAsk is { } hold && asked == 1) await hold;
         Interlocked.Decrement(ref atOnce);
         return Available ? Answer : null;
@@ -282,11 +287,11 @@ public sealed class UpdateInstallTests : IDisposable
         finally { release.TrySetResult(); }
     }
 
-    // A person who leaves while the tray is asked is answered at once, quietly, with no event saying the tray did not take
-    // it; but the ask is not withdrawn: the exchange runs to its end, and when the tray takes it the event is written, so the
-    // log says why the app restarted (review, 19 December 2026).
+    // A person who leaves while the tray is asked is answered 499 once the exchange ends (within the wait), with no event
+    // saying the tray did not take it. The ask is not withdrawn: when the tray takes it the event is written, before the
+    // request ends, so the log says why the app restarted and nothing runs after the response (review, 19 December 2026).
     [Fact]
-    public async Task An_install_whose_caller_leaves_while_the_tray_is_asked_ends_quietly_and_the_tray_may_still_take_it()
+    public async Task An_install_whose_caller_leaves_while_the_tray_is_asked_is_answered_once_the_exchange_ends_and_the_tray_may_still_take_it()
     {
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var signal = new FakeUpdateSignal { HoldFirstAsk = release.Task };
@@ -301,16 +306,19 @@ public sealed class UpdateInstallTests : IDisposable
             var asking = client.PostAsync("/api/update/install", null, leaving.Token);
             await signal.FirstAsked.WaitAsync(Bound);
             leaving.Cancel();
+            await signal.FirstCancelled.WaitAsync(Bound);
+            // The tray answers after the caller has gone: no answer for 300 ms, unless the request ends first (it must not).
+            await Task.WhenAny(logs.GoneLine, Task.Delay(TimeSpan.FromMilliseconds(300)));
+            Assert.False(logs.GoneLine.IsCompleted);
+            release.SetResult();
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => asking.WaitAsync(Bound));
 
-            // Answered while the tray's answer is still to come.
             var line = await logs.GoneLine.WaitAsync(Bound);
+
             Assert.Equal(LogLevel.Information, line.Level);
-            Assert.DoesNotContain(logs.Lines, l => l.Text.StartsWith("Install asked of the tray", StringComparison.Ordinal));
-
-            release.SetResult();
-            await logs.Written("Install asked of the tray").WaitAsync(Bound);
-
+            var texts = logs.Lines.Select(l => l.Text).ToList();
+            var asked = texts.FindIndex(t => t.StartsWith("Install asked of the tray", StringComparison.Ordinal));
+            Assert.InRange(asked, 0, texts.IndexOf(line.Text) - 1);
             Assert.DoesNotContain(logs.Lines, l => l.Text == "Install was not taken by the tray");
             Assert.DoesNotContain(logs.Lines, l => l.Level >= LogLevel.Error);
         }
@@ -339,11 +347,12 @@ public sealed class UpdateInstallTests : IDisposable
             var first = client.PostAsync("/api/update/install", null, leaving.Token);
             await signal.FirstAsked.WaitAsync(Bound);
             leaving.Cancel();
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first.WaitAsync(Bound));
-            await logs.GoneLine.WaitAsync(Bound);
 
             var (status, body) = await InstallAsync(client).WaitAsync(Bound);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first.WaitAsync(Bound));
+            var line = await logs.GoneLine.WaitAsync(Bound);
 
+            Assert.Equal(LogLevel.Information, line.Level);
             Assert.Equal(HttpStatusCode.Accepted, status);
             Assert.Equal("1.0.1", body!.Value.GetProperty("version").GetString());
             Assert.Equal(2, signal.Asks);
