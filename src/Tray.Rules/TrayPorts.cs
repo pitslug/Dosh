@@ -102,8 +102,6 @@ public interface ITrayDesktop
 
     void OpenBrowser(int port);
 
-    void OpenLogsFolder();
-
     /// <summary>The Documents folder Windows reports, or null.</summary>
     string? DocumentsFolder { get; }
 

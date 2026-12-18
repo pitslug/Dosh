@@ -112,8 +112,6 @@ internal sealed class TrayApp : ApplicationContext, ITrayDesktop, ITrayThread
 
     void ITrayDesktop.OpenBrowser(int port) => Program.OpenBrowser(port);
 
-    void ITrayDesktop.OpenLogsFolder() => OpenLogsFolder();
-
     string? ITrayDesktop.DocumentsFolder => Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
 
     bool ITrayDesktop.PortIsFree(int port)

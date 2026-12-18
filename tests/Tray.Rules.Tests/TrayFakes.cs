@@ -17,7 +17,14 @@ public sealed class TrayThread : SynchronizationContext, ITrayThread
 
     public override void Send(SendOrPostCallback d, object? state) => d(state);
 
-    public void Post(Action action) => Post(_ => action(), null);
+    /// <summary>How many times the core posted (its <see cref="ITrayThread"/> calls; an await's continuation is not counted).</summary>
+    public int CorePosts { get; private set; }
+
+    public void Post(Action action)
+    {
+        CorePosts++;
+        Post(_ => action(), null);
+    }
 
     /// <summary>Runs everything queued, and everything that queues, until nothing is left.</summary>
     public void Pump()
@@ -307,8 +314,6 @@ public sealed class FakeDesktop(string? documents) : ITrayDesktop
 
     public bool Closed { get; private set; }
 
-    public int LogsOpened { get; private set; }
-
     public string? DocumentsFolder => documents;
 
     public void ShowIcon(TrayLook look, string text)
@@ -317,13 +322,17 @@ public sealed class FakeDesktop(string? documents) : ITrayDesktop
         IconText = text;
     }
 
-    public void Draw(MenuState menu) => Menu = menu;
+    public int Draws { get; private set; }
+
+    public void Draw(MenuState menu)
+    {
+        Menu = menu;
+        Draws++;
+    }
 
     public void Notify(string text) => Notices.Add(text);
 
     public void OpenBrowser(int port) => Browser.Add(port);
-
-    public void OpenLogsFolder() => LogsOpened++;
 
     public bool PortIsFree(int port) => !Taken.Contains(port);
 
@@ -394,7 +403,8 @@ public sealed class TrayRig : IDisposable
         SettingsFile = new DesktopSettingsStore(Path.Combine(Folder.Path, DesktopSettingsFile.FileName));
         var change = settings ?? (s => s);
         SettingsFile.Update(s => change(s with { InstallId = InstallId }));
-        Releases.Deliver = Thread.Post;
+        // Through the context, not ITrayThread, so CorePosts counts only the core's own posts.
+        Releases.Deliver = action => Thread.Post(_ => action(), null);
         Updates = checksOff ? new NoUpdates() : new TrayUpdates(Releases, ConfigFolder, Log, Clock);
         Core = new TrayCore(new TrayOptions(DisplayName, Folder.Path, atSignIn),
             new TrayPorts(Server, Updates, Copier, Dialogs, Desktop, SettingsFile, Log, Thread, Clock, _ => null));

@@ -190,6 +190,20 @@ public class UpdateRulesTests
         Assert.Contains("manager.DownloadUpdatesAsync(((Found)found).Info, null, token)", source);
         Assert.Single(Regex.Matches(source, @"manager\.CheckForUpdatesAsync\(").Cast<Match>());
         Assert.Single(Regex.Matches(source, @"manager\.DownloadUpdatesAsync\(").Cast<Match>());
+        // The adapter is never handed out bare: every rule above is TrayUpdates'.
+        Assert.Contains("new TrayUpdates(new VelopackUpdates(manager), paths.ConfigFolder, log, TimeProvider.System)", source);
+    }
+
+    [Theory]
+    [InlineData("TrayCore.cs")]
+    [InlineData("TrayUpdates.cs")]
+    public void The_core_resumes_every_await_on_the_trays_thread(string file)
+    {
+        // TrayCore and TrayUpdates keep their state unlocked: every await resumes on the tray's thread through the context
+        // the shell sets (a pumped queue in the tests), and work off that thread lives in a port (StopAsync, CopyAsync).
+        var source = File.ReadAllText(RepoFile("src", "Tray.Rules", file));
+        Assert.DoesNotContain("ConfigureAwait(false)", source);
+        Assert.DoesNotContain("Task.Run", source);
     }
 
     private static string RepoFile(params string[] parts)

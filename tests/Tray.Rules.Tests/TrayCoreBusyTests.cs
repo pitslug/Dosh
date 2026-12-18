@@ -125,15 +125,20 @@ public class TrayCoreBusyTests
         rig.Run.Slow();
         rig.Core.Quit();
         rig.Pump();
-
-        rig.Run.Answer();
-        rig.Run.HoldStops = true;
-        rig.Pump();
+        Assert.Equal(ServerState.Upgrading, rig.Core.State);
         var checks = rig.Releases.Checks;
+
+        // Quit waits, the server upgrades and has not answered.
         PressEverything(rig);
 
         Assert.Equal(checks, rig.Releases.Checks);
         Assert.Equal(0, rig.Dialogs.ResetsAsked);
         Assert.Empty(rig.Dialogs.FoldersAsked);
+        Assert.Single(rig.Server.Runs);
+        Assert.Empty(rig.Run.Stops);
+
+        rig.Run.Answer();
+        rig.Pump();
+        Assert.True(rig.Desktop.Closed);
     }
 }

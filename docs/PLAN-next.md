@@ -562,6 +562,8 @@ uses the version line's style).
 - In `src/Tray/`: `Program.cs` (single instance, arguments), `TrayApp.cs` (`ApplicationContext`: icon, menu, timers),
   `ServerProcess.cs` (start, health wait, restart, stop), `BackupRunner.cs`, `ResetDialog.cs`, `PortDialog.cs`,
   `StartAtSignIn.cs` (the Run entry under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`), `TrayLog.cs`.
+  (Since 18 December 2026 the behaviour these files had is `TrayCore` in `src/Tray.Rules`, behind the ports in
+  `TrayPorts.cs`, tested in `tests/Tray.Rules.Tests`; `TrayApp.cs` draws its menu and supplies the Windows ports.)
 - The server's publish is found at `<install folder>\server\` (P3 lays it out that way). For local runs `--server <path>`
   names it, and then `--data <folder>` is required (the tray refuses to start without it), so a hand check never touches the
   real `%LOCALAPPDATA%\DoshData`.
@@ -663,7 +665,8 @@ change after 1.0.0 ships, and D puts it in `TODO.md` then.
 ## Part P3: packing, updates in the tray, releases and test builds
 
 **Files:** `src/Tray/` (`Program.cs`: `VelopackApp.Build()` first, hooks for the Run entry; `Updates.cs`: the check,
-download, `UpdateState`, Restart to update, Quit applying), `src/Tray/Tray.csproj` (`Velopack` package), `.github/workflows/
+download, `UpdateState`, Restart to update, Quit applying; since 18 December 2026 those rules are `TrayUpdates` and
+`TrayCore` in `src/Tray.Rules`, and `src/Tray/VelopackUpdates.cs` is only Velopack's check, download and apply), `src/Tray/Tray.csproj` (`Velopack` package), `.github/workflows/
 ci.yml` (the release job after `image` on a tag), `.github/workflows/windows-release.yml` (the shared steps),
 `.github/workflows/windows-test-build.yml` (`workflow_dispatch`), `.github/scripts/windows-pack.ps1` (publish layout, `vpk
 pack`), `docs/release-notes/test-build.md` (a fixed note saying this is a test build for testers).

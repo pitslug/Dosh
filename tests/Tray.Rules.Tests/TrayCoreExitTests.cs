@@ -194,20 +194,49 @@ public class TrayCoreExitTests
         Assert.Empty(rig.Releases.Applies);
     }
 
+    // A fake run reports no exit once a stop was asked, so "after the tray closed" is tested with events that can still
+    // arrive then: the quit event (its log line) and a held check's answer.
+    [Fact]
+    public void Nothing_posted_before_the_tray_closed_runs_after_it()
+    {
+        using var rig = TrayRig.Settled();
+        rig.BeginRunning();
+
+        // Queued behind Quit's own post, so it reaches the thread only once the tray has closed.
+        rig.Core.Quit();
+        rig.Core.QuitEventSignalled();
+        rig.Pump();
+
+        Assert.True(rig.Desktop.Closed);
+        Assert.DoesNotContain("The quit event was signalled.", rig.Log.Lines);
+    }
+
     [Fact]
     public void Nothing_is_posted_or_shown_once_the_tray_has_closed()
     {
         using var rig = TrayRig.Settled();
         rig.BeginRunning();
+        rig.Releases.HoldChecks = true;
+        rig.Core.CheckForUpdatesPressed();
+        rig.Pump();
         rig.Core.Quit();
         rig.Pump();
+        Assert.True(rig.Desktop.Closed);
         var notices = rig.Desktop.Notices.Count;
+        var draws = rig.Desktop.Draws;
+        var posts = rig.Thread.CorePosts;
 
-        rig.Run.ExitOnItsOwn(1);
         rig.Core.QuitEventSignalled();
+        rig.Releases.Newer = "1.0.1";
+        rig.Releases.ReleaseChecks();
         rig.Pump();
 
+        Assert.DoesNotContain("The quit event was signalled.", rig.Log.Lines);
+        Assert.DoesNotContain("An update is ready.", rig.Log.Lines);
         Assert.Equal(notices, rig.Desktop.Notices.Count);
+        Assert.Equal(draws, rig.Desktop.Draws);
+        // Nothing is even posted: the shell's thread may be gone.
+        Assert.Equal(posts, rig.Thread.CorePosts);
         Assert.Single(rig.Server.Runs);
     }
 
