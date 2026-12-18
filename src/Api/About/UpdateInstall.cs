@@ -180,9 +180,12 @@ public sealed partial class NamedEventUpdateSignal : IUpdateSignal
             var request = TrayAnswerFile.NewRequestId();
             TrayAnswerFile.WriteRequest(answerFolder, request);
             answered.WaitOne(0);
+            // A request already cancelled (the person left while it waited its turn) asks the tray nothing.
+            cancellationToken.ThrowIfCancellationRequested();
             ask.Set();
-            var done = answered;
-            return await Task.Run(() => done.WaitOne(wait), cancellationToken)
+            // The wait ends with the request, so a person who leaves frees Install's gate at once, not after the full wait.
+            var handles = new WaitHandle[] { answered, cancellationToken.WaitHandle };
+            return await Task.Run(() => WaitHandle.WaitAny(handles, wait)) == 0
                 ? await TrayAnswerFile.ReadAsync(answerFolder, request)
                 : null;
         }
@@ -202,9 +205,11 @@ public sealed partial class NamedEventUpdateSignal : IUpdateSignal
 /// <summary>
 /// Install (docs/SPEC.md 4.36): <c>POST /api/update/install</c>, administrators only. On Windows, with an update the tray
 /// has downloaded (<c>update.json</c>) newer than the running version, it asks the tray to Restart to update through
-/// <see cref="IUpdateSignal"/> and answers 202 with <c>{ version }</c>, the version the tray says it installs, only once the
-/// tray has taken the request; the page then watches the server go and come back. A tray that is checking answers 409
-/// <see cref="CheckingCode"/>; anything else is a 409 with a fixed code and words.
+/// <see cref="IUpdateSignal"/> and answers 202 with <c>{ from, version }</c> (<see cref="InstallAnswer"/>: this server's
+/// running version, and the version the tray says it installs) only once the tray has taken the request; the page then
+/// watches the server go and come back. A tray that is checking answers 409 <see cref="CheckingCode"/>; anything else is a
+/// 409 with a fixed code and words. A request whose caller has gone (while it waited its turn, or while the tray was asked
+/// with no answer) ends quietly with <see cref="StatusCodes.Status499ClientClosedRequest"/>, never a 500 or an event.
 /// </summary>
 public static class UpdateInstall
 {
@@ -248,12 +253,13 @@ public static class UpdateInstall
         }
         // One ask at a time: the tray's answer file and events serve one request at once.
         var gate = services.GetRequiredService<UpdateAskGate>();
-        await gate.Semaphore.WaitAsync(context.RequestAborted);
+        if (!await gate.EnterAsync(context.RequestAborted)) return CallerGone();
         TrayAnswer? answer;
         try { answer = await signal.AskAsync(context.RequestAborted); }
-        finally { gate.Semaphore.Release(); }
+        finally { gate.Exit(); }
         if (answer is null)
         {
+            if (context.RequestAborted.IsCancellationRequested) return CallerGone();
             AppEvents.UpdateInstallNotTaken(logger);
             return Refused(NotTakenCode, NotTakenDetail);
         }
@@ -263,6 +269,9 @@ public static class UpdateInstall
         // The tray's answer is the one authority on the version it installs; the page waits for it.
         return Results.Json(new InstallAnswer(running, answer.Version!), statusCode: StatusCodes.Status202Accepted);
     }
+
+    /// <summary>Nobody is there to read an answer: the request log writes the status at Information.</summary>
+    private static IResult CallerGone() => Results.StatusCode(StatusCodes.Status499ClientClosedRequest);
 
     private static IResult Refused(string code, string detail) =>
         Results.Problem(title: "The update cannot be installed", detail: detail, statusCode: StatusCodes.Status409Conflict,
@@ -278,5 +287,29 @@ public sealed record InstallAnswer(string From, string Version);
 /// <summary>Serialises Install's asks of the tray (one answer file and one pair of events serve one ask at a time).</summary>
 public sealed class UpdateAskGate
 {
-    public SemaphoreSlim Semaphore { get; } = new(1, 1);
+    private readonly SemaphoreSlim semaphore = new(1, 1);
+
+    /// <summary>Tests: called when a request finds the gate held and starts to wait its turn.</summary>
+    internal Action? Waiting { get; set; }
+
+    /// <summary>
+    /// Waits for the gate; false, never throwing, when the caller's request is cancelled first (the person has gone), and
+    /// the gate is then not held. True when held: the caller ends with <see cref="Exit"/>.
+    /// </summary>
+    public async Task<bool> EnterAsync(CancellationToken cancellationToken)
+    {
+        if (semaphore.Wait(0)) return true;
+        Waiting?.Invoke();
+        try
+        {
+            await semaphore.WaitAsync(cancellationToken);
+            return true;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return false;
+        }
+    }
+
+    public void Exit() => semaphore.Release();
 }
