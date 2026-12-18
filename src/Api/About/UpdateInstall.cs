@@ -14,19 +14,92 @@ public interface IUpdateSignal
     bool Available { get; }
 
     /// <summary>
-    /// Asks the tray to Restart to update and waits a short while for it to take the request. True only once the tray has
-    /// taken it; false when it refused (it then takes nothing), could not be reached, or did not answer in time. Never throws.
+    /// Asks the tray to Restart to update and waits a short while for its answer: taken, with the version it installs now,
+    /// or checking (it does nothing). Null when it gave no answer (it refused, could not be reached, or did not answer in
+    /// time). Never throws.
     /// </summary>
-    Task<bool> AskAsync(CancellationToken cancellationToken);
+    Task<TrayAnswer?> AskAsync(CancellationToken cancellationToken);
+}
+
+/// <summary>The tray's answer to an update request (docs/SPEC.md 4.36): checking, or taken with the version it installs.</summary>
+public sealed record TrayAnswer(bool Checking, string? Version)
+{
+    public static TrayAnswer Taken(string version) => new(false, version);
+
+    public static readonly TrayAnswer CheckingNow = new(true, null);
+}
+
+/// <summary>
+/// The tray's answer file, <c>update-answer.json</c> in the data directory beside <c>update.json</c> (docs/SPEC.md 4.36),
+/// written by the tray before it sets the answered event: <c>{ "answer": "taken", "version": "X.Y.Z" }</c> or
+/// <c>{ "answer": "checking" }</c>. Read as <c>update.json</c> is: at most 1 KiB, a version of 4.16's release or test shape,
+/// anything else no answer, never throwing.
+/// </summary>
+public static class TrayAnswerFile
+{
+    public const string FileName = "update-answer.json";
+
+    public static TrayAnswer? Read(string dataDir)
+    {
+        try
+        {
+            using var stream = new FileStream(Path.Combine(dataDir, FileName), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            var buffer = new byte[UpdateFile.MaxBytes + 1];
+            var read = 0;
+            while (read < buffer.Length)
+            {
+                var n = stream.Read(buffer, read, buffer.Length - read);
+                if (n == 0) break;
+                read += n;
+            }
+            if (read > UpdateFile.MaxBytes) return null;
+            using var document = System.Text.Json.JsonDocument.Parse(buffer.AsMemory(0, read));
+            var root = document.RootElement;
+            if (root.ValueKind != System.Text.Json.JsonValueKind.Object
+                || !root.TryGetProperty("answer", out var answer) || answer.ValueKind != System.Text.Json.JsonValueKind.String) return null;
+            switch (answer.GetString())
+            {
+                case "checking":
+                    return TrayAnswer.CheckingNow;
+                case "taken":
+                    if (!root.TryGetProperty("version", out var version) || version.ValueKind != System.Text.Json.JsonValueKind.String) return null;
+                    var text = version.GetString();
+                    return text is not null && (ReleaseVersions.IsRelease(text) || ReleaseVersions.IsTest(text)) ? TrayAnswer.Taken(text) : null;
+                default:
+                    return null;
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidOperationException
+            or ArgumentException or NotSupportedException or System.Security.SecurityException)
+        {
+            // GetString throws InvalidOperationException, not JsonException, on a lone surrogate escape (AGENTS.md).
+            return null;
+        }
+    }
+
+    /// <summary>Removes an answer left from an earlier request; false when one is there and cannot be removed.</summary>
+    public static bool Clear(string dataDir)
+    {
+        try
+        {
+            File.Delete(Path.Combine(dataDir, FileName));
+            return true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return false;
+        }
+    }
 }
 
 /// <summary>
 /// The tray's two update events (docs/SPEC.md 4.35 and 4.36): <c>Local\Dosh-update-&lt;SID&gt;</c>, named in this process's
 /// environment by the tray (<see cref="EventVariable"/>, read with <see cref="Environment.GetEnvironmentVariable(string)"/>,
-/// never from configuration, which a settings file or switch could set), and <c>Local\Dosh-update-accepted-&lt;SID&gt;</c>,
-/// which the tray sets when it takes the request. A name of any other shape (the tray's <c>InstallIds.UpdateEventName</c>)
-/// is ignored: there is then no tray to ask. Each ask opens both afresh, drops an acceptance left from an earlier ask that
-/// was not waited for, sets the first and waits up to <see cref="AcceptWait"/> for the second.
+/// never from configuration, which a settings file or switch could set), and <c>Local\Dosh-update-answered-&lt;SID&gt;</c>,
+/// which the tray sets once it has written its answer (<see cref="TrayAnswerFile"/>). A name of any other shape (the tray's
+/// <c>InstallIds.UpdateEventName</c>) is ignored: there is then no tray to ask. Each ask opens both afresh, removes an answer
+/// file and drops an answered event left from an earlier ask, sets the first, waits up to <see cref="AcceptWait"/> for the
+/// second and then reads the answer.
 /// </summary>
 public sealed partial class NamedEventUpdateSignal : IUpdateSignal
 {
@@ -37,25 +110,28 @@ public sealed partial class NamedEventUpdateSignal : IUpdateSignal
     public static readonly TimeSpan AcceptWait = TimeSpan.FromSeconds(2);
 
     private const string Prefix = "Local\\Dosh-update-";
-    private const string AcceptedPrefix = "Local\\Dosh-update-accepted-";
+    private const string AnsweredPrefix = "Local\\Dosh-update-answered-";
 
     // Longer than any Windows account's SID; a name past it is not the tray's.
     private const int MaxNameLength = 200;
 
     private readonly string? name;
+    private readonly string answerFolder;
     private readonly TimeSpan wait;
 
-    public NamedEventUpdateSignal(string? name, TimeSpan? acceptWait = null)
+    /// <param name="answerFolder">Where the tray writes its answer: the data directory, beside <c>update.json</c>.</param>
+    public NamedEventUpdateSignal(string? name, string answerFolder, TimeSpan? acceptWait = null)
     {
         this.name = name is { Length: <= MaxNameLength } && TrayShape().IsMatch(name) ? name : null;
+        this.answerFolder = answerFolder;
         wait = acceptWait ?? AcceptWait;
     }
 
     /// <summary>The real signal, by the name in this process's environment.</summary>
-    public static NamedEventUpdateSignal FromEnvironment() => new(Environment.GetEnvironmentVariable(EventVariable));
+    public static NamedEventUpdateSignal FromEnvironment(string dataDir) => new(Environment.GetEnvironmentVariable(EventVariable), dataDir);
 
-    /// <summary>The update-accepted event's name for an update event's name of the tray's shape.</summary>
-    public static string AcceptedNameFor(string updateEventName) => AcceptedPrefix + updateEventName[Prefix.Length..];
+    /// <summary>The update-answered event's name for an update event's name of the tray's shape.</summary>
+    public static string AnsweredNameFor(string updateEventName) => AnsweredPrefix + updateEventName[Prefix.Length..];
 
     // Local\Dosh-update- and a SID as Windows writes it (revision 1, then its numbers), as the tray's InstallIds makes it.
     [System.Text.RegularExpressions.GeneratedRegex("^Local\\\\Dosh-update-S-1(-[0-9]+)+\\z", System.Text.RegularExpressions.RegexOptions.CultureInvariant)]
@@ -63,28 +139,29 @@ public sealed partial class NamedEventUpdateSignal : IUpdateSignal
 
     public bool Available => name is not null;
 
-    public async Task<bool> AskAsync(CancellationToken cancellationToken)
+    public async Task<TrayAnswer?> AskAsync(CancellationToken cancellationToken)
     {
-        if (name is null || !OperatingSystem.IsWindows()) return false;
-        EventWaitHandle? ask = null, accepted = null;
+        if (name is null || !OperatingSystem.IsWindows()) return null;
+        EventWaitHandle? ask = null, answered = null;
         try
         {
-            if (!EventWaitHandle.TryOpenExisting(name, out ask)) return false;
-            if (!EventWaitHandle.TryOpenExisting(AcceptedNameFor(name), out accepted)) return false;
-            accepted.WaitOne(0);
+            if (!EventWaitHandle.TryOpenExisting(name, out ask)) return null;
+            if (!EventWaitHandle.TryOpenExisting(AnsweredNameFor(name), out answered)) return null;
+            if (!TrayAnswerFile.Clear(answerFolder)) return null;
+            answered.WaitOne(0);
             ask.Set();
-            var taken = accepted;
-            return await Task.Run(() => taken.WaitOne(wait), cancellationToken);
+            var done = answered;
+            return await Task.Run(() => done.WaitOne(wait), cancellationToken) ? TrayAnswerFile.Read(answerFolder) : null;
         }
         catch (Exception e) when (e is UnauthorizedAccessException or IOException or ArgumentException
             or WaitHandleCannotBeOpenedException or ObjectDisposedException or PlatformNotSupportedException)
         {
-            return false;
+            return null;
         }
         finally
         {
             ask?.Dispose();
-            accepted?.Dispose();
+            answered?.Dispose();
         }
     }
 }
@@ -92,8 +169,9 @@ public sealed partial class NamedEventUpdateSignal : IUpdateSignal
 /// <summary>
 /// Install (docs/SPEC.md 4.36): <c>POST /api/update/install</c>, administrators only. On Windows, with an update the tray
 /// has downloaded (<c>update.json</c>) newer than the running version, it asks the tray to Restart to update through
-/// <see cref="IUpdateSignal"/> and answers 202 with no body only once the tray has taken the request; the page then watches
-/// the server go and come back. Anything else is a 409 with a fixed code and words.
+/// <see cref="IUpdateSignal"/> and answers 202 with <c>{ version }</c>, the version the tray says it installs, only once the
+/// tray has taken the request; the page then watches the server go and come back. A tray that is checking answers 409
+/// <see cref="CheckingCode"/>; anything else is a 409 with a fixed code and words.
 /// </summary>
 public static class UpdateInstall
 {
@@ -103,6 +181,8 @@ public static class UpdateInstall
     public const string NotReadyDetail = "No update is ready to install.";
     public const string NoTrayCode = "update_no_tray";
     public const string NoTrayDetail = "The update could not be started. Choose Restart to update in the tray instead.";
+    public const string CheckingCode = "update_checking";
+    public static string CheckingDetail(string appName) => appName + " is checking for updates. Try again in a moment.";
     public const string NotTakenCode = "update_not_started";
     public const string NotTakenDetail = "The update could not be started. Try again in a moment, or choose Restart to update in the tray.";
 
@@ -133,16 +213,23 @@ public static class UpdateInstall
             AppEvents.UpdateInstallNoTray(logger);
             return Refused(NoTrayCode, NoTrayDetail);
         }
-        if (!await signal.AskAsync(context.RequestAborted))
+        var answer = await signal.AskAsync(context.RequestAborted);
+        if (answer is null)
         {
             AppEvents.UpdateInstallNotTaken(logger);
             return Refused(NotTakenCode, NotTakenDetail);
         }
+        if (answer.Checking)
+            return Refused(CheckingCode, CheckingDetail(services.GetRequiredService<IOptions<AuthSettings>>().Value.AppName));
         AppEvents.UpdateInstallAsked(logger, AuthPrincipal.UserId(context.User));
-        return Results.Accepted();
+        // The tray's answer is the one authority on the version it installs; the page waits for it.
+        return Results.Json(new InstallAnswer(answer.Version!), statusCode: StatusCodes.Status202Accepted);
     }
 
     private static IResult Refused(string code, string detail) =>
         Results.Problem(title: "The update cannot be installed", detail: detail, statusCode: StatusCodes.Status409Conflict,
             extensions: new Dictionary<string, object?> { ["code"] = code });
 }
+
+/// <summary>Install's answer (docs/SPEC.md 4.36): the version the tray installs.</summary>
+public sealed record InstallAnswer(string Version);
