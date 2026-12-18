@@ -22,10 +22,34 @@ function updateBoxHtml() {
   return `<div class="update-box" role="status">${head}<p>${notes}</p><div class="ub-acts"><button class="btn" type="button" data-update="go">Install</button></div></div>`;
 }
 /* The panel's foot: the update box (when there is one) above the version, outside the scrolling list. */
+/* Check for updates beside the version (proposed 19 December 2026, for the owner to approve): an administrator's
+   button, a circular arrow. On Windows the page asks the tray; on a server the server asks GitHub (at most once a
+   minute). &check=checking | uptodate | failed shows those moments; a check that finds one shows the box above. */
+const UPDATE_CHECK = UPDATE_PARAMS.get('check');
+const CHECK_ICON = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.5-3.55" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M13.2 2.6v2.9h-2.9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+function checkHtml() {
+  if (UPDATE_MEMBER) return '';
+  const checking = UPDATE_CHECK === 'checking';
+  const said = UPDATE_CHECK === 'uptodate' ? '<span class="vcheck-said" role="status">Up to date</span>'
+    : UPDATE_CHECK === 'failed' ? '<span class="vcheck-said vcheck-fail" role="status">Could not check for updates. Try again later.</span>'
+    : checking ? '<span class="vcheck-said" role="status">Checking\u2026</span>' : '';
+  return `<button type="button" class="vcheck${checking ? ' spinning' : ''}" aria-label="Check for updates" title="Check for updates"${checking ? ' aria-disabled="true"' : ''} data-check>${CHECK_ICON}</button>${said}`;
+}
 function panelFootHtml() {
   const version = UPDATE_STEP === 'updated' ? NEW_VERSION : RUNNING_VERSION;
-  return `<div class="acct-foot">${updateBoxHtml()}<p class="version">Version ${version}</p></div>`;
+  return `<div class="acct-foot">${updateBoxHtml()}<p class="version">Version ${version}${checkHtml()}</p></div>`;
 }
+document.addEventListener('click', e => {
+  if (!e.target.closest('[data-check]')) return;
+  const q = new URLSearchParams(location.search);
+  if (q.get('check') === 'checking') return;
+  q.set('check', 'checking'); location.search = q.toString();
+});
+document.addEventListener('DOMContentLoaded', () => {
+  // The mock-up plays a check through: after a moment it is up to date, unless ?update= says one was found.
+  if (UPDATE_CHECK !== 'checking') return;
+  setTimeout(() => { const q = new URLSearchParams(location.search); q.set('check', UPDATE_KIND ? 'found' : 'uptodate'); if (UPDATE_KIND) q.delete('check'); location.search = q.toString(); }, 1800);
+});
 /* Installing: a screen of its own while Dosh restarts. Each step follows what the page can see (docs/SPEC.md 4.36):
    Closing until the server stops answering, Installing while it does not answer (the new version also upgrades the
    budget then), Opening once it answers with the new version, then the page reloads. &phase=closing | installing |
