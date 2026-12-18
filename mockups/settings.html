@@ -439,16 +439,16 @@ function ssoSection() {
 /* ---------- bank feed (owner, 6 December 2026; docs/SPEC.md 4.17) ---------- */
 /* What openfeed's developer portal asks for before this instance can be registered as an app: the public key it checks,
    either as the key address (a public HTTPS server) or as the key itself, pasted (a private network, or no public
-   address). The privacy policy address is docs/PRIVACY.md on GitHub (DEPLOY.md), not a page of the server. Every figure
+   address), and the privacy policy address, docs/PRIVACY.md on GitHub (DEPLOY.md), not a page of the server. Every figure
    and word of state comes from the server (GET /api/bank-feed). */
+const PRIVACY_URL = 'https://github.com/pitslug/Dosh/blob/main/docs/PRIVACY.md';
 const BF_NOT_PUBLIC = 'This key address is not public, so openfeed cannot reach it. Open Settings through your public address, or paste the public key into openfeed instead.';
 function bankFeedSection() {
   const b = S.bf;
   let keys;
   if (!b.kept) keys = `<div class="error" role="alert">Bank feed keys cannot be made until the server keeps its signing keys. Set DATA_DIR to a kept volume first.</div>`;
   else if (b.keys === 'ready') keys = `${copyField('bf-jurl', b.publicAddress ? JWKS_URL : JWKS_URL.replace('https://budget.example.net', 'http://budget'), 'bf-copy-j', 'Public key address')}
-      ${b.publicAddress ? '' : `<div class="warnbox" role="note"><p>${BF_NOT_PUBLIC}</p></div>`}
-      <p class="note">openfeed must reach this address over HTTPS without signing in. Behind a reverse proxy with its own sign-in, let <code>/.well-known/jwks.json</code> through.</p>
+      ${b.publicAddress ? `<p class="note">If a proxy asks for its own sign-in in front of this app, let <code>/.well-known/jwks.json</code> through, or openfeed cannot read the key.</p>` : `<div class="warnbox" role="note"><p>${BF_NOT_PUBLIC}</p></div>`}
       ${copyField('bf-jtext', JWKS_TEXT, 'bf-copy-t', 'Public key')}
       <p class="note">Or paste the public key into openfeed instead of giving it the address. Nothing then needs to reach this server.</p>` + (b.replacing
       ? `<div class="proof" role="group" aria-labelledby="bf-rq"><p id="bf-rq"><b>Replace the keys?</b> Replacing the keys stops every bank connection made with the old ones until each is made again. A key you pasted into openfeed must be pasted again.</p>
@@ -466,8 +466,11 @@ function bankFeedSection() {
     <div class="btnrow">${btn('bf-app-save', 'Save', 'blue sm', '', appChanged ? '' : 'disabled')}</div>
     ${ready ? '<p class="okbox" role="status">Ready. An administrator can now connect a bank from any budget.</p>'
       : '<p class="note">Banks can be connected once the public key is set up and both IDs are saved.</p>'}`;
-  return `<section aria-labelledby="sec-title"><div class="sechead"><h1 id="sec-title" tabindex="-1">Bank feed ${infoTipHtml('tip-bf-setup', 'About setting up the bank feed', ['Register this instance as an app in openfeed’s developer portal, then give it the public key below: its address, or the key pasted.'])}</h1>
+  return `<section aria-labelledby="sec-title"><div class="sechead"><h1 id="sec-title" tabindex="-1">Bank feed ${infoTipHtml('tip-bf-setup', 'About setting up the bank feed', ['Register this instance as an app in openfeed’s developer portal: give it the privacy policy address and the public key below, then save here the two IDs it gives you.'])}</h1>
     </div>
+    <div class="card"><h2 id="bf-priv">Privacy policy ${infoTipHtml('tip-bf-priv', 'About the privacy policy', ['One notice for every self-run copy, naming no one, so there is nothing to fill in.'])}</h2>
+      ${copyField('bf-purl', PRIVACY_URL, 'bf-copy-p', 'Privacy policy address')}
+      <p class="note"><a href="${PRIVACY_URL}" target="_blank" rel="noreferrer">Read it</a>: you are responsible for it being true of this copy.</p></div>
     <div class="card"><h2 id="bf-keys">Public key ${infoTipHtml('tip-bf-keys', 'About the public key', [b.keys === 'ready' ? 'The other key, which proves each request is this instance’s own, is never published.' : 'Makes this instance’s keys and publishes the public one for openfeed.'])}</h2>${keys}</div>
     <div class="card">${app}</div></section>`;
 }
@@ -641,6 +644,7 @@ const GO = {
     toast(clientId ? 'Saved' : 'Cleared'); S.focus = 'bf-app';
   },
   'bf-copy-j'() { copyText($('#bf-jurl').value, 'bf-jurl', 'Public key address'); return false; },
+  'bf-copy-p'() { copyText(PRIVACY_URL, 'bf-purl', 'Privacy policy address'); return false; },
   'bf-copy-t'() { copyText(JWKS_TEXT, 'bf-jtext', 'Public key'); return false; },
   'bf-setup'() { needProof('bf-keys', 'The keys are this instance’s credential at openfeed.', () => { S.bf.keys = 'ready'; S.focus = 'bf-jurl'; toast('Bank feed keys made. Give openfeed the key address or paste the key.'); }); },
   'bf-replace'() { S.bf.replacing = true; S.focus = 'bf-rq'; },

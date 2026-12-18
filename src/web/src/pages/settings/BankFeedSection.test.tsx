@@ -40,25 +40,33 @@ function open(url = '/settings?section=bankfeed') {
 }
 const type = (el: HTMLElement, value: string) => fireEvent.change(el, { target: { value } });
 const section = () => within(screen.getByRole('region', { name: /^Bank feed/ }));
+const PRIVACY_URL = 'https://github.com/pitslug/Dosh/blob/main/docs/PRIVACY.md';
+const PROXY_NOTE = 'If a proxy asks for its own sign-in in front of this app, let /.well-known/jwks.json through, or openfeed cannot read the key.';
 const keysCard = () => within(screen.getByRole('heading', { name: /^Public key/ }).closest('.card') as HTMLElement);
 
 beforeEach(() => { sessionStorage.clear(); start(); });
 afterEach(cleanup);
 
 describe('bank feed section', () => {
-  it('not set up: the set-up button, no key yet, and no operator or privacy notice', async () => {
+  it('not set up: the set-up button, the privacy policy address, no key yet, and no operator', async () => {
     open();
     expect(await screen.findByRole('heading', { level: 1, name: /^Bank feed/ })).toBeTruthy();
     expect(await screen.findByRole('button', { name: 'Set up bank feed' })).toBeTruthy();
     // The set-up notes are behind an i each: the headings stay, the words are one press away.
     const tip = (label: string) => document.getElementById(screen.getByRole('button', { name: label }).getAttribute('aria-controls') ?? '')?.textContent;
-    expect(tip('About setting up the bank feed')).toBe('Register this instance as an app in openfeed’s developer portal, then give it the public key below: its address, or the key pasted.');
+    expect(tip('About setting up the bank feed')).toBe('Register this instance as an app in openfeed’s developer portal: give it the privacy policy address and the public key below, then save here the two IDs it gives you.');
+    expect(tip('About the privacy policy')).toBe('One notice for every self-run copy, naming no one, so there is nothing to fill in.');
     expect(tip('About the public key')).toBe('Makes this instance’s keys and publishes the public one for openfeed.');
     expect(tip('About the App IDs')).toBe('Once this instance is registered, copy both from openfeed’s developer portal.');
-    // The privacy notice is docs/PRIVACY.md on GitHub (owner, 17 December 2026): nothing here names an operator or a notice.
+    // The privacy notice is docs/PRIVACY.md on GitHub (owner, 17 December 2026): its address is given, with Copy, before
+    // any key, because openfeed's portal asks for both (owner, 18 December 2026); nothing here names an operator.
+    expect((screen.getByLabelText('Privacy policy address') as HTMLInputElement).value).toBe(PRIVACY_URL);
+    expect(screen.getByRole('button', { name: 'Copy privacy policy address' })).toBeTruthy();
+    const read = screen.getByRole('link', { name: 'Read it' });
+    expect(read.getAttribute('href')).toBe(PRIVACY_URL);
+    expect(read.closest('p')?.textContent).toBe('Read it: you are responsible for it being true of this copy.');
     expect(screen.queryByLabelText('Name')).toBeNull();
     expect(screen.queryByLabelText('Contact email')).toBeNull();
-    expect(screen.queryByText(/privacy/i)).toBeNull();
     expect(screen.queryByLabelText('Public key address')).toBeNull();
     expect(screen.queryByLabelText('Public key')).toBeNull();
   });
@@ -72,14 +80,15 @@ describe('bank feed section', () => {
     expect((screen.getByLabelText('Public key') as HTMLInputElement).value).toBe(s.jwksText);
     expect(screen.getByRole('button', { name: 'Copy public key address' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Copy public key' })).toBeTruthy();
-    expect(keysCard().getByText((_, el) => el?.tagName === 'P' && (el.textContent ?? '').startsWith('openfeed must reach this address over HTTPS without signing in.'))).toBeTruthy();
+    // On a public address, the one thing left to say: a proxy's own sign-in must let the key through.
+    expect(keysCard().getByText((_, el) => el?.tagName === 'P' && el.textContent === PROXY_NOTE)).toBeTruthy();
     expect(keysCard().getByText('/.well-known/jwks.json')).toBeTruthy();
     expect(keysCard().getByText('Or paste the public key into openfeed instead of giving it the address. Nothing then needs to reach this server.')).toBeTruthy();
     const keyTip = screen.getByRole('button', { name: 'About the public key' }).getAttribute('aria-controls') ?? '';
     expect(document.getElementById(keyTip)?.textContent).toBe('The other key, which proves each request is this instance’s own, is never published.');
     expect(screen.getByRole('button', { name: 'Replace keys' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Set up bank feed' })).toBeNull();
-    expect(screen.queryByText(/privacy/i)).toBeNull();
+    expect((screen.getByLabelText('Privacy policy address') as HTMLInputElement).value).toBe(PRIVACY_URL);
   });
 
   it('keys unreadable: the server’s words and the set-up button', async () => {
@@ -109,6 +118,9 @@ describe('bank feed section', () => {
     open();
     await screen.findByLabelText('Public key address');
     expect(keysCard().getByText(s.addressWarning ?? '')).toBeTruthy();
+    // The warning already says openfeed cannot reach the address, so the proxy note would only repeat it.
+    expect(keysCard().queryByText((_, el) => el?.tagName === 'P' && el.textContent === PROXY_NOTE)).toBeNull();
+    expect(keysCard().queryByText('/.well-known/jwks.json')).toBeNull();
     // The key to paste is still offered: it is what the warning points to.
     expect((screen.getByLabelText('Public key') as HTMLInputElement).value).toBe(s.jwksText);
     cleanup();
@@ -227,17 +239,19 @@ describe('bank feed section', () => {
     expect(await keysCard().findByText(s.keysNotKeptText)).toBeTruthy();
   });
 
-  it('Copy copies the server’s key address, and the server’s key text exactly', async () => {
+  it('Copy copies the privacy policy address, the server’s key address, and the server’s key text exactly', async () => {
     start({ keys: 'ready' });
     const s = await served();
     const writeText = vi.fn(() => Promise.resolve());
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
     open();
-    fireEvent.click(await screen.findByRole('button', { name: 'Copy public key address' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy privacy policy address' }));
+    expect(await screen.findByText('Privacy policy address copied')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Copy public key address' }));
     expect(await screen.findByText('Public key address copied')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Copy public key' }));
-    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(2));
-    expect(writeText.mock.calls).toEqual([[s.jwksUrl], [s.jwksText]]);
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(3));
+    expect(writeText.mock.calls).toEqual([[PRIVACY_URL], [s.jwksUrl], [s.jwksText]]);
     expect(await screen.findByText('Public key copied')).toBeTruthy();
   });
 
