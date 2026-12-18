@@ -160,9 +160,14 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
     /// </summary>
     public Task<StarterResult> AddStarterAsync() => SerialisableAsync(async () =>
     {
-        if (!StarterCategories.Offered(await db.Set<Category>().AsNoTracking().ToListAsync()))
+        // One read of each, for the offer, every name and the order (as RequireNameFreeAsync reads them).
+        var categories = await db.Set<Category>().AsNoTracking().ToListAsync();
+        var groups = await db.Set<CategoryGroup>().AsNoTracking().ToListAsync();
+        if (!StarterCategories.Offered(categories))
             throw ApiProblem.Conflict(StarterCategories.HasCategoriesRefusal, StarterCategories.HasCategoriesCode);
-        var groupOrder = (await db.Set<CategoryGroup>().MaxAsync(g => (int?)g.SortOrder) ?? -1) + 1;
+        foreach (var (_, names) in StarterCategories.List)
+            foreach (var name in names) RequireNameFree(categories, groups, name, null);
+        var groupOrder = (groups.Count == 0 ? -1 : groups.Max(g => g.SortOrder)) + 1;
         var count = 0;
         foreach (var (groupName, names) in StarterCategories.List)
         {
@@ -170,7 +175,6 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
             db.Add(group);
             for (var i = 0; i < names.Count; i++)
             {
-                await RequireNameFreeAsync(names[i], null);
                 db.Add(new Category { GroupId = group.Id, Name = names[i], Kind = CategoryKind.Normal, SortOrder = i });
                 count++;
             }
@@ -428,10 +432,15 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
     /// </summary>
     public static async Task RequireNameFreeAsync(AppDbContext db, string name, Guid? selfId)
     {
-        var categories = await db.Set<Category>().AsNoTracking()
-            .Select(c => new { c.Id, c.GroupId, c.ParentId, c.Name, c.IsHidden, c.SortOrder })
-            .ToListAsync();
-        var groups = await db.Set<CategoryGroup>().AsNoTracking().ToDictionaryAsync(g => g.Id, g => (g.Name, g.SortOrder));
+        var categories = await db.Set<Category>().AsNoTracking().ToListAsync();
+        var groups = await db.Set<CategoryGroup>().AsNoTracking().ToListAsync();
+        RequireNameFree(categories, groups, name, selfId);
+    }
+
+    /// <summary>The one-name rule over categories and groups already read, so several names are checked against one read.</summary>
+    public static void RequireNameFree(IReadOnlyList<Category> categories, IReadOnlyList<CategoryGroup> groupRows, string name, Guid? selfId)
+    {
+        var groups = groupRows.ToDictionary(g => g.Id, g => (g.Name, g.SortOrder));
         var taken = categories
             .Where(c => c.Id != selfId && string.Equals(c.Name.Trim(), name, StringComparison.OrdinalIgnoreCase))
             .OrderBy(c => groups.TryGetValue(c.GroupId, out var g) ? g.SortOrder : int.MaxValue)

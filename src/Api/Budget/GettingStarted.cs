@@ -1,4 +1,5 @@
 using Budgeting.Api.Categories;
+using Budgeting.Engine;
 
 namespace Budgeting.Api.Budget;
 
@@ -16,11 +17,21 @@ public sealed record GettingStartedView(
 /// </summary>
 public static class GettingStarted
 {
+    /// <summary>The cut-over (owner, 19 December 2026): only a budget created at or after it is new.</summary>
+    public static readonly DateTimeOffset ShownFromDate = new(2026, 12, 20, 0, 0, 0, TimeSpan.Zero);
+
+    /// <summary>
+    /// Whether the budget is new for the card, from its own row: created at or after <see cref="ShownFromDate"/> and not brought
+    /// by an import (a YNAB import brings a budget already in use). The third part, that the person sees no earlier budget, is
+    /// <c>BudgetVisibility.SeesEarlierAsync</c>, asked only when this holds.
+    /// </summary>
+    public static bool IsNew(BudgetSnapshot s) => s.BudgetCreatedAt >= ShownFromDate && !s.BudgetImported;
+
     public static GettingStartedView For(BudgetSnapshot s, BudgetComputation c)
     {
-        var current = s.CurrentMonth.Key;
         var unallocated = c.CurrentResult.Unallocated.Cents;
-        var allocated = s.Allocations.Any(a => a.Month == current && a.AmountCents != 0);
+        // Money given a job this month or later: a later month's allocation is drawn from today's Unallocated.
+        var allocated = s.Allocations.Any(a => a.AmountCents != 0 && YearMonth.FromKey(a.Month) >= s.CurrentMonth);
         var hidden = s.Categories.Where(x => x.IsHidden).Select(x => x.Id).ToHashSet();
         return new GettingStartedView(
             Accounts: s.Accounts.Any(a => !a.IsClosed),
