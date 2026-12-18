@@ -50,7 +50,7 @@ public sealed class VersionReadTests : IDisposable
 
         var body = await ReadAsync(host);
 
-        Assert.Equal(new[] { "version", "latest", "releaseUrl", "installKind", "canInstall" }, body.EnumerateObject().Select(p => p.Name).ToArray());
+        Assert.Equal(new[] { "version", "latest", "releaseUrl", "installKind", "canInstall", "canCheck", "lastCheck" }, body.EnumerateObject().Select(p => p.Name).ToArray());
         Assert.Equal("1.0.0", Text(body, "version"));
         Assert.Null(Text(body, "latest"));
         Assert.Null(Text(body, "releaseUrl"));
