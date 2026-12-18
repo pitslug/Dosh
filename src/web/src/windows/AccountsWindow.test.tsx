@@ -244,7 +244,8 @@ describe('the Accounts window', () => {
     fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'House bills' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(names('Cash')).toContain('House bills'));
-    expect(document.activeElement).toBe(group('Cash').getByRole('button', { name: 'Edit House bills' }));
+    // The list can redraw before the dialog has closed and handed the focus back: wait for the focus too (CI, 18 December 2026).
+    await waitFor(() => expect(document.activeElement).toBe(group('Cash').getByRole('button', { name: 'Edit House bills' })));
   });
 
   it('the fixture answers as the server: a list that is not the group, or an order from a stale list, is 409; no list as seen is 400', async () => {
