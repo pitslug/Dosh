@@ -351,9 +351,13 @@ public static partial class AppEvents
     [LoggerMessage(Level = LogLevel.Information, Message = "Install asked of the tray {UserId}")]
     public static partial void UpdateInstallAsked(ILogger logger, Guid? userId);
 
-    /// <summary>Install was pressed with an update ready, but no tray could be reached through the update event.</summary>
+    /// <summary>Install was pressed with an update ready, but this process was given no update event to signal.</summary>
     [LoggerMessage(Level = LogLevel.Warning, Message = "Install could not reach the tray")]
     public static partial void UpdateInstallNoTray(ILogger logger);
+
+    /// <summary>Install was pressed, but the tray did not take the request within the wait (it refused, or is not there).</summary>
+    [LoggerMessage(Level = LogLevel.Information, Message = "Install was not taken by the tray")]
+    public static partial void UpdateInstallNotTaken(ILogger logger);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "STOP_WHEN_STDIN_CLOSES must be true or false; start-up stopped")]
     public static partial void StopWhenStdinClosesInvalid(ILogger logger);

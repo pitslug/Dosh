@@ -33,8 +33,7 @@ public sealed class AboutFeature : IFeature
         services.AddSingleton<LatestRelease>();
         services.AddSingleton<GitHubHttpHandlerFactory>();
         // The tray's update event, by the name the tray gave this server (docs/SPEC.md 4.36); none on a server.
-        services.AddSingleton<IUpdateSignal>(sp =>
-            new NamedEventUpdateSignal(sp.GetRequiredService<IConfiguration>()[NamedEventUpdateSignal.EventVariable]));
+        services.AddSingleton<IUpdateSignal>(_ => NamedEventUpdateSignal.FromEnvironment());
         services.TryAddSingleton(TimeProvider.System);
 
         // Only a server with the check on asks GitHub. A bad value registers nothing here; InstallStartup then stops start-up.
