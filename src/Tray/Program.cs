@@ -7,10 +7,14 @@ using Velopack;
 
 namespace Budgeting.Tray;
 
-/// <summary>The tray's command line: <c>--at-sign-in</c>, and for a hand run <c>--server &lt;exe&gt; --data &lt;folder&gt;</c>.</summary>
-internal sealed record Arguments(bool StartedAtSignIn, string? ServerExe, string? DataFolder)
+/// <summary>
+/// The tray's command line: <c>--at-sign-in</c>, <c>--no-browser</c> (the start after a Restart to update the web page asked
+/// for, docs/SPEC.md 4.35), and for a hand run <c>--server &lt;exe&gt; --data &lt;folder&gt;</c>.
+/// </summary>
+internal sealed record Arguments(bool StartedAtSignIn, string? ServerExe, string? DataFolder, bool NoBrowser = false)
 {
     public const string AtSignIn = "--at-sign-in";
+    public const string NoBrowserArgument = UpdateRules.NoBrowserArgument;
     public const string Server = "--server";
     public const string Data = "--data";
 
@@ -21,6 +25,7 @@ internal sealed record Arguments(bool StartedAtSignIn, string? ServerExe, string
     public static Arguments? Parse(IReadOnlyList<string> args, out string? refusal)
     {
         var atSignIn = false;
+        var noBrowser = false;
         string? server = null, data = null;
         for (var i = 0; i < args.Count; i++)
         {
@@ -28,6 +33,9 @@ internal sealed record Arguments(bool StartedAtSignIn, string? ServerExe, string
             {
                 case AtSignIn:
                     atSignIn = true;
+                    break;
+                case NoBrowserArgument:
+                    noBrowser = true;
                     break;
                 case Server or Data when i + 1 >= args.Count || args[i + 1].Length == 0:
                     refusal = args[i] + " needs a path after it.";
@@ -46,7 +54,7 @@ internal sealed record Arguments(bool StartedAtSignIn, string? ServerExe, string
             return null;
         }
         refusal = null;
-        return new Arguments(atSignIn, server, data);
+        return new Arguments(atSignIn, server, data, noBrowser);
     }
 
     private static string FullPath(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
@@ -128,7 +136,7 @@ internal static class Program
             {
                 // Started again while one runs: open the pages (never for a start at sign-in) and leave the running tray
                 // alone.
-                if (!arguments.StartedAtSignIn && ReadPort(paths.SettingsFile) is { } port) OpenBrowser(port);
+                if (!arguments.StartedAtSignIn && !arguments.NoBrowser && ReadPort(paths.SettingsFile) is { } port) OpenBrowser(port);
                 return 0;
             }
 
@@ -155,7 +163,7 @@ internal static class Program
             log.Write("The tray ended on an unexpected error: " + e.ExceptionObject.GetType().Name + ".");
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
 
-        log.Write("The tray started" + (arguments.StartedAtSignIn ? " at sign-in." : "."));
+        log.Write("The tray started" + (arguments.StartedAtSignIn ? " at sign-in." : arguments.NoBrowser ? " after an update the page asked for." : "."));
         log.Prune();
 
         // Only here, holding the single-instance name and before the server starts: the updater swaps the program once
@@ -191,9 +199,13 @@ internal static class Program
 
         // The uninstall asks a running tray to quit through this event (docs/SPEC.md 4.35).
         using var quitEvent = new EventWaitHandle(false, EventResetMode.AutoReset, InstallIds.QuitEventName(sid));
+        // The server asks for Restart to update through this one when an administrator presses Install (docs/SPEC.md 4.36);
+        // its name reaches the server only through the environment the tray gives it.
+        var updateEventName = InstallIds.UpdateEventName(sid);
+        using var updateEvent = new EventWaitHandle(false, EventResetMode.AutoReset, updateEventName);
 
         SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
-        using var app = new TrayApp(arguments, paths, displayName, log, quitEvent,
+        using var app = new TrayApp(arguments, paths, displayName, log, quitEvent, updateEvent, updateEventName,
             VelopackUpdates.For(arguments, paths, log));
         Application.Run(app);
         log.Write("The tray stopped.");

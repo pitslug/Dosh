@@ -106,10 +106,10 @@ internal sealed class VelopackUpdates : IReleaseSource
 
     public IReadyUpdate? PendingRestart => manager.UpdatePendingRestart is { } asset ? new Ready(asset) : null;
 
-    // Starts the updater, which waits for this process to end. No arguments on a restart: the tray that starts again
-    // opens the browser (docs/SPEC.md 4.34).
-    public void Apply(IReadyUpdate ready, bool restart) =>
-        manager.WaitExitThenApplyUpdates(((Ready)ready).Asset, silent: true, restart, []);
+    // Starts the updater, which waits for this process to end. The tray that starts again opens the browser unless the
+    // arguments hold --no-browser (a Restart to update the web page asked for, docs/SPEC.md 4.35 and 4.36).
+    public void Apply(IReadyUpdate ready, bool restart, IReadOnlyList<string> restartArguments) =>
+        manager.WaitExitThenApplyUpdates(((Ready)ready).Asset, silent: true, restart, restartArguments.ToArray());
 
     private sealed class Found(UpdateInfo info) : IFoundUpdate
     {

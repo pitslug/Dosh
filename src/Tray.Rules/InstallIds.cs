@@ -32,6 +32,13 @@ public static partial class InstallIds
     /// <summary>The event the uninstall signals to ask a running tray to quit (docs/SPEC.md 4.35).</summary>
     public static string QuitEventName(string sid) => "Local\\" + PackageId + "-quit-" + Checked(sid);
 
+    /// <summary>
+    /// The event the server signals when an administrator presses Install on the web page (docs/SPEC.md 4.36): the tray
+    /// waits on it and answers it as Restart to update, opening no browser tab afterwards. The tray gives the server this
+    /// name in its environment (<see cref="ServerEnvironment"/>); the server never works it out.
+    /// </summary>
+    public static string UpdateEventName(string sid) => "Local\\" + PackageId + "-update-" + Checked(sid);
+
     /// <summary>The data folder, given the account's <c>%LOCALAPPDATA%</c>.</summary>
     public static string DataFolder(string localAppData) => Path.Combine(localAppData, DataFolderName);
 

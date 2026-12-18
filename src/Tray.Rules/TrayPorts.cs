@@ -144,7 +144,14 @@ public interface ITrayThread
 }
 
 /// <summary>How the tray is started.</summary>
-public sealed record TrayOptions(string DisplayName, string DataFolder, bool StartedAtSignIn);
+public sealed record TrayOptions(string DisplayName, string DataFolder, bool StartedAtSignIn)
+{
+    /// <summary>Started again by a Restart to update the web page asked for (<see cref="UpdateRules.NoBrowserArgument"/>): no browser tab.</summary>
+    public bool NoBrowser { get; init; }
+
+    /// <summary>The update event's name (<see cref="InstallIds.UpdateEventName"/>), given to the server; null for none.</summary>
+    public string? UpdateEventName { get; init; }
+}
 
 /// <summary>Every port the core is given.</summary>
 public sealed record TrayPorts(

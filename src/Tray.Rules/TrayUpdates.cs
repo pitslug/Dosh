@@ -35,8 +35,9 @@ public interface IUpdates
     bool ApplyAndExit();
 
     /// <summary>After the server has stopped, on Restart to update: starts applying the ready update once the tray has
-    /// exited, then starts the tray again, opening the browser. False when the updater could not be started (logged).</summary>
-    bool ApplyAndRestart();
+    /// exited, then starts the tray again, opening the browser only when <paramref name="openBrowser"/> (a Restart to update
+    /// the web page asked for opens none). False when the updater could not be started (logged).</summary>
+    bool ApplyAndRestart(bool openBrowser);
 }
 
 /// <summary>No updates: a hand run, a tray Velopack did not install, or update checks switched off.</summary>
@@ -54,7 +55,7 @@ public sealed class NoUpdates : IUpdates
 
     public bool ApplyAndExit() => false;
 
-    public bool ApplyAndRestart() => false;
+    public bool ApplyAndRestart(bool openBrowser) => false;
 }
 
 /// <summary>An update downloaded (or waiting from an earlier download), ready to apply.</summary>
@@ -85,8 +86,11 @@ public interface IReleaseSource
     /// <summary>An update downloaded earlier and waiting, or null.</summary>
     IReadyUpdate? PendingRestart { get; }
 
-    /// <summary>Starts the updater, which waits for this process to exit; throws when it cannot be started.</summary>
-    void Apply(IReadyUpdate ready, bool restart);
+    /// <summary>
+    /// Starts the updater, which waits for this process to exit; throws when it cannot be started. With
+    /// <paramref name="restart"/> it then starts the tray with <paramref name="restartArguments"/>.
+    /// </summary>
+    void Apply(IReadyUpdate ready, bool restart, IReadOnlyList<string> restartArguments);
 }
 
 /// <summary>
@@ -168,18 +172,18 @@ public sealed class TrayUpdates(IReleaseSource source, string configFolder, ITra
         }
     }
 
-    public bool ApplyAndExit() => Apply(restart: false);
+    public bool ApplyAndExit() => Apply(restart: false, []);
 
-    public bool ApplyAndRestart() => Apply(restart: true);
+    public bool ApplyAndRestart(bool openBrowser) => Apply(restart: true, openBrowser ? [] : [UpdateRules.NoBrowserArgument]);
 
     // Starts the updater, which waits for this process to end (60 seconds at most): the tray then closes as it always
     // does, so its message loop returns, the last log line is written and the single-instance name is let go first.
-    private bool Apply(bool restart)
+    private bool Apply(bool restart, IReadOnlyList<string> restartArguments)
     {
         if (Volatile.Read(ref ready) is not { } asset) return false;
         try
         {
-            source.Apply(asset, restart);
+            source.Apply(asset, restart, restartArguments);
             return true;
         }
         catch (Exception e)

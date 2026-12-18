@@ -144,7 +144,7 @@ public class TrayUpdatesTests
 
         Assert.True(rig.Updates.IsReady);
         Assert.Empty(rig.Releases.DownloadTokens);
-        Assert.True(rig.Updates.ApplyAndRestart());
+        Assert.True(rig.Updates.ApplyAndRestart(openBrowser: true));
         Assert.Equal([("1.0.1", true)], rig.Releases.Applies);
     }
 
@@ -178,8 +178,9 @@ public class TrayUpdatesTests
         rig.Releases.FailApplies = new IOException();
 
         Assert.False(rig.Updates.ApplyAndExit());
-        Assert.False(rig.Updates.ApplyAndRestart());
+        Assert.False(rig.Updates.ApplyAndRestart(openBrowser: false));
         Assert.Equal([("1.0.1", false), ("1.0.1", true)], rig.Releases.Applies);
+        Assert.Equal([[], [UpdateRules.NoBrowserArgument]], rig.Releases.ApplyArguments);
         Assert.Contains("The update could not be applied: IOException.", rig.Log.Lines);
     }
 
@@ -205,6 +206,6 @@ public class TrayUpdatesTests
         Assert.False(none.IsChecking);
         Assert.Equal(UpdateCheckOutcome.UpToDate, Done(none.CheckAsync()));
         Assert.False(none.ApplyAndExit());
-        Assert.False(none.ApplyAndRestart());
+        Assert.False(none.ApplyAndRestart(openBrowser: true));
     }
 }

@@ -21,8 +21,8 @@ public enum ServerState
 /// The tray's behaviour (docs/SPEC.md 4.34 and 4.35): the server's runs, what the menu shows and what each entry does,
 /// backups, the password reset, updates, quitting and restarting to update. Everything outside it is a port
 /// (<see cref="TrayPorts"/>), so src/Tray is the Windows shell only and this is tested with fakes.
-/// Every member runs on the tray's one thread, except <see cref="QuitEventSignalled"/>; a server's exit, the quit event
-/// and a ready update are posted to it through <see cref="Post"/>.
+/// Every member runs on the tray's one thread, except <see cref="QuitEventSignalled"/> and <see cref="UpdateEventSignalled"/>;
+/// a server's exit, the two events and a ready update are posted to it through <see cref="Post"/>.
 /// </summary>
 public sealed class TrayCore : IDisposable
 {
@@ -48,11 +48,16 @@ public sealed class TrayCore : IDisposable
     private readonly TimeProvider time;
     private readonly Func<string, string?> environmentVariable;
     private readonly RestartLimiter restarts;
+    private readonly string? updateEventName;
 
     private IServerRun? server;
     private ServerState state = ServerState.Idle;
     private PendingExit pendingExit = PendingExit.None;
     private bool openBrowserWhenUp;
+    /// <summary>Whether the tray a Restart to update starts again opens the browser: not when the web page asked for it.</summary>
+    private bool restartOpensBrowser = true;
+    /// <summary>The last notification was the Update ready words, so clicking it is Restart to update.</summary>
+    private bool noticeRestarts;
     private bool exiting;
     private bool applyOnQuit = true;
     private bool quitWhileExiting;
@@ -88,7 +93,8 @@ public sealed class TrayCore : IDisposable
         environmentVariable = ports.EnvironmentVariable;
         restarts = new RestartLimiter(time);
         prunedOn = Today;
-        openBrowserWhenUp = !options.StartedAtSignIn;
+        openBrowserWhenUp = !options.StartedAtSignIn && !options.NoBrowser;
+        updateEventName = options.UpdateEventName;
         updates.Ready += () => Post(OnUpdateReady);
     }
 
@@ -176,7 +182,7 @@ public sealed class TrayCore : IDisposable
         IServerRun run;
         try
         {
-            run = launcher.Start(ServerEnvironment.For(dataFolder, port, environmentVariable, reset),
+            run = launcher.Start(ServerEnvironment.For(dataFolder, port, environmentVariable, reset, updateEventName),
                 (r, code) => Post(() => OnExitedOnItsOwn(r, code)));
         }
         catch (Exception e) when (e is Win32Exception or IOException or InvalidOperationException or ArgumentException)
@@ -327,11 +333,31 @@ public sealed class TrayCore : IDisposable
         Quit();
     });
 
-    /// <summary>Restart to update: only while an update is ready and no check runs.</summary>
-    public void RestartToUpdate()
+    /// <summary>
+    /// The update event, from any thread: the web page's Install (docs/SPEC.md 4.36), through the server. Posted, and
+    /// answered as Restart to update with all its rules, except that the tray that starts again opens no browser tab.
+    /// </summary>
+    public void UpdateEventSignalled() => Post(() =>
+    {
+        log.Write("The update event was signalled.");
+        RestartToUpdate(openBrowser: false);
+    });
+
+    /// <summary>A click on the tray's notification: Restart to update when it was the Update ready words, otherwise nothing.</summary>
+    public void NoticeClicked()
+    {
+        if (!noticeRestarts) return;
+        RestartToUpdate();
+    }
+
+    /// <summary>Restart to update, from the menu or the Update ready notice: only while an update is ready and no check runs.</summary>
+    public void RestartToUpdate() => RestartToUpdate(openBrowser: true);
+
+    private void RestartToUpdate(bool openBrowser)
     {
         if (exiting || pendingExit != PendingExit.None || !updates.IsReady || updates.IsChecking) return;
         pendingExit = PendingExit.RestartToUpdate;
+        restartOpensBrowser = openBrowser;
         log.Write("Restart to update.");
         leaves++;
         dialogs.CloseAll();
@@ -356,7 +382,7 @@ public sealed class TrayCore : IDisposable
         if (pending == PendingExit.RestartToUpdate)
         {
             log.Write("Applying the update and starting again.");
-            if (!updates.ApplyAndRestart())
+            if (!updates.ApplyAndRestart(restartOpensBrowser))
             {
                 if (quitWhileExiting)
                 {
@@ -369,6 +395,7 @@ public sealed class TrayCore : IDisposable
                 log.Write("Restart to update could not start the update; the server starts again.");
                 exiting = false;
                 pendingExit = PendingExit.None;
+                restartOpensBrowser = true;
                 server?.Dispose();
                 server = null;
                 SetState(ServerState.Idle);
@@ -669,7 +696,7 @@ public sealed class TrayCore : IDisposable
     {
         if (exiting) return;
         log.Write("An update is ready.");
-        Notify(string.Format(CultureInfo.InvariantCulture, TrayWords.UpdateReady, displayName));
+        Notify(string.Format(CultureInfo.InvariantCulture, TrayWords.UpdateReady, displayName), restartsOnClick: true);
         RefreshMenu();
     }
 
@@ -716,7 +743,7 @@ public sealed class TrayCore : IDisposable
             }
             if (exiting) return;
             if (UpdateRules.CheckWords(outcome) is { } words)
-                Notify(string.Format(CultureInfo.InvariantCulture, words, displayName));
+                Notify(string.Format(CultureInfo.InvariantCulture, words, displayName), restartsOnClick: words == TrayWords.UpdateReady);
         });
         // After the check has begun: the entry and Restart to update are greyed while it runs.
         RefreshMenu();
@@ -779,9 +806,11 @@ public sealed class TrayCore : IDisposable
         desktop.Draw(menu);
     }
 
-    private void Notify(string text)
+    /// <summary>A notification; <paramref name="restartsOnClick"/> for the Update ready words, whose click is Restart to update.</summary>
+    private void Notify(string text, bool restartsOnClick = false)
     {
         if (closed) return;
+        noticeRestarts = restartsOnClick;
         desktop.Notify(text);
     }
 
