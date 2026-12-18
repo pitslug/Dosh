@@ -1,4 +1,4 @@
-import { useRef, type MouseEvent, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, type MouseEvent, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { api, errorText } from '../../api';
 import type { Account, BudgetMonth, GettingStarted } from '../../api/types';
@@ -7,7 +7,7 @@ import { formatMoney } from '../../money';
 import { useInvalidatePlan } from '../../queries';
 import { useAddAccount } from '../../shell/editAccount';
 import { useToast } from '../../ui/Toast';
-import type { FocusTarget } from '../../ui/useFocusTarget';
+import { focusHome } from '../../shell/focusHome';
 import { useOpenWindow } from '../../windows/BudgetWindows';
 
 const INTRO = 'Dosh works like envelopes: every dollar you have goes into one, and you spend from the envelope. When one runs low, you choose which other envelope to take from.';
@@ -48,13 +48,12 @@ const Tick = () => (
  * budgeting, the idea in two sentences and five steps, each ticked only from the server's facts (`facts`). The first step not
  * done is open with its sentence and button; a done one shows a tick and Done; any other is one line.
  *
- * A step's button goes when its step is done, often while the window it opened is still open, so the focus it had is moved
- * deliberately (`focusTo`, the page's, which outlives the card): back to the button if it is still there, otherwise to the
- * open step's first button, otherwise the card's heading, and once the card has gone, the first control after where it was.
+ * A step's button goes when its step is done. The open step's first button (or the heading, when it has none) carries
+ * `data-focus-home`, so a dialog or window whose opener has gone returns there (`focusHome`); a button that goes while it has
+ * the focus hands it there too; and when the card itself goes with the focus in it (Skip, or the last step done), the first
+ * control after it that can take the focus gets it.
  */
-export function GettingStartedCard({ data, facts, accounts, onSkip, focusTo }: {
-  data: BudgetMonth; facts: GettingStarted; accounts: Account[]; onSkip: (next: HTMLElement | null) => void; focusTo: (t: FocusTarget) => void;
-}) {
+export function GettingStartedCard({ data, facts, accounts, onSkip }: { data: BudgetMonth; facts: GettingStarted; accounts: Account[]; onSkip: () => void }) {
   const budgetId = data.budgetId;
   const openWindow = useOpenWindow();
   const addAccount = useAddAccount();
@@ -62,28 +61,40 @@ export function GettingStartedCard({ data, facts, accounts, onSkip, focusTo }: {
   const toast = useToast();
   const root = useRef<HTMLElement>(null);
   const sending = useRef(false);
+  /** The control in the card that last took the focus, until the focus leaves for somewhere else. */
+  const focused = useRef<HTMLElement | null>(null);
 
-  /** Where the focus goes once `pressed` may have gone (see above), worked out when it is asked. */
-  const returnFrom = (pressed: HTMLElement) => {
-    const after = root.current ? firstAfter(root.current) : null;
-    return (): HTMLElement | null => {
-      if (pressed.isConnected) return pressed;
-      const card = root.current?.isConnected ? root.current : null;
-      if (card) return card.querySelector<HTMLElement>('li[aria-current="step"] .gs-act .btn') ?? card.querySelector<HTMLElement>('#gs-t');
-      return after?.isConnected ? after : null;
+  // After every render: the card's place to return to is the open step's first button, or the heading when it has none (an
+  // attribute React does not manage); and a button that went while it had the focus (its step done) hands it there.
+  useLayoutEffect(() => {
+    const card = root.current;
+    if (!card) return;
+    card.querySelectorAll('[data-focus-home]').forEach((x) => x.removeAttribute('data-focus-home'));
+    (card.querySelector('li[aria-current="step"] .gs-act .btn') ?? card.querySelector('#gs-t'))?.setAttribute('data-focus-home', '');
+    const was = focused.current;
+    if (!was || was.isConnected) return;
+    focused.current = null;
+    if (document.activeElement === document.body || document.activeElement === null) focusHome();
+  });
+  // The card going with the focus in it hands it to the first control after it.
+  useLayoutEffect(() => {
+    const card = root.current;
+    return () => {
+      if (!card || !card.contains(document.activeElement)) return;
+      const after = firstAfter(card);
+      queueMicrotask(() => {
+        if (document.activeElement !== document.body && document.activeElement !== null) return;
+        if (after?.isConnected) after.focus(); else focusHome();
+      });
     };
-  };
+  }, []);
 
   /** The dialog gives the focus back to what had it when it opened, so the button pressed takes it first. */
-  const opening = (open: (back: () => HTMLElement | null) => void) => (e: MouseEvent<HTMLButtonElement>) => {
-    e.currentTarget.focus();
-    open(returnFrom(e.currentTarget));
-  };
+  const opening = (open: (back: HTMLElement) => void) => (e: MouseEvent<HTMLButtonElement>) => { e.currentTarget.focus(); open(e.currentTarget); };
 
-  async function addStarter(pressed: HTMLElement) {
+  async function addStarter() {
     if (sending.current) { toast(STARTER_ON_WAY); return; }
     sending.current = true;
-    const back = returnFrom(pressed);
     try {
       try {
         const added = await api.forBudget(budgetId).addStarterCategories();
@@ -96,12 +107,6 @@ export function GettingStartedCard({ data, facts, accounts, onSkip, focusTo }: {
     } finally {
       sending.current = false;
     }
-    // Only if the focus is still where the press left it: a person who moved on meanwhile keeps their place.
-    focusTo(() => {
-      const now = document.activeElement;
-      if (now instanceof HTMLElement && now !== document.body && now !== pressed && !root.current?.contains(now)) return now;
-      return back() ?? document.body;
-    });
   }
 
   const steps: { title: string; done: boolean; why: ReactNode; act?: ReactNode }[] = [
@@ -119,7 +124,7 @@ export function GettingStartedCard({ data, facts, accounts, onSkip, focusTo }: {
       title: 'Make your envelopes', done: facts.envelopes,
       why: 'A category for each thing your money is for: rent, groceries, petrol, a holiday. Start with a few; you can add more any time.',
       act: <>
-        {facts.offersSuggestedList && <><button className="btn" type="button" onClick={(e) => void addStarter(e.currentTarget)}>Use a suggested list</button>{' '}</>}
+        {facts.offersSuggestedList && <><button className="btn" type="button" onClick={() => void addStarter()}>Use a suggested list</button>{' '}</>}
         <button className="btn ghost" type="button" aria-haspopup="dialog" onClick={opening((back) => openWindow({ kind: 'categories', back }))}>Add my own</button>
       </>,
     },
@@ -141,10 +146,12 @@ export function GettingStartedCard({ data, facts, accounts, onSkip, focusTo }: {
   const doneCount = steps.filter((s) => s.done).length;
 
   return (
-    <section className="getting-started" aria-labelledby="gs-t" ref={root}>
+    <section className="getting-started" aria-labelledby="gs-t" ref={root}
+      onFocus={(e) => { focused.current = e.target; }}
+      onBlur={(e) => { if (e.relatedTarget instanceof Node && !root.current?.contains(e.relatedTarget)) focused.current = null; }}>
       <div className="gs-head">
         <div><h2 id="gs-t" tabIndex={-1}>Getting started</h2><p>{INTRO}</p></div>
-        <button className="linkbtn" type="button" onClick={() => onSkip(root.current ? firstAfter(root.current) : null)}>Skip</button>
+        <button className="linkbtn" type="button" onClick={onSkip}>Skip</button>
       </div>
       <ol className="gs-steps">
         {steps.map((s, i) => {

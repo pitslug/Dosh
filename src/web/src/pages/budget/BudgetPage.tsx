@@ -31,7 +31,6 @@ import { useGroupPanel } from './GroupPanel';
 import { PanelGrip } from '../../shell/PanelGrip';
 import { DETAIL_PANEL, detailCap, widthStyle } from '../../shell/panelWidth';
 import { usePanelWidth } from '../../shell/usePanelWidth';
-import { useFocusTarget } from '../../ui/useFocusTarget';
 import { GettingStartedCard } from './GettingStartedCard';
 import { useGettingStarted } from './useGettingStarted';
 
@@ -83,7 +82,6 @@ export function BudgetPage() {
     allocate.editing || mover.open ? UNDO_TEXT.amountOpen : rowMenu.asking || groupPanel.asking ? HIDE_TEXT.questionOpen : null);
   // Getting started (SPEC 4.38): ticked only from the server's facts, gone once all are done or it is hidden.
   const [starting, skipStart] = useGettingStarted(budgetId, data?.gettingStarted);
-  const focusTo = useFocusTarget();
   // Why nothing shows, if nothing does: from every group and category, hidden ones included. Getting started says it instead.
   const empty = useMemo(() => (data && !starting ? emptyReason(data.groups) : null), [data, starting]);
   const shown = shownData;
@@ -106,8 +104,7 @@ export function BudgetPage() {
     <div className="col">
       <Headline data={shown} target={target} month={month} view={view} onView={setView} currentMonth={currentMonth} onMonth={setMonth} undo={undo} layoutSwitch={!phone} />
       {starting && data?.gettingStarted && (
-        <GettingStartedCard data={data} facts={data.gettingStarted} accounts={accounts} focusTo={focusTo}
-          onSkip={(next) => { skipStart(); focusTo(() => (next?.isConnected ? next : document.body)); }} />
+        <GettingStartedCard data={data} facts={data.gettingStarted} accounts={accounts} onSkip={skipStart} />
       )}
       <ModeBar data={shown} view={view} />
       {budget.error && (

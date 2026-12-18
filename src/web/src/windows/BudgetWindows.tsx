@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { Budget } from '../api/types';
 import { L } from '../labels';
+import { focusHome } from '../shell/focusHome';
 import { AccountsWindow } from './AccountsWindow';
 import { CategoriesWindow } from './CategoriesWindow';
 import { IncomeWindow } from './IncomeWindow';
@@ -13,11 +14,8 @@ export interface WindowRequest {
   kind: WindowKind;
   /** Categories only: the category to scroll to and mark (the budget page's Edit categories). */
   at?: string;
-  /**
-   * Where the focus goes back to on close; by default whatever had it when the window opened. A function is asked on close,
-   * for an opener that a write in the window may remove (Getting started's step buttons).
-   */
-  back?: HTMLElement | (() => HTMLElement | null) | null;
+  /** Where the focus goes back to on close; by default whatever had it when the window opened. */
+  back?: HTMLElement | null;
 }
 
 const OpenContext = createContext<(r: WindowRequest) => void>(() => undefined);
@@ -49,11 +47,11 @@ export function BudgetWindows({ budget, children }: { budget: Budget | undefined
     setReq({ ...r, back: r.back ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null) });
   }, []);
   const close = useCallback(() => {
-    const back = typeof req?.back === 'function' ? req.back() : req?.back;
+    const back = req?.back;
     setReq(null);
-    // Back where it was opened from; failing that, to the budget menu.
+    // Back where it was opened from; failing that, the page's own place to return to (`focusHome`).
     if (back?.isConnected) back.focus();
-    else document.querySelector<HTMLElement>('.budgetname')?.focus();
+    else focusHome();
   }, [req]);
 
   return (
