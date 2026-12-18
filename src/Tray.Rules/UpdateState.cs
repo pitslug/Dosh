@@ -56,27 +56,59 @@ public static partial class UpdateState
     /// <see cref="IOException"/> or <see cref="UnauthorizedAccessException"/> when it cannot be written; the tray then gives no
     /// answer and acts on nothing.
     /// </summary>
-    public static void WriteTaken(string configDir, string version)
+    public static void WriteTaken(string configDir, string version, string request)
     {
         if (!ReleaseShape().IsMatch(version) && !IsTestBuild(version))
             throw new ArgumentException("An update's version is a release or test version.", nameof(version));
-        WriteAnswer(configDir, "taken", version);
+        WriteAnswer(configDir, "taken", version, request);
     }
 
-    /// <summary>The answer "checking": <c>{ "answer": "checking" }</c>; the tray acts on nothing.</summary>
-    public static void WriteChecking(string configDir) => WriteAnswer(configDir, "checking", null);
+    /// <summary>The answer "checking": <c>{ "answer": "checking", "request": id }</c>; the tray acts on nothing.</summary>
+    public static void WriteChecking(string configDir, string request) => WriteAnswer(configDir, "checking", null, request);
 
-    private static void WriteAnswer(string configDir, string answer, string? version)
+    /// <summary>Removes the answer (a request that turned late while it was written). Throws as <see cref="File.Delete"/>.</summary>
+    public static void ClearAnswer(string configDir) => File.Delete(Path.Combine(configDir, AnswerFileName));
+
+    private static void WriteAnswer(string configDir, string answer, string? version, string request)
     {
+        if (!RequestShape().IsMatch(request)) throw new ArgumentException("A request id is 32 lowercase hex characters.", nameof(request));
         using var buffer = new MemoryStream();
         using (var json = new Utf8JsonWriter(buffer))
         {
             json.WriteStartObject();
             json.WriteString("answer", answer);
             if (version is not null) json.WriteString("version", version);
+            json.WriteString("request", request);
             json.WriteEndObject();
         }
         AtomicFile.WriteAllText(Path.Combine(configDir, AnswerFileName), Encoding.UTF8.GetString(buffer.ToArray()));
+    }
+
+    [GeneratedRegex("^[0-9a-f]{32}\\z", RegexOptions.CultureInvariant)]
+    private static partial Regex RequestShape();
+
+    /// <summary>
+    /// The server's request id from <see cref="RequestFileName"/>: exactly 32 lowercase hex characters (a line ending
+    /// after them allowed), read at most 64 bytes; null for anything else, a missing file or one that cannot be read.
+    /// </summary>
+    public static string? ReadRequest(string configDir)
+    {
+        try
+        {
+            using var stream = new FileStream(Path.Combine(configDir, RequestFileName), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            var buffer = new byte[65];
+            var read = 0;
+            while (read < buffer.Length)
+            {
+                var n = stream.Read(buffer, read, buffer.Length - read);
+                if (n == 0) break;
+                read += n;
+            }
+            if (read > 64) return null;
+            var text = Encoding.ASCII.GetString(buffer, 0, read).TrimEnd('\r', '\n');
+            return RequestShape().IsMatch(text) ? text : null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
     }
 
     /// <summary>

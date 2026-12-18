@@ -332,24 +332,39 @@ public sealed class TrayCore : IDisposable
     });
 
     /// <summary>
-    /// The update event, from any thread: the web page's Install (docs/SPEC.md 4.36), through the server, which waits 2
-    /// seconds for the tray's answer (<c>update-answer.json</c>, then <see cref="ITrayDesktop.UpdateRequestAnswered"/>). The
-    /// time is taken here, off the tray's thread, and a request that reaches the thread later than
-    /// <see cref="UpdateRules.RequestFreshFor"/> is ignored: the server has stopped waiting. Busy checking means no (owner,
-    /// 19 December 2026): during a check the answer is "checking" and nothing is done, then or later. The tray takes a
-    /// request only when it acts on it at once: the answer names the version it installs, then Restart to update with all
-    /// its rules, the tray that starts again opening no browser tab. Leaving, restarting, a password reset, no update ready,
-    /// or an answer that cannot be written: no answer at all.
+    /// The update event, from any thread: the web page's Install (docs/SPEC.md 4.36), through the server, which writes its
+    /// request id (<see cref="UpdateState.RequestFileName"/>), sets the event and waits 2 seconds for the tray's answer
+    /// (<c>update-answer.json</c>, echoing the id, then <see cref="ITrayDesktop.UpdateRequestAnswered"/>). The moment is taken
+    /// here, off the tray's thread, on the monotonic clock; a request older than <see cref="UpdateRules.RequestFreshFor"/>
+    /// when judged, or once its answer is written (the answer is then taken back), is ignored: the server has stopped
+    /// waiting. Busy checking means no (owner, 19 December 2026): during a check the answer is "checking" and nothing is
+    /// done, then or later. While a Restart to update is already under way the answer is "taken" with the version it installs,
+    /// and nothing more is done. Otherwise the tray takes a request only when it acts on it at once: "taken" with the version
+    /// it installs, then Restart to update with all its rules, the tray that starts again opening no browser tab. Leaving,
+    /// a password reset, no update ready, no readable request id, or an answer that cannot be written: no answer at all.
     /// </summary>
     public void UpdateEventSignalled()
     {
-        var signalledAt = time.GetUtcNow();
+        var signalledAt = time.GetTimestamp();
         Post(() =>
         {
             log.Write("The update event was signalled.");
-            if (time.GetUtcNow() - signalledAt > UpdateRules.RequestFreshFor)
+            bool Late() => time.GetElapsedTime(signalledAt) > UpdateRules.RequestFreshFor;
+            if (Late())
             {
                 log.Write("The update the page asked for was ignored: it came too late.");
+                return;
+            }
+            if (UpdateState.ReadRequest(configFolder) is not { } request)
+            {
+                log.Write("The update the page asked for was refused: its request could not be read.");
+                return;
+            }
+            var restarting = pendingExit == PendingExit.RestartToUpdate;
+            if (restarting && updates.ReadyVersion is { } installing)
+            {
+                if (Answer(() => UpdateState.WriteTaken(configFolder, installing, request), Late))
+                    log.Write("The update the page asked for is already being installed.");
                 return;
             }
             if (exiting || pendingExit != PendingExit.None || resetInProgress)
@@ -359,7 +374,7 @@ public sealed class TrayCore : IDisposable
             }
             if (updates.IsChecking)
             {
-                if (Answer(() => UpdateState.WriteChecking(configFolder)))
+                if (Answer(() => UpdateState.WriteChecking(configFolder, request), Late))
                     log.Write("The update the page asked for was refused: a check is under way.");
                 return;
             }
@@ -368,18 +383,31 @@ public sealed class TrayCore : IDisposable
                 log.Write("The update the page asked for was refused: no update is ready.");
                 return;
             }
-            if (!Answer(() => UpdateState.WriteTaken(configFolder, version))) return;
+            if (!Answer(() => UpdateState.WriteTaken(configFolder, version, request), Late)) return;
             RestartToUpdate(openBrowser: false);
         });
     }
 
-    /// <summary>Writes an answer and sets the answered event; false (logged) when the answer cannot be written.</summary>
-    private bool Answer(Action write)
+    /// <summary>
+    /// Writes an answer, then, unless the request has turned late meanwhile (the answer is then taken back), sets the
+    /// answered event. False (logged) when the answer cannot be written or came too late.
+    /// </summary>
+    private bool Answer(Action write, Func<bool> late)
     {
         try { write(); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
         {
             log.Write("The answer to the page's update request could not be written: " + e.GetType().Name + ".");
+            return false;
+        }
+        if (late())
+        {
+            try { UpdateState.ClearAnswer(configFolder); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                log.Write("A late answer to the page's update request could not be removed: " + e.GetType().Name + ".");
+            }
+            log.Write("The update the page asked for was ignored: it came too late.");
             return false;
         }
         desktop.UpdateRequestAnswered();
