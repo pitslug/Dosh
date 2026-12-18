@@ -13,8 +13,9 @@ import { useCopy, useGuarded } from './useGuarded';
 
 /**
  * Bank feed (docs/SPEC.md 4.17), for an administrator: what openfeed's developer portal asks for before this
- * instance can be registered as an app, namely the public key it checks, given as its address or pasted as the key itself.
- * The privacy notice is `docs/PRIVACY.md` on GitHub, not a page of the server. Every address, the key and every word of
+ * instance can be registered as an app, namely the privacy policy address and the public key it checks, given as its
+ * address or pasted as the key itself. The privacy notice is `docs/PRIVACY.md` on GitHub (owner, 17 December 2026), one
+ * fixed address for every self-run copy and not a page of the server. Every other address, the key and every word of
  * state come from the server (GET /bank-feed): the Replace question, the not-kept and unreadable words and the address
  * warning are its own fields, and the client keeps no copy of them.
  */
@@ -23,7 +24,7 @@ export function BankFeedSection({ titleRef, notice }: SectionProps) {
   return (
     <section aria-labelledby="sec-title">
       <SectionHead title="Bank feed" intro="" titleRef={titleRef} notice={notice} tip={
-        <InfoTip label="About setting up the bank feed"><span>Register this instance as an app in openfeed’s developer portal, then give it the public key below: its address, or the key pasted.</span></InfoTip>} />
+        <InfoTip label="About setting up the bank feed"><span>Register this instance as an app in openfeed’s developer portal: give it the privacy policy address and the public key below, then save here the two IDs it gives you.</span></InfoTip>} />
       <BankFeedPreview />
       {error && <p className="err" role="alert">{error.message}</p>}
       {!data && !error && <p aria-busy="true">Loading</p>}
@@ -42,8 +43,25 @@ function BankFeedBody({ feed }: { feed: BankFeed }) {
 
   return (
     <>
+      <div className="card"><Privacy /></div>
       <div className="card"><Keys feed={feed} onMade={landed} onRefused={stale} /></div>
       <div className="card"><AppIds feed={feed} onSaved={(a) => { landed(a); focus('bf-app'); }} onRefused={stale} /></div>
+    </>
+  );
+}
+
+/** The one privacy notice for every self-run copy (docs/PRIVACY.md, owner 17 December 2026): fixed, not the server's. */
+const PRIVACY_NOTICE_URL = 'https://github.com/pitslug/Dosh/blob/main/docs/PRIVACY.md';
+
+/** The address openfeed's portal asks for as the privacy policy, with Copy, and a link to read it first. */
+function Privacy() {
+  return (
+    <>
+      <h2 id="bf-priv">
+        Privacy policy <InfoTip label="About the privacy policy"><span>One notice for every self-run copy, naming no one, so there is nothing to fill in.</span></InfoTip>
+      </h2>
+      <CopyField id="bf-purl" url={PRIVACY_NOTICE_URL} label="Privacy policy address" />
+      <p className="note"><a href={PRIVACY_NOTICE_URL} target="_blank" rel="noreferrer">Read it</a>: you are responsible for it being true of this copy.</p>
     </>
   );
 }
@@ -149,8 +167,10 @@ function Keys({ feed, onMade, onRefused }: { feed: BankFeed; onMade: (answer: Ba
           Public key <InfoTip label="About the public key"><span>The other key, which proves each request is this instance’s own, is never published.</span></InfoTip>
         </h2>
         <CopyField id="bf-jurl" url={feed.jwksUrl} label="Public key address" />
-        {feed.addressWarning && <div className="warnbox" role="note"><p>{feed.addressWarning}</p></div>}
-        <p className="note">openfeed must reach this address over HTTPS without signing in. Behind a reverse proxy with its own sign-in, let <code>/.well-known/jwks.json</code> through.</p>
+        {/* The warning already says openfeed cannot reach the address; only a public one needs the proxy note. */}
+        {feed.addressWarning
+          ? <div className="warnbox" role="note"><p>{feed.addressWarning}</p></div>
+          : <p className="note">If a proxy asks for its own sign-in in front of this app, let <code>/.well-known/jwks.json</code> through, or openfeed cannot read the key.</p>}
         {feed.jwksText !== null && <>
           <CopyField id="bf-jtext" url={feed.jwksText} label="Public key" />
           <p className="note">Or paste the public key into openfeed instead of giving it the address. Nothing then needs to reach this server.</p>
@@ -186,7 +206,7 @@ function Keys({ feed, onMade, onRefused }: { feed: BankFeed; onMade: (answer: Ba
   );
 }
 
-/** An address or key the server gave, read-only, with a Copy button that copies exactly it. */
+/** An address or key (the server's, or the fixed privacy notice's), read-only, with a Copy button that copies exactly it. */
 function CopyField({ id, url, label }: { id: string; url: string; label: string }) {
   const copy = useCopy();
   return (
