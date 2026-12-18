@@ -1,14 +1,76 @@
 /* Dosh mock-ups. Every figure here is invented. Money is integer cents. */
 const APP_NAME = 'Dosh';
 const RUNNING_VERSION = '0.1.0';                /* invented: the app takes it from the server */
-/* The update line under the version (docs/SPEC.md 4.36): ?update=server or ?update=windows shows it; invented figures. */
-const UPDATE_KIND = new URLSearchParams(location.search).get('update');
-function updateLineHtml() {
-  const link = '<a href="https://github.com/" target="_blank" rel="noreferrer">0.1.1</a>';
-  if (UPDATE_KIND === 'server') return `<p class="version">Update available: ${link}</p>`;
-  if (UPDATE_KIND === 'windows') return `<p class="version">Update ready: ${link}. It installs when you quit Dosh or choose Restart to update in the tray.</p>`;
-  return '';
+/* The update box above the version, pinned to the foot of the side panel (docs/SPEC.md 4.36, proposed 18 December 2026,
+   for the owner to approve). ?update=server | windows shows it; on Windows &step=restarting | failed | updated shows those
+   moments, and &role=member a person who is not an administrator. Owner, 18 December 2026: no narrative, one click
+   installs. Invented figures. */
+const UPDATE_PARAMS = new URLSearchParams(location.search);
+const UPDATE_KIND = UPDATE_PARAMS.get('update');
+const UPDATE_STEP = UPDATE_PARAMS.get('step');
+const UPDATE_MEMBER = UPDATE_PARAMS.get('role') === 'member';
+const NEW_VERSION = '0.1.1';
+function updateBoxHtml() {
+  const notes = `<a href="https://github.com/" target="_blank" rel="noreferrer">What's new</a>`;
+  const head = `<p class="ub-head">New version available: <b>${NEW_VERSION}</b></p>`;
+  if (UPDATE_KIND === 'server')
+    return `<div class="update-box" role="status">${head}<p>${notes}</p></div>`;
+  if (UPDATE_KIND !== 'windows' || UPDATE_STEP === 'updated') return '';
+  if (UPDATE_MEMBER) return `<div class="update-box" role="status">${head}<p>${notes}</p></div>`;
+  if (UPDATE_STEP === 'failed')
+    return `<div class="update-box warn" role="status"><p class="ub-head">${NEW_VERSION} did not install</p><div class="ub-acts"><button class="btn" type="button" data-update="go">Try again</button></div></div>`;
+  return `<div class="update-box" role="status">${head}<p>${notes}</p><div class="ub-acts"><button class="btn" type="button" data-update="go">Install</button></div></div>`;
 }
+/* The panel's foot: the update box (when there is one) above the version, outside the scrolling list. */
+function panelFootHtml() {
+  const version = UPDATE_STEP === 'updated' ? NEW_VERSION : RUNNING_VERSION;
+  return `<div class="acct-foot">${updateBoxHtml()}<p class="version">Version ${version}</p></div>`;
+}
+/* Installing: a screen of its own while Dosh restarts. Each step follows what the page can see (docs/SPEC.md 4.36):
+   Closing until the server stops answering, Installing while it does not answer (the new version also upgrades the
+   budget then), Opening once it answers with the new version, then the page reloads. &phase=closing | installing |
+   opening | slow holds one moment; without it the mock-up plays them through. */
+const UPDATE_STEPS = [
+  ['closing', 'Closing Dosh'],
+  ['installing', `Installing ${NEW_VERSION}`],
+  ['opening', 'Opening your budget'],
+];
+function updatingScreenHtml(phase) {
+  const at = UPDATE_STEPS.findIndex(([k]) => k === (phase === 'slow' ? 'installing' : phase));
+  const items = UPDATE_STEPS.map(([k, label], i) => {
+    const state = i < at ? 'done' : i === at ? 'now' : 'later';
+    const mark = state === 'done' ? '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+      : state === 'now' ? '<span class="spin" aria-hidden="true"></span>' : '<span class="us-wait" aria-hidden="true"></span>';
+    return `<li class="${state}"${state === 'now' ? ' aria-current="step"' : ''}>${mark}<span>${label}</span></li>`;
+  }).join('');
+  const slow = phase === 'slow' ? `<p class="us-slow">This is taking longer than usual. Dosh may be upgrading a large budget; it opens as soon as it is ready.</p>` : '';
+  return `<div class="update-screen" role="dialog" aria-modal="true" aria-labelledby="us-t"><div class="us-card"><img class="us-logo" src="assets/favicon.svg" alt=""><h1 id="us-t">Updating to ${NEW_VERSION}</h1><ol class="us-steps" aria-live="polite">${items}</ol><p class="us-safe">Your budget is copied before the new version opens it.</p>${slow}</div></div>`;
+}
+function updatingVeilHtml() {
+  if (UPDATE_KIND !== 'windows' || UPDATE_STEP !== 'restarting') return '';
+  return updatingScreenHtml(UPDATE_PARAMS.get('phase') || 'closing');
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest && e.target.closest('[data-update]');
+  if (!b) return;
+  const go = { go: 'restarting' }[b.dataset.update];
+  const q = new URLSearchParams(location.search);
+  if (go) q.set('step', go); else q.delete('step');
+  location.search = q.toString();
+});
+document.addEventListener('DOMContentLoaded', () => {
+  if (UPDATE_KIND === 'windows' && UPDATE_STEP === 'restarting') {
+    document.body.insertAdjacentHTML('beforeend', updatingVeilHtml());
+    if (!UPDATE_PARAMS.get('phase')) {
+      // Plays the three steps through, then the page "reloads" on the new version.
+      const show = phase => document.querySelector('.update-screen').outerHTML = updatingScreenHtml(phase);
+      setTimeout(() => show('installing'), 1500);
+      setTimeout(() => show('opening'), 5500);
+      setTimeout(() => { const q = new URLSearchParams(location.search); q.set('step', 'updated'); location.search = q.toString(); }, 7000);
+    }
+  }
+  if (UPDATE_KIND === 'windows' && UPDATE_STEP === 'updated') setTimeout(() => toast(`Dosh is now ${NEW_VERSION}`), 300);
+});
 const LABELS = { unallocated: 'Unallocated', needed: 'Needed', allocated: 'Allocated', spent: 'Spent', available: 'Available' };
 
 /* The "i" that opens a short explanation (assets/infotip.js; src/web/src/ui/InfoTip.tsx). `parts` are its short
@@ -372,7 +434,7 @@ function accountsHtml(activeId) {
   const all = `<div class="acct all${allOn ? ' on' : ''}"><a href="all-accounts.html"${allOn ? ' aria-current="page"' : ''}><span class="nm">All accounts</span></a></div>`;
   /* The running version (owner, 5 December 2026), the panel's last line: the app reads it from the server
      (GET /api/version, SPEC 4.16); nothing else is said about it. */
-  return `<div class="acct-list"><div class="panelgrip" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize the accounts panel" aria-controls="accounts-panel" ${gripAttrs(GRIPS.panel)} data-grip="--panel-w"></div>${budgetMenuHtml('side')}${attNote('acct-menu-hint', 'Right-click, long-press or press Shift+F10 to edit the account')}<div class="acct-scroll"><h2>Accounts</h2>${all}${groups}<button class="btn ghost addacct" data-acct-add="1">+ Add account</button><p class="version">Version ${RUNNING_VERSION}</p>${updateLineHtml()}</div></div>`;
+  return `<div class="acct-list"><div class="panelgrip" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize the accounts panel" aria-controls="accounts-panel" ${gripAttrs(GRIPS.panel)} data-grip="--panel-w"></div>${budgetMenuHtml('side')}${attNote('acct-menu-hint', 'Right-click, long-press or press Shift+F10 to edit the account')}<div class="acct-scroll"><h2>Accounts</h2>${all}${groups}<button class="btn ghost addacct" data-acct-add="1">+ Add account</button></div>${panelFootHtml()}</div>`;
 }
 
 /* The add and edit window. form: null, or the account being added or edited. */
