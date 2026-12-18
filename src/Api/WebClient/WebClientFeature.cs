@@ -1,0 +1,39 @@
+using Budgeting.Api.Infrastructure;
+using Microsoft.AspNetCore.StaticFiles;
+using Microsoft.Net.Http.Headers;
+
+namespace Budgeting.Api.WebClient;
+
+/// <summary>
+/// How the browser keeps the web client's files (docs/SPEC.md 7, owner 18 December 2026). The page, and any file
+/// without a build hash in its name, is checked with the server on every load (<c>no-cache</c>, answered from its ETag),
+/// so a page loaded after an update, a Docker pull or a Windows Restart to update, gets the new client. Vite writes
+/// every other file under <c>/assets/</c> with a hash of its content in its name, so those never change and are kept for
+/// a year. With no header at all, a browser guesses a lifetime from the file's age, often an hour or more, which is what
+/// showed the old Bank feed settings after an update. Two limits: a browser still holding a page from before this
+/// header uses it until its guessed lifetime runs out (one Ctrl+F5 after the first update onto this), and a tab left
+/// open across an update runs what it loaded until it reloads. Static files are served only through the parameterless
+/// <c>UseStaticFiles()</c> and <c>MapFallbackToFile(string)</c>, which read these options; an overload taking its own
+/// options would bypass them.
+/// </summary>
+public sealed class WebClientFeature : IFeature
+{
+    /// <summary>The header for the page and every file whose name does not change with its content.</summary>
+    public const string Revalidate = "no-cache";
+
+    /// <summary>The header for Vite's hashed build files.</summary>
+    public const string KeepForever = "public, max-age=31536000, immutable";
+
+    public void AddServices(IServiceCollection services, IConfiguration configuration) =>
+        // Both UseStaticFiles() and the client fallback (MapFallbackToFile) read these options, so Program.cs is unchanged.
+        services.Configure<StaticFileOptions>(o => o.OnPrepareResponse = Apply);
+
+    public void MapEndpoints(IEndpointRouteBuilder api) { }
+
+    private static void Apply(StaticFileResponseContext context)
+    {
+        // The fallback rewrites the request's path to the page before this runs, so a client route gets the page's header.
+        var hashed = context.Context.Request.Path.StartsWithSegments("/assets", StringComparison.OrdinalIgnoreCase);
+        context.Context.Response.Headers[HeaderNames.CacheControl] = hashed ? KeepForever : Revalidate;
+    }
+}
