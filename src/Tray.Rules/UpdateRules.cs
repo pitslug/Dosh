@@ -87,6 +87,9 @@ public static class UpdateRules
     /// </summary>
     public static Task<T> Within<T>(Task<T> task, TimeSpan deadline) => task.WaitAsync(deadline);
 
+    /// <summary><see cref="Within{T}(Task{T}, TimeSpan)"/> on <paramref name="time"/>'s clock.</summary>
+    public static Task<T> Within<T>(Task<T> task, TimeSpan deadline, TimeProvider time) => task.WaitAsync(deadline, time);
+
     /// <summary>What Check for updates says for a check's outcome; null when the check has said it already.</summary>
     public static string? CheckWords(UpdateCheckOutcome outcome) => outcome switch
     {
