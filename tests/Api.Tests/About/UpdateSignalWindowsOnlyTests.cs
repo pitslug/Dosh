@@ -110,16 +110,45 @@ public sealed class UpdateSignalWindowsOnlyTests : IDisposable
         Assert.Null(answer);
     }
 
+    // A request already cancelled (the person left before their turn came) asks the tray nothing and touches no file: an
+    // answer left there stays, and no request id is written.
     [WindowsFact]
-    public async Task A_request_cancelled_while_waiting_is_no_answer_and_does_not_throw()
+    public async Task A_request_cancelled_before_the_ask_is_no_answer_asks_nothing_touches_no_file_and_does_not_throw()
+    {
+        var name = UniqueName();
+        using var ask = new EventWaitHandle(false, EventResetMode.AutoReset, name);
+        using var answered = new EventWaitHandle(false, EventResetMode.AutoReset, NamedEventUpdateSignal.AnsweredNameFor(name));
+        WriteAnswer("{\"answer\":\"checking\"}");
+        using var cancelled = new CancellationTokenSource();
+        cancelled.Cancel();
+
+        Assert.Null(await new NamedEventUpdateSignal(name, _folder, TimeSpan.FromSeconds(10)).AskAsync(cancelled.Token));
+        Assert.False(ask.WaitOne(0));
+        Assert.True(File.Exists(Path.Combine(_folder, TrayAnswerFile.FileName)));
+        Assert.False(File.Exists(Path.Combine(_folder, TrayAnswerFile.RequestFileName)));
+    }
+
+    // Once the tray is asked the exchange runs to its end whatever becomes of the request: a cancel after the ask does not
+    // withdraw it, and the tray's answer is still read (the caller holds Install's gate until then; review, 19 December 2026).
+    [WindowsFact]
+    public async Task A_request_cancelled_after_the_ask_still_reads_the_trays_answer()
     {
         var name = UniqueName();
         using var ask = new EventWaitHandle(false, EventResetMode.AutoReset, name);
         using var answered = new EventWaitHandle(false, EventResetMode.AutoReset, NamedEventUpdateSignal.AnsweredNameFor(name));
         using var cancelled = new CancellationTokenSource();
-        cancelled.Cancel();
+        var asking = new NamedEventUpdateSignal(name, _folder, TimeSpan.FromSeconds(30)).AskAsync(cancelled.Token);
+        Assert.True(ask.WaitOne(TimeSpan.FromSeconds(30))); // asked: the server now waits for the answer
+        var id = File.ReadAllText(Path.Combine(_folder, TrayAnswerFile.RequestFileName)).Trim();
 
-        Assert.Null(await new NamedEventUpdateSignal(name, _folder, TimeSpan.FromSeconds(10)).AskAsync(cancelled.Token));
+        cancelled.Cancel();
+        // Still waiting for the tray after the cancel: the cancel did not end the exchange.
+        await Task.Delay(TimeSpan.FromMilliseconds(300));
+        Assert.False(asking.IsCompleted);
+        WriteAnswer("{\"answer\":\"taken\",\"version\":\"1.0.2\",\"request\":\"" + id + "\"}");
+        answered.Set();
+
+        Assert.Equal(TrayAnswer.Taken("1.0.2"), await asking.WaitAsync(TimeSpan.FromSeconds(30)));
     }
 
     // The server retries its one read once when the file is held at that moment (the tray's rename, an antivirus scan).

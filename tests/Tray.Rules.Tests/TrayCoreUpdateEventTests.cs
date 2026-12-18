@@ -206,8 +206,9 @@ public class TrayCoreUpdateEventTests
         Assert.Equal([UpdateRules.NoBrowserArgument], rig.Releases.ApplyArguments.Single());
     }
 
+    // Once a page has asked, it reloads itself: the menu's restart then opens no browser tab either (review, 19 December 2026).
     [Fact]
-    public void A_request_while_a_restart_from_the_menu_is_under_way_is_answered_taken_too()
+    public void A_request_while_a_restart_from_the_menu_is_under_way_is_answered_taken_and_the_tray_then_opens_no_browser()
     {
         using var rig = TrayRig.Settled();
         rig.Releases.Newer = "1.0.1";
@@ -222,6 +223,30 @@ public class TrayCoreUpdateEventTests
         rig.Pump();
 
         Assert.Equal(Taken("1.0.1"), AnswerFile(rig));
+        Assert.Equal([UpdateRules.NoBrowserArgument], rig.Releases.ApplyArguments.Single());
+    }
+
+    // A request whose answer is taken back (it turned late while written) was told nothing: the page never learnt of the
+    // restart, so the menu's restart still opens the browser.
+    [Fact]
+    public void A_request_whose_answer_is_taken_back_leaves_the_menus_restart_opening_the_browser()
+    {
+        using var rig = TrayRig.Settled();
+        rig.Releases.Newer = "1.0.1";
+        rig.BeginRunning();
+        rig.Run.HoldStops = true;
+        rig.Core.RestartToUpdate();
+        rig.Pump();
+
+        Ask(rig);
+        rig.Clock.StepsOnTimestamp.Enqueue(TimeSpan.Zero);
+        rig.Clock.StepsOnTimestamp.Enqueue(UpdateRules.RequestFreshFor + TimeSpan.FromMilliseconds(1));
+        rig.Pump();
+        Assert.Null(AnswerFile(rig));
+        rig.Run.ReleaseStops();
+        rig.Pump();
+
+        Assert.Equal(0, rig.Desktop.UpdateRequestsAnswered);
         Assert.Empty(rig.Releases.ApplyArguments.Single());
     }
 

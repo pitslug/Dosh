@@ -96,7 +96,8 @@ public static partial class UpdateState
     public const string RequestFileName = "update-request.txt";
 
     /// <summary>
-    /// The answer "taken": <c>{ "answer": "taken", "version": "X.Y.Z" }</c>, the version this tray installs now. Throws
+    /// The answer "taken": <c>{ "answer": "taken", "version": "X.Y.Z", "request": id }</c>, the version this tray installs
+    /// now and the server's request id echoed. Throws
     /// <see cref="IOException"/> or <see cref="UnauthorizedAccessException"/> when it cannot be written; the tray then gives no
     /// answer and acts on nothing.
     /// </summary>

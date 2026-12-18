@@ -3,7 +3,10 @@ using System.Text;
 using System.Text.Json;
 using Budgeting.Api.About;
 using Budgeting.Api.Tests.Budgets;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 namespace Budgeting.Api.Tests.About;
 
@@ -20,26 +23,89 @@ public sealed class FakeUpdateSignal : IUpdateSignal
     public int MostAtOnce { get; private set; }
 
     /// <summary>
-    /// When set, each ask is held until another ask arrives or the test's own bound passes, so two requests that are not
-    /// serialised are seen asking at once.
+    /// When set, the first ask waits for this before it answers, whatever becomes of the request meanwhile: once asked, the
+    /// exchange runs to its end, as the real signal's does. Set before the first request.
     /// </summary>
-    public bool HoldForASecondAsk { get; set; }
+    public Task? HoldFirstAsk { get; set; }
+
+    /// <summary>Done when the first ask has begun.</summary>
+    public Task FirstAsked => firstAsked.Task;
+
+    /// <summary>Done when a second ask has begun.</summary>
+    public Task SecondAsk => secondAsk.Task;
+
+    /// <summary>Done when the first ask's request has been cancelled (its caller has gone) while it was asked.</summary>
+    public Task FirstCancelled => firstCancelled.Task;
 
     private int asks;
     private int atOnce;
     private readonly object sync = new();
+    private readonly TaskCompletionSource firstAsked = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource secondAsk = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource firstCancelled = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public async Task<TrayAnswer?> AskAsync(CancellationToken cancellationToken)
     {
+        // A request already cancelled asks nothing, as the real signal.
+        if (cancellationToken.IsCancellationRequested) return null;
         var asked = Interlocked.Increment(ref asks);
         var now = Interlocked.Increment(ref atOnce);
         lock (sync) MostAtOnce = Math.Max(MostAtOnce, now);
+        if (asked == 1) firstAsked.TrySetResult();
         if (asked >= 2) secondAsk.TrySetResult();
-        // The test's own bound: long enough for a second request to arrive, if nothing holds it back.
-        if (HoldForASecondAsk && asked == 1) await Task.WhenAny(secondAsk.Task, Task.Delay(TimeSpan.FromSeconds(1)));
+        using var seen = asked == 1 ? cancellationToken.Register(() => firstCancelled.TrySetResult()) : default;
+        if (HoldFirstAsk is { } hold && asked == 1) await hold;
         Interlocked.Decrement(ref atOnce);
         return Available ? Answer : null;
+    }
+}
+
+/// <summary>Collects every log line and says when one naming Install's request line has been written.</summary>
+internal sealed class InstallLogs : ILoggerProvider
+{
+    public System.Collections.Concurrent.ConcurrentQueue<(LogLevel Level, string Text)> Lines { get; } = new();
+
+    private readonly TaskCompletionSource<(LogLevel Level, string Text)> requestLine = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>The first request log line for <c>POST /api/update/install</c> with status 499.</summary>
+    public Task<(LogLevel Level, string Text)> GoneLine => requestLine.Task;
+
+    private readonly List<(string Text, TaskCompletionSource Seen)> waits = new();
+
+    /// <summary>Done once a line starting with <paramref name="text"/> has been written (before or after the call).</summary>
+    public Task Written(string text)
+    {
+        var seen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (waits)
+        {
+            if (Lines.Any(l => l.Text.StartsWith(text, StringComparison.Ordinal))) seen.TrySetResult();
+            else waits.Add((text, seen));
+        }
+        return seen.Task;
+    }
+
+    private void Wrote(string text)
+    {
+        lock (waits)
+            foreach (var (wanted, seen) in waits)
+                if (text.StartsWith(wanted, StringComparison.Ordinal)) seen.TrySetResult();
+    }
+
+    public ILogger CreateLogger(string categoryName) => new Logger(this);
+
+    public void Dispose() { }
+
+    private sealed class Logger(InstallLogs owner) : ILogger
+    {
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            var text = formatter(state, exception);
+            lock (owner.waits) owner.Lines.Enqueue((logLevel, text));
+            owner.Wrote(text);
+            if (text.Contains("/api/update/install 499", StringComparison.Ordinal)) owner.requestLine.TrySetResult((logLevel, text));
+        }
     }
 }
 
@@ -161,20 +227,138 @@ public sealed class UpdateInstallTests : IDisposable
         Assert.Equal(1, signal.Asks);
     }
 
-    // One ask at a time: two Installs pressed together never ask the tray at once (third review, 19 December 2026).
+    /// <summary>A test's own bound on one wait: long enough that only a hang reaches it.</summary>
+    private static readonly TimeSpan Bound = TimeSpan.FromSeconds(30);
+
+    // One ask at a time: two Installs pressed together never ask the tray at once (third review, 19 December 2026). The first
+    // ask is held until the second request waits its turn at the gate, or asks the tray itself; a passing run ends on the
+    // first of those, never on a bound.
     [Fact]
     public async Task Two_installs_at_once_ask_the_tray_one_after_the_other()
     {
-        var signal = new FakeUpdateSignal { HoldForASecondAsk = true };
+        var signal = new FakeUpdateSignal();
         await using var host = Host("windows", signal);
         UpdateReady();
         var client = host.CreateClient();
+        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        host.Services.GetRequiredService<UpdateAskGate>().Waiting = () => waiting.TrySetResult();
+        signal.HoldFirstAsk = Task.WhenAny(signal.SecondAsk, waiting.Task);
 
-        var results = await Task.WhenAll(InstallAsync(client), InstallAsync(client));
+        var results = await Task.WhenAll(InstallAsync(client), InstallAsync(client)).WaitAsync(Bound);
 
         Assert.All(results, r => Assert.Equal(HttpStatusCode.Accepted, r.Status));
         Assert.Equal(2, signal.Asks);
         Assert.Equal(1, signal.MostAtOnce);
+    }
+
+    // A person who leaves while their Install waits its turn (another's ask under way) is no failure: the request ends
+    // quietly, 499 in the request log at Information, never a 500 or an Error event, and asks nothing of the tray.
+    [Fact]
+    public async Task An_install_whose_caller_leaves_while_it_waits_its_turn_ends_quietly_and_asks_nothing()
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var signal = new FakeUpdateSignal { HoldFirstAsk = release.Task };
+        var logs = new InstallLogs();
+        await using var host = Host("windows", signal);
+        UpdateReady();
+        await using var factory = host.WithWebHostBuilder(b => b.ConfigureServices(s => s.AddSingleton<ILoggerProvider>(logs)));
+        var client = factory.CreateClient();
+        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        factory.Services.GetRequiredService<UpdateAskGate>().Waiting = () => waiting.TrySetResult();
+        try
+        {
+            var first = InstallAsync(client);
+            await signal.FirstAsked.WaitAsync(Bound);
+            using var leaving = new CancellationTokenSource();
+            var second = client.PostAsync("/api/update/install", null, leaving.Token);
+            await waiting.Task.WaitAsync(Bound);
+            leaving.Cancel();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => second.WaitAsync(Bound));
+
+            var line = await logs.GoneLine.WaitAsync(Bound);
+            release.SetResult();
+            var (status, _) = await first.WaitAsync(Bound);
+
+            Assert.Equal(LogLevel.Information, line.Level);
+            Assert.Equal(HttpStatusCode.Accepted, status);
+            Assert.Equal(1, signal.Asks);
+            Assert.DoesNotContain(logs.Lines, l => l.Level >= LogLevel.Error);
+        }
+        finally { release.TrySetResult(); }
+    }
+
+    // A person who leaves while the tray is asked is answered 499 once the exchange ends (within the wait), with no event
+    // saying the tray did not take it. The ask is not withdrawn: when the tray takes it the event is written, before the
+    // request ends, so the log says why the app restarted and nothing runs after the response (review, 19 December 2026).
+    [Fact]
+    public async Task An_install_whose_caller_leaves_while_the_tray_is_asked_is_answered_once_the_exchange_ends_and_the_tray_may_still_take_it()
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var signal = new FakeUpdateSignal { HoldFirstAsk = release.Task };
+        var logs = new InstallLogs();
+        await using var host = Host("windows", signal);
+        UpdateReady();
+        await using var factory = host.WithWebHostBuilder(b => b.ConfigureServices(s => s.AddSingleton<ILoggerProvider>(logs)));
+        var client = factory.CreateClient();
+        try
+        {
+            using var leaving = new CancellationTokenSource();
+            var asking = client.PostAsync("/api/update/install", null, leaving.Token);
+            await signal.FirstAsked.WaitAsync(Bound);
+            leaving.Cancel();
+            await signal.FirstCancelled.WaitAsync(Bound);
+            // The tray answers after the caller has gone: no answer for 300 ms, unless the request ends first (it must not).
+            await Task.WhenAny(logs.GoneLine, Task.Delay(TimeSpan.FromMilliseconds(300)));
+            Assert.False(logs.GoneLine.IsCompleted);
+            release.SetResult();
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => asking.WaitAsync(Bound));
+
+            var line = await logs.GoneLine.WaitAsync(Bound);
+
+            Assert.Equal(LogLevel.Information, line.Level);
+            var texts = logs.Lines.Select(l => l.Text).ToList();
+            var asked = texts.FindIndex(t => t.StartsWith("Install asked of the tray", StringComparison.Ordinal));
+            Assert.InRange(asked, 0, texts.IndexOf(line.Text) - 1);
+            Assert.DoesNotContain(logs.Lines, l => l.Text == "Install was not taken by the tray");
+            Assert.DoesNotContain(logs.Lines, l => l.Level >= LogLevel.Error);
+        }
+        finally { release.TrySetResult(); }
+    }
+
+    // The gate is held for the whole exchange with the tray, not for the request: a second Install pressed after the first
+    // caller left waits until the tray has answered the first, so the two never share the answer file and events (review,
+    // 19 December 2026). The first ask is held until the second request waits its turn, or asks the tray itself.
+    [Fact]
+    public async Task A_caller_who_leaves_while_the_tray_is_asked_holds_the_gate_until_the_tray_answers()
+    {
+        var signal = new FakeUpdateSignal();
+        var logs = new InstallLogs();
+        await using var host = Host("windows", signal);
+        UpdateReady();
+        await using var factory = host.WithWebHostBuilder(b => b.ConfigureServices(s => s.AddSingleton<ILoggerProvider>(logs)));
+        var client = factory.CreateClient();
+        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        factory.Services.GetRequiredService<UpdateAskGate>().Waiting = () => waiting.TrySetResult();
+        var giveUp = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        signal.HoldFirstAsk = Task.WhenAny(signal.SecondAsk, waiting.Task, giveUp.Task);
+        try
+        {
+            using var leaving = new CancellationTokenSource();
+            var first = client.PostAsync("/api/update/install", null, leaving.Token);
+            await signal.FirstAsked.WaitAsync(Bound);
+            leaving.Cancel();
+
+            var (status, body) = await InstallAsync(client).WaitAsync(Bound);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first.WaitAsync(Bound));
+            var line = await logs.GoneLine.WaitAsync(Bound);
+
+            Assert.Equal(LogLevel.Information, line.Level);
+            Assert.Equal(HttpStatusCode.Accepted, status);
+            Assert.Equal("1.0.1", body!.Value.GetProperty("version").GetString());
+            Assert.Equal(2, signal.Asks);
+            Assert.Equal(1, signal.MostAtOnce);
+        }
+        finally { giveUp.TrySetResult(); }
     }
 
     // Busy checking means no (owner, 19 December 2026).

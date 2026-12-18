@@ -132,7 +132,9 @@ public static partial class RequestLog
             if (status >= 500) Failed(_logger, null, http.Request.Method, routed, status, code, Ms(started), user, Trace(http));
             else
             {
-                var level = status is StatusCodes.Status401Unauthorized or StatusCodes.Status404NotFound ? LogLevel.Information : LogLevel.Warning;
+                // 499: the caller had gone before an answer (Install, docs/SPEC.md 4.36); nothing was refused.
+                var level = status is StatusCodes.Status401Unauthorized or StatusCodes.Status404NotFound or StatusCodes.Status499ClientClosedRequest
+                    ? LogLevel.Information : LogLevel.Warning;
                 Refused(_logger, level, http.Request.Method, routed, status, code, Ms(started), user, Trace(http));
             }
         }

@@ -344,7 +344,8 @@ public sealed class TrayCore : IDisposable
     /// when judged, or once its answer is written (the answer is then taken back), is ignored: the server has stopped
     /// waiting. Busy checking means no (owner, 19 December 2026): during a check the answer is "checking" and nothing is
     /// done, then or later. While a Restart to update is already under way the answer is "taken" with the version it installs,
-    /// and nothing more is done. Otherwise the tray takes a request only when it acts on it at once: "taken" with the version
+    /// and nothing more is done but this: the tray that starts again opens no browser tab, since the page that asked reloads
+    /// itself (a menu-started restart's included; an answer taken back changes nothing). Otherwise the tray takes a request only when it acts on it at once: "taken" with the version
     /// it installs, then Restart to update with all its rules, the tray that starts again opening no browser tab. Leaving,
     /// a password reset, no update ready, no readable request id, or an answer that cannot be written: no answer at all.
     /// </summary>
@@ -368,8 +369,10 @@ public sealed class TrayCore : IDisposable
             var restarting = pendingExit == PendingExit.RestartToUpdate;
             if (restarting && updates.ReadyVersion is { } installing)
             {
-                if (Answer(() => UpdateState.WriteTaken(configFolder, installing, request), Late))
-                    log.Write("The update the page asked for is already being installed.");
+                if (!Answer(() => UpdateState.WriteTaken(configFolder, installing, request), Late)) return;
+                log.Write("The update the page asked for is already being installed.");
+                // A page has asked and reloads itself: the tray started again opens no tab, a menu restart's included.
+                restartOpensBrowser = false;
                 return;
             }
             if (exiting || pendingExit != PendingExit.None || resetInProgress)

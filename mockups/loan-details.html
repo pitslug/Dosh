@@ -91,7 +91,7 @@ function render() {
   $('#app').innerHTML = navHtml('Accounts') + `<main class="shell side top"><aside class="pane accounts" id="accounts-panel">${accountsHtml('mortgage')}</aside>
     <div class="col">
     <header class="acct-head">
-      <div class="titlerow"><div><h1>Home loan</h1><small>Loan. Last reconciled 30 Oct</small></div>
+      <div class="titlerow"><div><h1 tabindex="-1">Home loan</h1><small>Loan. Last reconciled 30 Oct</small></div>
         <div class="acts"><button class="btn ghost" data-go="open">Loan details</button><button class="btn blue">Reconcile</button></div></div>
       <div class="sum"><div class="fact"><span>Cleared</span><b>−$412,300.00</b></div><i>+</i><div class="fact"><span>Not cleared</span><b>$0.00</b></div><i>=</i><div class="fact"><span>Balance</span><b>−$412,300.00</b></div></div>
       <div class="toolrow"><button class="btn ic">Add transaction</button><button class="btn ghost ic" disabled>Undo</button><button class="btn ghost ic" disabled>Redo</button>

@@ -134,7 +134,7 @@ function render() {
   const f = document.activeElement && document.activeElement.id;
   $('#app').innerHTML = navHtml('Accounts') + `<main class="shell side top"><aside class="pane accounts" id="accounts-panel">${accountsHtml(A.id)}</aside>
     <div class="col trk">
-      <header class="acct-head"><div class="titlerow"><div><h1>${esc(A.name)}</h1><small>${esc(A.sub || 'Tracking')}. Tracking account, not in the budget.</small></div></div>
+      <header class="acct-head"><div class="titlerow"><div><h1 tabindex="-1">${esc(A.name)}</h1><small>${esc(A.sub || 'Tracking')}. Tracking account, not in the budget.</small></div></div>
         <div class="sum">${facts().map(([k, v, s]) => `<div class="fact"><span>${k}</span><b>${v}</b><small>${s}</small></div>`).join('')}</div></header>
       <section class="pane card"><div class="cardhead"><h2>Value over time</h2><small>${vals.length} valuations</small></div><div id="chart"></div></section>
       ${historyHtml()}
