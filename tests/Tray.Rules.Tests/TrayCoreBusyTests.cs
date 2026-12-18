@@ -141,4 +141,24 @@ public class TrayCoreBusyTests
         rig.Pump();
         Assert.True(rig.Desktop.Closed);
     }
+
+    [Fact]
+    public void Every_menu_action_after_quit_and_before_its_finish_runs_is_refused_on_the_quit_alone()
+    {
+        // Only the pending quit refuses here: the server is Running and no question is open, so Busy is false (an
+        // 'or' rule's test sets up the case where only its clause is true).
+        using var rig = TrayRig.Settled();
+        rig.BeginRunning();
+        Assert.Equal(ServerState.Running, rig.Core.State);
+        var checks = rig.Releases.Checks;
+
+        rig.Core.Quit();
+        Assert.Equal(ServerState.Running, rig.Core.State);
+        PressEverything(rig);
+
+        Assert.Equal(checks, rig.Releases.Checks);
+        Assert.Equal(0, rig.Dialogs.ResetsAsked);
+        Assert.Empty(rig.Dialogs.FoldersAsked);
+        Assert.Single(rig.Server.Runs);
+    }
 }
