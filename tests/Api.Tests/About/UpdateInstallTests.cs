@@ -251,12 +251,12 @@ public sealed class UpdateInstallTests : IDisposable
     [InlineData("Local\\Dosh-update-S-1-5-21-1000\n")]
     [InlineData("Local\\Dosh-update-s-1-5")]
     [InlineData("Local\\Other-update-S-1-5-21")]
-    public void The_real_signal_takes_only_the_update_event_s_shape(string? name)
+    public async Task The_real_signal_takes_only_the_update_event_s_shape(string? name)
     {
         var signal = new NamedEventUpdateSignal(name);
 
         Assert.False(signal.Available);
-        Assert.False(signal.AskAsync(CancellationToken.None).GetAwaiter().GetResult());
+        Assert.False(await signal.AskAsync(CancellationToken.None));
     }
 
     [Fact]
