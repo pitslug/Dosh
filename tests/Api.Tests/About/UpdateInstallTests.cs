@@ -7,19 +7,19 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace Budgeting.Api.Tests.About;
 
-/// <summary>A tray to ask, as the test says: there or not, and answering the signal or not. Counts the signals.</summary>
+/// <summary>A tray to ask, as the test says: there or not, and taking the request or not. Counts the requests.</summary>
 public sealed class FakeUpdateSignal : IUpdateSignal
 {
     public bool Available { get; set; } = true;
 
-    public bool Answers { get; set; } = true;
+    public bool Accepts { get; set; } = true;
 
-    public int Signals { get; private set; }
+    public int Asks { get; private set; }
 
-    public bool TrySignal()
+    public Task<bool> AskAsync(CancellationToken cancellationToken)
     {
-        Signals++;
-        return Available && Answers;
+        Asks++;
+        return Task.FromResult(Available && Accepts);
     }
 }
 
@@ -134,7 +134,7 @@ public sealed class UpdateInstallTests : IDisposable
 
         Assert.Equal(HttpStatusCode.Accepted, status);
         Assert.Null(body);
-        Assert.Equal(1, signal.Signals);
+        Assert.Equal(1, signal.Asks);
     }
 
     [Fact]
@@ -149,7 +149,7 @@ public sealed class UpdateInstallTests : IDisposable
         var (status, _) = await InstallAsync(TestHost.As(host.CreateClient(), member));
 
         Assert.Equal(HttpStatusCode.Forbidden, status);
-        Assert.Equal(0, signal.Signals);
+        Assert.Equal(0, signal.Asks);
     }
 
     [Fact]
@@ -162,7 +162,7 @@ public sealed class UpdateInstallTests : IDisposable
         var (status, _) = await InstallAsync(host.CreateClient());
 
         Assert.Equal(HttpStatusCode.Unauthorized, status);
-        Assert.Equal(0, signal.Signals);
+        Assert.Equal(0, signal.Asks);
     }
 
     [Fact]
@@ -178,7 +178,7 @@ public sealed class UpdateInstallTests : IDisposable
         Assert.Equal(UpdateInstall.NotWindowsCode, body!.Value.GetProperty("code").GetString());
         Assert.Equal(UpdateInstall.NotWindowsDetail, body.Value.GetProperty("detail").GetString());
         Assert.True(body.Value.TryGetProperty("traceId", out _));
-        Assert.Equal(0, signal.Signals);
+        Assert.Equal(0, signal.Asks);
     }
 
     [Fact]
@@ -192,11 +192,11 @@ public sealed class UpdateInstallTests : IDisposable
         Assert.Equal(HttpStatusCode.Conflict, status);
         Assert.Equal(UpdateInstall.NotReadyCode, body!.Value.GetProperty("code").GetString());
         Assert.Equal(UpdateInstall.NotReadyDetail, body.Value.GetProperty("detail").GetString());
-        Assert.Equal(0, signal.Signals);
+        Assert.Equal(0, signal.Asks);
     }
 
     [Fact]
-    public async Task Install_with_no_tray_to_ask_is_refused_with_its_code()
+    public async Task Install_with_no_tray_to_ask_is_refused_with_its_code_and_asks_nothing()
     {
         var signal = new FakeUpdateSignal { Available = false };
         await using var host = Host("windows", signal);
@@ -207,29 +207,68 @@ public sealed class UpdateInstallTests : IDisposable
         Assert.Equal(HttpStatusCode.Conflict, status);
         Assert.Equal(UpdateInstall.NoTrayCode, body!.Value.GetProperty("code").GetString());
         Assert.Equal(UpdateInstall.NoTrayDetail, body.Value.GetProperty("detail").GetString());
+        Assert.Equal(0, signal.Asks);
     }
 
+    // The tray refuses by not taking the request (leaving, restarting, a reset, nothing ready): 202 only once it is taken.
     [Fact]
-    public async Task Install_whose_signal_does_not_reach_the_tray_is_refused_with_the_same_code()
+    public async Task Install_the_tray_does_not_take_is_refused_with_its_own_code()
     {
-        var signal = new FakeUpdateSignal { Answers = false };
+        var signal = new FakeUpdateSignal { Accepts = false };
         await using var host = Host("windows", signal);
         UpdateReady();
 
         var (status, body) = await InstallAsync(host.CreateClient());
 
         Assert.Equal(HttpStatusCode.Conflict, status);
-        Assert.Equal(UpdateInstall.NoTrayCode, body!.Value.GetProperty("code").GetString());
-        Assert.Equal(1, signal.Signals);
+        Assert.Equal(UpdateInstall.NotTakenCode, body!.Value.GetProperty("code").GetString());
+        Assert.Equal(UpdateInstall.NotTakenDetail, body.Value.GetProperty("detail").GetString());
+        Assert.Equal(1, signal.Asks);
+    }
+
+    // The event's name comes from the environment the tray gave the process, never from configuration (a settings file or
+    // a command-line switch could otherwise point the server at another event).
+    [Fact]
+    public async Task An_event_name_in_configuration_is_never_read()
+    {
+        var host = new TestHost { Running = new FixedVersion("1.0.0") };
+        host.Settings["INSTALL_KIND"] = "windows";
+        host.Settings["DATA_DIR"] = _dataDir;
+        host.Settings["UPDATE_INSTALL_EVENT"] = "Local\\Dosh-update-S-1-5-21-1000";
+        await using var _ = host;
+        UpdateReady();
+
+        Assert.False(await CanInstallAsync(host.CreateClient()));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("Local\\Dosh-quit-S-1-5-21-1000")]
+    [InlineData("Global\\Dosh-update-S-1-5-21-1000")]
+    [InlineData("Local\\Dosh-update-accepted-S-1-5-21-1000")]
+    [InlineData("Local\\Dosh-update-S-1-5-21-1000\\x")]
+    [InlineData("Local\\Dosh-update-S-1-5-21-1000\n")]
+    [InlineData("Local\\Dosh-update-s-1-5")]
+    [InlineData("Local\\Other-update-S-1-5-21")]
+    public void The_real_signal_takes_only_the_update_event_s_shape(string? name)
+    {
+        var signal = new NamedEventUpdateSignal(name);
+
+        Assert.False(signal.Available);
+        Assert.False(signal.AskAsync(CancellationToken.None).GetAwaiter().GetResult());
     }
 
     [Fact]
-    public void The_real_signal_with_no_event_name_has_no_tray_to_ask_and_signals_nothing()
+    public void The_real_signal_refuses_a_name_too_long_to_be_the_trays()
     {
-        var signal = new NamedEventUpdateSignal(null);
+        Assert.True(new NamedEventUpdateSignal("Local\\Dosh-update-S-1-5-21-1000").Available);
+        Assert.False(new NamedEventUpdateSignal("Local\\Dosh-update-S-1" + string.Concat(Enumerable.Repeat("-1000", 60))).Available);
+    }
 
-        Assert.False(signal.Available);
-        Assert.False(signal.TrySignal());
-        Assert.False(new NamedEventUpdateSignal("").Available);
+    [Fact]
+    public void The_accepted_event_is_the_update_event_s_name_with_accepted_after_update()
+    {
+        Assert.Equal("Local\\Dosh-update-accepted-S-1-5-21-1000", NamedEventUpdateSignal.AcceptedNameFor("Local\\Dosh-update-S-1-5-21-1000"));
     }
 }
