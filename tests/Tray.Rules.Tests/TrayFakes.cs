@@ -338,10 +338,10 @@ public sealed class FakeDesktop(string? documents) : ITrayDesktop
 
     public void OpenBrowser(int port) => Browser.Add(port);
 
-    /// <summary>How many update requests the tray took (it set the update-accepted event).</summary>
-    public int UpdateRequestsAccepted { get; private set; }
+    /// <summary>How many update requests the tray answered (it set the update-answered event).</summary>
+    public int UpdateRequestsAnswered { get; private set; }
 
-    public void AcceptUpdateRequest() => UpdateRequestsAccepted++;
+    public void UpdateRequestAnswered() => UpdateRequestsAnswered++;
 
     public bool PortIsFree(int port) => !Taken.Contains(port);
 

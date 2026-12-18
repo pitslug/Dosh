@@ -227,6 +227,31 @@ public class TrayUpdatesTests
         Assert.False(File.Exists(UpdateFile(rig)));
     }
 
+    // Under NoUpdates (checks off, a tray Velopack did not install) the server must not offer Install from a stale file.
+    [Fact]
+    public void No_updates_removes_a_left_over_update_json()
+    {
+        using var rig = new TrayRig();
+        UpdateState.WriteReady(rig.ConfigFolder, "1.0.1");
+
+        var none = new NoUpdates(rig.ConfigFolder);
+
+        Assert.False(File.Exists(UpdateFile(rig)));
+        Assert.Null(none.ReadyVersion);
+    }
+
+    [Fact]
+    public void The_ready_version_is_the_update_downloaded()
+    {
+        using var rig = new TrayRig();
+        Assert.Null(rig.Updates.ReadyVersion);
+        rig.Releases.Newer = "1.0.1";
+
+        Check(rig);
+
+        Assert.Equal("1.0.1", rig.Updates.ReadyVersion);
+    }
+
     [Fact]
     public void No_updates_checks_nothing_and_applies_nothing()
     {

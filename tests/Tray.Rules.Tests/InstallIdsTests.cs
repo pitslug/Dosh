@@ -32,10 +32,10 @@ public class InstallIdsTests
     }
 
     [Fact]
-    public void The_update_accepted_event_is_local_and_named_for_the_account()
+    public void The_update_answered_event_is_local_and_named_for_the_account()
     {
-        Assert.Equal("Local\\Dosh-update-accepted-S-1-5-21-1000", InstallIds.UpdateAcceptedEventName("S-1-5-21-1000"));
-        Assert.Throws<ArgumentException>(() => InstallIds.UpdateAcceptedEventName("S-1"));
+        Assert.Equal("Local\\Dosh-update-answered-S-1-5-21-1000", InstallIds.UpdateAnsweredEventName("S-1-5-21-1000"));
+        Assert.Throws<ArgumentException>(() => InstallIds.UpdateAnsweredEventName("S-1"));
     }
 
     [Fact]

@@ -1,16 +1,22 @@
 namespace Budgeting.Tray.Rules.Tests;
 
 /// <summary>
-/// Install from the web page (docs/SPEC.md 4.35 and 4.36): the server signals the update event and waits for the tray to
-/// take the request (the update-accepted event, <see cref="FakeDesktop.UpdateRequestsAccepted"/>). The tray takes it when it
-/// can Restart to update now, or when a check is under way (it then restarts once the check ends, if an update is ready); it
-/// refuses, by not taking it, while it is leaving, restarting, resetting a password or has no update ready. The tray that
-/// starts again opens no browser tab (the page reloads itself). Clicking a notification is Open. Through <see cref="TrayCore"/>.
+/// Install from the web page (docs/SPEC.md 4.35 and 4.36), simpler model (owner, 19 December 2026): the server signals the
+/// update event and waits for the tray's answer (the update-answered event, <see cref="FakeDesktop.UpdateRequestsAnswered"/>,
+/// with <c>update-answer.json</c> saying what). The tray takes a request only when it acts on it at once, and its answer names
+/// the version it installs; while it checks it answers "checking"; otherwise it gives no answer. A request older than the
+/// server's wait is ignored. Nothing is deferred. Clicking a notification is Open. Through <see cref="TrayCore"/>.
 /// </summary>
 public class TrayCoreUpdateEventTests
 {
+    private static string? AnswerFile(TrayRig rig)
+    {
+        var path = Path.Combine(rig.ConfigFolder, UpdateState.AnswerFileName);
+        return File.Exists(path) ? File.ReadAllText(path) : null;
+    }
+
     [Fact]
-    public void The_update_event_is_taken_and_restarts_to_update_and_the_tray_that_starts_again_opens_no_browser()
+    public void A_request_is_taken_with_the_version_installed_and_restarts_to_update_with_no_browser()
     {
         using var rig = TrayRig.Settled();
         rig.Releases.Newer = "1.0.1";
@@ -19,7 +25,8 @@ public class TrayCoreUpdateEventTests
         rig.Core.UpdateEventSignalled();
         rig.Pump();
 
-        Assert.Equal(1, rig.Desktop.UpdateRequestsAccepted);
+        Assert.Equal(1, rig.Desktop.UpdateRequestsAnswered);
+        Assert.Equal("{\"answer\":\"taken\",\"version\":\"1.0.1\"}", AnswerFile(rig));
         Assert.Equal([ServerStops.QuitWait], rig.Run.Stops);
         Assert.Equal([("1.0.1", true)], rig.Releases.Applies);
         Assert.Equal([UpdateRules.NoBrowserArgument], rig.Releases.ApplyArguments.Single());
@@ -42,7 +49,7 @@ public class TrayCoreUpdateEventTests
     }
 
     [Fact]
-    public void The_update_event_with_no_update_ready_is_refused()
+    public void A_request_with_no_update_ready_gets_no_answer()
     {
         using var rig = TrayRig.Settled();
         rig.BeginRunning();
@@ -50,13 +57,15 @@ public class TrayCoreUpdateEventTests
         rig.Core.UpdateEventSignalled();
         rig.Pump();
 
-        Assert.Equal(0, rig.Desktop.UpdateRequestsAccepted);
+        Assert.Equal(0, rig.Desktop.UpdateRequestsAnswered);
+        Assert.Null(AnswerFile(rig));
         Assert.Empty(rig.Run.Stops);
         Assert.False(rig.Desktop.Closed);
     }
 
+    // Busy checking means no (owner, 19 December 2026): the answer says so, and nothing restarts when the check ends.
     [Fact]
-    public void The_update_event_during_a_check_is_taken_and_restarts_to_update_once_the_check_ends()
+    public void A_request_during_a_check_is_answered_checking_and_nothing_restarts_when_the_check_ends()
     {
         using var rig = TrayRig.Settled();
         rig.Releases.Newer = "1.0.1";
@@ -68,60 +77,67 @@ public class TrayCoreUpdateEventTests
 
         rig.Core.UpdateEventSignalled();
         rig.Pump();
-        Assert.Equal(1, rig.Desktop.UpdateRequestsAccepted);
-        Assert.Empty(rig.Run.Stops);
+        Assert.Equal(1, rig.Desktop.UpdateRequestsAnswered);
+        Assert.Equal("{\"answer\":\"checking\"}", AnswerFile(rig));
 
         rig.Releases.ReleaseChecks();
         rig.Pump();
 
-        // The newest ready update, with no browser tab afterwards.
-        Assert.Equal([("1.0.2", true)], rig.Releases.Applies);
-        Assert.Equal([UpdateRules.NoBrowserArgument], rig.Releases.ApplyArguments.Single());
-    }
-
-    [Fact]
-    public void A_request_taken_during_a_check_that_ends_with_nothing_ready_is_dropped()
-    {
-        using var rig = TrayRig.Settled();
-        rig.BeginRunning();
-        rig.Releases.HoldChecks = true;
-        rig.Core.CheckForUpdatesPressed();
-        rig.Pump();
-
-        rig.Core.UpdateEventSignalled();
-        rig.Pump();
-        rig.Releases.ReleaseChecks();
-        rig.Pump();
-
-        Assert.Equal(1, rig.Desktop.UpdateRequestsAccepted);
         Assert.Empty(rig.Run.Stops);
+        Assert.Empty(rig.Releases.Applies);
         Assert.False(rig.Desktop.Closed);
-        Assert.Contains("The update the page asked for was dropped: no update is ready.", rig.Log.Lines);
     }
 
     [Fact]
-    public void A_request_taken_during_a_check_is_dropped_if_the_tray_quits_meanwhile()
+    public void A_request_older_than_the_servers_wait_is_ignored()
     {
         using var rig = TrayRig.Settled();
         rig.Releases.Newer = "1.0.1";
         rig.BeginRunning();
-        rig.Releases.HoldChecks = true;
-        rig.Core.CheckForUpdatesPressed();
-        rig.Pump();
+
+        // The tray's thread was stalled: the request reaches it after the server stopped waiting and answered 409.
         rig.Core.UpdateEventSignalled();
+        rig.Clock.Advance(UpdateRules.RequestFreshFor + TimeSpan.FromMilliseconds(1));
         rig.Pump();
 
-        rig.Core.Quit();
-        rig.Pump();
-        rig.Releases.ReleaseChecks();
-        rig.Pump();
-
-        // Quit applies the ready update without starting again; the page's request starts nothing.
-        Assert.Equal([("1.0.1", false)], rig.Releases.Applies);
+        Assert.Equal(0, rig.Desktop.UpdateRequestsAnswered);
+        Assert.Empty(rig.Run.Stops);
+        Assert.Contains("The update the page asked for was ignored: it came too late.", rig.Log.Lines);
     }
 
     [Fact]
-    public void The_update_event_waits_silently_for_a_server_that_has_not_answered()
+    public void A_request_within_the_servers_wait_is_taken()
+    {
+        using var rig = TrayRig.Settled();
+        rig.Releases.Newer = "1.0.1";
+        rig.BeginRunning();
+
+        rig.Core.UpdateEventSignalled();
+        rig.Clock.Advance(UpdateRules.RequestFreshFor);
+        rig.Pump();
+
+        Assert.Equal(1, rig.Desktop.UpdateRequestsAnswered);
+    }
+
+    [Fact]
+    public void A_request_whose_answer_cannot_be_written_gets_no_answer_and_restarts_nothing()
+    {
+        using var rig = TrayRig.Settled();
+        rig.Releases.Newer = "1.0.1";
+        rig.BeginRunning();
+        // A folder by the answer's name: the write fails as a held file would.
+        Directory.CreateDirectory(Path.Combine(rig.ConfigFolder, UpdateState.AnswerFileName));
+
+        rig.Core.UpdateEventSignalled();
+        rig.Pump();
+
+        Assert.Equal(0, rig.Desktop.UpdateRequestsAnswered);
+        Assert.Empty(rig.Run.Stops);
+        Assert.False(rig.Desktop.Closed);
+    }
+
+    [Fact]
+    public void A_request_waits_silently_for_a_server_that_has_not_answered()
     {
         using var rig = TrayRig.Settled();
         rig.Releases.Newer = "1.0.1";
@@ -129,7 +145,7 @@ public class TrayCoreUpdateEventTests
 
         rig.Core.UpdateEventSignalled();
         rig.Pump();
-        Assert.Equal(1, rig.Desktop.UpdateRequestsAccepted);
+        Assert.Equal(1, rig.Desktop.UpdateRequestsAnswered);
         Assert.Empty(rig.Run.Stops);
 
         rig.Run.Answer();
@@ -141,7 +157,7 @@ public class TrayCoreUpdateEventTests
     }
 
     [Fact]
-    public void The_update_event_closes_the_trays_questions()
+    public void A_request_closes_the_trays_questions()
     {
         using var rig = TrayRig.Settled();
         rig.Releases.Newer = "1.0.1";
@@ -154,7 +170,7 @@ public class TrayCoreUpdateEventTests
     }
 
     [Fact]
-    public void An_update_event_after_a_restart_to_update_has_begun_is_refused()
+    public void A_request_after_a_restart_to_update_has_begun_gets_no_answer()
     {
         using var rig = TrayRig.Settled();
         rig.Releases.Newer = "1.0.1";
@@ -168,12 +184,12 @@ public class TrayCoreUpdateEventTests
         rig.Run.ReleaseStops();
         rig.Pump();
 
-        Assert.Equal(0, rig.Desktop.UpdateRequestsAccepted);
+        Assert.Equal(0, rig.Desktop.UpdateRequestsAnswered);
         Assert.Empty(rig.Releases.ApplyArguments.Single());
     }
 
     [Fact]
-    public void An_update_event_during_a_password_reset_is_refused()
+    public void A_request_during_a_password_reset_gets_no_answer()
     {
         using var rig = TrayRig.Settled();
         rig.Releases.Newer = "1.0.1";
@@ -186,12 +202,12 @@ public class TrayCoreUpdateEventTests
         rig.Core.UpdateEventSignalled();
         rig.Pump();
 
-        Assert.Equal(0, rig.Desktop.UpdateRequestsAccepted);
+        Assert.Equal(0, rig.Desktop.UpdateRequestsAnswered);
         Assert.Contains("The update the page asked for was refused: the tray is busy.", rig.Log.Lines);
     }
 
     [Fact]
-    public void Nothing_runs_for_an_update_event_once_the_tray_has_closed()
+    public void Nothing_runs_for_a_request_once_the_tray_has_closed()
     {
         using var rig = TrayRig.Settled();
         rig.BeginRunning();
@@ -204,12 +220,12 @@ public class TrayCoreUpdateEventTests
         rig.Pump();
 
         Assert.Equal(posts, rig.Thread.CorePosts);
-        Assert.Equal(0, rig.Desktop.UpdateRequestsAccepted);
+        Assert.Equal(0, rig.Desktop.UpdateRequestsAnswered);
         Assert.DoesNotContain("The update event was signalled.", rig.Log.Lines);
     }
 
     [Fact]
-    public void An_update_that_cannot_start_from_the_event_starts_the_server_again_and_says_so()
+    public void An_update_that_cannot_start_from_a_request_starts_the_server_again_and_says_so()
     {
         using var rig = TrayRig.Settled();
         rig.Releases.Newer = "1.0.1";
