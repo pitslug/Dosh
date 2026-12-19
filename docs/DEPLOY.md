@@ -1,6 +1,6 @@
 # Deploying
 
-One image, `ghcr.io/pitslug/dosh`, plus Postgres. The image is built and published by GitHub Actions on every push to `main` (as `sha-<commit>`) and for every release (as its version, for example `0.1.0`, and as `latest`; see "Releases"). `latest` is always the newest release; pinning a version is still the safer choice for a database app, since an update then happens only when you change the tag. For a server on your home network, with nothing in front of it, the README's "Install with Docker" and `deploy/compose.yml` are all you need (there the containers are the Compose services `dosh` and `db`, and the folders below are named volumes). The rest of this guide is for a server behind a reverse proxy, with `deploy/compose.traefik.yml`.
+One image, `ghcr.io/pitslug/dosh`, plus Postgres. The image is built and published by GitHub Actions on every push to `main` (as `sha-<commit>`) and for every release (as its version, for example `0.1.0`, and as `latest`; see "Releases"). `latest` is always the newest release; pinning a version is still the safer choice for a database app, since an update then happens only when you change the tag. For a server on your home network, with nothing in front of it, the README's "Deploy with Docker" and `deploy/docker-compose.yml` are all you need (there the containers are the Compose services `dosh` and `db`, and the folders below are named volumes). The rest of this guide is for a server behind a reverse proxy, with `deploy/compose.traefik.yml`.
 
 ## What the app needs
 
@@ -62,10 +62,10 @@ Password sign-in and single sign-on can be set up under Settings, "Signing in", 
 
 Create a file containing two lines, a username and a new password, somewhere only the server's owner can write. Point `AUTH_RESET_ADMIN_PASSWORD_FILE` at it and restart. That existing user is given the password, made an administrator, and password sign-in is turned on. Then remove the variable and the file. Anyone who can write to that path can become an administrator, so do not put it on a shared volume.
 
-With the README's `deploy/compose.yml`, in the folder it is in:
+With the README's `deploy/docker-compose.yml`, in the folder it is in:
 
 1. Make `reset.txt` with the two lines: your username, then a new password of at least 10 characters.
-2. Make `compose.override.yml`:
+2. Make `docker-compose.override.yml`:
 
    ```yaml
    services:

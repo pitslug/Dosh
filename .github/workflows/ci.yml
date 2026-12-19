@@ -269,7 +269,7 @@ jobs:
           build-args: APP_VERSION=${{ steps.version.outputs.version }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
-      # The README's "Install with Docker" and "Backups", run as written on this pull request's image: the compose file
+      # The README's "Deploy with Docker", run as written on this pull request's image: the compose file
       # starts the app with Postgres, a backup is taken, and the app answers again on the restored database.
       - name: Try the README's Docker instructions
         if: env.PUBLISH != 'true'

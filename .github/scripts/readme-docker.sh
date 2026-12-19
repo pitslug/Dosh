@@ -1,14 +1,18 @@
 #!/usr/bin/env bash
-# Runs the README's Docker commands ("Install with Docker" and "Backups") against an image built here, so instructions a
+# Runs the README's Docker commands ("Deploy with Docker") against an image built here, so instructions a
 # newcomer follows word for word are known to work. Usage: readme-docker.sh <image>
 set -euo pipefail
 
 image="$1"
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 work="$(mktemp -d)"
-cp "$root/deploy/compose.yml" "$work/compose.yml"
+cp "$root/deploy/docker-compose.yml" "$work/docker-compose.yml"
 cd "$work"
 trap 'code=$?; if [ $code -ne 0 ]; then docker compose logs --tail 60 || true; fi; docker compose down -v >/dev/null 2>&1 || true; exit $code' EXIT
+
+# The compose file the README shows is the one people download.
+sed -n '/^```yaml$/,/^```$/p' "$root/README.md" | sed '1d;$d' | diff - "$root/deploy/docker-compose.yml" \
+  || { echo "::error::The docker-compose.yml shown in the README differs from deploy/docker-compose.yml."; exit 1; }
 
 # The commands below must be the README's own.
 for line in 'echo "DOSH_DB_PASSWORD=$(openssl rand -hex 32)" > .env' 'docker compose up -d' \
