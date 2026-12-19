@@ -32,13 +32,13 @@ const JWKS_TEXT = '{"keys":[{"kty":"RSA","use":"sig","alg":"PS256","kid":"mock-k
 const EXAMPLE = { issuer: 'https://id.example.net/application/o/household/', clientId: 'household-budget', secret: 'invented-secret-for-the-mock', label: 'Household sign-in', scopes: 'openid profile email', autoCreate: false };
 const INVITE_DAYS = 7;
 
-const S = { section: 'people', viewer: mockViewer(), sso: 'set', budgets: 'two', landing: null, focus: null };
+const S = { section: 'people', viewer: mockWho(), sso: 'set', budgets: 'two', landing: null, focus: null };
 let PEOPLE = [];
 
 /* An invite link carries its token after #, so it never reaches the server's logs (SPEC 4.1b): 32 random bytes as base64url. */
 function inviteLink() { const a = new Uint8Array(32); crypto.getRandomValues(a); return SITE + '/join#' + btoa(String.fromCharCode(...a)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
 function token() { const a = new Uint8Array(16); crypto.getRandomValues(a); return Array.from(a, b => 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'[b % 56]).join(''); }
-const meId = () => S.viewer === 'admin' ? 'alex' : 'jordan';
+const meId = () => ({ admin: 'alex', member: 'jordan', viewer: 'morgan' })[S.viewer];
 const me = () => PEOPLE.find(p => p.id === meId());
 const isAdmin = () => me().admin;
 const ssoLive = () => S.sso !== 'none' || S.wiz.saved;
@@ -54,14 +54,15 @@ function seed() {
   const on = S.sso !== 'none', off = S.sso === 'pwoff';
   const all = [{ id: 'home', name: 'Household', weekday: 'Friday' }, { id: 'test', name: 'Trying things out', weekday: 'Thursday' }];
   BUDGETS = S.budgets === 'none' ? [] : S.budgets === 'one' ? all.slice(0, 1) : all;
-  const has = ids => ids.filter(id => BUDGETS.some(b => b.id === id));
+  const has = given => Object.fromEntries(Object.entries(given).filter(([id]) => BUDGETS.some(b => b.id === id)));
   PEOPLE = [
-    { id: 'alex', name: 'Alex', username: 'alex', admin: true, hasPassword: true, hasOidc: on, last: 'Today, 9:14 am', used: '5 Dec 2026', budgets: [] },
-    { id: 'jordan', name: 'Jordan', username: 'jordan', admin: false, hasPassword: true, hasOidc: off, last: '28 Nov 2026', used: '3 Dec 2026', budgets: has(['home']) },
-    { id: 'riley', name: 'Riley', username: 'riley', admin: false, off: true, hasPassword: true, hasOidc: false, last: '14 Sep 2026', used: '6 Oct 2026', budgets: has(['home']) },
-    { id: 'inv-sam', name: 'Sam', invited: true, last: 'Never', used: 'Never', admin: false, made: addDays(TODAY, -2), expires: addDays(TODAY, INVITE_DAYS - 2), budgets: has(['home', 'test']) },
+    { id: 'alex', name: 'Alex', username: 'alex', admin: true, hasPassword: true, hasOidc: on, last: 'Today, 9:14 am', used: '5 Dec 2026', budgets: {} },
+    { id: 'jordan', name: 'Jordan', username: 'jordan', admin: false, hasPassword: true, hasOidc: off, last: '28 Nov 2026', used: '3 Dec 2026', budgets: has({ home: 'edit', test: 'view' }) },
+    { id: 'morgan', name: 'Morgan', username: 'morgan', admin: false, hasPassword: true, hasOidc: false, last: '1 Dec 2026', used: '1 Dec 2026', budgets: has({ home: 'view' }) },
+    { id: 'riley', name: 'Riley', username: 'riley', admin: false, off: true, hasPassword: true, hasOidc: false, last: '14 Sep 2026', used: '6 Oct 2026', budgets: has({ home: 'edit' }) },
+    { id: 'inv-sam', name: 'Sam', invited: true, last: 'Never', used: 'Never', admin: false, made: addDays(TODAY, -2), expires: addDays(TODAY, INVITE_DAYS - 2), budgets: has({ home: 'edit', test: 'view' }) },
   ];
-  S.sel = meId(); S.panelReset = true; S.edit = {}; S.draft = { 'add-mode': 'invite', 'add-budgets': [] }; S.pending = null; S.adding = null; S.shown = null; S.freshUntil = 0; S.bedit = {};
+  S.sel = meId(); S.panelReset = true; S.edit = {}; S.draft = { 'add-mode': 'invite', 'add-budgets': {} }; S.pending = null; S.adding = null; S.shown = null; S.freshUntil = 0; S.bedit = {};
   S.ssoEditing = false; S.offPanel = false; S.retest = null; S.landing = null;
   /* Bank feed (owner, 6 December 2026): instance settings, admin only. keys: none | ready | unreadable; kept: whether the
      signing keys live in DATA_DIR (the server refuses to make bank feed keys otherwise). */
@@ -111,7 +112,7 @@ function proofHtml(where) {
 /* ---------- Budgets ---------- */
 /* Each budget is a separate set of accounts, categories and transactions. An administrator sees every budget; anyone
    else only the ones they have been given. */
-const visibleBudgets = () => isAdmin() ? BUDGETS : BUDGETS.filter(b => (me().budgets || []).includes(b.id));
+const visibleBudgets = () => isAdmin() ? BUDGETS : BUDGETS.filter(b => (me().budgets || {})[b.id]);
 const B = id => BUDGETS.find(b => b.id === id);
 function budgetCard(b) {
   const id = b.id, d = S.draft, e = S.bedit;
@@ -138,15 +139,17 @@ function budgetSection() {
     ${add}${empty}<div class="blist">${list.map(budgetCard).join('')}</div>
   </section>`;
 }
-/* The tick list of budgets, for a person or an invite. `bind` holds the ticked ids. */
-function ticksHtml(prefix, bind, legend) {
-  const ticked = get(bind) || [];
+/* The access each budget gives, for a person or an invite (view only proposed 20 December 2026): No access, View only or Can edit.
+   `bind` holds { budget id: 'view' | 'edit' }; a budget left out is no access. A choice sends nothing until it is saved. */
+const ACCESS = [['', 'No access'], ['view', 'View only'], ['edit', 'Can edit']];
+function accessHtml(prefix, bind, legend) {
+  const given = get(bind) || {};
   if (!BUDGETS.length) return `<p class="note">There are no budgets yet.</p>`;
-  return `<fieldset class="ticks"><legend>${legend}</legend>${BUDGETS.map(b =>
-    `<label class="check" for="${prefix}-${b.id}"><input type="checkbox" id="${prefix}-${b.id}" data-tick="${bind}" value="${b.id}" ${ticked.includes(b.id) ? 'checked' : ''}><span>${esc(b.name)}</span></label>`).join('')}</fieldset>`;
+  return `<fieldset class="ticks access"><legend>${legend}</legend>${BUDGETS.map(b =>
+    `<div class="accessrow"><label for="${prefix}-${b.id}">${esc(b.name)}</label><select id="${prefix}-${b.id}" data-access="${bind}" data-id="${b.id}">${ACCESS.map(([v, t]) => `<option value="${v}"${(given[b.id] || '') === v ? ' selected' : ''}>${t}</option>`).join('')}</select></div>`).join('')}</fieldset>`;
 }
-const sameSet = (a, b) => a.length === b.length && a.every(x => b.includes(x));
-const budgetNames = ids => BUDGETS.filter(b => ids.includes(b.id)).map(b => esc(b.name)).join(', ');
+const sameAccess = (a, b) => BUDGETS.every(x => (a[x.id] || '') === (b[x.id] || ''));
+const budgetNames = given => BUDGETS.filter(b => given[b.id]).map(b => `${esc(b.name)} (${given[b.id] === 'view' ? 'view only' : 'can edit'})`).join(', ');
 
 /* ---------- Users (the section's id stays people) ---------- */
 /* Role (owner, 14 December 2026): a choice of Administrator or Member, sent only by Change role, so moving through the
@@ -231,22 +234,22 @@ function selfBody(p) {
 
   const adminRow = roleRow(p);
   const budgets = `<div class="prow"><span class="lbl">Budgets</span><div>${p.admin ? '<p>Every budget, as an administrator.</p>'
-      : `<p>${p.budgets.length ? 'You can use ' + budgetNames(p.budgets) + '.' : 'You have not been given a budget yet. Ask an administrator.'}</p>`}</div></div>`;
+      : `<p>${Object.keys(p.budgets).length ? 'You can use ' + budgetNames(p.budgets) + '.' : 'You have not been given a budget yet. Ask an administrator.'}</p>`}</div></div>`;
   /* Ends every session of this person on the server, this browser included (SPEC 4.1d). */
   const sessions = `<div class="prow"><span class="lbl">Sessions</span><div>
       <div class="btnrow">${btn('signout-everywhere', 'Sign out everywhere', 'ghost sm', id)}</div>
       <small>Signs you out on every device, this one included.</small></div></div>`;
   return name + pwRow + ssoRow + budgets + adminRow + sessions;
 }
-/* Which budgets someone may use: a tick list for a member; an administrator sees them all. Adding a budget needs a
+/* Which budgets someone may use, and whether they can change them: a choice for each budget for a member; an administrator sees them all. Adding a budget needs a
    fresh sign-in (it gives lasting sight of a budget); taking one away does not. */
 function budgetsRow(p) {
   const id = p.id, key = 'bud-' + id;
   if (p.admin) return `<div class="prow"><span class="lbl">Budgets</span><div><p>Every budget, as an administrator.</p></div></div>`;
-  if (S.draft[key] === undefined) S.draft[key] = [...p.budgets];
-  const changed = !sameSet(S.draft[key], p.budgets);
+  if (S.draft[key] === undefined) S.draft[key] = { ...p.budgets };
+  const changed = !sameAccess(S.draft[key], p.budgets);
   return `<div class="prow"><span class="lbl">Budgets</span><div><form data-form="bud-save" data-id="${id}">
-      ${ticksHtml('bud-' + id, 'draft.' + key, `Budgets ${esc(p.name)} can use`)}
+      ${accessHtml('bud-' + id, 'draft.' + key, `Budgets ${esc(p.name)} can use`)}
       <div class="btnrow" style="margin-top:0"><button class="btn blue sm" type="submit" ${changed ? '' : 'disabled'}>Save budgets</button>${changed ? btn('bud-reset', 'Undo changes', 'ghost sm', id) : ''}</div></form>
       ${proofHtml('bud-' + id)}</div></div>`;
 }
@@ -280,7 +283,7 @@ function invitedBody(p) {
       <small>Shown only now: copy it before you leave. Works once, expires ${longDay(p.expires)}. Anyone holding it can join as ${esc(p.name)}.</small></div>`
       : `<p class="note">${p.expires < TODAY ? 'Expired. Make a new link.' : 'Shown once, when made. If it was lost, make a new link.'}</p>`}</div></div>
     <div class="prow"><span class="lbl">Joins as</span><div><p>${p.admin ? 'An administrator' : 'A member'}. They choose ${waysIn()} when they open the link.</p></div></div>
-    <div class="prow"><span class="lbl">Budgets</span><div><p>${p.admin ? 'Every budget, as an administrator.' : p.budgets.length ? budgetNames(p.budgets) + '.' : 'None yet. Give them budgets from their row once they have joined.'}</p></div></div>
+    <div class="prow"><span class="lbl">Budgets</span><div><p>${p.admin ? 'Every budget, as an administrator.' : Object.keys(p.budgets).length ? budgetNames(p.budgets) + '.' : 'None yet. Give them budgets from their row once they have joined.'}</p></div></div>
     <div class="prow"><span class="lbl">Invite</span><div><div class="btnrow">${btn('inv-renew', 'Make a new link', 'ghost sm', id)}${btn('inv-cancel', 'Cancel invite', 'ghost sm', id)}${btn('inv-preview', 'See what they see (mock only)', 'ghost sm', id)}</div>
       <small>A new link replaces the old one and lasts ${INVITE_DAYS} days.</small></div></div>${proofHtml('row-' + id)}`;
 }
@@ -301,7 +304,7 @@ function addHtml() {
     ${pwOnly ? `<div class="two">${fld('add-user', 'Username', 'draft.add-user', 'autocomplete="off"')}${fld('add-temp', 'Temporary password', 'draft.add-temp', 'type="password" autocomplete="new-password"', '<small>At least 10 characters.</small>')}</div>` : ''}
     ${addAdmin() ? '<p class="note">Every budget, as an administrator.</p>'
       : pwOnly ? '<p class="note">Give them budgets from their row once they are added.</p>'
-      : ticksHtml('add-b', 'draft.add-budgets', 'Budgets they can use')}
+      : accessHtml('add-b', 'draft.add-budgets', 'Budgets they can use')}
     <div class="btnrow" style="margin-top:0">${pwOnly ? btn('add-password', 'Add user', 'blue sm') : btn('add-invite', 'Create invite link', 'blue sm')}${btn('add-cancel', 'Cancel')}</div>
     ${proofHtml('add')}</div>`;
 }
@@ -506,7 +509,7 @@ function landingHtml() {
 function mockStrip() {
   const seg = (name, aria, opts, cur) => `<div class="seg" role="group" aria-label="${aria}">${opts.map(([v, t]) => `<button data-${name}="${v}" aria-pressed="${v === cur}">${t}</button>`).join('')}</div>`;
   return `<div class="bar mockbar"><h1>Settings</h1><div class="controls"><span class="mocklabel">Mock only</span>
-    ${seg('viewer', 'View as', [['admin', 'Administrator'], ['member', 'Member']], S.viewer)}
+    ${seg('viewer', 'View as', [['admin', 'Administrator'], ['member', 'Member'], ['viewer', 'View only']], S.viewer)}
     ${seg('ssostate', 'Single sign-on state', [['none', 'Not set up'], ['set', 'Set up'], ['pwoff', 'Set up, passwords off']], S.sso)}
     ${seg('budgets', 'How many budgets', [['two', 'Two budgets'], ['one', 'One'], ['none', 'None']], S.budgets)}
     ${S.section === 'bankfeed' ? seg('bfstate', 'Bank feed state', [['new', 'Not set up'], ['ready', 'Set up'], ['connect', 'Set up, IDs saved'], ['unreadable', 'Keys unreadable'], ['notkept', 'Keys not kept'], ['notpublic', 'Address not public']], S.bfstate || 'new') : ''}
@@ -566,16 +569,20 @@ const GO = {
     /* The server checks the name: a mismatch is refused in its words. */
     const b = B(id); if ((S.draft['bdel-' + id] || '') !== b.name) return toast("Type the budget's name exactly as it is shown to confirm deleting it.");
     needProof('bdel-' + id, `Deleting ${b.name} removes everything in it for good.`, () => {
-      BUDGETS = BUDGETS.filter(x => x.id !== id); PEOPLE.forEach(p => { p.budgets = (p.budgets || []).filter(x => x !== id); delete S.draft['bud-' + p.id]; });
+      BUDGETS = BUDGETS.filter(x => x.id !== id); PEOPLE.forEach(p => { if (p.budgets) delete p.budgets[id]; delete S.draft['bud-' + p.id]; });
       S.bedit = {}; S.focus = 'sec-title'; toast(`${b.name} deleted`);
     });
   },
-  'bud-reset'(id) { S.draft['bud-' + id] = [...P(id).budgets]; S.pending = null; },
+  'bud-reset'(id) { S.draft['bud-' + id] = { ...P(id).budgets }; S.pending = null; },
   'bud-save'(id) {
-    const p = P(id), want = [...S.draft['bud-' + id]], adding = want.some(x => !p.budgets.includes(x));
+    const p = P(id), want = { ...S.draft['bud-' + id] }, rank = { view: 1, edit: 2 };
+    /* Giving more than someone has now, view only to can edit included, needs a fresh sign-in; taking away does not. */
+    const more = BUDGETS.filter(b => (rank[want[b.id]] || 0) > (rank[p.budgets[b.id]] || 0)), adding = more.length > 0;
+    const named = v => more.filter(b => want[b.id] === v).map(b => esc(b.name)).join(' and ');
+    const gives = [named('edit') && `see and change everything in ${named('edit')}`, named('view') && `see everything in ${named('view')}`].filter(Boolean).join(', and ');
     const done = () => { p.budgets = want; toast(`${p.name}'s budgets saved`); };
     if (!adding) return done();
-    needProof('bud-' + id, `Giving ${p.name} a budget lets them see and change everything in it.`, done);
+    needProof('bud-' + id, `${p.name} will be able to ${gives}.`, done);
   },
 
   'save-name'(id) { const v = (S.draft['name-' + id] || '').trim(); if (!v) return toast('A name cannot be empty'); P(id).name = v; toast('Name saved'); },
@@ -614,11 +621,11 @@ const GO = {
   'inv-preview'(id) { S.landing = { id, state: 'open' }; },
 
   'add-open'() { S.adding = {}; S.pending = null; S.edit = {}; S.draft['add-mode'] = 'invite'; S.panelReset = true; S.focus = 'add-name'; },
-  'add-cancel'() { S.adding = null; S.pending = null; clearPw(); ['add-name', 'add-role', 'add-user'].forEach(k => delete S.draft[k]); S.draft['add-budgets'] = []; S.focus = 'add-btn'; },
+  'add-cancel'() { S.adding = null; S.pending = null; clearPw(); ['add-name', 'add-role', 'add-user'].forEach(k => delete S.draft[k]); S.draft['add-budgets'] = {}; S.focus = 'add-btn'; },
   'add-invite'() {
     const name = (S.draft['add-name'] || '').trim(); if (!name) { S.focus = 'add-name'; return toast('Give their name'); }
     needProof('add', `An invite link lets whoever holds it join${addAdmin() ? ' as an administrator' : ''}.`, () => {
-      const p = makeInvite(name, addAdmin(), addAdmin() ? [] : [...S.draft['add-budgets']]); S.adding = null; S.sel = p.id; S.shown = { id: p.id, link: inviteLink() }; S.panelReset = true; ['add-name', 'add-role'].forEach(k => delete S.draft[k]); S.draft['add-budgets'] = []; S.focus = 'link-' + p.id; toast(`Invite link made for ${name}`);
+      const p = makeInvite(name, addAdmin(), addAdmin() ? {} : { ...S.draft['add-budgets'] }); S.adding = null; S.sel = p.id; S.shown = { id: p.id, link: inviteLink() }; S.panelReset = true; ['add-name', 'add-role'].forEach(k => delete S.draft[k]); S.draft['add-budgets'] = {}; S.focus = 'link-' + p.id; toast(`Invite link made for ${name}`);
     });
   },
   'add-password'() {
@@ -626,7 +633,7 @@ const GO = {
     if (!name || !user) return toast('Give their name and a username');
     if ((d['add-temp'] || '').length < 10) return toast('Use a password of at least 10 characters');
     needProof('add', `Adding ${name} lets them sign in.`, () => {
-      const np = { id: 'p-' + token().slice(0, 6), name, username: user, admin: addAdmin(), hasPassword: true, hasOidc: false, last: 'Never', used: 'Never', budgets: [] }; PEOPLE.push(np);
+      const np = { id: 'p-' + token().slice(0, 6), name, username: user, admin: addAdmin(), hasPassword: true, hasOidc: false, last: 'Never', used: 'Never', budgets: {} }; PEOPLE.push(np);
       ['add-name', 'add-role', 'add-user'].forEach(k => delete d[k]); pick(np.id); S.focus = 'pr-' + np.id; toast(`${name} added`);
     });
   },
@@ -751,8 +758,8 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('change', e => {
   const el = e.target;
-  /* A tick list: changing it drops anything held for a fresh sign-in, so Confirm only ever sends what is ticked. */
-  if (el.dataset.tick) { const list = get(el.dataset.tick) || []; set(el.dataset.tick, el.checked ? [...list, el.value] : list.filter(x => x !== el.value)); S.pending = null; S.focus = el.id; render(); return; }
+  /* A budget's access: changing it drops anything held for a fresh sign-in, so Confirm only ever sends what is chosen. */
+  if (el.dataset.access) { const next = { ...(get(el.dataset.access) || {}) }; if (el.value) next[el.dataset.id] = el.value; else delete next[el.dataset.id]; set(el.dataset.access, next); S.pending = null; S.focus = el.id; render(); return; }
   const b = el.dataset.bind; if (!b) return;
   const v = el.type === 'checkbox' ? el.checked : el.value;
   if (el.type !== 'checkbox' && el.type !== 'radio' && el.tagName !== 'SELECT') return;

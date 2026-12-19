@@ -117,13 +117,13 @@ function historyHtml() {
     return `<tr><td>${longIso(r.date)}${r.i === vals.length - 1 ? '<span class="tag">latest</span>' : ''}</td><td class="n"><b>${fmt(r.cents)}</b></td>
       <td class="n${cls}">${r.change === null ? 'First valuation' : (r.change > 0 ? '+' : '') + fmt(r.change)}</td>
       <td class="n${cls}">${r.growth === null ? '–' : pctText(r.growth, true)}</td>
-      <td class="acts"><button type="button" class="linkbtn" data-edit="${r.i}" aria-label="Edit the valuation of ${longIso(r.date)}">Edit</button><button type="button" class="linkbtn" data-del="${r.i}" aria-label="Delete the valuation of ${longIso(r.date)}">Delete</button></td></tr>`;
+      <td class="acts">${viewOnly() ? '' : `<button type="button" class="linkbtn" data-edit="${r.i}" aria-label="Edit the valuation of ${longIso(r.date)}">Edit</button><button type="button" class="linkbtn" data-del="${r.i}" aria-label="Delete the valuation of ${longIso(r.date)}">Delete</button>`}</td></tr>`;
   }).join('');
   const ask = asking !== null ? `<span class="ask" role="alert">Delete the valuation of ${longIso(vals[asking].date)}?
       <button type="button" class="btn sm" id="del-yes" data-go="delyes">Delete</button><button type="button" class="btn ghost sm" data-go="delno">Cancel</button></span>` : '';
   return `<section class="pane card" aria-label="Valuations">
-    <div class="bar"><button type="button" class="btn blue sm" data-go="add"${edit ? ' disabled' : ''}>+ Add valuation</button>${ask}</div>
-    <table><thead><tr><th>Date</th><th class="n">Value</th><th class="n">Change</th><th class="n">Growth a year ${infoTipHtml('growth', 'About growth a year', ['How fast the value grew between this valuation and the one before, as a yearly rate.', 'The figure at the top is the same, from the first valuation to the latest.'])}</th><th><span class="sr-only">Actions</span></th></tr></thead>
+    ${viewOnly() ? '' : `<div class="bar"><button type="button" class="btn blue sm" data-go="add"${edit ? ' disabled' : ''}>+ Add valuation</button>${ask}</div>`}
+    <table><thead><tr><th>Date</th><th class="n">Value</th><th class="n">Change</th><th class="n">Growth a year ${infoTipHtml('growth', 'About growth a year', ['How fast the value grew between this valuation and the one before, as a yearly rate.', 'The figure at the top is the same, from the first valuation to the latest.'])}</th><th>${viewOnly() ? '' : '<span class="sr-only">Actions</span>'}</th></tr></thead>
     <tbody>${edit && edit.i === -1 ? editRow(edit) : ''}${body}</tbody></table>
     ${edit && edit.err ? `<p class="err" role="alert">${esc(edit.err)}</p>` : ''}
     <p class="note">One valuation a day. The value holds until the next one.</p>

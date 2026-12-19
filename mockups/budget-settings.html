@@ -11,6 +11,7 @@
 <body class="app">
 <div id="app"></div>
 <script src="assets/common.js"></script>
+<script>/* View only: this page is not there; its address goes to the budget. */ if (viewOnly()) location.replace('budget.html');</script>
 <script src="assets/infotip.js"></script>
 <script src="assets/windows.js"></script>
 <script>
@@ -364,7 +365,7 @@ function render() {
 document.addEventListener('click', e => {
   const t = e.target.closest('[data-bs],[data-bsviewer],[data-bssource]'); if (!t) return;
   if (t.dataset.bssource !== undefined) { MOCK_SOURCE = t.dataset.bssource || null; return render(); }
-  if (t.dataset.bsviewer) { setMockViewer(t.dataset.bsviewer); B.renaming = null; return render(); }
+  if (t.dataset.bsviewer) { setMockViewer(t.dataset.bsviewer); if (viewOnly()) return location.replace('budget.html'); B.renaming = null; return render(); }
   switch (t.dataset.bs) {
     case 'imp-open': Object.assign(I, { open: true, step: 1, plans: null, planId: null, report: null, replace: false, choices: {}, stop: null, problem: '', notice: '', staleOnce: false }); render(); $('#imp-token').focus(); return;
     case 'imp-close': return impClose();
