@@ -262,11 +262,20 @@ jobs:
         with:
           context: .
           push: ${{ env.PUBLISH == 'true' }}
+          # A pull request's image stays on the runner, for the README check below.
+          load: ${{ env.PUBLISH != 'true' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           build-args: APP_VERSION=${{ steps.version.outputs.version }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      # The README's "Install with Docker" and "Backups", run as written on this pull request's image: the compose file
+      # starts the app with Postgres, a backup is taken, and the app answers again on the restored database.
+      - name: Try the README's Docker instructions
+        if: env.PUBLISH != 'true'
+        env:
+          BUILT: ${{ fromJSON(steps.meta.outputs.json).tags[0] }}
+        run: bash .github/scripts/readme-docker.sh "$BUILT"
 
   windows-release:
     name: Windows release
