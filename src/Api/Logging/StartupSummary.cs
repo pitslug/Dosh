@@ -81,6 +81,7 @@ public static partial class StartupSummary
         var forwarded = services.GetRequiredService<IOptions<Microsoft.AspNetCore.Builder.ForwardedHeadersOptions>>().Value;
         TrustedProxies(logger, ForwardedHeadersSetup.Describe(forwarded), environment.TrustedProxiesFromSetting ? "setting" : "default");
         if (!environment.TrustedProxiesFromSetting) TrustedProxiesUnset(logger);
+        if (ForwardedHeadersSetup.TrustsEveryone(forwarded)) TrustedProxiesEveryone(logger);
 
         var addresses = services.GetService<IServer>()?.Features.Get<IServerAddressesFeature>()?.Addresses;
         var ports = addresses?.Select(a => Uri.TryCreate(a.Replace("*", "host", StringComparison.Ordinal).Replace("+", "host", StringComparison.Ordinal), UriKind.Absolute, out var u) ? u.Port.ToString(System.Globalization.CultureInfo.InvariantCulture) : null)
@@ -130,6 +131,9 @@ public static partial class StartupSummary
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "TRUSTED_PROXIES is not set, so any private address is believed; set TRUSTED_PROXIES to your proxy's fixed address.")]
     private static partial void TrustedProxiesUnset(ILogger logger);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "TRUSTED_PROXIES believes every address, so any visitor can claim to be at another one; set it to your proxy's fixed address.")]
+    private static partial void TrustedProxiesEveryone(ILogger logger);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Listening {Ports}")]
     private static partial void Listening(ILogger logger, string ports);

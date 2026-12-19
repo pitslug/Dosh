@@ -279,7 +279,7 @@ public class CategoryChangeMovesTests
         AssertUnchanged(Applied(s, new MovesPlan([], []), changes[0]), Applied(s, plan, changes));
         // Excluding a month that passes leaves it out of the plan just the same.
         var cashOnly = CategoryChangeMoves.Verify(proposal, Untouched(s, changes), excluded: new HashSet<YearMonth> { Nov });
-        Assert.Empty(cashOnly.Shifts.Where(m => m.Month == Nov));
+        Assert.DoesNotContain(cashOnly.Shifts, m => m.Month == Nov);
     }
 
     [Fact]

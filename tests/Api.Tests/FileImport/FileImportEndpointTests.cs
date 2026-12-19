@@ -258,7 +258,7 @@ public class FileImportEndpointTests
         Assert.True(app.BeforeSave.Ran);
         Assert.Equal((BankFileCodes.Changed, FileImportService.ChangedText), await Refused(refused, HttpStatusCode.Conflict));
         Assert.Empty(await RowsAsync(app, account));
-        Assert.Empty((await MatchKit.AllOnAsync(app, account)).Where(t => !t.IsStartingBalance));
+        Assert.DoesNotContain((await MatchKit.AllOnAsync(app, account)), t => !t.IsStartingBalance);
     }
 
     [Fact]

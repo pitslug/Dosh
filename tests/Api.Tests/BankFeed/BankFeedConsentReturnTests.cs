@@ -98,13 +98,13 @@ public class BankFeedConsentReturnTests
         // The refresh answers with another grant.
         AssertRedirect(await app.ConsentReturnAsync(admin, handle, "grantId=0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d&consented=true"),
             ReturnTo + "?bankFeedError=declined");
-        Assert.Empty((await app.AllConnectionsAsync()).Where(c => c.State == BankConnectionState.Working));
+        Assert.DoesNotContain((await app.AllConnectionsAsync()), c => c.State == BankConnectionState.Working);
 
         // The refresh answers with none.
         var second = await AwaitConsentAsync(app, admin);
         app.Openfeed.TokenHasGrant = false;
         AssertRedirect(await app.ConsentReturnAsync(admin, second, $"grantId={StubOpenfeed.GrantId}&consented=true"), ReturnTo + "?bankFeedError=declined");
-        Assert.Empty((await app.AllConnectionsAsync()).Where(c => c.State == BankConnectionState.Working));
+        Assert.DoesNotContain((await app.AllConnectionsAsync()), c => c.State == BankConnectionState.Working);
     }
 
     [Theory]

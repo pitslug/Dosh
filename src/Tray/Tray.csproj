@@ -4,7 +4,7 @@
        Budgeting.sln. Built through Tray.sln, on Windows only. -->
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <TargetFramework>net10.0-windows</TargetFramework>
     <UseWindowsForms>true</UseWindowsForms>
     <RootNamespace>Budgeting.Tray</RootNamespace>
     <AssemblyName>Budgeting.Tray</AssemblyName>

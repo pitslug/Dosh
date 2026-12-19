@@ -4,7 +4,7 @@
        own ServerEnvironment and ServerLaunch, never a copy. In Tray.sln only; the Windows CI job runs it. -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <RootNamespace>Budgeting.Tray.Smoke</RootNamespace>
     <AssemblyName>Budgeting.Tray.Smoke</AssemblyName>
     <ImplicitUsings>enable</ImplicitUsings>

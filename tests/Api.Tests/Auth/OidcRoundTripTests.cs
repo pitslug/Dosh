@@ -53,6 +53,26 @@ public class OidcRoundTripTests
         Assert.Null(await app.Service<IAuthenticationSchemeProvider>().GetSchemeAsync(AuthNames.OidcScheme));
     }
 
+    /// <summary>
+    /// .NET 9 and later would send the request to the provider first, client secret included, wherever its discovery document
+    /// offers it. The browser carries it here, as it always has.
+    /// </summary>
+    [Fact]
+    public async Task A_provider_that_offers_pushed_requests_is_still_sent_the_whole_request_by_the_browser()
+    {
+        await using var app = AuthApp.Start();
+        app.Stub.OffersPushedRequests = true;
+        var admin = app.Client();
+        await AuthApp.SetUpAdminAsync(admin);
+        Assert.Equal(HttpStatusCode.OK, (await Put(admin, new { currentPassword = AdminPassword, oidc = new { issuer = StubProvider.Issuer, clientId = "first-client" } })).StatusCode);
+
+        var start = await app.Client().GetAsync("/api/auth/oidc/start");
+
+        Assert.StartsWith(StubProvider.Issuer + "/authorize", start.Headers.Location!.ToString(), StringComparison.Ordinal);
+        Assert.Equal("code", QueryHelpers.ParseQuery(start.Headers.Location!.Query)["response_type"]);
+        Assert.DoesNotContain(app.Stub.Requests, r => r.EndsWith("/pushed", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task Changing_the_issuer_drops_the_cached_discovery_document()
     {

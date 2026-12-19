@@ -115,7 +115,7 @@ public class LoanPaymentCategoryTests(TestHost host) : IClassFixture<TestHost>
 
         await AssertRefused(await Create(new { accountId = cash, date = "2026-11-12", amountCents = -5000, transferAccountId = loan, categoryId = food }));
         await AssertRefused(await Create(new { accountId = loan, date = "2026-11-12", amountCents = -5000, transferAccountId = cash, isIncome = true }));
-        Assert.Empty((await _api.Transactions(loan)).EnumerateArray().Where(t => t.GetProperty("transferAccountId").ValueKind == JsonValueKind.String));
+        Assert.DoesNotContain((await _api.Transactions(loan)).EnumerateArray(), t => t.GetProperty("transferAccountId").ValueKind == JsonValueKind.String);
     }
 
     [Fact]

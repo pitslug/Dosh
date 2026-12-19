@@ -21,7 +21,7 @@ internal static class SqliteSchemaKit
     {
         var lines = new List<string>();
         var tables = await ColumnAsync<string>(connection,
-            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> '__EFMigrationsHistory'");
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('__EFMigrationsHistory', '__EFMigrationsLock')");
         foreach (var table in tables)
         {
             lines.Add($"table {table}");
@@ -39,7 +39,7 @@ internal static class SqliteSchemaKit
                 lines.Add($"fk {table}.{row[3]} -> {row[2]}.{row[4]} seq={row[1]} update={row[5]} delete={row[6]}");
         }
         foreach (var row in await RowsAsync(connection,
-                     "SELECT type, name, sql FROM sqlite_master WHERE type IN ('table', 'index') AND sql IS NOT NULL AND name NOT LIKE 'sqlite_%' AND tbl_name <> '__EFMigrationsHistory'", null))
+                     "SELECT type, name, sql FROM sqlite_master WHERE type IN ('table', 'index') AND sql IS NOT NULL AND name NOT LIKE 'sqlite_%' AND tbl_name NOT IN ('__EFMigrationsHistory', '__EFMigrationsLock')", null))
             lines.Add($"sql {row[0]} {row[1]}: {Normalised((string)row[2]!)}");
         lines.Sort(StringComparer.Ordinal);
         return lines;

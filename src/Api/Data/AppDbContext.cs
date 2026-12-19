@@ -189,6 +189,8 @@ public static class DatabaseSetup
             Database = config["DB_NAME"] ?? "budget",
             Username = config["DB_USER"] ?? "budget",
             Password = config["DB_PASSWORD"],
+            // Npgsql 10 tries Kerberos first; with no Kerberos library in the image that writes a raw line to the log.
+            GssEncryptionMode = GssEncryptionMode.Disable,
         };
         options.UseNpgsql(cs.ConnectionString);
     }
@@ -250,6 +252,7 @@ public static class DatabaseSetup
             {
                 await SqliteFile.UseWriteAheadLogAsync(db.Database.GetDbConnection(),
                     SqliteFile.IsInMemory(db.Database.GetConnectionString() ?? ""), logger, CancellationToken.None);
+                await SqliteFile.ClearMigrationLockAsync(db.Database.GetDbConnection(), CancellationToken.None);
             }
             finally
             {

@@ -6,12 +6,12 @@ namespace Budgeting.Api.Data;
 /// <summary>
 /// What start-up asks of a sqlite database directly (docs/SPEC.md 4.33). The one file under <c>src/Api</c> allowed the
 /// command API (<c>BudgetFilterSourceTests</c>); every statement here is fixed text, reads sqlite's own catalogue or sets a
-/// pragma, and never touches budget data.
+/// pragma, or clears EF Core's migration lock, and never touches budget data.
 /// </summary>
 internal static class SqliteFile
 {
     /// <summary>
-    /// True when the database holds a table other than sqlite's own and has no migrations history: a file a development
+    /// True when the database holds a table other than sqlite's own and EF Core's migration lock, and has no migrations history: a file a development
     /// build made from the model before sqlite had migrations. An empty file and a migrated one are both false.
     /// The connection must be open.
     /// </summary>
@@ -19,9 +19,21 @@ internal static class SqliteFile
     {
         await using var command = connection.CreateCommand();
         command.CommandText =
-            "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name <> 'sqlite_sequence' AND name NOT LIKE 'sqlite_stat%')"
+            "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name <> 'sqlite_sequence' AND name NOT LIKE 'sqlite_stat%' AND name <> '__EFMigrationsLock')"
             + " AND NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = '__EFMigrationsHistory')";
         return Convert.ToInt64(await command.ExecuteScalarAsync(ct)) == 1;
+    }
+
+    /// <summary>
+    /// Clears a migration lock left behind (docs/SPEC.md 4.33). EF Core holds a row in <c>__EFMigrationsLock</c> while it
+    /// migrates a sqlite file and waits for another's row without limit, so a start killed part-way would leave every later
+    /// one waiting forever. Only one server uses a sqlite file, so a row found here belongs to nobody. The connection must be open.
+    /// </summary>
+    public static async Task ClearMigrationLockAsync(DbConnection connection, CancellationToken ct)
+    {
+        await using var command = connection.CreateCommand();
+        command.CommandText = "DROP TABLE IF EXISTS \"__EFMigrationsLock\"";
+        await command.ExecuteNonQueryAsync(ct);
     }
 
     /// <summary>Whether the connection string names an in-memory database: <c>:memory:</c>, or <c>Mode=Memory</c>.</summary>
