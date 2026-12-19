@@ -138,6 +138,10 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
 
   async function run(action: () => Promise<Account>, done: (a: Account) => string) {
     setBusy(true);
+    // With Getting started on the page, adding an account leaves the person there, at the next step (owner, 19 December 2026;
+    // SPEC 4.38), however the dialog was opened: its button, the side panel, or the return from openfeed. Judged before the
+    // write, which may be the step that puts the card away.
+    const stays = document.querySelector('.getting-started') !== null;
     try {
       const a = await action();
       // Through the shared refresh after a write, registers included: a new account's starting balance, or a closed
@@ -145,7 +149,7 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
       await refresh(a);
       toast(done(a));
       onClose();
-      if (isNew && mounted.current) navigate(accountPath(a.budgetId, a.id));
+      if (isNew && !stays && mounted.current) navigate(accountPath(a.budgetId, a.id));
     } catch (e) {
       refused(e);
     } finally {

@@ -62,6 +62,23 @@ Password sign-in and single sign-on can be set up under Settings, "Signing in", 
 
 Create a file containing two lines, a username and a new password, somewhere only the server's owner can write. Point `AUTH_RESET_ADMIN_PASSWORD_FILE` at it and restart. That existing user is given the password, made an administrator, and password sign-in is turned on. Then remove the variable and the file. Anyone who can write to that path can become an administrator, so do not put it on a shared volume.
 
+With the README's `deploy/compose.yml`, in the folder it is in:
+
+1. Make `reset.txt` with the two lines: your username, then a new password of at least 10 characters.
+2. Make `compose.override.yml`:
+
+   ```yaml
+   services:
+     dosh:
+       environment:
+         AUTH_RESET_ADMIN_PASSWORD_FILE: /run/reset.txt
+       volumes:
+         - ./reset.txt:/run/reset.txt:ro
+   ```
+
+3. Run `docker compose up -d` and sign in with the new password. If Dosh does not start, check that other users can read `reset.txt` (`chmod 644 reset.txt`): Dosh does not run as you. If the new password is not accepted, `docker compose logs dosh` says why: correct `reset.txt`, then run `docker compose restart dosh`.
+4. Delete both files and run `docker compose up -d` again.
+
 ## Things to know
 
 - **Backups.** Everything is in the Postgres volume (`$DATADIR/dosh/db`). `$DATADIR/dosh/config` holds the keys that sign session cookies and encrypt a client secret saved in the app; losing it signs everyone out and means entering that secret again, and nothing more. A file-level copy of a running Postgres data directory is not a reliable backup: use `pg_dump` (`docker exec dosh-db pg_dump -U dosh dosh > dosh.sql`) or stop the container first.

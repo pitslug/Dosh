@@ -12,9 +12,9 @@ trap 'code=$?; if [ $code -ne 0 ]; then docker compose logs --tail 60 || true; f
 
 # The commands below must be the README's own.
 for line in 'echo "DOSH_DB_PASSWORD=$(openssl rand -hex 32)" > .env' 'docker compose up -d' \
-  'docker compose exec -T db pg_dump -U dosh dosh > dosh-backup.sql' 'docker compose stop dosh' \
+  'docker compose exec -T db pg_dump -U dosh dosh > dosh-backup-$(date +%F).sql' 'docker compose stop dosh' \
   'docker compose exec -T db dropdb -U dosh dosh' 'docker compose exec -T db createdb -U dosh dosh' \
-  'docker compose exec -T db psql -q -U dosh dosh < dosh-backup.sql' 'docker compose start dosh'; do
+  'docker compose exec -T db psql -q -U dosh dosh < dosh-backup-' 'docker compose start dosh'; do
   grep -qF "$line" "$root/README.md" || { echo "::error::The README no longer says: $line"; exit 1; }
 done
 
@@ -36,13 +36,14 @@ answers
 # A row of our own in the database shows that the restore brings back what the backup held, not an empty database.
 marker() { docker compose exec -T db psql -qtA -U dosh dosh -c "$1"; }
 marker 'CREATE TABLE readme_check (n int); INSERT INTO readme_check VALUES (7);'
-docker compose exec -T db pg_dump -U dosh dosh > dosh-backup.sql
+backup="dosh-backup-$(date +%F).sql"
+docker compose exec -T db pg_dump -U dosh dosh > "$backup"
 marker 'DELETE FROM readme_check;'
 
 docker compose stop dosh
 docker compose exec -T db dropdb -U dosh dosh
 docker compose exec -T db createdb -U dosh dosh
-docker compose exec -T db psql -q -U dosh dosh < dosh-backup.sql
+docker compose exec -T db psql -q -U dosh dosh < "$backup"
 docker compose start dosh
 answers
 [ "$(marker 'SELECT n FROM readme_check;')" = 7 ] || { echo "::error::The restored database does not hold what was backed up."; exit 1; }

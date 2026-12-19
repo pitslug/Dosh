@@ -2530,7 +2530,7 @@ For someone new to envelope budgeting, on any budget with a step still to do (ow
 
 | Step | Done when (as at today, whatever month is viewed) | Button |
 | --- | --- | --- |
-| Add your accounts | any open account | Add an account (the add account dialog) |
+| Add your accounts | any open account | Add an account (the add account dialog; while the card is on the page, saving a new account stays on the budget page, at the next step, however the dialog was opened; without the card it opens the new account, owner, 19 December 2026) |
 | Set up your pay | any active pay (a scheduled item of kind pay) | Set up pay (the Income window) |
 | Make your envelopes | any shown leaf category of kind Normal whose parent, if any, is shown (not a payment category; Uncategorised is no category) | Use a suggested list (only while offered), Add my own (the Categories window) |
 | Say what each one needs (owner, 19 December 2026) | a need in effect on any of those envelopes: weekly, fortnightly, monthly or an active need by a date, never a loan's repayment or the monthly buffer's own, which the app makes itself | Set Needs for {name} (that category's need window): the first category on the page of kind Normal that may be allocated to and has no need, never the nominated buffer; with none, Add my own (the Categories window). The step comes before giving money a job because Fund it fills only categories with a need |

@@ -21,12 +21,12 @@ For one computer. Nothing else to set up.
 
 1. Go to [Releases](https://github.com/pitslug/Dosh/releases) and download `Dosh-<version>-Setup.exe` from the newest one. Ignore the other files.
 2. Run it. If Windows says it protected your PC, choose **More info**, then **Run anyway**: Dosh is not signed with a certificate yet.
-3. Dosh opens in your browser. Enter your name, a username and a password, and press **Create account and sign in**.
+3. Dosh opens in your browser. Enter your name, a username and a password of at least 10 characters, and press **Create account and sign in**.
 4. Dosh asks whether to keep a daily copy of your budget in `Documents\Dosh Backups`. Press **Use this folder**.
 
 Dosh now starts whenever you sign in to Windows, with an icon near the clock. Double-click the icon to open your budget. If you can't see it, press the small arrow beside the clock.
 
-To remove Dosh, uninstall it in Windows Settings, under Apps. Your budget stays in `%LOCALAPPDATA%\DoshData` in case you come back; delete that folder to remove it too.
+To remove Dosh, uninstall it in Windows Settings, under Apps. Your budget stays on the computer in case you come back. To remove that too, paste `%LOCALAPPDATA%` into File Explorer's address bar and delete the `DoshData` folder.
 
 ## Install with Docker
 
@@ -51,11 +51,11 @@ For a server at home, so everyone in the house can use it from their own device.
    docker compose up -d
    ```
 
-4. Open `http://<your server's address>:8080` and create your account straight away. The first person to open it becomes the administrator.
+4. Open `http://<your server's address>:8080` and create your account straight away. The first person to create an account becomes the administrator.
 
 To use another port or time zone, add `DOSH_PORT=9000` or `TZ=Australia/Perth` to the `.env` file and run step 3 again.
 
-To add someone else, go to **Settings**, **Users**, **+ Add a user**.
+To add someone else, go to **Settings**, **Users**, **+ Add a user**, choose the invite link, and tick the budgets they can use.
 
 This set-up is for your home network only. Before you open Dosh to the internet, put it behind a reverse proxy with HTTPS: [docs/DEPLOY.md](docs/DEPLOY.md) covers that, with single sign-on and every setting.
 
@@ -63,7 +63,7 @@ This set-up is for your home network only. Before you open Dosh to the internet,
 
 The budget page has a **Getting started** card with these same six steps, and it ticks each one off as you go. If you skip it, you can open it again from the menu under your budget's name.
 
-**1. Add your accounts.** Press **Add an account**. Choose the kind of account and enter today's balance from your bank. Start with the account you spend from, then add your credit cards. Dosh opens each new account; press **Budget** at the top to come back.
+**1. Add your accounts.** Press **Add an account**. Choose the kind of account and enter today's balance from your bank. That balance already includes everything you have spent so far, so you don't need to enter old transactions. Start with the account you spend from. For your credit cards and any other accounts, press **+ Add account** on the left. A credit card also gets a category of its own, which fills up as you spend on the card from your other categories, so the money is there to pay for it. It doesn't cover what you already owe: put money in that category yourself to pay that off.
 
 **2. Set up your pay.** Press **Set up pay**, then **Add a pay**. Enter roughly what lands in your account, the date of your next pay as the start date, and how often it comes. For fortnightly pay, choose **Every week or few weeks** and set **Weeks apart** to 2.
 
@@ -78,17 +78,19 @@ The budget page has a **Getting started** card with these same six steps, and it
 | Council rates | By a date, repeating every 3 months | $450 |
 | Eating out | Each month | $150 |
 
-**5. Give every dollar a job.** **Unallocated**, at the top left, is the money you have that isn't in a category yet. Press **Fund it** to fill the categories that are short, or type an amount in a category's **Allocated** column. Keep going until Unallocated is $0. Only share out money you have now, not your next pay.
+For **By a date**, set **Next due** to the next date it has to be paid.
 
-**6. Spend from the envelopes.** Open an account, press **Add transaction**, and enter what you spent and its category. The category's **Available** figure goes down to match.
+**5. Give every dollar a job.** **Unallocated**, at the top left, is the money you have that isn't in a category yet. Press **Fund it** to fill the categories that are short. If there isn't enough for all of them, choose **From Unallocated** and press **Fund**, which fills the most important first. Or type an amount in a category's **Allocated** column. Keep going until Unallocated is $0. Only share out money you have now, not your next pay.
 
-**Coming from YNAB?** Skip all of this. Open the menu under your budget's name, choose **Budget settings**, then **Import from YNAB**.
+**6. Spend from the envelopes.** Open an account, press **Add transaction**, and enter what you spent and its category, then press **Save**. The category's **Available** figure goes down to match.
+
+**Coming from YNAB?** Open the menu under your budget's name, choose **Budget settings**, then **Import from YNAB**. It asks for a personal access token, which you make in YNAB's account settings. It brings in your accounts, categories, transactions and allocations. Then do step 2, because your pay doesn't come across, and check what each category needs in step 4.
 
 ## Week to week
 
 - **When you spend:** add the transaction, or let your bank's transactions come in and give each one a category.
 - **When you are paid:** add the pay with the category **Unallocated**, then press **Fund until next pay** on the budget page.
-- **When a category goes below zero:** click its **Available** figure and choose another category to cover it. That is how envelope budgeting is meant to work.
+- **When a category goes below zero:** click its **Available** figure, choose another category to take the money from, and press **Cover**. That is how envelope budgeting is meant to work.
 - **Now and then:** open an account and press **Reconcile** to check its balance against your bank's.
 
 ## Bring in bank transactions
@@ -97,11 +99,13 @@ You can do all of it by hand. If you'd rather not type, there are two ways.
 
 ### Import a file
 
-1. Download your transactions from your bank's website as a CSV or OFX file.
+1. Download your transactions from your bank's website as a CSV or OFX file, **starting from the day after you added the account**. The balance you entered already includes everything up to then, so older transactions would be counted twice.
 2. In Dosh, open the same account and press **Import**.
 3. Choose the file and check the preview. For a CSV, Dosh asks what each column is the first time and remembers it.
 
-Transactions that are already there are left out, so it doesn't matter if two files overlap.
+Transactions you have already imported are left out, so it doesn't matter if two files overlap.
+
+To bring in older history as well, add the account with an earlier **As at** date and the balance at the end of that day, then download from the day after it.
 
 ### Connect your bank
 
@@ -115,27 +119,29 @@ New transactions are bold until you approve them. Check the category, then click
 
 **On Windows**, Dosh copies your budget once a day to the folder you chose and keeps the newest 14. To change the folder, right-click the icon near the clock and choose **More**, then **Backup folder…**. Choose a folder that is itself backed up, such as one in OneDrive, or you could lose both if the computer fails. [How to restore a backup](docs/DEPLOY.md#the-windows-app).
 
-**With Docker**, run this in the `dosh` folder, on a schedule if you can, and keep the file somewhere else:
+**With Docker**, run this in the `dosh` folder, on a schedule if you can, and keep the files somewhere else:
 
 ```sh
-docker compose exec -T db pg_dump -U dosh dosh > dosh-backup.sql
+docker compose exec -T db pg_dump -U dosh dosh > dosh-backup-$(date +%F).sql
 ```
 
-To go back to that backup, which replaces the budget you have now:
+To go back to a backup, first check that the file isn't empty, because this replaces the budget you have now. Put your file's name in the fourth line:
 
 ```sh
 docker compose stop dosh
 docker compose exec -T db dropdb -U dosh dosh
 docker compose exec -T db createdb -U dosh dosh
-docker compose exec -T db psql -q -U dosh dosh < dosh-backup.sql
+docker compose exec -T db psql -q -U dosh dosh < dosh-backup-2026-12-31.sql
 docker compose start dosh
 ```
 
+The backup holds your budget and sign-ins. On a new server, everyone signs in again, and single sign-on and the bank feed need setting up again.
+
 ## Updates
 
-When there is a new version, Dosh says so at the bottom of the side panel.
+When there is a new version, Dosh says so at the bottom of the side panel on the left.
 
-**On Windows**, press **Install** there. Dosh closes, updates and opens your budget again.
+**On Windows**, press **Install** there, signed in as an administrator (the first person to create an account is one). Dosh closes, updates and opens your budget again.
 
 **With Docker**, run this in the `dosh` folder:
 

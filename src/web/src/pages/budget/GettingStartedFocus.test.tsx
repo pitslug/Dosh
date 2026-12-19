@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Api } from '../../api/api';
+import { gettingStartedKey } from '../../budgets/paths';
 
 // The whole app against the invented server, so the account dialog is the real one the budget's frame holds.
 const server = vi.hoisted(() => ({ api: null as unknown as Api }));
@@ -40,5 +41,50 @@ describe('Getting started’s focus with the account dialog (SPEC 4.38)', () => 
     await waitFor(() => expect(within(card).queryByRole('button', { name: 'Add an account' })).toBeNull());
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     await waitFor(() => expect(document.activeElement).toBe(within(card).getByRole('button', { name: 'Set up pay' })));
+  });
+});
+
+/** A fresh household with one empty budget, its budget page open. */
+async function freshBudget(): Promise<string> {
+  server.api = createFixtureApi({ signedIn: true });
+  for (const old of await server.api.listBudgets()) await server.api.deleteBudget(old.id, { confirmName: old.name, currentPassword: 'right' });
+  return (await server.api.createBudget('First of mine')).id;
+}
+async function addNamed(name: string) {
+  const dialog = await screen.findByRole('dialog', { name: 'Add an account' });
+  fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: name } });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Add account' }));
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add an account' })).toBeNull());
+}
+
+describe('Adding an account with Getting started on the page (owner, 19 December 2026)', () => {
+  it('stays on the budget page from step 1, the focus on the next step, and from the side panel after it', async () => {
+    const id = await freshBudget();
+    open(`/b/${id}/budget`);
+    const card = await screen.findByRole('region', { name: 'Getting started' });
+    fireEvent.click(await within(card).findByRole('button', { name: 'Add an account' }));
+    await addNamed('Everyday');
+    await waitFor(() => expect(document.activeElement).toBe(within(card).getByRole('button', { name: 'Set up pay' })));
+    expect(screen.queryByRole('heading', { name: 'Everyday' })).toBeNull();
+
+    const add = screen.getByRole('button', { name: '+ Add account' });
+    add.focus();
+    fireEvent.click(add);
+    await addNamed('Visa');
+    await screen.findByRole('link', { name: /^Visa/ });
+    expect(card.isConnected).toBe(true);
+    expect(screen.queryByRole('heading', { name: 'Visa' })).toBeNull();
+  });
+
+  it('opens the new account when the card has been put away', async () => {
+    const id = await freshBudget();
+    localStorage.setItem(gettingStartedKey(id), 'hidden');
+    open(`/b/${id}/budget`);
+    await screen.findByText('No categories yet.');
+    const add = screen.getByRole('button', { name: '+ Add account' });
+    add.focus();
+    fireEvent.click(add);
+    await addNamed('Everyday');
+    expect(await screen.findByRole('heading', { name: 'Everyday' })).toBeTruthy();
   });
 });
