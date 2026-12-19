@@ -247,8 +247,7 @@ public sealed class TestHost : WebApplicationFactory<Program>
             await using var scope = services.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
             if (await db.Set<BudgetRow>().AnyAsync(b => b.Id == DefaultBudgetId, cancellationToken)) return;
-            // Dated, not the wall clock's: a budget made from 20 December 2026 gets Getting started (docs/SPEC.md 4.38), and the
-            // suite must not change with the calendar. A test about a new budget sets its own (GettingStartedKit).
+            // Dated, not the wall clock's, so the suite never changes with the calendar.
             var budget = BudgetRow.Create("Test budget", new DateTimeOffset(2026, 11, 1, 0, 0, 0, TimeSpan.Zero));
             budget.Id = DefaultBudgetId;
             db.Add(budget);

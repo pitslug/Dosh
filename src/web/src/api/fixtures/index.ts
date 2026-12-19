@@ -92,12 +92,6 @@ const BUFFER_TAKES_NO_ITEMS = 'buffer_takes_no_items';
 const BUFFER_STAYS_SHOWN = 'buffer_stays_shown';
 /** A merge whose counts are no longer the ones the person was asked about (SPEC 4.9, "Merging a category"). */
 const MERGE_CHANGED = 'merge_changed';
-/**
- * Getting started's cut-over (SPEC 4.38), simplified: the server's is 20 December 2026, but the fixtures' world is dated 10
- * December, so here a budget made on or after 1 November is new. The household (made 400 days back) is not; the trial budget
- * and any budget made here are, though only the first a person can see gets the card.
- */
-const FIXTURE_GETTING_STARTED_FROM = '2026-11-01T00:00:00.000Z';
 /** The suggested list (SPEC 4.38), as the server's `StarterCategories`: its code, refusal and groups in order. */
 const STARTER_HAS_CATEGORIES = 'starter_has_categories';
 const STARTER_HAS_CATEGORIES_TEXT = 'This budget already has categories, so the suggested list was not added. Add more in Categories.';
@@ -1909,7 +1903,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         .reduce((s, t) => s + t.amountCents, 0);
       return {
         daysOfCash: daysOfCash(),
-        gettingStarted: showsGettingStarted() ? gettingStarted() : null,
+        gettingStarted: gettingStarted(),
         // Simplified: a later month shows today's Unallocated (allocating there comes off it, SPEC 4.6); an earlier one none.
         budgetId, month, scale, mode, unallocatedCents: monthUnallocated(month),
         incomeCents: txns.filter((t) => t.isIncome && t.date.startsWith(month)).reduce((s, t) => s + t.amountCents, 0),
@@ -1935,23 +1929,15 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
      * the nulls are the server's.
      */
     /** Getting started (SPEC 4.38), as the server's `GettingStarted.For`, as at the fixtures' today whatever month is viewed. */
-    /** As the server's: new (on or after the cut-over), not imported, and no earlier budget the person can see. */
-    const showsGettingStarted = () => {
-      const self = budgets.find((x) => x.id === budgetId);
-      if (!self || self.createdAt < FIXTURE_GETTING_STARTED_FROM || self.importSourceId) return false;
-      return !visibleBudgets().some((x) => x.id !== budgetId && x.createdAt < self.createdAt);
-    };
     const gettingStarted = (): GettingStarted => {
       const own = groups.flatMap((g) => g.categories.flatMap((c) => (c.items ? c.items.map((l) => ({ l, parent: c.id as string | null })) : c.leaf ? [{ l: c.leaf, parent: null }] : [])));
-      const now = monthUnallocated(FIXTURE_MONTH);
       return {
         accounts: accounts.some((a) => !a.isClosed),
         pay: scheduled.some((x) => x.kind === 'pay' && x.isActive),
         envelopes: own.some(({ l, parent }) => l.kind === 'normal' && !hidden.has(l.id) && (parent === null || !hidden.has(parent))),
-        // Allocated this month or later: a later month's allocation is drawn from this month's Unallocated.
-        everyDollarHasAJob: allLeaves().some((l) => l.allocated !== 0 || laterOfLeaf(l).some(([, c]) => c !== 0)) && now <= 0,
+        allocated: allLeaves().some((l) => l.allocated !== 0 || laterOfLeaf(l).some(([, c]) => c !== 0)),
         spending: txns.some((t) => !t.isStartingBalance && !t.isBalancing),
-        stillNeedsAJobCents: Math.max(0, now),
+        stillNeedsAJobCents: Math.max(0, monthUnallocated(FIXTURE_MONTH)),
         offersSuggestedList: starterOffered(),
       };
     };

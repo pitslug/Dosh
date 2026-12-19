@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { budgetSettingsPath, switchPath } from '../budgets/paths';
+import { budgetPath, budgetSettingsPath, REOPEN_GETTING_STARTED, switchPath } from '../budgets/paths';
 import { useBudgetId } from '../budgets/scope';
 import { L } from '../labels';
 import { useBudgets, useMe } from '../queries';
@@ -10,7 +10,7 @@ import { useOpenWindow, type WindowKind } from '../windows/BudgetWindows';
 /**
  * The budget menu (SPEC 4.10): the open budget's name at the top of the side panel, opening a menu of this budget's
  * own settings, then its Accounts, Categories, Income and Payees (each a window over the page, owner 2 December 2026; Accounts
- * 17 December 2026), the other
+ * 17 December 2026) and Getting started (the card on the budget page, SPEC 4.38), the other
  * budgets the person can see (to switch to the same page of another), and for an administrator New budget. It is on
  * every page of a budget and on no other page.
  */
@@ -67,6 +67,8 @@ export function BudgetMenu() {
             {windowEntry('categories', L.categories)}
             {windowEntry('income', L.income)}
             {windowEntry('payees', L.payees)}
+            {/* The card on the budget page, at any time (owner, 19 December 2026); the month on screen stays. */}
+            <Link to={budgetPath(budgetId) + (pathname === budgetPath(budgetId) ? search : '')} state={REOPEN_GETTING_STARTED} onClick={close}>{L.gettingStarted}</Link>
           </div>
           {others.length > 0 && (
             <div role="group" aria-labelledby={`${id}-switch`}>

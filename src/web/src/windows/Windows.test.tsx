@@ -52,11 +52,11 @@ beforeEach(() => { sessionStorage.clear(); server.api = fixtures(); });
 afterEach(() => { cleanup(); localStorage.clear(); });
 
 describe('the budget menu', () => {
-  it('lists Budget settings as a page, then Accounts, Categories, Income and Payees as windows', async () => {
+  it('lists Budget settings and Getting started as links, and Accounts, Categories, Income and Payees as windows', async () => {
     open(`/b/${FIXTURE_BUDGET_ID}/budget`);
     fireEvent.click(await menuButton());
     const group = screen.getByRole('group', { name: 'This budget' });
-    expect(within(group).getAllByRole('link').map((a) => a.textContent)).toEqual(['Budget settings']);
+    expect(within(group).getAllByRole('link').map((a) => a.textContent)).toEqual(['Budget settings', 'Getting started']);
     expect(within(group).getAllByRole('button').map((b) => b.textContent)).toEqual(['Accounts', 'Categories', 'Income', 'Payees']);
   });
 

@@ -56,6 +56,7 @@ export const L = {
   updateSlow: (app: string) => `${app} has not come back yet. If it does not, start it from the Start menu; this page carries on when it answers.`,
   settings: 'Settings',
   budgetSettings: 'Budget settings',
+  gettingStarted: 'Getting started',
   newBudget: 'New budget',
   setUpPay: 'Set up pay',
   signOut: 'Sign out',

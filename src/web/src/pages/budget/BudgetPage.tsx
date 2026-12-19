@@ -80,8 +80,9 @@ export function BudgetPage() {
   // Undo and redo for this budget's allocations (SPEC 4.14), on the budget whose figures are shown.
   const undo = useUndoControls(data ? budgetUndoPage(data.budgetId) : null,
     allocate.editing || mover.open ? UNDO_TEXT.amountOpen : rowMenu.asking || groupPanel.asking ? HIDE_TEXT.questionOpen : null);
-  // Getting started (SPEC 4.38): ticked only from the server's facts, gone once all are done or it is hidden.
-  const [starting, skipStart] = useGettingStarted(budgetId, data?.gettingStarted);
+  // Getting started (SPEC 4.38): ticked only from the server's facts, gone once all are done or it is put away, and back from the menu.
+  const start = useGettingStarted(budgetId, data?.gettingStarted);
+  const starting = start.show;
   // Why nothing shows, if nothing does: from every group and category, hidden ones included. Getting started says it instead.
   const empty = useMemo(() => (data && !starting ? emptyReason(data.groups) : null), [data, starting]);
   const shown = shownData;
@@ -103,8 +104,8 @@ export function BudgetPage() {
   return (
     <div className="col">
       <Headline data={shown} target={target} month={month} view={view} onView={setView} currentMonth={currentMonth} onMonth={setMonth} undo={undo} layoutSwitch={!phone} />
-      {starting && data?.gettingStarted && (
-        <GettingStartedCard data={data} facts={data.gettingStarted} accounts={accounts} onSkip={skipStart} />
+      {starting && data && (
+        <GettingStartedCard data={data} facts={data.gettingStarted} accounts={accounts} reopened={start.reopened} onAway={start.putAway} />
       )}
       <ModeBar data={shown} view={view} />
       {budget.error && (

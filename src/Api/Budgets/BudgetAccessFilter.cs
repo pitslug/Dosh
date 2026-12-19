@@ -51,21 +51,4 @@ public static class BudgetVisibility
         if (AuthPrincipal.UserId(user) is not Guid userId) return false;
         return await db.Set<BudgetAccess>().AnyAsync(a => a.UserId == userId && a.BudgetId == budgetId, ct);
     }
-
-    /// <summary>
-    /// Whether the person can see a budget other than <paramref name="budgetId"/> that was created before <paramref name="createdAt"/>
-    /// (Getting started, docs/SPEC.md 4.38: they have been here before). One query; the times are compared in memory, as sqlite
-    /// needs.
-    /// </summary>
-    public static async Task<bool> SeesEarlierAsync(AppDbContext db, System.Security.Claims.ClaimsPrincipal user, Guid budgetId, DateTimeOffset createdAt)
-    {
-        List<DateTimeOffset> created;
-        if (IsAdmin(user))
-            created = await db.Set<Budget>().Where(b => b.Id != budgetId).Select(b => b.CreatedAt).ToListAsync();
-        else if (AuthPrincipal.UserId(user) is Guid userId)
-            created = await db.Set<Budget>().Where(b => b.Id != budgetId && db.Set<BudgetAccess>().Any(a => a.UserId == userId && a.BudgetId == b.Id))
-                .Select(b => b.CreatedAt).ToListAsync();
-        else return false;
-        return created.Any(c => c < createdAt);
-    }
 }

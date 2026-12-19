@@ -28,10 +28,6 @@ public sealed class BudgetSnapshot
     public required IReadOnlyList<NeedRow> NeedRows { get; init; }
     public required IReadOnlyList<ScheduledItem> ScheduledItems { get; init; }
 
-    /// <summary>When the budget was created and whether an import brought it (Getting started, docs/SPEC.md 4.38).</summary>
-    public DateTimeOffset BudgetCreatedAt { get; init; }
-    public bool BudgetImported { get; init; }
-
     private ILookup<Guid, Category>? _children;
     private Dictionary<Guid, ScheduledItem>? _billByCategory;
     private Dictionary<Guid, Engine.Needs.Need>? _needs;
@@ -164,13 +160,10 @@ public sealed class BudgetSnapshotLoader(AppDbContext db, BudgetSettingsStore se
     public async Task<BudgetSnapshot> LoadAsync()
     {
         var log = loggers.CreateLogger(Logging.AppEvents.BudgetCategory);
-        var row = await settings.RowAsync();
         return new()
         {
             Today = clock.Today(),
-            Weekday = row.WeekCountWeekday,
-            BudgetCreatedAt = row.CreatedAt,
-            BudgetImported = row.Imported,
+            Weekday = (await settings.GetAsync()).WeekCountWeekday,
             Accounts = await db.Set<Account>().TagWith(LoadTag).AsNoTracking().ToListAsync(),
             Groups = await db.Set<CategoryGroup>().AsNoTracking().ToListAsync(),
             Categories = await db.Set<Category>().AsNoTracking().ToListAsync(),

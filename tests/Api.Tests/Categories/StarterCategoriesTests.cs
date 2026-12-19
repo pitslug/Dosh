@@ -37,7 +37,6 @@ public class StarterCategoriesTests
     public async Task A_budget_with_no_categories_gets_the_suggested_groups_and_categories_in_order_with_no_needs()
     {
         using var app = new FixedDateApp("2026-12-21");
-        await GettingStartedKit.MakeNewAsync(app);
 
         var answer = await app.Api.Ok(app.Api.Post("/api/categories/starter", null));
 
@@ -111,16 +110,6 @@ public class StarterCategoriesTests
             Assert.Equal(1, await db.Set<Category>().CountAsync());
             Assert.Equal(1, await db.Set<CategoryGroup>().CountAsync());
         });
-    }
-
-    [Fact]
-    public async Task A_budget_from_before_the_cut_over_with_no_categories_may_still_take_the_list()
-    {
-        // Only the card is for new budgets (docs/SPEC.md 4.38); the write keeps its own rule.
-        using var app = new FixedDateApp("2026-12-21");
-        await GettingStartedKit.MakeNewAsync(app, GettingStartedKit.CutOver.AddDays(-100));
-
-        Assert.Equal(13, (await app.Api.Ok(app.Api.Post("/api/categories/starter", null))).GetProperty("categoryCount").GetInt32());
     }
 
     [Fact]

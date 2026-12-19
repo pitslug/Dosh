@@ -317,6 +317,8 @@ public class NeedsByDateTests
             // A pay's date may end the period Fund until next pay funds (owner, 6 December 2026); that offer is a pay figure,
             // and every other figure, the run it widens included, must stay exactly as it was.
             node["fund"]!.AsObject().Remove("untilPay");
+            // Getting started ticks its pay step from the pay itself (docs/SPEC.md 4.38): a fact, not a figure.
+            node["gettingStarted"]!.AsObject().Remove("pay");
             text.Add(node.ToJsonString());
         }
         return string.Join("\n", text);

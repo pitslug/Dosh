@@ -378,7 +378,8 @@ function budgetMenuHtml(where) {
   const menu = !open ? '' : `<div class="budgetmenu" id="${id}">
       <div role="group" aria-labelledby="${id}-this"><h3 id="${id}-this">This budget</h3>
         <a href="budget-settings.html">Budget settings</a>
-        <button type="button" class="bmwin" data-win-open="accounts" aria-haspopup="dialog">Accounts</button><button type="button" class="bmwin" data-win-open="categories" aria-haspopup="dialog">Categories</button><button type="button" class="bmwin" data-win-open="income" aria-haspopup="dialog">Income</button><button type="button" class="bmwin" data-win-open="payees" aria-haspopup="dialog">Payees</button></div>
+        <button type="button" class="bmwin" data-win-open="accounts" aria-haspopup="dialog">Accounts</button><button type="button" class="bmwin" data-win-open="categories" aria-haspopup="dialog">Categories</button><button type="button" class="bmwin" data-win-open="income" aria-haspopup="dialog">Income</button><button type="button" class="bmwin" data-win-open="payees" aria-haspopup="dialog">Payees</button>
+        <a href="budget.html?open">Getting started</a></div>
       ${others.length ? `<div role="group" aria-labelledby="${id}-switch"><h3 id="${id}-switch">Switch to</h3>${others.map(b =>
         `<a href="${switchTo}" data-budget-go="${b.id}">${esc(b.name)}</a>`).join('')}</div>` : ''}
       ${mockViewer() === 'admin' ? `<div class="bmfoot"><a href="settings.html#budget-new">New budget</a></div>` : ''}</div>`;

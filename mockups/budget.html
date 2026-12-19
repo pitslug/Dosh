@@ -45,9 +45,11 @@ function emptyNote() {
 /* ---------- getting started (proposed 19 December 2026, for the owner to approve) ---------- */
 /* For someone new to envelope budgeting (owner, 19 December 2026): one idea, then five steps, each with why it matters
    and the one button that does it. A step is ticked from what the budget holds (the app takes every tick from the
-   server); the card goes once all five are done, or when skipped. Only a new budget gets it (SPEC 4.38). Mock only: ?start=N shows N steps done (0 to 5),
-   ?start=hidden the budget without it. With ?empty it shows at 0 in place of the empty note. */
+   server); the card shows on any budget until all five are done, or it is skipped (owner, 19 December 2026: by what is done, never by date).
+   Getting started in the budget menu brings it back at any time (?open): then every step says its sentence, done or not, and Close
+   puts it away. Mock only: ?start=N shows N steps done (0 to 5), ?start=hidden the budget without it. With ?empty it shows at 0 in place of the empty note. */
 const START = new URLSearchParams(location.search).get('start') ?? (EMPTY !== null ? '0' : null);
+const START_OPEN = new URLSearchParams(location.search).has('open');
 const START_STEPS = [
   ['Add your accounts', 'Your bank accounts and cards, with today\u2019s balances. That is the money you have to give jobs to.',
     '<button class="btn" type="button" data-acct-add="1">Add an account</button>'],
@@ -55,7 +57,7 @@ const START_STEPS = [
     '<button class="btn" type="button" data-win-open="income">Set up pay</button>'],
   ['Make your envelopes', 'A category for each thing your money is for: rent, groceries, petrol, a holiday. Start with a few; you can add more any time.',
     '<button class="btn" type="button" data-gs-starter>Use a suggested list</button> <button class="btn ghost" type="button" data-win-open="categories">Add my own</button>'],
-  ['Give every dollar a job', () => `Move this month\u2019s money from Unallocated into your categories until it is $0. ${state.unallocated > 0 ? `<b>${fmt(state.unallocated)}</b> still needs a job.` : ''} Type an amount in a category\u2019s Allocated box, or use Fund it.`,
+  ['Give every dollar a job', (isDone) => `Move this month\u2019s money from Unallocated into your categories until it is $0. ${state.unallocated > 0 && !isDone ? `<b>${fmt(state.unallocated)}</b> still needs a job.` : ''} Type an amount in a category\u2019s Allocated box, or use Fund it.`,
     ''],
   ['Spend from the envelopes', 'Add spending as it happens, or let a bank feed bring it in. Each one comes out of its category, so you always see what is left.',
     '<a class="btn ghost" href="register.html">Open an account</a>'],
@@ -68,16 +70,16 @@ const STARTER = [
   ['Goals', ['Emergency fund', 'Holiday', 'Christmas and gifts']],
 ];
 function gettingStarted() {
-  if (START === null || START === 'hidden') return '';
-  const done = Math.max(0, Math.min(5, Number(START) || 0));
-  if (done >= START_STEPS.length) return '';
+  if (!START_OPEN && (START === null || START === 'hidden')) return '';
+  const done = START === null || START === 'hidden' ? 5 : Math.max(0, Math.min(5, Number(START) || 0));
+  if (done >= START_STEPS.length && !START_OPEN) return '';
   const items = START_STEPS.map(([title, why, act], i) => {
     const state_ = i < done ? 'done' : i === done ? 'next' : 'later';
     const tick = i < done ? '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>' : `<span aria-hidden="true">${i + 1}</span>`;
-    const text = typeof why === 'function' ? why() : why;
-    return `<li class="gs-step ${state_}"${i === done ? ' aria-current="step"' : ''}><span class="gs-mark">${tick}</span><div class="gs-body"><b>${title}</b>${i < done ? '<span class="gs-done">Done</span>' : ''}${i === done ? `<p>${text}</p>${act ? `<div class="gs-act">${act}</div>` : ''}` : ''}</div></li>`;
+    const text = typeof why === 'function' ? why(i < done) : why;
+    return `<li class="gs-step ${state_}"${i === done ? ' aria-current="step"' : ''}><span class="gs-mark">${tick}</span><div class="gs-body"><b>${title}</b>${i < done ? '<span class="gs-done">Done</span>' : ''}${i === done || START_OPEN ? `<p>${text}</p>${act && i === done ? `<div class="gs-act">${act}</div>` : ''}` : ''}</div></li>`;
   }).join('');
-  return `<section class="getting-started" aria-labelledby="gs-t"><div class="gs-head"><div><h2 id="gs-t">Getting started</h2><p>Dosh works like envelopes: every dollar you have goes into one, and you spend from the envelope. When one runs low, you choose which other envelope to take from.</p></div><button class="linkbtn" type="button" data-gs-hide>Skip</button></div><ol class="gs-steps">${items}</ol><p class="gs-count">${done} of ${START_STEPS.length} done</p></section>`;
+  return `<section class="getting-started" aria-labelledby="gs-t"><div class="gs-head"><div><h2 id="gs-t">Getting started</h2><p>Dosh works like envelopes: every dollar you have goes into one, and you spend from the envelope. When one runs low, you choose which other envelope to take from.</p></div><button class="linkbtn" type="button" data-gs-hide>${START_OPEN ? 'Close' : 'Skip'}</button></div><ol class="gs-steps">${items}</ol><p class="gs-count">${done} of ${START_STEPS.length} done</p></section>`;
 }
 document.addEventListener('click', e => {
   if (!e.target.closest('[data-gs-starter]')) return;
@@ -86,7 +88,7 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('click', e => {
   if (!e.target.closest('[data-gs-hide]')) return;
-  const q = new URLSearchParams(location.search); q.set('start', 'hidden'); location.search = q.toString();
+  const q = new URLSearchParams(location.search); q.delete('open'); q.set('start', 'hidden'); location.search = q.toString();
 });
 
 /* ---------- shared parts ---------- */

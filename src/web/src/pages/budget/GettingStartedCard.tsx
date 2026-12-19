@@ -39,6 +39,9 @@ function firstAfter(el: HTMLElement): HTMLElement | null {
     .find((x) => !el.contains(x) && (el.compareDocumentPosition(x) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0 && takesFocus(x)) ?? null;
 }
 
+/** Whether a window or dialog is open over the page: it owns the focus. */
+const windowOver = (): boolean => document.querySelector('.win, [aria-modal="true"]') !== null;
+
 const Tick = () => (
   <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>
 );
@@ -46,20 +49,27 @@ const Tick = () => (
 /**
  * Getting started (owner, 19 December 2026; SPEC 4.38; mockups/budget.html `gettingStarted`): for someone new to envelope
  * budgeting, the idea in two sentences and five steps, each ticked only from the server's facts (`facts`). The first step not
- * done is open with its sentence and button; a done one shows a tick and Done; any other is one line.
+ * done is open with its sentence and button; a done one shows a tick and Done; any other is one line. Brought back from the
+ * budget menu, every step says its sentence.
  *
  * A step's button goes when its step is done. The open step's first button (or the heading, when it has none) carries
  * `data-focus-home`, so a dialog or window whose opener has gone returns there (`focusHome`); a button that goes while it has
- * the focus hands it there too; and when the card itself goes with the focus in it (Skip, or the last step done), the first
+ * the focus hands it there too; and when the card itself goes with the focus in it (Skip, Close, or the last step done), the first
  * control after it that can take the focus gets it.
  */
-export function GettingStartedCard({ data, facts, accounts, onSkip }: { data: BudgetMonth; facts: GettingStarted; accounts: Account[]; onSkip: () => void }) {
+export function GettingStartedCard({ data, facts, accounts, reopened, onAway }: {
+  data: BudgetMonth; facts: GettingStarted; accounts: Account[];
+  /** Above zero while brought back from the budget menu, one more for each press: every step says its sentence, and Close puts it away. */
+  reopened: number;
+  onAway: () => void;
+}) {
   const budgetId = data.budgetId;
   const openWindow = useOpenWindow();
   const addAccount = useAddAccount();
   const invalidate = useInvalidatePlan();
   const toast = useToast();
   const root = useRef<HTMLElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
   const sending = useRef(false);
   /** The control in the card that last took the focus, until the focus lands anywhere real outside the card. */
   const focused = useRef<HTMLElement | null>(null);
@@ -74,6 +84,10 @@ export function GettingStartedCard({ data, facts, accounts, onSkip }: { data: Bu
     return () => document.removeEventListener('focusin', landed);
   }, []);
 
+  // Asked for from the menu, whose link has gone with it: reading starts at the heading.
+  // The card may land well after the press, with the read: never behind a window or dialog opened meanwhile.
+  useEffect(() => { if (reopened > 0 && !windowOver()) heading.current?.focus(); }, [reopened]);
+
   // After every render: the card's place to return to is the open step's first button, or the heading when it has none (an
   // attribute React does not manage); and a button that went while it had the focus (its step done) hands it there.
   useLayoutEffect(() => {
@@ -85,7 +99,7 @@ export function GettingStartedCard({ data, facts, accounts, onSkip }: { data: Bu
     if (!was || was.isConnected) return;
     focused.current = null;
     // A window or dialog over the page owns the focus: never pulled behind one.
-    if (document.querySelector('.win, [aria-modal="true"]')) return;
+    if (windowOver()) return;
     if (document.activeElement === document.body || document.activeElement === null) focusHome();
   });
   // The card going with the focus in it hands it to the first control after it.
@@ -141,10 +155,10 @@ export function GettingStartedCard({ data, facts, accounts, onSkip }: { data: Bu
       </>,
     },
     {
-      title: 'Give every dollar a job', done: facts.everyDollarHasAJob,
+      title: 'Give every dollar a job', done: facts.allocated,
       why: <>
         Move this month’s money from Unallocated into your categories until it is $0.{' '}
-        {facts.stillNeedsAJobCents > 0 && <><b>{formatMoney(facts.stillNeedsAJobCents)}</b> still needs a job.{' '}</>}
+        {!facts.allocated && facts.stillNeedsAJobCents > 0 && <><b>{formatMoney(facts.stillNeedsAJobCents)}</b> still needs a job.{' '}</>}
         Type an amount in a category’s Allocated box, or use Fund it.
       </>,
     },
@@ -161,8 +175,8 @@ export function GettingStartedCard({ data, facts, accounts, onSkip }: { data: Bu
     <section className="getting-started" aria-labelledby="gs-t" ref={root}
       onFocus={(e) => { focused.current = e.target; }}>
       <div className="gs-head">
-        <div><h2 id="gs-t" tabIndex={-1}>Getting started</h2><p>{INTRO}</p></div>
-        <button className="linkbtn" type="button" onClick={onSkip}>Skip</button>
+        <div><h2 id="gs-t" ref={heading} tabIndex={-1}>Getting started</h2><p>{INTRO}</p></div>
+        <button className="linkbtn" type="button" onClick={onAway}>{reopened > 0 ? 'Close' : 'Skip'}</button>
       </div>
       <ol className="gs-steps">
         {steps.map((s, i) => {
@@ -173,7 +187,8 @@ export function GettingStartedCard({ data, facts, accounts, onSkip }: { data: Bu
               <div className="gs-body">
                 <b>{s.title}</b>
                 {s.done && <span className="gs-done">Done</span>}
-                {i === next && <><p>{s.why}</p>{s.act && <div className="gs-act">{s.act}</div>}</>}
+                {(i === next || reopened > 0) && <p>{s.why}</p>}
+                {i === next && s.act && <div className="gs-act">{s.act}</div>}
               </div>
             </li>
           );

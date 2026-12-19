@@ -13,8 +13,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Budgeting.Api.Budget;
 
 /// <summary>The budget endpoints of SPEC 4.6: read a month, allocate, fund underfunded, fund until next pay, runway.</summary>
-public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, CurrentBudget current, UndoJournal journal, AllocationLog log, TimeProvider clock,
-    IHttpContextAccessor http)
+public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, CurrentBudget current, UndoJournal journal, AllocationLog log, TimeProvider clock)
 {
     /// <summary>The month as a client gets it, from a read or a write's answer: the one place Days of cash is worked out.</summary>
     public async Task<BudgetMonthView> MonthAsync(YearMonth month, Scale scale, BudgetMode mode)
@@ -25,17 +24,9 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
         {
             BudgetId = current.Required,
             DaysOfCash = DaysOfCash.For(snapshot),
-            GettingStarted = await ShowsGettingStartedAsync(snapshot) ? GettingStarted.For(snapshot, computation) : null,
+            GettingStarted = GettingStarted.For(snapshot, computation),
         };
     }
-
-    /// <summary>
-    /// Getting started shows only on a new budget (docs/SPEC.md 4.38): created at or after the cut-over, not imported, and the
-    /// person sees no budget created before it.
-    /// </summary>
-    private async Task<bool> ShowsGettingStartedAsync(BudgetSnapshot snapshot) =>
-        GettingStarted.IsNew(snapshot) && http.HttpContext?.User is { } user
-        && !await Budgets.BudgetVisibility.SeesEarlierAsync(db, user, current.Required, snapshot.BudgetCreatedAt);
 
     public async Task<RunwayView> RunwayAsync(YearMonth month, Scale scale) =>
         RunwayShaper.Shape(BudgetComputation.Run(await loader.LoadAsync(), month), scale);

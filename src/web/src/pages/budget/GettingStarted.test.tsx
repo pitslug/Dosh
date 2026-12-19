@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, Route, Routes, useParams } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation, useParams } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Api, BudgetApi } from '../../api/api';
 import type { BudgetMonth } from '../../api/types';
@@ -11,6 +11,7 @@ import { ToastProvider } from '../../ui/Toast';
 import { UndoProvider } from '../../shell/UndoProvider';
 import { AddAccount } from '../../shell/editAccount';
 import { BudgetWindows } from '../../windows/BudgetWindows';
+import { BudgetMenu } from '../../shell/BudgetMenu';
 
 // A fixture server of this file's own, since its tests delete budgets, make them and write to them.
 const holder = vi.hoisted(() => ({ api: null as Api | null }));
@@ -26,54 +27,58 @@ const { BudgetPage } = await import('./BudgetPage');
 
 const must = <T,>(v: T | null | undefined): T => { if (v == null) throw new Error('missing'); return v; };
 
-/**
- * The person's first budget (SPEC 4.38): every budget they can see is deleted first, since the card shows only on a new budget
- * when no budget they can see was created before it.
- */
-async function firstBudget(name: string): Promise<{ id: string; b: BudgetApi }> {
+/** A new budget with nothing in it. */
+async function newBudget(name: string): Promise<{ id: string; b: BudgetApi }> {
   const server = must(holder.api);
-  for (const old of await server.listBudgets()) await server.deleteBudget(old.id, { confirmName: old.name, currentPassword: 'right' });
   const made = await server.createBudget(name);
   return { id: made.id, b: server.forBudget(made.id) };
 }
 
 const MONTHLY = { pattern: 'monthlyOnDay' as const, anchor: null, everyN: 1, dayOfMonth: 15, secondDayOfMonth: null, nth: null, weekday: null, offsetDays: 0, weekendRule: 'none' as const };
 
-/** A first budget with an account and a pay: step 3 is open. */
+/** A new budget with an account and a pay: step 3 is open. */
 async function atEnvelopes(name: string) {
-  const made = await firstBudget(name);
+  const made = await newBudget(name);
   await made.b.createAccount({ name: 'Everyday', group: 'cash', openingCents: 0, asAt: '2026-12-01' });
   await made.b.createScheduledItem({ kind: 'pay', name: 'Wages', amountCents: 100, categoryId: null, startDate: '2026-12-01', schedule: MONTHLY, isActive: true, mode: null });
   return made;
 }
 
-/** A first budget at step 4: account, pay, the suggested list, a spend, and $500.00 unallocated. */
+/** A new budget at step 4: account, pay, the suggested list, and a spend, with nothing allocated. */
 async function atStepFour(name: string) {
   const made = await atEnvelopes(name);
   await made.b.addStarterCategories();
   const groceries = must((await made.b.listCategories()).flatMap((g) => g.categories).find((x) => x.name === 'Groceries'));
   const account = must((await made.b.listAccounts()).find((a) => a.name === 'Everyday'));
   await made.b.createTransaction({ accountId: account.id, date: '2026-12-05', amountCents: -1_000, payeeName: 'Corner shop', categoryId: groceries.id });
-  // Money with no job: the fixtures' Unallocated moves only with allocations, so a negative one stands for money come in.
-  await made.b.setAllocation('2026-12', groceries.id, -50_000, 'month', 'now');
   return { ...made, groceries: groceries.id };
 }
 
 function InBudget() {
   const { budgetId = '' } = useParams();
-  return <BudgetScope.Provider value={budgetId}><BudgetPage /></BudgetScope.Provider>;
+  return <BudgetScope.Provider value={budgetId}><BudgetMenu /><BudgetPage /></BudgetScope.Provider>;
+}
+function OnRegister() {
+  const { budgetId = '' } = useParams();
+  return <BudgetScope.Provider value={budgetId}><BudgetMenu /><p>Register page</p></BudgetScope.Provider>;
+}
+/** The address, and what its history entry carries. */
+function Where() {
+  const { pathname, search, state } = useLocation();
+  return <output data-testid="where">{pathname + search + ' ' + JSON.stringify(state)}</output>;
 }
 
 const addAccount = vi.fn();
 
-function open(budgetId: string, layout: 'list' | 'runway' | 'board' = 'list', windows = false): QueryClient {
+function open(budgetId: string, layout: 'list' | 'runway' | 'board' = 'list', windows = false, at = 'budget'): QueryClient {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 0 } } });
   localStorage.setItem(budgetViewKey(budgetId), JSON.stringify({ scale: 'month', mode: 'now', layout }));
   const page = (
-    <MemoryRouter initialEntries={[`/b/${budgetId}/budget`]}>
+    <MemoryRouter initialEntries={[`/b/${budgetId}/${at}`]}>
+      <Where />
       <Routes>
         <Route path="/b/:budgetId/budget" element={<InBudget />} />
-        <Route path="/b/:budgetId/accounts/*" element={<p>Register page</p>} />
+        <Route path="/b/:budgetId/accounts/*" element={<OnRegister />} />
       </Routes>
     </MemoryRouter>
   );
@@ -100,25 +105,20 @@ const steps = (c: HTMLElement) => [...c.querySelectorAll('li.gs-step')].map((li)
 afterEach(() => { cleanup(); localStorage.clear(); addAccount.mockReset(); vi.restoreAllMocks(); });
 
 describe('Getting started', () => {
-  it('shows no card where the server sends none: an existing budget, or a second new one', async () => {
-    // The household, made before the cut-over (the first test here, so it has not been deleted yet).
+  it('suggests itself on any budget with a step still to do, an older or second one included, and not where all are done', async () => {
     open(FIXTURE_BUDGET_ID);
     await screen.findByRole('region', { name: 'Categories' });
+    await waitFor(() => expect(localStorage.getItem(gettingStartedKey(FIXTURE_BUDGET_ID))).toBe('done'));
     expect(screen.queryByRole('region', { name: 'Getting started' })).toBeNull();
     cleanup();
 
-    const { id } = await firstBudget('First');
-    const second = await must(holder.api).createBudget('Second');
-    open(second.id);
-    await screen.findByText('No categories yet.');
-    expect(screen.queryByRole('region', { name: 'Getting started' })).toBeNull();
-    cleanup();
+    const { id } = await newBudget('Beside the household');
     open(id);
-    expect(await card()).toBeTruthy();
+    expect(steps(await card())[0]).toBe('Add your accounts: next');
   });
 
-  it('shows on a person’s first new budget above the table, with nothing done and the first step open, in place of the empty note', async () => {
-    const { id } = await firstBudget('New to envelopes');
+  it('shows on a new budget above the table, with nothing done and the first step open, in place of the empty note', async () => {
+    const { id } = await newBudget('New to envelopes');
     for (const layout of ['list', 'runway', 'board'] as const) {
       open(id, layout);
       const c = await card();
@@ -136,7 +136,7 @@ describe('Getting started', () => {
   });
 
   it('ticks the steps the server says are done and opens the first one that is not', async () => {
-    const { id, b } = await firstBudget('One step in');
+    const { id, b } = await newBudget('One step in');
     await b.createAccount({ name: 'Everyday', group: 'cash', openingCents: 0, asAt: '2026-12-01' });
     open(id);
     const c = await card();
@@ -147,7 +147,7 @@ describe('Getting started', () => {
   });
 
   it('opens the add account dialog from step 1', async () => {
-    const { id } = await firstBudget('No accounts');
+    const { id } = await newBudget('No accounts');
     open(id);
     const add = await within(await card()).findByRole('button', { name: 'Add an account' });
     fireEvent.click(add);
@@ -156,7 +156,7 @@ describe('Getting started', () => {
   });
 
   it('puts the focus on the next step’s button when a window opened from a step closes with that step done', async () => {
-    const { id, b } = await firstBudget('Pay next');
+    const { id, b } = await newBudget('Pay next');
     await b.createAccount({ name: 'Everyday', group: 'cash', openingCents: 0, asAt: '2026-12-01' });
     const qc = open(id, 'list', true);
     const c = await card();
@@ -176,7 +176,7 @@ describe('Getting started', () => {
   });
 
   it('moves the focus on from a step’s button that goes while it has the focus, as when a window was closed before the refresh landed', async () => {
-    const { id, b } = await firstBudget('Closed early');
+    const { id, b } = await newBudget('Closed early');
     await b.createAccount({ name: 'Everyday', group: 'cash', openingCents: 0, asAt: '2026-12-01' });
     const qc = open(id, 'list', true);
     const c = await card();
@@ -196,7 +196,7 @@ describe('Getting started', () => {
   // The card forgets its control once the focus has gone anywhere real outside it, even by way of nothing (a click on plain
   // text first): a later removal of that other place leaves the focus where the page put it (review, 19 December 2026).
   it('does not take the focus back once it went elsewhere, even after first going to nothing', async () => {
-    const { id, b } = await firstBudget('Went elsewhere');
+    const { id, b } = await newBudget('Went elsewhere');
     await b.createAccount({ name: 'Everyday', group: 'cash', openingCents: 0, asAt: '2026-12-01' });
     const qc = open(id);
     const c = await card();
@@ -220,7 +220,7 @@ describe('Getting started', () => {
 
   // A window or dialog over the page owns the focus: the card never pulls it behind one (review, 19 December 2026).
   it('does not take the focus while a window or dialog is open over the page', async () => {
-    const { id, b } = await firstBudget('Window open');
+    const { id, b } = await newBudget('Window open');
     await b.createAccount({ name: 'Everyday', group: 'cash', openingCents: 0, asAt: '2026-12-01' });
     const qc = open(id);
     const c = await card();
@@ -297,7 +297,13 @@ describe('Getting started', () => {
   });
 
   it('says this month’s money still needs a job from the server’s figure, and has no button there', async () => {
-    const { id } = await atStepFour('Step four');
+    const { id, b } = await atStepFour('Step four');
+    const read = b.getBudget.bind(b);
+    // The fixtures' Unallocated moves only with allocations, so the server's figure is put on its answer here.
+    vi.spyOn(b, 'getBudget').mockImplementation(async (...args): Promise<BudgetMonth> => {
+      const m = await read(...args);
+      return { ...m, gettingStarted: { ...m.gettingStarted, stillNeedsAJobCents: 50_000 } };
+    });
     open(id);
     const c = await card();
     await waitFor(() => expect(steps(c)).toEqual(['Add your accounts: done', 'Set up your pay: done', 'Make your envelopes: done', 'Give every dollar a job: next', 'Spend from the envelopes: done']));
@@ -309,18 +315,18 @@ describe('Getting started', () => {
     expect(within(c).getByText('4 of 5 done')).toBeTruthy();
   });
 
-  it('goes once all five are done and stays gone when a later change undoes one', async () => {
+  it('goes once money is first allocated with the rest done, and stays gone when that is undone', async () => {
     const { id, b, groceries } = await atStepFour('All done');
     open(id);
     await card();
-    await act(async () => { await b.setAllocation('2026-12', groceries, 100, 'month', 'now'); });
     cleanup();
+    await b.setAllocation('2026-12', groceries, 100, 'month', 'now');
     open(id);
     await screen.findByRole('region', { name: 'Categories' });
     await waitFor(() => expect(localStorage.getItem(gettingStartedKey(id))).toBe('done'));
     expect(screen.queryByRole('region', { name: 'Getting started' })).toBeNull();
-    await act(async () => { await b.setAllocation('2026-12', groceries, -50_000, 'month', 'now'); });
     cleanup();
+    await b.setAllocation('2026-12', groceries, 0, 'month', 'now');
     open(id);
     await screen.findByRole('region', { name: 'Categories' });
     expect(screen.queryByRole('region', { name: 'Getting started' })).toBeNull();
@@ -354,14 +360,14 @@ describe('Getting started', () => {
   });
 
   it('ignores a stored value it does not know', async () => {
-    const { id } = await firstBudget('Stored nonsense');
+    const { id } = await newBudget('Stored nonsense');
     localStorage.setItem(gettingStartedKey(id), 'gone for good');
     open(id);
     expect(await card()).toBeTruthy();
   });
 
   it('opens the first open cash account’s register from step 5', async () => {
-    const { id, b } = await firstBudget('Spend next');
+    const { id, b } = await newBudget('Spend next');
     await b.createAccount({ name: 'Visa', group: 'credit', openingCents: 0, asAt: '2026-12-01' });
     const cash = await b.createAccount({ name: 'Everyday', group: 'cash', openingCents: 0, asAt: '2026-12-01' });
     await b.createScheduledItem({ kind: 'pay', name: 'Wages', amountCents: 100, categoryId: null, startDate: '2026-12-01', schedule: MONTHLY, isActive: true, mode: null });
@@ -373,5 +379,128 @@ describe('Getting started', () => {
     await waitFor(() => expect(steps(c)[4]).toBe('Spend from the envelopes: next'));
     const link = within(c).getByRole('link', { name: 'Open an account' });
     expect(link.getAttribute('href')).toBe(`/b/${id}/accounts/${cash.id}`);
+  });
+});
+
+/** Getting started, from the budget menu. */
+async function fromMenu() {
+  fireEvent.click(await screen.findByRole('button', { name: /budget menu$/ }));
+  fireEvent.click(await screen.findByRole('link', { name: 'Getting started' }));
+}
+const heading = (c: HTMLElement) => within(c).getByRole('heading', { name: 'Getting started' });
+
+describe('Getting started, brought back from the budget menu', () => {
+  it('shows every step with its sentence on a budget with all of them done, the focus on its heading, until Close', async () => {
+    open(FIXTURE_BUDGET_ID);
+    await screen.findByRole('region', { name: 'Categories' });
+    await waitFor(() => expect(localStorage.getItem(gettingStartedKey(FIXTURE_BUDGET_ID))).toBe('done'));
+    await fromMenu();
+    const c = await card();
+    await waitFor(() => expect(document.activeElement).toBe(heading(c)));
+    expect(steps(c).every((x) => x.endsWith(': done'))).toBe(true);
+    expect([...c.querySelectorAll('li.gs-step p')]).toHaveLength(5);
+    expect(c.textContent).toContain('When you are paid and roughly how much');
+    // Done, so nothing is said to be left, whatever Unallocated holds, and no step offers its button.
+    expect(c.textContent).not.toContain('still needs a job');
+    expect(c.querySelectorAll('.gs-act')).toHaveLength(0);
+    expect(within(c).getByText('5 of 5 done')).toBeTruthy();
+    expect(within(c).queryByRole('button', { name: 'Skip' })).toBeNull();
+    // Taken once: the history entry no longer asks, so a reload or Back does not bring it back.
+    expect(screen.getByTestId('where').textContent).toBe(`/b/${FIXTURE_BUDGET_ID}/budget null`);
+
+    fireEvent.click(within(c).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Getting started' })).toBeNull());
+    expect(localStorage.getItem(gettingStartedKey(FIXTURE_BUDGET_ID))).toBe('done');
+    // And again, any time.
+    await fromMenu();
+    expect(await card()).toBeTruthy();
+  });
+
+  it('comes back after Skip with the next step’s button, and Close leaves it skipped', async () => {
+    const { id } = await newBudget('Skipped, then wanted');
+    localStorage.setItem(gettingStartedKey(id), 'hidden');
+    open(id);
+    await screen.findByText('No categories yet.');
+    await fromMenu();
+    const c = await card();
+    expect(within(c).getByRole('button', { name: 'Add an account' })).toBeTruthy();
+    expect([...c.querySelectorAll('li.gs-step p')]).toHaveLength(5);
+    fireEvent.click(within(c).getByRole('button', { name: 'Close' }));
+    expect(await screen.findByText('No categories yet.')).toBeTruthy();
+    expect(localStorage.getItem(gettingStartedKey(id))).toBe('hidden');
+  });
+
+  it('asked for with steps left, is still there after following a step to another page and coming back', async () => {
+    const { id } = await newBudget('Skipped, then followed');
+    localStorage.setItem(gettingStartedKey(id), 'hidden');
+    open(id);
+    await screen.findByText('No categories yet.');
+    await fromMenu();
+    await card();
+    cleanup();
+    open(id);
+    expect(within(await card()).getByRole('button', { name: 'Skip' })).toBeTruthy();
+  });
+
+  it('leaves the focus in a window opened before the page’s read brought the card', async () => {
+    const { id, b } = await newBudget('Slow read');
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => { release = r; });
+    const read = b.getBudget.bind(b);
+    vi.spyOn(b, 'getBudget').mockImplementation(async (...args): Promise<BudgetMonth> => { const m = await read(...args); await held; return m; });
+    const over = document.createElement('div');
+    over.innerHTML = '<div class="win" role="dialog" aria-label="Categories"><input aria-label="Name" /></div>';
+    try {
+      open(id);
+      await fromMenu();
+      document.body.append(over);
+      const input = must(over.querySelector('input'));
+      input.focus();
+      release();
+      await card();
+      expect(document.activeElement).toBe(input);
+    } finally { release(); over.remove(); }
+  });
+
+  it('stays until Close when the last step is done while it is brought back', async () => {
+    const { id, b, groceries } = await atStepFour('Finished while open');
+    const qc = open(id);
+    await card();
+    await fromMenu();
+    await act(async () => { await b.setAllocation('2026-12', groceries, 100, 'month', 'now'); await qc.invalidateQueries(); });
+    const c = await card();
+    await waitFor(() => expect(within(c).getByText('5 of 5 done')).toBeTruthy());
+    expect(localStorage.getItem(gettingStartedKey(id))).toBe('done');
+    fireEvent.click(within(c).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Getting started' })).toBeNull());
+  });
+
+  it('moves the focus to a card already showing each time it is asked for, and Close puts it away for good', async () => {
+    const { id } = await newBudget('Already showing');
+    open(id);
+    const c = await card();
+    for (let i = 0; i < 2; i++) {
+      await fromMenu();
+      await waitFor(() => expect(document.activeElement).toBe(heading(c)));
+    }
+    fireEvent.click(within(c).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Getting started' })).toBeNull());
+    expect(localStorage.getItem(gettingStartedKey(id))).toBe('hidden');
+  });
+
+  it('opens on the budget page from another page, and keeps the month on screen from the budget page', async () => {
+    open(FIXTURE_BUDGET_ID, 'list', false, 'accounts/all');
+    await screen.findByText('Register page');
+    await fromMenu();
+    const c = await card();
+    await waitFor(() => expect(document.activeElement).toBe(heading(c)));
+    expect(screen.getByTestId('where').textContent).toBe(`/b/${FIXTURE_BUDGET_ID}/budget null`);
+    cleanup();
+
+    open(FIXTURE_BUDGET_ID, 'list', false, 'budget?month=2027-01');
+    await screen.findByRole('region', { name: 'Categories' });
+    await fromMenu();
+    await card();
+    await waitFor(() => expect(screen.getByTestId('where').textContent).toBe(`/b/${FIXTURE_BUDGET_ID}/budget?month=2027-01 null`));
   });
 });
