@@ -38,13 +38,21 @@ const MARKERS = [
   'tr-gym',
   // The sign-in settings save's version refusals the fixtures answer as the server does.
   'the whole number the settings were read with.', 'while you were editing them. Reload and try again.',
-  // The version the fixtures answer for GET /version.
-  '9.9.9-fixtures',
+  // The version the fixtures answer for GET /version, and the update preview's storage key and invented repository (SPEC 4.36).
+  '9.9.9-fixtures', 'fixtures-update', 'fixture-owner/fixture-app',
+  // Install's refusals the fixtures answer as the server does (SPEC 4.36); the client shows only the answer's words.
+  'Only the Windows app installs updates from here.', 'No update is ready to install.',
+  // Check for updates' refusal the fixtures answer as the server does (SPEC 4.36, owner 19 December 2026).
+  ' is set not to check for updates.',
+  // The preview's record of an Install played through (`installed:<version>` under `fixtures-update`).
+  'installed:',
   // Matching bank rows with typed ones (SPEC 4.19): the trial budget's bank words, and the merge refusals the client only shows
   // from the server's answer.
   'KINGFISHER CRAFT 042', 'PAPERBARK BAKERY 7', 'did not come from a bank feed.', 'it came from an import or a bank feed.',
   // Payee rules (SPEC 4.12): the clash refusal the fixtures answer as the server does; the client only shows a refusal's words.
   'Another rule already uses this text.',
+  // The suggested list (SPEC 4.38): a name only the fixtures and the server hold, and the refusal the client only shows from an answer.
+  'Phone and internet', 'so the suggested list was not added.', '2026-11-01T00:00:00.000Z',
   // Payments from the bank (SPEC 4.24): the setting's refusal, shown only from the server's answer.
   'Choose an open card or loan.',
   // The bank feed: the preview state's storage key and a label, the invented address and key set, and the server's words

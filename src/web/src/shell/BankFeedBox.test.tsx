@@ -41,6 +41,7 @@ const { ApiError } = await import('../api/api');
 const B = FIXTURE_BUDGET_ID;
 const READY: FixtureOptions['bankFeed'] = { keys: 'ready', clientId: 'app-3f6c2a9e-0b41-4d7a-9c55-1e8f20d4b7a6', appId: '3f6c2a9e-0b41-4d7a-9c55-1e8f20d4b7a6' };
 const BUSY = 'This bank feed is already being updated.';
+const LOADING = 'Loading bank accounts, please wait…';
 
 function start(extra: FixtureOptions = {}, viewer: 'admin' | 'member' = 'admin') {
   server.api = createFixtureApi({ signedIn: true, viewer, bankFeed: READY, ...extra });
@@ -93,6 +94,52 @@ describe('the Bank feed box on a new account', () => {
     expect(picker().value).toBe('');
   });
 
+  it('says please wait in the list until openfeed answers, as an option nobody can choose', async () => {
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => { release = r; });
+    const served = await server.api.forBudget(B).listBankAccounts();
+    server.budget.listBankAccounts = async () => { await held; return served; };
+    try {
+      await open({ mode: 'add', budgetId: B });
+      await waitFor(() => expect(optionTexts()).toEqual(['None', LOADING, 'Connect a bank…']));
+      expect(Array.from(picker().options).find((o) => o.textContent === LOADING)?.disabled).toBe(true);
+      expect(picker().value).toBe('');
+    } finally {
+      release();
+    }
+    await waitFor(() => expect(optionTexts()).toContain('Example Bank · Bills Saver · ••4410'));
+    expect(optionTexts()).not.toContain(LOADING);
+  });
+
+  it('says please wait, not that there are none, while a list that was empty before is read again', async () => {
+    const EMPTY = 'No bank accounts to choose yet. Connect a bank to list its accounts.';
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => { release = r; });
+    const served = await server.api.forBudget(B).listBankAccounts();
+    let n = 0;
+    server.budget.listBankAccounts = async () => { if (n++ === 0) return []; await held; return served; };
+    try {
+      await open({ mode: 'add', budgetId: B });
+      await screen.findByRole('group', { name: 'Bank feed' });
+      expect(await box().findByText(EMPTY)).toBeTruthy();
+      void qc.invalidateQueries({ queryKey: keys.bankAccounts(B) });
+      await waitFor(() => expect(optionTexts()).toEqual(['None', LOADING, 'Connect a bank…']));
+      expect(box().queryByText(EMPTY)).toBeNull();
+    } finally {
+      release();
+    }
+    await waitFor(() => expect(optionTexts()).toContain('Example Bank · Bills Saver · ••4410'));
+    expect(optionTexts()).not.toContain(LOADING);
+  });
+
+  it('stops saying please wait when the read is refused', async () => {
+    server.budget.listBankAccounts = refuse(409, BUSY, 'bank_feed_busy');
+    await open({ mode: 'add', budgetId: B });
+    await screen.findByRole('group', { name: 'Bank feed' });
+    expect(await box().findByText(BUSY)).toBeTruthy();
+    expect(optionTexts()).toEqual(['None', 'Connect a bank…']);
+  });
+
   it('shows a chosen account’s figures as served and the start date, and asks for no balance', async () => {
     await open({ mode: 'add', budgetId: B });
     await waitFor(() => expect(optionTexts()).toContain('Example Bank · Low Rate Card · ••9032'));
@@ -104,7 +151,7 @@ describe('the Bank feed box on a new account', () => {
     expect(getFigure(box(), 'Limit').textContent).toBe(formatMoney(1000000));
     expect(box().getByText(/^Read .+\.$/)).toBeTruthy();
     const startBox = box().getByLabelText('Start date') as HTMLInputElement;
-    expect(startBox.value).toBe(`${toIso(today()).slice(0, 8)}01`);
+    expect(startBox.value).toBe(toIso(today()));
     expect(screen.queryByLabelText('Balance today')).toBeNull();
     expect(screen.queryByLabelText('As at')).toBeNull();
     expect(box().getByText('The starting balance comes from the bank, dated the day before the start date.')).toBeTruthy();
@@ -405,7 +452,9 @@ describe('the Bank feed box on a loan', () => {
     await pickFor('bills');
     expect(box().getByText(/Transactions typed here that the bank also sends will show twice\.$/)).toBeTruthy();
     expect(box().queryByText(/Choose a date after your last transaction/)).toBeNull();
-    expect((box().getByLabelText('Start date') as HTMLInputElement).value).toBe(`${toIso(today()).slice(0, 8)}01`);
+    // Owner, 19 December 2026: today, not the first of the month, so a new budget starts from what is there now and
+    // does not open with a month of transactions to categorise (Move the start date earlier brings history in).
+    expect((box().getByLabelText('Start date') as HTMLInputElement).value).toBe(toIso(today()));
   });
 
   it('says the starting balance comes from the bank on a loan with no rows', async () => {
@@ -688,6 +737,22 @@ describe('saving an edit with a bank feed change', () => {
     choose('Example Bank · Bills Saver · ••4410');
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
     expect((await screen.findByText(`Everyday saved and its bank feed stopped, but the new bank account was not linked: ${BUSY}`)).getAttribute('role')).toBe('alert');
+  });
+
+  it('an existing account says nothing about loading until the box is used, then says please wait', async () => {
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => { release = r; });
+    server.budget.listBankAccounts = async () => { await held; return []; };
+    try {
+      await open({ mode: 'edit', id: 'bills' });
+      await screen.findByRole('group', { name: 'Bank feed' });
+      expect(optionTexts()).toEqual(['None', 'Connect a bank…']);
+      fireEvent.mouseDown(picker());
+      await waitFor(() => expect(optionTexts()).toEqual(['None', LOADING, 'Connect a bank…']));
+    } finally {
+      release();
+    }
+    await waitFor(() => expect(optionTexts()).toEqual(['None', 'Connect a bank…']));
   });
 
   it('renaming an account with no feed reads no bank accounts', async () => {

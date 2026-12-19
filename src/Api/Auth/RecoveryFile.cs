@@ -11,7 +11,9 @@ namespace Budgeting.Api.Auth;
 /// (docs/SPEC.md 4.1a, Recovery). <c>AUTH_RESET_ADMIN_PASSWORD_FILE</c> names a file holding a username and a new
 /// password on two lines. At start-up an existing user named there gets the password, is made an enabled admin
 /// and is signed out everywhere, and password sign-in is on for that run. No user is ever created. A hash of the
-/// file is stored so the same file is applied only once. The password is never logged.
+/// file is stored so the same file is applied only once. The password is never logged. When
+/// <c>AUTH_RESET_OUTCOME_FILE</c> is set, the outcome is also written there as one word (<see cref="Word"/>) for the
+/// Windows app (docs/SPEC.md 4.34 "Reset password"); with recovery not set nothing is written.
 /// </summary>
 public sealed class RecoveryFile(IOptions<AuthSettings> environment, AppDbContext db, PasswordHasher hasher, PasswordHashingGate gate, ILogger<RecoveryFile> logger)
 {
@@ -19,7 +21,47 @@ public sealed class RecoveryFile(IOptions<AuthSettings> environment, AppDbContex
 
     private const int MaxBytes = 4096;
 
+    /// <summary>The word the outcome file holds for an outcome, or null for one that writes nothing.</summary>
+    public static string? Word(Outcome outcome) => outcome switch
+    {
+        Outcome.Applied => "applied",
+        Outcome.UnknownUser => "unknown_user",
+        Outcome.Invalid => "invalid",
+        Outcome.Missing => "missing",
+        Outcome.AlreadyApplied => "already_applied",
+        _ => null,
+    };
+
     public async Task<Outcome> ApplyAsync(CancellationToken ct = default)
+    {
+        var outcome = await ApplyFileAsync(ct);
+        WriteOutcome(outcome);
+        return outcome;
+    }
+
+    /// <summary>
+    /// Writes the outcome's word, UTF-8 with no byte order mark and nothing after it, to a temporary file beside the
+    /// outcome file and then moves it over, so a reader sees no file or the whole word. A failure is logged by type name
+    /// and never stops start-up: the reset has already been decided.
+    /// </summary>
+    private void WriteOutcome(Outcome outcome)
+    {
+        var target = environment.Value.RecoveryOutcomeFile;
+        if (target is null || Word(outcome) is not { } word) return;
+        var temporary = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllText(temporary, word, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            File.Move(temporary, target, overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+        {
+            Logging.AppEvents.RecoveryOutcomeNotWritten(logger, ex.GetType().Name);
+            try { File.Delete(temporary); } catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException or ArgumentException) { }
+        }
+    }
+
+    private async Task<Outcome> ApplyFileAsync(CancellationToken ct)
     {
         var path = environment.Value.RecoveryFile;
         if (path is null) return Outcome.NotSet;

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import type { BudgetCategory, IsoMonth } from '../../api/types';
 import { today } from '../../clock';
@@ -11,6 +11,7 @@ import { useAccounts, useBudget, useScheduledItems } from '../../queries';
 import { HIDE_TEXT, UNDO_TEXT } from '../../labels';
 import { budgetUndoPage } from '../../register/undo';
 import { useUndoControls } from '../../shell/useUndoControls';
+import { focusHome } from '../../shell/focusHome';
 import { useBudgetId } from '../../budgets/scope';
 import { useBodyClass } from '../../ui/useBodyClass';
 import { PHONE_QUERY, useMediaQuery } from '../../ui/useMediaQuery';
@@ -31,6 +32,8 @@ import { useGroupPanel } from './GroupPanel';
 import { PanelGrip } from '../../shell/PanelGrip';
 import { DETAIL_PANEL, detailCap, widthStyle } from '../../shell/panelWidth';
 import { usePanelWidth } from '../../shell/usePanelWidth';
+import { GettingStartedCard } from './GettingStartedCard';
+import { useGettingStarted } from './useGettingStarted';
 
 /** The window open over the page. Categories are edited in the Categories window; the row menu offers Rename and Hide. */
 type Open = { kind: 'need'; categoryId: string } | null;
@@ -78,19 +81,32 @@ export function BudgetPage() {
   // Undo and redo for this budget's allocations (SPEC 4.14), on the budget whose figures are shown.
   const undo = useUndoControls(data ? budgetUndoPage(data.budgetId) : null,
     allocate.editing || mover.open ? UNDO_TEXT.amountOpen : rowMenu.asking || groupPanel.asking ? HIDE_TEXT.questionOpen : null);
-  // Why nothing shows, if nothing does: from every group and category, hidden ones included.
-  const empty = useMemo(() => (data ? emptyReason(data.groups) : null), [data]);
+  // Getting started (SPEC 4.38): ticked only from the server's facts, gone once all are done or it is put away, and back from the menu.
+  const start = useGettingStarted(budgetId, data?.gettingStarted);
+  const starting = start.show;
+  // Why nothing shows, if nothing does: from every group and category, hidden ones included. Getting started says it instead.
+  const empty = useMemo(() => (data && !starting ? emptyReason(data.groups) : null), [data, starting]);
   const shown = shownData;
   const ctx: TextContext | null = useMemo(() => data ? {
     month: data.month, weeksInMonth: data.weeksInMonth, weekCountWeekday: data.weekCountWeekday,
     scheduled: new Map(scheduledItems.map((s) => [s.id, s])), accounts, buffer: data.buffer,
   } : null, [data, scheduledItems, accounts]);
 
+  // The need window gives the focus back to what opened it; when that has gone (Getting started's step, done meanwhile), the page's own place takes it.
+  const needOpen = useRef(false);
+  useEffect(() => {
+    if (needOpen.current && !open && (document.activeElement === document.body || document.activeElement === null)) focusHome();
+    needOpen.current = !!open;
+  }, [open]);
+
   // The error pane only when there is nothing to show: a failed refresh never unmounts the page or an open window.
   if (budget.error && !data) return <div className="col"><p className="pane pad" role="alert">{budget.error.message}</p></div>;
   if (!shown || !ctx) return <div className="col" aria-busy="true" />;
 
   const all = leaves(shown.groups);
+  // Getting started's needs step opens the need window for the first category on the page that may hold a need and has none:
+  // never a card's or loan's payment category, a category whose line items are all hidden, or the nominated monthly buffer, in effect or not.
+  const withoutNeed = all.find((c) => c.kind === 'normal' && !c.need && c.id !== data?.buffer?.categoryId && mayAllocate(c));
   const selectedId = (selected && findCategory(shown.groups, selected) ? selected : null) ?? (all.find((c) => c.need?.kind === 'weekly') ?? all[0])?.id ?? null;
   const selectedCat = selectedId ? findCategory(shown.groups, selectedId) : undefined;
   const toggle = (id: string) => setCollapsed((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
@@ -99,6 +115,10 @@ export function BudgetPage() {
   return (
     <div className="col">
       <Headline data={shown} target={target} month={month} view={view} onView={setView} currentMonth={currentMonth} onMonth={setMonth} undo={undo} layoutSwitch={!phone} />
+      {starting && data && (
+        <GettingStartedCard data={data} facts={data.gettingStarted} accounts={accounts} withoutNeed={withoutNeed}
+          onSetNeeds={(id) => setOpen({ kind: 'need', categoryId: id })} reopened={start.reopened} onAway={start.putAway} />
+      )}
       <ModeBar data={shown} view={view} />
       {budget.error && (
         <p className="pane pad" role="alert">{budget.error.message}{' '}<button type="button" className="btn sm" onClick={() => void budget.refetch()}>Try again</button></p>
@@ -120,7 +140,7 @@ export function BudgetPage() {
         )}
         {selectedCat && (
           <ExplainPanel category={selectedCat} data={shown} view={view} ctx={ctx} allocate={allocate} mover={mover}
-            onEditNeed={() => setOpen({ kind: 'need', categoryId: selectedCat.id })} />
+            onEditNeed={(e) => { e.currentTarget.focus(); setOpen({ kind: 'need', categoryId: selectedCat.id }); }} />
         )}
         {/* The category panel's width is the person's (owner, 8 December 2026): the handle on its left edge, in the grid's gap. */}
         {selectedCat && <PanelGrip panel={detail} side="left" label="Resize the category panel" controls="category-panel" panelOf={(g) => g.previousElementSibling as HTMLElement | null} />}

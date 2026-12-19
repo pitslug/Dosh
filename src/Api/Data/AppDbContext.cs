@@ -14,17 +14,22 @@ namespace Budgeting.Api.Data;
 /// budget and refuses rows of any other. Never pooled: the filter depends on this instance's service.
 /// </para>
 /// </summary>
-public sealed class AppDbContext : DbContext
+public class AppDbContext : DbContext
 {
     private readonly CurrentBudget? _currentBudget;
 
-    public AppDbContext(DbContextOptions<AppDbContext> options, CurrentBudget currentBudget) : base(options) =>
-        _currentBudget = currentBudget;
-
-    /// <summary>For design-time tools and model tests only. A context made this way has no current budget.</summary>
-    public AppDbContext(DbContextOptions<AppDbContext> options) : base(options)
+    public AppDbContext(DbContextOptions<AppDbContext> options, CurrentBudget currentBudget) : this((DbContextOptions)options, currentBudget)
     {
     }
+
+    /// <summary>For design-time tools and model tests only. A context made this way has no current budget.</summary>
+    public AppDbContext(DbContextOptions<AppDbContext> options) : this((DbContextOptions)options, null)
+    {
+    }
+
+    /// <summary>For <see cref="SqliteAppDbContext"/>, whose options carry its own type (docs/SPEC.md 4.33).</summary>
+    protected AppDbContext(DbContextOptions options, CurrentBudget? currentBudget) : base(options) =>
+        _currentBudget = currentBudget;
 
     /// <summary>Read by the query filter each time a query runs. <see cref="Guid.Empty"/>, which no budget has, when unset.</summary>
     public Guid CurrentBudgetId => _currentBudget?.Id ?? Guid.Empty;
@@ -160,16 +165,20 @@ public sealed class AppDbContext : DbContext
 
 public static class DatabaseSetup
 {
+    /// <summary>Whether <c>DB_PROVIDER</c> names sqlite (anything else is Postgres).</summary>
+    public static bool IsSqlite(IConfiguration config) =>
+        string.Equals(config["DB_PROVIDER"], "sqlite", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>
     /// Settings: DB_PROVIDER (postgres, the default, or sqlite), then for postgres DB_HOST, DB_PORT, DB_NAME,
     /// DB_USER, DB_PASSWORD; for sqlite DB_SQLITE (a connection string). Postgres is the only supported
-    /// production database. Sqlite exists so the test suite can run without a database server.
+    /// server database; sqlite is the Windows app's (docs/SPEC.md 4.33) and the test suite's.
     /// </summary>
     public static void Configure(DbContextOptionsBuilder options, IConfiguration config)
     {
-        if (string.Equals(config["DB_PROVIDER"], "sqlite", StringComparison.OrdinalIgnoreCase))
+        if (IsSqlite(config))
         {
-            options.UseSqlite(config["DB_SQLITE"] ?? "Data Source=local.db");
+            options.UseSqlite(WithDefaultTimeout(config["DB_SQLITE"] ?? "Data Source=local.db"));
             return;
         }
 
@@ -185,9 +194,26 @@ public static class DatabaseSetup
     }
 
     /// <summary>
-    /// Applies migrations on Postgres, first taking a snapshot of the database when migrations are pending on one that
-    /// already has some applied (<see cref="DatabaseSnapshot"/>, docs/SPEC.md 6.2). On sqlite, or before the first migration
-    /// exists, creates the schema from the model and never snapshots. <c>DB_SNAPSHOT</c> is read on every start, so a bad
+    /// The sqlite connection string with <c>Default Timeout=30</c> unless it sets a timeout of its own (docs/SPEC.md 4.33,
+    /// "Several connections at once"): how long a command waits for another connection's lock before it fails as busy.
+    /// </summary>
+    internal static string WithDefaultTimeout(string connectionString)
+    {
+        var given = new System.Data.Common.DbConnectionStringBuilder { ConnectionString = connectionString };
+        foreach (string key in given.Keys)
+            if (key.Replace(" ", "", StringComparison.Ordinal).ToLowerInvariant() is "defaulttimeout" or "commandtimeout")
+                return connectionString;
+        return new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder(connectionString) { DefaultTimeout = 30 }.ConnectionString;
+    }
+
+    /// <summary>
+    /// Applies migrations on both providers (docs/SPEC.md 4.33). On Postgres it first takes a snapshot of the database when
+    /// migrations are pending on one that already has some applied (<see cref="DatabaseSnapshot"/>, docs/SPEC.md 6.2). On
+    /// sqlite it first refuses a file a development build made from the model (tables but no migrations history), with a
+    /// fixed Error line and nothing altered, then takes the same snapshot as a file beside it (<see cref="SqliteSnapshot"/>,
+    /// docs/SPEC.md 4.33); an in-memory data source never takes one. Then it sets write-ahead logging, before migrating and
+    /// after the snapshot, so the copy is the file as the previous start left it (the backup that takes it reads either
+    /// mode); an answer other than <c>wal</c> (<c>memory</c> in memory) stops start-up. <c>DB_SNAPSHOT</c> is read on every start, so a bad
     /// value stops it whatever the database. Returns what the start-up summary says about the database.
     /// </summary>
     public static async Task<DatabaseReady> InitialiseAsync(IServiceProvider services)
@@ -199,10 +225,42 @@ public static class DatabaseSetup
         await using var scope = services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var description = Logging.StartupSummary.DescribeDatabase(db.Database.GetDbConnection());
-        if (db.Database.IsSqlite() || !db.Database.GetMigrations().Any())
+        if (db.Database.IsSqlite())
         {
-            await db.Database.EnsureCreatedAsync();
-            return new DatabaseReady(description, 0, db.Database.GetMigrations().LastOrDefault(), DatabaseSnapshot.NeverOnSqlite);
+            await db.Database.OpenConnectionAsync();
+            try
+            {
+                if (await SqliteFile.HasTablesWithoutHistoryAsync(db.Database.GetDbConnection(), CancellationToken.None))
+                {
+                    Logging.AppEvents.SqliteMadeByDevelopmentBuild(logger);
+                    throw new InvalidOperationException("The sqlite database was made by a development build.");
+                }
+            }
+            finally
+            {
+                await db.Database.CloseConnectionAsync();
+            }
+
+            var appliedHere = (await db.Database.GetAppliedMigrationsAsync()).ToList();
+            var pendingHere = (await db.Database.GetPendingMigrationsAsync()).Count();
+            var copies = new SqliteSnapshot(db, logger, services.GetService<TimeProvider>() ?? TimeProvider.System);
+            var copy = await copies.BeforeMigrateAsync(snapshotOn, appliedHere, pendingHere);
+            await db.Database.OpenConnectionAsync();
+            try
+            {
+                await SqliteFile.UseWriteAheadLogAsync(db.Database.GetDbConnection(),
+                    SqliteFile.IsInMemory(db.Database.GetConnectionString() ?? ""), logger, CancellationToken.None);
+            }
+            finally
+            {
+                await db.Database.CloseConnectionAsync();
+            }
+            // A failure leaves the copy named pending: the next start reuses it rather than taking another.
+            await db.Database.MigrateAsync();
+            copy = await copies.SettleAsync(copy);
+
+            var saidHere = copy ?? (DatabaseSnapshot.ShouldTake(pendingHere, appliedHere.Count) && !snapshotOn ? DatabaseSnapshot.SwitchedOff : DatabaseSnapshot.NoneTaken);
+            return new DatabaseReady(description, pendingHere, (await db.Database.GetAppliedMigrationsAsync()).LastOrDefault(), saidHere);
         }
 
         var applied = (await db.Database.GetAppliedMigrationsAsync()).ToList();
@@ -220,7 +278,7 @@ public static class DatabaseSetup
 
 /// <summary>
 /// The database as the start-up summary describes it: provider and where (never a user or password), how many migrations
-/// this start applied, the latest one in the schema (on sqlite, the latest the model has; the schema is built from it), and
-/// the snapshot taken before migrating: its name, or none, off, or never on sqlite (docs/SPEC.md 6.2).
+/// this start applied, the latest one applied to the schema (on either provider; sqlite is migrated too, docs/SPEC.md 4.33), and
+/// the snapshot taken before migrating: its name (on sqlite, its file name), or none, or off (docs/SPEC.md 6.2, 4.33).
 /// </summary>
 public sealed record DatabaseReady(IReadOnlyDictionary<string, object?> Description, int MigrationsApplied, string? LatestMigration, string Snapshot);

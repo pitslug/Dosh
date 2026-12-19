@@ -24,7 +24,7 @@ export interface FeedReturn { connected: boolean; error: string | null }
  * needed, `onWantList`) and saves them with the rest of the form; the box's own actions (Connect a bank…, Reconnect, Sync now)
  * act at once. Every state's words and figures are the server's. `budgetId` is the dialog's, from the data on screen.
  */
-export function BankFeedBox({ budgetId, account, isNew, target, pick, onPick, start, onStart, error, onError, feedReturn, chosen, choices, listError, onWantList, waiting = false, ownStart = '', onOwnStart }: {
+export function BankFeedBox({ budgetId, account, isNew, target, pick, onPick, start, onStart, error, onError, feedReturn, chosen, choices, loading, listError, onWantList, waiting = false, ownStart = '', onOwnStart }: {
   budgetId: string;
   account: Account | undefined;
   isNew: boolean;
@@ -41,6 +41,8 @@ export function BankFeedBox({ budgetId, account, isNew, target, pick, onPick, st
   /** The listed bank account the choice names, once the list has it. */
   chosen: BankAccountChoice | undefined;
   choices: BankAccountChoice[] | undefined;
+  /** The list is on its way from openfeed with nothing to choose from yet: the box says to wait. */
+  loading: boolean;
   listError: Error | null;
   /** The box was used: the bank accounts are wanted. */
   onWantList: () => void;
@@ -129,7 +131,7 @@ export function BankFeedBox({ budgetId, account, isNew, target, pick, onPick, st
             : 'Transactions typed here that the bank also sends will show twice.'}`}</p>
       </>
     );
-  } else if (!view && choices && choices.length === 0) {
+  } else if (!view && !loading && choices && choices.length === 0) {
     below = waiting
       ? <p className="note" aria-live="polite">Waiting for the bank to list its accounts…</p>
       : <p className="note">No bank accounts to choose yet. Connect a bank to list its accounts.</p>;
@@ -146,6 +148,7 @@ export function BankFeedBox({ budgetId, account, isNew, target, pick, onPick, st
           onFocus={listed ? onWantList : undefined} onMouseDown={listed ? onWantList : undefined} onChange={(e) => picked(e.target.value)}>
           {view && <option value={FEED_OWN}>{ownLabel}</option>}
           <option value={FEED_NONE}>None</option>
+          {listed && loading && <option disabled>Loading bank accounts, please wait…</option>}
           {listed && (choices ?? []).map((c) => <option key={choiceKey(c)} value={choiceKey(c)}>{bankLabel(c)}</option>)}
           {listed && <option value={FEED_CONNECT}>Connect a bank…</option>}
         </select>

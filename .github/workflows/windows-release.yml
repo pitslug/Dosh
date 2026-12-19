@@ -1,0 +1,157 @@
+name: Windows release
+
+# The one path that publishes the Windows app (docs/SPEC.md 4.35), called by CI's release job on a release tag and by the
+# test build workflow. In order: the release and tag are checked absent, the package is packed (.github/scripts/
+# windows-pack.ps1), the install, write, uninstall test runs on the packed setup program, then the GitHub Release is
+# created as a draft, Velopack's files are uploaded and only then is it published. So a release appears only with every
+# file behind it, and every step a release runs has run in a test build first.
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: The package version, X.Y.Z or X.Y.Z-test.<run number> (.github/scripts/version.mjs).
+        required: true
+        type: string
+      tag:
+        description: The release's tag, vX.Y.Z for a release or the version itself (X.Y.Z-test.<n>) for a test build.
+        required: true
+        type: string
+      prerelease:
+        description: Whether the release is marked pre-release (test builds only).
+        required: true
+        type: boolean
+      notes:
+        description: The release notes file, from the repository root.
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Pack, test and publish ${{ inputs.tag }}
+    runs-on: windows-latest
+    # The one job in CI that writes to the repository: it creates the release (and, for a test build, its tag).
+    permissions:
+      contents: write
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    # Inputs reach the scripts as environment variables, never pasted into a script's text.
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ inputs.version }}
+      TAG: ${{ inputs.tag }}
+      PRERELEASE: ${{ inputs.prerelease }}
+      NOTES: ${{ inputs.notes }}
+      TARGET: ${{ github.sha }}
+      RELEASES_DIR: out/releases
+      UPLOAD_LIST: out/upload.txt
+    steps:
+      - uses: actions/checkout@v7
+
+      # Everything that can refuse is asked before anything is created.
+      - name: Refuse a release or tag that already exists
+        run: |
+          if (-not (Test-Path -LiteralPath $env:NOTES -PathType Leaf)) {
+            Write-Output "::error::The release notes file $env:NOTES is missing."; exit 1
+          }
+          # A release (a draft included) by that tag.
+          $answer = (gh release view $env:TAG --json tagName 2>&1 | Out-String)
+          if ($LASTEXITCODE -eq 0) { Write-Output "::error::The release $env:TAG already exists."; exit 1 }
+          if ($answer -notmatch 'release not found') {
+            Write-Output $answer; Write-Output "::error::Could not check whether the release $env:TAG exists."; exit 1
+          }
+          # The tag: a release tag is the one this run was pushed for (the image job checked it); any other must not exist.
+          if ($env:GITHUB_REF -ne "refs/tags/$env:TAG") {
+            $answer = (gh api "repos/$env:GH_REPO/git/ref/tags/$env:TAG" 2>&1 | Out-String)
+            if ($LASTEXITCODE -eq 0) { Write-Output "::error::The tag $env:TAG already exists."; exit 1 }
+            if ($answer -notmatch 'HTTP 404') {
+              Write-Output $answer; Write-Output "::error::Could not check whether the tag $env:TAG exists."; exit 1
+            }
+          }
+          Write-Output "Neither the release nor the tag $env:TAG exists yet."
+          # The answers above leave a non-zero LASTEXITCODE, which the runner's pwsh wrapper would otherwise exit with.
+          exit 0
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: src/web/package-lock.json
+
+      # The pack script refuses a vpk that is not the tray's Velopack version, so it is installed at exactly that version.
+      - name: Install vpk
+        run: |
+          $tray = [xml](Get-Content -Raw src/Tray/Tray.csproj)
+          $velopack = $tray.SelectSingleNode("/Project/ItemGroup/PackageReference[@Include='Velopack']").GetAttribute('Version')
+          dotnet tool install --global vpk --version $velopack
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Add-Content -Path $env:GITHUB_PATH -Value (Join-Path $env:USERPROFILE '.dotnet\tools')
+
+      - name: Pack
+        run: pwsh .github/scripts/windows-pack.ps1 -Version $env:VERSION -OutputDir $env:RELEASES_DIR
+
+      # What Velopack's GitHub source reads (releases.win.json, then the package it names) and what a person downloads
+      # (the setup program). RELEASES is the older feed, kept for any reader of it. The portable zip and vpk's local
+      # assets.win.json are not published.
+      - name: List the files to publish
+        run: |
+          $dir = [System.IO.Path]::GetFullPath($env:RELEASES_DIR)
+          $files = @("Dosh-$env:VERSION-Setup.exe", 'releases.win.json', 'RELEASES', "Dosh-$env:VERSION-full.nupkg") |
+            ForEach-Object { Join-Path $dir $_ }
+          foreach ($f in $files) { if (-not (Test-Path -LiteralPath $f)) { Write-Output "::error::vpk wrote no $f."; exit 1 } }
+          $files += @(Get-ChildItem -Path $dir -Filter '*-delta.nupkg' | ForEach-Object { $_.FullName })
+          $files | Set-Content -Path $env:UPLOAD_LIST
+          $files | ForEach-Object { Write-Output $_ }
+
+      - name: Install, write, uninstall test
+        run: pwsh .github/scripts/windows-install-test.ps1 -ReleasesDir $env:RELEASES_DIR
+
+      # Signing (docs/SPEC.md 4.35): once the SignPath Foundation approves the project, a SignPath step goes here, before
+      # Pack's files are published, signing the tray, Budgeting.Api.exe and the setup program. Nothing runs until then.
+      # - name: Sign with SignPath
+      #   uses: signpath/github-action-submit-signing-request@v1
+      #   with: ...
+
+      - name: Create the release as a draft
+        id: create
+        run: |
+          # Every release's notes start with the one line that says which file to download (owner, 18 December 2026):
+          # the other files are the update feed, which an installed copy reads by itself.
+          $notes = Join-Path $env:RUNNER_TEMP 'release-notes.md'
+          $download = "Download Dosh-$env:VERSION-Setup.exe below and run it. The other files are for automatic updates; there is no need to download them."
+          Set-Content -LiteralPath $notes -Encoding utf8NoBOM -Value ($download + [Environment]::NewLine + [Environment]::NewLine + (Get-Content -Raw -LiteralPath $env:NOTES))
+          $arguments = @('release', 'create', $env:TAG, '--draft', '--title', $env:TAG, '--notes-file', $notes, '--target', $env:TARGET)
+          if ($env:PRERELEASE -eq 'true') { $arguments += '--prerelease' }
+          gh @arguments
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Upload the files
+        run: |
+          $files = @(Get-Content -Path $env:UPLOAD_LIST)
+          gh release upload $env:TAG @files
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Publish the release
+        id: publish
+        run: |
+          gh release edit $env:TAG --draft=false
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      # A draft this run made is removed when a later step failed or the run was cancelled, so a re-run is not refused by
+      # its own leftover; only while it is still a draft, so a published release is never removed. A draft has no tag
+      # yet, so no tag is removed.
+      - name: Remove the draft after a failure
+        if: ${{ !success() && steps.create.outcome == 'success' && steps.publish.outcome != 'success' }}
+        run: |
+          $draft = gh release view $env:TAG --json isDraft --jq '.isDraft'
+          if ($LASTEXITCODE -ne 0) { Write-Output "::error::Could not read the release $env:TAG; it is left as it is."; exit 1 }
+          if ($draft -eq 'true') { gh release delete $env:TAG --yes; exit $LASTEXITCODE }
+          Write-Output "The release $env:TAG is not a draft; it is left as it is."

@@ -1,3 +1,4 @@
+import type { MouseEvent } from 'react';
 import { Link } from 'react-router-dom';
 import type { BudgetCategory, BudgetMonth } from '../../api/types';
 import { bufferInEffect } from '../../budget/logic';
@@ -43,7 +44,7 @@ function LatestSpending({ budgetId, categoryId, ctx }: { budgetId: string; categ
  * effect, has its own panel. Money is moved from the Available figure or the row menu, not from a button here.
  */
 export function ExplainPanel(props: {
-  category: BudgetCategory; data: BudgetMonth; view: BudgetView; ctx: TextContext; allocate: Allocate; mover: Mover; onEditNeed: () => void;
+  category: BudgetCategory; data: BudgetMonth; view: BudgetView; ctx: TextContext; allocate: Allocate; mover: Mover; onEditNeed: (e: MouseEvent<HTMLButtonElement>) => void;
 }) {
   const buffer = bufferInEffect(props.data, props.category);
   if (buffer) return <BufferPanel category={props.category} buffer={buffer} data={props.data} allocate={props.allocate} mover={props.mover} />;
@@ -51,7 +52,7 @@ export function ExplainPanel(props: {
 }
 
 function CategoryPanel({ category: c, data, ctx, allocate, mover, onEditNeed }: {
-  category: BudgetCategory; data: BudgetMonth; view: BudgetView; ctx: TextContext; allocate: Allocate; mover: Mover; onEditNeed: () => void;
+  category: BudgetCategory; data: BudgetMonth; view: BudgetView; ctx: TextContext; allocate: Allocate; mover: Mover; onEditNeed: (e: MouseEvent<HTMLButtonElement>) => void;
 }) {
   const fund = useFundPeriod(allocate.target);
   const f = c.figures;

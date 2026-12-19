@@ -151,6 +151,7 @@ export function createHttpApi(options: HttpOptions = {}): Api {
       createCategoryGroup: (body) => post('/category-groups', body),
       updateCategoryGroup: (id, body) => patch(`/category-groups/${enc(id)}`, body),
       createCategory: (body) => post('/categories', body),
+      addStarterCategories: () => post('/categories/starter'),
       updateCategory: (id, body) => patch(`/categories/${enc(id)}`, body),
       deleteCategory: (id) => del(`/categories/${enc(id)}`),
       orderCategoryGroups: (ids, from) => put<undefined>('/category-groups/order', { ids, from }).then(() => undefined),
@@ -248,7 +249,18 @@ export function createHttpApi(options: HttpOptions = {}): Api {
 
   return {
     forBudget,
-    getVersion: () => get('/version'),
+    getVersion: (signal) => request('GET', '/version', undefined, true, undefined, signal),
+    installUpdate: () => post('/update/install'),
+    checkForUpdates: () => post('/update/check'),
+    serverAnswers: async () => {
+      try {
+        const res = await doFetch('/api/health', { method: 'GET', headers: { Accept: 'application/json' }, credentials: 'same-origin', cache: 'no-store' });
+        return res.ok;
+      } catch {
+        return false;
+      }
+    },
+    pollVersion: () => request('GET', '/version', undefined, false),
     listBudgets: () => get('/budgets'),
     createBudget: (name) => post('/budgets', { name }),
     renameBudget: (id, name) => patch(`/budgets/${enc(id)}`, { name }),

@@ -1,14 +1,19 @@
-import { useEffect, useId, useRef, useState, type MouseEvent, type KeyboardEvent, type ReactNode, type TouchEvent } from 'react';
+import { useEffect, useId, useRef, useState, type MouseEvent, type Ref, type KeyboardEvent, type ReactNode, type TouchEvent } from 'react';
+import { api, errorText } from '../api';
+import { useToast } from '../ui/Toast';
+import { InstallingScreen } from './InstallingScreen';
+import { VersionCheck } from './VersionCheck';
+import { settleAfterLoad, startInstalling, useUpdateInstall } from './updateInstall';
 import { Link } from 'react-router-dom';
 import { ACCOUNT_GROUP_LABEL, attentionText, GROUP_ATTENTION_TEXT, L } from '../labels';
 import { formatMoney } from '../money';
-import { useAccounts, useVersion } from '../queries';
+import { useAccounts, useAuthConfig, useVersion } from '../queries';
 import { accountPath, allAccountsPath } from '../budgets/paths';
 import { useBudgetId } from '../budgets/scope';
 import { PencilIcon } from '../ui/icons';
 import { groupAccounts, type PanelGroup } from './accountGroups';
 import { FEED_STOPPED_MEMBER_TEXT, FEED_STOPPED_TEXT, GROUP_FEED_TEXT } from '../bankFeed/logic';
-import type { Account } from '../api/types';
+import type { Account, VersionView } from '../api/types';
 
 const neg = (c: number) => (c < 0 ? 'neg' : undefined);
 
@@ -150,6 +155,7 @@ export function AccountsPanel({ activeId, allActive = false, top, onAdd, onEdit 
   const budgetId = useBudgetId();
   const { data: accounts } = useAccounts(budgetId);
   const { data: running } = useVersion();
+  const { data: config } = useAuthConfig();
   const [open, setOpen] = useState<Record<PanelGroup, boolean>>({ cash: true, credit: true, loan: true, tracking: true, closed: false });
   const uid = useId();
   const menu = useAccountEdit(onEdit);
@@ -208,8 +214,84 @@ export function AccountsPanel({ activeId, allActive = false, top, onAdd, onEdit 
         );
       })}
       <button type="button" className="btn ghost addacct" disabled={!onAdd} onClick={() => onAdd?.()}>+ Add account</button>
-      {running && <p className="version">{L.version(running.version)}</p>}
+      </div>
+      <div className="acct-foot">
+        {running && <UpdateBox view={running} appName={config?.appName} />}
+        {running && <p className="version">{L.version(running.version)}{running.canCheck && <VersionCheck />}</p>}
       </div>
     </div>
+  );
+}
+
+/**
+ * The update box above the version, pinned at the panel's foot (docs/SPEC.md 4.36, owner 18 December 2026): while the read
+ * names a newer version, "New version available: X", What's new (its release page, in a new tab, when the read gives one),
+ * and Install only when the server says this person may install now (`canInstall`: the Windows app, an update ready, an
+ * administrator). No instructions, and no button on a server. Install asks the server once (a press while it is on its way does
+ * nothing) and opens the installing screen; a refusal says the server's words. When the last install came back on the old
+ * version the box says "X did not install" in amber, with Try again. Once the read has answered after a load, an install the
+ * page before the reload asked for is settled: "{app} is now X" when it is running, otherwise did not install.
+ */
+function UpdateBox({ view, appName }: { view: VersionView; appName: string | undefined }) {
+  const { installing, failed } = useUpdateInstall();
+  const toast = useToast();
+  const [sending, setSending] = useState(false);
+  const sendingRef = useRef(false);
+  const tryAgain = useRef<HTMLButtonElement>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
+  // The installing screen held the focus; when it closes on did not install, the focus goes to Try again (or the box).
+  const wasInstalling = useRef(installing !== null);
+  useEffect(() => {
+    const was = wasInstalling.current;
+    wasInstalling.current = installing !== null;
+    if (was && installing === null && failed !== null) (tryAgain.current ?? boxRef.current)?.focus();
+  }, [installing, failed]);
+
+  useEffect(() => {
+    if (!appName) return;
+    const settled = settleAfterLoad(view.version);
+    if (settled !== null && typeof settled === 'object') toast(L.nowVersion(appName, settled.updated));
+  }, [appName, view.version, toast]);
+
+  // Every fact the screen judges on comes from Install's answer: `from`, the server's own version, and `version`, the
+  // tray's; never the cached read's `version` or `latest`.
+  const install = () => {
+    if (sendingRef.current) return;
+    sendingRef.current = true;
+    setSending(true);
+    api.installUpdate().then(
+      (answer) => { startInstalling(answer.from, answer.version); },
+      (e: unknown) => { toast(errorText(e)); },
+    ).finally(() => { sendingRef.current = false; setSending(false); });
+  };
+  const button = (label: string, ref?: Ref<HTMLButtonElement>) => (
+    <div className="ub-acts">
+      <button type="button" className="btn" ref={ref} aria-disabled={sending || undefined} onClick={install}>{label}</button>
+    </div>
+  );
+
+  const screen = installing !== null && appName ? <InstallingScreen from={installing.from} target={installing.to} appName={appName} /> : null;
+  // Amber only while Try again can act: once the read offers no Install, the plain box (or nothing) instead.
+  if (failed !== null && view.canInstall) {
+    return (
+      <>
+        <div className="update-box warn" role="status">
+          <p className="ub-head">{L.didNotInstall(failed)}</p>
+          {button(L.tryAgain, tryAgain)}
+        </div>
+        {screen}
+      </>
+    );
+  }
+  if (view.latest === null) return screen;
+  return (
+    <>
+      <div className="update-box" role="status" tabIndex={-1} ref={boxRef}>
+        <p className="ub-head">{L.newVersion}<b>{view.latest}</b></p>
+        {view.releaseUrl !== null && <p><a href={view.releaseUrl} target="_blank" rel="noreferrer">{L.whatsNew}</a></p>}
+        {view.installKind === 'windows' && view.canInstall && button(L.install)}
+      </div>
+      {screen}
+    </>
   );
 }

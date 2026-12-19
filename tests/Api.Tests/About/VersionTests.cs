@@ -9,7 +9,7 @@ namespace Budgeting.Api.Tests.About;
 
 /// <summary>
 /// The running version (docs/SPEC.md 4.16): baked into the image at build time (<c>APP_VERSION</c>), read at start-up and
-/// served to signed-in people for the side panel. The read says the version and nothing else.
+/// served to signed-in people for the side panel. The read says the version, and (4.36) the newest release and the install kind.
 /// </summary>
 public class VersionTests(TestHost host) : IClassFixture<TestHost>
 {
@@ -17,15 +17,17 @@ public class VersionTests(TestHost host) : IClassFixture<TestHost>
     private const string Unversioned = "0.0.0-dev";
 
     [Fact]
-    public async Task A_signed_in_person_reads_the_version_and_nothing_else()
+    public async Task A_signed_in_person_reads_the_version_the_newest_release_and_the_install_kind_and_nothing_else()
     {
         var response = await host.CreateClient().GetAsync("/api/version");
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
-        var property = Assert.Single(body.EnumerateObject());
-        Assert.Equal("version", property.Name);
-        Assert.Equal(Unversioned, property.Value.GetString());
+        Assert.Equal(new[] { "version", "latest", "releaseUrl", "installKind", "canInstall", "canCheck", "lastCheck" }, body.EnumerateObject().Select(p => p.Name).ToArray());
+        Assert.Equal(Unversioned, body.GetProperty("version").GetString());
+        // The test host holds no release (it never checks), and 4.36 adds the rest (VersionReadTests).
+        Assert.Equal(JsonValueKind.Null, body.GetProperty("latest").ValueKind);
+        Assert.Equal("server", body.GetProperty("installKind").GetString());
     }
 
     [Fact]

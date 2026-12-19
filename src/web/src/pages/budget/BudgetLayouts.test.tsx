@@ -4,7 +4,7 @@ import { MemoryRouter, Route, Routes, useParams } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Api } from '../../api/api';
 import { FIXTURE_BUDGET_ID } from '../../api/fixtures';
-import { budgetGroupsKey, budgetViewKey } from '../../budgets/paths';
+import { budgetGroupsKey, budgetViewKey, gettingStartedKey } from '../../budgets/paths';
 import { BudgetScope } from '../../budgets/scope';
 import { ToastProvider } from '../../ui/Toast';
 import { UndoProvider } from '../../shell/UndoProvider';
@@ -486,6 +486,8 @@ describe('editing categories', () => {
   /** The budget page of `budgetId` in a layout, as the app mounts it. */
   const show = (budgetId: string, layout: 'list' | 'runway' | 'board') => {
     localStorage.setItem(budgetViewKey(budgetId), JSON.stringify({ scale: 'month', mode: 'now', layout }));
+    // With Getting started hidden: while it shows, it says this instead (SPEC 4.38).
+    localStorage.setItem(gettingStartedKey(budgetId), 'hidden');
     render(
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
         <ToastProvider><UndoProvider>

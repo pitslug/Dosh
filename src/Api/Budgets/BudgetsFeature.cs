@@ -66,7 +66,7 @@ public sealed class BudgetsFeature : IFeature
         {
             await db.SaveChangesAsync(ct);
         }
-        catch (DbUpdateException)
+        catch (DbUpdateException ex) when (!Budgeting.Api.Budget.BudgetService.IsDatabaseBusy(ex))
         {
             return NameTaken(); // created by a concurrent request between the check and the insert
         }
@@ -91,7 +91,7 @@ public sealed class BudgetsFeature : IFeature
         {
             return NoSuchBudget(); // deleted by another request between loading and saving
         }
-        catch (DbUpdateException)
+        catch (DbUpdateException ex) when (!Budgeting.Api.Budget.BudgetService.IsDatabaseBusy(ex))
         {
             return NameTaken();
         }
@@ -145,7 +145,7 @@ public sealed class BudgetsFeature : IFeature
         {
             await db.SaveChangesAsync(ct);
         }
-        catch (DbUpdateException)
+        catch (DbUpdateException ex) when (!Budgeting.Api.Budget.BudgetService.IsDatabaseBusy(ex))
         {
             // A budget was deleted, or another change to this person's budgets was saved, in the same instant.
             return TryAgain();

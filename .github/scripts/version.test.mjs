@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { versionFor, nearestReleaseTag, isOnMain, publishedState } from './version.mjs';
+import { versionFor, nearestReleaseTag, isOnMain, publishedState, testVersionFor } from './version.mjs';
 
 const sha = '84f0219c3a5b7d9e1f2a4c6e8b0d2f4a6c8e0b1d';
 
@@ -115,4 +115,21 @@ test('a commit only on a branch off main is not on main, and a merge commit on m
   assert.equal(isOnMain(repo, 'main'), true);
   git('checkout', '-q', commits.c1);
   assert.equal(isOnMain(repo, 'main'), true);
+});
+
+test('a Windows test build is the next patch, test and the run number, so it sorts above the release it follows and below the next', () => {
+  assert.equal(testVersionFor({ latest: { tag: 'v0.11.1', since: 7 }, runNumber: 42 }), '0.11.2-test.42');
+  assert.equal(testVersionFor({ latest: { tag: 'v1.0.0', since: 0 }, runNumber: 1 }), '1.0.1-test.1');
+  assert.equal(testVersionFor({ latest: null, runNumber: 3 }), '0.0.1-test.3');
+});
+
+test('a test build version never carries build metadata, which update ordering ignores', () => {
+  assert.ok(!testVersionFor({ latest: { tag: 'v0.11.1', since: 2 }, runNumber: 9 }).includes('+'));
+});
+
+test('a run number that is not a positive whole number, or a nearest tag of another shape, stops a test build', () => {
+  for (const runNumber of [0, -1, 1.5, NaN, '7', undefined]) {
+    assert.throws(() => testVersionFor({ latest: { tag: 'v1.0.0', since: 0 }, runNumber }), /run number/, String(runNumber));
+  }
+  assert.throws(() => testVersionFor({ latest: { tag: 'v1.0', since: 0 }, runNumber: 1 }), /vX\.Y\.Z/);
 });

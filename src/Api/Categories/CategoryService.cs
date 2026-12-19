@@ -152,6 +152,37 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
 
     public Task<CategoryView> CreateAsync(CreateCategoryInput input) => SerialisableAsync(() => CreateInTransactionAsync(input));
 
+    /// <summary>
+    /// Adds the suggested list (docs/SPEC.md 4.38) after the budget's groups: each group and its categories in order, every
+    /// name through the one-name rule, no needs, in one serialisable transaction and one save. Refused (409
+    /// <see cref="StarterCategories.HasCategoriesCode"/>) once the budget holds a category of its own, so two presses at once
+    /// add it once. Records no undo step, as no category write does.
+    /// </summary>
+    public Task<StarterResult> AddStarterAsync() => SerialisableAsync(async () =>
+    {
+        // One read of each, for the offer, every name and the order (as RequireNameFreeAsync reads them).
+        var categories = await db.Set<Category>().AsNoTracking().ToListAsync();
+        var groups = await db.Set<CategoryGroup>().AsNoTracking().ToListAsync();
+        if (!StarterCategories.Offered(categories))
+            throw ApiProblem.Conflict(StarterCategories.HasCategoriesRefusal, StarterCategories.HasCategoriesCode);
+        foreach (var (_, names) in StarterCategories.List)
+            foreach (var name in names) RequireNameFree(categories, groups, name, null);
+        var groupOrder = (groups.Count == 0 ? -1 : groups.Max(g => g.SortOrder)) + 1;
+        var count = 0;
+        foreach (var (groupName, names) in StarterCategories.List)
+        {
+            var group = new CategoryGroup { Name = groupName, SortOrder = groupOrder++ };
+            db.Add(group);
+            for (var i = 0; i < names.Count; i++)
+            {
+                db.Add(new Category { GroupId = group.Id, Name = names[i], Kind = CategoryKind.Normal, SortOrder = i });
+                count++;
+            }
+        }
+        await db.SaveChangesAsync();
+        return new StarterResult(StarterCategories.List.Count, count);
+    });
+
     private async Task<CategoryView> CreateInTransactionAsync(CreateCategoryInput input)
     {
         var groupId = input.GroupId ?? throw ApiProblem.BadInput("groupId is required.");
@@ -401,10 +432,15 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
     /// </summary>
     public static async Task RequireNameFreeAsync(AppDbContext db, string name, Guid? selfId)
     {
-        var categories = await db.Set<Category>().AsNoTracking()
-            .Select(c => new { c.Id, c.GroupId, c.ParentId, c.Name, c.IsHidden, c.SortOrder })
-            .ToListAsync();
-        var groups = await db.Set<CategoryGroup>().AsNoTracking().ToDictionaryAsync(g => g.Id, g => (g.Name, g.SortOrder));
+        var categories = await db.Set<Category>().AsNoTracking().ToListAsync();
+        var groups = await db.Set<CategoryGroup>().AsNoTracking().ToListAsync();
+        RequireNameFree(categories, groups, name, selfId);
+    }
+
+    /// <summary>The one-name rule over categories and groups already read, so several names are checked against one read.</summary>
+    public static void RequireNameFree(IReadOnlyList<Category> categories, IReadOnlyList<CategoryGroup> groupRows, string name, Guid? selfId)
+    {
+        var groups = groupRows.ToDictionary(g => g.Id, g => (g.Name, g.SortOrder));
         var taken = categories
             .Where(c => c.Id != selfId && string.Equals(c.Name.Trim(), name, StringComparison.OrdinalIgnoreCase))
             .OrderBy(c => groups.TryGetValue(c.GroupId, out var g) ? g.SortOrder : int.MaxValue)
@@ -429,6 +465,11 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
             var result = await work();
             await transaction.CommitAsync();
             return result;
+        }
+        catch (Exception busy) when (Budgeting.Api.Budget.BudgetService.IsDatabaseBusy(busy))
+        {
+            // A lock wait that ran out is not another person's change: never retried, never worded as one (docs/SPEC.md 4.33).
+            throw ApiProblem.DatabaseBusy();
         }
         catch (Exception e) when (BudgetService.IsSerialisationClash(e))
         {

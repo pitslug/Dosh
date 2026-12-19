@@ -1,6 +1,104 @@
 /* Dosh mock-ups. Every figure here is invented. Money is integer cents. */
 const APP_NAME = 'Dosh';
 const RUNNING_VERSION = '0.1.0';                /* invented: the app takes it from the server */
+/* The update box above the version, pinned to the foot of the side panel (docs/SPEC.md 4.36, proposed 18 December 2026,
+   for the owner to approve). ?update=server | windows shows it; on Windows &step=restarting | failed | updated shows those
+   moments, and &role=member a person who is not an administrator. Owner, 18 December 2026: no narrative, one click
+   installs. Invented figures. */
+const UPDATE_PARAMS = new URLSearchParams(location.search);
+const UPDATE_KIND = UPDATE_PARAMS.get('update');
+const UPDATE_STEP = UPDATE_PARAMS.get('step');
+const UPDATE_MEMBER = UPDATE_PARAMS.get('role') === 'member';
+const NEW_VERSION = '0.1.1';
+function updateBoxHtml() {
+  const notes = `<a href="https://github.com/" target="_blank" rel="noreferrer">What's new</a>`;
+  const head = `<p class="ub-head">New version available: <b>${NEW_VERSION}</b></p>`;
+  if (UPDATE_KIND === 'server')
+    return `<div class="update-box" role="status">${head}<p>${notes}</p></div>`;
+  if (UPDATE_KIND !== 'windows' || UPDATE_STEP === 'updated') return '';
+  if (UPDATE_MEMBER) return `<div class="update-box" role="status">${head}<p>${notes}</p></div>`;
+  if (UPDATE_STEP === 'failed')
+    return `<div class="update-box warn" role="status"><p class="ub-head">${NEW_VERSION} did not install</p><div class="ub-acts"><button class="btn" type="button" data-update="go">Try again</button></div></div>`;
+  return `<div class="update-box" role="status">${head}<p>${notes}</p><div class="ub-acts"><button class="btn" type="button" data-update="go">Install</button></div></div>`;
+}
+/* The panel's foot: the update box (when there is one) above the version, outside the scrolling list. */
+/* Check for updates beside the version (proposed 19 December 2026, for the owner to approve): an administrator's
+   button, a circular arrow. On Windows the page asks the tray; on a server the server asks GitHub (at most once a
+   minute). &check=checking | uptodate | failed shows those moments; a check that finds one shows the box above. On Windows
+   the tray downloads what it found before the box shows: &check=downloading (the arrow still spinning) and downloadfailed
+   (review, 19 December 2026; both sentences confirmed by the owner, 19 December 2026). */
+const UPDATE_CHECK = UPDATE_PARAMS.get('check');
+const CHECK_ICON = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.5-3.55" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M13.2 2.6v2.9h-2.9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+function checkHtml() {
+  if (UPDATE_MEMBER) return '';
+  const checking = UPDATE_CHECK === 'checking' || UPDATE_CHECK === 'downloading';
+  const said = UPDATE_CHECK === 'uptodate' ? '<span class="vcheck-said" role="status">Up to date</span>'
+    : UPDATE_CHECK === 'failed' ? '<span class="vcheck-said vcheck-fail" role="status">Could not check for updates. Try again later.</span>'
+    : UPDATE_CHECK === 'downloadfailed' ? '<span class="vcheck-said vcheck-fail" role="status">Could not download the update. Try again later.</span>'
+    : UPDATE_CHECK === 'downloading' ? '<span class="vcheck-said" role="status">Update found. Downloading\u2026</span>'
+    : checking ? '<span class="vcheck-said" role="status">Checking\u2026</span>' : '';
+  return `<button type="button" class="vcheck${checking ? ' spinning' : ''}" aria-label="Check for updates" title="Check for updates"${checking ? ' aria-disabled="true"' : ''} data-check>${CHECK_ICON}</button>${said}`;
+}
+function panelFootHtml() {
+  const version = UPDATE_STEP === 'updated' ? NEW_VERSION : RUNNING_VERSION;
+  return `<div class="acct-foot">${updateBoxHtml()}<p class="version">Version ${version}${checkHtml()}</p></div>`;
+}
+document.addEventListener('click', e => {
+  if (!e.target.closest('[data-check]')) return;
+  const q = new URLSearchParams(location.search);
+  if (q.get('check') === 'checking' || q.get('check') === 'downloading') return;
+  q.set('check', 'checking'); location.search = q.toString();
+});
+document.addEventListener('DOMContentLoaded', () => {
+  // The mock-up plays a check through: after a moment it is up to date, unless ?update= says one was found.
+  if (UPDATE_CHECK !== 'checking') return;
+  setTimeout(() => { const q = new URLSearchParams(location.search); q.set('check', UPDATE_KIND ? 'found' : 'uptodate'); if (UPDATE_KIND) q.delete('check'); location.search = q.toString(); }, 1800);
+});
+/* Installing: a screen of its own while Dosh restarts. Each step follows what the page can see (docs/SPEC.md 4.36):
+   Closing until the server stops answering, Installing while it does not answer (the new version also upgrades the
+   budget then), Opening once it answers with the new version, then the page reloads. &phase=closing | installing |
+   opening | slow holds one moment; without it the mock-up plays them through. */
+const UPDATE_STEPS = [
+  ['closing', 'Closing Dosh'],
+  ['installing', `Installing ${NEW_VERSION}`],
+  ['opening', 'Opening your budget'],
+];
+function updatingScreenHtml(phase) {
+  const at = UPDATE_STEPS.findIndex(([k]) => k === (phase === 'slow' ? 'installing' : phase));
+  const items = UPDATE_STEPS.map(([k, label], i) => {
+    const state = i < at ? 'done' : i === at ? 'now' : 'later';
+    const mark = state === 'done' ? '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+      : state === 'now' ? '<span class="spin" aria-hidden="true"></span>' : '<span class="us-wait" aria-hidden="true"></span>';
+    return `<li class="${state}"${state === 'now' ? ' aria-current="step"' : ''}>${mark}<span>${label}</span></li>`;
+  }).join('');
+  const slow = phase === 'slow' ? `<p class="us-slow">This is taking longer than usual. Dosh may be upgrading a large budget; it opens as soon as it is ready.</p>` : '';
+  return `<div class="update-screen" role="dialog" aria-modal="true" aria-labelledby="us-t"><div class="us-card"><img class="us-logo" src="assets/favicon.svg" alt=""><h1 id="us-t">Updating to ${NEW_VERSION}</h1><ol class="us-steps" aria-live="polite">${items}</ol><p class="us-safe">Your budget is copied before the new version opens it.</p>${slow}</div></div>`;
+}
+function updatingVeilHtml() {
+  if (UPDATE_KIND !== 'windows' || UPDATE_STEP !== 'restarting') return '';
+  return updatingScreenHtml(UPDATE_PARAMS.get('phase') || 'closing');
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest && e.target.closest('[data-update]');
+  if (!b) return;
+  const go = { go: 'restarting' }[b.dataset.update];
+  const q = new URLSearchParams(location.search);
+  if (go) q.set('step', go); else q.delete('step');
+  location.search = q.toString();
+});
+document.addEventListener('DOMContentLoaded', () => {
+  if (UPDATE_KIND === 'windows' && UPDATE_STEP === 'restarting') {
+    document.body.insertAdjacentHTML('beforeend', updatingVeilHtml());
+    if (!UPDATE_PARAMS.get('phase')) {
+      // Plays the three steps through, then the page "reloads" on the new version.
+      const show = phase => document.querySelector('.update-screen').outerHTML = updatingScreenHtml(phase);
+      setTimeout(() => show('installing'), 1500);
+      setTimeout(() => show('opening'), 5500);
+      setTimeout(() => { const q = new URLSearchParams(location.search); q.set('step', 'updated'); location.search = q.toString(); }, 7000);
+    }
+  }
+  if (UPDATE_KIND === 'windows' && UPDATE_STEP === 'updated') setTimeout(() => toast(`Dosh is now ${NEW_VERSION}`), 300);
+});
 const LABELS = { unallocated: 'Unallocated', needed: 'Needed', allocated: 'Allocated', spent: 'Spent', available: 'Available' };
 
 /* The "i" that opens a short explanation (assets/infotip.js; src/web/src/ui/InfoTip.tsx). `parts` are its short
@@ -280,7 +378,8 @@ function budgetMenuHtml(where) {
   const menu = !open ? '' : `<div class="budgetmenu" id="${id}">
       <div role="group" aria-labelledby="${id}-this"><h3 id="${id}-this">This budget</h3>
         <a href="budget-settings.html">Budget settings</a>
-        <button type="button" class="bmwin" data-win-open="accounts" aria-haspopup="dialog">Accounts</button><button type="button" class="bmwin" data-win-open="categories" aria-haspopup="dialog">Categories</button><button type="button" class="bmwin" data-win-open="income" aria-haspopup="dialog">Income</button><button type="button" class="bmwin" data-win-open="payees" aria-haspopup="dialog">Payees</button></div>
+        <button type="button" class="bmwin" data-win-open="accounts" aria-haspopup="dialog">Accounts</button><button type="button" class="bmwin" data-win-open="categories" aria-haspopup="dialog">Categories</button><button type="button" class="bmwin" data-win-open="income" aria-haspopup="dialog">Income</button><button type="button" class="bmwin" data-win-open="payees" aria-haspopup="dialog">Payees</button>
+        <a href="budget.html?open">Getting started</a></div>
       ${others.length ? `<div role="group" aria-labelledby="${id}-switch"><h3 id="${id}-switch">Switch to</h3>${others.map(b =>
         `<a href="${switchTo}" data-budget-go="${b.id}">${esc(b.name)}</a>`).join('')}</div>` : ''}
       ${mockViewer() === 'admin' ? `<div class="bmfoot"><a href="settings.html#budget-new">New budget</a></div>` : ''}</div>`;
@@ -364,7 +463,7 @@ function accountsHtml(activeId) {
   const all = `<div class="acct all${allOn ? ' on' : ''}"><a href="all-accounts.html"${allOn ? ' aria-current="page"' : ''}><span class="nm">All accounts</span></a></div>`;
   /* The running version (owner, 5 December 2026), the panel's last line: the app reads it from the server
      (GET /api/version, SPEC 4.16); nothing else is said about it. */
-  return `<div class="acct-list"><div class="panelgrip" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize the accounts panel" aria-controls="accounts-panel" ${gripAttrs(GRIPS.panel)} data-grip="--panel-w"></div>${budgetMenuHtml('side')}${attNote('acct-menu-hint', 'Right-click, long-press or press Shift+F10 to edit the account')}<div class="acct-scroll"><h2>Accounts</h2>${all}${groups}<button class="btn ghost addacct" data-acct-add="1">+ Add account</button><p class="version">Version ${RUNNING_VERSION}</p></div></div>`;
+  return `<div class="acct-list"><div class="panelgrip" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize the accounts panel" aria-controls="accounts-panel" ${gripAttrs(GRIPS.panel)} data-grip="--panel-w"></div>${budgetMenuHtml('side')}${attNote('acct-menu-hint', 'Right-click, long-press or press Shift+F10 to edit the account')}<div class="acct-scroll"><h2>Accounts</h2>${all}${groups}<button class="btn ghost addacct" data-acct-add="1">+ Add account</button></div>${panelFootHtml()}</div>`;
 }
 
 /* The add and edit window. form: null, or the account being added or edited. */
@@ -375,7 +474,7 @@ const kindOf = a => a.group === 'tracking' ? a.sub : a.group;
 /* The Bank feed box (SPEC 4.18, 4.22): administrators only, open accounts only: cash accounts, cards, and a loan that already
    exists (a new loan is added first, then linked from its own dialog). Never a tracking account.
    f.feedPick: '' (None) or a bank account id. f.feedMock picks what the invented server answers (mock only):
-   list (two bank accounts), empty (none yet), connected (back from openfeed, connected), declined (back from openfeed,
+   list (two bank accounts), loading (the list is still on its way), empty (none yet), connected (back from openfeed, connected), declined (back from openfeed,
    refused), notsetup (Connect a bank… refused) or nobalance (the chosen account's balance not given). */
 const takesFeed = f => mockViewer() === 'admin' && (f.group === 'cash' || f.group === 'credit' || (f.group === 'loan' && !!f.id)) && !f.closed;
 const feedChosen = f => takesFeed(f) && f.feedPick && f.feedPick !== f.feedLink ? BANK_ACCOUNTS.find(b => b.bankAccountId === f.feedPick) : null;
@@ -386,10 +485,10 @@ function feedBoxHtml(f) {
   const own = f.feedLink ? LINKED_BANK_ACCOUNTS.find(b => b.bankAccountId === f.feedLink) : null;
   /* A link whose bank account is no longer shared can be pointed at another bank account; a working link only stopped. */
   const lost = own && f.feed === 'noLongerShared';
-  const listed = (own && !lost) || ['empty', 'declined', 'notsetup'].includes(mode) ? [] : BANK_ACCOUNTS;
+  const listed = (own && !lost) || ['loading', 'empty', 'declined', 'notsetup'].includes(mode) ? [] : BANK_ACCOUNTS;
   const opt = (v, text) => `<option value="${v}" ${v === (f.feedPick || '') ? 'selected' : ''}>${esc(text)}</option>`;
   const options = own && !lost ? opt(own.bankAccountId, bankLabel(own)) + opt('', 'None')
-    : (own ? opt(own.bankAccountId, bankLabel(own) + ' (no longer shared)') : '') + opt('', 'None') + listed.map(b => opt(b.bankAccountId, bankLabel(b))).join('') + opt('connect', 'Connect a bank…');
+    : (own ? opt(own.bankAccountId, bankLabel(own) + ' (no longer shared)') : '') + opt('', 'None') + (mode === 'loading' ? '<option disabled>Loading bank accounts, please wait…</option>' : '') + listed.map(b => opt(b.bankAccountId, bankLabel(b))).join('') + opt('connect', 'Connect a bank…');
   const notice = mode === 'connected' ? `<div class="okbox" role="status">${BANK_FEED_CONNECTED}</div>`
     : mode === 'declined' ? `<div class="failbox" role="alert">${BANK_FEED_ERRORS.declined}</div>` : '';
   const b = feedChosen(f);
@@ -410,8 +509,8 @@ function feedBoxHtml(f) {
       <div class="field sm"><label for="af-feedStart">Start date</label><input id="af-feedStart" type="date" data-af="feedStart" value="${esc(f.feedStart || '2026-12-01')}">
         <small>Transactions the bank posted from this date come in, waiting for approval.</small></div>
       <p class="note">${opening}</p>`;
-  } else if (!listed.length && !own) below = `<p class="note">No bank accounts to choose yet. Connect a bank to list its accounts.</p>`;
-  const mocks = [['list', 'Two bank accounts'], ['empty', 'None yet'], ['connected', 'Back: connected'], ['declined', 'Back: refused'], ['notsetup', 'Not set up'], ['nobalance', 'No balance']];
+  } else if (!listed.length && !own && mode !== 'loading') below = `<p class="note">No bank accounts to choose yet. Connect a bank to list its accounts.</p>`;
+  const mocks = [['list', 'Two bank accounts'], ['loading', 'Loading'], ['empty', 'None yet'], ['connected', 'Back: connected'], ['declined', 'Back: refused'], ['notsetup', 'Not set up'], ['nobalance', 'No balance']];
   /* Mock only, so styled inline: nothing here is ported. */
   const mockLine = own ? (f.id === 'everyday' ? feedStateMockLine() : '') : `<div class="setting later" style="padding:10px 0 0">Mock only, what the server answers: <span class="seg" role="group" aria-label="What the server answers" style="flex-wrap:wrap;margin-top:4px">${mocks.map(([v, t]) =>
     `<button type="button" data-af-go="mock:${v}" aria-pressed="${v === mode}" style="white-space:nowrap;padding:3px 9px;font-size:calc(13px * var(--type-scale))">${t}</button>`).join('')}</span></div>`;
@@ -510,7 +609,7 @@ function openAcctForm(id, back) { acctFormBack = back || null;
 function openAcctForm1(id) { const a = ACCOUNTS.find(x => x.id === id); feedBusyShown = false; acctForm = { ...a, feedPick: a.feedLink || '', feedStart: '2026-12-01' }; drawAcctForm(true); }
 function acctGo(what) {
   const f = acctForm; if (!f) return;
-  if (what.startsWith('mock:')) { f.feedMock = what.slice(5); f.feedErr = ''; if (f.feedPick && !BANK_ACCOUNTS.concat(LINKED_BANK_ACCOUNTS).some(b => b.bankAccountId === f.feedPick)) f.feedPick = ''; if (['empty', 'declined', 'notsetup'].includes(f.feedMock) && f.feedPick !== f.feedLink) f.feedPick = ''; return drawAcctForm(); }
+  if (what.startsWith('mock:')) { f.feedMock = what.slice(5); f.feedErr = ''; if (f.feedPick && !BANK_ACCOUNTS.concat(LINKED_BANK_ACCOUNTS).some(b => b.bankAccountId === f.feedPick)) f.feedPick = ''; if (['loading', 'empty', 'declined', 'notsetup'].includes(f.feedMock) && f.feedPick !== f.feedLink) f.feedPick = ''; return drawAcctForm(); }
   /* The feed's own actions act at once and keep the dialog open; Save and Cancel are for the rest of the form. */
   const redraw = sel => { drawAcctForm(); if (typeof render === 'function') render(); const el = sel && $(sel); if (el) el.focus(); };
   if (what.startsWith('feed:')) { const v = what.slice(5); setMockFeed(v); f.feed = ACCOUNTS.find(a => a.id === 'everyday').feed; f.feedPick = f.feedLink; feedBusyShown = false; return redraw(`[data-af-go="${what}"]`); }

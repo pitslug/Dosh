@@ -397,6 +397,43 @@ describe('Import from YNAB', () => {
     expect(dialog().queryByText(/may or may not have been applied/)).toBeNull();
   });
 
+  it('says please wait while it finds the budgets, previews and applies, and only then', async () => {
+    const WAIT = 'Please wait…';
+    const gates: (() => void)[] = [];
+    const hold = <A extends unknown[], R>(real: (...a: A) => Promise<R>) => async (...a: A) => {
+      const answer = await real(...a);
+      await new Promise<void>((r) => { gates.push(r); });
+      return answer;
+    };
+    /** The wait is said while the request is held, then gone once it is answered. */
+    async function heldThenAnswered(n: number) {
+      expect((await dialog().findByText(WAIT)).getAttribute('role')).toBe('status');
+      await waitFor(() => expect(gates.length).toBe(n));
+      gates[n - 1]?.();
+      await waitFor(() => expect(dialog().queryByText(WAIT)).toBeNull());
+    }
+    const ynabPlans = home().ynabPlans.bind(home());
+    vi.spyOn(home(), 'ynabPlans').mockImplementation(hold(ynabPlans));
+    const ynabPreview = home().ynabPreview.bind(home());
+    vi.spyOn(home(), 'ynabPreview').mockImplementation(hold(ynabPreview));
+    const ynabApply = home().ynabApply.bind(home());
+    vi.spyOn(home(), 'ynabApply').mockImplementation(hold(ynabApply));
+    open();
+    await openDialog();
+    typeToken(T.first);
+    expect(dialog().queryByText(WAIT)).toBeNull();
+
+    fireEvent.click(dialog().getByRole('button', { name: 'Find my budgets' }));
+    await heldThenAnswered(1);
+    fireEvent.click(await dialog().findByRole('radio', { name: new RegExp(FIXTURE_YNAB_PLAN_NAME) }));
+    fireEvent.click(dialog().getByRole('button', { name: 'Preview' }));
+    await heldThenAnswered(2);
+    await dialog().findByRole('heading', { name: 'What the import will do' });
+    fireEvent.click(applyButton());
+    await heldThenAnswered(3);
+    expect(await dialog().findByText(`Imported from ${FIXTURE_YNAB_PLAN_NAME} in YNAB.`)).toBeTruthy();
+  });
+
   it('cannot be closed while an Apply is on its way: not by Cancel, Escape or the veil', async () => {
     const real = home().ynabApply.bind(home());
     let release: () => void = () => undefined;
@@ -432,6 +469,7 @@ describe('Import from YNAB', () => {
     expect(dialog().queryByRole('button', { name: 'Find my budgets' })).toBeNull();
     typeToken(T.first);
     fireEvent.click(dialog().getByRole('button', { name: 'Preview' }));
+    expect(dialog().getByText('Please wait…')).toBeTruthy();
     await dialog().findByRole('heading', { name: 'What the import will do' });
     expect(plans).toHaveBeenCalledTimes(2);
     expect(preview.mock.calls[1]?.[0]).toMatchObject({ planId: sourceId });

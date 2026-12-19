@@ -154,7 +154,7 @@ public sealed class InviteService(AppDbContext db, TimeProvider time, ILogger<In
             db.ChangeTracker.Clear();
             return new(null, InviteOutcome.InviteInvalid); // the invite was consumed, renewed or cancelled meanwhile
         }
-        catch (DbUpdateException ex)
+        catch (DbUpdateException ex) when (!Budgeting.Api.Budget.BudgetService.IsDatabaseBusy(ex))
         {
             db.ChangeTracker.Clear();
             if (await UsernameTakenAsync(username, ct)) return new(null, InviteOutcome.UsernameTaken);

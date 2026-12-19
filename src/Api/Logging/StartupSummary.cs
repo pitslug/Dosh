@@ -9,7 +9,8 @@ using Microsoft.Extensions.Options;
 namespace Budgeting.Api.Logging;
 
 /// <summary>
-/// A few information lines once the app has started (docs/SPEC.md 6.1): name and version, the database (provider, host,
+/// A few information lines once the app has started (docs/SPEC.md 6.1): name and version, the install kind and whether the
+/// release check is on (docs/SPEC.md 4.36), the database (provider, host,
 /// port and name; never a user or password), migrations applied at this start and the snapshot taken before them
 /// (docs/SPEC.md 6.2), the data directory, whether the sign-in keys are kept there and whether their files are
 /// owner-only, which sign-in methods are on (single sign-on by its issuer's host only), the trusted proxies and where they came from, and the port. Warnings follow for an unset
@@ -58,13 +59,16 @@ public static partial class StartupSummary
     private static void Write(IServiceProvider services, ILogger logger, DatabaseReady database)
     {
         var environment = services.GetRequiredService<IOptions<AuthSettings>>().Value;
+        var platform = services.GetService<HostPlatform>() ?? HostPlatform.Current;
         Started(logger, environment.AppName, Version);
+        var install = services.GetRequiredService<InstallSettings>();
+        Install(logger, install.KindWord, OnOff(install.ChecksForUpdates));
 
         var db = database.Description;
         if (db.TryGetValue("Host", out var host))
             PostgresReady(logger, (string?)db["Provider"], host?.ToString(), db["Port"] as int?, db["Database"]?.ToString(), database.MigrationsApplied, database.LatestMigration, database.Snapshot);
         else
-            FileReady(logger, (string?)db["Provider"], db.GetValueOrDefault("File")?.ToString(), database.MigrationsApplied, database.LatestMigration, database.Snapshot);
+            FileReady(logger, (string?)db["Provider"], db.GetValueOrDefault("File")?.ToString() is { } file ? PathForLog(file, platform) : null, database.MigrationsApplied, database.LatestMigration, database.Snapshot);
 
         var signIn = services.GetRequiredService<SignInSettingsService>().Current;
         var issuerHost = signIn.OidcEnabled && Uri.TryCreate(signIn.Issuer.Value, UriKind.Absolute, out var issuer) ? issuer.Host : null;
@@ -72,7 +76,7 @@ public static partial class StartupSummary
         if (signIn.SecretUnreadable) SecretUnreadable(logger);
 
         var keys = services.GetRequiredService<KeyStorageStatus>();
-        DataDirectory(logger, environment.DataDir, keys.KeysInDataDir ? "yes" : "no", services.GetRequiredService<KeyStorageState>().KeyFilesOwnerOnly);
+        DataDirectory(logger, PathForLog(environment.DataDir, platform), keys.KeysInDataDir ? "yes" : "no", services.GetRequiredService<KeyStorageState>().KeyFilesOwnerOnly);
 
         var forwarded = services.GetRequiredService<IOptions<Microsoft.AspNetCore.Builder.ForwardedHeadersOptions>>().Value;
         TrustedProxies(logger, ForwardedHeadersSetup.Describe(forwarded), environment.TrustedProxiesFromSetting ? "setting" : "default");
@@ -86,8 +90,25 @@ public static partial class StartupSummary
 
     private static string OnOff(bool on) => on ? "on" : "off";
 
+    /// <summary>
+    /// A path as the start-up line writes it (docs/SPEC.md 4.34 "Logs"): on Windows, a path under <c>%LOCALAPPDATA%</c> is
+    /// written relative to it, so a pasted log does not carry the Windows account's name; anything else is unchanged.
+    /// </summary>
+    public static string PathForLog(string path, HostPlatform platform)
+    {
+        const string Shown = "%LOCALAPPDATA%";
+        if (!platform.IsWindows) return path;
+        var root = platform.Variable("LOCALAPPDATA")?.Trim().TrimEnd('\\', '/');
+        if (string.IsNullOrEmpty(root) || !path.StartsWith(root, StringComparison.OrdinalIgnoreCase)) return path;
+        if (path.Length == root.Length) return Shown;
+        return path[root.Length] is '\\' or '/' ? Shown + path[root.Length..] : path;
+    }
+
     [LoggerMessage(Level = LogLevel.Information, Message = "Started {App} {Version}")]
     private static partial void Started(ILogger logger, string app, string version);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Install {InstallKind} {UpdateCheck}")]
+    private static partial void Install(ILogger logger, string installKind, string updateCheck);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Database ready {Provider} {Host} {Port} {Database} {MigrationsApplied} {LatestMigration} {Snapshot}")]
     private static partial void PostgresReady(ILogger logger, string? provider, string? host, int? port, string? database, int migrationsApplied, string? latestMigration, string snapshot);
@@ -115,4 +136,13 @@ public static partial class StartupSummary
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "The start-up summary could not be written {FailureType}")]
     private static partial void CouldNotWrite(ILogger logger, string failureType);
+}
+
+/// <summary>
+/// Whether the app runs on Windows and how it reads an environment variable, for the start-up line's paths. Tests register
+/// their own; otherwise the process's.
+/// </summary>
+public sealed record HostPlatform(bool IsWindows, Func<string, string?> Variable)
+{
+    public static HostPlatform Current { get; } = new(OperatingSystem.IsWindows(), Environment.GetEnvironmentVariable);
 }

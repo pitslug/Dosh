@@ -598,12 +598,18 @@
     draw(opts.at ? `#cw-row-${opts.at}` : '#win-title');
     if (opts.at) { const r = $(`#cw-row-${opts.at}`); if (r) r.scrollIntoView({ block: 'center' }); }
   }
+  /* The page's own place to return to when the opener has gone: the web client's focusHome (SPEC 4.38), the same places in
+     the same order, each passed over when it cannot take the focus (a heading with no tabindex, a disabled button). */
+  const FOCUS_HOMES = ['[data-focus-home]', '.acct-head h1', '.mline .mpick', '.budgetname'];
+  function focusHome() {
+    for (const s of FOCUS_HOMES) { const el = $(s); if (!el) continue; el.focus(); if (document.activeElement === el) return; }
+  }
   function closeWin() {
     if (W.open === 'categories' && C.rename) saveRename();
     W.open = null; draw();
-    /* Back where it was opened from: a selector when the page behind may have been redrawn meanwhile. */
-    const back = typeof W.back === 'string' ? $(W.back) : W.back, menuBtn = $('#bm-side-btn') || $('#bm-page-btn');
-    if (back && back.isConnected) back.focus(); else if (menuBtn) menuBtn.focus();
+    /* Back where it was opened from (a selector when the page behind may have been redrawn meanwhile); failing that, home. */
+    const back = typeof W.back === 'string' ? $(W.back) : W.back;
+    if (back && back.isConnected) back.focus(); else focusHome();
   }
   window.openWin = openWin;
   window.winIsOpen = () => !!W.open;

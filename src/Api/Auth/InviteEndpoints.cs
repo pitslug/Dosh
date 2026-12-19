@@ -97,7 +97,7 @@ public static class InviteEndpoints
         {
             await InviteService.SaveRemovingInvitesAsync(db, i => i.ExpiresAt < cutoff, ct);
         }
-        catch (DbUpdateException) when (budgetIds.Count > 0)
+        catch (DbUpdateException ex) when (budgetIds.Count > 0 && !Budgeting.Api.Budget.BudgetService.IsDatabaseBusy(ex))
         {
             // A budget on the invite was deleted in the same instant: nothing was saved, so ask to try again.
             db.ChangeTracker.Clear();

@@ -19,10 +19,12 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
     public async Task<BudgetMonthView> MonthAsync(YearMonth month, Scale scale, BudgetMode mode)
     {
         var snapshot = await loader.LoadAsync();
-        return BudgetMonthShaper.Shape(BudgetComputation.Run(snapshot, month), scale, mode) with
+        var computation = BudgetComputation.Run(snapshot, month);
+        return BudgetMonthShaper.Shape(computation, scale, mode) with
         {
             BudgetId = current.Required,
             DaysOfCash = DaysOfCash.For(snapshot),
+            GettingStarted = GettingStarted.For(snapshot, computation),
         };
     }
 
@@ -455,6 +457,11 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
             await transaction.CommitAsync();
             return result;
         }
+        catch (Exception busy) when (Budgeting.Api.Budget.BudgetService.IsDatabaseBusy(busy))
+        {
+            // A lock wait that ran out is not another person's change: never retried, never worded as one (docs/SPEC.md 4.33).
+            throw ApiProblem.DatabaseBusy();
+        }
         catch (Exception e) when (IsSerialisationClash(e))
         {
             throw ApiProblem.Conflict("This change clashed with another change made at the same time. Nothing was saved; try again.");
@@ -464,12 +471,25 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
     /// <summary>
     /// True when the database refused the transaction because it could not be serialised (SQLSTATE 40001). The failure
     /// may come from the commit, bare, or from a save, where it arrives wrapped by EF Core and by the provider (seen on
-    /// Postgres), so the whole chain of inner exceptions is searched.
+    /// Postgres), so the whole chain of inner exceptions is searched. On sqlite a lock wait that ran out is a clash too
+    /// (<see cref="IsDatabaseBusy"/>).
     /// </summary>
     internal static bool IsSerialisationClash(Exception? e)
     {
+        for (var inner = e; inner is not null; inner = inner.InnerException)
+            if (inner is DbException { SqlState: "40001" }) return true;
+        return IsDatabaseBusy(e);
+    }
+
+    /// <summary>
+    /// True when a sqlite lock wait ran out (busy, code 5, or locked, code 6) anywhere in the exception chain: bare, or
+    /// wrapped by a save (docs/SPEC.md 4.33, "Several connections at once"). A clash like 40001; where nothing catches it,
+    /// the API answers 409 <c>database_busy</c>.
+    /// </summary>
+    internal static bool IsDatabaseBusy(Exception? e)
+    {
         for (; e is not null; e = e.InnerException)
-            if (e is DbException { SqlState: "40001" }) return true;
+            if (e is Microsoft.Data.Sqlite.SqliteException { SqliteErrorCode: 5 or 6 }) return true;
         return false;
     }
 

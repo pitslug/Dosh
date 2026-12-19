@@ -1,6 +1,6 @@
 # Deploying
 
-One image, `ghcr.io/pitslug/dosh`, plus Postgres. The image is built and published by GitHub Actions on every push to `main` (as `sha-<commit>`) and for every release (as its version, for example `0.1.0`, and as `latest`; see "Releases"). `latest` is always the newest release; pinning a version is still the safer choice for a database app, since an update then happens only when you change the tag. The compose file is `deploy/compose.traefik.yml`.
+One image, `ghcr.io/pitslug/dosh`, plus Postgres. The image is built and published by GitHub Actions on every push to `main` (as `sha-<commit>`) and for every release (as its version, for example `0.1.0`, and as `latest`; see "Releases"). `latest` is always the newest release; pinning a version is still the safer choice for a database app, since an update then happens only when you change the tag. For a server on your home network, with nothing in front of it, the README's "Deploy with Docker" and `deploy/docker-compose.yml` are all you need (there the containers are the Compose services `dosh` and `db`, and the folders below are named volumes). The rest of this guide is for a server behind a reverse proxy, with `deploy/compose.traefik.yml`.
 
 ## What the app needs
 
@@ -13,9 +13,11 @@ One image, `ghcr.io/pitslug/dosh`, plus Postgres. The image is built and publish
 | `OIDC_SCOPES` | Default `openid profile email`. |
 | `OIDC_LABEL` | Text on the sign-on button. |
 | `OIDC_AUTO_CREATE` | Default `false`. When `true`, anyone the provider lets use this client gets an account. |
-| `TRUSTED_PROXIES` | Addresses or CIDR ranges whose forwarded headers are believed. Default: loopback, the private IPv4 ranges and `fc00::/7`, with a warning at start-up. Set it to your reverse proxy's address (see "Before exposing it to the internet"). A malformed value stops start-up. |
+| `TRUSTED_PROXIES` | Addresses or CIDR ranges whose forwarded headers are believed. Default: loopback, the private IPv4 ranges and `fc00::/7`, with a warning at start-up. Set it to your reverse proxy's address (see "Before exposing it to the internet"). `none` believes no forwarded header at all, for an app reached only directly, as the Windows app is; it cannot be combined with an address. A malformed value stops start-up. |
 | `DATA_DIR` | Where sign-in keys are kept. Default `/config`. Must be writable by the app and by nobody else. |
 | `DB_SNAPSHOT` | `on` (default) or `off`. Whether start-up copies the database before applying migrations (see "Snapshots before an update"). Any other value stops start-up. |
+| `UPDATE_CHECK` | `on` (default) or `off`. Whether the app asks GitHub once a day for the newest release, to show "New version available" above the version (see "Updating"). `off` makes no request at all. Any other value stops start-up. |
+| `UPDATE_REPOSITORY` | The GitHub repository whose releases the check reads, as `owner/name`. Default `pitslug/Dosh`. |
 | `TZ` | Time zone, used for "today". |
 
 Any setting can be given as `NAME_FILE` pointing to a file, which is how secrets are passed.
@@ -24,34 +26,28 @@ The container listens on 8080, runs as a non-root user, and answers `GET /api/he
 
 ## First deployment behind Traefik
 
-1. **Registry access.** The repository is private, so the image is too. On the server, sign in once with a GitHub personal access token that has only `read:packages`:
-
-   ```
-   docker login ghcr.io -u pitslug
-   ```
-
-2. **Secrets.** Create two files in `$SECRETSDIR`, each holding one value and nothing else:
+1. **Secrets.** Create two files in `$SECRETSDIR`, each holding one value and nothing else:
    - `dosh_db_password`: a long random password for the database.
-   - `dosh_oidc_client_secret`: the client secret from the identity provider (step 3). If you are not using single sign-on yet, put any placeholder in it and leave `OIDC_ISSUER` unset.
+   - `dosh_oidc_client_secret`: the client secret from the identity provider (step 2). If you are not using single sign-on yet, put any placeholder in it and leave `OIDC_ISSUER` unset.
 
-3. **Identity provider.** Create an OIDC client for the app:
+2. **Identity provider.** Create an OIDC client for the app:
    - Callback URL: `https://dosh.<your domain>/signin-oidc`
    - Restrict who may use the client (a group) if `OIDC_AUTO_CREATE` is `true`.
-   - Put the client id in `.env` as `DOSH_OIDC_CLIENT_ID` and the secret in the file from step 2.
+   - Put the client id in `.env` as `DOSH_OIDC_CLIENT_ID` and the secret in the file from step 1.
 
-4. **Variables.** Add to the stack's `.env`: `DOSH_PORT` (a free host port), `DOSH_OIDC_CLIENT_ID` and `DOSH_TRUSTED_PROXIES` (the reverse proxy's fixed address as the app sees it, not the Docker network; see "Before exposing it to the internet"). The compose file requires it: without it `docker compose` stops with a message instead of starting the app on the wide default.
+3. **Variables.** Add to the stack's `.env`: `DOSH_PORT` (a free host port), `DOSH_OIDC_CLIENT_ID` and `DOSH_TRUSTED_PROXIES` (the reverse proxy's fixed address as the app sees it, not the Docker network; see "Before exposing it to the internet"). The compose file requires it: without it `docker compose` stops with a message instead of starting the app on the wide default.
 
-5. **Folders.** Create `$DATADIR/dosh/config` and `$DATADIR/dosh/db`. The config folder must be writable by `PUID:PGID` and by nobody else: `chmod 700 $DATADIR/dosh/config`. It holds the sign-in keys (see "Things to know").
+4. **Folders.** Create `$DATADIR/dosh/config` and `$DATADIR/dosh/db`. The config folder must be writable by `PUID:PGID` and by nobody else: `chmod 700 $DATADIR/dosh/config`. It holds the sign-in keys (see "Things to know").
 
-6. **Compose.** Copy `deploy/compose.traefik.yml` to `compose/dosh.yml`, add it to the root file's `include:` list, and add the two secrets to the root `secrets:` block if your set-up needs them declared there as well.
+5. **Compose.** Copy `deploy/compose.traefik.yml` to `compose/dosh.yml`, add it to the root file's `include:` list, and add the two secrets to the root `secrets:` block if your set-up needs them declared there as well.
 
-7. **Start.**
+6. **Start.**
 
    ```
-   docker compose -f slugworx-docker.yml up -d dosh-db dosh
+   docker compose up -d dosh-db dosh
    ```
 
-8. **First user.** Open the site. With password sign-in enabled it shows a one-time set-up screen: create your user there. Single sign-on is refused until that is done, so nobody at the identity provider can claim the instance first. Once single sign-on works you can set `AUTH_PASSWORD_ENABLED` to `"false"`. If password sign-in is off and single sign-on is not set up, the app refuses to start: an error line just above the final one (the general start-up failure) says there is no way to sign in and names `AUTH_PASSWORD_ENABLED`.
+7. **First user.** Open the site. With password sign-in enabled it shows a one-time set-up screen: create your user there. Single sign-on is refused until that is done, so nobody at the identity provider can claim the instance first. Once single sign-on works you can set `AUTH_PASSWORD_ENABLED` to `"false"`. If password sign-in is off and single sign-on is not set up, the app refuses to start: an error line just above the final one (the general start-up failure) says there is no way to sign in and names `AUTH_PASSWORD_ENABLED`.
 
 ## Setting up sign-in in the app
 
@@ -66,11 +62,28 @@ Password sign-in and single sign-on can be set up under Settings, "Signing in", 
 
 Create a file containing two lines, a username and a new password, somewhere only the server's owner can write. Point `AUTH_RESET_ADMIN_PASSWORD_FILE` at it and restart. That existing user is given the password, made an administrator, and password sign-in is turned on. Then remove the variable and the file. Anyone who can write to that path can become an administrator, so do not put it on a shared volume.
 
+With the README's `deploy/docker-compose.yml`, in the folder it is in:
+
+1. Make `reset.txt` with the two lines: your username, then a new password of at least 10 characters.
+2. Make `docker-compose.override.yml`:
+
+   ```yaml
+   services:
+     dosh:
+       environment:
+         AUTH_RESET_ADMIN_PASSWORD_FILE: /run/reset.txt
+       volumes:
+         - ./reset.txt:/run/reset.txt:ro
+   ```
+
+3. Run `docker compose up -d` and sign in with the new password. If Dosh does not start, check that other users can read `reset.txt` (`chmod 644 reset.txt`): Dosh does not run as you. If the new password is not accepted, `docker compose logs dosh` says why: correct `reset.txt`, then run `docker compose restart dosh`.
+4. Delete both files and run `docker compose up -d` again.
+
 ## Things to know
 
 - **Backups.** Everything is in the Postgres volume (`$DATADIR/dosh/db`). `$DATADIR/dosh/config` holds the keys that sign session cookies and encrypt a client secret saved in the app; losing it signs everyone out and means entering that secret again, and nothing more. A file-level copy of a running Postgres data directory is not a reliable backup: use `pg_dump` (`docker exec dosh-db pg_dump -U dosh dosh > dosh.sql`) or stop the container first.
 - **The config folder is a secret.** Anyone with a copy of `$DATADIR/dosh/config` and a database dump has full access to the instance: together they are enough to make a working session for anyone. Keep it out of backups that others can read, or keep those backups as carefully as the database itself. On Linux the app makes its key files readable by its own user only; the start-up "Data directory" line says whether they are, and a warning follows if they are not.
-- **Updating.** `docker compose pull dosh && docker compose up -d dosh`. Migrations apply on start, after the app has copied the database (see "Snapshots before an update"). Still take a `pg_dump` first: the copy lives in the same volume. To stay on a release rather than follow `main`, use its version as the image tag (`ghcr.io/pitslug/dosh:0.1.0`) and change it to update.
+- **Updating.** When a newer release exists, the side panel shows "New version available: X.Y.Z" above the version, with a "What's new" link to its release notes (no button: a server is updated by pulling the image). The app learns this by asking GitHub's public releases list once a day (`GET https://api.github.com/repos/pitslug/Dosh/releases/latest`), sending nothing about your budget, your people or your instance; `UPDATE_CHECK=off` stops it. To update, `docker compose pull dosh && docker compose up -d dosh`. Migrations apply on start, after the app has copied the database (see "Snapshots before an update"). Still take a `pg_dump` first: the copy lives in the same volume. To stay on a release rather than follow `main`, use its version as the image tag (`ghcr.io/pitslug/dosh:0.1.0`) and change it to update.
 - **Which version is running.** The last line of the accounts side panel says it ("Version 0.1.0"), and so does the start-up log line that begins `Started`. A build from a commit after a release says, for example, `0.1.1-dev.5+84f0219`: five commits after `v0.1.0`, at commit `84f0219` (the next patch number, so it sorts above the release it follows). A new image shows its version after a reload of the page.
 - **Building the image yourself.** The web client is built with `npm run build` in `src/web` (the Dockerfile does this). The build refuses to include the invented development data: `vite build` stops with an error when `VITE_USE_FIXTURES` is `true` (which `--mode fixtures` sets), and `scripts/check-no-fixtures.mjs` then fails the build if any fixture text reached `dist`. `npm run dev:fixtures` is for trying the client without the API and is never deployed.
 - **The update for needs by a date (`NeedsByDate`) is one-way: back up first** (`docker exec dosh-db pg_dump -U dosh dosh > dosh-before-needs.sql`). Its migration drops every link from a transaction to a bill or pay and the account a bill or pay named; there is no way back except restoring that dump. Afterwards there are no overdue entries, no "Paid up to", no expected rows in the register and no "Matches" notes; existing needs by a date become top up. A month that asked for overdue dates asks only for its own; apart from that, and a start date part-way through a cycle, the only change in a month's Needed is that spending on the line since its cycle began no longer counts against it. Week and Fortnight figures now show what is still to allocate this month, so they fall as you allocate. Undo history from before the update is gone. A local sqlite database used for development (for example `.devdata/dev.db`) is never altered: delete it and let the app make a new one. Details: `docs/SPEC.md` 4.15, "Upgrade".
@@ -115,6 +128,27 @@ When a new version has migrations to apply to a database that already has some, 
 
 Anything entered between the update and going back is lost: it is only in `dosh_broken`.
 
+## The Windows app
+
+For a household with no server: the same app, run on your own PC by a small program in the notification area (the tray). It runs only while you are signed in to Windows, is reached only from this PC (`http://127.0.0.1:<port>`), and keeps everything in a sqlite file in your Windows profile. Details: `docs/SPEC.md` 4.33 to 4.35.
+
+- **Installing.** Download `Dosh-<version>-Setup.exe` (for example `Dosh-1.0.0-Setup.exe`) from the release on GitHub and run it. No administrator rights are needed; it installs for your Windows account only, adds a Start menu entry and starts the app, which opens in your browser. Until the setup program is signed, Windows SmartScreen warns that it does not recognise it: choose **More info**, then **Run anyway**.
+- **First start.** The set-up screen asks you to create the first user, as on a server. The tray then offers to keep a daily copy of your budget in `Documents\Dosh Backups` (see Backups). The app starts each time you sign in to Windows; to stop that, turn it off in Windows Settings, Apps, Startup. If it is not listed there, uninstall the app and install it again; your budget stays in `%LOCALAPPDATA%\DoshData`.
+- **The tray's menu.** Open (also a double-click on the icon), Restart to update (only when an update is ready), More and Quit. More holds Check for updates, Reset password…, Backup folder… and Open logs folder.
+- **Where things are.** Everything you own is in `%LOCALAPPDATA%\DoshData`: `budget.db` (with `budget.db-wal` and `budget.db-shm` beside it while it runs), `snapshots\`, `config\` (sign-in keys, protected with your Windows account's own key), `logs\` (14 days) and `desktop.json` (the port, the backup folder). The program itself is in `%LOCALAPPDATA%\Dosh`.
+- **Updates.** The tray checks GitHub's releases once a day and downloads a new version quietly. The side panel then shows "New version available" above the version, and for an administrator an **Install** button: one click closes Dosh, installs the new version and opens your budget again in the same tab, which follows each step and reloads itself when the new version answers. If Dosh is checking for updates at that moment it says so: try again in a moment. The tray offers the same as **Restart to update**; clicking one of its notifications opens Dosh. Otherwise the update installs when you next quit the app or the next time it starts. To check at once, for example when you know a release is out, an administrator presses the small circular arrow beside the version at the foot of the side panel (it says "Checking…", then "Up to date", or shows the New version available box), or chooses **More**, then **Check for updates** in the tray. Before the new version changes the database it copies it into `snapshots\`.
+- **Backups.** At first start the tray offers `Documents\Dosh Backups` (**Use this folder**), or **Choose another…**, or **Not now**; **Backup folder…** in the menu changes it later. With a folder set, the tray copies the budget there once a day while it runs, and as soon as it can after you choose a folder, keeping the newest 14 copies named `Dosh-backup-<id>-<date>-<time>.db`. If OneDrive's folder backup or File History is on (both can cover Documents; neither is on unless someone switched it on), the copies are safe if the PC is lost; otherwise they sit on the same disk as the budget, so choose a folder that is backed up. The live budget itself stays in `%LOCALAPPDATA%\DoshData`, never in Documents: a sync service can copy a database while it is being written; each backup is a complete copy, safe to sync. A copy holds the budget, not the keys: on another PC or Windows account every sign-in works with its password, but single sign-on's client secret must be typed again in Settings, and the bank feed's keys made again (then pasted into openfeed again).
+- **Restoring a backup or a snapshot.** Quit the app from the tray. In `%LOCALAPPDATA%\DoshData`, delete `budget.db-wal` and `budget.db-shm` if they are there, then copy the backup (or snapshot) over `budget.db`. Start the app from the Start menu. Never copy a file over `budget.db` while the app runs, or without deleting those two files first: an old `-wal` beside a different file damages it.
+- **Which snapshot.** Each is named `budget_snap_<UTC date and time>_<migrations applied>_<pending or good>.db`. After an update that failed, restore the `pending` one. To go back after an update that worked, restore the `good` copy with the most migrations applied below the current version's, then install the previous release by hand (download its setup program from GitHub); there is no other way back a version.
+- **Forgotten password.** Tray menu, **More**, **Reset password…**: give the username and a new password twice. The app restarts and says whether it worked. Anyone signed in to this Windows account can already read the budget file, so this opens nothing new.
+- **Bank feed.** Works as on a server, with the public key pasted into openfeed (Settings, Bank feed), because the key's address on this PC is not reachable from outside. Connecting returns your browser to `http://127.0.0.1:<port>`.
+- **If it will not start.** The tray says so and offers **Open logs folder** (also under **More** in its menu). If another program uses its port, it offers **Use another port** (you stay signed in; column and panel widths start afresh).
+- **Uninstalling.** Windows Settings, Apps, then uninstall it. The program goes; `%LOCALAPPDATA%\DoshData` stays, so reinstalling finds your budget. Delete that folder yourself to remove everything.
+
+## Signing the Windows app (for the owner)
+
+Unsigned, the setup program makes SmartScreen warn. The plan is the SignPath Foundation, which signs open-source projects free. Apply at signpath.org (open-source programme) with the repository's address, its licence (AGPL-3.0) and the release workflow (`.github/workflows/windows-release.yml`). Once approved, a SignPath step goes in that workflow to sign the tray, the server's executable and the setup program; nothing else changes. Even signed, SmartScreen warns until the certificate has built a reputation.
+
 ## Releases
 
 Versions are `X.Y.Z` (`docs/SPEC.md` 4.16). A ship that adds a feature raises the minor number (0.1.0 to 0.2.0), one with only fixes or refactors the patch number (0.1.0 to 0.1.1); 1.0.0 only when the owner says. To cut a release, once the pull request is merged and its run on `main` is green:
@@ -145,7 +179,7 @@ Once the app is registered at openfeed:
 
 1. **App IDs.** In Settings, Bank feed, paste the client ID (it starts `app-`) and the App ID that openfeed's developer portal shows, and Save. Both are public; they are not secrets.
 2. **HTTPS.** Open Dosh through an HTTPS address: your public one, or on a private network an HTTPS name of its own (Tailscale can give one; not yet tried with openfeed). Connecting from the plain-HTTP LAN port is refused, because openfeed sends your browser back to the address you started from.
-3. **Connect.** As an admin, open an account's dialog (a new or existing cash account or card, or a loan you have already added), choose Connect a bank… in the Bank feed box, and agree to share at openfeed. You come back to the same dialog. Choose the bank account, a start date (it defaults to the first of this month), and Save. For an account with no transactions, Dosh writes a starting balance from the bank's current balance, dated the day before the start date. Bank rows arrive waiting for approval, like any import.
+3. **Connect.** As an admin, open an account's dialog (a new or existing cash account or card, or a loan you have already added), choose Connect a bank… in the Bank feed box, and agree to share at openfeed. You come back to the same dialog. Choose the bank account, a start date (it defaults to today), and Save. For an account with no transactions, Dosh writes a starting balance from the bank's current balance, dated the day before the start date. Bank rows arrive waiting for approval, like any import.
 4. **Pulls.** The server pulls every linked account five minutes after start-up and every four hours after that. Sync now in the dialog pulls straight away. Only posted transactions come across; pending ones do not.
 5. **When it stops.** The account's dot in the side panel turns red, and the account's page shows a red strip saying why. Its Fix… button opens the account's dialog: Reconnect for a connection openfeed no longer accepts or sharing that was stopped, a link to top up openfeed credits when they run out, or Sync now. Replacing keys or changing the client ID makes every connection need a reconnect. Budget settings lists the connections; Remove connection keeps every imported row. To revoke a grant at the bank's side, use openfeed's dashboard.
 
@@ -158,6 +192,17 @@ openfeed charges 1 credit per active connection per month, with 10 free (as of 7
 - **Refresh tokens.** Whether the feed keeps working past the first day, and past the first week, without a reconnect.
 - **History.** How far back the bank gives transactions. With a start date further back than that, the balance is still right, but the missing rows are folded into the starting balance, so those weeks show no spending.
 - **Top up.** Where Top up should land. It opens openfeed's dashboard (`app.openfeed.au`).
+
+## Logs
+
+`docker logs` shows one line per entry, for example:
+
+```
+Dec 01 07:42:11.305 INF Started app=Dosh version=1a2b3c4 area=Startup
+Dec 01 07:43:02.118 WRN Request refused method=POST path=/api/budgets/.../import/ynab/preview status=409 code=import-stopped ms=842 user=... trace=00-... area=Requests
+```
+
+A refused request's `trace` is the `traceId` in the error the browser received, so the two can be matched. `LOG_LEVEL` (`trace`, `debug`, `information`, `warning`, `error`; default `information`) sets how much is written, and `LOG_FORMAT=json` writes one JSON object per line instead. Logs never contain amounts, names, memos, tokens, passwords or query strings. Details are in `docs/SPEC.md` section 6.1.
 
 ## Before exposing it to the internet
 

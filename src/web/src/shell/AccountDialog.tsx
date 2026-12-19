@@ -17,7 +17,7 @@ import { LoanDetails } from '../loan/LoanDetails';
 import { loanLine } from '../loan/rates';
 import { useToast } from '../ui/Toast';
 import { BankFeedBox, type FeedReturn } from './BankFeedBox';
-import { canPull, choiceKey, FEED_NONE, FEED_OWN, firstOfMonth, takesBankFeed } from '../bankFeed/logic';
+import { canPull, choiceKey, FEED_NONE, FEED_OWN, takesBankFeed } from '../bankFeed/logic';
 
 /**
  * Adding goes to the budget named in the navigation bar (from GET /budgets, the data on screen); editing goes to the
@@ -78,7 +78,8 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
   const [pickedFeed, setFeedPick] = useState<string | null>(null);
   const feedPick = pickedFeed ?? (account?.bankFeed ? FEED_OWN : FEED_NONE);
   // A loan that has rows starts from today: an earlier start would bring in what its balance already counts (SPEC 4.22).
-  const [feedStart, setFeedStart] = useState(() => (account?.group === 'loan' && account.hasTransactions ? toIso(today()) : firstOfMonth(today())));
+  // Today (owner, 19 December 2026): start from what is there now; Move the start date earlier brings history in.
+  const [feedStart, setFeedStart] = useState(() => toIso(today()));
   // A linked account's own start date, which Save moves earlier when it was changed (docs/SPEC.md 4.18).
   const [ownStart, setOwnStart] = useState(() => account?.bankFeed?.startDate ?? '');
   const [feedError, setFeedError] = useState('');
@@ -107,8 +108,11 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
   // Admins only, open accounts that take a feed; a loan only once it exists (docs/SPEC.md 4.18, 4.22).
   const takesFeed = isAdmin && takesBankFeed(group) && !(target.mode === 'add' && group === 'loan') && !account?.isClosed && !(target.mode === 'edit' && !account);
   const listsChoices = takesFeed && (!account?.bankFeed || account.bankFeed.state === 'noLongerShared');
-  const { data: choices, error: listError } = useBankAccounts(budgetId || scope, listsChoices && wantList, waitingForBank);
+  const { data: choices, error: listError, isLoading: firstRead, isFetching } = useBankAccounts(budgetId || scope, listsChoices && wantList, waitingForBank);
   const waiting = waitingForBank && !listError && choices?.length === 0;
+  // Nothing to choose from yet and a read on its way: the first, or another after an empty answer. The wait after a connect
+  // has its own words.
+  const listLoading = firstRead || (isFetching && choices?.length === 0 && !waiting);
   const chosen = takesFeed ? choices?.find((c) => choiceKey(c) === feedPick) : undefined;
 
   if (target.mode === 'edit' && !account) return null;
@@ -134,6 +138,10 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
 
   async function run(action: () => Promise<Account>, done: (a: Account) => string) {
     setBusy(true);
+    // With Getting started on the page, adding an account leaves the person there, at the next step (owner, 19 December 2026;
+    // SPEC 4.38), however the dialog was opened: its button, the side panel, or the return from openfeed. Judged before the
+    // write, which may be the step that puts the card away.
+    const stays = document.querySelector('.getting-started') !== null;
     try {
       const a = await action();
       // Through the shared refresh after a write, registers included: a new account's starting balance, or a closed
@@ -141,7 +149,7 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
       await refresh(a);
       toast(done(a));
       onClose();
-      if (isNew && mounted.current) navigate(accountPath(a.budgetId, a.id));
+      if (isNew && !stays && mounted.current) navigate(accountPath(a.budgetId, a.id));
     } catch (e) {
       refused(e);
     } finally {
@@ -293,7 +301,7 @@ export function AccountDialog({ target, onClose, feedReturn }: { target: DialogT
         )}
 
         {takesFeed && (
-          <BankFeedBox budgetId={budgetId} choices={choices} listError={listError} onWantList={() => setWantList(true)} account={account} isNew={isNew} target={account ? { mode: 'edit', id: account.id } : { mode: 'add', kind: group === 'credit' ? 'credit' : 'cash' }}
+          <BankFeedBox budgetId={budgetId} choices={choices} loading={listLoading} listError={listError} onWantList={() => setWantList(true)} account={account} isNew={isNew} target={account ? { mode: 'edit', id: account.id } : { mode: 'add', kind: group === 'credit' ? 'credit' : 'cash' }}
             pick={feedPick} onPick={setFeedPick} start={feedStart} onStart={setFeedStart} error={feedError} onError={setFeedError}
             feedReturn={feedReturn} chosen={chosen} waiting={waiting} ownStart={ownStart} onOwnStart={setOwnStart} />
         )}

@@ -17,7 +17,8 @@ namespace Budgeting.Api.Tests;
 
 /// <summary>
 /// Runs the real API in memory against a private database. One instance per test class.
-/// The database is in-memory sqlite, unless the TEST_POSTGRES environment variable holds a Postgres
+/// The database is in-memory sqlite, a copy of a template the sqlite migrations built once per run
+/// (<see cref="SqliteTestDatabases"/>, on <see cref="SqliteAppDbContext"/>), unless the TEST_POSTGRES environment variable holds a Postgres
 /// connection string, in which case each host gets its own throwaway Postgres database (used in CI): a copy of a
 /// template migrated once per run, see <see cref="PostgresTestDatabases"/>.
 /// By default every request is signed in as a fixed test admin with no user row, so feature tests need no sign-in
@@ -56,6 +57,24 @@ public sealed class TestHost : WebApplicationFactory<Program>
         }
     }
 
+    /// <summary>The sqlite file of a host made by <see cref="OnSqliteFile"/>, or null for the default private database.</summary>
+    private string? _sqliteFile;
+
+    /// <summary>
+    /// For each started host on a file: done when its stopped callbacks, the clean stop's checkpoint among them, have run.
+    /// Disposing a factory stops the host while the program's own run stops it too, and the stop that reaches the stopped
+    /// callbacks second returns without waiting for them; <see cref="Dispose"/> waits here, so a test can remove the file.
+    /// </summary>
+    private readonly System.Collections.Concurrent.ConcurrentBag<Task> _fileHostsStopped = new();
+
+    /// <summary>
+    /// A host that runs the app's real start-up, with the app's own database registration, against the sqlite file at
+    /// <paramref name="path"/> (created if missing), keeping every removal and stub of the default host. For tests of
+    /// start-up and of real files (docs/SPEC.md 4.33); the connection is not pooled, so the file can be removed after.
+    /// <see cref="Interceptors"/> and <see cref="ContextOptions"/> apply here too, on top of the app's own configuration.
+    /// </summary>
+    public static TestHost OnSqliteFile(string path, bool useTestAuth = true) => new() { _sqliteFile = path, UseTestAuth = useTestAuth };
+
     public bool UseTestAuth { get; init; } = true;
 
     /// <summary>Interceptors on every context the app makes, for tests that interleave two requests by hand. Add before the first client.</summary>
@@ -64,24 +83,78 @@ public sealed class TestHost : WebApplicationFactory<Program>
     /// <summary>More options on every context the app makes (a replaced EF Core service, for a counting test). Add before the first client.</summary>
     public List<Action<DbContextOptionsBuilder>> ContextOptions { get; } = new();
 
+    /// <summary>The running version this host reports, in place of the build's own (docs/SPEC.md 4.36). Set before the first client.</summary>
+    public Budgeting.Api.About.RunningVersion? Running { get; init; }
+
+    /// <summary>The tray to ask for Install (docs/SPEC.md 4.36), in place of the named event. Set before the first client.</summary>
+    public Budgeting.Api.About.IUpdateSignal? UpdateSignal { get; init; }
+
+    /// <summary>The tray to ask for Check for updates (docs/SPEC.md 4.36), in place of the named event. Set before the first client.</summary>
+    public Budgeting.Api.About.IUpdateCheckSignal? CheckSignal { get; init; }
+
     /// <summary>Extra settings for this host, for example OIDC or sign-in options.</summary>
     public Dictionary<string, string?> Settings { get; } = new();
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
-        _connection.Open();
-        if (_postgres is not null) EnsurePostgresDatabase();
+        var postgres = _sqliteFile is null ? _postgres : null;
+        if (_sqliteFile is null && _connection.State != System.Data.ConnectionState.Open)
+        {
+            _connection.Open();
+            // A copy of the migrated template (docs/SPEC.md 4.33): start-up finds nothing to apply.
+            if (postgres is null) SqliteTestDatabases.CopyTemplateInto(_connection);
+        }
+        if (postgres is not null) EnsurePostgresDatabase();
         builder.UseEnvironment("Testing");
+        // Code that branches on the provider sees the truth; a file host uses the app's own registration on its file.
+        // On Postgres it is named too, so an ambient DB_PROVIDER=sqlite cannot flip the app's registration.
+        builder.UseSetting("DB_PROVIDER", postgres is null ? "sqlite" : "postgres");
+        if (_sqliteFile is not null)
+            builder.UseSetting("DB_SQLITE", new SqliteConnectionStringBuilder { DataSource = _sqliteFile, Pooling = false }.ConnectionString);
         foreach (var (key, value) in Settings) builder.UseSetting(key, value);
         builder.ConfigureServices(services =>
         {
-            services.RemoveAll<DbContextOptions<AppDbContext>>();
-            services.AddDbContext<AppDbContext>(o =>
+            // First, so it starts first and its stopped callback runs last (they run in reverse order).
+            if (_sqliteFile is not null)
+                services.Insert(0, ServiceDescriptor.Singleton<IHostedService>(sp =>
+                    new StoppedWatch(sp.GetRequiredService<IHostApplicationLifetime>(), _fileHostsStopped)));
+
+            if (_sqliteFile is null && postgres is null)
             {
-                if (_postgres is null) o.UseSqlite(_connection).AddInterceptors(Interceptors);
-                else o.UseNpgsql(PostgresTestDatabases.HostConnectionString(_postgresDatabase)).AddInterceptors(Interceptors);
-                foreach (var configure in ContextOptions) configure(o);
-            });
+                // AddDbContext only adds what is missing, so the app's own context and options go first.
+                services.RemoveAll<AppDbContext>();
+                services.RemoveAll<DbContextOptions>();
+                services.RemoveAll<DbContextOptions<AppDbContext>>();
+                services.RemoveAll<DbContextOptions<SqliteAppDbContext>>();
+                services.AddDbContext<AppDbContext, SqliteAppDbContext>(o =>
+                {
+                    o.UseSqlite(_connection).AddInterceptors(Interceptors);
+                    foreach (var configure in ContextOptions) configure(o);
+                });
+            }
+            else if (_sqliteFile is not null && (Interceptors.Count > 0 || ContextOptions.Count > 0))
+            {
+                // The app's own registration on its file, with this host's interceptors and options added to it.
+                services.RemoveAll<AppDbContext>();
+                services.RemoveAll<DbContextOptions>();
+                services.RemoveAll<DbContextOptions<AppDbContext>>();
+                services.RemoveAll<DbContextOptions<SqliteAppDbContext>>();
+                services.AddDbContext<AppDbContext, SqliteAppDbContext>((sp, o) =>
+                {
+                    DatabaseSetup.Configure(o, sp.GetRequiredService<Microsoft.Extensions.Configuration.IConfiguration>());
+                    o.AddInterceptors(Interceptors);
+                    foreach (var configure in ContextOptions) configure(o);
+                });
+            }
+            else if (_sqliteFile is null)
+            {
+                services.RemoveAll<DbContextOptions<AppDbContext>>();
+                services.AddDbContext<AppDbContext>(o =>
+                {
+                    o.UseNpgsql(PostgresTestDatabases.HostConnectionString(_postgresDatabase)).AddInterceptors(Interceptors);
+                    foreach (var configure in ContextOptions) configure(o);
+                });
+            }
 
             // No test reaches openfeed: one that needs it swaps StubOpenfeed in through the factory (docs/SPEC.md 4.18).
             services.AddSingleton<Budgeting.Api.BankFeed.BankFeedHttpHandlerFactory, BankFeed.NoOpenfeedFactory>();
@@ -89,6 +162,14 @@ public sealed class TestHost : WebApplicationFactory<Program>
             // BankFeedScheduleTests starts one by hand, on a clock it moves.
             foreach (var schedule in services.Where(d => d.ImplementationType == typeof(Budgeting.Api.BankFeed.BankFeedSchedule)).ToList())
                 services.Remove(schedule);
+
+            // Nor GitHub (docs/SPEC.md 4.36): no host runs the release check, and a request to GitHub fails the test that made it.
+            services.AddSingleton<Budgeting.Api.About.GitHubHttpHandlerFactory, About.NoGitHubFactory>();
+            foreach (var check in services.Where(d => d.ImplementationType == typeof(Budgeting.Api.About.UpdateCheck)).ToList())
+                services.Remove(check);
+            if (Running is not null) services.AddSingleton(Running);
+            if (UpdateSignal is not null) services.AddSingleton(UpdateSignal);
+            if (CheckSignal is not null) services.AddSingleton(CheckSignal);
 
             if (!UseTestAuth) return;
             services.AddHostedService<DefaultBudgetSeeder>();
@@ -134,6 +215,8 @@ public sealed class TestHost : WebApplicationFactory<Program>
     {
         base.Dispose(disposing);
         if (!disposing) return;
+        foreach (var stopped in _fileHostsStopped)
+            stopped.Wait(TimeSpan.FromSeconds(30)); // the test's own wait for its own host, not a timeout in the app
         _connection.Dispose();
         lock (_postgresLock)
         {
@@ -141,6 +224,19 @@ public sealed class TestHost : WebApplicationFactory<Program>
             PostgresTestDatabases.Drop(_postgresDatabase);
             _postgresCreated = false;
         }
+    }
+
+    private sealed class StoppedWatch(IHostApplicationLifetime lifetime, System.Collections.Concurrent.ConcurrentBag<Task> stops) : IHostedService
+    {
+        public Task StartAsync(CancellationToken cancellationToken)
+        {
+            var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            lifetime.ApplicationStopped.Register(() => stopped.TrySetResult());
+            stops.Add(stopped.Task);
+            return Task.CompletedTask;
+        }
+
+        public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     }
 
     /// <summary>Creates the default budget once the schema exists.</summary>
@@ -151,7 +247,8 @@ public sealed class TestHost : WebApplicationFactory<Program>
             await using var scope = services.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
             if (await db.Set<BudgetRow>().AnyAsync(b => b.Id == DefaultBudgetId, cancellationToken)) return;
-            var budget = BudgetRow.Create("Test budget", DateTimeOffset.UtcNow);
+            // Dated, not the wall clock's, so the suite never changes with the calendar.
+            var budget = BudgetRow.Create("Test budget", new DateTimeOffset(2026, 11, 1, 0, 0, 0, TimeSpan.Zero));
             budget.Id = DefaultBudgetId;
             db.Add(budget);
             await db.SaveChangesAsync(cancellationToken);

@@ -128,7 +128,7 @@ describe('the budget menu', () => {
     const { groups, links } = await openMenu('Household');
     expect(button.getAttribute('aria-expanded')).toBe('true');
     expect(groups).toEqual(['This budget', 'Switch to']);
-    expect(links).toEqual(['Budget settings', 'Accounts', 'Categories', 'Income', 'Payees', 'Trying things out', 'New budget']);
+    expect(links).toEqual(['Budget settings', 'Accounts', 'Categories', 'Income', 'Payees', 'Getting started', 'Trying things out', 'New budget']);
     // The first item has the focus; Escape closes the menu and gives it back to the button.
     expect(document.activeElement?.textContent).toBe('Budget settings');
     fireEvent.keyDown(document.activeElement as Element, { key: 'Escape' });
@@ -142,7 +142,7 @@ describe('the budget menu', () => {
     await waitFor(() => expect(where()).toBe(`/b/${FIXTURE_BUDGET_ID}/budget`));
     const { groups, links } = await openMenu('Household');
     expect(groups).toEqual(['This budget']);
-    expect(links).toEqual(['Budget settings', 'Accounts', 'Categories', 'Income', 'Payees']);
+    expect(links).toEqual(['Budget settings', 'Accounts', 'Categories', 'Income', 'Payees', 'Getting started']);
   });
 
   it('for a member who can see several budgets, lists the others to switch to, still with no New budget', async () => {
@@ -152,7 +152,7 @@ describe('the budget menu', () => {
     open(`/b/${FIXTURE_BUDGET_ID}/budget`);
     const { groups, links } = await openMenu('Household');
     expect(groups).toEqual(['This budget', 'Switch to']);
-    expect(links).toEqual(['Budget settings', 'Accounts', 'Categories', 'Income', 'Payees', 'Trying things out']);
+    expect(links).toEqual(['Budget settings', 'Accounts', 'Categories', 'Income', 'Payees', 'Getting started', 'Trying things out']);
   });
 
   it('for an administrator with one budget, has no Switch to but keeps New budget', async () => {
@@ -160,7 +160,7 @@ describe('the budget menu', () => {
     open(`/b/${FIXTURE_BUDGET_ID}/budget`);
     const { groups, links } = await openMenu('Household');
     expect(groups).toEqual(['This budget']);
-    expect(links).toEqual(['Budget settings', 'Accounts', 'Categories', 'Income', 'Payees', 'New budget']);
+    expect(links).toEqual(['Budget settings', 'Accounts', 'Categories', 'Income', 'Payees', 'Getting started', 'New budget']);
   });
 
   it('is on account pages too, and not on Settings, where Budget still goes back to the last-opened budget', async () => {

@@ -4,10 +4,10 @@
 // figures are canned, and its schedule preview dates are invented.
 import { ApiError, BUDGET_NOT_FOUND, type Api, type BudgetApi } from '../api';
 import type {
-  Account, AuthConfig, BankFeed, Budget, FreshSignIn, SignInSettings, SignInSettingsUpdate, BudgetBill, BudgetCategory, BudgetGroup, BudgetMonth, DaysOfCash, CategoryGroup, CategoryItem, CategorySummary, Figures, Funding, Mode,
+  Account, AuthConfig, BankFeed, Budget, FreshSignIn, SignInSettings, SignInSettingsUpdate, BudgetBill, BudgetCategory, BudgetGroup, BudgetMonth, DaysOfCash, GettingStarted, StarterResult, CategoryGroup, CategoryItem, CategorySummary, Figures, Funding, Mode,
   BudgetBuffer, BufferNotInEffect, CategoryChoice, ComingUpEntry, Need, Payee, PayeeDetail, PayeeOtherName, UsedCategory, Priority, ProblemDetails, Runway, Scale, Schedule, ScheduledItem, Transaction, UndoResult, UpdateTransactionRequest, UserSummary, Invite, Me, Weekday,
   AllAccountsList, AllAccountsQuery, AllocationMoves, EditTransactionRequest, BulkFilter, BulkRequest, BulkResult, AllocationChangeKind, MoveLine, LoanFrequency, LoanRate, LoanTermsRequest, TransactionState, HideResult,
-  HideGroupResult, MergeView, PayeeRuleKind, PaymentLearned, RuleMade,
+  HideGroupResult, MergeView, PayeeRuleKind, PaymentLearned, RuleMade, VersionView, LastCheck,
 } from '../types';
 import { fixtureYnabImport } from './ynabImport';
 import { fixtureBankFeedLinks, type FixtureBankFeedLinksSeed } from './bankFeedLinks';
@@ -92,6 +92,14 @@ const BUFFER_TAKES_NO_ITEMS = 'buffer_takes_no_items';
 const BUFFER_STAYS_SHOWN = 'buffer_stays_shown';
 /** A merge whose counts are no longer the ones the person was asked about (SPEC 4.9, "Merging a category"). */
 const MERGE_CHANGED = 'merge_changed';
+/** The suggested list (SPEC 4.38), as the server's `StarterCategories`: its code, refusal and groups in order. */
+const STARTER_HAS_CATEGORIES = 'starter_has_categories';
+const STARTER_HAS_CATEGORIES_TEXT = 'This budget already has categories, so the suggested list was not added. Add more in Categories.';
+const STARTER: [group: string, categories: string[]][] = [
+  ['Bills', ['Rent or mortgage', 'Power', 'Water', 'Phone and internet', 'Insurance', 'Council rates']],
+  ['Everyday', ['Groceries', 'Fuel and transport', 'Eating out', 'Household']],
+  ['Goals', ['Emergency fund', 'Holiday', 'Christmas and gifts']],
+];
 const HAS_HISTORY = 'category_has_history';
 /**
  * The one rule of the three order writes (ListOrder on the server, SPEC 4.32), with its status, code and words: 400 for no ids or
@@ -240,6 +248,19 @@ export interface FixtureOptions {
   bankFeedLinks?: FixtureBankFeedLinksSeed;
   /** Tests only: where the household's bank file import starts (docs/SPEC.md 4.31). */
   fileImport?: FixtureFileImportSeed;
+  /**
+   * A newer version for GET /version (SPEC 4.36), as a server's release check or the Windows app's update.json would give
+   * it; by default none (`latest: null`). Without it, the preview choice in session storage (`getUpdatePreview`) decides.
+   */
+  latestVersion?: string;
+  /** Whether the invented server is a server (the default) or the Windows app (SPEC 4.36). */
+  installKind?: 'server' | 'windows';
+  /**
+   * What the invented check for updates finds (SPEC 4.36): up to date by default; `found` brings in `latestVersion`, or
+   * 10.0.0; `off`, a copy that does not check; `downloading` and `downloadFailed`, the Windows tray's download: downloading
+   * first, then found or download failed, each a read later.
+   */
+  updateCheck?: 'upToDate' | 'found' | 'failed' | 'off' | 'downloading' | 'downloadFailed';
 }
 
 export interface FixtureBankFeedSeed {
@@ -297,6 +318,53 @@ export type FixtureUndoAnswer = 'undo_step_gone' | 'undo_stale' | 'undo_refused'
 
 /** The version the fixtures answer for GET /version: invented, so a screen showing it is plainly not a real build. */
 export const FIXTURE_VERSION = '9.9.9-fixtures';
+/** The invented repository whose release page a fixture update names (SPEC 4.36). */
+const FIXTURE_RELEASES = 'https://github.com/fixture-owner/fixture-app/releases/tag/v';
+/**
+ * Fixtures mode: which update line to preview, set in session storage by hand (`fixtures-update`: `server` or `windows`),
+ * as a newer release of 10.0.0. Read only when the options name no `latestVersion`.
+ */
+const UPDATE_PREVIEW_KEY = 'fixtures-update';
+/**
+ * After an Install played in the preview, the version it brought in (`installed:<version>` under the same key), so the page's
+ * reload comes back on it as the real server would.
+ */
+const INSTALLED_PREFIX = 'installed:';
+function previewInstalled(options: FixtureOptions): string | null {
+  if (options.latestVersion !== undefined) return null;
+  const v = store()?.getItem(UPDATE_PREVIEW_KEY);
+  return v?.startsWith(INSTALLED_PREFIX) ? v.slice(INSTALLED_PREFIX.length) : null;
+}
+function getUpdatePreview(): Pick<FixtureOptions, 'latestVersion' | 'installKind'> {
+  const installed = store()?.getItem(UPDATE_PREVIEW_KEY)?.startsWith(INSTALLED_PREFIX);
+  if (installed) return { installKind: 'windows' };
+  const v = store()?.getItem(UPDATE_PREVIEW_KEY);
+  return v === 'server' || v === 'windows' ? { latestVersion: '10.0.0', installKind: v } : {};
+}
+/**
+ * As the server's version read: a release page for a server's release, and for a Windows release only (never a test build);
+ * `canInstall` for an administrator on Windows with an update ready (the invented tray is always there). `installed`: the
+ * version an Install here has brought in, which then runs with nothing newer.
+ */
+function fixtureVersionView(options: FixtureOptions, isAdmin: boolean, installed: string | null, lastCheck: LastCheck | null = null): VersionView {
+  const chosen = options.latestVersion !== undefined ? options : { ...options, ...getUpdatePreview() };
+  const installKind = chosen.installKind ?? 'server';
+  const canCheck = isAdmin && options.updateCheck !== 'off';
+  const checked = isAdmin ? lastCheck : null;
+  if (installed !== null) return { version: installed, latest: null, releaseUrl: null, installKind, canInstall: false, canCheck, lastCheck: checked };
+  const found = lastCheck?.outcome === 'found' ? chosen.latestVersion ?? '10.0.0' : null;
+  const latest = chosen.latestVersion ?? found;
+  const isRelease = latest !== null && /^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$/.test(latest);
+  const releaseUrl = latest === null ? null : installKind === 'server' || isRelease ? FIXTURE_RELEASES + latest : null;
+  return { version: FIXTURE_VERSION, latest, releaseUrl, installKind, canInstall: installKind === 'windows' && latest !== null && isAdmin, canCheck, lastCheck: checked };
+}
+// Check for updates' refusal, as the server's (src/Api/About/UpdateCheckNow.cs), with the app name before it.
+const UPDATE_CHECK_OFF = ' is set not to check for updates.';
+// Install's refusals, as the server's (src/Api/About/UpdateInstall.cs).
+const UPDATE_NOT_WINDOWS = 'Only the Windows app installs updates from here.';
+const UPDATE_NOT_READY = 'No update is ready to install.';
+/** How many health reads an invented restart after Install answers no to, before the new version answers. */
+const FIXTURE_RESTART_READS = 2;
 /** The invented server's two budgets: the household from the mock-ups, and a small second one. */
 export const FIXTURE_BUDGET_ID = 'b-home';
 export const FIXTURE_SECOND_BUDGET_ID = 'b-trial';
@@ -402,6 +470,19 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
   // The settings version, moved on by every save that changes something, as on the server.
   let signInVersion = 0;
   let reauthed = false;
+  // Install (SPEC 4.36): a restart under way, and the version it brought in.
+  let restarting: { target: string; downReads: number } | null = null;
+  let installedVersion: string | null = previewInstalled(options);
+  // Check for updates (SPEC 4.36): the invented check's records, each shown a read after the one before (the first a read
+  // after the press, as a check takes a moment).
+  let lastCheck: LastCheck | null = null;
+  let checkRecords: LastCheck[] = [];
+  let checkWait = 0;
+  const versionRead = () => {
+    if (checkWait > 0) checkWait--;
+    else if (checkRecords.length > 0) lastCheck = checkRecords.shift() ?? null;
+    return fixtureVersionView(options, me().isAdmin, installedVersion, lastCheck);
+  };
   const me = (): UserSummary => {
     const u = users.find((x) => x.id === currentUserId);
     if (!u) throw new ApiError(401, 'Sign in first.');
@@ -523,6 +604,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     return v;
   };
   const nameTaken = (name: string, except?: string) => budgets.some((b) => b.id !== except && b.name.toLowerCase() === name.toLowerCase());
+  let budgetsMade = 0;
   const bound = new Map<string, BudgetApi>();
   const forBudget = (budgetId: string): BudgetApi => {
     let made = bound.get(budgetId);
@@ -1652,10 +1734,12 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       return { ...base, dueDate: due, dueCount: 1, targetCents: bill.amountCents, assignedCents: assignedOf(l), monthsLeft: left };
     };
     const budgetLeaf = (l: SeedLeaf, month: string, planDivisor: number): BudgetCategory => {
-      const bill = billOf(l);
+      // As BudgetSnapshot.BillByCategory: a need by a date switched off is no need on the budget read.
+      const held = billOf(l);
+      const bill = held?.isActive ? held : undefined;
       const figures = leafFigures(l, month, planDivisor);
       // A buffer in effect has the read's own need word, never stored (SPEC 4.9).
-      const stored = needOf(l);
+      const stored = held && !bill ? null : needOf(l);
       // As BudgetMonthShaper.NeedDetails: a weekly, fortnightly or monthly need says its month figure before money left over.
       const weeks = weeksIn(month);
       const withFigure: Need = stored && (stored.kind === 'weekly' || stored.kind === 'fortnightly' || stored.kind === 'monthly')
@@ -1821,6 +1905,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         .reduce((s, t) => s + t.amountCents, 0);
       return {
         daysOfCash: daysOfCash(),
+        gettingStarted: gettingStarted(),
         // Simplified: a later month shows today's Unallocated (allocating there comes off it, SPEC 4.6); an earlier one none.
         budgetId, month, scale, mode, unallocatedCents: monthUnallocated(month),
         incomeCents: txns.filter((t) => t.isIncome && t.date.startsWith(month)).reduce((s, t) => s + t.amountCents, 0),
@@ -1845,6 +1930,22 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
      * or split, from the later of today less 89 days and the first transaction, to today, refunds taken off. The shape and
      * the nulls are the server's.
      */
+    /** Getting started (SPEC 4.38), as the server's `GettingStarted.For`, as at the fixtures' today whatever month is viewed. */
+    const gettingStarted = (): GettingStarted => {
+      const own = groups.flatMap((g) => g.categories.flatMap((c) => (c.items ? c.items.map((l) => ({ l, parent: c.id as string | null })) : c.leaf ? [{ l: c.leaf, parent: null }] : [])));
+      const envelopes = own.filter(({ l, parent }) => l.kind === 'normal' && !hidden.has(l.id) && (parent === null || !hidden.has(parent)));
+      return {
+        accounts: accounts.some((a) => !a.isClosed),
+        pay: scheduled.some((x) => x.kind === 'pay' && x.isActive),
+        envelopes: envelopes.length > 0,
+        needs: envelopes.some(({ l }) => billOf(l)?.isActive ?? needOf(l) !== null),
+        allocated: allLeaves().some((l) => l.allocated !== 0 || laterOfLeaf(l).some(([, c]) => c !== 0)),
+        spending: txns.some((t) => !t.isStartingBalance && !t.isBalancing),
+        stillNeedsAJobCents: Math.max(0, monthUnallocated(FIXTURE_MONTH)),
+        offersSuggestedList: starterOffered(),
+      };
+    };
+
     const daysOfCash = (): DaysOfCash | null => {
       const held = accounts.filter((a) => !a.isClosed && (a.group === 'cash' || a.group === 'credit'));
       const cashHeld = held.reduce((t, a) => t + accountView(a.id).balanceCents, 0);
@@ -2015,6 +2116,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       };
     };
     const blankLeaf = (id: string, name: string): SeedLeaf => ({ id, name, kind: 'normal', need: null, monthNeed: 0, allocated: 0, spent: 0, available: 0, cover: 0 });
+    /** As the server's `StarterCategories.Offered`: no category but card and loan payment categories (a hidden one counts). */
+    const starterOffered = () => !groups.some((g) => g.categories.some((c) => c.items || (c.leaf?.kind ?? 'normal') === 'normal'));
     /** The server's one rule for names (owner, 2 December 2026): one category or line item per name, case ignored; groups not counted. */
     const refuseUsedName = (name: string, selfId?: string) => {
       const want = name.trim().toLowerCase();
@@ -3291,6 +3394,23 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         resort();
         return { id: g.id, name: g.name, sortOrder: orderOf(g.id), systemKind: null };
       }),
+      // As CategoryService.AddStarterAsync (SPEC 4.38): the same rule, order, names check and words; nothing added on a refusal.
+      addStarterCategories: () => requireSignIn((): StarterResult => {
+        if (!starterOffered()) throw new ApiError(409, STARTER_HAS_CATEGORIES_TEXT, null, STARTER_HAS_CATEGORIES);
+        for (const [, names] of STARTER) for (const n of names) refuseUsedName(n);
+        for (const [name, names] of STARTER) {
+          const g: SeedGroup = { id: newId('g'), name, categories: [] };
+          orders.set(g.id, nextOrder(groups));
+          groups.push(g);
+          names.forEach((n, i) => {
+            const leaf = blankLeaf(newId('cat'), n);
+            orders.set(leaf.id, i);
+            g.categories.push({ id: leaf.id, name: leaf.name, leaf });
+          });
+        }
+        resort();
+        return { groupCount: STARTER.length, categoryCount: STARTER.reduce((t, [, names]) => t + names.length, 0) };
+      }),
       updateCategoryGroup: (id, body) => requireSignIn(() => {
         const g = groups.find((x) => x.id === id);
         if (!g) throw new ApiError(404, 'There is no such group.');
@@ -4042,14 +4162,51 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
   return {
     forBudget,
     // ---------- 4.16 ----------
-    getVersion: () => signedInOnly(() => ({ version: FIXTURE_VERSION })),
+    getVersion: () => signedInOnly(versionRead),
+    // SPEC 4.36: Install asks the invented tray, which always takes it; the server then goes away for a few health reads and
+    // comes back on the new version. With no `latestVersion` option (the preview), the version brought in is also kept in
+    // session storage (`installed:<version>` under `fixtures-update`), so the page's reload comes back on it; with the option
+    // (tests), only in memory.
+    installUpdate: () => signedInOnly(() => {
+      requireAdmin();
+      const view = fixtureVersionView(options, true, installedVersion);
+      if (view.installKind !== 'windows') throw new ApiError(409, UPDATE_NOT_WINDOWS, null, 'update_not_windows');
+      if (view.latest === null) throw new ApiError(409, UPDATE_NOT_READY, null, 'update_not_ready');
+      restarting = { target: view.latest, downReads: FIXTURE_RESTART_READS };
+      return { from: view.version, version: view.latest };
+    }),
+    // SPEC 4.36: Check for updates asks the invented check, which ends at the press's own moment and shows from the second
+    // read after it. The minute rule is the server's alone: every press here checks.
+    checkForUpdates: () => signedInOnly(() => {
+      requireAdmin();
+      if (options.updateCheck === 'off') throw new ApiError(409, 'Dosh' + UPDATE_CHECK_OFF, null, 'update_check_off');
+      const now = Date.now();
+      const at = (ms: number) => new Date(ms).toISOString().replace('Z', '+00:00');
+      const kind = options.updateCheck ?? 'upToDate';
+      checkRecords = kind === 'downloading' ? [{ at: at(now), outcome: 'downloading' }, { at: at(now + 1), outcome: 'found' }]
+        : kind === 'downloadFailed' ? [{ at: at(now), outcome: 'downloading' }, { at: at(now + 1), outcome: 'downloadFailed' }]
+          : [{ at: at(now), outcome: kind as LastCheck['outcome'] }];
+      checkWait = 1;
+      return { since: at(now) };
+    }),
+    serverAnswers: () => {
+      if (restarting && restarting.downReads > 0) { restarting.downReads--; return wait(false); }
+      if (restarting) {
+        installedVersion = restarting.target;
+        if (options.latestVersion === undefined) store()?.setItem(UPDATE_PREVIEW_KEY, INSTALLED_PREFIX + restarting.target);
+        restarting = null;
+      }
+      return wait(true);
+    },
+    pollVersion: () => signedIn ? wait(fixtureVersionView(options, me().isAdmin, installedVersion, lastCheck)) : fail(401, 'Sign in first.'),
     // ---------- 4.10 ----------
     listBudgets: () => signedInOnly(visibleBudgets),
     createBudget: (name) => signedInOnly(() => {
       requireAdmin();
       const v = budgetNamed(name);
       if (nameTaken(v)) throw new ApiError(409, 'Another budget already has that name.');
-      const b: Budget = { id: newId('b'), name: v, weekCountWeekday: 'friday', createdAt: fixtureNow().toISOString() };
+      // A moment later than the one made before it, so which budget came first is never a tie.
+      const b: Budget = { id: newId('b'), name: v, weekCountWeekday: 'friday', createdAt: new Date(fixtureNow().getTime() + (++budgetsMade) * 1000).toISOString() };
       budgets = byName([...budgets, b]);
       return b;
     }),

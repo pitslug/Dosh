@@ -21,6 +21,14 @@ public sealed class ApiProblem : Exception
     /// <summary>A fixed machine-readable code, sent as <c>code</c> in the problem body, or null.</summary>
     public string? Code { get; }
 
+    /// <summary>The code and words of a sqlite lock wait that ran out (docs/SPEC.md 4.33, "Several connections at once").</summary>
+    public const string DatabaseBusyCode = "database_busy";
+
+    public const string DatabaseBusyDetail = "Another change is being saved. Try again in a moment.";
+
+    /// <summary>409 <c>database_busy</c>: another connection held the database's write lock past the wait.</summary>
+    public static ApiProblem DatabaseBusy() => Conflict(DatabaseBusyDetail, DatabaseBusyCode);
+
     /// <summary>
     /// 404: the current budget is gone (deleted after the request passed <c>BudgetAccessFilter</c>). The same body the
     /// filter sends, so the client treats it the same way.
@@ -70,10 +78,12 @@ public sealed class ApiErrorFilter : IEndpointFilter
         }
         catch (ApiProblem problem)
         {
-            return problem.Code is null
-                ? Results.Problem(title: problem.Title, detail: problem.Message, statusCode: problem.Status)
-                : Results.Problem(title: problem.Title, detail: problem.Message, statusCode: problem.Status,
-                    extensions: new Dictionary<string, object?> { ["code"] = problem.Code });
+            return ResultOf(problem);
+        }
+        catch (Exception e) when (Budget.BudgetService.IsDatabaseBusy(e))
+        {
+            // A sqlite lock wait that ran out, bare or wrapped by a save: a clash, never a 500 (docs/SPEC.md 4.33).
+            return ResultOf(ApiProblem.DatabaseBusy());
         }
         catch (DbUpdateException)
         {
@@ -85,6 +95,12 @@ public sealed class ApiErrorFilter : IEndpointFilter
                 statusCode: StatusCodes.Status409Conflict);
         }
     }
+
+    private static IResult ResultOf(ApiProblem problem) =>
+        problem.Code is null
+            ? Results.Problem(title: problem.Title, detail: problem.Message, statusCode: problem.Status)
+            : Results.Problem(title: problem.Title, detail: problem.Message, statusCode: problem.Status,
+                extensions: new Dictionary<string, object?> { ["code"] = problem.Code });
 }
 
 /// <summary>Formats cents for messages, for example -$1,234.50. Integer arithmetic only.</summary>

@@ -39,7 +39,7 @@ public sealed class FirstUserSetup(AppDbContext db, SettingsVersionHold hold)
                 await tx.CommitAsync(ct);
                 return true;
             }
-            catch (DbUpdateException ex)
+            catch (DbUpdateException ex) when (!Budgeting.Api.Budget.BudgetService.IsDatabaseBusy(ex))
             {
                 failure = ex;
                 await tx.RollbackAsync(ct);

@@ -47,7 +47,7 @@ public sealed class OidcLinkService(AppDbContext db, SignInSettingsService setti
             db.ChangeTracker.Clear();
             return OidcUserResult.Refuse(OidcRefusal.SessionMismatch); // the password changed meanwhile, which ended this session
         }
-        catch (DbUpdateException)
+        catch (DbUpdateException ex) when (!Budgeting.Api.Budget.BudgetService.IsDatabaseBusy(ex))
         {
             db.ChangeTracker.Clear();
             return OidcUserResult.Refuse(OidcRefusal.LinkInUse); // attached to someone else by a concurrent request

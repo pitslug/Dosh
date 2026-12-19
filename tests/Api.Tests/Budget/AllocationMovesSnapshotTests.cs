@@ -38,7 +38,7 @@ public class AllocationMovesSnapshotTests
         .Select(l => $"{l.Str("line")} {l.Cents("beforeCents")}>{l.Cents("afterCents")}").ToList();
 
     [Fact]
-    public async Task The_moves_read_asks_for_a_repeatable_read_transaction()
+    public async Task The_moves_read_asks_for_a_repeatable_read_transaction_on_postgres_and_begins_its_own_deferred_one_on_sqlite()
     {
         var levels = new TransactionLevels();
         using var app = new FixedDateApp("2026-11-20", levels);
@@ -47,7 +47,11 @@ public class AllocationMovesSnapshotTests
 
         await app.Api.Get($"/api/budget/2026-11/categories/{groceries}/moves");
 
-        Assert.Equal([IsolationLevel.RepeatableRead], levels.Seen);
+        // On sqlite EF Core's own begin is BEGIN IMMEDIATE, which takes the write lock (docs/SPEC.md 4.33), so the read
+        // begins a deferred transaction on the connection and hands it to EF: none is begun through EF. That it never waits
+        // for a writer is SqliteRealFileTests' moves-list test.
+        var postgres = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("TEST_POSTGRES"));
+        Assert.Equal(postgres ? [IsolationLevel.RepeatableRead] : [], levels.Seen);
     }
 
     /// <summary>Counts the queries that read the moves list's table.</summary>

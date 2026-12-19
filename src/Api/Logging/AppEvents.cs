@@ -13,6 +13,7 @@ public static partial class AppEvents
     public const string BudgetCategory = "Budgeting.Api.Budget";
     public const string BankFeedCategory = "Budgeting.Api.BankFeed";
     public const string FileImportCategory = "Budgeting.Api.FileImport";
+    public const string UpdateCategory = "Budgeting.Api.Update";
 
     public static ILogger Logger(HttpContext http, string category) =>
         http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(category);
@@ -96,6 +97,27 @@ public static partial class AppEvents
     [LoggerMessage(Level = LogLevel.Warning, Message = "A snapshot left without its note could not be dropped {Snapshot} {FailureType}")]
     public static partial void SnapshotNotDropped(ILogger logger, string snapshot, string failureType);
 
+    [LoggerMessage(Level = LogLevel.Warning, Message = "A database snapshot file could not be renamed or deleted {Snapshot} {FailureType}")]
+    public static partial void SnapshotFileNotChanged(ILogger logger, string snapshot, string failureType);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "No snapshot is taken for a sqlite data source given as a file: address. Give DB_SQLITE a plain file path to have one taken before each upgrade.")]
+    public static partial void SqliteSnapshotUriSource(ILogger logger);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "No snapshot of the database could be taken before migrating, so start-up stopped and nothing was migrated {FailureType}. The disk may be full, or the snapshots folder beside the database file may not be writable. Set DB_SNAPSHOT=off to skip the snapshot for this start.")]
+    public static partial void SqliteSnapshotFailed(ILogger logger, string failureType);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "This sqlite database was made by a development build and cannot be upgraded. Move it aside and start again.")]
+    public static partial void SqliteMadeByDevelopmentBuild(ILogger logger);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "The sqlite database did not switch to write-ahead logging, so start-up stopped. Keep the database file on a local disk in a folder the app may write to.")]
+    public static partial void SqliteJournalModeRefused(ILogger logger);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The sqlite database could not be checkpointed when the server stopped {FailureType}; its -wal still holds recent changes, which the next start reads.")]
+    public static partial void SqliteStopCheckpointFailed(ILogger logger, string failureType);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The sqlite database's checkpoint at the stop could not finish, because another connection to it was still open; the write-ahead log may not have been emptied.")]
+    public static partial void SqliteStopCheckpointBusy(ILogger logger);
+
     [LoggerMessage(Level = LogLevel.Error, Message = "DB_SNAPSHOT must be on or off; start-up stopped")]
     public static partial void SnapshotSettingInvalid(ILogger logger);
 
@@ -138,6 +160,10 @@ public static partial class AppEvents
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Budget deleted {BudgetId} {By}")]
     public static partial void BudgetDeleted(ILogger logger, Guid budgetId, Guid? by);
+
+    /// <summary>The suggested list was added to a budget (docs/SPEC.md 4.38): counts only, never a name.</summary>
+    [LoggerMessage(Level = LogLevel.Information, Message = "Suggested categories added {BudgetId} {Groups} {Categories} {By}")]
+    public static partial void StarterCategoriesAdded(ILogger logger, Guid budgetId, int groups, int categories, Guid? by);
 
     // Import. A stop or refusal is logged by its code only: the stop message names accounts and categories. Accounts whose
     // source transactions do not add up to the source's balance are logged as a count, never by name or amount.
@@ -307,4 +333,52 @@ public static partial class AppEvents
     /// <summary>A bank file import's save failed on a clash (a row it held changed): answered 409, nothing saved. The exception's type name only.</summary>
     [LoggerMessage(Level = LogLevel.Information, Message = "Bank file import clashed {AccountId} {FailureType}")]
     public static partial void FileImportClashed(ILogger logger, Guid accountId, string failureType);
+
+    // Update available (docs/SPEC.md 4.36): fixed words, a status or a type name. Never a body, a version or an address.
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "INSTALL_KIND must be server or windows; start-up stopped")]
+    public static partial void InstallKindInvalid(ILogger logger);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "UPDATE_CHECK must be on or off; start-up stopped")]
+    public static partial void UpdateCheckSettingInvalid(ILogger logger);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "UPDATE_REPOSITORY must be a GitHub owner and repository, as owner/name; start-up stopped")]
+    public static partial void UpdateRepositoryInvalid(ILogger logger);
+
+    /// <summary>A release check failed and the last answer is kept: GitHub's status, or the exception's type name, or a fixed word.</summary>
+    [LoggerMessage(Level = LogLevel.Debug, Message = "Update check failed {Status} {FailureType}")]
+    public static partial void UpdateCheckFailed(ILogger logger, int? status, string? failureType);
+
+    // The Windows app (docs/SPEC.md 4.34): fixed words only.
+
+    /// <summary>An administrator pressed Install (docs/SPEC.md 4.36) and the tray's update event was signalled.</summary>
+    [LoggerMessage(Level = LogLevel.Information, Message = "Install asked of the tray {UserId}")]
+    public static partial void UpdateInstallAsked(ILogger logger, Guid? userId);
+
+    /// <summary>Install was pressed with an update ready, but this process was given no update event to signal.</summary>
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Install could not reach the tray")]
+    public static partial void UpdateInstallNoTray(ILogger logger);
+
+    /// <summary>Install was pressed, but the tray did not take the request within the wait (it refused, or is not there).</summary>
+    [LoggerMessage(Level = LogLevel.Information, Message = "Install was not taken by the tray")]
+    public static partial void UpdateInstallNotTaken(ILogger logger);
+
+    /// <summary>An administrator pressed Check for updates (docs/SPEC.md 4.36) and a check was asked for (not one within the minute).</summary>
+    [LoggerMessage(Level = LogLevel.Information, Message = "Update check asked {UserId}")]
+    public static partial void UpdateCheckAsked(ILogger logger, Guid? userId);
+
+    /// <summary>Check for updates was pressed on Windows, but the tray's update check event could not be set.</summary>
+    [LoggerMessage(Level = LogLevel.Information, Message = "Update check could not reach the tray")]
+    public static partial void UpdateCheckNotSignalled(ILogger logger);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "STOP_WHEN_STDIN_CLOSES must be true or false; start-up stopped")]
+    public static partial void StopWhenStdinClosesInvalid(ILogger logger);
+
+    /// <summary>Standard input closed while <c>STOP_WHEN_STDIN_CLOSES</c> is on, so the app is stopping.</summary>
+    [LoggerMessage(Level = LogLevel.Information, Message = "Standard input closed; stopping")]
+    public static partial void StandardInputClosed(ILogger logger);
+
+    /// <summary>Recovery's outcome could not be written to <c>AUTH_RESET_OUTCOME_FILE</c>: the exception's type name only.</summary>
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The recovery outcome could not be written {FailureType}")]
+    public static partial void RecoveryOutcomeNotWritten(ILogger logger, string failureType);
 }

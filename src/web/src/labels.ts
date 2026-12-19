@@ -31,8 +31,32 @@ export const L = {
   allAccounts: 'All accounts',
   /** The side panel's last line: the running version, from the server (SPEC 4.16). */
   version: (v: string) => `Version ${v}`,
+  /** The box above it while a newer release exists (SPEC 4.36, owner 18 December 2026): the words before the version, in bold. */
+  newVersion: 'New version available: ',
+  whatsNew: "What's new",
+  install: 'Install',
+  tryAgain: 'Try again',
+  didNotInstall: (v: string) => `${v} did not install`,
+  /** After the reload on the new version. */
+  nowVersion: (app: string, v: string) => `${app} is now ${v}`,
+  /** The installing screen (SPEC 4.36): its heading, its three steps, the line under them and the note after three minutes. */
+  updatingTo: (v: string) => `Updating to ${v}`,
+  closingApp: (app: string) => `Closing ${app}`,
+  installingVersion: (v: string) => `Installing ${v}`,
+  openingBudget: 'Opening your budget',
+  budgetCopied: 'Your budget is copied before the new version opens it.',
+  /** Check for updates beside the version (SPEC 4.36, owner 19 December 2026): its name, and what it says beside it. */
+  checkForUpdates: 'Check for updates',
+  checking: 'Checking…',
+  upToDate: 'Up to date',
+  checkFailed: 'Could not check for updates. Try again later.',
+  /** While the Windows tray downloads what a check found, and when that download fails (owner, 19 December 2026). */
+  downloading: 'Update found. Downloading…',
+  downloadFailed: 'Could not download the update. Try again later.',
+  updateSlow: (app: string) => `${app} has not come back yet. If it does not, start it from the Start menu; this page carries on when it answers.`,
   settings: 'Settings',
   budgetSettings: 'Budget settings',
+  gettingStarted: 'Getting started',
   newBudget: 'New budget',
   setUpPay: 'Set up pay',
   signOut: 'Sign out',

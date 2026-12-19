@@ -30,10 +30,25 @@ export type FreshSignIn = 'password' | 'oidc';
 
 // ---------- 4.1 Sign-in ----------
 
-/** GET /version (SPEC 4.16): the version of the running app, as the server was built with it. */
-export interface AppVersion {
+/**
+ * GET /version (SPEC 4.16 and 4.36): the version of the running app, as the server was built with it; `latest`, a newer
+ * release (or Windows test build) when there is one above it, otherwise null; `releaseUrl`, its release page (null for a test
+ * build); whether this is a server or the Windows app; `canInstall`, whether the person reading may press Install now
+ * (the Windows app, an update ready, an administrator); `canCheck` and `lastCheck`, Check for updates (owner, 19 December 2026).
+ */
+export interface VersionView {
   version: string;
+  latest: string | null;
+  releaseUrl: string | null;
+  installKind: 'server' | 'windows';
+  canInstall: boolean;
+  /** Whether the person reading may press Check for updates (SPEC 4.36): an administrator, where this copy checks. */
+  canCheck: boolean;
+  /** The last check's end (UTC, to the millisecond) and outcome, for an administrator only; otherwise null. */
+  lastCheck: LastCheck | null;
 }
+
+export interface LastCheck { at: string; outcome: 'upToDate' | 'found' | 'failed' | 'downloading' | 'downloadFailed' }
 
 export interface AuthConfig {
   appName: string;
@@ -1004,6 +1019,19 @@ export interface ComingUpEntry {
   kind: 'pay' | 'bill'; scheduledItemId: Id; categoryId: Id | null; name: string; date: IsoDate; amountCents: Cents; covered: boolean | null;
 }
 
+/**
+ * Getting started (SPEC 4.38): which of the six steps the budget has done, as at today whatever month is viewed, what
+ * today's month still has to give a job (0 unless Unallocated is above zero), and whether the suggested list is offered.
+ * The client works none of it out.
+ */
+export interface GettingStarted {
+  accounts: boolean; pay: boolean; envelopes: boolean; needs: boolean; allocated: boolean; spending: boolean;
+  stillNeedsAJobCents: Cents; offersSuggestedList: boolean;
+}
+
+/** What `POST /categories/starter` added (SPEC 4.38). */
+export interface StarterResult { groupCount: number; categoryCount: number }
+
 /** Days of cash on the month read (SPEC 4.30). Every figure is the server's. */
 export interface DaysOfCash { days: number; dailySpendCents: Cents; fromDate: IsoDate; toDate: IsoDate }
 
@@ -1030,6 +1058,8 @@ export interface BudgetMonth {
    * to judge: the page shows a dash and "Not enough spending yet".
    */
   daysOfCash: DaysOfCash | null;
+  /** Getting started's facts (SPEC 4.38), on every budget. */
+  gettingStarted: GettingStarted;
   weeksInMonth: number;
   weekCountWeekday: Weekday;
   weeksToPay: WeeksToPay | null;

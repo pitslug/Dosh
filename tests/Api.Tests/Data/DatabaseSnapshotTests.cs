@@ -168,7 +168,7 @@ public class DatabaseSnapshotTests
         var copies = DatabaseSnapshot.CopiesOf(database, databases);
 
         Assert.Equal(4, copies.Count);
-        Assert.All(copies, c => Assert.Null(c.Note));
+        Assert.All(copies, c => Assert.Equal(SnapshotState.Unknown, c.State));
         Assert.Null(DatabaseSnapshot.ToReuse(copies, Noon));
         var plan = DatabaseSnapshot.Settle(copies, taken: null);
         Assert.Empty(plan.Drop);
@@ -178,8 +178,9 @@ public class DatabaseSnapshotTests
     [Fact]
     public void A_copy_of_a_short_database_whose_note_names_no_source_is_still_read()
     {
-        var copy = Assert.Single(CopiesIn(Copy("20261206010203", Note(SnapshotState.Good, 5))));
+        var copy = Assert.Single(DatabaseSnapshot.NotedCopiesOf("dosh", [Copy("20261206010203", Note(SnapshotState.Good, 5))]));
         Assert.Equal(Note(SnapshotState.Good, 5), copy.Note);
+        Assert.Equal(new SnapshotCopy("dosh_snap_20261206010203", Noon, 5, "M5", SnapshotState.Good), copy.Copy);
     }
 
     private static readonly string Backslash = ((char)92).ToString();
@@ -284,7 +285,7 @@ public class DatabaseSnapshotTests
         Assert.Equal(["dosh_snap_20261001000000"], plan.Drop);
         Assert.Equal(0, plan.Unknown);
         // The copy kept is the one the first image took; reusing it rewrote nothing.
-        Assert.Equal(first, DatabaseSnapshot.CopiesOf("dosh", databases).Single(c => c.Name == "dosh_snap_20261206010000").Note?.Version);
+        Assert.Equal(first, DatabaseSnapshot.NotedCopiesOf("dosh", databases).Single(c => c.Copy.Name == "dosh_snap_20261206010000").Note?.Version);
     }
 
     [Fact]

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bankLabel, connectReturnTo, errorWords, feedTimeText, firstOfMonth, readFeedReturn, withoutFeedReturn } from './logic';
+import { bankLabel, connectReturnTo, errorWords, feedTimeText, readFeedReturn, withoutFeedReturn } from './logic';
 
 describe('bank feed words and return addresses', () => {
   it('words only the callback’s own codes, exactly as the mock-up, and nothing for an unknown one', () => {
@@ -37,7 +37,4 @@ describe('bank feed words and return addresses', () => {
     expect(feedTimeText(new Date(2025, 0, 3, 12, 0).toISOString(), now)).toBe('3 Jan 2025, 12:00 pm');
   });
 
-  it('starts the feed from the first of this month', () => {
-    expect(firstOfMonth(new Date(2026, 11, 10))).toBe('2026-12-01');
-  });
 });

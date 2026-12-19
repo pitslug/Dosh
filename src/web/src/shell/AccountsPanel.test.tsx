@@ -1,20 +1,76 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
-import type { Account } from '../api/types';
+import type { Account, VersionView } from '../api/types';
+import type { Api } from '../api/api';
+import { ApiError } from '../api/api';
 
 // The panel reads the server's accounts and nothing else: no register, no rows. The counts here match no rows at all,
 // so a dot can only come from the server's attentionCount.
-const served = vi.hoisted(() => ({ accounts: [] as Account[], version: undefined as { version: string } | undefined }));
+const served = vi.hoisted(() => ({
+  accounts: [] as Account[],
+  version: undefined as VersionView | undefined,
+  appName: 'Household Budget' as string | undefined,
+  /** Install's answers, first first: a version for 202 (from 4.5.6), an answer, an error for a refusal, or 'hold' until `release`. */
+  install: [] as (string | { from: string; version: string } | Error | 'hold')[],
+  installs: 0,
+  release: null as ((v: { from: string; version: string }) => void) | null,
+  /** The installing screen's reads: null holds them for ever (the default); otherwise what they answer. */
+  serverVersion: null as string | null,
+  polls: 0,
+  /** Check for updates (SPEC 4.36): the press's answers, first first (a since, or an error for a refusal). */
+  check: [] as (string | Error)[],
+  checks: 0,
+  /** The version reads a check makes, first first: a read, or 'hold' for one that never answers. The last is repeated. */
+  reads: [] as (VersionView | 'hold')[],
+  readCount: 0,
+  /** The signal each check read was given, in order. */
+  signals: [] as (AbortSignal | undefined)[],
+}));
+vi.mock('../api', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../api')>();
+  const api = {
+    installUpdate: () => {
+      served.installs++;
+      const next = served.install.shift() ?? '4.6.0';
+      if (next === 'hold') return new Promise<{ from: string; version: string }>((resolve) => { served.release = resolve; });
+      if (next instanceof Error) return Promise.reject(next);
+      return Promise.resolve(typeof next === 'string' ? { from: '4.5.6', version: next } : next);
+    },
+    checkForUpdates: () => {
+      served.checks++;
+      const next = served.check.shift() ?? '2026-12-19T01:00:00.000+00:00';
+      return next instanceof Error ? Promise.reject(next) : Promise.resolve({ since: next });
+    },
+    getVersion: (signal?: AbortSignal) => {
+      served.readCount++;
+      served.signals.push(signal);
+      const next = served.reads.length > 1 ? served.reads.shift() : served.reads[0];
+      if (next === undefined || next === 'hold') return new Promise<VersionView>(() => {});
+      return Promise.resolve(next);
+    },
+    serverAnswers: () => served.serverVersion === null ? new Promise<boolean>(() => {}) : Promise.resolve(true),
+    pollVersion: () => {
+      if (served.serverVersion === null) return new Promise<VersionView>(() => {});
+      served.polls++;
+      return Promise.resolve({ version: served.serverVersion } as VersionView);
+    },
+  } as unknown as Api;
+  return { ...real, useFixtures: false, api };
+});
 vi.mock('../queries', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../queries')>()),
   useAccounts: () => ({ data: served.accounts }),
   useVersion: () => ({ data: served.version }),
+  useAuthConfig: () => ({ data: served.appName === undefined ? undefined : { appName: served.appName } }),
 }));
 
 const { AccountsPanel, ACCOUNT_EDIT_HINT } = await import('./AccountsPanel');
 const withHint = (d: string) => `${d} ${ACCOUNT_EDIT_HINT}`;
 const { BudgetScope } = await import('../budgets/scope');
+const { ToastProvider } = await import('../ui/Toast');
+const { INSTALLING_KEY, installFailed, readInstall, resetUpdateInstall, startInstalling } = await import('./updateInstall');
+const { CHECK_GIVE_UP_MS, CHECK_POLL_MS, CHECK_READ_MS, DOWNLOAD_GIVE_UP_MS, DOWNLOAD_POLL_MS, UP_TO_DATE_MS } = await import('./VersionCheck');
 
 const account = (id: string, name: string, attentionCount: number, extra: Partial<Account> = {}): Account => ({
   id, budgetId: 'b1', name, group: 'cash', trackingKind: null, balanceCents: 1000, clearedBalanceCents: 1000, toApproveCents: 0, notClearedCents: 0, isClosed: false,
@@ -22,14 +78,21 @@ const account = (id: string, name: string, attentionCount: number, extra: Partia
 });
 
 const edited = vi.fn();
+const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query');
+let client = new QueryClient();
 function show(accounts: Account[]) {
   served.accounts = accounts;
+  client = new QueryClient();
   render(
-    <MemoryRouter>
-      <BudgetScope.Provider value="b1">
-        <AccountsPanel activeId={undefined} onAdd={null} onEdit={edited} />
-      </BudgetScope.Provider>
-    </MemoryRouter>,
+    <QueryClientProvider client={client}>
+    <ToastProvider>
+      <MemoryRouter>
+        <BudgetScope.Provider value="b1">
+          <AccountsPanel activeId={undefined} onAdd={null} onEdit={edited} />
+        </BudgetScope.Provider>
+      </MemoryRouter>
+    </ToastProvider>
+    </QueryClientProvider>,
   );
 }
 const ATTENTION = 'Holds transactions to approve or categorise';
@@ -40,7 +103,12 @@ const dotIn = (el: HTMLElement) => el.querySelector<HTMLElement>('.att');
 /** A group's heading button, by the group's label at the start of its name. */
 const heading = (label: string) => screen.getByRole('button', { name: new RegExp(`^. ${label}`) });
 
-afterEach(() => { cleanup(); served.version = undefined; edited.mockClear(); vi.useRealTimers(); });
+afterEach(() => {
+  cleanup(); served.version = undefined; served.appName = 'Household Budget'; edited.mockClear(); vi.useRealTimers();
+  served.install = []; served.installs = 0; served.release = null; served.serverVersion = null; served.polls = 0;
+  served.check = []; served.checks = 0; served.reads = []; served.readCount = 0; served.signals = [];
+  resetUpdateInstall(); sessionStorage.clear();
+});
 
 describe('the attention dot in the accounts panel', () => {
   it('names each account link by the account alone, and describes it with how many wait, singular and plural', () => {
@@ -166,6 +234,17 @@ describe('the red dot of a stopped bank feed (docs/SPEC.md 4.18)', () => {
     expect(cash.querySelectorAll('.att')).toHaveLength(1);
   });
 
+  it('runs the full height of the page whatever its list holds, by the rule ported from the mock-up (owner, 19 December 2026)', async () => {
+    // The version and the update box then sit at the window's foot, not under the last account.
+    const nodeFs = 'node:fs';
+    const fs = (await import(/* @vite-ignore */ nodeFs)) as { readFileSync(path: string, encoding: string): string };
+    const cwd = (globalThis as unknown as { process: { cwd(): string } }).process.cwd();
+    const rule = /^ {2}body\.app main\.shell > \.accounts \{[^}]*\}$/m;
+    const mock = fs.readFileSync(`${cwd}/../../mockups/assets/dosh.css`, 'utf8').match(rule)?.[0];
+    expect(mock).toContain('height: 100%');
+    expect(fs.readFileSync(`${cwd}/src/styles/tokens-and-layout.css`, 'utf8').match(rule)?.[0]).toBe(mock);
+  });
+
   it('is red by the rule ported from the mock-up', async () => {
     const nodeFs = 'node:fs';
     const fs = (await import(/* @vite-ignore */ nodeFs)) as { readFileSync(path: string, encoding: string): string };
@@ -214,14 +293,23 @@ describe('the version at the bottom of the panel', () => {
     return fs.readFileSync(`${cwd}/${file}`, 'utf8');
   };
 
-  it('shows the version the server read gives, as the last thing in the panel, below Add account', () => {
-    served.version = { version: '4.5.6-dev+0a1b2c3' };
+  const view = (v: Partial<VersionView>): VersionView => ({
+    version: '4.5.6', latest: null, releaseUrl: null, installKind: 'server', canInstall: false, canCheck: false, lastCheck: null, ...v,
+  });
+
+  it('shows the version the server read gives, pinned at the foot of the panel below the scrolling list', () => {
+    served.version = view({ version: '4.5.6-dev+0a1b2c3' });
     show([account('a1', 'Everyday', 0)]);
     const line = screen.getByText('Version 4.5.6-dev+0a1b2c3');
     expect(line.classList.contains('version')).toBe(true);
-    const panel = line.closest('.acct-scroll') as HTMLElement; // the list under the budget name (it scrolls, the menu floats)
-    expect(panel.lastElementChild).toBe(line);
-    expect(line.previousElementSibling).toBe(screen.getByRole('button', { name: '+ Add account' }));
+    const foot = line.parentElement as HTMLElement;
+    expect(foot.className).toBe('acct-foot');
+    expect(foot.lastElementChild).toBe(line);
+    // Outside the list that scrolls, as the panel's last part.
+    expect(foot.closest('.acct-scroll')).toBeNull();
+    expect(foot.previousElementSibling?.className).toBe('acct-scroll');
+    expect((foot.closest('.acct-list') as HTMLElement).lastElementChild).toBe(foot);
+    expect(screen.getByRole('button', { name: '+ Add account' }).closest('.acct-scroll')).toBeTruthy();
   });
 
   it('shows no version line until the read has answered, and never one of its own', () => {
@@ -235,6 +323,432 @@ describe('the version at the bottom of the panel', () => {
     const mock = (await css('../../mockups/assets/dosh.css')).match(rule)?.[0];
     expect(mock).toBeTruthy();
     expect((await css('src/styles/tokens-and-layout.css')).match(rule)?.[0]).toBe(mock);
+  });
+
+  // Update available (SPEC 4.36, owner 18 December 2026): a box above the version while the read names a newer one.
+  const releasePage = 'https://github.com/example-owner/example-app/releases/tag/v4.6.0';
+  const box = () => document.querySelector<HTMLElement>('.acct-foot .update-box');
+
+  it('shows no box while the read names no newer version', () => {
+    served.version = view({});
+    show([account('a1', 'Everyday', 0)]);
+    expect(screen.getByText('Version 4.5.6')).toBeTruthy();
+    expect(box()).toBeNull();
+  });
+
+  it('on a server, says a new version is available with a link to what is new, and no button and no instructions', () => {
+    served.version = view({ latest: '4.6.0', releaseUrl: releasePage });
+    show([account('a1', 'Everyday', 0)]);
+    const b = box() as HTMLElement;
+    expect(b.getAttribute('role')).toBe('status');
+    expect(b.nextElementSibling?.textContent).toBe('Version 4.5.6');
+    expect(b.querySelector('.ub-head')?.textContent).toBe('New version available: 4.6.0');
+    expect(b.querySelector('.ub-head b')?.textContent).toBe('4.6.0');
+    const link = within(b).getByRole('link', { name: "What's new" });
+    expect(link.getAttribute('href')).toBe(releasePage);
+    expect(link.getAttribute('target')).toBe('_blank');
+    expect(link.getAttribute('rel')).toBe('noreferrer');
+    expect(within(b).queryByRole('button')).toBeNull();
+    expect(b.textContent).toBe("New version available: 4.6.0What's new");
+  });
+
+  it('on Windows, offers Install to someone the server says may install', () => {
+    served.version = view({ latest: '4.6.0', releaseUrl: releasePage, installKind: 'windows', canInstall: true });
+    show([account('a1', 'Everyday', 0)]);
+    const b = box() as HTMLElement;
+    expect(b.querySelector('.ub-head')?.textContent).toBe('New version available: 4.6.0');
+    expect(within(b).getByRole('link', { name: "What's new" })).toBeTruthy();
+    expect(within(b).getByRole('button', { name: 'Install' }).closest('.ub-acts')).toBeTruthy();
+  });
+
+  it('on Windows, offers no button to someone who may not install', () => {
+    served.version = view({ latest: '4.6.0', releaseUrl: releasePage, installKind: 'windows', canInstall: false });
+    show([account('a1', 'Everyday', 0)]);
+    expect(within(box() as HTMLElement).queryByRole('button')).toBeNull();
+    expect(within(box() as HTMLElement).getByRole('link', { name: "What's new" })).toBeTruthy();
+  });
+
+  it('on Windows, leaves out What\'s new for a test build the read gives no page for', () => {
+    served.version = view({ latest: '4.6.0-test.3', installKind: 'windows', canInstall: true });
+    show([account('a1', 'Everyday', 0)]);
+    expect(box()?.querySelector('.ub-head')?.textContent).toBe('New version available: 4.6.0-test.3');
+    expect(within(box() as HTMLElement).queryByRole('link')).toBeNull();
+  });
+
+  it('Install asks the server once, remembers the running and the answered version, and shows the screen for the answer', async () => {
+    // The answer is the one authority on what installs: here newer than the cached read's latest.
+    served.version = view({ latest: '4.6.0', releaseUrl: releasePage, installKind: 'windows', canInstall: true });
+    served.install = ['4.6.1'];
+    show([account('a1', 'Everyday', 0)]);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Install' })); });
+
+    expect(served.installs).toBe(1);
+    expect(screen.getByRole('dialog', { name: 'Updating to 4.6.1' })).toBeTruthy();
+    expect(JSON.parse(sessionStorage.getItem(INSTALLING_KEY) ?? 'null')).toEqual({ from: '4.5.6', to: '4.6.1' });
+  });
+
+  // Every fact the screen judges on comes from Install's answer (third review): the cached read's version is not the server's
+  // own when another tab already updated it.
+  it('judges on the answer\'s from, never the cached read\'s version: the server still on it is Closing, not installed', async () => {
+    served.version = view({ version: '4.5.6', latest: '4.6.1', installKind: 'windows', canInstall: true });
+    served.install = [{ from: '4.6.0', version: '4.6.1' }];
+    served.serverVersion = '4.6.0';
+    show([account('a1', 'Everyday', 0)]);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Install' })); });
+    await waitFor(() => expect(served.polls).toBeGreaterThan(0));
+    await act(async () => { await Promise.resolve(); });
+
+    expect(JSON.parse(sessionStorage.getItem(INSTALLING_KEY) ?? 'null')).toEqual({ from: '4.6.0', to: '4.6.1' });
+    expect(document.querySelector('[aria-current="step"]')?.textContent).toBe('Closing Household Budget');
+    expect(document.getElementById('toast')?.textContent).toBe('');
+  });
+
+  it('Install pressed again while the first is on its way asks nothing more', async () => {
+    served.version = view({ latest: '4.6.0', installKind: 'windows', canInstall: true });
+    served.install = ['hold'];
+    show([account('a1', 'Everyday', 0)]);
+    const install = screen.getByRole('button', { name: 'Install' });
+    await act(async () => { fireEvent.click(install); });
+    expect(install.getAttribute('aria-disabled')).toBe('true');
+    await act(async () => { fireEvent.click(install); });
+    expect(served.installs).toBe(1);
+    expect(screen.queryByRole('dialog')).toBeNull();
+
+    await act(async () => { served.release?.({ from: '4.5.6', version: '4.6.0' }); });
+    expect(screen.getByRole('dialog', { name: 'Updating to 4.6.0' })).toBeTruthy();
+  });
+
+  it('a refused Install says the server\'s words and opens nothing', async () => {
+    served.version = view({ latest: '4.6.0', installKind: 'windows', canInstall: true });
+    served.install = [new ApiError(409, 'No update is ready to install.', null, 'update_not_ready')];
+    show([account('a1', 'Everyday', 0)]);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Install' })); });
+
+    expect(document.getElementById('toast')?.textContent).toBe('No update is ready to install.');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(sessionStorage.getItem(INSTALLING_KEY)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Install' }).getAttribute('aria-disabled')).toBeNull();
+  });
+
+  it('when the version did not install, says so in amber with Try again, which installs again', async () => {
+    served.version = view({ latest: '4.6.0', installKind: 'windows', canInstall: true });
+    startInstalling('4.5.6', '4.6.0');
+    installFailed();
+    show([account('a1', 'Everyday', 0)]);
+    const b = box() as HTMLElement;
+    expect(b.className).toBe('update-box warn');
+    expect(b.querySelector('.ub-head')?.textContent).toBe('4.6.0 did not install');
+    expect(b.textContent).not.toContain('New version available');
+    await act(async () => { fireEvent.click(within(b).getByRole('button', { name: 'Try again' })); });
+
+    expect(served.installs).toBe(1);
+    expect(screen.getByRole('dialog', { name: 'Updating to 4.6.0' })).toBeTruthy();
+  });
+
+  it('when the installing screen closes on did not install, moves the focus to Try again', async () => {
+    served.version = view({ latest: '4.6.0', installKind: 'windows', canInstall: true });
+    startInstalling('4.5.6', '4.6.0');
+    show([account('a1', 'Everyday', 0)]);
+    expect(screen.getByRole('dialog', { name: 'Updating to 4.6.0' })).toBeTruthy();
+
+    await act(async () => { installFailed(); });
+
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Try again' }));
+  });
+
+  it('once the read no longer offers Install, a version that did not install shows the plain box, not amber with no button', () => {
+    served.version = view({ latest: '4.6.0', releaseUrl: releasePage, installKind: 'windows', canInstall: false });
+    startInstalling('4.5.6', '4.6.0');
+    installFailed();
+    show([account('a1', 'Everyday', 0)]);
+
+    const b = box() as HTMLElement;
+    expect(b.className).toBe('update-box');
+    expect(b.querySelector('.ub-head')?.textContent).toBe('New version available: 4.6.0');
+  });
+
+  const record = JSON.stringify({ from: '4.5.6', to: '4.6.0' });
+
+  it('after the page reloads on the new version, says so once and forgets what was installing', async () => {
+    sessionStorage.setItem(INSTALLING_KEY, record);
+    served.version = view({ version: '4.6.0' });
+    show([account('a1', 'Everyday', 0)]);
+
+    expect(document.getElementById('toast')?.textContent).toBe('Household Budget is now 4.6.0');
+    expect(sessionStorage.getItem(INSTALLING_KEY)).toBeNull();
+    expect(box()).toBeNull();
+  });
+
+  it('after the page reloads on a version newer than before, but not the one asked for, says it is now that version', () => {
+    sessionStorage.setItem(INSTALLING_KEY, record);
+    served.version = view({ version: '4.6.1' });
+    show([account('a1', 'Everyday', 0)]);
+
+    expect(document.getElementById('toast')?.textContent).toBe('Household Budget is now 4.6.1');
+    expect(readInstall()).toEqual({ installing: null, failed: null });
+  });
+
+  // A reload while the old version still answers (a session that ended) resumes the screen, whose own rules judge.
+  it('after the page reloads on the version before, resumes the installing screen rather than say did not install', () => {
+    sessionStorage.setItem(INSTALLING_KEY, record);
+    served.version = view({ latest: '4.6.0', installKind: 'windows', canInstall: true });
+    show([account('a1', 'Everyday', 0)]);
+
+    expect(screen.getByRole('dialog', { name: 'Updating to 4.6.0' })).toBeTruthy();
+    expect(readInstall()).toEqual({ installing: { from: '4.5.6', to: '4.6.0' }, failed: null });
+    expect(sessionStorage.getItem(INSTALLING_KEY)).toBe(record);
+    expect(document.getElementById('toast')?.textContent).toBe('');
+  });
+
+  it('waits for the app name before saying the new version is in', () => {
+    sessionStorage.setItem(INSTALLING_KEY, record);
+    served.appName = undefined;
+    served.version = view({ version: '4.6.0' });
+    show([account('a1', 'Everyday', 0)]);
+
+    expect(sessionStorage.getItem(INSTALLING_KEY)).toBe(record);
+  });
+
+  // Check for updates (SPEC 4.36, owner 19 December 2026): a circular arrow beside the version, for an administrator.
+  describe('Check for updates', () => {
+    const SINCE = '2026-12-19T01:00:00.000+00:00';
+    const ended = (outcome: 'upToDate' | 'found' | 'failed' | 'downloading' | 'downloadFailed', at = '2026-12-19T01:00:00.000+00:00') => view({ canCheck: true, lastCheck: { at, outcome } });
+    const older = ended('upToDate', '2026-12-19T00:59:59.999+00:00');
+    const arrow = () => screen.getByRole('button', { name: 'Check for updates' });
+    const said = () => document.querySelector<HTMLElement>('.acct-foot .version .vcheck-said');
+    const press = async () => { await act(async () => { fireEvent.click(arrow()); await Promise.resolve(); }); };
+    const pass = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
+
+    it('shows the arrow beside the version only to someone the server says may check, named and titled', () => {
+      served.version = view({ canCheck: true });
+      show([account('a1', 'Everyday', 0)]);
+      const button = arrow();
+      expect(button.getAttribute('title')).toBe('Check for updates');
+      expect(button.className).toBe('vcheck');
+      expect(button.parentElement?.className).toBe('version');
+      expect(button.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
+      expect(said()).toBeNull();
+      cleanup();
+      served.version = view({ canCheck: false });
+      show([account('a1', 'Everyday', 0)]);
+      expect(screen.queryByRole('button', { name: 'Check for updates' })).toBeNull();
+    });
+
+    it('says Checking… with the arrow spinning and aria-disabled, keeping the focus, until a read whose check ended at or after since: Up to date', async () => {
+      vi.useFakeTimers();
+      served.version = view({ canCheck: true });
+      served.check = [SINCE];
+      served.reads = [older, ended('upToDate')];
+      show([account('a1', 'Everyday', 0)]);
+      arrow().focus();
+
+      await press();
+      expect(arrow().className).toBe('vcheck spinning');
+      expect(arrow().getAttribute('aria-disabled')).toBe('true');
+      expect(document.activeElement).toBe(arrow());
+      expect(said()?.textContent).toBe('Checking…');
+      expect(said()?.getAttribute('role')).toBe('status');
+      expect(served.readCount).toBe(1);
+
+      await pass(CHECK_POLL_MS);
+      expect(served.readCount).toBe(2);
+      expect(said()?.textContent).toBe('Up to date');
+      expect(said()?.classList.contains('vcheck-fail')).toBe(false);
+      expect(arrow().className).toBe('vcheck');
+      expect(arrow().getAttribute('aria-disabled')).toBeNull();
+      expect(document.activeElement).toBe(arrow());
+
+      // It fades after a few seconds, and nothing more is read.
+      await pass(UP_TO_DATE_MS);
+      expect(said()).toBeNull();
+      expect(served.readCount).toBe(2);
+    });
+
+    it('says the failure words in red when the check failed, and they stay', async () => {
+      vi.useFakeTimers();
+      served.version = view({ canCheck: true });
+      served.reads = [ended('failed')];
+      show([account('a1', 'Everyday', 0)]);
+
+      await press();
+      await pass(0);
+      expect(said()?.textContent).toBe('Could not check for updates. Try again later.');
+      expect(said()?.className).toBe('vcheck-said vcheck-fail');
+      await pass(UP_TO_DATE_MS * 2);
+      expect(said()?.textContent).toBe('Could not check for updates. Try again later.');
+    });
+
+    it('when a newer version is found, keeps the read as the version read (the box shows above) and says nothing beside the arrow', async () => {
+      vi.useFakeTimers();
+      served.version = view({ canCheck: true });
+      const found = { ...ended('found'), latest: '4.6.0' };
+      served.reads = [found];
+      show([account('a1', 'Everyday', 0)]);
+
+      await press();
+      await pass(0);
+      expect(client.getQueryData(['version'])).toEqual(found);
+      expect(said()).toBeNull();
+      expect(arrow().getAttribute('aria-disabled')).toBeNull();
+    });
+
+    it('a refused press says the server\'s words in red and reads nothing', async () => {
+      vi.useFakeTimers();
+      served.version = view({ canCheck: true });
+      served.check = [new ApiError(409, 'Dosh is set not to check for updates.', null, 'update_check_off')];
+      show([account('a1', 'Everyday', 0)]);
+
+      await press();
+      await pass(0);
+      expect(said()?.textContent).toBe('Dosh is set not to check for updates.');
+      expect(said()?.className).toBe('vcheck-said vcheck-fail');
+      expect(served.readCount).toBe(0);
+      expect(arrow().getAttribute('aria-disabled')).toBeNull();
+    });
+
+    it('makes one read at a time: a read with no answer by its deadline counts as nothing read, then the next is made', async () => {
+      vi.useFakeTimers();
+      served.version = view({ canCheck: true });
+      served.reads = ['hold', ended('upToDate')];
+      show([account('a1', 'Everyday', 0)]);
+
+      await press();
+      await pass(CHECK_READ_MS - 1);
+      expect(served.readCount).toBe(1);
+      expect(served.signals[0]?.aborted).toBe(false);
+      await pass(1);
+      // Its deadline aborts the read, so no read is left on its way when the next begins.
+      expect(served.signals[0]?.aborted).toBe(true);
+      expect(served.readCount).toBe(1);
+      await pass(CHECK_POLL_MS);
+      expect(served.readCount).toBe(2);
+      expect(said()?.textContent).toBe('Up to date');
+    });
+
+    it('gives up with the failure words when no read carries the check within three minutes', async () => {
+      vi.useFakeTimers();
+      served.version = view({ canCheck: true });
+      served.reads = [older];
+      show([account('a1', 'Everyday', 0)]);
+
+      await press();
+      await pass(CHECK_GIVE_UP_MS - CHECK_POLL_MS);
+      expect(said()?.textContent).toBe('Checking…');
+      await pass(CHECK_POLL_MS * 2);
+      expect(said()?.textContent).toBe('Could not check for updates. Try again later.');
+      const reads = served.readCount;
+      await pass(CHECK_POLL_MS * 5);
+      expect(served.readCount).toBe(reads);
+    });
+
+    // Review, 19 December 2026: on Windows the tray downloads what it found before the box can show; the page waits for it.
+    it('while the tray downloads what it found, says so with the arrow still spinning and reads every ten seconds until the box can show', async () => {
+      vi.useFakeTimers();
+      served.version = view({ canCheck: true, installKind: 'windows' });
+      const found = { ...ended('found', '2026-12-19T01:03:00.000+00:00'), installKind: 'windows' as const, latest: '4.6.0', canInstall: true };
+      served.reads = [ended('downloading'), ended('downloading', '2026-12-19T01:01:00.000+00:00'), found];
+      show([account('a1', 'Everyday', 0)]);
+
+      await press();
+      await pass(0);
+      expect(said()?.textContent).toBe('Update found. Downloading…');
+      expect(said()?.classList.contains('vcheck-fail')).toBe(false);
+      expect(arrow().className).toBe('vcheck spinning');
+      expect(arrow().getAttribute('aria-disabled')).toBe('true');
+      expect(served.readCount).toBe(1);
+
+      await pass(DOWNLOAD_POLL_MS - 1);
+      expect(served.readCount).toBe(1);
+      await pass(1);
+      expect(served.readCount).toBe(2);
+      expect(said()?.textContent).toBe('Update found. Downloading…');
+
+      await pass(DOWNLOAD_POLL_MS);
+      expect(served.readCount).toBe(3);
+      expect(client.getQueryData(['version'])).toEqual(found);
+      expect(said()).toBeNull();
+      expect(arrow().getAttribute('aria-disabled')).toBeNull();
+    });
+
+    it('says the download failed in red when the tray could not download it', async () => {
+      vi.useFakeTimers();
+      served.version = view({ canCheck: true, installKind: 'windows' });
+      served.reads = [ended('downloading'), ended('downloadFailed', '2026-12-19T01:02:00.000+00:00')];
+      show([account('a1', 'Everyday', 0)]);
+
+      await press();
+      await pass(DOWNLOAD_POLL_MS);
+      expect(said()?.textContent).toBe('Could not download the update. Try again later.');
+      expect(said()?.className).toBe('vcheck-said vcheck-fail');
+      expect(arrow().getAttribute('aria-disabled')).toBeNull();
+    });
+
+    it('waits for a download as long as the tray may take, not three minutes, then says the download failed', async () => {
+      vi.useFakeTimers();
+      served.version = view({ canCheck: true, installKind: 'windows' });
+      served.reads = [ended('downloading')];
+      show([account('a1', 'Everyday', 0)]);
+
+      await press();
+      await pass(CHECK_GIVE_UP_MS * 2);
+      expect(said()?.textContent).toBe('Update found. Downloading…');
+      await pass(DOWNLOAD_GIVE_UP_MS);
+      expect(said()?.textContent).toBe('Could not download the update. Try again later.');
+      const reads = served.readCount;
+      await pass(DOWNLOAD_POLL_MS * 3);
+      expect(served.readCount).toBe(reads);
+    });
+
+    // Review, 19 December 2026 (advisory 5): a found check whose read gives no box is never left saying nothing.
+    it('says the failure words when a check found a version but the read names none, so there is no box', async () => {
+      vi.useFakeTimers();
+      served.version = view({ canCheck: true });
+      served.reads = [ended('found')];
+      show([account('a1', 'Everyday', 0)]);
+
+      await press();
+      await pass(0);
+      expect(said()?.textContent).toBe('Could not check for updates. Try again later.');
+      expect(client.getQueryData(['version'])).toBeUndefined();
+    });
+
+    it('a press while it checks asks nothing more, and a held key does nothing', async () => {
+      vi.useFakeTimers();
+      served.version = view({ canCheck: true });
+      served.reads = [older];
+      show([account('a1', 'Everyday', 0)]);
+
+      await press();
+      await press();
+      expect(served.checks).toBe(1);
+      expect(fireEvent.keyDown(arrow(), { key: 'Enter', repeat: true })).toBe(false);
+      expect(fireEvent.keyDown(arrow(), { key: ' ', repeat: true })).toBe(false);
+      expect(fireEvent.keyDown(arrow(), { key: 'Enter' })).toBe(true);
+    });
+
+    it('reads nothing more once the panel has gone', async () => {
+      vi.useFakeTimers();
+      served.version = view({ canCheck: true });
+      served.reads = [older];
+      show([account('a1', 'Everyday', 0)]);
+
+      await press();
+      cleanup();
+      const reads = served.readCount;
+      await pass(CHECK_POLL_MS * 5);
+      expect(served.readCount).toBe(reads);
+      expect(served.signals.every((s) => s?.aborted)).toBe(true);
+    });
+  });
+
+  it('styles the foot, the box and the installing screen by the rules ported from the mock-up, line for line', async () => {
+    const mock = await css('../../mockups/assets/dosh.css');
+    const port = await css('src/styles/tokens-and-layout.css');
+    const block = /^\/\* The panel's foot[^\n]*\n(?:[^\n]*\n)*?\.us-slow \{[^}]*\}$/m;
+    const rules = mock.match(block)?.[0];
+    expect(rules).toBeTruthy();
+    expect(port.replace(/\r\n/g, '\n').match(block)?.[0]).toBe(rules?.replace(/\r\n/g, '\n'));
   });
 });
 
@@ -442,7 +956,7 @@ describe('the side panel stylesheet rules', () => {
       expect(css).not.toMatch(/\.shell\.three > \.accounts \{ display: block/);
       expect(css).not.toMatch(/\.shell\.budget > \.accounts/);
       expect(css).not.toMatch(/\.shell\.budget \{ grid-template-columns: minmax\(0, 1fr\)/m);
-      expect(css).toMatch(/body\.app main\.shell > \.accounts \{ display: flex; flex-direction: column; overflow: visible; \}/);
+      expect(css).toMatch(/body\.app main\.shell > \.accounts \{ display: flex; flex-direction: column; overflow: visible; height: 100%; \}/);
       // Its width: one custom property, with the default beside it, and a handle drawn only above phone width.
       // One authority: the stylesheet only reads the property (the width shown is worked out in JS, usePanelWidth).
       expect(css).toMatch(/^\.shell\.side \{ grid-template-columns: var\(--panel-w, 264px\) minmax\(0, 1fr\); \}/m);

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { focusHome } from './focusHome';
 import { Outlet, useLocation, useMatch, useNavigate, useParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { ALL_ACCOUNTS_SEGMENT, dropUnscopedViewKeys, rememberBudget } from '../budgets/paths';
@@ -59,12 +60,12 @@ function OneBudget({ budgetId }: { budgetId: string }) {
   // The side panel's add control and the Accounts window's Add account open the same dialog.
   const addAccount = useMemo(() => (shown ? () => { afterDialog.current = null; setFeedReturn(undefined); setDialog({ mode: 'add', budgetId: shown.id }); } : null), [shown]);
   // The dialog gives the focus back to what opened it, unless that has gone meanwhile (an account page's feed strip, once
-  // the feed works again): then the account's name on the page takes it.
+  // the feed works again, or a Getting started step once done): then the page's own place to return to (`focusHome`).
   const wasOpen = useRef(false);
   useEffect(() => {
     // Never while a window is open: the page's heading is behind it, and the window puts the focus back itself.
     if (wasOpen.current && !dialog && document.activeElement === document.body && !document.querySelector('.win')) {
-      document.querySelector<HTMLElement>('.acct-head h1')?.focus();
+      focusHome();
     }
     if (wasOpen.current && !dialog) { const closed = afterDialog.current; afterDialog.current = null; closed?.(); }
     wasOpen.current = !!dialog;

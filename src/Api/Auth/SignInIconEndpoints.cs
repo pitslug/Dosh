@@ -61,7 +61,7 @@ public static class SignInIconEndpoints
         {
             await db.SaveChangesAsync(ct);
         }
-        catch (DbUpdateException) when (inserted)
+        catch (DbUpdateException ex) when (inserted && !Budgeting.Api.Budget.BudgetService.IsDatabaseBusy(ex))
         {
             // Most likely another upload inserted the one row first: replace that row instead. If the row is
             // still not there the failure was something else, and it is not dressed up as a clash.

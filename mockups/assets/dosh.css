@@ -413,6 +413,65 @@ th { z-index: 3; }
 .addacct { width: calc(100% - 16px); margin: 12px 8px 2px; padding: 6px 10px; }
 /* The running version, the side panel's last line: small and quiet. */
 .acct-list .version { margin: 14px 8px 0; font-size: calc(12px * var(--type-scale)); color: var(--muted); }
+.acct-list .version + .version { margin-top: 4px; }
+.acct-list .version a { color: inherit; }
+/* The panel's foot (docs/SPEC.md 4.36): the update box above the version, pinned below the scrolling list. */
+.acct-foot { flex: 0 0 auto; padding-top: 8px; border-top: 1px solid var(--line); margin-top: 8px; }
+.acct-foot .version { margin: 6px 8px 0; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.vcheck { display: inline-grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--muted); cursor: pointer; }
+.vcheck:hover { background: var(--paper); color: var(--ink); }
+.vcheck.spinning svg { animation: us-spin 1s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .vcheck.spinning svg { animation: none; } }
+.vcheck-said { font-size: calc(12px * var(--type-scale)); }
+.vcheck-said.vcheck-fail { color: var(--over); }
+.update-box { margin: 4px 0 0; padding: 10px 12px; border: 1px solid var(--now); border-radius: 8px; background: var(--now-bg); font-size: calc(13px * var(--type-scale)); line-height: 1.4; }
+.update-box.warn { border-color: var(--short); background: var(--short-bg); }
+.update-box p { margin: 0; }
+.update-box p + p { margin-top: 4px; }
+.update-box .ub-head { font-weight: 600; }
+.update-box a { color: inherit; }
+.update-box .ub-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.update-box .btn { padding: 4px 11px; }
+/* Installing an update (docs/SPEC.md 4.36): a screen of its own, the steps ticked as the page sees them happen. */
+.update-screen { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; padding: 24px; background: var(--paper); }
+.us-card { width: min(400px, 100%); padding: 32px 32px 28px; border-radius: 16px; background: var(--surface); box-shadow: 0 20px 60px rgba(20, 38, 45, .14); }
+.us-logo { width: 40px; height: 40px; display: block; margin-bottom: 16px; }
+.us-card h1 { font-family: var(--display); font-size: calc(26px * var(--type-scale)); margin: 0 0 20px; }
+.us-steps { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.us-steps li { display: flex; align-items: center; gap: 12px; font-size: calc(15px * var(--type-scale)); color: var(--muted); }
+.us-steps li.now { color: var(--ink); font-weight: 600; }
+.us-steps li.done { color: var(--ink); }
+.us-steps svg, .us-steps .spin, .us-steps .us-wait { flex: 0 0 20px; width: 20px; height: 20px; }
+.us-steps li.done svg { color: var(--ok); }
+.us-steps .us-wait { display: grid; place-items: center; }
+.us-steps .us-wait::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--line); }
+.us-steps .spin { box-sizing: border-box; border-radius: 50%; border: 2.5px solid var(--now-bg); border-top-color: var(--now); animation: us-spin .9s linear infinite; }
+@keyframes us-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .us-steps .spin { animation: none; border-color: var(--now); } }
+.us-safe { margin: 22px 0 0; padding-top: 14px; border-top: 1px solid var(--line); font-size: calc(13px * var(--type-scale)); color: var(--muted); }
+.us-slow { margin: 10px 0 0; padding: 10px 12px; border-radius: 8px; background: var(--short-bg); font-size: calc(13px * var(--type-scale)); line-height: 1.4; }
+
+/* Getting started (proposed 19 December 2026): one card above the budget for someone new to envelopes; the next step
+   open with why and its button, the others one line each. */
+.getting-started { margin: 0 0 12px; padding: 16px 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.gs-head { display: flex; align-items: flex-start; gap: 16px; }
+.gs-head > div { flex: 1; min-width: 0; }
+.gs-head h2 { font-family: var(--display); font-size: calc(19px * var(--type-scale)); margin: 0; }
+.gs-head p { margin: 4px 0 0; max-width: 62ch; color: var(--muted); font-size: calc(14px * var(--type-scale)); line-height: 1.45; }
+.gs-steps { list-style: none; margin: 14px 0 0; padding: 0; display: grid; gap: 4px; }
+.gs-step { display: flex; align-items: flex-start; gap: 12px; padding: 8px 10px; border-radius: 8px; font-size: calc(14px * var(--type-scale)); }
+.gs-step.next { background: var(--now-bg); }
+.gs-step.later { color: var(--muted); }
+.gs-mark { flex: 0 0 22px; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 50%; border: 1.5px solid var(--line); font-size: calc(12px * var(--type-scale)); font-weight: 600; }
+.gs-step.next .gs-mark { border-color: var(--now); color: var(--now); background: var(--surface); }
+.gs-step.done .gs-mark { border-color: var(--ok); background: var(--ok); color: #fff; }
+.gs-mark svg { width: 14px; height: 14px; }
+.gs-body { flex: 1; min-width: 0; padding-top: 2px; }
+.gs-body p { margin: 4px 0 0; max-width: 62ch; line-height: 1.45; }
+.gs-done { margin-left: 8px; color: var(--ok); font-size: calc(13px * var(--type-scale)); }
+.gs-act { margin-top: 8px; }
+.gs-act .btn { padding: 5px 12px; }
+.gs-count { margin: 10px 0 0; color: var(--muted); font-size: calc(13px * var(--type-scale)); }
 
 /* Floating window for adding and editing an account */
 .veil { position: fixed; inset: 0; background: rgba(20, 38, 45, .38); display: grid; place-items: center; z-index: 50; padding: 16px; }
@@ -634,7 +693,8 @@ body.app main.shell > .budgetbar { overflow: visible; max-height: none; position
    pane stops scrolling and its list scrolls instead (.acct-scroll, below the budget name): the menu belongs to the pane,
    which clips nothing. */
 @media (min-width: 761px) {
-  body.app main.shell > .accounts { display: flex; flex-direction: column; overflow: visible; }
+  /* Full height whatever the list holds, so the version sits at the window's foot (owner, 19 December 2026). */
+  body.app main.shell > .accounts { display: flex; flex-direction: column; overflow: visible; height: 100%; }
   body.app .accounts > .acct-list { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
   body.app .accounts .acct-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; }
 }

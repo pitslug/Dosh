@@ -187,6 +187,12 @@ public sealed class ImportFeature : IFeature
         // serialise it (SQLSTATE 40001, searched through the inner exceptions as BudgetService does), or a unique index the
         // apply can race a person's write on refused it (IsRacedUnique). Any other database failure (a value too long, say)
         // is the 500 below.
+        catch (Exception busy) when (Budget.BudgetService.IsDatabaseBusy(busy))
+        {
+            // A lock wait that ran out: nothing was saved and no other change clashed (docs/SPEC.md 4.33).
+            logger.LogWarning("An import waited too long for the database ({FailureType}).", busy.GetType().Name);
+            return Problem(StatusCodes.Status409Conflict, "Not allowed", ApiProblem.DatabaseBusyDetail, ApiProblem.DatabaseBusyCode);
+        }
         catch (Exception clash) when (clash is DbUpdateConcurrencyException || Budget.BudgetService.IsSerialisationClash(clash) || IsRacedUnique(clash))
         {
             logger.LogWarning("An import clashed with another change ({FailureType}).", clash.GetType().Name);

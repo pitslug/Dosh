@@ -180,7 +180,7 @@ describe('bank feed section', () => {
     expect(after.jwksText).not.toBe(s.jwksText);
     await waitFor(() => expect((screen.getByLabelText('Public key') as HTMLInputElement).value).toBe(after.jwksText));
     expect(screen.queryByRole('group', { name: /^Replace the keys\?/ })).toBeNull();
-    // The answer reads as the old one did, so nothing above re-renders: the focus still goes to the address.
+    // The key text changes, but the address box stays mounted, so the focus still goes to the address.
     await waitFor(() => expect(document.activeElement?.id).toBe('bf-jurl'));
   });
 

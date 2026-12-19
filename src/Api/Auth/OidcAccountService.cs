@@ -109,7 +109,7 @@ public sealed class OidcAccountService(AppDbContext db, FirstUserSetup firstUser
         {
             await hold.SaveAsync(db, ct);
         }
-        catch (DbUpdateException)
+        catch (DbUpdateException ex) when (!Budgeting.Api.Budget.BudgetService.IsDatabaseBusy(ex))
         {
             // Most likely the same identity signing in twice at once: use the account the other request made.
             db.ChangeTracker.Clear();

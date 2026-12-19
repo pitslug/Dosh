@@ -3,12 +3,12 @@
 // budget-data endpoints (under /api/budgets/{budgetId}, SPEC 4.10) are on the
 // `BudgetApi` that `forBudget(id)` returns.
 import type {
-  Account, AccountOrderRequest, CategoryOrderRequest, AllAccountsList, AllAccountsQuery, AllocationMoves, AppVersion, AuthConfig, Budget, BudgetMonth, BulkRequest, BulkResult, MergeTransactionsRequest, CategoryGroup, CategoryGroupRequest, CategoryGroupSummary,
-  CategorySummary, CategoryTransaction, CreateAccountRequest, CreateCategoryRequest, CreateTransactionRequest,
+  Account, AccountOrderRequest, CategoryOrderRequest, AllAccountsList, AllAccountsQuery, AllocationMoves, AuthConfig, Budget, BudgetMonth, BulkRequest, BulkResult, MergeTransactionsRequest, CategoryGroup, CategoryGroupRequest, CategoryGroupSummary,
+  CategorySummary, StarterResult, CategoryTransaction, CreateAccountRequest, CreateCategoryRequest, CreateTransactionRequest,
   CreateUserRequest, DeleteResult, FundUnderfundedResult, FundUntilPayResult, HideResult, MoveRequest, UndoResult, Id, IngestRequest, IngestResult, IsoMonth, LoginRequest, Me, Mode, NeedRequest,
   Payee, PayeeDetail, DeleteUnusedPayeesResult, UpdatePayeeRequest, PayeeRuleKind, PayeeRuleAnswer, UpdatePayeeRuleRequest, ProviderTest, ReconcileRequest, SchedulePreview, SchedulePreviewRequest, SignInSettings, SignInSettingsUpdate, ReconcileResult, Register, RegisterQuery, Runway, Scale, ScheduledItem, ScheduledItemRequest,
   Settings, SetupRequest, Transaction, UpdateAccountRequest, UpdateCategoryRequest, UpdateTransactionRequest, EditTransactionRequest,
-  UpdateUserRequest, UserSummary, Valuation, ValuationEdit, ValuationHistory, ValuationRequest,
+  UpdateUserRequest, UserSummary, Valuation, VersionView, ValuationEdit, ValuationHistory, ValuationRequest,
   FundPeriodRequest, FundPeriodResult, CategoryMoves,
   CategoryNeed, NeedPreview, HideGroupResult, MergeRequest, MergeView,
   BankFeed, BankFeedKeysRequest, BankFeedApp, BankAccountChoice, BankConnection, BankFeedLinkView, BankLinkMoved, LoanAtBank, LoanRate, LoanRateRequest, BankLinkRequest,
@@ -21,8 +21,22 @@ export interface Api {
   /** The budget-data endpoints of one budget. */
   forBudget(budgetId: Id): BudgetApi;
 
-  /** 4.16: the running version, for the side panel. Signed in only. */
-  getVersion(): Promise<AppVersion>;
+  /** 4.16: the running version, for the side panel. Signed in only. A check for updates aborts a read past its deadline. */
+  getVersion(signal?: AbortSignal): Promise<VersionView>;
+  /**
+   * 4.36: Install, on Windows with an update ready, administrators only; 202 once the tray has taken the request, with
+   * `from` (the server's own running version) and `version` (the one the tray installs).
+   */
+  installUpdate(): Promise<{ from: string; version: string }>;
+  /**
+   * 4.36: Check for updates, administrators only; 202 once a check is asked for (at most once a minute), with `since`, the
+   * server's moment for it. The version read's `lastCheck` then says how it ended once its `at` is at or after `since`.
+   */
+  checkForUpdates(): Promise<{ since: string }>;
+  /** 4.36: whether the server answers GET /api/health at all; false on any failure, never throws. */
+  serverAnswers(): Promise<boolean>;
+  /** 4.36: the version read while installing; a 401 is thrown as it is, without sending the browser to sign in. */
+  pollVersion(): Promise<VersionView>;
 
   // 4.10 Budgets
   /** The budgets the caller may see, by name. */
@@ -145,6 +159,8 @@ export interface BudgetApi {
   createCategoryGroup(body: CategoryGroupRequest & { name: string }): Promise<CategoryGroupSummary>;
   updateCategoryGroup(id: Id, body: CategoryGroupRequest): Promise<CategoryGroupSummary>;
   createCategory(body: CreateCategoryRequest): Promise<CategorySummary>;
+  /** Adds the suggested list (SPEC 4.38) to a budget with no category of its own; otherwise 409 `starter_has_categories`. */
+  addStarterCategories(): Promise<StarterResult>;
   updateCategory(id: Id, body: UpdateCategoryRequest): Promise<CategorySummary>;
   deleteCategory(id: Id): Promise<void>;
   /** Saves every group in its new order, whole (SPEC 4.32), with `from`, the groups as the client saw them; 409 `order_changed` when the list is not exactly them or `from` is stale. */
