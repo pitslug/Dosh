@@ -5,6 +5,7 @@ import { groupHideAsk, hiddenEntries, hideReturnedWords, type GroupHideAsk } fro
 import type { WriteTarget } from '../../budget/target';
 import { GROUP_TEXT } from '../../labels';
 import { useInvalidatePlan } from '../../queries';
+import { useMayEdit } from '../../budgets/access';
 import { useToast } from '../../ui/Toast';
 import { useHideGroup } from './useHide';
 import { GroupBox, type GroupPanelState } from './GroupBox';
@@ -28,6 +29,7 @@ const groupButtonOf = (id: string) => document.querySelector<HTMLElement>(`tr.gr
 export function useGroupPanel({ data, target }: { data: BudgetMonth | undefined; target: WriteTarget | null }): {
   name: (g: BudgetGroup) => ReactNode; panel: ReactNode; asking: boolean;
 } {
+  const mayEdit = useMayEdit();
   const [state, setStateRaw] = useState<PanelState | null>(null);
   const ref = useRef<PanelState | null>(null);
   const setState = (s: PanelState | null) => { ref.current = s; setStateRaw(s); };
@@ -144,7 +146,7 @@ export function useGroupPanel({ data, target }: { data: BudgetMonth | undefined;
     if (ref.current) setState({ ...ref.current, step: 'name', err: '', focusHide: true });
   }, [askGone, goneErr, toast]);
 
-  const panel = state && group && row && !gone ? (
+  const panel = mayEdit && state && group && row && !gone ? (
     <GroupBox key={`${state.id}|${state.step}|${state.focusHide}`} group={group} state={state} ask={ask} anchor={row} nameButton={button}
       onDraft={(draft) => ref.current && setState({ ...ref.current, draft, err: '' })}
       onOk={() => void saveName().then((saved) => { if (saved !== null && ref.current?.id === state.id) close(); })}
@@ -156,10 +158,11 @@ export function useGroupPanel({ data, target }: { data: BudgetMonth | undefined;
   ) : null;
 
   return {
-    name: (g) => (
+    // A plain name for someone who may not change the budget (SPEC 4.39).
+    name: (g) => (!mayEdit ? g.name : (
       <button type="button" className="gnm" aria-haspopup="dialog" aria-expanded={state?.id === g.id} title={GROUP_TEXT.nameButton}
         onClick={(e) => { e.stopPropagation(); toggle(g); }}>{g.name}</button>
-    ),
+    )),
     panel,
     asking: state?.step === 'ask',
   };

@@ -729,6 +729,9 @@ namespace Budgeting.Api.Data.Migrations
                     b.Property<Guid>("BudgetId")
                         .HasColumnType("uuid");
 
+                    b.Property<bool>("CanEdit")
+                        .HasColumnType("boolean");
+
                     b.Property<Guid>("UserId")
                         .HasColumnType("uuid");
 
@@ -750,6 +753,9 @@ namespace Budgeting.Api.Data.Migrations
 
                     b.Property<Guid>("BudgetId")
                         .HasColumnType("uuid");
+
+                    b.Property<bool>("CanEdit")
+                        .HasColumnType("boolean");
 
                     b.Property<Guid>("InviteId")
                         .HasColumnType("uuid");

@@ -8,6 +8,7 @@ import { shortDateYear, toIso } from '../dates';
 import { LOAN_FREQUENCY_LABEL } from '../labels';
 import { centsToEntry, formatMoney, parseAmountEntry, parseRateBasisPoints } from '../money';
 import { keys, refreshAfterWrite, useAccounts } from '../queries';
+import { useMayEdit } from '../budgets/access';
 import { loanFields, loanTermsBody, type LoanFields } from '../shell/accountForm';
 import { Dialog } from '../ui/Dialog';
 import { useToast } from '../ui/Toast';
@@ -15,10 +16,40 @@ import { RateHistory } from './RateHistory';
 import { rateText } from './rates';
 
 /**
- * A loan's terms (docs/SPEC.md 4.25; mockups/loan-details.html), opened from its page and from Edit account. `account` is the
- * account on screen: a box left alone follows it, and only what was typed is kept through a refresh.
+ * A loan's terms (docs/SPEC.md 4.25; mockups/loan-details.html), opened from its page and from Edit account: a form, or for
+ * someone who may not change the budget the same facts with nothing to fill in (SPEC 4.39).
  */
-export function LoanDetails({ account, onClose }: { account: Account; onClose: () => void }) {
+export function LoanDetails(props: { account: Account; onClose: () => void }) {
+  return useMayEdit() ? <LoanForm {...props} /> : <LoanFacts {...props} />;
+}
+
+function LoanFacts({ account, onClose }: { account: Account; onClose: () => void }) {
+  const { loan } = account;
+  const { data: accounts } = useAccounts(account.budgetId);
+  const [ratesOpen, setRatesOpen] = useState(false);
+  const offset = accounts?.find((a) => a.id === loan?.offsetAccountId)?.name;
+  const facts: [string, string][] = [
+    ['Interest rate', loan?.rateBasisPoints == null ? 'Not set' : `${rateText(loan.rateBasisPoints)} a year`],
+    ['Repayment', loan ? formatMoney(loan.repaymentCents) : 'Not set'],
+    ['How often', loan ? LOAN_FREQUENCY_LABEL[loan.frequency] : 'Not set'],
+    ['Next repayment', loan?.nextDue ? shortDateYear(loan.nextDue) : 'Not set'],
+    ['Offset account', offset ?? 'None'],
+  ];
+  return (
+    <>
+      <Dialog label={`${account.name} details`} className="ld" onClose={onClose}>
+        <h2>{account.name} details</h2>
+        <dl className="ldfacts">{facts.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
+        <div className="below"><button type="button" className="linkbtn" onClick={() => setRatesOpen(true)}>Rate history</button></div>
+        <div className="btnrow"><button type="button" className="btn" onClick={onClose}>Done</button></div>
+      </Dialog>
+      {ratesOpen && <RateHistory account={account} onClose={() => setRatesOpen(false)} />}
+    </>
+  );
+}
+
+/** `account` is the account on screen: a box left alone follows it, and only what was typed is kept through a refresh. */
+function LoanForm({ account, onClose }: { account: Account; onClose: () => void }) {
   const { budgetId, id, loan } = account;
   const { data: accounts = [] } = useAccounts(budgetId);
   const qc = useQueryClient();

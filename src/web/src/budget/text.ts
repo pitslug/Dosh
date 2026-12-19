@@ -13,6 +13,8 @@ export interface TextContext {
   accounts: Account[];
   /** The month read's monthly buffer (SPEC 4.9), if any. */
   buffer?: BudgetBuffer | null;
+  /** False for someone who may not change the budget (SPEC 4.39): the words then leave out what to do. */
+  mayEdit: boolean;
 }
 
 const billOf = (c: BudgetCategory, ctx: TextContext): ScheduledItem | undefined =>
@@ -81,7 +83,7 @@ function modeText(mode: NeedMode | null, figureCents: Cents, monthNeededCents: C
  * `monthNeededCents` is the category's Needed for the whole month.
  */
 export function whyText(c: BudgetCategory, ctx: TextContext, monthNeededCents: Cents): string {
-  if (c.items.length) return 'Total of its line items. Allocate to them, not here.';
+  if (c.items.length) return ctx.mayEdit ? 'Total of its line items. Allocate to them, not here.' : 'Total of its line items.';
 
   if (c.kind === 'loanPayment' || c.kind === 'cardPayment') {
     const owner = ctx.accounts.find((a) => a.paymentCategoryId === c.id);

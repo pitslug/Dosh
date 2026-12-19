@@ -99,8 +99,6 @@ document.addEventListener('DOMContentLoaded', () => {
   }
   if (UPDATE_KIND === 'windows' && UPDATE_STEP === 'updated') setTimeout(() => toast(`Dosh is now ${NEW_VERSION}`), 300);
 });
-/* What view only adds, in a file of its own until it is approved; then it moves into dosh.css with its port. */
-document.head.insertAdjacentHTML('beforeend', '<link rel="stylesheet" href="assets/view-only.css">');
 const LABELS = { unallocated: 'Unallocated', needed: 'Needed', allocated: 'Allocated', spent: 'Spent', available: 'Available' };
 
 /* The "i" that opens a short explanation (assets/infotip.js; src/web/src/ui/InfoTip.tsx). `parts` are its short
@@ -371,7 +369,7 @@ function wordmarkHtml(name) {
 function navHtml(active) {
   const links = [['budget.html', 'Budget'], ['register.html', 'Accounts'], ['loan-simulator.html', 'Loan simulator'], ['reports.html', 'Reports'], ['index.html', 'All mock-ups'], ['settings.html', 'Settings'], ['login.html', 'Sign out']];
   return `<header class="nav"><a class="brand" href="index.html">${wordmarkHtml(APP_NAME)}</a><nav>${links.map(([h, t]) =>
-    `<a href="${h}"${t === 'Settings' ? ' class="right"' : ''}${t === active ? ' aria-current="page"' : ''}>${t}</a>`).join('')}</nav><span class="fake">${viewOnly() ? `Mock-up, as ${mockWho() === 'viewer' ? 'Morgan' : 'Jordan'}. <a href="?as=admin">Back to administrator</a>` : 'Mock-up, invented figures'}</span></header>`;
+    `<a href="${h}"${t === 'Settings' ? ' class="right"' : ''}${t === active ? ' aria-current="page"' : ''}>${t}</a>`).join('')}</nav><span class="fake">${viewOnly() ? `Mock-up, as ${mockWho() === 'viewer' ? 'Morgan' : 'Jordan'}. <a href="?as=admin" style="color:inherit">Back to administrator</a>` : 'Mock-up, invented figures'}</span></header>`;
 }
 
 /* The budget menu (SPEC 4.10): the current budget's name at the top of the side panel, on every page that has the

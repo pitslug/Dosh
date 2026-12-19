@@ -16,7 +16,13 @@ function moveFigureName(c: BudgetCategory): string {
  * A category's Available figure. For a category money can be allocated to, while the month on screen can be written
  * to, it is a button that opens the move box; drawn exactly as the plain figure, so no column or row changes size.
  */
-export function MoveFigure({ category: c, mover, className, children }: { category: BudgetCategory; mover: Mover; className?: string; children: React.ReactNode }) {
+export function MoveFigure({ category: c, mover, mayEdit, className, children }: {
+  category: BudgetCategory; mover: Mover; className?: string; children: React.ReactNode;
+  /** Whether the person may change the budget, from the parent: a figure is drawn for every row. */
+  mayEdit: boolean;
+}) {
+  // Nothing hints at a button for someone who may not change the budget (SPEC 4.39).
+  if (!mayEdit) return <span className={className?.replace('edit move', '').trim() || undefined}>{children}</span>;
   if (!mover.mayMove(c) || !mover.target) return <span className={className}>{children}</span>;
   const open = mover.open?.categoryId === c.id;
   return (

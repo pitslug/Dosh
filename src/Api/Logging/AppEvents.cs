@@ -147,8 +147,13 @@ public static partial class AppEvents
     [LoggerMessage(Level = LogLevel.Information, Message = "Person re-enabled {UserId} {By}")]
     public static partial void PersonReEnabled(ILogger logger, Guid userId, Guid? by);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Budget given to person {UserId} {BudgetId} {By}")]
-    public static partial void BudgetGiven(ILogger logger, Guid userId, Guid budgetId, Guid? by);
+    /// <summary><c>access</c> is the word <c>view</c> or <c>edit</c> (docs/SPEC.md 4.39).</summary>
+    [LoggerMessage(Level = LogLevel.Information, Message = "Budget given to person {UserId} {BudgetId} {Access} {By}")]
+    public static partial void BudgetGiven(ILogger logger, Guid userId, Guid budgetId, string access, Guid? by);
+
+    /// <summary>The access to a budget the person already had; <c>access</c> is what it is now, <c>view</c> or <c>edit</c>.</summary>
+    [LoggerMessage(Level = LogLevel.Information, Message = "Budget access changed {UserId} {BudgetId} {Access} {By}")]
+    public static partial void BudgetAccessChanged(ILogger logger, Guid userId, Guid budgetId, string access, Guid? by);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Budget taken from person {UserId} {BudgetId} {By}")]
     public static partial void BudgetTaken(ILogger logger, Guid userId, Guid budgetId, Guid? by);

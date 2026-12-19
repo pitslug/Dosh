@@ -6,9 +6,14 @@ import { useInvalidateMoney } from '../queries';
 import { isMac, isTextEntry, nextStep, undoKeyOf, undoTitle, type UndoDirection, type UndoPage } from '../register/undo';
 import { useToast } from '../ui/Toast';
 import { useUndoHistory } from './UndoProvider';
+import { useMayEdit } from '../budgets/access';
 
 export interface UndoButtonState { can: boolean; title: string }
-export interface UndoControls { undo: UndoButtonState; redo: UndoButtonState; go: (direction: UndoDirection) => void }
+export interface UndoControls {
+  undo: UndoButtonState; redo: UndoButtonState; go: (direction: UndoDirection) => void;
+  /** False for someone who may not change the budget (SPEC 4.39): neither the buttons nor the keys are there. */
+  offered: boolean;
+}
 
 /**
  * Undo and redo for one page (SPEC 4.14): the two buttons' state, and Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z (Cmd on a Mac).
@@ -20,10 +25,12 @@ export interface UndoControls { undo: UndoButtonState; redo: UndoButtonState; go
  * the server's answer and the toast names the step. Focus is never moved. A refusal with one of the step-is-dead codes
  * drops the step; any other refusal keeps it; no answer at all refreshes and keeps it, since asking again is harmless.
  */
-export function useUndoControls(page: UndoPage | null, blocked: string | null, onDone?: (r: UndoResult) => void): UndoControls {
+export function useUndoControls(forPage: UndoPage | null, blocked: string | null, onDone?: (r: UndoResult) => void): UndoControls {
   const history = useUndoHistory();
   const toast = useToast();
   const invalidate = useInvalidateMoney();
+  const offered = useMayEdit();
+  const page = offered ? forPage : null;
   const h = page ? history.page(page) : null;
   const busy = !h || h.running || h.pending > 0;
   const mac = isMac();
@@ -74,5 +81,5 @@ export function useUndoControls(page: UndoPage | null, blocked: string | null, o
     return () => window.removeEventListener('keydown', onKey);
   }, [mac]);
 
-  return { undo, redo, go: (direction) => void go(direction) };
+  return { offered, undo, redo, go: (direction) => void go(direction) };
 }

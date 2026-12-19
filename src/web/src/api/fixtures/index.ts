@@ -2,9 +2,9 @@
 // the server. It returns the same shapes as the server and follows its rules
 // closely enough to drive every screen; it is not the engine, its budget
 // figures are canned, and its schedule preview dates are invented.
-import { ApiError, BUDGET_NOT_FOUND, type Api, type BudgetApi } from '../api';
+import { ApiError, BUDGET_NOT_FOUND, BUDGET_VIEW_ONLY, type Api, type BudgetApi } from '../api';
 import type {
-  Account, AuthConfig, BankFeed, Budget, FreshSignIn, SignInSettings, SignInSettingsUpdate, BudgetBill, BudgetCategory, BudgetGroup, BudgetMonth, DaysOfCash, GettingStarted, StarterResult, CategoryGroup, CategoryItem, CategorySummary, Figures, Funding, Mode,
+  Account, AuthConfig, BankFeed, Budget, BudgetAccess, BudgetGrant, FreshSignIn, SignInSettings, SignInSettingsUpdate, BudgetBill, BudgetCategory, BudgetGroup, BudgetMonth, DaysOfCash, GettingStarted, StarterResult, CategoryGroup, CategoryItem, CategorySummary, Figures, Funding, Mode,
   BudgetBuffer, BufferNotInEffect, CategoryChoice, ComingUpEntry, Need, Payee, PayeeDetail, PayeeOtherName, UsedCategory, Priority, ProblemDetails, Runway, Scale, Schedule, ScheduledItem, Transaction, UndoResult, UpdateTransactionRequest, UserSummary, Invite, Me, Weekday,
   AllAccountsList, AllAccountsQuery, AllocationMoves, EditTransactionRequest, BulkFilter, BulkRequest, BulkResult, AllocationChangeKind, MoveLine, LoanFrequency, LoanRate, LoanTermsRequest, TransactionState, HideResult,
   HideGroupResult, MergeView, PayeeRuleKind, PaymentLearned, RuleMade, VersionView, LastCheck,
@@ -141,11 +141,18 @@ const SETUP_KEY = 'fixtures-sign-in-setup';
 export function getSignInSetup(): SignInSetup { return store()?.getItem(SETUP_KEY) === 'environment' ? 'environment' : 'database'; }
 export function setSignInSetup(v: SignInSetup): void { store()?.setItem(SETUP_KEY, v); }
 
-/** Who the invented server signs you in as: Alex, an administrator, or Jordan, a member with no password. */
-export type FixtureViewer = 'admin' | 'member';
-export const FIXTURE_VIEWERS: [FixtureViewer, string][] = [['admin', 'View as an administrator'], ['member', 'View as a member']];
+/**
+ * Who the invented server signs you in as: Alex, an administrator; Jordan, a member with no password; or Morgan, a financial
+ * planner who can only view the household (SPEC 4.39).
+ */
+export type FixtureViewer = 'admin' | 'member' | 'viewer';
+export const FIXTURE_VIEWERS: [FixtureViewer, string][] = [['admin', 'View as an administrator'], ['member', 'View as a member'], ['viewer', 'View as a viewer']];
+const VIEWER_IDS: Record<FixtureViewer, string> = { admin: 'u1', member: 'u2', viewer: 'u4' };
 const VIEWER_KEY = 'fixtures-viewer';
-export function getViewer(): FixtureViewer { return store()?.getItem(VIEWER_KEY) === 'member' ? 'member' : 'admin'; }
+export function getViewer(): FixtureViewer {
+  const v = store()?.getItem(VIEWER_KEY);
+  return v === 'member' || v === 'viewer' ? v : 'admin';
+}
 export function setViewer(v: FixtureViewer): void { store()?.setItem(VIEWER_KEY, v); }
 
 /**
@@ -189,8 +196,12 @@ export interface FixtureOptions {
   onUnauthorised?: () => void;
   /** As the HTTP client: called when a budget's routes answer the `budget_not_found` 404. */
   onBudgetNotFound?: (budgetId: string) => void;
+  /** As the HTTP client: called when a write is refused because its caller may only view the budget (SPEC 4.39). */
+  onBudgetViewOnly?: (budgetId: string, words: string) => void;
   signedIn?: boolean;
   viewer?: FixtureViewer;
+  /** Tests only: handed a function that changes the signed-in person's access to a budget, as an administrator would from elsewhere. */
+  giveAccess?: (give: (budgetId: string, access: BudgetAccess | null) => void) => void;
   /**
    * Tests only: transfers already brought across by an import, with no category on either leg. Hand entry refuses a
    * transfer that needs a category; an import is the only way such a row arrives, so a test seeds it here. `state` is the
@@ -369,6 +380,19 @@ const FIXTURE_RESTART_READS = 2;
 export const FIXTURE_BUDGET_ID = 'b-home';
 export const FIXTURE_SECOND_BUDGET_ID = 'b-trial';
 
+/** The server's words (BudgetAccessFilter.ViewOnlyDetail, BudgetGrants.JudgeAsync), pinned by viewOnly.test.ts. */
+const VIEW_ONLY_DETAIL = 'You can only view this budget.';
+const GRANTS_MISSING = 'Say which budgets: budgets is required, and may be empty for none.';
+const GRANTS_OLD = 'This page is from before an update. Reload it and try again.';
+const GRANT_INCOMPLETE = 'Each budget needs its id and its access, view or edit.';
+const GRANT_TWICE = 'Name each budget once only.';
+/** A budget's reads (its GETs) and the one write open to someone who may only view it: the simulator's run, which stores nothing. */
+const OPEN_TO_VIEWERS: ReadonlySet<string> = new Set<keyof BudgetApi>([
+  'listAccounts', 'listLoanRates', 'getValuations', 'listBankConnections', 'listBankAccounts', 'readLoanAtBank', 'listCategories', 'getNeed', 'categoryTransactions',
+  'listScheduledItems', 'getRegister', 'listAllTransactions', 'searchPayees', 'listAllPayees', 'getBudget', 'getRunway', 'categoryMoves',
+  'startLoanSimulation', 'listLoanScenarios', 'getLoanScenario', 'getReport', 'getSettings', 'runLoanSimulation',
+]);
+
 const occurrencesPerYear = (s: ScheduledItem): [number, number] =>
   s.schedule.pattern === 'once' ? [0, 1]
     : s.schedule.pattern === 'everyNWeeks' ? [52, s.schedule.everyN ?? 1] : s.schedule.pattern === 'twiceMonthly' ? [24, 1] : [12, s.schedule.everyN ?? 1];
@@ -396,19 +420,20 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
   // The day last used is the server's day (SPEC 4.1d), so the fixtures give their own day, not a moment.
   const dayFromNow = (n: number): string => toIso(addDays(parseIso(FIXTURE_TODAY), n));
   const users: UserSummary[] = [
-    { id: 'u1', username: 'alex', displayName: 'Alex', isAdmin: true, isDisabled: false, hasPassword: true, hasOidc: false, lastSignedInAt: daysFromNow(0, 9, 14), lastUsedOn: dayFromNow(0), budgetIds: [] },
-    { id: 'u2', username: 'jordan', displayName: 'Jordan', isAdmin: false, isDisabled: false, hasPassword: false, hasOidc: true, lastSignedInAt: daysFromNow(-7, 19, 2), lastUsedOn: dayFromNow(-2), budgetIds: [FIXTURE_BUDGET_ID] },
-    { id: 'u3', username: 'riley', displayName: 'Riley', isAdmin: false, isDisabled: true, hasPassword: true, hasOidc: false, lastSignedInAt: daysFromNow(-87, 8, 40), lastUsedOn: dayFromNow(-60), budgetIds: [FIXTURE_BUDGET_ID] },
+    { id: 'u1', username: 'alex', displayName: 'Alex', isAdmin: true, isDisabled: false, hasPassword: true, hasOidc: false, lastSignedInAt: daysFromNow(0, 9, 14), lastUsedOn: dayFromNow(0), budgets: [] },
+    { id: 'u2', username: 'jordan', displayName: 'Jordan', isAdmin: false, isDisabled: false, hasPassword: false, hasOidc: true, lastSignedInAt: daysFromNow(-7, 19, 2), lastUsedOn: dayFromNow(-2), budgets: [{ budgetId: FIXTURE_BUDGET_ID, access: 'edit' }] },
+    { id: 'u3', username: 'riley', displayName: 'Riley', isAdmin: false, isDisabled: true, hasPassword: true, hasOidc: false, lastSignedInAt: daysFromNow(-87, 8, 40), lastUsedOn: dayFromNow(-60), budgets: [{ budgetId: FIXTURE_BUDGET_ID, access: 'edit' }] },
+    { id: 'u4', username: 'morgan', displayName: 'Morgan', isAdmin: false, isDisabled: false, hasPassword: true, hasOidc: false, lastSignedInAt: daysFromNow(-4, 11, 25), lastUsedOn: dayFromNow(-4), budgets: [{ budgetId: FIXTURE_BUDGET_ID, access: 'view' }] },
   ];
-  let currentUserId = (options.viewer ?? getViewer()) === 'member' ? 'u2' : 'u1';
+  let currentUserId = VIEWER_IDS[options.viewer ?? getViewer()];
 
   // ---------- invites (SPEC 4.1b) ----------
   // Only a token's owner ever sees it; the invented server keeps token -> invite id, standing in for the stored hash.
   type FixtureInvite = Omit<Invite, 'isExpired' | 'creatorLapsed'> & { createdBy: string };
   const INVITE_DAYS = 7;
   let invites: FixtureInvite[] = [
-    { id: 'inv1', displayName: 'Sam', isAdmin: false, createdAt: daysFromNow(-2), expiresAt: daysFromNow(INVITE_DAYS - 2), createdBy: 'u1', budgetIds: [FIXTURE_BUDGET_ID] },
-    { id: 'inv2', displayName: 'Casey', isAdmin: false, createdAt: daysFromNow(-20), expiresAt: daysFromNow(INVITE_DAYS - 20), createdBy: 'u1', budgetIds: [] },
+    { id: 'inv1', displayName: 'Sam', isAdmin: false, createdAt: daysFromNow(-2), expiresAt: daysFromNow(INVITE_DAYS - 2), createdBy: 'u1', budgets: [{ budgetId: FIXTURE_BUDGET_ID, access: 'edit' }] },
+    { id: 'inv2', displayName: 'Casey', isAdmin: false, createdAt: daysFromNow(-20), expiresAt: daysFromNow(INVITE_DAYS - 20), createdBy: 'u1', budgets: [] },
   ];
   const tokens = new Map<string, string>([[FIXTURE_INVITE_TOKEN, 'inv1'], [FIXTURE_EXPIRED_INVITE_TOKEN, 'inv2']]);
   const DEAD_INVITE = 'This invite link is not valid. Ask for a new one.';
@@ -451,8 +476,8 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
   };
   const join = (inv: FixtureInvite, username: string, displayName: string, how: 'password' | 'oidc') => {
     // Like the server: the invite's budgets that still exist become the new person's.
-    const budgetIds = inv.budgetIds.filter((id) => budgets.some((b) => b.id === id));
-    const u: UserSummary = { id: newId('u'), username, displayName, isAdmin: inv.isAdmin, isDisabled: false, hasPassword: how === 'password', hasOidc: how === 'oidc', lastSignedInAt: fixtureNow().toISOString(), lastUsedOn: null, budgetIds };
+    const given = inv.budgets.filter((g) => budgets.some((b) => b.id === g.budgetId)).map((g) => ({ ...g }));
+    const u: UserSummary = { id: newId('u'), username, displayName, isAdmin: inv.isAdmin, isDisabled: false, hasPassword: how === 'password', hasOidc: how === 'oidc', lastSignedInAt: fixtureNow().toISOString(), lastUsedOn: null, budgets: given };
     users.push(u);
     invites = invites.filter((i) => i !== inv);
     for (const [t, id] of tokens) if (id === inv.id) tokens.delete(t);
@@ -585,16 +610,43 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
   };
 
   // ---------- budgets (SPEC 4.10) ----------
-  let budgets: Budget[] = [
+  // Whether each may be changed is the caller's (SPEC 4.39), added as it is read (`budgetFor`).
+  type StoredBudget = Omit<Budget, 'canEdit'>;
+  let budgets: StoredBudget[] = [
     { id: FIXTURE_BUDGET_ID, name: 'Household', weekCountWeekday: 'friday', createdAt: daysFromNow(-400) },
     { id: FIXTURE_SECOND_BUDGET_ID, name: 'Trying things out', weekCountWeekday: 'thursday', createdAt: daysFromNow(-30) },
   ];
   const SEEDS: Record<string, () => BudgetSeed> = { [FIXTURE_BUDGET_ID]: householdSeed, [FIXTURE_SECOND_BUDGET_ID]: trialSeed };
-  const byName = (list: Budget[]) => [...list].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.id.localeCompare(b.id));
-  const visibleBudgets = (): Budget[] => { const u = me(); return byName(budgets.filter((b) => u.isAdmin || u.budgetIds.includes(b.id))); };
+  const byName = (list: StoredBudget[]) => [...list].sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.id.localeCompare(b.id));
+  /** As BudgetVisibility: the signed-in person's access to a budget, read on every request; every budget may be edited by an administrator. */
+  const accessTo = (budgetId: string): BudgetAccess | null => {
+    const u = me();
+    if (!budgets.some((b) => b.id === budgetId)) return null;
+    return u.isAdmin ? 'edit' : u.budgets.find((g) => g.budgetId === budgetId)?.access ?? null;
+  };
+  const budgetFor = (b: StoredBudget): Budget => ({ ...b, canEdit: accessTo(b.id) === 'edit' });
+  const visibleBudgets = (): Budget[] => byName(budgets.filter((b) => accessTo(b.id) !== null)).map(budgetFor);
+  const byBudgetId = (list: BudgetGrant[]) => [...list].sort((a, b) => a.budgetId.localeCompare(b.budgetId));
+  options.giveAccess?.((budgetId, access) => {
+    const u = me();
+    u.budgets = byBudgetId([...u.budgets.filter((g) => g.budgetId !== budgetId), ...(access ? [{ budgetId, access }] : [])]);
+  });
+  /** As BudgetGrants.JudgeAsync: the `budgets` of a request, in budget id order, or its refusal. */
+  const judgeGrants = (body: { budgets?: BudgetGrant[] }, required: boolean): BudgetGrant[] => {
+    if ('budgetIds' in body) throw new ApiError(400, GRANTS_OLD);
+    if (!body.budgets) {
+      if (required) throw new ApiError(400, GRANTS_MISSING);
+      return [];
+    }
+    if (body.budgets.some((g) => !g.budgetId || (g.access !== 'view' && g.access !== 'edit'))) throw new ApiError(400, GRANT_INCOMPLETE);
+    if (new Set(body.budgets.map((g) => g.budgetId)).size !== body.budgets.length) throw new ApiError(400, GRANT_TWICE);
+    const unknown = body.budgets.find((g) => !budgets.some((b) => b.id === g.budgetId));
+    if (unknown) throw new ApiError(400, `There is no budget with id ${unknown.budgetId}.`);
+    return byBudgetId(body.budgets.map(({ budgetId, access }) => ({ budgetId, access })));
+  };
   /** Like the server's access filter: one 404 for a budget that does not exist and one the caller may not see. */
   const requireBudget = (budgetId: string) => {
-    if (visibleBudgets().some((b) => b.id === budgetId)) return;
+    if (accessTo(budgetId) !== null) return;
     options.onBudgetNotFound?.(budgetId);
     throw new ApiError(404, 'There is no such budget, or you do not have access to it.', null, BUDGET_NOT_FOUND);
   };
@@ -608,9 +660,23 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
   const bound = new Map<string, BudgetApi>();
   const forBudget = (budgetId: string): BudgetApi => {
     let made = bound.get(budgetId);
-    if (!made) { made = makeBudget(budgetId, (SEEDS[budgetId] ?? emptySeed)()); bound.set(budgetId, made); }
+    if (!made) { made = guarded(budgetId, makeBudget(budgetId, (SEEDS[budgetId] ?? emptySeed)())); bound.set(budgetId, made); }
     return made;
   };
+  /**
+   * As BudgetAccessFilter (SPEC 4.39): for someone who may only view the budget, anything not in `OPEN_TO_VIEWERS` is refused before it
+   * runs, so a new write is refused without anyone remembering it. Signed out, or out of sight, the endpoint answers as it always did.
+   */
+  function guarded(budgetId: string, b: BudgetApi): BudgetApi {
+    const refused = (): Promise<never> => {
+      options.onBudgetViewOnly?.(budgetId, VIEW_ONLY_DETAIL);
+      return fail(403, VIEW_ONLY_DETAIL, null, BUDGET_VIEW_ONLY);
+    };
+    return Object.fromEntries(Object.entries(b).map(([name, call]) => [name,
+      typeof call !== 'function' || OPEN_TO_VIEWERS.has(name) ? call
+        : (...args: unknown[]) => (signedIn && accessTo(budgetId) === 'view' ? refused() : (call as (...a: unknown[]) => unknown)(...args)),
+    ])) as unknown as BudgetApi;
+  }
 
   /** One budget's data and its endpoints. Every call checks first that the budget exists and the caller may see it. */
   function makeBudget(budgetId: string, seed: BudgetSeed): BudgetApi {
@@ -4206,9 +4272,9 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       const v = budgetNamed(name);
       if (nameTaken(v)) throw new ApiError(409, 'Another budget already has that name.');
       // A moment later than the one made before it, so which budget came first is never a tie.
-      const b: Budget = { id: newId('b'), name: v, weekCountWeekday: 'friday', createdAt: new Date(fixtureNow().getTime() + (++budgetsMade) * 1000).toISOString() };
+      const b: StoredBudget = { id: newId('b'), name: v, weekCountWeekday: 'friday', createdAt: new Date(fixtureNow().getTime() + (++budgetsMade) * 1000).toISOString() };
       budgets = byName([...budgets, b]);
-      return b;
+      return budgetFor(b);
     }),
     renameBudget: (id, name) => signedInOnly(() => {
       requireAdmin();
@@ -4218,7 +4284,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       if (nameTaken(v, id)) throw new ApiError(409, 'Another budget already has that name.');
       b.name = v;
       budgets = byName(budgets);
-      return b;
+      return budgetFor(b);
     }),
     deleteBudget: (id, body) => signedInOnly(() => {
       requireAdmin();
@@ -4227,21 +4293,19 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       if (body.confirmName !== b.name) throw new ApiError(400, "Type the budget's name exactly as it is shown to confirm deleting it.");
       requireFresh(body.currentPassword);
       budgets = budgets.filter((x) => x.id !== id);
-      for (const u of users) u.budgetIds = u.budgetIds.filter((x) => x !== id);
-      for (const i of invites) i.budgetIds = i.budgetIds.filter((x) => x !== id);
+      for (const x of [...users, ...invites]) x.budgets = x.budgets.filter((g) => g.budgetId !== id);
       bound.delete(id);
     }),
     setUserBudgets: (id, body) => signedInOnly(() => {
       requireAdmin();
       const u = users.find((x) => x.id === id);
       if (!u) throw new ApiError(404, 'There is no such user.');
-      const wanted = [...new Set(body.budgetIds)];
-      const unknown = wanted.find((b) => !budgets.some((x) => x.id === b));
-      if (unknown) throw new ApiError(400, `There is no budget with id ${unknown}.`);
-      // Like the server: adding a budget needs a fresh sign-in; taking one away does not.
-      if (wanted.some((b) => !u.budgetIds.includes(b))) requireFresh(body.currentPassword);
-      u.budgetIds = wanted.sort();
-      return u;
+      const wanted = judgeGrants(body, true);
+      // Like the server: more than the stored row gives (none to view, none to edit, view to edit) needs a fresh sign-in; less does not.
+      const rises = (g: BudgetGrant) => { const now = u.budgets.find((x) => x.budgetId === g.budgetId)?.access; return !now || (now === 'view' && g.access === 'edit'); };
+      if (wanted.some(rises)) requireFresh(body.currentPassword);
+      u.budgets = wanted;
+      return { ...u };
     }),
 
     // ---------- 4.1 ----------
@@ -4340,7 +4404,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       if (body.password !== undefined && body.password.length < 10) throw new ApiError(400, 'Use a password of at least 10 characters.');
       const u: UserSummary = {
         id: newId('u'), username: body.username, displayName: body.displayName, isAdmin: body.isAdmin, isDisabled: false, hasPassword: !!body.password, hasOidc: false, lastSignedInAt: null, lastUsedOn: null,
-        budgetIds: [],
+        budgets: [],
       };
       users.push(u);
       return u;
@@ -4386,12 +4450,11 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     }),
     createInvite: (body) => signedInOnly(() => {
       requireAdmin();
+      // The server's order: the name, the budgets, then the fresh sign-in.
+      if (!body.displayName.trim()) throw new ApiError(400, 'Enter a name.');
+      const given = judgeGrants(body, false);
       requireFresh(body.currentPassword);
-      if (!body.displayName.trim()) throw new ApiError(400, 'Give their name.');
-      const budgetIds = [...new Set(body.budgetIds ?? [])].sort();
-      const unknown = budgetIds.find((id) => !budgets.some((b) => b.id === id));
-      if (unknown) throw new ApiError(400, `There is no budget with id ${unknown}.`);
-      const inv: FixtureInvite = { id: newId('inv'), displayName: body.displayName.trim(), isAdmin: body.isAdmin, createdAt: fixtureNow().toISOString(), expiresAt: daysFromNow(INVITE_DAYS), createdBy: me().id, budgetIds };
+      const inv: FixtureInvite = { id: newId('inv'), displayName: body.displayName.trim(), isAdmin: body.isAdmin, createdAt: fixtureNow().toISOString(), expiresAt: daysFromNow(INVITE_DAYS), createdBy: me().id, budgets: given };
       invites.push(inv);
       return { invite: inviteView(inv), token: issueToken(inv.id) };
     }),

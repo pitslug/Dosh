@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { focusHome } from './focusHome';
 import { Outlet, useLocation, useMatch, useNavigate, useParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { ALL_ACCOUNTS_SEGMENT, dropUnscopedViewKeys, rememberBudget } from '../budgets/paths';
 import { BudgetScope } from '../budgets/scope';
-import { keys, refreshAfterWrite, useAccounts, useBudgets, useMe } from '../queries';
+import { canEditIn, CanEditScope, useCanEdit } from '../budgets/access';
+import { budgetsQuery, keys, refreshAfterWrite, useAccounts, useBudgets, useMe } from '../queries';
 import { errorWords, readFeedReturn, takesBankFeed, withoutFeedReturn } from '../bankFeed/logic';
 import { useToast } from '../ui/Toast';
 import type { FeedReturn } from './BankFeedBox';
@@ -28,12 +29,42 @@ import { BudgetWindows } from '../windows/BudgetWindows';
  */
 export function BudgetFrame() {
   const { budgetId = '' } = useParams();
-  return <OneBudget key={budgetId} budgetId={budgetId} />;
+  return <BudgetScope.Provider key={budgetId} value={budgetId}><Access budgetId={budgetId}><OneBudget budgetId={budgetId} /></Access></BudgetScope.Provider>;
+}
+
+/**
+ * The one place a budget's pages learn whether the person may change it (SPEC 4.39), from one watch of the budget list, so a page
+ * of many rows adds none. The list is read again on a change of page once it is stale, so access raised or reduced meanwhile is
+ * noticed there, and nothing smaller reads it.
+ */
+function Access({ budgetId, children }: { budgetId: string; children: ReactNode }) {
+  const qc = useQueryClient();
+  const { data: budgets } = useBudgets();
+  const { pathname } = useLocation();
+  useEffect(() => { void qc.prefetchQuery(budgetsQuery); }, [qc, pathname]);
+  return <CanEditScope.Provider value={canEditIn(budgets, budgetId)}>{children}</CanEditScope.Provider>;
+}
+
+/**
+ * Counts the times the person's access to this budget was reduced to view only while its pages were open (SPEC 4.39). The page is
+ * keyed by it, so whatever was open on it to change the budget (an edit row, a box, a question, a dialog) goes at once, whichever
+ * page it is and whatever a page adds later.
+ */
+function useReductions(): number {
+  const canEdit = useCanEdit();
+  const [state, setState] = useState({ could: canEdit === 'yes', times: 0 });
+  if (canEdit === 'yes' && !state.could) setState({ ...state, could: true });
+  if (canEdit === 'no' && state.could) setState({ could: false, times: state.times + 1 });
+  return state.times;
 }
 
 function OneBudget({ budgetId }: { budgetId: string }) {
   const onBudget = useMatch('/b/:budgetId/budget') !== null;
   const accountMatch = useMatch('/b/:budgetId/accounts/:accountId');
+  // The simulator's figures are the person's to try, saved or not, and it closes its own questions; the reports change nothing.
+  const keepsPage = /^\/b\/[^/]+\/(loan-simulator|reports)/.test(useLocation().pathname);
+  const mayEdit = useCanEdit() === 'yes';
+  const reductions = useReductions();
   const onAll = useMatch(`/b/:budgetId/accounts/${ALL_ACCOUNTS_SEGMENT}`) !== null;
   const { data: budgets } = useBudgets();
   // The budget named in the budget menu: a new account goes to it.
@@ -53,12 +84,13 @@ function OneBudget({ budgetId }: { budgetId: string }) {
   // What the opener asked to run once the dialog has closed (`EditAccount`'s `closed`).
   const afterDialog = useRef<(() => void) | null>(null);
   const editAccount = useCallback((id: string, closed?: () => void) => {
+    if (!mayEdit) return;
     afterDialog.current = closed ?? null;
     setFeedReturn(undefined);
     setDialog({ mode: 'edit', id });
-  }, []);
+  }, [mayEdit]);
   // The side panel's add control and the Accounts window's Add account open the same dialog.
-  const addAccount = useMemo(() => (shown ? () => { afterDialog.current = null; setFeedReturn(undefined); setDialog({ mode: 'add', budgetId: shown.id }); } : null), [shown]);
+  const addAccount = useMemo(() => (shown && mayEdit ? () => { afterDialog.current = null; setFeedReturn(undefined); setDialog({ mode: 'add', budgetId: shown.id }); } : null), [shown, mayEdit]);
   // The dialog gives the focus back to what opened it, unless that has gone meanwhile (an account page's feed strip, once
   // the feed works again, or a Getting started step once done): then the page's own place to return to (`focusHome`).
   const wasOpen = useRef(false);
@@ -70,9 +102,15 @@ function OneBudget({ budgetId }: { budgetId: string }) {
     if (wasOpen.current && !dialog) { const closed = afterDialog.current; afterDialog.current = null; closed?.(); }
     wasOpen.current = !!dialog;
   }, [dialog]);
+  // Access reduced: what was open has gone, the dialog here included, and the focus with it, so it goes to the page's own place.
+  useEffect(() => {
+    if (!reductions) return;
+    setDialog(null);
+    if (document.activeElement === document.body) focusHome();
+  }, [reductions]);
 
   return (
-    <BudgetScope.Provider value={budgetId}>
+    <>
       {/* The Accounts, Categories, Income and Payees windows open over any page of the budget (owner, 2 December 2026; Accounts
           17 December 2026). The Accounts window opens the account dialog, so both openers reach the windows too. */}
       <EditAccount.Provider value={editAccount}>
@@ -87,15 +125,15 @@ function OneBudget({ budgetId }: { budgetId: string }) {
         </aside>
         {/* Exactly one budget menu on every page of the budget, whatever state the page is in. */}
         {menuInPage && <div className="budgetbar"><BudgetMenu /></div>}
-        <Outlet />
+        <Outlet key={keepsPage ? 'kept' : reductions} />
       </main>
       </BudgetWindows>
       </AddAccount.Provider>
       </EditAccount.Provider>
       {/* After the windows, so a dialog opened from the Accounts window draws over it. */}
-      {dialog && <AccountDialog key={JSON.stringify(dialog)} target={dialog} feedReturn={feedReturn}
+      {dialog && mayEdit && <AccountDialog key={JSON.stringify(dialog)} target={dialog} feedReturn={feedReturn}
         onClose={() => { setDialog(null); setFeedReturn(undefined); }} />}
-    </BudgetScope.Provider>
+    </>
   );
 }
 

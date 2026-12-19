@@ -80,17 +80,23 @@ export interface UserSummary {
   lastSignedInAt: string | null;
   /** The day they last used the app (`yyyy-MM-dd`, the server's day); null if not since the day was first kept. */
   lastUsedOn: string | null;
-  /** The budgets they have been given (SPEC 4.10). An administrator sees every budget whatever this holds. */
-  budgetIds: Id[];
+  /** The budgets they have been given (SPEC 4.10), each with its access (4.39). An administrator sees every budget whatever this holds. */
+  budgets: BudgetGrant[];
 }
 
 // ---------- 4.10 Budgets ----------
+
+/** What a person given a budget may do in it (SPEC 4.39). A budget left out of a list is no access. */
+export type BudgetAccess = 'view' | 'edit';
+export interface BudgetGrant { budgetId: Id; access: BudgetAccess }
 
 /** One budget in the instance: a complete, separate set of household data. */
 export interface Budget {
   id: Id; name: string; weekCountWeekday: Weekday; createdAt: string;
   /** The YNAB plan this budget was imported from (SPEC 4.11), or null. Older servers leave it out: treat that as null. */
   importSourceId?: string | null;
+  /** Whether the caller may change it (SPEC 4.39): true for an administrator. Read in a budget's pages only through `useCanEdit`. */
+  canEdit: boolean;
 }
 
 // ---------- 4.1b People, invites and your own account ----------
@@ -100,8 +106,8 @@ export interface UpdateMeRequest { displayName?: string; password?: string; curr
 
 /** An invite is not a user: it has no username until it is accepted. Dates are UTC. */
 /** `creatorLapsed`: whoever made (or last renewed) the link can no longer invite, or made it in an earlier term as administrator, so it cannot be used; making a new link revives it. */
-export interface Invite { id: Id; displayName: string; isAdmin: boolean; expiresAt: string; createdAt: string; isExpired: boolean; creatorLapsed: boolean; budgetIds: Id[] }
-export interface CreateInviteRequest { displayName: string; isAdmin: boolean; currentPassword?: string; budgetIds?: Id[] }
+export interface Invite { id: Id; displayName: string; isAdmin: boolean; expiresAt: string; createdAt: string; isExpired: boolean; creatorLapsed: boolean; budgets: BudgetGrant[] }
+export interface CreateInviteRequest { displayName: string; isAdmin: boolean; currentPassword?: string; budgets?: BudgetGrant[] }
 /** The token is given once, straight after creating or renewing, and never again. */
 export interface InviteWithToken { invite: Invite; token: string }
 export interface InviteLookup { displayName: string; suggestedUsername: string; passwordEnabled: boolean; oidcEnabled: boolean; oidcLabel: string; oidcIconUrl: string | null }

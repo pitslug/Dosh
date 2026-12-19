@@ -339,44 +339,107 @@ describe('budgets in Settings (SPEC 4.10)', () => {
   });
 });
 
-describe('the Budgets tick list (SPEC 4.10)', () => {
-  it('asks for a fresh sign-in to give someone a budget, and sends the ticked set', async () => {
+describe('the access to each budget (SPEC 4.10 and 4.39)', () => {
+  const box = (group: HTMLElement, budget: string) => within(group).getByLabelText(budget) as HTMLSelectElement;
+  const jordan = async () => {
+    fireEvent.click(await screen.findByRole('button', { name: 'Jordan' }));
+    return panel().findByRole('group', { name: 'Budgets Jordan can use' });
+  };
+  const save = () => fireEvent.click(panel().getByRole('button', { name: 'Save budgets' }));
+
+  it('is a choice of No access, View only or Can edit for each budget, showing what is stored; choosing sends nothing', async () => {
     const set = vi.spyOn(server.api, 'setUserBudgets');
     open('/settings?section=people');
-    fireEvent.click(await screen.findByRole('button', { name: 'Jordan' }));
-    const ticks = await panel().findByRole('group', { name: 'Budgets Jordan can use' });
-    expect((within(ticks).getByLabelText('Household') as HTMLInputElement).checked).toBe(true);
-    fireEvent.click(within(ticks).getByLabelText('Trying things out'));
-    fireEvent.click(panel().getByRole('button', { name: 'Save budgets' }));
-    type(await panel().findByLabelText('Your current password'), 'right');
+    const group = await jordan();
+    expect([...box(group, 'Household').options].map((o) => o.textContent)).toEqual(['No access', 'View only', 'Can edit']);
+    expect([box(group, 'Household').value, box(group, 'Trying things out').value]).toEqual(['edit', '']);
+    expect((panel().getByRole('button', { name: 'Save budgets' }) as HTMLButtonElement).disabled).toBe(true);
+    type(box(group, 'Household'), 'view');
+    type(box(group, 'Trying things out'), 'edit');
+    expect(set).not.toHaveBeenCalled();
+    fireEvent.click(panel().getByRole('button', { name: 'Undo changes' }));
+    expect([box(group, 'Household').value, box(group, 'Trying things out').value]).toEqual(['edit', '']);
+    expect(set).not.toHaveBeenCalled();
+  });
+
+  it('asks for a fresh sign-in to give someone more, in words naming what they gain, and sends the whole choice', async () => {
+    const set = vi.spyOn(server.api, 'setUserBudgets');
+    open('/settings?section=people');
+    const group = await jordan();
+    type(box(group, 'Household'), 'view');
+    type(box(group, 'Trying things out'), 'edit');
+    save();
+    const password = await panel().findByLabelText('Your current password');
+    // What falls is not named.
+    expect(panel().getByRole('alert').textContent).toBe('Confirm it is you. Jordan will be able to see and change everything in Trying things out. Enter your current password to make this change.');
+    type(password, 'right');
     fireEvent.click(panel().getByRole('button', { name: 'Confirm' }));
-    await waitFor(() => expect(set).toHaveBeenLastCalledWith('u2', { budgetIds: ['b-home', 'b-trial'], currentPassword: 'right' }));
-    await waitFor(() => expect(panel().getByRole('button', { name: 'Save budgets' }).hasAttribute('disabled')).toBe(true));
+    await waitFor(() => expect(set).toHaveBeenLastCalledWith('u2', {
+      budgets: [{ budgetId: 'b-home', access: 'view' }, { budgetId: 'b-trial', access: 'edit' }], currentPassword: 'right',
+    }));
+    await waitFor(() => expect((panel().getByRole('button', { name: 'Save budgets' }) as HTMLButtonElement).disabled).toBe(true));
+    // The proof box went with the focus in it: it goes to the first choice, once that can take it.
+    await waitFor(() => expect(document.activeElement).toBe(box(panel().getByRole('group', { name: 'Budgets Jordan can use' }), 'Household')));
+    expect(box(panel().getByRole('group', { name: 'Budgets Jordan can use' }), 'Household').value).toBe('view');
   });
 
-  it('takes a budget away with no fresh sign-in', async () => {
+  it('names a budget that goes from view only to can edit, and one given to view', async () => {
+    open('/settings?section=people');
+    fireEvent.click(await screen.findByRole('button', { name: 'Morgan' }));
+    const group = await panel().findByRole('group', { name: 'Budgets Morgan can use' });
+    type(box(group, 'Household'), 'edit');
+    type(box(group, 'Trying things out'), 'view');
+    save();
+    await panel().findByLabelText('Your current password');
+    expect(panel().getByRole('alert').textContent).toContain('Morgan will be able to see and change everything in Household, and see everything in Trying things out.');
+  });
+
+  it('reduces and takes away access with no fresh sign-in', async () => {
     const set = vi.spyOn(server.api, 'setUserBudgets');
     open('/settings?section=people');
-    fireEvent.click(await screen.findByRole('button', { name: 'Jordan' }));
-    const ticks = await panel().findByRole('group', { name: 'Budgets Jordan can use' });
-    fireEvent.click(within(ticks).getByLabelText('Household'));
-    fireEvent.click(panel().getByRole('button', { name: 'Save budgets' }));
-    await waitFor(() => expect(set).toHaveBeenCalledWith('u2', { budgetIds: [] }));
+    type(box(await jordan(), 'Household'), 'view');
+    save();
+    await waitFor(() => expect(set).toHaveBeenCalledWith('u2', { budgets: [{ budgetId: 'b-home', access: 'view' }] }));
+    // Saved and drawn: the choice is what is stored, with nothing to undo.
+    await screen.findByText("Jordan's budgets saved");
+    await waitFor(() => expect(panel().queryByRole('button', { name: 'Undo changes' })).toBeNull());
+    type(box(panel().getByRole('group', { name: 'Budgets Jordan can use' }), 'Household'), '');
+    save();
+    await waitFor(() => expect(set).toHaveBeenLastCalledWith('u2', { budgets: [] }));
     expect(panel().queryByLabelText('Your current password')).toBeNull();
-    expect(set).toHaveBeenCalledTimes(1);
+    expect(set).toHaveBeenCalledTimes(2);
   });
 
-  it('drops a held change when a tick changes, so Confirm only sends what is ticked', async () => {
+  it('drops a held change when a choice changes, and locks the choices while one is on its way', async () => {
     const set = vi.spyOn(server.api, 'setUserBudgets');
     open('/settings?section=people');
-    fireEvent.click(await screen.findByRole('button', { name: 'Jordan' }));
-    const ticks = await panel().findByRole('group', { name: 'Budgets Jordan can use' });
-    fireEvent.click(within(ticks).getByLabelText('Trying things out'));
-    fireEvent.click(panel().getByRole('button', { name: 'Save budgets' }));
+    const group = await jordan();
+    type(box(group, 'Trying things out'), 'edit');
+    save();
+    expect((group as HTMLFieldSetElement).disabled).toBe(true);
     expect(await panel().findByLabelText('Your current password')).toBeTruthy();
-    fireEvent.click(within(ticks).getByLabelText('Household'));
+    expect((group as HTMLFieldSetElement).disabled).toBe(false);
+    type(box(group, 'Household'), '');
     expect(panel().queryByLabelText('Your current password')).toBeNull();
     expect(set).toHaveBeenCalledTimes(1);
+  });
+
+  it('forgets the choice, and a change held for proof, when what is stored changes underneath it', async () => {
+    const qc = open('/settings?section=people');
+    const group = await jordan();
+    type(box(group, 'Trying things out'), 'edit');
+    save();
+    await panel().findByLabelText('Your current password');
+    act(() => { qc.setQueryData<{ id: string }[]>(['users'], (old) => old?.map((u) => (u.id === 'u2' ? { ...u, budgets: [{ budgetId: 'b-home', access: 'view' }] } : u))); });
+    await waitFor(() => expect(box(panel().getByRole('group', { name: 'Budgets Jordan can use' }), 'Household').value).toBe('view'));
+    expect(box(panel().getByRole('group', { name: 'Budgets Jordan can use' }), 'Trying things out').value).toBe('');
+    expect(panel().queryByLabelText('Your current password')).toBeNull();
+  });
+
+  it('says each of a member’s own budgets with its access', async () => {
+    server.api = createFixtureApi({ signedIn: true, viewer: 'member', giveAccess: (give) => give('b-trial', 'view') });
+    open('/settings?section=people');
+    expect(await screen.findByText('You can use Household (can edit), Trying things out (view only).')).toBeTruthy();
   });
 
   it('says your own panel, as an administrator, sees every budget', async () => {
@@ -413,18 +476,19 @@ describe('the Budgets tick list (SPEC 4.10)', () => {
     expect(qc.getQueryData(['b', 'b-home', 'budget', '2026-12', 'month', 'now'])).toBeUndefined();
   });
 
-  it('sends the budgets ticked on the invite form with the invite', async () => {
+  it('sends the access chosen on the invite form with the invite, and lists it on the invited person', async () => {
     const create = vi.spyOn(server.api, 'createInvite');
     open('/settings?section=people');
     fireEvent.click(await screen.findByRole('button', { name: '+ Add a user' }));
     type(screen.getByLabelText('Their name'), 'Robin');
-    const ticks = await screen.findByRole('group', { name: 'Budgets they can use' });
-    fireEvent.click(within(ticks).getByLabelText('Trying things out'));
+    const group = await screen.findByRole('group', { name: 'Budgets they can use' });
+    type(box(group, 'Trying things out'), 'view');
     fireEvent.click(screen.getByRole('button', { name: 'Create invite link' }));
     type(await screen.findByLabelText('Your current password'), 'right');
+    expect(screen.getByRole('alert').textContent).toContain('Robin will be able to see everything in Trying things out.');
     fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
-    await waitFor(() => expect(create).toHaveBeenLastCalledWith({ displayName: 'Robin', isAdmin: false, budgetIds: ['b-trial'], currentPassword: 'right' }));
-    expect(await panel().findByText('Trying things out.')).toBeTruthy();
+    await waitFor(() => expect(create).toHaveBeenLastCalledWith({ displayName: 'Robin', isAdmin: false, budgets: [{ budgetId: 'b-trial', access: 'view' }], currentPassword: 'right' }));
+    expect(await panel().findByText('Trying things out (view only).')).toBeTruthy();
   });
 });
 
@@ -560,7 +624,7 @@ describe('Users and Role (SPEC 4.1b)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Create invite link' }));
     type(await screen.findByLabelText('Your current password'), 'right');
     fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
-    await waitFor(() => expect(create).toHaveBeenLastCalledWith({ displayName: 'Robin', isAdmin: true, budgetIds: [], currentPassword: 'right' }));
+    await waitFor(() => expect(create).toHaveBeenLastCalledWith({ displayName: 'Robin', isAdmin: true, budgets: [], currentPassword: 'right' }));
   });
 
   /** A promise the test releases, for an answer held in flight. */

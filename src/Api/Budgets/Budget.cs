@@ -54,6 +54,9 @@ public sealed class BudgetAccess
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid UserId { get; set; }
     public Guid BudgetId { get; set; }
+
+    /// <summary>True: the person may change the budget. False: view only (docs/SPEC.md 4.39).</summary>
+    public required bool CanEdit { get; set; }
 }
 
 /// <summary>A budget an invite will give its new user once accepted.</summary>
@@ -62,6 +65,9 @@ public sealed class InviteBudget
     public Guid Id { get; set; } = Guid.NewGuid();
     public Guid InviteId { get; set; }
     public Guid BudgetId { get; set; }
+
+    /// <summary>The access the new user is given: can edit, or view only (docs/SPEC.md 4.39).</summary>
+    public required bool CanEdit { get; set; }
 }
 
 public sealed class BudgetConfiguration : IEntityTypeConfiguration<Budget>

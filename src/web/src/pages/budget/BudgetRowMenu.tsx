@@ -5,6 +5,7 @@ import { beginHide, endHide, isHideSending, useHidesSending } from '../../budget
 import { findCategory, hiddenEntries, hideAsk, hideReturnedWords } from '../../budget/logic';
 import { BUFFER_TEXT, HIDE_TEXT } from '../../labels';
 import { useInvalidatePlan } from '../../queries';
+import { useMayEdit } from '../../budgets/access';
 import { ContextMenu, type MenuEntry } from '../../ui/ContextMenu';
 import { useToast } from '../../ui/Toast';
 import { useOpenWindow } from '../../windows/BudgetWindows';
@@ -13,6 +14,11 @@ import { RenameBox, type Renaming } from './RenameBox';
 import { HideBox } from './HideBox';
 import { NamePanel, type NamePanelState } from './NamePanel';
 import { useHide } from './useHide';
+
+/** The rows of someone who may not change the budget (SPEC 4.39): no menu, no Rename and no name panel. */
+const VIEW_ONLY: RowMenuHooks = {
+  props: (c) => ({ 'data-cat': c.id, onContextMenu: () => undefined, onKeyDown: () => undefined }), name: (c) => c.name, renaming: () => false,
+};
 
 type Go = 'needs' | 'move' | 'rename' | 'hide' | 'cats';
 
@@ -67,12 +73,14 @@ const nameButtonOf = (id: string) => document.querySelector<HTMLElement>(`[data-
  * panel: rename, Hide (the same question and write) or Edit categories…. Hiding is one write (`POST /budget/{month}/hide`)
  * that clears the category out from the month on screen; the row then leaves the page for the Hidden list.
  * `data` is the budget on screen (shown categories), whose budget every write goes to; `mayAllocate` judges from the
- * budget as sent whether a category holds line items.
+ * budget as sent whether a category holds line items. Someone who may not change the budget gets the names alone, and the browser's
+ * own menu (SPEC 4.39).
  */
 export function useBudgetRowMenu({ data, mayAllocate, mover, onSelect, onNeed, layout }: {
   data: BudgetMonth | undefined; mayAllocate: (c: BudgetCategory) => boolean; mover: Mover;
   onSelect: (id: string) => void; onNeed: (id: string) => void; layout: 'list' | 'runway' | 'board';
 }): { hooks: RowMenuHooks; menu: ReactNode; asking: boolean } {
+  const mayEdit = useMayEdit();
   const [open, setOpen] = useState<Open | null>(null);
   const [renaming, setRenaming] = useState<Renaming | null>(null);
   const renamingRef = useRef(renaming);
@@ -313,7 +321,7 @@ export function useBudgetRowMenu({ data, mayAllocate, mover, onSelect, onNeed, l
   }
   const nameButton = useCallback(() => (panelRef.current ? nameButtonOf(panelRef.current.id) : null), []);
 
-  const hooks: RowMenuHooks = {
+  const hooks: RowMenuHooks = !mayEdit ? VIEW_ONLY : {
     props: (c) => ({
       'data-cat': c.id,
       onContextMenu: (e) => {
@@ -341,7 +349,7 @@ export function useBudgetRowMenu({ data, mayAllocate, mover, onSelect, onNeed, l
 
   const shown = open && category(open.id);
   const panelRow = panel ? rowOf(panel.id) : null;
-  const menu = (
+  const menu = mayEdit && (
     <>
       {shown && open && (
         <ContextMenu items={menuItems(shown, !mayAllocate(shown), !!data?.buffer?.inEffect && data.buffer.categoryId === shown.id)} label={`Actions for ${shown.name}`} x={open.x} y={open.y}

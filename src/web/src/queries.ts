@@ -80,7 +80,8 @@ export const useAuthConfig = () => useQuery({ queryKey: keys.authConfig, queryFn
 export const useVersion = () => useQuery({ queryKey: keys.version, queryFn: () => api.getVersion(), staleTime: Infinity, gcTime: Infinity });
 export const useMe = () => useQuery({ queryKey: keys.me, queryFn: () => api.getMe(), retry: false });
 /** The budgets the signed-in person may see, by name. */
-export const useBudgets = () => useQuery({ queryKey: keys.budgets, queryFn: () => api.listBudgets() });
+export const budgetsQuery = { queryKey: keys.budgets, queryFn: () => api.listBudgets() };
+export const useBudgets = () => useQuery(budgetsQuery);
 
 export const useAccounts = (b: string) => useQuery({ queryKey: keys.accounts(b), queryFn: () => api.forBudget(b).listAccounts() });
 export const useBankConnections = (b: string, enabled = true) =>

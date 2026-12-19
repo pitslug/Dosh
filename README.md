@@ -301,7 +301,7 @@ The **Loan simulator** shows what would happen if you did something different: p
 
 ## More people and more budgets
 
-**Another person.** An administrator can go to **Settings**, **Users**, **+ Add a user**, choose the invite link, and tick the budgets they can use. This is most useful on a server, where they can sign in from their own device.
+**Another person.** An administrator can go to **Settings**, **Users**, **+ Add a user**, choose the invite link, and choose **Can edit** or **View only** for each budget they should see. View only suits someone like a financial planner: they see everything in the budget, the reports included, and can change nothing. Adding people is most useful on a server, where they can sign in from their own device.
 
 **Another budget.** An administrator can choose **New budget** in the menu under your budget's name. Each budget has its own accounts, categories and transactions.
 

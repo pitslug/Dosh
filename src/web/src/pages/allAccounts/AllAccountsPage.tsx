@@ -139,7 +139,7 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
     pageKey: (e, _t, targets, rowKey) => { if (e.key.toLowerCase() !== 'g' || !rowKey || e.repeat) return false; changeCategory(targets()); return true; },
     onEscape: () => setSearchText(''),
   });
-  const { adding, editing, cur, picked, menu, deleting, template } = reg;
+  const { mayEdit, adding, editing, cur, picked, menu, deleting, template } = reg;
 
   // A new filter starts a new selection, at the top of the list.
   const clearPicks = reg.clearPicks;
@@ -220,10 +220,10 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
         <div className="titlerow"><div><h1 tabIndex={-1}>{L.allAccounts}</h1><small>Open accounts, newest first.</small></div></div>
         <FilterBar filters={filters} onChange={(patch) => { if ('search' in patch) setSearchText(patch.search ?? ''); setFilters(patch); }}
           groups={categoryGroups} payees={payees} accounts={accounts} onRefused={actions.toast} loaded={{ categories: categoryList.isSuccess, payees: payeesLoaded }} />
-        {head && <TodoBanner toApprove={head.toApproveCount} toCategorise={head.toCategoriseCount} onlyTodo={filters.attention}
+        {head && mayEdit && <TodoBanner toApprove={head.toApproveCount} toCategorise={head.toCategoriseCount} onlyTodo={filters.attention}
           onToggle={() => setFilters(filters.attention ? { attention: false } : { attention: true, category: '', hideTransfers: false })} />}
         <div className="toolrow">
-          <button type="button" className="btn ic" onClick={reg.startAdding}><AddIcon />Add transaction</button>
+          {mayEdit && <button type="button" className="btn ic" onClick={reg.startAdding}><AddIcon />Add transaction</button>}
           <UndoButtons controls={reg.undo} />
           <span className="right">
             {head && (
@@ -254,31 +254,31 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
               {reg.unlockAsk && <UnlockBar title={reg.unlockAsk.title} yes={reg.unlockAsk.yes} words={reg.unlockAsk.words} onYes={reg.confirmUnlock} onKeep={reg.keepUnlock} />}
               {reg.moveAsk && <MoveAllocationsBar moves={reg.moveAsk.moves} onYes={() => reg.answerMoves(true)} onNo={() => reg.answerMoves(false)} onCancel={reg.cancelMoves} />}
               {/* Kept, out of sight, while a question about its change of category asks, so its chosen category survives Keep. */}
-              <ManySelectionBar ref={bulkRef} picked={reg.pickedRows} onClear={() => reg.setPicked(new Set())} onDelete={reg.askDelete} onSetCategory={reg.setCategoryOf}
-                actions={actions} groups={categoryGroups} options={options} inert={inert} matching={matching} hidden={!!reg.unlockAsk || !!reg.moveAsk} />
+              {mayEdit && <ManySelectionBar ref={bulkRef} picked={reg.pickedRows} onClear={() => reg.setPicked(new Set())} onDelete={reg.askDelete} onSetCategory={reg.setCategoryOf}
+                actions={actions} groups={categoryGroups} options={options} inert={inert} matching={matching} hidden={!!reg.unlockAsk || !!reg.moveAsk} />}
             </>}
         <div className="scroll" ref={scrollRef} onScroll={onScroll} aria-busy={list.isFetching || undefined}>
-          <table className={inert ? 'allacc inert' : 'allacc'} style={columnStyle(columns.widths, false, 'all') as CSSProperties}>
+          <table className={['allacc', !mayEdit && 'viewing', inert && 'inert'].filter(Boolean).join(' ')} style={columnStyle(columns.widths, false, 'all') as CSSProperties}>
             <thead>
               <tr>
-                <th><input type="checkbox" checked={reg.allPicked} aria-label={reg.allPicked ? 'Clear the selection' : `Select all ${rows.length} shown`} onChange={reg.pickAll} /></th><th className="mk"></th>
+                <th>{mayEdit && <input type="checkbox" checked={reg.allPicked} aria-label={reg.allPicked ? 'Clear the selection' : `Select all ${rows.length} shown`} onChange={reg.pickAll} />}</th><th className="mk"></th>
                 <th>Date{grip('date')}</th><th>Account{grip('account')}</th><th>Payee{grip('payee')}</th><th>{L.category}{grip('category')}</th><th className="hide-s">Note</th>
                 <th className="num">Out{grip('out')}</th><th className="num">In{grip('in')}</th>
                 <th><span className="sr-only">State</span></th>
               </tr>
             </thead>
             <tbody>
-              {adding && (
+              {adding && mayEdit && (
                 <EntryRow layout="all" inert={inert} inertNote={fallback ? WAITING_NOTE : undefined} accountId={template?.accountId ?? openAccount} accounts={accounts} groups={categoryGroups} options={options} actions={actions}
                   template={template ?? undefined} focusField={template ? 'date' : null}
                   onDone={(created) => { reg.setAdding(false); reg.setTemplate(null); if (created) reg.setCur(created.id); }} />
               )}
-              {rows.map((t) => editing === t.id ? (
+              {rows.map((t) => editing === t.id && mayEdit ? (
                 <EntryRow key={t.id} layout="all" inert={inert} inertNote={fallback ? WAITING_NOTE : undefined} accountId={t.accountId} accounts={accounts} groups={categoryGroups} options={options} actions={actions} transaction={t}
                   focusField={reg.editField} startSplit={reg.editSplit} onDone={() => { reg.setEditing(null); reg.setCur(t.id); }}
                   onLocked={(words, send, onKeep) => reg.askUnlockSave(t.id, words, send, onKeep)} onLockedGone={() => reg.dropUnlockSave(t.id)} />
               ) : (
-                  <TransactionRow key={t.id} layout="all" inert={inert} t={reg.shown(t)} current={cur === t.id} picked={picked.has(t.id)} accountName={accountName} accountGroup={accountGroup} categories={categories} nameOf={nameOf}
+                  <TransactionRow key={t.id} mayEdit={mayEdit} layout="all" inert={inert} t={reg.shown(t)} current={cur === t.id} picked={picked.has(t.id)} accountName={accountName} accountGroup={accountGroup} categories={categories} nameOf={nameOf}
                     onRow={() => reg.select(t.id)} onRowClick={(field) => reg.rowClick(t, field)} onPick={(shift) => reg.pick(t.id, shift)} onTick={() => reg.tick(t)}
                     onCategory={(value, label) => reg.pickCategory(t, value, label)} onEdit={() => reg.edit(t)} onMenu={(e) => reg.rowMenu(t, e)} onMatch={(e) => reg.matchMenu(t, e)} />
               ))}
@@ -291,9 +291,9 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
           </table>
           {list.isPending && <p className="pane pad" aria-busy="true">Loading transactions</p>}
         </div>
-        <KeysLegend editing={adding || editing !== null} layout="all" />
+        <KeysLegend mayEdit={mayEdit} editing={adding || editing !== null} layout="all" />
       </section>
-      {menu && (
+      {menu && mayEdit && (
         <RowMenu list={menu.list} label={menu.list[0] ? actions.about(menu.list[0]) : ''} x={menu.x} y={menu.y} only={menu.only} changeCategory
           onAction={(go) => reg.menuAction(go, changeCategory)} onRefused={(why) => actions.toast(why)} onClose={reg.closeMenu} />
       )}

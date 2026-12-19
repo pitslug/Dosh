@@ -1,4 +1,5 @@
 using System.Reflection;
+using Budgeting.Api.Budgets;
 using Budgeting.Api.Data;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -76,9 +77,8 @@ public class MigrationTests
             Assert.NotEmpty(ids);
 
             var model = db.GetService<IDesignTimeModel>().Model;
-            // The insert before each migration first runs with the second sqlite migration: until then only the closing
-            // inserts below run. Whoever adds that migration watches this test fail once (for example by making a new
-            // column NOT NULL with no default) before trusting it.
+            // A row of every entity goes in before each migration after the first, so a migration that cannot take stored
+            // rows fails here: seen on 20 December 2026 with ViewOnlyAccess's new column made NOT NULL with no default.
             var step = 1;
             IModel? previous = null;
             foreach (var id in ids)
@@ -110,12 +110,52 @@ public class MigrationTests
     }
 
     /// <summary>
-    /// The first sqlite migration builds exactly the schema the development build made from the model (tables, columns,
-    /// indexes with their filters, foreign keys). Kept until the second sqlite migration lands; from then on the model is
-    /// the reference (docs/PLAN-next.md, Part D).
+    /// <c>ViewOnlyAccess</c> (docs/SPEC.md 4.39): everyone who had a budget before it can edit it, and going back removes the
+    /// view-only rows, which an earlier version would read as full access. Postgres: <c>ViewOnlyAccessMigrationTests</c>.
     /// </summary>
     [Fact]
-    public async Task SqliteInitial_builds_the_same_schema_as_the_model_did()
+    public async Task Sqlite_access_from_before_view_only_can_edit_and_going_back_removes_view_only_rows()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"view-only-{Guid.NewGuid():N}.db");
+        try
+        {
+            await using var db = new SqliteAppDbContext(new DbContextOptionsBuilder<SqliteAppDbContext>().UseSqlite($"Data Source={path};Pooling=False").Options);
+            var migrator = db.GetService<IMigrator>();
+            await migrator.MigrateAsync("SqliteInitial");
+            var assembly = db.GetService<IMigrationsAssembly>();
+            await SqliteSchemaKit.InsertOneOfEachAsync(path, TargetModel(db, assembly, assembly.Migrations.Keys.First()), 1, db.GetService<IDesignTimeModel>().Model);
+
+            await migrator.MigrateAsync("ViewOnlyAccess");
+
+            var access = await db.Set<BudgetAccess>().AsNoTracking().SingleAsync();
+            var invited = await db.Set<InviteBudget>().AsNoTracking().SingleAsync();
+            Assert.Equal((true, true), (access.CanEdit, invited.CanEdit));
+
+            var other = Budgeting.Api.Budgets.Budget.Create("Only looked at", DateTimeOffset.UnixEpoch);
+            db.Add(other);
+            db.Add(new BudgetAccess { UserId = access.UserId, BudgetId = other.Id, CanEdit = false });
+            db.Add(new InviteBudget { InviteId = invited.InviteId, BudgetId = other.Id, CanEdit = false });
+            await db.SaveChangesAsync();
+
+            await migrator.MigrateAsync("SqliteInitial");
+
+            Assert.Equal([access.Id], await db.Database.SqlQuery<Guid>($"SELECT \"Id\" AS \"Value\" FROM \"BudgetAccess\"").ToListAsync());
+            Assert.Equal([invited.Id], await db.Database.SqlQuery<Guid>($"SELECT \"Id\" AS \"Value\" FROM \"InviteBudgets\"").ToListAsync());
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            File.Delete(path);
+        }
+    }
+
+    /// <summary>
+    /// The sqlite migrations build the schema the model describes (tables, columns, indexes with their filters, foreign keys).
+    /// Left out, for a column a later migration adds to a table that exists: the default sqlite needs to add it, which no
+    /// model carries, and that table's own statement, whose text then differs from one written in one go.
+    /// </summary>
+    [Fact]
+    public async Task The_sqlite_migrations_build_the_schema_the_model_describes()
     {
         await using var migrated = new SqliteConnection("Data Source=:memory:");
         await migrated.OpenAsync();
@@ -127,8 +167,13 @@ public class MigrationTests
         await using (var db = new SqliteAppDbContext(new DbContextOptionsBuilder<SqliteAppDbContext>().UseSqlite(created).Options))
             await db.Database.EnsureCreatedAsync();
 
-        var fromModel = await SqliteSchemaKit.SchemaOfAsync(created);
-        var fromMigration = await SqliteSchemaKit.SchemaOfAsync(migrated);
+        (string Table, string Column)[] added = [("BudgetAccess", "CanEdit"), ("InviteBudgets", "CanEdit")];
+        List<string> Comparable(List<string> schema) => schema
+            .Where(line => !added.Any(a => line.StartsWith($"sql table {a.Table}:", StringComparison.Ordinal)))
+            .Select(line => added.Any(a => line.StartsWith($"column {a.Table}.{a.Column} ", StringComparison.Ordinal)) ? line[..line.IndexOf(" default=", StringComparison.Ordinal)] : line)
+            .ToList();
+        var fromModel = Comparable(await SqliteSchemaKit.SchemaOfAsync(created));
+        var fromMigration = Comparable(await SqliteSchemaKit.SchemaOfAsync(migrated));
         Assert.True(fromModel.Count > 100, $"Only {fromModel.Count} schema lines read.");
         Assert.Equal(
             string.Join(Environment.NewLine, fromModel.Except(fromMigration)),

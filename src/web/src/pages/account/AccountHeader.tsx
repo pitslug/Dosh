@@ -18,7 +18,7 @@ import { lastReconciledText } from './lastReconciled';
 import { isFiltered, viewLabel, type RegisterView } from './useRegisterView';
 
 /** The account page header in the approved arrangement (brief 5.2). */
-export function AccountHeader({ account, view, onView, query, onQuery, searchRef, onAdd, onReconcile, reconcileRef, filterOpen, setFilterOpen, undo, columnsChanged, onResetColumns, todo }: {
+export function AccountHeader({ account, view, onView, query, onQuery, searchRef, onAdd, onReconcile, reconcileRef, filterOpen, setFilterOpen, undo, columnsChanged, onResetColumns, todo, mayEdit }: {
   account: Account; view: RegisterView; onView: (patch: Partial<RegisterView>) => void;
   query: string; onQuery: (q: string) => void; searchRef: RefObject<HTMLInputElement>;
   onAdd: () => void; onReconcile: () => void; filterOpen: boolean;
@@ -31,13 +31,15 @@ export function AccountHeader({ account, view, onView, query, onQuery, searchRef
   columnsChanged: boolean; onResetColumns: () => void;
   /** The to-do banner, right above the toolbar (owner, 11 December 2026). */
   todo: ReactNode;
+  /** False for someone who may not change the budget (SPEC 4.39): no Reconcile, Add transaction or Import. */
+  mayEdit: boolean;
 }) {
   const { clearedBalanceCents: cleared, toApproveCents: toApprove, notClearedCents: notCleared, balanceCents: balance } = account;
   const [loanOpen, setLoanOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   // SPEC 4.31: a file goes into an open account of a kind that takes a bank feed.
-  const takesFile = takesBankFeed(account.group) && !account.isClosed;
-  const reconcile = <button type="button" className="btn blue" ref={reconcileRef} onClick={onReconcile}>{L.reconcile}</button>;
+  const takesFile = mayEdit && takesBankFeed(account.group) && !account.isClosed;
+  const reconcile = mayEdit && <button type="button" className="btn blue" ref={reconcileRef} onClick={onReconcile}>{L.reconcile}</button>;
   return (
     <>
     <header className="acct-head">
@@ -60,7 +62,7 @@ export function AccountHeader({ account, view, onView, query, onQuery, searchRef
       <FeedBanner account={account} />
       {todo}
       <div className="toolrow">
-        <button type="button" className="btn ic" onClick={onAdd}><AddIcon />Add transaction</button>
+        {mayEdit && <button type="button" className="btn ic" onClick={onAdd}><AddIcon />Add transaction</button>}
         <UndoButtons controls={undo} />
         <span className="right">
           <input ref={searchRef} type="search" placeholder="Search" value={query} aria-label="Search"

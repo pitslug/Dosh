@@ -288,14 +288,28 @@ describe('signInUrl', () => {
     await api.renameBudget('b1', 'Renamed');
     f.mockResolvedValueOnce(new Response(null, { status: 204 }));
     await api.deleteBudget('b1', { confirmName: 'Renamed', currentPassword: 'pw' });
-    await api.setUserBudgets('u1', { budgetIds: ['b1'] });
+    await api.setUserBudgets('u1', { budgets: [{ budgetId: 'b1', access: 'view' }] });
     expect(f.mock.calls.map((c) => [c[0], c[1]?.method])).toEqual([
       ['/api/budgets/b%202/accounts', 'GET'], ['/api/budgets/b1/settings', 'GET'], ['/api/budgets/b1/ingest/accounts/a1/transactions', 'POST'],
       ['/api/budgets', 'GET'], ['/api/budgets', 'POST'], ['/api/budgets/b1', 'PATCH'], ['/api/budgets/b1', 'DELETE'], ['/api/users/u1/budgets', 'PUT'],
     ]);
     // The confirming name and the password travel in the body, never the address.
     expect(f.mock.calls[6]?.[1]?.body).toBe(JSON.stringify({ confirmName: 'Renamed', currentPassword: 'pw' }));
+    // Each budget with its access (SPEC 4.39), as given.
+    expect(f.mock.calls[7]?.[1]?.body).toBe(JSON.stringify({ budgets: [{ budgetId: 'b1', access: 'view' }] }));
     expect(api.forBudget('b1')).toBe(api.forBudget('b1'));
+  });
+
+  it('reports a budget_view_only 403 with the budget and the server’s words, on any budget route, a preview included; no other 403 does', async () => {
+    const onBudgetViewOnly = vi.fn();
+    const body = { title: 'View only', detail: 'You can only view this budget.', code: 'budget_view_only' };
+    const api = createHttpApi({ fetch: () => Promise.resolve(new Response(JSON.stringify(body), { status: 403 })), onBudgetViewOnly });
+    await expect(api.forBudget('b1').updateTransaction('t1', { memo: 'x' })).rejects.toMatchObject({ status: 403, code: 'budget_view_only', message: body.detail });
+    await expect(api.forBudget('b1').previewSchedule({} as never)).rejects.toMatchObject({ status: 403 });
+    expect(onBudgetViewOnly.mock.calls).toEqual([['b1', body.detail], ['b1', body.detail]]);
+    const other = createHttpApi({ fetch: fakeFetch(403, { title: 'Not allowed', detail: 'Only an administrator can do that.' }), onBudgetViewOnly });
+    await expect(other.forBudget('b1').listBankConnections()).rejects.toMatchObject({ status: 403 });
+    expect(onBudgetViewOnly).toHaveBeenCalledTimes(2);
   });
 
   it('reports a budget_not_found 404 as that budget gone, with its code on the error', async () => {

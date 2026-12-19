@@ -7,19 +7,22 @@ import { today } from '../clock';
 import { shortDateYear, toIso } from '../dates';
 import { parseRateBasisPoints } from '../money';
 import { keys, refreshAfterWrite, useLoanRates } from '../queries';
+import { useMayEdit } from '../budgets/access';
 import { Dialog } from '../ui/Dialog';
 import { useToast } from '../ui/Toast';
 import { FRAME, rateChart, rateText } from './rates';
 
 /**
  * A loan's rates over time (docs/SPEC.md 4.25; mockups/loan-details.html): the stepped line, every rate newest first with
- * Remove, and a row to add one. Each change is saved at once.
+ * Remove, and a row to add one. Each change is saved at once. Someone who may not change the budget has the line and the list alone
+ * (SPEC 4.39).
  */
 export function RateHistory({ account, onClose }: { account: Account; onClose: () => void }) {
   const { id, budgetId } = account;
   const { data: rates, error } = useLoanRates(budgetId, id);
   const qc = useQueryClient();
   const toast = useToast();
+  const mayEdit = useMayEdit();
   const [rate, setRate] = useState('');
   const [from, setFrom] = useState('');
   // Said on the buttons rather than disabling them, which would lose the focus; the ref also stops a second press at once.
@@ -78,15 +81,15 @@ export function RateHistory({ account, onClose }: { account: Account; onClose: (
                 <tr key={r.id}>
                   <td><b>{rateText(r.rateBasisPoints)}</b></td>
                   <td>{start}</td>
-                  <td><button type="button" className="linkbtn" aria-disabled={busy || undefined} aria-label={`Remove ${rateText(r.rateBasisPoints)} ${start}`} onKeyDown={ignoreHeldEnter}
-                    onClick={() => void write((b) => b.removeLoanRate(id, r.id), undefined, r.id)}>Remove</button></td>
+                  {mayEdit && <td><button type="button" className="linkbtn" aria-disabled={busy || undefined} aria-label={`Remove ${rateText(r.rateBasisPoints)} ${start}`} onKeyDown={ignoreHeldEnter}
+                    onClick={() => void write((b) => b.removeLoanRate(id, r.id), undefined, r.id)}>Remove</button></td>}
                 </tr>
               );
             })}
           </tbody>
         </table>
       )}
-      <form className="rateadd" onSubmit={add} onKeyDown={ignoreHeldEnter}>
+      {mayEdit && <form className="rateadd" onSubmit={add} onKeyDown={ignoreHeldEnter}>
         <div className="field sm money">
           <label htmlFor="r-rate">Add a rate</label>
           <input ref={rateBox} id="r-rate" inputMode="decimal" placeholder="0.00" value={rate} onChange={(e) => setRate(e.target.value)} />
@@ -97,8 +100,8 @@ export function RateHistory({ account, onClose }: { account: Account; onClose: (
           <input id="r-from" type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
         </div>
         <button className="btn ghost" type="submit" aria-disabled={busy || undefined}>Add</button>
-      </form>
-      <div className="btnrow"><button type="button" className="btn blue" onClick={onClose}>Done</button></div>
+      </form>}
+      <div className="btnrow"><button type="button" className={mayEdit ? 'btn blue' : 'btn'} onClick={onClose}>Done</button></div>
     </Dialog>
   );
 }

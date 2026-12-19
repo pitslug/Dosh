@@ -3,7 +3,7 @@
 // budget-data endpoints (under /api/budgets/{budgetId}, SPEC 4.10) are on the
 // `BudgetApi` that `forBudget(id)` returns.
 import type {
-  Account, AccountOrderRequest, CategoryOrderRequest, AllAccountsList, AllAccountsQuery, AllocationMoves, AuthConfig, Budget, BudgetMonth, BulkRequest, BulkResult, MergeTransactionsRequest, CategoryGroup, CategoryGroupRequest, CategoryGroupSummary,
+  Account, AccountOrderRequest, CategoryOrderRequest, AllAccountsList, AllAccountsQuery, AllocationMoves, AuthConfig, Budget, BudgetGrant, BudgetMonth, BulkRequest, BulkResult, MergeTransactionsRequest, CategoryGroup, CategoryGroupRequest, CategoryGroupSummary,
   CategorySummary, StarterResult, CategoryTransaction, CreateAccountRequest, CreateCategoryRequest, CreateTransactionRequest,
   CreateUserRequest, DeleteResult, FundUnderfundedResult, FundUntilPayResult, HideResult, MoveRequest, UndoResult, Id, IngestRequest, IngestResult, IsoMonth, LoginRequest, Me, Mode, NeedRequest,
   Payee, PayeeDetail, DeleteUnusedPayeesResult, UpdatePayeeRequest, PayeeRuleKind, PayeeRuleAnswer, UpdatePayeeRuleRequest, ProviderTest, ReconcileRequest, SchedulePreview, SchedulePreviewRequest, SignInSettings, SignInSettingsUpdate, ReconcileResult, Register, RegisterQuery, Runway, Scale, ScheduledItem, ScheduledItemRequest,
@@ -45,8 +45,8 @@ export interface Api {
   renameBudget(id: Id, name: string): Promise<Budget>;
   /** Needs the name typed exactly and a fresh sign-in. */
   deleteBudget(id: Id, body: { confirmName: string; currentPassword?: string }): Promise<void>;
-  /** Replaces the budgets a person has been given; adding any needs a fresh sign-in. Returns the user as GET /users does. */
-  setUserBudgets(userId: Id, body: { budgetIds: Id[]; currentPassword?: string }): Promise<UserSummary>;
+  /** Replaces the budgets a person has been given, each with its access; giving more than they have needs a fresh sign-in (SPEC 4.39). Returns the user as GET /users does. */
+  setUserBudgets(userId: Id, body: { budgets: BudgetGrant[]; currentPassword?: string }): Promise<UserSummary>;
 
   // 4.1 Sign-in
   getAuthConfig(): Promise<AuthConfig>;
@@ -299,6 +299,9 @@ export class ApiError extends Error {
 
 /** The code on the 404 for a budget that does not exist or that the caller may not see (SPEC 4.10). */
 export const BUDGET_NOT_FOUND = 'budget_not_found';
+
+/** The code on the 403 for a write by someone who may only view the budget (SPEC 4.39). */
+export const BUDGET_VIEW_ONLY = 'budget_view_only';
 
 /**
  * The codes on a refused undo or redo (SPEC 4.14) that mean that step can never be used: the client shows the detail and

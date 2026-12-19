@@ -11,6 +11,10 @@ import { join } from 'node:path';
 // unbalanced token and invented loan, the one-name refusal the fixture answers as the server does, the monthly buffer's
 // Needed-amount refusal (the client never shows it unprompted), and the fixture version.
 const MARKERS = [
+  // View only, per budget (SPEC 4.39): the preview's label, the invented viewer, and the server's words the client only ever shows
+  // from an answer.
+  'View as a viewer', 'morgan', 'This page is from before an update.', 'Name each budget once only.',
+  'Each budget needs its id and its access', 'Say which budgets: budgets is required',
   // The reports (SPEC 4.28): invented payees and payee keys from the recorded answers, and the server's refusals the fixtures
   // answer, which the client only ever shows from an answer.
   'Skyways Airline', 'Sparkle Cleaning', 'Gearbox Mechanics', 'payee-harvest-lane-grocer', 'Dates need the Custom range.',

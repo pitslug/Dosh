@@ -41,8 +41,10 @@ const terms = (nextDue: string | null): LoanTerms =>
 function open(account: Account) {
   served.accounts = [account];
   served.sent = [];
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 0 } } });
+  qc.setQueryData(['budgets'], [{ id: 'b1', name: 'Home', weekCountWeekday: 'friday', createdAt: '2026-01-01T00:00:00Z', canEdit: true }]);
   render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 0 } } })}>
+    <QueryClientProvider client={qc}>
       <MemoryRouter>
         <BudgetScope.Provider value="b1">
           <LoanDetails account={account} onClose={() => {}} />

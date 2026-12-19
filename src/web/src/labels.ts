@@ -36,6 +36,9 @@ export const L = {
   whatsNew: "What's new",
   install: 'Install',
   tryAgain: 'Try again',
+  viewOnly: 'View only',
+  /** Under the budget's name while `GET /budgets` cannot be read (SPEC 4.39), beside Try again. */
+  budgetsUnread: 'Your budgets could not be read, so nothing can be changed here.',
   didNotInstall: (v: string) => `${v} did not install`,
   /** After the reload on the new version. */
   nowVersion: (app: string, v: string) => `${app} is now ${v}`,
@@ -263,14 +266,16 @@ export const BUFFER_TEXT = {
   neverBelow: (money: string, month: string) => `Never below ${money} (${month}).`,
   shortBy: (money: string, month: string) => `Short by ${money} in ${month}.`,
   /** Why the nominated category is not in effect, by the server's word. No figures. */
-  notInEffect: (word: BufferNotInEffect, name: string): string => {
+  notInEffect: (word: BufferNotInEffect, name: string, mayEdit = true): string => {
     const off = 'The buffer is not in effect:';
+    // What to do about it only for someone who may change the budget (SPEC 4.39).
+    const words = (why: string, fix: string) => `${off} ${why}.` + (mayEdit ? ` ${fix} in Budget settings.` : '');
     switch (word) {
-      case 'hidden': return `${off} ${name} is hidden. Show it, or choose another in Budget settings.`;
-      case 'hasItems': return `${off} ${name} holds line items. Choose another in Budget settings.`;
-      case 'notNormal': return `${off} ${name} is a payment category. Choose another in Budget settings.`;
-      case 'hasNeed': return `${off} ${name} has a ${L.needed} amount or a need by a date. Remove it, or choose another in Budget settings.`;
-      case 'several': return `${off} more than one category is set as the buffer. Choose one in Budget settings.`;
+      case 'hidden': return words(`${name} is hidden`, 'Show it, or choose another');
+      case 'hasItems': return words(`${name} holds line items`, 'Choose another');
+      case 'notNormal': return words(`${name} is a payment category`, 'Choose another');
+      case 'hasNeed': return words(`${name} has a ${L.needed} amount or a need by a date`, 'Remove it, or choose another');
+      case 'several': return words('more than one category is set as the buffer', 'Choose one');
     }
   },
   /** The server's words for a Needed amount on the buffer (`buffer_takes_no_need`), shown where Set Needs would be. */
@@ -352,6 +357,8 @@ export const HIDE_TEXT = {
   /** The Hidden control under the last group. */
   list: (n: number) => `Hidden (${n})`,
   listTitle: 'Show a hidden category',
+  /** For someone who may not change the budget (SPEC 4.39): the list shows none again. */
+  listTitleView: 'Hidden categories',
   /** The name panel (mockups/hidden.html). */
   nameButton: 'Rename, hide or edit',
   editCategories: 'Edit categories…',

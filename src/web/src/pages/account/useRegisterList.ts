@@ -5,6 +5,7 @@ import { RECONCILED_TEXT, UNDO_TEXT } from '../../labels';
 import { rangeBetween, type EntryFocus } from '../../register/logic';
 import type { UndoPage } from '../../register/undo';
 import { useUndoControls } from '../../shell/useUndoControls';
+import { useMayEdit } from '../../budgets/access';
 import type { MenuAction } from './RowMenu';
 import { bulkTarget, categoryBody, type useRegisterActions } from './useRegisterActions';
 
@@ -18,9 +19,13 @@ const isTyping = (el: EventTarget | null) => el instanceof HTMLElement && (el.ma
  * question, the edit and add rows, the unlock question, undo and redo, and the keys. `rows` are the rows on screen, in
  * order; nothing here reaches a row that is not on screen. `pageKey` lets a page add its own keys (R on an account, G on
  * All accounts): it is asked about any key the list leaves alone, whatever Shift or an open row, with `rowKey` saying
- * whether a row key may act now (no Shift, no row open), and returns true when it handled the key. `onEscape` clears what the page adds to Escape (its search).
+ * whether a row key may act now (no Shift, no row open), and returns true when it handled the key. `moveKey` is the same for keys that
+ * only move (End on an account). `onEscape` clears what the page adds to Escape (its search).
+ *
+ * Someone who may not change the budget (SPEC 4.39) has the current row, the keys that move and search, and nothing else: the rows are
+ * held as borrowed ones are, so no action here runs whatever calls it, and `mayEdit` tells the page what to draw.
  */
-export function useRegisterList<T extends TransactionBase>({ rows, inert = false, actions, undoPage, scrollRef, searchRef, pageKey, onEscape, onUndone, heldMany = null, asking = null }: {
+export function useRegisterList<T extends TransactionBase>({ rows, inert = false, actions, undoPage, scrollRef, searchRef, pageKey, moveKey, onEscape, onUndone, heldMany = null, asking = null }: {
   rows: T[];
   /**
    * The rows are borrowed from the last read while a new one loads (placeholder data): nothing may act on them (no tick,
@@ -30,6 +35,7 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
   actions: ReturnType<typeof useRegisterActions>; undoPage: UndoPage;
   scrollRef: RefObject<HTMLDivElement>; searchRef: RefObject<HTMLInputElement>;
   pageKey?: (e: KeyboardEvent, current: T | undefined, targets: () => T[], rowKey: boolean) => boolean;
+  moveKey?: (e: KeyboardEvent) => boolean;
   onEscape?: () => void; onUndone?: () => void;
   /**
    * While set (All accounts with everything matching selected), the keys and the row menu that act on the ticked rows (A, C,
@@ -42,6 +48,7 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
    */
   asking?: { onYes: () => void; onKeep: () => void } | null;
 }) {
+  const mayEdit = useMayEdit();
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   // The box the edit row opens with ready to type in: the clicked cell's (a split's line's included), or Payee (null) from
@@ -81,8 +88,8 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
   // The row Duplicate copies into the add row, while it is open.
   const [template, setTemplate] = useState<T | null>(null);
 
-  const inertRef = useRef(inert);
-  inertRef.current = inert;
+  const inertRef = useRef(true);
+  inertRef.current = inert || !mayEdit;
   const heldRef = useRef(heldMany);
   heldRef.current = heldMany;
   const order = rows.map((t) => t.id);
@@ -321,7 +328,7 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
     setTemplate(t);
     setAdding(true);
   }
-  function startAdding() { if (askingNow()) return; setEditing(null); setTemplate(null); setAdding(true); }
+  function startAdding() { if (!mayEdit || askingNow()) return; setEditing(null); setTemplate(null); setAdding(true); }
   /** Opens the row menu for a row at a point; a row that is not one of several ticked becomes the current row. */
   function openMenu(t: T, x: number, y: number) {
     if (inertRef.current) return;
@@ -415,8 +422,8 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
   // Keyboard shortcuts from the mock-up. Keys typed into a box are left alone.
   // The page's question (All accounts' change of everything matching), Unlock and save or the allocations question, under one rule.
   const question = asking ?? (unlockAsk ? { onYes: confirmUnlock, onKeep: keepUnlock } : moveAsk ? { onYes: () => answerMoves(true), onKeep: cancelMoves } : null);
-  const latest = useRef({ order, cur, byId, pick, edit, targetsFor, askDelete, keepDelete, confirmDelete, toggleRows, duplicate, openMenu, menu, deleting, asking: question, adding, editing, pageKey, onEscape });
-  latest.current = { order, cur, byId, pick, edit, targetsFor, askDelete, keepDelete, confirmDelete, toggleRows, duplicate, openMenu, menu, deleting, asking: question, adding, editing, pageKey, onEscape };
+  const latest = useRef({ order, cur, byId, pick, edit, targetsFor, askDelete, keepDelete, confirmDelete, toggleRows, duplicate, openMenu, menu, deleting, asking: question, adding, editing, pageKey, moveKey, onEscape, mayEdit });
+  latest.current = { order, cur, byId, pick, edit, targetsFor, askDelete, keepDelete, confirmDelete, toggleRows, duplicate, openMenu, menu, deleting, asking: question, adding, editing, pageKey, moveKey, onEscape, mayEdit };
   useEffect(() => {
     const isRowTick = (el: EventTarget | null) =>
       el instanceof HTMLInputElement && el.type === 'checkbox' && !!el.closest('tbody') && !!scrollRef.current?.contains(el);
@@ -453,6 +460,12 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
         return;
       }
       if ((isTyping(e.target) && !tick) || document.querySelector('.veil')) return;
+      // View only: the keys that move and search act as below; every other is the browser's own.
+      if (!s.mayEdit) {
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        if (s.moveKey?.(e)) { e.preventDefault(); return; }
+        if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== '/') return;
+      }
       if (tick && e.key === ' ') return;
       if (e.target instanceof HTMLButtonElement && (e.key === 'Enter' || e.key === ' ')) return;
       // The Menu key or Shift+F10 opens the row menu on the current row, under its date.
@@ -493,7 +506,7 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
       else if (k === 'e' || e.key === 'Enter') { const t = s.byId(s.cur); if (t) s.edit(t); else return; }
       else if (k === 'n') { setEditing(null); setTemplate(null); setAdding(true); }
       else if (e.key === '/') searchRef.current?.focus();
-      else if (!s.pageKey?.(e, s.byId(s.cur), targets, rowKey && !inertRef.current)) return;
+      else if (!s.moveKey?.(e) && !s.pageKey?.(e, s.byId(s.cur), targets, rowKey && !inertRef.current)) return;
       e.preventDefault();
     }
     window.addEventListener('keydown', onKey);
@@ -507,7 +520,7 @@ export function useRegisterList<T extends TransactionBase>({ rows, inert = false
   useEffect(() => { if (adding && scrollRef.current) scrollRef.current.scrollTop = 0; }, [adding, scrollRef]);
 
   return {
-    adding, setAdding, editing, setEditing, editField, editSplit, cur, setCur, select, picked, setPicked, pickedRows, allPicked,
+    mayEdit, adding, setAdding, editing, setEditing, editField, editSplit, cur, setCur, select, picked, setPicked, pickedRows, allPicked,
     unlockAsk, askUnlockSave, dropUnlockSave, tick, keepUnlock, confirmUnlock, pickCategory, setCategoryOf, dropQuestions,
     moveAsk, askMoves, answerMoves, cancelMoves,
     pick, pickAll, clearPicks, edit, rowClick, targetsFor, askDelete, keepDelete, confirmDelete, deleting, toggleRows, duplicate, template, setTemplate,

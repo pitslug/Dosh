@@ -55,11 +55,17 @@ internal static partial class BudgetKit
         return user.Id;
     }
 
-    public static async Task GrantAsync(IServiceProvider services, Guid userId, Guid budgetId)
+    /// <summary>One entry of a <c>budgets</c> list in a request (docs/SPEC.md 4.39).</summary>
+    public static object Edit(Guid budgetId) => new { budgetId, access = "edit" };
+
+    /// <inheritdoc cref="Edit"/>
+    public static object View(Guid budgetId) => new { budgetId, access = "view" };
+
+    public static async Task GrantAsync(IServiceProvider services, Guid userId, Guid budgetId, bool canEdit = true)
     {
         await using var scope = services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        db.Add(new BudgetAccess { UserId = userId, BudgetId = budgetId });
+        db.Add(new BudgetAccess { UserId = userId, BudgetId = budgetId, CanEdit = canEdit });
         await db.SaveChangesAsync();
     }
 

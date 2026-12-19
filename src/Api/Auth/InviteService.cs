@@ -140,11 +140,13 @@ public sealed class InviteService(AppDbContext db, TimeProvider time, ILogger<In
         };
         user.SetUsername(username);
         var sessionId = SessionStore.Start(db, user, now);
-        // The invite's budgets that still exist become the new user's (docs/SPEC.md 4.10); a deleted budget took its row with it.
-        var budgetIds = await BudgetIdsOfAsync(db, invite.Id, ct);
+        // The invite's budgets that still exist become the new user's, each with the access the invite holds (docs/SPEC.md 4.10,
+        // 4.39); a deleted budget took its row with it.
+        var budgets = await BudgetGrants.OfInviteAsync(db, invite.Id, ct);
+        var budgetIds = budgets.Select(b => b.BudgetId).ToList();
         db.Remove(invite);
         db.Add(user);
-        db.AddRange(budgetIds.Select(budgetId => new BudgetAccess { UserId = user.Id, BudgetId = budgetId }));
+        db.AddRange(budgets.Select(b => new BudgetAccess { UserId = user.Id, BudgetId = b.BudgetId, CanEdit = b.CanEdit }));
         try
         {
             await hold.SaveAsync(db, ct); // conditional on the settings version when this is a join's callback
@@ -167,10 +169,6 @@ public sealed class InviteService(AppDbContext db, TimeProvider time, ILogger<In
         logger.LogInformation("An invite was accepted; user {UserId} was created.", user.Id);
         return new(user, InviteOutcome.Created, sessionId);
     }
-
-    /// <summary>The budgets an invite gives, in id order.</summary>
-    public static async Task<List<Guid>> BudgetIdsOfAsync(AppDbContext db, Guid inviteId, CancellationToken ct) =>
-        (await db.Set<InviteBudget>().Where(b => b.InviteId == inviteId).Select(b => b.BudgetId).ToListAsync(ct)).Order().ToList();
 
     private Task<bool> IdentityHeldAsync(OidcIdentity identity, CancellationToken ct) =>
         db.Set<User>().AnyAsync(u => u.OidcIssuer == identity.Issuer && u.OidcSubject == identity.Subject, ct);

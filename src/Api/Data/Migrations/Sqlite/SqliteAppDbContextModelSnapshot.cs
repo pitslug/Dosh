@@ -723,6 +723,9 @@ namespace Budgeting.Api.Data.Migrations.Sqlite
                     b.Property<Guid>("BudgetId")
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("CanEdit")
+                        .HasColumnType("INTEGER");
+
                     b.Property<Guid>("UserId")
                         .HasColumnType("TEXT");
 
@@ -744,6 +747,9 @@ namespace Budgeting.Api.Data.Migrations.Sqlite
 
                     b.Property<Guid>("BudgetId")
                         .HasColumnType("TEXT");
+
+                    b.Property<bool>("CanEdit")
+                        .HasColumnType("INTEGER");
 
                     b.Property<Guid>("InviteId")
                         .HasColumnType("TEXT");

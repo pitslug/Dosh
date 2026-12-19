@@ -62,11 +62,34 @@ public class BudgetRaceTests
         race.Race = DeleteBudgetRow(host, budget);
 
         var response = await TestHost.As(host.CreateClient(), adminId).PostAsJsonAsync("/api/users/invites",
-            new { displayName = "New Person", isAdmin = false, currentPassword = BudgetKit.Password, budgetIds = new[] { budget } });
+            new { displayName = "New Person", isAdmin = false, currentPassword = BudgetKit.Password, budgets = new[] { BudgetKit.Edit(budget) } });
 
         Assert.True(race.Ran);
         await TestApi.Problem(response, HttpStatusCode.Conflict);
         await host.WithDbAsync(async db => Assert.False(await db.Set<Invite>().AnyAsync(i => i.DisplayName == "New Person")));
+    }
+
+    [Fact]
+    public async Task Changing_a_persons_access_while_it_is_taken_away_asks_to_try_again()
+    {
+        var (host, race) = NewHost();
+        using var _ = host;
+        var api = new TestApi(host.CreateClient());
+        var budget = await BudgetKit.CreateBudgetAsync(api.Client, "Contested");
+        var member = await BudgetKit.AddUserAsync(host.Services, "contested.member");
+        await BudgetKit.GrantAsync(host.Services, member, budget);
+        race.When = db => db.ChangeTracker.Entries<BudgetAccess>().Any(e => e.State == EntityState.Modified);
+        race.Race = async () =>
+        {
+            await using var scope = host.Services.CreateAsyncScope();
+            Assert.Equal(1, await scope.ServiceProvider.GetRequiredService<AppDbContext>().Set<BudgetAccess>().Where(a => a.UserId == member).ExecuteDeleteAsync());
+        };
+
+        var response = await api.Client.PutAsJsonAsync($"/api/users/{member}/budgets", new { budgets = new[] { BudgetKit.View(budget) } });
+
+        Assert.True(race.Ran);
+        await TestApi.Problem(response, HttpStatusCode.Conflict);
+        await host.WithDbAsync(async db => Assert.False(await db.Set<BudgetAccess>().AnyAsync(a => a.UserId == member)));
     }
 
     [Fact]

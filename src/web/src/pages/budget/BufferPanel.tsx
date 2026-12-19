@@ -3,6 +3,7 @@ import type { BudgetBuffer, BudgetCategory, BudgetMonth, IsoMonth } from '../../
 import { findCategory } from '../../budget/logic';
 import { monthName, monthTitle, weekdayPlural } from '../../dates';
 import { BUFFER_TEXT, L } from '../../labels';
+import { useMayEdit } from '../../budgets/access';
 import { formatMoney } from '../../money';
 import { InfoTip } from '../../ui/InfoTip';
 import { AllocCell } from './AllocCell';
@@ -55,6 +56,7 @@ export function BufferPanel({ category: c, buffer: b, data, allocate, mover }: {
   const monthCents = b.monthCents ?? 0;
   const long = monthCents < 0;
   const ready = allocate.target !== null;
+  const mayEdit = useMayEdit();
   const nameOf = (id: string) => findCategory(data.groups, id)?.name ?? '';
 
   // Fund buffer adds what is still underfunded, by setting the allocation to the server's to-Needed figure.
@@ -73,7 +75,7 @@ export function BufferPanel({ category: c, buffer: b, data, allocate, mover }: {
         <small>{BUFFER_TEXT.draws(month)}</small><b>{formatMoney(Math.abs(monthCents))}</b>
         <small>{BUFFER_TEXT.drawsWhy(data.weeksInMonth, weekdayPlural(data.weekCountWeekday))}</small>
       </div>
-      <div className="fund">
+      {mayEdit && <div className="fund">
         <button type="button" className="btn blue" aria-disabled={!release || !ready || undefined} onKeyDown={holdRepeat}
           onClick={() => { if (release && ready && b.releaseSetToCents !== null) allocate.setTo(c, b.releaseSetToCents); }}>
           {release ? BUFFER_TEXT.release(formatMoney(release)) : BUFFER_TEXT.nothingToRelease}
@@ -81,19 +83,19 @@ export function BufferPanel({ category: c, buffer: b, data, allocate, mover }: {
         {/* Words true whether it was released or there was nothing to spare: the read cannot tell the two apart. */}
         {releaseLine && <small className="hint">{releaseLine}</small>}
         <small className="hint">{BUFFER_TEXT.releaseHint}</small>
-      </div>
+      </div>}
     </>
   ) : (
     <>
       <div className="buffig">
         <small>{BUFFER_TEXT.putsIn(month)}</small><b>{formatMoney(monthCents)}</b><small>{BUFFER_TEXT.putsInWhy(b.parts.length)}</small>
       </div>
-      <div className="fund">
+      {mayEdit && <div className="fund">
         <button type="button" className="btn blue" aria-disabled={!toFund || !ready || undefined} onKeyDown={holdRepeat}
           onClick={() => { if (toFund && ready && c.funding) allocate.setTo(c, c.funding.toNeededCents); }}>
           {toFund ? BUFFER_TEXT.fund(formatMoney(toFund)) : f.monthNeededCents > 0 ? BUFFER_TEXT.funded : BUFFER_TEXT.nothingToFund}
         </button>
-      </div>
+      </div>}
     </>
   );
 
@@ -137,7 +139,7 @@ export function BufferPanel({ category: c, buffer: b, data, allocate, mover }: {
         <dt>{L.allocated} in {month}</dt>
         <dd><AllocCell category={c} where="detail" allocate={allocate} /></dd>
         <dt>{L.available}</dt>
-        <dd className={f.availableCents < 0 ? 'neg' : undefined}><MoveFigure category={c} mover={mover} className="edit move">{formatMoney(f.availableCents)}</MoveFigure></dd>
+        <dd className={f.availableCents < 0 ? 'neg' : undefined}><MoveFigure category={c} mover={mover} mayEdit={mayEdit} className="edit move">{formatMoney(f.availableCents)}</MoveFigure></dd>
       </dl>
       {allocate.mayAllocate(c) && <ChangesThisMonth budgetId={data.budgetId} month={data.month} categoryId={c.id} />}
     </aside>

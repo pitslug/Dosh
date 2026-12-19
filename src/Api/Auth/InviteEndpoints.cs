@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Budgeting.Api.Budgets;
 using Budgeting.Api.Data;
 using Microsoft.EntityFrameworkCore;
@@ -17,10 +18,13 @@ public static class InviteEndpoints
 
     /// <summary><c>creatorLapsed</c>: whoever made (or last renewed) the link is no longer an enabled administrator in the term it was made in, so it cannot be used; renewing it makes it the renewer's.</summary>
     public sealed record InviteResponse(Guid Id, string DisplayName, bool IsAdmin, DateTimeOffset ExpiresAt, DateTimeOffset CreatedAt, bool IsExpired,
-        IReadOnlyList<Guid> BudgetIds, bool CreatorLapsed);
+        IReadOnlyList<BudgetGrant> Budgets, bool CreatorLapsed);
     public sealed record CreatedInviteResponse(InviteResponse Invite, string Token);
-    /// <summary><c>budgetIds</c>: the budgets the new user will be given when they accept (docs/SPEC.md 4.10); none if absent.</summary>
-    public sealed record CreateInviteRequest(string? DisplayName, bool IsAdmin, string? CurrentPassword, List<Guid>? BudgetIds);
+    /// <summary>
+    /// <c>budgets</c>: the budgets the new user will be given when they accept, and the access to each (docs/SPEC.md 4.10, 4.39);
+    /// none if absent. <c>budgetIds</c> is the contract before that, read only so that a body still carrying it is refused.
+    /// </summary>
+    public sealed record CreateInviteRequest(string? DisplayName, bool IsAdmin, string? CurrentPassword, List<BudgetGrantInput?>? Budgets, JsonElement BudgetIds);
     public sealed record RenewInviteRequest(string? CurrentPassword);
 
     public sealed record LookupRequest(string? Token);
@@ -44,8 +48,8 @@ public static class InviteEndpoints
         anonymous.MapPost("/oidc/start", JoinStartAsync).AllowAnonymous();
     }
 
-    private static InviteResponse ToResponse(Invite i, InviteService invites, IReadOnlyList<Guid> budgetIds, bool creatorLapsed = false) =>
-        new(i.Id, i.DisplayName, i.IsAdmin, i.ExpiresAt, i.CreatedAt, invites.IsExpired(i), budgetIds, creatorLapsed);
+    private static InviteResponse ToResponse(Invite i, InviteService invites, IReadOnlyList<BudgetGrant> budgets, bool creatorLapsed = false) =>
+        new(i.Id, i.DisplayName, i.IsAdmin, i.ExpiresAt, i.CreatedAt, invites.IsExpired(i), budgets, creatorLapsed);
 
     // ---- Admin ----
 
@@ -57,10 +61,11 @@ public static class InviteEndpoints
     private static async Task<List<InviteResponse>> ListAsync(AppDbContext db, InviteService invites, CancellationToken ct)
     {
         var all = await db.Set<Invite>().AsNoTracking().ToListAsync(ct);
-        var budgets = (await db.Set<InviteBudget>().AsNoTracking().ToListAsync(ct)).ToLookup(b => b.InviteId, b => b.BudgetId);
+        var budgets = (await db.Set<InviteBudget>().AsNoTracking().ToListAsync(ct)).ToLookup(b => b.InviteId);
         var admins = await db.Set<User>().AsNoTracking().Where(u => u.IsAdmin && !u.IsDisabled).Select(u => new { u.Id, u.InviteEpoch }).ToDictionaryAsync(u => u.Id, u => u.InviteEpoch, ct);
         return all.OrderByDescending(i => i.CreatedAt).ThenBy(i => i.Id)
-            .Select(i => ToResponse(i, invites, budgets[i.Id].Order().ToList(), creatorLapsed: !(admins.TryGetValue(i.CreatedByUserId, out var epoch) && epoch == i.CreatorEpoch)))
+            .Select(i => ToResponse(i, invites, BudgetGrants.InOrder(budgets[i.Id], b => BudgetGrant.Of(b.BudgetId, b.CanEdit)),
+                creatorLapsed: !(admins.TryGetValue(i.CreatedByUserId, out var epoch) && epoch == i.CreatorEpoch)))
             .ToList();
     }
 
@@ -70,8 +75,8 @@ public static class InviteEndpoints
     {
         if (UsernameRules.ValidateDisplayName(body.DisplayName) is { } error)
             return AuthEndpoints.Problem(StatusCodes.Status400BadRequest, "Check the details", error);
-        var budgetIds = (body.BudgetIds ?? []).Distinct().Order().ToList();
-        if (await Budgets.BudgetsFeature.UnknownBudgetAsync(db, budgetIds, ct) is { } unknown) return unknown;
+        var (budgets, bad) = await BudgetGrants.JudgeAsync(db, body.Budgets, body.BudgetIds, required: false, ct);
+        if (bad is not null) return bad;
         if (await UserEndpoints.RequireFreshSignInAsync(http, db, settings, fresh, body.CurrentPassword, ct) is { } refused) return refused;
         if (AuthPrincipal.UserId(http.User) is not { } actingId) return Results.Unauthorized();
         // Read from the row now, so an invite made in the instant of a demotion records the term that demotion ends.
@@ -91,21 +96,21 @@ public static class InviteEndpoints
         };
         await invites.RemoveLongExpiredAsync(keep: null, ct);
         db.Add(invite);
-        db.AddRange(budgetIds.Select(budgetId => new InviteBudget { InviteId = invite.Id, BudgetId = budgetId }));
+        db.AddRange(budgets.Select(b => new InviteBudget { InviteId = invite.Id, BudgetId = b.BudgetId, CanEdit = b.CanEdit }));
         var cutoff = now - InviteService.KeepAfterExpiry;
         try
         {
             await InviteService.SaveRemovingInvitesAsync(db, i => i.ExpiresAt < cutoff, ct);
         }
-        catch (DbUpdateException ex) when (budgetIds.Count > 0 && !Budgeting.Api.Budget.BudgetService.IsDatabaseBusy(ex))
+        catch (DbUpdateException ex) when (budgets.Count > 0 && !Budgeting.Api.Budget.BudgetService.IsDatabaseBusy(ex))
         {
             // A budget on the invite was deleted in the same instant: nothing was saved, so ask to try again.
             db.ChangeTracker.Clear();
-            if (await Budgets.BudgetsFeature.UnknownBudgetAsync(db, budgetIds, ct) is not null) return Budgets.BudgetsFeature.TryAgain();
+            if (await BudgetsFeature.UnknownBudgetAsync(db, budgets.Select(b => b.BudgetId).ToList(), ct) is not null) return BudgetsFeature.TryAgain();
             throw;
         }
         logger.LogInformation("Invite {InviteId} was created by user {UserId}.", invite.Id, actingId);
-        return Results.Created($"/api/users/invites/{invite.Id}", new CreatedInviteResponse(ToResponse(invite, invites, budgetIds), token));
+        return Results.Created($"/api/users/invites/{invite.Id}", new CreatedInviteResponse(ToResponse(invite, invites, budgets), token));
     }
 
     /// <summary>A new token and a new seven days; the old token stops working. Needs a fresh sign-in, as creating does.</summary>
@@ -136,7 +141,7 @@ public static class InviteEndpoints
             return NoSuchInvite(); // accepted, renewed or cancelled by another request meanwhile
         }
         logger.LogInformation("Invite {InviteId} was renewed by user {UserId}.", invite.Id, actingId);
-        return Results.Ok(new CreatedInviteResponse(ToResponse(invite, invites, await InviteService.BudgetIdsOfAsync(db, invite.Id, ct)), token));
+        return Results.Ok(new CreatedInviteResponse(ToResponse(invite, invites, await BudgetGrants.OfInviteAsync(db, invite.Id, ct)), token));
     }
 
     /// <summary>Cancelling only takes away, so needs no fresh sign-in.</summary>

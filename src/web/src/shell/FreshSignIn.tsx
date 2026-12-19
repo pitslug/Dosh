@@ -52,10 +52,10 @@ export function useFreshSignIn() {
  * single sign-on explanation with its button (the mock-up's "Confirm it is you"
  * box). `section` and `step` say where the round trip comes back to; `beforeLeave`
  * runs before the browser goes to the provider (to keep a draft). It is a form of
- * its own, so never put it inside another form.
+ * its own, so never put it inside another form. `why` says what the change does, where the server's words do not name it.
  */
-export function FreshProof({ fresh, idPrefix, section, step, onRetry, beforeLeave, onCancel }: {
-  fresh: ReturnType<typeof useFreshSignIn>; idPrefix: string; section: SettingsSection; step?: string; onRetry: () => void; beforeLeave?: () => void;
+export function FreshProof({ fresh, idPrefix, section, step, onRetry, beforeLeave, onCancel, why }: {
+  fresh: ReturnType<typeof useFreshSignIn>; idPrefix: string; section: SettingsSection; step?: string; why?: string; onRetry: () => void; beforeLeave?: () => void;
   /** Runs on Cancel, after the box closes: drop whatever request was being held for the retry. */
   onCancel?: () => void;
 }) {
@@ -64,7 +64,7 @@ export function FreshProof({ fresh, idPrefix, section, step, onRetry, beforeLeav
     const submit = (e: FormEvent) => { e.preventDefault(); if (fresh.password) onRetry(); };
     return (
       <form className="proof" onSubmit={submit} aria-labelledby={`${idPrefix}-proof-msg`}>
-        <p id={`${idPrefix}-proof-msg`} role="alert"><b>Confirm it is you.</b> {fresh.message}</p>
+        <p id={`${idPrefix}-proof-msg`} role="alert"><b>Confirm it is you.</b> {why ? `${why} ` : ''}{fresh.message}</p>
         <div className="field sm">
           <label htmlFor={`${idPrefix}-current`}>Your current password</label>
           <input id={`${idPrefix}-current`} type="password" autoComplete="current-password" value={fresh.password} autoFocus
@@ -80,7 +80,7 @@ export function FreshProof({ fresh, idPrefix, section, step, onRetry, beforeLeav
   if (fresh.need === 'oidc') {
     return (
       <div className="proof" role="group" aria-labelledby={`${idPrefix}-proof-msg`}>
-        <p id={`${idPrefix}-proof-msg`} role="alert"><b>Confirm it is you.</b> {fresh.message}</p>
+        <p id={`${idPrefix}-proof-msg`} role="alert"><b>Confirm it is you.</b> {why ? `${why} ` : ''}{fresh.message}</p>
         <p className="note">You come back here afterwards.</p>
         <div className="btnrow" style={{ marginTop: 0 }}>
           <button type="button" className="btn blue sm" onClick={() => {

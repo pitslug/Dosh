@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using Budgeting.Api.Auth;
 using Budgeting.Api.Tests.Auth;
+using Budgeting.Api.Tests.Budgets;
 using Budgeting.Api.Tests.Import;
 using Microsoft.Extensions.Logging;
 
@@ -76,11 +77,16 @@ public class LogEventTests
         Assert.Equal<(object?, object?)>((budgetId, adminId), (made["BudgetId"], made["By"]));
 
         Assert.Equal(HttpStatusCode.OK, (await admin.PutAsJsonAsync($"/api/users/{person}/budgets",
-            new { budgetIds = new[] { budgetId }, currentPassword = AuthTestKit.AdminPassword })).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await admin.PutAsJsonAsync($"/api/users/{person}/budgets", new { budgetIds = Array.Empty<Guid>() })).StatusCode);
+            new { budgets = new[] { BudgetKit.View(budgetId) }, currentPassword = AuthTestKit.AdminPassword })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await admin.PutAsJsonAsync($"/api/users/{person}/budgets", new { budgets = new[] { BudgetKit.View(budgetId) } })).StatusCode); // no change, no event
+        Assert.Equal(HttpStatusCode.OK, (await admin.PutAsJsonAsync($"/api/users/{person}/budgets",
+            new { budgets = new[] { BudgetKit.Edit(budgetId) }, currentPassword = AuthTestKit.AdminPassword })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await admin.PutAsJsonAsync($"/api/users/{person}/budgets", new { budgets = Array.Empty<object>() })).StatusCode);
         var given = Assert.Single(app.Logs.Where("Budget given to person"));
         var taken = Assert.Single(app.Logs.Where("Budget taken from person"));
-        Assert.Equal<(object?, object?, object?)>((person, budgetId, adminId), (given["UserId"], given["BudgetId"], given["By"]));
+        Assert.Equal<(object?, object?, object?, object?)>((person, budgetId, "view", adminId), (given["UserId"], given["BudgetId"], given["Access"], given["By"]));
+        var changed = Assert.Single(app.Logs.Where("Budget access changed"));
+        Assert.Equal<(object?, object?, object?, object?)>((person, budgetId, "edit", adminId), (changed["UserId"], changed["BudgetId"], changed["Access"], changed["By"]));
         Assert.Equal<(object?, object?, object?)>((person, budgetId, adminId), (taken["UserId"], taken["BudgetId"], taken["By"]));
 
         var deleted = await admin.SendAsync(new HttpRequestMessage(HttpMethod.Delete, $"/api/budgets/{budgetId}")

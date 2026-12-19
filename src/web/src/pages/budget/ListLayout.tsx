@@ -72,7 +72,7 @@ function Row({ c, child, view, ctx, payCents, selectedId, onSelect, collapsed, o
         <FigureCells f={f} view={view} payCents={payCents}
           allocCell={<AllocCell category={c} where="row" allocate={allocate} onOpen={() => onSelect(c.id)} />} />
         {/* Clicking Available opens the move box; a parent that only totals its line items keeps a plain figure. */}
-        <td className="num"><MoveFigure category={c} mover={mover} className={'pill ' + availableClass(f)}>{formatMoney(f.availableCents)}</MoveFigure></td>
+        <td className="num"><MoveFigure category={c} mover={mover} mayEdit={ctx.mayEdit} className={'pill ' + availableClass(f)}>{formatMoney(f.availableCents)}</MoveFigure></td>
       </tr>
       {open && c.items.map((item) => (
         <Row key={item.id} c={item} child view={view} ctx={ctx} payCents={payCents} selectedId={selectedId} onSelect={onSelect}

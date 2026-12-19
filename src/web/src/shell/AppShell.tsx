@@ -6,6 +6,7 @@ import { legacySection, settingsPath } from '../settings/logic';
 import { useBodyClass } from '../ui/useBodyClass';
 import { Nav } from './Nav';
 import { useBudgetGone } from './useBudgetGone';
+import { useBudgetViewOnly } from './useBudgetViewOnly';
 
 /**
  * The signed-in frame: the nav bar, then the page. A budget's pages bring their accounts side panel (BudgetFrame);
@@ -14,6 +15,7 @@ import { useBudgetGone } from './useBudgetGone';
 export function AppShell() {
   useBodyClass('app');
   useBudgetGone();
+  useBudgetViewOnly();
   const me = useMe();
   const location = useLocation();
   const [params] = useSearchParams();
