@@ -1171,8 +1171,8 @@ Owner, 30 November 2026: an instance can hold several budgets (an imported one, 
 | Entity | Fields beyond Id |
 |---|---|
 | `Budget` | Name, NormalisedName (unique), WeekCountWeekday (default Friday), CreatedAt |
-| `BudgetAccess` | UserId, BudgetId; unique together; both foreign keys cascade |
-| `InviteBudget` | InviteId, BudgetId; unique together; both foreign keys cascade |
+| `BudgetAccess` | UserId, BudgetId, CanEdit (4.39); unique together; both foreign keys cascade |
+| `InviteBudget` | InviteId, BudgetId, CanEdit (4.39); unique together; both foreign keys cascade |
 
 - Every budget-data entity implements `IBudgetOwned { Guid BudgetId }`, a required column with a foreign key to `Budget` (restrict) and an index. The column is on every one of them, including those that also reach a budget through a parent, so one rule covers them all.
 - `Payee`'s unique index becomes (BudgetId, NormalisedName) (later replaced by the `PayeeName` table, 4.12). No other existing unique index changes: each is already keyed by a parent that belongs to one budget. (4.11 adds `ExternalId` columns, unique together with `BudgetId`.)
@@ -1197,22 +1197,22 @@ Owner, 30 November 2026: an instance can hold several budgets (an imported one, 
 - An admin sees every budget. Admin is decided exactly as `AuthNames.AdminPolicy` decides it; cookie validation re-reads the user on every request, so a demoted admin loses this on their next request.
 - A member sees a budget only if a `BudgetAccess` row links them to it. The row is read on every request; nothing caches it, so removing access takes effect on that person's next request.
 - A disabled user sees nothing, as now.
-- Access is all or nothing in this version: anyone who can see a budget can change it. There is no read-only access.
+- Until 20 December 2026 access was all or nothing. A member's access to each budget is now *can edit* or *view only* (4.39); "may see" in this section means either.
 - Removing someone's admin rights leaves them with only their own `BudgetAccess` rows, which may be none. Making someone an admin does not create rows.
 
 **Instance endpoints.**
 
 | Method and path | Who | Body | Returns |
 |---|---|---|---|
-| GET `/budgets` | anyone signed in | | `[{ id, name, weekCountWeekday, createdAt, importSourceId }]`: the budgets the caller may see, by name. `importSourceId` is the id of the source budget it was imported from (4.11), or null |
+| GET `/budgets` | anyone signed in | | `[{ id, name, weekCountWeekday, createdAt, importSourceId, canEdit }]`: the budgets the caller may see, by name, and whether they may change each (4.39). `importSourceId` is the id of the source budget it was imported from (4.11), or null |
 | POST `/budgets` | admin | `{ name }` | the budget, empty; 409 if the name is taken |
 | PATCH `/budgets/{id}` | admin | `{ name }` | the budget |
 | DELETE `/budgets/{id}` | admin, fresh sign-in | `{ confirmName }` | 204 |
-| PUT `/users/{id}/budgets` | admin; fresh sign-in if it adds any | `{ budgetIds }` | the user, as in `GET /users` |
+| PUT `/users/{id}/budgets` | admin; fresh sign-in if it gives more access than the user has (4.39) | `{ budgets: [{ budgetId, access }] }` (4.39; `budgetIds` until 20 December 2026) | the user, as in `GET /users` |
 
-- `GET /users` (admin only) adds `budgetIds` to each user: the budgets they have been given. An admin's list may be empty; they see everything regardless, and the client says so.
+- `GET /users` (admin only) adds `budgets` (4.39) to each user: the budgets they have been given and the access to each. An admin's list may be empty; they see everything regardless, and the client says so.
 - `PUT /users/{id}/budgets` replaces the user's set. An unknown budget id is a 400 and nothing changes. If the new set contains a budget the user does not already have, it requires `FreshSignIn.RequireAsync`: otherwise a stolen admin session could give a second account lasting sight of every budget. A change that only takes budgets away needs none.
-- `POST /users/invites` (which already needs a fresh sign-in) accepts `budgetIds` (default none), stored as `InviteBudget` rows and returned with the invite; an unknown id is a 400. When the invite is accepted, `InviteService.CreateAccountAsync` adds a `BudgetAccess` row for each of those budgets that still exists, in the same `SaveChanges` as the user. If a budget is deleted in the instant between, the save fails; that is answered as the existing "try again" refusal on the password path and by the existing `invite_invalid` code on the single sign-on path, never a 500. `PUT /users/{id}/budgets` losing the same race answers 409 saying to try again. Renewing an invite keeps its budgets.
+- `POST /users/invites` (which already needs a fresh sign-in) accepts `budgets` (4.39; default none), stored as `InviteBudget` rows and returned with the invite; an unknown id is a 400. When the invite is accepted, `InviteService.CreateAccountAsync` adds a `BudgetAccess` row for each of those budgets that still exists, in the same `SaveChanges` as the user. If a budget is deleted in the instant between, the save fails; that is answered as the existing "try again" refusal on the password path and by the existing `invite_invalid` code on the single sign-on path, never a 500. `PUT /users/{id}/budgets` losing the same race answers 409 saying to try again. Renewing an invite keeps its budgets.
 - A user created by `OIDC_AUTO_CREATE` gets no budgets.
 
 **Deleting a budget** removes the budget, all its budget data, and its `BudgetAccess` and `InviteBudget` rows. It is the one operation that removes reconciled transactions without an unlock, imported transactions without leaving tombstones, and accounts with history, so it is guarded three ways: admin only, `FreshSignIn.RequireAsync`, and `confirmName` must equal the budget's name exactly (400 otherwise). Any budget may be deleted, including the last.
@@ -1263,7 +1263,7 @@ Owner, 30 November 2026: an instance can hold several budgets (an imported one, 
 
 **Tests required (web).** Query keys and storage keys carry the budget id; after a switch nothing from the other budget is shown, including placeholder data; a write uses the budget in the data on screen; a `budget_not_found` 404 clears that budget's cache and leaves the page, while a 404 for a missing account or transaction does neither; the no-budget message and the admin's "Create a budget"; the Budgets list and tick list call the right endpoints; deleting asks for the name and a fresh sign-in.
 
-**Not in this version.** Read-only access, copying a budget, moving accounts between budgets, archiving, per-budget currency, and any credential for ingest other than a signed-in session.
+**Not in this version.** Copying a budget, moving accounts between budgets, archiving, per-budget currency, and any credential for ingest other than a signed-in session.
 
 **Work packages.** B1 (server): everything above the web client heading, with the existing tests moved to the prefixed routes. B2 (mock-up, then web): after B1 and after the Board and Runway layouts are merged. B1 is done alone, with nothing else changing `src/Api` at the same time.
 
@@ -1474,7 +1474,7 @@ Owner, 30 November 2026: saved payees need managing, from Budget settings. A pay
 - **Finding a payee by name** (`PayeeDirectory`, the one place that does it) is one lookup in `PayeeName`, checking rows added earlier in the same unit of work before the database, so one batch carrying the same new name twice makes one payee; if nothing is found it adds a payee and its name row together. Every path that turns a name into a payee goes through it: hand entry, HTTP ingest, the importer and the bank feed. `GET /payees?query=` matches other names too and returns the payee they belong to.
 - A name row other than the payee's own is an *other name*.
 
-**Endpoints**, all under `/api/budgets/{budgetId}`. Anyone who can see the budget may use them (4.10: access is all or nothing).
+**Endpoints**, all under `/api/budgets/{budgetId}`. Anyone who can edit the budget may use them all; someone with view only may use the GETs (4.39).
 
 | Method and path | Body | Returns |
 |---|---|---|
@@ -2546,6 +2546,55 @@ The month read and every write that answers with the month carry `gettingStarted
 The card goes once all six are done, or when Skip (or Close, once brought back) is pressed (anyone who knows the method skips it on sight). Both are kept in this browser per budget (`gettingStartedKey(budgetId)`, the words `done` or `hidden`, anything else read as nothing), so a step undone later never brings it back by itself. Focus: a step's button that opened a dialog or window, or wrote, is often gone by the time it closes or the refresh lands. The open step's first button, or the card's heading when the step has none, is the page's place to return to (`data-focus-home`), and the account dialog, the need window and every window, when their opener has gone, use one fallback, `focusHome` (that place, else a register's heading, All accounts' included, else the budget page's month, else the budget menu, each passed over when it is there but cannot take the focus; the mock-up's windows use the same list, `FOCUS_HOMES`). A step button that goes while it has the focus hands it there too, unless the focus has since landed anywhere outside the card (by way of nothing or not), or a window or dialog is open over the page (review, 19 December 2026). When the card goes with the focus in it (Skip, Close, or the last step done), the first control after where it was that can take the focus (enabled, in the tab order, shown) gets it. A second press of Use a suggested list before its refresh lands sends nothing and says "The suggested list is still being added."
 
 **The suggested list.** `POST /categories/starter` (no body) adds, after the budget's groups, Bills (Rent or mortgage, Power, Water, Phone and internet, Insurance, Council rates), Everyday (Groceries, Fuel and transport, Eating out, Household) and Goals (Emergency fund, Holiday, Christmas and gifts), in that order, with no needs, in one serialisable transaction and one save (`CategoryService.AddStarterAsync`); every name goes through the one-name rule (4.9), so a card or loan whose payment category already has one of the names refuses the whole list with that rule's words. It is offered, and accepted, only while the budget holds no category but card and loan payment categories (`StarterCategories.Offered`, which `offersSuggestedList` reads too); a hidden category of the person's own counts. It reads the categories and groups once and checks every name against that read (`CategoryService.RequireNameFree`). Otherwise 409 `starter_has_categories`: "This budget already has categories, so the suggested list was not added. Add more in Categories." The same rights as adding a category; no undo step, as no category write records one. It answers `{ groupCount, categoryCount }`; the page refreshes and says "Added {categoryCount} categories in {groupCount} groups. Rename or delete any in Categories." The event `Suggested categories added` logs the budget, the two counts and who.
+
+### 4.39 View only, per budget (owner, 20 December 2026)
+
+For showing a budget to someone who should change nothing in it, such as a financial planner. Where this document says any member may change something, read any member who can edit. Not a third role beside Administrator and Member: a member's access to each budget is *can edit* or *view only*. Mock-up: `mockups/budget.html?as=viewer` and the other pages it links, and `settings.html` (approved by the owner, 20 December 2026; no list of pays: the Profit and loss report shows income).
+
+**What is stored.** `BudgetAccess.CanEdit` and `InviteBudget.CanEdit`, required booleans that every writer sets (`required` in C#, so none can forget one). The migration `ViewOnlyAccess` (both providers) adds them true for every row that exists, since those people can edit now (the scaffolded `defaultValue: false` is changed to true by hand in both). Its `Down` deletes the view-only rows from both tables before it drops the columns, or going back would turn viewers into editors; an earlier image run on the upgraded database ignores the column, so DEPLOY says to take away view-only people's access before running an earlier version. No row is still no access. An administrator sees and may change every budget whatever rows they have, as before; someone whose admin rights are taken away is left with their own rows, view only ones included.
+
+**The one guard.** `BudgetAccessFilter`, which every route under `/api/budgets/{budgetId}` passes through, decides it before any handler, from the one read of the caller's access it makes on every request (`BudgetVisibility`, which answers none, view or edit). With none it answers the 404 it always did. With view it lets a request on only when its endpoint is open to a viewer; anything else is 403 `budget_view_only`, title "View only", detail "You can only view this budget.", and nothing runs.
+
+- Open to a viewer: an endpoint with at least one method, all of them GET or HEAD (no method named is refused), and one marked `OpenToViewers()` where it is mapped. **Anything else is refused by default**, so a new write endpoint is refused without anyone remembering it.
+- Marked, and nothing else: `POST /loan-simulator/run`, which works out a projection from the body and stores nothing. The previews (a need, a schedule, a merge, allocation moves, a bank file) stay refused: they serve only a write the viewer does not have.
+- A GET must therefore write no budget data. Four do, all the bank feed's (4.18: the callback, the consent return, `/bank-feed/bank-accounts` and `/accounts/{id}/bank-link/loan`, the last two by renewing a token), and all four are administrators' only. The sweep pins the exact list of GETs that refuse a member (those four and `/bank-feed/connections`); every other GET runs as the viewer and leaves the rows unchanged.
+- Undo and redo are POSTs, so someone whose access was reduced cannot undo what they did while they could edit.
+- Access is read on every request and nothing caches it, so reducing it takes effect on that person's next request. A write already past the filter finishes, as it does when access is taken away.
+- A body that cannot be read is answered 400 before any filter runs (binding comes first), as 4.10 says of a malformed id; it changes nothing and says nothing about the budget.
+- A budget someone may not see at all still answers exactly as one that does not exist: `budget_view_only` is said only of a budget its caller may see.
+
+**Giving it.** `access` is `view` or `edit`.
+
+- `PUT /users/{id}/budgets` takes `{ budgets: [{ budgetId, access }], currentPassword }` and replaces the set; a budget left out is no access. A missing list, an entry with no `access`, a budget named twice or an unknown budget is 400 with nothing changed, and so is a body still carrying the old `budgetIds`, so a page open since before an upgrade is refused rather than giving more, or less, than was meant. `POST /users/invites` refuses the same things, except that `budgets` may be left out for none.
+- A fresh sign-in is needed when any budget ends with more than the user's stored row gives: none to view, none to edit, or view to edit. It is judged on the rows whatever the person's role, so rows given to an administrator, which outlive a demotion, need it too. Reducing or removing needs none.
+- The write changes a row's `CanEdit` in place. Losing a race (a budget deleted, the row removed meanwhile) is the 409 of 4.10. No concurrency token is needed: a request sets can edit only where it read less, which needed the sign-in, and writes nothing to a row it judged unchanged.
+- `GET /users` and the answer above carry `budgets: [{ budgetId, access }]`, in budget id order, in place of `budgetIds`; so do `POST` and `PATCH /users`, `POST /users/invites` (body and answer), an invite's renewal and the invite list. Accepting an invite gives each budget with the access the invite holds.
+- `GET /budgets` carries `canEdit` for the caller: true for an administrator. `POST` and `PATCH /budgets`, whose answers the client puts in the same list, answer `canEdit: true`.
+- Events: `BudgetGiven` says whether it can be edited, and a change of access on a budget already given writes its own, `BudgetAccessChanged`. Ids and the word only.
+
+**In the client.** The server is the guard; leaving the controls out is a courtesy.
+
+- One hook, `useCanEdit()`, reads `canEdit` of the budget in the address from the cached `GET /budgets`: yes, no or not known. Not known (the list has not answered, or does not hold this budget) draws no control that changes the budget, so a viewer never sees one appear and go, but never says View only and never sends anyone elsewhere; if the list could not be read the page says so, with Try again, or an editor would lose every control with no reason given.
+- "View only" sits beside the budget's name at the top of the side panel, on every page of the budget, and in that button's accessible name. It is the only notice. The budget menu keeps only the budgets to switch to; with no other budget the name is plain text, not a button. `/b/{id}/settings` sends a viewer to the budget page.
+- Side panel: no + Add account, no pencil, and a right-click, a long press or the Menu key on an account does nothing of Dosh's. The teal dot (transactions to approve or categorise) is a job to do and is left out; a stopped feed's red dot and strip stay, since the figures may be old.
+- Budget page: every figure as it is, with no Undo or Redo, Fund it, Fund until next pay, Fund buffer, Release, Set up pay, Getting started, the empty budget's links to the Categories window, the Uncategorised figure's link, allocation box, Move money, funding box (Now and Plan are plain figures), row menu, Rename, name panel, group panel or need window. Hidden (n) opens the same list, which shows nothing again when chosen.
+- Registers: rows with no tick boxes, quick pick, link icon, menu or edit row, and no Add transaction, Import, Reconcile or selection bar; no banner of what waits. A row's state is a picture with its name, not a button. A row with no category where one is needed says Uncategorised. The arrow keys, Home and End move as they do now, `/` searches and Escape clears the search; no other register key does anything. `?todo=1` is ignored, since its off switch is the banner a viewer does not have. Words that tell someone to add an account, or how to edit one (the account links' spoken hint and `aria-haspopup`), are left out. Search, filters, the columns' widths and the view settings work as for anyone.
+- Loan details shows its facts and the rate history with nothing to fill in. A tracking account shows its history with no Add, Edit or Delete.
+- Loan simulator: every figure may be tried and saved scenarios opened; there is no Save, Save as, Rename or Delete, no Not saved, and leaving a changed scenario asks nothing. Reports are unchanged, Download CSV included.
+- Windows (Accounts, Categories, Income, Payees) and the account dialog do not open.
+- **Access reduced while a page is open:** the API client reports any `budget_view_only` (previews included), and one handler beside `useBudgetGone` shows the server's words once, as a toast, and reads `GET /budgets` again. The page then draws as view only; an open edit row, box, question, window or dialog that could only have saved closes, and the focus goes to the page's own place (`focusHome`). The words are never left only inside something that closes.
+- Settings: each budget in a member's panel, and on the invite form, is a choice of No access, View only or Can edit (`AccessChoice`), sent only by Save budgets or Create invite link. The fresh sign-in's words name each budget that gains access and what it gains. A member's own panel says each of their budgets with its access. The Users list says nothing of it.
+
+**Tests required (API).** Each named.
+
+- The sweep: every endpoint under `/api/budgets/{budgetId}`, enumerated from the endpoint data source and reached with `{}` as `BudgetAccessTests.EveryBudgetRoute` does (a missing body would be a 400 before the filter). As a member who can only view: every endpoint not open to a viewer answers 403 `budget_view_only`; the marked endpoints are exactly the list above; the GETs that refuse a member are exactly the list above; every other GET answers as it does for someone who can edit, with a real row's id in its path; and the GETs leave every `IBudgetOwned` table and the `Budget` row as they were. (It is the 403 that catches a new write: with `{}` most writes would be refused anyway.) The rule itself is also tested on endpoints made for it: POST unmarked, POST marked, GET and POST together, HEAD, and no method named. Proven by removing the guard once.
+- The same member can edit another budget at the same time; with no access both a read and a write are the 404 of 4.10; an administrator with a view-only row may write.
+- Reducing access refuses the next request, undo included; raising it allows the next.
+- `PUT /users/{id}/budgets`: each rise needs the fresh sign-in, an administrator's rows included, each fall does not; the refusals above; a mixed change saves as one.
+- Invites carry access to the new account by both ways of joining; renewal keeps it.
+- Migration: rows from before are can edit, on sqlite and Postgres; `Down` removes view-only rows.
+
+**Tests required (web).** Every page of a budget as a viewer offers exactly its listed controls and sends no write however its rows and keys are used; nothing that edits is drawn before the list answers; a `budget_view_only` refusal says its words once and turns the page view only; a failed list says so and offers Try again; an editor loses nothing (the existing tests); the access choice, its requests and its words.
 
 ## 5. Web client
 
