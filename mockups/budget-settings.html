@@ -172,9 +172,11 @@ function choicesHtml(r) {
 }
 function tokenField() {
   return `<div class="field sm"><label for="imp-token">YNAB personal access token</label>
-    <input id="imp-token" type="password" autocomplete="off" spellcheck="false">
+    <input id="imp-token" type="password" autocomplete="off" spellcheck="false" ${I.busy ? 'readonly' : ''}>
     <small>From YNAB's settings. Used for this import only, never kept.</small></div>`;
 }
+/* While a request to YNAB or an import is on its way (owner, 19 December 2026: no progress bar, a please wait is enough). */
+const waitHtml = () => I.busy ? '<span class="note" role="status">Please wait…</span>' : '';
 function importDialog() {
   if (!I.open) return '';
   const plan = PLANS.find(p => p.id === I.planId);
@@ -182,15 +184,15 @@ function importDialog() {
   if (I.step === 1 && MOCK_SOURCE) {
     body = `<p class="note">Imported from YNAB before. Paste a token for that YNAB account to see what changed since.</p>${tokenField()}
       ${I.problem ? `<p class="err" role="alert">${esc(I.problem)}</p>` : ''}
-      <div class="btnrow"><button type="button" class="btn blue" data-bs="imp-source">Preview</button><button type="button" class="btn ghost" data-bs="imp-close">Cancel</button></div>`;
+      <div class="btnrow"><button type="button" class="btn blue" data-bs="imp-source" ${I.busy ? 'disabled' : ''}>Preview</button><button type="button" class="btn ghost" data-bs="imp-close" ${I.busy === 'apply' ? 'disabled' : ''}>Cancel</button>${waitHtml()}</div>`;
   } else if (I.step === 1) {
     body = `${tokenField()}
-      ${I.plans ? `<fieldset class="plans"><legend>Which budget in YNAB to bring in</legend>${I.plans.map(p => `<label><input type="radio" name="imp-plan" value="${p.id}" ${p.id === I.planId ? 'checked' : ''} data-impplan="1">
+      ${I.plans ? `<fieldset class="plans" ${I.busy ? 'disabled' : ''}><legend>Which budget in YNAB to bring in</legend>${I.plans.map(p => `<label><input type="radio" name="imp-plan" value="${p.id}" ${p.id === I.planId ? 'checked' : ''} data-impplan="1">
           <span><b>${esc(p.name)}</b><small>${monthWords(p.firstMonth)} to ${monthWords(p.lastMonth)}</small></span></label>`).join('')}</fieldset>` : ''}
       ${I.problem ? `<p class="err" role="alert">${esc(I.problem)}</p>` : ''}
       <div class="btnrow">${I.plans
-        ? `<button type="button" class="btn blue" data-bs="imp-preview" ${I.planId ? '' : 'disabled'}>Preview</button><button type="button" class="btn ghost" data-bs="imp-plans">Look again</button>`
-        : `<button type="button" class="btn blue" data-bs="imp-plans">Find my budgets</button>`}<button type="button" class="btn ghost" data-bs="imp-close">Cancel</button></div>`;
+        ? `<button type="button" class="btn blue" data-bs="imp-preview" ${I.planId && !I.busy ? '' : 'disabled'}>Preview</button><button type="button" class="btn ghost" data-bs="imp-plans" ${I.busy ? 'disabled' : ''}>Look again</button>`
+        : `<button type="button" class="btn blue" data-bs="imp-plans" ${I.busy ? 'disabled' : ''}>Find my budgets</button>`}<button type="button" class="btn ghost" data-bs="imp-close" ${I.busy === 'apply' ? 'disabled' : ''}>Cancel</button>${waitHtml()}</div>`;
   } else if (I.step === 2 && I.stop) {
     body = `<div class="failbox" role="alert"><p><b>This budget in YNAB cannot be imported.</b></p><p>${esc(I.stop)}</p><p>Nothing was imported.</p></div>
       <div class="btnrow"><button type="button" class="btn ghost" data-bs="imp-back">Back</button><button type="button" class="btn ghost" data-bs="imp-close">Close</button></div>`;
@@ -198,15 +200,15 @@ function importDialog() {
     const r = I.report;
     body = `<p class="note">From <b>${esc(plan.name)}</b> in YNAB. Nothing has been imported yet.</p>
       ${r.firstImport ? '' : `<p class="warnbox">This run brings across what changed in YNAB since the last import, and leaves alone anything changed or reconciled here.</p>
-        <label class="check"><input type="checkbox" data-impreplace="1" ${I.replace ? 'checked' : ''}><span>Also replace allocations with YNAB's<small class="note" style="display:block">Every month's. Leave off to keep the allocations made here.</small></span></label>`}
+        <label class="check"><input type="checkbox" data-impreplace="1" ${I.replace ? 'checked' : ''} ${I.busy || I.lost ? 'disabled' : ''}><span>Also replace allocations with YNAB's<small class="note" style="display:block">Every month's. Leave off to keep the allocations made here.</small></span></label>`}
       ${I.notice ? `<p class="failbox" role="alert">${esc(I.notice)}</p>` : ''}
       ${I.lost ? `<p class="warnbox" role="alert">No answer came back, so the import may or may not have been applied. Preview again to see where things stand.</p>` : ''}
       ${choicesHtml(r)}${reportHtml(r)}${tokenField()}
       ${unbalancedHtml(r)}
       ${I.problem ? `<p class="err" role="alert">${esc(I.problem)}</p>` : ''}
       <div class="btnrow">${I.lost
-        ? `<button type="button" class="btn blue" data-bs="imp-preview">Preview again</button>`
-        : `<button type="button" class="btn blue" data-bs="imp-apply" ${I.busy ? 'disabled' : ''}>Apply import</button>`}${MOCK_SOURCE ? '' : `<button type="button" class="btn ghost" data-bs="imp-back">Back</button>`}<button type="button" class="btn ghost" data-bs="imp-close">Cancel</button></div>`;
+        ? `<button type="button" class="btn blue" data-bs="imp-preview" ${I.busy ? 'disabled' : ''}>Preview again</button>`
+        : `<button type="button" class="btn blue" data-bs="imp-apply" ${I.busy ? 'disabled' : ''}>Apply import</button>`}${MOCK_SOURCE ? '' : `<button type="button" class="btn ghost" data-bs="imp-back" ${I.busy ? 'disabled' : ''}>Back</button>`}<button type="button" class="btn ghost" data-bs="imp-close" ${I.busy === 'apply' ? 'disabled' : ''}>Cancel</button>${waitHtml()}</div>`;
   } else {
     body = `<p class="okbox" role="status">Imported from ${esc(plan.name)} in YNAB.</p>${unbalancedHtml(I.report)}${reportHtml(I.report)}
       <div class="btnrow"><button type="button" class="btn blue" data-bs="imp-close">Close</button></div>`;
@@ -254,6 +256,18 @@ function impAnswer(kind, token) {
   if (kind === 'apply') r.applied = true;
   return { report: r };
 }
+/* The real server takes a moment: the buttons are off and the dialog says to wait until the answer comes. */
+function impWait(what) {
+  if (I.busy) return;
+  I.busy = what; render();
+  impTimer = setTimeout(() => { I.busy = false; impAct(what); render(); }, 1200);
+}
+let impTimer = 0;
+/* Closing drops the answer still on its way; an import on its way cannot be closed. */
+function impClose() {
+  if (I.busy === 'apply') return;
+  clearTimeout(impTimer); I.busy = false; clearToken(); I.open = false; render();
+}
 function impAct(what) {
   const token = tokenNow();
   I.problem = ''; I.notice = ''; I.lost = false;
@@ -276,7 +290,6 @@ function impAct(what) {
     I.step = 2; I.stop = a.stop ?? null; I.report = a.report ?? null;
     if (a.stop) clearToken();
   } else if (what === 'apply') {
-    if (I.busy) return;
     const a = impAnswer('apply', token);
     if (a.lost) { I.lost = true; return; }
     if (a.choicesGone) { I.choices = {}; impAct('preview'); I.choicesGone = true; return; }
@@ -354,21 +367,21 @@ document.addEventListener('click', e => {
   if (t.dataset.bsviewer) { setMockViewer(t.dataset.bsviewer); B.renaming = null; return render(); }
   switch (t.dataset.bs) {
     case 'imp-open': Object.assign(I, { open: true, step: 1, plans: null, planId: null, report: null, replace: false, choices: {}, stop: null, problem: '', notice: '', staleOnce: false }); render(); $('#imp-token').focus(); return;
-    case 'imp-close': clearToken(); I.open = false; break;
+    case 'imp-close': return impClose();
     case 'imp-back': I.step = 1; I.stop = null; I.report = null; I.problem = ''; I.notice = ''; break;
-    case 'imp-plans': impAct('plans'); break;
-    case 'imp-source': impAct('source'); break;
-    case 'imp-preview': if (!I.lost) I.choices = {}; I.choicesGone = false; impAct('preview'); break;
-    case 'imp-apply': impAct('apply'); break;
+    case 'imp-plans': return impWait('plans');
+    case 'imp-source': return impWait('source');
+    case 'imp-preview': if (!I.lost) I.choices = {}; I.choicesGone = false; return impWait('preview');
+    case 'imp-apply': return impWait('apply');
   }
   render();
 });
 document.addEventListener('change', e => {
   if (e.target.dataset.impplan) { I.planId = e.target.value; render(); }
-  else if (e.target.dataset.impreplace) { I.replace = e.target.checked; impAct('preview'); render(); }
-  else if (e.target.dataset.impchoice) { I.choices = { ...I.choices, [e.target.dataset.impchoice]: e.target.value || null }; impAct('preview'); render(); }
+  else if (e.target.dataset.impreplace) { I.replace = e.target.checked; impWait('preview'); }
+  else if (e.target.dataset.impchoice) { I.choices = { ...I.choices, [e.target.dataset.impchoice]: e.target.value || null }; impWait('preview'); }
 });
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && I.open) { clearToken(); I.open = false; render(); } });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && I.open) impClose(); });
 document.addEventListener('input', e => {
   if (e.target.dataset.bsname) B.renaming = e.target.value;
 });

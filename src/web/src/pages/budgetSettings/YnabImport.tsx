@@ -276,7 +276,13 @@ function ImportDialog({ budget: b, onClose }: { budget: Budget; onClose: () => v
   const error = problem ? <p className="err" role="alert">{problem}</p> : null;
   const now = stepNumber(step);
   const canGoBack = listedSource === null;
-  const cancel = <button type="button" className="btn ghost" disabled={applying} onClick={close}>Cancel</button>;
+  // Cancel ends the buttons of every step that sends a request; the wait is said beside it (owner, 19 December 2026).
+  const cancel = (
+    <>
+      <button type="button" className="btn ghost" disabled={applying} onClick={close}>Cancel</button>
+      {busy && <span className="note" role="status">Please wait…</span>}
+    </>
+  );
 
   // The token field keeps one place among the dialog's children in steps 1 and 2, so moving between them keeps it.
   let before: ReactNode;

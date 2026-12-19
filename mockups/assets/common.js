@@ -473,7 +473,7 @@ const kindOf = a => a.group === 'tracking' ? a.sub : a.group;
 /* The Bank feed box (SPEC 4.18, 4.22): administrators only, open accounts only: cash accounts, cards, and a loan that already
    exists (a new loan is added first, then linked from its own dialog). Never a tracking account.
    f.feedPick: '' (None) or a bank account id. f.feedMock picks what the invented server answers (mock only):
-   list (two bank accounts), empty (none yet), connected (back from openfeed, connected), declined (back from openfeed,
+   list (two bank accounts), loading (the list is still on its way), empty (none yet), connected (back from openfeed, connected), declined (back from openfeed,
    refused), notsetup (Connect a bank… refused) or nobalance (the chosen account's balance not given). */
 const takesFeed = f => mockViewer() === 'admin' && (f.group === 'cash' || f.group === 'credit' || (f.group === 'loan' && !!f.id)) && !f.closed;
 const feedChosen = f => takesFeed(f) && f.feedPick && f.feedPick !== f.feedLink ? BANK_ACCOUNTS.find(b => b.bankAccountId === f.feedPick) : null;
@@ -484,10 +484,10 @@ function feedBoxHtml(f) {
   const own = f.feedLink ? LINKED_BANK_ACCOUNTS.find(b => b.bankAccountId === f.feedLink) : null;
   /* A link whose bank account is no longer shared can be pointed at another bank account; a working link only stopped. */
   const lost = own && f.feed === 'noLongerShared';
-  const listed = (own && !lost) || ['empty', 'declined', 'notsetup'].includes(mode) ? [] : BANK_ACCOUNTS;
+  const listed = (own && !lost) || ['loading', 'empty', 'declined', 'notsetup'].includes(mode) ? [] : BANK_ACCOUNTS;
   const opt = (v, text) => `<option value="${v}" ${v === (f.feedPick || '') ? 'selected' : ''}>${esc(text)}</option>`;
   const options = own && !lost ? opt(own.bankAccountId, bankLabel(own)) + opt('', 'None')
-    : (own ? opt(own.bankAccountId, bankLabel(own) + ' (no longer shared)') : '') + opt('', 'None') + listed.map(b => opt(b.bankAccountId, bankLabel(b))).join('') + opt('connect', 'Connect a bank…');
+    : (own ? opt(own.bankAccountId, bankLabel(own) + ' (no longer shared)') : '') + opt('', 'None') + (mode === 'loading' ? '<option disabled>Loading bank accounts, please wait…</option>' : '') + listed.map(b => opt(b.bankAccountId, bankLabel(b))).join('') + opt('connect', 'Connect a bank…');
   const notice = mode === 'connected' ? `<div class="okbox" role="status">${BANK_FEED_CONNECTED}</div>`
     : mode === 'declined' ? `<div class="failbox" role="alert">${BANK_FEED_ERRORS.declined}</div>` : '';
   const b = feedChosen(f);
@@ -508,8 +508,8 @@ function feedBoxHtml(f) {
       <div class="field sm"><label for="af-feedStart">Start date</label><input id="af-feedStart" type="date" data-af="feedStart" value="${esc(f.feedStart || '2026-12-01')}">
         <small>Transactions the bank posted from this date come in, waiting for approval.</small></div>
       <p class="note">${opening}</p>`;
-  } else if (!listed.length && !own) below = `<p class="note">No bank accounts to choose yet. Connect a bank to list its accounts.</p>`;
-  const mocks = [['list', 'Two bank accounts'], ['empty', 'None yet'], ['connected', 'Back: connected'], ['declined', 'Back: refused'], ['notsetup', 'Not set up'], ['nobalance', 'No balance']];
+  } else if (!listed.length && !own && mode !== 'loading') below = `<p class="note">No bank accounts to choose yet. Connect a bank to list its accounts.</p>`;
+  const mocks = [['list', 'Two bank accounts'], ['loading', 'Loading'], ['empty', 'None yet'], ['connected', 'Back: connected'], ['declined', 'Back: refused'], ['notsetup', 'Not set up'], ['nobalance', 'No balance']];
   /* Mock only, so styled inline: nothing here is ported. */
   const mockLine = own ? (f.id === 'everyday' ? feedStateMockLine() : '') : `<div class="setting later" style="padding:10px 0 0">Mock only, what the server answers: <span class="seg" role="group" aria-label="What the server answers" style="flex-wrap:wrap;margin-top:4px">${mocks.map(([v, t]) =>
     `<button type="button" data-af-go="mock:${v}" aria-pressed="${v === mode}" style="white-space:nowrap;padding:3px 9px;font-size:calc(13px * var(--type-scale))">${t}</button>`).join('')}</span></div>`;
@@ -608,7 +608,7 @@ function openAcctForm(id, back) { acctFormBack = back || null;
 function openAcctForm1(id) { const a = ACCOUNTS.find(x => x.id === id); feedBusyShown = false; acctForm = { ...a, feedPick: a.feedLink || '', feedStart: '2026-12-01' }; drawAcctForm(true); }
 function acctGo(what) {
   const f = acctForm; if (!f) return;
-  if (what.startsWith('mock:')) { f.feedMock = what.slice(5); f.feedErr = ''; if (f.feedPick && !BANK_ACCOUNTS.concat(LINKED_BANK_ACCOUNTS).some(b => b.bankAccountId === f.feedPick)) f.feedPick = ''; if (['empty', 'declined', 'notsetup'].includes(f.feedMock) && f.feedPick !== f.feedLink) f.feedPick = ''; return drawAcctForm(); }
+  if (what.startsWith('mock:')) { f.feedMock = what.slice(5); f.feedErr = ''; if (f.feedPick && !BANK_ACCOUNTS.concat(LINKED_BANK_ACCOUNTS).some(b => b.bankAccountId === f.feedPick)) f.feedPick = ''; if (['loading', 'empty', 'declined', 'notsetup'].includes(f.feedMock) && f.feedPick !== f.feedLink) f.feedPick = ''; return drawAcctForm(); }
   /* The feed's own actions act at once and keep the dialog open; Save and Cancel are for the rest of the form. */
   const redraw = sel => { drawAcctForm(); if (typeof render === 'function') render(); const el = sel && $(sel); if (el) el.focus(); };
   if (what.startsWith('feed:')) { const v = what.slice(5); setMockFeed(v); f.feed = ACCOUNTS.find(a => a.id === 'everyday').feed; f.feedPick = f.feedLink; feedBusyShown = false; return redraw(`[data-af-go="${what}"]`); }
