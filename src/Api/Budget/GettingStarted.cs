@@ -1,14 +1,15 @@
 using Budgeting.Api.Categories;
+using Budgeting.Engine.Needs;
 
 namespace Budgeting.Api.Budget;
 
 /// <summary>
-/// Getting started (owner, 19 December 2026; docs/SPEC.md 4.38): which of the five steps the budget has done, as at today
+/// Getting started (owner, 19 December 2026; docs/SPEC.md 4.38): which of the six steps the budget has done, as at today
 /// whatever month is viewed, what today's month still has to give a job, and whether the suggested list is offered. Every
 /// budget gets it, whatever its age: the card goes by what is done. The client works none of it out.
 /// </summary>
 public sealed record GettingStartedView(
-    bool Accounts, bool Pay, bool Envelopes, bool Allocated, bool Spending, long StillNeedsAJobCents, bool OffersSuggestedList);
+    bool Accounts, bool Pay, bool Envelopes, bool Needs, bool Allocated, bool Spending, long StillNeedsAJobCents, bool OffersSuggestedList);
 
 /// <summary>
 /// Works out <see cref="GettingStartedView"/> only from the rows the budget read already loaded and its own engine run: no
@@ -20,12 +21,15 @@ public static class GettingStarted
     {
         var unallocated = c.CurrentResult.Unallocated.Cents;
         var hidden = s.Categories.Where(x => x.IsHidden).Select(x => x.Id).ToHashSet();
+        // A shown leaf of the person's own: a hidden parent hides its line items with it.
+        var envelopes = s.Categories.Where(x => x.Kind == CategoryKind.Normal && !x.IsHidden && s.IsLeaf(x.Id)
+            && (x.ParentId is not Guid parent || !hidden.Contains(parent))).Select(x => x.Id).ToHashSet();
         return new GettingStartedView(
             Accounts: s.Accounts.Any(a => !a.IsClosed),
             Pay: s.ActivePays.Any(),
-            // A shown leaf of the person's own: a hidden parent hides its line items with it.
-            Envelopes: s.Categories.Any(x => x.Kind == CategoryKind.Normal && !x.IsHidden && s.IsLeaf(x.Id)
-                && (x.ParentId is not Guid parent || !hidden.Contains(parent))),
+            Envelopes: envelopes.Count > 0,
+            // A need in effect on one of those: never a loan's repayment or the monthly buffer's, which the app makes itself.
+            Needs: s.Needs.Any(n => n.Value is not BufferNeed && envelopes.Contains(n.Key)),
             // Any money allocated, in any month (owner, 19 December 2026): never Unallocated at zero, which every pay undoes.
             Allocated: s.Allocations.Any(a => a.AmountCents != 0),
             Spending: s.Transactions.Any(t => !t.IsStartingBalance && !t.IsBalancing),

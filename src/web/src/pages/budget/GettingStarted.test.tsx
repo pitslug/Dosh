@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { MemoryRouter, Route, Routes, useLocation, useParams } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Api, BudgetApi } from '../../api/api';
-import type { BudgetMonth } from '../../api/types';
+import type { BudgetMonth, NeedWrite } from '../../api/types';
 import { FIXTURE_BUDGET_ID } from '../../api/fixtures';
 import { BudgetScope } from '../../budgets/scope';
 import { budgetViewKey, gettingStartedKey } from '../../budgets/paths';
@@ -36,6 +36,9 @@ async function newBudget(name: string): Promise<{ id: string; b: BudgetApi }> {
 
 const MONTHLY = { pattern: 'monthlyOnDay' as const, anchor: null, everyN: 1, dayOfMonth: 15, secondDayOfMonth: null, nth: null, weekday: null, offsetDays: 0, weekendRule: 'none' as const };
 
+/** What Groceries needs, $200 a week. */
+const WEEKLY: NeedWrite = { kind: 'weekly', amountCents: 20_000 };
+
 /** A new budget with an account and a pay: step 3 is open. */
 async function atEnvelopes(name: string) {
   const made = await newBudget(name);
@@ -44,11 +47,12 @@ async function atEnvelopes(name: string) {
   return made;
 }
 
-/** A new budget at step 4: account, pay, the suggested list, and a spend, with nothing allocated. */
-async function atStepFour(name: string) {
+/** A new budget at Give every dollar a job: account, pay, the suggested list, a need and a spend, with nothing allocated. */
+async function atAllocate(name: string) {
   const made = await atEnvelopes(name);
   await made.b.addStarterCategories();
   const groceries = must((await made.b.listCategories()).flatMap((g) => g.categories).find((x) => x.name === 'Groceries'));
+  await made.b.setNeed(groceries.id, WEEKLY);
   const account = must((await made.b.listAccounts()).find((a) => a.name === 'Everyday'));
   await made.b.createTransaction({ accountId: account.id, date: '2026-12-05', amountCents: -1_000, payeeName: 'Corner shop', categoryId: groceries.id });
   return { ...made, groceries: groceries.id };
@@ -124,9 +128,9 @@ describe('Getting started', () => {
       const c = await card();
       expect(within(c).getByRole('heading', { name: 'Getting started' })).toBeTruthy();
       expect(c.textContent).toContain('Dosh works like envelopes: every dollar you have goes into one, and you spend from the envelope.');
-      expect(steps(c)).toEqual(['Add your accounts: next', 'Set up your pay: later', 'Make your envelopes: later', 'Give every dollar a job: later', 'Spend from the envelopes: later']);
+      expect(steps(c)).toEqual(['Add your accounts: next', 'Set up your pay: later', 'Make your envelopes: later', 'Say what each one needs: later', 'Give every dollar a job: later', 'Spend from the envelopes: later']);
       expect(c.querySelector('[aria-current="step"]')?.textContent).toContain('Your bank accounts and cards, with today’s balances.');
-      expect(within(c).getByText('0 of 5 done')).toBeTruthy();
+      expect(within(c).getByText('0 of 6 done')).toBeTruthy();
       expect(within(c).queryByRole('button', { name: 'Set up pay' })).toBeNull();
       expect(screen.queryByText('No categories yet.')).toBeNull();
       const headline = screen.getByRole('region', { name: 'Month and view' });
@@ -140,9 +144,9 @@ describe('Getting started', () => {
     await b.createAccount({ name: 'Everyday', group: 'cash', openingCents: 0, asAt: '2026-12-01' });
     open(id);
     const c = await card();
-    await waitFor(() => expect(steps(c)).toEqual(['Add your accounts: done', 'Set up your pay: next', 'Make your envelopes: later', 'Give every dollar a job: later', 'Spend from the envelopes: later']));
+    await waitFor(() => expect(steps(c)).toEqual(['Add your accounts: done', 'Set up your pay: next', 'Make your envelopes: later', 'Say what each one needs: later', 'Give every dollar a job: later', 'Spend from the envelopes: later']));
     expect(within(c.querySelector('li.done') as HTMLElement).getByText('Done')).toBeTruthy();
-    expect(within(c).getByText('1 of 5 done')).toBeTruthy();
+    expect(within(c).getByText('1 of 6 done')).toBeTruthy();
     expect(within(c).getByRole('button', { name: 'Set up pay' }).getAttribute('aria-haspopup')).toBe('dialog');
   });
 
@@ -261,8 +265,8 @@ describe('Getting started', () => {
     expect(await within(table).findByText('Christmas and gifts')).toBeTruthy();
     await waitFor(() => expect(steps(c)[2]).toBe('Make your envelopes: done'));
     expect(within(c).queryByRole('button', { name: 'Use a suggested list' })).toBeNull();
-    // Step 4 has no button, so the card's heading takes the focus its button had.
-    await waitFor(() => expect(document.activeElement).toBe(within(c).getByRole('heading', { name: 'Getting started' })));
+    // The next step's button takes the focus its button had.
+    await waitFor(() => expect(document.activeElement).toBe(within(c).getByRole('button', { name: 'Set Needs for Rent or mortgage' })));
   });
 
   it('says so and sends nothing when the list is pressed again before the refresh after it lands', async () => {
@@ -296,8 +300,85 @@ describe('Getting started', () => {
     expect(await screen.findByText('This budget already has categories, so the suggested list was not added. Add more in Categories.')).toBeTruthy();
   });
 
+  it('opens the need window for the first shown category without a need, and a saved one ticks the step and moves the focus on', async () => {
+    const { id, b } = await atEnvelopes('Needs next');
+    await b.createAccount({ name: 'Visa', group: 'credit', openingCents: 0, asAt: '2026-12-01' });
+    await b.addStarterCategories();
+    // The first is hidden, and the second is a parent whose line items are all hidden: neither may be given a need from the page.
+    const byName = async (name: string) => must((await b.listCategories()).flatMap((g) => g.categories).find((x) => x.name === name));
+    await b.updateCategory((await byName('Rent or mortgage')).id, { isHidden: true });
+    const bills = must((await b.listCategories()).find((g) => g.name === 'Bills'));
+    const solar = await b.createCategory({ groupId: bills.id, parentId: (await byName('Power')).id, name: 'Solar' });
+    await b.updateCategory(solar.id, { isHidden: true });
+    // The third is the monthly buffer, which takes no need.
+    await b.updateCategory((await byName('Water')).id, { isMonthlyBuffer: true });
+    open(id);
+    const c = await card();
+    await waitFor(() => expect(steps(c)[3]).toBe('Say what each one needs: next'));
+    const next = c.querySelector('[aria-current="step"]') as HTMLElement;
+    expect(next.textContent).toContain('Groceries might need $200 a week, and rent $2,000 by the 1st.');
+    const set = await within(next).findByRole('button', { name: 'Set Needs for Phone and internet' });
+    expect(set.getAttribute('aria-haspopup')).toBe('dialog');
+    fireEvent.click(set);
+    // The window draws itself afresh once its read lands, so the box is waited for before the window is read.
+    fireEvent.change(await screen.findByRole('combobox', { name: 'Needed' }), { target: { value: 'monthly' } });
+    const dialog = screen.getByRole('dialog', { name: 'What Phone and internet needs' });
+    fireEvent.change(within(dialog).getByLabelText('Amount'), { target: { value: '90' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(steps(c)[3]).toBe('Say what each one needs: done'));
+    expect(within(c).queryByRole('button', { name: /^Set Needs for/ })).toBeNull();
+    // Give every dollar a job has no button, so the card's heading takes the focus.
+    await waitFor(() => expect(document.activeElement).toBe(within(c).getByRole('heading', { name: 'Getting started' })));
+  });
+
+  it('offers a category whose need is switched off, as the read gives it none', async () => {
+    const { id, b } = await atEnvelopes('Switched off');
+    await b.addStarterCategories();
+    const rent = must((await b.listCategories()).flatMap((g) => g.categories).find((x) => x.name === 'Rent or mortgage'));
+    const item = await b.createScheduledItem({ kind: 'bill', name: 'Rent', amountCents: 200_000, categoryId: rent.id, startDate: '2026-12-15', schedule: MONTHLY, isActive: true, mode: 'topUp' });
+    await b.updateScheduledItem(item.id, { isActive: false });
+    open(id);
+    const c = await card();
+    expect(await within(c).findByRole('button', { name: 'Set Needs for Rent or mortgage' })).toBeTruthy();
+  });
+
+  it('never offers the nominated buffer, even one not in effect, and offers the Categories window when no category can take a need', async () => {
+    const { id, b } = await atEnvelopes('Only a buffer');
+    const g = await b.createCategoryGroup({ name: 'Mine' });
+    const buffer = await b.createCategory({ groupId: g.id, name: 'Buffer' });
+    await b.updateCategory(buffer.id, { isMonthlyBuffer: true });
+    // Stored data the app does not write can leave the nomination out of effect, with no need on the read.
+    const read = b.getBudget.bind(b);
+    vi.spyOn(b, 'getBudget').mockImplementation(async (...args): Promise<BudgetMonth> => {
+      const m = await read(...args);
+      return { ...m, groups: m.groups.map((x) => ({ ...x, categories: x.categories.map((y) => (y.id === buffer.id ? { ...y, need: null } : y)) })) };
+    });
+    open(id);
+    const c = await card();
+    await waitFor(() => expect(steps(c)[3]).toBe('Say what each one needs: next'));
+    expect((await within(c).findByRole('button', { name: 'Add my own' })).getAttribute('aria-haspopup')).toBe('dialog');
+    expect(within(c).queryByRole('button', { name: /^Set Needs for/ })).toBeNull();
+  });
+
+  it('puts the focus on the card when the need window closes after the step was done another way', async () => {
+    const { id, b } = await atEnvelopes('Needs set elsewhere');
+    await b.addStarterCategories();
+    const qc = open(id);
+    const c = await card();
+    fireEvent.click(await within(c).findByRole('button', { name: 'Set Needs for Rent or mortgage' }));
+    await screen.findByRole('combobox', { name: 'Needed' });
+    const dialog = screen.getByRole('dialog', { name: 'What Rent or mortgage needs' });
+    const groceries = must((await b.listCategories()).flatMap((g) => g.categories).find((x) => x.name === 'Groceries'));
+    await act(async () => { await b.setNeed(groceries.id, WEEKLY); await qc.invalidateQueries(); });
+    await waitFor(() => expect(steps(c)[3]).toBe('Say what each one needs: done'));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(within(c).getByRole('heading', { name: 'Getting started' })));
+  });
+
   it('says this month’s money still needs a job from the server’s figure, and has no button there', async () => {
-    const { id, b } = await atStepFour('Step four');
+    const { id, b } = await atAllocate('Step four');
     const read = b.getBudget.bind(b);
     // The fixtures' Unallocated moves only with allocations, so the server's figure is put on its answer here.
     vi.spyOn(b, 'getBudget').mockImplementation(async (...args): Promise<BudgetMonth> => {
@@ -306,17 +387,17 @@ describe('Getting started', () => {
     });
     open(id);
     const c = await card();
-    await waitFor(() => expect(steps(c)).toEqual(['Add your accounts: done', 'Set up your pay: done', 'Make your envelopes: done', 'Give every dollar a job: next', 'Spend from the envelopes: done']));
+    await waitFor(() => expect(steps(c)).toEqual(['Add your accounts: done', 'Set up your pay: done', 'Make your envelopes: done', 'Say what each one needs: done', 'Give every dollar a job: next', 'Spend from the envelopes: done']));
     const next = c.querySelector('[aria-current="step"]') as HTMLElement;
     expect(next.textContent).toContain('Move this month’s money from Unallocated into your categories until it is $0.');
     expect(next.querySelector('p b')?.textContent).toBe('$500.00');
     expect(next.textContent).toContain('$500.00 still needs a job.');
     expect(within(next).queryAllByRole('button')).toEqual([]);
-    expect(within(c).getByText('4 of 5 done')).toBeTruthy();
+    expect(within(c).getByText('5 of 6 done')).toBeTruthy();
   });
 
   it('goes once money is first allocated with the rest done, and stays gone when that is undone', async () => {
-    const { id, b, groceries } = await atStepFour('All done');
+    const { id, b, groceries } = await atAllocate('All done');
     open(id);
     await card();
     cleanup();
@@ -333,7 +414,7 @@ describe('Getting started', () => {
   });
 
   it('goes when Skip is pressed, is remembered for that budget, and puts the focus on the first control after it that takes one', async () => {
-    const { id } = await atStepFour('Skipped');
+    const { id } = await atAllocate('Skipped');
     open(id);
     const c = await card();
     // A control right after the card that cannot take the focus is passed over.
@@ -366,17 +447,18 @@ describe('Getting started', () => {
     expect(await card()).toBeTruthy();
   });
 
-  it('opens the first open cash account’s register from step 5', async () => {
+  it('opens the first open cash account’s register from the last step', async () => {
     const { id, b } = await newBudget('Spend next');
     await b.createAccount({ name: 'Visa', group: 'credit', openingCents: 0, asAt: '2026-12-01' });
     const cash = await b.createAccount({ name: 'Everyday', group: 'cash', openingCents: 0, asAt: '2026-12-01' });
     await b.createScheduledItem({ kind: 'pay', name: 'Wages', amountCents: 100, categoryId: null, startDate: '2026-12-01', schedule: MONTHLY, isActive: true, mode: null });
     await b.addStarterCategories();
     const groceries = (await b.listCategories()).flatMap((g) => g.categories).find((x) => x.name === 'Groceries');
+    await b.setNeed(must(groceries).id, WEEKLY);
     await b.setAllocation('2026-12', must(groceries).id, 100, 'month', 'now');
     open(id);
     const c = await card();
-    await waitFor(() => expect(steps(c)[4]).toBe('Spend from the envelopes: next'));
+    await waitFor(() => expect(steps(c)[5]).toBe('Spend from the envelopes: next'));
     const link = within(c).getByRole('link', { name: 'Open an account' });
     expect(link.getAttribute('href')).toBe(`/b/${id}/accounts/${cash.id}`);
   });
@@ -398,12 +480,12 @@ describe('Getting started, brought back from the budget menu', () => {
     const c = await card();
     await waitFor(() => expect(document.activeElement).toBe(heading(c)));
     expect(steps(c).every((x) => x.endsWith(': done'))).toBe(true);
-    expect([...c.querySelectorAll('li.gs-step p')]).toHaveLength(5);
+    expect([...c.querySelectorAll('li.gs-step p')]).toHaveLength(6);
     expect(c.textContent).toContain('When you are paid and roughly how much');
     // Done, so nothing is said to be left, whatever Unallocated holds, and no step offers its button.
     expect(c.textContent).not.toContain('still needs a job');
     expect(c.querySelectorAll('.gs-act')).toHaveLength(0);
-    expect(within(c).getByText('5 of 5 done')).toBeTruthy();
+    expect(within(c).getByText('6 of 6 done')).toBeTruthy();
     expect(within(c).queryByRole('button', { name: 'Skip' })).toBeNull();
     // Taken once: the history entry no longer asks, so a reload or Back does not bring it back.
     expect(screen.getByTestId('where').textContent).toBe(`/b/${FIXTURE_BUDGET_ID}/budget null`);
@@ -424,7 +506,7 @@ describe('Getting started, brought back from the budget menu', () => {
     await fromMenu();
     const c = await card();
     expect(within(c).getByRole('button', { name: 'Add an account' })).toBeTruthy();
-    expect([...c.querySelectorAll('li.gs-step p')]).toHaveLength(5);
+    expect([...c.querySelectorAll('li.gs-step p')]).toHaveLength(6);
     fireEvent.click(within(c).getByRole('button', { name: 'Close' }));
     expect(await screen.findByText('No categories yet.')).toBeTruthy();
     expect(localStorage.getItem(gettingStartedKey(id))).toBe('hidden');
@@ -463,13 +545,13 @@ describe('Getting started, brought back from the budget menu', () => {
   });
 
   it('stays until Close when the last step is done while it is brought back', async () => {
-    const { id, b, groceries } = await atStepFour('Finished while open');
+    const { id, b, groceries } = await atAllocate('Finished while open');
     const qc = open(id);
     await card();
     await fromMenu();
     await act(async () => { await b.setAllocation('2026-12', groceries, 100, 'month', 'now'); await qc.invalidateQueries(); });
     const c = await card();
-    await waitFor(() => expect(within(c).getByText('5 of 5 done')).toBeTruthy());
+    await waitFor(() => expect(within(c).getByText('6 of 6 done')).toBeTruthy());
     expect(localStorage.getItem(gettingStartedKey(id))).toBe('done');
     fireEvent.click(within(c).getByRole('button', { name: 'Close' }));
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Getting started' })).toBeNull());

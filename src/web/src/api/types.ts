@@ -1020,12 +1020,12 @@ export interface ComingUpEntry {
 }
 
 /**
- * Getting started (SPEC 4.38): which of the five steps the budget has done, as at today whatever month is viewed, what
+ * Getting started (SPEC 4.38): which of the six steps the budget has done, as at today whatever month is viewed, what
  * today's month still has to give a job (0 unless Unallocated is above zero), and whether the suggested list is offered.
  * The client works none of it out.
  */
 export interface GettingStarted {
-  accounts: boolean; pay: boolean; envelopes: boolean; allocated: boolean; spending: boolean;
+  accounts: boolean; pay: boolean; envelopes: boolean; needs: boolean; allocated: boolean; spending: boolean;
   stillNeedsAJobCents: Cents; offersSuggestedList: boolean;
 }
 

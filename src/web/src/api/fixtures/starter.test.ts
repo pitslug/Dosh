@@ -42,11 +42,11 @@ describe('fixture suggested list (SPEC 4.38)', () => {
   it('sends the facts on every budget, whatever its age, as the server does', async () => {
     const server = createFixtureApi({ signedIn: true });
     expect((await server.forBudget(FIXTURE_BUDGET_ID).getBudget('2026-12', 'month', 'now')).gettingStarted).toMatchObject({
-      accounts: true, pay: true, envelopes: true, allocated: true, spending: true, offersSuggestedList: false,
+      accounts: true, pay: true, envelopes: true, needs: true, allocated: true, spending: true, offersSuggestedList: false,
     });
     const made = await server.createBudget('A new one');
     expect((await server.forBudget(made.id).getBudget('2026-12', 'month', 'now')).gettingStarted).toEqual({
-      accounts: false, pay: false, envelopes: false, allocated: false, spending: false, stillNeedsAJobCents: 0, offersSuggestedList: true,
+      accounts: false, pay: false, envelopes: false, needs: false, allocated: false, spending: false, stillNeedsAJobCents: 0, offersSuggestedList: true,
     });
   });
 

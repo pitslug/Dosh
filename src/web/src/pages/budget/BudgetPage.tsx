@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import type { BudgetCategory, IsoMonth } from '../../api/types';
 import { today } from '../../clock';
@@ -11,6 +11,7 @@ import { useAccounts, useBudget, useScheduledItems } from '../../queries';
 import { HIDE_TEXT, UNDO_TEXT } from '../../labels';
 import { budgetUndoPage } from '../../register/undo';
 import { useUndoControls } from '../../shell/useUndoControls';
+import { focusHome } from '../../shell/focusHome';
 import { useBudgetId } from '../../budgets/scope';
 import { useBodyClass } from '../../ui/useBodyClass';
 import { PHONE_QUERY, useMediaQuery } from '../../ui/useMediaQuery';
@@ -91,11 +92,21 @@ export function BudgetPage() {
     scheduled: new Map(scheduledItems.map((s) => [s.id, s])), accounts, buffer: data.buffer,
   } : null, [data, scheduledItems, accounts]);
 
+  // The need window gives the focus back to what opened it; when that has gone (Getting started's step, done meanwhile), the page's own place takes it.
+  const needOpen = useRef(false);
+  useEffect(() => {
+    if (needOpen.current && !open && (document.activeElement === document.body || document.activeElement === null)) focusHome();
+    needOpen.current = !!open;
+  }, [open]);
+
   // The error pane only when there is nothing to show: a failed refresh never unmounts the page or an open window.
   if (budget.error && !data) return <div className="col"><p className="pane pad" role="alert">{budget.error.message}</p></div>;
   if (!shown || !ctx) return <div className="col" aria-busy="true" />;
 
   const all = leaves(shown.groups);
+  // Getting started's needs step opens the need window for the first category on the page that may hold a need and has none:
+  // never a card's or loan's payment category, a category whose line items are all hidden, or the nominated monthly buffer, in effect or not.
+  const withoutNeed = all.find((c) => c.kind === 'normal' && !c.need && c.id !== data?.buffer?.categoryId && mayAllocate(c));
   const selectedId = (selected && findCategory(shown.groups, selected) ? selected : null) ?? (all.find((c) => c.need?.kind === 'weekly') ?? all[0])?.id ?? null;
   const selectedCat = selectedId ? findCategory(shown.groups, selectedId) : undefined;
   const toggle = (id: string) => setCollapsed((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
@@ -105,7 +116,8 @@ export function BudgetPage() {
     <div className="col">
       <Headline data={shown} target={target} month={month} view={view} onView={setView} currentMonth={currentMonth} onMonth={setMonth} undo={undo} layoutSwitch={!phone} />
       {starting && data && (
-        <GettingStartedCard data={data} facts={data.gettingStarted} accounts={accounts} reopened={start.reopened} onAway={start.putAway} />
+        <GettingStartedCard data={data} facts={data.gettingStarted} accounts={accounts} withoutNeed={withoutNeed}
+          onSetNeeds={(id) => setOpen({ kind: 'need', categoryId: id })} reopened={start.reopened} onAway={start.putAway} />
       )}
       <ModeBar data={shown} view={view} />
       {budget.error && (
@@ -128,7 +140,7 @@ export function BudgetPage() {
         )}
         {selectedCat && (
           <ExplainPanel category={selectedCat} data={shown} view={view} ctx={ctx} allocate={allocate} mover={mover}
-            onEditNeed={() => setOpen({ kind: 'need', categoryId: selectedCat.id })} />
+            onEditNeed={(e) => { e.currentTarget.focus(); setOpen({ kind: 'need', categoryId: selectedCat.id }); }} />
         )}
         {/* The category panel's width is the person's (owner, 8 December 2026): the handle on its left edge, in the grid's gap. */}
         {selectedCat && <PanelGrip panel={detail} side="left" label="Resize the category panel" controls="category-panel" panelOf={(g) => g.previousElementSibling as HTMLElement | null} />}

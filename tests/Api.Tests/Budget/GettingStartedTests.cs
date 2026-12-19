@@ -6,7 +6,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Budgeting.Api.Tests.Budget;
 
 /// <summary>
-/// Getting started (owner, 19 December 2026; docs/SPEC.md 4.38): the month read says which of the five steps the budget has
+/// Getting started (owner, 19 December 2026; docs/SPEC.md 4.38): the month read says which of the six steps the budget has
 /// done, as at today whatever month is viewed, and whether the suggested list is offered. The client works none of it out.
 /// Every budget gets the facts, whatever its age and whoever reads it (owner, 19 December 2026: by what is done, never by
 /// date). Today is 21 December 2026 throughout; every name and figure is invented.
@@ -17,11 +17,11 @@ public class GettingStartedTests
 
     private static JsonElement Facts(JsonElement month) => month.GetProperty("gettingStarted");
 
-    private static (bool Accounts, bool Pay, bool Envelopes, bool Allocated, bool Spending) Steps(JsonElement month)
+    private static (bool Accounts, bool Pay, bool Envelopes, bool Needs, bool Allocated, bool Spending) Steps(JsonElement month)
     {
         var g = Facts(month);
         return (g.GetProperty("accounts").GetBoolean(), g.GetProperty("pay").GetBoolean(), g.GetProperty("envelopes").GetBoolean(),
-            g.GetProperty("allocated").GetBoolean(), g.GetProperty("spending").GetBoolean());
+            g.GetProperty("needs").GetBoolean(), g.GetProperty("allocated").GetBoolean(), g.GetProperty("spending").GetBoolean());
     }
 
     private static bool Offered(JsonElement month) => Facts(month).GetProperty("offersSuggestedList").GetBoolean();
@@ -35,7 +35,7 @@ public class GettingStartedTests
 
         var month = await app.Month("2026-12");
 
-        Assert.Equal((false, false, false, false, false), Steps(month));
+        Assert.Equal((false, false, false, false, false, false), Steps(month));
         Assert.True(Offered(month));
         Assert.Equal(0, StillNeeds(month));
     }
@@ -46,7 +46,7 @@ public class GettingStartedTests
         using var app = new FixedDateApp(Today);
         var cash = await app.Api.CreateAccount("Everyday", openingCents: 50_000, asAt: "2026-12-01");
 
-        Assert.Equal((true, false, false, false, false), Steps(await app.Month("2026-12")));
+        Assert.Equal((true, false, false, false, false, false), Steps(await app.Month("2026-12")));
 
         await app.WithDbAsync(async db =>
         {
@@ -113,6 +113,72 @@ public class GettingStartedTests
 
         await app.Api.Ok(app.Api.Patch($"/api/categories/{fuel}", new { isHidden = true }));
         Assert.False(Steps(await app.Month("2026-12")).Envelopes);
+    }
+
+    [Fact]
+    public async Task Needs_is_done_by_the_first_need_an_envelope_has()
+    {
+        using var app = new FixedDateApp(Today);
+        var groceries = await app.Api.NewCategory("Groceries");
+        var rent = await app.Api.NewCategory("Rent");
+        Assert.False(Steps(await app.Month("2026-12")).Needs);
+
+        await app.SetNeed(groceries, "monthly", 10_000);
+        Assert.True(Steps(await app.Month("2026-12")).Needs);
+        // Another month viewed says the same.
+        Assert.True(Steps(await app.Month("2025-01")).Needs);
+
+        await app.Api.Ok(app.Api.Put($"/api/categories/{groceries}/need", new { kind = "none" }));
+        Assert.False(Steps(await app.Month("2026-12")).Needs);
+
+        // A need by a date is one too.
+        await app.MonthlyBill("Rent", rent, 120_000, 1, "2026-12-01");
+        Assert.True(Steps(await app.Month("2026-12")).Needs);
+    }
+
+    [Fact]
+    public async Task Needs_is_not_done_by_a_need_switched_off_or_on_a_hidden_category()
+    {
+        using var app = new FixedDateApp(Today);
+        await app.Api.NewCategory("Groceries");
+        var rent = await app.Api.NewCategory("Rent");
+        var bill = await app.MonthlyBill("Rent", rent, 120_000, 1, "2026-12-01");
+        Assert.True(Steps(await app.Month("2026-12")).Needs);
+
+        await app.Api.Ok(app.Api.Patch($"/api/scheduled-items/{bill}", new { isActive = false }));
+        Assert.False(Steps(await app.Month("2026-12")).Needs);
+        await app.Api.Ok(app.Api.Patch($"/api/scheduled-items/{bill}", new { isActive = true }));
+        Assert.True(Steps(await app.Month("2026-12")).Needs);
+
+        await app.Api.Ok(app.Api.Patch($"/api/categories/{rent}", new { isHidden = true }));
+        Assert.False(Steps(await app.Month("2026-12")).Needs);
+    }
+
+    [Fact]
+    public async Task Needs_is_not_done_by_the_need_a_loan_makes_for_its_repayment()
+    {
+        using var app = new FixedDateApp(Today);
+        var loan = await app.Api.CreateAccount("Home loan", group: "loan", openingCents: -40_000_000, asAt: "2026-12-01",
+            loan: new { rateBasisPoints = 625, repaymentCents = 310_000, frequency = "monthly", nextDue = "2027-01-01" });
+        await app.Api.NewCategory("Groceries");
+        var payment = (await app.Api.Account(loan)).GetProperty("paymentCategoryId").GetGuid();
+
+        var month = await app.Month("2026-12");
+        Assert.Equal("bill", month.CategoryIn(payment).GetProperty("need").Str("kind"));
+        Assert.True(Steps(month).Envelopes);
+        Assert.False(Steps(month).Needs);
+    }
+
+    [Fact]
+    public async Task Needs_is_not_done_by_the_monthly_buffers_own_need()
+    {
+        using var app = new FixedDateApp(Today);
+        var buffer = await app.Api.NewCategory("Buffer");
+        await app.Api.Ok(app.Api.Patch($"/api/categories/{buffer}", new { isMonthlyBuffer = true }));
+
+        var month = await app.Month("2026-12");
+        Assert.True(month.GetProperty("buffer").GetProperty("inEffect").GetBoolean());
+        Assert.False(Steps(month).Needs);
     }
 
     [Fact]
@@ -222,8 +288,9 @@ public class GettingStartedTests
                     schedule = new { pattern = "everyNWeeks", anchor = "2026-12-04", everyN = 2 },
                 });
                 await app.StoreAsync(r => r.Add(cash, "2026-12-10", -3_000, t => t.CategoryId = groceries));
+                await app.SetNeed(groceries, "monthly", 10_000);
                 await app.Allocate("2026-12", groceries, 10_000);
-                Assert.Equal((true, true, true, true, true), Steps(await app.Month("2026-12")));
+                Assert.Equal((true, true, true, true, true, true), Steps(await app.Month("2026-12")));
             }
             await app.Month("2026-12");
             counter.Commands.Clear();
@@ -238,7 +305,7 @@ public class GettingStartedTests
         var all = await ReadsAsync(true);
         var text = string.Join("\n---\n", all.Commands);
         Assert.True(none.Count == all.Count, $"none done: {none.Count} reads; all done: {all.Count} reads.\n" + text);
-        foreach (var table in new[] { "Transactions", "Accounts", "Categories", "Allocations", "ScheduledItems", "CategoryGroups" })
+        foreach (var table in new[] { "Transactions", "Accounts", "Categories", "Allocations", "ScheduledItems", "Needs", "CategoryGroups" })
             Assert.True(all.Commands.Count(c => c.Contains($"FROM \"{table}\"", StringComparison.Ordinal)) == 1, $"{table} not read once:\n" + text);
         // The access filter's check and the budget row (weekday): nothing asks which other budgets the person can see.
         Assert.True(all.Commands.Count(c => c.Contains("FROM \"Budgets\"", StringComparison.Ordinal)) == 2, "Budgets:\n" + text);

@@ -1734,10 +1734,12 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       return { ...base, dueDate: due, dueCount: 1, targetCents: bill.amountCents, assignedCents: assignedOf(l), monthsLeft: left };
     };
     const budgetLeaf = (l: SeedLeaf, month: string, planDivisor: number): BudgetCategory => {
-      const bill = billOf(l);
+      // As BudgetSnapshot.BillByCategory: a need by a date switched off is no need on the budget read.
+      const held = billOf(l);
+      const bill = held?.isActive ? held : undefined;
       const figures = leafFigures(l, month, planDivisor);
       // A buffer in effect has the read's own need word, never stored (SPEC 4.9).
-      const stored = needOf(l);
+      const stored = held && !bill ? null : needOf(l);
       // As BudgetMonthShaper.NeedDetails: a weekly, fortnightly or monthly need says its month figure before money left over.
       const weeks = weeksIn(month);
       const withFigure: Need = stored && (stored.kind === 'weekly' || stored.kind === 'fortnightly' || stored.kind === 'monthly')
@@ -1931,10 +1933,12 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     /** Getting started (SPEC 4.38), as the server's `GettingStarted.For`, as at the fixtures' today whatever month is viewed. */
     const gettingStarted = (): GettingStarted => {
       const own = groups.flatMap((g) => g.categories.flatMap((c) => (c.items ? c.items.map((l) => ({ l, parent: c.id as string | null })) : c.leaf ? [{ l: c.leaf, parent: null }] : [])));
+      const envelopes = own.filter(({ l, parent }) => l.kind === 'normal' && !hidden.has(l.id) && (parent === null || !hidden.has(parent)));
       return {
         accounts: accounts.some((a) => !a.isClosed),
         pay: scheduled.some((x) => x.kind === 'pay' && x.isActive),
-        envelopes: own.some(({ l, parent }) => l.kind === 'normal' && !hidden.has(l.id) && (parent === null || !hidden.has(parent))),
+        envelopes: envelopes.length > 0,
+        needs: envelopes.some(({ l }) => billOf(l)?.isActive ?? needOf(l) !== null),
         allocated: allLeaves().some((l) => l.allocated !== 0 || laterOfLeaf(l).some(([, c]) => c !== 0)),
         spending: txns.some((t) => !t.isStartingBalance && !t.isBalancing),
         stillNeedsAJobCents: Math.max(0, monthUnallocated(FIXTURE_MONTH)),

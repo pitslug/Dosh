@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, type MouseEvent, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { api, errorText } from '../../api';
-import type { Account, BudgetMonth, GettingStarted } from '../../api/types';
+import type { Account, BudgetCategory, BudgetMonth, GettingStarted } from '../../api/types';
 import { accountPath, allAccountsPath } from '../../budgets/paths';
 import { formatMoney } from '../../money';
 import { useInvalidatePlan } from '../../queries';
@@ -48,7 +48,7 @@ const Tick = () => (
 
 /**
  * Getting started (owner, 19 December 2026; SPEC 4.38; mockups/budget.html `gettingStarted`): for someone new to envelope
- * budgeting, the idea in two sentences and five steps, each ticked only from the server's facts (`facts`). The first step not
+ * budgeting, the idea in two sentences and six steps, each ticked only from the server's facts (`facts`). The first step not
  * done is open with its sentence and button; a done one shows a tick and Done; any other is one line. Brought back from the
  * budget menu, every step says its sentence.
  *
@@ -57,8 +57,11 @@ const Tick = () => (
  * the focus hands it there too; and when the card itself goes with the focus in it (Skip, Close, or the last step done), the first
  * control after it that can take the focus gets it.
  */
-export function GettingStartedCard({ data, facts, accounts, reopened, onAway }: {
+export function GettingStartedCard({ data, facts, accounts, withoutNeed, onSetNeeds, reopened, onAway }: {
   data: BudgetMonth; facts: GettingStarted; accounts: Account[];
+  /** The first category on the page that may be given a need and has none: the needs step's button opens its need window (without one, the Categories window). */
+  withoutNeed: BudgetCategory | undefined;
+  onSetNeeds: (categoryId: string) => void;
   /** Above zero while brought back from the budget menu, one more for each press: every step says its sentence, and Close puts it away. */
   reopened: number;
   onAway: () => void;
@@ -135,6 +138,7 @@ export function GettingStartedCard({ data, facts, accounts, reopened, onAway }: 
     }
   }
 
+  const addMyOwn = <button className="btn ghost" type="button" aria-haspopup="dialog" onClick={opening((back) => openWindow({ kind: 'categories', back }))}>Add my own</button>;
   const steps: { title: string; done: boolean; why: ReactNode; act?: ReactNode }[] = [
     {
       title: 'Add your accounts', done: facts.accounts,
@@ -151,8 +155,15 @@ export function GettingStartedCard({ data, facts, accounts, reopened, onAway }: 
       why: 'A category for each thing your money is for: rent, groceries, petrol, a holiday. Start with a few; you can add more any time.',
       act: <>
         {facts.offersSuggestedList && <><button className="btn" type="button" onClick={() => void addStarter()}>Use a suggested list</button>{' '}</>}
-        <button className="btn ghost" type="button" aria-haspopup="dialog" onClick={opening((back) => openWindow({ kind: 'categories', back }))}>Add my own</button>
+        {addMyOwn}
       </>,
+    },
+    {
+      title: 'Say what each one needs', done: facts.needs,
+      why: 'Groceries might need $200 a week, and rent $2,000 by the 1st. Dosh then shows what is still short, and Fund it fills it. Click any category to set the rest.',
+      act: withoutNeed
+        ? <button className="btn" type="button" aria-haspopup="dialog" onClick={opening(() => onSetNeeds(withoutNeed.id))}>Set Needs for {withoutNeed.name}</button>
+        : addMyOwn,
     },
     {
       title: 'Give every dollar a job', done: facts.allocated,

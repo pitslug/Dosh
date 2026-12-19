@@ -15,8 +15,8 @@ function load(key: string): StartGone | null {
   }
 }
 
-/** Whether all five steps are done, from the server's facts alone. */
-export const allStepsDone = (g: GettingStarted): boolean => g.accounts && g.pay && g.envelopes && g.allocated && g.spending;
+/** Whether all six steps are done, from the server's facts alone. */
+export const allStepsDone = (g: GettingStarted): boolean => g.accounts && g.pay && g.envelopes && g.needs && g.allocated && g.spending;
 
 export interface GettingStartedState {
   show: boolean;
@@ -27,7 +27,7 @@ export interface GettingStartedState {
 }
 
 /**
- * Whether the Getting started card shows for a budget (SPEC 4.38): on any budget until all five steps are done once or it is
+ * Whether the Getting started card shows for a budget (SPEC 4.38): on any budget until all six steps are done once or it is
  * put away, both kept in this browser per budget, so nothing undone later brings it back by itself; and whenever Getting
  * started in the budget menu asks for it, done or not, until it is closed or the page is left (with steps still to do it then
  * suggests itself as before). A stored value it does not know reads as nothing.

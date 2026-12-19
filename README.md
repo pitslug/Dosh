@@ -30,13 +30,14 @@ The image is `ghcr.io/pitslug/dosh`, and it needs Postgres. An example compose f
 
 ## Your first budget
 
-New to envelope budgeting? Dosh walks you through it on the budget page, five steps:
+New to envelope budgeting? Dosh walks you through it on the budget page, six steps:
 
 1. **Add your accounts**, with today's balances. That is the money you have to give jobs to.
 2. **Set up your pay**: when you are paid and roughly how much.
 3. **Make your envelopes**: start with the suggested list, or your own.
-4. **Give every dollar a job**: move money from Unallocated into your categories until Unallocated is $0.
-5. **Spend from the envelopes**: add spending as it happens, or let the bank feed bring it in.
+4. **Say what each one needs**: groceries might need $200 a week, and rent $2,000 by the 1st. Dosh then shows what is still short.
+5. **Give every dollar a job**: move money from Unallocated into your categories until Unallocated is $0.
+6. **Spend from the envelopes**: add spending as it happens, or let the bank feed bring it in.
 
 When an envelope runs low, you choose which other envelope to take from. That is the whole method.
 
