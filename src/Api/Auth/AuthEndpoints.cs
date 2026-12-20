@@ -15,7 +15,7 @@ public static class AuthEndpoints
     public sealed record SetupRequest(string? Username, string? DisplayName, string? Password);
     public sealed record LoginRequest(string? Username, string? Password);
     /// <summary>The one message for every refused swap of the phone app's code, whatever the cause.</summary>
-    public const string AppCodeRefusedDetail = "That sign-in did not complete. Start again.";
+    public const string AppCodeRefusedDetail = "That sign-in has expired or was already used. Start again.";
 
     public sealed record AppSessionRequest(string? Code, string? Verifier);
     /// <summary>

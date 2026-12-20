@@ -1,4 +1,3 @@
-using System.Buffers;
 using System.Buffers.Text;
 using System.Security.Cryptography;
 using System.Text;
@@ -43,17 +42,15 @@ public sealed class AppSignInCodes(TimeProvider time)
     /// <summary>How many codes are held, for tests.</summary>
     internal int Count { get { lock (_lock) return _held.Count; } }
 
-    /// <summary>True for 43 characters of base64url, the only shape a challenge may have.</summary>
+    /// <summary>True for 43 characters of base64url, the only shape a challenge or a secret may have.</summary>
     public static bool IsChallenge(string? text) =>
         text?.Length == TextLength && text.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
 
-    /// <summary>True when <paramref name="verifier"/> is the secret, as base64url, whose SHA-256 is <paramref name="challenge"/>.</summary>
+    /// <summary>True when the SHA-256 of <paramref name="verifier"/>'s text, as base64url, is <paramref name="challenge"/>: PKCE's S256 (RFC 7636).</summary>
     public static bool Matches(string? verifier, string challenge)
     {
-        if (verifier?.Length != TextLength) return false;
-        Span<byte> secret = stackalloc byte[33];
-        if (Base64Url.DecodeFromChars(verifier, secret, out _, out var written) != OperationStatus.Done || written != 32) return false;
-        var expected = Base64Url.EncodeToString(SHA256.HashData(secret[..written]));
+        if (!IsChallenge(verifier)) return false;
+        var expected = Base64Url.EncodeToString(HashOf(verifier!));
         return CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(expected), Encoding.ASCII.GetBytes(challenge));
     }
 
@@ -93,5 +90,5 @@ public sealed class AppSignInCodes(TimeProvider time)
     /// <summary>Either way from now, so a clock set back does not keep a code alive.</summary>
     private void RemoveExpired(DateTimeOffset now) => _held.RemoveAll(h => (now - h.MadeAt).Duration() >= Lifetime);
 
-    private static byte[] HashOf(string code) => SHA256.HashData(Encoding.UTF8.GetBytes(code));
+    private static byte[] HashOf(string text) => SHA256.HashData(Encoding.UTF8.GetBytes(text));
 }

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json.Nodes;
 using Budgeting.Api.Auth;
 using Budgeting.Api.Data;
@@ -26,8 +27,8 @@ public class AppSignInTests
     {
         public static Secret New()
         {
-            var bytes = RandomNumberGenerator.GetBytes(32);
-            return new Secret(WebEncoders.Base64UrlEncode(bytes), WebEncoders.Base64UrlEncode(SHA256.HashData(bytes)));
+            var verifier = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
+            return new Secret(verifier, WebEncoders.Base64UrlEncode(SHA256.HashData(Encoding.ASCII.GetBytes(verifier))));
         }
 
         public string Start => "/api/auth/oidc/start?app=" + Challenge;
@@ -80,7 +81,7 @@ public class AppSignInTests
         Assert.Null(CookieFrom(response));
         var body = JsonNode.Parse(await response.Content.ReadAsStringAsync())!;
         Assert.Equal("app_code_refused", (string?)body["code"]);
-        Assert.Equal("That sign-in did not complete. Start again.", (string?)body["detail"]);
+        Assert.Equal("That sign-in has expired or was already used. Start again.", (string?)body["detail"]);
     }
 
     private static void AssertEndsInTheApp(HttpResponseMessage response, string error)

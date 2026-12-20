@@ -46,12 +46,12 @@ public class AppSignInCodesTests
         Assert.Null(codes.Take(code));
     }
 
-    /// <summary>A fixed pair, worked out outside this code, so the app and the server cannot drift apart: the hash is of the 32 bytes, not of their text.</summary>
+    /// <summary>The pair RFC 7636 (PKCE, appendix B) prints, so the app and the server cannot drift apart: the hash is of the secret's text, not of the bytes it stands for.</summary>
     [Fact]
-    public void The_challenge_is_the_sha_256_of_the_secrets_bytes()
+    public void The_challenge_is_the_sha_256_of_the_secrets_text_as_pkce_has_it()
     {
-        const string verifier = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"; // the bytes 0 to 31
-        const string challenge = "Yw3NKWbEM2aRElRIu7JbT_QSpJxzLbLIq8G4WBvXEN0";
+        const string verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+        const string challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
 
         Assert.True(AppSignInCodes.IsChallenge(challenge));
         Assert.True(AppSignInCodes.Matches(verifier, challenge));
