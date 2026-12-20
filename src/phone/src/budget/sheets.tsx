@@ -77,7 +77,7 @@ export function MoveSheet({ data, move, onChange, onPick, onClose }: { data: Bud
     const side = move[which], name = names[which];
     const held = side ? sideCents(data, side) : 0;
     return (
-      <Pressable accessibilityRole="button" accessibilityLabel={`${which === 'from' ? 'From' : 'To'} ${name ? `${name}, ${formatMoney(held)} available` : 'choose a category'}`} onPress={() => onPick(which)} style={[s.end, which === 'to' && s.endLine]}>
+      <Pressable accessibilityRole="button" accessibilityState={{ disabled: busy }} disabled={busy} accessibilityLabel={`${which === 'from' ? 'From' : 'To'} ${name ? `${name}, ${formatMoney(held)} available` : 'choose a category'}`} onPress={() => onPick(which)} style={[s.end, which === 'to' && s.endLine]}>
         <T color={C.muted} style={{ width: 46 }}>{which === 'from' ? 'From' : 'To'}</T>
         <T face="bold" color={name ? C.ink : C.now} numberOfLines={1} style={{ flex: 1 }}>{name ?? 'Choose a category'}</T>
         {name ? <T face={held < 0 ? 'bold' : 'body'} color={held < 0 ? C.over : C.muted}>{formatMoney(held)}</T> : <Icon name="right" size={16} />}
@@ -86,14 +86,14 @@ export function MoveSheet({ data, move, onChange, onPick, onClose }: { data: Bud
   };
   return (
     <Sheet title={move.title} onClose={onClose}>
-      <ScrollView style={{ flexShrink: 1 }} keyboardShouldPersistTaps="handled"><View pointerEvents={busy ? 'none' : 'auto'} style={busy && { opacity: 0.6 }}>
+      <ScrollView style={{ flexShrink: 1 }} keyboardShouldPersistTaps="handled"><View style={busy && { opacity: 0.6 }}>
       <View style={s.flow}>
         <View style={{ flex: 1 }}>{end('from')}{end('to')}</View>
-        <Pressable accessibilityRole="button" accessibilityLabel="Swap From and To" onPress={() => onChange({ ...move, from: to, to: from })} style={({ pressed }) => [s.swap, pressed && { backgroundColor: C.nowBg }]}><Icon name="swap" size={26} color={C.now} /></Pressable>
+        <Pressable accessibilityRole="button" accessibilityState={{ disabled: busy }} disabled={busy} accessibilityLabel="Swap From and To" onPress={() => onChange({ ...move, from: to, to: from })} style={({ pressed }) => [s.swap, pressed && { backgroundColor: C.nowBg }]}><Icon name="swap" size={26} color={C.now} /></Pressable>
       </View>
       <Amount text={move.text} />
       <Problem text={problem} />
-      <Keypad text={move.text} onChange={(text) => onChange({ ...move, text })} />
+      <Keypad off={busy} text={move.text} onChange={(text) => onChange({ ...move, text })} />
       </View></ScrollView>
       <View style={s.foot}><Button label={cents ? `Move ${formatMoney(cents)}` : 'Move'} off={!ready} busy={busy} onPress={() => void go()} /></View>
     </Sheet>
@@ -169,7 +169,7 @@ export function AllocateSheet({ data, onAsk, onOne, onClose }: { data: BudgetMon
         <Rows>
           {pay && row('pay', 'Fund until next pay', `Needed before ${dayText(pay.payDate)}`, true)}
           {row('month', 'Fund underfunded', 'Everything short this month', !pay)}
-          <Row name="One category" right={<Icon name="right" size={16} />} onPress={onOne} />
+          <Row name="One category" right={<Icon name="right" size={16} />} onPress={busy ? undefined : onOne} />
         </Rows>
       </View>
     </Sheet>

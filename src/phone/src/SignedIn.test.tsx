@@ -308,6 +308,8 @@ describe('a change still on its way', () => {
     await open();
     const { asked, answer } = hold('moveMoney');
     await press('Cover it'); await press(/^Move \$/);
+    // Each is switched off itself, not only covered: a screen reader's press goes round a cover.
+    for (const name of [/^From Unallocated, /, /^To Eating out, /, 'Swap From and To', '1', 'Delete']) expect(screen.getByRole('button', { name })).toBeDisabled();
     await fireEvent.press(screen.getByRole('button', { name: /^To Eating out, / }));
     expect(screen.queryByLabelText('Search')).toBeNull();
     await type('1');
@@ -337,6 +339,28 @@ describe('a change still on its way', () => {
     expect(screen.getByRole('button', { name: 'Swap From and To' })).toBeTruthy();
     expect(asked).toHaveBeenCalledTimes(1);
     expect(of(await now(), 'eating').availableCents).toBe(0); // covered once, not twice
+  });
+  it('does not open One category while Allocate is funding', async () => {
+    await open();
+    const { answer } = hold('fundUnderfunded');
+    await press('Allocate'); await press('Fund underfunded');
+    await press('One category');
+    expect(screen.queryByLabelText('Swap From and To')).toBeNull();
+    await answer();
+    expect(await screen.findByText(/^Allocated /)).toBeTruthy();
+  });
+  it('says nothing about saving to someone who may only view', async () => {
+    let give: Parameters<NonNullable<FixtureOptions['giveAccess']>>[0] = () => undefined;
+    await open({ viewer: 'member', giveAccess: (g) => { give = g; } });
+    const { answer } = hold('moveMoney');
+    await press('Cover it'); await press(/^Move \$/);
+    await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
+    const id = (await api.listBudgets())[0]!.id;
+    await act(async () => { give(id, 'view'); heardBy?.onBudgetViewOnly?.(id, 'You can view this budget.'); });
+    await waitFor(() => expect(screen.queryByText('Allocate')).toBeNull());
+    await press('Groceries'); await screen.findByText('Recent');
+    expect(screen.queryByText(STILL)).toBeNull();
+    await answer();
   });
   it('tells the person it was refused, though they had opened other pages meanwhile', async () => {
     await open();
