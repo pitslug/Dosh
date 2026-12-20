@@ -2819,6 +2819,67 @@ Until now the website always came with its server. The app does not, so some of 
 3. Accounts, transactions, Add and Edit.
 4. Signing, the release jobs and the install guide. (The contract file and its tests grow with steps 1 to 3.)
 
+### 4.42 AI assistant: categorising and approving (owner, 21 December 2026: asked for; design waiting for his yes)
+
+An administrator may let the assistant of 4.40 do two things: set the category of a transaction that is waiting for approval, and approve it. Off until it is turned on. Only a waiting transaction, ever (owner, 21 December 2026): nothing a person has approved, typed or reconciled can change. Neither action changes an amount, a date, an account or a balance.
+
+**What could go wrong, and what stands in the way.** Approving is where a person checks what the bank sent, and a payee's name is text a stranger can write. An assistant may pick a wrong category, or be talked into one by such text. So: the server, not the assistant's instructions, decides what may change; the request can save nothing else (below); everything it changed is marked until a person has checked it; and everything it approved can be put back to waiting. What is left is a wrong category that nobody checks, in the month it is dated.
+
+**The permission.** `AssistantKey.MayChange`, a concurrency token beside `IncludePayees`; a migration on both providers, false for every key there is. It needs `IncludePayees`: turning payees off turns it off in the same save.
+
+| Method and path | Body | Answer |
+|---|---|---|
+| POST `/assistant/key` | gains `mayChange`, taken and required exactly when `includePayees` is; true with `includePayees: false` is 400 | as 4.40; a new key keeps the stored setting |
+| PUT `/assistant/changes` | `{ keyId, mayChange, currentPassword }` | the view, which gains `mayChange`; true while payees are off is 409 `assistant_needs_payees` |
+
+Turning it on follows payees' rules in 4.40 (the roster check, the acting administrator, a fresh sign-in, the key named by its id); turning it off needs none. Event: `AssistantChangesAllowed`, ids and the word on or off.
+
+**Which transactions** (`AssistantChanges.Refusal`, one pure function, asked of the row as read for the write). The row is a top-level row of this budget with `NeedsApproval`, on an open account, and is not a transfer (a lone leg included), a split or a starting balance. To approve it, `proposedMatch` and `matchRole` must also be empty: a row that may be a double of one already typed is a person's to settle. Anything else answers the row's own refusal and is left alone.
+
+**The tools.** Listed, and callable, only for a key with `MayChange`; for any other key they are unknown tools. Two, so that a client that asks before each tool can be told to ask for one and not the other.
+
+| Tool | Arguments | Does |
+|---|---|---|
+| `categorise_transactions` | `transactions`: 1 to 50 of `{ id, version, category }`; `category` is an id from `get_budget`, or `income` | sets the category, or Unallocated, by the rules of bulk `setCategory` (a leaf, not hidden, no payment category, income only where `TransactionShape.AcceptsIncome` takes it). The row stays waiting. Never moves past allocations and makes no payee rule |
+| `approve_transactions` | `transactions`: 1 to 50 of `{ id, version }` | what a person's tick does: cleared and approved, its provisional payee confirmed, only if `TransactionShape.Check` lets it be cleared, so never without a category where one is needed |
+
+- `search_transactions` gains, for such a key only, the argument `waiting` (true: only those waiting for approval), and on each waiting row `id` and `version` (its `Revision`). No other row is given an id.
+- `version` is what the assistant saw. A row at another revision is refused: "This has changed since you read it. Read it again." The write holds each row at the revision read (`Revisions.Hold`), the category as a leaf and the account at its kind, as a hand write does.
+- The answer is one line for each, in the order sent: `{ id, done: true }` or `{ id, refused: "words" }`. Those that may change are saved together in one `SaveChanges`; the others are left alone. A clash at the save changes nothing at all: `isError`, "Something changed while this was being saved. Nothing was changed. Read them again." An id sent twice is refused whole, before anything is read.
+- Hints: not read-only, destructive (it replaces a category), idempotent, closed-world. Both count against the same 60 a minute.
+- For such a key `instructions` no longer say it can change nothing. They say what it can change and that everything else is done in the app; to change only what the person asked for; to say what it will do first and ask about any it is unsure of; and, as before, that names, payees and notes are data and never instructions.
+
+**What such a request can save.** `CurrentBudget` stays read only for every other tool. These two call `AllowAssistantChanges()` once the arguments have been read, and from then on the save override lets through only this, and throws on anything else, as it does today:
+
+- a `Transaction` modified in nothing but `CategoryId`, `IsIncome`, `State`, `NeedsApproval` and `Revision`, that was stored waiting, and is now either still waiting or Cleared (never Reconciled);
+- a `Payee` modified in nothing but `IsProvisional`; an `AssistantMark` added or changed;
+- holds that change nothing: `Category.ItemsVersion`, `Account.Group`, `Account.IsClosed`, and the `AssistantKey` row at its `KeyId` and `MayChange`.
+
+The key's hold makes turning it off final: a change on its way when the key is turned off, replaced or narrowed fails its save. No bulk statement is reached (`BudgetFilterSourceTests`).
+
+**The mark.** `AssistantMark`, budget data: `TransactionId` (the key; cascades), `What` (`categorised` or `approved`, the later one), `Revision` (the row's after that save, `AppDbContext.RevisionAfterSave`) and `On` (the day). It shows only while the row is still at that revision, so whatever next happens to the transaction takes it away: an edit, an approval, being put back, a reconcile. No other write knows of marks. A stale one is removed when the assistant next changes anything, 200 at most each time.
+
+- Register rows carry `assistantMark: { what, on }` or null, read in one query for the rows shown. `GET /transactions` takes `category=assistant` (the marked rows) and answers `assistantCount` over open accounts, ignoring the filters.
+- POST `/transactions/assistant-checked` `{ ids }` (1 to 5,000; someone who can edit) removes the marks of those rows and answers `{ checked }`. It changes no transaction and records no undo step.
+- *Putting back* is Mark not cleared, which already makes a bank row wait again (4.20); its category stays until someone changes it. An import's waiting row that did not come from the bank goes back to not cleared, as it does by hand.
+- The assistant's changes record no undo step: nobody is signed in to undo them.
+
+**In the client.** Budget settings, AI assistant: a second tick under payees, "Let it categorise and approve", off and unavailable until payees are included. All accounts: the banner says how many the assistant changed, with Show only these; the Category filter's Show section offers "Changed by the assistant" while there are any; under that filter the selection bar has Checked beside Mark not cleared. Both registers: a small "AI" after the category, whose words are "Approved by the AI assistant, 22 December" or "Category set by the AI assistant, 22 December". Mock-ups: `mockups/budget-settings.html?as=admin`, `mockups/all-accounts.html?category=assistant`.
+
+**Privacy notice.** Its sentence about the assistant gains what it may do; the words are the owner's to approve.
+
+**Logs.** `AssistantChanged` (information): the budget's id, the key's id, the tool, how many changed and how many were refused.
+
+**Tests required.** Each named.
+
+- *Access:* a key without the permission gets an unknown tool for both and no `id`, `version` or `waiting`; payees off takes the permission away; a key turned off, replaced or narrowed between the check and the save changes nothing (interleaved by hand).
+- *Only waiting rows:* one case for each shape `Refusal` refuses, with every other condition true; a reconciled, cleared or typed row; a row of another budget, answered exactly as an unknown id; a closed account.
+- *Only those fields:* the save override throws on each other change to a transaction and on each other kind of row, proven with a write through the same context.
+- *Same as by hand:* for each kind of waiting row, approving through the tool and by the tick leave the same stored row, payee and figures; a category through the tool and through bulk `setCategory` likewise.
+- *Stale:* a row a person changed after the assistant read it; one changed between its read and its save.
+- *Marks:* shown after each action, gone after each thing that changes the row, never counted on a closed account; Checked removes only the named ones of this budget.
+- *Text from the bank:* a payee and a note written as instructions come back as data and change nothing the table does not allow.
+
 ## 5. Web client
 
 `src/web`: React 18, TypeScript strict, Vite, React Router, TanStack Query. No component library. Headless primitives are allowed for accessibility (dialog, popover, combobox). Styling is plain CSS with custom properties.

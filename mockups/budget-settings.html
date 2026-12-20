@@ -343,14 +343,15 @@ document.addEventListener('click', e => {
   render(); const el = focus && $(focus); if (el) el.focus();
 });
 
-/* ---------- AI assistant (a read-only MCP server for this budget), administrators only ----------
+/* ---------- AI assistant (an MCP server for this budget), administrators only ----------
+   Reads, and with its second tick sets categories on and approves what is waiting (docs/SPEC.md 4.42): that tick needs payees.
    Off until a key is made. One key per budget: it names the budget, so the address is the same for every budget. The key
    is shown once and kept only as a hash, and stops working when the administrator who made it stops being one. Making one, or
    letting it read payees and notes too, needs the fresh sign-in (drawn with a password; someone without one gets the single
    sign-on form settings.html draws); sharing less and turning it off need none. Every fact and the address's words are the
    server's, judged only on what it can know: this computer, a private network or plain HTTP, or a name on HTTPS (which may
    still be reachable only at home, so the words never say it is public). Mock-only switch: those three. */
-const AI = { on: false, payees: false, key: null, made: '', used: '', asking: null, pending: null, problem: '', at: 'name' };
+const AI = { on: false, payees: false, change: false, key: null, made: '', used: '', asking: null, pending: null, problem: '', at: 'name' };
 const AI_AT = {
   name: ['https://budget.example.net/mcp', "Claude's website and apps connect over the internet, so this address must work away from home."],
   home: ['http://192.168.1.20:8080/mcp', "This address only works on your own network, so Claude's website and apps can't use it. Claude Code on a computer at home can."],
@@ -365,7 +366,8 @@ function aiProof(where) {
     <div class="field sm"><label for="ai-pw">Your current password</label><input id="ai-pw" type="password" autocomplete="current-password"></div>
     <div class="btnrow" style="margin-top:0"><button type="submit" class="btn blue sm">Confirm</button>${aiBtn('proof-cancel', 'Cancel')}</div></form>`;
 }
-const aiPayees = () => `<label class="check"><input type="checkbox" id="ai-payees" data-aipayees="1" ${AI.payees || AI.pending?.where === 'payees' ? 'checked' : ''}><span>Include payees and notes<small class="note" style="display:block">Off, it can't see them, or the names of your pays.</small></span></label>`;
+const aiPayees = () => `<label class="check"><input type="checkbox" id="ai-payees" data-aipayees="1" ${AI.payees || AI.pending?.where === 'payees' ? 'checked' : ''}><span>Include payees and notes<small class="note" style="display:block">Off, it can't see them, or the names of your pays.</small></span></label>
+  <label class="check"><input type="checkbox" id="ai-change" data-aichange="1" ${AI.change || AI.pending?.where === 'change' ? 'checked' : ''} ${AI.payees ? '' : 'disabled'}><span>Let it categorise and approve<small class="note" style="display:block">${AI.payees ? 'Only transactions waiting for approval. All accounts shows what it changed.' : 'Include payees and notes first.'}</small></span></label>`;
 function aiSection() {
   if (!isAdmin()) return '';
   const ask = { key: ['Make a new key?', 'The old key stops working at once.', 'key-yes', 'Make a new key'], off: ['Turn it off?', 'The key stops working at once.', 'off-yes', 'Turn off'] }[AI.asking];
@@ -376,11 +378,11 @@ function aiSection() {
         <p class="${AI.at === 'name' ? 'note' : 'warnbox'}" style="margin:0">${AI_AT[AI.at][1]}</p>
         ${AI.key ? `${aiCopy('ai-key', 'Key', AI.key)}<p class="note">Copy the key now: it isn't shown again. The assistant sends it as <code>Authorization: Bearer</code>.</p>` : ''}
         <p class="note">Made ${AI.made} by Alex. It stops working if Alex stops being an administrator. ${AI.used ? `Last used ${AI.used}.` : 'Not used yet.'}</p>
-        ${aiPayees()}${aiProof('payees')}
+        ${aiPayees()}${aiProof('payees')}${aiProof('change')}
         ${ask ? `<div class="warnbox" role="group" aria-labelledby="ai-q"><p id="ai-q"><b>${ask[0]}</b> ${ask[1]}</p><div class="btnrow" style="margin-top:0">${aiBtn(ask[2], ask[3], 'blue sm')}${aiBtn('keep', 'Keep it', 'ghost sm', 'ai-keep')}</div></div>${aiProof('key')}`
           : `<div class="btnrow" style="margin-top:0">${aiBtn('ask-key', 'New key', 'ghost sm', 'ai-ask-key')}${aiBtn('ask-off', 'Turn off', 'ghost sm', 'ai-ask-off')}</div>`}</div>`;
   return `<section aria-labelledby="ai-title"><div class="sechead"><h2 id="ai-title" tabindex="-1">AI assistant</h2>
-      <p>Lets an AI assistant you use, such as Claude, answer questions about this budget. It can read the budget, accounts, balances, transactions and reports, and can't change anything. What it reads goes to the company that runs the assistant.</p></div>${body}</section>`;
+      <p>Lets an AI assistant you use, such as Claude, answer questions about this budget. It can read the budget, accounts, balances, transactions and reports${AI.change ? ', and can set categories on transactions that are waiting and approve them. It' : ', and'} can't change anything${AI.change ? ' else' : ''}. What it reads goes to the company that runs the assistant.</p></div>${body}</section>`;
 }
 /* The invented server's answers. The key is made up here and opens nothing. */
 function aiMakeKey() {
@@ -393,7 +395,7 @@ document.addEventListener('click', e => {
   const t = e.target.closest('[data-ai]'); if (!t) return;
   switch (t.dataset.ai) {
     case 'on': aiNeedProof('on', 'Anyone who has the key can read this budget without signing in.', aiMakeKey); break;
-    case 'proof-cancel': B.focus = { on: 'ai-on', payees: 'ai-payees', key: 'ai-keep' }[AI.pending.where]; AI.pending = null; AI.problem = ''; break;
+    case 'proof-cancel': B.focus = { on: 'ai-on', payees: 'ai-payees', change: 'ai-change', key: 'ai-keep' }[AI.pending.where]; AI.pending = null; AI.problem = ''; break;
     case 'copy': { /* Says copied only once it is: the key is not shown again. */
       const el = document.getElementById(t.dataset.id), what = el.labels[0].textContent;
       const byHand = () => { el.focus(); el.select(); toast('Could not copy here. It is selected: press Ctrl+C.'); };
@@ -403,15 +405,22 @@ document.addEventListener('click', e => {
     case 'ask-off': AI.asking = 'off'; AI.pending = null; B.focus = 'ai-keep'; break;
     case 'keep': B.focus = AI.asking === 'key' ? 'ai-ask-key' : 'ai-ask-off'; AI.asking = null; AI.pending = null; break;
     case 'key-yes': aiNeedProof('key', 'Anyone who has the new key can read this budget without signing in.', aiMakeKey); break;
-    case 'off-yes': if (e.detail > 1) return; Object.assign(AI, { on: false, key: null, asking: null, pending: null, payees: false }); B.focus = 'ai-title'; toast('AI assistant turned off'); break;
+    case 'off-yes': if (e.detail > 1) return; Object.assign(AI, { on: false, key: null, asking: null, pending: null, payees: false, change: false }); B.focus = 'ai-title'; toast('AI assistant turned off'); break;
   }
+  render();
+});
+document.addEventListener('change', e => {
+  if (!e.target.dataset.aichange) return;
+  const want = e.target.checked; B.focus = 'ai-change'; AI.asking = null;
+  if (AI.on && want) aiNeedProof('change', 'Anyone who has the key will be able to set categories on transactions that are waiting, and approve them.', () => { AI.change = true; B.focus = 'ai-change'; toast('It can categorise and approve'); });
+  else { const had = AI.change; AI.change = want; AI.pending = null; if (AI.on && had) toast("It can't change anything now"); }
   render();
 });
 document.addEventListener('change', e => {
   if (!e.target.dataset.aipayees) return;
   const want = e.target.checked; B.focus = 'ai-payees'; AI.asking = null;
   if (AI.on && want) aiNeedProof('payees', 'Anyone who has the key will be able to read payees and notes too.', () => { AI.payees = true; B.focus = 'ai-payees'; toast('It can read payees and notes'); });
-  else { const had = AI.payees; AI.payees = want; AI.pending = null; if (AI.on && had) toast("It can't read payees or notes now"); }
+  else { const had = AI.payees; AI.payees = want; if (!want) AI.change = false; AI.pending = null; if (AI.on && had) toast("It can't read payees or notes now"); }
   render();
 });
 document.addEventListener('submit', e => {
