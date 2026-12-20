@@ -259,7 +259,7 @@ describe('the Category box', () => {
     open();
     await clickTwice(/^Select Coastline Fuel/);
     const category = await screen.findByRole('combobox', { name: /^Category, Coastline Fuel/ });
-    expect((category as HTMLInputElement).value).toBe('Living: Fuel (hidden)');
+    await waitFor(() => expect((category as HTMLInputElement).value).toBe('Living: Fuel (hidden)'));
     fireEvent.focus(category);
     expect(shown(category)).toContain('Fuel (hidden)');
   });
@@ -285,7 +285,7 @@ describe('the register', () => {
   it('shows categories in full in the Category column, a split\'s lines too', async () => {
     open();
     const fuel = await rowOf(/^Select Coastline Fuel/);
-    expect(fuel.cells[4]?.textContent).toBe('Living: Fuel');
+    await waitFor(() => expect(fuel.cells[4]?.textContent).toBe('Living: Fuel')); // the row draws before the categories arrive
     expect(fuel.cells[4]?.title).toBe('Living: Fuel');
     const pay = await rowOf(/^Select Pay, Alex/);
     expect(pay.cells[4]?.textContent).toBe('Unallocated');
@@ -300,14 +300,15 @@ describe('the register', () => {
   it('the quick category pick and the bulk bar name categories in full', async () => {
     open();
     const pick = await screen.findByRole('combobox', { name: 'Category for Harvest Lane Grocer' });
-    expect([...pick.querySelectorAll('option')].map((o) => o.textContent)).toContain('Bills: Utilities: Gas');
+    await waitFor(() => expect([...pick.querySelectorAll('option')].map((o) => o.textContent)).toContain('Bills: Utilities: Gas')); // the row draws before the categories arrive
     fireEvent.change(pick, { target: { value: 'groceries' } });
     expect(await screen.findByText('Harvest Lane Grocer is now Living: Groceries')).toBeTruthy();
   });
 
   it('search matches a category\'s group', async () => {
     open();
-    await rowOf(/^Select Coastline Fuel/);
+    const fuel = await rowOf(/^Select Coastline Fuel/);
+    await waitFor(() => expect(fuel.cells[4]?.textContent).toBe('Living: Fuel'));
     fireEvent.change(screen.getByRole('searchbox', { name: /Search/ }), { target: { value: 'living: fu' } });
     await waitFor(() => expect(screen.queryByRole('checkbox', { name: /^Select Corner Fruit Shop/ })).toBeNull());
     expect(screen.getByRole('checkbox', { name: /^Select Coastline Fuel/ })).toBeTruthy();
