@@ -5,7 +5,7 @@ using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 
 namespace Budgeting.Api.Auth;
 
-/// <summary>The three reasons for a round trip to the provider. Carried in the protected sign-in state.</summary>
+/// <summary>The reasons for a round trip to the provider. Carried in the protected sign-in state.</summary>
 public enum OidcFlowMode
 {
     /// <summary>Sign in: find (or, under the rules, create) the user for the identity.</summary>
@@ -19,6 +19,9 @@ public enum OidcFlowMode
 
     /// <summary>Accept an invite: create a new user linked to the identity. Never looks a user up or links an existing one.</summary>
     Join,
+
+    /// <summary>Sign in for the phone app (docs/SPEC.md 4.41): as <see cref="SignIn"/>, but the browser gets no cookie and the app gets a code.</summary>
+    App,
 }
 
 /// <summary>The signed-in user and session stamp of the browser's current session.</summary>
@@ -41,12 +44,24 @@ public static class OidcFlow
     private const string InviteHashKey = "app.invite_hash";
     private const string UsernameKey = "app.username";
     private const string DisplayNameKey = "app.display_name";
+    private const string ChallengeKey = "app.challenge";
 
     /// <summary>Where a <c>Join</c> round trip returns, whether it succeeds or is refused.</summary>
     public const string JoinPath = "/join";
 
     public static AuthenticationProperties SignInProperties(string returnUrl, int settingsVersion) =>
         Build(OidcFlowMode.SignIn, returnUrl, settingsVersion, null);
+
+    /// <summary>An <c>App</c> round trip: <c>max_age=0</c>, with the app's challenge in the protected state. It ends at <see cref="AppAddress.SignedIn"/> only.</summary>
+    public static AuthenticationProperties AppProperties(int settingsVersion, string challenge)
+    {
+        var properties = Build(OidcFlowMode.App, "/", settingsVersion, null);
+        properties.Items[ChallengeKey] = challenge;
+        return properties;
+    }
+
+    public static string? ChallengeOf(AuthenticationProperties? properties) =>
+        properties?.Items.TryGetValue(ChallengeKey, out var challenge) == true && AppSignInCodes.IsChallenge(challenge) ? challenge : null;
 
     /// <summary>A <c>Join</c> round trip: <c>max_age=0</c>, returning to <see cref="JoinPath"/>, with the invite and chosen names in the protected state.</summary>
     public static AuthenticationProperties JoinProperties(int settingsVersion, JoinRequest join)

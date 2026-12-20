@@ -14,8 +14,15 @@ public static class AuthEndpoints
 
     public sealed record SetupRequest(string? Username, string? DisplayName, string? Password);
     public sealed record LoginRequest(string? Username, string? Password);
-    /// <summary><c>oidcIconUrl</c> is the single sign-on button's icon (4.1c), shown whether or not single sign-on is on yet.</summary>
-    public sealed record ConfigResponse(string AppName, bool PasswordEnabled, bool OidcEnabled, string OidcLabel, bool NeedsSetup, string? OidcIconUrl);
+    /// <summary>The one message for every refused swap of the phone app's code, whatever the cause.</summary>
+    public const string AppCodeRefusedDetail = "That sign-in did not complete. Start again.";
+
+    public sealed record AppSessionRequest(string? Code, string? Verifier);
+    /// <summary>
+    /// <c>oidcIconUrl</c> is the single sign-on button's icon (4.1c), shown whether or not single sign-on is on yet.
+    /// <c>appSignIn</c> is always true: a server too old to hand a single sign-on to the phone app does not send it (4.41).
+    /// </summary>
+    public sealed record ConfigResponse(string AppName, bool PasswordEnabled, bool OidcEnabled, string OidcLabel, bool NeedsSetup, string? OidcIconUrl, bool AppSignIn);
     /// <summary><c>hasOidc</c> is true only for a link under the current issuer, as in <c>GET /users</c>.</summary>
     public sealed record MeResponse(Guid Id, string Username, string DisplayName, bool IsAdmin, bool HasPassword, bool HasOidc, DateTimeOffset? LastSignedInAt)
     {
@@ -41,6 +48,7 @@ public static class AuthEndpoints
         auth.MapGet("/me", MeAsync);
         auth.MapPatch("/me", UpdateMeAsync);
         auth.MapGet("/oidc/start", StartOidcAsync).AllowAnonymous();
+        auth.MapPost("/app/session", AppSessionAsync).AllowAnonymous();
     }
 
     private static async Task<ConfigResponse> GetConfigAsync(IOptions<AuthSettings> environment, SignInSettingsService settings, FirstUserSetup firstUser,
@@ -48,7 +56,7 @@ public static class AuthEndpoints
     {
         var s = settings.Current;
         return new ConfigResponse(environment.Value.AppName, s.PasswordEnabled.Value, s.OidcEnabled, s.Label.Value,
-            NeedsSetup: !await firstUser.IsCompleteAsync(ct), OidcIconUrl: await SignInIconEndpoints.UrlAsync(db, ct));
+            NeedsSetup: !await firstUser.IsCompleteAsync(ct), OidcIconUrl: await SignInIconEndpoints.UrlAsync(db, ct), AppSignIn: true);
     }
 
     private static async Task<IResult> SetupAsync(SetupRequest body, HttpContext http, SignInSettingsService settings,
@@ -278,13 +286,46 @@ public static class AuthEndpoints
         return Results.Ok(MeResponse.From(user, settings.Current));
     }
 
-    private static async Task<IResult> StartOidcAsync(string? returnUrl, HttpContext http, SignInSettingsService settings)
+    /// <summary>
+    /// Starts a sign-in. With <c>app</c>, the phone app's challenge (docs/SPEC.md 4.41), every end of the trip but a
+    /// challenge of the wrong shape is at the app's own address.
+    /// </summary>
+    private static async Task<IResult> StartOidcAsync(string? returnUrl, string? app, HttpContext http, SignInSettingsService settings)
     {
         var current = settings.Current;
+        if (app is not null)
+        {
+            if (!AppSignInCodes.IsChallenge(app))
+                return Problem(StatusCodes.Status400BadRequest, "Sign-in could not start", "The app's request to sign in could not be read. Go back to the app and try again.");
+            // The app shows its button only while single sign-on is on, so finding it off means the settings have changed since.
+            if (!current.OidcEnabled) return Results.Redirect(OidcSetup.FailureTarget(OidcFlowMode.App, null, OidcSetup.ErrorSettingsChanged));
+            if (OidcSetup.NeedsHttps(http.Request)) return Results.Redirect(OidcSetup.FailureTarget(OidcFlowMode.App, null, OidcSetup.ErrorNeedsHttps));
+            return await ChallengeAsync(http, OidcFlow.AppProperties(current.Version, app), OidcFlowMode.App);
+        }
         if (!current.OidcEnabled) return OidcNotSetUp();
         if (OidcSetup.NeedsHttps(http.Request)) return Results.Redirect(OidcSetup.FailureTarget(OidcFlowMode.SignIn, returnUrl, OidcSetup.ErrorNeedsHttps));
         return await ChallengeAsync(http, OidcFlow.SignInProperties(returnUrl ?? "/", current.Version), OidcFlowMode.SignIn);
     }
+
+    /// <summary>
+    /// Swaps the phone app's code for the session its round trip started (docs/SPEC.md 4.41). The code is taken out before
+    /// anything is checked, so a wrong guess spends it. Every refusal is the same.
+    /// </summary>
+    private static async Task<IResult> AppSessionAsync(AppSessionRequest body, HttpContext http, AppSignInCodes codes, AppDbContext db, CancellationToken ct)
+    {
+        if (codes.Take(body.Code) is not { } signIn || !AppSignInCodes.Matches(body.Verifier, signIn.Challenge)) return AppCodeRefused();
+
+        var user = await db.Set<User>().AsNoTracking().SingleOrDefaultAsync(u => u.Id == signIn.UserId, ct);
+        if (user is null || user.IsDisabled || !string.Equals(user.SessionStamp, signIn.Stamp, StringComparison.Ordinal)) return AppCodeRefused();
+
+        await SignInAsync(http, user, signIn.SessionId);
+        AppEvents.AppSignedIn(AppEvents.Logger(http, AppEvents.SignInCategory), user.Id);
+        return Results.NoContent();
+    }
+
+    private static IResult AppCodeRefused() =>
+        Results.Problem(title: "Sign-in did not complete", detail: AppCodeRefusedDetail, statusCode: StatusCodes.Status400BadRequest,
+            extensions: new Dictionary<string, object?> { ["code"] = "app_code_refused" });
 
     /// <summary>
     /// Starts a round trip to the provider. If the provider cannot be used (unreachable, or its discovery document

@@ -24,6 +24,9 @@ public static partial class AppEvents
     [LoggerMessage(Level = LogLevel.Information, Message = "Password sign-in succeeded {UserId}")]
     public static partial void SignInSucceeded(ILogger logger, Guid userId);
 
+    [LoggerMessage(Level = LogLevel.Information, Message = "Signed in to the app {UserId}")]
+    public static partial void AppSignedIn(ILogger logger, Guid userId);
+
     [LoggerMessage(Level = LogLevel.Information, Message = "Password sign-in failed {Address}")]
     public static partial void SignInFailed(ILogger logger, string address);
 
