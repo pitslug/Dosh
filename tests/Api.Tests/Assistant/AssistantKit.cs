@@ -32,7 +32,7 @@ internal static class AssistantKit
     /// <summary>Turns the assistant on and gives the key and its id.</summary>
     public static async Task<(string Key, Guid KeyId)> TurnOnAsync(HttpClient admin, bool payees = false, Guid? budgetId = null)
     {
-        var made = await OkAsync(MakeAsync(admin, new { includePayees = payees, currentPassword = Password }, budgetId));
+        var made = await OkAsync(MakeAsync(admin, new { includePayees = payees, mayChange = false, currentPassword = Password }, budgetId));
         return (made["key"]!.GetValue<string>(), made["assistant"]!["keyId"]!.GetValue<Guid>());
     }
 

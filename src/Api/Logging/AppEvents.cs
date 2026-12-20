@@ -171,6 +171,10 @@ public static partial class AppEvents
     [LoggerMessage(Level = LogLevel.Information, Message = "Assistant payees and notes changed {BudgetId} {Payees} {By}")]
     public static partial void AssistantPayeesChanged(ILogger logger, Guid budgetId, string payees, Guid? by);
 
+    /// <summary>Whether the assistant may categorise and approve (docs/SPEC.md 4.42); <c>changes</c> is the word <c>on</c> or <c>off</c>.</summary>
+    [LoggerMessage(Level = LogLevel.Information, Message = "Assistant changes allowed {BudgetId} {Changes} {By}")]
+    public static partial void AssistantChangesAllowed(ILogger logger, Guid budgetId, string changes, Guid? by);
+
     [LoggerMessage(Level = LogLevel.Information, Message = "Assistant turned off {BudgetId} {By}")]
     public static partial void AssistantTurnedOff(ILogger logger, Guid budgetId, Guid? by);
 

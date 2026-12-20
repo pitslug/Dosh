@@ -22,7 +22,11 @@ public sealed class AssistantFeature : IFeature
     {
     }
 
-    public void MapBudgetEndpoints(RouteGroupBuilder budget) => AssistantEndpoints.Map(budget);
+    public void MapBudgetEndpoints(RouteGroupBuilder budget)
+    {
+        AssistantEndpoints.Map(budget);
+        AssistantChecked.Map(budget);
+    }
 
     public void MapPublicEndpoints(IEndpointRouteBuilder root)
     {

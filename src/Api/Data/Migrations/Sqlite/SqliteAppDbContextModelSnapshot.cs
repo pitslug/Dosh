@@ -225,6 +225,10 @@ namespace Budgeting.Api.Data.Migrations.Sqlite
                     b.Property<DateOnly>("MadeOn")
                         .HasColumnType("TEXT");
 
+                    b.Property<bool>("MayChange")
+                        .IsConcurrencyToken()
+                        .HasColumnType("INTEGER");
+
                     b.HasKey("BudgetId");
 
                     b.HasIndex("CreatedByUserId");
@@ -233,6 +237,43 @@ namespace Budgeting.Api.Data.Migrations.Sqlite
                         .IsUnique();
 
                     b.ToTable("AssistantKeys", (string)null);
+                });
+
+            modelBuilder.Entity("Budgeting.Api.Assistant.AssistantMark", b =>
+                {
+                    b.Property<Guid>("TransactionId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("Approved")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid>("BudgetId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid?>("CategoryId")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("GaveCategory")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<Guid>("Id")
+                        .IsConcurrencyToken()
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("IsIncome")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateOnly>("On")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("TransactionId");
+
+                    b.HasIndex("BudgetId");
+
+                    b.HasIndex("Id")
+                        .IsUnique();
+
+                    b.ToTable("AssistantMarks", (string)null);
                 });
 
             modelBuilder.Entity("Budgeting.Api.Auth.AdminRoster", b =>
@@ -1572,6 +1613,21 @@ namespace Budgeting.Api.Data.Migrations.Sqlite
                     b.HasOne("Budgeting.Api.Auth.User", null)
                         .WithMany()
                         .HasForeignKey("CreatedByUserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Budgeting.Api.Assistant.AssistantMark", b =>
+                {
+                    b.HasOne("Budgeting.Api.Budgets.Budget", null)
+                        .WithMany()
+                        .HasForeignKey("BudgetId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Budgeting.Api.Transactions.Transaction", null)
+                        .WithMany()
+                        .HasForeignKey("TransactionId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

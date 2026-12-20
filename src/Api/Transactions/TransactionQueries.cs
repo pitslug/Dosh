@@ -1,5 +1,6 @@
 using System.Globalization;
 using Budgeting.Api.Accounts;
+using Budgeting.Api.Assistant;
 using Budgeting.Api.Categories;
 using Budgeting.Api.Data;
 using Budgeting.Api.Infrastructure;
@@ -109,6 +110,7 @@ public sealed class TransactionQueries(AppDbContext db)
             next)
         {
             Fingerprint = Fingerprint(matched.Select(t => (t.Id, t.Revision))),
+            AssistantCount = open.Count(rowsOf.AssistantMarkShows),
         };
     }
 
@@ -177,6 +179,7 @@ public sealed class TransactionQueries(AppDbContext db)
         if (q.IncomeOnly && !rowsOf.IsIncomeRow(t)) return false;
         if (q.CategoryId is Guid categoryId && !rowsOf.IsInCategory(t, categoryId)) return false;
         if (q.AttentionOnly && !rowsOf.CountsForAttention(t)) return false;
+        if (q.AssistantOnly && !rowsOf.AssistantMarkShows(t)) return false;
         return true;
     }
 
@@ -202,7 +205,11 @@ public sealed class TransactionQueries(AppDbContext db)
     public const string FilterNotFoundCode = "filter_not_found";
 
     private sealed record ReadQuery(Guid? CategoryId, bool NoCategory, bool IncomeOnly, Guid? PayeeId, Guid? AccountId, DateOnly? From, DateOnly? To,
-        string? Search, bool AttentionOnly, bool HideTransfers, int Offset, int Limit);
+        string? Search, bool AttentionOnly, bool HideTransfers, int Offset, int Limit)
+    {
+        /// <summary><c>category=assistant</c>: the rows whose assistant's mark shows (docs/SPEC.md 4.42).</summary>
+        public bool AssistantOnly { get; init; }
+    }
 
     /// <summary>
     /// Reads every filter as text, so each refusal has the same shape and code. An id is loaded through the budget filter
@@ -222,10 +229,11 @@ public sealed class TransactionQueries(AppDbContext db)
 
         var noCategory = raw.Category == "none";
         var income = raw.Category == "income";
-        var categoryId = noCategory || income ? null
+        var assistant = raw.Category == "assistant";
+        var categoryId = noCategory || income || assistant ? null
             : string.IsNullOrWhiteSpace(raw.Category) ? (Guid?)null
             : Guid.TryParseExact(raw.Category, "D", out var category) ? category
-            : throw Bad("category must be a category id, none or income.");
+            : throw Bad("category must be a category id, none, income or assistant.");
         var attention = raw.Attention switch
         {
             null or "" or "false" => false,
@@ -244,7 +252,10 @@ public sealed class TransactionQueries(AppDbContext db)
         var search = string.IsNullOrWhiteSpace(raw.Search) ? null : raw.Search.Trim();
         if (search?.Length > MaxSearchLength) throw Bad($"search must be at most {MaxSearchLength} characters.");
         var query = new ReadQuery(categoryId, noCategory, income, Id(raw.PayeeId, "payeeId"), Id(raw.AccountId, "accountId"), from, to, search, attention, hideTransfers,
-            Whole(raw.Offset, "offset", 0, 0, int.MaxValue - MaxPageSize), Whole(raw.Limit, "limit", DefaultPageSize, 1, MaxPageSize));
+            Whole(raw.Offset, "offset", 0, 0, int.MaxValue - MaxPageSize), Whole(raw.Limit, "limit", DefaultPageSize, 1, MaxPageSize))
+        {
+            AssistantOnly = assistant,
+        };
 
         if (query.CategoryId is Guid c && !await db.Set<Category>().AnyAsync(x => x.Id == c))
             throw ApiProblem.NotFound($"There is no category with id {c}.", FilterNotFoundCode);
@@ -281,7 +292,7 @@ public sealed class TransactionQueries(AppDbContext db)
         /// are bank matches (docs/SPEC.md 4.19).
         /// </summary>
         protected sealed record Loaded(ILookup<Guid, Transaction> Lines, Dictionary<Guid, AccountFacts> Accounts, Dictionary<Guid, string> PayeeNames,
-            HashSet<Guid> Matched);
+            HashSet<Guid> Matched, Dictionary<Guid, AssistantMark> Marks);
 
         protected readonly Dictionary<Guid, AccountFacts> _accounts;
         private readonly Dictionary<Guid, string> _payeeNames;
@@ -290,6 +301,7 @@ public sealed class TransactionQueries(AppDbContext db)
         protected readonly ILookup<Guid, Transaction> _linesByParent;
         private readonly Func<Transaction, IEnumerable<Transaction>> _sharing;
         private readonly HashSet<Guid> _matched;
+        private readonly Dictionary<Guid, AssistantMark> _marks;
 
         private IReadOnlyDictionary<Guid, ShapeAccount>? _shapeAccounts;
 
@@ -306,6 +318,7 @@ public sealed class TransactionQueries(AppDbContext db)
             _linesByParent = loaded.Lines;
             _sharing = sharing;
             _matched = loaded.Matched;
+            _marks = loaded.Marks;
         }
 
         /// <summary>A transfer leg's other leg (<see cref="TransferLegs.PartnerOf"/>), or null for a lone leg or a plain row.</summary>
@@ -341,8 +354,31 @@ public sealed class TransactionQueries(AppDbContext db)
             var waiting = rows.Where(t => t.NeedsApproval && t.SplitParentId is null).Select(t => t.Id).ToList();
             var matched = waiting.Count == 0 ? []
                 : (await db.Set<BankFeed.BankMatch>().Where(m => waiting.Contains(m.TransactionId)).Select(m => m.TransactionId).ToListAsync()).ToHashSet();
-            return new Loaded(lines, accounts, payeeNames, matched);
+            // The assistant's marks (docs/SPEC.md 4.42), in one query: only a top-level row that is not a transfer can show one. For
+            // one row, its own; for one account, that account's; otherwise every mark of the budget.
+            var candidates = rows.Where(t => t.SplitParentId is null && t.TransferAccountId is null && t.TransferPairId is null).Take(2).ToList();
+            var candidateAccounts = rows.Where(t => t.SplitParentId is null).Select(t => t.AccountId).Distinct().Take(2).ToList();
+            var markQuery = db.Set<AssistantMark>().AsNoTracking();
+            if (candidates.Count == 1 && candidateAccounts.Count == 1)
+            {
+                var only = candidates[0].Id;
+                markQuery = markQuery.Where(m => m.TransactionId == only);
+            }
+            else if (candidateAccounts.Count == 1)
+            {
+                var account = candidateAccounts[0];
+                var onAccount = db.Set<Transaction>().Where(t => t.AccountId == account);
+                markQuery = markQuery.Where(m => onAccount.Any(t => t.Id == m.TransactionId));
+            }
+            var marks = candidates.Count == 0 ? [] : await markQuery.ToDictionaryAsync(m => m.TransactionId);
+            return new Loaded(lines, accounts, payeeNames, matched, marks);
         }
+
+        /// <summary>Whether the row carries the assistant's mark: one is stored and it shows (<see cref="AssistantMark.Shows"/>).</summary>
+        public bool AssistantMarkShows(Transaction t) => MarkShown(t) is not null;
+
+        private AssistantMark? MarkShown(Transaction t) =>
+            _marks.TryGetValue(t.Id, out var mark) && mark.Shows(t, _linesByParent[t.Id].Any()) ? mark : null;
 
         public bool IsOpen(Guid accountId) => _accounts.TryGetValue(accountId, out var a) && !a.IsClosed;
 
@@ -466,6 +502,7 @@ public sealed class TransactionQueries(AppDbContext db)
                 LoneLeg = facts.IsLoneLeg,
                 ProposedMatch = ProposedMatch(t),
                 MatchRole = MatchRole(t),
+                AssistantMark = MarkShown(t) is { } mark ? new AssistantMarkView(mark.Id, mark.What, mark.On) : null,
             };
         }
 

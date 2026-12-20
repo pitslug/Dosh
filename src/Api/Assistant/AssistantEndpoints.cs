@@ -10,12 +10,18 @@ namespace Budgeting.Api.Assistant;
 
 /// <summary>The key as Budget settings shows it; never the key itself. With no key that works, <c>KeyId</c> is null.</summary>
 public sealed record AssistantView(
-    Guid? KeyId, string Address, string AddressWords, AssistantReach Reach, bool IncludePayees, DateOnly? MadeOn, string? MadeBy, DateOnly? LastUsedOn);
+    Guid? KeyId, string Address, string AddressWords, AssistantReach Reach, bool IncludePayees, bool MayChange, DateOnly? MadeOn, string? MadeBy, DateOnly? LastUsedOn);
 
-/// <summary><c>Replaces</c>: the key the person was shown, or null when they were shown none (Turn on), and only then <c>IncludePayees</c>.</summary>
-public sealed record AssistantKeyInput(Guid? Replaces, bool? IncludePayees, string? CurrentPassword);
+/// <summary>
+/// <c>Replaces</c>: the key the person was shown, or null when they were shown none (Turn on), and only then <c>IncludePayees</c>
+/// and <c>MayChange</c> (docs/SPEC.md 4.42).
+/// </summary>
+public sealed record AssistantKeyInput(Guid? Replaces, bool? IncludePayees, bool? MayChange, string? CurrentPassword);
 
 public sealed record AssistantPayeesInput(Guid? KeyId, bool? IncludePayees, string? CurrentPassword);
+
+/// <summary>Whether the assistant may categorise and approve what is waiting (docs/SPEC.md 4.42), for the key the person was shown.</summary>
+public sealed record AssistantChangesInput(Guid? KeyId, bool? MayChange, string? CurrentPassword);
 
 /// <summary>The one answer that ever carries the key.</summary>
 public sealed record AssistantKeyMadeView(string Key, AssistantView Assistant);
@@ -29,6 +35,8 @@ internal static class AssistantEndpoints
 {
     public const string ChangedCode = "assistant_changed";
     public const string ChangedWords = "This was changed while you were looking at it. Nothing was saved.";
+    public const string NeedsPayeesCode = "assistant_needs_payees";
+    public const string NeedsPayeesWords = "The assistant can categorise and approve only while it reads payees and notes. Include them first.";
 
     private const int DeleteTries = 20;
 
@@ -38,6 +46,7 @@ internal static class AssistantEndpoints
         group.MapGet("", async (HttpContext http, AppDbContext db, CurrentBudget current, CancellationToken ct) => await ViewAsync(http, db, current, ct));
         group.MapPost("/key", MakeAsync);
         group.MapPut("/payees", SetPayeesAsync);
+        group.MapPut("/changes", SetChangesAsync);
         group.MapDelete("", TurnOffAsync);
     }
 
@@ -46,7 +55,7 @@ internal static class AssistantEndpoints
         var working = await AssistantKeys.OfBudgetAsync(db, current.Required, ct);
         var reach = AssistantAddress.ReachOf(http.Request);
         return new AssistantView(working?.Key.KeyId, AssistantAddress.Of(http.Request), AssistantAddress.Words(reach), reach,
-            working?.Key.IncludePayees ?? false, working?.Key.MadeOn, working?.MadeBy, working?.Key.LastUsedOn);
+            working?.Key.IncludePayees ?? false, working?.Key.MayChange ?? false, working?.Key.MadeOn, working?.MadeBy, working?.Key.LastUsedOn);
     }
 
     private static async Task<IResult> MakeAsync(AssistantKeyInput body, HttpContext http, AppDbContext db, CurrentBudget current,
@@ -60,6 +69,12 @@ internal static class AssistantEndpoints
         if (body.Replaces is null && body.IncludePayees is null) throw ApiProblem.BadInput("includePayees is required: true or false.");
         if (body.Replaces is not null && body.IncludePayees is not null)
             throw ApiProblem.BadInput("includePayees is not taken with replaces: a new key reads what the old one could.");
+        // Taken and required exactly when includePayees is (docs/SPEC.md 4.42): a new key keeps the stored setting.
+        if (body.Replaces is null && body.MayChange is null) throw ApiProblem.BadInput("mayChange is required: true or false.");
+        if (body.Replaces is not null && body.MayChange is not null)
+            throw ApiProblem.BadInput("mayChange is not taken with replaces: a new key may do what the old one could.");
+        if (body.MayChange == true && body.IncludePayees == false)
+            throw ApiProblem.BadInput("mayChange needs includePayees: the assistant categorises from payees and notes.");
         if (await UserEndpoints.RequireFreshSignInAsync(http, db, settings, fresh, body.CurrentPassword, ct) is { } refused) return refused;
 
         var by = AuthPrincipal.UserId(http.User)!.Value;
@@ -73,6 +88,7 @@ internal static class AssistantEndpoints
         row.KeyId = Guid.NewGuid();
         row.KeyHash = AssistantKeyText.Hash(key);
         row.IncludePayees = body.IncludePayees ?? row.IncludePayees;
+        row.MayChange = body.MayChange ?? row.MayChange;
         row.CreatedByUserId = by;
         row.CreatorEpoch = epoch;
         row.MadeOn = clock.Today();
@@ -100,8 +116,43 @@ internal static class AssistantEndpoints
         if (wanted && await UserEndpoints.RequireFreshSignInAsync(http, db, settings, fresh, body.CurrentPassword, ct) is { } refused) return refused;
 
         row.IncludePayees = wanted;
+        // Categorising and approving needs payees (docs/SPEC.md 4.42): turning them off turns it off in the same save.
+        var changesOff = !wanted && row.MayChange;
+        if (!wanted) row.MayChange = false;
         if (await SaveAsync(db, ct) is { } clash) return clash;
-        AppEvents.AssistantPayeesChanged(AppEvents.Logger(http, AppEvents.AssistantCategory), budgetId, wanted ? "on" : "off", AuthPrincipal.UserId(http.User));
+        var logger = AppEvents.Logger(http, AppEvents.AssistantCategory);
+        AppEvents.AssistantPayeesChanged(logger, budgetId, wanted ? "on" : "off", AuthPrincipal.UserId(http.User));
+        if (changesOff) AppEvents.AssistantChangesAllowed(logger, budgetId, "off", AuthPrincipal.UserId(http.User));
+        return Results.Ok(await ViewAsync(http, db, current, ct));
+    }
+
+    /// <summary>
+    /// Lets the assistant categorise and approve what is waiting, or stops it (docs/SPEC.md 4.42). Turning it on follows turning
+    /// payees on: the roster check and the acting administrator before anything is read, the key named by its id, and a fresh
+    /// sign-in; it needs payees, 409 <c>assistant_needs_payees</c> otherwise. Turning it off needs none of that.
+    /// </summary>
+    private static async Task<IResult> SetChangesAsync(AssistantChangesInput body, HttpContext http, AppDbContext db, CurrentBudget current,
+        SignInSettingsService settings, FreshSignIn fresh, CancellationToken ct)
+    {
+        var wanted = body.MayChange ?? throw ApiProblem.BadInput("mayChange is required: true or false.");
+        // Judged from the body alone, before anything is read: turning it on adds a way in, turning it off only takes away.
+        if (wanted)
+        {
+            await AdminRosterGuard.CheckAsync(db, ct);
+            if (await AdminRosterGuard.ActingAdminAsync(http, db, ct) is { } demoted) return demoted;
+        }
+        var budgetId = current.Required;
+        var (row, working) = await ReadAsync(db, budgetId, ct);
+        if (row is null || working is null || body.KeyId != working.KeyId) return Changed();
+        if (row.MayChange == wanted) return Results.Ok(await ViewAsync(http, db, current, ct));
+        if (wanted && !row.IncludePayees)
+            return Results.Problem(title: "Not saved", detail: NeedsPayeesWords, statusCode: StatusCodes.Status409Conflict,
+                extensions: new Dictionary<string, object?> { ["code"] = NeedsPayeesCode });
+        if (wanted && await UserEndpoints.RequireFreshSignInAsync(http, db, settings, fresh, body.CurrentPassword, ct) is { } refused) return refused;
+
+        row.MayChange = wanted;
+        if (await SaveAsync(db, ct) is { } clash) return clash;
+        AppEvents.AssistantChangesAllowed(AppEvents.Logger(http, AppEvents.AssistantCategory), budgetId, wanted ? "on" : "off", AuthPrincipal.UserId(http.User));
         return Results.Ok(await ViewAsync(http, db, current, ct));
     }
 
