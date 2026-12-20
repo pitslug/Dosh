@@ -18,19 +18,23 @@ import { useGuarded } from '../settings/useGuarded';
 const UNKNOWN = "The server can't be reached, so this may or may not have been saved. Reload the page to see.";
 /** A request to make a key got no answer, and a read then found another key than the one it would have replaced. */
 const KEY_LOST = "The key may have been made, but it can't be shown. Make a new key.";
+/** Categorise and approve turned on (SPEC 4.42): an assistant already connected may not see the new tools until it reconnects. */
+const RECONNECT = 'It can categorise and approve. You may have to reconnect it.';
 
 /**
- * Budget settings' AI assistant (docs/SPEC.md 4.40, "In the client"; mockups/budget-settings.html), for an admin: the
- * read-only key an AI assistant uses to read this budget. Off until a key is made. Every fact, and the words about the
- * address, are the server's. Keyed by budget where it is drawn, so nothing here outlives a change of budget.
+ * Budget settings' AI assistant (docs/SPEC.md 4.40 and 4.42, "In the client"; mockups/budget-settings.html), for an admin:
+ * the key an AI assistant uses to read this budget, and, with payees, to categorise and approve what is waiting. Off until a
+ * key is made. Every fact, and the words about the address, are the server's. Keyed by budget where it is drawn, so nothing
+ * here outlives a change of budget.
  */
 export function AssistantSection({ budgetId }: { budgetId: string }) {
   const { data: view, error } = useAssistant(budgetId);
+  const changes = view?.mayChange ?? false;
   return (
     <section aria-labelledby="ai-title">
       <div className="sechead">
         <h2 id="ai-title" tabIndex={-1}>AI assistant</h2>
-        <p>Lets an AI assistant you use, such as Claude, answer questions about this budget. It can read the budget, accounts, balances, transactions and reports, and can&apos;t change anything. What it reads goes to the company that runs the assistant.</p>
+        <p>{`Lets an AI assistant you use, such as Claude, answer questions about this budget. It can read the budget, accounts, balances, transactions and reports${changes ? ', and can give a category to bank transactions that are waiting, and approve them. It' : ', and'} can't change anything${changes ? ' else' : ''}. What it reads goes to the company that runs the assistant.`}</p>
       </div>
       {error && !view && <p className="err" role="alert">{errorText(error)}</p>}
       {view && <AssistantBody budgetId={budgetId} view={view} />}
@@ -69,6 +73,8 @@ function AssistantBody({ budgetId, view }: { budgetId: string; view: AssistantVi
   const [made, setMade] = useState<{ keyId: string | null; key: string } | null>(null);
   /** The payees tick: the form's own before a key exists; after, what is being asked for, or null for what is stored. */
   const [want, setWant] = useState<boolean | null>(null);
+  /** The categorise and approve tick (SPEC 4.42), the same way: the form's own before a key exists, then what is being asked for. */
+  const [wantChange, setWantChange] = useState<boolean | null>(null);
   const [asking, setAsking] = useState<'key' | 'off' | null>(null);
   // A refusal's words, or a refused single-sign-on round trip's. `lostKey` names the key on screen when the request was sent.
   const [problem, setProblem] = useState<{ text: string; lostKey?: string | null }>(() => ({ text: signInErrorText(params.get('error')) }));
@@ -76,7 +82,9 @@ function AssistantBody({ budgetId, view }: { budgetId: string; view: AssistantVi
   const turnOn = useGuarded();
   const newKey = useGuarded();
   const payeesOn = useGuarded();
-  const busy = sending || turnOn.fresh.busy || newKey.fresh.busy || payeesOn.fresh.busy;
+  const changesOn = useGuarded();
+  const guards = [turnOn, newKey, payeesOn, changesOn];
+  const busy = sending || guards.some((g) => g.fresh.busy);
   const on = view.keyId !== null;
 
   useEffect(() => {
@@ -90,12 +98,12 @@ function AssistantBody({ budgetId, view }: { budgetId: string; view: AssistantVi
   // When the key changes underneath (another tab, a read after a refusal), a question and a request held for a fresh
   // sign-in belong to the old one: both go, so Confirm never sends it.
   const [shownKey, setShownKey] = useState(view.keyId);
-  if (shownKey !== view.keyId) { setShownKey(view.keyId); setAsking(null); setWant(null); }
+  if (shownKey !== view.keyId) { setShownKey(view.keyId); setAsking(null); setWant(null); setWantChange(null); }
   const droppedFor = useRef(view.keyId);
   useEffect(() => {
     if (droppedFor.current === view.keyId) return;
     droppedFor.current = view.keyId;
-    for (const g of [turnOn, newKey, payeesOn]) if (g.holding()) g.drop();
+    for (const g of guards) if (g.holding()) g.drop();
   });
 
   /** Puts a write's answer on screen (never the key), then reads again; a read begun before the write never lands over it. */
@@ -103,9 +111,9 @@ function AssistantBody({ budgetId, view }: { budgetId: string; view: AssistantVi
     refreshAfterWrite(qc, budgetId, [keys.assistant(budgetId)], answer && (() => qc.setQueryData(keys.assistant(budgetId), answer)));
   /** One thing is asked or confirmed at a time: starting another forgets the last. */
   function forget() {
-    for (const g of [turnOn, newKey, payeesOn]) g.drop();
+    for (const g of guards) g.drop();
     setProblem({ text: '' });
-    if (on) setWant(null);
+    if (on) { setWant(null); setWantChange(null); }
   }
   /** Any refusal but the request for proof: its words, what there is now, and the focus back where the press was. */
   async function refused(e: unknown, back: string, lostKey?: string | null) {
@@ -123,7 +131,8 @@ function AssistantBody({ budgetId, view }: { budgetId: string; view: AssistantVi
 
   function makeKey(g: Guard, prefix: string, back: string) {
     const replaces = view.keyId;
-    const body = replaces === null ? { replaces, includePayees: want ?? false } : { replaces };
+    // The ticks are sent only for a first key, and together (SPEC 4.42): a new key keeps the stored settings.
+    const body = replaces === null ? { replaces, includePayees: want ?? false, mayChange: (want ?? false) && (wantChange ?? false) } : { replaces };
     setProblem({ text: '' });
     void g.act(
       (proof) => api.forBudget(budgetId).makeAssistantKey(proof ? { ...body, currentPassword: proof } : body),
@@ -131,6 +140,7 @@ function AssistantBody({ budgetId, view }: { budgetId: string; view: AssistantVi
         setMade({ keyId: answer.assistant.keyId, key: answer.key });
         setAsking(null);
         setWant(null);
+        setWantChange(null);
         void refresh(answer.assistant);
         // Found only once the answer is on screen: until then the box is not drawn.
         focus(() => document.getElementById('ai-key'));
@@ -148,7 +158,8 @@ function AssistantBody({ budgetId, view }: { budgetId: string; view: AssistantVi
     forget();
     setAsking(null);
     const { keyId } = view;
-    if (keyId === null) { setWant(include); return; }
+    // Before a key, unticking payees takes the second tick with them, as the server would.
+    if (keyId === null) { setWant(include); if (!include) setWantChange(null); return; }
     const stored = view.includePayees;
     setWant(include === stored ? null : include);
     if (include === stored) return;   // unticked while being confirmed: nothing was saved, so nothing is sent
@@ -170,6 +181,39 @@ function AssistantBody({ budgetId, view }: { budgetId: string; view: AssistantVi
     }
   }
 
+  async function savedChange(answer: AssistantView, words: string) {
+    await refresh(answer);
+    setWantChange((w) => (w === answer.mayChange ? null : w));
+    toast(words);
+    focus(control('ai-change'));
+  }
+  /** The categorise and approve tick (SPEC 4.42): on needs a fresh sign-in, off none; the server says when payees are off. */
+  async function changes(allow: boolean) {
+    forget();
+    setAsking(null);
+    const { keyId } = view;
+    if (keyId === null) { setWantChange(allow); return; }
+    const stored = view.mayChange;
+    setWantChange(allow === stored ? null : allow);
+    if (allow === stored) return;   // unticked while being confirmed: nothing was saved, so nothing is sent
+    if (allow) {
+      void changesOn.act(
+        (proof) => api.forBudget(budgetId).setAssistantChanges(proof ? { keyId, mayChange: true, currentPassword: proof } : { keyId, mayChange: true }),
+        (answer) => void savedChange(answer, RECONNECT),
+        (e) => { if (!askedForProof(e)) { setWantChange(null); void refused(e, 'ai-change'); } else if (changesOn.holding()) focus(proofControl('ai-change')); });
+      return;
+    }
+    setSending(true);
+    try {
+      await savedChange(await api.forBudget(budgetId).setAssistantChanges({ keyId, mayChange: false }), "It can't change anything now");
+    } catch (e) {
+      setWantChange(null);
+      await refused(e, 'ai-change');
+    } finally {
+      setSending(false);
+    }
+  }
+
   async function turnOff() {
     forget();
     setSending(true);
@@ -182,7 +226,7 @@ function AssistantBody({ budgetId, view }: { budgetId: string; view: AssistantVi
     };
     try {
       await api.forBudget(budgetId).turnOffAssistant();
-      await refresh({ ...view, keyId: null, includePayees: false, madeOn: null, madeBy: null, lastUsedOn: null });
+      await refresh({ ...view, keyId: null, includePayees: false, mayChange: false, madeOn: null, madeBy: null, lastUsedOn: null });
       isOff();
     } catch (e) {
       await refused(e, 'ai-ask-off');
@@ -197,7 +241,7 @@ function AssistantBody({ budgetId, view }: { budgetId: string; view: AssistantVi
   const keep = () => { const back = asking === 'key' ? 'ai-ask-key' : 'ai-ask-off'; forget(); setAsking(null); focus(control(back)); };
   const proof = (g: Guard, prefix: string, back: string, why: string) => g.fresh.need !== null && (
     <FreshProof fresh={g.fresh} idPrefix={prefix} returnTo={budgetSettingsPath(budgetId)} why={why} onRetry={() => void g.retry()}
-      onCancel={() => { g.drop(); if (g === payeesOn) setWant(null); focus(control(back)); }} />
+      onCancel={() => { g.drop(); if (g === payeesOn) setWant(null); if (g === changesOn) setWantChange(null); focus(control(back)); }} />
   );
 
   const words = problem.lostKey !== undefined && on && view.keyId !== problem.lostKey ? KEY_LOST : problem.text;
@@ -207,12 +251,24 @@ function AssistantBody({ budgetId, view }: { budgetId: string; view: AssistantVi
       <span>Include payees and notes<small className="note" style={{ display: 'block' }}>Off, it can&apos;t see them, or the names of your pays.</small></span>
     </label>
   );
+  // Categorise and approve needs payees as stored, or as the form has them before a key (SPEC 4.42).
+  const payeesIncluded = on ? view.includePayees : want ?? false;
+  const changeTick = (
+    <label className="check">
+      <input type="checkbox" id="ai-change" checked={payeesIncluded && (wantChange ?? view.mayChange)} disabled={busy || !payeesIncluded}
+        onChange={(e) => void changes(e.target.checked)} />
+      <span>Let it categorise and approve<small className="note" style={{ display: 'block' }}>
+        {payeesIncluded ? 'Only bank transactions waiting for approval. It never replaces a category. All accounts shows what it changed.' : 'Include payees and notes first.'}
+      </small></span>
+    </label>
+  );
   return (
     <>
       {words && <p className="err" role="alert">{words}</p>}
       {!on ? (
         <>
           {tick}
+          {changeTick}
           <div className="btnrow"><Press id="ai-on" primary disabled={busy} onPress={() => makeKey(turnOn, 'ai-on', 'ai-on')}>Turn on</Press></div>
           {proof(turnOn, 'ai-on', 'ai-on', 'Anyone who has the key can read this budget without signing in.')}
         </>
@@ -233,7 +289,9 @@ function AssistantBody({ budgetId, view }: { budgetId: string; view: AssistantVi
             </p>
           )}
           {tick}
+          {changeTick}
           {proof(payeesOn, 'ai-payees', 'ai-payees', 'Anyone who has the key will be able to read payees and notes too.')}
+          {proof(changesOn, 'ai-change', 'ai-change', 'Anyone who has the key will be able to give categories to bank transactions that are waiting, and approve them.')}
           {asking ? (
             <>
               <div className="warnbox" role="group" aria-labelledby="ai-q">

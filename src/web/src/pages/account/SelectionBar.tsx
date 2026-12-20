@@ -84,8 +84,10 @@ export function SelectionBar<T extends TransactionBase>({ picked, onClear, onDel
  * rows, and only its Category box acts, through `onChooseMatching` (the page asks first); the other actions work on ticked
  * rows only and are `aria-disabled`. Every count is the server's.
  */
-export const ManySelectionBar = forwardRef(function ManySelectionBar<T extends TransactionBase>({ picked, onClear, onDelete, onSetCategory, actions, groups, options, inert = false, matching, hidden = false }: {
+export const ManySelectionBar = forwardRef(function ManySelectionBar<T extends TransactionBase>({ picked, onClear, onDelete, onSetCategory, onChecked, actions, groups, options, inert = false, matching, hidden = false }: {
   picked: T[]; onClear: () => void; onDelete: (list: T[]) => void; onSetCategory: (list: T[], categoryId: string, label: string) => Promise<unknown>;
+  /** Checked (SPEC 4.42): offered only under the filter of what the AI assistant changed; takes the ticked rows' marks off. */
+  onChecked?: (list: T[]) => void;
   actions: ReturnType<typeof useRegisterActions>; groups: CategoryGroup[]; options: EntryOption[]; inert?: boolean; matching?: MatchingSelection;
   /** Out of sight while a question about its change of category is asked, so the chosen category survives Keep. */
   hidden?: boolean;
@@ -128,6 +130,10 @@ export const ManySelectionBar = forwardRef(function ManySelectionBar<T extends T
         <EntryCombo ref={ref} placeholder="Change category to…" aria-label="Change the category of the selected transactions" listLabel="Categories" minWidth={300}
           value={text} onType={setText} onChoose={(label) => void choose(label)} sections={(q) => categorySections({ groups, options: categories, q })} />
       </span>
+      {onChecked && (
+        <button type="button" className="btn ghost" title={held ?? 'These are right: take the AI mark off'} aria-disabled={inert || !!held || undefined}
+          onClick={() => { if (!inert && !held) onChecked(picked); }}>Checked</button>
+      )}
       <button type="button" className="btn ghost" aria-disabled={waiting && !inert && !held ? undefined : true} title={held ?? (waiting ? undefined : 'Nothing to approve')}
         onClick={() => { if (inert || held) return; if (waiting) actions.approve(picked); else actions.toast('Nothing to approve'); }}>Approve</button>
       <button type="button" className="btn ghost" title={held ?? leave} aria-disabled={inert || !!held || undefined} onClick={() => { if (!inert && !held) void actions.bulk(picked.map((t) => t.id), 'clear', undefined, picked); }}>Mark cleared</button>
@@ -138,7 +144,7 @@ export const ManySelectionBar = forwardRef(function ManySelectionBar<T extends T
   );
 }) as <T extends TransactionBase>(props: {
   picked: T[]; onClear: () => void; onDelete: (list: T[]) => void; onSetCategory: (list: T[], categoryId: string, label: string) => Promise<unknown>;
-  actions: ReturnType<typeof useRegisterActions>;
+  onChecked?: (list: T[]) => void; actions: ReturnType<typeof useRegisterActions>;
   groups: CategoryGroup[]; options: EntryOption[]; inert?: boolean; matching?: MatchingSelection; hidden?: boolean; ref?: Ref<HTMLInputElement>;
 }) => ReactElement | null;
 

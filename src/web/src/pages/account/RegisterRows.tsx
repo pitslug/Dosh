@@ -5,7 +5,7 @@ import { L, LEGEND_TEXT, STATE_TEXT, UNDO_TEXT } from '../../labels';
 import { isMac, modKeyName } from '../../register/undo';
 import { formatMoney } from '../../money';
 import { numericDate } from '../../dates';
-import { categoryText, fieldAtColumn, lineFieldAtColumn, payeeText, type CategoryNameOf, type EntryFocus } from '../../register/logic';
+import { assistantMarkWords, categoryText, fieldAtColumn, lineFieldAtColumn, payeeText, type CategoryNameOf, type EntryFocus } from '../../register/logic';
 import { LinkIcon, PadlockIcon } from '../../ui/icons';
 import type { CategoryOption } from './categoryOptions';
 
@@ -104,7 +104,7 @@ export function TransactionRow({ t, current, picked, accountName, accountGroup, 
               <option value="">Choose a category</option>
               {pickable.map((c) => <option key={c.value} value={c.value}>{c.value === loanPayment?.value ? `Use ${c.label}${t.transferCategory?.paymentCategoryHidden ? ' (hidden)' : ''}` : c.label}</option>)}
             </select>
-          ) : category}
+          ) : <>{category}{t.assistantMark && <>{' '}<span className="tag" title={assistantMarkWords(t.assistantMark)}>AI</span></>}</>}
         </td>
         <td className="hide-s" title={titled(note)}>{note}</td>
         {outCell(t.amountCents)}{inCell(t.amountCents)}

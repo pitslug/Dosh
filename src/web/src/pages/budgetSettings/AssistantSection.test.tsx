@@ -47,7 +47,7 @@ function open(url = SETTINGS, qc = new QueryClient({ defaultOptions: { queries: 
 }
 const real = () => server.api.forBudget(B);
 /** Replaces one call with a spy over the invented server's own, so what was sent can be read. */
-function watch(name: 'makeAssistantKey' | 'setAssistantPayees' | 'turnOffAssistant' | 'getAssistant') {
+function watch(name: 'makeAssistantKey' | 'setAssistantPayees' | 'setAssistantChanges' | 'turnOffAssistant' | 'getAssistant') {
   const spy = vi.fn((...args: unknown[]) => (real()[name] as (...a: unknown[]) => Promise<unknown>)(...args));
   server.budget[name] = spy;
   return spy;
@@ -56,6 +56,9 @@ const section = async () => within(await screen.findByRole('region', { name: 'AI
 const button = (name: string) => screen.findByRole('button', { name });
 const focused = (id: string) => waitFor(() => expect(document.activeElement?.id).toBe(id));
 const tick = () => screen.findByRole<HTMLInputElement>('checkbox', { name: /^Include payees and notes/ });
+const changeTick = () => screen.findByRole<HTMLInputElement>('checkbox', { name: /^Let it categorise and approve/ });
+const RECONNECT = 'It can categorise and approve. You may have to reconnect it.';
+const NEEDS_PAYEES = 'Include payees and notes first.';
 const keyBox = () => screen.getByLabelText<HTMLInputElement>('Key');
 async function confirm() {
   fireEvent.change(await screen.findByLabelText('Your current password'), { target: { value: 'right' } });
@@ -98,10 +101,10 @@ describe('AI assistant in budget settings', () => {
     fireEvent.click(await button('Turn on'));
     await focused('ai-on-current');
     expect(screen.getByRole('form', { name: /^Confirm it is you\./ }).textContent).toContain('Anyone who has the key can read this budget without signing in.');
-    expect(make).toHaveBeenLastCalledWith({ replaces: null, includePayees: true });
+    expect(make).toHaveBeenLastCalledWith({ replaces: null, includePayees: true, mayChange: false });
     await confirm();
     await focused('ai-key');
-    expect(make).toHaveBeenLastCalledWith({ replaces: null, includePayees: true, currentPassword: 'right' });
+    expect(make).toHaveBeenLastCalledWith({ replaces: null, includePayees: true, mayChange: false, currentPassword: 'right' });
     expect(make).toHaveBeenCalledTimes(2);
     const { key } = (await make.mock.results[1]?.value) as AssistantKeyMade;
     const s = await section();
@@ -253,7 +256,7 @@ describe('AI assistant in budget settings', () => {
     fireEvent.click(await button('Turn on'));
     await confirm();
     await focused('ai-key');
-    expect(make).toHaveBeenLastCalledWith({ replaces: null, includePayees: true, currentPassword: 'right' });
+    expect(make).toHaveBeenLastCalledWith({ replaces: null, includePayees: true, mayChange: false, currentPassword: 'right' });
   });
 
   it('a change of the tick drops a request held for a fresh sign-in, with a key', async () => {
@@ -496,6 +499,111 @@ describe('AI assistant in budget settings', () => {
     await waitFor(() => expect(document.activeElement).toBe(go));
     fireEvent.click(go);
     expect(away).toHaveBeenCalledWith(SETTINGS);
+  });
+
+  // SPEC 4.42: the second tick.
+  it('categorise and approve is off and unavailable until payees are included, and says why', async () => {
+    const make = watch('makeAssistantKey');
+    open();
+    const s = await section();
+    const box = await changeTick();
+    expect(box.checked).toBe(false);
+    expect(box.disabled).toBe(true);
+    expect(s.getByText(NEEDS_PAYEES)).toBeTruthy();
+    fireEvent.click(await tick());
+    await waitFor(() => expect(box.disabled).toBe(false));
+    expect(s.getByText('Only bank transactions waiting for approval. It never replaces a category. All accounts shows what it changed.')).toBeTruthy();
+    fireEvent.click(box);
+    expect((await changeTick()).checked).toBe(true);
+    // Unticking payees takes it with them, before there is a key as after.
+    fireEvent.click(await tick());
+    await waitFor(() => expect(box.disabled).toBe(true));
+    expect(box.checked).toBe(false);
+    fireEvent.click(await tick());
+    fireEvent.click(await changeTick());
+    fireEvent.click(await button('Turn on'));
+    await confirm();
+    await focused('ai-key');
+    expect(make).toHaveBeenLastCalledWith({ replaces: null, includePayees: true, mayChange: true, currentPassword: 'right' });
+    expect((await changeTick()).checked).toBe(true);
+  });
+
+  it('with a key, payees off leaves it unavailable', async () => {
+    start({ on: {} });
+    open();
+    const box = await changeTick();
+    expect(box.disabled).toBe(true);
+    expect(box.checked).toBe(false);
+  });
+
+  it('turning it on asks for a fresh sign-in and says it may have to be reconnected; turning it off does not ask', async () => {
+    start({ on: { includePayees: true } });
+    const keyId = (await real().getAssistant()).keyId;
+    const put = watch('setAssistantChanges');
+    open();
+    fireEvent.click(await changeTick());
+    await focused('ai-change-current');
+    expect((await changeTick()).checked).toBe(true);
+    expect(screen.getByRole('form').textContent).toContain('Anyone who has the key will be able to give categories to bank transactions that are waiting, and approve them.');
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await focused('ai-change');
+    expect((await changeTick()).checked).toBe(false);
+
+    fireEvent.click(await changeTick());
+    await confirm();
+    expect(await screen.findByText(RECONNECT)).toBeTruthy();
+    await focused('ai-change');
+    expect(put).toHaveBeenLastCalledWith({ keyId, mayChange: true, currentPassword: 'right' });
+    expect((await changeTick()).checked).toBe(true);
+    const s = await section();
+    expect(s.getByText("Lets an AI assistant you use, such as Claude, answer questions about this budget. It can read the budget, accounts, balances, transactions and reports, and can give a category to bank transactions that are waiting, and approve them. It can't change anything else. What it reads goes to the company that runs the assistant.")).toBeTruthy();
+
+    fireEvent.click(await changeTick());
+    expect(await screen.findByText("It can't change anything now")).toBeTruthy();
+    expect(put).toHaveBeenLastCalledWith({ keyId, mayChange: false });
+    expect(screen.queryByLabelText('Your current password')).toBeNull();
+    expect((await changeTick()).checked).toBe(false);
+    await focused('ai-change');
+  });
+
+  it('turning payees off turns it off too, as the server answers', async () => {
+    start({ on: { includePayees: true, mayChange: true } });
+    open();
+    expect((await changeTick()).checked).toBe(true);
+    fireEvent.click(await tick());
+    expect(await screen.findByText("It can't read payees or notes now")).toBeTruthy();
+    const box = await changeTick();
+    await waitFor(() => expect(box.disabled).toBe(true));
+    expect(box.checked).toBe(false);
+  });
+
+  it('payees turned off elsewhere: the refusal is said in the server’s words, and the tick shows what is stored', async () => {
+    start({ on: { includePayees: true } });
+    const qc = open();
+    const keyId = (await real().getAssistant()).keyId ?? '';
+    await changeTick();
+    await settled(qc);
+    await real().setAssistantPayees({ keyId, includePayees: false });
+    fireEvent.click(await changeTick());
+    const s = await section();
+    expect(await s.findByText(NEEDS_PAYEES, { selector: '[role="alert"]' })).toBeTruthy();
+    // Read again: payees are off now, so the tick is unavailable once nothing is on its way.
+    await settled(qc);
+    await waitFor(async () => expect((await tick()).checked).toBe(false));
+    const box = await changeTick();
+    expect(box.disabled).toBe(true);
+    expect(box.checked).toBe(false);
+  });
+
+  it('a change of either tick drops a request held for a fresh sign-in for the other', async () => {
+    start({ on: { includePayees: true } });
+    const put = watch('setAssistantChanges');
+    open();
+    fireEvent.click(await changeTick());
+    await focused('ai-change-current');
+    fireEvent.click(await tick());
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Confirm' })).toBeNull());
+    expect(put).toHaveBeenCalledTimes(1);
   });
 
   it('a refused round trip says why, once', async () => {

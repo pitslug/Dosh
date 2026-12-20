@@ -198,6 +198,17 @@ describe('http api client', () => {
     ]);
   });
 
+  it('lets the AI assistant categorise and approve, and takes its marks off, under that budget (SPEC 4.42)', async () => {
+    const f = fakeFetch(200, {});
+    const api = createHttpApi({ fetch: f }).forBudget('b1');
+    await api.setAssistantChanges({ keyId: 'k1', mayChange: true, currentPassword: 'p' });
+    await api.assistantChecked({ markIds: ['m1', 'm2'] });
+    expect(f.mock.calls.map(([url, init]) => [init?.method, url, init?.body])).toEqual([
+      ['PUT', '/api/budgets/b1/assistant/changes', '{"keyId":"k1","mayChange":true,"currentPassword":"p"}'],
+      ['POST', '/api/budgets/b1/transactions/assistant-checked', '{"markIds":["m1","m2"]}'],
+    ]);
+  });
+
   it('reads what proof a 403 asks for, and nothing else', async () => {
     const asked = createHttpApi({ fetch: fakeFetch(403, { detail: 'Enter your current password to make this change.', freshSignIn: 'password' }) });
     await expect(asked.updateSignInSettings({ version: 0, passwordEnabled: false })).rejects.toMatchObject({ status: 403, freshSignIn: 'password' });

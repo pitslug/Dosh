@@ -147,7 +147,7 @@ export const SEED_ACCOUNTS: SeedAccount[] = [
  * transfers keep only one leg, so a lone transfer leg (the server's loneLeg, TransferPairs) is one stored as `lone`: seeded so
  * (FixtureOptions.loneLegs), until a write makes it an ordinary row or a whole transfer.
  */
-export type SeedTransaction = Omit<Transaction, 'runningBalanceCents' | 'budgetId' | 'needsAttention' | 'needsCategory' | 'countsToCategorise' | 'countsForAttention' | 'tickGivesCategory' | 'undoStepId' | 'transferCategory' | 'loneLeg' | 'proposedMatch' | 'matchRole'>
+export type SeedTransaction = Omit<Transaction, 'runningBalanceCents' | 'budgetId' | 'needsAttention' | 'needsCategory' | 'countsToCategorise' | 'countsForAttention' | 'tickGivesCategory' | 'undoStepId' | 'transferCategory' | 'loneLeg' | 'proposedMatch' | 'matchRole' | 'assistantMark'>
   & { isBalancing?: boolean; lone?: boolean; match?: SeedMatch; bankImportId?: string };
 
 /**

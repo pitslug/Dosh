@@ -153,6 +153,8 @@ export function createHttpApi(options: HttpOptions = {}): Api {
       makeAssistantKey: (body) => post('/assistant/key', body),
       setAssistantPayees: (body) => put('/assistant/payees', body),
       turnOffAssistant: () => del('/assistant').then(() => undefined),
+      setAssistantChanges: (body) => put('/assistant/changes', body),
+      assistantChecked: (body) => post('/transactions/assistant-checked', body),
       linkBank: (id, body) => put(`/accounts/${enc(id)}/bank-link`, body),
       moveBankStart: (id, body) => patch(`/accounts/${enc(id)}/bank-link`, body),
       unlinkBank: (id) => del(`/accounts/${enc(id)}/bank-link`).then(() => undefined),
