@@ -1,5 +1,5 @@
 // The invented server's AI assistant key (docs/SPEC.md 4.40): one budget's, with the server's statuses, codes and words.
-// The address's sentences are the mock-up's (pinned by assistant.test.ts). The key is made up here and opens nothing.
+// Every word is the server's own (pinned to its source by assistant.test.ts). The key is made up here and opens nothing.
 import { ApiError } from '../api';
 import type { AssistantKeyMade, AssistantKeyRequest, AssistantPayeesRequest, AssistantView, IsoDate } from '../types';
 
@@ -15,13 +15,13 @@ const ADDRESSES: Record<AssistantView['reach'], [string, string]> = {
   internet: ['https://budget.example.net/mcp', "Claude's website and apps connect over the internet, so this address must work away from home."],
   network: ['http://192.168.1.20:8080/mcp', "This address only works on your own network, so Claude's website and apps can't use it. Claude Code on a computer at home can."],
   computer: ['http://127.0.0.1:5080/mcp', "This address only works on this computer, so Claude's website and apps can't use it. Claude Code on this computer can."],
-  http: ['http://budget.example.net/mcp', "Claude's website and apps need an HTTPS address, so they can't use this one."],
+  http: ['http://budget.example.net/mcp', "Claude's website and apps need an HTTPS address with no port number, so they can't use this one."],
 };
 const ADMIN_ONLY = 'Only an administrator can manage the AI assistant.';
 const CHANGED = 'This was changed while you were looking at it. Nothing was saved.';
-// The contract gives no words for these two: the page never sends either.
-const PAYEES_REQUIRED = 'includePayees is required when a first key is made.';
-const PAYEES_REFUSED = 'A new key keeps the stored setting: leave includePayees out.';
+// The page never sends what these two refuse.
+const PAYEES_REQUIRED = 'includePayees is required: true or false.';
+const PAYEES_REFUSED = 'includePayees is not taken with replaces: a new key reads what the old one could.';
 
 interface Deps {
   seed: FixtureAssistantSeed;
@@ -51,9 +51,9 @@ export function fixtureAssistant({ seed, isAdmin, maker, today, newId, requireFr
     view(): AssistantView { requireAdmin(); return view(); },
     make(body: AssistantKeyRequest): AssistantKeyMade {
       requireAdmin();
+      if (body.replaces !== (key?.keyId ?? null)) throw changed();
       if (body.replaces === null && body.includePayees === undefined) throw new ApiError(400, PAYEES_REQUIRED);
       if (body.replaces !== null && body.includePayees !== undefined) throw new ApiError(400, PAYEES_REFUSED);
-      if (body.replaces !== (key?.keyId ?? null)) throw changed();
       requireFresh(body.currentPassword);
       key = { keyId: newId('ak'), includePayees: key?.includePayees ?? body.includePayees ?? false, madeOn: today, madeBy: maker(), lastUsedOn: null };
       return { key: `sample_${key.keyId}_opens_nothing_0123456789abcdefghij`, assistant: view() };
@@ -61,7 +61,7 @@ export function fixtureAssistant({ seed, isAdmin, maker, today, newId, requireFr
     setPayees(body: AssistantPayeesRequest): AssistantView {
       requireAdmin();
       if (key === null || body.keyId !== key.keyId) throw changed();
-      if (body.includePayees) requireFresh(body.currentPassword);
+      if (body.includePayees && !key.includePayees) requireFresh(body.currentPassword);
       key.includePayees = body.includePayees;
       return view();
     },
