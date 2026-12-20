@@ -76,6 +76,7 @@ public static class OidcSetup
     {
         OidcFlowMode.SignIn => "/login?error=" + code,
         OidcFlowMode.Join => OidcFlow.JoinPath + "?error=" + code,
+        OidcFlowMode.App => AppAddress.SignedIn + "?error=" + code,
         _ => OidcFlow.ReturnWithError(returnUrl, code),
     };
 
@@ -119,6 +120,7 @@ public static class OidcSetup
 
         options.Events.OnMessageReceived = OnMessageReceived;
         options.Events.OnTokenValidated = OnTokenValidatedAsync;
+        options.Events.OnTicketReceived = OnTicketReceived;
         options.Events.OnRemoteFailure = OnRemoteFailure;
     }
 
@@ -143,8 +145,9 @@ public static class OidcSetup
     }
 
     /// <summary>
-    /// The ID token has been validated (signature, issuer, audience, nonce). Hand it to the service for this kind
-    /// of round trip, and replace the provider's claims with this app's own session principal.
+    /// The ID token's signature, issuer, audience and lifetime have been checked. Its nonce has not: the framework checks
+    /// that after this event, so a success here never calls <c>HandleResponse</c>, which would skip the check. Hand the
+    /// identity to the service for this kind of round trip, and replace the provider's claims with this app's own session principal.
     /// </summary>
     private static async Task OnTokenValidatedAsync(TokenValidatedContext context)
     {
@@ -180,6 +183,15 @@ public static class OidcSetup
         if (string.IsNullOrEmpty(token?.Subject) || !string.Equals(token.Issuer, settings.Issuer.Value, StringComparison.Ordinal))
         {
             Refuse(context, mode, returnUrl, OidcRefusal.Failed);
+            return;
+        }
+
+        // The phone app is let in only on a sign-in the person has just made. A provider that sends no time is let through,
+        // since not all do; a time that cannot be read is not the same as none.
+        if (mode == OidcFlowMode.App && token.Payload.ContainsKey("auth_time")
+            && (AuthTime(token) is not { } signedInAt || services.GetRequiredService<TimeProvider>().GetUtcNow() - signedInAt > OidcReauthService.MaxAge))
+        {
+            Refuse(context, mode, returnUrl, OidcRefusal.ReauthNotFresh);
             return;
         }
 
@@ -275,6 +287,31 @@ public static class OidcSetup
             }
         }
         return principal;
+    }
+
+    /// <summary>
+    /// Every check on the answer has passed, the nonce included, and nobody has been signed in yet. For the phone app alone
+    /// (docs/SPEC.md 4.41), the browser gets no cookie: it is sent to the app's own address with a code for the session
+    /// already started. Every other round trip goes on as it was.
+    /// </summary>
+    private static Task OnTicketReceived(TicketReceivedContext context)
+    {
+        if (OidcFlow.ModeOf(context.Properties) != OidcFlowMode.App) return Task.CompletedTask;
+
+        var principal = context.Principal;
+        if (OidcFlow.ChallengeOf(context.Properties) is not { } challenge
+            || OidcFlow.FromPrincipal(principal) is not { } user || AuthPrincipal.SessionId(principal) is not { } sessionId)
+        {
+            context.Response.Redirect(FailureTarget(OidcFlowMode.App, null, ErrorFailed));
+        }
+        else
+        {
+            var code = context.HttpContext.RequestServices.GetRequiredService<AppSignInCodes>()
+                .Make(new AppSignIn(challenge, user.UserId, sessionId, user.Stamp));
+            context.Response.Redirect(AppAddress.SignedIn + "?code=" + code);
+        }
+        context.HandleResponse();
+        return Task.CompletedTask;
     }
 
     /// <summary>The settings version as stored, read with no tracking. The row always exists; were it missing this reads 0, and the held save that follows refuses the round trip.</summary>
