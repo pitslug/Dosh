@@ -229,7 +229,10 @@ public sealed class StartupHardeningTests : IDisposable
     [Theory]
     [InlineData("::ffff:10.9.9.9", "::ffff:10.9.9.9")]
     [InlineData("::ffff:0:0/96", "::ffff:203.0.113.5")]
-    public async Task Trust_is_judged_on_both_the_mapped_and_the_folded_form_as_the_framework_judges_it(string setting, string remote)
+    [InlineData("::ffff:203.0.113.0/120", "::ffff:203.0.113.5")]
+    [InlineData("::/0", "::ffff:203.0.113.5")]
+    [InlineData("::/8", "::ffff:203.0.113.5")]
+    public async Task Trust_is_judged_on_both_the_mapped_and_the_folded_form(string setting, string remote)
     {
         await using var app = AuthApp.Start(settings: [("TRUSTED_PROXIES", setting)]);
 
@@ -237,6 +240,60 @@ public sealed class StartupHardeningTests : IDisposable
 
         Assert.Equal("https", context.Request.Scheme);
         Assert.Empty(Ignored(app));
+    }
+
+    /// <summary>
+    /// .NET 10's own network type compares an IPv4-mapped address with the last 32 bits of an IPv6 range, so the default
+    /// fc00::/7 would believe every client whose address starts with 0 or 1, on a server listening on both IPv4 and IPv6.
+    /// </summary>
+    [Theory]
+    [InlineData("::ffff:1.128.0.5")]
+    [InlineData("::ffff:0.1.2.3")]
+    [InlineData("1.128.0.5")]
+    public async Task An_ipv6_range_never_trusts_an_ipv4_client(string remote)
+    {
+        await using var app = AuthApp.Start();
+
+        var context = await SendAsync(app, IPAddress.Parse(remote));
+
+        Assert.Equal("http", context.Request.Scheme);
+        Assert.Equal(IPAddress.Parse(remote).MapToIPv4(), context.Connection.RemoteIpAddress!.MapToIPv4());
+        Assert.Single(Ignored(app));
+    }
+
+    [Theory]
+    [InlineData("0.0.0.0/0", true)]
+    [InlineData("::/0", true)]
+    [InlineData("10.1.2.3, ::ffff:0:0/96", true)]
+    [InlineData("10.0.0.0/8", false)]
+    public void Trusting_every_address_is_warned_about_at_start_up(string setting, bool warned)
+    {
+        using var app = new LoggedApp(true, ("TRUSTED_PROXIES", setting));
+        _ = app.Client();
+
+        var warnings = app.Logs.Records.Where(r => r.Level == LogLevel.Warning && r.Text.StartsWith("TRUSTED_PROXIES believes", StringComparison.Ordinal)).Select(r => r.Text).ToList();
+
+        if (warned) Assert.Equal("TRUSTED_PROXIES believes every address, so any visitor can claim to be at another one; set it to your proxy's fixed address.", Assert.Single(warnings));
+        else Assert.Empty(warnings);
+    }
+
+    [Theory]
+    [InlineData("198.51.100.77, ::ffff:1.128.0.5")]
+    [InlineData("198.51.100.77, [::ffff:1.128.0.5]:4711")]
+    [InlineData("\"198.51.100.77,1.128.0.5\", ::ffff:10.9.9.9", "10.9.9.9")]
+    public async Task A_client_a_trusted_proxy_names_in_mapped_form_is_where_the_walk_back_stops(string forwardedFor, string client = "1.128.0.5")
+    {
+        await using var app = AuthApp.Start();
+
+        var context = await app.Factory.Server.SendAsync(c =>
+        {
+            c.Request.Method = "GET";
+            c.Request.Path = "/api/health";
+            c.Connection.RemoteIpAddress = IPAddress.Parse("::ffff:10.1.2.3");
+            c.Request.Headers["X-Forwarded-For"] = forwardedFor;
+        });
+
+        Assert.Equal(IPAddress.Parse(client), context.Connection.RemoteIpAddress!.MapToIPv4());
     }
 
     [Fact]

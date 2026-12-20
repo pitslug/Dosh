@@ -68,7 +68,7 @@ public class NetWorthTests
         Assert.Equal("2026-04-09", opening.Str("date"));
         Assert.Equal((50_995_000L, 40_018_500L, 10_976_500L), (opening.Cents("assetsCents"), opening.Cents("debtsCents"), opening.Cents("netCents")));
         var months = worth.GetProperty("months").EnumerateArray().ToList();
-        Assert.Equal(["2026-04", "2026-05", "2026-06"], months.Select(m => m.Str("month")).ToArray());
+        Assert.Equal(["2026-04", "2026-05", "2026-06"], months.Select(m => m.Str("month")).ToList());
         Assert.Equal([50_994_000L, 52_796_000L, 52_791_000L], months.Select(m => m.Cents("assetsCents")).ToArray());
         Assert.Equal([40_018_500L, 39_818_500L, 39_814_100L], months.Select(m => m.Cents("debtsCents")).ToArray());
         Assert.Equal([10_975_500L, 12_977_500L, 12_976_900L], months.Select(m => m.Cents("netCents")).ToArray());

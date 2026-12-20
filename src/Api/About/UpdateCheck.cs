@@ -36,18 +36,24 @@ public sealed class UpdateCheck(GitHubHttpHandlerFactory handlers, InstallSettin
     private readonly UpdateCheckState _state = state;
     // Only tests wait on it (WaitForRunAsync): a check's end is otherwise observable only as a change that may not happen.
     private readonly SemaphoreSlim _ran = new(0);
+    private Task? _first;
 
     /// <summary>For tests: completes once per turn (a check finished, or the timer's left out), after the next wait has begun.</summary>
     internal Task WaitForRunAsync(CancellationToken ct) => _ran.WaitAsync(ct);
 
-    protected override Task ExecuteAsync(CancellationToken stoppingToken)
+    /// <summary>
+    /// The first wait starts here, before start-up returns, so it counts from start-up: the framework runs all of
+    /// <see cref="ExecuteAsync"/> on the thread pool, at some moment after that (AGENTS.md, hosted services).
+    /// </summary>
+    public override Task StartAsync(CancellationToken cancellationToken)
     {
-        if (!install.ChecksForUpdates) return Task.CompletedTask;
-        // The first wait starts here, before start-up returns, so it counts from start-up. The loop runs on the thread pool,
-        // never on the starting thread's synchronisation context (AGENTS.md, hosted services).
-        var first = Task.Delay(FirstCheckAfter, time, stoppingToken);
-        return Task.Run(() => LoopAsync(first, stoppingToken), CancellationToken.None);
+        if (install.ChecksForUpdates) _first = Task.Delay(FirstCheckAfter, time, CancellationToken.None);
+        return base.StartAsync(cancellationToken);
     }
+
+    // Task.Run as well as the framework's own: the loop never runs on the starting thread's synchronisation context.
+    protected override Task ExecuteAsync(CancellationToken stoppingToken) => _first is not { } first ? Task.CompletedTask
+        : Task.Run(() => LoopAsync(first.WaitAsync(stoppingToken), stoppingToken), CancellationToken.None);
 
     private async Task LoopAsync(Task first, CancellationToken stoppingToken)
     {

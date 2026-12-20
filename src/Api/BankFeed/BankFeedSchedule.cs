@@ -19,18 +19,25 @@ public sealed class BankFeedSchedule(IServiceScopeFactory scopes, TimeProvider t
 
     private readonly ILogger _logger = loggers.CreateLogger(AppEvents.BankFeedCategory);
     private readonly SemaphoreSlim _ran = new(0);
+    private Task _first = Task.CompletedTask;
 
     /// <summary>For tests: completes once per finished run, after the wait for the next one has begun.</summary>
     internal Task WaitForRunAsync(CancellationToken ct) => _ran.WaitAsync(ct);
 
-    protected override Task ExecuteAsync(CancellationToken stoppingToken)
+    /// <summary>
+    /// The first wait starts here, before start-up returns, so it counts from start-up: the framework runs all of
+    /// <see cref="ExecuteAsync"/> on the thread pool, at some moment after that.
+    /// </summary>
+    public override Task StartAsync(CancellationToken cancellationToken)
     {
-        // The first wait starts here, before start-up returns, so it counts from start-up. The loop runs on the thread
-        // pool, never on the starting thread's synchronisation context: work posted back to a busy one can wait for minutes
-        // (the test host's on Postgres, 8 December 2026).
-        var first = Task.Delay(FirstRunAfter, time, stoppingToken);
-        return Task.Run(() => LoopAsync(first, stoppingToken), CancellationToken.None);
+        _first = Task.Delay(FirstRunAfter, time, CancellationToken.None);
+        return base.StartAsync(cancellationToken);
     }
+
+    // Task.Run as well as the framework's own: the loop never runs on the starting thread's synchronisation context, where
+    // work posted back to a busy one can wait for minutes (the test host's on Postgres, 8 December 2026).
+    protected override Task ExecuteAsync(CancellationToken stoppingToken) =>
+        Task.Run(() => LoopAsync(_first.WaitAsync(stoppingToken), stoppingToken), CancellationToken.None);
 
     private async Task LoopAsync(Task first, CancellationToken stoppingToken)
     {

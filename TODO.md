@@ -38,7 +38,6 @@ Open items found during the build that were not fixed in the slice that found th
 
 ## Updating and versions (owner, 1 December 2026)
 
-- **Move to .NET 10** (found 20 December 2026). .NET 8, which the server, the Windows app and the image run on, went out of support on 10 November 2026 and gets no more security fixes; .NET 10 is supported until 14 November 2028. Takes EF Core, Npgsql and the OpenID Connect package with it, so both providers' migrations and every database query are checked again (`global.json`, `Directory.Build.props`, the C# 12 pin and its `Contains` reason in AGENTS.md, the Dockerfile, the Windows pack).
 
 ## Ideas from the owner (1 December 2026)
 - **Plan on the Runway and the Board** (owner, 15 December 2026: after 1.0.0, a question). In Plan the Runway fills every week with the same averaged figure, which says nothing a date can, and the Board's tiles only change their line to 'Averages $X a month'. Decide whether Plan belongs to List alone (Now/Plan hidden or switched to Now on the other layouts), which would remove a feature, so not before 1.0.0.

@@ -65,7 +65,7 @@ public class SpendingTests
             "Apple", "banana", "Cat 10", "Cat 11", "Cat 12", "Cat 13", "Cat 14", "Even", "Refunds",
         ];
         Assert.Equal(names, items.Select(i => i.Str("name")).ToArray());
-        Assert.Equal([w.Rent.ToString(), w.Fuel.ToString(), "uncategorised"], items.Take(3).Select(i => i.Str("key")).ToArray());
+        Assert.Equal([w.Rent.ToString(), w.Fuel.ToString(), "uncategorised"], items.Take(3).Select(i => i.Str("key")).ToList());
         Assert.Equal([100_000L, 30_000, 20_000, 14_000], items.Take(4).Select(i => i.Cents("totalCents")).ToArray());
         Assert.Equal([0L, -2_000], items.TakeLast(2).Select(i => i.Cents("totalCents")).ToArray());
         Assert.Equal(263_000, answer.Cents("totalCents"));
@@ -87,7 +87,7 @@ public class SpendingTests
         var w = await ArrangeAsync(app);
         var answer = await app.Api.Get($"/api/reports/spending?{Range}&by=payee");
         var items = answer.GetProperty("items").EnumerateArray().ToList();
-        Assert.Equal(["No payee", "Landlord", "Servo", "Shares (transfer)"], items.Select(i => i.Str("name")).ToArray());
+        Assert.Equal(["No payee", "Landlord", "Servo", "Shares (transfer)"], items.Select(i => i.Str("name")).ToList());
         Assert.Equal("no-payee", items[0].Str("key"));
         Assert.Equal($"transfer:{w.Shares}", items[3].Str("key"));
         Assert.Equal([132_000L, 100_000, 30_000, 1_000], items.Select(i => i.Cents("totalCents")).ToArray());

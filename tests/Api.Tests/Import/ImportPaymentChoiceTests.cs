@@ -209,7 +209,7 @@ public class ImportPaymentChoiceTests
     public void Choosing_a_category_in_the_payment_group_that_matched_nothing_drops_its_unmatched_note()
     {
         var plan = Plan(LoanAndCard(), choices: Choose(("acct-bluecard", "cat-old-mastercard")));
-        Assert.Empty(Codes(plan, "cat-old-mastercard").Where(c => c == "account-payment-category-without-account"));
+        Assert.DoesNotContain(Codes(plan, "cat-old-mastercard"), c => c == "account-payment-category-without-account");
         Assert.DoesNotContain(plan.Groups, g => g.SourceId == "grp-payments");
     }
 

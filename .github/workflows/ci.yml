@@ -40,7 +40,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: 8.0.x
+          dotnet-version: 10.0.x
       - run: dotnet restore Budgeting.sln
       - run: dotnet build Budgeting.sln --no-restore -c Release
       # Every test host watches its settings files, and the suite keeps many hosts alive at once: the runner's limit of
@@ -84,7 +84,7 @@ jobs:
           -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=500
       - uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: 8.0.x
+          dotnet-version: 10.0.x
       - run: dotnet build tests/Api.Tests -c Release
       # Over TCP: the image's first-start set-up runs a temporary server on the Unix socket only, which a plain
       # pg_isready would report as ready before the real server starts.

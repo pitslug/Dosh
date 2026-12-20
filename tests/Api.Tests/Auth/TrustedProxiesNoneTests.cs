@@ -35,9 +35,9 @@ public class TrustedProxiesNoneTests
     public void With_headers_off_no_address_is_trusted_even_one_in_the_known_networks()
     {
         var options = new Microsoft.AspNetCore.Builder.ForwardedHeadersOptions { ForwardedHeaders = Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.None };
-        options.KnownNetworks.Clear();
+        options.KnownIPNetworks.Clear();
         options.KnownProxies.Clear();
-        options.KnownNetworks.Add(new Microsoft.AspNetCore.HttpOverrides.IPNetwork(IPAddress.Parse("127.0.0.0"), 8));
+        options.KnownIPNetworks.Add(new System.Net.IPNetwork(IPAddress.Parse("127.0.0.0"), 8));
 
         Assert.False(ForwardedHeadersSetup.IsTrusted(options, IPAddress.Loopback));
         Assert.False(ForwardedHeadersSetup.IsTrusted(options, IPAddress.Parse("::ffff:127.0.0.1")));

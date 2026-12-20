@@ -190,6 +190,44 @@ public sealed class SqliteStartupTests : IDisposable
     }
 
     /// <summary>
+    /// EF Core 9 and later hold a row in __EFMigrationsLock while they migrate a sqlite file and wait for it without limit, so
+    /// a start killed part-way would leave every later one waiting forever. Start-up clears it: one server uses a file.
+    /// </summary>
+    [Fact]
+    public async Task A_migration_lock_left_by_a_start_cut_short_does_not_stop_the_next_one()
+    {
+        await using (var connection = new SqliteConnection($"Data Source={_path};Pooling=False"))
+        {
+            await connection.OpenAsync();
+            await RunAsync(connection, LockTable, "INSERT INTO \"__EFMigrationsLock\" VALUES (1, '2026-12-20 00:00:00+00:00')");
+            // Killed on its first start, before the history was made: still not a development build's file.
+            Assert.False(await SqliteFile.HasTablesWithoutHistoryAsync(connection, default));
+        }
+
+        var start = Task.Run(() =>
+        {
+            using var host = TestHost.OnSqliteFile(_path);
+            _ = host.CreateClient();
+        });
+        var finished = await Task.WhenAny(start, Task.Delay(TimeSpan.FromMinutes(1))) == start;
+        if (!finished)
+        {
+            // Let the waiting start go before the file is deleted.
+            await using var free = new SqliteConnection($"Data Source={_path};Pooling=False");
+            await free.OpenAsync();
+            await RunAsync(free, "DELETE FROM \"__EFMigrationsLock\"");
+            await start;
+        }
+        Assert.True(finished, "Start-up waited for a lock nobody holds.");
+
+        await using var db = FileContext();
+        Assert.Equal(db.Database.GetMigrations(), await db.Database.GetAppliedMigrationsAsync());
+    }
+
+    private const string LockTable =
+        "CREATE TABLE \"__EFMigrationsLock\" (\"Id\" INTEGER NOT NULL CONSTRAINT \"PK___EFMigrationsLock\" PRIMARY KEY, \"Timestamp\" TEXT NOT NULL)";
+
+    /// <summary>
     /// What EF Core's transactions do on a sqlite file (S0's finding, kept for 4.33's several connections): beginning one
     /// takes the write lock at once (BEGIN IMMEDIATE), so a second writer waits, and with a one-second timeout is refused
     /// as busy (code 5). The control: a deferred transaction lets the other connection write.
