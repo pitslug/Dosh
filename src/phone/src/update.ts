@@ -7,7 +7,7 @@ import { startActivityAsync } from 'expo-intent-launcher';
  * Where an update stands (docs/SPEC.md 4.41): offered, on its way (`percent` null until GitHub says how long the file is), on the
  * phone, or not to be had, with the words for it.
  */
-export type Stage = { at: 'offered' } | { at: 'loading'; percent: number | null } | { at: 'ready'; uri: string } | { at: 'failed'; words: string };
+export type Stage = { at: 'offered' } | { at: 'loading'; percent: number | null } | { at: 'ready'; file: File } | { at: 'failed'; words: string };
 export interface Update { version: string; stage: Stage; start: () => void; cancel: () => void; install: () => void }
 
 const READ = 1; // FLAG_GRANT_READ_URI_PERMISSION: the installer may read this one file
@@ -23,6 +23,7 @@ export function useUpdate(version: string | null): Update | null {
   const [stage, setStage] = useState<Stage>({ at: 'offered' });
   const stop = useRef<AbortController | null>(null);
   const opening = useRef(false);
+  const attempts = useRef(0);
 
   // What an earlier start of the app fetched goes, and so does what was on its way to a version no longer offered.
   useEffect(() => {
@@ -31,11 +32,13 @@ export function useUpdate(version: string | null): Update | null {
     return () => { stop.current?.abort(); stop.current = null; };
   }, [version]);
 
-  const open = useCallback(async (uri: string) => {
+  const open = useCallback(async (file: File) => {
     if (opening.current) return;
+    // Android may empty an app's cache when it is short of space, and a person may at any time.
+    if (!file.exists) { setStage({ at: 'offered' }); return; }
     opening.current = true;
     try {
-      await startActivityAsync('android.intent.action.VIEW', { data: uri, type: 'application/vnd.android.package-archive', flags: READ });
+      await startActivityAsync('android.intent.action.VIEW', { data: file.contentUri, type: 'application/vnd.android.package-archive', flags: READ });
     } catch {
       setStage({ at: 'failed', words: 'This phone could not open its installer.' });
     } finally {
@@ -52,7 +55,8 @@ export function useUpdate(version: string | null): Update | null {
       let next: Stage;
       try {
         clear();
-        const to = folder();
+        // A folder for each attempt: one that was cancelled may still write for a moment.
+        const to = new Directory(folder(), String(++attempts.current));
         to.create({ intermediates: true });
         let shown = -1;
         const file = await File.createDownloadTask(`https://github.com/pitslug/Dosh/releases/download/v${version}/Dosh-${version}.apk`, new File(to, `Dosh-${version}.apk`), {
@@ -65,19 +69,20 @@ export function useUpdate(version: string | null): Update | null {
           },
         }).downloadAsync();
         if (!file) throw new Error('nothing came');
-        next = { at: 'ready', uri: file.contentUri };
+        next = { at: 'ready', file };
       } catch (e) {
         next = { at: 'failed', words: /\bHTTP 404\b/.test(String(e)) ? `Version ${version} of the app is not on GitHub yet.` : "The download didn't finish." };
       }
       if (stop.current !== mine) return; // cancelled, or another version's
       stop.current = null;
+      if (next.at === 'failed') clear(); // part of a file only takes up room
       setStage(next);
       // Android lets an app open another only while it is in front: otherwise Install waits for the person to come back.
-      if (next.at === 'ready' && AppState.currentState === 'active') void open(next.uri);
+      if (next.at === 'ready' && AppState.currentState === 'active') void open(next.file);
     })();
   }, [open, version]);
 
-  const cancel = useCallback(() => { stop.current?.abort(); stop.current = null; setStage({ at: 'offered' }); }, []);
-  const install = useCallback(() => { if (stage.at === 'ready') void open(stage.uri); }, [open, stage]);
+  const cancel = useCallback(() => { stop.current?.abort(); stop.current = null; clear(); setStage({ at: 'offered' }); }, []);
+  const install = useCallback(() => { if (stage.at === 'ready') void open(stage.file); }, [open, stage]);
   return version ? { version, stage, start, cancel, install } : null;
 }

@@ -22,5 +22,9 @@ unzip -p "$apk" assets/index.android.bundle > "$out/bundle"
 grep -aq 'Ready to approve' "$out/bundle" || { echo "::error::The app's own words were not found in its bundle."; exit 1; }
 if grep -aqE 'Harvest Lane Grocer|contract\.json' "$out/bundle"; then echo "::error::The tests' invented data is in the app."; exit 1; fi
 rm "$out/bundle"
+# It asks for what docs/SPEC.md 4.41 names and nothing a package brought along.
+tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+asks="$("$tools/aapt2" dump permissions "$apk" | sed -nE "s/^uses-permission: name='([^']+)'.*$/\1/p" | sort | tr '\n' ' ')"
+[ "$asks" = "android.permission.INTERNET android.permission.REQUEST_INSTALL_PACKAGES io.github.pitslug.dosh.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION " ] || { echo "::error::The app asks for other permissions than it should: $asks"; exit 1; }
 cp "$apk" "$out/Dosh-$version.apk"
 ls -l "$out/Dosh-$version.apk"

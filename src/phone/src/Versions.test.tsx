@@ -1,4 +1,5 @@
 import { AppState, Linking } from 'react-native';
+import { focusManager } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import type { Api } from '../../web/src/api/api';
 import { createFixtureApi } from '../../web/src/api/fixtures';
@@ -12,17 +13,17 @@ jest.mock('./session', () => ({ ...jest.requireActual<object>('./refused'), apiF
 jest.mock('react-native-safe-area-context', () => ({ SafeAreaProvider: ({ children }: { children: React.ReactNode }) => children, useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }) }));
 
 /** The phone's files and GitHub: what is asked for, and the test decides when and how it ends. */
-const mockGitHub = { asked: [] as string[], aborted: 0, onProgress: (_: { bytesWritten: number; totalBytes: number }) => undefined as void, finish: () => undefined as void, fail: (_: Error) => undefined as void, files: new Set<string>() };
+const mockGitHub = { asked: [] as string[], aborted: 0, onProgress: (_: { bytesWritten: number; totalBytes: number }) => undefined as void, finish: () => undefined as void, fail: (_: Error) => undefined as void, settles: true, files: new Set<string>() };
 jest.mock('expo-file-system', () => {
-  class Directory { at: string; constructor(...parts: string[]) { this.at = parts.join('/'); } get exists() { return mockGitHub.files.has(this.at); } create() { mockGitHub.files.add(this.at); } delete() { for (const f of [...mockGitHub.files]) if (f.startsWith(this.at)) mockGitHub.files.delete(f); } }
+  class Directory { at: string; constructor(...parts: (string | { at: string })[]) { this.at = parts.map((p) => (typeof p === 'string' ? p : p.at)).join('/'); } get exists() { return [...mockGitHub.files].some((f) => f === this.at || f.startsWith(`${this.at}/`)); } create() { mockGitHub.files.add(this.at); } delete() { for (const f of [...mockGitHub.files]) if (f.startsWith(this.at)) mockGitHub.files.delete(f); } }
   class File {
     at: string; constructor(d: Directory, name: string) { this.at = `${d.at}/${name}`; }
-    get contentUri() { return `content://${this.at}`; }
+    get exists() { return mockGitHub.files.has(this.at); } get contentUri() { return `content://${this.at}`; }
     static createDownloadTask(url: string, to: File, o: { signal: AbortSignal; onProgress: typeof mockGitHub.onProgress }) {
       return { downloadAsync: () => new Promise<File>((done, no) => {
         mockGitHub.asked.push(url); mockGitHub.onProgress = o.onProgress;
         mockGitHub.finish = () => { mockGitHub.files.add(to.at); done(to); }; mockGitHub.fail = no;
-        o.signal.addEventListener('abort', () => { mockGitHub.aborted++; no(new Error('aborted')); });
+        o.signal.addEventListener('abort', () => { mockGitHub.aborted++; mockGitHub.files.add(to.at); if (mockGitHub.settles) no(new Error('aborted')); });
       }) };
     }
   }
@@ -43,7 +44,7 @@ async function open(answer: Partial<VersionView> | Error) {
   signedOut = jest.fn();
   await render(<SignedIn server="https://a.example" me={ME} onEnded={() => undefined} onSignOut={signedOut} />);
 }
-beforeEach(() => { Object.assign(mockGitHub, { asked: [], aborted: 0, files: new Set() }); mockInstaller.mockReset().mockResolvedValue({ resultCode: 0 }); AppState.currentState = 'active'; });
+beforeEach(() => { Object.assign(mockGitHub, { asked: [], aborted: 0, settles: true, files: new Set() }); mockInstaller.mockReset().mockResolvedValue({ resultCode: 0 }); AppState.currentState = 'active'; });
 afterEach(() => jest.restoreAllMocks());
 
 it('stops when the server no longer works with it, and offers the new one there', async () => {
@@ -107,7 +108,7 @@ describe('updating', () => {
     expect(mockInstaller).not.toHaveBeenCalled();
     await act(async () => mockGitHub.finish());
     await waitFor(() => expect(mockInstaller).toHaveBeenCalledTimes(1));
-    expect(mockInstaller).toHaveBeenCalledWith('android.intent.action.VIEW', { data: 'content://cache/update/Dosh-1.3.0.apk', type: 'application/vnd.android.package-archive', flags: 1 });
+    expect(mockInstaller).toHaveBeenCalledWith('android.intent.action.VIEW', { data: 'content://cache/update/1/Dosh-1.3.0.apk', type: 'application/vnd.android.package-archive', flags: 1 });
   });
   it('goes on when the menu is closed, and shows where it is when it is opened again', async () => {
     await start();
@@ -148,7 +149,8 @@ describe('updating', () => {
     await act(async () => mockGitHub.fail(new Error(why)));
     expect(await screen.findByText(words)).toBeTruthy();
     await fireEvent.press(screen.getByText('Open GitHub'));
-    expect(opened).toHaveBeenCalledWith(RELEASES);
+    expect(opened).toHaveBeenCalledWith('https://github.com/pitslug/Dosh/releases/tag/v1.3.0'); // never the newest, which may need a newer server
+    expect([...mockGitHub.files]).toEqual([]);
     await fireEvent.press(screen.getByText('Try again'));
     expect(mockGitHub.asked).toHaveLength(2);
     expect(screen.getByText('Downloading 1.3.0')).toBeTruthy();
@@ -158,6 +160,77 @@ describe('updating', () => {
     await start();
     await act(async () => mockGitHub.finish());
     expect(await screen.findByText('This phone could not open its installer.')).toBeTruthy();
+  });
+  it('opens one installer however often Install is pressed while it opens', async () => {
+    await start();
+    mockInstaller.mockReturnValue(new Promise<never>(() => undefined));
+    await act(async () => mockGitHub.finish());
+    await fireEvent.press(await screen.findByText('Install')); await fireEvent.press(screen.getByText('Install'));
+    expect(mockInstaller).toHaveBeenCalledTimes(1);
+  });
+  it('offers the download again when Android has emptied the cache meanwhile', async () => {
+    await start();
+    await act(async () => mockGitHub.finish());
+    await screen.findByText('Install');
+    mockGitHub.files.clear();
+    await fireEvent.press(screen.getByText('Install'));
+    expect(await screen.findByText('Update')).toBeTruthy();
+    expect(mockInstaller).toHaveBeenCalledTimes(1); // the first time, when it was there
+  });
+  it('can download again a file that Android would not take', async () => {
+    await start();
+    await act(async () => mockGitHub.finish());
+    await fireEvent.press(await screen.findByText('Download again'));
+    expect(mockGitHub.asked).toHaveLength(2);
+    await act(async () => mockGitHub.finish());
+    await waitFor(() => expect(mockInstaller).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ data: 'content://cache/update/2/Dosh-1.3.0.apk' })));
+  });
+  it('starts again after Cancel though the phone never says the first has ended, in a folder of its own', async () => {
+    mockGitHub.settles = false;
+    await start();
+    const first = mockGitHub.finish;
+    await fireEvent.press(screen.getByText('Cancel'));
+    expect([...mockGitHub.files]).toEqual([]);
+    await fireEvent.press(screen.getByText('Update'));
+    expect(mockGitHub.asked).toHaveLength(2);
+    await act(async () => first());
+    expect(mockInstaller).not.toHaveBeenCalled();
+    expect(screen.getByText('Downloading 1.3.0')).toBeTruthy();
+    await act(async () => mockGitHub.finish());
+    await waitFor(() => expect(mockInstaller).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ data: 'content://cache/update/2/Dosh-1.3.0.apk' })));
+  });
+  it('asks once for two presses in one instant', async () => {
+    await open({ version: '1.3.0', oldestApp: '1.2.0' });
+    await screen.findByText('Groceries');
+    await menu();
+    const { onClick } = screen.getByRole('button', { name: 'Update' }).props as { onClick: (e: unknown) => void };
+    await act(async () => { onClick({ stopPropagation: () => undefined }); onClick({ stopPropagation: () => undefined }); });
+    expect(mockGitHub.asked).toHaveLength(1);
+  });
+  it('stops when the person signs out', async () => {
+    await start();
+    await screen.unmount();
+    expect(mockGitHub.aborted).toBe(1);
+    await act(async () => mockGitHub.finish());
+    expect(mockInstaller).not.toHaveBeenCalled();
+  });
+  it('gives up a version the server has moved on from, and offers the new one', async () => {
+    await open({ version: '1.4.0', oldestApp: '1.3.0' });
+    await fireEvent.press(await screen.findByText('Update'));
+    const real = await createFixtureApi({ signedIn: true }).getVersion();
+    api.getVersion = async () => ({ ...real, version: '1.5.0', oldestApp: '1.3.0' });
+    jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 6 * 60_000);
+    await act(async () => { focusManager.setFocused(false); focusManager.setFocused(true); });
+    expect(await screen.findByText('New version: 1.5.0')).toBeTruthy();
+    expect(mockGitHub.aborted).toBe(1);
+    await fireEvent.press(screen.getByText('Update'));
+    expect(mockGitHub.asked.at(-1)).toBe(APK('1.5.0'));
+  });
+  it('leaves an app that is too old a way on when its server is between two releases', async () => {
+    await open({ version: '1.4.1-dev.5+abc1234', oldestApp: '1.4.0' });
+    expect(await screen.findByText('Update the app to use this server.')).toBeTruthy();
+    await fireEvent.press(screen.getByText('Open GitHub'));
+    expect(opened).toHaveBeenCalledWith(RELEASES);
   });
   it('deletes what it fetched when the app next starts', async () => {
     mockGitHub.files.add('cache/update'); mockGitHub.files.add('cache/update/Dosh-1.2.3.apk'); mockGitHub.files.add('cache/other');

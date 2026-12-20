@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BackHandler, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { BackHandler, Linking, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -16,7 +16,7 @@ import { Sheet, SheetsContext } from './ui/Sheet';
 import { C } from './ui/theme';
 import { UpdateBox } from './ui/UpdateBox';
 import { useUpdate } from './update';
-import { APP_VERSION, judge, older, SERVER_NEEDED } from './versions';
+import { APP_VERSION, judge, older, RELEASES, SERVER_NEEDED } from './versions';
 
 interface Props { server: string; me: Me; onSignOut: () => void; onEnded: () => void }
 
@@ -88,6 +88,8 @@ function Inside({ server, me, onSignOut: signOut, onEnded }: Props) {
         <StatusBar style="dark" />
         <T style={s.words}>{apart === 'updateApp' ? 'Update the app to use this server.' : `This app needs Dosh ${SERVER_NEEDED} or newer on your server.`}</T>
         {apart === 'updateApp' && update ? <UpdateBox update={update} /> : <Button label="Try again" busy={version.isFetching} onPress={() => void version.refetch()} />}
+        {/* A server between two releases names no app of its own, so the newest is the one way on. */}
+        {apart === 'updateApp' && !update && <Button ghost label="Open GitHub" onPress={() => void Linking.openURL(RELEASES)} />}
         <Button ghost label="Sign out" onPress={onSignOut} />
       </View>
     );

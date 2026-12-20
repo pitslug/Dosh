@@ -5,6 +5,8 @@ export const APP_VERSION: string = app.expo.version;
 /** The oldest server the app works with: the first release with its sign-in (docs/SPEC.md 4.41). */
 export const SERVER_NEEDED = '1.2.0';
 export const RELEASES = 'https://github.com/pitslug/Dosh/releases/latest';
+/** One release's page. Never the newest for a server that runs another: that app could need a newer server, and Android installs nothing older over it. */
+export const releasePage = (version: string) => `https://github.com/pitslug/Dosh/releases/tag/v${version}`;
 
 /** A release's three numbers, or null for anything else: a development or test build's number does not say what it holds. */
 const release = (v: unknown) => {

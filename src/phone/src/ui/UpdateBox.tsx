@@ -1,6 +1,6 @@
 import { Linking, StyleSheet, View } from 'react-native';
 import type { Update } from '../update';
-import { RELEASES } from '../versions';
+import { releasePage } from '../versions';
 import { Button, T } from './parts';
 import { C } from './theme';
 
@@ -20,8 +20,8 @@ export function UpdateBox({ update }: { update: Update }) {
       )}
       {stage.at === 'offered' && <Button label="Update" onPress={update.start} />}
       {stage.at === 'loading' && <Button ghost label="Cancel" onPress={update.cancel} />}
-      {stage.at === 'ready' && <Button label="Install" onPress={update.install} />}
-      {stage.at === 'failed' && <><Button label="Try again" onPress={update.start} /><Button ghost label="Open GitHub" onPress={() => void Linking.openURL(RELEASES)} /></>}
+      {stage.at === 'ready' && <><Button label="Install" onPress={update.install} /><Button ghost label="Download again" onPress={update.start} /></>}
+      {stage.at === 'failed' && <><Button label="Try again" onPress={update.start} /><Button ghost label="Open GitHub" onPress={() => void Linking.openURL(releasePage(version))} /></>}
     </View>
   );
 }
