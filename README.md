@@ -175,7 +175,7 @@ The backup holds your budget and sign-ins. On a new server, everyone signs in ag
 
 # Use it on an Android phone
 
-The Android app is for every day: see what each category has, fund on pay day, move money, add a transaction and approve what the bank sent. Setting up the budget stays on the website.
+The Android app is for every day: see what each category has, fund on pay day, move money, add or split a transaction and approve what the bank sent. Setting up the budget stays on the website.
 
 You need a Dosh server your phone can open in its browser at an address that starts with `https://`. The Windows app can't be used from a phone.
 
@@ -183,7 +183,7 @@ You need a Dosh server your phone can open in its browser at an address that sta
 2. Open the download. Android asks whether your browser may install apps: allow it, go back, and press **Install**. You can turn that off again afterwards.
 3. Open Dosh, type the address you use in your browser, and sign in as you do there.
 
-**Updates.** Update your server first. The app then shows a dot beside the budget's name: press the name, then **Update**, and Android asks you to confirm. The first time it also asks whether Dosh may install apps.
+**Updates.** Update your server first. The app then shows a dot beside the budget's name: press the name, then **Update**, and Android asks you to confirm. To look straight away, press the circular arrow beside the version there. The first time it also asks whether Dosh may install apps.
 
 **Google Play Protect** may say it hasn't seen the app before, when you install or update. Press **Scan app** to have Google check it, or **More details**, then **Install without scanning**.
 

@@ -12,7 +12,7 @@ import { Button, Heading, Icon, Pill, Row, Rows, T } from '../ui/parts';
 import { Sheet } from '../ui/Sheet';
 import { C, F } from '../ui/theme';
 import { categoryOf, pickGroups, sideCents, sideName, UNALLOCATED, type Side } from './sides';
-import { underName } from './words';
+import { monthBeside, underName } from './words';
 
 export const Problem = ({ text }: { text: string }) => (text ? <T color={C.over} accessibilityRole="alert" style={s.problem}>{text}</T> : null);
 
@@ -59,7 +59,7 @@ export interface Move { title: string; from: Side | null; to: Side | null; text:
 export const moveOf = (title: string, start: { from: Side | null; to: Side | null; cents: number }): Move => ({ title, from: start.from, to: start.to, text: start.cents ? centsToEntry(start.cents) : '' });
 
 export function MoveSheet({ data, move, onChange, onPick, onClose }: { data: BudgetMonth; move: Move; onChange: (m: Move) => void; onPick: (end: 'from' | 'to') => void; onClose: () => void }) {
-  const { api } = useSigned();
+  const { api, month } = useSigned();
   const { send, busy, problem } = useWrite(data.budgetId);
   const cents = amountOf(move.text);
   const { from, to } = move;
@@ -85,7 +85,7 @@ export function MoveSheet({ data, move, onChange, onPick, onClose }: { data: Bud
     );
   };
   return (
-    <Sheet title={move.title} onClose={onClose}>
+    <Sheet title={data.month === month ? move.title : `${move.title} in ${monthBeside(data.month, month)}`} onClose={onClose}>
       <ScrollView style={{ flexShrink: 1 }} keyboardShouldPersistTaps="handled"><View style={busy && { opacity: 0.6 }}>
       <View style={s.flow}>
         <View style={{ flex: 1 }}>{end('from')}{end('to')}</View>
@@ -104,8 +104,8 @@ export function MoveSheet({ data, move, onChange, onPick, onClose }: { data: Bud
  * The categories to choose from. For a move, everything but the other end (`not`). For a transaction (`spending`), the
  * categories spending may go to, the payee's own first (`suggested`), with Unallocated only where income may go.
  */
-export function PickSheet({ data, title, not = null, spending = false, suggested = [], unallocated: offered = true, onPick, onClose }: {
-  data: BudgetMonth; title: string; not?: Side | null; spending?: boolean; suggested?: Side[]; unallocated?: boolean; onPick: (side: Side) => void; onClose: () => void;
+export function PickSheet({ data, title, not = null, spending = false, suggested = [], unallocated: offered = true, onPick, onClose, onSplit }: {
+  data: BudgetMonth; title: string; not?: Side | null; spending?: boolean; suggested?: Side[]; unallocated?: boolean; /** Splitting is offered at the top; null while there is no amount to split. */ onSplit?: (() => void) | null; onPick: (side: Side) => void; onClose: () => void;
 }) {
   const [search, setSearch] = useState('');
   const q = search.trim().toLocaleLowerCase();
@@ -117,6 +117,7 @@ export function PickSheet({ data, title, not = null, spending = false, suggested
     <Sheet title={title} onClose={onClose} size="tall">
       <TextInput value={search} onChangeText={setSearch} placeholder="Search" placeholderTextColor={C.muted} accessibilityLabel="Search" autoCorrect={false} underlineColorAndroid="transparent" style={s.search} />
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 20 }}>
+        {onSplit !== undefined && !q && <Row first name="Split between categories" sub={onSplit ? undefined : 'Enter the amount first'} right={onSplit ? <Icon name="right" size={16} /> : undefined} onPress={onSplit ?? undefined} />}
         {first.length > 0 && (
           <View><Heading>Suggested</Heading><Rows>{first.map((x, i) => { const c = categoryOf(data, x); return <Row key={x.id ?? 'un'} first={i === 0} name={sideName(data, x)!} right={c ? <Pill figures={c.figures} /> : held} onPress={() => onPick(x)} />; })}</Rows></View>
         )}
@@ -168,6 +169,7 @@ export function AllocateSheet({ data, onAsk, onOne, onClose }: { data: BudgetMon
     return <Row first={first} name={name} sub={sub} right={<Pill figures={{ availableCents: total, status: total ? 'short' : 'covered' }} />} label={`${name}, ${formatMoney(total)}, ${sub}`} onPress={total ? () => void press(kind) : undefined} />;
   };
   const pay = data.fund.untilPay;
+  const { month } = useSigned();
   return (
     <Sheet title="Allocate" onClose={onClose}>
       <View style={s.top}>
@@ -180,7 +182,7 @@ export function AllocateSheet({ data, onAsk, onOne, onClose }: { data: BudgetMon
       <View style={[busy && { opacity: 0.6 }, { paddingBottom: 12 }]}>
         <Rows>
           {pay && row('pay', 'Fund until next pay', `Needed before ${dayText(pay.payDate)}`, true)}
-          {row('month', 'Fund underfunded', 'Everything short this month', !pay)}
+          {row('month', 'Fund underfunded', `Everything short ${data.month === month ? 'this month' : `in ${monthBeside(data.month, month)}`}`, !pay)}
           <Row name="One category" right={<Icon name="right" size={16} />} onPress={busy ? undefined : onOne} />
         </Rows>
       </View>
@@ -191,6 +193,7 @@ export function AllocateSheet({ data, onAsk, onOne, onClose }: { data: BudgetMon
 /** Where the money comes from when Unallocated does not cover it all. Below zero is only ever chosen, never the default. */
 export function FundSheet({ data, kind, onClose }: { data: BudgetMonth; kind: FundKind; onClose: () => void }) {
   const { fund, busy, problem } = useFund(data);
+  const { month } = useSigned();
   const covered = coveredOf(data, kind), total = totalOf(data, kind);
   const choices = fundChoicesFor(covered, fundSources({ groups: visibleGroups(data.groups) }));
   const [key, setKey] = useState<FundKey | null>(covered > 0 ? 'unallocated' : null);
@@ -198,7 +201,10 @@ export function FundSheet({ data, kind, onClose }: { data: BudgetMonth; kind: Fu
   const go = async () => { if (chosen && await fund(kind, { belowZero: chosen.belowZero, source: chosen.source })) onClose(); };
   return (
     <Sheet title={kind === 'pay' ? 'Fund until next pay' : 'Fund underfunded'} onClose={onClose}>
-      <View style={s.top}><T face="display" size={42} adjustsFontSizeToFit numberOfLines={1} maxFontSizeMultiplier={1.2}>{formatMoney(total)}</T></View>
+      <View style={s.top}><View style={{ flex: 1 }}>
+        <T face="display" size={42} adjustsFontSizeToFit numberOfLines={1} maxFontSizeMultiplier={1.2}>{formatMoney(total)}</T>
+        <T color={C.muted}>{kind === 'pay' && data.fund.untilPay ? `Needed before ${dayText(data.fund.untilPay.payDate)}` : monthBeside(data.month, month)}</T>
+      </View></View>
       <T face="display" size={15} accessibilityRole="header" style={s.recent}>Take it from</T>
       <ScrollView style={{ flexShrink: 1 }} accessibilityRole="radiogroup">
         {choices.map((c, i) => (

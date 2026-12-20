@@ -2,6 +2,7 @@ import type { Account, AllAccountsRow, Payee } from '../../../web/src/api/types'
 import { dayText, toIso, addDays, parseIso } from '../../../web/src/dates';
 import { categoryText, isWholeTransfer, payeeText, tickCheck } from '../../../web/src/register/logic';
 import type { Side } from '../budget/sides';
+import { splitShows } from './split';
 
 /**
  * What a waiting row asks for, read from the server's flags alone. `choose`: a category. `transfer`: a category too, but only the
@@ -12,12 +13,13 @@ export const asks = (t: AllAccountsRow): Asks => (t.needsCategory && !t.tickGive
 export const mayTick = (t: AllAccountsRow) => t.state === 'uncleared' && tickCheck(t) === 'ok';
 
 /**
- * Whether the app's one form can hold a row. A transfer, a split and a starting balance are shown and changed on the website, and
+ * Whether the app's one form can hold a row. A transfer, a starting balance and a split it cannot show as it is (`splitShows`) are
+ * shown and changed on the website, and
  * so is any state or kind of account this app does not know.
  */
 export const fitsForm = (t: AllAccountsRow, account: Account | undefined) =>
-  !!account && ['cash', 'credit', 'loan'].includes(account.group) && !isWholeTransfer(t) && !t.loneLeg && !t.splits.length && !t.isStartingBalance && ['uncleared', 'cleared', 'reconciled'].includes(t.state);
-export const whyNotHere = (t: AllAccountsRow) => `${t.splits.length ? 'Splits are' : isWholeTransfer(t) ? 'Transfers are' : t.isStartingBalance ? 'A starting balance is' : 'This transaction is'} changed on the website.`;
+  !!account && ['cash', 'credit', 'loan'].includes(account.group) && !isWholeTransfer(t) && !t.loneLeg && splitShows(t) && !t.isStartingBalance && ['uncleared', 'cleared', 'reconciled'].includes(t.state);
+export const whyNotHere = (t: AllAccountsRow) => `${t.splits.length ? 'This split is' : isWholeTransfer(t) ? 'Transfers are' : t.isStartingBalance ? 'A starting balance is' : 'This transaction is'} changed on the website.`;
 
 export const who = (t: AllAccountsRow, accounts: Account[]) =>
   payeeText(t, (id) => accounts.find((a) => a.id === id)?.name, (id) => accounts.find((a) => a.id === id)?.group) || 'No payee';

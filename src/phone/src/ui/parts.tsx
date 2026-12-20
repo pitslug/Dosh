@@ -16,6 +16,7 @@ export function T({ face = 'body', size = 16, color = C.ink, style, ...rest }: T
 const ICONS = {
   close: 'M6 6l12 12M18 6L6 18', right: 'M9 6l6 6-6 6', down: 'M6 9l6 6 6-6', left: 'M15 5l-7 7 7 7', tick: 'M5 12.5l4.5 4.5L19 7.5', erase: 'M20 6H9l-5 6 5 6h11zM12 10l4 4M16 10l-4 4',
   link: 'M10 14l4-4M9 8l2-2a4 4 0 0 1 6 6l-2 2M15 16l-2 2a4 4 0 0 1-6-6l2-2',
+  refresh: 'M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6',
   swap: 'M8 20V5M4 9l4-4 4 4M16 4v15M12 15l4 4 4-4', list: 'M4 6h16M4 12h16M4 18h10', plus: 'M12 5v14M5 12h14',
 } as const;
 export function Icon({ name, size = 24, color = C.ink, width = 2 }: { name: keyof typeof ICONS | 'card'; size?: number; color?: string; width?: number }) {
@@ -38,7 +39,7 @@ export function Button({ label, onPress, ghost = false, busy = false, off = fals
 }
 
 const PILL = { ok: [C.nowBg, C.okInk], short: [C.shortBg, C.short], over: [C.overBg, C.over], zero: ['transparent', C.muted] } as const;
-const SAID: Record<string, string> = { over: ', overspent', short: ', short this month' };
+const SAID: Record<string, string> = { over: ', overspent', short: ', short' };
 /** A category's Available, coloured as the website's: the state is also read out. */
 export function Pill({ figures }: { figures: Pick<Figures, 'availableCents' | 'status'> }) {
   const kind = availableClass(figures) as keyof typeof PILL;

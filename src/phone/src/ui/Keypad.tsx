@@ -6,11 +6,11 @@ import { C } from './theme';
 /** On a short screen the keys and the amount give up some height, so the whole keypad shows above the button. */
 const useShort = () => useWindowDimensions().height < 720;
 
-/** The amount being typed, large. `way` colours money out red and money in green (owner, 20 December 2026). */
-export function Amount({ text, way }: { text: string; way?: 'out' | 'in' }) {
+/** The amount being typed, large. `way` colours money out red and money in green (owner, 20 December 2026); `signed` says it with a minus too, where nothing else does. */
+export function Amount({ text, way, signed = false }: { text: string; way?: 'out' | 'in'; signed?: boolean }) {
   const short = useShort();
   const color = way === 'out' ? C.over : way === 'in' ? C.ok : text ? C.ink : '#90a09f';
-  return <T face="display" size={short ? 40 : 52} color={color} accessibilityLiveRegion="polite" adjustsFontSizeToFit numberOfLines={1} maxFontSizeMultiplier={1} style={[s.amount, short && { paddingTop: 6, paddingBottom: 6 }, way && !text ? { opacity: 0.55 } : null]}>{amountShown(text)}</T>;
+  return <T face="display" size={short ? 40 : 52} color={color} accessibilityLiveRegion="polite" adjustsFontSizeToFit numberOfLines={1} maxFontSizeMultiplier={1} style={[s.amount, short && { paddingTop: 6, paddingBottom: 6 }, way && !text ? { opacity: 0.55 } : null]}>{`${signed && way === 'out' ? '−' : ''}${amountShown(text)}`}</T>;
 }
 
 /** `stored`: the amount is one already saved, so the first figure typed starts it again, as typing over a selection does. */

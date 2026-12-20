@@ -9,13 +9,14 @@ import { AccountsScreen } from './accounts/AccountsScreen';
 import { EntrySheet, spendable } from './accounts/EntrySheet';
 import { TransactionsScreen } from './accounts/TransactionsScreen';
 import { BudgetScreen } from './budget/BudgetScreen';
-import { keys, makeClient, SignedContext, STILL_SAVING, undoStep, useAccounts, useOneAtATime, useSigned, useThisMonth, useWaitingCount, type Said } from './data';
+import { keys, makeClient, SignedContext, STILL_SAVING, undoStep, useAccounts, useOneAtATime, useSigned, useThisMonth, useTurnedMonth, useWaitingCount, type Said } from './data';
 import { apiFor, lastBudget, rememberBudget } from './session';
 import { Button, Heading, Icon, Row, Rows, T } from './ui/parts';
 import { Sheet, SheetsContext } from './ui/Sheet';
 import { C } from './ui/theme';
 import { UpdateBox } from './ui/UpdateBox';
 import { useUpdate } from './update';
+import { useVersionCheck, VERSION } from './versionCheck';
 import { APP_VERSION, judge, older, RELEASES, SERVER_NEEDED } from './versions';
 
 interface Props { server: string; me: Me; onSignOut: () => void; onEnded: () => void }
@@ -44,7 +45,7 @@ function Inside({ server, me, onSignOut: signOut, onEnded }: Props) {
 
   // An app and a server too far apart stop here, before any page (docs/SPEC.md 4.41). Asked again on coming back to the app. A
   // version that cannot be read stops nothing: the budgets' own read says what is wrong.
-  const version = useQuery({ queryKey: ['version'], queryFn: () => api.getVersion(), staleTime: 5 * 60_000 });
+  const version = useQuery({ queryKey: VERSION, queryFn: () => api.getVersion(), staleTime: 5 * 60_000 });
   const apart = version.data ? judge(version.data) : 'ok';
   const update = useUpdate(version.data && older(APP_VERSION, version.data.version) ? version.data.version : null);
 
@@ -52,6 +53,7 @@ function Inside({ server, me, onSignOut: signOut, onEnded }: Props) {
   useEffect(() => { void lastBudget().then((id) => setChosen((now) => (now === undefined ? id : now))); }, []);
   const budget = chosen === undefined ? undefined : budgets.data?.find((b) => b.id === chosen) ?? budgets.data?.[0];
   const [menu, setMenu] = useState(false);
+  const checking = useVersionCheck(api);
   const choose = (id: string) => { setChosen(id); setMenu(false); void rememberBudget(id); };
 
   const [said, setSaid] = useState<(Said & { n: number }) | null>(null);
@@ -81,6 +83,9 @@ function Inside({ server, me, onSignOut: signOut, onEnded }: Props) {
   };
 
   const news = !!update;
+  // The app follows its server, so an update the server itself has waiting is the one to say (docs/SPEC.md 4.41).
+  const waits = version.data && !update ? version.data.latest : null;
+  const versionWords = checking.busy ? checking.said : waits ? `Dosh ${waits} is out. Update your server first.` : checking.said;
   const signed = useMemo(() => (budget ? { api, me, budget, mayEdit: budget.canEdit, month, say, hold, free, saving, going, inTurn, news } : null), [api, budget, free, going, hold, inTurn, me, month, news, say, saving]);
   if (apart !== 'ok') {
     return (
@@ -108,12 +113,19 @@ function Inside({ server, me, onSignOut: signOut, onEnded }: Props) {
           </View>
         )}
       {menu && budgets.data && (
-        <Sheet title="Budgets" onClose={() => setMenu(false)}>
+        <Sheet title="Budgets" onClose={() => { setMenu(false); checking.forget(); }}>
           <ScrollView style={{ flexShrink: 1 }}>
           <Rows>{budgets.data.map((b, i) => <Row key={b.id} first={i === 0} name={b.name} sub={b.canEdit ? undefined : 'View only'} checked={b.id === budget?.id} right={b.id === budget?.id ? <Icon name="tick" color={C.now} /> : undefined} onPress={() => choose(b.id)} />)}</Rows>
           {update && <View style={s.update}><UpdateBox update={update} /></View>}
           <Heading>{me.displayName}</Heading>
           <T color={C.muted} style={s.server}>{`Connected to ${server.replace(/^https?:\/\//, '')}`}</T>
+          <View style={s.versions}>
+            <View style={{ flex: 1 }}>
+              <T color={C.muted}>{`App ${APP_VERSION}${version.data ? ` · Server ${version.data.version}` : ''}`}</T>
+              {versionWords && <T size={14} color={C.muted} accessibilityLiveRegion="polite">{versionWords}</T>}
+            </View>
+            <Pressable accessibilityRole="button" accessibilityLabel="Check for updates" accessibilityState={{ busy: checking.busy, disabled: checking.busy }} disabled={checking.busy} onPress={checking.check} style={({ pressed }) => [s.check, (pressed || checking.busy) && { opacity: 0.5 }]}><Icon name="refresh" size={20} color={C.now} /></Pressable>
+          </View>
           <View style={s.out}><Button ghost label="Sign out" onPress={onSignOut} /></View>
           </ScrollView>
         </Sheet>
@@ -130,16 +142,20 @@ function Inside({ server, me, onSignOut: signOut, onEnded }: Props) {
 
 const TABS = 66;
 
-/** The two pages and what is between them. Everything here belongs to one budget; the budget's own page to its month too. */
+/** The two pages and what is between them. Everything here belongs to one budget. */
 function Pages({ onMenu }: { onMenu: () => void }) {
-  const { mayEdit, month, saving, say } = useSigned();
+  const { budget, mayEdit, month: own, saving, say } = useSigned();
+  const [month, turn] = useTurnedMonth(own); // kept here, so that looking at Accounts does not lose it
+  const qc = useQueryClient();
   const edges = useSafeAreaInsets();
   const waiting = useWaitingCount();
   const [tab, setTab] = useState<'budget' | 'accounts'>('budget');
   const [list, setList] = useState<{ accountId: string | null } | null>(null);
   const [adding, setAdding] = useState(false);
   const ready = !!useAccounts().data?.some(spendable);
-  const go = (to: typeof tab) => { setTab(to); setList(null); };
+  // The counts are read afresh on coming to Accounts and on opening a list, or the number on the tab can differ from the list's.
+  const recount = () => { for (const queryKey of [keys.accounts(budget.id), keys.allRows(budget.id)]) void qc.invalidateQueries({ queryKey }); };
+  const go = (to: typeof tab) => { setTab(to); setList(null); if (to === 'accounts') recount(); };
   const leave = useCallback(() => setList(null), []);
   // Android's Back from Accounts goes to the budget; from there it leaves the app, as Android does.
   useEffect(() => {
@@ -163,10 +179,9 @@ function Pages({ onMenu }: { onMenu: () => void }) {
   return (
     <View style={{ flex: 1 }}>
       <View style={{ flex: 1 }} importantForAccessibility={adding ? 'no-hide-descendants' : 'auto'}>
-        {/* A sheet belongs to the budget and the month it was opened on: when either changes, it closes for good. */}
-        {tab === 'budget' ? <BudgetScreen key={month} onMenu={onMenu} tabs={tabs} />
+        {tab === 'budget' ? <BudgetScreen month={month} onTurn={turn} onMenu={onMenu} tabs={tabs} />
           : list ? <TransactionsScreen key={list.accountId ?? 'all'} accountId={list.accountId} onBack={leave} tabs={tabs} />
-            : <AccountsScreen onOpen={(accountId) => setList({ accountId })} tabs={tabs} />}
+            : <AccountsScreen onOpen={(accountId) => { setList({ accountId }); recount(); }} tabs={tabs} />}
       </View>
       {adding && <EntrySheet accountId={tab === 'accounts' ? list?.accountId ?? null : null} onClose={() => setAdding(false)} />}
     </View>
@@ -181,7 +196,9 @@ const s = StyleSheet.create({
   page: { flex: 1, backgroundColor: C.paper },
   middle: { flex: 1, justifyContent: 'center', padding: 24, gap: 12 },
   words: { textAlign: 'center', marginBottom: 6 },
-  server: { paddingHorizontal: 16, paddingBottom: 12 },
+  server: { paddingHorizontal: 16, paddingBottom: 4 },
+  versions: { flexDirection: 'row', alignItems: 'center', paddingLeft: 16, paddingRight: 6, paddingBottom: 8 },
+  check: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
   update: { paddingHorizontal: 16, paddingTop: 16 },
   out: { paddingHorizontal: 16, paddingBottom: 16 },
   said: { position: 'absolute', left: 12, right: 12, flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 52, borderRadius: 13, backgroundColor: C.ink, paddingLeft: 16, paddingRight: 6, paddingVertical: 8 },

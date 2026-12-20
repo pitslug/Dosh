@@ -14,7 +14,7 @@ import { fitsForm, itemsOf, mayTick, usedWith, what, when, who, type Item } from
 
 const AT_A_TIME = 100;
 const MOST = 5000;
-type Open = { at: 'edit'; row: AllAccountsRow } | { at: 'look'; row: AllAccountsRow } | { at: 'pick'; row: AllAccountsRow };
+type Open = { at: 'edit'; row: AllAccountsRow; split?: boolean } | { at: 'look'; row: AllAccountsRow } | { at: 'pick'; row: AllAccountsRow };
 
 /** One account's transactions, or every account's (`accountId` null): what waits at the top, then the rest by day. */
 export function TransactionsScreen({ accountId, onBack, tabs }: { accountId: string | null; onBack: () => void; tabs: ReactNode }) {
@@ -131,10 +131,11 @@ export function TransactionsScreen({ accountId, onBack, tabs }: { accountId: str
         {tabs}
       </View>
       {open?.at === 'look' && <LookSheet row={open.row} accounts={accounts} onClose={close} />}
-      {open?.at === 'edit' && <EntrySheet key={open.row.id} row={open.row} accountId={open.row.accountId} onClose={close} />}
+      {open?.at === 'edit' && <EntrySheet key={open.row.id} row={open.row} accountId={open.row.accountId} split={open.split} onClose={close} />}
       {open?.at === 'pick' && data && (
         <PickSheet data={data} title={who(open.row, accounts)} spending unallocated={accounts.find((a) => a.id === open.row.accountId)?.group === 'cash'}
-          suggested={usedWith(payees?.find((p) => p.id === open.row.payeeId), accounts.find((a) => a.id === open.row.accountId))} onClose={close} onPick={(side) => { close(); give(open.row, side); }} />
+          suggested={usedWith(payees?.find((p) => p.id === open.row.payeeId), accounts.find((a) => a.id === open.row.accountId))} onClose={close} onPick={(side) => { close(); give(open.row, side); }}
+          onSplit={!fitsForm(open.row, accounts.find((a) => a.id === open.row.accountId)) ? undefined : open.row.amountCents === 0 ? null : () => { if (saving) { close(); say({ text: STILL_SAVING }); } else setOpen({ at: 'edit', row: open.row, split: true }); }} />
       )}
     </View>
   );

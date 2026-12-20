@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using Budgeting.Api.About;
 using Budgeting.Api.Accounts;
 using Budgeting.Api.Auth;
 using Budgeting.Api.Budget;
@@ -32,6 +33,9 @@ public sealed class PhoneContractTests
 {
     private static readonly string[] SignIn = ["GET /auth/config", "GET /auth/me", "GET /auth/oidc/start", "POST /auth/login", "POST /auth/logout", "POST /auth/app/session"];
 
+    /// <summary>Asked of a server that checks for updates, which the other tests' host does not.</summary>
+    private const string Check = "POST /update/check", Version = "GET /version";
+
     private static FixedDateApp App() =>
         // A clock that moves on every read keeps the undo steps in the order they were made. A field the server does not know is
         // refused here, though it is ignored for real: a 2xx alone would not show that a renamed field saves nothing any more.
@@ -44,7 +48,7 @@ public sealed class PhoneContractTests
         var contract = PhoneContract.Read();
         using var app = App();
         var data = await SeedAsync(app);
-        var calls = contract.Calls.Where(c => !SignIn.Contains(c.Name)).ToList();
+        var calls = contract.Calls.Where(c => !SignIn.Contains(c.Name) && c.Name is not (Check or Version)).ToList();
         var wrong = new List<string>();
 
         foreach (var call in calls)
@@ -71,7 +75,7 @@ public sealed class PhoneContractTests
         using var app = App();
         var data = await SeedAsync(app);
 
-        foreach (var call in contract.Calls.Where(c => !SignIn.Contains(c.Name) && c.Bodies[0].Length > 0))
+        foreach (var call in contract.Calls.Where(c => !SignIn.Contains(c.Name) && c.Name is not (Check or Version) && c.Bodies[0].Length > 0))
         {
             var body = call.Bodies[0] == "{}" ? "{\"noSuchField\":1}" : call.Bodies[0][..^1] + ",\"noSuchField\":1}";
             Assert.True((await SendAsync(app.Api, data, call, call.Queries[0], body)).Status == 400, call.Name + " took a field it does not know");
@@ -88,7 +92,7 @@ public sealed class PhoneContractTests
         await WaitingAsync(app.Api, data); // for a search among those that wait to find
         var ignored = new List<string>();
 
-        foreach (var call in contract.Calls.Where(c => !SignIn.Contains(c.Name)))
+        foreach (var call in contract.Calls.Where(c => !SignIn.Contains(c.Name) && c.Name is not (Check or Version)))
         foreach (var query in call.Queries.Where(q => q.Length > 0))
         foreach (var name in query[1..].Split('&').Select(q => q.Split('=')[0]))
         {
@@ -124,6 +128,7 @@ public sealed class PhoneContractTests
             if (returns.IsGenericType && returns.GetGenericTypeDefinition() == typeof(Task<>)) returns = returns.GetGenericArguments()[0];
             // Every answer the app reads comes from a handler that says its type, so none goes unjudged.
             if (call.Name == "GET /auth/me") returns = typeof(AuthEndpoints.MeResponse); // it may answer 401 instead, so its handler says only IResult
+            if (call.Name == Check) returns = typeof(CheckAnswer); // 202, or 409 in words
             if (typeof(IResult).IsAssignableFrom(returns)) wrong.Add($"{call.Name} does not say what it answers");
             else wrong.AddRange(PhoneContract.Narrower(call, returns));
         }
@@ -170,6 +175,29 @@ public sealed class PhoneContractTests
         await SendAsync(bySingleSignOn, "GET /auth/me");
 
         AssertNone(wrong.Concat(contract.NeverSent(SignIn.Select(Listed))));
+    }
+
+    [Fact]
+    public async Task A_check_for_updates_is_asked_for_and_its_outcome_read_as_listed()
+    {
+        var contract = PhoneContract.Read();
+        await using var host = new TestHost();
+        host.Settings["UPDATE_CHECK"] = "on";
+        var admin = host.CreateClient();
+        var (check, version) = (contract.Calls.Single(c => c.Name == Check), contract.Calls.Single(c => c.Name == Version));
+
+        var asked = await admin.PostAsync(check.Path, null);
+        Assert.True(asked.IsSuccessStatusCode);
+        var since = JsonDocument.Parse(await asked.Content.ReadAsStringAsync()).RootElement;
+        var wrong = contract.Wrong(check, since).ToList();
+        host.Services.GetRequiredService<UpdateCheckState>().Ended(true);
+        var read = JsonDocument.Parse(await (await admin.GetAsync(version.Path)).Content.ReadAsStringAsync()).RootElement;
+        wrong.AddRange(contract.Wrong(version, read));
+
+        // What the app waits for: a check that ended at or after its own press.
+        Assert.True(read.GetProperty("canCheck").GetBoolean());
+        Assert.True(read.GetProperty("lastCheck").GetProperty("at").GetDateTimeOffset() >= since.GetProperty("since").GetDateTimeOffset());
+        AssertNone(wrong.Concat(contract.NeverSent([check, version])));
     }
 
     [Fact]
@@ -242,7 +270,7 @@ public sealed class PhoneContractTests
     private static async Task<(int Status, string Text)> SendAsync(TestApi api, Data data, PhoneContract.Call call, string query, string body, bool fresh = true)
     {
         var row = body.Contains("{account}", StringComparison.Ordinal) ? (await TypedAsync(api, data)).Id
-            : fresh || (body + call.Path).Contains("{transaction}", StringComparison.Ordinal) ? await WaitingAsync(api, data) : Guid.Empty;
+            : fresh || (body + call.Path).Contains("{transaction}", StringComparison.Ordinal) ? await WaitingAsync(api, data, split: body.Contains("\"splits\":[{", StringComparison.Ordinal)) : Guid.Empty;
         var step = call.Path.Contains("{step}", StringComparison.Ordinal) ? (await TypedAsync(api, data)).Step! : "";
         string Fill(string text) => Replace(Replace(text, "{category}", data.Category, data.OtherCategory), "\"{cents}\"", "2500")
             .Replace("{budget}", api.BudgetId.ToString(), StringComparison.Ordinal).Replace("{month}", "2026-12", StringComparison.Ordinal)
@@ -255,10 +283,10 @@ public sealed class PhoneContractTests
 
     private static int _rows;
 
-    /// <summary>A bank row waiting for approval.</summary>
-    private static async Task<Guid> WaitingAsync(TestApi api, Data data)
+    /// <summary>A bank row waiting for approval. One to be <paramref name="split"/> has the amount the listed line adds up to, and no category yet.</summary>
+    private static async Task<Guid> WaitingAsync(TestApi api, Data data, bool split = false)
     {
-        var answer = await api.Ingest(data.Everyday, new { importId = "row-" + Interlocked.Increment(ref _rows).ToString(CultureInfo.InvariantCulture), date = "2026-12-09", amountCents = -1_200, payeeName = "Corner Store" });
+        var answer = await api.Ingest(data.Everyday, new { importId = "row-" + Interlocked.Increment(ref _rows).ToString(CultureInfo.InvariantCulture), date = "2026-12-09", amountCents = split ? 2_500 : -1_200, payeeName = split ? "Corner Split " + _rows.ToString(CultureInfo.InvariantCulture) : "Corner Store" });
         return answer.GetProperty("results")[0].GetProperty("transactionId").GetGuid();
     }
 
