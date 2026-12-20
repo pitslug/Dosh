@@ -32,6 +32,7 @@
 <div id="bar"></div>
 <div id="win"></div>
 <script src="assets/common.js"></script>
+<script>/* This page is drawn for someone who can edit, so a view-only choice kept from another page is put back to administrator. */ if (viewOnly()) setMockViewer('admin');</script>
 <script>
 /* "What X needs", simpler (owner, 3 December 2026: eleven controls to say "$780 a year, due 26 October").
    An amount by a date is now: Amount, Next due, Repeats. The day of the month always comes from Next due; Repeats:

@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef } from 'react';
 import type { Account } from '../../api/types';
 import { FEED_STOPPED_MEMBER_TEXT, FEED_STOPPED_TEXT } from '../../bankFeed/logic';
+import { useMayEdit } from '../../budgets/access';
 import { useEditAccount } from '../../shell/editAccount';
 
 /**
@@ -20,7 +21,12 @@ export function FeedBanner({ account }: { account: Account }) {
   );
 }
 
-function FixButton({ id }: { id: string }) {
+/** Only for someone who may change the budget (SPEC 4.39): the dialog it opens does. */
+function FixButton(props: { id: string }) {
+  return useMayEdit() ? <Fix {...props} /> : null;
+}
+
+function Fix({ id }: { id: string }) {
   const edit = useEditAccount();
   const button = useRef<HTMLButtonElement>(null);
   // The strip can go while its button holds the focus (the feed came right): the focus moves to the account's name.

@@ -370,14 +370,14 @@ function headHtml() {
     <div class="titlerow"><div><h1>Loan simulator</h1><small>A projection. Your loans are not changed.</small></div></div>
     <div class="scenrow">
       <div class="anchor"><button type="button" class="btn ghost picker" id="picker" aria-haspopup="true" aria-expanded="${pickerOpen}" aria-controls="sc-menu"><span>Scenario</span><b>${esc(cur.name)}</b><i aria-hidden="true">▾</i></button>${pickerHtml()}</div>
-      ${dirty() ? '<span class="dirty">Not saved</span>' : ''}
+      ${dirty() && !viewOnly() ? '<span class="dirty">Not saved</span>' : ''}
       ${from ? `<span class="from">Started from ${esc(from)}</span>` : ''}
       <span class="acts">
         ${from || (cur.inputs.advanced && cur.inputs.propFrom) ? `<button type="button" class="btn ghost" data-go="refresh">Refresh</button>` : ''}
-        <button type="button" class="btn" data-go="save"${!isNew && !dirty() ? ' disabled' : ''}>Save</button>
+        ${viewOnly() ? '' : `<button type="button" class="btn" data-go="save"${!isNew && !dirty() ? ' disabled' : ''}>Save</button>
         <button type="button" class="btn ghost" data-go="saveas">Save as</button>
         <button type="button" class="btn ghost" data-go="rename">Rename</button>
-        <button type="button" class="btn ghost" data-go="delete"${isNew ? ' disabled title="This scenario is not saved yet"' : ''}>Delete</button>
+        <button type="button" class="btn ghost" data-go="delete"${isNew ? ' disabled title="This scenario is not saved yet"' : ''}>Delete</button>`}
       </span>
     </div>
   </header>`;
@@ -800,7 +800,7 @@ document.addEventListener('keydown', e => {
   if (pickerOpen && e.key === 'Escape') { pickerOpen = false; drawHead(); $('#picker').focus(); }
 });
 /* A page left with changes not saved asks the browser's own question. */
-addEventListener('beforeunload', e => { if (cur && dirty()) { e.preventDefault(); e.returnValue = ''; } });
+addEventListener('beforeunload', e => { if (cur && !viewOnly() && dirty()) { e.preventDefault(); e.returnValue = ''; } });
 let rz = 0; addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { const R = lastRun || lastGood; if (R) drawCharts(R); }, 120); });
 render();
 })();

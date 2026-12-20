@@ -1,6 +1,6 @@
 # Privacy notice: a self-run copy of Dosh
 
-Last changed 17 December 2026
+Last changed 20 December 2026
 
 This notice covers a copy of Dosh, a household budgeting app, run by someone for their own household on their own computer or server. The people who make Dosh never receive anything from it. This notice explains what happens to bank information that reaches that copy.
 
@@ -23,6 +23,7 @@ Only to show and budget your household's money in that copy. It is not used for 
 - It is stored in that copy's own database, on equipment the person who runs it controls.
 - Only people that person has given access can see it.
 - It is never sold, never shared with anyone else, and never used for advertising. Dosh sends it nowhere else, in Australia or overseas.
+- If the person who runs that copy turns on AI assistant, the assistant they connect can read that budget, including bank transactions. What it reads goes to the company that runs the assistant, which may be overseas.
 - Any backups are that person's own, kept where they choose.
 - openfeed keeps its own copy, under its own privacy policy and the Consumer Data Right rules.
 

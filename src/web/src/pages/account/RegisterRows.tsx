@@ -1,7 +1,7 @@
 import { useId, type MouseEvent, type ReactNode } from 'react';
 import type { Account, TransactionBase } from '../../api/types';
 import type { RegisterLayout } from '../../register/columns';
-import { LEGEND_TEXT, STATE_TEXT, UNDO_TEXT } from '../../labels';
+import { L, LEGEND_TEXT, STATE_TEXT, UNDO_TEXT } from '../../labels';
 import { isMac, modKeyName } from '../../register/undo';
 import { formatMoney } from '../../money';
 import { numericDate } from '../../dates';
@@ -44,8 +44,10 @@ const approvalHint = (t: TransactionBase) =>
  * double click is those two clicks. On All accounts (`layout` 'all') an Account cell follows Date and there is no running total,
  * so the row keeps the header's nine columns.
  */
-export function TransactionRow({ t, current, picked, accountName, accountGroup, categories, nameOf, onRow, onRowClick, onPick, onTick, onCategory, onEdit, onMenu, onMatch, layout = 'account', inert = false }: {
+export function TransactionRow({ t, current, picked, accountName, accountGroup, categories, nameOf, onRow, onRowClick, onPick, onTick, onCategory, onEdit, onMenu, onMatch, layout = 'account', inert = false, mayEdit }: {
   t: TransactionBase & { runningBalanceCents?: number; accountName?: string }; layout?: RegisterLayout;
+  /** False for someone who may not change the budget (SPEC 4.39): the row's facts with none of its controls, its state a picture. */
+  mayEdit: boolean;
   /** Borrowed from the last read while a new one loads: its tick, box and category pick do nothing (`aria-disabled`). */
   inert?: boolean; current: boolean; picked: boolean; accountName: (id: string) => string | undefined; accountGroup: (id: string) => Account['group'] | undefined;
   categories: CategoryOption[]; nameOf: CategoryNameOf; onRow: () => void; onRowClick: (field: EntryFocus | null) => void; onPick: (shift: boolean) => void; onTick: () => void; onCategory: (value: string, label: string) => void;
@@ -57,10 +59,11 @@ export function TransactionRow({ t, current, picked, accountName, accountGroup, 
   const shown = t.needsApproval ? 'toApprove' : t.state;
   const state = STATE_TEXT[shown];
   const stClass = { uncleared: 'u', toApprove: 'a', cleared: 'c', reconciled: 'r' }[shown];
+  const symbol = shown === 'reconciled' ? <PadlockIcon /> : shown === 'toApprove' ? null : '✓';
   const note = t.memo;
   const category = t.needsCategory ? '' : categoryText(t, nameOf);
   const hintId = useId();
-  const hint = t.needsApproval ? approvalHint(t) : null;
+  const hint = t.needsApproval && mayEdit ? approvalHint(t) : null;
   // A loan payment takes only the loan's payment category (review A2): the pick offers that one answer, "Use {name}", the
   // server's own (`transferCategory.paymentCategoryId`), even when the category is hidden on a closed loan, where it reads
   // "Use {name} (hidden)" from the server's `paymentCategoryHidden` (owner, 4 December 2026).
@@ -74,13 +77,13 @@ export function TransactionRow({ t, current, picked, accountName, accountGroup, 
     <>
       <tr className={[t.needsApproval && 'fresh', picked && 'picked', current && 'cur'].filter(Boolean).join(' ')} onClick={click} onContextMenu={onMenu}>
         <td>
-          <input type="checkbox" checked={picked} aria-label={`Select ${payee}, ${formatMoney(t.amountCents)}`}
+          {mayEdit && <input type="checkbox" checked={picked} aria-label={`Select ${payee}, ${formatMoney(t.amountCents)}`}
             aria-disabled={inert || undefined} onFocus={() => { if (!inert) onRow(); }}
-            onClick={(e: MouseEvent<HTMLInputElement>) => { e.stopPropagation(); if (inert) { e.preventDefault(); return; } onRow(); onPick(e.shiftKey); }} onChange={() => undefined} />
+            onClick={(e: MouseEvent<HTMLInputElement>) => { e.stopPropagation(); if (inert) { e.preventDefault(); return; } onRow(); onPick(e.shiftKey); }} onChange={() => undefined} />}
         </td>
         <td className="mk">
           {/* A proposed match (SPEC 4.19; mockups/register.html): a link icon in its own column; a click offers Unmatch. */}
-          {t.proposedMatch && (
+          {t.proposedMatch && mayEdit && (
             <button type="button" className="matched" aria-label="Matched with a bank transaction" title="Matched with a bank transaction"
               aria-disabled={inert || undefined} onClick={(e) => { e.stopPropagation(); onRow(); if (!inert) onMatch(e); }}><LinkIcon /></button>
           )}
@@ -90,12 +93,12 @@ export function TransactionRow({ t, current, picked, accountName, accountGroup, 
         <td title={titled(payee)}>
           {/* For the keyboard and assistive technology: out of sight and taking no space until it has keyboard focus. Before
               the payee, so a one-line cell that cuts a long payee short never cuts it off while it is focused. */}
-          <button type="button" className="rowedit" aria-label={`Edit ${payee}, ${formatMoney(t.amountCents)}`}
-            onClick={(e) => { e.stopPropagation(); onRow(); onEdit(); }}>Edit</button>
+          {mayEdit && <button type="button" className="rowedit" aria-label={`Edit ${payee}, ${formatMoney(t.amountCents)}`}
+            onClick={(e) => { e.stopPropagation(); onRow(); onEdit(); }}>Edit</button>}
           {payee}
         </td>
         <td title={titled(category)}>
-          {t.needsCategory ? (
+          {t.needsCategory && !mayEdit ? <span className="nocat">{L.uncategorised}</span> : t.needsCategory ? (
             <select className="catpick" aria-label={`Category for ${payee}`} value="" onClick={(e) => e.stopPropagation()} aria-disabled={inert || undefined}
               onChange={(e) => { if (inert) return; const o = pickable.find((c) => c.value === e.target.value); if (o) onCategory(o.value, o.label); }}>
               <option value="">Choose a category</option>
@@ -107,7 +110,7 @@ export function TransactionRow({ t, current, picked, accountName, accountGroup, 
         {outCell(t.amountCents)}{inCell(t.amountCents)}
         {!all && moneyCell(formatMoney(t.runningBalanceCents ?? 0), 'num hide-s')}
         <td>
-          <button type="button" className={'st ' + stClass} title={hint ? `${state}. ${hint}` : state} aria-label={`${state}. ${payee}`}
+          {!mayEdit ? <span className={'st ' + stClass} role="img" title={state} aria-label={state}>{symbol}</span> : <button type="button" className={'st ' + stClass} title={hint ? `${state}. ${hint}` : state} aria-label={`${state}. ${payee}`}
             aria-describedby={hint ? hintId : undefined} aria-disabled={inert || undefined} onClick={(e) => {
               e.stopPropagation();
               // The second click of a double click (and any after) is the same press.
@@ -115,8 +118,8 @@ export function TransactionRow({ t, current, picked, accountName, accountGroup, 
               onRow();
               if (!inert) onTick();
             }}>
-            {shown === 'reconciled' ? <PadlockIcon /> : shown === 'toApprove' ? null : '✓'}
-          </button>
+            {symbol}
+          </button>}
           {hint && <span id={hintId} hidden>{hint}</span>}
         </td>
       </tr>
@@ -154,9 +157,10 @@ function TipSet({ tips, on, label }: { tips: [ReactNode, string][]; on: boolean;
 
 /**
  * The legend and the keyboard tips (owner, 1 December 2026): one line of tips, the register's keys or, while a row is
- * open (`editing`), the edit row's, never both. Both sets share one grid cell (`.keys.tips`).
+ * open (`editing`), the edit row's, never both. Both sets share one grid cell (`.keys.tips`). Someone who may not change the budget has the
+ * keys that move and search alone.
  */
-export function KeysLegend({ editing = false, layout = 'account' }: { editing?: boolean; layout?: RegisterLayout }) {
+export function KeysLegend({ editing = false, layout = 'account', mayEdit }: { editing?: boolean; layout?: RegisterLayout; mayEdit: boolean }) {
   const mod = modKeyName(isMac());
   const all = layout === 'all';
   // All accounts has no reconcile; G changes the category instead (mockups/all-accounts.html).
@@ -164,6 +168,7 @@ export function KeysLegend({ editing = false, layout = 'account' }: { editing?: 
     [caps('↑', '↓'), 'move'], [caps('Space'), 'select'], [caps('E'), 'edit'], [caps('N'), 'new'], [caps('A'), 'approve'], [caps('C'), 'clear'],
     [caps('D'), 'duplicate'], [caps('Del'), 'delete'], all ? [caps('G'), 'category'] : [caps('R'), 'reconcile'], [caps(mod, 'Z'), UNDO_TEXT.keyLegend], [caps('/'), 'search'], ['Right-click', 'menu'],
   ];
+  const view: [ReactNode, string][] = [[caps('↑', '↓'), 'move'], [caps('/'), 'search']];
   const row: [ReactNode, string][] = [
     [<>{caps('Enter')} {caps('Tab')}</>, 'next'], [caps('Shift', 'Tab'), 'back'], [caps('Enter'), 'in Out or In (in a split, the last line): save'], [caps(mod, 'Enter'), 'save'],
     [caps('Esc'), 'cancel'], [caps('+', '−'), 'day'],
@@ -177,8 +182,8 @@ export function KeysLegend({ editing = false, layout = 'account' }: { editing?: 
         <span><span className="st r"><PadlockIcon /></span>{LEGEND_TEXT.reconciled}</span>
       </div>
       <div className="keys tips">
-        <TipSet tips={register} on={!editing} label="Register keys" />
-        <TipSet tips={row} on={editing} label="Keys in the row being edited" />
+        <TipSet tips={mayEdit ? register : view} on={!editing} label="Register keys" />
+        {mayEdit && <TipSet tips={row} on={editing} label="Keys in the row being edited" />}
       </div>
     </>
   );

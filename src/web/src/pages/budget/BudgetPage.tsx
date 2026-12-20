@@ -13,6 +13,7 @@ import { budgetUndoPage } from '../../register/undo';
 import { useUndoControls } from '../../shell/useUndoControls';
 import { focusHome } from '../../shell/focusHome';
 import { useBudgetId } from '../../budgets/scope';
+import { useCanEdit } from '../../budgets/access';
 import { useBodyClass } from '../../ui/useBodyClass';
 import { PHONE_QUERY, useMediaQuery } from '../../ui/useMediaQuery';
 import { Headline } from './Headline';
@@ -63,8 +64,11 @@ export function BudgetPage() {
   const detail = usePanelWidth(DETAIL_PANEL, detailCap);
 
   const data = budget.data;
-  // Every write goes to the month on screen, and none while another month is loading behind it.
-  const target = writeTarget(data, budget.isPlaceholderData);
+  // Every write goes to the month on screen, and none while another month is loading behind it, nor any for someone who may not
+  // change the budget (SPEC 4.39): with no target the figures are not buttons and no box opens.
+  const canEdit = useCanEdit();
+  const mayEdit = canEdit === 'yes';
+  const target = mayEdit ? writeTarget(data, budget.isPlaceholderData) : null;
   // Whether a category may be allocated to is judged from the budget as sent: hiding every line item of a category
   // empties its items in the shown data, but it is still a parent and the server refuses an allocation to it.
   const mayAllocate = useMemo(() => {
@@ -82,15 +86,16 @@ export function BudgetPage() {
   const undo = useUndoControls(data ? budgetUndoPage(data.budgetId) : null,
     allocate.editing || mover.open ? UNDO_TEXT.amountOpen : rowMenu.asking || groupPanel.asking ? HIDE_TEXT.questionOpen : null);
   // Getting started (SPEC 4.38): ticked only from the server's facts, gone once all are done or it is put away, and back from the menu.
-  const start = useGettingStarted(budgetId, data?.gettingStarted);
+  const start = useGettingStarted(budgetId, mayEdit ? data?.gettingStarted : undefined);
   const starting = start.show;
   // Why nothing shows, if nothing does: from every group and category, hidden ones included. Getting started says it instead.
-  const empty = useMemo(() => (data && !starting ? emptyReason(data.groups) : null), [data, starting]);
+  // Not until it is known who is looking, or the note would show for a moment before Getting started takes its place.
+  const empty = useMemo(() => (data && !starting && canEdit !== 'unknown' ? emptyReason(data.groups) : null), [data, starting, canEdit]);
   const shown = shownData;
   const ctx: TextContext | null = useMemo(() => data ? {
     month: data.month, weeksInMonth: data.weeksInMonth, weekCountWeekday: data.weekCountWeekday,
-    scheduled: new Map(scheduledItems.map((s) => [s.id, s])), accounts, buffer: data.buffer,
-  } : null, [data, scheduledItems, accounts]);
+    scheduled: new Map(scheduledItems.map((s) => [s.id, s])), accounts, buffer: data.buffer, mayEdit,
+  } : null, [data, scheduledItems, accounts, mayEdit]);
 
   // The need window gives the focus back to what opened it; when that has gone (Getting started's step, done meanwhile), the page's own place takes it.
   const needOpen = useRef(false);
@@ -149,7 +154,7 @@ export function BudgetPage() {
       <MoveBox data={data ?? shown} mover={mover} />
       {rowMenu.menu}
       {groupPanel.panel}
-      {needCategory && open?.kind === 'need' && <NeedDialog key={open.categoryId} budgetId={shown.budgetId} category={needCategory} onClose={() => setOpen(null)} />}
+      {needCategory && mayEdit && open?.kind === 'need' && <NeedDialog key={open.categoryId} budgetId={shown.budgetId} category={needCategory} onClose={() => setOpen(null)} />}
     </div>
   );
 }

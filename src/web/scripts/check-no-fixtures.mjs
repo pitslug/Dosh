@@ -11,6 +11,10 @@ import { join } from 'node:path';
 // unbalanced token and invented loan, the one-name refusal the fixture answers as the server does, the monthly buffer's
 // Needed-amount refusal (the client never shows it unprompted), and the fixture version.
 const MARKERS = [
+  // View only, per budget (SPEC 4.39): the preview's label, the invented viewer, and the server's words the client only ever shows
+  // from an answer.
+  'View as a viewer', 'morgan', 'This page is from before an update.', 'Name each budget once only.',
+  'Each budget needs its id and its access', 'Say which budgets: budgets is required',
   // The reports (SPEC 4.28): invented payees and payee keys from the recorded answers, and the server's refusals the fixtures
   // answer, which the client only ever shows from an answer.
   'Skyways Airline', 'Sparkle Cleaning', 'Gearbox Mechanics', 'payee-harvest-lane-grocer', 'Dates need the Custom range.',
@@ -72,6 +76,10 @@ const MARKERS = [
   // The top-up address comes from the server's link view; the server's kind-change refusal.
   'app.openfeed.au', 'Stop the feed before changing its kind.', 'The start date can only move earlier.',
   'so the start date cannot move earlier.', 'cannot reach its bank account just now.',
+  // The AI assistant (SPEC 4.40): the invented key and address, and the server's words the client only ever shows from an answer.
+  'sample_', 'opens_nothing', '192.168.1.20', 'so this address must work away from home.', 'This address only works on',
+  'need an HTTPS address with no port', 'Only an administrator can manage the AI assistant.', 'This was changed while you were looking at it.',
+  'includePayees is required: true or false.', 'includePayees is not taken with replaces',
   // A loan's rates and its bank's figures (SPEC 4.25): refusals the client only ever shows from an answer.
   'Only a loan account has rates.', 'A loan keeps at least one rate.', 'A loan rate must be between', 'There is no such rate on this loan.', 'Only a loan account has loan details.',
   'openfeed did not answer.',

@@ -43,6 +43,9 @@ internal sealed class StubProvider : HttpMessageHandler
     /// <summary>When true, the token endpoint answers with an error whose description is <see cref="Marker"/>.</summary>
     public bool TokenEndpointFails { get; set; }
 
+    /// <summary>When true, the discovery document offers pushed authorisation requests.</summary>
+    public bool OffersPushedRequests { get; set; }
+
     public StubSignIn? Next { get; set; }
 
     /// <summary>Run once when the token endpoint is next called, so during the callback: interleaves another change by hand.</summary>
@@ -75,7 +78,7 @@ internal sealed class StubProvider : HttpMessageHandler
         switch (uri.AbsolutePath)
         {
             case "/.well-known/openid-configuration":
-                return Json(new Dictionary<string, object>
+                var discovery = new Dictionary<string, object>
                 {
                     ["issuer"] = DiscoveryIssuerOverride ?? self,
                     ["authorization_endpoint"] = self + "/authorize",
@@ -87,7 +90,9 @@ internal sealed class StubProvider : HttpMessageHandler
                     ["code_challenge_methods_supported"] = new[] { "S256" },
                     ["service_documentation"] = Marker,
                     ["x_padding"] = new string('p', DiscoveryPadding),
-                });
+                };
+                if (OffersPushedRequests) discovery["pushed_authorization_request_endpoint"] = self + "/pushed";
+                return Json(discovery);
             case "/jwks":
                 var key = _rsa.ExportParameters(false);
                 return Json(new { keys = new[] { new { kty = "RSA", use = "sig", alg = "RS256", kid = "k1", n = Base64UrlEncoder.Encode(key.Modulus), e = Base64UrlEncoder.Encode(key.Exponent) } }, x_padding = new string('p', KeySetPadding) });

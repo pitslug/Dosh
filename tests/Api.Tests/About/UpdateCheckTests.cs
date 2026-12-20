@@ -304,7 +304,7 @@ public class UpdateCheckTests
         await check.StartAsync();
         await check.RunAsync(UpdateCheck.FirstCheckAfter);
 
-        var failed = Assert.Single(check.Logs.Records.Where(r => r.Category == UpdateCheck.Category));
+        var failed = Assert.Single(check.Logs.Records, r => r.Category == UpdateCheck.Category);
         Assert.StartsWith("Update check failed", failed.Text, StringComparison.Ordinal);
         Assert.Null(check.Latest.Current);
 

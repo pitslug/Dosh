@@ -48,7 +48,7 @@ public class ImportUnbalancedTests
         var balance = plan.Balances.Single(b => b.Account == "Home Loan");
         Assert.Equal((-1_940_000L, -1_949_500L), (balance.HereCents, balance.SourceCents));
         Assert.Equal(["its transactions in YNAB add up to -$19,400.00, not its balance there"], balance.Causes);
-        Assert.Empty(Codes(plan, loan).Where(c => c == "account-left-open"));
+        Assert.DoesNotContain(Codes(plan, loan), c => c == "account-left-open");
         ImportPlannerTests.AssertNoSourceTerms(plan);
         AssertEveryRowPassesTheShapeRules(plan);
     }

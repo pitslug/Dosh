@@ -8,6 +8,7 @@ import { RedoIcon, UndoIcon } from './icons';
  * page, SPEC 4.30) draws the arrows alone; the button keeps its name and its title.
  */
 export function UndoButtons({ controls, iconOnly = false }: { controls: UndoControls; iconOnly?: boolean }) {
+  if (!controls.offered) return null;
   const button = (direction: 'undo' | 'redo', s: UndoButtonState) => {
     const word = direction === 'undo' ? UNDO_TEXT.undo : UNDO_TEXT.redo;
     return (

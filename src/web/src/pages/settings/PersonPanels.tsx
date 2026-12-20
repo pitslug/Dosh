@@ -3,15 +3,16 @@ import { useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../../api';
 import { SIGN_IN_PATH } from '../../api/http';
-import type { AuthConfig, Budget, Id, Invite, InviteWithToken, Me, UpdateUserRequest, UserSummary } from '../../api/types';
+import type { AuthConfig, BudgetGrant, Id, Invite, InviteWithToken, Me, UpdateUserRequest, UserSummary } from '../../api/types';
 import { keys, useAuthConfig, useBudgets, useMe, useOwnBudgetsChanged } from '../../queries';
-import { inviteExpiryLine, inviteLink, isLastAdmin, lastSignedInText, signsInWith, type SettingsSection } from '../../settings/logic';
+import { gainWords, grantsText, inviteExpiryLine, inviteLink, isLastAdmin, lastSignedInText, sameGrants, signsInWith, type SettingsSection } from '../../settings/logic';
 import { FreshProof, settingsReturnUrl } from '../../shell/FreshSignIn';
 import { NO_BUDGET_TEXT } from '../../shell/OpenBudget';
 import { SsoButton } from '../../ui/SsoButton';
 import { now } from '../../clock';
 import { useToast } from '../../ui/Toast';
 import { useFocusTarget } from '../../ui/useFocusTarget';
+import { AccessChoice } from './AccessChoice';
 import { useCopy, useGuarded } from './useGuarded';
 
 /** After you change your own password: this browser stays signed in, every other session ends. */
@@ -30,44 +31,23 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
   return <div className="prow"><span className="lbl">{label}</span><div>{children}</div></div>;
 }
 
-/** The names of the budgets with these ids, in the list's order (by name). */
-function budgetNames(budgets: readonly Budget[] | undefined, ids: readonly Id[]): string {
-  return (budgets ?? []).filter((b) => ids.includes(b.id)).map((b) => b.name).join(', ');
-}
-
-/** A tick list of every budget (SPEC 4.10): which ones a person, or an invite, gives sight of. */
-export function BudgetTicks({ idPrefix, legend, ticked, onChange, disabled }: {
-  idPrefix: string; legend: string; ticked: readonly Id[]; onChange: (ids: Id[]) => void; disabled?: boolean;
-}) {
-  const { data: budgets, error } = useBudgets();
-  if (error) return <p className="err" role="alert">{error.message}</p>;
-  if (!budgets) return <p aria-busy="true">Loading</p>;
-  if (!budgets.length) return <p className="note">There are no budgets yet.</p>;
-  const toggle = (id: Id, on: boolean) => onChange(on ? [...ticked.filter((x) => x !== id), id] : ticked.filter((x) => x !== id));
-  return (
-    <fieldset className="ticks" disabled={disabled}>
-      <legend>{legend}</legend>
-      {budgets.map((b) => (
-        <label key={b.id} className="check" htmlFor={`${idPrefix}-${b.id}`}>
-          <input type="checkbox" id={`${idPrefix}-${b.id}`} checked={ticked.includes(b.id)} onChange={(e) => toggle(b.id, e.target.checked)} />
-          <span>{b.name}</span>
-        </label>
-      ))}
-    </fieldset>
-  );
-}
-
-const sameSet = (a: readonly Id[], b: readonly Id[]) => a.length === b.length && a.every((x) => b.includes(x));
-
 /**
- * Which budgets someone else may use. An administrator sees every budget, so their panel says so. For a member, a tick
- * list: saving sends the whole set; adding a budget needs a fresh sign-in, taking one away does not (the server decides).
+ * Which budgets someone else may use, and whether they may change them (SPEC 4.10 and 4.39). An administrator sees every budget,
+ * so their panel says so. For a member, a choice for each budget: saving sends the whole set; giving more than they have needs a
+ * fresh sign-in, giving less does not (the server decides). As `RoleRow`: the choices are locked while their request is on its
+ * way, a change of choice drops one held for proof, and any change of what is stored forgets the choice.
  */
 function BudgetsRow({ u }: { u: UserSummary }) {
   const qc = useQueryClient();
   const toast = useToast();
   const g = useGuarded();
-  const [ticked, setTicked] = useState<Id[]>(u.budgetIds);
+  const focusTo = useFocusTarget();
+  const { data: budgets } = useBudgets();
+  const [chosen, setChosen] = useState<BudgetGrant[] | null>(null);
+  const stored = JSON.stringify(u.budgets);
+  const [seen, setSeen] = useState(stored);
+  if (seen !== stored) { setSeen(stored); setChosen(null); g.drop(); }
+  const form = useRef<HTMLFormElement>(null);
   const myId = useMe().data?.id;
   const ownBudgetsChanged = useOwnBudgetsChanged();
   if (u.isAdmin) {
@@ -77,31 +57,35 @@ function BudgetsRow({ u }: { u: UserSummary }) {
       </Row>
     );
   }
-  const changed = !sameSet(ticked, u.budgetIds);
+  const given = chosen ?? u.budgets;
+  const changed = !sameGrants(given, u.budgets);
   async function save(e: FormEvent) {
     e.preventDefault();
-    const budgetIds = [...ticked];
-    await g.act((proof) => api.setUserBudgets(u.id, proof ? { budgetIds, currentPassword: proof } : { budgetIds }), (saved) => {
+    const body = { budgets: given };
+    await g.act((proof) => api.setUserBudgets(u.id, proof ? { ...body, currentPassword: proof } : body), (saved) => {
       qc.setQueryData<UserSummary[]>(keys.users, (old) => old?.map((x) => (x.id === saved.id ? saved : x)));
       void qc.invalidateQueries({ queryKey: keys.users });
-      setTicked(saved.budgetIds);
+      // The choice is now what is stored, and is forgotten with the next read that says so.
+      // Save goes quiet, and the proof box goes: the first choice takes the focus, once it can.
+      focusTo(() => form.current?.querySelector<HTMLSelectElement>('fieldset:not(:disabled) select') ?? null);
       // Your own budgets changed: what you can see changed with them.
       if (saved.id === myId) void ownBudgetsChanged();
       toast(`${u.displayName}'s budgets saved`);
     });
   }
-  /** A change to the ticks drops a request held for proof, so Confirm only ever sends what is ticked. */
-  const edit = (ids: Id[]) => { g.drop(); setTicked(ids); };
+  /** A change of choice drops a request held for proof, so Confirm only ever sends what is chosen. */
+  const edit = (next: BudgetGrant[] | null) => { g.drop(); setChosen(next); };
   return (
     <Row label="Budgets">
-      <form onSubmit={(e) => void save(e)}>
-        <BudgetTicks idPrefix={`bud-${u.id}`} legend={`Budgets ${u.displayName} can use`} ticked={ticked} onChange={edit} />
+      <form ref={form} onSubmit={(e) => void save(e)}>
+        <AccessChoice idPrefix={`bud-${u.id}`} legend={`Budgets ${u.displayName} can use`} given={given} onChange={edit} disabled={g.fresh.busy} />
         <div className="btnrow" style={{ marginTop: 0 }}>
           <button type="submit" className="btn blue sm" disabled={!changed || g.fresh.busy}>Save budgets</button>
-          {changed && <button type="button" className="btn ghost sm" onClick={() => edit(u.budgetIds)}>Undo changes</button>}
+          {changed && <button type="button" className="btn ghost sm" disabled={g.fresh.busy} onClick={() => edit(null)}>Undo changes</button>}
         </div>
       </form>
-      <FreshProof fresh={g.fresh} idPrefix={`bud-${u.id}`} section="people" onRetry={() => void g.retry()} onCancel={g.drop} />
+      <FreshProof fresh={g.fresh} idPrefix={`bud-${u.id}`} section="people" why={gainWords(u.displayName, budgets, u.budgets, given)}
+        onRetry={() => void g.retry()} onCancel={g.drop} />
     </Row>
   );
 }
@@ -237,9 +221,9 @@ export function SelfPanel({ me, users, go, onSteppedDown }: {
   const leavingNow = useRef(false); // a second click before the re-render still sees it
   const navigate = useNavigate();
   const asUser = users?.find((u) => u.id === me.id);
-  // A member's GET /budgets is exactly the budgets they have been given.
+  // A member's GET /budgets is exactly the budgets they have been given, each with whether they may change it.
   const { data: visible } = useBudgets();
-  const ownBudgets = (visible ?? []).map((b) => b.name).join(', ');
+  const ownBudgets = grantsText(visible, (visible ?? []).map((b) => ({ budgetId: b.id, access: b.canEdit ? 'edit' : 'view' })));
   const lastAdmin = !!asUser && !!users && isLastAdmin(asUser, users);
   const label = ways.oidcLabel;
 
@@ -469,7 +453,7 @@ export function OtherPanel({ u, users }: { u: UserSummary; users: UserSummary[] 
             qc.setQueryData<UserSummary[]>(keys.users, (old) => old?.map((x) => (x.id === saved.id ? saved : x)));
             done();
           }, guard)} />
-      <BudgetsRow key={u.budgetIds.join() + String(u.isAdmin)} u={u} />
+      <BudgetsRow key={String(u.isAdmin)} u={u} />
       <Row label="Access">
         {u.isDisabled ? (
           <>
@@ -530,7 +514,7 @@ export function InvitePanel({ inv, token, onRenewed, onCancelled }: {
   const g = useGuarded();
   const link = token ? inviteLink(window.location.origin, token) : '';
   const { data: budgets } = useBudgets();
-  const names = budgetNames(budgets, inv.budgetIds);
+  const names = grantsText(budgets, inv.budgets);
   const expiry = inviteExpiryLine(inv);
 
   async function renew() {
@@ -599,8 +583,9 @@ export function AddPanel({ onInvited, onAdded, onCancel }: {
   const ways = useWays();
   const qc = useQueryClient();
   const toast = useToast();
+  const { data: budgets } = useBudgets();
   const g = useGuarded();
-  const [f, setF] = useState({ name: '', isAdmin: false, mode: 'invite' as 'invite' | 'password', username: '', password: '', budgetIds: [] as Id[] });
+  const [f, setF] = useState({ name: '', isAdmin: false, mode: 'invite' as 'invite' | 'password', username: '', password: '', budgets: [] as BudgetGrant[] });
   const pwMode = f.mode === 'password' && ways.passwordEnabled;
 
   async function submit(e: FormEvent) {
@@ -616,7 +601,7 @@ export function AddPanel({ onInvited, onAdded, onCancel }: {
       });
     } else {
       // An administrator sees every budget, so an administrator's invite carries none.
-      const body = { displayName, isAdmin: f.isAdmin, budgetIds: f.isAdmin ? [] : f.budgetIds };
+      const body = { displayName, isAdmin: f.isAdmin, budgets: f.isAdmin ? [] : f.budgets };
       await g.act((proof) => api.createInvite(proof ? { ...body, currentPassword: proof } : body), (r) => {
         void qc.invalidateQueries({ queryKey: keys.invites });
         toast(`Invite link made for ${r.invite.displayName}`);
@@ -661,7 +646,7 @@ export function AddPanel({ onInvited, onAdded, onCancel }: {
         </fieldset>
         {f.isAdmin ? <p className="note">Every budget, as an administrator.</p>
           : pwMode ? <p className="note">Give them budgets from their row once they are added.</p>
-          : <BudgetTicks idPrefix="add-b" legend="Budgets they can use" ticked={f.budgetIds} onChange={(budgetIds) => edit({ budgetIds })} />}
+          : <AccessChoice idPrefix="add-b" legend="Budgets they can use" given={f.budgets} onChange={(budgets) => edit({ budgets })} disabled={g.fresh.busy} />}
         {pwMode && (
           <div className="two">
             <div className="field sm"><label htmlFor="add-user">Username</label>
@@ -678,7 +663,7 @@ export function AddPanel({ onInvited, onAdded, onCancel }: {
           <button type="button" className="btn ghost sm" onClick={cancel}>Cancel</button>
         </div>
       </form>
-      <FreshProof fresh={g.fresh} idPrefix="add" section="people" onRetry={() => void g.retry()} onCancel={g.drop} />
+      <FreshProof fresh={g.fresh} idPrefix="add" section="people" why={f.isAdmin || pwMode ? undefined : gainWords(f.name.trim(), budgets, [], f.budgets)} onRetry={() => void g.retry()} onCancel={g.drop} />
     </div>
   );
 }

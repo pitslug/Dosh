@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import type { Budget } from '../api/types';
+import { useMayEdit } from '../budgets/access';
 import { L } from '../labels';
 import { focusHome } from '../shell/focusHome';
 import { AccountsWindow } from './AccountsWindow';
@@ -39,13 +40,17 @@ const TITLES: Record<WindowKind, string> = { accounts: L.accounts, categories: L
  * The windows of one budget (mockups/assets/windows.js): Accounts, Categories, Income and Payees, each over whatever page of the
  * budget is open. They have no address and no history entry. `budget` is the server's own entry for the budget in the
  * address, which every write in a window goes to; until the list has it, a request waits. Mounted inside the budget's
- * frame, which is keyed by budget, so a window never outlives a switch to another budget.
+ * frame, which is keyed by budget, so a window never outlives a switch to another budget. Each changes the budget, so none
+ * opens, and one that is open closes, for someone who may only view it (SPEC 4.39).
  */
 export function BudgetWindows({ budget, children }: { budget: Budget | undefined; children: ReactNode }) {
   const [req, setReq] = useState<WindowRequest | null>(null);
+  const mayEdit = useMayEdit();
+  useEffect(() => { if (!mayEdit) setReq(null); }, [mayEdit]);
   const open = useCallback((r: WindowRequest) => {
+    if (!mayEdit) return;
     setReq({ ...r, back: r.back ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null) });
-  }, []);
+  }, [mayEdit]);
   const close = useCallback(() => {
     const back = req?.back;
     setReq(null);
@@ -57,7 +62,7 @@ export function BudgetWindows({ budget, children }: { budget: Budget | undefined
   return (
     <OpenContext.Provider value={open}>
       {children}
-      {req && budget && (
+      {req && budget && mayEdit && (
         <WindowFrame title={TITLES[req.kind]} sub={budget.name} split={req.kind === 'payees'} onClose={close} focusTitle={!(req.kind === 'categories' && req.at)}>
           {req.kind === 'accounts' && <AccountsWindow budgetId={budget.id} />}
           {req.kind === 'categories' && <CategoriesWindow budgetId={budget.id} at={req.at ?? null} />}

@@ -354,3 +354,7 @@ tr.row:focus-visible { outline: 3px solid var(--mode); outline-offset: -3px; }
 .imp .newrows td:last-child { width: 7em; text-align: right; font-variant-numeric: tabular-nums; }
 .imp .isum b { font-variant-numeric: tabular-nums; }
 .imp .back { display: grid; gap: 8px; font-size: calc(13.5px * var(--type-scale)); }
+
+/* View only (SPEC 4.39): the Hidden list's entries are words, not buttons, and its box takes the focus with no ring of its own. */
+.hid-list .hopt.plain, .hid-list .hopt.plain:hover { background: none; cursor: default; }
+.hid-list:focus-visible { outline: 0; }

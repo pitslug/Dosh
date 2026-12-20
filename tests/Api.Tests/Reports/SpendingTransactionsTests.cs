@@ -153,7 +153,7 @@ public class SpendingTransactionsTests
         Assert.Equal((4L, 11_500L), (t.Cents("count"), t.Cents("totalCents")));
         Assert.Equal(item.Cents("totalCents"), t.Cents("totalCents"));
         var rows = Rows(t);
-        Assert.Equal(["2026-06-05", "2026-06-03", "2026-06-03", "2026-04-10"], rows.Select(r => r.Date).ToArray());
+        Assert.Equal(["2026-06-05", "2026-06-03", "2026-06-03", "2026-04-10"], rows.Select(r => r.Date).ToList());
         Assert.Equal(("Household", -2_500L), (rows[0].CategoryName, rows[0].Cents));
         // Both lines of the split are rows of their own under the parent's id.
         Assert.Equal([("Car: Fuel", 3_000L), ("Household", 6_000L)],
@@ -162,7 +162,7 @@ public class SpendingTransactionsTests
         Assert.Equal(("Household", 5_000L), (rows[3].CategoryName, rows[3].Cents));
 
         var uncategorised = (await app.Api.Get($"/api/reports/spending?{Range}&by=payee&focus={w.Pharmacy}")).GetProperty("focus").GetProperty("transactions");
-        Assert.Equal([ReportService.UncategorisedName, "Household"], Rows(uncategorised).Select(r => r.CategoryName).ToArray());
+        Assert.Equal([ReportService.UncategorisedName, "Household"], Rows(uncategorised).Select(r => r.CategoryName).ToList());
 
         var transfer = (await app.Api.Get($"/api/reports/spending?{Range}&by=payee&focus=transfer:{w.Savings}")).GetProperty("focus").GetProperty("transactions");
         Assert.Equal(("Shares (transfer)", 1_500L), (Assert.Single(Rows(transfer)).PayeeName, transfer.Cents("totalCents")));

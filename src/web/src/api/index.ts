@@ -3,6 +3,7 @@ import { createHttpApi, signInUrl } from './http';
 import { createFixtureApi } from './fixtures';
 import { FIXTURE_TODAY } from './fixtures/seed';
 import { reportBudgetGone } from './budgetGone';
+import { reportBudgetViewOnly } from './budgetViewOnly';
 
 /** VITE_USE_FIXTURES=true (or `npm run dev:fixtures`) runs against invented data instead of the API. */
 export const useFixtures = import.meta.env.VITE_USE_FIXTURES === 'true';
@@ -11,7 +12,7 @@ export const useFixtures = import.meta.env.VITE_USE_FIXTURES === 'true';
 export const fixtureToday: string | null = useFixtures ? FIXTURE_TODAY : null;
 
 const toSignIn = () => window.location.assign(signInUrl(window.location));
-const options = { onUnauthorised: toSignIn, onBudgetNotFound: reportBudgetGone };
+const options = { onUnauthorised: toSignIn, onBudgetNotFound: reportBudgetGone, onBudgetViewOnly: reportBudgetViewOnly };
 
 export const api: Api = useFixtures ? createFixtureApi(options) : createHttpApi(options);
 

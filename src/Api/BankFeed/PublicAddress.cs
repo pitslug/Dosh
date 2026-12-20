@@ -49,7 +49,8 @@ public static class PublicAddress
         return request.IsHttps ? null : NotHttpsWords;
     }
 
-    private static bool LooksPublic(string host)
+    /// <summary>False for a loopback or private address and for a name with no dot.</summary>
+    internal static bool LooksPublic(string host)
     {
         host = host.Trim('[', ']');
         if (IPAddress.TryParse(host, out var address)) return !IsPrivateOrLoopback(address);

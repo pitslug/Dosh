@@ -2,7 +2,7 @@
 // how people and invites read, and what the invite landing page says. Dates are
 // formatted from the server's UTC values; nothing else about them is worked out
 // here (SPEC 4.1b).
-import type { Invite, UserSummary } from '../api/types';
+import type { Budget, BudgetGrant, Invite, UserSummary } from '../api/types';
 import { longDate, shortDate } from '../dates';
 import { signInErrorText } from '../labels';
 
@@ -78,6 +78,37 @@ export function lastUsedText(day: string | null): string {
   // The month's length from UTC arithmetic (day 0 of the next month), so no local time zone takes part.
   if (mo < 1 || mo > 12 || d < 1 || d > new Date(Date.UTC(y, mo, 0)).getUTCDate()) return 'Never';
   return `${d} ${MONTH_SHORT[mo - 1]} ${y}`;
+}
+
+/** What a person may do in a budget (SPEC 4.39), as a choice. */
+export const ACCESS_TEXT = { none: 'No access', view: 'View only', edit: 'Can edit' } as const;
+
+type Named = Pick<Budget, 'id' | 'name'>;
+const accessOf = (given: readonly BudgetGrant[], budgetId: string) => given.find((g) => g.budgetId === budgetId)?.access ?? null;
+
+/** "Household (can edit), Trying things out (view only)", in the list's order; a budget not given is left out. */
+export function grantsText(budgets: readonly Named[] | undefined, given: readonly BudgetGrant[]): string {
+  return (budgets ?? []).flatMap((b) => { const a = accessOf(given, b.id); return a ? [`${b.name} (${ACCESS_TEXT[a].toLowerCase()})`] : []; }).join(', ');
+}
+
+/** Whether two sets give the same access to every budget, whatever their order. */
+export const sameGrants = (a: readonly BudgetGrant[], b: readonly BudgetGrant[]): boolean =>
+  a.length === b.length && a.every((g) => accessOf(b, g.budgetId) === g.access);
+
+const listed = (names: string[]) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1] ?? ''}`);
+
+/**
+ * What giving `next` adds to what is stored, for the fresh sign-in it needs: "Morgan will be able to see and change everything in
+ * Household, and see everything in Trying things out." Empty when nothing rises. Whether it needs one is the server's to say.
+ */
+export function gainWords(name: string, budgets: readonly Named[] | undefined, stored: readonly BudgetGrant[], next: readonly BudgetGrant[]): string {
+  const rises = (access: 'view' | 'edit') => (budgets ?? []).filter((b) => {
+    const now = accessOf(stored, b.id);
+    return accessOf(next, b.id) === access && now !== access && now !== 'edit';
+  }).map((b) => b.name);
+  const edit = rises('edit'), view = rises('view');
+  const gains = [edit.length && `see and change everything in ${listed(edit)}`, view.length && `see everything in ${listed(view)}`].filter(Boolean);
+  return gains.length ? `${name} will be able to ${gains.join(', and ')}.` : '';
 }
 
 /** The status column for an invited person. Whether it has expired is the server's call. */

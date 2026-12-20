@@ -8,6 +8,7 @@ import { moneyEntry } from '../../loanSimulator/form';
 import { pctOne } from '../../loanSimulator/words';
 import { formatMoney, parseAmountEntry } from '../../money';
 import { keys, refreshAfterWrite, useValuations } from '../../queries';
+import { useMayEdit } from '../../budgets/access';
 import { InfoTip } from '../../ui/InfoTip';
 import { useToast } from '../../ui/Toast';
 import { ValueChart } from './ValueChart';
@@ -37,10 +38,12 @@ const trend = (cents: number | null) => (cents === null ? '' : cents > 0 ? ' up'
 /**
  * A tracking account (docs/SPEC.md 4.29, mockups/tracking.html): its valuations as a history, like an account's register,
  * with the change and growth between them and a chart of the value over time. It is never part of the budget. Every figure
- * is the server's (`GET /accounts/{id}/valuations`); the page lays them out and works none of them out.
+ * is the server's (`GET /accounts/{id}/valuations`); the page lays them out and works none of them out. Someone who may not change
+ * the budget has the history with no Add, Edit or Delete (SPEC 4.39).
  */
 export function TrackingAccount({ account }: { account: Account }) {
   const { data: h, error } = useValuations(account.budgetId, account.id);
+  const mayEdit = useMayEdit();
   const [edit, setEdit] = useState<Edit | null>(null);
   const [asking, setAsking] = useState<ValuationHistoryRow | null>(null);
   const [problem, setProblem] = useState('');
@@ -205,7 +208,7 @@ export function TrackingAccount({ account }: { account: Account }) {
             points={[...rows].reverse().map((v) => ({ date: v.date, cents: v.amountCents }))} />}
         </section>
         <section className="pane card" aria-label="Valuations">
-          <div className="bar">
+          {mayEdit && <div className="bar">
             <button type="button" ref={refs.add} className="btn blue sm" disabled={edit !== null} onClick={() => openRow(null)}
               // It takes the focus after a save, a cancel or a delete: a held Enter or Space must not open a row again.
               onKeyDown={(e) => { if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault(); }}>+ Add valuation</button>
@@ -216,7 +219,7 @@ export function TrackingAccount({ account }: { account: Account }) {
                 <button type="button" className="btn ghost sm" onClick={() => { setAsking(null); focus('add'); }}>Cancel</button>
               </span>
             )}
-          </div>
+          </div>}
           <table>
             <thead>
               <tr>
@@ -227,13 +230,13 @@ export function TrackingAccount({ account }: { account: Account }) {
                     <span>The figure at the top is the same, from the first valuation to the latest.</span>
                   </InfoTip>
                 </th>
-                <th><span className="sr-only">Actions</span></th>
+                <th>{mayEdit && <span className="sr-only">Actions</span>}</th>
               </tr>
             </thead>
             <tbody>
-              {edit && edit.id === null && editRow(edit)}
+              {mayEdit && edit && edit.id === null && editRow(edit)}
               {rows.map((r, i) => {
-                if (edit && edit.id === r.id) return editRow(edit);
+                if (mayEdit && edit && edit.id === r.id) return editRow(edit);
                 const date = shortDateYear(r.date), cls = trend(r.changeCents);
                 return (
                   <tr key={r.id}>
@@ -242,9 +245,9 @@ export function TrackingAccount({ account }: { account: Account }) {
                     <td className={'n' + cls}>{r.changeCents === null ? 'First valuation' : signed(r.changeCents)}</td>
                     <td className={'n' + cls}>{r.growthBp === null ? '–' : growthWords(r.growthBp)}</td>
                     <td className="acts">
-                      <button type="button" className="linkbtn" aria-label={`Edit the valuation of ${date}`} onClick={() => openRow(r)}>Edit</button>
+                      {mayEdit && <><button type="button" className="linkbtn" aria-label={`Edit the valuation of ${date}`} onClick={() => openRow(r)}>Edit</button>
                       <button type="button" className="linkbtn" aria-label={`Delete the valuation of ${date}`}
-                        onClick={() => { setEdit(null); setProblem(''); setAsking(r); focus('yes'); }}>Delete</button>
+                        onClick={() => { setEdit(null); setProblem(''); setAsking(r); focus('yes'); }}>Delete</button></>}
                     </td>
                   </tr>
                 );

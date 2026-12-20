@@ -17,7 +17,7 @@ namespace Budgeting.Api.Data.Migrations
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "8.0.11")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -197,6 +197,46 @@ namespace Budgeting.Api.Data.Migrations
                     b.HasIndex("AccountId", "Date");
 
                     b.ToTable("Valuations", (string)null);
+                });
+
+            modelBuilder.Entity("Budgeting.Api.Assistant.AssistantKey", b =>
+                {
+                    b.Property<Guid>("BudgetId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("CreatedByUserId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("CreatorEpoch")
+                        .HasColumnType("integer");
+
+                    b.Property<bool>("IncludePayees")
+                        .IsConcurrencyToken()
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("KeyHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<Guid>("KeyId")
+                        .IsConcurrencyToken()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateOnly?>("LastUsedOn")
+                        .HasColumnType("date");
+
+                    b.Property<DateOnly>("MadeOn")
+                        .HasColumnType("date");
+
+                    b.HasKey("BudgetId");
+
+                    b.HasIndex("CreatedByUserId");
+
+                    b.HasIndex("KeyHash")
+                        .IsUnique();
+
+                    b.ToTable("AssistantKeys", (string)null);
                 });
 
             modelBuilder.Entity("Budgeting.Api.Auth.AdminRoster", b =>
@@ -729,6 +769,9 @@ namespace Budgeting.Api.Data.Migrations
                     b.Property<Guid>("BudgetId")
                         .HasColumnType("uuid");
 
+                    b.Property<bool>("CanEdit")
+                        .HasColumnType("boolean");
+
                     b.Property<Guid>("UserId")
                         .HasColumnType("uuid");
 
@@ -750,6 +793,9 @@ namespace Budgeting.Api.Data.Migrations
 
                     b.Property<Guid>("BudgetId")
                         .HasColumnType("uuid");
+
+                    b.Property<bool>("CanEdit")
+                        .HasColumnType("boolean");
 
                     b.Property<Guid>("InviteId")
                         .HasColumnType("uuid");
@@ -1518,6 +1564,21 @@ namespace Budgeting.Api.Data.Migrations
                         .WithMany()
                         .HasForeignKey("BudgetId")
                         .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Budgeting.Api.Assistant.AssistantKey", b =>
+                {
+                    b.HasOne("Budgeting.Api.Budgets.Budget", null)
+                        .WithOne()
+                        .HasForeignKey("Budgeting.Api.Assistant.AssistantKey", "BudgetId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Budgeting.Api.Auth.User", null)
+                        .WithMany()
+                        .HasForeignKey("CreatedByUserId")
+                        .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
 

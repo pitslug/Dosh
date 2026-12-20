@@ -44,14 +44,14 @@ describe('fixture budgets', () => {
 
   it('needs a fresh sign-in to give someone a budget, not to take one away', async () => {
     const api = admin();
-    await expect(api.setUserBudgets('u2', { budgetIds: [FIXTURE_BUDGET_ID, FIXTURE_SECOND_BUDGET_ID] })).rejects.toMatchObject({ status: 403 });
-    await expect(api.setUserBudgets('u2', { budgetIds: [] })).resolves.toMatchObject({ budgetIds: [] });
-    await expect(api.setUserBudgets('u2', { budgetIds: ['nope'] })).rejects.toMatchObject({ status: 400 });
+    await expect(api.setUserBudgets('u2', { budgets: [{ budgetId: FIXTURE_BUDGET_ID, access: 'edit' }, { budgetId: FIXTURE_SECOND_BUDGET_ID, access: 'edit' }] })).rejects.toMatchObject({ status: 403 });
+    await expect(api.setUserBudgets('u2', { budgets: [] })).resolves.toMatchObject({ budgets: [] });
+    await expect(api.setUserBudgets('u2', { budgets: [{ budgetId: 'nope', access: 'edit' }] })).rejects.toMatchObject({ status: 400 });
   });
 
   it('gives the budgets on an invite to the person who accepts it', async () => {
     const api = admin();
-    const { token } = await api.createInvite({ displayName: 'Robin', isAdmin: false, budgetIds: [FIXTURE_SECOND_BUDGET_ID], currentPassword: 'right' });
+    const { token } = await api.createInvite({ displayName: 'Robin', isAdmin: false, budgets: [{ budgetId: FIXTURE_SECOND_BUDGET_ID, access: 'edit' }], currentPassword: 'right' });
     await api.logout();
     await api.acceptInvite({ token, username: 'robin', password: 'long-enough-1' });
     expect((await api.listBudgets()).map((b) => b.id)).toEqual([FIXTURE_SECOND_BUDGET_ID]);

@@ -1,3 +1,4 @@
+using Budgeting.Api.Budgets;
 using Budgeting.Api.Data;
 using Budgeting.Api.Infrastructure;
 
@@ -23,8 +24,9 @@ public sealed class LoanSimulatorFeature : IFeature
     {
         // A run writes nothing and reads only whether a linked property account exists (in Advanced, never its value); it runs
         // in the budget so that it answers only to a member and the account is found through the budget filter.
+        // So someone who can only view the budget may use it too (docs/SPEC.md 4.39).
         budget.MapGroup("/loan-simulator").AddEndpointFilter<ApiErrorFilter>()
-            .MapPost("/run", (SimulationInputsBody inputs, AppDbContext db) => inputs.RunAsync(db));
+            .MapPost("/run", (SimulationInputsBody inputs, AppDbContext db) => inputs.RunAsync(db)).OpenToViewers();
         budget.MapGroup("/accounts").AddEndpointFilter<ApiErrorFilter>()
             .MapGet("/{id:guid}/loan-simulator/start", (Guid id, LoanSimulatorStart start) => start.FromLoanAsync(id));
 

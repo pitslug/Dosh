@@ -94,6 +94,9 @@ public static class OidcSetup
         // the SameSite=Lax session cookie, which linking and re-authentication need to see.
         options.ResponseMode = OpenIdConnectResponseMode.Query;
         options.UsePkce = true;
+        // The browser carries the request, as it always has. Left alone, .NET 9 and later send it from here first (with the
+        // client secret) to any provider that offers it.
+        options.PushedAuthorizationBehavior = PushedAuthorizationBehavior.Disable;
         options.CallbackPath = AuthNames.OidcCallbackPath;
         options.SignInScheme = AuthNames.CookieScheme;
         options.SaveTokens = false;                       // tokens are not kept in the session

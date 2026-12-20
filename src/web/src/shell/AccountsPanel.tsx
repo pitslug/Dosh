@@ -10,6 +10,7 @@ import { formatMoney } from '../money';
 import { useAccounts, useAuthConfig, useVersion } from '../queries';
 import { accountPath, allAccountsPath } from '../budgets/paths';
 import { useBudgetId } from '../budgets/scope';
+import { useMayEdit } from '../budgets/access';
 import { PencilIcon } from '../ui/icons';
 import { groupAccounts, type PanelGroup } from './accountGroups';
 import { FEED_STOPPED_MEMBER_TEXT, FEED_STOPPED_TEXT, GROUP_FEED_TEXT } from '../bankFeed/logic';
@@ -55,8 +56,9 @@ export const ACCOUNT_EDIT_HINT = 'Right-click, long-press or press Shift+F10 to 
  * asked for, so the dialog gives it back there. After a long press the finger's lift is stopped (`touchend` is prevented),
  * so the tap that would follow opens nothing, and the browser's own contextmenu that follows is ignored (or, if it comes
  * first, is the long press). The row's text is not selected nor the browser's callout shown on a touch screen (CSS).
+ * Someone who may not change the budget (`mayEdit` false, SPEC 4.39) gets none of it: the browser's own menu and keys are left alone.
  */
-function useAccountEdit(onEdit: (id: string) => void) {
+function useAccountEdit(onEdit: (id: string) => void, mayEdit: boolean) {
   const press = useRef<{ x: number; y: number; timer: number; fired: boolean } | null>(null);
   const firedAt = useRef(0);
   /**
@@ -96,7 +98,7 @@ function useAccountEdit(onEdit: (id: string) => void) {
   };
 
   /** The pointer and touch handlers, on the whole row (the balance too). */
-  const rowProps = (a: Account) => ({
+  const rowProps = (a: Account) => (!mayEdit ? {} : {
     onContextMenu: (e: MouseEvent<HTMLElement>) => {
       e.preventDefault();
       const row = e.currentTarget;
@@ -128,7 +130,7 @@ function useAccountEdit(onEdit: (id: string) => void) {
   });
 
   /** The link's: the keys, no dragging, and the dialog announced. */
-  const linkProps = (a: Account) => ({
+  const linkProps = (a: Account) => (!mayEdit ? { draggable: false } : {
     draggable: false,
     'aria-haspopup': 'dialog' as const,
     onKeyDown: (e: KeyboardEvent<HTMLElement>) => {
@@ -147,7 +149,8 @@ function useAccountEdit(onEdit: (id: string) => void) {
 /**
  * The accounts side panel. `top` sits above the accounts: the budget menu, where the panel is beside the page. All accounts
  * (owner, 2 December 2026) is the first row under the heading, above the groups, with no figure; `allActive` while it is
- * open. It carries no dot (owner, 4 December 2026): each account that waits has its own.
+ * open. It carries no dot (owner, 4 December 2026): each account that waits has its own. For someone who may not change the
+ * budget the teal dot, a job to do, is left out with every control that edits; a stopped feed's red one stays (SPEC 4.39).
  */
 export function AccountsPanel({ activeId, allActive = false, top, onAdd, onEdit }: {
   activeId: string | undefined; allActive?: boolean; top?: ReactNode; onAdd: (() => void) | null; onEdit: (id: string) => void;
@@ -158,12 +161,13 @@ export function AccountsPanel({ activeId, allActive = false, top, onAdd, onEdit 
   const { data: config } = useAuthConfig();
   const [open, setOpen] = useState<Record<PanelGroup, boolean>>({ cash: true, credit: true, loan: true, tracking: true, closed: false });
   const uid = useId();
-  const menu = useAccountEdit(onEdit);
+  const mayEdit = useMayEdit();
+  const menu = useAccountEdit(onEdit, mayEdit);
   const hintId = `${uid}-menu`;
 
   return (
-    <div className="acct-list">
-      <Described id={hintId} text={ACCOUNT_EDIT_HINT} />
+    <div className={mayEdit ? 'acct-list' : 'acct-list viewing'}>
+      {mayEdit && <Described id={hintId} text={ACCOUNT_EDIT_HINT} />}
       {top}
       <div className="acct-scroll">
       <h2>{L.accounts}</h2>
@@ -173,7 +177,7 @@ export function AccountsPanel({ activeId, allActive = false, top, onAdd, onEdit 
         </Link>
       </div>
       {groupAccounts(accounts ?? []).map(({ group, accounts: list, totalCents }) => {
-        const groupWaits = !open[group] && list.some((a) => a.attentionCount > 0);
+        const groupWaits = mayEdit && !open[group] && list.some((a) => a.attentionCount > 0);
         const groupStops = !open[group] && list.some((a) => a.bankFeedStopped);
         const groupNote = `${uid}-g-${group}`;
         const groupFeedNote = `${uid}-gf-${group}`;
@@ -192,20 +196,20 @@ export function AccountsPanel({ activeId, allActive = false, top, onAdd, onEdit 
             {open[group] && list.map((a) => {
               const note = `${uid}-a-${a.id}`;
               const feedNote = `${uid}-af-${a.id}`;
-              const waits = a.attentionCount > 0;
+              const waits = mayEdit && a.attentionCount > 0;
               const stops = a.bankFeedStopped;
               // The dot's words: its tooltip, and the pencil's while the pencil stands in its place.
               const dotWords = waits || stops ? dotTitle([stops && stoppedText(a), waits && attentionText(a.attentionCount)]) : undefined;
               return (
                 <div key={a.id} className={'acct' + (a.id === activeId ? ' on' : '')} {...menu.rowProps(a)}>
-                  <Link to={accountPath(a.budgetId, a.id)} aria-current={a.id === activeId ? 'page' : undefined} aria-describedby={ids([stops && feedNote, waits && note, hintId])}
+                  <Link to={accountPath(a.budgetId, a.id)} aria-current={a.id === activeId ? 'page' : undefined} aria-describedby={ids([stops && feedNote, waits && note, mayEdit && hintId])}
                     {...menu.linkProps(a)}>
                     {(waits || stops) && <AttentionDot label={dotWords ?? ''} stop={stops} />}
                     <span className="nm">{a.name}</span>
                   </Link>
                   {stops && <Described id={feedNote} text={stoppedText(a)} />}
                   {waits && <Described id={note} text={attentionText(a.attentionCount)} />}
-                  <button type="button" className="pen" tabIndex={-1} aria-label={`Edit ${a.name}`} title={dotWords} onClick={(e) => menu.edit(a.id, e.currentTarget.parentElement)}><PencilIcon /></button>
+                  {mayEdit && <button type="button" className="pen" tabIndex={-1} aria-label={`Edit ${a.name}`} title={dotWords} onClick={(e) => menu.edit(a.id, e.currentTarget.parentElement)}><PencilIcon /></button>}
                   <b className={neg(a.balanceCents)}>{formatMoney(a.balanceCents)}</b>
                 </div>
               );
@@ -213,7 +217,7 @@ export function AccountsPanel({ activeId, allActive = false, top, onAdd, onEdit 
           </div>
         );
       })}
-      <button type="button" className="btn ghost addacct" disabled={!onAdd} onClick={() => onAdd?.()}>+ Add account</button>
+      {mayEdit && <button type="button" className="btn ghost addacct" disabled={!onAdd} onClick={() => onAdd?.()}>+ Add account</button>}
       </div>
       <div className="acct-foot">
         {running && <UpdateBox view={running} appName={config?.appName} />}

@@ -148,7 +148,7 @@ public class BudgetDeletionTests
         {
             var invite = new Invite { DisplayName = "Pending", TokenHash = new string('A', 64), CreatedAt = DateTimeOffset.UtcNow, ExpiresAt = DateTimeOffset.UtcNow.AddDays(7), CreatedByUserId = adminId };
             db.Add(invite);
-            db.Add(new InviteBudget { InviteId = invite.Id, BudgetId = doomed });
+            db.Add(new InviteBudget { InviteId = invite.Id, BudgetId = doomed, CanEdit = true });
             await db.SaveChangesAsync();
         });
         // An import id a merge kept on a category (docs/SPEC.md 4.9, "Merging a category"): only a merge writes one.

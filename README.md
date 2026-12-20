@@ -291,6 +291,15 @@ New transactions are bold until you approve them. Check the category, then click
 
 Choose the dates at the top, including this or last financial year, and which accounts to count.
 
+## Ask an AI assistant about your budget
+
+If you use an AI assistant such as Claude, it can answer questions like "what did we spend on groceries last month?" from your own figures. It can read one budget and can't change anything.
+
+1. An administrator opens **Budget settings** and, under **AI assistant**, presses **Turn on**.
+2. Copy the address and the key into the assistant. [AI assistant in docs/DEPLOY.md](docs/DEPLOY.md#ai-assistant) has the steps for Claude.
+
+What the assistant reads goes to the company that runs it, so it is off until you turn it on. Payees and notes are left out unless you tick **Include payees and notes**. On a Windows PC, or a server you can only reach at home, it works with Claude Code on that PC or network, and not with Claude's website.
+
 ## Loans and the loan simulator
 
 Add a home or personal loan as an account, with its rate and repayment. Dosh adds a category for the repayments and asks for the money before each one is due. You can also say which offset account goes with the loan.
@@ -301,7 +310,7 @@ The **Loan simulator** shows what would happen if you did something different: p
 
 ## More people and more budgets
 
-**Another person.** An administrator can go to **Settings**, **Users**, **+ Add a user**, choose the invite link, and tick the budgets they can use. This is most useful on a server, where they can sign in from their own device.
+**Another person.** An administrator can go to **Settings**, **Users**, **+ Add a user**, choose the invite link, and choose **Can edit** or **View only** for each budget they should see. View only suits someone like a financial planner: they see everything in the budget, the reports included, and can change nothing. Adding people is most useful on a server, where they can sign in from their own device.
 
 **Another budget.** An administrator can choose **New budget** in the menu under your budget's name. Each budget has its own accounts, categories and transactions.
 
@@ -313,7 +322,7 @@ Something wrong, or an idea? [Open an issue](https://github.com/pitslug/Dosh/iss
 
 # Privacy
 
-Your data stays in your own copy of Dosh. Once a day Dosh asks GitHub whether there is a new version, and sends nothing about you or your budget. If you connect a bank, the [privacy notice](https://pitslug.github.io/Dosh/privacy) covers it.
+Your data stays in your own copy of Dosh, unless you turn on **AI assistant**, which lets the assistant you choose read one budget. Once a day Dosh asks GitHub whether there is a new version, and sends nothing about you or your budget. If you connect a bank, the [privacy notice](https://pitslug.github.io/Dosh/privacy) covers it.
 
 # Licence
 

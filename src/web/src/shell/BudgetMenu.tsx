@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { budgetPath, budgetSettingsPath, REOPEN_GETTING_STARTED, switchPath } from '../budgets/paths';
 import { useBudgetId } from '../budgets/scope';
+import { useCanEdit } from '../budgets/access';
 import { L } from '../labels';
 import { useBudgets, useMe } from '../queries';
 import { newBudgetPath } from '../settings/logic';
@@ -13,10 +14,15 @@ import { useOpenWindow, type WindowKind } from '../windows/BudgetWindows';
  * 17 December 2026) and Getting started (the card on the budget page, SPEC 4.38), the other
  * budgets the person can see (to switch to the same page of another), and for an administrator New budget. It is on
  * every page of a budget and on no other page.
+ *
+ * For someone who may only view the budget (SPEC 4.39) "View only" sits beside the name, the one notice of it, and the menu keeps
+ * only the other budgets; with nothing in it the name is plain text. When the budget list cannot be read, so that nothing can be
+ * changed, it says so here, on every page alike.
  */
 export function BudgetMenu() {
   const budgetId = useBudgetId();
-  const { data: budgets } = useBudgets();
+  const { data: budgets, error, refetch } = useBudgets();
+  const canEdit = useCanEdit();
   const isAdmin = useMe().data?.isAdmin ?? false;
   const { pathname, search } = useLocation();
   const [open, setOpen] = useState(false);
@@ -34,9 +40,8 @@ export function BudgetMenu() {
   // A change of page (a switch, or anything else) closes the menu.
   useEffect(() => { setOpen(false); }, [pathname]);
 
-  // Until the budget list has loaded (or if it cannot be read) the menu is still there, under a plain name: this
-  // budget's own items need only its id from the address. A budget missing from a loaded list is reported gone by the
-  // page that reads it.
+  // Until the budget list has loaded (or if it cannot be read) there is a plain name and nothing of this budget's own. A budget
+  // missing from a loaded list is reported gone by the page that reads it.
   const name = budgets?.find((b) => b.id === budgetId)?.name ?? L.budget;
   const others = (budgets ?? []).filter((b) => b.id !== budgetId);
   const menuId = `${id}-menu`;
@@ -47,6 +52,15 @@ export function BudgetMenu() {
     <button type="button" className="bmwin" aria-haspopup="dialog" onClick={() => { close(); openWindow({ kind, back: button.current }); }}>{label}</button>
   );
 
+  const viewTag = canEdit === 'no' ? <span className="tag viewtag">{L.viewOnly}</span> : null;
+  const unread = error && !budgets ? (
+    <p className="err" role="alert">{L.budgetsUnread}{' '}<button type="button" className="btn ghost sm" onClick={() => void refetch()}>{L.tryAgain}</button></p>
+  ) : null;
+  if (canEdit !== 'yes' && !others.length && !isAdmin) {
+    // Focusable by the app, not by Tab: the last of the places the focus goes to when what held it has gone (`focusHome`).
+    return <div className="budgetpick"><p className="budgetname plain" title={name} tabIndex={-1}><span>{name}</span>{viewTag}</p>{unread}</div>;
+  }
+
   return (
     <div className="budgetpick" ref={box}
       onKeyDown={(e) => { if (e.key === 'Escape' && open) { e.stopPropagation(); setOpen(false); button.current?.focus(); } }}
@@ -54,13 +68,14 @@ export function BudgetMenu() {
       // does not: Safari blurs that way when an item or the menu's own heading is pressed, and closing then would drop
       // the click. Clicks outside are closed by the mousedown listener above.
       onBlur={(e) => { if (open && e.relatedTarget && !box.current?.contains(e.relatedTarget as Node)) setOpen(false); }}>
-      <button type="button" className="budgetname" ref={button} aria-expanded={open} aria-controls={menuId}
-        aria-label={`${name}: budget menu`} onClick={() => setOpen(!open)}>
-        <span>{name}</span><span aria-hidden="true">▾</span>
+      <button type="button" className="budgetname" title={name} ref={button} aria-expanded={open} aria-controls={menuId}
+        aria-label={`${name}${viewTag ? ', view only' : ''}: budget menu`} onClick={() => setOpen(!open)}>
+        <span>{name}</span>{viewTag}<span aria-hidden="true">▾</span>
       </button>
+      {unread}
       {open && (
         <div className="budgetmenu" id={menuId}>
-          <div role="group" aria-labelledby={`${id}-this`}>
+          {canEdit === 'yes' && <div role="group" aria-labelledby={`${id}-this`}>
             <h3 id={`${id}-this`}>This budget</h3>
             <Link to={budgetSettingsPath(budgetId)} onClick={close}>{L.budgetSettings}</Link>
             {windowEntry('accounts', L.accounts)}
@@ -69,7 +84,7 @@ export function BudgetMenu() {
             {windowEntry('payees', L.payees)}
             {/* The card on the budget page, at any time (owner, 19 December 2026); the month on screen stays. */}
             <Link to={budgetPath(budgetId) + (pathname === budgetPath(budgetId) ? search : '')} state={REOPEN_GETTING_STARTED} onClick={close}>{L.gettingStarted}</Link>
-          </div>
+          </div>}
           {others.length > 0 && (
             <div role="group" aria-labelledby={`${id}-switch`}>
               <h3 id={`${id}-switch`}>Switch to</h3>

@@ -1174,6 +1174,29 @@ tr.group .gnm:focus-visible { outline: 3px solid var(--mode); outline-offset: 2p
 .infotip-pop > * { display: block; margin: 0; }
 .infotip-pop > * + * { margin-top: 6px; }
 
+/* View only, per budget (owner, 20 December 2026; SPEC 4.39): what a person who may see a budget but not change it sees, and the
+   choice of access in Settings. */
+.budgetname .viewtag { margin-left: auto; flex: none; }
+.budgetname.plain { margin: 0; cursor: default; }
+.budgetname.plain:hover { border-color: var(--line); }
+/* With no pencil to take its place, a stopped feed's dot stays while the row is pointed at. */
+.acct-list.viewing .acct:hover .att, .acct-list.viewing .acct a:focus-visible .att { visibility: visible; }
+span.st { cursor: default; }
+.nocat { color: var(--muted); }
+.accessrow { display: grid; grid-template-columns: minmax(0, 1fr) 140px; gap: 12px; align-items: center; }
+.accessrow label { min-width: 0; overflow-wrap: anywhere; }
+.accessrow select { width: 100%; }
+.ldfacts { margin: 0; }
+.ldfacts > div { display: flex; justify-content: space-between; gap: 16px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.ldfacts dt { color: var(--muted); }
+.ldfacts dd { margin: 0; font-variant-numeric: tabular-nums; }
+/* No rows to tick and no link icon: the two narrow columns stay, so every row keeps the header's count, and take no more than the edge. */
+@media (min-width: 761px) {
+  .reg table.viewing thead th:nth-child(1) { width: 10px; }
+  .reg table.viewing thead th:nth-child(2) { width: 0; }
+}
+.reg table.viewing th:nth-child(-n+2), .reg table.viewing td:nth-child(-n+2) { padding-left: 0; padding-right: 0; }
+
 /* A box you type in never takes the page's focus ring: a ring round a box that has its own border reads as a heavy double
    box (owner, 3 December 2026). Its border takes the colour instead; a box marked wrong keeps its red one. Buttons, links
    and rows keep the ring. These rules stay last in the file, so no later border or ring wins over them. */

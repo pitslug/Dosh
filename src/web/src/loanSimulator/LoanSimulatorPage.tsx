@@ -5,6 +5,7 @@ import { api, errorText } from '../api';
 import type { LoanScenario, SimulationInputs, SimulationResult } from '../api/types';
 import { accountPath, loanSimulatorPath } from '../budgets/paths';
 import { useBudgetId } from '../budgets/scope';
+import { useCanEdit } from '../budgets/access';
 import { today } from '../clock';
 import { monthShortYear, shortDate, shortDateYear, toIso } from '../dates';
 import { formatMoney } from '../money';
@@ -42,7 +43,8 @@ const dirtyOf = (c: Current | null) => !!c?.form && (c.saved === null || c.saved
  * The loan simulator (docs/SPEC.md 4.27; mockups/loan-simulator.html): a projection of a loan, minimum repayments alone
  * against the person's own strategy. It reads the budget's loans, writes only saved scenarios, and works out no figure: a
  * run is sent 300 ms after the last change, any run still on its way is cancelled, and only the answer to the inputs on
- * screen is drawn.
+ * screen is drawn. Someone who may not change the budget may try any figure and open any scenario, with nothing to save and so
+ * nothing asked on leaving (SPEC 4.39).
  */
 export function LoanSimulatorPage() {
   const budgetId = useBudgetId();
@@ -52,6 +54,8 @@ export function LoanSimulatorPage() {
   const location = useLocation();
   const { data: accounts } = useAccounts(budgetId);
   const { data: scenarios } = useQuery({ queryKey: keys.loanScenarios(budgetId), queryFn: () => api.forBudget(budgetId).listLoanScenarios() });
+  const canEdit = useCanEdit();
+  const mayEdit = canEdit === 'yes';
   const [cur, setCur] = useState<Current | null>(null);
   const [pickerOpen, setPickerOpen] = useState(true);
   const [ask, setAsk] = useState<Ask | null>(null);
@@ -95,7 +99,7 @@ export function LoanSimulatorPage() {
 
   const curRef = useRef(cur);
   curRef.current = cur;
-  const dirty = dirtyOf(cur);
+  const dirty = mayEdit && dirtyOf(cur);
   // A page left with changes not saved asks the browser's own question; nothing is kept in the browser.
   useEffect(() => {
     if (!dirty) return;
@@ -145,7 +149,7 @@ export function LoanSimulatorPage() {
   /** Opening another or starting a new one asks first while there are changes not saved. */
   const go = (next: Next) => {
     setPickerOpen(false);
-    if (dirtyOf(cur)) { openAsk({ kind: 'leave', then: next, err: '' }); return; }
+    if (dirty) { openAsk({ kind: 'leave', then: next, err: '' }); return; }
     void perform(next);
   };
 
@@ -386,6 +390,8 @@ export function LoanSimulatorPage() {
       + (propHistory.growthBp !== null && propHistory.growthSince ? ` It has grown ${pctOne(propHistory.growthBp)} a year on average since ${monthShortYear(propHistory.growthSince)}.` : '');
   const from = cur ? loanName(cur.accountId) : null;
   const isNew = cur?.id === null;
+  // The frame keeps this page through a reduction of access (`BudgetFrame`), for its figures: its question and refusal go here.
+  useEffect(() => { if (canEdit === 'no') { setAsk(null); setHeadError(''); } }, [canEdit]);
 
   return (
     <div className="col sim">
@@ -423,7 +429,7 @@ export function LoanSimulatorPage() {
             {from && <span className="from">Started from {from}</span>}
             <span className="acts">
               {cur.form && (from || (cur.form.advanced && cur.form.propFrom)) && <button type="button" className="btn ghost" onClick={() => void refresh()}>Refresh</button>}
-              <button type="button" className="btn" disabled={!cur.form || (!isNew && !dirty)}
+              {mayEdit && <><button type="button" className="btn" disabled={!cur.form || (!isNew && !dirty)}
                 onClick={() => {
                   setHeadError('');
                   if (isNew) openAsk({ kind: 'saveas', name: cur.name, err: '' });
@@ -433,14 +439,14 @@ export function LoanSimulatorPage() {
                 onClick={() => openAsk({ kind: 'saveas', name: isNew ? cur.name : `${cur.name} copy`, err: '' })}>Save as</button>
               <button type="button" className="btn ghost" disabled={!isNew && !cur.saved?.body} onClick={() => openAsk({ kind: 'rename', name: cur.name, err: '' })}>Rename</button>
               <button type="button" className="btn ghost" disabled={isNew} title={isNew ? 'This scenario is not saved yet' : undefined}
-                onClick={() => openAsk({ kind: 'delete', err: '' })}>Delete</button>
+                onClick={() => openAsk({ kind: 'delete', err: '' })}>Delete</button></>}
             </span>
           </>}
         </div>
         {headError && <div className="failbox" role="alert">{headError}</div>}
       </header>
 
-      {ask && cur && <AskBar ask={ask} name={cur.name} inputRef={askRef} yesRef={askYesRef} onKey={onAskKey} onAnswer={(yes) => void answerAsk(yes)}
+      {ask && cur && mayEdit && <AskBar ask={ask} name={cur.name} inputRef={askRef} yesRef={askYesRef} onKey={onAskKey} onAnswer={(yes) => void answerAsk(yes)}
         onAnswerLeave={(choice) => {
           if (choice === 'cancel') putAway();
           else if (choice === 'discard' && ask.kind === 'leave') void perform(ask.then);

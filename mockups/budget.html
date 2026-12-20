@@ -39,6 +39,7 @@ function emptyNote() {
   const [note, link] = !GROUPS.length ? ['No categories yet.', 'Add groups and categories']
     : ALL_HIDDEN ? ['Every category is hidden.', 'Show them in Categories']
     : ['No categories yet.', 'Add categories'];
+  if (viewOnly()) return `<div class="emptynote"><p>${note}</p></div>`;
   return `<div class="emptynote"><p>${note}</p><p><a href="budget.html?window=categories" data-win-open="categories">${link}</a></p></div>`;
 }
 
@@ -74,6 +75,7 @@ const STARTER = [
   ['Goals', ['Emergency fund', 'Holiday', 'Christmas and gifts']],
 ];
 function gettingStarted() {
+  if (viewOnly()) return '';
   if (!START_OPEN && (START === null || START === 'hidden')) return '';
   const done = START === null || START === 'hidden' ? START_STEPS.length : Math.max(0, Math.min(START_STEPS.length, Number(START) || 0));
   if (done >= START_STEPS.length && !START_OPEN) return '';
@@ -106,7 +108,7 @@ function underfundedButton() {
   const { total } = fundFigures();
   if (!total) return `<div class="fact"><span>Underfunded</span><b style="color:var(--ok)">Nothing</b><span>every need is met</span></div>`;
   return `<div class="fact"><span>Underfunded</span><b>${fmt(total)}</b>
-    <button class="linkbtn" data-act="fund" aria-haspopup="dialog" aria-expanded="${!!state.fund}" title="Tops up underfunded categories, most critical first. Asks before taking Unallocated below zero.">Fund it</button></div>`;
+    ${viewOnly() ? '' : `<button class="linkbtn" data-act="fund" aria-haspopup="dialog" aria-expanded="${!!state.fund}" title="Tops up underfunded categories, most critical first. Asks before taking Unallocated below zero.">Fund it</button>`}</div>`;
 }
 /* Fund until next pay (owner, 6 December 2026): from today through the day before the soonest pay strictly after today,
    each line funded as Fund this week funds it, through that day instead. Shown beside Underfunded in this month whenever a
@@ -127,7 +129,7 @@ function untilPayFact() {
   const label = `<span>Needed before ${day(new Date(u.date + 'T00:00'))}</span>`;
   if (!u.total) return `<div class="fact untilpay">${label}<b style="color:var(--ok)">Nothing</b><span>funded until next pay</span></div>`;
   return `<div class="fact untilpay">${label}<b>${fmt(u.total)}</b>
-    <button class="linkbtn" data-act="fundpay" aria-haspopup="dialog" aria-expanded="${!!(state.fund && state.fund.pay)}" title="Funds every category to the day before next pay, most critical first. Asks before taking Unallocated below zero.">Fund until next pay</button></div>`;
+    ${viewOnly() ? '' : `<button class="linkbtn" data-act="fundpay" aria-haspopup="dialog" aria-expanded="${!!(state.fund && state.fund.pay)}" title="Funds every category to the day before next pay, most critical first. Asks before taking Unallocated below zero.">Fund until next pay</button>`}</div>`;
 }
 /* The same choices as Fund it, with this period's figures. */
 function fundUntilPay(belowZero, source) {
@@ -294,7 +296,7 @@ function daysOfCashFact() {
 function nextPayFact() {
   const next = PAYS.slice().sort((a, b) => a.next.localeCompare(b.next))[0];
   return next && !noPay ? `<div class="fact"><span>Next pay</span><b>${fmt(next.amount, true)}</b><span>${esc(next.who)}, ${day(iso(next.next))}</span></div>`
-    : `<div class="fact"><span>Next pay</span><b>None set</b><a href="budget.html?window=income" data-win-open="income">Set up pay</a></div>`;
+    : `<div class="fact"><span>Next pay</span><b>None set</b>${viewOnly() ? '' : '<a href="budget.html?window=income" data-win-open="income">Set up pay</a>'}</div>`;
 }
 function headline() {
   const u = state.unallocated, cls = u === 0 ? 'zero' : u < 0 ? 'negv' : 'pos';
@@ -313,7 +315,7 @@ function headline() {
       <button type="button" class="mbtn" data-act="nextmonth" aria-label="Next month" title="Next month">›</button>
     </div>
     <p class="subline">${modeShort()}</p>
-    <div class="subright"><span class="undo-pair">${step('Undo', undoStack, 'Ctrl+Z', UICON.undo, 'undo')}${step('Redo', redoStack, 'Ctrl+Y', UICON.redo, 'redo')}</span>
+    <div class="subright">${viewOnly() ? '' : `<span class="undo-pair">${step('Undo', undoStack, 'Ctrl+Z', UICON.undo, 'undo')}${step('Redo', redoStack, 'Ctrl+Y', UICON.redo, 'redo')}</span>`}
       ${segHtml('dir', DIRS, dir)}
       <span class="seg mode" role="group" aria-label="mode">
         <button data-mode="now" aria-pressed="${state.mode === 'now'}">Now</button>
@@ -333,7 +335,7 @@ function modebar() {
     Pay ${fmt(inc, true)}, costs ${fmt(cost, true)}, left over <b>${fmt(inc - cost, true)}</b> a ${per()}.</p>`;
 }
 function why(it) {
-  if (it.children) return 'Total of its line items. Allocate to them, not here.';
+  if (it.children) return viewOnly() ? 'Total of its line items.' : 'Total of its line items. Allocate to them, not here.';
   if (it.note) return it.note;
   if (it.kind === 'weekly') return `${fmt(it.perWeek, true)} a week × ${WEEKS_IN_MONTH} Fridays = ${fmt(it.perWeek * WEEKS_IN_MONTH, true)}.`;
   if (it.kind === 'fortnightly') return `Half of ${fmt(it.perFortnight, true)} a fortnight × ${WEEKS_IN_MONTH} Fridays = ${fmt(Math.ceil(it.perFortnight * WEEKS_IN_MONTH / 2), true)}.`;
@@ -341,7 +343,7 @@ function why(it) {
   if (it.kind === 'bill') return `${fmt(it.assigned)} of ${fmt(it.amount)} assigned towards ${day(iso(it.due), { day: 'numeric', month: 'long' })}; ${it.monthsLeft === 1 ? '1 month' : it.monthsLeft + ' months'} left, this one included.`;
   return `A flat ${fmt(it.perMonth, true)} every month.`;
 }
-const canAlloc = it => !it.children && !(it.kind === 'system' && !it.perMonth);
+const canAlloc = it => !viewOnly() && !it.children && !(it.kind === 'system' && !it.perMonth);
 function allocCell(it, where) {
   const key = where + ':' + it.id;
   if (!canAlloc(it)) return fmt(it.children ? figures(it).monthAllocated : it.allocated);
@@ -389,10 +391,11 @@ function fundSet(id, to) {
 /* Move money (owner, 2 December 2026): click a category's Available figure. Positive or zero: Move, the whole Available,
    To. Overspent: Cover, the overspend, From. Unallocated first, then categories under their groups, line items indented;
    the category itself and categories holding line items are not offered. One step to undo. */
-const canMove = it => !it.children;
+const canMove = it => !viewOnly() && !it.children;
 const moveName = it => { const a = figures(it).available; return a < 0 ? `Cover ${it.name}, overspent by ${fmt(-a)}` : `Move money out of ${it.name}, ${fmt(a)} available`; };
 function moveFig(it, cls, where) {
   const a = figures(it).available;
+  if (viewOnly()) return `<span class="${cls.replace('edit move', '')}">${fmt(a)}</span>`;
   if (!canMove(it)) return `<span class="${cls}">${fmt(a)}</span>`;
   return `<button class="${cls}" data-move="${it.id}" data-where="${where}" aria-haspopup="dialog" aria-label="${esc(moveName(it))}">${fmt(a)}</button>`;
 }
@@ -499,7 +502,7 @@ function detail() {
       <div class="n"><small>Now, this ${per()}</small><b>${fmt(f.need, true)}</b><small>actual</small></div>
       <div class="p"><small>Plan, a ${per()}</small><b>${fmt(f.plan, true)}</b><small>averaged</small></div>
     </div>
-    ${fundBox(it)}
+    ${viewOnly() ? '' : fundBox(it)}
     <p class="why">${why(it)}</p>
     <h3 style="font-size:calc(14px * var(--type-scale))">December</h3>
     <dl><dt>${LABELS.allocated}</dt><dd>${allocCell(it, 'detail')}</dd>
@@ -508,8 +511,8 @@ function detail() {
       <dt>Funded for</dt><dd>${Math.min(...leaves(it).map(l => l.cover))} weeks</dd></dl>
     ${txns.length ? `<h3 style="font-size:calc(14px * var(--type-scale))">Latest spending</h3><ul class="mini">${txns.map(t => `<li><span>${t[0]}, ${t[1]}</span><span>${fmt(t[2])}</span></li>`).join('')}</ul>` : ''}
     <h3 style="font-size:calc(14px * var(--type-scale))">Changes this month</h3>${changesList(it)}
-    <div class="btnrow">
-      <button class="btn ghost" data-act="edit">Edit schedule</button></div>
+    ${viewOnly() ? '' : `<div class="btnrow">
+      <button class="btn ghost" data-act="edit">Edit schedule</button></div>`}
   </aside>`;
 }
 
@@ -677,6 +680,7 @@ function drawRmenu() {
 /* The row becomes the selected one, as a click on it would make it, and the menu opens at (x, y); from the keyboard
    (no x and y) under the row's name, once the redraw has put the row in view. */
 function openRmenu(id, x, y) {
+  if (viewOnly()) return;
   if (state.move) closeMove(true);
   state.sel = id; state.refocus = `[data-sel="${id}"]`; render();
   const back = $(`[data-sel="${id}"]`);
@@ -778,7 +782,7 @@ function commitRename() {
 document.addEventListener('contextmenu', e => {
   if (e.target.closest('#ctx') || Date.now() - rmenuByKey < 800) return e.preventDefault();   /* the Menu key or Shift+F10 opened it already */
   const r = e.target.closest('tr.row[data-sel], .tile[data-sel]');
-  if (!r || e.target.closest('input')) return;   /* anywhere else: the browser's own menu */
+  if (!r || viewOnly() || e.target.closest('input')) return;   /* anywhere else, or view only: the browser's own menu */
   e.preventDefault();
   openRmenu(r.dataset.sel, e.clientX, e.clientY);
 });
@@ -930,6 +934,7 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Enter' && e.target.matches('tr[data-sel]')) { state.sel = e.target.dataset.sel; render(); }
   /* Undo keys: never while typing in a field, where the browser's own text undo applies. */
   const z = (e.ctrlKey || e.metaKey) && !e.repeat && !e.target.matches('input:not([type=checkbox]), textarea, select') ? e.key.toLowerCase() : '';
+  if (viewOnly()) return;
   if (z === 'z' && !e.shiftKey) { e.preventDefault(); restore(undoStack, redoStack, 'Undo'); render(); }
   else if (z === 'y' || (z === 'z' && e.shiftKey)) { e.preventDefault(); restore(redoStack, undoStack, 'Redo'); render(); }
 });
@@ -945,7 +950,7 @@ document.addEventListener('focusout', e => {
   if (e.target.matches('input.rowrename') && renaming && !render.busy) { commitRename(); setTimeout(render, 0); }
 });
 render();
-{
+if (!viewOnly()) {
   const q = new URLSearchParams(location.search);
   if (q.get('rename') === 'row') { renaming = { id: 'groceries', draft: 'Groceries', err: '', select: true }; render(); }
   else if (q.get('rename') === 'refused') { renaming = { id: 'groceries', draft: 'Fuel', err: window.categoryNameRefusal('Fuel', 'groceries') }; render(); }

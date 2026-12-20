@@ -6,6 +6,7 @@ import { hiddenEntries, hiddenList, type HiddenEntry } from '../../budget/logic'
 import { HIDE_TEXT, L } from '../../labels';
 import { formatMoney } from '../../money';
 import { useInvalidatePlan } from '../../queries';
+import { useMayEdit } from '../../budgets/access';
 import { useToast } from '../../ui/Toast';
 
 /**
@@ -14,6 +15,7 @@ import { useToast } from '../../ui/Toast';
  * name), each entry a button that shows it at once (`PATCH /categories/{id}` with `isHidden: false`, not an undo step) with
  * a toast. The list stays open on the next entry and closes when none are left; Escape, Tab or a click elsewhere closes it;
  * the arrow keys, Home and End move. An entry shows its Available, the server's figure, only when it is not zero.
+ * Someone who may not change the budget reads the same list: its entries are not buttons, and the box itself takes the focus (SPEC 4.39).
  * `groups` is the budget as the server sent it (hidden ones included); `budgetId` the budget whose figures are on screen.
  */
 export function HiddenList({ groups, budgetId }: { groups: BudgetGroup[]; budgetId: string }) {
@@ -25,6 +27,7 @@ export function HiddenList({ groups, budgetId }: { groups: BudgetGroup[]; budget
   const tableRef = useRef<HTMLElement | null>(null);
   const toast = useToast();
   const invalidate = useInvalidatePlan();
+  const mayEdit = useMayEdit();
   // Entries being shown: a second press on one sends nothing.
   const showing = useRef(new Set<string>());
   // The entry to focus once the list is drawn again without the one shown: its index, and how many entries there were.
@@ -48,7 +51,7 @@ export function HiddenList({ groups, budgetId }: { groups: BudgetGroup[]; budget
     el.style.top = `${r.bottom + 6 + b.height > window.innerHeight ? Math.max(8, r.top - 6 - b.height) : r.bottom + 6}px`;
     el.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - b.width - 8))}px`;
     el.style.visibility = 'visible';
-    if (!el.contains(document.activeElement)) el.querySelector<HTMLElement>('.hopt')?.focus();
+    if (!el.contains(document.activeElement)) (el.querySelector<HTMLElement>('button.hopt') ?? el).focus();
   }, [open]);
 
   // After a show the list is drawn from the newest read: once the shown entry has gone, the focus goes to the entry now at
@@ -118,6 +121,13 @@ export function HiddenList({ groups, budgetId }: { groups: BudgetGroup[]; budget
   const entryButton = (entry: HiddenEntry, item: boolean) => {
     const at = ++index;
     const a = entry.availableCents;
+    if (!mayEdit) {
+      return (
+        <li key={entry.id} className={item ? 'item' : undefined}>
+          <span className="hopt plain"><span>{entry.name}</span>{a ? <b className={a < 0 ? 'neg' : undefined}>{formatMoney(a)}</b> : null}</span>
+        </li>
+      );
+    }
     return (
       <li key={entry.id} className={item ? 'item' : undefined}>
         <button type="button" className="hopt" aria-label={`Show ${entry.name}${a ? `, ${formatMoney(a)} ${L.available.toLowerCase()}` : ''}`}
@@ -131,8 +141,8 @@ export function HiddenList({ groups, budgetId }: { groups: BudgetGroup[]; budget
     <div className="hidbar">
       <button ref={control} type="button" aria-haspopup="dialog" aria-expanded={open} onClick={() => (open ? close(true) : setOpen(true))}>{HIDE_TEXT.list(count)}</button>
       {open && createPortal(
-        <div ref={box} className="move-box hid-list" role="dialog" aria-modal="true" aria-labelledby={`${id}-t`} onKeyDown={onKeyDown} style={{ visibility: 'hidden' }}>
-          <h2 id={`${id}-t`}>{HIDE_TEXT.listTitle}</h2>
+        <div ref={box} tabIndex={-1} className="move-box hid-list" role="dialog" aria-modal="true" aria-labelledby={`${id}-t`} onKeyDown={onKeyDown} style={{ visibility: 'hidden' }}>
+          <h2 id={`${id}-t`}>{mayEdit ? HIDE_TEXT.listTitle : HIDE_TEXT.listTitleView}</h2>
           <ul className="move-list">
             {list.map((g) => [
               <li key={`g-${g.id}`} className="mhead" role="presentation">{g.name}</li>,

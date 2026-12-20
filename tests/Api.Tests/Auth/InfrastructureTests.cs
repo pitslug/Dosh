@@ -73,6 +73,30 @@ public class InfrastructureTests
         Assert.Throws<TrustedProxiesException>(() => ForwardedHeadersSetup.ParseTrustedProxies(" , "));
     }
 
+    /// <summary>
+    /// "172.18.0.5/16" is how a container's own address is often printed. .NET 10 reads it as the whole 172.18.0.0/16, and
+    /// "10/8" as 0.0.0.0/8; either would trust addresses nobody named, so start-up stops as it did before.
+    /// </summary>
+    [Theory]
+    [InlineData("172.18.0.5/16")]
+    [InlineData("192.168.1.20/24")]
+    [InlineData("fd00::5/64")]
+    [InlineData("::ffff:10.0.0.5/104")]
+    [InlineData("10/8")]
+    [InlineData("10.0.0.0/33")]
+    public void A_range_whose_address_is_not_its_first_is_rejected(string entry) =>
+        Assert.Throws<TrustedProxiesException>(() => ForwardedHeadersSetup.ParseTrustedProxies(entry));
+
+    [Theory]
+    [InlineData("172.18.0.0/16", "172.18.0.0/16")]
+    [InlineData("fd00::/64", "fd00::/64")]
+    [InlineData("172.18.0.5", "172.18.0.5/32")]
+    [InlineData("::ffff:10.0.0.0/104", "10.0.0.0/8")]
+    [InlineData("::ffff:10.0.0.5", "10.0.0.5/32")]
+    [InlineData("::/0", "::/0,0.0.0.0/0")]
+    public void A_range_is_read_as_written_with_mapped_addresses_as_ipv4(string entry, string read) =>
+        Assert.Equal(read, string.Join(",", ForwardedHeadersSetup.ParseTrustedProxies(entry)));
+
     [Fact]
     public async Task Keys_kept_in_DATA_DIR_let_a_restarted_app_read_what_the_previous_one_protected()
     {

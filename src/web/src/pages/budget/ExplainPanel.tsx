@@ -9,6 +9,7 @@ import { formatMoney } from '../../money';
 import { useCategoryTransactions } from '../../queries';
 import { InfoTip } from '../../ui/InfoTip';
 import { accountPath } from '../../budgets/paths';
+import { useMayEdit } from '../../budgets/access';
 import { AllocCell } from './AllocCell';
 import { BufferPanel } from './BufferPanel';
 import { ChangesThisMonth } from './ChangesThisMonth';
@@ -55,6 +56,7 @@ function CategoryPanel({ category: c, data, ctx, allocate, mover, onEditNeed }: 
   category: BudgetCategory; data: BudgetMonth; view: BudgetView; ctx: TextContext; allocate: Allocate; mover: Mover; onEditNeed: (e: MouseEvent<HTMLButtonElement>) => void;
 }) {
   const fund = useFundPeriod(allocate.target);
+  const mayEdit = useMayEdit();
   const f = c.figures;
   const month = monthName(data.month);
   const due = dueText(c);
@@ -64,7 +66,8 @@ function CategoryPanel({ category: c, data, ctx, allocate, mover, onEditNeed }: 
   // From the budget as sent: a category whose line items are all hidden shows none here but is still a parent. A hidden
   // category is never here: the page shows none (owner, 4 December 2026).
   const leaf = allocate.mayAllocate(c);
-  const fundable = leaf;
+  // Now and Plan are plain figures, and there is nothing to fund with, for someone who may not change the budget (SPEC 4.39).
+  const fundable = leaf && mayEdit;
   const why = whyText(c, ctx, f.monthNeededCents);
   // Important, the default, has no line; what each priority means sits behind the i.
   const priority = leaf ? PRIORITY_LINE[c.priority] : null;
@@ -78,7 +81,7 @@ function CategoryPanel({ category: c, data, ctx, allocate, mover, onEditNeed }: 
       {fundable && <FundingOptions category={c} allocate={allocate} />}
       {/* The nominated buffer when it is not in effect: why, in plain words, with no figures and no buttons. */}
       {data.buffer && !data.buffer.inEffect && data.buffer.notInEffect && data.buffer.categoryId === c.id && (
-        <p className="why" role="note">{BUFFER_TEXT.notInEffect(data.buffer.notInEffect, c.name)}</p>
+        <p className="why" role="note">{BUFFER_TEXT.notInEffect(data.buffer.notInEffect, c.name, mayEdit)}</p>
       )}
       {why && <p className="why">{why}</p>}
       {priority && (
@@ -93,7 +96,7 @@ function CategoryPanel({ category: c, data, ctx, allocate, mover, onEditNeed }: 
         <dt>{L.needed}</dt><dd>{formatMoney(f.monthNeededCents)}</dd>
         <dt>{L.spent}</dt><dd>{formatMoney(-f.activityCents)}</dd>
         <dt>{L.available}</dt>
-        <dd className={f.availableCents < 0 ? 'neg' : undefined}><MoveFigure category={c} mover={mover} className="edit move">{formatMoney(f.availableCents)}</MoveFigure></dd>
+        <dd className={f.availableCents < 0 ? 'neg' : undefined}><MoveFigure category={c} mover={mover} mayEdit={mayEdit} className="edit move">{formatMoney(f.availableCents)}</MoveFigure></dd>
         {f.cashOverspentCents > 0 && <><dt>Overspent in cash</dt><dd className="neg">{formatMoney(f.cashOverspentCents)}</dd></>}
         {f.creditOverspentCents > 0 && <><dt>Overspent on a card</dt><dd className="neg">{formatMoney(f.creditOverspentCents)}</dd></>}
         {weekly && toPay && (
@@ -110,7 +113,7 @@ function CategoryPanel({ category: c, data, ctx, allocate, mover, onEditNeed }: 
       )}
       <div className="btnrow">
         {/* A card's payment category fills itself from card spending, so it has no need to set. */}
-        {leaf && c.kind !== 'cardPayment' && <button type="button" className="btn ghost" onClick={onEditNeed}>Set Needs</button>}
+        {fundable && c.kind !== 'cardPayment' && <button type="button" className="btn ghost" onClick={onEditNeed}>Set Needs</button>}
       </div>
     </aside>
   );

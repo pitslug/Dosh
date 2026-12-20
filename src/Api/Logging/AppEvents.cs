@@ -14,6 +14,7 @@ public static partial class AppEvents
     public const string BankFeedCategory = "Budgeting.Api.BankFeed";
     public const string FileImportCategory = "Budgeting.Api.FileImport";
     public const string UpdateCategory = "Budgeting.Api.Update";
+    public const string AssistantCategory = "Budgeting.Api.Assistant";
 
     public static ILogger Logger(HttpContext http, string category) =>
         http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(category);
@@ -147,11 +148,35 @@ public static partial class AppEvents
     [LoggerMessage(Level = LogLevel.Information, Message = "Person re-enabled {UserId} {By}")]
     public static partial void PersonReEnabled(ILogger logger, Guid userId, Guid? by);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Budget given to person {UserId} {BudgetId} {By}")]
-    public static partial void BudgetGiven(ILogger logger, Guid userId, Guid budgetId, Guid? by);
+    /// <summary><c>access</c> is the word <c>view</c> or <c>edit</c> (docs/SPEC.md 4.39).</summary>
+    [LoggerMessage(Level = LogLevel.Information, Message = "Budget given to person {UserId} {BudgetId} {Access} {By}")]
+    public static partial void BudgetGiven(ILogger logger, Guid userId, Guid budgetId, string access, Guid? by);
+
+    /// <summary>The access to a budget the person already had; <c>access</c> is what it is now, <c>view</c> or <c>edit</c>.</summary>
+    [LoggerMessage(Level = LogLevel.Information, Message = "Budget access changed {UserId} {BudgetId} {Access} {By}")]
+    public static partial void BudgetAccessChanged(ILogger logger, Guid userId, Guid budgetId, string access, Guid? by);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Budget taken from person {UserId} {BudgetId} {By}")]
     public static partial void BudgetTaken(ILogger logger, Guid userId, Guid budgetId, Guid? by);
+
+    // The AI assistant's key (docs/SPEC.md 4.40): ids and fixed words only, never the key or its hash, an argument or a figure.
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Assistant key made {BudgetId} {Replaced} {By}")]
+    public static partial void AssistantKeyMade(ILogger logger, Guid budgetId, bool replaced, Guid? by);
+
+    /// <summary><c>payees</c> is the word <c>on</c> or <c>off</c>.</summary>
+    [LoggerMessage(Level = LogLevel.Information, Message = "Assistant payees and notes changed {BudgetId} {Payees} {By}")]
+    public static partial void AssistantPayeesChanged(ILogger logger, Guid budgetId, string payees, Guid? by);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Assistant turned off {BudgetId} {By}")]
+    public static partial void AssistantTurnedOff(ILogger logger, Guid budgetId, Guid? by);
+
+    /// <summary><c>tool</c> is one of the app's own tool names, or <c>(unknown)</c>.</summary>
+    [LoggerMessage(Level = LogLevel.Debug, Message = "Assistant read {BudgetId} {Tool} {Ms}")]
+    public static partial void AssistantRead(ILogger logger, Guid budgetId, string tool, long ms);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Day the assistant last used not recorded {BudgetId} {ExceptionType}")]
+    public static partial void AssistantLastUsedNotRecorded(ILogger logger, Guid budgetId, string exceptionType);
 
     // Budgets.
 

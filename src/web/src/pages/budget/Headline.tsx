@@ -17,6 +17,7 @@ import { formatMoney } from '../../money';
 import { keys, useInvalidateMoney } from '../../queries';
 import { useQueryClient } from '@tanstack/react-query';
 import { budgetPath } from '../../budgets/paths';
+import { useMayEdit } from '../../budgets/access';
 import { useOpenWindow } from '../../windows/BudgetWindows';
 import { Seg } from '../../ui/Seg';
 import { useToast } from '../../ui/Toast';
@@ -56,6 +57,7 @@ function Underfunded({ data, target }: { data: BudgetMonth; target: WriteTarget 
   const toast = useToast();
   const invalidate = useInvalidateMoney();
   const history = useUndoHistory();
+  const mayEdit = useMayEdit();
   const [busy, setBusy] = useState(false);
   // What the last run left short stays on screen, since a toast is gone before a list can be read.
   const [note, setNote] = useState('');
@@ -135,11 +137,11 @@ function Underfunded({ data, target }: { data: BudgetMonth; target: WriteTarget 
           accessible name is the visible label; the tooltip is only a description. A button whenever anything is
           underfunded: with too little unallocated, the box asks before going below zero. aria-disabled while a run is
           in flight, so the focus the box gives back stays on it. */}
-      <button type="button" className="linkbtn" aria-disabled={busy || !target || undefined}
+      {mayEdit && <button type="button" className="linkbtn" aria-disabled={busy || !target || undefined}
         aria-haspopup="dialog" aria-expanded={!!openBox} onKeyDown={holdRepeat}
         // The second click of a double click would close the box the first opened (or fund again): ignored.
         onClick={(e) => { if (e.detail > 1) return; press(e.currentTarget); }}
-        aria-label={label} title={FUND_TOOLTIP}>{label}</button>
+        aria-label={label} title={FUND_TOOLTIP}>{label}</button>}
       {openBox && (
         <FundBox totalCents={totalCents} fromUnallocatedCents={fromUnallocatedCents} sources={fundSources(data)} anchor={openBox.anchor}
           onClose={closeBox} onConfirm={(pick) => { closeBox(); void fund(pick); }} />
@@ -160,6 +162,7 @@ function UntilPay({ data, target }: { data: BudgetMonth; target: WriteTarget | n
   const toast = useToast();
   const invalidate = useInvalidateMoney();
   const history = useUndoHistory();
+  const mayEdit = useMayEdit();
   const [busy, setBusy] = useState(false);
   const until = data.fund.untilPay;
   const [box, setBox] = useState<{ key: string | null; anchor: HTMLElement } | null>(null);
@@ -228,10 +231,10 @@ function UntilPay({ data, target }: { data: BudgetMonth; target: WriteTarget | n
   return (
     <div className="fact untilpay">
       {label}<b>{formatMoney(totalCents)}</b>
-      <button type="button" className="linkbtn" aria-disabled={busy || !target || undefined}
+      {mayEdit && <button type="button" className="linkbtn" aria-disabled={busy || !target || undefined}
         aria-haspopup="dialog" aria-expanded={!!openBox} onKeyDown={holdRepeat}
         onClick={(e) => { if (e.detail > 1) return; press(e.currentTarget); }}
-        title={UNTIL_PAY_TOOLTIP}>Fund until next pay</button>
+        title={UNTIL_PAY_TOOLTIP}>Fund until next pay</button>}
       {openBox && (
         <FundBox totalCents={totalCents} fromUnallocatedCents={fromUnallocatedCents} sources={fundSources(data)} anchor={openBox.anchor}
           heading={`Fund ${formatMoney(totalCents)} until next pay`}
@@ -243,12 +246,14 @@ function UntilPay({ data, target }: { data: BudgetMonth; target: WriteTarget | n
 
 /** Spending (or money in) that has no category yet. Shown only when it is not zero. */
 function Uncategorised({ budgetId, cents }: { budgetId: string; cents: number }) {
+  const mayEdit = useMayEdit();
   if (!cents) return null;
   const spent = uncategorisedSpend(cents);
   return (
     <div className="fact">
       <span>{L.uncategorised}</span><b className={spent ? 'neg' : undefined}>{formatMoney(spent || cents)}</b>
-      <Link to={budgetPath(budgetId, 'accounts') + '?todo=1'}>{spent ? 'Spent. Choose categories' : 'Money in. Choose categories'}</Link>
+      {mayEdit ? <Link to={budgetPath(budgetId, 'accounts') + '?todo=1'}>{spent ? 'Spent. Choose categories' : 'Money in. Choose categories'}</Link>
+        : <span>{spent ? 'Spent' : 'Money in'}</span>}
     </div>
   );
 }
@@ -292,6 +297,7 @@ export function Headline({ data, target, month, view, onView, currentMonth, onMo
   /** False on a phone, which always shows the Board. */
   layoutSwitch?: boolean;
 }) {
+  const mayEdit = useMayEdit();
   const u = data.unallocatedCents;
   const pay = nextPay(data.pays);
   return (
@@ -313,7 +319,7 @@ export function Headline({ data, target, month, view, onView, currentMonth, onMo
                 <><b>{data.fundedAhead.weeks} {data.fundedAhead.weeks === 1 ? 'week' : 'weeks'}</b><span>to {dayText(data.fundedAhead.until)}</span></>
               ) : (
                 // No category has a need yet, so there is nothing to count weeks against.
-                <><b aria-label="No figure">–</b><span>set what your categories need</span></>
+                <><b aria-label="No figure">–</b><span>{mayEdit ? 'set what your categories need' : 'no category has a need'}</span></>
               )}
             </div>
             <DaysOfCash data={data} />
@@ -332,7 +338,7 @@ export function Headline({ data, target, month, view, onView, currentMonth, onMo
         <MonthLine month={month} current={currentMonth} onMonth={onMonth} />
         <NowLine data={data} view={view} />
         <div className="subright">
-          <span className="undo-pair"><UndoButtons controls={undo} iconOnly /></span>
+          {undo.offered && <span className="undo-pair"><UndoButtons controls={undo} iconOnly /></span>}
           {layoutSwitch && <Seg label="Layout" options={LAYOUTS} value={view.layout} onChange={(layout) => onView({ layout })} />}
           <Seg label="Mode" className="mode" options={MODES} value={view.mode} onChange={(mode) => onView({ mode })} />
         </div>
@@ -344,5 +350,6 @@ export function Headline({ data, target, month, view, onView, currentMonth, onMo
 /** Opens the Income window over the page (owner, 2 December 2026): drawn as the fact's link, with no address of its own. */
 function SetUpPay() {
   const openWindow = useOpenWindow();
+  if (!useMayEdit()) return null;
   return <button type="button" className="linkbtn" aria-haspopup="dialog" onClick={(e) => openWindow({ kind: 'income', back: e.currentTarget })}>{L.setUpPay}</button>;
 }

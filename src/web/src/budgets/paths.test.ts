@@ -4,7 +4,7 @@ import {
   accountPath, allAccountsPath, loanSimulatorPath, reportsPath, budgetGroupsKey, budgetIdOf, budgetPath, budgetSettingsPath, budgetToOpen, budgetViewKey, forgetBudget, LAST_BUDGET_KEY, lastBudget, registerViewKey, rememberBudget, switchPath,
 } from './paths';
 
-const budget = (id: string, name: string): Budget => ({ id, name, weekCountWeekday: 'friday', createdAt: '2026-01-01T00:00:00Z' });
+const budget = (id: string, name: string): Budget => ({ id, name, weekCountWeekday: 'friday', createdAt: '2026-01-01T00:00:00Z', canEdit: true });
 const list = [budget('a', 'Alpha'), budget('b', 'Beta')];
 
 afterEach(() => localStorage.clear());

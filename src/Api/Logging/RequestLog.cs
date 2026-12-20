@@ -5,7 +5,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace Budgeting.Api.Logging;
 
 /// <summary>
-/// The request log (docs/SPEC.md 6.1). One line for each <c>/api</c> request (the health check aside) that is refused or
+/// The request log (docs/SPEC.md 6.1). One line for each <c>/api</c> request (the health check aside) and each <c>/mcp</c> request that is refused or
 /// fails: method, the matched route (<see cref="RouteText"/>: never the path as sent; a route value is written only when it
 /// parses as its parameter's type, so no free text a client types in a path reaches the log), status, the problem <c>code</c> if the body has one, duration, the
 /// signed-in user's id and the <c>traceId</c> the problem body carries, so a person can match the browser's error to the
@@ -69,7 +69,7 @@ public static partial class RequestLog
         public async Task InvokeAsync(HttpContext http)
         {
             var fullPath = http.Request.PathBase.Add(http.Request.Path);
-            if (!fullPath.StartsWithSegments("/api") || fullPath.StartsWithSegments("/api/health"))
+            if ((!fullPath.StartsWithSegments("/api") && !fullPath.StartsWithSegments(Assistant.McpEndpoint.Path)) || fullPath.StartsWithSegments("/api/health"))
             {
                 await next(http);
                 return;

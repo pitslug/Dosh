@@ -1,4 +1,4 @@
-import { ApiError, BUDGET_NOT_FOUND, type Api, type BudgetApi } from './api';
+import { ApiError, BUDGET_NOT_FOUND, BUDGET_VIEW_ONLY, type Api, type BudgetApi } from './api';
 import type { ProblemDetails } from './types';
 
 /** The sign-in route. The server sends refused single sign-on here as /login?error=<code> (SPEC 4.1). */
@@ -26,6 +26,8 @@ export interface HttpOptions {
    * no longer visible. Any other 404 is an ordinary missing row and does not call this.
    */
   onBudgetNotFound?: (budgetId: string) => void;
+  /** Called when a budget-data request answers 403 with `code: budget_view_only` (SPEC 4.39), with the server's words. */
+  onBudgetViewOnly?: (budgetId: string, words: string) => void;
 }
 
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -95,6 +97,7 @@ export function createHttpApi(options: HttpOptions = {}): Api {
       const code = typeof problem?.code === 'string' ? problem.code : null;
       const error = new ApiError(res.status, problemMessage(res.status, problem), fresh, code, problem);
       if (budgetId !== undefined && res.status === 404 && code === BUDGET_NOT_FOUND) options.onBudgetNotFound?.(budgetId);
+      if (budgetId !== undefined && res.status === 403 && code === BUDGET_VIEW_ONLY) options.onBudgetViewOnly?.(budgetId, error.message);
       throw error;
     }
     if (res.status === 204) return undefined as T;
@@ -141,6 +144,10 @@ export function createHttpApi(options: HttpOptions = {}): Api {
       listBankConnections: () => get('/bank-feed/connections'),
       removeBankConnection: (id) => del(`/bank-feed/connections/${enc(id)}`).then(() => undefined),
       listBankAccounts: () => get('/bank-feed/bank-accounts'),
+      getAssistant: () => get('/assistant'),
+      makeAssistantKey: (body) => post('/assistant/key', body),
+      setAssistantPayees: (body) => put('/assistant/payees', body),
+      turnOffAssistant: () => del('/assistant').then(() => undefined),
       linkBank: (id, body) => put(`/accounts/${enc(id)}/bank-link`, body),
       moveBankStart: (id, body) => patch(`/accounts/${enc(id)}/bank-link`, body),
       unlinkBank: (id) => del(`/accounts/${enc(id)}/bank-link`).then(() => undefined),

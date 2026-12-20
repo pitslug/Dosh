@@ -593,6 +593,7 @@
     draw.select = false;
   }
   function openWin(name, opts = {}) {
+    if (viewOnly()) return;   /* Accounts, Categories, Income and Payees change the budget: not there for a person who only views */
     W.open = name; W.back = opts.back || document.activeElement;
     if (name === 'categories') { Object.assign(C, { rename: null, confirm: null, addingTo: null, err: null, move: null, ask: null, hide: null, merge: null, mergeAsk: null, gconfirm: null, found: opts.at || null }); }
     draw(opts.at ? `#cw-row-${opts.at}` : '#win-title');

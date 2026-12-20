@@ -1,8 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react';
+import { Navigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { api, errorText } from '../../api';
 import type { Budget, Weekday } from '../../api/types';
 import { useBudgetId } from '../../budgets/scope';
+import { budgetPath } from '../../budgets/paths';
 import { today } from '../../clock';
 import { monthTitle, toIsoMonth, WEEKDAY_NAME, WEEKDAYS } from '../../dates';
 import { L } from '../../labels';
@@ -13,14 +15,16 @@ import { InfoTip } from '../../ui/InfoTip';
 import { BufferSetting } from './BufferSetting';
 import { YnabImportSection } from './YnabImport';
 import { BankFeedConnections } from './BankFeedConnections';
+import { AssistantSection } from './AssistantSection';
 
 /**
  * Budget settings, `/b/{budgetId}/settings` (SPEC 4.10): the settings of the open budget only, reached from the budget
  * menu. Its name (renamed by an administrator), the weekday weeks are counted by, its monthly buffer and, for an
- * administrator, its bank feed connections and import. Its
+ * administrator, its bank feed connections, AI assistant and import. Its
  * categories, income and payees are windows over any of its pages, opened from the budget menu (owner, 2 December 2026),
  * so an old link to `#categories`, `#pay` or `#payees` simply shows this page. The budget in the address decides what is
- * read; every write goes to the budget on screen, from the server's list.
+ * read; every write goes to the budget on screen, from the server's list. Someone who may only view the budget has none: the address
+ * goes to its budget page (SPEC 4.39).
  */
 export function BudgetSettingsPage() {
   const budgetId = useBudgetId();
@@ -35,6 +39,7 @@ export function BudgetSettingsPage() {
 
   if (error) return <div className="pane setpane"><p className="err" role="alert">{error.message}</p></div>;
   if (!budget) return <div className="pane setpane" aria-busy="true" />;
+  if (!budget.canEdit) return <Navigate to={budgetPath(budgetId)} replace />;
 
   return (
     <div className="pane setpane">
@@ -47,8 +52,9 @@ export function BudgetSettingsPage() {
         <WeekdaySetting budget={budget} />
         <BufferSetting key={budget.id} budget={budget} />
       </section>
-      {/* Administrators only; the server remains the authority. Bank feed connections, then import, last. */}
+      {/* Administrators only; the server remains the authority. Bank feed connections, the AI assistant, then import, last. */}
       {isAdmin && <BankFeedConnections key={`fc-${budget.id}`} budgetId={budget.id} />}
+      {isAdmin && <AssistantSection key={`ai-${budget.id}`} budgetId={budget.id} />}
       {isAdmin && <YnabImportSection key={budget.id} budget={budget} />}
     </div>
   );

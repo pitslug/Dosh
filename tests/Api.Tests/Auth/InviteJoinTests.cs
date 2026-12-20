@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using Budgeting.Api.Auth;
+using Budgeting.Api.Tests.Budgets;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
@@ -66,6 +67,24 @@ public class InviteJoinTests
         var later = app.Client();
         await app.RoundTripAsync(later, "/api/auth/oidc/start", "sam-subject");
         Assert.Equal("sam.p", (await later.GetFromJsonAsync<AuthEndpoints.MeResponse>("/api/auth/me"))!.Username);
+    }
+
+    /// <summary>The single sign-on half of "invites carry access" (docs/SPEC.md 4.39); the password half is in BudgetAdminTests.</summary>
+    [Fact]
+    public async Task The_join_round_trip_gives_each_budget_with_the_access_the_invite_holds()
+    {
+        var (app, admin) = await StartAsync();
+        await using var _ = app;
+        Guid looked = await BudgetKit.CreateBudgetAsync(admin, "Looked at"), shared = await BudgetKit.CreateBudgetAsync(admin, "Shared");
+        var made = await admin.PostAsJsonAsync("/api/users/invites",
+            new { displayName = "Sam Person", isAdmin = false, currentPassword = AdminPassword, budgets = new[] { BudgetKit.View(looked), BudgetKit.Edit(shared) } });
+        Assert.Equal(HttpStatusCode.Created, made.StatusCode);
+        var token = (await made.Content.ReadFromJsonAsync<InviteEndpoints.CreatedInviteResponse>(BudgetKit.Json))!.Token;
+        var browser = app.Client();
+
+        Assert.Equal("/join", (await app.JoinAsync(browser, token, "sam.p", "sam-subject")).Headers.Location!.OriginalString);
+
+        Assert.Equal([("Looked at", false), ("Shared", true)], (await BudgetKit.BudgetsAsync(browser)).Select(b => (b.Name, b.CanEdit)));
     }
 
     [Theory]

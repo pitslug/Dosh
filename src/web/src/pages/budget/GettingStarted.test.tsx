@@ -98,7 +98,7 @@ function open(budgetId: string, layout: 'list' | 'runway' | 'board' = 'list', wi
 
 /** The windows over the page, as the budget's frame mounts them, for the budget named. */
 function BudgetWindowsFor({ budgetId, children }: { budgetId: string; children: React.ReactNode }) {
-  return <BudgetScope.Provider value={budgetId}><BudgetWindows budget={{ id: budgetId, name: 'First', weekCountWeekday: 'friday', createdAt: '2026-12-10T00:00:00Z' }}>{children}</BudgetWindows></BudgetScope.Provider>;
+  return <BudgetScope.Provider value={budgetId}><BudgetWindows budget={{ id: budgetId, name: 'First', weekCountWeekday: 'friday', createdAt: '2026-12-10T00:00:00Z', canEdit: true }}>{children}</BudgetWindows></BudgetScope.Provider>;
 }
 
 const card = () => screen.findByRole('region', { name: 'Getting started' });

@@ -11,12 +11,14 @@
 <body class="app">
 <div id="app"></div>
 <script src="assets/common.js"></script>
+<script>/* View only: this page is not there; its address goes to the budget. */ if (viewOnly()) location.replace('budget.html');</script>
 <script src="assets/infotip.js"></script>
 <script src="assets/windows.js"></script>
 <script>
 /* Budget settings: the settings of the budget that is open, inside its frame (the side panel and its budget menu).
    Reached from the budget menu. Everything here belongs to this budget only; app settings stay in Settings.
-   Since 2 December 2026 (owner) it holds only the name, the weekday weeks are counted by and Import from YNAB.
+   Since 2 December 2026 (owner) it holds only the name, the weekday weeks are counted by and Import from YNAB;
+   bank feed connections and AI assistant (20 December 2026) came later, for administrators.
    Deleting a budget stays in Settings, Budgets.
    Categories, Income and Payees are windows over any page, opened from the budget menu (assets/windows.js). */
 const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
@@ -341,11 +343,91 @@ document.addEventListener('click', e => {
   render(); const el = focus && $(focus); if (el) el.focus();
 });
 
+/* ---------- AI assistant (a read-only MCP server for this budget), administrators only ----------
+   Off until a key is made. One key per budget: it names the budget, so the address is the same for every budget. The key
+   is shown once and kept only as a hash, and stops working when the administrator who made it stops being one. Making one, or
+   letting it read payees and notes too, needs the fresh sign-in (drawn with a password; someone without one gets the single
+   sign-on form settings.html draws); sharing less and turning it off need none. Every fact and the address's words are the
+   server's, judged only on what it can know: this computer, a private network or plain HTTP, or a name on HTTPS (which may
+   still be reachable only at home, so the words never say it is public). Mock-only switch: those three. */
+const AI = { on: false, payees: false, key: null, made: '', used: '', asking: null, pending: null, problem: '', at: 'name' };
+const AI_AT = {
+  name: ['https://budget.example.net/mcp', "Claude's website and apps connect over the internet, so this address must work away from home."],
+  home: ['http://192.168.1.20:8080/mcp', "This address only works on your own network, so Claude's website and apps can't use it. Claude Code on a computer at home can."],
+  here: ['http://127.0.0.1:5080/mcp', "This address only works on this computer, so Claude's website and apps can't use it. Claude Code on this computer can."],
+};
+const aiCopy = (id, label, value) => `<div class="field sm"><label for="${id}">${label}</label><div class="inline"><input id="${id}" value="${esc(value)}" readonly><button type="button" class="btn ghost sm" data-ai="copy" data-id="${id}" aria-label="Copy ${label.toLowerCase()}">Copy</button></div></div>`;
+const aiBtn = (act, text, cls = 'ghost sm', id = '') => `<button type="button" class="btn ${cls}" data-ai="${act}" ${id ? `id="${id}"` : ''}>${text}</button>`;
+function aiProof(where) {
+  if (AI.pending?.where !== where) return '';
+  return `<form class="proof" data-aiform="proof" aria-labelledby="ai-proof-msg"><p id="ai-proof-msg"><b>Confirm it is you.</b> ${AI.pending.why}</p>
+    ${AI.problem ? `<p class="err" role="alert">${AI.problem}</p>` : ''}
+    <div class="field sm"><label for="ai-pw">Your current password</label><input id="ai-pw" type="password" autocomplete="current-password"></div>
+    <div class="btnrow" style="margin-top:0"><button type="submit" class="btn blue sm">Confirm</button>${aiBtn('proof-cancel', 'Cancel')}</div></form>`;
+}
+const aiPayees = () => `<label class="check"><input type="checkbox" id="ai-payees" data-aipayees="1" ${AI.payees || AI.pending?.where === 'payees' ? 'checked' : ''}><span>Include payees and notes<small class="note" style="display:block">Off, it can't see them, or the names of your pays.</small></span></label>`;
+function aiSection() {
+  if (!isAdmin()) return '';
+  const ask = { key: ['Make a new key?', 'The old key stops working at once.', 'key-yes', 'Make a new key'], off: ['Turn it off?', 'The key stops working at once.', 'off-yes', 'Turn off'] }[AI.asking];
+  const body = !AI.on
+    ? `${aiPayees()}<div class="btnrow">${aiBtn('on', 'Turn on', 'blue sm', 'ai-on')}</div>${aiProof('on')}`
+    : `<div class="bcard" style="gap:12px;padding-bottom:14px"><header style="padding-bottom:0"><h2>Connection</h2><span class="pill on">On</span></header>
+        ${aiCopy('ai-url', 'Address', AI_AT[AI.at][0])}
+        <p class="${AI.at === 'name' ? 'note' : 'warnbox'}" style="margin:0">${AI_AT[AI.at][1]}</p>
+        ${AI.key ? `${aiCopy('ai-key', 'Key', AI.key)}<p class="note">Copy the key now: it isn't shown again. The assistant sends it as <code>Authorization: Bearer</code>.</p>` : ''}
+        <p class="note">Made ${AI.made} by Alex. It stops working if Alex stops being an administrator. ${AI.used ? `Last used ${AI.used}.` : 'Not used yet.'}</p>
+        ${aiPayees()}${aiProof('payees')}
+        ${ask ? `<div class="warnbox" role="group" aria-labelledby="ai-q"><p id="ai-q"><b>${ask[0]}</b> ${ask[1]}</p><div class="btnrow" style="margin-top:0">${aiBtn(ask[2], ask[3], 'blue sm')}${aiBtn('keep', 'Keep it', 'ghost sm', 'ai-keep')}</div></div>${aiProof('key')}`
+          : `<div class="btnrow" style="margin-top:0">${aiBtn('ask-key', 'New key', 'ghost sm', 'ai-ask-key')}${aiBtn('ask-off', 'Turn off', 'ghost sm', 'ai-ask-off')}</div>`}</div>`;
+  return `<section aria-labelledby="ai-title"><div class="sechead"><h2 id="ai-title" tabindex="-1">AI assistant</h2>
+      <p>Lets an AI assistant you use, such as Claude, answer questions about this budget. It can read the budget, accounts, balances, transactions and reports, and can't change anything. What it reads goes to the company that runs the assistant.</p></div>${body}</section>`;
+}
+/* The invented server's answers. The key is made up here and opens nothing. */
+function aiMakeKey() {
+  const abc = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
+  AI.on = true; AI.key = 'sample_' + Array.from(crypto.getRandomValues(new Uint8Array(40)), n => abc[n % abc.length]).join('');
+  AI.made = '10 December 2026'; AI.used = ''; AI.asking = null; B.focus = 'ai-key';
+}
+function aiNeedProof(where, why, run) { AI.pending = { where, why, run }; AI.problem = ''; B.focus = 'ai-pw'; }
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-ai]'); if (!t) return;
+  switch (t.dataset.ai) {
+    case 'on': aiNeedProof('on', 'Anyone who has the key can read this budget without signing in.', aiMakeKey); break;
+    case 'proof-cancel': B.focus = { on: 'ai-on', payees: 'ai-payees', key: 'ai-keep' }[AI.pending.where]; AI.pending = null; AI.problem = ''; break;
+    case 'copy': { /* Says copied only once it is: the key is not shown again. */
+      const el = document.getElementById(t.dataset.id), what = el.labels[0].textContent;
+      const byHand = () => { el.focus(); el.select(); toast('Could not copy here. It is selected: press Ctrl+C.'); };
+      if (navigator.clipboard) navigator.clipboard.writeText(el.value).then(() => toast(`${what} copied`), byHand); else byHand();
+      return; }
+    case 'ask-key': AI.asking = 'key'; AI.pending = null; B.focus = 'ai-keep'; break;
+    case 'ask-off': AI.asking = 'off'; AI.pending = null; B.focus = 'ai-keep'; break;
+    case 'keep': B.focus = AI.asking === 'key' ? 'ai-ask-key' : 'ai-ask-off'; AI.asking = null; AI.pending = null; break;
+    case 'key-yes': aiNeedProof('key', 'Anyone who has the new key can read this budget without signing in.', aiMakeKey); break;
+    case 'off-yes': if (e.detail > 1) return; Object.assign(AI, { on: false, key: null, asking: null, pending: null, payees: false }); B.focus = 'ai-title'; toast('AI assistant turned off'); break;
+  }
+  render();
+});
+document.addEventListener('change', e => {
+  if (!e.target.dataset.aipayees) return;
+  const want = e.target.checked; B.focus = 'ai-payees'; AI.asking = null;
+  if (AI.on && want) aiNeedProof('payees', 'Anyone who has the key will be able to read payees and notes too.', () => { AI.payees = true; B.focus = 'ai-payees'; toast('It can read payees and notes'); });
+  else { const had = AI.payees; AI.payees = want; AI.pending = null; if (AI.on && had) toast("It can't read payees or notes now"); }
+  render();
+});
+document.addEventListener('submit', e => {
+  if (!e.target.closest('[data-aiform]')) return; e.preventDefault(); e.stopImmediatePropagation();
+  if (!$('#ai-pw').value) { AI.problem = 'Enter your current password.'; B.focus = 'ai-pw'; return render(); }
+  const run = AI.pending.run; AI.pending = null; AI.problem = ''; run(); render();
+});
+
 function mockSwitch() {
   return `<div class="setting later">Mock only, view as: <span class="seg" role="group" aria-label="View as">${[['admin', 'Administrator'], ['member', 'Member']].map(([v, t]) =>
     `<button type="button" data-bsviewer="${v}" aria-pressed="${mockViewer() === v}">${t}</button>`).join('')}</span>
     Imported from YNAB before: <span class="seg" role="group" aria-label="Imported from YNAB before">${[['', 'No'], ['p-ours', 'Yes']].map(([v, t]) =>
-    `<button type="button" data-bssource="${v}" aria-pressed="${(MOCK_SOURCE ?? '') === v}">${t}</button>`).join('')}</span></div>`;
+    `<button type="button" data-bssource="${v}" aria-pressed="${(MOCK_SOURCE ?? '') === v}">${t}</button>`).join('')}</span>
+    Address: <span class="seg" role="group" aria-label="Address">${[['name', 'A name on HTTPS'], ['home', 'Home network'], ['here', 'This computer']].map(([v, t]) =>
+    `<button type="button" data-aiaddr="${v}" aria-pressed="${AI.at === v}">${t}</button>`).join('')}</span>
+    <button type="button" class="linkbtn" data-ailater="1">Come back tomorrow</button></div>`;
 }
 function render() {
   const b = currentBudget();
@@ -353,7 +435,7 @@ function render() {
     <section aria-labelledby="bs-title"><div class="sechead"><h1 id="bs-title" tabindex="-1">Budget settings</h1>
       <p>Settings for ${esc(b.name)}, for everyone who uses it.</p></div>
       ${nameSetting(b)}${weekdaySetting(b)}${mockSwitch()}</section>
-    ${connectionsSection()}${importSection()}</div>`;
+    ${connectionsSection()}${aiSection()}${importSection()}</div>`;
   /* The token field is redrawn with the dialog, so its value is carried across one redraw here and nowhere else. */
   const token = tokenNow();
   $('#app').innerHTML = navHtml('') + `<main class="shell side top"><aside class="pane accounts" id="accounts-panel">${accountsHtml()}</aside>${budgetBarHtml()}${page}</main>` + importDialog();
@@ -362,9 +444,11 @@ function render() {
 }
 
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-bs],[data-bsviewer],[data-bssource]'); if (!t) return;
+  const t = e.target.closest('[data-bs],[data-bsviewer],[data-bssource],[data-aiaddr],[data-ailater]'); if (!t) return;
+  if (t.dataset.aiaddr !== undefined) { AI.at = t.dataset.aiaddr; return render(); }
+  if (t.dataset.ailater) { AI.key = null; AI.pending = null; if (AI.on) AI.used = '11 December 2026'; return render(); } /* the key is no longer on the page */
   if (t.dataset.bssource !== undefined) { MOCK_SOURCE = t.dataset.bssource || null; return render(); }
-  if (t.dataset.bsviewer) { setMockViewer(t.dataset.bsviewer); B.renaming = null; return render(); }
+  if (t.dataset.bsviewer) { setMockViewer(t.dataset.bsviewer); if (viewOnly()) return location.replace('budget.html'); B.renaming = null; return render(); }
   switch (t.dataset.bs) {
     case 'imp-open': Object.assign(I, { open: true, step: 1, plans: null, planId: null, report: null, replace: false, choices: {}, stop: null, problem: '', notice: '', staleOnce: false }); render(); $('#imp-token').focus(); return;
     case 'imp-close': return impClose();

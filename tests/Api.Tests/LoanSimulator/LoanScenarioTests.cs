@@ -87,7 +87,7 @@ public class LoanScenarioTests(TestHost host) : IClassFixture<TestHost>
 
         var names = (await api.Get("/api/loan-scenarios")).EnumerateArray().Select(s => s.Str("name")).ToArray();
 
-        Assert.Equal(["Alpha", "beta", "Gamma"], names);
+        Assert.Equal(["Alpha", "beta", "Gamma"], names.AsEnumerable());
     }
 
     [Fact]

@@ -23,7 +23,7 @@ const ROWS = [['30/11/2026', 'Interest charged', '$1,880.25', '', '−$412,300.0
   ['21/10/2026', 'Payment from Everyday', '', '$3,200.00', '−$411,666.11', 'r'], ['30/09/2026', 'Interest charged', '$1,895.10', '', '−$414,866.11', 'r']];
 const LOCK = '<svg viewBox="0 0 12 12" width="11" height="11" aria-hidden="true"><rect x="2.5" y="5.5" width="7" height="5" rx="1" fill="currentColor"/><path d="M4 5.5V4a2 2 0 0 1 4 0v1.5" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>';
 /* which window is open: '' | 'loan' | 'rates' | 'account' */
-let open = { 1: 'loan', bank: 'loan', rates: 'rates', account: 'account' }[q.get('open')] || '', bank = q.get('open') === 'bank', back = '', f = { ...LOAN, from: '2026-12-10' };
+let open = viewOnly() && q.get('open') === 'account' ? '' : { 1: 'loan', bank: 'loan', rates: 'rates', account: 'account' }[q.get('open')] || '', bank = q.get('open') === 'bank', back = '', f = { ...LOAN, from: '2026-12-10' };
 let RATES = [['2024-03-01', 6.25], ['2025-03-01', 6.00], ['2025-06-01', 5.75], ['2026-10-01', 5.50]];
 const DAY = '2026-12-10';
 const dayText = d => new Date(d + 'T12:00').toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' });
@@ -45,7 +45,13 @@ function chartHtml() {
     <text class="val" x="${x(first[0]) + 4}" y="${y(first[1]) - 8}">${pc(first[1])}</text><text class="val" x="${x(DAY) + 4}" y="${y(last[1]) + 20}" text-anchor="end">${pc(last[1])} now</text>
     <rect class="hit" x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" fill="transparent"/></svg></div>`;
 }
+/* View only: the same two windows as facts, with nothing to fill in. */
+const factsHtml = list => `<dl class="ldfacts">${list.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>`;
 function ratesHtml() {
+  if (viewOnly()) return `<div class="veil"><div class="dialog ld" role="dialog" aria-modal="true" aria-label="Home loan rate history">
+    <h2>Home loan rate history</h2>${chartHtml()}
+    <table class="ratelist">${[...RATES].reverse().map(([d, r]) => `<tr><td><b>${pc(r)}</b></td><td>from ${dayText(d)}</td></tr>`).join('')}</table>
+    <div class="btnrow"><button class="btn" data-go="closerates">Done</button></div></div></div>`;
   return `<div class="veil"><div class="dialog ld" role="dialog" aria-modal="true" aria-label="Home loan rate history">
     <h2>Home loan rate history</h2>${chartHtml()}
     <table class="ratelist">${[...RATES].reverse().map(([d, r]) => `<tr><td><b>${pc(r)}</b></td><td>from ${dayText(d)}</td><td><button class="linkbtn" aria-label="Remove ${pc(r)} from ${dayText(d)}" data-rm="${d}">Remove</button></td></tr>`).join('')}</table>
@@ -65,6 +71,11 @@ function accountHtml() {
     <div class="btnrow"><button class="btn blue" data-go="saveacct">Save changes</button><button class="btn ghost" data-go="cancel">Cancel</button><span style="margin-left:auto"><button class="btn ghost" disabled>Close account</button></span></div></div></div>`;
 }
 function windowHtml() {
+  if (viewOnly()) return `<div class="veil"><div class="dialog ld" role="dialog" aria-modal="true" aria-label="Home loan details">
+    <h2>Home loan details</h2>
+    ${factsHtml([['Interest rate', LOAN.rate + '% a year'], ['Repayment', '$' + LOAN.repay], ['How often', LOAN.every], ['Next repayment', dayText(LOAN.next)], ['Offset account', esc(ACCOUNTS.find(a => a.id === LOAN.offset).name)]])}
+    <div class="below"><button class="linkbtn" data-go="rates">Rate history</button></div>
+    <div class="btnrow"><button class="btn" data-go="cancel">Done</button></div></div></div>`;
   const rateChanged = f.rate !== LOAN.rate;
   return `<div class="veil"><div class="dialog ld" role="dialog" aria-modal="true" aria-label="Home loan details">
     <h2>Home loan details</h2>
@@ -92,13 +103,13 @@ function render() {
     <div class="col">
     <header class="acct-head">
       <div class="titlerow"><div><h1 tabindex="-1">Home loan</h1><small>Loan. Last reconciled 30 Oct</small></div>
-        <div class="acts"><button class="btn ghost" data-go="open">Loan details</button><button class="btn blue">Reconcile</button></div></div>
+        <div class="acts"><button class="btn ghost" data-go="open">Loan details</button>${viewOnly() ? '' : '<button class="btn blue">Reconcile</button>'}</div></div>
       <div class="sum"><div class="fact"><span>Cleared</span><b>−$412,300.00</b></div><i>+</i><div class="fact"><span>Not cleared</span><b>$0.00</b></div><i>=</i><div class="fact"><span>Balance</span><b>−$412,300.00</b></div></div>
-      <div class="toolrow"><button class="btn ic">Add transaction</button><button class="btn ghost ic" disabled>Undo</button><button class="btn ghost ic" disabled>Redo</button>
+      <div class="toolrow">${viewOnly() ? '' : '<button class="btn ic">Add transaction</button><button class="btn ghost ic" disabled>Undo</button><button class="btn ghost ic" disabled>Redo</button>'}
         <span class="right"><input type="search" placeholder="Search payee or category" aria-label="Search"><button class="btn ghost ic">Filter</button></span></div>
     </header>
-    <section class="pane reg"><div class="scroll"><table><thead><tr><th><input type="checkbox" aria-label="Select all"></th><th class="mk"></th><th>Date</th><th>Payee</th><th>Category</th><th class="hide-s">Note</th><th class="num">Out</th><th class="num">In</th><th class="num hide-s">Running total</th><th></th></tr></thead>
-      <tbody>${ROWS.map(r => `<tr><td><input type="checkbox" aria-label="Select"></td><td class="mk"></td><td>${r[0]}</td><td>${r[1]}</td><td></td><td class="hide-s"></td><td class="num">${r[2]}</td><td class="num">${r[3]}</td><td class="num hide-s">${r[4]}</td><td><span class="st ${r[5]}">${r[5] === 'r' ? LOCK : '✓'}</span></td></tr>`).join('')}</tbody></table></div></section>
+    <section class="pane reg"><div class="scroll"><table${viewOnly() ? ' class="viewing"' : ''}><thead><tr><th>${viewOnly() ? '' : '<input type="checkbox" aria-label="Select all">'}</th><th class="mk"></th><th>Date</th><th>Payee</th><th>Category</th><th class="hide-s">Note</th><th class="num">Out</th><th class="num">In</th><th class="num hide-s">Running total</th><th></th></tr></thead>
+      <tbody>${ROWS.map(r => `<tr><td>${viewOnly() ? '' : '<input type="checkbox" aria-label="Select">'}</td><td class="mk"></td><td>${r[0]}</td><td>${r[1]}</td><td></td><td class="hide-s"></td><td class="num">${r[2]}</td><td class="num">${r[3]}</td><td class="num hide-s">${r[4]}</td><td><span class="st ${r[5]}">${r[5] === 'r' ? LOCK : '✓'}</span></td></tr>`).join('')}</tbody></table></div></section>
     </div></main>${{ loan: windowHtml, rates: ratesHtml, account: accountHtml, '': () => '' }[open]()}`;
 }
 document.addEventListener('click', e => {

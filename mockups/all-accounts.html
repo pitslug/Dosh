@@ -434,6 +434,7 @@ function saveEntry() {
   entry = null; toast(approving ? 'Saved and approved' : 'Saved');
 }
 function openEdit(id, box) {
+  if (viewOnly()) return;
   const t = byId(id); if (!t || delAsk || catAsk || unlockAsk) return;
   /* A reconciled row opens at once (owner, 8 December 2026). */
   entry = editEntry(t); cur = id; focusAfter = box || '#np'; selectAfter = true;
@@ -553,6 +554,7 @@ function filterBar() {
 
 /* The banner: what waits across every account. Show only these is the Category filter's Needs attention. */
 function todoBanner() {
+  if (viewOnly()) return '';   /* a job to do: not theirs. What waits is still bold, and in To approve */
   const nA = ROWS.filter(t => t.fresh && !ACCT(t.acct).closed).length, nC = ROWS.filter(t => !ACCT(t.acct).closed && countsToCat(t)).length;
   if (!nA && !nC) return F.cat === ATTN ? `<div class="todo done"><b>All caught up.</b><button class="btn ghost" data-go="todo">Show all transactions</button></div>` : '';
   const parts = [];
@@ -682,8 +684,11 @@ const TIPS_PICKED = [[caps('Space'), 'select'], ['Shift-click', 'a run'], [caps(
 const TIPS_EDITING = [[caps('Enter') + ' ' + caps('Tab'), 'next'], [caps('Shift', 'Tab'), 'back'], [caps('Enter'), 'in Out or In (in a split, the last line): save'], [caps('Ctrl', 'Enter'), 'save'],
   [caps('Esc'), 'cancel'], [caps('+', '&minus;'), 'day']];
 const TIPS_REC = [[caps('Enter'), 'choose, then save'], [caps('Ctrl', 'Enter'), 'save'], [caps('Esc'), 'cancel'], [PADLOCK, 'only the category of a reconciled row can change']];
+/* View only: the keys that move and search, and nothing that changes a row. */
+const TIPS_VIEW = [[caps('&uarr;', '&darr;'), 'move'], [caps('/'), 'search']];
 const tipSet = (set, on, label) => `<div class="tipset${on ? '' : ' off'}"${on ? ` role="note" aria-label="${label}"` : ' aria-hidden="true"'}>${set.map(([keys, w]) => `<span>${keys} ${w}</span>`).join('')}</div>`;
 function tips() {
+  if (viewOnly()) return tipSet(TIPS_VIEW, true, 'Keys');
   const mode = entry ? (entry.rec ? 'rec' : 'edit') : picked.size ? 'picked' : 'list';
   return tipSet(TIPS_LIST, mode === 'list', 'Keys') + tipSet(TIPS_PICKED, mode === 'picked', 'Keys for the selected transactions')
     + tipSet(TIPS_EDITING, mode === 'edit', 'Keys in the row being edited') + tipSet(TIPS_REC, mode === 'rec', 'Keys in the reconciled row being edited');
@@ -693,15 +698,15 @@ function rowHtml(t) {
   const a = ACCT(t.acct), i = t.id;
   const box = `<input type="checkbox" data-pick="${i}" ${picked.has(t) ? 'checked' : ''} aria-label="Select ${esc(t.payee)}, ${fmt(t.amt)}">`;
   const hint = t.fresh ? approvalHint(t) : '';
-  const st = `<button class="st ${stateOf(t)}" data-st="${i}" title="${STATE_NAME[stateOf(t)]}${hint ? '. ' + hint : ''}" aria-label="${STATE_NAME[stateOf(t)]}. ${esc(t.payee)}"${hint ? ` aria-describedby="hint-${i}"` : ''}>${t.state === 'r' ? PADLOCK : t.fresh ? '' : '&#10003;'}</button>${hint ? `<span id="hint-${i}" hidden>${hint}</span>` : ''}`;
+  const st = viewOnly() ? `<span class="st ${stateOf(t)}" role="img" title="${STATE_NAME[stateOf(t)]}" aria-label="${STATE_NAME[stateOf(t)]}">${t.state === 'r' ? PADLOCK : t.fresh || t.state === 'u' ? '' : '&#10003;'}</span>` : `<button class="st ${stateOf(t)}" data-st="${i}" title="${STATE_NAME[stateOf(t)]}${hint ? '. ' + hint : ''}" aria-label="${STATE_NAME[stateOf(t)]}. ${esc(t.payee)}"${hint ? ` aria-describedby="hint-${i}"` : ''}>${t.state === 'r' ? PADLOCK : t.fresh ? '' : '&#10003;'}</button>${hint ? `<span id="hint-${i}" hidden>${hint}</span>` : ''}`;
   /* A loan payment takes only the loan's payment category: the pick offers that one answer (owner, 4 December 2026). */
   const picks = needsCat(t) && isLoanPayment(t) ? `<option value="${esc(loanPayCat(t))}">Use ${esc(loanPayCat(t))}${HIDDEN_PAY.has(loanPayCat(t)) ? ' (hidden)' : ''}</option>`
     : CAT_NAMES.map(c => `<option value="${esc(c)}">${esc(fullCat(c))}</option>`).join('');
   /* A transfer's category shows on both legs (the app's transferCategory): a payment's or a tracking transfer's, read from its cash leg. */
   const shownCat = wholeTransfer(t) && t.cat === 'Transfer' && pairShape(a, ACCT(pairOf(t).acct)) !== 'transfer' ? cashLegOf(t).cat || 'Transfer' : t.cat;
-  const cat = needsCat(t) ? `<select class="catpick" data-cat="${i}" aria-label="Category for ${esc(t.payee)}"><option value="">Choose a category</option>${picks}</select>` : esc(fullCat(shownCat));
+  const cat = needsCat(t) && viewOnly() ? '<span class="nocat">Uncategorised</span>' : needsCat(t) ? `<select class="catpick" data-cat="${i}" aria-label="Category for ${esc(t.payee)}"><option value="">Choose a category</option>${picks}</select>` : esc(fullCat(shownCat));
   let h = `<tr class="${t.fresh ? 'fresh' : ''}${picked.has(t) ? ' picked' : ''}${i === cur ? ' cur' : ''}" data-row="${i}">
-    <td>${box}</td><td class="mk"></td><td>${numDate(t.d)}</td><td${titled(a.name)}>${esc(a.name)}</td><td${titled(shownPayee(t))}>${esc(shownPayee(t))}</td><td${needsCat(t) ? '' : titled(fullCat(shownCat))}>${cat}</td><td class="hide-s"${titled(t.memo)}>${esc(t.memo || '')}</td>
+    <td>${viewOnly() ? '' : box}</td><td class="mk"></td><td>${numDate(t.d)}</td><td${titled(a.name)}>${esc(a.name)}</td><td${titled(shownPayee(t))}>${esc(shownPayee(t))}</td><td${needsCat(t) ? '' : titled(fullCat(shownCat))}>${cat}</td><td class="hide-s"${titled(t.memo)}>${esc(t.memo || '')}</td>
     ${moneyCell(t.amt < 0 ? fmt(-t.amt) : '')}${moneyCell(t.amt > 0 ? fmt(t.amt) : '')}<td>${st}</td></tr>`;
   if (t.splits) h += t.splits.map((s, k) => `<tr class="split${picked.has(t) ? ' picked' : ''}" data-row="${i}" data-line="${k}"><td></td><td class="mk"></td><td></td><td></td><td></td><td${titled(fullCat(s[0]))}>${esc(fullCat(s[0]))}</td><td class="hide-s"${titled(s[2])}>${esc(s[2] || '')}</td>${moneyCell(s[1] < 0 ? fmt(-s[1]) : '')}${moneyCell(s[1] > 0 ? fmt(s[1]) : '')}<td></td></tr>`).join('');
   return h;
@@ -721,14 +726,14 @@ function render() {
       <header class="acct-head">
         <div class="titlerow"><div><h1 tabindex="-1">All accounts</h1><small>Open accounts, newest first.</small></div></div>
         ${filterBar()}${todoBanner()}
-        <div class="toolrow"><button class="btn ic" data-go="add">${ICON.add}Add transaction</button>
+        <div class="toolrow">${viewOnly() ? '' : `<button class="btn ic" data-go="add">${ICON.add}Add transaction</button>
           <button class="btn ghost ic" data-go="undo" ${undoStack.length && !entry ? '' : 'disabled'} title="${stepTitle('Undo', undoStack, 'Ctrl+Z')}">${ICON.undo}Undo</button>
-          <button class="btn ghost ic" data-go="redo" ${redoStack.length && !entry ? '' : 'disabled'} title="${stepTitle('Redo', redoStack, 'Ctrl+Y')}">${ICON.redo}Redo</button>
+          <button class="btn ghost ic" data-go="redo" ${redoStack.length && !entry ? '' : 'disabled'} title="${stepTitle('Redo', redoStack, 'Ctrl+Y')}">${ICON.redo}Redo</button>`}
           <span class="right"><span class="countline" role="status"><b>${n.toLocaleString('en-AU')}</b> transaction${n === 1 ? '' : 's'} &middot; <b>${fmt(sum.out)}</b> out &middot; <b>${fmt(sum.inn)}</b> in</span>
             <input id="q" type="search" placeholder="Search" value="${esc(query)}" aria-label="Search"></span></div>
       </header>
-      <section class="pane reg">${selBar()}<div class="scroll"><table class="allacc" style="${colStyle()}">
-        <thead><tr><th><input type="checkbox" data-pick="all" ${allPicked ? 'checked' : ''} aria-label="${allPicked ? 'Clear the selection' : `Select all ${n} the filters show`}" title="${allPicked ? 'Clear the selection' : `Select all ${n}`}"></th><th class="mk"></th><th>Date${grip('date')}</th><th>Account${grip('account')}</th><th>Payee${grip('payee')}</th><th>Category${grip('category')}</th><th class="hide-s">Note</th><th class="num">Out${grip('out')}</th><th class="num">In${grip('in')}</th><th></th></tr></thead>
+      <section class="pane reg">${selBar()}<div class="scroll"><table class="allacc${viewOnly() ? ' viewing' : ''}" style="${colStyle()}">
+        <thead><tr><th>${viewOnly() ? '' : `<input type="checkbox" data-pick="all" ${allPicked ? 'checked' : ''} aria-label="${allPicked ? 'Clear the selection' : `Select all ${n} the filters show`}" title="${allPicked ? 'Clear the selection' : `Select all ${n}`}">`}</th><th class="mk"></th><th>Date${grip('date')}</th><th>Account${grip('account')}</th><th>Payee${grip('payee')}</th><th>Category${grip('category')}</th><th class="hide-s">Note</th><th class="num">Out${grip('out')}</th><th class="num">In${grip('in')}</th><th></th></tr></thead>
         <tbody>${addRow}${body}${more}${empty}</tbody></table></div>
         <div class="keys"><span><span class="st u"></span>Not cleared</span><span><span class="st a"></span>To approve (bold)</span><span><span class="st c">&#10003;</span>Cleared</span><span><span class="st r">${PADLOCK}</span>Reconciled</span></div>
         <div class="keys tips">${tips()}</div></section></div></main>`;
@@ -1098,7 +1103,7 @@ function ctxKey(e) {
 document.addEventListener('contextmenu', e => {
   if (e.target.closest('#ctx') || Date.now() - ctxByKey < 800) return e.preventDefault();
   const r = e.target.closest('.reg tbody tr[data-row]');
-  if (!r || entry || delAsk || catAsk || unlockAsk || moveAsk || e.target.closest('input[type=text], select')) return;
+  if (!r || viewOnly() || entry || delAsk || catAsk || unlockAsk || moveAsk || e.target.closest('input[type=text], select')) return;
   e.preventDefault();
   const id = +r.dataset.row;
   if (!(picked.has(byId(id)) && picked.size > 1)) { cur = id; render(); }
@@ -1192,6 +1197,8 @@ document.addEventListener('input', e => {
 document.addEventListener('input', e => { if (e.target.id === 'q') { query = e.target.value; refilter(); render(); const q = $('#q'); q.focus(); q.setSelectionRange(query.length, query.length); } });
 document.addEventListener('keydown', e => {
   if (ctx) return ctxKey(e);
+  /* View only: a key that would change something does nothing here; the browser keeps its own. */
+  if (viewOnly() && !e.target.closest('[data-grip]') && !(pop && e.target === pop.el) && !['ArrowDown', 'ArrowUp', 'Escape', '/'].includes(e.key)) return;
   const g = e.target.closest('[data-grip]');
   if (g && e.key !== 'Tab') {
     const id = g.dataset.grip, step = { ArrowRight: 8, ArrowLeft: -8 }[e.key];
@@ -1268,6 +1275,7 @@ document.addEventListener('keydown', e => {
   if (Q.get('account')) F.acct = ACCT(Q.get('account')) ? Q.get('account') : null;
   if (Q.get('payee')) F.payee = Q.get('payee');
   const p = PICKS.find(x => x[0] === Q.get('range')); if (p) { F.from = p[2]; F.to = p[3]; }
+  if (viewOnly()) return render();
   if (Q.get('pick') === 'all') list().forEach(t => picked.add(t));
   if (Q.get('pick') === 'swim') { list().filter(t => t.payee === 'Bayside Aquatic Centre').forEach(t => picked.add(t)); cur = [...picked][0]?.id ?? null; }
   if (Q.has('del')) askDelete([...picked]);

@@ -16,7 +16,7 @@ function updateBoxHtml() {
   if (UPDATE_KIND === 'server')
     return `<div class="update-box" role="status">${head}<p>${notes}</p></div>`;
   if (UPDATE_KIND !== 'windows' || UPDATE_STEP === 'updated') return '';
-  if (UPDATE_MEMBER) return `<div class="update-box" role="status">${head}<p>${notes}</p></div>`;
+  if (UPDATE_MEMBER || mockViewer() !== 'admin') return `<div class="update-box" role="status">${head}<p>${notes}</p></div>`;
   if (UPDATE_STEP === 'failed')
     return `<div class="update-box warn" role="status"><p class="ub-head">${NEW_VERSION} did not install</p><div class="ub-acts"><button class="btn" type="button" data-update="go">Try again</button></div></div>`;
   return `<div class="update-box" role="status">${head}<p>${notes}</p><div class="ub-acts"><button class="btn" type="button" data-update="go">Install</button></div></div>`;
@@ -30,7 +30,7 @@ function updateBoxHtml() {
 const UPDATE_CHECK = UPDATE_PARAMS.get('check');
 const CHECK_ICON = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.5-3.55" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M13.2 2.6v2.9h-2.9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 function checkHtml() {
-  if (UPDATE_MEMBER) return '';
+  if (UPDATE_MEMBER || mockViewer() !== 'admin') return '';
   const checking = UPDATE_CHECK === 'checking' || UPDATE_CHECK === 'downloading';
   const said = UPDATE_CHECK === 'uptodate' ? '<span class="vcheck-said" role="status">Up to date</span>'
     : UPDATE_CHECK === 'failed' ? '<span class="vcheck-said vcheck-fail" role="status">Could not check for updates. Try again later.</span>'
@@ -153,6 +153,7 @@ const pctText = (f, signed) => f === null ? '–' : `${signed && f > 0 ? '+' : '
    Everyday is fed from Example Bank ••1234; its state is the mock-only choice in its account dialog (the pencil beside it),
    also ?feed=<state>&as=member on any page, kept for every page so the side panel's red dot follows it. The Credit card's feed is always stopped
    (Sharing was stopped at openfeed), so every page shows one red dot beside a teal one. */
+const MOCK_WHO = ['admin', 'member', 'viewer'];
 const FEED_STATES = ['working', 'reconnectNeeded', 'sharingStopped', 'creditsOut', 'notUpdating', 'noLongerShared'];
 const FEED_TROUBLE_SINCE = '9 Dec, 4:02 pm';
 /* The words the server sends with each state (SPEC 4.18, "When openfeed refuses"). "Working." is the mock's own. */
@@ -174,7 +175,7 @@ function setMockFeed(v) { try { localStorage.setItem('mock-feed', v); } catch (e
 applyMockFeed(mockFeed());
 (() => { const q = new URLSearchParams(location.search);
   if (FEED_STATES.includes(q.get('feed')) || ['busy', 'none'].includes(q.get('feed'))) setMockFeed(q.get('feed'));
-  if (['admin', 'member'].includes(q.get('as'))) setMockViewer(q.get('as')); })();
+  if (MOCK_WHO.includes(q.get('as'))) setMockViewer(q.get('as')); })();
 /* What the account read's bankFeed view carries for an administrator (SPEC 4.18): the state, the last sync and the bank's
    figures as last read. Nothing more (owner, 7 December 2026: a status and the last sync time are plenty). The account page
    does not show them: the account dialog's Bank feed box does. */
@@ -341,11 +342,20 @@ let BUDGETS = [
 const budgetMenu = { open: null };   /* null, or where the open menu is: 'side' or 'page' */
 function currentBudget() {
   let id = null; try { id = localStorage.getItem('mock-budget'); } catch (e) {}
-  return BUDGETS.find(b => b.id === id) || BUDGETS[0] || null;
+  const mine = myBudgets();
+  return mine.find(b => b.id === id) || mine[0] || null;
 }
 function chooseBudget(id) { try { localStorage.setItem('mock-budget', id); } catch (e) {} }
 /* Who the mock-up is viewed as. Settings and Budget settings have a mock-only switch for it. */
-function mockViewer() { try { return localStorage.getItem('mock-viewer') === 'member' ? 'member' : 'admin'; } catch (e) { return 'admin'; } }
+/* admin: Alex. member: Jordan, who can edit Household and only view Trying things out. viewer: Morgan, a financial planner
+   who can only view Household (proposed 20 December 2026, for the owner to approve). ?as= on any page chooses, kept for every page. */
+function mockWho() { try { const v = localStorage.getItem('mock-viewer'); return MOCK_WHO.includes(v) ? v : 'admin'; } catch (e) { return 'admin'; } }
+/* View only is a member's access to one budget, not a role: a person who only views is a member in every other way. */
+const mockViewer = () => mockWho() === 'admin' ? 'admin' : 'member';
+/* The app takes this from the server, with the budget (GET /budgets). The server refuses every write; leaving the controls
+   out is a courtesy. */
+function viewOnly() { const b = currentBudget(); return mockWho() === 'viewer' || (mockWho() === 'member' && !!b && b.id === 'test'); }
+const myBudgets = () => mockWho() === 'viewer' ? BUDGETS.filter(b => b.id === 'home') : BUDGETS;
 function setMockViewer(v) { try { localStorage.setItem('mock-viewer', v); } catch (e) {} }
 
 /* The wordmark. When the name begins with D the mark stands in for that letter; any other name is plain text. */
@@ -359,7 +369,7 @@ function wordmarkHtml(name) {
 function navHtml(active) {
   const links = [['budget.html', 'Budget'], ['register.html', 'Accounts'], ['loan-simulator.html', 'Loan simulator'], ['reports.html', 'Reports'], ['index.html', 'All mock-ups'], ['settings.html', 'Settings'], ['login.html', 'Sign out']];
   return `<header class="nav"><a class="brand" href="index.html">${wordmarkHtml(APP_NAME)}</a><nav>${links.map(([h, t]) =>
-    `<a href="${h}"${t === 'Settings' ? ' class="right"' : ''}${t === active ? ' aria-current="page"' : ''}>${t}</a>`).join('')}</nav><span class="fake">Mock-up, invented figures</span></header>`;
+    `<a href="${h}"${t === 'Settings' ? ' class="right"' : ''}${t === active ? ' aria-current="page"' : ''}>${t}</a>`).join('')}</nav><span class="fake">${viewOnly() ? `Mock-up, as ${mockWho() === 'viewer' ? 'Morgan' : 'Jordan'}. <a href="?as=admin" style="color:inherit">Back to administrator</a>` : 'Mock-up, invented figures'}</span></header>`;
 }
 
 /* The budget menu (SPEC 4.10): the current budget's name at the top of the side panel, on every page that has the
@@ -374,17 +384,21 @@ function budgetMenuHtml(where) {
   const page = location.pathname.split('/').pop();
   /* Switching goes to the same page of the other budget: Budget settings to its Budget settings, anything else to its Budget page. */
   const switchTo = page === 'budget-settings.html' ? 'budget-settings.html' : 'budget.html';
-  const others = BUDGETS.filter(b => b.id !== cur.id);
+  const others = myBudgets().filter(b => b.id !== cur.id), view = viewOnly();
+  /* View only: the tag beside the name is the one thing that says so, on every page. The menu keeps only the other budgets;
+     with none, the name is plain text. */
+  const viewTag = view ? '<span class="tag viewtag">View only</span>' : '';
+  if (view && !others.length) return `<div class="budgetpick"><p class="budgetname plain"><span>${esc(cur.name)}</span>${viewTag}</p></div>`;
   const menu = !open ? '' : `<div class="budgetmenu" id="${id}">
-      <div role="group" aria-labelledby="${id}-this"><h3 id="${id}-this">This budget</h3>
+      ${view ? '' : `<div role="group" aria-labelledby="${id}-this"><h3 id="${id}-this">This budget</h3>
         <a href="budget-settings.html">Budget settings</a>
         <button type="button" class="bmwin" data-win-open="accounts" aria-haspopup="dialog">Accounts</button><button type="button" class="bmwin" data-win-open="categories" aria-haspopup="dialog">Categories</button><button type="button" class="bmwin" data-win-open="income" aria-haspopup="dialog">Income</button><button type="button" class="bmwin" data-win-open="payees" aria-haspopup="dialog">Payees</button>
-        <a href="budget.html?open">Getting started</a></div>
+        <a href="budget.html?open">Getting started</a></div>`}
       ${others.length ? `<div role="group" aria-labelledby="${id}-switch"><h3 id="${id}-switch">Switch to</h3>${others.map(b =>
         `<a href="${switchTo}" data-budget-go="${b.id}">${esc(b.name)}</a>`).join('')}</div>` : ''}
       ${mockViewer() === 'admin' ? `<div class="bmfoot"><a href="settings.html#budget-new">New budget</a></div>` : ''}</div>`;
   return `<div class="budgetpick"><button type="button" class="budgetname" id="${id}-btn" aria-expanded="${open}" aria-controls="${id}" data-budget-menu="${where}"
-      aria-label="${esc(cur.name)}: budget menu"><span>${esc(cur.name)}</span><span aria-hidden="true">▾</span></button>${menu}</div>`;
+      aria-label="${esc(cur.name)}${view ? ', view only' : ''}: budget menu"><span>${esc(cur.name)}</span>${viewTag}<span aria-hidden="true">▾</span></button>${menu}</div>`;
 }
 /* The copy of the menu that sits at the top of the page content. */
 const budgetBarHtml = () => `<div class="budgetbar">${budgetMenuHtml('page')}</div>`;
@@ -446,15 +460,17 @@ function accountsHtml(activeId) {
     const list = ACCOUNTS.filter(a => g === 'closed' ? a.closed : !a.closed && a.group === g);
     if (!list.length) return '';
     const total = list.reduce((t, a) => t + a.balance, 0), open = acctOpen[g];
-    const waits = !open && list.some(a => a.attention);
+    /* The teal dot is a job to do, so a person who only views has none. A stopped feed's red one stays: the figures may be old. */
+    const waits = !viewOnly() && !open && list.some(a => a.attention);
     /* A collapsed group shows a stopped feed on its heading too: the same dot, red. */
     const stops = !open && list.some(feedStopped);
     const gDesc = [stops ? `feed-g-${g}` : '', waits ? `att-g-${g}` : ''].filter(Boolean).join(' ');
     return `<button class="grp" data-grp="${g}" aria-expanded="${open}"${gDesc ? ` aria-describedby="${gDesc}"` : ''}><span>${open ? '▾' : '▸'} ${label}${waits || stops ? attDot([stops ? GROUP_FEED : '', waits ? GROUP_ATT : ''].filter(Boolean).join('. '), stops) : ''}</span>${g === 'closed' ? '' : `<b class="${total < 0 ? 'neg' : ''}">${fmt(total)}</b>`}</button>${waits ? attNote(`att-g-${g}`, GROUP_ATT) : ''}${stops ? attNote(`feed-g-${g}`, GROUP_FEED) : ''}` +
-      (open ? list.map(a => {
+      (open ? list.map(real => {
+        const view = viewOnly(), a = view ? { ...real, attention: 0 } : real;
         const stop = feedStopped(a), desc = [stop ? `feed-a-${a.id}` : '', a.attention ? `att-a-${a.id}` : ''].filter(Boolean).join(' ');
         const title = [stop ? feedText() : '', a.attention ? attText(a.attention) : ''].filter(Boolean).join('. ');
-        return `<div class="acct${a.id === activeId ? ' on' : ''}" data-acct-row="${a.id}"><a href="${a.group === 'tracking' ? `tracking.html?acct=${a.id}` : 'register.html'}"${a.id === activeId ? ' aria-current="page"' : ''} draggable="false" aria-haspopup="dialog" aria-describedby="${desc ? desc + ' ' : ''}acct-menu-hint">${title ? attDot(title, stop) : ''}<span class="nm">${esc(a.name)}</span></a>${stop ? attNote(`feed-a-${a.id}`, feedText()) : ''}${a.attention ? attNote(`att-a-${a.id}`, attText(a.attention)) : ''}<button class="pen" tabindex="-1" aria-label="Edit ${esc(a.name)}"${title ? ` title="${title}"` : ''}>${PENCIL}</button><b class="${a.balance < 0 ? 'neg' : ''}">${fmt(a.balance)}</b></div>`;
+        return `<div class="acct${a.id === activeId ? ' on' : ''}" data-acct-row="${a.id}"><a href="${a.group === 'tracking' ? `tracking.html?acct=${a.id}` : 'register.html'}"${a.id === activeId ? ' aria-current="page"' : ''} draggable="false"${view ? (desc ? ` aria-describedby="${desc}"` : '') : ` aria-haspopup="dialog" aria-describedby="${desc ? desc + ' ' : ''}acct-menu-hint"`}>${title ? attDot(title, stop) : ''}<span class="nm">${esc(a.name)}</span></a>${stop ? attNote(`feed-a-${a.id}`, feedText()) : ''}${a.attention ? attNote(`att-a-${a.id}`, attText(a.attention)) : ''}${view ? '' : `<button class="pen" tabindex="-1" aria-label="Edit ${esc(a.name)}"${title ? ` title="${title}"` : ''}>${PENCIL}</button>`}<b class="${a.balance < 0 ? 'neg' : ''}">${fmt(a.balance)}</b></div>`;
       }).join('') : '');
   }).join('');
   /* All accounts (owner, 2 December 2026): one register across every open account, the first row under the heading, above the
@@ -463,7 +479,7 @@ function accountsHtml(activeId) {
   const all = `<div class="acct all${allOn ? ' on' : ''}"><a href="all-accounts.html"${allOn ? ' aria-current="page"' : ''}><span class="nm">All accounts</span></a></div>`;
   /* The running version (owner, 5 December 2026), the panel's last line: the app reads it from the server
      (GET /api/version, SPEC 4.16); nothing else is said about it. */
-  return `<div class="acct-list"><div class="panelgrip" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize the accounts panel" aria-controls="accounts-panel" ${gripAttrs(GRIPS.panel)} data-grip="--panel-w"></div>${budgetMenuHtml('side')}${attNote('acct-menu-hint', 'Right-click, long-press or press Shift+F10 to edit the account')}<div class="acct-scroll"><h2>Accounts</h2>${all}${groups}<button class="btn ghost addacct" data-acct-add="1">+ Add account</button></div>${panelFootHtml()}</div>`;
+  return `<div class="acct-list${viewOnly() ? ' viewing' : ''}"><div class="panelgrip" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Resize the accounts panel" aria-controls="accounts-panel" ${gripAttrs(GRIPS.panel)} data-grip="--panel-w"></div>${budgetMenuHtml('side')}${viewOnly() ? '' : attNote('acct-menu-hint', 'Right-click, long-press or press Shift+F10 to edit the account')}<div class="acct-scroll"><h2>Accounts</h2>${all}${groups}${viewOnly() ? '' : '<button class="btn ghost addacct" data-acct-add="1">+ Add account</button>'}</div>${panelFootHtml()}</div>`;
 }
 
 /* The add and edit window. form: null, or the account being added or edited. */
@@ -656,14 +672,14 @@ document.addEventListener('contextmenu', e => { if (menuKey.held.size > 0 || Dat
 document.addEventListener('keyup', e => { if (menuKey.held.size === 0) return; if (!menuKey.held.delete(e.code || e.key)) menuKey.held.clear(); if (menuKey.held.size === 0) menuKey.upAt = Date.now(); }, true);
 window.addEventListener('blur', () => { menuKey.held.clear(); });
 document.addEventListener('contextmenu', e => {
-  const row = e.target.closest('[data-acct-row]'); if (!row) return;
+  const row = e.target.closest('[data-acct-row]'); if (!row || viewOnly()) return;   /* view only: the browser's own menu */
   e.preventDefault();
   if (press || Date.now() - pressAt < 1000) return;
   editAcctFromRow(row);
 });
 document.addEventListener('keydown', e => {
   const link = e.target.closest('[data-acct-row] > a');
-  if (link && (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey))) {
+  if (link && !viewOnly() && (e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey))) {
     e.preventDefault(); menuKey.held.add(e.code || e.key); if (!e.repeat) editAcctFromRow(link.parentElement);
   }
 }, true);
@@ -672,7 +688,7 @@ document.addEventListener('click', e => { const b = e.target.closest('[data-feed
 let press = null;   /* a long press on an account row: 500 ms still, one finger, then the dialog; the lifting finger opens nothing */
 document.addEventListener('touchstart', e => {
   clearTimeout(press && press.timer); press = null;
-  const row = e.target.closest('[data-acct-row]'); if (!row || e.touches.length !== 1) return;
+  const row = e.target.closest('[data-acct-row]'); if (!row || viewOnly() || e.touches.length !== 1) return;
   const t = e.touches[0];
   press = { x: t.clientX, y: t.clientY, fired: false, timer: setTimeout(() => { press.fired = true; pressAt = Date.now(); editAcctFromRow(row); }, 500) };
 }, { passive: true });

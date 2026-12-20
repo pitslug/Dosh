@@ -206,14 +206,14 @@ function Keys({ feed, onMade, onRefused }: { feed: BankFeed; onMade: (answer: Ba
   );
 }
 
-/** An address or key (the server's, or the fixed privacy notice's), read-only, with a Copy button that copies exactly it. */
-function CopyField({ id, url, label }: { id: string; url: string; label: string }) {
+/** An address or key (the server's, or the fixed privacy notice's; the AI assistant's too), read-only, with a Copy button that copies exactly it. */
+export function CopyField({ id, url, label }: { id: string; url: string; label: string }) {
   const copy = useCopy();
   return (
     <div className="field sm">
       <label htmlFor={id}>{label}</label>
       <div className="inline">
-        <input id={id} value={url} readOnly onFocus={(e) => e.currentTarget.select()} />
+        <input id={id} value={url} readOnly autoComplete="off" onFocus={(e) => e.currentTarget.select()} />
         <button type="button" className="btn ghost sm" aria-label={`Copy ${label.toLowerCase()}`} onClick={() => void copy(url, id, label)}>Copy</button>
       </div>
     </div>

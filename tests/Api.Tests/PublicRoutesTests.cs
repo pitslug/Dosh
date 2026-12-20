@@ -16,10 +16,11 @@ public class PublicRoutesTests
 {
     /// <summary>
     /// Route patterns allowed outside <c>/api</c>, as <see cref="RoutePattern.RawText"/>: the bank feed's public key set
-    /// (docs/SPEC.md 4.17, <c>BankFeedFeature</c>). (<c>/signin-oidc</c> is answered by the OIDC handler inside
+    /// (docs/SPEC.md 4.17, <c>BankFeedFeature</c>), and the AI assistant's address with the 404 for any other well-known path
+    /// (4.40, <c>AssistantFeature</c>). (<c>/signin-oidc</c> is answered by the OIDC handler inside
     /// the authentication middleware, not by an endpoint, so it never appears here.)
     /// </summary>
-    private static readonly string[] Allowed = ["/.well-known/jwks.json"];
+    private static readonly string[] Allowed = ["/.well-known/jwks.json", "/.well-known/{**rest}", "/mcp"];
 
     /// <summary>Routes under <c>/api</c> mapped on the app itself rather than in the <c>/api</c> group: the health check.</summary>
     private static readonly string[] OutsideApiGroup = ["/api/health"];

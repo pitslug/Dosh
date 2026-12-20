@@ -57,6 +57,7 @@ public class AppDbContext : DbContext
 
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
+        RefuseIfReadOnly();
         DetectChangesIfManual();
         StampBudget();
         BumpRevisions();
@@ -67,12 +68,25 @@ public class AppDbContext : DbContext
 
     public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
     {
+        RefuseIfReadOnly();
         DetectChangesIfManual();
         StampBudget();
         BumpRevisions();
         var saved = await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
         HeldUnchanged.Clear();
         return saved;
+    }
+
+    /// <summary>
+    /// A request made with an assistant's key (docs/SPEC.md 4.40) writes nothing at all, whatever a service it reached tries: a
+    /// save with anything to write throws, which is a bug and a 500. The bulk statements that go round a save are kept out of
+    /// everything such a request calls by <c>BudgetFilterSourceTests</c>.
+    /// </summary>
+    private void RefuseIfReadOnly()
+    {
+        if (_currentBudget?.IsReadOnly != true) return;
+        ChangeTracker.DetectChanges();
+        if (ChangeTracker.HasChanges()) throw new InvalidOperationException("This request may only read the budget.");
     }
 
     /// <summary>
@@ -189,6 +203,8 @@ public static class DatabaseSetup
             Database = config["DB_NAME"] ?? "budget",
             Username = config["DB_USER"] ?? "budget",
             Password = config["DB_PASSWORD"],
+            // Npgsql 10 tries Kerberos first; with no Kerberos library in the image that writes a raw line to the log.
+            GssEncryptionMode = GssEncryptionMode.Disable,
         };
         options.UseNpgsql(cs.ConnectionString);
     }
@@ -250,6 +266,7 @@ public static class DatabaseSetup
             {
                 await SqliteFile.UseWriteAheadLogAsync(db.Database.GetDbConnection(),
                     SqliteFile.IsInMemory(db.Database.GetConnectionString() ?? ""), logger, CancellationToken.None);
+                await SqliteFile.ClearMigrationLockAsync(db.Database.GetDbConnection(), CancellationToken.None);
             }
             finally
             {

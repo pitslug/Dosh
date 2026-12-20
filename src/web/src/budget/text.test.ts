@@ -21,7 +21,7 @@ const acct = (over: Partial<Account>): Account => ({
   attentionCount: 0, paymentCategoryId: null, lastReconciledAt: null, loan: null, bankFeed: null, bankFeedStopped: false, ...over,
 });
 const ctx: TextContext = {
-  month: '2026-12', weeksInMonth: 4, weekCountWeekday: 'friday', scheduled: new Map([[rates.id, rates]]),
+  mayEdit: true, month: '2026-12', weeksInMonth: 4, weekCountWeekday: 'friday', scheduled: new Map([[rates.id, rates]]),
   accounts: [
     acct({ id: 'mortgage', name: 'Home loan', group: 'loan', balanceCents: -41230000, paymentCategoryId: 'homeloan',
       loan: { rateBasisPoints: 550, repaymentCents: 320000, frequency: 'monthly', nextDue: '2026-12-21', offsetAccountId: null } }),

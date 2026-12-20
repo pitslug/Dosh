@@ -9,9 +9,10 @@ import { entryOptions } from '../../register/entry';
 import { columnStyle } from '../../register/columns';
 import { categoryNames } from '../../register/lists';
 import { isTodo, matchesSearch, payeeText } from '../../register/logic';
-import { keys, rowsInert, useAccounts, useCategories, useRegister } from '../../queries';
+import { keys, rowsInert, useAccounts, useBudgets, useCategories, useRegister } from '../../queries';
 import { accountPath } from '../../budgets/paths';
 import { useBudgetId } from '../../budgets/scope';
+import { useCanEdit, useMayEdit } from '../../budgets/access';
 import { AccountHeader } from './AccountHeader';
 import { ColumnGrip } from './ColumnGrip';
 import { useColumnWidths } from './useColumnWidths';
@@ -33,20 +34,24 @@ const inBudget = (a: Account) => !a.isClosed && (a.group === 'cash' || a.group =
  * /accounts goes to the first open account in the budget. With ?todo=1 (the
  * budget's Uncategorised link) it goes to the first account holding a
  * transaction that needs a category, showing only those. The API has no
- * cross-account query for that, so each budget account's register is read.
+ * cross-account query for that, so each budget account's register is read. Someone who may only view the budget has no such
+ * job: theirs goes to the first account (SPEC 4.39), and until it is known who is asking it waits.
  */
 export function FirstAccountRedirect() {
   const budgetId = useBudgetId();
   const { data: accounts } = useAccounts(budgetId);
   const [params] = useSearchParams();
-  const todo = params.get('todo') === '1';
+  const canEdit = useCanEdit();
+  const unread = useBudgets().isError;
+  const asksTodo = params.get('todo') === '1';
+  const todo = asksTodo && canEdit === 'yes';
   const candidates = todo ? (accounts ?? []).filter(inBudget) : [];
   const registers = useQueries({
     queries: candidates.map((a) => ({ queryKey: keys.register(budgetId, a.id, { includeReconciled: false }), queryFn: () => api.forBudget(budgetId).getRegister(a.id, { includeReconciled: false }) })),
   });
-  if (!accounts) return <div className="col" aria-busy="true" />;
+  if (!accounts || (asksTodo && canEdit === 'unknown' && !unread)) return <div className="col" aria-busy="true" />;
   const first = accounts.find((a) => !a.isClosed && a.group !== 'tracking') ?? accounts[0];
-  if (!first) return <div className="col"><p className="pane pad">No accounts yet. Add one from the side panel.</p></div>;
+  if (!first) return <div className="col"><p className="pane pad">No accounts yet.{canEdit === 'yes' && ' Add one from the side panel.'}</p></div>;
   if (todo) {
     if (registers.some((r) => r.isPending)) return <div className="col" aria-busy="true" />;
     const at = registers.findIndex((r) => r.data?.transactions.some((t) => t.countsToCategorise));
@@ -87,7 +92,10 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
   const actions = useRegisterActions(budgetId, account.id, accountName, accountGroup);
 
   const [search, setSearch] = useState('');
-  const [onlyTodo, setOnlyTodo] = useState(params.get('todo') === '1');
+  // Its off switch is the banner, which only someone who may change the budget has.
+  const mayEdit = useMayEdit();
+  const [asksTodo, setOnlyTodo] = useState(params.get('todo') === '1');
+  const onlyTodo = asksTodo && mayEdit;
   const [filterOpen, setFilterOpen] = useState(false);
   const [rec, setRec] = useState<ReconcileStep | null>(null);
   const reconcileRef = useRef<HTMLButtonElement>(null);
@@ -112,8 +120,10 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
   const drawAll = useRef(() => {});
   const list = useRegisterList({
     rows, inert, actions, undoPage: registerUndoPage(budgetId, account.id), scrollRef, searchRef,
-    // End goes to the last row. R as it always was: with Shift too, and while a row is open with the focus outside its boxes.
-    pageKey: (e) => { if (e.key === 'End') { drawAll.current(); return true; } if (e.key.toLowerCase() !== 'r') return false; setRec((r) => r ?? 'ask'); return true; },
+    // End goes to the last row.
+    moveKey: (e) => { if (e.key !== 'End') return false; drawAll.current(); return true; },
+    // R as it always was: with Shift too, and while a row is open with the focus outside its boxes.
+    pageKey: (e) => { if (e.key.toLowerCase() !== 'r') return false; setRec((r) => r ?? 'ask'); return true; },
     onEscape: () => setSearch(''), onUndone: () => setRec(null),
   });
   const { adding, editing, cur, picked, menu, deleting, template } = list;
@@ -130,8 +140,8 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
       <AccountHeader account={account} view={view} onView={setView} query={search} onQuery={setSearch} searchRef={searchRef}
         onAdd={list.startAdding} onReconcile={() => setRec('ask')} reconcileRef={reconcileRef} filterOpen={filterOpen} setFilterOpen={setFilterOpen} undo={list.undo}
         columnsChanged={columns.changed} onResetColumns={() => columns.reset()}
-        todo={<TodoBanner toApprove={toApprove} toCategorise={toCategorise} onlyTodo={onlyTodo} onToggle={() => setOnlyTodo(!onlyTodo)} />} />
-      <ReconcilePanel account={account} step={rec} setStep={setRec} reconcileButton={reconcileRef} />
+        mayEdit={mayEdit} todo={mayEdit && <TodoBanner toApprove={toApprove} toCategorise={toCategorise} onlyTodo={onlyTodo} onToggle={() => setOnlyTodo(!onlyTodo)} />} />
+      {mayEdit && <ReconcilePanel account={account} step={rec} setStep={setRec} reconcileButton={reconcileRef} />}
       <section className="pane reg" aria-label="Transactions">
         {/* A read that failed (the refresh after a write, or a new range) in the server's words, with Try again. */}
         {register.error && (
@@ -145,31 +155,31 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
             {list.unlockAsk && <UnlockBar title={list.unlockAsk.title} yes={list.unlockAsk.yes} words={list.unlockAsk.words} onYes={list.confirmUnlock} onKeep={list.keepUnlock} />}
             {list.moveAsk && <MoveAllocationsBar moves={list.moveAsk.moves} onYes={() => list.answerMoves(true)} onNo={() => list.answerMoves(false)} onCancel={list.cancelMoves} />}
             {/* Kept, out of sight, while a question about its change of category asks, so its chosen category survives Keep. */}
-            <SelectionBar picked={list.pickedRows} onClear={() => list.setPicked(new Set())} onDelete={list.askDelete} onSetCategory={list.setCategoryOf}
-              actions={actions} categories={categories} inert={inert} hidden={!!list.unlockAsk || !!list.moveAsk} />
+            {mayEdit && <SelectionBar picked={list.pickedRows} onClear={() => list.setPicked(new Set())} onDelete={list.askDelete} onSetCategory={list.setCategoryOf}
+              actions={actions} categories={categories} inert={inert} hidden={!!list.unlockAsk || !!list.moveAsk} />}
           </>}
         <div className="scroll" ref={scrollRef} onScroll={drawn.onScroll} aria-busy={register.isFetching || undefined}>
-          <table className={[!view.showRun && 'no-run', !view.showNote && 'no-note', inert && 'inert'].filter(Boolean).join(' ')} style={columnStyle(columns.widths, view.showRun) as CSSProperties}>
+          <table className={[!mayEdit && 'viewing', !view.showRun && 'no-run', !view.showNote && 'no-note', inert && 'inert'].filter(Boolean).join(' ')} style={columnStyle(columns.widths, view.showRun) as CSSProperties}>
             <thead>
               <tr>
-                <th><input type="checkbox" checked={list.allPicked} aria-label="Select all" onChange={list.pickAll} /></th><th className="mk"></th>
+                <th>{mayEdit && <input type="checkbox" checked={list.allPicked} aria-label="Select all" onChange={list.pickAll} />}</th><th className="mk"></th>
                 <th>Date{grip('date')}</th><th>Payee{grip('payee')}</th><th>{L.category}{grip('category')}</th><th className="hide-s">Note</th>
                 <th className="num">Out{grip('out')}</th><th className="num">In{grip('in')}</th><th className="num hide-s">{L.runningTotal}{grip('run')}</th>
                 <th><span className="sr-only">State</span></th>
               </tr>
             </thead>
             <tbody>
-              {adding && (
+              {adding && mayEdit && (
                 <EntryRow accountId={account.id} accounts={accounts} groups={categoryGroups} options={options} actions={actions} showNote={view.showNote} inert={inert}
                   template={template ?? undefined} focusField={template ? 'date' : null}
                   onDone={(created) => { list.setAdding(false); list.setTemplate(null); if (created) list.setCur(created.id); }} />
               )}
-              {rows.slice(0, drawn.count).map((t) => editing === t.id ? (
+              {rows.slice(0, drawn.count).map((t) => editing === t.id && mayEdit ? (
                 <EntryRow key={t.id} accountId={account.id} accounts={accounts} groups={categoryGroups} options={options} actions={actions} transaction={t} showNote={view.showNote} inert={inert}
                   focusField={list.editField} startSplit={list.editSplit} onDone={() => { list.setEditing(null); list.setCur(t.id); }}
                   onLocked={(words, send, onKeep) => list.askUnlockSave(t.id, words, send, onKeep)} onLockedGone={() => list.dropUnlockSave(t.id)} />
               ) : (
-                  <TransactionRow key={t.id} inert={inert} t={list.shown(t)} current={cur === t.id} picked={picked.has(t.id)} accountName={accountName} accountGroup={accountGroup} categories={categories} nameOf={nameOf}
+                  <TransactionRow key={t.id} mayEdit={mayEdit} inert={inert} t={list.shown(t)} current={cur === t.id} picked={picked.has(t.id)} accountName={accountName} accountGroup={accountGroup} categories={categories} nameOf={nameOf}
                     onRow={() => list.select(t.id)} onRowClick={(field) => list.rowClick(t, field)} onPick={(shift) => list.pick(t.id, shift)} onTick={() => list.tick(t)}
                     onCategory={(value, label) => list.pickCategory(t, value, label)} onEdit={() => list.edit(t)} onMenu={(e) => list.rowMenu(t, e)} onMatch={(e) => list.matchMenu(t, e)} />
               ))}
@@ -178,9 +188,9 @@ function Register({ account, accounts }: { account: Account; accounts: Account[]
           </table>
           {register.isPending && <p className="pane pad" aria-busy="true">Loading transactions</p>}
         </div>
-        <KeysLegend editing={adding || editing !== null} />
+        <KeysLegend mayEdit={mayEdit} editing={adding || editing !== null} />
       </section>
-      {menu && (
+      {menu && mayEdit && (
         <RowMenu list={menu.list} label={menu.list[0] ? actions.about(menu.list[0]) : ''} x={menu.x} y={menu.y} only={menu.only}
           onAction={(go) => list.menuAction(go)} onRefused={(why) => actions.toast(why)} onClose={list.closeMenu} />
       )}

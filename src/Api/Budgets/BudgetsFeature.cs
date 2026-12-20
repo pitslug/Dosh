@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Budgeting.Api.Auth;
 using Budgeting.Api.Data;
 using Budgeting.Api.Infrastructure;
@@ -15,14 +16,17 @@ namespace Budgeting.Api.Budgets;
 public sealed class BudgetsFeature : IFeature
 {
     /// <summary><see cref="ImportSourceId"/>: the source plan the budget was imported from, null if never imported (SPEC 4.11).</summary>
-    public sealed record BudgetView(Guid Id, string Name, DayOfWeek WeekCountWeekday, DateTimeOffset CreatedAt, string? ImportSourceId)
+    /// <remarks><see cref="CanEdit"/>: whether the caller may change the budget (SPEC 4.39); always true for an admin.</remarks>
+    public sealed record BudgetView(Guid Id, string Name, DayOfWeek WeekCountWeekday, DateTimeOffset CreatedAt, string? ImportSourceId, bool CanEdit)
     {
-        public static BudgetView From(Budget b) => new(b.Id, b.Name, b.WeekCountWeekday, b.CreatedAt, b.ImportSourceId);
+        public static BudgetView From(Budget b, bool canEdit) => new(b.Id, b.Name, b.WeekCountWeekday, b.CreatedAt, b.ImportSourceId, canEdit);
     }
 
     public sealed record BudgetNameRequest(string? Name);
     public sealed record DeleteBudgetRequest(string? ConfirmName, string? CurrentPassword);
-    public sealed record UserBudgetsRequest(List<Guid>? BudgetIds, string? CurrentPassword);
+
+    /// <summary><see cref="BudgetIds"/> is the contract from before access had levels: read only so that a body still carrying it is refused.</summary>
+    public sealed record UserBudgetsRequest(List<BudgetGrantInput?>? Budgets, JsonElement BudgetIds, string? CurrentPassword);
 
     public void AddServices(IServiceCollection services, IConfiguration configuration) =>
         services.AddScoped<BudgetRemoval>();
@@ -42,6 +46,7 @@ public sealed class BudgetsFeature : IFeature
     private static async Task<List<BudgetView>> ListAsync(HttpContext http, AppDbContext db, CancellationToken ct)
     {
         List<Budget> visible;
+        Dictionary<Guid, bool>? given = null; // null for an admin, who may change every budget whatever rows they have
         if (BudgetVisibility.IsAdmin(http.User))
         {
             visible = await db.Set<Budget>().AsNoTracking().ToListAsync(ct);
@@ -49,11 +54,12 @@ public sealed class BudgetsFeature : IFeature
         else
         {
             var userId = AuthPrincipal.UserId(http.User);
-            var ids = await db.Set<BudgetAccess>().Where(a => a.UserId == userId).Select(a => a.BudgetId).ToListAsync(ct);
+            given = await db.Set<BudgetAccess>().AsNoTracking().Where(a => a.UserId == userId).ToDictionaryAsync(a => a.BudgetId, a => a.CanEdit, ct);
+            var ids = given.Keys.ToList();
             visible = await db.Set<Budget>().AsNoTracking().Where(b => ids.Contains(b.Id)).ToListAsync(ct);
         }
         // Sorted in memory: CreatedAt is a DateTimeOffset, and the name order should not depend on the database.
-        return visible.OrderBy(b => b.Name, StringComparer.OrdinalIgnoreCase).ThenBy(b => b.Id).Select(BudgetView.From).ToList();
+        return visible.OrderBy(b => b.Name, StringComparer.OrdinalIgnoreCase).ThenBy(b => b.Id).Select(b => BudgetView.From(b, given?[b.Id] ?? true)).ToList();
     }
 
     private static async Task<IResult> CreateAsync(BudgetNameRequest body, HttpContext http, AppDbContext db, TimeProvider time, CancellationToken ct)
@@ -71,7 +77,7 @@ public sealed class BudgetsFeature : IFeature
             return NameTaken(); // created by a concurrent request between the check and the insert
         }
         AppEvents.BudgetCreated(AppEvents.Logger(http, AppEvents.BudgetsCategory), budget.Id, AuthPrincipal.UserId(http.User));
-        return Results.Created($"/api/budgets/{budget.Id}", BudgetView.From(budget));
+        return Results.Created($"/api/budgets/{budget.Id}", BudgetView.From(budget, canEdit: true));
     }
 
     private static async Task<IResult> RenameAsync(Guid id, BudgetNameRequest body, AppDbContext db, CancellationToken ct)
@@ -95,7 +101,7 @@ public sealed class BudgetsFeature : IFeature
         {
             return NameTaken();
         }
-        return Results.Ok(BudgetView.From(budget));
+        return Results.Ok(BudgetView.From(budget, canEdit: true));
     }
 
     /// <summary>
@@ -121,40 +127,45 @@ public sealed class BudgetsFeature : IFeature
     }
 
     /// <summary>
-    /// Replaces the budgets a person has been given. Adding any needs a fresh sign-in, or a stolen admin session could
-    /// give a second account lasting sight of every budget; a change that only takes budgets away needs none.
+    /// Replaces the budgets a person has been given and the access to each (docs/SPEC.md 4.39). Giving more than their stored row
+    /// gives (a budget, or editing one they could only view) needs a fresh sign-in, or a stolen admin session could give a
+    /// second account lasting sight or control of every budget; a change that only lowers or removes needs none. Judged on the
+    /// rows whatever the person's role, because an administrator's rows outlive a demotion.
     /// </summary>
     private static async Task<IResult> SetUserBudgetsAsync(Guid id, UserBudgetsRequest body, HttpContext http, AppDbContext db,
         SignInSettingsService settings, FreshSignIn fresh, CancellationToken ct)
     {
         var user = await db.Set<User>().AsNoTracking().SingleOrDefaultAsync(u => u.Id == id, ct);
         if (user is null) return AuthEndpoints.Problem(StatusCodes.Status404NotFound, "Not found", "There is no such user.");
-        if (body.BudgetIds is null) return AuthEndpoints.Problem(StatusCodes.Status400BadRequest, "Check the details", "budgetIds is required; send [] for none.");
-
-        var wanted = body.BudgetIds.Distinct().ToList();
-        if (await UnknownBudgetAsync(db, wanted, ct) is { } unknown) return unknown;
+        var (wanted, bad) = await BudgetGrants.JudgeAsync(db, body.Budgets, body.BudgetIds, required: true, ct);
+        if (bad is not null) return bad;
 
         var current = await db.Set<BudgetAccess>().Where(a => a.UserId == id).ToListAsync(ct);
-        var adding = wanted.Except(current.Select(a => a.BudgetId)).ToList();
-        if (adding.Count > 0 && await UserEndpoints.RequireFreshSignInAsync(http, db, settings, fresh, body.CurrentPassword, ct) is { } refused)
+        var adding = wanted.Where(w => current.All(a => a.BudgetId != w.BudgetId)).ToList();
+        var changing = (from a in current join w in wanted on a.BudgetId equals w.BudgetId where a.CanEdit != w.CanEdit select (Row: a, w.CanEdit)).ToList();
+        var removing = current.Where(a => wanted.All(w => w.BudgetId != a.BudgetId)).ToList();
+        if ((adding.Count > 0 || changing.Any(c => c.CanEdit)) && await UserEndpoints.RequireFreshSignInAsync(http, db, settings, fresh, body.CurrentPassword, ct) is { } refused)
             return refused;
 
-        db.RemoveRange(current.Where(a => !wanted.Contains(a.BudgetId)));
-        db.AddRange(adding.Select(budgetId => new BudgetAccess { UserId = id, BudgetId = budgetId }));
+        db.RemoveRange(removing);
+        foreach (var (row, canEdit) in changing) row.CanEdit = canEdit; // in place; a row already as wanted is not written
+        db.AddRange(adding.Select(w => new BudgetAccess { UserId = id, BudgetId = w.BudgetId, CanEdit = w.CanEdit }));
         try
         {
             await db.SaveChangesAsync(ct);
         }
         catch (DbUpdateException ex) when (!Budgeting.Api.Budget.BudgetService.IsDatabaseBusy(ex))
         {
-            // A budget was deleted, or another change to this person's budgets was saved, in the same instant.
+            // A budget was deleted, or another change to this person's budgets was saved, in the same instant (a row changed here
+            // and removed there is a concurrency failure, which is one of these).
             return TryAgain();
         }
         var logger = AppEvents.Logger(http, AppEvents.PeopleCategory);
         var by = AuthPrincipal.UserId(http.User);
-        foreach (var budgetId in adding) AppEvents.BudgetGiven(logger, id, budgetId, by);
-        foreach (var removed in current.Where(a => !wanted.Contains(a.BudgetId))) AppEvents.BudgetTaken(logger, id, removed.BudgetId, by);
-        return Results.Ok(UserEndpoints.UserResponse.From(user, settings.Current, wanted.Order().ToList()));
+        foreach (var given in adding) AppEvents.BudgetGiven(logger, id, given.BudgetId, BudgetAccessLevels.Word(given.CanEdit), by);
+        foreach (var (row, canEdit) in changing) AppEvents.BudgetAccessChanged(logger, id, row.BudgetId, BudgetAccessLevels.Word(canEdit), by);
+        foreach (var removed in removing) AppEvents.BudgetTaken(logger, id, removed.BudgetId, by);
+        return Results.Ok(UserEndpoints.UserResponse.From(user, settings.Current, wanted));
     }
 
     /// <summary>A 400 naming the first id that is not a budget, or null when every id is one.</summary>

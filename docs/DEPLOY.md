@@ -56,7 +56,7 @@ Password sign-in and single sign-on can be set up under Settings, "Signing in", 
 - The client secret is stored encrypted, using keys kept in `$DATADIR/dosh/config`. If that folder is lost, enter the secret again.
 - Changes that affect who can get in (the provider, the secret, turning password sign-in off, adding people, setting passwords) ask for your password again.
 - Password sign-in cannot be turned off until single sign-on works and your own account is connected to it.
-- **Adding another person:** add them under "People" with a temporary password. They sign in with it, open Settings, "My sign-in", and choose "Connect single sign-on". With that, automatic account creation can stay off.
+- **Adding another person:** add them in Settings, Users, with a temporary password. They sign in with it, open Settings and choose "Connect single sign-on". With that, automatic account creation can stay off.
 
 ## If you are locked out
 
@@ -91,8 +91,9 @@ With the README's `deploy/docker-compose.yml`, in the folder it is in:
 - **The update that adds provisional payees** marks, once at start-up, the payees only waiting bank feed rows name, so they leave the payee lists until a row is approved. A budget it cannot work logs `Provisional payees not marked at start-up for a budget` with the budget's id, and is tried again at the next start; the others are done.
 - **The update that adds a category choice per payee (`PayeeCategoryChoice`): back up first** (`docker exec dosh-db pg_dump -U dosh dosh > dosh-before-payee-choice.sql`). Payees' saved categories are removed. A row that arrives for a payee, and the register's fill, now follow each payee's choice in the Payees window, "Most used" (the default for every payee) or "Last used", read from its history; a payee with no history gives no category.
 - **The update that adds payments from the bank (`PayeePaymentAccount`)** only adds a column to payees; nothing changes until a payee is set to be a payment in the Payees window, or a waiting bank row is made one.
+- **The update that adds view only access to a budget (`ViewOnlyAccess`)** changes nothing for anyone who already has a budget: they can still edit it. **Before you run 1.0.0 or earlier on a database this update has touched, take view only people's budgets away** (Settings, Users, the person, Budgets: No access), and cancel any invite that gives view only. Earlier versions do not know about view only and let those people change everything. If you take away someone's administrator rights there, check their budgets too.
 - **The update that adds server-side sessions** signs everyone out once: sessions made before it are not recorded on the server, so their cookies stop working. Sign in again.
-- **Signing out** ends that session on the server, so a copied cookie stops working too. "Sign out everywhere", in your own account under Settings, People, ends every session you have, on every device. A session lasts 30 days from its last use and never more than 90 days from sign-in.
+- **Signing out** ends that session on the server, so a copied cookie stops working too. "Sign out everywhere", in your own account under Settings, Users, ends every session you have, on every device. A session lasts 30 days from its last use and never more than 90 days from sign-in.
 
 ## Snapshots before an update
 
@@ -126,7 +127,7 @@ When a new version has migrations to apply to a database that already has some, 
 4. Set the image back to the previous version's tag in the compose file (for example `ghcr.io/pitslug/dosh:0.2.0`) and start it: `docker compose up -d dosh`. Starting the newer image again would apply the same migrations again.
 5. Once you are happy, drop the set-aside database: `docker exec dosh-db psql -U dosh -d postgres -c 'DROP DATABASE dosh_broken'`.
 
-Anything entered between the update and going back is lost: it is only in `dosh_broken`.
+Anything entered between the update and going back is lost: it is only in `dosh_broken`. So are changes to who may see each budget: check them in Settings, Users. 1.0.0 and earlier have no view only access, so anyone with a budget there can change it: take away the budgets of anyone who should only look.
 
 ## The Windows app
 
@@ -139,7 +140,7 @@ For a household with no server: the same app, run on your own PC by a small prog
 - **Updates.** The tray checks GitHub's releases once a day and downloads a new version quietly. The side panel then shows "New version available" above the version, and for an administrator an **Install** button: one click closes Dosh, installs the new version and opens your budget again in the same tab, which follows each step and reloads itself when the new version answers. If Dosh is checking for updates at that moment it says so: try again in a moment. The tray offers the same as **Restart to update**; clicking one of its notifications opens Dosh. Otherwise the update installs when you next quit the app or the next time it starts. To check at once, for example when you know a release is out, an administrator presses the small circular arrow beside the version at the foot of the side panel (it says "Checking…", then "Up to date", or shows the New version available box), or chooses **More**, then **Check for updates** in the tray. Before the new version changes the database it copies it into `snapshots\`.
 - **Backups.** At first start the tray offers `Documents\Dosh Backups` (**Use this folder**), or **Choose another…**, or **Not now**; **Backup folder…** in the menu changes it later. With a folder set, the tray copies the budget there once a day while it runs, and as soon as it can after you choose a folder, keeping the newest 14 copies named `Dosh-backup-<id>-<date>-<time>.db`. If OneDrive's folder backup or File History is on (both can cover Documents; neither is on unless someone switched it on), the copies are safe if the PC is lost; otherwise they sit on the same disk as the budget, so choose a folder that is backed up. The live budget itself stays in `%LOCALAPPDATA%\DoshData`, never in Documents: a sync service can copy a database while it is being written; each backup is a complete copy, safe to sync. A copy holds the budget, not the keys: on another PC or Windows account every sign-in works with its password, but single sign-on's client secret must be typed again in Settings, and the bank feed's keys made again (then pasted into openfeed again).
 - **Restoring a backup or a snapshot.** Quit the app from the tray. In `%LOCALAPPDATA%\DoshData`, delete `budget.db-wal` and `budget.db-shm` if they are there, then copy the backup (or snapshot) over `budget.db`. Start the app from the Start menu. Never copy a file over `budget.db` while the app runs, or without deleting those two files first: an old `-wal` beside a different file damages it.
-- **Which snapshot.** Each is named `budget_snap_<UTC date and time>_<migrations applied>_<pending or good>.db`. After an update that failed, restore the `pending` one. To go back after an update that worked, restore the `good` copy with the most migrations applied below the current version's, then install the previous release by hand (download its setup program from GitHub); there is no other way back a version.
+- **Which snapshot.** Each is named `budget_snap_<UTC date and time>_<migrations applied>_<pending or good>.db`. After an update that failed, restore the `pending` one. To go back after an update that worked, restore the `good` copy with the most migrations applied below the current version's, then install the previous release by hand (download its setup program from GitHub); there is no other way back a version. 1.0.0 and earlier have no view only access and let anyone with a budget change it. So before you install one of them, take away view only people's budgets (Settings, Users), and check who has which budget again once it runs, because a snapshot also brings back the access people had when it was taken.
 - **Forgotten password.** Tray menu, **More**, **Reset password…**: give the username and a new password twice. The app restarts and says whether it worked. Anyone signed in to this Windows account can already read the budget file, so this opens nothing new.
 - **Bank feed.** Works as on a server, with the public key pasted into openfeed (Settings, Bank feed), because the key's address on this PC is not reachable from outside. Connecting returns your browser to `http://127.0.0.1:<port>`.
 - **If it will not start.** The tray says so and offers **Open logs folder** (also under **More** in its menu). If another program uses its port, it offers **Use another port** (you stay signed in; column and panel widths start afresh).
@@ -193,6 +194,24 @@ openfeed charges 1 credit per active connection per month, with 10 free (as of 7
 - **History.** How far back the bank gives transactions. With a start date further back than that, the balance is still right, but the missing rows are folded into the starting balance, so those weeks show no spending.
 - **Top up.** Where Top up should land. It opens openfeed's dashboard (`app.openfeed.au`).
 
+## AI assistant
+
+An administrator can let an AI assistant they use, such as Claude, read one budget and change nothing: Budget settings, AI assistant, Turn on. The key is shown once. What the assistant reads goes to the company that runs it. The address is this copy's own with `/mcp` on the end.
+
+- **Claude Code**, on a computer that can open the address. Put your address and key in place of the two here:
+
+  ```
+  claude mcp add --transport http budget http://127.0.0.1:5080/mcp --header "Authorization: Bearer YOUR_KEY"
+  ```
+
+  Then `/mcp` in Claude Code shows it connected.
+- **Claude's website and apps** connect from Anthropic's servers, so the address has to be HTTPS, on the standard port, and reachable from the internet. At [claude.ai/customize/connectors](https://claude.ai/customize/connectors) choose Add custom connector and paste the address. For the sign-in method choose API key, paste the key and send it as Authorization: Bearer. If it shows Request headers instead, choose authorization and enter `Bearer ` and then the key. A connector can't be edited: after New key, remove it and add it again.
+- **A proxy with a sign-in of its own** in front of the app must let `/mcp` through without it. The key protects it.
+- Over plain HTTP the key and the figures cross the network unencrypted. Use HTTPS for anything beyond this computer or a network you trust.
+- An assistant can read a budget 60 times a minute.
+- New key and Turn off stop the old key at once, and so does the person who made it no longer being an administrator. Changing a password or signing out everywhere does not.
+- The app can hold back payees, notes and the names of pays, and does unless Include payees and notes is ticked. Names of accounts and categories are always readable.
+
 ## Logs
 
 `docker logs` shows one line per entry, for example:
@@ -206,7 +225,7 @@ A refused request's `trace` is the `traceId` in the error the browser received, 
 
 ## Before exposing it to the internet
 
-- **Pin `TRUSTED_PROXIES`.** Left unset, the app believes forwarded headers from any private address, so anything on your network that can reach the app directly can claim to be any visitor (the start-up "Trusted proxies" line then shows the default ranges, with a warning after it, at every start). Set it to the reverse proxy's own fixed address as the app sees it, not to a whole Docker network: traffic to the published LAN port can arrive from that network's gateway address, so a whole-network value would believe forwarded headers from anyone on your LAN. Give the proxy container a fixed address on the network and name that. When an address that is not trusted sends forwarded headers, the app logs a warning with that address (never the header values), once per address and for at most 20 addresses per run, so a wrong value shows up in the log. A malformed value, or one with no entries at all such as `,`, stops start-up with an error line naming `TRUSTED_PROXIES`.
+- **Pin `TRUSTED_PROXIES`.** Left unset, the app believes forwarded headers from any private address, so anything on your network that can reach the app directly can claim to be any visitor (the start-up "Trusted proxies" line then shows the default ranges, with a warning after it, at every start). Set it to the reverse proxy's own fixed address as the app sees it, not to a whole Docker network: traffic to the published LAN port can arrive from that network's gateway address, so a whole-network value would believe forwarded headers from anyone on your LAN. Give the proxy container a fixed address on the network and name that. When an address that is not trusted sends forwarded headers, the app logs a warning with that address (never the header values), once per address and for at most 20 addresses per run, so a wrong value shows up in the log. A malformed value (`172.18.0.5/16` included: a range is written by its first address), or one with no entries at all such as `,`, stops start-up with an error line naming `TRUSTED_PROXIES`.
 - **The LAN port is a fallback.** `DOSH_PORT` stays published so you can sign in with a password over plain HTTP on your own network when the proxy is down. The session cookie is marked Secure only on HTTPS requests, which is what lets that work.
 - **Single sign-on needs HTTPS.** Over plain HTTP the app refuses to start a single-sign-on round trip and says "Single sign-on needs HTTPS", except on `localhost`. If you see that message through the proxy, the proxy is not in `TRUSTED_PROXIES`.
 - **Behind a content delivery network,** the sign-in limits see the network's addresses, not your visitors', unless both the proxy and `TRUSTED_PROXIES` trust that network's published address ranges. Without that, one busy visitor can use up the limit for everyone coming through the same edge.

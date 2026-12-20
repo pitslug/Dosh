@@ -82,7 +82,9 @@ const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query
 let client = new QueryClient();
 function show(accounts: Account[]) {
   served.accounts = accounts;
-  client = new QueryClient();
+  client = new QueryClient({ defaultOptions: { queries: { gcTime: Infinity } } });
+  // Someone who may change the budget: view only is ViewOnly.test.tsx's.
+  client.setQueryData(['budgets'], [{ id: 'b1', name: 'Home', weekCountWeekday: 'friday', createdAt: '2026-01-01T00:00:00Z', canEdit: true }]);
   render(
     <QueryClientProvider client={client}>
     <ToastProvider>
@@ -259,11 +261,13 @@ describe('the All accounts row', () => {
   it('is the first row under the Accounts heading, before every group, and marks itself current on its page', () => {
     served.accounts = [account('a1', 'Everyday', 0)];
     render(
-      <MemoryRouter>
-        <BudgetScope.Provider value="b1">
-          <AccountsPanel activeId={undefined} allActive onAdd={null} onEdit={edited} />
-        </BudgetScope.Provider>
-      </MemoryRouter>,
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <BudgetScope.Provider value="b1">
+            <AccountsPanel activeId={undefined} allActive onAdd={null} onEdit={edited} />
+          </BudgetScope.Provider>
+        </MemoryRouter>
+      </QueryClientProvider>,
     );
     const all = screen.getByRole('link', { name: 'All accounts' });
     expect(all.getAttribute('href')).toBe('/b/b1/accounts/all');

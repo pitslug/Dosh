@@ -13,28 +13,32 @@ namespace Budgeting.Api.Tests.Budgets;
 /// </summary>
 public class IsolationSweepTests
 {
-    private enum Shape { IdInPath, List, Neither }
+    internal enum Shape { IdInPath, List, Neither }
 
     /// <summary>
     /// <see cref="Path"/> is the route after <c>/api/budgets/{budgetId}</c> with <c>{id}</c> for the id and
     /// <c>{month}</c> for the month; <see cref="Target"/> picks budget A's row to aim at.
     /// </summary>
-    private sealed record Case(Shape Shape, string? Path = null, Func<World, Guid>? Target = null, object? Body = null, string? Why = null);
+    internal sealed record Case(Shape Shape, string? Path = null, Func<World, Guid>? Target = null, object? Body = null, string? Why = null);
 
-    private sealed record World(Guid Cash, Guid Tracking, Guid Valuation, Guid Group, Guid Category, Guid BillCategory, Guid Transaction, Guid Bill,
+    internal sealed record World(Guid Cash, Guid Tracking, Guid Valuation, Guid Group, Guid Category, Guid BillCategory, Guid Transaction, Guid Bill,
         Guid Payee, Guid OtherName, Guid UndoStep, Guid Connection, Guid Rule, Guid Loan, Guid Scenario)
     {
         public IEnumerable<Guid> All => [Cash, Tracking, Valuation, Group, Category, BillCategory, Transaction, Bill, Payee, OtherName, UndoStep, Connection, Rule, Loan, Scenario];
     }
 
     private const string Month = "2026-11";
-    private const string Prefix = "/api/budgets/{budgetId}";
+    internal const string Prefix = "/api/budgets/{budgetId}";
 
     private static readonly object Batch = new { source = "sweep", transactions = new[] { new { importId = "sweep-1", date = "2026-11-10", amountCents = -100 } } };
 
-    private static readonly Dictionary<string, Case> Cases = new()
+    internal static readonly Dictionary<string, Case> Cases = new()
     {
         ["GET /accounts"] = new(Shape.List, "/accounts"),
+        ["GET /assistant"] = new(Shape.List, "/assistant"),
+        ["POST /assistant/key"] = new(Shape.Neither, Why: "Makes the current budget's one key; replaces is compared with that key alone (AssistantKeyTests)."),
+        ["PUT /assistant/payees"] = new(Shape.Neither, Why: "Changes the current budget's one key; keyId is compared with that key alone (AssistantKeyTests)."),
+        ["DELETE /assistant"] = new(Shape.Neither, Why: "Removes the current budget's one key and names no id; another budget's stays (AssistantKeyTests)."),
         ["POST /bank-feed/connect"] = new(Shape.Neither, Why: "Starts an attempt in the current budget; returnTo must name the current budget (BankFeedConnectTests)."),
         ["GET /bank-feed/callback"] = new(Shape.Neither, Why: "Finds its attempt through the budget filter by the state; another budget's state is refused (BankFeedCallbackTests)."),
         ["GET /bank-feed/consent-return/{handle}"] = new(Shape.Neither, Why: "Finds its connection through the budget filter by the handle, not an id; an unknown handle is declined (BankFeedConsentReturnTests)."),
@@ -213,13 +217,13 @@ public class IsolationSweepTests
         Assert.Equal(("Alpha Scenario", 0, world.Loan.ToString()), (scenario.Str("name"), scenario.GetProperty("revision").GetInt32(), scenario.Str("accountId")));
     }
 
-    private static string Key(string rawText)
+    internal static string Key(string rawText)
     {
         var rest = rawText[Prefix.Length..].TrimEnd('/');
         return rest.Length == 0 ? "/" : rest;
     }
 
-    private static string Fill(string path, Guid id) => path.Replace("{id}", id.ToString()).Replace("{month}", Month);
+    internal static string Fill(string path, Guid id) => path.Replace("{id}", id.ToString()).Replace("{month}", Month);
 
     private static Task<HttpResponseMessage> SendAsync(TestApi api, HttpMethod method, string path, object? body)
     {
@@ -228,7 +232,7 @@ public class IsolationSweepTests
         return api.Client.SendAsync(request);
     }
 
-    private static async Task<World> ArrangeAsync(TestApi a, TestHost host)
+    internal static async Task<World> ArrangeAsync(TestApi a, TestHost host)
     {
         var cash = await a.CreateAccount("Alpha Cash", openingCents: 100000);
         var tracking = await a.CreateAccount("Alpha House", group: "tracking", openingCents: 5000000, trackingKind: "property");

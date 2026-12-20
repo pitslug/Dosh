@@ -51,7 +51,7 @@ public class TrayCoreBusyTests
         Assert.Equal(checks, rig.Releases.Checks);
         Assert.Equal(0, rig.Dialogs.ResetsAsked);
         Assert.Single(rig.Dialogs.FoldersAsked);
-        Assert.Empty(rig.Desktop.Notices.Where(n => n != rig.Words(TrayWords.Stopped)));
+        Assert.DoesNotContain(rig.Desktop.Notices, n => n != rig.Words(TrayWords.Stopped));
     }
 
     [Fact]

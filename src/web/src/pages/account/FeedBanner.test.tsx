@@ -97,7 +97,7 @@ describe('the strip over an account whose bank feed has stopped', () => {
 
   it('is not there on a closed account, whose dialog has no bank feed to fix', async () => {
     const card = (await server.api.forBudget(B).listAccounts()).find((a) => a.id === 'card') as Account;
-    const { rerender } = render(<FeedBanner account={card} />);
+    const { rerender } = render(<FeedBanner account={card} />, { wrapper: ({ children }) => <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider> });
     expect(strip()).not.toBeNull();
     rerender(<FeedBanner account={{ ...card, isClosed: true }} />);
     expect(strip()).toBeNull();

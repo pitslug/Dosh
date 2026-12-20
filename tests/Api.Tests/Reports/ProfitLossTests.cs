@@ -97,7 +97,7 @@ public class ProfitLossTests
         // Income: by payee name with case ignored; a payee whose lines add up to nothing is still listed.
         var income = pl.GetProperty("income");
         var rows = income.GetProperty("rows").EnumerateArray().ToList();
-        Assert.Equal(["acme", "Employer", "Shares (transfer)"], rows.Select(r => r.Str("name")).ToArray());
+        Assert.Equal(["acme", "Employer", "Shares (transfer)"], rows.Select(r => r.Str("name")).ToList());
         Assert.Equal($"transfer:{w.Shares}", rows[2].Str("key"));
         Figures(rows[0], [0, 0, 0, 0], 0, 0);
         Figures(rows[1], [300_000, 300_000, 300_000, 0], 900_000, 300_000);
@@ -115,8 +115,8 @@ public class ProfitLossTests
         var living = groups.Single(g => g.GetProperty("groupId").GetGuid() == w.Living);
         Assert.Equal("Living", living.Str("name"));
         var livingRows = living.GetProperty("categories").EnumerateArray().ToList();
-        Assert.Equal([w.Groceries.ToString(), w.Rent.ToString()], livingRows.Select(c => c.Str("key")).ToArray());
-        Assert.Equal(["groceries", "Rent"], livingRows.Select(c => c.Str("name")).ToArray());
+        Assert.Equal([w.Groceries.ToString(), w.Rent.ToString()], livingRows.Select(c => c.Str("key")).ToList());
+        Assert.Equal(["groceries", "Rent"], livingRows.Select(c => c.Str("name")).ToList());
         Figures(livingRows[0], [0, 10_000, 12_001, 3_000], 25_001, 11_001);
         Assert.Equal(JsonValueKind.Null, livingRows[0].GetProperty("items").ValueKind);
         Figures(livingRows[1], [0, 150_000, 150_000, 0], 300_000, 150_000);
@@ -124,7 +124,7 @@ public class ProfitLossTests
 
         var transport = groups.Single(g => g.GetProperty("groupId").GetGuid() == w.Transport);
         var transportRows = transport.GetProperty("categories").EnumerateArray().ToList();
-        Assert.Equal([w.Car.ToString(), w.Bus.ToString()], transportRows.Select(c => c.Str("key")).ToArray());
+        Assert.Equal([w.Car.ToString(), w.Bus.ToString()], transportRows.Select(c => c.Str("key")).ToList());
         var items = transportRows[0].GetProperty("items").EnumerateArray().ToList();
         Assert.Equal([("Fuel", w.Fuel.ToString()), ("Rego", w.Rego.ToString())], items.Select(i => (i.Str("name")!, i.Str("key")!)).ToArray());
         Figures(items[0], [0, 6_000, 0, 0], 6_000, 3_000);
@@ -166,7 +166,7 @@ public class ProfitLossTests
         using var app = new FixedDateApp("2026-06-17");
         var w = await ArrangeAsync(app);
         var pl = await app.Api.Get($"/api/reports/profit-loss?{Range}&accounts={w.Card}");
-        Assert.Equal([w.Card.ToString()], pl.GetProperty("accountIds").EnumerateArray().Select(x => x.GetString()).ToArray());
+        Assert.Equal([w.Card.ToString()], pl.GetProperty("accountIds").EnumerateArray().Select(x => x.GetString()).ToList());
         Assert.Equal(0, pl.GetProperty("income").GetProperty("rows").GetArrayLength());
         var group = Assert.Single(pl.GetProperty("spending").GetProperty("groups").EnumerateArray());
         var row = Assert.Single(group.GetProperty("categories").EnumerateArray());
