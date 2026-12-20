@@ -457,14 +457,160 @@ describe('changing a transaction', () => {
     expect(ask.mock.calls).toEqual([[t.id, { categoryId: 'holiday' }]]);
     expect((await find((x) => x.id === t.id)).state).toBe('reconciled');
   });
-  it('shows a split to look at, with no way to change it here', async () => {
-    await open(); await toList();
-    const split = await find((x) => x.splits.length > 0);
-    await search(split.payeeName!);
-    await fireEvent.press(screen.getAllByText(/^Split: /)[0]!);
-    expect(await screen.findByText('Splits are changed on the website.')).toBeTruthy();
-    for (const l of split.splits) expect(screen.getAllByText(formatMoney(l.amountCents)).length).toBeGreaterThan(0);
+  it('shows a split that mixes money in and out to look at, with no way to change it here', async () => {
+    await open({}, async () => {
+      await home.createTransaction({ accountId: 'everyday', date: '2026-12-09', amountCents: -1000, payeeName: 'Mixed Shop', splits: [{ categoryId: 'groceries', amountCents: -1500 }, { categoryId: 'household', amountCents: 500 }] });
+    });
+    await toList(); await search('Mixed Shop'); await press('Mixed Shop');
+    expect(await screen.findByText('This split is changed on the website.')).toBeTruthy();
+    expect(screen.getByText('−$15.00')).toBeTruthy();
     expect(screen.queryByText('Save')).toBeNull();
+  });
+});
+
+describe('splitting', () => {
+  const line = (n: string) => button(new RegExp(`^.*, ${n} category of the split$`));
+  const amount = (name: string) => screen.getByRole('button', { name: new RegExp(`^Amount for ${name}, `) });
+  const choose = async (n: string, name: string) => { await fireEvent.press(line(n)); expect(screen.getByText(`Split: ${n} category`)).toBeTruthy(); await pick(name); };
+  const spy = () => jest.spyOn(home, 'updateTransaction');
+  /** Opens the split screen of a waiting $167.30 with no category, from the list's Other. */
+  async function fromList() {
+    await open({ fed: [{ ...FED, amountCents: -16730, payeeName: 'New Corner Shop' }] }); await toList();
+    await fireEvent.press(button('Choose a category for New Corner Shop'));
+    await press('Split between categories');
+    expect(screen.getByText('Split New Corner Shop')).toBeTruthy();
+  }
+  it('gives the first category what the others leave, approves, and can be undone', async () => {
+    await fromList();
+    expect(screen.getAllByText('Choose a category').length).toBeGreaterThanOrEqual(2);
+    expect(button('Done')).toBeDisabled();
+    await choose('first', 'Groceries');
+    expect(screen.queryByRole('button', { name: 'Point' })).toBeNull(); // nothing to type for the one that takes the rest
+    await choose('second', 'Household'); await type('30');
+    expect(amount('Groceries')).toHaveAccessibleName('Amount for Groceries, $137.30');
+    const ask = spy();
+    await fireEvent.press(button('Done'));
+    expect(button('Category, Split: Groceries, Household')).toBeTruthy();
+    expect(ask).not.toHaveBeenCalled();
+    await fireEvent.press(button('Save and approve'));
+    expect(await screen.findByText('Saved and approved.')).toBeTruthy();
+    expect(ask.mock.calls[0]![1]).toEqual({ splits: [{ categoryId: 'groceries', amountCents: -13730 }, { categoryId: 'household', amountCents: -3000 }], approveIfReady: true });
+    await press('Undo'); await screen.findByText('Undone');
+    expect((await waiting()).transactions.some((t) => t.payeeName === 'New Corner Shop' && !t.splits.length)).toBe(true);
+  });
+  it('says what is left once the first amount is typed too, and adds it to the one being typed', async () => {
+    await fromList();
+    await choose('first', 'Groceries'); await choose('second', 'Household'); await type('30');
+    await fireEvent.press(amount('Groceries')); await type('100');
+    expect(screen.getByText('$37.30 left to split')).toBeTruthy();
+    expect(button('Done')).toBeDisabled();
+    await press('Add to Groceries');
+    expect(amount('Groceries')).toHaveAccessibleName('Amount for Groceries, $137.30');
+    expect(screen.queryByText(/left to split$/)).toBeNull();
+    expect(button('Done')).toBeEnabled();
+  });
+  it('says when the others come to too much', async () => {
+    await fromList();
+    await choose('first', 'Groceries'); await choose('second', 'Household'); await type('200');
+    expect(screen.getByText('$32.70 too much')).toBeTruthy();
+    expect(button('Done')).toBeDisabled();
+  });
+  it('leaves the transaction as it was when the split is closed', async () => {
+    await fromList();
+    await choose('first', 'Groceries');
+    await fireEvent.press(button('Close'));
+    expect(button('Category, choose')).toBeTruthy();
+    expect(button('Approve')).toBeDisabled();
+  });
+  it('starts from the category it has, takes a third, and goes back to one when the others are removed', async () => {
+    await open(); await toList('Everyday');
+    await fireEvent.press(button('Add transaction')); await type('50');
+    await fireEvent.press(button('Category, choose')); await pick('Fuel');
+    await fireEvent.press(button('Category, Fuel')); await press('Split between categories');
+    expect(amount('Fuel')).toHaveAccessibleName('Amount for Fuel, $50.00');
+    await choose('second', 'Household'); await type('10');
+    await press('Add a category'); await pick('Holiday'); await type('5');
+    expect(amount('Fuel')).toHaveAccessibleName('Amount for Fuel, $35.00');
+    await fireEvent.press(button('Remove Fuel')); // the next one takes the rest
+    expect(amount('Household')).toHaveAccessibleName('Amount for Household, $45.00');
+    await fireEvent.press(button('Remove Household'));
+    expect(button('Category, Holiday')).toBeTruthy();
+    const create = jest.spyOn(home, 'createTransaction');
+    await fireEvent.press(button('Save')); await screen.findByText('$50.00 taken from Holiday');
+    expect(create.mock.calls[0]![0]).toEqual({ accountId: 'everyday', date: '2026-12-10', amountCents: -5000, categoryId: 'holiday' });
+  });
+  it('adds a split, money in as well as out, and asks for the amount first', async () => {
+    await open(); await toList('Everyday');
+    await fireEvent.press(button('Add transaction'));
+    await fireEvent.press(button('Category, choose'));
+    expect(screen.getByText('Enter the amount first')).toBeTruthy();
+    await fireEvent.press(button('Close'));
+    await press('Money in'); await type('20');
+    await fireEvent.press(button('Category, choose')); await press('Split between categories');
+    await choose('first', 'Groceries');
+    await fireEvent.press(line('second')); expect(screen.queryByRole('button', { name: 'Unallocated' })).toBeNull(); await pick('Household'); await type('8');
+    await fireEvent.press(button('Done'));
+    const create = jest.spyOn(home, 'createTransaction');
+    await fireEvent.press(button('Save'));
+    expect(await screen.findByText('$20.00 added to Groceries and Household')).toBeTruthy();
+    expect(create.mock.calls[0]![0]).toMatchObject({ amountCents: 2000, splits: [{ categoryId: 'groceries', amountCents: 1200 }, { categoryId: 'household', amountCents: 800 }] });
+    expect(create.mock.calls[0]![0]).not.toHaveProperty('categoryId');
+  });
+  async function stored(amounts: [string, number, string?][]) {
+    let id = '';
+    await open({}, async () => { id = (await home.createTransaction({ accountId: 'everyday', date: '2026-12-09', amountCents: amounts.reduce((n, a) => n + a[1], 0), payeeName: 'Split Shop', splits: amounts.map(([categoryId, amountCents, memo]) => ({ categoryId, amountCents, ...(memo && { memo }) })) })).id; });
+    await toList(); await search('Split Shop'); await press('Split Shop');
+    await screen.findByText('Edit transaction');
+    return id;
+  }
+  it('changes a stored split and keeps the notes its lines have', async () => {
+    await stored([['groceries', -3000, 'fruit'], ['household', -1000, 'soap']]);
+    const ask = spy();
+    await fireEvent.press(button('Category, Split: Groceries, Household'));
+    await fireEvent.press(amount('Household')); await type('15');
+    expect(screen.getByText('$5.00 too much')).toBeTruthy();
+    await fireEvent.press(amount('Groceries')); await type('25');
+    await fireEvent.press(button('Done')); await fireEvent.press(button('Save')); await screen.findByText('Saved.');
+    expect(ask.mock.calls[0]![1]).toEqual({ splits: [{ categoryId: 'groceries', amountCents: -2500, memo: 'fruit' }, { categoryId: 'household', amountCents: -1500, memo: 'soap' }] });
+  });
+  it('sends no lines when only something else of a split was changed, and nothing at all when nothing was', async () => {
+    const id = await stored([['groceries', -3000, 'fruit'], ['household', -1000]]);
+    const ask = spy();
+    await fireEvent.press(button('Category, Split: Groceries, Household')); await fireEvent.press(button('Done'));
+    await fireEvent.changeText(screen.getByLabelText('Note'), 'weekly');
+    await fireEvent.press(button('Save')); await screen.findByText('Saved.');
+    expect(ask.mock.calls).toEqual([[id, { memo: 'weekly' }]]);
+  });
+  it('will not save a stored split whose whole was changed until its lines add up again', async () => {
+    await stored([['groceries', -3000], ['household', -1000]]);
+    await fireEvent.press(button('Amount, $40.00')); await type('45');
+    expect(screen.getByText('$5.00 left')).toBeTruthy();
+    expect(button('Save')).toBeDisabled();
+    await fireEvent.press(button('Category, Split: Groceries, Household'));
+    await fireEvent.press(amount('Groceries')); await press('Add to Groceries'); await fireEvent.press(button('Done'));
+    const ask = spy();
+    await fireEvent.press(button('Save')); await screen.findByText('Saved.');
+    expect(ask.mock.calls[0]![1]).toEqual({ amountCents: -4500, splits: [{ categoryId: 'groceries', amountCents: -3500 }, { categoryId: 'household', amountCents: -1000 }] });
+  });
+  it('makes a stored split one category again', async () => {
+    await stored([['groceries', -3000], ['household', -1000]]);
+    await fireEvent.press(button('Category, Split: Groceries, Household')); await fireEvent.press(button('Remove Household'));
+    const ask = spy();
+    await fireEvent.press(button('Save')); await screen.findByText('Saved.');
+    expect(ask.mock.calls[0]![1]).toEqual({ splits: [], categoryId: 'groceries' });
+  });
+  it('names a line whose category was hidden since, and still saves it as it is', async () => {
+    const id = await stored([['fuel', -3000], ['household', -1000]]);
+    await fireEvent.press(button('Close'));
+    await home.updateCategory('fuel', { isHidden: true });
+    await act(async () => { focusManager.setFocused(false); focusManager.setFocused(true); }); jest.setSystemTime(new Date(2026, 11, 10, 9, 20));
+    await act(async () => { focusManager.setFocused(false); focusManager.setFocused(true); }); await rest(500);
+    await press('Split Shop');
+    expect(button('Category, Split: Fuel, Household')).toBeTruthy();
+    await fireEvent.changeText(screen.getByLabelText('Note'), 'x');
+    const ask = spy();
+    await fireEvent.press(button('Save')); await screen.findByText('Saved.');
+    expect(ask.mock.calls).toEqual([[id, { memo: 'x' }]]);
   });
 });
 

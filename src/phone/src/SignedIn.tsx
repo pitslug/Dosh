@@ -52,6 +52,7 @@ function Inside({ server, me, onSignOut: signOut, onEnded }: Props) {
   useEffect(() => { void lastBudget().then((id) => setChosen((now) => (now === undefined ? id : now))); }, []);
   const budget = chosen === undefined ? undefined : budgets.data?.find((b) => b.id === chosen) ?? budgets.data?.[0];
   const [menu, setMenu] = useState(false);
+  const [asked, setAsked] = useState(false); // whether Check for updates was pressed since the menu opened
   const choose = (id: string) => { setChosen(id); setMenu(false); void rememberBudget(id); };
 
   const [said, setSaid] = useState<(Said & { n: number }) | null>(null);
@@ -81,6 +82,10 @@ function Inside({ server, me, onSignOut: signOut, onEnded }: Props) {
   };
 
   const news = !!update;
+  // The app follows its server, so an update the server itself has waiting is the one to say (docs/SPEC.md 4.41).
+  const waits = version.data && !update ? version.data.latest : null;
+  const versionWords = asked && version.isFetching ? 'Checking…' : asked && version.isError ? errorText(version.error, "Can't reach your server.")
+    : waits ? `Dosh ${waits} is out. Update your server first.` : asked && version.data && !update ? 'Up to date' : '';
   const signed = useMemo(() => (budget ? { api, me, budget, mayEdit: budget.canEdit, month, say, hold, free, saving, going, inTurn, news } : null), [api, budget, free, going, hold, inTurn, me, month, news, say, saving]);
   if (apart !== 'ok') {
     return (
@@ -97,7 +102,7 @@ function Inside({ server, me, onSignOut: signOut, onEnded }: Props) {
   return (
     <SheetsContext.Provider value={count}><View style={s.page}>
       {signed && !version.isPending
-        ? <SignedContext.Provider value={signed}><View style={{ flex: 1 }} importantForAccessibility={menu ? 'no-hide-descendants' : 'auto'}><Pages key={signed.budget.id} onMenu={() => setMenu(true)} /></View></SignedContext.Provider>
+        ? <SignedContext.Provider value={signed}><View style={{ flex: 1 }} importantForAccessibility={menu ? 'no-hide-descendants' : 'auto'}><Pages key={signed.budget.id} onMenu={() => { setAsked(false); setMenu(true); }} /></View></SignedContext.Provider>
         : (
           <View style={s.middle}>
             <StatusBar style="dark" />
@@ -114,6 +119,13 @@ function Inside({ server, me, onSignOut: signOut, onEnded }: Props) {
           {update && <View style={s.update}><UpdateBox update={update} /></View>}
           <Heading>{me.displayName}</Heading>
           <T color={C.muted} style={s.server}>{`Connected to ${server.replace(/^https?:\/\//, '')}`}</T>
+          <View style={s.versions}>
+            <View style={{ flex: 1 }}>
+              <T color={C.muted}>{`App ${APP_VERSION}${version.data ? ` · Server ${version.data.version}` : ''}`}</T>
+              {versionWords && <T size={14} color={C.muted} accessibilityLiveRegion="polite">{versionWords}</T>}
+            </View>
+            <Pressable accessibilityRole="button" accessibilityLabel="Check for updates" accessibilityState={{ busy: version.isFetching, disabled: version.isFetching }} disabled={version.isFetching} onPress={() => { setAsked(true); void version.refetch(); }} style={({ pressed }) => [s.check, (pressed || version.isFetching) && { opacity: 0.5 }]}><Icon name="refresh" size={20} color={C.now} /></Pressable>
+          </View>
           <View style={s.out}><Button ghost label="Sign out" onPress={onSignOut} /></View>
           </ScrollView>
         </Sheet>
@@ -181,7 +193,9 @@ const s = StyleSheet.create({
   page: { flex: 1, backgroundColor: C.paper },
   middle: { flex: 1, justifyContent: 'center', padding: 24, gap: 12 },
   words: { textAlign: 'center', marginBottom: 6 },
-  server: { paddingHorizontal: 16, paddingBottom: 12 },
+  server: { paddingHorizontal: 16, paddingBottom: 4 },
+  versions: { flexDirection: 'row', alignItems: 'center', paddingLeft: 16, paddingRight: 6, paddingBottom: 8 },
+  check: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
   update: { paddingHorizontal: 16, paddingTop: 16 },
   out: { paddingHorizontal: 16, paddingBottom: 16 },
   said: { position: 'absolute', left: 12, right: 12, flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 52, borderRadius: 13, backgroundColor: C.ink, paddingLeft: 16, paddingRight: 6, paddingVertical: 8 },

@@ -104,8 +104,8 @@ export function MoveSheet({ data, move, onChange, onPick, onClose }: { data: Bud
  * The categories to choose from. For a move, everything but the other end (`not`). For a transaction (`spending`), the
  * categories spending may go to, the payee's own first (`suggested`), with Unallocated only where income may go.
  */
-export function PickSheet({ data, title, not = null, spending = false, suggested = [], unallocated: offered = true, onPick, onClose }: {
-  data: BudgetMonth; title: string; not?: Side | null; spending?: boolean; suggested?: Side[]; unallocated?: boolean; onPick: (side: Side) => void; onClose: () => void;
+export function PickSheet({ data, title, not = null, spending = false, suggested = [], unallocated: offered = true, onPick, onClose, onSplit }: {
+  data: BudgetMonth; title: string; not?: Side | null; spending?: boolean; suggested?: Side[]; unallocated?: boolean; /** Splitting is offered at the top; null while there is no amount to split. */ onSplit?: (() => void) | null; onPick: (side: Side) => void; onClose: () => void;
 }) {
   const [search, setSearch] = useState('');
   const q = search.trim().toLocaleLowerCase();
@@ -117,6 +117,7 @@ export function PickSheet({ data, title, not = null, spending = false, suggested
     <Sheet title={title} onClose={onClose} size="tall">
       <TextInput value={search} onChangeText={setSearch} placeholder="Search" placeholderTextColor={C.muted} accessibilityLabel="Search" autoCorrect={false} underlineColorAndroid="transparent" style={s.search} />
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 20 }}>
+        {onSplit !== undefined && !q && <Row first name="Split between categories" sub={onSplit ? undefined : 'Enter the amount first'} right={onSplit ? <Icon name="right" size={16} /> : undefined} onPress={onSplit ?? undefined} />}
         {first.length > 0 && (
           <View><Heading>Suggested</Heading><Rows>{first.map((x, i) => { const c = categoryOf(data, x); return <Row key={x.id ?? 'un'} first={i === 0} name={sideName(data, x)!} right={c ? <Pill figures={c.figures} /> : held} onPress={() => onPick(x)} />; })}</Rows></View>
         )}

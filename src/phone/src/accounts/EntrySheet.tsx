@@ -16,14 +16,16 @@ import { Sheet, useKeyboard } from '../ui/Sheet';
 import { C, F } from '../ui/theme';
 import { DateSheet } from './DateSheet';
 import { usedWith, what, when } from './rows';
+import { leftOf, lineCents, linesOf, splitFits, startSplit, type Line } from './split';
+import { lineName, SplitSheet } from './SplitSheet';
 
-interface Form { in: boolean; text: string; payee: string; side: Side | null; chosen: boolean; accountId: Id; date: IsoDate; note: string }
-type Page = 'form' | 'payee' | 'category' | 'account' | 'date';
+interface Form { in: boolean; text: string; payee: string; side: Side | null; chosen: boolean; lines: Line[] | null; accountId: Id; date: IsoDate; note: string }
+type Page = 'form' | 'payee' | 'category' | 'split' | 'account' | 'date';
 /** The accounts a transaction is added to here: where spending happens. */
 export const spendable = (a: Account) => a.group === 'cash' || a.group === 'credit';
 
 const formOf = (t: AllAccountsRow): Form => ({
-  in: t.amountCents > 0, text: centsToEntry(Math.abs(t.amountCents)), payee: t.payeeName ?? '', chosen: true,
+  in: t.amountCents > 0, text: centsToEntry(Math.abs(t.amountCents)), payee: t.payeeName ?? '', chosen: true, lines: linesOf(t),
   side: t.categoryId ? { id: t.categoryId } : t.isIncome ? { id: null } : null, accountId: t.accountId, date: t.date, note: t.memo,
 });
 
@@ -31,17 +33,17 @@ const formOf = (t: AllAccountsRow): Form => ({
  * Adding a transaction, or changing one (`row`, as it was when opened: what is sent is the difference from that, built by the
  * website's own `editBody`). A reconciled row gives its category only; the rest is the website's (docs/SPEC.md 4.41).
  */
-export function EntrySheet({ row: opened, accountId, onClose }: { row?: AllAccountsRow; accountId: Id | null; onClose: () => void }) {
+export function EntrySheet({ row: opened, accountId, split = false, onClose }: { row?: AllAccountsRow; accountId: Id | null; split?: boolean; onClose: () => void }) {
   const { api, budget } = useSigned();
   const accounts = useAccounts().data ?? [], payeesRead = usePayees(), payees = payeesRead.data ?? [], data = useMonth().data;
   const { send, busy, problem } = useWrite(budget.id, NO_ANSWER_ROWS);
-  const [f, setF] = useState<Form>(() => opened ? formOf(opened) : { in: false, text: '', payee: '', side: null, chosen: false, accountId: (accounts.find((a) => a.id === accountId && spendable(a)) ?? accounts.find(spendable))?.id ?? '', date: toIso(new Date()), note: '' });
+  const [f, setF] = useState<Form>(() => opened ? formOf(opened) : { in: false, text: '', payee: '', side: null, chosen: false, lines: null, accountId: (accounts.find((a) => a.id === accountId && spendable(a)) ?? accounts.find(spendable))?.id ?? '', date: toIso(new Date()), note: '' });
   const [stored, setStored] = useState(!!opened);
   // A stored transaction opens to be read, and approved: the keys come when its amount is pressed (owner, 21 December 2026).
   const [typing, setTyping] = useState(!opened);
   useEffect(() => Keyboard.dismiss(), []); // left up by a search behind, it would cover the keypad
   const keyboard = useKeyboard(); // while a note is typed the form has no room for a keypad too
-  const [page, setPage] = useState<Page>('form');
+  const [page, setPage] = useState<Page>(split ? 'split' : 'form'); // `split`: opened to be split, from the list
   const set = (change: Partial<Form>) => setF((was) => ({ ...was, ...change }));
   const back = (change: Partial<Form>) => { set(change); setPage('form'); };
 
@@ -51,21 +53,24 @@ export function EntrySheet({ row: opened, accountId, onClose }: { row?: AllAccou
   const cents = amountOf(f.text);
   // The category as the form shows it. Nothing is ever sent for one it cannot name: hidden meanwhile, or not read yet.
   const name = !f.side ? null : (data && sideName(data, f.side)) ?? (opened && (opened.categoryId || opened.isIncome) && f.side.id === opened.categoryId ? what(opened) : null);
-  const ready = (cents > 0 || (cents === 0 && opened?.amountCents === 0)) && !!account && (noCategory || !!name);
+  const named = (l: Line) => (data ? lineName(data, l) : l.stored);
+  const ready = (cents > 0 || (cents === 0 && opened?.amountCents === 0)) && !!account && (f.lines ? splitFits(f.lines, cents, named) : noCategory || !!name);
 
   const entry = (): Entry => ({
-    date: f.date, payeeName: f.payee.trim() || null, transfer: null, memo: f.note, amountCents: f.in ? cents : -cents, lines: [], keepLines: false,
-    choice: noCategory || !f.side ? { kind: 'none' } : f.side.id === null ? { kind: 'income' } : { kind: 'category', id: f.side.id },
+    date: f.date, payeeName: f.payee.trim() || null, transfer: null, memo: f.note, amountCents: f.in ? cents : -cents, keepLines: false,
+    lines: (f.lines ?? []).map((l, i, all) => ({ categoryId: l.id ?? '', amountCents: lineCents(all, i, cents) * (f.in ? 1 : -1), memo: l.memo })),
+    choice: f.lines ? { kind: 'split' } : noCategory || !f.side ? { kind: 'none' } : f.side.id === null ? { kind: 'income' } : { kind: 'category', id: f.side.id },
   });
   const changes: EditTransactionRequest | null = opened ? { ...editBody(opened, entry()), ...(f.accountId !== opened.accountId && { accountId: f.accountId }) } : null;
   const changed = !!changes && Object.keys(changes).length > 0;
+  const into = f.lines ? f.lines.map(named).join(' and ') : name;
   const save = async () => {
     if (!ready || busy) return;
     const b = api.forBudget(budget.id);
     if (!opened) {
       if (await send(async () => {
         const r = await b.createTransaction(createBody(f.accountId, entry()));
-        return { words: f.in ? `${formatMoney(cents)} added to ${name}` : `${formatMoney(cents)} taken from ${name}`, stepId: r.undoStepId };
+        return { words: f.in ? `${formatMoney(cents)} added to ${into}` : `${formatMoney(cents)} taken from ${into}`, stepId: r.undoStepId };
       })) onClose();
       return;
     }
@@ -100,7 +105,11 @@ export function EntrySheet({ row: opened, accountId, onClose }: { row?: AllAccou
     );
   }
   if (page === 'category' && data) {
-    return <PickSheet data={data} title="Category" spending unallocated={account?.group === 'cash'} suggested={usedWith(payees.find((p) => p.name === f.payee.trim()), account)} onPick={(side) => back({ side, chosen: true })} onClose={() => setPage('form')} />;
+    return <PickSheet data={data} title="Category" spending unallocated={account?.group === 'cash'} suggested={usedWith(payees.find((p) => p.name === f.payee.trim()), account)} onPick={(side) => back({ side, chosen: true, lines: null })} onClose={() => setPage('form')} onSplit={cents > 0 ? () => setPage('split') : null} />;
+  }
+  if (page === 'split' && data) {
+    return <SplitSheet title={f.payee.trim() ? `Split ${f.payee.trim()}` : 'Split'} total={cents} way={f.in ? 'in' : 'out'} data={data} start={f.lines ?? startSplit(f.side?.id ?? null)} suggested={usedWith(payees.find((p) => p.name === f.payee.trim()), account)}
+      onDone={(to) => back(Array.isArray(to) ? { lines: to, side: null, chosen: true } : { lines: null, side: to ? { id: to } : null, chosen: !!to })} onClose={() => setPage('form')} />;
   }
 
   const held = f.side && data ? (f.side.id === null ? data.unallocatedCents : categoryOf(data, f.side)?.figures.availableCents) : undefined;
@@ -127,7 +136,9 @@ export function EntrySheet({ row: opened, accountId, onClose }: { row?: AllAccou
         : <Amount text={f.text} way={f.in ? 'in' : 'out'} />}
       <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled">
         {field('Payee', f.payee || (locked ? 'No payee' : ''), 'payee', locked)}
-        {!noCategory && field('Category', name, 'category', !data, held !== undefined && <T size={14} color={C.muted}>{`${formatMoney(held)} available`}</T>)}
+        {f.lines
+          ? field('Category', `Split: ${f.lines.map((l) => named(l) ?? 'no category').join(', ')}`, 'split', !data, !splitFits(f.lines, cents, named) && <T size={14} color={C.over}>{leftOf(f.lines, cents) > 0 ? `${formatMoney(leftOf(f.lines, cents))} left` : 'Check the split'}</T>)
+          : !noCategory && field('Category', name, 'category', !data, held !== undefined && <T size={14} color={C.muted}>{`${formatMoney(held)} available`}</T>)}
         {field('Account', account?.name, 'account', locked || (!!opened && !!account && !spendable(account)))}
         {field('Date', when(f.date), 'date', locked)}
         <View style={s.field}>

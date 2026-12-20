@@ -242,7 +242,7 @@ public sealed class PhoneContractTests
     private static async Task<(int Status, string Text)> SendAsync(TestApi api, Data data, PhoneContract.Call call, string query, string body, bool fresh = true)
     {
         var row = body.Contains("{account}", StringComparison.Ordinal) ? (await TypedAsync(api, data)).Id
-            : fresh || (body + call.Path).Contains("{transaction}", StringComparison.Ordinal) ? await WaitingAsync(api, data) : Guid.Empty;
+            : fresh || (body + call.Path).Contains("{transaction}", StringComparison.Ordinal) ? await WaitingAsync(api, data, split: body.Contains("\"splits\":[{", StringComparison.Ordinal)) : Guid.Empty;
         var step = call.Path.Contains("{step}", StringComparison.Ordinal) ? (await TypedAsync(api, data)).Step! : "";
         string Fill(string text) => Replace(Replace(text, "{category}", data.Category, data.OtherCategory), "\"{cents}\"", "2500")
             .Replace("{budget}", api.BudgetId.ToString(), StringComparison.Ordinal).Replace("{month}", "2026-12", StringComparison.Ordinal)
@@ -255,10 +255,10 @@ public sealed class PhoneContractTests
 
     private static int _rows;
 
-    /// <summary>A bank row waiting for approval.</summary>
-    private static async Task<Guid> WaitingAsync(TestApi api, Data data)
+    /// <summary>A bank row waiting for approval. One to be <paramref name="split"/> has the amount the listed line adds up to, and no category yet.</summary>
+    private static async Task<Guid> WaitingAsync(TestApi api, Data data, bool split = false)
     {
-        var answer = await api.Ingest(data.Everyday, new { importId = "row-" + Interlocked.Increment(ref _rows).ToString(CultureInfo.InvariantCulture), date = "2026-12-09", amountCents = -1_200, payeeName = "Corner Store" });
+        var answer = await api.Ingest(data.Everyday, new { importId = "row-" + Interlocked.Increment(ref _rows).ToString(CultureInfo.InvariantCulture), date = "2026-12-09", amountCents = split ? 2_500 : -1_200, payeeName = split ? "Corner Split " + _rows.ToString(CultureInfo.InvariantCulture) : "Corner Store" });
         return answer.GetProperty("results")[0].GetProperty("transactionId").GetGuid();
     }
 

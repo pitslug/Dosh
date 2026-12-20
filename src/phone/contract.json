@@ -181,6 +181,7 @@
         "transactions[].proposedMatch": "boolean",
         "transactions[].splits": "array",
         "transactions[].splits[].amountCents": "number",
+        "transactions[].splits[].categoryId": "null or string",
         "transactions[].splits[].categoryName": "null or string",
         "transactions[].splits[].id": "string",
         "transactions[].splits[].memo": "string",
@@ -195,6 +196,7 @@
     },
     "GET /version": {
       "answer": {
+        "latest": "null or string",
         "oldestApp": "string",
         "version": "string"
       }
@@ -248,6 +250,56 @@
         },
         {
           "amountCents": "{cents}"
+        },
+        {
+          "splits": [
+            {
+              "categoryId": "{category}",
+              "amountCents": "{cents}"
+            }
+          ],
+          "approveIfReady": true
+        },
+        {
+          "splits": [
+            {
+              "categoryId": "{category}",
+              "amountCents": "{cents}",
+              "memo": "{text}"
+            }
+          ]
+        },
+        {
+          "amountCents": "{cents}",
+          "splits": [
+            {
+              "categoryId": "{category}",
+              "amountCents": "{cents}"
+            }
+          ]
+        },
+        {
+          "splits": [],
+          "categoryId": "{category}"
+        },
+        {
+          "splits": [
+            {
+              "categoryId": "{category}",
+              "amountCents": "{cents}"
+            }
+          ],
+          "categoryId": null,
+          "approveIfReady": true
+        },
+        {
+          "splits": [
+            {
+              "categoryId": "{category}",
+              "amountCents": "{cents}"
+            }
+          ],
+          "isIncome": false
         }
       ],
       "answer": {
@@ -533,6 +585,17 @@
           "payeeName": "{text}",
           "memo": "{text}",
           "isIncome": true
+        },
+        {
+          "accountId": "{account}",
+          "date": "{date}",
+          "amountCents": "{cents}",
+          "splits": [
+            {
+              "categoryId": "{category}",
+              "amountCents": "{cents}"
+            }
+          ]
         }
       ],
       "answer": {
