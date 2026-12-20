@@ -405,6 +405,18 @@ describe('changing a transaction', () => {
     await fireEvent.press(button('Amount, $9'));
     expect(screen.queryByRole('button', { name: 'Point' })).toBeNull();
   });
+  it('opens one that still needs a category too, which is given there', async () => {
+    await open({ fed: [{ ...FED, amountCents: -1250, payeeName: 'New Corner Shop' }] }); await toList();
+    expect(button('Choose a category for New Corner Shop')).toBeTruthy();
+    const ask = jest.spyOn(home, 'updateTransaction');
+    await fireEvent.press(button(/^New Corner Shop, −\$12\.50, /));
+    expect(screen.getByText('Edit transaction')).toBeTruthy();
+    expect(button('Approve')).toBeDisabled();
+    await fireEvent.press(button('Category, choose')); await pick('Household');
+    await fireEvent.press(button('Save and approve'));
+    expect(await screen.findByText('Saved and approved.')).toBeTruthy();
+    expect(ask.mock.calls[0]![1]).toEqual({ categoryId: 'household', approveIfReady: true });
+  });
   it('says Save and approve as soon as anything is changed', async () => {
     await open({ fed: [{ ...FED, amountCents: -16730, payeeName: 'Corner Fruit Shop' }] }); await toList();
     await fireEvent.press(button(/^Corner Fruit Shop, −\$167\.30, /));
