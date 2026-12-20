@@ -112,6 +112,16 @@ describe('moving money', () => {
     expect(await screen.findByText('Moved $12.50 from Fuel to Groceries')).toBeTruthy();
     expect(move).toHaveBeenCalledWith(MONTH, { fromCategoryId: 'fuel', toCategoryId: 'groceries', amountCents: 1250 }, 'month', 'now');
   });
+  it('starts from Unallocated and goes to the category when it is short, though it holds money', async () => {
+    await open();
+    const f = of(await now(), 'household');
+    expect([f.status, f.availableCents > 0]).toEqual(['short', true]);
+    await press('Household', screen.getAllByText('Household').length - 1); // the first is the budget's own name
+    await press('Move money');
+    expect(screen.getByRole('button', { name: /^From Unallocated, / })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /^To Household, / })).toBeTruthy();
+    expect(screen.getByText('$0')).toBeTruthy(); // how much is for the person to say
+  });
   it('sends nothing until there is an amount and both ends, and once for two presses', async () => {
     await open();
     const move = jest.spyOn(home, 'moveMoney');
@@ -159,6 +169,16 @@ describe('allocating', () => {
     expect(await screen.findByText(new RegExp(`^Allocated ${formatMoney(total).replace(/[$.]/g, '\\$&')} across `))).toBeTruthy();
     expect((await now()).unallocatedCents).toBe(m.unallocatedCents - total);
     expect(screen.queryByText('One category')).toBeNull();
+  });
+  it('funds until next pay when that is the one pressed', async () => {
+    await open();
+    const pay = (await now()).fund.untilPay!;
+    expect(pay.totalCents).toBe(pay.fromUnallocatedCents);
+    const until = jest.spyOn(home, 'fundUntilPay'), month = jest.spyOn(home, 'fundUnderfunded');
+    await press('Allocate'); await press('Fund until next pay');
+    expect(await screen.findByText(/^Allocated .*, through /)).toBeTruthy();
+    expect(until).toHaveBeenCalledWith(MONTH, 'now', false, undefined);
+    expect(month).not.toHaveBeenCalled();
   });
   it('asks where the money comes from when Unallocated falls short, and never takes it below zero unless that is chosen', async () => {
     await open();
