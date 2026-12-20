@@ -98,7 +98,8 @@ describe('fixture AI assistant permission (SPEC 4.42)', () => {
     await expect(b.makeAssistantKey({ replaces: null, includePayees: false, mayChange: true, ...pw })).rejects.toMatchObject({ status: 400 });
     const first = await b.makeAssistantKey({ replaces: null, includePayees: true, mayChange: true, ...pw });
     expect(first.assistant).toMatchObject({ includePayees: true, mayChange: true });
-    await expect(b.makeAssistantKey({ replaces: first.assistant.keyId, mayChange: false, ...pw })).rejects.toMatchObject({ status: 400 });
+    await expect(b.makeAssistantKey({ replaces: first.assistant.keyId, mayChange: false, ...pw }))
+      .rejects.toMatchObject({ status: 400, message: 'mayChange is not taken with replaces: a new key does what the old one could.' });
     expect((await b.makeAssistantKey({ replaces: first.assistant.keyId, ...pw })).assistant.mayChange).toBe(true);
   });
 });

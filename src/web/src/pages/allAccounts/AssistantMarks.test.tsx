@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query';
 import type { Api, BudgetApi } from '../../api/api';
 import type { FixtureOptions } from '../../api/fixtures';
 
@@ -21,6 +21,7 @@ vi.mock('../../api', async (importOriginal) => {
 
 const { createFixtureApi, FIXTURE_BUDGET_ID, HOUSEHOLD_ASSISTANT_MARKS } = await import('../../api/fixtures');
 const { App } = await import('../../App');
+const { keys } = await import('../../queries');
 
 const B = FIXTURE_BUDGET_ID;
 const WORDS = {
@@ -72,6 +73,9 @@ describe('the AI assistant’s changes', () => {
     expect(tagOf(rowOf(/^Select Saltbush Kitchen/))).toBeNull();
     // The row stays one line: the tag sits inside the category's own cell.
     expect(tagOf(rowOf(/^Select Evergas/))?.closest('td')?.textContent).toBe('Bills: Utilities: Gas AI');
+    // An idle row's cell may cut the tag off with its ellipsis: the cell's title says it too.
+    expect(tagOf(rowOf(/^Select Evergas/))?.closest('td')?.title).toBe(`Bills: Utilities: Gas (${WORDS.categorised})`);
+    expect(tagOf(rowOf(/^Select Saltbush Kitchen/)) ?? rowOf(/^Select Saltbush Kitchen/).cells[5]?.title).toBe('Living: Eating out');
   });
 
   it('shows the same on an account’s register', async () => {
@@ -131,14 +135,42 @@ describe('the AI assistant’s changes', () => {
     const press = within(tools).getByRole('button', { name: 'Checked' });
     // Beside Approve, as the mock-up draws it.
     expect(press.nextElementSibling?.textContent).toBe('Approve');
+    press.focus();   // a browser's press focuses it; jsdom's click does not
     fireEvent.click(press);
     await waitFor(() => expect(checked).toHaveBeenCalledTimes(1));
     expect([...(checked.mock.calls[0]?.[0].markIds ?? [])].sort()).toEqual([...ids].sort());
     expect(await screen.findByText('2 checked')).toBeTruthy();
+    // The bar it was pressed in has gone: the focus is put on the page's heading, not left on nothing.
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { level: 1, name: 'All accounts' })));
     await idle();
     expect(marks.every((r) => !r.isConnected)).toBe(true);
     expect(screen.getAllByRole('checkbox', { name: /^Select (?!all)/ }).length).toBe(1);
     expect((await server.api.forBudget(B).listAllTransactions({})).assistantCount).toBe(1);
+  });
+
+  it('Checked reads the payees’ suggestions and list again: a category it gave is learned once checked', async () => {
+    const searches = vi.fn((...a: Parameters<BudgetApi['searchPayees']>) => server.api.forBudget(B).searchPayees(...a));
+    const lists = vi.fn(() => server.api.forBudget(B).listAllPayees());
+    server.budget.searchPayees = searches;
+    server.budget.listAllPayees = lists;
+    all('?category=assistant');
+    await waitFor(() => expect(screen.getAllByRole('checkbox', { name: /^Select (?!all)/ }).length).toBe(3));
+    await idle();
+    const suggestions = new QueryObserver(qc, { queryKey: keys.payees(B, 'Evergas'), queryFn: () => searches('Evergas') });
+    const stop = suggestions.subscribe(() => undefined);
+    try {
+      await waitFor(() => expect(suggestions.getCurrentResult().isSuccess).toBe(true));
+      const used = () => suggestions.getCurrentResult().data?.find((p) => p.name === 'Evergas')?.usedCategories.map((u) => u.categoryId);
+      expect(used()).toEqual([]);
+      const before = { searches: searches.mock.calls.length, lists: lists.mock.calls.length };
+      fireEvent.click(within(rowOf(/^Select Evergas/)).getAllByRole('checkbox')[0] as HTMLElement);
+      fireEvent.click(within(await screen.findByRole('toolbar', { name: 'Actions for selected transactions' })).getByRole('button', { name: 'Checked' }));
+      expect(await screen.findByText('1 checked')).toBeTruthy();
+      await idle();
+      expect(searches.mock.calls.length).toBeGreaterThan(before.searches);
+      expect(lists.mock.calls.length).toBeGreaterThan(before.lists);
+      await waitFor(() => expect(used()).toEqual(['gas']));
+    } finally { stop(); }
   });
 
   it('once nothing is left to check, the filter is taken off', async () => {

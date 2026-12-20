@@ -536,6 +536,24 @@ describe('AI assistant in budget settings', () => {
     expect(box.checked).toBe(false);
   });
 
+  it('a request to turn it on held for a fresh sign-in is dropped when payees go off, or it is turned on, elsewhere', async () => {
+    for (const elsewhere of ['payees off', 'turned on'] as const) {
+      start({ on: { includePayees: true } });
+      const put = watch('setAssistantChanges');
+      const qc = open();
+      fireEvent.click(await changeTick());
+      await focused('ai-change-current');
+      const keyId = (await real().getAssistant()).keyId ?? '';
+      if (elsewhere === 'payees off') await real().setAssistantPayees({ keyId, includePayees: false });
+      else await real().setAssistantChanges({ keyId, mayChange: true, currentPassword: 'right' });
+      await act(async () => { await qc.invalidateQueries({ queryKey: keys.assistant(B) }); });
+      await waitFor(() => expect(screen.queryByLabelText('Your current password'), elsewhere).toBeNull());
+      expect((await changeTick()).checked).toBe(elsewhere === 'turned on');
+      expect(put).toHaveBeenCalledTimes(1);
+      cleanup();
+    }
+  });
+
   it('turning it on asks for a fresh sign-in and says it may have to be reconnected; turning it off does not ask', async () => {
     start({ on: { includePayees: true } });
     const keyId = (await real().getAssistant()).keyId;
@@ -593,6 +611,8 @@ describe('AI assistant in budget settings', () => {
     const box = await changeTick();
     expect(box.disabled).toBe(true);
     expect(box.checked).toBe(false);
+    // Not the tick that is now unavailable: the one that would make it available.
+    await focused('ai-payees');
   });
 
   it('a change of either tick drops a request held for a fresh sign-in for the other', async () => {

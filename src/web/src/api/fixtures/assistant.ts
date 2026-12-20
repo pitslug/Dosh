@@ -26,6 +26,7 @@ const PAYEES_REFUSED = 'includePayees is not taken with replaces: a new key read
 export const ASSISTANT_NEEDS_PAYEES = 'Include payees and notes first.';
 const CHANGE_REQUIRED = 'mayChange is required with includePayees: true or false.';
 const CHANGE_NEEDS_PAYEES = 'mayChange can be true only with includePayees.';
+const CHANGE_REFUSED = 'mayChange is not taken with replaces: a new key does what the old one could.';
 
 interface Deps {
   seed: FixtureAssistantSeed;
@@ -60,7 +61,7 @@ export function fixtureAssistant({ seed, isAdmin, maker, today, newId, requireFr
       if (body.replaces === null && body.includePayees === undefined) throw new ApiError(400, PAYEES_REQUIRED);
       if (body.replaces !== null && body.includePayees !== undefined) throw new ApiError(400, PAYEES_REFUSED);
       // mayChange is taken exactly when includePayees is (SPEC 4.42).
-      if ((body.includePayees === undefined) !== (body.mayChange === undefined)) throw new ApiError(400, body.includePayees === undefined ? PAYEES_REFUSED : CHANGE_REQUIRED);
+      if ((body.includePayees === undefined) !== (body.mayChange === undefined)) throw new ApiError(400, body.includePayees === undefined ? (body.replaces === null ? PAYEES_REQUIRED : CHANGE_REFUSED) : CHANGE_REQUIRED);
       if (body.mayChange && !body.includePayees) throw new ApiError(400, CHANGE_NEEDS_PAYEES);
       requireFresh(body.currentPassword);
       key = key

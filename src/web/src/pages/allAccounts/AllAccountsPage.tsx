@@ -13,6 +13,7 @@ import { payeeText, takesCategory } from '../../register/logic';
 import { allAccountsUndoPage } from '../../register/undo';
 import { keys, refreshAfterWrite, rowsInert, useAccounts, useAllTransactions, useCategories } from '../../queries';
 import { useBudgetId } from '../../budgets/scope';
+import { focusHome } from '../../shell/focusHome';
 import { AddIcon } from '../../ui/icons';
 import { UndoButtons } from '../../ui/UndoButtons';
 import { categoryOptions } from '../account/categoryOptions';
@@ -228,6 +229,8 @@ function AllAccounts({ budgetId, accounts }: { budgetId: string; accounts: Accou
     try {
       const r = await actions.api.assistantChecked({ markIds });
       await refreshAfterWrite(qc, writeBudget, [keys.registerAll(writeBudget), keys.payeesAll(writeBudget), keys.payeeList(writeBudget)]);
+      // The selection bar, and Checked in it, go with the selection: the focus moves to the page's heading first.
+      if (document.activeElement?.closest('.selbar')) focusHome();
       clearPicks();
       actions.toast(`${r.checked} checked`);
       // The refreshed read, from the cache: the page may not have drawn it yet.

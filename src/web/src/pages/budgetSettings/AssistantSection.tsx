@@ -105,6 +105,17 @@ function AssistantBody({ budgetId, view }: { budgetId: string; view: AssistantVi
     droppedFor.current = view.keyId;
     for (const g of guards) if (g.holding()) g.drop();
   });
+  // A request to turn categorise and approve on, held for a fresh sign-in, was made for payees on and it off: when either
+  // changes underneath (another tab, a re-read), it goes, so Confirm never sends it, and the tick shows what is stored.
+  const changeState = `${view.includePayees}/${view.mayChange}`;
+  const [shownChangeState, setShownChangeState] = useState(changeState);
+  if (shownChangeState !== changeState) { setShownChangeState(changeState); if (on) setWantChange(null); }
+  const droppedChangeFor = useRef(changeState);
+  useEffect(() => {
+    if (droppedChangeFor.current === changeState) return;
+    droppedChangeFor.current = changeState;
+    if (changesOn.holding()) changesOn.drop();
+  });
 
   /** Puts a write's answer on screen (never the key), then reads again; a read begun before the write never lands over it. */
   const refresh = (answer?: AssistantView) =>
@@ -200,7 +211,8 @@ function AssistantBody({ budgetId, view }: { budgetId: string; view: AssistantVi
       void changesOn.act(
         (proof) => api.forBudget(budgetId).setAssistantChanges(proof ? { keyId, mayChange: true, currentPassword: proof } : { keyId, mayChange: true }),
         (answer) => void savedChange(answer, RECONNECT),
-        (e) => { if (!askedForProof(e)) { setWantChange(null); void refused(e, 'ai-change'); } else if (changesOn.holding()) focus(proofControl('ai-change')); });
+        // Refused because payees are off: the focus goes to the payees tick, the one that would make this available.
+        (e) => { if (!askedForProof(e)) { setWantChange(null); void refused(e, e instanceof ApiError && e.code === 'assistant_needs_payees' ? 'ai-payees' : 'ai-change'); } else if (changesOn.holding()) focus(proofControl('ai-change')); });
       return;
     }
     setSending(true);

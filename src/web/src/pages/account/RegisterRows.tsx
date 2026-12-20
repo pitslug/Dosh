@@ -97,7 +97,8 @@ export function TransactionRow({ t, current, picked, accountName, accountGroup, 
             onClick={(e) => { e.stopPropagation(); onRow(); onEdit(); }}>Edit</button>}
           {payee}
         </td>
-        <td title={titled(category)}>
+        {/* The "AI" may be cut off by the idle row's ellipsis: the cell's title carries its words too (SPEC 4.42). */}
+        <td title={titled(category && t.assistantMark && !t.needsCategory ? `${category} (${assistantMarkWords(t.assistantMark)})` : category)}>
           {t.needsCategory && !mayEdit ? <span className="nocat">{L.uncategorised}</span> : t.needsCategory ? (
             <select className="catpick" aria-label={`Category for ${payee}`} value="" onClick={(e) => e.stopPropagation()} aria-disabled={inert || undefined}
               onChange={(e) => { if (inert) return; const o = pickable.find((c) => c.value === e.target.value); if (o) onCategory(o.value, o.label); }}>
