@@ -2690,7 +2690,7 @@ The everyday jobs on a phone: see what each category has, fund on pay day, move 
 
 **Left for later.** Setting needs, adding or renaming categories, other months, splits and transfers (shown, changed on the website), reconciling, reports, loans, settings, notifications, entry while offline (brief A2), iPhone.
 
-**Who it works for.** A server the phone can reach over HTTPS. The Windows app answers only on its own computer (4.34), so it cannot be used from a phone. Plain HTTP is refused in the app, because the password and the session would cross the network readable; a debug build alone may use the development machine. A certificate Android does not trust is refused as any app refuses it.
+**Who it works for.** A server the phone can reach over HTTPS. The Windows app answers only on its own computer (4.34), so it cannot be used from a phone. Plain HTTP is refused in the app, because the password and the session would cross the network readable; a debug build alone may use the development machine. A certificate Android does not trust is refused as any app refuses it. Android 17 makes an app built for it ask before it reaches an address on the home network, and a server at home often answers on one. SDK 58 builds for Android 16, which is let through; the day the app is built for 17 it declares `ACCESS_LOCAL_NETWORK` and explains why before Android asks (`expo-secure-store`'s fingerprint permissions are left out: nothing uses them).
 
 #### What it is built with
 

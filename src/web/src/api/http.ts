@@ -19,6 +19,10 @@ export function safeReturnUrl(value: string | null): string {
 
 export interface HttpOptions {
   fetch?: typeof fetch;
+  /** The server's address, with no slash at its end; '' (the website) asks the page's own. The phone app gives one (SPEC 4.41). */
+  baseUrl?: string;
+  /** Whether the session cookie goes with a request: 'same-origin' unless the phone app, which has no page of its own, says 'include'. */
+  credentials?: RequestCredentials;
   /** Called on a 401 from any endpoint except sign-in, first-run setup and the session check. */
   onUnauthorised?: () => void;
   /**
@@ -62,6 +66,7 @@ export function fileImportForm(body: { file: Blob; columns?: unknown; planHash?:
 }
 
 export function createHttpApi(options: HttpOptions = {}): Api {
+  const { baseUrl = '', credentials = 'same-origin' } = options;
   const doFetch = options.fetch ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init));
   const onUnauthorised = options.onUnauthorised ?? (() => window.location.assign(signInUrl(window.location)));
 
@@ -75,10 +80,10 @@ export function createHttpApi(options: HttpOptions = {}): Api {
     if (method !== 'GET') headers['X-Requested-With'] = 'fetch';
     const raw = body instanceof Blob || body instanceof FormData;
     if (body !== undefined && !(body instanceof FormData)) headers['Content-Type'] = raw ? 'application/octet-stream' : 'application/json';
-    const res = await doFetch('/api' + path, {
+    const res = await doFetch(baseUrl + '/api' + path, {
       method,
       headers,
-      credentials: 'same-origin',
+      credentials,
       body: body === undefined ? undefined : raw ? (body as BodyInit) : JSON.stringify(body),
       ...(signal ? { signal } : {}),
     });
@@ -261,7 +266,7 @@ export function createHttpApi(options: HttpOptions = {}): Api {
     checkForUpdates: () => post('/update/check'),
     serverAnswers: async () => {
       try {
-        const res = await doFetch('/api/health', { method: 'GET', headers: { Accept: 'application/json' }, credentials: 'same-origin', cache: 'no-store' });
+        const res = await doFetch(baseUrl + '/api/health', { method: 'GET', headers: { Accept: 'application/json' }, credentials, cache: 'no-store' });
         return res.ok;
       } catch {
         return false;
@@ -278,6 +283,7 @@ export function createHttpApi(options: HttpOptions = {}): Api {
     setup: (body) => request('POST', '/auth/setup', body, false),
     login: (body) => request('POST', '/auth/login', body, false),
     // An already-ended session answers 401: the caller treats that as signed out rather than being sent to sign in.
+    appSession: (body) => request('POST', '/auth/app/session', body, false),
     logout: () => request('POST', '/auth/logout', undefined, false),
     logoutEverywhere: () => request('POST', '/auth/logout/everywhere', undefined, false),
     getMe: () => request('GET', '/auth/me', undefined, false),

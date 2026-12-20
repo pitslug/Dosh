@@ -4344,6 +4344,12 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       setSignedIn(true);
       return wait(undefined);
     },
+    // Any code is taken but "spent", which the server's one refusal answers (SPEC 4.41).
+    appSession: (body) => {
+      if (body.code === 'spent') return fail(400, 'That sign-in has expired or was already used. Start again.', null, 'app_code_refused');
+      setSignedIn(true);
+      return wait(undefined);
+    },
     logout: () => { setSignedIn(false); return wait(undefined); },
     // 204, as the server answers, and the fixture session is signed out (SPEC 4.1d).
     logoutEverywhere: () => {

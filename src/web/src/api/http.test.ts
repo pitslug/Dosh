@@ -373,3 +373,25 @@ describe('signInUrl', () => {
     expect((refused as ApiError).problem?.report).toEqual(report);
   });
 });
+
+describe('the phone app\'s options (SPEC 4.41)', () => {
+  const seen = (options: Parameters<typeof createHttpApi>[0]) => {
+    const calls: { url: string; credentials?: RequestCredentials }[] = [];
+    const api = createHttpApi({ ...options, fetch: (url, init) => { calls.push({ url: String(url), credentials: init?.credentials }); return Promise.resolve(new Response('{}', { status: 200 })); } });
+    return { api, calls };
+  };
+
+  it('sends every call to the address given, with the cookie', async () => {
+    const { api, calls } = seen({ baseUrl: 'https://a.example/money', credentials: 'include' });
+    await api.getAuthConfig();
+    await api.forBudget('b1').listAccounts();
+    await api.appSession({ code: 'c', verifier: 'v' });
+    expect(calls).toEqual(['/auth/config', '/budgets/b1/accounts', '/auth/app/session'].map((p) => ({ url: `https://a.example/money/api${p}`, credentials: 'include' })));
+  });
+
+  it('leaves the website asking its own address, as before', async () => {
+    const { api, calls } = seen({});
+    await api.getAuthConfig();
+    expect(calls).toEqual([{ url: '/api/auth/config', credentials: 'same-origin' }]);
+  });
+});

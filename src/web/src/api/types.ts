@@ -58,6 +58,8 @@ export interface AuthConfig {
   needsSetup: boolean;
   /** The single sign-on button's icon (SPEC 4.1c), or null. Shown only on that button. */
   oidcIconUrl: string | null;
+  /** The server can hand a single sign-on to the phone app (SPEC 4.41). Left out by an older server. */
+  appSignIn?: boolean;
 }
 
 export interface SetupRequest { username: string; displayName: string; password: string }
