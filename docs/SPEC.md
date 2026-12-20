@@ -2790,7 +2790,7 @@ Until now the website always came with its server. The app does not, so some of 
 - Every pull request type-checks the app, runs its tests and builds an APK nobody installs (signed with the Android template's public test key), so a change to a shared file cannot break the app unseen.
 - Android accepts an update only when it is signed by the same key as the last. The owner makes the key once and keeps two copies; GitHub Actions holds it as a secret that only the signing job of a release or a test build reads (`.github/workflows/android-build.yml`): the app is built in another job, which runs npm's packages and Gradle and has no secret. `phone-sign.sh` refuses any key but the one `src/phone/signing-cert.sha256` names, and until that file exists a release carries no Android app and is otherwise unchanged. `phone-key.ps1` makes the key on the owner's PC. If it is lost, everyone has to remove the app and install it again.
 - Google is bringing in a rule that apps come from a developer it has verified: in four countries since 30 September 2026, elsewhere from 2027. The owner registers, at no hurry, before it reaches Australia. Google Play is a later choice; a new personal account must first run a test with 12 people for 14 days.
-- `docs/PRIVACY.md` gains a sentence on the app, in words the owner approves before the first release.
+- `docs/PRIVACY.md` has a sentence on the app, in the owner's approved words (20 December 2026).
 
 #### Tests required
 

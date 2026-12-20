@@ -40,7 +40,7 @@ async function open(answer: Partial<VersionView> | Error) {
   const real = await api.getVersion();
   api.getVersion = jest.fn(async () => { if (answer instanceof Error) throw answer; return { ...real, ...answer }; });
   jest.mocked(session.apiFor).mockReturnValue(api);
-  opened = jest.spyOn(Linking, 'openURL').mockResolvedValue(true);
+  opened = jest.spyOn(Linking, 'openURL').mockResolvedValue(undefined as never); // React Native's two sets of types disagree on what it answers
   signedOut = jest.fn();
   await render(<SignedIn server="https://a.example" me={ME} onEnded={() => undefined} onSignOut={signedOut} />);
 }
