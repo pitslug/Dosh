@@ -12,7 +12,11 @@ public sealed class AssistantFeature : IFeature
 {
     public const string WellKnownPath = "/.well-known/{**rest}";
 
-    public void AddServices(IServiceCollection services, IConfiguration configuration) => services.AddScoped<AssistantTools>();
+    public void AddServices(IServiceCollection services, IConfiguration configuration)
+    {
+        services.AddSingleton<AssistantRate>();
+        services.AddScoped<AssistantTools>();
+    }
 
     public void MapEndpoints(IEndpointRouteBuilder api)
     {

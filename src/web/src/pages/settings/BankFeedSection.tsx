@@ -213,7 +213,7 @@ export function CopyField({ id, url, label }: { id: string; url: string; label: 
     <div className="field sm">
       <label htmlFor={id}>{label}</label>
       <div className="inline">
-        <input id={id} value={url} readOnly onFocus={(e) => e.currentTarget.select()} />
+        <input id={id} value={url} readOnly autoComplete="off" onFocus={(e) => e.currentTarget.select()} />
         <button type="button" className="btn ghost sm" aria-label={`Copy ${label.toLowerCase()}`} onClick={() => void copy(url, id, label)}>Copy</button>
       </div>
     </div>

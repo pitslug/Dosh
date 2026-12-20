@@ -67,8 +67,8 @@ public class AssistantToolsTests
             yield return (report, new { range = "all" });
             yield return (report, new { range = "custom", from = "2026-11-01", to = "2026-11-30", accounts = new[] { h.Cash, h.Closed } });
         }
-        foreach (var focus in new[] { h.Food.ToString(), h.ShopId.ToString(), "uncategorised", "no-payee", $"transfer:{h.Card}" })
-            yield return ("get_spending", new { range = "all", focus });
+        yield return ("get_budget", new { month = Month, includeHidden = true });
+        yield return ("get_spending", new { range = "all", focus = h.Food });
     }
 
     [Fact]
@@ -95,6 +95,10 @@ public class AssistantToolsTests
             Assert.Equal(unknown, await CallAsync(client, key, "search_transactions", arguments));
         foreach (var by in new[] { "payee", "category" })
             Assert.Equal((true, "This takes only range, from, to, accounts, focus."), Flip(await CallAsync(client, key, "get_spending", new { by })));
+        var nothing = await CallAsync(client, key, "get_spending", new { range = "all", focus = "invented" });
+        Assert.Equal((AssistantTools.NothingUnderThatKey, true), nothing);
+        foreach (var focus in new[] { h.ShopId.ToString(), "no-payee", $"transfer:{h.Card}" })
+            Assert.Equal(nothing, await CallAsync(client, key, "get_spending", new { range = "all", focus }));
         var income = (await ReadAsync(client, key, "get_profit_and_loss", new { range = "all" }))["income"]!;
         Assert.Null(income["rows"]);
         Assert.Equal(300_700, (long)income["totalCents"]!);
@@ -115,7 +119,7 @@ public class AssistantToolsTests
         Assert.Equal((Shop, Note + " split"), ((string)split["payee"]!, (string)split["note"]!));
         Assert.Equal([LineNote, LineNote + " two"], split["splits"]!.AsArray().Select(s => (string)s!["note"]!));
         Assert.Equal(2, (int)(await ReadAsync(client, key, "search_transactions", new { payeeId = h.ShopId }))["totalCount"]!);
-        Assert.Contains(PayName, (await ReadAsync(client, key, "get_budget"))["pays"]!.ToJsonString());
+        Assert.Contains(PayName, (await ReadAsync(client, key, "get_budget"))["asAtToday"]!["pays"]!.ToJsonString());
         Assert.Equal([Employer], (await ReadAsync(client, key, "get_profit_and_loss", new { range = "all" }))["income"]!["rows"]!.AsArray().Select(r => (string)r!["name"]!));
         var byPayee = await ReadAsync(client, key, "get_spending", new { range = "all", by = "payee" });
         Assert.Contains(byPayee["items"]!.AsArray(), i => (string)i!["key"]! == h.ShopId.ToString() && (string)i["name"]! == Shop);
@@ -166,7 +170,7 @@ public class AssistantToolsTests
 
         var rows = await Page($"/api/transactions?category={h.Food}");
         var searched = await ReadAsync(client, key, "search_transactions", new { category = h.Food });
-        Same(rows, searched, "totalCount", "outCents", "inCents", "toApproveCount", "toCategoriseCount");
+        Same(rows, searched, "totalCount", "outCents", "inCents");
         Assert.Equal(rows["transactions"]!.AsArray().Select(t => ((string)t!["date"]!, (long)t["amountCents"]!)),
             searched["transactions"]!.AsArray().Select(t => ((string)t!["date"]!, (long)t["amountCents"]!)));
         var transfer = (await ReadAsync(client, key, "search_transactions", new { accountId = h.Cash }))["transactions"]!.AsArray().Single(t => t!["transferWith"] is not null)!;
@@ -198,6 +202,72 @@ public class AssistantToolsTests
         for (var i = 0; i < 2; i++) Same(balances["accounts"]![i]!, given4["accounts"]![i]!, "name", "group", "points");
         // An empty list is no accounts, not every account.
         Assert.Equal(0, (long)(await ReadAsync(client, key, "get_profit_and_loss", new { range = "all", accounts = Array.Empty<Guid>() }))["income"]!["totalCents"]!);
+    }
+
+    [Fact]
+    public async Task What_is_about_today_is_kept_apart_from_the_month_and_hidden_categories_are_counted_not_listed()
+    {
+        using var host = new TestHost();
+        var h = await ArrangeAsync(host);
+        await h.Api.Ok(h.Api.Post($"/api/budget/{Month}/hide", new { categoryId = await h.Api.NewCategory("Boats") }));
+        var (key, _) = await TurnOnAsync((await AdminAsync(host)).Client);
+        var client = Outside(host);
+        string[] month = ["month", "unallocatedCents", "incomeCents", "cashOverspentCents", "uncategorisedCents", "underfundedCents", "groups", "hiddenLeftOut", "asAtToday"];
+        JsonNode? today = null;
+        foreach (var asked in new[] { "2026-03", Month })
+        {
+            var budget = await ReadAsync(client, key, "get_budget", new { month = asked });
+            Assert.Equal(asked, (string?)budget["month"]);
+            Assert.Equal(month, budget.AsObject().Select(p => p.Key));
+            Assert.Equal((await h.Api.Get($"/api/budget/{asked}")).GetProperty("daysOfCash").GetRawText() == "null", budget["asAtToday"]!["daysOfCash"] is null);
+            if (today is not null) Assert.Equal(today["pays"]!.ToJsonString(), budget["asAtToday"]!["pays"]!.ToJsonString());
+            today = budget["asAtToday"]!;
+            Assert.Equal(1, (int?)budget["hiddenLeftOut"]);
+            Assert.DoesNotContain("\"Boats\"", budget.ToJsonString()); // its group, "Boats group", is still named
+        }
+        var all = await ReadAsync(client, key, "get_budget", new { month = Month, includeHidden = true });
+        Assert.Null(all["hiddenLeftOut"]);
+        var boats = all["groups"]!.AsArray().SelectMany(g => g!["categories"]!.AsArray()).Single(c => (string?)c!["name"] == "Boats")!;
+        Assert.True((bool)boats["hidden"]!);
+        Assert.Equal(("includeHidden must be true or false.", true), await CallAsync(client, key, "get_budget", new { includeHidden = "yes" }));
+        // The counts of what waits cover every account whatever the filters, so a filtered search does not give them.
+        var search = await ReadAsync(client, key, "search_transactions", new { accountId = h.Card });
+        Assert.Null(search["toApproveCount"]);
+        Assert.Null(search["toCategoriseCount"]);
+    }
+
+    [Fact]
+    public void A_budget_is_read_at_most_sixty_times_a_minute_and_each_budget_counts_for_itself()
+    {
+        var clock = new Seconds();
+        var rate = new AssistantRate(clock);
+        Guid a = Guid.NewGuid(), b = Guid.NewGuid();
+        for (var i = 0; i < AssistantRate.PerMinute; i++) Assert.True(rate.TryTake(a));
+        Assert.False(rate.TryTake(a));
+        Assert.True(rate.TryTake(b));
+        clock.Now += 59;
+        Assert.False(rate.TryTake(a));
+        clock.Now += 1;
+        Assert.True(rate.TryTake(a));
+    }
+
+    private sealed class Seconds : TimeProvider
+    {
+        public long Now { get; set; }
+        public override long TimestampFrequency => 1;
+        public override long GetTimestamp() => Now;
+    }
+
+    [Fact]
+    public async Task Too_many_reads_in_a_minute_are_refused_in_words()
+    {
+        using var host = new TestHost();
+        var (key, _) = await TurnOnAsync((await AdminAsync(host)).Client);
+        var client = Outside(host);
+        (string Text, bool IsError) last = default;
+        for (var i = 0; i <= AssistantRate.PerMinute && !last.IsError; i++) last = await CallAsync(client, key, "list_accounts");
+        Assert.Equal((AssistantRate.Words, true), last);
+        Assert.Equal(System.Net.HttpStatusCode.OK, (await OlderAsync(client, key, "tools/list")).StatusCode);
     }
 
     [Fact]

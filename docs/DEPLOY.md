@@ -207,6 +207,8 @@ An administrator can let an AI assistant they use, such as Claude, read one budg
   Then `/mcp` in Claude Code shows it connected.
 - **Claude's website and apps** connect from Anthropic's servers, so the address has to be HTTPS, on the standard port, and reachable from the internet. At [claude.ai/customize/connectors](https://claude.ai/customize/connectors) choose Add custom connector and paste the address. For the sign-in method choose API key, paste the key and send it as Authorization: Bearer. If it shows Request headers instead, choose authorization and enter `Bearer ` and then the key. A connector can't be edited: after New key, remove it and add it again.
 - **A proxy with a sign-in of its own** in front of the app must let `/mcp` through without it. The key protects it.
+- Over plain HTTP the key and the figures cross the network unencrypted. Use HTTPS for anything beyond this computer or a network you trust.
+- An assistant can read a budget 60 times a minute.
 - New key and Turn off stop the old key at once, and so does the person who made it no longer being an administrator. Changing a password or signing out everywhere does not.
 - The app can hold back payees, notes and the names of pays, and does unless Include payees and notes is ticked. Names of accounts and categories are always readable.
 

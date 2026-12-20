@@ -30,26 +30,40 @@ public sealed record AssistantFundedAhead(int Weeks, DateOnly Until);
 
 public sealed record AssistantDaysOfCash(long Days, long DailySpendCents, DateOnly FromDate, DateOnly ToDate);
 
+/// <summary>What the month's read says of today, whatever month is asked for: apart from the month's own figures, so neither is taken for the other.</summary>
+public sealed record AssistantToday(
+    DateOnly Date, AssistantFundedAhead? FundedAhead, AssistantDaysOfCash? DaysOfCash, IReadOnlyList<AssistantPay> Pays, IReadOnlyList<AssistantComingUp> ComingUp);
+
+/// <summary><c>HiddenLeftOut</c>: how many hidden categories and line items the answer leaves out, null when none.</summary>
 public sealed record AssistantBudget(
     string Month, long UnallocatedCents, long IncomeCents, long CashOverspentCents, long UncategorisedCents, long UnderfundedCents,
-    AssistantFundedAhead? FundedAhead, AssistantDaysOfCash? DaysOfCash, IReadOnlyList<AssistantPay> Pays, IReadOnlyList<AssistantComingUp> ComingUp,
-    IReadOnlyList<AssistantGroup> Groups)
+    IReadOnlyList<AssistantGroup> Groups, int? HiddenLeftOut, AssistantToday AsAtToday)
 {
-    public static AssistantBudget From(BudgetMonthView m, bool payees) => new(
+    public static AssistantBudget From(BudgetMonthView m, DateOnly today, bool hidden, bool payees) => new(
         m.Month, m.UnallocatedCents, m.IncomeCents, m.CashOverspentCents, m.UncategorisedCents, m.Fund.UnderfundedCents,
+        m.Groups.Select(g => new AssistantGroup(g.Name, g.Totals.MonthNeededCents, g.Totals.AllocatedCents, g.Totals.ActivityCents, g.Totals.AvailableCents,
+            g.Totals.UnderfundedCents, Shown(g.Categories, hidden))).ToList(),
+        !hidden && m.Groups.Sum(g => HiddenIn(g.Categories)) is > 0 and var left ? left : null,
+        Today(m, today, payees));
+
+    private static AssistantToday Today(BudgetMonthView m, DateOnly today, bool payees) => new(
+        today,
         m.FundedAhead is { } ahead ? new AssistantFundedAhead(ahead.Weeks, ahead.Until) : null,
         m.DaysOfCash is { } cash ? new AssistantDaysOfCash(cash.Days, cash.DailySpendCents, cash.FromDate, cash.ToDate) : null,
         m.Pays.Select(p => new AssistantPay(payees ? p.Name : null, p.AmountCents, p.NextDate)).ToList(),
         // A need by a date is named after its category; a pay has a name of its own, which is the kind held back.
         m.ComingUp.Select(c => c.Kind == ScheduledKind.Pay
             ? new AssistantComingUp("pay", payees ? c.Name : null, c.Date, c.AmountCents, null)
-            : new AssistantComingUp("needByDate", c.Name, c.Date, c.AmountCents, c.Covered)).ToList(),
-        m.Groups.Select(g => new AssistantGroup(g.Name, g.Totals.MonthNeededCents, g.Totals.AllocatedCents, g.Totals.ActivityCents, g.Totals.AvailableCents,
-            g.Totals.UnderfundedCents, g.Categories.Select(Category).ToList())).ToList());
+            : new AssistantComingUp("needByDate", c.Name, c.Date, c.AmountCents, c.Covered)).ToList());
 
-    private static AssistantCategory Category(BudgetCategoryView c) => new(
+    private static List<AssistantCategory> Shown(IEnumerable<BudgetCategoryView> categories, bool hidden) =>
+        categories.Where(c => hidden || !c.IsHidden).Select(c => Category(c, hidden)).ToList();
+
+    private static int HiddenIn(IEnumerable<BudgetCategoryView> categories) => categories.Sum(c => c.IsHidden ? 1 : HiddenIn(c.Items));
+
+    private static AssistantCategory Category(BudgetCategoryView c, bool hidden) => new(
         c.Id, c.Name, c.IsHidden ? true : null, Need(c), c.Figures.MonthNeededCents, c.Figures.AllocatedCents, c.Figures.ActivityCents, c.Figures.AvailableCents,
-        c.Figures.UnderfundedCents, c.Figures.Status, c.Items.Count == 0 ? null : c.Items.Select(Category).ToList());
+        c.Figures.UnderfundedCents, c.Figures.Status, c.Items.Count == 0 ? null : Shown(c.Items, hidden));
 
     private static AssistantNeed? Need(BudgetCategoryView c) => c.Need is not { } need ? null
         : new AssistantNeed(need.Kind switch
@@ -82,11 +96,12 @@ public sealed record AssistantTransaction(
     DateOnly Date, string Account, long AmountCents, string? Payee, string? Category, bool? Income, string? TransferWith, bool? StartingBalance, string? Note,
     TransactionState State, bool? WaitsForApproval, IReadOnlyList<AssistantSplit>? Splits);
 
+/// <summary>Every figure is of the rows the filters match. What waits in the whole budget is <see cref="AssistantAccount"/>'s to say.</summary>
 public sealed record AssistantTransactions(
-    int TotalCount, long OutCents, long InCents, int? NextOffset, int ToApproveCount, int ToCategoriseCount, IReadOnlyList<AssistantTransaction> Transactions)
+    int TotalCount, long OutCents, long InCents, int? NextOffset, IReadOnlyList<AssistantTransaction> Transactions)
 {
     public static AssistantTransactions From(AllAccountsList list, IReadOnlyDictionary<Guid, string> accountNames, bool payees) => new(
-        list.TotalCount, list.OutCents, list.InCents, list.NextOffset, list.ToApproveCount, list.ToCategoriseCount,
+        list.TotalCount, list.OutCents, list.InCents, list.NextOffset,
         list.Transactions.Select(t => new AssistantTransaction(
             t.Date, t.AccountName, t.AmountCents, payees ? t.PayeeName : null, t.CategoryName ?? t.TransferCategory?.CategoryName,
             t.IsIncome || t.TransferCategory?.IsIncome == true ? true : null,

@@ -27,6 +27,7 @@ const { keys } = await import('../../queries');
 const B = FIXTURE_BUDGET_ID;
 const SETTINGS = `/b/${B}/settings`;
 const LOST = "The key may have been made, but it can't be shown. Make a new key.";
+const UNKNOWN = "The server can't be reached, so this may or may not have been saved. Reload the page to see.";
 const CHANGED = 'This was changed while you were looking at it. Nothing was saved.';
 
 function Where() {
@@ -386,6 +387,75 @@ describe('AI assistant in budget settings', () => {
     await focused('ai-on');
   });
 
+  it('a change whose answer and re-read were both lost is never shown as not made', async () => {
+    const failed = () => Promise.reject(new TypeError('Failed to fetch'));
+    for (const change of ['payees', 'key', 'off'] as const) {
+      server.budget = {};
+      start({ on: {} });
+      const qc = open();
+      await button('New key');
+      await settled(qc);
+      const asked = { currentPassword: 'right' };
+      server.budget.setAssistantPayees = async (b: Parameters<BudgetApi['setAssistantPayees']>[0]) => { await real().setAssistantPayees({ ...b, ...asked }); server.budget.getAssistant = failed; return failed(); };
+      server.budget.makeAssistantKey = async (b: Parameters<BudgetApi['makeAssistantKey']>[0]) => { await real().makeAssistantKey({ ...b, ...asked }); server.budget.getAssistant = failed; return failed(); };
+      server.budget.turnOffAssistant = async () => { await real().turnOffAssistant(); server.budget.getAssistant = failed; return failed(); };
+      if (change === 'payees') fireEvent.click(await tick());
+      else {
+        fireEvent.click(await button(change === 'key' ? 'New key' : 'Turn off'));
+        fireEvent.click(await button(change === 'key' ? 'Make a new key' : 'Turn off'));
+      }
+      const s = await section();
+      expect(await s.findByText(UNKNOWN), change).toBeTruthy();
+      expect(s.queryByText(/Try again\./)).toBeNull();
+      cleanup();
+    }
+  });
+
+  it('nothing can be pressed while it reads again after a lost answer, so what it then says about the key is not lost', async () => {
+    const qc = open();
+    await button('Turn on');
+    await settled(qc);
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => { release = r; });
+    let reading = false;
+    const make = vi.fn(async (b: Parameters<BudgetApi['makeAssistantKey']>[0]) => {
+      await real().makeAssistantKey({ ...b, currentPassword: 'right' });
+      server.budget.getAssistant = async () => { const v = await real().getAssistant(); reading = true; await held; return v; };
+      throw new TypeError('Failed to fetch');
+    });
+    server.budget.makeAssistantKey = make;
+    try {
+      fireEvent.click(await button('Turn on'));
+      await waitFor(() => expect(reading).toBe(true));
+      expect((await button('Turn on') as HTMLButtonElement).disabled).toBe(true);
+      expect((await tick()).disabled).toBe(true);
+      fireEvent.click(await button('Turn on'));
+      expect(make).toHaveBeenCalledTimes(1);
+      await act(async () => { release(); await held; });
+      expect(await (await section()).findByText(LOST)).toBeTruthy();
+      await waitFor(() => expect((screen.getByRole('button', { name: 'New key' }) as HTMLButtonElement).disabled).toBe(false));
+    } finally { release(); }
+  });
+
+  it('Cancel while Confirm is on its way keeps the focus on the page', async () => {
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((r) => { release = r; });
+    const qc = open();
+    fireEvent.click(await button('Turn on'));
+    const password = await waitFor(() => { const el = document.getElementById('ai-on-current'); if (!el) throw new Error('no proof box yet'); return el; });
+    server.budget.makeAssistantKey = async (b: Parameters<BudgetApi['makeAssistantKey']>[0]) => { await held; return real().makeAssistantKey(b); };
+    try {
+      fireEvent.change(password, { target: { value: 'wrong' } });
+      fireEvent.click(await button('Confirm'));
+      const cancel = screen.getByRole<HTMLButtonElement>('button', { name: 'Cancel' });
+      expect(cancel.disabled).toBe(false);
+      fireEvent.click(cancel);
+      await act(async () => { release(); await held; });
+      await settled(qc);
+      await focused('ai-on');
+    } finally { release(); }
+  });
+
   it('a Turn off whose answer was lost but which worked reads as turned off', async () => {
     start({ on: {} });
     server.budget.turnOffAssistant = async () => { await real().turnOffAssistant(); throw new TypeError('Failed to fetch'); };
@@ -431,6 +501,7 @@ describe('AI assistant in budget settings', () => {
   it('a refused round trip says why, once', async () => {
     open(`${SETTINGS}?error=oidc_failed`);
     expect(await (await section()).findByText('Single sign-on did not complete. Try again.')).toBeTruthy();
+    await focused('ai-title');
     await waitFor(() => expect(screen.getByTestId('where').textContent).toBe(SETTINGS));
   });
 });

@@ -14,6 +14,8 @@ import { useToast } from '../../ui/Toast';
 import { CopyField } from '../settings/BankFeedSection';
 import { useGuarded } from '../settings/useGuarded';
 
+/** A change got no answer, and neither did the read after it: what the screen shows may be old. */
+const UNKNOWN = "The server can't be reached, so this may or may not have been saved. Reload the page to see.";
 /** A request to make a key got no answer, and a read then found another key than the one it would have replaced. */
 const KEY_LOST = "The key may have been made, but it can't be shown. Make a new key.";
 
@@ -79,10 +81,11 @@ function AssistantBody({ budgetId, view }: { budgetId: string; view: AssistantVi
 
   useEffect(() => {
     if (!params.has('error')) return;
+    if (signInErrorText(params.get('error'))) focus('ai-title'); // the words are drawn well down the page
     const rest = new URLSearchParams(params);
     rest.delete('error');
     setParams(rest, { replace: true });
-  }, [params, setParams]);
+  }, [params, setParams, focus]);
 
   // When the key changes underneath (another tab, a read after a refusal), a question and a request held for a fresh
   // sign-in belong to the old one: both go, so Confirm never sends it.
@@ -109,7 +112,10 @@ function AssistantBody({ budgetId, view }: { budgetId: string; view: AssistantVi
     const lost = !(e instanceof ApiError) || e.status >= 500;
     setProblem(lost && lostKey !== undefined ? { text: errorText(e), lostKey } : { text: errorText(e) });
     setAsking(null);
-    await refresh();
+    // Busy until it has read again: another press would be judged on a screen that may be out of date, and would clear the words.
+    setSending(true);
+    try { await refresh(); } finally { setSending(false); }
+    if (lost && qc.getQueryState(keys.assistant(budgetId))?.status === 'error') setProblem((p) => ({ ...p, text: UNKNOWN }));
     // The read may have turned the section round (a key made or gone meanwhile): the focus waits until that is drawn.
     const nowOn = (qc.getQueryData<AssistantView>(keys.assistant(budgetId)) ?? view).keyId !== null;
     focus(() => ((document.getElementById('ai-on') === null) === nowOn ? control(back)() : null));
@@ -129,7 +135,7 @@ function AssistantBody({ budgetId, view }: { budgetId: string; view: AssistantVi
         // Found only once the answer is on screen: until then the box is not drawn.
         focus(() => document.getElementById('ai-key'));
       },
-      (e) => { if (askedForProof(e)) focus(proofControl(prefix)); else void refused(e, back, replaces); });
+      (e) => { if (!askedForProof(e)) void refused(e, back, replaces); else if (g.holding()) focus(proofControl(prefix)); });
   }
 
   async function saved(answer: AssistantView, words: string) {
@@ -150,7 +156,7 @@ function AssistantBody({ budgetId, view }: { budgetId: string; view: AssistantVi
       void payeesOn.act(
         (proof) => api.forBudget(budgetId).setAssistantPayees(proof ? { keyId, includePayees: true, currentPassword: proof } : { keyId, includePayees: true }),
         (answer) => void saved(answer, 'It can read payees and notes'),
-        (e) => { if (askedForProof(e)) focus(proofControl('ai-payees')); else { setWant(null); void refused(e, 'ai-payees'); } });
+        (e) => { if (!askedForProof(e)) { setWant(null); void refused(e, 'ai-payees'); } else if (payeesOn.holding()) focus(proofControl('ai-payees')); });
       return;
     }
     setSending(true);

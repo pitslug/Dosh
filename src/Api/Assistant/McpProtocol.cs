@@ -72,7 +72,8 @@ internal sealed class McpProtocol(AssistantTools tools, AssistantKey key)
         if ((inMeta ?? inHeader) is { } asked && asked != Modern)
             return Error(StatusCodes.Status400BadRequest, id, VersionUnknown, "Unsupported protocol version",
                 new JsonObject { ["supported"] = Words(Supported), ["requested"] = asked });
-        if (inHeader is null || inMeta is null) return Differ(id, VersionHeader);
+        if (inMeta is null) return Error(StatusCodes.Status400BadRequest, id, BadParams, $"_meta must hold {MetaVersion}.");
+        if (inHeader is null) return Differ(id, VersionHeader);
         if (Header(headers, MethodHeader) != method) return Differ(id, MethodHeader);
         if (method == "tools/call" && parameters is { } call && Decoded(Header(headers, NameHeader)) != Text(call, "name")) return Differ(id, NameHeader);
         if (!meta!.Value.TryGetProperty(MetaCapabilities, out var capabilities) || capabilities.ValueKind != JsonValueKind.Object)

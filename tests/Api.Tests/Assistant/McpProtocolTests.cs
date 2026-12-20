@@ -118,7 +118,6 @@ public class McpProtocolTests(McpProtocolTests.KeyedHost keyed) : IClassFixture<
 
         await DiffersAsync(Body("tools/call", Call()), method, name); // no version header
         await DiffersAsync(Body("tools/call", Call("2025-11-25")), version, method, name);
-        await DiffersAsync(Body("tools/call", new JsonObject { ["name"] = "list_accounts" }), version, method, name); // none in the body
         await DiffersAsync(Body("tools/call", Call()), version, name); // no method header
         await DiffersAsync(Body("tools/call", Call()), version, (McpProtocol.MethodHeader, "tools/list"), name);
         await DiffersAsync(Body("tools/call", Call()), version, method); // no name header
@@ -129,8 +128,10 @@ public class McpProtocolTests(McpProtocolTests.KeyedHost keyed) : IClassFixture<
 
         var bare = Call();
         bare["_meta"]!.AsObject().Remove(Meta + "clientCapabilities");
-        var (status, code, _) = await ErrorAsync(PostAsync(Client, Key, Body("tools/call", bare), version, method, name));
-        Assert.Equal((HttpStatusCode.BadRequest, -32602), (status, code));
+        Assert.Equal((HttpStatusCode.BadRequest, -32602), await StatusAndCode(PostAsync(Client, Key, Body("tools/call", bare), version, method, name)));
+        // A _meta with no version, and none at all, is a field missing from the body rather than a header that disagrees.
+        foreach (var without in new[] { new JsonObject { ["name"] = "list_accounts" }, new JsonObject { ["name"] = "list_accounts", ["_meta"] = new JsonObject() } })
+            Assert.Equal((HttpStatusCode.BadRequest, -32602), await StatusAndCode(PostAsync(Client, Key, Body("tools/call", without), version, method, name)));
     }
 
     [Fact]
