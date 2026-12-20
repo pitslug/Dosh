@@ -21,7 +21,9 @@ let appState: (state: 'active') => void = () => undefined;
 beforeEach(() => {
   jest.useFakeTimers({ now: new Date(2026, 11, 10, 9, 14), doNotFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'setImmediate', 'clearImmediate', 'queueMicrotask', 'nextTick', 'performance', 'requestAnimationFrame', 'cancelAnimationFrame'] });
   jest.mocked(session.lastBudget).mockResolvedValue(null);
-  jest.spyOn(AppState, 'addEventListener').mockImplementation((_, f) => { appState = f; return { remove: () => undefined } as never; });
+  const heard = new Set<(state: 'active') => void>();
+  appState = (state) => { for (const f of heard) f(state); };
+  jest.spyOn(AppState, 'addEventListener').mockImplementation((_, f) => { heard.add(f); return { remove: () => { heard.delete(f); } } as never; });
 });
 afterEach(() => { jest.useRealTimers(); jest.restoreAllMocks(); });
 

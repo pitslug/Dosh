@@ -3,7 +3,7 @@ import { AppState } from 'react-native';
 import { focusManager, keepPreviousData, QueryClient, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, type Api } from '../../web/src/api/api';
 import type { Account, Budget, BudgetMonth, Id, IsoMonth, Me } from '../../web/src/api/types';
-import { toIsoMonth } from '../../web/src/dates';
+import { toIso, toIsoMonth } from '../../web/src/dates';
 import { refreshAfterWrite } from '../../web/src/refresh';
 import { wasRefused } from './refused';
 
@@ -46,6 +46,25 @@ export function useThisMonth(): IsoMonth {
   return month;
 }
 
+/**
+ * The month the budget page is on (docs/SPEC.md 4.41): the phone's own until the person turns it, and the phone's own again when
+ * the app is come back to on another day. Everything else in the app stays on the phone's own month.
+ */
+export function useTurnedMonth(own: IsoMonth): [IsoMonth, (to: IsoMonth) => void] {
+  const [turned, setTurned] = useState<IsoMonth | null>(null);
+  const day = useRef(toIso(new Date()));
+  useEffect(() => {
+    const heard = AppState.addEventListener('change', (state) => {
+      const today = toIso(new Date());
+      if (state !== 'active' || day.current === today) return;
+      day.current = today;
+      setTurned(null);
+    });
+    return () => heard.remove();
+  }, []);
+  return [turned ?? own, useCallback((to) => setTurned(to === own ? null : to), [own])];
+}
+
 export interface Said { text: string; undo?: { budgetId: Id; stepId: Id } }
 export interface Signed {
   api: Api;
@@ -53,6 +72,7 @@ export interface Signed {
   budget: Budget;
   /** Whether the person may change this budget (docs/SPEC.md 4.39): nothing that changes it is drawn otherwise. */
   mayEdit: boolean;
+  /** The phone's own month. The budget page may be on another (`useTurnedMonth`). */
   month: IsoMonth;
   /** Whether there is a new version of the app to fetch, in the menu. */
   news: boolean;
@@ -76,8 +96,9 @@ export function useSigned(): Signed {
   return signed;
 }
 
-export function useMonth() {
-  const { api, budget, month } = useSigned();
+/** The budget in a month: the phone's own, unless another is named. */
+export function useMonth(named?: IsoMonth) {
+  const { api, budget, month: own } = useSigned(), month = named ?? own;
   return useQuery({ queryKey: keys.month(budget.id, month), queryFn: () => api.forBudget(budget.id).getBudget(month, 'month', 'now') });
 }
 export function useCategoryTransactions(categoryId: Id) {

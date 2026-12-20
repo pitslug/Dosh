@@ -4,7 +4,7 @@ import type { BudgetCategory, BudgetMonth } from '../../../web/src/api/types';
 import { findCategory, visibleGroups } from '../../../web/src/budget/logic';
 import { fundAnswerMessage, fundChoicesFor, fundSources, untilPayMessage, type FundKey, type FundPick } from '../../../web/src/budget/fundChoices';
 import { centsToEntry, formatMoney } from '../../../web/src/money';
-import { dayText } from '../../../web/src/dates';
+import { dayText, monthName } from '../../../web/src/dates';
 import { amountOf } from '../amount';
 import { STILL_SAVING, useCategoryTransactions, useSigned, useWrite } from '../data';
 import { Amount, Keypad } from '../ui/Keypad';
@@ -169,6 +169,7 @@ export function AllocateSheet({ data, onAsk, onOne, onClose }: { data: BudgetMon
     return <Row first={first} name={name} sub={sub} right={<Pill figures={{ availableCents: total, status: total ? 'short' : 'covered' }} />} label={`${name}, ${formatMoney(total)}, ${sub}`} onPress={total ? () => void press(kind) : undefined} />;
   };
   const pay = data.fund.untilPay;
+  const { month } = useSigned();
   return (
     <Sheet title="Allocate" onClose={onClose}>
       <View style={s.top}>
@@ -181,7 +182,7 @@ export function AllocateSheet({ data, onAsk, onOne, onClose }: { data: BudgetMon
       <View style={[busy && { opacity: 0.6 }, { paddingBottom: 12 }]}>
         <Rows>
           {pay && row('pay', 'Fund until next pay', `Needed before ${dayText(pay.payDate)}`, true)}
-          {row('month', 'Fund underfunded', 'Everything short this month', !pay)}
+          {row('month', 'Fund underfunded', `Everything short ${data.month === month ? 'this month' : `in ${monthName(data.month)}`}`, !pay)}
           <Row name="One category" right={<Icon name="right" size={16} />} onPress={busy ? undefined : onOne} />
         </Rows>
       </View>
@@ -199,7 +200,10 @@ export function FundSheet({ data, kind, onClose }: { data: BudgetMonth; kind: Fu
   const go = async () => { if (chosen && await fund(kind, { belowZero: chosen.belowZero, source: chosen.source })) onClose(); };
   return (
     <Sheet title={kind === 'pay' ? 'Fund until next pay' : 'Fund underfunded'} onClose={onClose}>
-      <View style={s.top}><T face="display" size={42} adjustsFontSizeToFit numberOfLines={1} maxFontSizeMultiplier={1.2}>{formatMoney(total)}</T></View>
+      <View style={s.top}><View style={{ flex: 1 }}>
+        <T face="display" size={42} adjustsFontSizeToFit numberOfLines={1} maxFontSizeMultiplier={1.2}>{formatMoney(total)}</T>
+        <T color={C.muted}>{kind === 'pay' && data.fund.untilPay ? `Needed before ${dayText(data.fund.untilPay.payDate)}` : monthName(data.month)}</T>
+      </View></View>
       <T face="display" size={15} accessibilityRole="header" style={s.recent}>Take it from</T>
       <ScrollView style={{ flexShrink: 1 }} accessibilityRole="radiogroup">
         {choices.map((c, i) => (

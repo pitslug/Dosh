@@ -9,7 +9,7 @@ import { AccountsScreen } from './accounts/AccountsScreen';
 import { EntrySheet, spendable } from './accounts/EntrySheet';
 import { TransactionsScreen } from './accounts/TransactionsScreen';
 import { BudgetScreen } from './budget/BudgetScreen';
-import { keys, makeClient, SignedContext, STILL_SAVING, undoStep, useAccounts, useOneAtATime, useSigned, useThisMonth, useWaitingCount, type Said } from './data';
+import { keys, makeClient, SignedContext, STILL_SAVING, undoStep, useAccounts, useOneAtATime, useSigned, useThisMonth, useTurnedMonth, useWaitingCount, type Said } from './data';
 import { apiFor, lastBudget, rememberBudget } from './session';
 import { Button, Heading, Icon, Row, Rows, T } from './ui/parts';
 import { Sheet, SheetsContext } from './ui/Sheet';
@@ -142,9 +142,10 @@ function Inside({ server, me, onSignOut: signOut, onEnded }: Props) {
 
 const TABS = 66;
 
-/** The two pages and what is between them. Everything here belongs to one budget; the budget's own page to its month too. */
+/** The two pages and what is between them. Everything here belongs to one budget. */
 function Pages({ onMenu }: { onMenu: () => void }) {
-  const { budget, mayEdit, month, saving, say } = useSigned();
+  const { budget, mayEdit, month: own, saving, say } = useSigned();
+  const [month, turn] = useTurnedMonth(own); // kept here, so that looking at Accounts does not lose it
   const qc = useQueryClient();
   const edges = useSafeAreaInsets();
   const waiting = useWaitingCount();
@@ -178,8 +179,7 @@ function Pages({ onMenu }: { onMenu: () => void }) {
   return (
     <View style={{ flex: 1 }}>
       <View style={{ flex: 1 }} importantForAccessibility={adding ? 'no-hide-descendants' : 'auto'}>
-        {/* A sheet belongs to the budget and the month it was opened on: when either changes, it closes for good. */}
-        {tab === 'budget' ? <BudgetScreen key={month} onMenu={onMenu} tabs={tabs} />
+        {tab === 'budget' ? <BudgetScreen month={month} onTurn={turn} onMenu={onMenu} tabs={tabs} />
           : list ? <TransactionsScreen key={list.accountId ?? 'all'} accountId={list.accountId} onBack={leave} tabs={tabs} />
             : <AccountsScreen onOpen={(accountId) => { setList({ accountId }); recount(); }} tabs={tabs} />}
       </View>

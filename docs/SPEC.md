@@ -2688,7 +2688,7 @@ Refusals 1 to 3 and 5 carry the app's problem body (4), with no code. Answers ar
 
 The everyday jobs on a phone: see what each category has, fund on pay day, move money, add and fix a transaction, approve what the bank sent. The server stays the only place anything is stored or worked out (brief A1); the app is a second client of the same API. The mock-up is the reference: `mockups/phone/index.html`.
 
-**Left for later.** Setting needs, adding or renaming categories, other months, transfers (shown, changed on the website), reconciling, reports, loans, settings, notifications, entry while offline (brief A2), iPhone.
+**Left for later.** Setting needs, adding or renaming categories, transfers (shown, changed on the website), reconciling, reports, loans, settings, notifications, entry while offline (brief A2), iPhone.
 
 **Who it works for.** A server the phone can reach over HTTPS. The Windows app answers only on its own computer (4.34), so it cannot be used from a phone. Plain HTTP is refused in the app, because the password and the session would cross the network readable; a debug build alone may use the development machine. A certificate Android does not trust is refused as any app refuses it. Android 17 makes an app built for it ask before it reaches an address on the home network, and a server at home often answers on one. SDK 58 builds for Android 16, which is let through; the day the app is built for 17 it declares `ACCESS_LOCAL_NETWORK` and explains why before Android asks (`expo-secure-store`'s fingerprint permissions are left out: nothing uses them).
 
@@ -2727,7 +2727,9 @@ The app uses the session the website uses (4.1d): the cookie, its `Session` row,
 
 #### The screens
 
-**Budget** reads `GET /budget/{month}` for the phone's own month, as the website does with its browser's, at the month scale in Now. A server in another month refuses Fund until next pay in its own words.
+**Budget** reads `GET /budget/{month}` at the month scale in Now, for the phone's own month, as the website does with its browser's. A server in another month refuses Fund until next pay in its own words.
+
+**Another month** (owner, 21 December 2026). The arrows either side of the month turn the budget page, and only it: adding and approving go by the phone's own month whatever the page is on. Away from that month a line under the figures says "Looking ahead to January" or "Looking back at November", with This month to come back. Money is allocated and moved in the month on screen, and the sheets that fund name it; Fund until next pay belongs to this month, so the read of any other leaves it out. A month read for the first time keeps the page's categories and place with no figures beside them: one month's figures are never shown under another's name. The month is kept while the person looks at Accounts, and is the phone's own again when the app is come back to on another day, or another budget is opened. A sheet belongs to the month it was opened on and closes for good when that changes.
 
 | What is pressed | What is sent |
 |---|---|

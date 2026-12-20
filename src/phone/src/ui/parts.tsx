@@ -39,7 +39,7 @@ export function Button({ label, onPress, ghost = false, busy = false, off = fals
 }
 
 const PILL = { ok: [C.nowBg, C.okInk], short: [C.shortBg, C.short], over: [C.overBg, C.over], zero: ['transparent', C.muted] } as const;
-const SAID: Record<string, string> = { over: ', overspent', short: ', short this month' };
+const SAID: Record<string, string> = { over: ', overspent', short: ', short' };
 /** A category's Available, coloured as the website's: the state is also read out. */
 export function Pill({ figures }: { figures: Pick<Figures, 'availableCents' | 'status'> }) {
   const kind = availableClass(figures) as keyof typeof PILL;
