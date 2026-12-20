@@ -1,10 +1,10 @@
 // The register's resizable columns (owner, 1 December 2026): display only, remembered per browser and per budget.
 import { registerColumnsKey } from '../budgets/paths';
+import type { RegisterLayout } from './logic';
+
+export type { RegisterLayout };
 
 export type ColumnId = 'date' | 'account' | 'payee' | 'category' | 'out' | 'in' | 'run';
-
-/** Which register a table is: an account's, or All accounts (an Account column after Date, no running total). */
-export type RegisterLayout = 'account' | 'all';
 
 /**
  * The columns with a handle, in header order, and the registers that draw each (`in`). Note has none: it takes whatever

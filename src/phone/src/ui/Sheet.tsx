@@ -1,11 +1,21 @@
-import { createContext, useContext, useEffect, useRef, type ReactNode } from 'react';
-import { AccessibilityInfo, Animated, BackHandler, Easing, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { AccessibilityInfo, Animated, BackHandler, Easing, Keyboard, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Icon, T } from './parts';
 import { C } from './theme';
 
 /** How many sheets are open, for whoever draws something over the page (the message). */
 export const SheetsContext = createContext<(open: 1 | -1) => void>(() => undefined);
+
+/** How much of the screen the phone's own keyboard covers, above the bar at the foot. */
+export function useKeyboard(): number {
+  const [height, setHeight] = useState(() => Keyboard.metrics()?.height ?? 0); // it may be up already
+  useEffect(() => {
+    const on = [Keyboard.addListener('keyboardDidShow', (e) => setHeight(e.endCoordinates.height)), Keyboard.addListener('keyboardDidHide', () => setHeight(0))];
+    return () => on.forEach((x) => x.remove());
+  }, []);
+  return height;
+}
 
 /**
  * A page drawn over the one behind. Android's Back, the X and a press outside close it. `tall` keeps one height whatever it
@@ -22,6 +32,7 @@ export function Sheet({ title, onClose, size = 'fit', children }: { title: strin
     const back = BackHandler.addEventListener('hardwareBackPress', () => { close.current(); return true; });
     return () => back.remove();
   }, []);
+  const keyboard = useKeyboard();
   const up = useRef(new Animated.Value(60)).current;
   useEffect(() => {
     let gone = false;
@@ -35,7 +46,7 @@ export function Sheet({ title, onClose, size = 'fit', children }: { title: strin
   return (
     <View style={s.veil} accessibilityViewIsModal>
       <Pressable style={StyleSheet.absoluteFill} accessible={false} importantForAccessibility="no" testID="veil" onPress={onClose} />
-      <Animated.View testID="sheet" style={[s.sheet, { transform: [{ translateY: up }], paddingBottom: edges.bottom, maxHeight: height * 0.92 }, tall !== undefined && { height: tall },
+      <Animated.View testID="sheet" style={[s.sheet, { transform: [{ translateY: up }], paddingBottom: edges.bottom + keyboard, maxHeight: height * 0.92 }, tall !== undefined && { height: tall },
         size === 'full' && { height: '100%', maxHeight: '100%', borderTopLeftRadius: 0, borderTopRightRadius: 0, paddingTop: edges.top }]}>
         <View style={s.bar}>
           <T face="display" size={21} accessibilityRole="header" style={{ flex: 1 }}>{title}</T>

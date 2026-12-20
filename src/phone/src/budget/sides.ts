@@ -27,10 +27,11 @@ export function holdsMoney(data: BudgetMonth, id: Id): boolean {
 }
 
 export interface PickGroup { key: string; name: string; rows: BudgetCategory[] }
-/** The categories money may go to or come from, under their groups, a category's line items under its own name; `not` is left out. */
-export function pickGroups(data: BudgetMonth, not: Id | null, search: string): PickGroup[] {
+/** The categories money may go to or come from, under their groups, a category's line items under its own name; `not` is left out, and so
+ * are the payment categories when the choice is for `spending`. */
+export function pickGroups(data: BudgetMonth, not: Id | null, search: string, spending = false): PickGroup[] {
   const q = search.trim().toLocaleLowerCase();
-  const fits = (c: BudgetCategory, above: string) => c.id !== not && holdsMoney(data, c.id) && (!q || `${above} ${c.name}`.toLocaleLowerCase().includes(q));
+  const fits = (c: BudgetCategory, above: string) => c.id !== not && (!spending || c.kind === 'normal') && holdsMoney(data, c.id) && (!q || `${above} ${c.name}`.toLocaleLowerCase().includes(q));
   return visibleGroups(data.groups).flatMap((g) => {
     const own = { key: g.id, name: g.name, rows: g.categories.filter((c) => fits(c, '')) };
     const parents = g.categories.filter((c) => c.items.length).map((c) => ({ key: c.id, name: `${g.name}: ${c.name}`, rows: c.items.filter((i) => fits(i, c.name)) }));

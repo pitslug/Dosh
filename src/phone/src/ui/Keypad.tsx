@@ -13,13 +13,14 @@ export function Amount({ text, way }: { text: string; way?: 'out' | 'in' }) {
   return <T face="display" size={short ? 40 : 52} color={color} accessibilityLiveRegion="polite" adjustsFontSizeToFit numberOfLines={1} maxFontSizeMultiplier={1} style={[s.amount, short && { paddingTop: 6, paddingBottom: 6 }, way && !text ? { opacity: 0.55 } : null]}>{amountShown(text)}</T>;
 }
 
-export function Keypad({ text, onChange, off = false }: { text: string; onChange: (text: string) => void; off?: boolean }) {
+/** `stored`: the amount is one already saved, so the first figure typed starts it again, as typing over a selection does. */
+export function Keypad({ text, onChange, off = false, stored = false }: { text: string; onChange: (text: string) => void; off?: boolean; stored?: boolean }) {
   const short = useShort();
   return (
     <View style={s.keys}>
       {KEYS.map((key) => (
         <View key={key} style={s.cell}>
-          <Pressable accessibilityRole="button" accessibilityState={{ disabled: off }} disabled={off} accessibilityLabel={key === 'erase' ? 'Delete' : key === '.' ? 'Point' : key} onPress={() => onChange(pressKey(text, key))}
+          <Pressable accessibilityRole="button" accessibilityState={{ disabled: off }} disabled={off} accessibilityLabel={key === 'erase' ? 'Delete' : key === '.' ? 'Point' : key} onPress={() => onChange(pressKey(stored && key !== 'erase' ? '' : text, key))}
             style={({ pressed }) => [s.key, short && { minHeight: 44 }, pressed && { backgroundColor: C.nowBg }]}>
             {key === 'erase' ? <Icon name="erase" size={26} /> : <T face="display" size={22} maxFontSizeMultiplier={1.2}>{key}</T>}
           </Pressable>

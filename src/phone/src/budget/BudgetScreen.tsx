@@ -1,13 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { BudgetCategory, BudgetMonth } from '../../../web/src/api/types';
-import { errorText } from '../../../web/src/api/api';
 import { leaves, visibleGroups } from '../../../web/src/budget/logic';
 import { monthTitle } from '../../../web/src/dates';
 import { formatMoney } from '../../../web/src/money';
 import { STILL_SAVING, useMonth, useSigned } from '../data';
-import { Heading, Icon, Pill, Row, Rows, T } from '../ui/parts';
+import { Heading, Icon, Pill, Row, Rows, Stale, T } from '../ui/parts';
 import { C } from '../ui/theme';
 import { AllocateSheet, CategoryCard, FundSheet, MoveSheet, moveOf, PickSheet, type FundKind, type Move } from './sheets';
 import { categoryOf, holdsMoney, startOfMove, UNALLOCATED } from './sides';
@@ -15,8 +14,9 @@ import { underName } from './words';
 
 type Open = { at: 'category'; id: string } | { at: 'allocate' } | { at: 'fund'; kind: FundKind } | { at: 'move'; move: Move } | { at: 'pick'; end: 'from' | 'to'; move: Move };
 
-/** What each category has, with everything that is done to it opening over the page. `onMenu` opens the budgets. */
-export function BudgetScreen({ onMenu }: { onMenu: () => void }) {
+/** What each category has, with everything that is done to it opening over the page. `onMenu` opens the budgets. `tabs` is
+ * drawn at the page's foot, under its sheets. */
+export function BudgetScreen({ onMenu, tabs }: { onMenu: () => void; tabs: ReactNode }) {
   const { budget, mayEdit, month, saving, say } = useSigned();
   const edges = useSafeAreaInsets();
   const read = useMonth();
@@ -53,13 +53,8 @@ export function BudgetScreen({ onMenu }: { onMenu: () => void }) {
             </View>
           )}
         </View>
-        {read.isError && (
-          <View style={s.stale} accessibilityRole="alert">
-            <T style={{ flex: 1 }}>{errorText(read.error, "Can't reach your server.")}</T>
-            <Pressable accessibilityRole="button" onPress={() => void read.refetch()} style={s.again}><T face="bold" color={C.now}>Try again</T></Pressable>
-          </View>
-        )}
-        <ScrollView refreshControl={<RefreshControl refreshing={pulled} onRefresh={() => void refresh()} colors={[C.now]} />} contentContainerStyle={{ paddingBottom: edges.bottom + 110 }}>
+        {read.isError && <Stale error={read.error} onAgain={() => void read.refetch()} />}
+        <ScrollView refreshControl={<RefreshControl refreshing={pulled} onRefresh={() => void refresh()} colors={[C.now]} />} contentContainerStyle={{ paddingBottom: 40 }}>
           {over.slice(0, 3).map((c) => (
             <View key={c.id} style={s.over}>
               <T face="medium" color={C.overInk} style={{ flex: 1 }}>{`${c.name} is overspent by ${formatMoney(-c.figures.availableCents)}`}</T>
@@ -77,6 +72,7 @@ export function BudgetScreen({ onMenu }: { onMenu: () => void }) {
           {data && groups.length === 0 && <T color={C.muted} style={s.empty}>There is nothing to budget yet. Add categories on the website.</T>}
           {!data && read.isPending && <T color={C.muted} style={s.empty}>Loading…</T>}
         </ScrollView>
+        {tabs}
       </View>
       {data && open && <Over data={data} open={open} setOpen={setOpen} close={close} toMove={toMove} />}
     </View>
@@ -130,8 +126,6 @@ const s = StyleSheet.create({
   who: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, flexShrink: 1 },
   unallocated: { flexDirection: 'row', alignItems: 'flex-end', gap: 12, marginTop: 6 },
   allocate: { minHeight: 46, justifyContent: 'center', paddingHorizontal: 16, borderRadius: 10, backgroundColor: C.nowBg, marginBottom: 4 },
-  stale: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingLeft: 16, paddingRight: 8, backgroundColor: C.shortBg, minHeight: 52 },
-  again: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 8 },
   over: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 9, backgroundColor: C.overBg },
   cover: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 14, borderRadius: 9, backgroundColor: C.over },
   parent: { flexDirection: 'row', alignItems: 'center', gap: 5 },

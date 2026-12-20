@@ -11,10 +11,10 @@ import { Amount, Keypad } from '../ui/Keypad';
 import { Button, Heading, Icon, Pill, Row, Rows, T } from '../ui/parts';
 import { Sheet } from '../ui/Sheet';
 import { C, F } from '../ui/theme';
-import { pickGroups, sideCents, sideName, UNALLOCATED, type Side } from './sides';
+import { categoryOf, pickGroups, sideCents, sideName, UNALLOCATED, type Side } from './sides';
 import { underName } from './words';
 
-const Problem = ({ text }: { text: string }) => (text ? <T color={C.over} accessibilityRole="alert" style={s.problem}>{text}</T> : null);
+export const Problem = ({ text }: { text: string }) => (text ? <T color={C.over} accessibilityRole="alert" style={s.problem}>{text}</T> : null);
 
 // ---------- a category's card ----------
 
@@ -100,15 +100,27 @@ export function MoveSheet({ data, move, onChange, onPick, onClose }: { data: Bud
   );
 }
 
-export function PickSheet({ data, title, not, onPick, onClose }: { data: BudgetMonth; title: string; not: Side | null; onPick: (side: Side) => void; onClose: () => void }) {
+/**
+ * The categories to choose from. For a move, everything but the other end (`not`). For a transaction (`spending`), the
+ * categories spending may go to, the payee's own first (`suggested`), with Unallocated only where income may go.
+ */
+export function PickSheet({ data, title, not = null, spending = false, suggested = [], unallocated: offered = true, onPick, onClose }: {
+  data: BudgetMonth; title: string; not?: Side | null; spending?: boolean; suggested?: Side[]; unallocated?: boolean; onPick: (side: Side) => void; onClose: () => void;
+}) {
   const [search, setSearch] = useState('');
-  const groups = pickGroups(data, not?.id ?? null, search);
-  const unallocated = not?.id !== null && 'unallocated'.includes(search.trim().toLocaleLowerCase());
+  const q = search.trim().toLocaleLowerCase();
+  const groups = pickGroups(data, not?.id ?? null, search, spending);
+  const unallocated = offered && not?.id !== null && 'unallocated'.includes(q);
+  const first = q ? [] : suggested.filter((x) => sideName(data, x));
+  const held = <T face="bold" color={data.unallocatedCents < 0 ? C.over : C.ink}>{formatMoney(data.unallocatedCents)}</T>;
   return (
     <Sheet title={title} onClose={onClose} size="tall">
       <TextInput value={search} onChangeText={setSearch} placeholder="Search" placeholderTextColor={C.muted} accessibilityLabel="Search" autoCorrect={false} underlineColorAndroid="transparent" style={s.search} />
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 20 }}>
-        {unallocated && <Row first name="Unallocated" right={<T face="bold" color={data.unallocatedCents < 0 ? C.over : C.ink}>{formatMoney(data.unallocatedCents)}</T>} onPress={() => onPick(UNALLOCATED)} />}
+        {first.length > 0 && (
+          <View><Heading>Suggested</Heading><Rows>{first.map((x, i) => { const c = categoryOf(data, x); return <Row key={x.id ?? 'un'} first={i === 0} name={sideName(data, x)!} right={c ? <Pill figures={c.figures} /> : held} onPress={() => onPick(x)} />; })}</Rows></View>
+        )}
+        {unallocated && <View style={first.length > 0 && { marginTop: 20, borderTopWidth: 1, borderColor: C.line }}><Row first name="Unallocated" right={held} onPress={() => onPick(UNALLOCATED)} /></View>}
         {groups.map((g) => (
           <View key={g.key}>
             <Heading>{g.name}</Heading>
