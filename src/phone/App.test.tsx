@@ -1,12 +1,14 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { Networking } from 'react-native';
 import * as Linking from 'expo-linking';
+import * as SecureStore from 'expo-secure-store';
 import * as WebBrowser from 'expo-web-browser';
 import App from './App';
 import { SIGNED_IN_ADDRESS } from './src/appId';
 
 const mockStore = new Map<string, string>();
 jest.mock('expo-secure-store', () => ({
-  getItemAsync: async (k: string) => mockStore.get(k) ?? null,
+  getItemAsync: jest.fn(async (k: string) => mockStore.get(k) ?? null),
   setItemAsync: async (k: string, v: string) => { mockStore.set(k, v); },
   deleteItemAsync: async (k: string) => { mockStore.delete(k); },
 }));
@@ -28,7 +30,9 @@ const ME = { id: 'u1', username: 'alex', displayName: 'Alex', isAdmin: true, has
 const CONFIG = { appName: 'Dosh', passwordEnabled: true, oidcEnabled: true, oidcLabel: 'Single sign-on', needsSetup: false, oidcIconUrl: null, appSignIn: true };
 
 /** A server that knows whether the cookie it gave works. `swap` stands in for what the swap answers. */
-const server = { signedIn: false, config: CONFIG as Partial<typeof CONFIG>, calls: [] as string[], sent: [] as unknown[], swap: (): Response => { server.signedIn = true; return new Response(null, { status: 204 }); }, me: null as null | (() => Promise<Response>) };
+const server = { signedIn: false, config: CONFIG as Partial<typeof CONFIG>, calls: [] as string[], sent: [] as unknown[], swap: (): Response => { server.signedIn = true; phone.jar = true; return new Response(null, { status: 204 }); }, logout: (): Response => { server.signedIn = false; return new Response(null, { status: 204 }); }, login: (): Response => server.swap(), me: null as null | (() => Promise<Response>) };
+/** The phone's cookies: cleared in memory at once, and back from disk when the app is closed before Android writes that down. */
+const phone = { jar: true };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 
 beforeEach(() => {
@@ -36,15 +40,21 @@ beforeEach(() => {
   mockHeard.length = 0;
   jest.mocked(WebBrowser.openBrowserAsync).mockClear();
   jest.mocked(Linking.getInitialURL).mockResolvedValue(null);
-  Object.assign(server, { signedIn: false, config: CONFIG, calls: [], sent: [], me: null, swap: () => { server.signedIn = true; return new Response(null, { status: 204 }); } });
+  jest.mocked(SecureStore.getItemAsync).mockImplementation(async (k) => mockStore.get(k) ?? null);
+  jest.mocked(WebBrowser.openBrowserAsync).mockResolvedValue({ type: 'opened' } as never);
+  phone.jar = true;
+  jest.restoreAllMocks();
+  jest.spyOn(Networking, 'clearCookies').mockImplementation((done) => { phone.jar = false; done(true); });
+  Object.assign(server, { signedIn: false, config: CONFIG, calls: [], sent: [], me: null, login: () => server.swap(), logout: () => { server.signedIn = false; return new Response(null, { status: 204 }); }, swap: () => { server.signedIn = true; phone.jar = true; return new Response(null, { status: 204 }); } });
   global.fetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input).replace(`${SERVER}/api`, '');
     server.calls.push(`${init?.method} ${path}`);
     if (typeof init?.body === 'string') server.sent.push(JSON.parse(init.body));
-    if (path === '/auth/me') return server.me ? server.me() : server.signedIn ? json(ME) : json({ status: 401 }, 401);
+    if (path === '/auth/me') return server.me ? server.me() : server.signedIn && phone.jar ? json(ME) : json({ status: 401 }, 401);
     if (path === '/auth/config') return json(server.config);
     if (path === '/auth/app/session') return server.swap();
-    if (path === '/auth/logout') { server.signedIn = false; return new Response(null, { status: 204 }); }
+    if (path === '/auth/logout') return server.logout();
+    if (path === '/auth/login') return server.login();
     throw new Error(`no answer for ${path}`);
   }) as typeof fetch;
 });
@@ -137,5 +147,129 @@ describe('single sign-on', () => {
     expect(await screen.findByText('Signed in as Alex')).toBeTruthy();
     await act(async () => { late(json({ status: 401 }, 401)); await new Promise((done) => setTimeout(done, 20)); });
     expect(screen.getByText('Signed in as Alex')).toBeTruthy();
+  });
+});
+
+const lost = (): Response => { throw new TypeError('Network request failed'); };
+
+describe('signing out', () => {
+  it('holds when there is no signal and the app is closed before Android writes the cleared cookies down', async () => {
+    mockStore.set('server', SERVER); server.signedIn = true;
+    const first = await render(<App />);
+    server.logout = lost;
+    await fireEvent.press(await screen.findByText('Sign out'));
+    await screen.findByText('Single sign-on');
+    await first.unmount();
+    phone.jar = true; // the cookie, read back from disk
+    await render(<App />);
+    expect(await screen.findByText('Single sign-on')).toBeTruthy();
+    expect(screen.queryByText('Signed in as Alex')).toBeNull();
+  });
+  it('holds when the app is closed while the server is still being told', async () => {
+    mockStore.set('server', SERVER); server.signedIn = true;
+    const first = await render(<App />);
+    server.logout = () => new Promise(() => undefined) as never;
+    await fireEvent.press(await screen.findByText('Sign out'));
+    await waitFor(() => expect(server.calls).toContain('POST /auth/logout'));
+    await first.unmount();
+    await render(<App />);
+    expect(await screen.findByText('Single sign-on')).toBeTruthy();
+  });
+  it('does not outlive the next sign-in', async () => {
+    mockStore.set('server', SERVER); mockStore.set('signedOut', '1');
+    const first = await render(<App />);
+    await fireEvent.changeText(await screen.findByLabelText('Username'), ' alex ');
+    await fireEvent.changeText(screen.getByLabelText('Password'), 'secret');
+    await fireEvent.press(screen.getAllByText('Sign in').at(-1)!);
+    expect(await screen.findByText('Signed in as Alex')).toBeTruthy();
+    expect(server.sent).toEqual([{ username: 'alex', password: 'secret' }]);
+    await first.unmount();
+    await render(<App />);
+    expect(await screen.findByText('Signed in as Alex')).toBeTruthy();
+  });
+});
+
+describe('a password', () => {
+  const fill = async () => { await atSignIn(); await fireEvent.changeText(screen.getByLabelText('Username'), 'alex'); await fireEvent.changeText(screen.getByLabelText('Password'), 'secret'); };
+  const press = () => fireEvent.press(screen.getAllByText('Sign in').at(-1)!);
+  it('that worked is not asked for again when only its answer was lost', async () => {
+    server.login = () => { server.signedIn = true; return lost(); };
+    await fill(); await press();
+    expect(await screen.findByText('Signed in as Alex')).toBeTruthy();
+    expect(server.calls.filter((c) => c === 'POST /auth/login')).toHaveLength(1);
+  });
+  it('refused shows the server\'s words, and is emptied from the box', async () => {
+    server.login = () => json({ status: 401, detail: 'That username and password did not match an account.' }, 401);
+    await fill(); await press();
+    expect(await screen.findByText('That username and password did not match an account.')).toBeTruthy();
+    expect(screen.getByLabelText('Password').props.value).toBe('');
+  });
+  it('sent twice in one moment is sent once', async () => {
+    await fill();
+    await act(async () => { const box = screen.getByLabelText('Password'); box.props.onSubmitEditing(); box.props.onSubmitEditing(); });
+    expect(await screen.findByText('Signed in as Alex')).toBeTruthy();
+    expect(server.calls.filter((c) => c === 'POST /auth/login')).toHaveLength(1);
+  });
+  it('answered after the person moved to another address changes nothing', async () => {
+    let late: (r: Response) => void = () => undefined;
+    server.login = () => new Promise<Response>((done) => { late = done; }) as never;
+    await fill(); await press();
+    await fireEvent.press(screen.getByText('a.example'));
+    expect(await screen.findByText('Connect to your Dosh')).toBeTruthy();
+    await act(async () => { server.signedIn = true; late(new Response(null, { status: 204 })); await new Promise((done) => setTimeout(done, 20)); });
+    expect(screen.getByText('Connect to your Dosh')).toBeTruthy();
+  });
+});
+
+describe('an address', () => {
+  const connect = async (text = 'a.example') => { await render(<App />); await fireEvent.changeText(await screen.findByLabelText('Server address'), text); await fireEvent.press(screen.getByText('Continue')); };
+  it.each([['nothing at all', () => new Response(null, { status: 204 })], ['an empty page', () => new Response('', { status: 200 })], ['null', () => json(null)], ['a list', () => json([])],
+    ['words where a name goes', () => json({ ...CONFIG, oidcLabel: {} })], ['a web page', () => new Response('<html>', { status: 200 })]])('that answers with %s is refused and not kept', async (_, answer) => {
+    const real = global.fetch;
+    global.fetch = jest.fn(async () => answer()) as typeof fetch;
+    await connect();
+    expect(await screen.findByText('No Dosh server answered at that address.')).toBeTruthy();
+    expect(mockStore.has('server')).toBe(false);
+    global.fetch = real;
+  });
+  it('kept from before that now answers nonsense offers another, and never draws it', async () => {
+    mockStore.set('server', SERVER); global.fetch = jest.fn(async () => json({})) as typeof fetch;
+    await render(<App />);
+    expect(await screen.findByText('Use another address')).toBeTruthy();
+  });
+  it('that is another server leaves the old one\'s cookies and half-made trip behind', async () => {
+    mockStore.set('trip', JSON.stringify({ server: 'https://old.example', verifier: 'v'.repeat(43) }));
+    await connect();
+    expect(await screen.findByText('Single sign-on')).toBeTruthy();
+    expect(mockStore.get('server')).toBe(SERVER);
+    expect(mockStore.has('trip')).toBe(false);
+    expect(Networking.clearCookies).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a phone that lets the app down', () => {
+  it('asks for the address again when it can no longer read what was kept', async () => {
+    jest.mocked(SecureStore.getItemAsync).mockRejectedValue(new Error('DecryptException'));
+    await render(<App />);
+    expect(await screen.findByText('Connect to your Dosh')).toBeTruthy();
+  });
+  it('takes an unreadable trip for none', async () => {
+    mockStore.set('server', SERVER); mockStore.set('trip', '{not json');
+    jest.mocked(Linking.getInitialURL).mockResolvedValue(`${SIGNED_IN_ADDRESS}?code=${CODE}`);
+    await render(<App />);
+    expect(await screen.findByText('Single sign-on')).toBeTruthy();
+  });
+  it('says so when there is no browser to open', async () => {
+    await atSignIn();
+    jest.mocked(WebBrowser.openBrowserAsync).mockRejectedValue(new Error('NoMatchingActivityException'));
+    await fireEvent.press(screen.getByText('Single sign-on'));
+    expect(await screen.findByText('This phone could not open a browser to sign in with.')).toBeTruthy();
+    expect(mockStore.has('trip')).toBe(false);
+  });
+  it('swaps a code once when the same address comes twice at once', async () => {
+    await onATrip();
+    await act(async () => { for (let n = 0; n < 2; n++) for (const f of [...mockHeard]) f({ url: `${SIGNED_IN_ADDRESS}?code=${CODE}` }); });
+    expect(await screen.findByText('Signed in as Alex')).toBeTruthy();
+    expect(server.calls.filter((c) => c === 'POST /auth/app/session')).toHaveLength(1);
   });
 });

@@ -3,7 +3,7 @@ import * as Crypto from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
 import { createHttpApi } from '../../web/src/api/http';
 import { ApiError, type Api } from '../../web/src/api/api';
-import type { Me } from '../../web/src/api/types';
+import type { AuthConfig, Me } from '../../web/src/api/types';
 import { base64Url, startAddress, type Trip } from './handover';
 
 /**
@@ -12,6 +12,7 @@ import { base64Url, startAddress, type Trip } from './handover';
  */
 const SERVER_KEY = 'server';
 const TRIP_KEY = 'trip';
+const SIGNED_OUT_KEY = 'signedOut';
 /** A request with no answer in this time is given up (a write may still have been saved). */
 export const ANSWER_WITHIN_MS = 20_000;
 
@@ -29,21 +30,96 @@ const timedFetch: typeof fetch = async (input, init) => {
   }
 };
 
-export const apiFor = (server: string, onUnauthorised: () => void): Api =>
+export const apiFor = (server: string, onUnauthorised: () => void = () => undefined): Api =>
   createHttpApi({ baseUrl: server, credentials: 'include', fetch: timedFetch, onUnauthorised });
 
-export const savedServer = () => SecureStore.getItemAsync(SERVER_KEY);
-export const saveServer = (server: string) => SecureStore.setItemAsync(SERVER_KEY, server);
+// ---------- what an address answers ----------
+// Anything at all may answer at an address a person typed, so an answer is checked before it is kept or drawn.
 
-/** The signed-in person, null when nobody is (401). Anything else (no answer, a server's error) is thrown. */
+const record = (x: unknown): Record<string, unknown> | null => (typeof x === 'object' && x !== null ? (x as Record<string, unknown>) : null);
+
+/** The server's sign-in config, or a throw when whatever answered is not a server of ours. */
+export async function configOf(api: Api): Promise<AuthConfig> {
+  const answer: unknown = await api.getAuthConfig();
+  const c = record(answer);
+  if (!c || typeof c.passwordEnabled !== 'boolean' || typeof c.oidcEnabled !== 'boolean' || typeof c.oidcLabel !== 'string') throw new Error('not a server of ours');
+  return answer as AuthConfig;
+}
+
+/** The signed-in person, null when nobody is (401). Anything else (no answer, a server's error, an odd answer) is thrown. */
 export async function whoIs(api: Api): Promise<Me | null> {
   try {
-    return await api.getMe();
+    const answer: unknown = await api.getMe();
+    const me = record(answer);
+    if (!me || typeof me.id !== 'string' || typeof me.displayName !== 'string') throw new Error('not a server of ours');
+    return answer as Me;
   } catch (e) {
     if (e instanceof ApiError && e.status === 401) return null;
     throw e;
   }
 }
+
+// ---------- what the phone keeps ----------
+
+/** A value Android can no longer read (its key store was reset) is no value: the person starts again rather than being stuck. */
+async function read(key: string): Promise<string | null> {
+  try {
+    return await SecureStore.getItemAsync(key);
+  } catch {
+    return null;
+  }
+}
+
+export const savedServer = () => read(SERVER_KEY);
+
+/** Keeps the address. Another server's cookies and half-made trip go with the old one. */
+export async function saveServer(server: string): Promise<void> {
+  if ((await savedServer()) !== server) {
+    await dropTrip();
+    await forgetCookies();
+  }
+  await SecureStore.setItemAsync(SERVER_KEY, server);
+}
+
+export const forgetCookies = () => new Promise<void>((done) => Networking.clearCookies(() => done()));
+
+/**
+ * Signs out, whatever the server says and whenever the app is closed. Android writes a cleared cookie to disk in its own time,
+ * so an app closed at once would find it again: the mark is stored first, and `beforeAnyRequest` clears the cookies while it
+ * stands.
+ */
+export async function signOut(api: Api): Promise<void> {
+  try { await SecureStore.setItemAsync(SIGNED_OUT_KEY, '1'); } catch { /* the cookies still go below */ }
+  try { await api.logout(); } catch { /* signed out here all the same */ }
+  await forgetCookies();
+}
+
+/** Run once as the app opens, before it asks the server anything. */
+export async function beforeAnyRequest(): Promise<void> {
+  if (await read(SIGNED_OUT_KEY)) await forgetCookies();
+}
+
+/** A sign-in that worked: from here the cookie is wanted again. Left standing, the mark only asks for another sign-in. */
+const signedIn = () => SecureStore.deleteItemAsync(SIGNED_OUT_KEY).catch(() => undefined);
+
+// ---------- signing in ----------
+
+/**
+ * Sends a sign-in whose answer may be lost: the password or the code may have done its work, so with no answer who is signed in
+ * decides (docs/SPEC.md 4.41). A refusal is thrown, with the server's words.
+ */
+async function thenWho(api: Api, send: () => Promise<void>): Promise<Me | null> {
+  try {
+    await send();
+  } catch (e) {
+    if (e instanceof ApiError) throw e;
+  }
+  const me = await whoIs(api);
+  if (me) await signedIn();
+  return me;
+}
+export const signInWith = (api: Api, username: string, password: string) => thenWho(api, () => api.login({ username, password }));
+export const swap = (api: Api, code: string, verifier: string) => thenWho(api, () => api.appSession({ code, verifier }));
 
 /** Starts a single sign-on trip: keeps its secret and answers the address to open in the phone's browser. */
 export async function beginTrip(server: string): Promise<string> {
@@ -53,23 +129,25 @@ export async function beginTrip(server: string): Promise<string> {
   return startAddress(server, base64Url(new Uint8Array(hash)));
 }
 
-/** The trip under way, taken out so it is used at most once; null when the app started none. */
-export async function takeTrip(): Promise<Trip | null> {
-  const text = await SecureStore.getItemAsync(TRIP_KEY);
-  if (!text) return null;
-  await SecureStore.deleteItemAsync(TRIP_KEY);
-  return JSON.parse(text) as Trip;
-}
 export const dropTrip = () => SecureStore.deleteItemAsync(TRIP_KEY);
 
-/** Swaps the code for the session. With no answer the code may be spent, so who is signed in decides (docs/SPEC.md 4.41). */
-export async function swap(api: Api, code: string, verifier: string): Promise<Me | null> {
-  try {
-    await api.appSession({ code, verifier });
-  } catch (e) {
-    if (e instanceof ApiError) throw e;
-  }
-  return whoIs(api);
+let taking: Promise<unknown> = Promise.resolve();
+/**
+ * The trip under way, taken out so it is used at most once; null when the app started none. One at a time: the same address can
+ * come twice at once, as the app's first and as a new one.
+ */
+export function takeTrip(): Promise<Trip | null> {
+  const taken = taking.then(async () => {
+    const text = await read(TRIP_KEY);
+    if (!text) return null;
+    await dropTrip();
+    try {
+      const trip = record(JSON.parse(text));
+      return typeof trip?.server === 'string' && typeof trip.verifier === 'string' ? { server: trip.server, verifier: trip.verifier } : null;
+    } catch {
+      return null;
+    }
+  });
+  taking = taken.catch(() => undefined);
+  return taken;
 }
-
-export const forgetCookies = () => new Promise<void>((done) => Networking.clearCookies(() => done()));

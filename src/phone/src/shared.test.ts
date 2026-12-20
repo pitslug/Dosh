@@ -18,6 +18,13 @@ describe('what the app shares with the website', () => {
     expect(used.length).toBeGreaterThan(0);
     expect(used.filter((path) => !SHARED.includes(path))).toEqual([]);
   });
+  it('asks for nothing only a browser has, but for the one default the app replaces', () => {
+    for (const name of SHARED) {
+      const code = readFileSync(join(WEB, `${name}.ts`), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '').split(/\r?\n/);
+      const asks = code.filter((l) => /(?<![\w.'"-])(window|document|localStorage|sessionStorage|navigator|location|history|self)\s*[.[(]/.test(l)).map((l) => l.trim());
+      expect({ name, asks }).toEqual({ name, asks: name === 'api/http' ? ['const onUnauthorised = options.onUnauthorised ?? (() => window.location.assign(signInUrl(window.location)));'] : [] });
+    }
+  });
   it('leads to no other file of the website and to no package', () => {
     for (const name of SHARED) {
       const file = join(WEB, `${name}.ts`);

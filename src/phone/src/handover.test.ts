@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { APP_ID, SIGNED_IN_ADDRESS } from './appId';
 import { base64Url, readReturn, startAddress } from './handover';
 import config from '../app.json';
@@ -28,5 +30,8 @@ describe('the handover from the browser', () => {
   it('uses the one name Android knows the app by, everywhere it is written', () => {
     expect(config.expo.scheme).toBe(APP_ID);
     expect(config.expo.android.package).toBe(APP_ID);
+    const server = readFileSync(join(__dirname, '../../Api/Auth/AppSignInCodes.cs'), 'utf8');
+    expect(/const string Id = "([^"]+)"/.exec(server)?.[1]).toBe(APP_ID);
+    expect(/const string SignedIn = Id \+ "([^"]+)"/.exec(server)?.[1]).toBe(SIGNED_IN_ADDRESS.slice(APP_ID.length));
   });
 });

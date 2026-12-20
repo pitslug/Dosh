@@ -2723,7 +2723,7 @@ The app uses the session the website uses (4.1d): the cookie, its `Session` row,
 - `GET /auth/config` gains `appSignIn: true`. Without it the server is older than this, and the app says "Update your server to use single sign-on here." beside the password boxes.
 - A fresh sign-in is never asked for: nothing the app does needs one.
 
-*Signing out* calls `POST /auth/logout`, then clears the cookies whether or not the server answered. A 401 on any call does the same and shows the sign-in page with the address filled in.
+*Signing out* stores a mark, calls `POST /auth/logout`, then clears the cookies whether or not the server answered. While the mark stands the app clears the cookies as it opens, before it asks the server anything, because an app closed while it waits would otherwise open again signed in; the next sign-in removes it. Whatever answers at an address is checked to be a server of ours before the address is kept or anything is drawn. A 401 on any call does the same and shows the sign-in page with the address filled in.
 
 #### The screens
 

@@ -8,7 +8,7 @@ import type { AuthConfig, Me } from '../web/src/api/types';
 import { signInErrorText } from '../web/src/labels';
 import { readReturn } from './src/handover';
 import { readServerAddress } from './src/server';
-import { apiFor, beginTrip, dropTrip, forgetCookies, saveServer, savedServer, swap, takeTrip, whoIs } from './src/session';
+import { apiFor, beforeAnyRequest, beginTrip, configOf, dropTrip, saveServer, savedServer, signInWith, signOut, swap, takeTrip, whoIs } from './src/session';
 
 /** Step 1 of docs/SPEC.md 4.41: connect, sign in either way, stay signed in. The budget's screens take the last one's place. */
 type Screen =
@@ -31,21 +31,37 @@ export default function App() {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const server = 'server' in screen ? screen.server : '';
-  const api = useMemo(() => apiFor(server, () => undefined), [server]);
+  const api = useMemo(() => apiFor(server), [server]);
 
-  // Each look at who is signed in takes a turn; an answer that comes after a later turn began is dropped, so a slow one never
-  // puts an older page over a newer.
+  // Everything that can change the page takes a turn. An answer that comes after a later turn began is dropped, so a slow one
+  // never puts an older page, or its refusal, over a newer. `working` sees a second press before the page is drawn again.
   const turn = useRef(0);
-
-  const open = useCallback(async (at: string) => {
+  const working = useRef(false);
+  const step = useCallback((work: boolean, next?: Screen) => {
     const mine = ++turn.current;
-    const show = (next: Screen) => { if (mine === turn.current) setScreen(next); };
-    const there = apiFor(at, () => undefined);
+    working.current = work;
+    setBusy(work);
+    setWrong('');
+    if (next) setScreen(next);
+    const still = () => mine === turn.current;
+    const end = (last: Screen | null, why = '') => {
+      if (!still()) return;
+      working.current = false;
+      setBusy(false);
+      setWrong(why);
+      if (last) setScreen(last);
+    };
+    return end;
+  }, []);
+
+  /** Where an address stands: signed in, the sign-in page, or no answer. */
+  const look = useCallback(async (at: string): Promise<Screen> => {
     try {
+      const there = apiFor(at);
       const me = await whoIs(there);
-      show(me ? { at: 'in', server: at, me } : { at: 'signIn', server: at, config: await there.getAuthConfig() });
+      return me ? { at: 'in', server: at, me } : { at: 'signIn', server: at, config: await configOf(there) };
     } catch {
-      show({ at: 'unreachable', server: at });
+      return { at: 'unreachable', server: at };
     }
   }, []);
 
@@ -55,35 +71,31 @@ export default function App() {
     if (back.kind === 'other') return false;
     const trip = await takeTrip();
     if (!trip) return false;
-    turn.current++;
-    const there = apiFor(trip.server, () => undefined);
-    setBusy(true);
-    setWrong('');
+    const end = step(true);
+    let why = NOT_FINISHED;
     try {
-      const me = back.kind === 'code' ? await swap(there, back.code, trip.verifier) : null;
-      if (me) setScreen({ at: 'in', server: trip.server, me });
-      else {
-        setWrong(back.kind === 'refused' ? signInErrorText(back.error) || SIGN_IN_FAILED : NOT_FINISHED);
-        await open(trip.server);
-      }
+      const me = back.kind === 'code' ? await swap(apiFor(trip.server), back.code, trip.verifier) : null;
+      if (me) { end({ at: 'in', server: trip.server, me }); return true; }
+      if (back.kind === 'refused') why = signInErrorText(back.error) || SIGN_IN_FAILED;
     } catch (e) {
-      setWrong(errorText(e));
-      await open(trip.server);
-    } finally {
-      setBusy(false);
+      why = errorText(e);
     }
+    const now = await look(trip.server);
+    end(now, now.at === 'signIn' ? why : '');
     return true;
-  }, [open]);
+  }, [look, step]);
 
   // Android may have closed the app while the browser was open. It then opens the app again and hands it the address before
   // this code listens; plugins/keepNewIntent.js keeps it for `getInitialURL`.
   useEffect(() => {
     void (async () => {
+      await beforeAnyRequest();
       if (await comeBack(await Linking.getInitialURL())) return;
+      const end = step(true);
       const at = await savedServer();
-      if (at) await open(at); else setScreen({ at: 'address' });
+      end(at ? await look(at) : { at: 'address' });
     })();
-  }, [comeBack, open]);
+  }, [comeBack, look, step]);
 
   useEffect(() => {
     const heard = Linking.addEventListener('url', ({ url }) => void comeBack(url));
@@ -91,52 +103,58 @@ export default function App() {
   }, [comeBack]);
 
   async function connect() {
-    const read = readServerAddress(address, __DEV__);
-    if (!read.ok) { setWrong(read.why); return; }
-    setBusy(true);
-    setWrong('');
+    if (working.current) return;
+    const to = readServerAddress(address, __DEV__);
+    if (!to.ok) { step(false)(null, to.why); return; }
+    const end = step(true);
+    let config: AuthConfig;
     try {
-      const config = await apiFor(read.url, () => undefined).getAuthConfig();
-      await saveServer(read.url);
-      setScreen({ at: 'signIn', server: read.url, config });
+      config = await configOf(apiFor(to.url));
     } catch {
-      setWrong('No Dosh server answered at that address.');
-    } finally {
-      setBusy(false);
+      end(null, 'No Dosh server answered at that address.');
+      return;
+    }
+    try {
+      await saveServer(to.url);
+      end({ at: 'signIn', server: to.url, config });
+    } catch {
+      end(null, 'This phone could not keep the address. Try again.');
     }
   }
 
   async function signIn() {
+    if (working.current) return;
     const typed = password;
     setPassword('');
-    setBusy(true);
-    setWrong('');
+    const end = step(true);
     try {
-      await api.login({ username: username.trim(), password: typed });
-      const me = await whoIs(api);
-      if (me) setScreen({ at: 'in', server, me });
-      else setWrong(NOT_FINISHED);
+      const me = await signInWith(api, username.trim(), typed);
+      if (me) end({ at: 'in', server, me }); else end(null, NOT_FINISHED);
     } catch (e) {
-      setWrong(errorText(e));
-    } finally {
-      setBusy(false);
+      end(null, errorText(e));
     }
   }
 
   async function singleSignOn(config: AuthConfig) {
-    setWrong('');
-    setScreen({ at: 'waiting', server, config });
-    // In the app's own task: coming back closes the tab. In a task of its own (Expo's default) a second trip would only bring
-    // the first one's finished page back, whose link is spent.
-    await WebBrowser.openBrowserAsync(await beginTrip(server), { createTask: false });
+    if (working.current) return;
+    const end = step(true);
+    try {
+      const start = await beginTrip(server);
+      end({ at: 'waiting', server, config });
+      // In the app's own task: coming back closes the tab. In a task of its own (Expo's default) a second trip would only bring
+      // the first one's finished page back, whose link is spent.
+      await WebBrowser.openBrowserAsync(start, { createTask: false });
+    } catch {
+      await dropTrip().catch(() => undefined);
+      step(false)({ at: 'signIn', server, config }, 'This phone could not open a browser to sign in with.');
+    }
   }
 
-  async function signOut() {
-    setBusy(true);
-    try { await api.logout(); } catch { /* signed out here whatever the server says */ }
-    await forgetCookies();
-    setBusy(false);
-    await open(server);
+  async function leave() {
+    if (working.current) return;
+    const end = step(true);
+    await signOut(api);
+    end(await look(server));
   }
 
   const said = wrong ? <Text style={styles.wrong} accessibilityRole="alert">{wrong}</Text> : null;
@@ -148,8 +166,8 @@ export default function App() {
           {screen.at === 'starting' && <ActivityIndicator color={C.pale} size="large" accessibilityLabel="Connecting" />}
           {screen.at === 'unreachable' && <>
             <Title>{NO_ANSWER}</Title>
-            <Press label="Try again" onPress={() => { setScreen({ at: 'starting' }); void open(screen.server); }} />
-            <Press ghost label="Use another address" onPress={() => setScreen({ at: 'address' })} />
+            <Press label="Try again" onPress={() => { const end = step(true, { at: 'starting' }); void look(screen.server).then((now) => end(now)); }} />
+            <Press ghost label="Use another address" onPress={() => step(false, { at: 'address' })} />
           </>}
           {screen.at === 'address' && <>
             <Title>Connect to your Dosh</Title>
@@ -159,7 +177,7 @@ export default function App() {
           </>}
           {screen.at === 'signIn' && <>
             <Title>Sign in</Title>
-            <Pressable accessibilityRole="button" onPress={() => { setWrong(''); setScreen({ at: 'address' }); }}><Text style={styles.link}>{server.replace(/^https:\/\//, '')}</Text></Pressable>
+            <Pressable accessibilityRole="button" onPress={() => step(false, { at: 'address' })}><Text style={styles.link}>{server.replace(/^https:\/\//, '')}</Text></Pressable>
             {screen.config.passwordEnabled && <>
               <Box label="Username" value={username} onChangeText={setUsername} autoComplete="username" />
               <Box label="Password" value={password} onChangeText={setPassword} secureTextEntry autoComplete="current-password" onSubmitEditing={() => void signIn()} />
@@ -171,14 +189,14 @@ export default function App() {
               : <Text style={styles.note}>Update your server to use single sign-on here.</Text>)}
           </>}
           {screen.at === 'waiting' && <>
-            <Title>Finish signing in in your browser</Title>
+            <Title>Sign-in isn't finished</Title>
             {said}
             <Press label="Try again" onPress={() => void singleSignOn(screen.config)} />
-            <Press ghost label="Cancel" onPress={() => { void dropTrip(); setScreen({ at: 'signIn', server, config: screen.config }); }} />
+            <Press ghost label="Cancel" onPress={() => { void dropTrip(); step(false, { at: 'signIn', server, config: screen.config }); }} />
           </>}
           {screen.at === 'in' && <>
             <Title>{`Signed in as ${screen.me.displayName}`}</Title>
-            <Press ghost label="Sign out" busy={busy} onPress={() => void signOut()} />
+            <Press ghost label="Sign out" busy={busy} onPress={() => void leave()} />
           </>}
         </ScrollView>
       </KeyboardAvoidingView>
