@@ -30,7 +30,7 @@ export function CategoryCard({ data, category: c, onClose, onMove }: { data: Bud
           <T face="display" size={42} color={f.availableCents < 0 ? C.over : C.ink} adjustsFontSizeToFit numberOfLines={1} maxFontSizeMultiplier={1.2}>{formatMoney(f.availableCents)}</T>
           <T color={C.muted}>{['Available', underName(data, c)].filter(Boolean).join(' · ')}</T>
         </View>
-        {<Button label="Move money" onPress={onMove} />}
+        {mayEdit && <Button label="Move money" onPress={onMove} />}
       </View>
       <View style={s.facts}>
         {([['Needed', f.monthNeededCents], ['Allocated', f.allocatedCents], ['Spent', -f.activityCents]] as const).map(([name, cents], i) => (
