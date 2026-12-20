@@ -2763,7 +2763,7 @@ The app uses the session the website uses (4.1d): the cookie, its `Session` row,
 - A read that fails keeps what is on screen under "Can't reach your server" with Try again. Opening with no connection shows that alone.
 - A write waits 20 seconds. With no answer it may still have been saved, so the form stays, the lists are read again, and it says "No answer from your server. Check your budget before trying again." (for a transaction, "Check the list before saving again.") Nothing is sent twice on its own, except an undo, whose repeat changes nothing.
 - The 20 seconds cover the whole answer, its body included. An error page from what stands in front of the server (a 502 or above with no problem body of the server's) is no answer: the change it was passing on may have been saved.
-- One change is on its way at a time, whatever sheets are closed and opened meanwhile; another press says "Your last change is still being saved." A late answer closes only the sheet that sent it.
+- One change is on its way at a time. Its sheet may be closed, but until it is done nothing else that moves money opens, and pressing one says "Your last change is still being saved." (A sheet left open meanwhile would hold the same change, ready to be sent again.) A late answer closes only the sheet that sent it, and what it says waits for any other sheet to close.
 - A sheet belongs to the budget and the month it was opened on, and closes for good when either changes. The month is the phone's own, looked at each minute and on coming back to the app.
 
 #### An app older or newer than its server

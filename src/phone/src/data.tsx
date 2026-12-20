@@ -50,8 +50,10 @@ export interface Signed {
   say: (said: Said) => void;
   /**
    * Takes the one place for a change on its way, or answers false while another holds it; `free` gives it back. It belongs to
-   * the person, not to a sheet: a sheet closed and opened again must not send the same change twice.
+   * the person, not to a sheet. While it is held (`saving`) no sheet that moves money opens, so none is left holding the same
+   * change ready to send again when the first is done.
    */
+  saving: boolean;
   hold: () => boolean;
   free: () => void;
 }
@@ -90,10 +92,7 @@ export function useWrite(budgetId: Id) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
   async function send(ask: () => Promise<Done>): Promise<boolean> {
-    if (!hold()) {
-      if (!busy) setProblem(STILL_SAVING);
-      return false;
-    }
+    if (!hold()) return false; // a second press of this sheet's own button: `busy` already shows
     setBusy(true);
     setProblem('');
     try {

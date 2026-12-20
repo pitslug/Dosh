@@ -218,6 +218,23 @@ describe('allocating', () => {
     await waitFor(() => expect(fund).toHaveBeenCalledWith(MONTH, undefined, 'month', 'now', true, undefined));
     await waitFor(async () => expect((await now()).unallocatedCents).toBeLessThan(0));
   });
+  it('funds until next pay from a category, or below zero, as chosen', async () => {
+    await open();
+    const first = await now();
+    await home.moveMoney(MONTH, { fromCategoryId: null, toCategoryId: 'holiday', amountCents: first.unallocatedCents }, 'month', 'now');
+    await screen.unmount();
+    await render(<SignedIn server="https://a.example" me={ME} onEnded={ended} onSignOut={signedOut} />);
+    await screen.findAllByText('$0.00');
+    const until = jest.spyOn(home, 'fundUntilPay').mockImplementation(async () => { throw new ApiError(409, 'Not now.', null, null, { detail: 'x' }); });
+    const spare = leaves((await now()).groups).find((c) => !c.isHidden && (c.funding?.spareCents ?? 0) > 0)!;
+    await press('Allocate'); await press('Fund until next pay');
+    await screen.findByText('Take it from');
+    await press(new RegExp(`${spare.name}$`), screen.getAllByText(new RegExp(`${spare.name}$`)).length - 1); await press('Fund');
+    expect(until).toHaveBeenLastCalledWith(MONTH, 'now', false, spare.id);
+    await screen.findByText('Not now.');
+    await press('All of it from Unallocated'); await press('Fund');
+    await waitFor(() => expect(until).toHaveBeenLastCalledWith(MONTH, 'now', true, undefined));
+  });
   it('gives one category money from Unallocated', async () => {
     await open();
     await press('Allocate'); await press('One category');
@@ -299,19 +316,39 @@ describe('a change still on its way', () => {
     await answer();
     expect(await screen.findByText(/^Moved /)).toBeTruthy();
   });
-  it('cannot be sent again by closing the sheet and starting over, which says why', async () => {
+  it('keeps everything else that moves money shut until it is done, and says why', async () => {
     await open();
     const { asked, answer } = hold('moveMoney');
     await press('Cover it'); await press(/^Move \$/);
     await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
-    await press('Cover it'); await press(/^Move \$/);
-    expect(asked).toHaveBeenCalledTimes(1);
+    for (const name of ['Cover it', 'Allocate']) {
+      await press(name);
+      expect(screen.getByText(STILL)).toBeTruthy();
+      expect(screen.queryByRole('button', { name: 'Close' })).toBeNull();
+    }
+    await press('Groceries'); // a card is only to look at
+    await screen.findByText('Recent');
+    await press('Move money');
+    expect(screen.queryByLabelText('Swap From and To')).toBeNull();
     expect(screen.getByText(STILL)).toBeTruthy();
     await answer();
-    expect(screen.getByText('Cover Eating out')).toBeTruthy(); // the second sheet is the person's to close
-    expect(screen.queryByText(/^Moved /)).toBeNull(); // and no message covers it
+    expect(screen.queryByText(STILL)).toBeNull(); // the words go when the change is done
+    await press('Move money');
+    expect(screen.getByRole('button', { name: 'Swap From and To' })).toBeTruthy();
+    expect(asked).toHaveBeenCalledTimes(1);
+    expect(of(await now(), 'eating').availableCents).toBe(0); // covered once, not twice
+  });
+  it('tells the person it was refused, though they had opened other pages meanwhile', async () => {
+    await open();
+    let refuse: () => void = () => undefined;
+    home.moveMoney = () => new Promise((_, no) => { refuse = () => no(new ApiError(409, 'That category was deleted.', null, null, { detail: 'x' })); });
+    await press('Cover it'); await press(/^Move \$/);
     await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
-    expect(await screen.findByText(/^Moved /)).toBeTruthy();
+    await press('Groceries'); await screen.findByText('Recent');
+    await act(async () => { refuse(); await new Promise((done) => setTimeout(done, 50)); });
+    await press('Move money');
+    await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
+    expect(screen.getByText('That category was deleted.')).toBeTruthy();
   });
   it('is said to be undoing at once, and is undone once', async () => {
     await open();

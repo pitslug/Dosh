@@ -47,15 +47,18 @@ function Inside({ server, me, onSignOut, onEnded }: Props) {
   // The message goes as soon as a sheet opens, and one that comes while a sheet is open waits for it to close, so it never lies
   // over a button there.
   const [sheets, setSheets] = useState(0);
-  const count = useCallback((by: 1 | -1) => { setSheets((was) => was + by); if (by === 1) setSaid(null); }, []);
+  const shown = useRef(false); // whether the message has been drawn: one that has not still waits for its turn
+  const count = useCallback((by: 1 | -1) => { setSheets((was) => was + by); if (by === 1 && shown.current) setSaid(null); }, []);
   useEffect(() => {
+    shown.current = !!said && sheets === 0;
     if (!said || sheets > 0) return;
     const timer = setTimeout(() => setSaid((now) => (now?.n === said.n ? null : now)), SAID_FOR_MS);
     return () => clearTimeout(timer);
   }, [said, sheets]);
   const sending = useRef(false);
-  const hold = useCallback(() => { if (sending.current) return false; sending.current = true; return true; }, []);
-  const free = useCallback(() => { sending.current = false; }, []);
+  const [saving, setSaving] = useState(false);
+  const hold = useCallback(() => { if (sending.current) return false; sending.current = true; setSaving(true); return true; }, []);
+  const free = useCallback(() => { sending.current = false; setSaving(false); }, []);
   const undo = async () => {
     const step = said?.undo;
     if (!step) return;
@@ -66,7 +69,7 @@ function Inside({ server, me, onSignOut, onEnded }: Props) {
     say({ text: words });
   };
 
-  const signed = useMemo(() => (budget ? { api, me, budget, mayEdit: budget.canEdit, month, say, hold, free } : null), [api, budget, free, hold, me, month, say]);
+  const signed = useMemo(() => (budget ? { api, me, budget, mayEdit: budget.canEdit, month, say, hold, free, saving } : null), [api, budget, free, hold, me, month, say, saving]);
   return (
     <SheetsContext.Provider value={count}><View style={s.page}>
       {signed

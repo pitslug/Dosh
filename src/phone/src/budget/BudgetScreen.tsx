@@ -6,7 +6,7 @@ import { errorText } from '../../../web/src/api/api';
 import { leaves, visibleGroups } from '../../../web/src/budget/logic';
 import { monthTitle } from '../../../web/src/dates';
 import { formatMoney } from '../../../web/src/money';
-import { useMonth, useSigned } from '../data';
+import { STILL_SAVING, useMonth, useSigned } from '../data';
 import { Heading, Icon, Pill, Row, Rows, T } from '../ui/parts';
 import { C } from '../ui/theme';
 import { AllocateSheet, CategoryCard, FundSheet, MoveSheet, moveOf, PickSheet, type FundKind, type Move } from './sheets';
@@ -17,7 +17,7 @@ type Open = { at: 'category'; id: string } | { at: 'allocate' } | { at: 'fund'; 
 
 /** What each category has, with everything that is done to it opening over the page. `onMenu` opens the budgets. */
 export function BudgetScreen({ onMenu }: { onMenu: () => void }) {
-  const { budget, mayEdit, month } = useSigned();
+  const { budget, mayEdit, month, saving, say } = useSigned();
   const edges = useSafeAreaInsets();
   const read = useMonth();
   const [open, setOpen] = useState<Open | null>(null);
@@ -25,6 +25,8 @@ export function BudgetScreen({ onMenu }: { onMenu: () => void }) {
   const [pulled, setPulled] = useState(false);
   const data = read.data;
   const close = () => setOpen(null);
+  /** Opens what moves money, unless the last change is still on its way. */
+  const toChange = (act: () => void) => { if (saving) say({ text: STILL_SAVING }); else act(); };
   const toMove = (title: string, c: BudgetCategory) => data && setOpen({ at: 'move', move: moveOf(title, startOfMove(data, c)) });
   const fold = (id: string) => setUnfolded((was) => { const now = new Set(was); if (!now.delete(id)) now.add(id); return now; });
   const refresh = async () => { setPulled(true); await read.refetch(); setPulled(false); };
@@ -47,7 +49,7 @@ export function BudgetScreen({ onMenu }: { onMenu: () => void }) {
                 <T color={C.onInk}>Unallocated</T>
                 <T face="display" size={42} color={data.unallocatedCents < 0 ? C.overOnInk : '#fff'} adjustsFontSizeToFit numberOfLines={1} maxFontSizeMultiplier={1.2}>{formatMoney(data.unallocatedCents)}</T>
               </View>
-              {mayEdit && groups.length > 0 && <Pressable accessibilityRole="button" onPress={() => setOpen({ at: 'allocate' })} style={({ pressed }) => [s.allocate, pressed && { opacity: 0.7 }]}><T face="bold">Allocate</T></Pressable>}
+              {mayEdit && groups.length > 0 && <Pressable accessibilityRole="button" onPress={() => toChange(() => setOpen({ at: 'allocate' }))} style={({ pressed }) => [s.allocate, pressed && { opacity: 0.7 }]}><T face="bold">Allocate</T></Pressable>}
             </View>
           )}
         </View>
@@ -61,7 +63,7 @@ export function BudgetScreen({ onMenu }: { onMenu: () => void }) {
           {over.slice(0, 3).map((c) => (
             <View key={c.id} style={s.over}>
               <T face="medium" color={C.overInk} style={{ flex: 1 }}>{`${c.name} is overspent by ${formatMoney(-c.figures.availableCents)}`}</T>
-              <Pressable accessibilityRole="button" accessibilityLabel={`Cover ${c.name}`} onPress={() => toMove(`Cover ${c.name}`, c)} style={({ pressed }) => [s.cover, pressed && { opacity: 0.7 }]}><T face="bold" color="#fff">Cover it</T></Pressable>
+              <Pressable accessibilityRole="button" accessibilityLabel={`Cover ${c.name}`} onPress={() => toChange(() => toMove(`Cover ${c.name}`, c))} style={({ pressed }) => [s.cover, pressed && { opacity: 0.7 }]}><T face="bold" color="#fff">Cover it</T></Pressable>
             </View>
           ))}
           {groups.map((g) => (

@@ -6,7 +6,7 @@ import { fundAnswerMessage, fundChoicesFor, fundSources, untilPayMessage, type F
 import { centsToEntry, formatMoney } from '../../../web/src/money';
 import { dayText } from '../../../web/src/dates';
 import { amountOf } from '../amount';
-import { useCategoryTransactions, useSigned, useWrite } from '../data';
+import { STILL_SAVING, useCategoryTransactions, useSigned, useWrite } from '../data';
 import { Amount, Keypad } from '../ui/Keypad';
 import { Button, Heading, Icon, Pill, Row, Rows, T } from '../ui/parts';
 import { Sheet } from '../ui/Sheet';
@@ -20,7 +20,7 @@ const Problem = ({ text }: { text: string }) => (text ? <T color={C.over} access
 
 /** One height for every category, and only its transactions scroll (owner, 20 December 2026). */
 export function CategoryCard({ data, category: c, onClose, onMove }: { data: BudgetMonth; category: BudgetCategory; onClose: () => void; onMove: () => void }) {
-  const { mayEdit } = useSigned();
+  const { mayEdit, saving } = useSigned();
   const recent = useCategoryTransactions(c.id);
   const f = c.figures;
   return (
@@ -30,8 +30,9 @@ export function CategoryCard({ data, category: c, onClose, onMove }: { data: Bud
           <T face="display" size={42} color={f.availableCents < 0 ? C.over : C.ink} adjustsFontSizeToFit numberOfLines={1} maxFontSizeMultiplier={1.2}>{formatMoney(f.availableCents)}</T>
           <T color={C.muted}>{['Available', underName(data, c)].filter(Boolean).join(' · ')}</T>
         </View>
-        {mayEdit && <Button label="Move money" onPress={onMove} />}
+        {mayEdit && <Button label="Move money" off={saving} onPress={onMove} />}
       </View>
+      {mayEdit && saving && <T color={C.muted} accessibilityLiveRegion="polite" style={s.problem}>{STILL_SAVING}</T>}
       <View style={s.facts}>
         {([['Needed', f.monthNeededCents], ['Allocated', f.allocatedCents], ['Spent', -f.activityCents]] as const).map(([name, cents], i) => (
           <View key={name} style={[s.fact, i > 0 && s.factLine]}><T size={14} color={C.muted}>{name}</T><T face="bold" numberOfLines={1} adjustsFontSizeToFit>{formatMoney(cents)}</T></View>
