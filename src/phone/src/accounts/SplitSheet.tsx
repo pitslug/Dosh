@@ -27,6 +27,7 @@ export function SplitSheet({ title, total, way, data, start, suggested, onDone, 
   const [on, setOn] = useState<number | null>(null); // the line being typed, by its key
   const [fresh, setFresh] = useState(true); // the first figure starts its amount again
   const [choosing, setChoosing] = useState<number | null>(null);
+  const places = useRef(new Map<number, number>()); // where each line is
   const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
   const change = (key: number, to: Partial<Line>) => setLines((was) => was.map((l) => (l.key === key ? { ...l, ...to } : l)));
   const select = (key: number | null) => { setOn(key); setFresh(true); };
@@ -38,6 +39,8 @@ export function SplitSheet({ title, total, way, data, start, suggested, onDone, 
       onPick={(side) => { change(line.key, { id: side.id, stored: null }); setChoosing(null); if (line.text !== null) select(line.key); }} />;
   }
 
+  // The line being typed is brought into view when it is drawn, moved, or the keys take the room it had.
+  const show = () => { const y = on === null ? undefined : places.current.get(on); if (y !== undefined) scroll.current?.scrollTo({ y: Math.max(0, y - 30), animated: false }); };
   const left = leftOf(lines, total), over = overOf(lines, total), typing = lines.findIndex((l) => l.key === on), current = typing < 0 ? null : lines[typing]!;
   const rest = lines.findIndex((l) => l.text === null), none = rest >= 0 && over === 0 && lineCents(lines, rest, total) === 0;
   const remove = (i: number) => {
@@ -50,15 +53,14 @@ export function SplitSheet({ title, total, way, data, start, suggested, onDone, 
   return (
     <Sheet title={title} size="full" onClose={onClose}>
       <T face="display" size={40} color={way === 'out' ? C.over : C.ok} adjustsFontSizeToFit numberOfLines={1} maxFontSizeMultiplier={1} style={s.total}>{formatMoney(total)}</T>
-      <ScrollView ref={scroll} style={{ flex: 1 }}>
+      <ScrollView ref={scroll} style={{ flex: 1 }} onLayout={show}>
         {lines.map((l, i) => {
-          const name = lineName(data, l), called = name ?? `the ${PLACE[i] ?? 'other'} category`, cents = lineCents(lines, i, total), held = l.id ? categoryOf(data, { id: l.id })?.figures.availableCents : undefined, mine = l.key === on;
+          const name = lineName(data, l), called = name ?? `the ${PLACE[i] ?? 'other'} category`, cents = lineCents(lines, i, total), held = l.id ? categoryOf(data, { id: l.id })?.figures.availableCents : undefined, about = l.text === null ? 'Takes what is left' : held !== undefined ? `${formatMoney(held)} available` : '', mine = l.key === on;
           return (
-            // The line being typed is brought into view when the keys take the room below it.
-            <View key={l.key} style={[s.line, mine && { backgroundColor: C.nowBg }]} onLayout={(e) => { if (mine) scroll.current?.scrollTo({ y: Math.max(0, e.nativeEvent.layout.y - 30), animated: false }); }}>
-              <Pressable accessibilityRole="button" accessibilityLabel={`${name ?? 'Choose a category'}, ${PLACE[i] ?? 'another'} category of the split`} onPress={() => setChoosing(l.key)} style={s.name}>
+            <View key={l.key} style={[s.line, mine && { backgroundColor: C.nowBg }]} onLayout={(e) => { places.current.set(l.key, e.nativeEvent.layout.y); if (mine) show(); }}>
+              <Pressable accessibilityRole="button" accessibilityLabel={[name ?? 'Choose a category', `${PLACE[i] ?? 'another'} category of the split`, about, l.memo].filter(Boolean).join(', ')} onPress={() => setChoosing(l.key)} style={s.name}>
                 <T face="bold" color={name ? C.ink : C.now} numberOfLines={1}>{name ?? 'Choose a category'}</T>
-                {l.text === null ? <T size={14} color={C.muted}>Takes what is left</T> : held !== undefined ? <T size={14} color={C.muted}>{`${formatMoney(held)} available`}</T> : null}
+                {about ? <T size={14} color={C.muted}>{about}</T> : null}
                 {l.memo ? <T size={14} color={C.muted} numberOfLines={1}>{l.memo}</T> : null}
               </Pressable>
               <Pressable accessibilityRole="button" accessibilityLabel={`Amount for ${called}, ${formatMoney(cents)}`} accessibilityState={{ expanded: mine }} onPress={() => select(mine ? null : l.key)} style={s.amount}>

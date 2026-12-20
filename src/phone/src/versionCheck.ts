@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { errorText, type Api } from '../../web/src/api/api';
 import type { VersionView } from '../../web/src/api/types';
+import { L } from '../../web/src/labels';
 import { APP_VERSION, older } from './versions';
 
 const POLL_MS = 2_000;
@@ -26,15 +27,18 @@ export function useVersionCheck(api: Api): { said: string; busy: boolean; check:
     const offered = (v: VersionView) => older(APP_VERSION, v.version); // the Update box says it
     const now: VersionView = await read();
     if (!now.canCheck) return now.latest || offered(now) ? '' : 'Nothing newer on your server';
+    if (!here.current) return '';
     const since = Date.parse((await api.checkForUpdates()).since), until = Date.now() + GIVE_UP_MS;
-    for (; here.current && Date.now() < until; await new Promise((done) => setTimeout(done, POLL_MS))) {
+    for (;;) {
+      // Judged before the read, so that there is always one more: Android stops the clock of an app put aside, and the minute may
+      // be long gone when the person comes back.
+      const last = Date.now() >= until;
       const v = await read().catch(() => null); // one lost read is not the end of it
-      if (!v?.lastCheck || Date.parse(v.lastCheck.at) < since) continue;
-      if (v.lastCheck.outcome === 'upToDate') return offered(v) ? '' : 'Up to date';
-      if (v.lastCheck.outcome === 'found' && v.latest) return '';
-      break;
+      if (!here.current || (v && offered(v))) return '';
+      if (v?.lastCheck && Date.parse(v.lastCheck.at) >= since) return v.lastCheck.outcome === 'upToDate' ? 'Up to date' : v.lastCheck.outcome === 'found' && v.latest ? '' : L.checkFailed;
+      if (last) return L.checkFailed; // whose fault it was is not known
+      await new Promise((done) => setTimeout(done, POLL_MS));
     }
-    return "Your server couldn't check for updates.";
   }, [api, qc]);
 
   const check = useCallback(() => {

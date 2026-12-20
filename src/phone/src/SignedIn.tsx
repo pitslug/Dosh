@@ -9,7 +9,7 @@ import { AccountsScreen } from './accounts/AccountsScreen';
 import { EntrySheet, spendable } from './accounts/EntrySheet';
 import { TransactionsScreen } from './accounts/TransactionsScreen';
 import { BudgetScreen } from './budget/BudgetScreen';
-import { keys, makeClient, SignedContext, STILL_SAVING, undoStep, useAccounts, useOneAtATime, useSigned, useThisMonth, useWaitingCount, type Said, WAITING } from './data';
+import { keys, makeClient, SignedContext, STILL_SAVING, undoStep, useAccounts, useOneAtATime, useSigned, useThisMonth, useWaitingCount, type Said } from './data';
 import { apiFor, lastBudget, rememberBudget } from './session';
 import { Button, Heading, Icon, Row, Rows, T } from './ui/parts';
 import { Sheet, SheetsContext } from './ui/Sheet';
@@ -85,7 +85,7 @@ function Inside({ server, me, onSignOut: signOut, onEnded }: Props) {
   const news = !!update;
   // The app follows its server, so an update the server itself has waiting is the one to say (docs/SPEC.md 4.41).
   const waits = version.data && !update ? version.data.latest : null;
-  const versionWords = checking.said || (waits ? `Dosh ${waits} is out. Update your server first.` : '');
+  const versionWords = checking.busy ? checking.said : waits ? `Dosh ${waits} is out. Update your server first.` : checking.said;
   const signed = useMemo(() => (budget ? { api, me, budget, mayEdit: budget.canEdit, month, say, hold, free, saving, going, inTurn, news } : null), [api, budget, free, going, hold, inTurn, me, month, news, say, saving]);
   if (apart !== 'ok') {
     return (
@@ -102,7 +102,7 @@ function Inside({ server, me, onSignOut: signOut, onEnded }: Props) {
   return (
     <SheetsContext.Provider value={count}><View style={s.page}>
       {signed && !version.isPending
-        ? <SignedContext.Provider value={signed}><View style={{ flex: 1 }} importantForAccessibility={menu ? 'no-hide-descendants' : 'auto'}><Pages key={signed.budget.id} onMenu={() => { checking.forget(); setMenu(true); }} /></View></SignedContext.Provider>
+        ? <SignedContext.Provider value={signed}><View style={{ flex: 1 }} importantForAccessibility={menu ? 'no-hide-descendants' : 'auto'}><Pages key={signed.budget.id} onMenu={() => setMenu(true)} /></View></SignedContext.Provider>
         : (
           <View style={s.middle}>
             <StatusBar style="dark" />
@@ -113,7 +113,7 @@ function Inside({ server, me, onSignOut: signOut, onEnded }: Props) {
           </View>
         )}
       {menu && budgets.data && (
-        <Sheet title="Budgets" onClose={() => setMenu(false)}>
+        <Sheet title="Budgets" onClose={() => { setMenu(false); checking.forget(); }}>
           <ScrollView style={{ flexShrink: 1 }}>
           <Rows>{budgets.data.map((b, i) => <Row key={b.id} first={i === 0} name={b.name} sub={b.canEdit ? undefined : 'View only'} checked={b.id === budget?.id} right={b.id === budget?.id ? <Icon name="tick" color={C.now} /> : undefined} onPress={() => choose(b.id)} />)}</Rows>
           {update && <View style={s.update}><UpdateBox update={update} /></View>}
@@ -153,7 +153,7 @@ function Pages({ onMenu }: { onMenu: () => void }) {
   const [adding, setAdding] = useState(false);
   const ready = !!useAccounts().data?.some(spendable);
   // The counts are read afresh on coming to Accounts and on opening a list, or the number on the tab can differ from the list's.
-  const recount = () => { for (const queryKey of [keys.accounts(budget.id), keys.rows(budget.id, WAITING)]) void qc.invalidateQueries({ queryKey }); };
+  const recount = () => { for (const queryKey of [keys.accounts(budget.id), keys.allRows(budget.id)]) void qc.invalidateQueries({ queryKey }); };
   const go = (to: typeof tab) => { setTab(to); setList(null); if (to === 'accounts') recount(); };
   const leave = useCallback(() => setList(null), []);
   // Android's Back from Accounts goes to the budget; from there it leaves the app, as Android does.

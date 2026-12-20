@@ -262,18 +262,16 @@ describe('the versions in the menu', () => {
     let asked = false;
     api.checkForUpdates = jest.fn(async () => { asked = true; return { since }; });
     api.getVersion = jest.fn(async () => ({ ...(await real()), canCheck: true, lastCheck: { at: '2026-12-09T09:00:00.000+00:00', outcome: 'upToDate' as const }, ...(asked ? then.length > 1 ? then.shift() : then[0] : {}) }));
-    return { at: '2026-12-10T09:00:01.000+00:00' };
   }
   it('has the server ask GitHub now, and says up to date only once that check has ended', async () => {
     await seen({ version: '1.3.3', latest: null });
-    const { at } = serverChecks({}, { lastCheck: { at: '2026-12-10T09:00:01.000+00:00', outcome: 'upToDate' } });
+    serverChecks({}, { lastCheck: { at: '2026-12-10T09:00:01.000+00:00', outcome: 'upToDate' } });
     await check();
     expect(await screen.findByText('Checking…')).toBeTruthy();
     expect(screen.queryByText('Up to date')).toBeNull(); // yesterday's check says nothing about today
     await check();
     expect(await screen.findByText('Up to date', undefined, { timeout: 8000 })).toBeTruthy();
     expect(api.checkForUpdates).toHaveBeenCalledTimes(1);
-    expect(at).toBeTruthy();
     expect(mockGitHub.asked).toEqual([]); // the server asks, never the phone
   });
   it('says the server has an update when its check finds one', async () => {
@@ -287,7 +285,55 @@ describe('the versions in the menu', () => {
     await seen({ version: '1.3.3', latest: null });
     serverChecks({ lastCheck: { at: '2026-12-10T09:00:01.000+00:00', outcome: 'failed' } });
     await check();
-    expect(await screen.findByText("Your server couldn't check for updates.")).toBeTruthy();
+    expect(await screen.findByText('Could not check for updates. Try again later.')).toBeTruthy();
+  });
+  it('reads once more on coming back after the minute has gone, and believes what it finds', async () => {
+    await seen({ version: '1.3.3', latest: null });
+    serverChecks({}, { latest: '1.4.0', lastCheck: { at: '2026-12-10T09:00:01.000+00:00', outcome: 'found' } });
+    await check();
+    await waitFor(() => expect(api.checkForUpdates).toHaveBeenCalled());
+    const later = Date.now() + 10 * 60_000;
+    jest.spyOn(Date, 'now').mockReturnValue(later); // the app was put aside
+    expect(await screen.findByText('Dosh 1.4.0 is out. Update your server first.', undefined, { timeout: 8000 })).toBeTruthy();
+    expect(screen.queryByText(/^Could not check/)).toBeNull();
+  });
+  it('gives up after a minute with no outcome, blaming nobody', async () => {
+    await seen({ version: '1.3.3', latest: null });
+    serverChecks({});
+    await check();
+    await waitFor(() => expect(api.checkForUpdates).toHaveBeenCalled());
+    jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 61_000);
+    expect(await screen.findByText('Could not check for updates. Try again later.', undefined, { timeout: 8000 })).toBeTruthy();
+  });
+  it('stops at once when the server is updated while it checks, and forgets its last check', async () => {
+    await seen({ version: '1.3.3', latest: null });
+    serverChecks({ version: '1.4.0', lastCheck: null });
+    await check();
+    expect(await screen.findByText('New version: 1.4.0')).toBeTruthy();
+    await waitFor(() => expect(screen.queryByText('Checking…')).toBeNull());
+    expect(screen.queryByText(/^Could not check/)).toBeNull();
+  });
+  it('keeps the outcome for someone who closed the menu meanwhile, once', async () => {
+    await seen({ version: '1.3.3', latest: null });
+    serverChecks({}, { lastCheck: { at: '2026-12-10T09:00:01.000+00:00', outcome: 'upToDate' } });
+    await check();
+    await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
+    await act(async () => { await new Promise((done) => setTimeout(done, 2600)); });
+    await menu();
+    expect(screen.getByText('Up to date')).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: 'Close' })); await menu();
+    expect(screen.queryByText('Up to date')).toBeNull();
+  });
+  it('asks nothing more once the person has signed out', async () => {
+    await seen({ version: '1.3.3', latest: null });
+    let answer = () => undefined as void;
+    const held = new Promise<void>((go) => { answer = go; }), real = api.getVersion;
+    api.checkForUpdates = jest.fn();
+    api.getVersion = async () => { const v = await real(); await held; return { ...v, canCheck: true }; };
+    await check();
+    await screen.unmount();
+    await act(async () => answer());
+    expect(api.checkForUpdates).not.toHaveBeenCalled();
   });
   it('claims no more than it knows for someone who may not have the server check', async () => {
     await seen({ version: '1.3.3', latest: null, canCheck: false });

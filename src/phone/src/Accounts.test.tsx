@@ -66,6 +66,14 @@ describe('the accounts', () => {
     expect(screen.getByText(`${n} transactions to approve`)).toBeTruthy();
     expect(screen.getByRole('tab', { name: `Accounts, ${n} to approve` })).toBeTruthy();
   });
+  it('reads a list again when it is opened again, so it has what the tab counts', async () => {
+    await open(); await toList();
+    await fireEvent.press(button('Back to accounts'));
+    const read = jest.spyOn(home, 'listAllTransactions');
+    await toList();
+    expect(read).toHaveBeenCalledWith({ attention: true, limit: 100 });
+    expect(read).toHaveBeenCalledWith({ attention: true, limit: 1 });
+  });
   it('counts again on coming to Accounts, so the number on the tab is the one the list has', async () => {
     await open();
     const n = (await waiting()).totalCount, real = home.listAllTransactions.bind(home);
@@ -491,7 +499,7 @@ describe('changing a transaction', () => {
 });
 
 describe('splitting', () => {
-  const line = (n: string) => button(new RegExp(`^.*, ${n} category of the split$`));
+  const line = (n: string) => button(new RegExp(`^.*, ${n} category of the split(,|$)`));
   const amount = (name: string) => screen.getByRole('button', { name: new RegExp(`^Amount for ${name}, `) });
   const choose = async (n: string, name: string) => { await fireEvent.press(line(n)); expect(screen.getByText(`Split: ${n} category`)).toBeTruthy(); await pick(name); };
   const spy = () => jest.spyOn(home, 'updateTransaction');
@@ -633,6 +641,7 @@ describe('splitting', () => {
     await stored([['groceries', -3000, 'fruit'], ['household', -1000, 'soap']]);
     await fireEvent.press(button('Category, Split: Groceries, Household'));
     for (const note of ['fruit', 'soap']) expect(screen.getByText(note)).toBeTruthy();
+    expect(line('second')).toHaveAccessibleName(/^Household, second category of the split, .* available, soap$/);
   });
   it('is not offered on a reconciled transaction, whose lines the server keeps', async () => {
     await open();
