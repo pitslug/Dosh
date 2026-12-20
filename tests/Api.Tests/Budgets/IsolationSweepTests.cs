@@ -35,6 +35,10 @@ public class IsolationSweepTests
     internal static readonly Dictionary<string, Case> Cases = new()
     {
         ["GET /accounts"] = new(Shape.List, "/accounts"),
+        ["GET /assistant"] = new(Shape.List, "/assistant"),
+        ["POST /assistant/key"] = new(Shape.Neither, Why: "Makes the current budget's one key; replaces is compared with that key alone (AssistantKeyTests)."),
+        ["PUT /assistant/payees"] = new(Shape.Neither, Why: "Changes the current budget's one key; keyId is compared with that key alone (AssistantKeyTests)."),
+        ["DELETE /assistant"] = new(Shape.Neither, Why: "Removes the current budget's one key and names no id; another budget's stays (AssistantKeyTests)."),
         ["POST /bank-feed/connect"] = new(Shape.Neither, Why: "Starts an attempt in the current budget; returnTo must name the current budget (BankFeedConnectTests)."),
         ["GET /bank-feed/callback"] = new(Shape.Neither, Why: "Finds its attempt through the budget filter by the state; another budget's state is refused (BankFeedCallbackTests)."),
         ["GET /bank-feed/consent-return/{handle}"] = new(Shape.Neither, Why: "Finds its connection through the budget filter by the handle, not an id; an unknown handle is declined (BankFeedConsentReturnTests)."),

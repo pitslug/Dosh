@@ -12,7 +12,7 @@ public interface IBudgetOwned
 
 /// <summary>
 /// The budget a request is working in. Scoped, so it lives for one request. It starts unset, is set once (by
-/// <c>BudgetAccessFilter</c> or <c>BudgetRemoval</c>), and refuses to be set again to a different budget, so a
+/// <c>BudgetAccessFilter</c> or <c>BudgetRemoval</c>, or read only by <c>/mcp</c> from an assistant's key), and refuses to be set again to a different budget, so a
 /// request can never touch two budgets.
 /// </summary>
 public sealed class CurrentBudget
@@ -31,5 +31,15 @@ public sealed class CurrentBudget
         if (_id is Guid existing && existing != id)
             throw new InvalidOperationException("The current budget is already set to a different budget.");
         _id = id;
+    }
+
+    /// <summary>True when this request may write nothing: <see cref="AppDbContext"/> refuses its saves (docs/SPEC.md 4.40).</summary>
+    public bool IsReadOnly { get; private set; }
+
+    /// <summary>Sets the budget for a request that only reads it. Nothing sets it back.</summary>
+    public void SetReadOnly(Guid id)
+    {
+        Set(id);
+        IsReadOnly = true;
     }
 }

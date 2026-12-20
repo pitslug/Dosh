@@ -29,7 +29,7 @@ public class ViewOnlyTests
     private static readonly string[] AdminOnlyGets =
     [
         "GET /bank-feed/callback", "GET /bank-feed/consent-return/{handle}", "GET /bank-feed/bank-accounts", "GET /accounts/{id:guid}/bank-link/loan",
-        "GET /bank-feed/connections",
+        "GET /bank-feed/connections", "GET /assistant",
     ];
 
     private sealed record Answer(HttpStatusCode Status, string? Code, string Text)
@@ -56,7 +56,7 @@ public class ViewOnlyTests
     private static Task<Guid> MemberAsync(TestHost host, string stem) => BudgetKit.AddUserAsync(host.Services, $"{stem}.{Guid.NewGuid().ToString("N")[..6]}");
 
     /// <summary>Every budget-data row of every budget, and the budgets themselves, as text.</summary>
-    private static async Task<List<string>> RowsAsync(TestHost host)
+    internal static async Task<List<string>> RowsAsync(TestHost host)
     {
         var load = typeof(ViewOnlyTests).GetMethod(nameof(LoadAllAsync), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
         var rows = new List<string>();

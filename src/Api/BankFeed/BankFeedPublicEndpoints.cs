@@ -7,7 +7,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Budgeting.Api.BankFeed;
 
 /// <summary>
-/// The one anonymous route at the root (docs/SPEC.md 4.17): <c>/.well-known/jwks.json</c>, GET and HEAD. Each hit reads the
+/// The bank feed's one anonymous route at the root (docs/SPEC.md 4.17): <c>/.well-known/jwks.json</c>, GET and HEAD. Each hit reads the
 /// two key rows in one query; nothing is held between hits but <see cref="BankFeedKeys"/>'s memo. With nothing to show it
 /// writes its own 404 (the web client's fallback would answer 200), with a problem body for GET and no body for HEAD.
 /// <see cref="KeySet"/> is the one writer of the key set's text: the admin read's <c>jwksText</c>, the key to paste into
@@ -57,7 +57,7 @@ public static class BankFeedPublicEndpoints
         new { keys = new[] { new { kty = "RSA", use = "sig", alg = "PS256", kid = key.Kid, n = key.N, e = key.E } } });
 
     /// <summary>A 404 of the route's own: a problem body for GET; for HEAD the status alone, with the status pages switched off.</summary>
-    private static async Task NotFoundAsync(HttpContext http, string detail)
+    internal static async Task NotFoundAsync(HttpContext http, string detail)
     {
         http.Response.StatusCode = StatusCodes.Status404NotFound;
         if (HttpMethods.IsHead(http.Request.Method))

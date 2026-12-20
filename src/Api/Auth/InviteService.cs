@@ -196,13 +196,14 @@ public sealed class InviteService(AppDbContext db, TimeProvider time, ILogger<In
 
     /// <summary>
     /// Saves a change that leaves <paramref name="userId"/> no longer an enabled administrator, deleting every invite
-    /// they made in the same save. If another request removed one of those invites first, it is dropped from the
+    /// and every AI assistant key (docs/SPEC.md 4.40) they made in the same save. If another request removed one of those invites first, it is dropped from the
     /// batch; if another admin renewed it (so it is now theirs), it is kept.
     /// </summary>
     public static async Task SaveRemovingInvitesOfAsync(DbContext db, Guid userId, CancellationToken ct)
     {
         db.RemoveRange(await db.Set<Invite>().Where(i => i.CreatedByUserId == userId).ToListAsync(ct));
-        await SaveRemovingInvitesAsync(db, i => i.CreatedByUserId == userId, ct);
+        db.RemoveRange(await db.Set<Assistant.AssistantKey>().Where(k => k.CreatedByUserId == userId).ToListAsync(ct));
+        await SaveRemovingAsync(db, made => (made is Invite invite ? invite.CreatedByUserId : ((Assistant.AssistantKey)made).CreatedByUserId) == userId, ct);
     }
 
     /// <summary>Marks for removal, without saving, every invite more than <see cref="KeepAfterExpiry"/> past its expiry, except <paramref name="keep"/>.</summary>
@@ -218,7 +219,11 @@ public sealed class InviteService(AppDbContext db, TimeProvider time, ILogger<In
     /// invite that another request removed or changed first: a gone row is dropped from the batch, and a changed one is
     /// deleted anyway only if <paramref name="stillRemove"/> says so for its current values. Any other conflict throws.
     /// </summary>
-    public static async Task SaveRemovingInvitesAsync(DbContext db, Func<Invite, bool> stillRemove, CancellationToken ct)
+    public static Task SaveRemovingInvitesAsync(DbContext db, Func<Invite, bool> stillRemove, CancellationToken ct) =>
+        SaveRemovingAsync(db, made => made is Invite invite && stillRemove(invite), ct);
+
+    /// <summary>The same for a batch that may hold AI assistant keys as well.</summary>
+    private static async Task SaveRemovingAsync(DbContext db, Func<object, bool> stillRemove, CancellationToken ct)
     {
         for (var attempt = 0; ; attempt++)
         {
@@ -227,12 +232,12 @@ public sealed class InviteService(AppDbContext db, TimeProvider time, ILogger<In
                 await db.SaveChangesAsync(ct);
                 return;
             }
-            catch (DbUpdateConcurrencyException ex) when (attempt < 5 && ex.Entries.All(e => e.Entity is Invite && e.State == EntityState.Deleted))
+            catch (DbUpdateConcurrencyException ex) when (attempt < 5 && ex.Entries.All(e => e.Entity is Invite or Assistant.AssistantKey && e.State == EntityState.Deleted))
             {
                 foreach (var entry in ex.Entries)
                 {
                     var current = await entry.GetDatabaseValuesAsync(ct);
-                    if (current is null || !stillRemove((Invite)current.ToObject()))
+                    if (current is null || !stillRemove(current.ToObject()))
                     {
                         entry.State = EntityState.Detached;
                         continue;

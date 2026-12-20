@@ -194,6 +194,22 @@ openfeed charges 1 credit per active connection per month, with 10 free (as of 7
 - **History.** How far back the bank gives transactions. With a start date further back than that, the balance is still right, but the missing rows are folded into the starting balance, so those weeks show no spending.
 - **Top up.** Where Top up should land. It opens openfeed's dashboard (`app.openfeed.au`).
 
+## AI assistant
+
+An administrator can let an AI assistant they use, such as Claude, read one budget and change nothing: Budget settings, AI assistant, Turn on. The key is shown once. What the assistant reads goes to the company that runs it. The address is this copy's own with `/mcp` on the end.
+
+- **Claude Code**, on a computer that can open the address. Put your address and key in place of the two here:
+
+  ```
+  claude mcp add --transport http budget http://127.0.0.1:5080/mcp --header "Authorization: Bearer YOUR_KEY"
+  ```
+
+  Then `/mcp` in Claude Code shows it connected.
+- **Claude's website and apps** connect from Anthropic's servers, so the address has to be HTTPS, on the standard port, and reachable from the internet. At [claude.ai/customize/connectors](https://claude.ai/customize/connectors) choose Add custom connector and paste the address. For the sign-in method choose API key, paste the key and send it as Authorization: Bearer. If it shows Request headers instead, choose authorization and enter `Bearer ` and then the key. A connector can't be edited: after New key, remove it and add it again.
+- **A proxy with a sign-in of its own** in front of the app must let `/mcp` through without it. The key protects it.
+- New key and Turn off stop the old key at once, and so does the person who made it no longer being an administrator. Changing a password or signing out everywhere does not.
+- The app can hold back payees, notes and the names of pays, and does unless Include payees and notes is ticked. Names of accounts and categories are always readable.
+
 ## Logs
 
 `docker logs` shows one line per entry, for example:
