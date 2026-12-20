@@ -85,6 +85,7 @@ export function MoveSheet({ data, move, onChange, onPick, onClose }: { data: Bud
   };
   return (
     <Sheet title={move.title} onClose={onClose}>
+      <ScrollView style={{ flexShrink: 1 }} keyboardShouldPersistTaps="handled"><View pointerEvents={busy ? 'none' : 'auto'} style={busy && { opacity: 0.6 }}>
       <View style={s.flow}>
         <View style={{ flex: 1 }}>{end('from')}{end('to')}</View>
         <Pressable accessibilityRole="button" accessibilityLabel="Swap From and To" onPress={() => onChange({ ...move, from: to, to: from })} style={({ pressed }) => [s.swap, pressed && { backgroundColor: C.nowBg }]}><Icon name="swap" size={26} color={C.now} /></Pressable>
@@ -92,6 +93,7 @@ export function MoveSheet({ data, move, onChange, onPick, onClose }: { data: Bud
       <Amount text={move.text} />
       <Problem text={problem} />
       <Keypad text={move.text} onChange={(text) => onChange({ ...move, text })} />
+      </View></ScrollView>
       <View style={s.foot}><Button label={cents ? `Move ${formatMoney(cents)}` : 'Move'} off={!ready} busy={busy} onPress={() => void go()} /></View>
     </Sheet>
   );

@@ -1,8 +1,11 @@
-import { useEffect, useRef, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, type ReactNode } from 'react';
 import { AccessibilityInfo, Animated, BackHandler, Easing, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Icon, T } from './parts';
 import { C } from './theme';
+
+/** How many sheets are open, for whoever draws something over the page (the message). */
+export const SheetsContext = createContext<(open: 1 | -1) => void>(() => undefined);
 
 /**
  * A page drawn over the one behind. Android's Back, the X and a press outside close it. `tall` keeps one height whatever it
@@ -11,6 +14,8 @@ import { C } from './theme';
 export function Sheet({ title, onClose, size = 'fit', children }: { title: string; onClose: () => void; size?: 'fit' | 'card' | 'tall' | 'full'; children: ReactNode }) {
   const { height } = useWindowDimensions();
   const edges = useSafeAreaInsets();
+  const count = useContext(SheetsContext);
+  useEffect(() => { count(1); return () => count(-1); }, [count]);
   const close = useRef(onClose);
   close.current = onClose;
   useEffect(() => {
@@ -30,7 +35,7 @@ export function Sheet({ title, onClose, size = 'fit', children }: { title: strin
   return (
     <View style={s.veil} accessibilityViewIsModal>
       <Pressable style={StyleSheet.absoluteFill} accessible={false} importantForAccessibility="no" testID="veil" onPress={onClose} />
-      <Animated.View style={[s.sheet, { transform: [{ translateY: up }], paddingBottom: edges.bottom, maxHeight: height * 0.92 }, tall !== undefined && { height: tall },
+      <Animated.View testID="sheet" style={[s.sheet, { transform: [{ translateY: up }], paddingBottom: edges.bottom, maxHeight: height * 0.92 }, tall !== undefined && { height: tall },
         size === 'full' && { height: '100%', maxHeight: '100%', borderTopLeftRadius: 0, borderTopRightRadius: 0, paddingTop: edges.top }]}>
         <View style={s.bar}>
           <T face="display" size={21} accessibilityRole="header" style={{ flex: 1 }}>{title}</T>

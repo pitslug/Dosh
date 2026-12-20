@@ -1,21 +1,26 @@
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { amountShown, KEYS, pressKey } from '../amount';
 import { Icon, T } from './parts';
 import { C } from './theme';
 
+/** On a short screen the keys and the amount give up some height, so the whole keypad shows above the button. */
+const useShort = () => useWindowDimensions().height < 720;
+
 /** The amount being typed, large. `way` colours money out red and money in green (owner, 20 December 2026). */
 export function Amount({ text, way }: { text: string; way?: 'out' | 'in' }) {
+  const short = useShort();
   const color = way === 'out' ? C.over : way === 'in' ? C.ok : text ? C.ink : '#90a09f';
-  return <T face="display" size={52} color={color} accessibilityLiveRegion="polite" adjustsFontSizeToFit numberOfLines={1} maxFontSizeMultiplier={1} style={[s.amount, way && !text ? { opacity: 0.55 } : null]}>{amountShown(text)}</T>;
+  return <T face="display" size={short ? 40 : 52} color={color} accessibilityLiveRegion="polite" adjustsFontSizeToFit numberOfLines={1} maxFontSizeMultiplier={1} style={[s.amount, short && { paddingTop: 6, paddingBottom: 6 }, way && !text ? { opacity: 0.55 } : null]}>{amountShown(text)}</T>;
 }
 
 export function Keypad({ text, onChange }: { text: string; onChange: (text: string) => void }) {
+  const short = useShort();
   return (
     <View style={s.keys}>
       {KEYS.map((key) => (
         <View key={key} style={s.cell}>
           <Pressable accessibilityRole="button" accessibilityLabel={key === 'erase' ? 'Delete' : key === '.' ? 'Point' : key} onPress={() => onChange(pressKey(text, key))}
-            style={({ pressed }) => [s.key, pressed && { backgroundColor: C.nowBg }]}>
+            style={({ pressed }) => [s.key, short && { minHeight: 44 }, pressed && { backgroundColor: C.nowBg }]}>
             {key === 'erase' ? <Icon name="erase" size={26} /> : <T face="display" size={22} maxFontSizeMultiplier={1.2}>{key}</T>}
           </Pressable>
         </View>

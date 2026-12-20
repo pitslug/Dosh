@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
 import { errorText } from '../../web/src/api/api';
 import type { Me } from '../../web/src/api/types';
 import { BudgetScreen } from './budget/BudgetScreen';
-import { keys, makeClient, SignedContext, undoStep, useReadOnReturn, type Said } from './data';
+import { keys, makeClient, SignedContext, STILL_SAVING, undoStep, useThisMonth, type Said } from './data';
 import { apiFor, lastBudget, rememberBudget } from './session';
 import { Button, Heading, Icon, Row, Rows, T } from './ui/parts';
-import { Sheet } from './ui/Sheet';
+import { Sheet, SheetsContext } from './ui/Sheet';
 import { C } from './ui/theme';
 
 interface Props { server: string; me: Me; onSignOut: () => void; onEnded: () => void }
@@ -23,7 +23,7 @@ export function SignedIn(props: Props) {
 const SAID_FOR_MS = 8_000;
 
 function Inside({ server, me, onSignOut, onEnded }: Props) {
-  useReadOnReturn();
+  const month = useThisMonth();
   const qc = useQueryClient();
   const edges = useSafeAreaInsets();
   const ended = useRef(onEnded);
@@ -44,23 +44,34 @@ function Inside({ server, me, onSignOut, onEnded }: Props) {
   const [said, setSaid] = useState<(Said & { n: number }) | null>(null);
   const n = useRef(0);
   const say = useCallback((next: Said) => setSaid({ ...next, n: ++n.current }), []);
+  // The message goes as soon as a sheet opens, and one that comes while a sheet is open waits for it to close, so it never lies
+  // over a button there.
+  const [sheets, setSheets] = useState(0);
+  const count = useCallback((by: 1 | -1) => { setSheets((was) => was + by); if (by === 1) setSaid(null); }, []);
   useEffect(() => {
-    if (!said) return;
+    if (!said || sheets > 0) return;
     const timer = setTimeout(() => setSaid((now) => (now?.n === said.n ? null : now)), SAID_FOR_MS);
     return () => clearTimeout(timer);
-  }, [said]);
+  }, [said, sheets]);
+  const sending = useRef(false);
+  const hold = useCallback(() => { if (sending.current) return false; sending.current = true; return true; }, []);
+  const free = useCallback(() => { sending.current = false; }, []);
   const undo = async () => {
     const step = said?.undo;
     if (!step) return;
-    setSaid(null);
-    say({ text: await undoStep(api, qc, step) });
+    if (!hold()) { say({ text: STILL_SAVING, undo: step }); return; }
+    say({ text: 'Undoing…' });
+    const words = await undoStep(api, qc, step);
+    free();
+    say({ text: words });
   };
 
-  const signed = useMemo(() => (budget ? { api, me, budget, mayEdit: budget.canEdit, say } : null), [api, budget, me, say]);
+  const signed = useMemo(() => (budget ? { api, me, budget, mayEdit: budget.canEdit, month, say, hold, free } : null), [api, budget, free, hold, me, month, say]);
   return (
-    <View style={s.page}>
+    <SheetsContext.Provider value={count}><View style={s.page}>
       {signed
-        ? <SignedContext.Provider value={signed}><BudgetScreen key={signed.budget.id} onMenu={() => setMenu(true)} /></SignedContext.Provider>
+        // A sheet belongs to the budget and the month it was opened on: when either changes, it closes for good.
+        ? <SignedContext.Provider value={signed}><View style={{ flex: 1 }} importantForAccessibility={menu ? 'no-hide-descendants' : 'auto'}><BudgetScreen key={`${signed.budget.id} ${month}`} onMenu={() => setMenu(true)} /></View></SignedContext.Provider>
         : (
           <View style={s.middle}>
             {budgets.isError && !budgets.data
@@ -71,19 +82,21 @@ function Inside({ server, me, onSignOut, onEnded }: Props) {
         )}
       {menu && budgets.data && (
         <Sheet title="Budgets" onClose={() => setMenu(false)}>
+          <ScrollView style={{ flexShrink: 1 }}>
           <Rows>{budgets.data.map((b, i) => <Row key={b.id} first={i === 0} name={b.name} sub={b.canEdit ? undefined : 'View only'} checked={b.id === budget?.id} right={b.id === budget?.id ? <Icon name="tick" color={C.now} /> : undefined} onPress={() => choose(b.id)} />)}</Rows>
           <Heading>{me.displayName}</Heading>
           <T color={C.muted} style={s.server}>{`Connected to ${server.replace(/^https?:\/\//, '')}`}</T>
           <View style={s.out}><Button ghost label="Sign out" onPress={onSignOut} /></View>
+          </ScrollView>
         </Sheet>
       )}
-      {said && (
+      {said && sheets === 0 && (
         <View style={[s.said, { bottom: edges.bottom + 16 }]} accessibilityLiveRegion="polite">
           <T color="#fff" style={{ flex: 1 }}>{said.text}</T>
           {said.undo && <Pressable accessibilityRole="button" onPress={() => void undo()} style={s.undo}><T face="bold" color={C.linkOnInk}>Undo</T></Pressable>}
         </View>
       )}
-    </View>
+    </View></SheetsContext.Provider>
   );
 }
 

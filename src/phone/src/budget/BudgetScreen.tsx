@@ -6,18 +6,18 @@ import { errorText } from '../../../web/src/api/api';
 import { leaves, visibleGroups } from '../../../web/src/budget/logic';
 import { monthTitle } from '../../../web/src/dates';
 import { formatMoney } from '../../../web/src/money';
-import { thisMonth, useMonth, useSigned } from '../data';
+import { useMonth, useSigned } from '../data';
 import { Heading, Icon, Pill, Row, Rows, T } from '../ui/parts';
 import { C } from '../ui/theme';
 import { AllocateSheet, CategoryCard, FundSheet, MoveSheet, moveOf, PickSheet, type FundKind, type Move } from './sheets';
-import { categoryOf, startOfMove, UNALLOCATED } from './sides';
+import { categoryOf, holdsMoney, startOfMove, UNALLOCATED } from './sides';
 import { underName } from './words';
 
 type Open = { at: 'category'; id: string } | { at: 'allocate' } | { at: 'fund'; kind: FundKind } | { at: 'move'; move: Move } | { at: 'pick'; end: 'from' | 'to'; move: Move };
 
 /** What each category has, with everything that is done to it opening over the page. `onMenu` opens the budgets. */
 export function BudgetScreen({ onMenu }: { onMenu: () => void }) {
-  const { budget, mayEdit } = useSigned();
+  const { budget, mayEdit, month } = useSigned();
   const edges = useSafeAreaInsets();
   const read = useMonth();
   const [open, setOpen] = useState<Open | null>(null);
@@ -30,7 +30,7 @@ export function BudgetScreen({ onMenu }: { onMenu: () => void }) {
   const refresh = async () => { setPulled(true); await read.refetch(); setPulled(false); };
 
   const groups = data ? visibleGroups(data.groups).filter((g) => g.categories.length > 0) : [];
-  const over = mayEdit ? leaves(groups).filter((c) => c.figures.availableCents < 0) : [];
+  const over = data && mayEdit ? leaves(groups).filter((c) => c.figures.availableCents < 0 && holdsMoney(data, c.id)) : [];
   return (
     <View style={{ flex: 1 }}>
       <View style={{ flex: 1 }} importantForAccessibility={open ? 'no-hide-descendants' : 'auto'}>
@@ -39,7 +39,7 @@ export function BudgetScreen({ onMenu }: { onMenu: () => void }) {
             <Pressable accessibilityRole="button" accessibilityLabel={`${budget.name}, budgets and signing out`} onPress={onMenu} style={s.who}>
               <T face="bold" color="#fff" numberOfLines={1} style={{ flexShrink: 1 }}>{budget.name}</T><Icon name="down" size={16} color="#fff" />
             </Pressable>
-            <T color={C.onInk}>{monthTitle(data?.month ?? thisMonth())}</T>
+            <T color={C.onInk}>{monthTitle(month)}</T>
           </View>
           {data && (
             <View style={s.unallocated}>
@@ -67,7 +67,7 @@ export function BudgetScreen({ onMenu }: { onMenu: () => void }) {
           {groups.map((g) => (
             <View key={g.id}>
               <Heading>{g.name}</Heading>
-              <Rows>{g.categories.map((c, i) => (c.items.length
+              <Rows>{g.categories.map((c, i) => (!holdsMoney(data!, c.id)
                 ? <Parent key={c.id} data={data!} category={c} first={i === 0} open={unfolded.has(c.id)} onFold={() => fold(c.id)} onOpen={(id) => setOpen({ at: 'category', id })} />
                 : <Line key={c.id} data={data!} category={c} first={i === 0} onOpen={(id) => setOpen({ at: 'category', id })} />))}</Rows>
             </View>

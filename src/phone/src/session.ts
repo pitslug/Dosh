@@ -5,6 +5,7 @@ import { createHttpApi, type HttpOptions } from '../../web/src/api/http';
 import { ApiError, type Api } from '../../web/src/api/api';
 import type { AuthConfig, Me } from '../../web/src/api/types';
 import { base64Url, startAddress, type Trip } from './handover';
+import { wasRefused } from './refused';
 
 /**
  * The session is the website's own cookie (docs/SPEC.md 4.41), kept by Android in the app's private storage and sent with every
@@ -17,14 +18,23 @@ const BUDGET_KEY = 'budget';
 /** A request with no answer in this time is given up (a write may still have been saved). */
 export const ANSWER_WITHIN_MS = 20_000;
 
+/** Answers with no body of their own, which a Response may not be given one for. */
+const NO_BODY = [101, 204, 205, 304];
+/** The time covers the whole answer: `fetch` here resolves at its first lines, and one that stops part-way would never end. */
 const timedFetch: typeof fetch = async (input, init) => {
   const stop = new AbortController();
-  const timer = setTimeout(() => stop.abort(), ANSWER_WITHIN_MS);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, fail) => { timer = setTimeout(() => { stop.abort(); fail(new Error('no answer in time')); }, ANSWER_WITHIN_MS); });
   const outer = init?.signal;
   const onAbort = () => stop.abort();
   outer?.addEventListener('abort', onAbort);
+  const whole = async () => {
+    const answer = await fetch(input, { ...init, signal: stop.signal });
+    const text = await answer.text();
+    return new Response(NO_BODY.includes(answer.status) ? null : text, { status: answer.status, headers: answer.headers });
+  };
   try {
-    return await fetch(input, { ...init, signal: stop.signal });
+    return await Promise.race([whole(), late]);
   } finally {
     clearTimeout(timer);
     outer?.removeEventListener('abort', onAbort);
@@ -116,7 +126,7 @@ async function thenWho(api: Api, send: () => Promise<void>): Promise<Me | null> 
   try {
     await send();
   } catch (e) {
-    if (e instanceof ApiError) throw e;
+    if (wasRefused(e)) throw e;
   }
   const me = await whoIs(api);
   if (me) await signedIn();

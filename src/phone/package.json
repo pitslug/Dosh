@@ -41,6 +41,13 @@
     "testPathIgnorePatterns": [
       "/node_modules/",
       "/android/"
-    ]
+    ],
+    "modulePaths": [
+      "<rootDir>/node_modules"
+    ],
+    "setupFilesAfterEnv": [
+      "<rootDir>/jest.setup.js"
+    ],
+    "testTimeout": 30000
   }
 }

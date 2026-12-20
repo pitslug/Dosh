@@ -12,20 +12,25 @@ export const sideCents = (data: BudgetMonth, side: Side) => (side.id === null ? 
 
 /**
  * Where Move money starts (owner, 20 December 2026): a category that is overspent or short is where the money goes, from
- * Unallocated while it holds any; any other is where it comes from.
+ * Unallocated while that holds enough to cover it; any other is where the money comes from.
  */
 export function startOfMove(data: BudgetMonth, c: BudgetCategory): { from: Side | null; to: Side | null; cents: number } {
-  const wants = c.figures.status !== 'covered' || c.figures.availableCents < 0;
-  return wants ? { from: data.unallocatedCents > 0 ? UNALLOCATED : null, to: { id: c.id }, cents: Math.max(0, -c.figures.availableCents) } : { from: { id: c.id }, to: null, cents: 0 };
+  const cents = Math.max(0, -c.figures.availableCents);
+  if (c.figures.status === 'covered' && cents === 0) return { from: { id: c.id }, to: null, cents: 0 };
+  return { from: data.unallocatedCents > 0 && data.unallocatedCents >= cents ? UNALLOCATED : null, to: { id: c.id }, cents };
+}
+
+/** Whether money goes to a category itself, judged on the budget as sent: with all its line items hidden one only looks it. */
+export function holdsMoney(data: BudgetMonth, id: Id): boolean {
+  const sent = findCategory(data.groups, id);
+  return !!sent && canAllocate(sent);
 }
 
 export interface PickGroup { key: string; name: string; rows: BudgetCategory[] }
 /** The categories money may go to or come from, under their groups, a category's line items under its own name; `not` is left out. */
 export function pickGroups(data: BudgetMonth, not: Id | null, search: string): PickGroup[] {
   const q = search.trim().toLocaleLowerCase();
-  // Whether a category holds line items is judged on the budget as sent: with all of them hidden it only looks like a leaf.
-  const leaf = (c: BudgetCategory) => { const sent = findCategory(data.groups, c.id); return !!sent && canAllocate(sent); };
-  const fits = (c: BudgetCategory, above: string) => c.id !== not && leaf(c) && (!q || `${above} ${c.name}`.toLocaleLowerCase().includes(q));
+  const fits = (c: BudgetCategory, above: string) => c.id !== not && holdsMoney(data, c.id) && (!q || `${above} ${c.name}`.toLocaleLowerCase().includes(q));
   return visibleGroups(data.groups).flatMap((g) => {
     const own = { key: g.id, name: g.name, rows: g.categories.filter((c) => fits(c, '')) };
     const parents = g.categories.filter((c) => c.items.length).map((c) => ({ key: c.id, name: `${g.name}: ${c.name}`, rows: c.items.filter((i) => fits(i, c.name)) }));

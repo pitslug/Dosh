@@ -1,4 +1,4 @@
-import { BackHandler } from 'react-native';
+import { AppState, BackHandler, StyleSheet } from 'react-native';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import { ApiError, type Api, type BudgetApi } from '../../web/src/api/api';
 import { createFixtureApi, type FixtureOptions } from '../../web/src/api/fixtures';
@@ -9,7 +9,7 @@ import { SignedIn } from './SignedIn';
 import * as session from './session';
 
 // The website's invented server: the same rules, figures and words as the real one's (its own tests compare them).
-jest.mock('./session', () => ({ apiFor: jest.fn(), lastBudget: jest.fn(async () => null), rememberBudget: jest.fn(async () => undefined) }));
+jest.mock('./session', () => ({ ...jest.requireActual<object>('./refused'), apiFor: jest.fn(), lastBudget: jest.fn(async () => null), rememberBudget: jest.fn(async () => undefined) }));
 jest.mock('react-native-safe-area-context', () => ({ SafeAreaProvider: ({ children }: { children: React.ReactNode }) => children, useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }) }));
 
 const MONTH = '2026-12';
@@ -21,9 +21,9 @@ const of = (m: BudgetMonth, id: string) => findCategory(m.groups, id)!.figures;
 beforeEach(() => {
   jest.useFakeTimers({ now: new Date(2026, 11, 10, 9, 14), doNotFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'setImmediate', 'clearImmediate', 'queueMicrotask', 'nextTick', 'performance', 'requestAnimationFrame', 'cancelAnimationFrame'] });
   jest.mocked(session.lastBudget).mockResolvedValue(null);
-  jest.mocked(session.rememberBudget).mockClear();
+  jest.mocked(session.rememberBudget).mockReset().mockResolvedValue(undefined);
 });
-afterEach(() => jest.useRealTimers());
+afterEach(() => { jest.useRealTimers(); jest.restoreAllMocks(); });
 
 async function open(options: FixtureOptions = {}) {
   api = createFixtureApi({ signedIn: true, ...options });
@@ -273,5 +273,196 @@ describe('when the server does not answer', () => {
     home.getBudget = real;
     await press('Try again');
     await waitFor(() => expect(screen.queryByText("Can't reach your server.")).toBeNull());
+  });
+});
+
+/** A write held on its way until the test lets it answer. */
+function hold<K extends 'moveMoney' | 'fundUnderfunded' | 'undoStep'>(name: K) {
+  const real = (home[name] as (...a: unknown[]) => Promise<unknown>).bind(home);
+  const go: (() => void)[] = [];
+  const asked = jest.fn((...a: unknown[]) => new Promise((done, fail) => { go.push(() => { real(...a).then(done, fail); }); }));
+  (home as unknown as Record<string, unknown>)[name] = asked;
+  return { asked, answer: async () => { await act(async () => { go.shift()?.(); await new Promise((done) => setTimeout(done, 200)); }); } };
+}
+const STILL = 'Your last change is still being saved.';
+
+describe('a change still on its way', () => {
+  it('cannot be sent again by going round through the list of categories', async () => {
+    await open();
+    const { asked, answer } = hold('moveMoney');
+    await press('Cover it'); await press(/^Move \$/);
+    await fireEvent.press(screen.getByRole('button', { name: /^To Eating out, / }));
+    expect(screen.queryByLabelText('Search')).toBeNull();
+    await type('1');
+    await press(/^Move \$/);
+    expect(asked).toHaveBeenCalledTimes(1);
+    await answer();
+    expect(await screen.findByText(/^Moved /)).toBeTruthy();
+  });
+  it('cannot be sent again by closing the sheet and starting over, which says why', async () => {
+    await open();
+    const { asked, answer } = hold('moveMoney');
+    await press('Cover it'); await press(/^Move \$/);
+    await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
+    await press('Cover it'); await press(/^Move \$/);
+    expect(asked).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(STILL)).toBeTruthy();
+    await answer();
+    expect(screen.getByText('Cover Eating out')).toBeTruthy(); // the second sheet is the person's to close
+    expect(screen.queryByText(/^Moved /)).toBeNull(); // and no message covers it
+    await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
+    expect(await screen.findByText(/^Moved /)).toBeTruthy();
+  });
+  it('is said to be undoing at once, and is undone once', async () => {
+    await open();
+    await press('Cover it'); await press(/^Move \$/);
+    await screen.findByText(/^Moved /);
+    const { asked, answer } = hold('undoStep');
+    await press('Undo');
+    expect(screen.getByText('Undoing…')).toBeTruthy();
+    await answer();
+    expect(await screen.findByText('Undone')).toBeTruthy();
+    expect(asked).toHaveBeenCalledTimes(1);
+  });
+  it('is undone again when only the answer was lost', async () => {
+    await open();
+    const before = (await now()).unallocatedCents;
+    await press('Cover it'); await press(/^Move \$/);
+    await screen.findByText(/^Moved /);
+    const real = home.undoStep.bind(home); let first = true;
+    home.undoStep = async (id) => { if (first) { first = false; throw new TypeError('Network request failed'); } return real(id); };
+    await press('Undo');
+    expect(await screen.findByText('Undone')).toBeTruthy();
+    expect((await now()).unallocatedCents).toBe(before);
+  });
+});
+
+describe('the message', () => {
+  it('goes as soon as a sheet opens, so it never covers a button', async () => {
+    await open();
+    await press('Cover it'); await press(/^Move \$/);
+    await screen.findByText(/^Moved /);
+    await press('Groceries');
+    expect(screen.queryByText(/^Moved /)).toBeNull();
+    await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
+    expect(screen.queryByText(/^Moved /)).toBeNull();
+  });
+});
+
+describe('the turn of a month', () => {
+  let wake: (state: string) => void;
+  beforeEach(() => {
+    const heard: ((state: string) => void)[] = [];
+    jest.spyOn(AppState, 'addEventListener').mockImplementation(((_: string, f: (state: string) => void) => { heard.push(f); return { remove: () => undefined }; }) as never);
+    wake = (state) => { for (const f of heard) f(state); };
+  });
+  const newYear = () => act(async () => { wake('background'); jest.setSystemTime(new Date(2027, 0, 1, 8, 0)); wake('active'); await new Promise((done) => setTimeout(done, 250)); });
+  it('closes a sheet for good, so a move begun in December is never sent to January', async () => {
+    await open();
+    await press('Cover it');
+    const move = jest.spyOn(home, 'moveMoney');
+    await newYear();
+    expect(await screen.findByText('January 2027')).toBeTruthy();
+    expect(screen.queryByText('Cover Eating out')).toBeNull();
+    expect(move).not.toHaveBeenCalled();
+  });
+  it('shows January to someone who opens the app again on the first', async () => {
+    await open();
+    await newYear();
+    expect(await screen.findByText('January 2027')).toBeTruthy();
+    expect(screen.queryByText('December 2026')).toBeNull();
+  });
+  it('is noticed with the app left open', async () => {
+    const ticks: (() => void)[] = [];
+    const real = global.setInterval;
+    jest.spyOn(global, 'setInterval').mockImplementation(((f: () => void, ms: number) => { if (ms !== 60_000) return real(f, ms); ticks.push(f); return real(() => undefined, 1e9); }) as never);
+    await open();
+    jest.setSystemTime(new Date(2027, 0, 1, 0, 0, 30));
+    await act(async () => { for (const f of ticks) f(); await new Promise((done) => setTimeout(done, 250)); });
+    expect(await screen.findByText('January 2027')).toBeTruthy();
+  });
+  it('reads the figures again on returning to the app, once they are old', async () => {
+    await open();
+    const read = jest.spyOn(home, 'getBudget');
+    await act(async () => { wake('background'); jest.setSystemTime(new Date(2026, 11, 10, 9, 20)); wake('active'); await new Promise((done) => setTimeout(done, 250)); });
+    expect(read).toHaveBeenCalled();
+  });
+});
+
+describe('what the list names and offers', () => {
+  it('treats a proxy\'s own error as no answer: the change may have been saved', async () => {
+    await open();
+    const real = home.moveMoney.bind(home);
+    home.moveMoney = async (...a) => { await real(...a); throw new ApiError(504, 'The server answered 504.'); };
+    await press('Cover it'); await press(/^Move \$/);
+    expect(await screen.findByText('No answer from your server. Check your budget before trying again.')).toBeTruthy();
+    expect(await screen.findByRole('button', { name: 'To Eating out, $0.00 available' })).toBeTruthy();
+  });
+  it('gives a category whose line items are all hidden no card and no place in the lists', async () => {
+    await open();
+    for (const i of (await now()).groups.flatMap((g) => g.categories).find((c) => c.id === 'utilities')!.items) await home.updateCategory(i.id, { isHidden: true });
+    await screen.unmount();
+    await render(<SignedIn server="https://a.example" me={ME} onEnded={ended} onSignOut={signedOut} />);
+    await press(await screen.findByText('Utilities') && 'Utilities');
+    expect(screen.queryByText('Recent')).toBeNull();
+    await press('Groceries'); await press('Move money');
+    await fireEvent.press(screen.getByRole('button', { name: 'To choose a category' }));
+    await fireEvent.changeText(screen.getByLabelText('Search'), 'utilities');
+    expect(screen.getByText('Nothing matches')).toBeTruthy();
+  });
+  it('chooses Unallocated to cover an overspend only while it holds enough', async () => {
+    await open();
+    const m = await now();
+    await home.moveMoney(MONTH, { fromCategoryId: null, toCategoryId: 'holiday', amountCents: m.unallocatedCents - 1000 }, 'month', 'now');
+    await screen.unmount();
+    await render(<SignedIn server="https://a.example" me={ME} onEnded={ended} onSignOut={signedOut} />);
+    await screen.findByText('$10.00');
+    await press('Cover it');
+    expect(screen.getByRole('button', { name: 'From choose a category' })).toBeTruthy();
+    expect(screen.getByText(formatMoney(-of(m, 'eating').availableCents))).toBeTruthy();
+  });
+  it('names at most three overspent categories above the list', async () => {
+    await open();
+    for (const id of ['groceries', 'fuel', 'holiday', 'gifts']) { const f = of(await now(), id); await home.moveMoney(MONTH, { fromCategoryId: id, toCategoryId: null, amountCents: f.availableCents + 100 }, 'month', 'now'); }
+    await screen.unmount();
+    await render(<SignedIn server="https://a.example" me={ME} onEnded={ended} onSignOut={signedOut} />);
+    await screen.findByText('Groceries');
+    expect(screen.getAllByText('Cover it')).toHaveLength(3);
+  });
+  it('leaves Fund until next pay out when the server gives none', async () => {
+    await open();
+    const real = home.getBudget.bind(home);
+    home.getBudget = async (...a) => { const m = await real(...a); return { ...m, fund: { ...m.fund, untilPay: null } }; };
+    await screen.unmount();
+    await render(<SignedIn server="https://a.example" me={ME} onEnded={ended} onSignOut={signedOut} />);
+    await screen.findByText('Groceries');
+    await press('Allocate');
+    expect(screen.getByText('Fund underfunded')).toBeTruthy();
+    expect(screen.queryByText('Fund until next pay')).toBeNull();
+  });
+  it('gives every category\'s card one height', async () => {
+    await open();
+    const heights: unknown[] = [];
+    for (const name of ['Groceries', 'Fuel', 'Holiday']) {
+      await press(name); await screen.findByText('Recent');
+      heights.push(StyleSheet.flatten(screen.getByTestId('sheet').props.style).height);
+      await fireEvent.press(screen.getByRole('button', { name: 'Close' }));
+    }
+    expect(heights[0]).toBeGreaterThan(0);
+    expect(new Set(heights).size).toBe(1);
+  });
+  it('puts a late answer about one budget into that budget, not the one now on screen', async () => {
+    await open();
+    const [first, second] = await api.listBudgets();
+    const real = home.getBudget.bind(home); let late: () => void = () => undefined;
+    home.getBudget = (...a) => new Promise((done) => { late = () => { void real(...a).then(done); }; });
+    await press('Cover it'); await press(/^Move \$/);
+    await screen.findByText(/^Moved /); // saved; the figures are being read again, and that read is held
+    await press(first!.name); await press(second!.name);
+    const shown = formatMoney((await api.forBudget(second!.id).getBudget(MONTH, 'month', 'now')).unallocatedCents);
+    expect(await screen.findByText(shown)).toBeTruthy();
+    await act(async () => { late(); await new Promise((done) => setTimeout(done, 200)); });
+    expect(screen.getByText(shown)).toBeTruthy();
+    expect(screen.queryByText('Groceries')).toBeNull();
   });
 });

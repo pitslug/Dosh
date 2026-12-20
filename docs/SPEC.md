@@ -2737,7 +2737,7 @@ The app uses the session the website uses (4.1d): the cookie, its `Session` row,
 
 - Pressing Fund funds at once when Unallocated covers it all; otherwise it asks where the money comes from. Below zero is chosen, never the default.
 - Every category's card is the same height, and only its transactions scroll (owner).
-- Move money is one button; which way the money goes is From and To, and a double arrow swaps them (owner). A category that is overspent or short starts as To, any other as From.
+- Move money is one button; which way the money goes is From and To, and a double arrow swaps them (owner). A category that is overspent or short starts as To, from Unallocated while that holds enough to cover it; any other starts as From.
 - A category holding line items opens to show them and has no card. Hidden categories are not shown.
 - Fund until next pay is left out when the read's `fund.untilPay` is null.
 - Under a category's name stands when it is due, for a need by a date, and otherwise the website's words for its need. At most three overspent categories are named above the list.
@@ -2753,7 +2753,7 @@ The app uses the session the website uses (4.1d): the cookie, its `Session` row,
 
 **Add and Edit** are one form. The payee's first suggestion fills an untouched category, as on the website. Amounts out are red and amounts in are green (owner). Edit sends only what was changed, from the row as it was opened. On a row waiting for approval the button is Save and approve and sends `approveIfReady: true` even with nothing changed, as the website's does. Save waits for an amount and, unless `plainRowTakesNoCategory` says the row takes none, a category. Delete is at the foot of the form and can be undone. A reconciled row shows its category alone as changeable, no Delete, and "The rest is changed on the website.": the app offers no unlock. That is a deliberate exception to the rule that a client never shows which fields a reconcile locks; the server still decides, and its refusal is shown. A category change never moves past months' allocations; that question stays on the website.
 
-**Undo** is offered on the message after each write and sends that write's step (4.14). The message goes after a few seconds, or as soon as a sheet opens. There is no history and no redo.
+**Undo** is offered on the message after each write and sends that write's step (4.14). The message goes after a few seconds, or as soon as a sheet opens; one that comes while a sheet is open waits for it to close. There is no history and no redo.
 
 **View only** (4.39): no Add, Allocate, Cover, move, tick or Edit. **Several budgets**: the name at the top chooses, and the app opens the last one used.
 
@@ -2762,6 +2762,9 @@ The app uses the session the website uses (4.1d): the cookie, its `Session` row,
 - Nothing about the budget is written to the phone. Figures are in memory only, and from Android 13 the app's picture in the list of recent apps is blank (before that, only by forbidding the person's own screenshots, which the app does not do). The one thing kept of a budget is the id of the one last chosen.
 - A read that fails keeps what is on screen under "Can't reach your server" with Try again. Opening with no connection shows that alone.
 - A write waits 20 seconds. With no answer it may still have been saved, so the form stays, the lists are read again, and it says "No answer from your server. Check your budget before trying again." (for a transaction, "Check the list before saving again.") Nothing is sent twice on its own, except an undo, whose repeat changes nothing.
+- The 20 seconds cover the whole answer, its body included. An error page from what stands in front of the server (a 502 or above with no problem body of the server's) is no answer: the change it was passing on may have been saved.
+- One change is on its way at a time, whatever sheets are closed and opened meanwhile; another press says "Your last change is still being saved." A late answer closes only the sheet that sent it.
+- A sheet belongs to the budget and the month it was opened on, and closes for good when either changes. The month is the phone's own, looked at each minute and on coming back to the app.
 
 #### An app older or newer than its server
 
