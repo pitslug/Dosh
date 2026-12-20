@@ -204,10 +204,10 @@ const allPayees = () => [...new Set(ROWS.filter(t => !t.transfer && !takesNoCat(
    2 December 2026) is a tick box at the end of the bar: ticked, every row that is a transfer leg leaves the list and the totals;
    the banner's counts are unaffected, so Show only these unticks it. */
 const NONE = '\u0000none', ATTN = '\u0000attention';
-/* What the AI assistant changed (docs/SPEC.md 4.42), until a person has checked it: t.ai is 'approved' or 'categorised'. Mock-up
+/* What the AI assistant changed (docs/SPEC.md 4.42), until a person has checked it: t.ai is 'approved', 'categorised' or 'both'. Mock-up
    rows have it only with ?ai, or ?category=assistant. Whatever next changes the row takes it away. */
 const AIFILTER = '\u0000assistant', aiOf = () => ROWS.filter(t => t.ai && !ACCT(t.acct).closed);
-const aiTag = t => t.ai ? ` <span class="tag" title="${t.ai === 'approved' ? 'Approved' : 'Category set'} by the AI assistant, 10 December">AI</span>` : '';
+const aiTag = t => t.ai ? ` <span class="tag" title="${{ approved: 'Approved', both: 'Category set and approved', categorised: 'Category set' }[t.ai]} by the AI assistant, 10 December">AI</span>` : '';
 function checked(ts) { const n = ts.filter(t => t.ai).length; ts.forEach(t => { delete t.ai; }); picked.clear(); toast(`${n} checked`); if (!aiOf().length && F.cat === AIFILTER) F.cat = null; }
 const F = { cat: null, payee: null, acct: null, from: '', to: '', noTransfers: false };
 const filterOn = () => !!(F.cat || F.payee || F.acct || F.from || F.to || F.noTransfers);
@@ -1286,7 +1286,7 @@ document.addEventListener('keydown', e => {
   const c = Q.get('category');
   if (Q.has('ai') || c === 'assistant') {
     const plain = ROWS.filter(t => !t.transfer && !t.splits && !ACCT(t.acct).closed);
-    plain.filter(t => t.state === 'c' && t.amt < 0).sort((a, b) => b.d.localeCompare(a.d)).slice(0, 4).forEach(t => { t.ai = 'approved'; t.bank = true; });
+    plain.filter(t => t.state === 'c' && t.amt < 0).sort((a, b) => b.d.localeCompare(a.d)).slice(0, 4).forEach((t, k) => { t.ai = k % 2 ? 'approved' : 'both'; t.bank = true; });
     plain.filter(t => t.fresh && t.cat).slice(0, 1).forEach(t => { t.ai = 'categorised'; });
   }
   if (c) F.cat = c === 'assistant' ? AIFILTER : c === 'none' ? NONE : c === 'attention' ? ATTN : (CAT_ROWS.find(r => lc(r.name) === lc(c) || lc(r.name).replace(/[^a-z]/g, '') === lc(c)) || {}).name || null;
