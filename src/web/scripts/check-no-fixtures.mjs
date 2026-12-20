@@ -76,6 +76,10 @@ const MARKERS = [
   // The top-up address comes from the server's link view; the server's kind-change refusal.
   'app.openfeed.au', 'Stop the feed before changing its kind.', 'The start date can only move earlier.',
   'so the start date cannot move earlier.', 'cannot reach its bank account just now.',
+  // The AI assistant (SPEC 4.40): the invented key and address, and the server's words the client only ever shows from an answer.
+  'sample_', 'opens_nothing', '192.168.1.20', 'so this address must work away from home.', 'This address only works on',
+  'need an HTTPS address, so they', 'Only an administrator can manage the AI assistant.', 'This was changed while you were looking at it.',
+  'includePayees is required when a first key is made.', 'leave includePayees out.',
   // A loan's rates and its bank's figures (SPEC 4.25): refusals the client only ever shows from an answer.
   'Only a loan account has rates.', 'A loan keeps at least one rate.', 'A loan rate must be between', 'There is no such rate on this loan.', 'Only a loan account has loan details.',
   'openfeed did not answer.',

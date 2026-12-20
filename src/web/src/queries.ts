@@ -50,6 +50,8 @@ export const keys = {
   bankConnections: (budgetId: string) => ['b', budgetId, 'bank-feed', 'connections'] as const,
   /** The unlinked bank accounts of working connections, read live (admin). */
   bankAccounts: (budgetId: string) => ['b', budgetId, 'bank-feed', 'bank-accounts'] as const,
+  /** The AI assistant's key as the settings page shows it (SPEC 4.40, admin); never the key itself. */
+  assistant: (budgetId: string) => ['b', budgetId, 'assistant'] as const,
   /** The loan simulator's saved scenarios (SPEC 4.27). */
   loanScenarios: (budgetId: string) => ['b', budgetId, 'loan-scenarios'] as const,
   /** A report read (SPEC 4.28), by tab and the filters sent. */
@@ -84,6 +86,7 @@ export const budgetsQuery = { queryKey: keys.budgets, queryFn: () => api.listBud
 export const useBudgets = () => useQuery(budgetsQuery);
 
 export const useAccounts = (b: string) => useQuery({ queryKey: keys.accounts(b), queryFn: () => api.forBudget(b).listAccounts() });
+export const useAssistant = (b: string) => useQuery({ queryKey: keys.assistant(b), queryFn: () => api.forBudget(b).getAssistant() });
 export const useBankConnections = (b: string, enabled = true) =>
   useQuery({ queryKey: keys.bankConnections(b), queryFn: () => api.forBudget(b).listBankConnections(), enabled });
 /**

@@ -11,6 +11,7 @@ import type {
 } from '../types';
 import { fixtureYnabImport } from './ynabImport';
 import { fixtureBankFeedLinks, type FixtureBankFeedLinksSeed } from './bankFeedLinks';
+import { fixtureAssistant, type FixtureAssistantSeed } from './assistant';
 import { fixtureLoanSimulator, type FixtureScenarioSeed } from './loanSimulator';
 import { fixtureReports } from './reports';
 import { fixtureValuations } from './valuations';
@@ -257,6 +258,8 @@ export interface FixtureOptions {
   bankFeed?: FixtureBankFeedSeed;
   /** Tests only: where the household's bank feed connections and links start (docs/SPEC.md 4.18). */
   bankFeedLinks?: FixtureBankFeedLinksSeed;
+  /** Tests only: where the household's AI assistant starts (docs/SPEC.md 4.40). */
+  assistant?: FixtureAssistantSeed;
   /** Tests only: where the household's bank file import starts (docs/SPEC.md 4.31). */
   fileImport?: FixtureFileImportSeed;
   /**
@@ -388,7 +391,7 @@ const GRANT_INCOMPLETE = 'Each budget needs its id and its access, view or edit.
 const GRANT_TWICE = 'Name each budget once only.';
 /** A budget's reads (its GETs) and the one write open to someone who may only view it: the simulator's run, which stores nothing. */
 const OPEN_TO_VIEWERS: ReadonlySet<string> = new Set<keyof BudgetApi>([
-  'listAccounts', 'listLoanRates', 'getValuations', 'listBankConnections', 'listBankAccounts', 'readLoanAtBank', 'listCategories', 'getNeed', 'categoryTransactions',
+  'listAccounts', 'listLoanRates', 'getValuations', 'listBankConnections', 'listBankAccounts', 'getAssistant', 'readLoanAtBank', 'listCategories', 'getNeed', 'categoryTransactions',
   'listScheduledItems', 'getRegister', 'listAllTransactions', 'searchPayees', 'listAllPayees', 'getBudget', 'getRunway', 'categoryMoves',
   'startLoanSimulation', 'listLoanScenarios', 'getLoanScenario', 'getReport', 'getSettings', 'runLoanSimulation',
 ]);
@@ -830,6 +833,10 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
         txns.push({ ...blankTx(accountId, date, cents), payeeName: 'Starting balance', state: 'cleared', isStartingBalance: true });
       },
       rowsToJudge: (accountId, date) => txns.filter((t) => t.accountId === accountId && (t.date < date || t.isStartingBalance)),
+    });
+    const assistant = fixtureAssistant({
+      seed: budgetId === FIXTURE_BUDGET_ID ? options.assistant ?? {} : {}, isAdmin: () => me().isAdmin, maker: () => me().displayName,
+      today: FIXTURE_TODAY, newId, requireFresh,
     });
     const ynab = fixtureYnabImport(() => me().isAdmin, {
       get: () => budgets.find((x) => x.id === budgetId)?.importSourceId ?? null,
@@ -3302,6 +3309,10 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       listBankConnections: () => requireSignIn(() => feeds.listConnections()),
       removeBankConnection: (id) => requireSignIn(() => { feeds.removeConnection(id); }),
       listBankAccounts: () => requireSignIn(() => feeds.listBankAccounts()),
+      getAssistant: () => requireSignIn(() => assistant.view()),
+      makeAssistantKey: (body) => requireSignIn(() => assistant.make(body)),
+      setAssistantPayees: (body) => requireSignIn(() => assistant.setPayees(body)),
+      turnOffAssistant: () => requireSignIn(() => { assistant.turnOff(); }),
       linkBank: (id, body) => requireSignIn(() => feeds.link(id, body)),
       moveBankStart: (id, body) => requireSignIn(() => feeds.moveStart(id, body)),
       unlinkBank: (id) => requireSignIn(() => { feeds.unlink(id); }),

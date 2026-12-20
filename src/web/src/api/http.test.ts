@@ -182,6 +182,22 @@ describe('http api client', () => {
     expect(f.mock.calls[1]?.[1]?.body).toBe(JSON.stringify({ belowZero: true }));
   });
 
+  it('manages a budget’s AI assistant key under that budget, with the password in the body only', async () => {
+    const f = fakeFetch(200, {});
+    const api = createHttpApi({ fetch: f }).forBudget('b1');
+    await api.getAssistant();
+    await api.makeAssistantKey({ replaces: null, includePayees: false, currentPassword: 'p' });
+    await api.setAssistantPayees({ keyId: 'k1', includePayees: true, currentPassword: 'p' });
+    f.mockResolvedValueOnce(new Response(null, { status: 204 }));
+    await api.turnOffAssistant();
+    expect(f.mock.calls.map(([url, init]) => [init?.method, url, init?.body])).toEqual([
+      ['GET', '/api/budgets/b1/assistant', undefined],
+      ['POST', '/api/budgets/b1/assistant/key', '{"replaces":null,"includePayees":false,"currentPassword":"p"}'],
+      ['PUT', '/api/budgets/b1/assistant/payees', '{"keyId":"k1","includePayees":true,"currentPassword":"p"}'],
+      ['DELETE', '/api/budgets/b1/assistant', undefined],
+    ]);
+  });
+
   it('reads what proof a 403 asks for, and nothing else', async () => {
     const asked = createHttpApi({ fetch: fakeFetch(403, { detail: 'Enter your current password to make this change.', freshSignIn: 'password' }) });
     await expect(asked.updateSignInSettings({ version: 0, passwordEnabled: false })).rejects.toMatchObject({ status: 403, freshSignIn: 'password' });

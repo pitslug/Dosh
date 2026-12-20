@@ -6,7 +6,7 @@ const viewer = (onBudgetViewOnly?: (budgetId: string, words: string) => void) =>
 
 /** The reads, and the one write open to a viewer (SPEC 4.39). Named here as well as in the fixtures, so adding one to that list alone fails. */
 const OPEN = [
-  'categoryMoves', 'categoryTransactions', 'getBudget', 'getLoanScenario', 'getNeed', 'getRegister', 'getReport', 'getRunway', 'getSettings', 'getValuations',
+  'categoryMoves', 'categoryTransactions', 'getAssistant', 'getBudget', 'getLoanScenario', 'getNeed', 'getRegister', 'getReport', 'getRunway', 'getSettings', 'getValuations',
   'listAccounts', 'listAllPayees', 'listAllTransactions', 'listBankAccounts', 'listBankConnections', 'listCategories', 'listLoanRates', 'listLoanScenarios',
   'listScheduledItems', 'readLoanAtBank', 'runLoanSimulation', 'searchPayees', 'startLoanSimulation',
 ];

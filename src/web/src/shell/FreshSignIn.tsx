@@ -50,15 +50,15 @@ export function useFreshSignIn() {
 /**
  * What the server asked for, where the change was made: the password box, or the
  * single sign-on explanation with its button (the mock-up's "Confirm it is you"
- * box). `section` and `step` say where the round trip comes back to; `beforeLeave`
+ * box). `section` and `step` say where the round trip comes back to in Settings, or `returnTo` gives another page's path; `beforeLeave`
  * runs before the browser goes to the provider (to keep a draft). It is a form of
  * its own, so never put it inside another form. `why` says what the change does, where the server's words do not name it.
  */
-export function FreshProof({ fresh, idPrefix, section, step, onRetry, beforeLeave, onCancel, why }: {
-  fresh: ReturnType<typeof useFreshSignIn>; idPrefix: string; section: SettingsSection; step?: string; why?: string; onRetry: () => void; beforeLeave?: () => void;
+export function FreshProof({ fresh, idPrefix, section, step, returnTo, onRetry, beforeLeave, onCancel, why }: {
+  fresh: ReturnType<typeof useFreshSignIn>; idPrefix: string; why?: string; onRetry: () => void; beforeLeave?: () => void;
   /** Runs on Cancel, after the box closes: drop whatever request was being held for the retry. */
   onCancel?: () => void;
-}) {
+} & ({ section: SettingsSection; step?: string; returnTo?: undefined } | { returnTo: string; section?: undefined; step?: undefined })) {
   const cancel = () => { fresh.reset(); onCancel?.(); };
   if (fresh.need === 'password') {
     const submit = (e: FormEvent) => { e.preventDefault(); if (fresh.password) onRetry(); };
@@ -85,7 +85,7 @@ export function FreshProof({ fresh, idPrefix, section, step, onRetry, beforeLeav
         <div className="btnrow" style={{ marginTop: 0 }}>
           <button type="button" className="btn blue sm" onClick={() => {
             beforeLeave?.();
-            window.location.assign(api.oidcReauthUrl(settingsReturnUrl(section, step ? { step } : {})));
+            window.location.assign(api.oidcReauthUrl(returnTo ?? settingsReturnUrl(section, step ? { step } : {})));
           }}>
             Confirm with single sign-on
           </button>
