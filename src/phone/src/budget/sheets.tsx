@@ -4,7 +4,7 @@ import type { BudgetCategory, BudgetMonth } from '../../../web/src/api/types';
 import { findCategory, visibleGroups } from '../../../web/src/budget/logic';
 import { fundAnswerMessage, fundChoicesFor, fundSources, untilPayMessage, type FundKey, type FundPick } from '../../../web/src/budget/fundChoices';
 import { centsToEntry, formatMoney } from '../../../web/src/money';
-import { dayText, monthName } from '../../../web/src/dates';
+import { dayText } from '../../../web/src/dates';
 import { amountOf } from '../amount';
 import { STILL_SAVING, useCategoryTransactions, useSigned, useWrite } from '../data';
 import { Amount, Keypad } from '../ui/Keypad';
@@ -12,7 +12,7 @@ import { Button, Heading, Icon, Pill, Row, Rows, T } from '../ui/parts';
 import { Sheet } from '../ui/Sheet';
 import { C, F } from '../ui/theme';
 import { categoryOf, pickGroups, sideCents, sideName, UNALLOCATED, type Side } from './sides';
-import { underName } from './words';
+import { monthBeside, underName } from './words';
 
 export const Problem = ({ text }: { text: string }) => (text ? <T color={C.over} accessibilityRole="alert" style={s.problem}>{text}</T> : null);
 
@@ -59,7 +59,7 @@ export interface Move { title: string; from: Side | null; to: Side | null; text:
 export const moveOf = (title: string, start: { from: Side | null; to: Side | null; cents: number }): Move => ({ title, from: start.from, to: start.to, text: start.cents ? centsToEntry(start.cents) : '' });
 
 export function MoveSheet({ data, move, onChange, onPick, onClose }: { data: BudgetMonth; move: Move; onChange: (m: Move) => void; onPick: (end: 'from' | 'to') => void; onClose: () => void }) {
-  const { api } = useSigned();
+  const { api, month } = useSigned();
   const { send, busy, problem } = useWrite(data.budgetId);
   const cents = amountOf(move.text);
   const { from, to } = move;
@@ -85,7 +85,7 @@ export function MoveSheet({ data, move, onChange, onPick, onClose }: { data: Bud
     );
   };
   return (
-    <Sheet title={move.title} onClose={onClose}>
+    <Sheet title={data.month === month ? move.title : `${move.title} in ${monthBeside(data.month, month)}`} onClose={onClose}>
       <ScrollView style={{ flexShrink: 1 }} keyboardShouldPersistTaps="handled"><View style={busy && { opacity: 0.6 }}>
       <View style={s.flow}>
         <View style={{ flex: 1 }}>{end('from')}{end('to')}</View>
@@ -182,7 +182,7 @@ export function AllocateSheet({ data, onAsk, onOne, onClose }: { data: BudgetMon
       <View style={[busy && { opacity: 0.6 }, { paddingBottom: 12 }]}>
         <Rows>
           {pay && row('pay', 'Fund until next pay', `Needed before ${dayText(pay.payDate)}`, true)}
-          {row('month', 'Fund underfunded', `Everything short ${data.month === month ? 'this month' : `in ${monthName(data.month)}`}`, !pay)}
+          {row('month', 'Fund underfunded', `Everything short ${data.month === month ? 'this month' : `in ${monthBeside(data.month, month)}`}`, !pay)}
           <Row name="One category" right={<Icon name="right" size={16} />} onPress={busy ? undefined : onOne} />
         </Rows>
       </View>
@@ -193,6 +193,7 @@ export function AllocateSheet({ data, onAsk, onOne, onClose }: { data: BudgetMon
 /** Where the money comes from when Unallocated does not cover it all. Below zero is only ever chosen, never the default. */
 export function FundSheet({ data, kind, onClose }: { data: BudgetMonth; kind: FundKind; onClose: () => void }) {
   const { fund, busy, problem } = useFund(data);
+  const { month } = useSigned();
   const covered = coveredOf(data, kind), total = totalOf(data, kind);
   const choices = fundChoicesFor(covered, fundSources({ groups: visibleGroups(data.groups) }));
   const [key, setKey] = useState<FundKey | null>(covered > 0 ? 'unallocated' : null);
@@ -202,7 +203,7 @@ export function FundSheet({ data, kind, onClose }: { data: BudgetMonth; kind: Fu
     <Sheet title={kind === 'pay' ? 'Fund until next pay' : 'Fund underfunded'} onClose={onClose}>
       <View style={s.top}><View style={{ flex: 1 }}>
         <T face="display" size={42} adjustsFontSizeToFit numberOfLines={1} maxFontSizeMultiplier={1.2}>{formatMoney(total)}</T>
-        <T color={C.muted}>{kind === 'pay' && data.fund.untilPay ? `Needed before ${dayText(data.fund.untilPay.payDate)}` : monthName(data.month)}</T>
+        <T color={C.muted}>{kind === 'pay' && data.fund.untilPay ? `Needed before ${dayText(data.fund.untilPay.payDate)}` : monthBeside(data.month, month)}</T>
       </View></View>
       <T face="display" size={15} accessibilityRole="header" style={s.recent}>Take it from</T>
       <ScrollView style={{ flexShrink: 1 }} accessibilityRole="radiogroup">

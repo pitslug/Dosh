@@ -3,14 +3,14 @@ import { Pressable, RefreshControl, ScrollView, StyleSheet, View } from 'react-n
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { BudgetCategory, BudgetMonth, IsoMonth } from '../../../web/src/api/types';
 import { leaves, visibleGroups } from '../../../web/src/budget/logic';
-import { addMonths, monthName, monthShortTitle, monthTitle } from '../../../web/src/dates';
+import { addMonths, monthShortTitle, monthTitle } from '../../../web/src/dates';
 import { formatMoney } from '../../../web/src/money';
 import { STILL_SAVING, useMonth, useSigned } from '../data';
 import { Heading, Icon, Pill, Row, Rows, Stale, T } from '../ui/parts';
 import { C } from '../ui/theme';
 import { AllocateSheet, CategoryCard, FundSheet, MoveSheet, moveOf, PickSheet, type FundKind, type Move } from './sheets';
 import { categoryOf, holdsMoney, startOfMove, UNALLOCATED } from './sides';
-import { underName } from './words';
+import { monthBeside, underName } from './words';
 
 type Open = { at: 'category'; id: string } | { at: 'allocate' } | { at: 'fund'; kind: FundKind } | { at: 'move'; move: Move } | { at: 'pick'; end: 'from' | 'to'; move: Move };
 
@@ -22,7 +22,7 @@ export function BudgetScreen({ month, onTurn, onMenu, tabs }: { month: IsoMonth;
   const read = useMonth(month);
   const [open, setOpen] = useState<Open | null>(null);
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(new Set());
-  const [pulled, setPulled] = useState(false);
+  const [pulled, setPulled] = useState<IsoMonth | null>(null); // the month being read again by a pull
   // A sheet belongs to the month it was opened on: when that changes, it closes for good.
   const [was, setWas] = useState(month);
   if (was !== month) { setWas(month); setOpen(null); }
@@ -36,7 +36,7 @@ export function BudgetScreen({ month, onTurn, onMenu, tabs }: { month: IsoMonth;
   const toChange = (act: () => void) => { if (saving) say({ text: STILL_SAVING }); else act(); };
   const toMove = (title: string, c: BudgetCategory) => data && setOpen({ at: 'move', move: moveOf(title, startOfMove(data, c)) });
   const fold = (id: string) => setUnfolded((was) => { const now = new Set(was); if (!now.delete(id)) now.add(id); return now; });
-  const refresh = async () => { setPulled(true); await read.refetch(); setPulled(false); };
+  const refresh = async () => { setPulled(month); await read.refetch(); setPulled((now) => (now === month ? null : now)); };
 
   const groups = shown ? visibleGroups(shown.groups).filter((g) => g.categories.length > 0) : [];
   const over = data && mayEdit ? leaves(groups).filter((c) => c.figures.availableCents < 0 && holdsMoney(data, c.id)) : [];
@@ -70,12 +70,12 @@ export function BudgetScreen({ month, onTurn, onMenu, tabs }: { month: IsoMonth;
         </View>
         {month !== own && (
           <View style={s.other}>
-            <T style={{ flex: 1 }}>{`${month > own ? 'Looking ahead to' : 'Looking back at'} ${monthName(month)}`}</T>
+            <T style={{ flex: 1 }}>{`${month > own ? 'Looking ahead to' : 'Looking back at'} ${monthBeside(month, own)}`}</T>
             <Pressable accessibilityRole="button" onPress={() => onTurn(own)} style={({ pressed }) => [s.back, pressed && { opacity: 0.6 }]}><T face="bold" color={C.now}>This month</T></Pressable>
           </View>
         )}
         {read.isError && <Stale error={read.error} onAgain={() => void read.refetch()} />}
-        <ScrollView refreshControl={<RefreshControl refreshing={pulled} onRefresh={() => void refresh()} colors={[C.now]} />} contentContainerStyle={{ paddingBottom: 40 }}>
+        <ScrollView refreshControl={<RefreshControl refreshing={pulled === month} onRefresh={() => void refresh()} colors={[C.now]} />} contentContainerStyle={{ paddingBottom: 40 }}>
           {over.slice(0, 3).map((c) => (
             <View key={c.id} style={s.over}>
               <T face="medium" color={C.overInk} style={{ flex: 1 }}>{`${c.name} is overspent by ${formatMoney(-c.figures.availableCents)}`}</T>

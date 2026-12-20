@@ -460,7 +460,7 @@ describe('another month', () => {
     expect(screen.queryByText('This month')).toBeNull();
     await turn('after');
     expect(await screen.findByText(formatMoney(of(await at('2027-01'), 'groceries').availableCents))).toBeTruthy();
-    expect(screen.getByText('Jan 2027')).toBeTruthy();
+    expect(screen.getByText('Jan 2027').props).toMatchObject({ accessibilityLabel: 'January 2027', accessibilityLiveRegion: 'polite' });
     expect(screen.getByText('Looking ahead to January')).toBeTruthy();
     expect(screen.getByText(formatMoney((await at('2027-01')).unallocatedCents))).toBeTruthy();
     await press('This month');
@@ -500,6 +500,7 @@ describe('another month', () => {
     await turn('after');
     expect(await screen.findByText('Something went wrong.')).toBeTruthy();
     expect(screen.queryByText(/\$/)).toBeNull();
+    expect(screen.queryByText('Groceries')).toBeNull(); // nor names that will get none
     await press('This month');
     expect(await screen.findByText(formatMoney((await now()).unallocatedCents))).toBeTruthy();
   });
@@ -511,6 +512,7 @@ describe('another month', () => {
     expect(screen.queryByText('Fund until next pay')).toBeNull();
     expect(screen.getByText('Everything short in January')).toBeTruthy();
     await press('One category');
+    expect(screen.getByText('Allocate in January')).toBeTruthy();
     await fireEvent.press(screen.getByRole('button', { name: 'To choose a category' }));
     await press('Groceries', -1 + screen.getAllByText('Groceries').length);
     await type('5');
@@ -555,6 +557,54 @@ describe('another month', () => {
     expect(screen.queryByText('One category')).toBeNull(); // a sheet belongs to its month
     await turn('after'); await settled();
     expect(screen.queryByText('One category')).toBeNull(); // and closed for good
+  });
+  it('stays when the person was only away a moment, though the day turned while they were looking', async () => {
+    const heard: ((state: string) => void)[] = [];
+    jest.spyOn(AppState, 'addEventListener').mockImplementation(((_: string, f: (state: string) => void) => { heard.push(f); return { remove: () => undefined }; }) as never);
+    const be = (state: string) => act(async () => { for (const f of heard) f(state); await new Promise((done) => setTimeout(done, 50)); });
+    await open();
+    jest.setSystemTime(new Date(2026, 11, 11, 0, 10));
+    await turn('after'); await settled();
+    await be('inactive'); await be('background'); jest.setSystemTime(new Date(2026, 11, 11, 0, 11)); await be('active');
+    expect(screen.getByText('Jan 2027')).toBeTruthy();
+  });
+  it('is followed again once the person turns back to this one', async () => {
+    const ticks: (() => void)[] = [];
+    const real = global.setInterval;
+    jest.spyOn(global, 'setInterval').mockImplementation(((f: () => void, ms: number) => { if (ms !== 60_000) return real(f, ms); ticks.push(f); return real(() => undefined, 1e9); }) as never);
+    await open();
+    await turn('after'); await turn('before'); await settled();
+    jest.setSystemTime(new Date(2027, 0, 1, 0, 0, 30));
+    await act(async () => { for (const f of ticks) f(); await new Promise((done) => setTimeout(done, 250)); });
+    expect(screen.getByText('Jan 2027')).toBeTruthy();
+    expect(screen.queryByText(/^Looking/)).toBeNull();
+  });
+  it('names the year once the month alone could be taken for another', async () => {
+    await open();
+    for (let i = 0; i < 5; i++) await turn('after');
+    expect(screen.getByText('Looking ahead to May')).toBeTruthy();
+    await turn('after'); await settled();
+    expect(screen.getByText('Looking ahead to June 2027')).toBeTruthy();
+    await press('Allocate');
+    expect(screen.getByText('Everything short in June 2027')).toBeTruthy();
+  });
+  it('is not said to be refreshing because the one before it still is', async () => {
+    await open();
+    const real = home.getBudget, pulling = () => {
+      let up = screen.getByText('Groceries').parent;
+      while (up && !up.props.refreshControl) up = up.parent;
+      return (up!.props.refreshControl as { props: { refreshing: boolean; onRefresh: () => void } }).props;
+    };
+    let answer = () => undefined as void;
+    const held = new Promise<void>((go) => { answer = go; });
+    home.getBudget = async (m, ...a) => { if (m === MONTH) await held; return real(m, ...a); };
+    try {
+      await act(async () => { pulling().onRefresh(); });
+      expect(pulling().refreshing).toBe(true);
+      await turn('after'); await settled();
+      expect(pulling().refreshing).toBe(false);
+    } finally { await act(async () => { answer(); await new Promise((done) => setTimeout(done, 50)); }); }
+    expect(pulling().refreshing).toBe(false);
   });
   it('becomes this month, with nothing more to say, when its first day comes', async () => {
     const ticks: (() => void)[] = [];

@@ -52,13 +52,12 @@ export function useThisMonth(): IsoMonth {
  */
 export function useTurnedMonth(own: IsoMonth): [IsoMonth, (to: IsoMonth) => void] {
   const [turned, setTurned] = useState<IsoMonth | null>(null);
-  const day = useRef(toIso(new Date()));
+  const left = useRef<string | null>(null); // the day the app was last put aside
   useEffect(() => {
     const heard = AppState.addEventListener('change', (state) => {
       const today = toIso(new Date());
-      if (state !== 'active' || day.current === today) return;
-      day.current = today;
-      setTurned(null);
+      if (state !== 'active') { left.current = today; return; }
+      if (left.current !== null && left.current !== today) setTurned(null);
     });
     return () => heard.remove();
   }, []);
