@@ -183,7 +183,9 @@ You need a Dosh server your phone can open in its browser at an address that sta
 2. Open the download. Android asks whether your browser may install apps: allow it, go back, and press **Install**. You can turn that off again afterwards.
 3. Open Dosh, type the address you use in your browser, and sign in as you do there.
 
-**Updates.** When there is a new version, the app's menu says so (press the budget's name at the top). Download the new `.apk` and install it over the old one. Update your server first: the app says so if it needs a newer one.
+**Updates.** Update your server first. The app then shows a dot beside the budget's name: press the name, then **Update**, and Android asks you to confirm. The first time it also asks whether Dosh may install apps.
+
+**Google Play Protect** may say it hasn't seen the app before, when you install or update. Press **Scan app** to have Google check it, or **More details**, then **Install without scanning**.
 
 ---
 

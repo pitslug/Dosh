@@ -17,7 +17,7 @@ type Open = { at: 'category'; id: string } | { at: 'allocate' } | { at: 'fund'; 
 /** What each category has, with everything that is done to it opening over the page. `onMenu` opens the budgets. `tabs` is
  * drawn at the page's foot, under its sheets. */
 export function BudgetScreen({ onMenu, tabs }: { onMenu: () => void; tabs: ReactNode }) {
-  const { budget, mayEdit, month, saving, say } = useSigned();
+  const { budget, mayEdit, month, news, saving, say } = useSigned();
   const edges = useSafeAreaInsets();
   const read = useMonth();
   const [open, setOpen] = useState<Open | null>(null);
@@ -38,8 +38,8 @@ export function BudgetScreen({ onMenu, tabs }: { onMenu: () => void; tabs: React
       <View style={{ flex: 1 }} importantForAccessibility={open ? 'no-hide-descendants' : 'auto'}>
         <View style={[s.top, { paddingTop: edges.top + 10 }]}>
           <View style={s.bar}>
-            <Pressable accessibilityRole="button" accessibilityLabel={`${budget.name}, budgets and signing out`} onPress={onMenu} style={s.who}>
-              <T face="bold" color="#fff" numberOfLines={1} style={{ flexShrink: 1 }}>{budget.name}</T><Icon name="down" size={16} color="#fff" />
+            <Pressable accessibilityRole="button" accessibilityLabel={`${budget.name}, budgets and signing out${news ? ', new version available' : ''}`} onPress={onMenu} style={s.who}>
+              <T face="bold" color="#fff" numberOfLines={1} style={{ flexShrink: 1 }}>{budget.name}</T><Icon name="down" size={16} color="#fff" />{news && <View style={s.news} />}
             </Pressable>
             <T color={C.onInk}>{monthTitle(month)}</T>
           </View>
@@ -121,6 +121,7 @@ function Parent({ data, category: c, first, open, onFold, onOpen }: { data: Budg
 }
 
 const s = StyleSheet.create({
+  news: { width: 10, height: 10, borderRadius: 5, marginLeft: 2, backgroundColor: C.linkOnInk },
   top: { backgroundColor: C.ink, paddingHorizontal: 16, paddingBottom: 16 },
   bar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, minHeight: 44 },
   who: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44, flexShrink: 1 },

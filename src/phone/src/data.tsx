@@ -53,6 +53,8 @@ export interface Signed {
   /** Whether the person may change this budget (docs/SPEC.md 4.39): nothing that changes it is drawn otherwise. */
   mayEdit: boolean;
   month: IsoMonth;
+  /** Whether there is a new version of the app to fetch, in the menu. */
+  news: boolean;
   say: (said: Said) => void;
   /**
    * Takes the one place for a change on its way, or answers false while another holds it; `free` gives it back. It belongs to

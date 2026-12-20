@@ -49,6 +49,7 @@ svg { display: block; flex: none; }
 .screen { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .top { background: var(--ink); color: #fff; padding: 14px 16px 18px; }
 .bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; }
+.news { width: 10px; height: 10px; border-radius: 50%; background: #8fd6c4; } .upbox { display: grid; gap: 10px; margin: 16px 16px 0; padding: 14px; border-radius: 14px; background: var(--now-bg, #dff1ec); } .upline { display: flex; align-items: center; gap: 10px; } .upline span { flex: 1; height: 8px; border-radius: 4px; background: #fff; overflow: hidden; } .upline i { display: block; width: 42%; height: 100%; background: var(--now); }
 .who { display: flex; align-items: center; gap: 6px; font-weight: 600; min-height: 44px; }
 .month { color: #b4c5c2; }
 .un { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; width: 100%; margin-top: 8px; }
@@ -186,7 +187,7 @@ const MARK = '<svg width="52" height="52" viewBox="11 8 44 48" aria-hidden="true
 const c = (id, name, avail, alloc, spent, need, sub) => ({ id, name, avail, alloc, spent, need, sub });
 const t = (id, day, acct, payee, amt, cat, more) => ({ id, day, acct, payee, amt, cat, ...more });
 const START = () => ({
-  un: 34200, open: false, budget: 'Household', tab: 'budget', acct: null, find: '', sheet: null, add: null, move: null, toast: null,
+  up: 'new', un: 34200, open: false, budget: 'Household', tab: 'budget', acct: null, find: '', sheet: null, add: null, move: null, toast: null,
   groups: [
     { name: 'Living', items: [
       c('groceries', 'Groceries', 116720, 160000, 43280, 160000, '$400 a week'),
@@ -285,7 +286,7 @@ const parent = i => { const sum = i.items.reduce((t, x) => t + x.avail, 0);
   return `<button class="row" data-a="twist" aria-expanded="${S.open}"><span><strong>${esc(i.name)} <span class="twist ${S.open ? 'open' : ''}">${ICON.right}</span></strong><small>${i.items.length} line items</small></span><span class="pill ${i.items.some(x => cls(x) === 'short') ? 'short' : ''}">${money(sum)}</span></button>${S.open ? `<div class="kids">${i.items.map(row).join('')}</div>` : ''}`; };
 function budget() {
   const over = leaves().filter(i => i.avail < 0);
-  return `<div class="screen" id="scroll"><header class="top"><div class="bar"><button class="who" data-a="menu">${esc(S.budget)} ${ICON.down}</button><span class="month">December 2026</span></div>
+  return `<div class="screen" id="scroll"><header class="top"><div class="bar"><button class="who" data-a="menu">${esc(S.budget)} ${ICON.down}${S.up ? '<i class="news" aria-label="New version available"></i>' : ''}</button><span class="month">December 2026</span></div>
     <button class="un" data-a="allocate"><span><span>Unallocated</span><b class="${S.un < 0 ? 'below' : ''}">${money(S.un)}</b></span><i>Allocate</i></button></header>
     ${over.map(i => `<button class="warn" data-a="cover" data-v="${i.id}"><span>${esc(i.name)} is overspent by ${money(-i.avail)}</span><b>Cover it</b></button>`).join('')}
     ${S.groups.map(g => `<h2 class="grp">${esc(g.name)}</h2><div class="rows">${g.items.map(i => i.items ? parent(i) : row(i)).join('')}</div>`).join('')}<div class="pad"></div></div>`;
@@ -344,7 +345,7 @@ const SHEETS = {
   look() { const x = txn(S.sheet.id);
     return `<div class="sheet">${sbar(x.payee)}<div class="body"><div class="avail"><b>${money(x.amt)}</b><span>${when(x.day)} \u00b7 ${esc(x.acct)}</span></div>${(x.lines || []).map(l => `<div class="plainrow"><span>${esc(nameOf(l[0]))}</span><span>${money(l[1])}</span></div>`).join('')}<div class="plainrow"><small>${x.lines ? 'Splits' : 'Transfers'} are changed on the website.</small></div></div></div>`; },
   pick() { const p = S.sheet; return `<div class="sheet tall pick">${sbar(p.title)}${p.search ? `<div class="search"><input id="find" placeholder="Search" aria-label="Search" autocomplete="off" value=""></div>` : ''}<div class="body" id="found">${found('')}</div></div>`; },
-  menu() { return `<div class="sheet">${sbar('Budgets')}<div class="body">${['Household', 'Trying things out'].map(b => `<button class="row" data-a="budget" data-v="${b}"><strong>${b}</strong>${b === S.budget ? ICON.tick : ''}</button>`).join('')}<h3 class="sub">Alex</h3><div class="plainrow"><span>Connected to dosh.example.net</span></div><div style="padding:10px 16px"><button class="btn ghost" data-a="sign1">Sign out</button></div></div></div>`; },
+  menu() { return `<div class="sheet">${sbar('Budgets')}<div class="body">${['Household', 'Trying things out'].map(b => `<button class="row" data-a="budget" data-v="${b}"><strong>${b}</strong>${b === S.budget ? ICON.tick : ''}</button>`).join('')}${S.up ? `<div class="upbox"><strong>${S.up === 'new' ? 'New version: 1.3.0' : 'Downloading 1.3.0'}</strong>${S.up === 'new' ? '<button class="btn" data-a="update">Update</button>' : '<div class="upline"><span><i></i></span>42%</div><button class="btn ghost" data-a="unupdate">Cancel</button>'}</div>` : ''}<h3 class="sub">Alex</h3><div class="plainrow"><span>Connected to dosh.example.net</span></div><div style="padding:10px 16px"><button class="btn ghost" data-a="sign1">Sign out</button></div></div></div>`; },
 };
 const purse = f => Math.min(total(f.kind), f.from === 'un' ? S.un : f.from === 'all' ? Infinity : SPARE[f.from]);
 function doFund(f) {
@@ -385,7 +386,7 @@ const spend = (id, v) => { if (id === 'un') S.un += v; else { const i = cat(id);
 function effect(x, dir) { S.accts.find(a => a.name === x.acct).bal += x.amt * dir; if (x.cat) spend(x.cat, x.amt * dir); }
 function setApproved(x, id) { if (x.cat !== id) { effect(x, -1); x.cat = id; effect(x, 1); } x.wait = false; }
 const DO = {
-  tab(v) { S.tab = v; S.acct = null; S.find = ''; S.sheet = null; }, acct(v) { S.acct = v; S.find = ''; }, back() { S.acct = null; S.find = ''; }, twist() { S.open = !S.open; }, open(v) { S.sheet = { type: 'category', id: v }; }, menu() { S.sheet = { type: 'menu' }; },
+  tab(v) { S.tab = v; S.acct = null; S.find = ''; S.sheet = null; }, acct(v) { S.acct = v; S.find = ''; }, back() { S.acct = null; S.find = ''; }, twist() { S.open = !S.open; }, open(v) { S.sheet = { type: 'category', id: v }; }, menu() { S.sheet = { type: 'menu' }; }, update() { S.up = 'loading'; }, unupdate() { S.up = 'new'; },
   budget(v) { S.budget = v; S.sheet = null; }, sign1() { S.sign = 1; S.sheet = null; S.toast = null; }, sign2() { S.sign = 2; }, signed() { S.sign = 0; S.tab = 'budget'; },
   allocate() { S.sheet = { type: 'allocate' }; }, one() { openMove('Allocate', 'un', null); },
   fund(v) { const f = { kind: v, from: S.un > 0 ? 'un' : null }; if (S.un >= total(v)) return doFund(f); S.fund = f; S.sheet = { type: 'fund' }; }, from(v) { S.fund.from = v; }, dofund() { doFund(S.fund); }, cover(v) { openMove('Cover ' + cat(v).name, S.un >= -cat(v).avail ? 'un' : null, v, (-cat(v).avail / 100).toFixed(2)); },
