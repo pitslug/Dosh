@@ -66,7 +66,8 @@ public class AssistantMarkTests
 
         (Guid?, bool)[] rowEffects = [(null, false), (x, false), (y, false), (null, true)];
         (Guid?, bool)[] markEffects = [(null, false), (x, false), (null, true)];
-        string[] kinds = ["plain", "split", "line", "transfer"];
+        // A transfer leg, and rows with only one of its two fields, so each clause of the rule is needed on its own.
+        string[] kinds = ["plain", "split", "line", "transfer", "accountOnly", "pairOnly"];
         var day = new DateOnly(2026, 11, 2);
         await host.WithDbAsync(async db =>
         {
@@ -85,7 +86,8 @@ public class AssistantMarkTests
                                     };
                                     var row = Row();
                                     var marked = row;
-                                    if (kind == "transfer") (row.TransferAccountId, row.TransferPairId) = (other, Guid.NewGuid());
+                                    if (kind is "transfer" or "accountOnly") row.TransferAccountId = other;
+                                    if (kind is "transfer" or "pairOnly") row.TransferPairId = Guid.NewGuid();
                                     db.Add(row);
                                     if (kind is "split" or "line")
                                     {
@@ -269,6 +271,59 @@ public class AssistantMarkTests
         Assert.Equal(2, (await api.Get($"/api/transactions?accountId={everyday}&category={food}")).GetProperty("assistantCount").GetInt32());
     }
 
+    [Fact]
+    public async Task A_marked_row_a_person_splits_or_turns_into_a_transfer_carries_no_mark_in_either_register()
+    {
+        using var host = new TestHost();
+        var api = new TestApi(host.CreateClient());
+        var account = await api.CreateAccount(BudgetKit.Name("Everyday"));
+        var saver = await api.CreateAccount(BudgetKit.Name("Saver"));
+        var food = await api.NewCategory(BudgetKit.Name("Groceries"));
+        var home = await api.NewCategory(BudgetKit.Name("Household"));
+        // Approved with no category, so after the edit only the split or the transfer can hide the mark: no category, not income,
+        // not waiting, as the mark records.
+        // Stored as such a row stands (the importer refuses to clear a row with no category; a starting balance row was one).
+        var ids = new List<Guid>();
+        await host.WithDbAsync(async db =>
+        {
+            for (var i = 0; i < 3; i++)
+            {
+                var row = new Transaction
+                {
+                    AccountId = account, Date = new DateOnly(2026, 11, 3 + i), AmountCents = -2500, Memo = "", State = TransactionState.Cleared,
+                    ImportId = "bank-feed:" + Guid.NewGuid().ToString("N"), CreatedAt = Timestamps.ToMicroseconds(DateTimeOffset.UtcNow),
+                };
+                db.Add(row);
+                ids.Add(row.Id);
+            }
+            await db.SaveChangesAsync();
+        });
+        var (split, transfer, kept) = (ids[0], ids[1], ids[2]);
+        foreach (var id in new[] { split, transfer, kept }) await MarkAsync(host.Services, id, gaveCategory: false, approved: true);
+        Assert.NotNull(MarkOf(await api.Transaction(account, split)));
+
+        var splitAnswer = await api.Ok(api.Patch($"/api/transactions/{split}", new
+        {
+            splits = new[] { new { categoryId = food, amountCents = -1500 }, new { categoryId = home, amountCents = -1000 } },
+        }));
+        Assert.Equal((JsonValueKind.Null, false, false), (splitAnswer.GetProperty("categoryId").ValueKind, splitAnswer.GetProperty("isIncome").GetBoolean(),
+            splitAnswer.GetProperty("needsApproval").GetBoolean()));
+        Assert.Null(MarkOf(splitAnswer));
+        var transferAnswer = await api.Ok(api.Patch($"/api/transactions/{transfer}", new { transferAccountId = saver }));
+        Assert.Equal((JsonValueKind.Null, false), (transferAnswer.GetProperty("categoryId").ValueKind, transferAnswer.GetProperty("needsApproval").GetBoolean()));
+        Assert.Null(MarkOf(transferAnswer));
+
+        var register = (await api.Transactions(account)).EnumerateArray().ToDictionary(r => r.Id());
+        var all = (await api.Get("/api/transactions")).GetProperty("transactions").EnumerateArray().ToDictionary(r => r.Id());
+        foreach (var rows in new[] { register, all })
+        {
+            Assert.Null(MarkOf(rows[split]));
+            Assert.Null(MarkOf(rows[transfer]));
+            Assert.NotNull(MarkOf(rows[kept]));
+        }
+        Assert.Equal(1, (await api.Get("/api/transactions")).GetProperty("assistantCount").GetInt32());
+    }
+
     // ---------------------------------------------------------------- Checked
 
     [Fact]
@@ -377,5 +432,43 @@ public class AssistantMarkTests
         Assert.True(hook.Ran);
         Assert.Equal(1, answer.GetProperty("checked").GetInt32());
         Assert.Equal(newer, Assert.Single(await MarksAsync(host)).Id);
+    }
+
+    [Fact]
+    public async Task Checked_that_keeps_clashing_answers_409_and_removes_nothing()
+    {
+        using var host = new TestHost();
+        var clashes = new ClashOnMarkDelete();
+        host.Interceptors.Add(clashes);
+        var api = new TestApi(host.CreateClient());
+        var account = await api.CreateAccount(BudgetKit.Name("Everyday"));
+        var food = await api.NewCategory(BudgetKit.Name("Groceries"));
+        var row = await BankRowAsync(host.Services, account, food, waiting: true);
+        var mark = await MarkAsync(host.Services, row, gaveCategory: true, approved: false);
+
+        var response = await CheckedAsync(api, [mark.Id]);
+        var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync()).RootElement;
+        Assert.Equal((HttpStatusCode.Conflict, "assistant_checked_busy", "Something changed while these were being checked. Try again."),
+            (response.StatusCode, body.Str("code"), body.Str("detail")));
+        Assert.Equal(6, clashes.Count);
+        Assert.Equal(mark.Id, Assert.Single(await MarksAsync(host)).Id);
+    }
+
+    /// <summary>Every save that deletes a mark fails as a lost race would.</summary>
+    private sealed class ClashOnMarkDelete : Microsoft.EntityFrameworkCore.Diagnostics.SaveChangesInterceptor
+    {
+        public int Count;
+
+        public override ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int>> SavingChangesAsync(
+            Microsoft.EntityFrameworkCore.Diagnostics.DbContextEventData eventData, Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (eventData.Context is { } db && db.ChangeTracker.Entries<AssistantMark>().Any(e => e.State == EntityState.Deleted))
+            {
+                Interlocked.Increment(ref Count);
+                throw new DbUpdateConcurrencyException("A clash made by the test.");
+            }
+            return ValueTask.FromResult(result);
+        }
     }
 }

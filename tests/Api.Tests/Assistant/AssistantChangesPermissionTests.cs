@@ -4,7 +4,9 @@ using System.Text.Json.Nodes;
 using Budgeting.Api.Assistant;
 using Budgeting.Api.Tests.Auth;
 using Budgeting.Api.Tests.Logging;
+using System.Data.Common;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using static Budgeting.Api.Tests.Assistant.AssistantKit;
 
 namespace Budgeting.Api.Tests.Assistant;
@@ -153,5 +155,76 @@ public class AssistantChangesPermissionTests
         await OkAsync(ChangesAsync(admin, keyId, true, Password));
         await OkAsync(ChangesAsync(admin, keyId, false));
         Assert.Equal(["on", "off"], app.Logs.Where("Assistant changes allowed").Select(r => (string)r["Changes"]!));
+    }
+
+    [Fact]
+    public async Task Turning_it_on_loses_to_payees_turned_off_just_before_its_save()
+    {
+        using var host = new TestHost();
+        HttpClient? other = null;
+        Guid keyId = default;
+        var armed = false;
+        host.Interceptors.Add(new SaveHook(db => armed && db.ChangeTracker.Entries<AssistantKey>().Any(e => e.State == EntityState.Modified),
+            async () => await OkAsync(PayeesAsync(other!, keyId, false))));
+        (_, other) = await AdminAsync(host, "other");
+        var (_, admin) = await AdminAsync(host);
+        keyId = await OnWithPayeesAsync(admin, mayChange: false);
+
+        armed = true;
+        await AssertChangedAsync(await ChangesAsync(admin, keyId, true, Password));
+        var row = (await RowAsync(host))!;
+        Assert.Equal((keyId, false, false), (row.KeyId, row.IncludePayees, row.MayChange));
+    }
+
+    /// <summary>
+    /// The roster check comes before the read of the acting administrator (AdminRosterGuard): a demotion that lands just before
+    /// the roster is read must still refuse. Were the two swapped, the acting read would see an administrator, the roster read
+    /// would take the demotion's revision, and the save would land.
+    /// </summary>
+    [Theory]
+    [InlineData("changes")]
+    [InlineData("payees")]
+    public async Task A_demotion_just_before_the_roster_is_read_still_refuses_turning_it_on(string what)
+    {
+        using var host = new TestHost();
+        HttpResponseMessage? demotion = null;
+        HttpClient? demoter = null;
+        Guid acting = default;
+        var before = new BeforeRosterRead(async () => demotion = await demoter!.PatchAsJsonAsync($"/api/users/{acting}", new { isAdmin = false }));
+        host.Interceptors.Add(before);
+        (_, demoter) = await AdminAsync(host, "stays");
+        HttpClient client;
+        (acting, client) = await AdminAsync(host, "goes");
+        Guid keyId;
+        if (what == "changes") keyId = await OnWithPayeesAsync(demoter, mayChange: false);
+        else (_, keyId) = await TurnOnAsync(demoter, payees: false);
+
+        before.Armed = true;
+        var answer = what == "changes" ? await ChangesAsync(client, keyId, true, Password) : await PayeesAsync(client, keyId, true, Password);
+        Assert.Equal(HttpStatusCode.OK, demotion!.StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, answer.StatusCode);
+        Assert.Equal("Administrators changed", (string?)JsonNode.Parse(await answer.Content.ReadAsStringAsync())!["title"]);
+        var row = (await RowAsync(host))!;
+        Assert.Equal((false, false), (row.MayChange, what == "payees" && row.IncludePayees));
+    }
+
+    /// <summary>
+    /// Runs the action once, once armed, just before the next query that reads the administrators' roster. The roster's row id is a
+    /// constant in the SQL, so <c>BeforeCommandNaming</c>, which matches a parameter, cannot find it.
+    /// </summary>
+    private sealed class BeforeRosterRead(Func<Task> action) : DbCommandInterceptor
+    {
+        private int _done;
+
+        public bool Armed { get; set; }
+
+        public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command, CommandEventData eventData,
+            InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            if (Armed && command.CommandText.TrimStart().StartsWith("SELECT", StringComparison.OrdinalIgnoreCase)
+                && command.CommandText.Contains("\"AdminRoster\"", StringComparison.Ordinal) && Interlocked.Exchange(ref _done, 1) == 0)
+                await action();
+            return result;
+        }
     }
 }

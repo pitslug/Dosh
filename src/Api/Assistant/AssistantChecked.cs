@@ -19,6 +19,10 @@ internal static class AssistantChecked
     /// <summary>The first save and at most this many more after a clash.</summary>
     private const int MaxRetries = 5;
 
+    /// <summary>Every try clashed: nothing was removed (docs/SPEC.md 4.42).</summary>
+    public const string BusyCode = "assistant_checked_busy";
+    public const string BusyWords = "Something changed while these were being checked. Try again.";
+
     public static void Map(RouteGroupBuilder budget) =>
         budget.MapGroup("").AddEndpointFilter<ApiErrorFilter>()
             .MapPost("/transactions/assistant-checked", (AssistantCheckedInput body, AppDbContext db, CancellationToken ct) => CheckAsync(body, db, ct));
@@ -40,10 +44,11 @@ internal static class AssistantChecked
                 await db.SaveChangesAsync(ct);
                 return new AssistantCheckedView(marks.Count);
             }
-            catch (DbUpdateConcurrencyException) when (attempt < MaxRetries)
+            catch (DbUpdateConcurrencyException)
             {
                 // A clash names only the one command that failed: read again which of the named marks are left, and try with those.
                 db.ChangeTracker.Clear();
+                if (attempt >= MaxRetries) throw ApiProblem.Conflict(BusyWords, BusyCode);
             }
         }
     }
