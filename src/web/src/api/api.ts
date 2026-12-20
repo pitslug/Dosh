@@ -3,6 +3,7 @@
 // budget-data endpoints (under /api/budgets/{budgetId}, SPEC 4.10) are on the
 // `BudgetApi` that `forBudget(id)` returns.
 import type {
+  AssistantKeyMade, AssistantKeyRequest, AssistantPayeesRequest, AssistantView,
   Account, AccountOrderRequest, CategoryOrderRequest, AllAccountsList, AllAccountsQuery, AllocationMoves, AuthConfig, Budget, BudgetGrant, BudgetMonth, BulkRequest, BulkResult, MergeTransactionsRequest, CategoryGroup, CategoryGroupRequest, CategoryGroupSummary,
   CategorySummary, StarterResult, CategoryTransaction, CreateAccountRequest, CreateCategoryRequest, CreateTransactionRequest,
   CreateUserRequest, DeleteResult, FundUnderfundedResult, FundUntilPayResult, HideResult, MoveRequest, UndoResult, Id, IngestRequest, IngestResult, IsoMonth, LoginRequest, Me, Mode, NeedRequest,
@@ -137,6 +138,12 @@ export interface BudgetApi {
   readLoanAtBank(accountId: Id): Promise<LoanAtBank>;
   /** Sync now. */
   syncBank(accountId: Id): Promise<BankFeedLinkView>;
+
+  // 4.40 AI assistant (admin): this budget's read-only key. Each write names the key on screen; 409 `assistant_changed` when it is not the working one.
+  getAssistant(): Promise<AssistantView>;
+  makeAssistantKey(body: AssistantKeyRequest): Promise<AssistantKeyMade>;
+  setAssistantPayees(body: AssistantPayeesRequest): Promise<AssistantView>;
+  turnOffAssistant(): Promise<void>;
 
   // 4.27 Loan simulator: a projection that reads loans and writes only scenarios.
   /** Runs the inputs; reads and writes nothing. A refusal is a 400 `simulation_invalid` with words naming the box. */
