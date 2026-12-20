@@ -326,6 +326,7 @@ describe('changing a transaction', () => {
     await open();
     const t = await find((x) => plain(x) && x.accountId === 'everyday' && x.amountCents < 0), ask = jest.spyOn(home, 'updateTransaction');
     await edit(t);
+    await fireEvent.press(button(/^Amount, /));
     await type('42.5');
     expect(screen.getByText('$42.5')).toBeTruthy();
     await fireEvent.press(button('Account, Everyday')); await pick('Credit card');
@@ -339,6 +340,7 @@ describe('changing a transaction', () => {
     await edit(t);
     const shown = formatMoney(-t.amountCents);
     expect(screen.getByText(shown)).toBeTruthy();
+    await fireEvent.press(button(`Amount, ${shown}`));
     await fireEvent.press(button('Delete'));
     expect(screen.getByText(shown.slice(0, -1))).toBeTruthy();
   });
@@ -384,9 +386,39 @@ describe('changing a transaction', () => {
     await open({ fed: [{ ...FED, amountCents: -16730, payeeName: 'Corner Fruit Shop' }] }); await toList();
     const ask = jest.spyOn(home, 'updateTransaction');
     await fireEvent.press(button(/^Corner Fruit Shop, −\$167\.30, /));
-    await fireEvent.press(button('Save and approve'));
-    expect(await screen.findByText('Saved and approved.')).toBeTruthy();
+    await fireEvent.press(button('Approve'));
+    expect(await screen.findByText('Corner Fruit Shop approved')).toBeTruthy();
     expect(ask.mock.calls[0]![1]).toEqual({ approveIfReady: true });
+  });
+  it('opens a stored one as it is: the keys and Money out or in come only when its amount is pressed', async () => {
+    await open({ fed: [{ ...FED, amountCents: -16730, payeeName: 'Corner Fruit Shop' }] }); await toList();
+    await fireEvent.press(button(/^Corner Fruit Shop, −\$167\.30, /));
+    expect(screen.queryByRole('button', { name: 'Point' })).toBeNull();
+    expect(screen.queryByText('Money in')).toBeNull();
+    expect(button('Approve')).toBeEnabled();
+    await fireEvent.press(button('Amount, $167.30'));
+    expect(button('Point')).toBeTruthy();
+    expect(screen.getByText('Money in')).toBeTruthy();
+    expect(button('Approve')).toBeTruthy(); // nothing is changed yet
+    await type('9');
+    expect(button('Save and approve')).toBeEnabled();
+    await fireEvent.press(button('Amount, $9'));
+    expect(screen.queryByRole('button', { name: 'Point' })).toBeNull();
+  });
+  it('says Save and approve as soon as anything is changed', async () => {
+    await open({ fed: [{ ...FED, amountCents: -16730, payeeName: 'Corner Fruit Shop' }] }); await toList();
+    await fireEvent.press(button(/^Corner Fruit Shop, −\$167\.30, /));
+    await fireEvent.changeText(screen.getByLabelText('Note'), 'plums');
+    expect(button('Save and approve')).toBeTruthy();
+    await fireEvent.changeText(screen.getByLabelText('Note'), '');
+    expect(button('Approve')).toBeTruthy();
+  });
+  it('shows the keys at once when adding, where the amount is what is typed first', async () => {
+    await open();
+    await fireEvent.press(button('Add transaction'));
+    expect(button('Point')).toBeTruthy();
+    expect(screen.getByText('Money in')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^Amount, / })).toBeNull();
   });
   it('deletes one, which can be undone', async () => {
     await open();
@@ -600,8 +632,8 @@ describe('what could go wrong', () => {
   it('approves a row of nothing, and asks for an amount on a new one', async () => {
     await open({ fed: [{ ...FED, amountCents: 0, payeeName: 'Corner Fruit Shop' }] }); await toList();
     await fireEvent.press(button(/^Corner Fruit Shop, \$0\.00, /));
-    await fireEvent.press(button('Save and approve'));
-    expect(await screen.findByText('Saved and approved.')).toBeTruthy();
+    await fireEvent.press(button('Approve'));
+    expect(await screen.findByText('Corner Fruit Shop approved')).toBeTruthy();
     await fireEvent.press(button('Add transaction'));
     await fireEvent.press(button('Category, choose')); await pick('Household');
     expect(button('Save')).toBeDisabled();

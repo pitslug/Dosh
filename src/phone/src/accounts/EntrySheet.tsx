@@ -6,7 +6,7 @@ import { toIso } from '../../../web/src/dates';
 import { PAYEE_RULE_TEXT } from '../../../web/src/labels';
 import { centsToEntry, formatMoney } from '../../../web/src/money';
 import { createBody, editBody, plainRowTakesNoCategory, type Entry } from '../../../web/src/register/entry';
-import { amountOf } from '../amount';
+import { amountOf, amountShown } from '../amount';
 import { categoryOf, sideName, type Side } from '../budget/sides';
 import { PickSheet, Problem } from '../budget/sheets';
 import { NO_ANSWER_ROWS, useAccounts, useMonth, usePayees, useSigned, useWrite } from '../data';
@@ -37,6 +37,8 @@ export function EntrySheet({ row: opened, accountId, onClose }: { row?: AllAccou
   const { send, busy, problem } = useWrite(budget.id, NO_ANSWER_ROWS);
   const [f, setF] = useState<Form>(() => opened ? formOf(opened) : { in: false, text: '', payee: '', side: null, chosen: false, accountId: (accounts.find((a) => a.id === accountId && spendable(a)) ?? accounts.find(spendable))?.id ?? '', date: toIso(new Date()), note: '' });
   const [stored, setStored] = useState(!!opened);
+  // A stored transaction opens to be read, and approved: the keys come when its amount is pressed (owner, 21 December 2026).
+  const [typing, setTyping] = useState(!opened);
   useEffect(() => Keyboard.dismiss(), []); // left up by a search behind, it would cover the keypad
   const keyboard = useKeyboard(); // while a note is typed the form has no room for a keypad too
   const [page, setPage] = useState<Page>('form');
@@ -55,6 +57,8 @@ export function EntrySheet({ row: opened, accountId, onClose }: { row?: AllAccou
     date: f.date, payeeName: f.payee.trim() || null, transfer: null, memo: f.note, amountCents: f.in ? cents : -cents, lines: [], keepLines: false,
     choice: noCategory || !f.side ? { kind: 'none' } : f.side.id === null ? { kind: 'income' } : { kind: 'category', id: f.side.id },
   });
+  const changes: EditTransactionRequest | null = opened ? { ...editBody(opened, entry()), ...(f.accountId !== opened.accountId && { accountId: f.accountId }) } : null;
+  const changed = !!changes && Object.keys(changes).length > 0;
   const save = async () => {
     if (!ready || busy) return;
     const b = api.forBudget(budget.id);
@@ -65,12 +69,11 @@ export function EntrySheet({ row: opened, accountId, onClose }: { row?: AllAccou
       })) onClose();
       return;
     }
-    const body: EditTransactionRequest = { ...editBody(opened, entry()), ...(f.accountId !== opened.accountId && { accountId: f.accountId }), ...(waits && { approveIfReady: true }) };
-    if (Object.keys(body).length === 0) return onClose();
+    if (!changed && !waits) return onClose();
     if (await send(async () => {
-      const r = await b.updateTransaction(opened.id, body);
+      const r = await b.updateTransaction(opened.id, { ...changes, ...(waits && { approveIfReady: true }) });
       const rule = r.ruleMade ? ` ${PAYEE_RULE_TEXT.made(r.ruleMade.text, r.ruleMade.payeeName)}` : '';
-      return { words: (r.approvedNow ? 'Saved and approved.' : 'Saved.') + rule, stepId: r.undoStepId };
+      return { words: (!r.approvedNow ? 'Saved.' : changed ? 'Saved and approved.' : `${opened.payeeName ?? 'Transaction'} approved`) + rule, stepId: r.undoStepId };
     })) onClose();
   };
   const remove = async () => {
@@ -110,7 +113,7 @@ export function EntrySheet({ row: opened, accountId, onClose }: { row?: AllAccou
   );
   return (
     <Sheet title={opened ? 'Edit transaction' : 'Add transaction'} size="full" onClose={onClose}>
-      {!locked && (
+      {typing && (
         <View style={s.seg}>
           {([['Money out', false], ['Money in', true]] as const).map(([words, way]) => (
             <Pressable key={words} accessibilityRole="radio" accessibilityState={{ checked: f.in === way, disabled: busy }} disabled={busy} onPress={() => set({ in: way })} style={[s.way, f.in === way && s.wayOn]}>
@@ -119,7 +122,9 @@ export function EntrySheet({ row: opened, accountId, onClose }: { row?: AllAccou
           ))}
         </View>
       )}
-      <Amount text={f.text} way={f.in ? 'in' : 'out'} />
+      {opened && !locked
+        ? <Pressable accessibilityRole="button" accessibilityLabel={`Amount, ${amountShown(f.text)}`} accessibilityState={{ expanded: typing, disabled: busy }} disabled={busy} onPress={() => { Keyboard.dismiss(); setTyping(!typing); }}><Amount text={f.text} way={f.in ? 'in' : 'out'} /></Pressable>
+        : <Amount text={f.text} way={f.in ? 'in' : 'out'} />}
       <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled">
         {field('Payee', f.payee || (locked ? 'No payee' : ''), 'payee', locked)}
         {!noCategory && field('Category', name, 'category', !data, held !== undefined && <T size={14} color={C.muted}>{`${formatMoney(held)} available`}</T>)}
@@ -134,8 +139,8 @@ export function EntrySheet({ row: opened, accountId, onClose }: { row?: AllAccou
           : opened && <Pressable accessibilityRole="button" accessibilityState={{ disabled: busy }} disabled={busy} onPress={() => void remove()} style={s.remove}><T face="bold" color={C.over}>Delete transaction</T></Pressable>}
       </ScrollView>
       <Problem text={problem} />
-      {!locked && !keyboard && <Keypad off={busy} stored={stored} text={f.text} onChange={(text) => { setStored(false); set({ text }); }} />}
-      <View style={s.foot2}><Button label={waits ? 'Save and approve' : 'Save'} off={!ready} busy={busy} onPress={() => void save()} /></View>
+      {typing && !keyboard && <Keypad off={busy} stored={stored} text={f.text} onChange={(text) => { setStored(false); set({ text }); }} />}
+      <View style={s.foot2}><Button label={!waits ? 'Save' : changed ? 'Save and approve' : 'Approve'} off={!ready} busy={busy} onPress={() => void save()} /></View>
     </Sheet>
   );
 }
