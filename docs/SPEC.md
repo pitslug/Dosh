@@ -2684,6 +2684,117 @@ Refusals 1 to 3 and 5 carry the app's problem body (4), with no code. Answers ar
 - *Web:* the mock-up's states and words; the key leaves the page with the component and is never in the query cache; the focus after each step; the tick dropping a held request; nothing drawn for a member; a lost answer.
 - *By hand:* the official client library of both eras, and Claude Code, against a local copy with an invented budget; before the release, the owner connects Claude's website over HTTPS (nothing published says whether it sends an `Origin`).
 
+### 4.41 The Android app (owner, 20 December 2026: approved, being built)
+
+The everyday jobs on a phone: see what each category has, fund on pay day, move money, add and fix a transaction, approve what the bank sent. The server stays the only place anything is stored or worked out (brief A1); the app is a second client of the same API. The mock-up is the reference: `mockups/phone/index.html`.
+
+**Left for later.** Setting needs, adding or renaming categories, other months, splits and transfers (shown, changed on the website), reconciling, reports, loans, settings, notifications, entry while offline (brief A2), iPhone.
+
+**Who it works for.** A server the phone can reach over HTTPS. The Windows app answers only on its own computer (4.34), so it cannot be used from a phone. Plain HTTP is refused in the app, because the password and the session would cross the network readable; a debug build alone may use the development machine. A certificate Android does not trust is refused as any app refuses it.
+
+#### What it is built with
+
+- React Native with Expo (brief A11), SDK 58 and TypeScript, in `src/phone`. Built by Gradle on our own machines and in GitHub Actions: no Expo account, no Expo build service, no over-the-air updates, no analytics, no crash reporting. The app talks to the person's server and, in the browser, to their sign-in provider, and to nothing else.
+- It imports these files of the website as they are, by path, so a rule with one web copy keeps one: `api/types.ts`, `api/api.ts`, `api/http.ts`, `money.ts`, `dates.ts`, `labels.ts`, `register/entry.ts`, `register/logic.ts`, `budget/logic.ts` and `budget/fundChoices.ts`. The last is new: the choices of where Fund takes its money, moved as they are out of `FundBox.tsx`, with the list of categories that have spare money and its order out of `Headline.tsx`. `RegisterLayout` moves into `register/logic.ts`, so no listed file leads to one that needs a browser. Nothing else from `src/web` is in the app. Its tests may also import the website's fixtures; a check on the built bundle proves none reached it, as `check-no-fixtures.mjs` does for the website.
+- A test holds that list, that none of those files imports React or touches the browser except behind an option, and that the source guards which forbid a second copy of a rule (`plainRowTakesNoCategory.test.ts`) read `src/phone` too. `createHttpApi` gains two options, the server's address and how cookies are sent; the website's calls do not change.
+- Every rule for a web client holds: figures come only from the server, amounts are whole cents read by `parseAmountEntry`'s module, writes take their budget and month from the data on screen, a refusal shows the server's `detail`, and each write refreshes what it can change.
+- The app's Android name is `io.github.pitslug.dosh`, fixed for good (Android treats another name as another app) and held in one file, as `InstallIds` is for Windows. The name on screen comes from the server's `appName` once connected.
+
+#### Signing in
+
+The app uses the session the website uses (4.1d): the cookie, its `Session` row, 30 days unused and 90 days at most. No new kind of key exists, so sign out everywhere, disabling a person and a change of password end it as they end a browser's. Android keeps the cookie in the app's own storage, which no other app can read and which is left out of the phone's backups.
+
+*Password:* `POST /auth/login`, as it is.
+
+*Single sign-on* needs the server to hand the sign-in from the phone's browser to the app, because the browser's cookie is the browser's:
+
+1. The app makes a random 32-byte secret, keeps it in memory and in its private storage until the trip ends, and opens the phone's own browser at `GET /api/auth/oidc/start?app=<challenge>`, the challenge being the secret's SHA-256 as unpadded base64url (43 characters; any other shape is 400). The provider's page is never shown inside the app: passkeys are unreliable there, and an app could read what is typed.
+2. The round trip is a mode of its own, `App`, with the challenge in the protected state. It asks the provider for a fresh sign-in (`max_age=0`), as Link, Reauth and Join do, so that a provider which honours it has the person act before an app is let in. An `auth_time` in the answer that is older than Reauth's five minutes is refused with `oidc_reauth_not_fresh`; a provider that sends none is let through, since not all do. Every check stays: the settings version, the issuer, who may have an account. `ResolvePrincipalAsync` treats `App` as `SignIn`: `OidcAccountService.ResolveAsync` finds or makes the account and starts the `Session` row in its own save.
+3. Where a browser would get its cookie, `App` gives none. This happens in a new `Events.OnTicketReceived` (which runs for every mode and does nothing unless the mode is `App`), which runs after the framework has finished checking the answer and before it signs anyone in, and only there: calling `HandleResponse` in `OnTokenValidated` after a success would skip the framework's check of the nonce. (The comment above `OnTokenValidatedAsync` that says the nonce is already checked there is wrong and is corrected.) The server makes a 32-byte code, keeps its SHA-256 with the challenge, the user, the session id and the stamp, and redirects to the fixed address `io.github.pitslug.dosh://signed-in?code=<code>`. No part of that address comes from the request. A refusal goes to the same address with `?error=<code>`, the codes `/login` knows: `FailureTarget` knows `App`, and so do the start's own two refusals (single sign-on is off, and plain HTTP). A state that cannot be read names no mode, so that one ends on the website's `/login`; the app's waiting page always has Cancel and Try again.
+4. The app sends `POST /api/auth/app/session { code, verifier }` (anonymous). The server takes the code out, whatever happens next, then checks its age, that the verifier's SHA-256 is the challenge, that the person is enabled, and that the stamp is still theirs; it signs in with that session id through `SignInAsync`, so pruning runs as after any sign-in, and answers 204 with the cookie. Anything wrong is 400 `app_code_refused`, one sentence whatever the reason.
+
+- The codes live in memory (`AppSignInCodes`): two minutes, taken out in one step so two swaps at once give one session, expired ones removed on every use, at most 100 at a time with the oldest dropped, the clock injected. `OnTicketReceived` joins the places that may read `session_id`. A restart in between means signing in again. A code never swapped leaves a `Session` row no cookie names, which pruning removes.
+- Another app that claims the same address and catches this app's code cannot use it, because it has no secret. A code sent to this app by someone else is refused, because this app's secret does not match it; the app ignores such an address when it started nothing.
+- What this does not stop: a hostile app on the same phone that knows the server's address can start a trip of its own. Android gives no way to prove which app asked, for a server whose address is not known in advance. The fresh sign-in is the defence, and it is as good as the provider: one that ignores `max_age` and sends no `auth_time` could still let such a trip through without a tap.
+- No answer to a swap or to a password sign-in: the code may already be spent, so the app reads `GET /auth/me`. 200 is signed in; 401 is start again.
+- The query is never in the request log (6.1), and the verifier, the code and the challenge are never logged. One new event, `AppSignedIn`, with the user id.
+- `GET /auth/config` gains `appSignIn: true`. Without it the server is older than this, and the app says "Update your server to use single sign-on here." beside the password boxes.
+- A fresh sign-in is never asked for: nothing the app does needs one.
+
+*Signing out* calls `POST /auth/logout`, then clears the cookies whether or not the server answered. A 401 on any call does the same and shows the sign-in page with the address filled in.
+
+#### The screens
+
+**Budget** reads `GET /budget/{month}` for the phone's own month, as the website does with its browser's, at the month scale in Now. A server in another month refuses Fund until next pay in its own words.
+
+| What is pressed | What is sent |
+|---|---|
+| Fund until next pay, Fund underfunded | `POST /budget/{month}/fund-until-pay`, `/fund-underfunded`; the figures, the choices and their order are those of 4.9 |
+| One category, Cover it, Move money | `POST /budget/{month}/moves` |
+| A category | the card: its figures from the read on screen and `GET /categories/{id}/transactions?limit=50` |
+
+- Pressing Fund funds at once when Unallocated covers it all; otherwise it asks where the money comes from. Below zero is chosen, never the default.
+- Every category's card is the same height, and only its transactions scroll (owner).
+- Move money is one button; which way the money goes is From and To, and a double arrow swaps them (owner). A category that is overspent or short starts as To, any other as From.
+- A category holding line items opens to show them and has no card. Hidden categories are not shown.
+- Fund until next pay is left out when the read's `fund.untilPay` is null.
+
+**Accounts** reads `GET /accounts`, closed ones left out. A list of transactions reads `GET /transactions`, with `accountId` for one account, 100 rows at first and 100 more near the end of the scroll. What waits is a second read with `attention=true`, growing the same way, drawn above the days; a row with `countsForAttention` is left out of the days, so none is drawn twice. Search goes to both reads, and both are refreshed together.
+
+- The number on Accounts is the `totalCount` of the unfiltered `attention=true` read, which counts a row once whatever it waits for. It is read when the app opens, because the number shows on every tab, and after every write.
+- *Choose a category* holds the rows with `needsCategory`, except whole transfers (`isWholeTransfer`; one whose other side is missing is an ordinary row). It offers the payee's first two suggested categories (`GET /payees`), then the whole list, with Unallocated at its top for a row on a cash account (a card takes no income, 2.4, so there a suggested Unallocated is passed over too, and Add never fills it in). A category sends `PATCH /transactions/{id} { categoryId, approveIfReady: true }`; Unallocated, suggested or picked, sends `{ isIncome: true, approveIfReady: true }`. "Approved" is said only when the answer's `approvedNow` is true.
+- *Ready to approve* holds the rest, a loan payment whose tick gives its category (`tickGivesCategory`) included. The tick sends `{ state: "cleared" }`; Approve all sends the bulk clear for the rows on screen and says what the answer says it left.
+- Any other transfer that needs a category stays under Choose a category with no choices, and opens read only: "Transfers are changed on the website."
+- A row matched with a typed one has the link icon alone (owner). Unmatch is on the website.
+- A loan's and a tracking account's balances are shown; a tracking account opens nothing.
+
+**Add and Edit** are one form. The payee's first suggestion fills an untouched category, as on the website. Amounts out are red and amounts in are green (owner). Edit sends only what was changed, from the row as it was opened. On a row waiting for approval the button is Save and approve and sends `approveIfReady: true` even with nothing changed, as the website's does. Save waits for an amount and, unless `plainRowTakesNoCategory` says the row takes none, a category. Delete is at the foot of the form and can be undone. A reconciled row shows its category alone as changeable, no Delete, and "The rest is changed on the website.": the app offers no unlock. That is a deliberate exception to the rule that a client never shows which fields a reconcile locks; the server still decides, and its refusal is shown. A category change never moves past months' allocations; that question stays on the website.
+
+**Undo** is offered on the message after each write and sends that write's step (4.14). The message goes after a few seconds, or as soon as a sheet opens. There is no history and no redo.
+
+**View only** (4.39): no Add, Allocate, Cover, move, tick or Edit. **Several budgets**: the name at the top chooses, and the app opens the last one used.
+
+#### When the server does not answer
+
+- Nothing about the budget is written to the phone. Figures are in memory only, and the app's picture in Android's recent apps list is blanked.
+- A read that fails keeps what is on screen under "Can't reach your server" with Try again. Opening with no connection shows that alone.
+- A write waits 20 seconds. With no answer it may still have been saved, so the form stays, the lists are read again, and it says "No answer from your server. Check the list before saving again." Nothing is sent twice on its own, except an undo, whose repeat changes nothing.
+
+#### An app older or newer than its server
+
+Until now the website always came with its server. The app does not, so some of the API becomes a promise.
+
+- The calls the app makes, the fields it reads and the words it sends and knows are listed in one file, `src/phone/contract.json`. `PhoneContractTests` runs each call against a real host and fails when an answer lacks a listed field, changes its type, or a listed request is refused. Adding is always allowed.
+- The list cannot be changed quietly along with the API: CI compares it with the file at the last release tag, and a removed or changed line fails unless `AppVersion.OldestPhoneApp` is above that release's version: anything lower would leave a released app broken and not told. With no such file at that tag (before the first release) the check passes and says so. Raising it is the owner's decision, because it stops apps people already have.
+- `GET /version` gains `oldestApp`, that version, from the first release. An app older than it stops after signing in with "Update the app to use this server." and the release page. Only an app with a plain `X.Y.Z` is judged; a test or development build is let through.
+- A server too old for the app stops it with "This app needs Dosh {version} or newer on your server." Only a plain `X.Y.Z` below the need is refused; a development or test build (`-dev`, `-test`, `0.0.0`) is let through, because its number does not say what it holds.
+- A word the app does not know (a new kind of need, account or state) never stops a page: the row shows its name and figures and opens read only.
+- When the server's version is newer than the app's, the budget menu says "A new version of the app is available" and opens the release page in the browser. The app itself asks GitHub nothing.
+
+#### Getting it onto a phone
+
+- One version and one tag for all three. The release carries `Dosh-X.Y.Z.apk` beside the Windows installer, and test builds carry theirs. The APK is built and signed before `windows-release.yml` publishes its draft, so a release never appears without it, and the first line of the notes names both files to download.
+- Android installs an update only when its own whole number is higher. `version.mjs` works it out: X * 10,000,000 + Y * 100,000 + Z * 1,000, plus 999 for a release or the run number for a test build (refused past 998, as is a Y or Z past 99), so a test build sorts above the last release and below its own.
+- Every pull request type-checks the app, runs its tests and builds an unsigned APK, from step 1 on, so a change to a shared file cannot break the app unseen.
+- Android accepts an update only when it is signed by the same key as the last. The owner makes the key once and keeps two copies; GitHub Actions holds it as a secret that only the release and test-build jobs read. If it is lost, everyone has to remove the app and install it again.
+- Google is bringing in a rule that apps come from a developer it has verified: in four countries since 30 September 2026, elsewhere from 2027. The owner registers, at no hurry, before it reaches Australia. Google Play is a later choice; a new personal account must first run a test with 12 people for 14 days.
+- `docs/PRIVACY.md` gains a sentence on the app, in words the owner approves before the first release.
+
+#### Tests required
+
+- *Handover:* each refusal (a wrong shape of challenge, an unknown, used or expired code, the wrong verifier, a person disabled or signed out everywhere between the code and the swap, a settings change during the trip, single sign-on off, plain HTTP, a server restarted before the swap); a wrong nonce gives no code; `max_age=0` is in the address sent to the provider, an old `auth_time` is refused and a missing one is not; no cookie on the browser; one code never works twice, two swaps at once included; the redirect address never varies with the request; nothing secret in the log; an ordinary sign-in, a link, a re-authentication and an invite unchanged.
+- *Session:* a swapped session is ended by each thing that ends a browser's.
+- *Contract:* each listed call against a real host on both databases; a line removed without raising the oldest app fails (proven once), and so does raising it only as far as the last release; an app below `oldestApp`, a test build of the app, a server below the need, and a development server.
+- *App:* each press against the website's fixtures (the same rules and words); a lost answer to a write, to a swap and to a password sign-in; more than 100 rows waiting; pay approved to Unallocated; a card row whose payee suggests Unallocated; each kind of waiting transfer; a plain loan row saved with no category; a reconciled row; a form left open while the list refreshes; view only; several budgets; a change of budget with a read on its way.
+- *By hand:* on the emulator, and on the owner's phone: signing in both ways with the owner's provider, already signed in there (it must ask again) and not; the session after the app is closed, after the phone restarts and after a day; a passkey.
+
+#### Order of building
+
+1. **Prove the risky part.** A bare app that signs in with a password against a local server and stays signed in after it is closed and the emulator restarted; then the handover on the server, and the same through it. If Android loses the cookie, stop and bring the choice back to the owner.
+2. Budget, Allocate and the category card.
+3. Accounts, transactions, Add and Edit.
+4. Signing, the release jobs and the install guide. (The contract file and its tests grow with steps 1 to 3.)
+
 ## 5. Web client
 
 `src/web`: React 18, TypeScript strict, Vite, React Router, TanStack Query. No component library. Headless primitives are allowed for accessibility (dialog, popover, combobox). Styling is plain CSS with custom properties.
