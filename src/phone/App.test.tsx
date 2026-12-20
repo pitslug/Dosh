@@ -6,6 +6,12 @@ import * as WebBrowser from 'expo-web-browser';
 import App from './App';
 import { SIGNED_IN_ADDRESS } from './src/appId';
 
+jest.mock('./src/SignedIn', () => {
+  const { Text } = jest.requireActual<typeof import('react-native')>('react-native');
+  return { SignedIn: ({ me, onSignOut, onEnded }: { me: { displayName: string }; onSignOut: () => void; onEnded: () => void }) => (
+    <><Text>{`Signed in as ${me.displayName}`}</Text><Text onPress={onSignOut}>Sign out</Text><Text onPress={onEnded}>the server says 401</Text></>) };
+});
+
 const mockStore = new Map<string, string>();
 jest.mock('expo-secure-store', () => ({
   getItemAsync: jest.fn(async (k: string) => mockStore.get(k) ?? null),
@@ -175,6 +181,15 @@ describe('signing out', () => {
     await first.unmount();
     await render(<App />);
     expect(await screen.findByText('Single sign-on')).toBeTruthy();
+  });
+  it('is done for the person when the server no longer knows the session, its cookie included', async () => {
+    mockStore.set('server', SERVER); server.signedIn = true;
+    await render(<App />);
+    await screen.findByText('Signed in as Alex');
+    server.signedIn = false;
+    await fireEvent.press(screen.getByText('the server says 401'));
+    expect(await screen.findByText('Single sign-on')).toBeTruthy();
+    expect(phone.jar).toBe(false);
   });
   it('does not outlive the next sign-in', async () => {
     mockStore.set('server', SERVER); mockStore.set('signedOut', '1');

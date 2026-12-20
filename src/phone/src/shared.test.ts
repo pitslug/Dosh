@@ -5,7 +5,7 @@ import { dirname, join, relative, resolve } from 'node:path';
  * The website's files the app shares (docs/SPEC.md 4.41). One is added here only with a reason in the spec: each must work with
  * no browser and no React, because it is also the app's.
  */
-const SHARED = ['api/types', 'api/api', 'api/http', 'money', 'dates', 'labels'];
+const SHARED = ['api/types', 'api/api', 'api/http', 'money', 'dates', 'labels', 'refresh', 'budget/logic', 'budget/text', 'budget/fundChoices', 'register/entry', 'register/lists'];
 const WEB = resolve(__dirname, '../../web/src');
 const imports = (file: string) => [...readFileSync(file, 'utf8').matchAll(/(?:\bfrom\s+|^import\s+|\bimport\(|\brequire\()['"]([^'"\n]+)['"]\)?;?\s*$/gm)].map((m) => m[1]!);
 const under = (dir: string): string[] => readdirSync(dir, { withFileTypes: true })

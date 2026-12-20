@@ -17,7 +17,7 @@ import { FundingOptions } from './FundingOptions';
 import { FundingPair } from './FundingPair';
 import { MoveFigure } from './MoveBox';
 import type { Allocate } from './useAllocate';
-import { PILL } from './pill';
+import { PILL } from '../../budget/logic';
 import type { BudgetView } from './useBudgetView';
 import type { Mover } from './useMove';
 import { useFundPeriod } from './useFundPeriod';

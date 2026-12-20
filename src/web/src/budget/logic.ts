@@ -2,7 +2,7 @@
 // and words what the page shows.
 import { formatMoney } from '../money';
 import { GROUP_TEXT, HIDE_TEXT } from '../labels';
-import type { BudgetBuffer, BudgetCategory, BudgetGroup, BudgetMonth, BudgetPay, Cents, LoanFrequency, NeedChoice, Priority, ScheduledItem } from '../api/types';
+import type { BudgetBuffer, BudgetCategory, BudgetGroup, BudgetMonth, BudgetPay, Cents, Figures, LoanFrequency, NeedChoice, Priority, ScheduledItem } from '../api/types';
 
 /** Leaf categories (the ones money is allocated to) in display order. */
 export function leaves(groups: BudgetGroup[]): BudgetCategory[] {
@@ -324,3 +324,7 @@ export function bufferInEffect(data: BudgetMonth, c: BudgetCategory): BudgetBuff
   return b && b.inEffect && b.categoryId === c.id ? b : null;
 }
 
+export const PILL = { covered: 'ok', short: 'short', overspent: 'over' } as const;
+/** The Available box's colour: its status, except that a category holding exactly nothing with nothing wrong is grey. */
+export const availableClass = (f: Pick<Figures, 'availableCents' | 'status'>): string =>
+  f.availableCents === 0 && f.status === 'covered' ? 'zero' : PILL[f.status];

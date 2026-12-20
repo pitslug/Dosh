@@ -12,7 +12,7 @@ import type { RowMenuHooks } from './BudgetRowMenu';
 import { EmptyCategories } from './EmptyCategories';
 import { GroupTwist, type GroupFolding } from './GroupTwist';
 import { HiddenList } from './HiddenList';
-import { availableClass } from './pill';
+import { availableClass } from '../../budget/logic';
 import type { BudgetView } from './useBudgetView';
 
 /** The Runway's own columns: it always shows weeks (owner, 3 December 2026), whatever the budget table shows. */

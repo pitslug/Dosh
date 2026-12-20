@@ -8,7 +8,10 @@ import type { AuthConfig, Me } from '../web/src/api/types';
 import { signInErrorText } from '../web/src/labels';
 import { readReturn } from './src/handover';
 import { readServerAddress } from './src/server';
-import { apiFor, beforeAnyRequest, beginTrip, configOf, dropTrip, saveServer, savedServer, signInWith, signOut, swap, takeTrip, whoIs } from './src/session';
+import { SignedIn } from './src/SignedIn';
+import { Mark } from './src/ui/Mark';
+import { F } from './src/ui/theme';
+import { apiFor, beforeAnyRequest, beginTrip, configOf, dropTrip, forgetCookies, saveServer, savedServer, signInWith, signOut, swap, takeTrip, whoIs } from './src/session';
 
 /** Step 1 of docs/SPEC.md 4.41: connect, sign in either way, stay signed in. The budget's screens take the last one's place. */
 type Screen =
@@ -159,12 +162,23 @@ export default function App() {
     end(await look(server));
   }
 
+  /** The server no longer knows the session (it ended, or was ended elsewhere): the cookies go, and the sign-in page shows. */
+  async function ended() {
+    if (working.current) return;
+    const end = step(true);
+    await forgetCookies();
+    end(await look(server));
+  }
+
+  if (screen.at === 'in') return <><StatusBar style="light" /><SignedIn key={`${screen.server} ${screen.me.id}`} server={screen.server} me={screen.me} onSignOut={() => void leave()} onEnded={() => void ended()} /></>;
+
   const said = wrong ? <Text style={styles.wrong} accessibilityRole="alert">{wrong}</Text> : null;
   return (
     <View style={styles.page}>
       <StatusBar style="light" />
       <KeyboardAvoidingView behavior="padding" style={styles.fill}>
         <ScrollView contentContainerStyle={styles.form} keyboardShouldPersistTaps="handled">
+          <Mark />
           {screen.at === 'starting' && <ActivityIndicator color={C.pale} size="large" accessibilityLabel="Connecting" />}
           {screen.at === 'unreachable' && <>
             <Title>{NO_ANSWER}</Title>
@@ -196,10 +210,6 @@ export default function App() {
             <Press label="Try again" onPress={() => void singleSignOn(screen.config)} />
             <Press ghost label="Cancel" onPress={() => { void dropTrip(); step(false, { at: 'signIn', server, config: screen.config }); }} />
           </>}
-          {screen.at === 'in' && <>
-            <Title>{`Signed in as ${screen.me.displayName}`}</Title>
-            <Press ghost label="Sign out" busy={busy} onPress={() => void leave()} />
-          </>}
         </ScrollView>
       </KeyboardAvoidingView>
     </View>
@@ -230,17 +240,17 @@ const C = { ink: '#14262d', pale: '#dff1ec', field: '#20363e', edge: '#52686f', 
 const styles = StyleSheet.create({
   page: { flex: 1, backgroundColor: C.ink },
   fill: { flex: 1 },
-  form: { flexGrow: 1, padding: 24, paddingTop: 112, gap: 14 },
-  title: { color: '#fff', fontSize: 34, fontWeight: '700', marginBottom: 6 },
+  form: { flexGrow: 1, padding: 24, paddingTop: 88, gap: 14 },
+  title: { color: '#fff', fontFamily: F.display, fontSize: 34, marginBottom: 6 },
   box: { gap: 6 },
-  label: { color: C.quiet, fontSize: 16 },
-  input: { minHeight: 54, borderWidth: 1, borderColor: C.edge, borderRadius: 12, backgroundColor: C.field, color: '#fff', paddingHorizontal: 14, fontSize: 17 },
+  label: { color: C.quiet, fontFamily: F.body, fontSize: 16 },
+  input: { minHeight: 54, borderWidth: 1, borderColor: C.edge, borderRadius: 12, backgroundColor: C.field, color: '#fff', paddingHorizontal: 14, fontFamily: F.body, fontSize: 17 },
   press: { minHeight: 54, borderRadius: 12, backgroundColor: C.pale, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16 },
-  pressText: { color: C.ink, fontSize: 17, fontWeight: '600' },
+  pressText: { color: C.ink, fontFamily: F.bold, fontSize: 17 },
   ghost: { backgroundColor: 'transparent', borderWidth: 1, borderColor: '#6a8087' },
   ghostText: { color: '#fff' },
   dim: { opacity: 0.6 },
-  link: { color: C.link, fontSize: 16, fontWeight: '600', paddingVertical: 10 },
-  note: { color: C.quiet, fontSize: 16 },
-  wrong: { color: C.wrong, fontSize: 16 },
+  link: { color: C.link, fontFamily: F.bold, fontSize: 16, paddingVertical: 10 },
+  note: { color: C.quiet, fontFamily: F.body, fontSize: 16 },
+  wrong: { color: C.wrong, fontFamily: F.medium, fontSize: 16 },
 });

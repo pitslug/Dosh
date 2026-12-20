@@ -1,0 +1,88 @@
+import type { ReactNode } from 'react';
+import { Pressable, StyleSheet, Text, View, type StyleProp, type TextProps, type ViewStyle } from 'react-native';
+import Svg, { Path, Rect } from 'react-native-svg';
+import type { Figures } from '../../../web/src/api/types';
+import { availableClass } from '../../../web/src/budget/logic';
+import { formatMoney } from '../../../web/src/money';
+import { C, F } from './theme';
+
+type Face = keyof typeof F;
+/** Every word in the app. The phone's own text size applies, up to a half again, so a figure still fits its row. */
+export function T({ face = 'body', size = 16, color = C.ink, style, ...rest }: TextProps & { face?: Face; size?: number; color?: string }) {
+  return <Text maxFontSizeMultiplier={1.5} {...rest} style={[{ fontFamily: F[face], fontSize: size, color, fontVariant: ['tabular-nums'] }, style]} />;
+}
+
+const ICONS = {
+  close: 'M6 6l12 12M18 6L6 18', right: 'M9 6l6 6-6 6', down: 'M6 9l6 6 6-6', left: 'M15 5l-7 7 7 7', tick: 'M5 12.5l4.5 4.5L19 7.5', erase: 'M20 6H9l-5 6 5 6h11zM12 10l4 4M16 10l-4 4',
+  swap: 'M8 20V5M4 9l4-4 4 4M16 4v15M12 15l4 4 4-4', list: 'M4 6h16M4 12h16M4 18h10', plus: 'M12 5v14M5 12h14',
+} as const;
+export function Icon({ name, size = 24, color = C.ink, width = 2 }: { name: keyof typeof ICONS | 'card'; size?: number; color?: string; width?: number }) {
+  const line = { stroke: color, strokeWidth: width, strokeLinecap: 'round', strokeLinejoin: 'round', fill: 'none' } as const;
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" accessible={false}>
+      {name === 'card' ? <><Rect x={3} y={5.5} width={18} height={13} rx={2.5} {...line} /><Path d="M3 10h18M7 15h3" {...line} /></> : <Path d={ICONS[name]} {...line} />}
+    </Svg>
+  );
+}
+
+/** A button of words: filled, or an outline. While `busy` it waits and takes no press. */
+export function Button({ label, onPress, ghost = false, busy = false, off = false, style }: { label: string; onPress: () => void; ghost?: boolean; busy?: boolean; off?: boolean; style?: StyleProp<ViewStyle> }) {
+  return (
+    <Pressable accessibilityRole="button" accessibilityState={{ busy, disabled: busy || off }} disabled={busy || off} onPress={onPress}
+      style={({ pressed }) => [s.button, ghost && s.ghost, off && s.off, (pressed || busy) && s.dim, style]}>
+      <T face="bold" color={off ? '#52636a' : ghost ? C.ink : '#fff'}>{label}</T>
+    </Pressable>
+  );
+}
+
+const PILL = { ok: [C.nowBg, C.okInk], short: [C.shortBg, C.short], over: [C.overBg, C.over], zero: ['transparent', C.muted] } as const;
+const SAID: Record<string, string> = { over: ', overspent', short: ', short this month' };
+/** A category's Available, coloured as the website's: the state is also read out. */
+export function Pill({ figures }: { figures: Pick<Figures, 'availableCents' | 'status'> }) {
+  const kind = availableClass(figures) as keyof typeof PILL;
+  const money = formatMoney(figures.availableCents);
+  return (
+    <View style={[s.pill, { backgroundColor: PILL[kind][0] }, kind === 'zero' && s.zero]}>
+      <T face={kind === 'zero' ? 'body' : 'bold'} color={PILL[kind][1]} accessibilityLabel={money + (SAID[kind] ?? '')}>{money}</T>
+    </View>
+  );
+}
+
+/** One line of a list: a name, what is under it, and what is at its right. A button when it does something. */
+export function Row({ name, sub, right, onPress, inset = 0, first = false, label, expanded, checked }: {
+  name: ReactNode; sub?: string; right?: ReactNode; onPress?: () => void; inset?: number; first?: boolean; label?: string; expanded?: boolean; checked?: boolean;
+}) {
+  const inside = (
+    <>
+      <View style={[s.rowLine, { marginLeft: 16 + inset }, first && { borderTopWidth: 0 }]} />
+      <View style={[s.rowIn, { paddingLeft: 16 + inset }]}>
+        <View style={s.rowWords}>
+          {typeof name === 'string' ? <T face="bold">{name}</T> : name}
+          {sub ? <T size={14} color={C.muted}>{sub}</T> : null}
+        </View>
+        {right}
+      </View>
+    </>
+  );
+  if (!onPress) return <View>{inside}</View>;
+  return (
+    <Pressable accessibilityRole={checked === undefined ? 'button' : 'radio'} accessibilityLabel={label} accessibilityState={{ expanded, checked }} onPress={onPress}
+      style={({ pressed }) => pressed && { backgroundColor: '#f1f6f4' }}>{inside}</Pressable>
+  );
+}
+export const Rows = ({ children }: { children: ReactNode }) => <View style={s.rows}>{children}</View>;
+export const Heading = ({ children }: { children: string }) => <T face="display" size={15} accessibilityRole="header" style={s.heading}>{children}</T>;
+
+const s = StyleSheet.create({
+  button: { minHeight: 52, borderRadius: 12, backgroundColor: C.now, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 16 },
+  ghost: { backgroundColor: 'transparent', borderWidth: 1, borderColor: C.edge },
+  off: { backgroundColor: '#d4dddb' },
+  dim: { opacity: 0.65 },
+  pill: { minWidth: 92, alignItems: 'flex-end', paddingHorizontal: 11, paddingVertical: 4, borderRadius: 99 },
+  zero: { borderWidth: 1, borderColor: C.line },
+  rows: { backgroundColor: C.surface, borderTopWidth: 1, borderBottomWidth: 1, borderColor: C.line },
+  rowLine: { borderTopWidth: 1, borderColor: C.line },
+  rowIn: { minHeight: 57, paddingRight: 16, paddingVertical: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  rowWords: { flex: 1 },
+  heading: { paddingHorizontal: 16, paddingTop: 20, paddingBottom: 7 },
+});

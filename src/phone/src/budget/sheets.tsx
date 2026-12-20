@@ -1,0 +1,218 @@
+import { useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import type { BudgetCategory, BudgetMonth } from '../../../web/src/api/types';
+import { findCategory, visibleGroups } from '../../../web/src/budget/logic';
+import { fundAnswerMessage, fundChoicesFor, fundSources, untilPayMessage, type FundKey, type FundPick } from '../../../web/src/budget/fundChoices';
+import { centsToEntry, formatMoney } from '../../../web/src/money';
+import { dayText } from '../../../web/src/dates';
+import { amountOf } from '../amount';
+import { useCategoryTransactions, useSigned, useWrite } from '../data';
+import { Amount, Keypad } from '../ui/Keypad';
+import { Button, Heading, Icon, Pill, Row, Rows, T } from '../ui/parts';
+import { Sheet } from '../ui/Sheet';
+import { C, F } from '../ui/theme';
+import { pickGroups, sideCents, sideName, UNALLOCATED, type Side } from './sides';
+import { underName } from './words';
+
+const Problem = ({ text }: { text: string }) => (text ? <T color={C.over} accessibilityRole="alert" style={s.problem}>{text}</T> : null);
+
+// ---------- a category's card ----------
+
+/** One height for every category, and only its transactions scroll (owner, 20 December 2026). */
+export function CategoryCard({ data, category: c, onClose, onMove }: { data: BudgetMonth; category: BudgetCategory; onClose: () => void; onMove: () => void }) {
+  const { mayEdit } = useSigned();
+  const recent = useCategoryTransactions(c.id);
+  const f = c.figures;
+  return (
+    <Sheet title={c.name} onClose={onClose} size="card">
+      <View style={s.top}>
+        <View style={{ flex: 1 }}>
+          <T face="display" size={42} color={f.availableCents < 0 ? C.over : C.ink} adjustsFontSizeToFit numberOfLines={1} maxFontSizeMultiplier={1.2}>{formatMoney(f.availableCents)}</T>
+          <T color={C.muted}>{['Available', underName(data, c)].filter(Boolean).join(' · ')}</T>
+        </View>
+        {<Button label="Move money" onPress={onMove} />}
+      </View>
+      <View style={s.facts}>
+        {([['Needed', f.monthNeededCents], ['Allocated', f.allocatedCents], ['Spent', -f.activityCents]] as const).map(([name, cents], i) => (
+          <View key={name} style={[s.fact, i > 0 && s.factLine]}><T size={14} color={C.muted}>{name}</T><T face="bold" numberOfLines={1} adjustsFontSizeToFit>{formatMoney(cents)}</T></View>
+        ))}
+      </View>
+      <T face="display" size={15} accessibilityRole="header" style={s.recent}>Recent</T>
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingVertical: 4 }}>
+        {recent.data?.map((t) => (
+          <View key={t.id} style={s.line}>
+            <View style={{ flex: 1 }}><T numberOfLines={1}>{t.payeeName ?? 'No payee'}</T><T size={14} color={C.muted}>{dayText(t.date)}</T></View>
+            <T>{formatMoney(t.amountCents)}</T>
+          </View>
+        ))}
+        {recent.data?.length === 0 && <T color={C.muted} style={s.line}>No transactions yet</T>}
+        {!recent.data && recent.isError && <T color={C.muted} style={s.line}>Couldn't read its transactions.</T>}
+      </ScrollView>
+    </Sheet>
+  );
+}
+
+// ---------- moving money ----------
+
+export interface Move { title: string; from: Side | null; to: Side | null; text: string }
+export const moveOf = (title: string, start: { from: Side | null; to: Side | null; cents: number }): Move => ({ title, from: start.from, to: start.to, text: start.cents ? centsToEntry(start.cents) : '' });
+
+export function MoveSheet({ data, move, onChange, onPick, onClose }: { data: BudgetMonth; move: Move; onChange: (m: Move) => void; onPick: (end: 'from' | 'to') => void; onClose: () => void }) {
+  const { api } = useSigned();
+  const { send, busy, problem } = useWrite(data.budgetId);
+  const cents = amountOf(move.text);
+  const { from, to } = move;
+  const names = { from: from && sideName(data, from), to: to && sideName(data, to) };
+  const ready = cents > 0 && from && to && names.from && names.to;
+  const go = async () => {
+    if (!ready) return;
+    const ok = await send(async () => {
+      const month = await api.forBudget(data.budgetId).moveMoney(data.month, { fromCategoryId: from.id, toCategoryId: to.id, amountCents: cents }, 'month', 'now');
+      return { month, stepId: month.undoStepId, words: `Moved ${formatMoney(cents)} from ${names.from} to ${names.to}` };
+    });
+    if (ok) onClose();
+  };
+  const end = (which: 'from' | 'to') => {
+    const side = move[which], name = names[which];
+    const held = side ? sideCents(data, side) : 0;
+    return (
+      <Pressable accessibilityRole="button" accessibilityLabel={`${which === 'from' ? 'From' : 'To'} ${name ? `${name}, ${formatMoney(held)} available` : 'choose a category'}`} onPress={() => onPick(which)} style={[s.end, which === 'to' && s.endLine]}>
+        <T color={C.muted} style={{ width: 46 }}>{which === 'from' ? 'From' : 'To'}</T>
+        <T face="bold" color={name ? C.ink : C.now} numberOfLines={1} style={{ flex: 1 }}>{name ?? 'Choose a category'}</T>
+        {name ? <T face={held < 0 ? 'bold' : 'body'} color={held < 0 ? C.over : C.muted}>{formatMoney(held)}</T> : <Icon name="right" size={16} />}
+      </Pressable>
+    );
+  };
+  return (
+    <Sheet title={move.title} onClose={onClose}>
+      <View style={s.flow}>
+        <View style={{ flex: 1 }}>{end('from')}{end('to')}</View>
+        <Pressable accessibilityRole="button" accessibilityLabel="Swap From and To" onPress={() => onChange({ ...move, from: to, to: from })} style={({ pressed }) => [s.swap, pressed && { backgroundColor: C.nowBg }]}><Icon name="swap" size={26} color={C.now} /></Pressable>
+      </View>
+      <Amount text={move.text} />
+      <Problem text={problem} />
+      <Keypad text={move.text} onChange={(text) => onChange({ ...move, text })} />
+      <View style={s.foot}><Button label={cents ? `Move ${formatMoney(cents)}` : 'Move'} off={!ready} busy={busy} onPress={() => void go()} /></View>
+    </Sheet>
+  );
+}
+
+export function PickSheet({ data, title, not, onPick, onClose }: { data: BudgetMonth; title: string; not: Side | null; onPick: (side: Side) => void; onClose: () => void }) {
+  const [search, setSearch] = useState('');
+  const groups = pickGroups(data, not?.id ?? null, search);
+  const unallocated = not?.id !== null && 'unallocated'.includes(search.trim().toLocaleLowerCase());
+  return (
+    <Sheet title={title} onClose={onClose} size="tall">
+      <TextInput value={search} onChangeText={setSearch} placeholder="Search" placeholderTextColor={C.muted} accessibilityLabel="Search" autoCorrect={false} style={s.search} />
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 20 }}>
+        {unallocated && <Row first name="Unallocated" right={<T face="bold" color={data.unallocatedCents < 0 ? C.over : C.ink}>{formatMoney(data.unallocatedCents)}</T>} onPress={() => onPick(UNALLOCATED)} />}
+        {groups.map((g) => (
+          <View key={g.key}>
+            <Heading>{g.name}</Heading>
+            <Rows>{g.rows.map((c, i) => <Row key={c.id} first={i === 0} name={c.name} right={<Pill figures={c.figures} />} onPress={() => onPick({ id: c.id })} />)}</Rows>
+          </View>
+        ))}
+        {!groups.length && !unallocated && <T color={C.muted} style={s.line}>Nothing matches</T>}
+      </ScrollView>
+    </Sheet>
+  );
+}
+
+// ---------- funding ----------
+
+export type FundKind = 'pay' | 'month';
+const totalOf = (data: BudgetMonth, kind: FundKind) => (kind === 'pay' ? data.fund.untilPay?.totalCents ?? 0 : data.fund.underfundedCents);
+const coveredOf = (data: BudgetMonth, kind: FundKind) => (kind === 'pay' ? data.fund.untilPay?.fromUnallocatedCents ?? 0 : data.fund.fromUnallocatedCents);
+
+/** Sends either funding. Every figure and every word about it is the server's answer (docs/SPEC.md 4.6, 4.9). */
+function useFund(data: BudgetMonth) {
+  const { api } = useSigned();
+  const write = useWrite(data.budgetId);
+  const fund = (kind: FundKind, { belowZero, source }: FundPick) => write.send(async () => {
+    const to = api.forBudget(data.budgetId);
+    if (kind === 'pay') {
+      const r = await to.fundUntilPay(data.month, 'now', belowZero, source?.id);
+      return { month: r.month, stepId: r.undoStepId, words: untilPayMessage(r, (id) => findCategory(r.month.groups, id)?.name ?? 'a category', source?.name) };
+    }
+    const r = await to.fundUnderfunded(data.month, undefined, 'month', 'now', belowZero, source?.id);
+    return { month: r.month, stepId: r.undoStepId, words: fundAnswerMessage(r, (id) => findCategory(r.month.groups, id)?.name ?? 'a category', source?.name) };
+  });
+  return { ...write, fund };
+}
+
+/** Fund until next pay, Fund underfunded, or one category. Funds at once when Unallocated covers it all; otherwise it asks. */
+export function AllocateSheet({ data, onAsk, onOne, onClose }: { data: BudgetMonth; onAsk: (kind: FundKind) => void; onOne: () => void; onClose: () => void }) {
+  const { fund, busy, problem } = useFund(data);
+  const press = async (kind: FundKind) => {
+    if (busy) return;
+    if (coveredOf(data, kind) !== totalOf(data, kind)) onAsk(kind);
+    else if (await fund(kind, { belowZero: false })) onClose();
+  };
+  const row = (kind: FundKind, name: string, sub: string, first = false) => {
+    const total = totalOf(data, kind);
+    return <Row first={first} name={name} sub={sub} right={<Pill figures={{ availableCents: total, status: total ? 'short' : 'covered' }} />} label={`${name}, ${formatMoney(total)}, ${sub}`} onPress={total ? () => void press(kind) : undefined} />;
+  };
+  const pay = data.fund.untilPay;
+  return (
+    <Sheet title="Allocate" onClose={onClose}>
+      <View style={s.top}>
+        <View style={{ flex: 1 }}>
+          <T face="display" size={42} color={data.unallocatedCents < 0 ? C.over : C.ink} adjustsFontSizeToFit numberOfLines={1} maxFontSizeMultiplier={1.2}>{formatMoney(data.unallocatedCents)}</T>
+          <T color={C.muted}>Unallocated</T>
+        </View>
+      </View>
+      <Problem text={problem} />
+      <View style={[busy && { opacity: 0.6 }, { paddingBottom: 12 }]}>
+        <Rows>
+          {pay && row('pay', 'Fund until next pay', `Needed before ${dayText(pay.payDate)}`, true)}
+          {row('month', 'Fund underfunded', 'Everything short this month', !pay)}
+          <Row name="One category" right={<Icon name="right" size={16} />} onPress={onOne} />
+        </Rows>
+      </View>
+    </Sheet>
+  );
+}
+
+/** Where the money comes from when Unallocated does not cover it all. Below zero is only ever chosen, never the default. */
+export function FundSheet({ data, kind, onClose }: { data: BudgetMonth; kind: FundKind; onClose: () => void }) {
+  const { fund, busy, problem } = useFund(data);
+  const covered = coveredOf(data, kind), total = totalOf(data, kind);
+  const choices = fundChoicesFor(covered, fundSources({ ...data, groups: visibleGroups(data.groups) }));
+  const [key, setKey] = useState<FundKey | null>(covered > 0 ? 'unallocated' : null);
+  const chosen = choices.find((c) => c.key === key);
+  const go = async () => { if (chosen && await fund(kind, { belowZero: chosen.belowZero, source: chosen.source })) onClose(); };
+  return (
+    <Sheet title={kind === 'pay' ? 'Fund until next pay' : 'Fund underfunded'} onClose={onClose}>
+      <View style={s.top}><T face="display" size={42} adjustsFontSizeToFit numberOfLines={1} maxFontSizeMultiplier={1.2}>{formatMoney(total)}</T></View>
+      <T face="display" size={15} accessibilityRole="header" style={s.recent}>Take it from</T>
+      <ScrollView style={{ flexShrink: 1 }} accessibilityRole="radiogroup">
+        {choices.map((c, i) => (
+          <Row key={c.key} first={i === 0} checked={c === chosen} onPress={() => setKey(c.key)}
+            name={c.key === 'unallocated' ? 'Unallocated' : c.source?.fullName ?? 'All of it from Unallocated'}
+            sub={c.key === 'unallocated' ? `Funds ${formatMoney(covered)}` : c.source ? `${formatMoney(c.source.spareCents)} spare` : 'Takes Unallocated below zero'}
+            right={<View style={[s.dot, c === chosen && s.dotOn]} />} />
+        ))}
+      </ScrollView>
+      <Problem text={problem} />
+      <View style={s.foot}><Button label="Fund" off={!chosen} busy={busy} onPress={() => void go()} /></View>
+    </Sheet>
+  );
+}
+
+const s = StyleSheet.create({
+  top: { flexDirection: 'row', alignItems: 'flex-end', gap: 12, paddingHorizontal: 16, paddingTop: 2, paddingBottom: 14 },
+  facts: { flexDirection: 'row', borderTopWidth: 1, borderBottomWidth: 1, borderColor: C.line },
+  fact: { flex: 1, paddingVertical: 11, paddingLeft: 16, paddingRight: 8 },
+  factLine: { borderLeftWidth: 1, borderColor: C.line, paddingLeft: 12 },
+  recent: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 8, borderBottomWidth: 1, borderColor: C.line },
+  line: { flexDirection: 'row', gap: 12, paddingHorizontal: 16, paddingVertical: 9 },
+  problem: { paddingHorizontal: 16, paddingBottom: 10 },
+  flow: { flexDirection: 'row', marginHorizontal: 16, marginTop: 2, borderWidth: 1, borderColor: C.line, borderRadius: 14, overflow: 'hidden' },
+  end: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 60, paddingHorizontal: 14 },
+  endLine: { borderTopWidth: 1, borderColor: C.line },
+  swap: { width: 58, alignItems: 'center', justifyContent: 'center', borderLeftWidth: 1, borderColor: C.line },
+  foot: { padding: 10, paddingTop: 8, backgroundColor: C.paper },
+  search: { marginHorizontal: 16, marginTop: 4, marginBottom: 8, minHeight: 48, borderWidth: 1, borderColor: C.edge, borderRadius: 12, paddingHorizontal: 14, fontFamily: F.body, fontSize: 16, color: C.ink },
+  dot: { width: 24, height: 24, borderRadius: 12, borderWidth: 2, borderColor: '#9fb0ac' },
+  dotOn: { borderWidth: 7, borderColor: C.now },
+});

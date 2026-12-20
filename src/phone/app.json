@@ -16,6 +16,6 @@
       "blockedPermissions": ["android.permission.READ_EXTERNAL_STORAGE", "android.permission.WRITE_EXTERNAL_STORAGE", "android.permission.SYSTEM_ALERT_WINDOW", "android.permission.VIBRATE", "android.permission.USE_BIOMETRIC", "android.permission.USE_FINGERPRINT"],
       "adaptiveIcon": { "backgroundColor": "#14262d", "foregroundImage": "./assets/android-icon-foreground.png", "monochromeImage": "./assets/android-icon-monochrome.png" }
     },
-    "plugins": [["expo-secure-store", { "configureAndroidBackup": false }], "expo-web-browser", "expo-font", "./plugins/keepNewIntent.js", "./plugins/noBackup.js"]
+    "plugins": [["expo-secure-store", { "configureAndroidBackup": false }], "expo-web-browser", ["expo-font", { "fonts": ["node_modules/@expo-google-fonts/instrument-sans/400Regular/InstrumentSans_400Regular.ttf", "node_modules/@expo-google-fonts/instrument-sans/500Medium/InstrumentSans_500Medium.ttf", "node_modules/@expo-google-fonts/instrument-sans/600SemiBold/InstrumentSans_600SemiBold.ttf", "node_modules/@expo-google-fonts/bricolage-grotesque/700Bold/BricolageGrotesque_700Bold.ttf"] }], "./plugins/keepNewIntent.js", "./plugins/noBackup.js"]
   }
 }

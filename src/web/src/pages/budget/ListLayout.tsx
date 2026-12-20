@@ -1,6 +1,6 @@
 import { useId, type ReactNode } from 'react';
 import type { BudgetCategory, BudgetGroup, BudgetMonth, Figures } from '../../api/types';
-import { availableClass } from './pill';
+import { availableClass } from '../../budget/logic';
 import { shareOfPay, type EmptyReason } from '../../budget/logic';
 import { cadenceText, dueText, type TextContext } from '../../budget/text';
 import { BUFFER_TEXT, L, PRIORITY_MARK } from '../../labels';

@@ -1,7 +1,7 @@
 import { Networking } from 'react-native';
 import * as Crypto from 'expo-crypto';
 import * as SecureStore from 'expo-secure-store';
-import { createHttpApi } from '../../web/src/api/http';
+import { createHttpApi, type HttpOptions } from '../../web/src/api/http';
 import { ApiError, type Api } from '../../web/src/api/api';
 import type { AuthConfig, Me } from '../../web/src/api/types';
 import { base64Url, startAddress, type Trip } from './handover';
@@ -13,6 +13,7 @@ import { base64Url, startAddress, type Trip } from './handover';
 const SERVER_KEY = 'server';
 const TRIP_KEY = 'trip';
 const SIGNED_OUT_KEY = 'signedOut';
+const BUDGET_KEY = 'budget';
 /** A request with no answer in this time is given up (a write may still have been saved). */
 export const ANSWER_WITHIN_MS = 20_000;
 
@@ -30,8 +31,8 @@ const timedFetch: typeof fetch = async (input, init) => {
   }
 };
 
-export const apiFor = (server: string, onUnauthorised: () => void = () => undefined): Api =>
-  createHttpApi({ baseUrl: server, credentials: 'include', fetch: timedFetch, onUnauthorised });
+export const apiFor = (server: string, heard: Pick<HttpOptions, 'onUnauthorised' | 'onBudgetNotFound' | 'onBudgetViewOnly'> = {}): Api =>
+  createHttpApi({ onUnauthorised: () => undefined, ...heard, baseUrl: server, credentials: 'include', fetch: timedFetch });
 
 // ---------- what an address answers ----------
 // Anything at all may answer at an address a person typed, so an answer is checked before it is kept or drawn.
@@ -71,6 +72,9 @@ async function read(key: string): Promise<string | null> {
 }
 
 export const savedServer = () => read(SERVER_KEY);
+/** The budget last chosen: an id, never a figure. */
+export const lastBudget = () => read(BUDGET_KEY);
+export const rememberBudget = (id: string) => SecureStore.setItemAsync(BUDGET_KEY, id).catch(() => undefined);
 
 /** Keeps the address. Another server's cookies and half-made trip go with the old one. */
 export async function saveServer(server: string): Promise<void> {

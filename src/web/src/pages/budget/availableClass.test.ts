@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Figures } from '../../api/types';
-import { availableClass } from './pill';
+import { availableClass } from '../../budget/logic';
 
 const fig = (availableCents: number, status: Figures['status']) => ({ availableCents, status }) as Figures;
 
