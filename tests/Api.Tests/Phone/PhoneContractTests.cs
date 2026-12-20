@@ -78,7 +78,7 @@ public sealed class PhoneContractTests
         }
     }
 
-    /// <summary>The server ignores a query it does not know, so each listed one is sent with nonsense in it, which must change the answer.</summary>
+    /// <summary>The server ignores a query it does not know, so each listed one is sent with nonsense in it: a read must answer differently, and a write refuse.</summary>
     [Fact]
     public async Task Every_listed_query_is_one_the_server_reads()
     {
@@ -93,9 +93,10 @@ public sealed class PhoneContractTests
         foreach (var name in query[1..].Split('&').Select(q => q.Split('=')[0]))
         {
             var nonsense = "?" + string.Join('&', query[1..].Split('&').Select(q => q.Split('=')[0] == name ? name + "=no-such-thing" : q));
-            var asked = await SendAsync(app.Api, data, call, query, call.Bodies[0], fresh: false);
             var changed = await SendAsync(app.Api, data, call, nonsense, call.Bodies[0], fresh: false);
-            if (asked == changed) ignored.Add($"{call.Name}: {name} is not read");
+            // A write's answer differs from one time to the next whatever it reads, so only a refusal shows that it read the query.
+            var read = call.Method == "GET" ? changed != await SendAsync(app.Api, data, call, query, call.Bodies[0], fresh: false) : changed.Status == 400;
+            if (!read) ignored.Add($"{call.Name}: {name} is not read");
         }
 
         AssertNone(ignored);
