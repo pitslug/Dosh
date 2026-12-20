@@ -2819,7 +2819,7 @@ Until now the website always came with its server. The app does not, so some of 
 3. Accounts, transactions, Add and Edit.
 4. Signing, the release jobs and the install guide. (The contract file and its tests grow with steps 1 to 3.)
 
-### 4.42 AI assistant: categorising and approving (owner, 21 December 2026: asked for, for 1.3.1; design waiting for his yes)
+### 4.42 AI assistant: categorising and approving (owner, 21 December 2026: asked for, for 1.3.1; approved 21 December 2026, being built)
 
 An administrator may let the assistant of 4.40 do two things: give a category to a bank transaction that is waiting for approval and has none, and approve one. Off until it is turned on. Only a waiting transaction, ever (owner, 21 December 2026). It never replaces a category a person chose or the payee's history gave: it says it looks wrong, and a person changes it.
 
