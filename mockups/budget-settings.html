@@ -367,7 +367,7 @@ function aiProof(where) {
     <div class="btnrow" style="margin-top:0"><button type="submit" class="btn blue sm">Confirm</button>${aiBtn('proof-cancel', 'Cancel')}</div></form>`;
 }
 const aiPayees = () => `<label class="check"><input type="checkbox" id="ai-payees" data-aipayees="1" ${AI.payees || AI.pending?.where === 'payees' ? 'checked' : ''}><span>Include payees and notes<small class="note" style="display:block">Off, it can't see them, or the names of your pays.</small></span></label>
-  <label class="check"><input type="checkbox" id="ai-change" data-aichange="1" ${AI.change || AI.pending?.where === 'change' ? 'checked' : ''} ${AI.payees ? '' : 'disabled'}><span>Let it categorise and approve<small class="note" style="display:block">${AI.payees ? 'Only transactions waiting for approval. All accounts shows what it changed.' : 'Include payees and notes first.'}</small></span></label>`;
+  <label class="check"><input type="checkbox" id="ai-change" data-aichange="1" ${AI.change || AI.pending?.where === 'change' ? 'checked' : ''} ${AI.payees ? '' : 'disabled'}><span>Let it categorise and approve<small class="note" style="display:block">${AI.payees ? 'Only bank transactions waiting for approval. It never replaces a category. All accounts shows what it changed.' : 'Include payees and notes first.'}</small></span></label>`;
 function aiSection() {
   if (!isAdmin()) return '';
   const ask = { key: ['Make a new key?', 'The old key stops working at once.', 'key-yes', 'Make a new key'], off: ['Turn it off?', 'The key stops working at once.', 'off-yes', 'Turn off'] }[AI.asking];
@@ -382,7 +382,7 @@ function aiSection() {
         ${ask ? `<div class="warnbox" role="group" aria-labelledby="ai-q"><p id="ai-q"><b>${ask[0]}</b> ${ask[1]}</p><div class="btnrow" style="margin-top:0">${aiBtn(ask[2], ask[3], 'blue sm')}${aiBtn('keep', 'Keep it', 'ghost sm', 'ai-keep')}</div></div>${aiProof('key')}`
           : `<div class="btnrow" style="margin-top:0">${aiBtn('ask-key', 'New key', 'ghost sm', 'ai-ask-key')}${aiBtn('ask-off', 'Turn off', 'ghost sm', 'ai-ask-off')}</div>`}</div>`;
   return `<section aria-labelledby="ai-title"><div class="sechead"><h2 id="ai-title" tabindex="-1">AI assistant</h2>
-      <p>Lets an AI assistant you use, such as Claude, answer questions about this budget. It can read the budget, accounts, balances, transactions and reports${AI.change ? ', and can set categories on transactions that are waiting and approve them. It' : ', and'} can't change anything${AI.change ? ' else' : ''}. What it reads goes to the company that runs the assistant.</p></div>${body}</section>`;
+      <p>Lets an AI assistant you use, such as Claude, answer questions about this budget. It can read the budget, accounts, balances, transactions and reports${AI.change ? ', and can give a category to bank transactions that are waiting, and approve them. It' : ', and'} can't change anything${AI.change ? ' else' : ''}. What it reads goes to the company that runs the assistant.</p></div>${body}</section>`;
 }
 /* The invented server's answers. The key is made up here and opens nothing. */
 function aiMakeKey() {
@@ -412,7 +412,7 @@ document.addEventListener('click', e => {
 document.addEventListener('change', e => {
   if (!e.target.dataset.aichange) return;
   const want = e.target.checked; B.focus = 'ai-change'; AI.asking = null;
-  if (AI.on && want) aiNeedProof('change', 'Anyone who has the key will be able to set categories on transactions that are waiting, and approve them.', () => { AI.change = true; B.focus = 'ai-change'; toast('It can categorise and approve'); });
+  if (AI.on && want) aiNeedProof('change', 'Anyone who has the key will be able to give categories to bank transactions that are waiting, and approve them.', () => { AI.change = true; B.focus = 'ai-change'; toast('It can categorise and approve. You may have to reconnect it.'); });
   else { const had = AI.change; AI.change = want; AI.pending = null; if (AI.on && had) toast("It can't change anything now"); }
   render();
 });
