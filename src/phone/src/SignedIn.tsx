@@ -9,13 +9,14 @@ import { AccountsScreen } from './accounts/AccountsScreen';
 import { EntrySheet, spendable } from './accounts/EntrySheet';
 import { TransactionsScreen } from './accounts/TransactionsScreen';
 import { BudgetScreen } from './budget/BudgetScreen';
-import { keys, makeClient, SignedContext, STILL_SAVING, undoStep, useAccounts, useOneAtATime, useSigned, useThisMonth, useWaitingCount, type Said } from './data';
+import { keys, makeClient, SignedContext, STILL_SAVING, undoStep, useAccounts, useOneAtATime, useSigned, useThisMonth, useWaitingCount, type Said, WAITING } from './data';
 import { apiFor, lastBudget, rememberBudget } from './session';
 import { Button, Heading, Icon, Row, Rows, T } from './ui/parts';
 import { Sheet, SheetsContext } from './ui/Sheet';
 import { C } from './ui/theme';
 import { UpdateBox } from './ui/UpdateBox';
 import { useUpdate } from './update';
+import { useVersionCheck, VERSION } from './versionCheck';
 import { APP_VERSION, judge, older, RELEASES, SERVER_NEEDED } from './versions';
 
 interface Props { server: string; me: Me; onSignOut: () => void; onEnded: () => void }
@@ -44,7 +45,7 @@ function Inside({ server, me, onSignOut: signOut, onEnded }: Props) {
 
   // An app and a server too far apart stop here, before any page (docs/SPEC.md 4.41). Asked again on coming back to the app. A
   // version that cannot be read stops nothing: the budgets' own read says what is wrong.
-  const version = useQuery({ queryKey: ['version'], queryFn: () => api.getVersion(), staleTime: 5 * 60_000 });
+  const version = useQuery({ queryKey: VERSION, queryFn: () => api.getVersion(), staleTime: 5 * 60_000 });
   const apart = version.data ? judge(version.data) : 'ok';
   const update = useUpdate(version.data && older(APP_VERSION, version.data.version) ? version.data.version : null);
 
@@ -52,7 +53,7 @@ function Inside({ server, me, onSignOut: signOut, onEnded }: Props) {
   useEffect(() => { void lastBudget().then((id) => setChosen((now) => (now === undefined ? id : now))); }, []);
   const budget = chosen === undefined ? undefined : budgets.data?.find((b) => b.id === chosen) ?? budgets.data?.[0];
   const [menu, setMenu] = useState(false);
-  const [asked, setAsked] = useState(false); // whether Check for updates was pressed since the menu opened
+  const checking = useVersionCheck(api);
   const choose = (id: string) => { setChosen(id); setMenu(false); void rememberBudget(id); };
 
   const [said, setSaid] = useState<(Said & { n: number }) | null>(null);
@@ -84,8 +85,7 @@ function Inside({ server, me, onSignOut: signOut, onEnded }: Props) {
   const news = !!update;
   // The app follows its server, so an update the server itself has waiting is the one to say (docs/SPEC.md 4.41).
   const waits = version.data && !update ? version.data.latest : null;
-  const versionWords = asked && version.isFetching ? 'Checking…' : asked && version.isError ? errorText(version.error, "Can't reach your server.")
-    : waits ? `Dosh ${waits} is out. Update your server first.` : asked && version.data && !update ? 'Up to date' : '';
+  const versionWords = checking.said || (waits ? `Dosh ${waits} is out. Update your server first.` : '');
   const signed = useMemo(() => (budget ? { api, me, budget, mayEdit: budget.canEdit, month, say, hold, free, saving, going, inTurn, news } : null), [api, budget, free, going, hold, inTurn, me, month, news, say, saving]);
   if (apart !== 'ok') {
     return (
@@ -102,7 +102,7 @@ function Inside({ server, me, onSignOut: signOut, onEnded }: Props) {
   return (
     <SheetsContext.Provider value={count}><View style={s.page}>
       {signed && !version.isPending
-        ? <SignedContext.Provider value={signed}><View style={{ flex: 1 }} importantForAccessibility={menu ? 'no-hide-descendants' : 'auto'}><Pages key={signed.budget.id} onMenu={() => { setAsked(false); setMenu(true); }} /></View></SignedContext.Provider>
+        ? <SignedContext.Provider value={signed}><View style={{ flex: 1 }} importantForAccessibility={menu ? 'no-hide-descendants' : 'auto'}><Pages key={signed.budget.id} onMenu={() => { checking.forget(); setMenu(true); }} /></View></SignedContext.Provider>
         : (
           <View style={s.middle}>
             <StatusBar style="dark" />
@@ -124,7 +124,7 @@ function Inside({ server, me, onSignOut: signOut, onEnded }: Props) {
               <T color={C.muted}>{`App ${APP_VERSION}${version.data ? ` · Server ${version.data.version}` : ''}`}</T>
               {versionWords && <T size={14} color={C.muted} accessibilityLiveRegion="polite">{versionWords}</T>}
             </View>
-            <Pressable accessibilityRole="button" accessibilityLabel="Check for updates" accessibilityState={{ busy: version.isFetching, disabled: version.isFetching }} disabled={version.isFetching} onPress={() => { setAsked(true); void version.refetch(); }} style={({ pressed }) => [s.check, (pressed || version.isFetching) && { opacity: 0.5 }]}><Icon name="refresh" size={20} color={C.now} /></Pressable>
+            <Pressable accessibilityRole="button" accessibilityLabel="Check for updates" accessibilityState={{ busy: checking.busy, disabled: checking.busy }} disabled={checking.busy} onPress={checking.check} style={({ pressed }) => [s.check, (pressed || checking.busy) && { opacity: 0.5 }]}><Icon name="refresh" size={20} color={C.now} /></Pressable>
           </View>
           <View style={s.out}><Button ghost label="Sign out" onPress={onSignOut} /></View>
           </ScrollView>
@@ -144,14 +144,17 @@ const TABS = 66;
 
 /** The two pages and what is between them. Everything here belongs to one budget; the budget's own page to its month too. */
 function Pages({ onMenu }: { onMenu: () => void }) {
-  const { mayEdit, month, saving, say } = useSigned();
+  const { budget, mayEdit, month, saving, say } = useSigned();
+  const qc = useQueryClient();
   const edges = useSafeAreaInsets();
   const waiting = useWaitingCount();
   const [tab, setTab] = useState<'budget' | 'accounts'>('budget');
   const [list, setList] = useState<{ accountId: string | null } | null>(null);
   const [adding, setAdding] = useState(false);
   const ready = !!useAccounts().data?.some(spendable);
-  const go = (to: typeof tab) => { setTab(to); setList(null); };
+  // The counts are read afresh on coming to Accounts and on opening a list, or the number on the tab can differ from the list's.
+  const recount = () => { for (const queryKey of [keys.accounts(budget.id), keys.rows(budget.id, WAITING)]) void qc.invalidateQueries({ queryKey }); };
+  const go = (to: typeof tab) => { setTab(to); setList(null); if (to === 'accounts') recount(); };
   const leave = useCallback(() => setList(null), []);
   // Android's Back from Accounts goes to the budget; from there it leaves the app, as Android does.
   useEffect(() => {
@@ -178,7 +181,7 @@ function Pages({ onMenu }: { onMenu: () => void }) {
         {/* A sheet belongs to the budget and the month it was opened on: when either changes, it closes for good. */}
         {tab === 'budget' ? <BudgetScreen key={month} onMenu={onMenu} tabs={tabs} />
           : list ? <TransactionsScreen key={list.accountId ?? 'all'} accountId={list.accountId} onBack={leave} tabs={tabs} />
-            : <AccountsScreen onOpen={(accountId) => setList({ accountId })} tabs={tabs} />}
+            : <AccountsScreen onOpen={(accountId) => { setList({ accountId }); recount(); }} tabs={tabs} />}
       </View>
       {adding && <EntrySheet accountId={tab === 'accounts' ? list?.accountId ?? null : null} onClose={() => setAdding(false)} />}
     </View>

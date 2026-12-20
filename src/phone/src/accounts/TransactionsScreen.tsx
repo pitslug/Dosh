@@ -135,7 +135,7 @@ export function TransactionsScreen({ accountId, onBack, tabs }: { accountId: str
       {open?.at === 'pick' && data && (
         <PickSheet data={data} title={who(open.row, accounts)} spending unallocated={accounts.find((a) => a.id === open.row.accountId)?.group === 'cash'}
           suggested={usedWith(payees?.find((p) => p.id === open.row.payeeId), accounts.find((a) => a.id === open.row.accountId))} onClose={close} onPick={(side) => { close(); give(open.row, side); }}
-          onSplit={() => { if (saving) { close(); say({ text: STILL_SAVING }); } else setOpen({ at: 'edit', row: open.row, split: true }); }} />
+          onSplit={!fitsForm(open.row, accounts.find((a) => a.id === open.row.accountId)) ? undefined : open.row.amountCents === 0 ? null : () => { if (saving) { close(); say({ text: STILL_SAVING }); } else setOpen({ at: 'edit', row: open.row, split: true }); }} />
       )}
     </View>
   );

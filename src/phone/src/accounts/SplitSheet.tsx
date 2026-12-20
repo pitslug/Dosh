@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState, type ComponentRef } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import type { BudgetMonth, Cents, Id } from '../../../web/src/api/types';
 import { centsToEntry, formatMoney } from '../../../web/src/money';
@@ -27,6 +27,7 @@ export function SplitSheet({ title, total, way, data, start, suggested, onDone, 
   const [on, setOn] = useState<number | null>(null); // the line being typed, by its key
   const [fresh, setFresh] = useState(true); // the first figure starts its amount again
   const [choosing, setChoosing] = useState<number | null>(null);
+  const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
   const change = (key: number, to: Partial<Line>) => setLines((was) => was.map((l) => (l.key === key ? { ...l, ...to } : l)));
   const select = (key: number | null) => { setOn(key); setFresh(true); };
 
@@ -38,37 +39,40 @@ export function SplitSheet({ title, total, way, data, start, suggested, onDone, 
   }
 
   const left = leftOf(lines, total), over = overOf(lines, total), typing = lines.findIndex((l) => l.key === on), current = typing < 0 ? null : lines[typing]!;
+  const rest = lines.findIndex((l) => l.text === null), none = rest >= 0 && over === 0 && lineCents(lines, rest, total) === 0;
   const remove = (i: number) => {
-    const rest = without(lines, i);
-    if (rest.length < 2) return onDone(rest[0]?.id ?? null);
+    const others = without(lines, i);
+    if (others.length < 2) return onDone(others[0]?.id ?? null);
     select(null);
-    setLines(rest);
+    setLines(others);
   };
   const add = () => { const line = newLine(); setLines([...lines, line]); setChoosing(line.key); };
   return (
     <Sheet title={title} size="full" onClose={onClose}>
       <T face="display" size={40} color={way === 'out' ? C.over : C.ok} adjustsFontSizeToFit numberOfLines={1} maxFontSizeMultiplier={1} style={s.total}>{formatMoney(total)}</T>
-      <ScrollView style={{ flex: 1 }}>
+      <ScrollView ref={scroll} style={{ flex: 1 }}>
         {lines.map((l, i) => {
-          const name = lineName(data, l), cents = lineCents(lines, i, total), held = l.id ? categoryOf(data, { id: l.id })?.figures.availableCents : undefined, mine = l.key === on;
+          const name = lineName(data, l), called = name ?? `the ${PLACE[i] ?? 'other'} category`, cents = lineCents(lines, i, total), held = l.id ? categoryOf(data, { id: l.id })?.figures.availableCents : undefined, mine = l.key === on;
           return (
-            <View key={l.key} style={[s.line, mine && { backgroundColor: C.nowBg }]}>
+            // The line being typed is brought into view when the keys take the room below it.
+            <View key={l.key} style={[s.line, mine && { backgroundColor: C.nowBg }]} onLayout={(e) => { if (mine) scroll.current?.scrollTo({ y: Math.max(0, e.nativeEvent.layout.y - 30), animated: false }); }}>
               <Pressable accessibilityRole="button" accessibilityLabel={`${name ?? 'Choose a category'}, ${PLACE[i] ?? 'another'} category of the split`} onPress={() => setChoosing(l.key)} style={s.name}>
                 <T face="bold" color={name ? C.ink : C.now} numberOfLines={1}>{name ?? 'Choose a category'}</T>
                 {l.text === null ? <T size={14} color={C.muted}>Takes what is left</T> : held !== undefined ? <T size={14} color={C.muted}>{`${formatMoney(held)} available`}</T> : null}
+                {l.memo ? <T size={14} color={C.muted} numberOfLines={1}>{l.memo}</T> : null}
               </Pressable>
-              <Pressable accessibilityRole="button" accessibilityLabel={`Amount for ${name ?? 'this category'}, ${formatMoney(cents)}`} accessibilityState={{ expanded: mine }} onPress={() => select(mine ? null : l.key)} style={s.amount}>
+              <Pressable accessibilityRole="button" accessibilityLabel={`Amount for ${called}, ${formatMoney(cents)}`} accessibilityState={{ expanded: mine }} onPress={() => select(mine ? null : l.key)} style={s.amount}>
                 <T face={l.text === null && !mine ? 'medium' : 'bold'} size={18} color={cents < 0 ? C.over : l.text === null && !mine ? C.muted : C.ink} numberOfLines={1}>{mine && l.text !== null && !fresh ? amountShown(l.text) : formatMoney(cents)}</T>
               </Pressable>
-              <Pressable accessibilityRole="button" accessibilityLabel={`Remove ${name ?? 'this category'}`} onPress={() => remove(i)} style={s.remove}><Icon name="close" size={18} color={C.muted} /></Pressable>
+              <Pressable accessibilityRole="button" accessibilityLabel={`Remove ${called}`} onPress={() => remove(i)} style={s.remove}><Icon name="close" size={18} color={C.muted} /></Pressable>
             </View>
           );
         })}
         <Pressable accessibilityRole="button" onPress={add} style={s.add}><Icon name="plus" size={20} color={C.now} /><T face="bold" color={C.now}>Add a category</T></Pressable>
       </ScrollView>
-      {(left !== 0 || over > 0) && (
+      {(left !== 0 || over > 0 || none) && (
         <View style={s.left} accessibilityLiveRegion="polite">
-          <T style={{ flex: 1 }}>{left > 0 ? `${formatMoney(left)} left to split` : `${formatMoney(over)} too much`}</T>
+          <T style={{ flex: 1 }}>{left > 0 ? `${formatMoney(left)} left to split` : over > 0 ? `${formatMoney(over)} too much` : `Nothing left for ${(lines[rest] && lineName(data, lines[rest])) ?? 'the first category'}`}</T>
           {left > 0 && current && <Pressable accessibilityRole="button" onPress={() => { change(current.key, { text: centsToEntry(lineCents(lines, typing, total) + left) }); setFresh(true); }} style={s.take}><T face="bold" color={C.now}>{`Add to ${lineName(data, current) ?? 'this category'}`}</T></Pressable>}
         </View>
       )}

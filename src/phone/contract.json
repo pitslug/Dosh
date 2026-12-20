@@ -196,6 +196,10 @@
     },
     "GET /version": {
       "answer": {
+        "canCheck": "boolean",
+        "lastCheck": "null or object",
+        "lastCheck.at": "string",
+        "lastCheck.outcome": "string",
         "latest": "null or string",
         "oldestApp": "string",
         "version": "string"
@@ -616,6 +620,11 @@
         "undoStepId": "null or string"
       }
     },
-    "POST /budgets/{budget}/undo-steps/{step}/undo": {}
+    "POST /budgets/{budget}/undo-steps/{step}/undo": {},
+    "POST /update/check": {
+      "answer": {
+        "since": "string"
+      }
+    }
   }
 }

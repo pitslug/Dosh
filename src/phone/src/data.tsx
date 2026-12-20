@@ -108,7 +108,8 @@ export function useRows(list: RowsOf) {
   return { data: read.data ?? last.current, isError: read.isError, error: read.error, refetch: read.refetch, settled: read.isSuccess && !read.isPlaceholderData };
 }
 /** How many transactions wait for the person, in the whole budget: each once, whatever it waits for. */
-export const useWaitingCount = () => useRows({ attention: true, limit: 1 }).data?.totalCount ?? 0;
+export const WAITING: RowsOf = { attention: true, limit: 1 };
+export const useWaitingCount = () => useRows(WAITING).data?.totalCount ?? 0;
 
 export const NO_ANSWER = 'No answer from your server. Check your budget before trying again.';
 export const NO_ANSWER_ROWS = 'No answer from your server. Check the list before saving again.';

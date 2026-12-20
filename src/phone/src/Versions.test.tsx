@@ -256,34 +256,63 @@ describe('the versions in the menu', () => {
     expect(screen.getByText('App 1.3.3 · Server 1.3.3')).toBeTruthy();
     expect(screen.queryByText('Up to date')).toBeNull(); // said only when asked
   });
-  it('asks the server again at once when the arrow is pressed, and says it is up to date', async () => {
+  /** A server that checks GitHub when asked: each read after that gives the next of `then`. */
+  function serverChecks(...then: Partial<VersionView>[]) {
+    const real = api.getVersion, since = '2026-12-10T09:00:00.000+00:00';
+    let asked = false;
+    api.checkForUpdates = jest.fn(async () => { asked = true; return { since }; });
+    api.getVersion = jest.fn(async () => ({ ...(await real()), canCheck: true, lastCheck: { at: '2026-12-09T09:00:00.000+00:00', outcome: 'upToDate' as const }, ...(asked ? then.length > 1 ? then.shift() : then[0] : {}) }));
+    return { at: '2026-12-10T09:00:01.000+00:00' };
+  }
+  it('has the server ask GitHub now, and says up to date only once that check has ended', async () => {
     await seen({ version: '1.3.3', latest: null });
-    let answer = () => undefined as void;
-    const held = new Promise<void>((go) => { answer = go; }), real = api.getVersion;
-    api.getVersion = jest.fn(async () => { const v = await real(); await held; return v; });
+    const { at } = serverChecks({}, { lastCheck: { at: '2026-12-10T09:00:01.000+00:00', outcome: 'upToDate' } });
     await check();
-    expect(screen.getByText('Checking…')).toBeTruthy();
+    expect(await screen.findByText('Checking…')).toBeTruthy();
+    expect(screen.queryByText('Up to date')).toBeNull(); // yesterday's check says nothing about today
     await check();
-    expect(api.getVersion).toHaveBeenCalledTimes(1);
-    await act(async () => answer());
-    expect(await screen.findByText('Up to date')).toBeTruthy();
-    expect(mockGitHub.asked).toEqual([]);
+    expect(await screen.findByText('Up to date', undefined, { timeout: 8000 })).toBeTruthy();
+    expect(api.checkForUpdates).toHaveBeenCalledTimes(1);
+    expect(at).toBeTruthy();
+    expect(mockGitHub.asked).toEqual([]); // the server asks, never the phone
   });
-  it('offers the update when the check finds one', async () => {
+  it('says the server has an update when its check finds one', async () => {
     await seen({ version: '1.3.3', latest: null });
+    serverChecks({ latest: '1.4.0', lastCheck: { at: '2026-12-10T09:00:01.000+00:00', outcome: 'found' } });
+    await check();
+    expect(await screen.findByText('Dosh 1.4.0 is out. Update your server first.')).toBeTruthy();
+    expect(screen.queryByText('Up to date')).toBeNull();
+  });
+  it('says when the server could not check', async () => {
+    await seen({ version: '1.3.3', latest: null });
+    serverChecks({ lastCheck: { at: '2026-12-10T09:00:01.000+00:00', outcome: 'failed' } });
+    await check();
+    expect(await screen.findByText("Your server couldn't check for updates.")).toBeTruthy();
+  });
+  it('claims no more than it knows for someone who may not have the server check', async () => {
+    await seen({ version: '1.3.3', latest: null, canCheck: false });
+    api.checkForUpdates = jest.fn();
+    await check();
+    expect(await screen.findByText('Nothing newer on your server')).toBeTruthy();
+    expect(api.checkForUpdates).not.toHaveBeenCalled();
+  });
+  it.each([[true], [false]])('offers the update when the server has moved on, and says nothing beside it (may check: %s)', async (canCheck) => {
+    await seen({ version: '1.3.3', latest: null, canCheck });
+    if (canCheck) serverChecks({ lastCheck: { at: '2026-12-10T09:00:01.000+00:00', outcome: 'upToDate' } });
     const real = api.getVersion;
     api.getVersion = async () => ({ ...(await real()), version: '1.4.0' });
     await check();
     expect(await screen.findByText('New version: 1.4.0')).toBeTruthy();
-    expect(screen.queryByText('Up to date')).toBeNull();
+    await waitFor(() => expect(screen.queryByText('Checking…')).toBeNull());
+    expect(screen.queryByText(/^(Up to date|Nothing newer)/)).toBeNull();
   });
   it('says when it is the server that has an update waiting, since the app follows it', async () => {
-    await seen({ version: '1.3.3', latest: '1.4.0' });
+    await seen({ version: '1.3.3', latest: '1.4.0', canCheck: false });
     expect(screen.getByText('Dosh 1.4.0 is out. Update your server first.')).toBeTruthy();
     expect(screen.queryByText('Update')).toBeNull();
     await check();
     await waitFor(() => expect(screen.queryByText('Checking…')).toBeNull());
-    expect(screen.queryByText('Up to date')).toBeNull();
+    expect(screen.getByText('Dosh 1.4.0 is out. Update your server first.')).toBeTruthy();
   });
   it('says so when the server cannot be asked', async () => {
     await seen({ version: '1.3.3', latest: null });

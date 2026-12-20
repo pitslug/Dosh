@@ -59,7 +59,8 @@ export function EntrySheet({ row: opened, accountId, split = false, onClose }: {
   const entry = (): Entry => ({
     date: f.date, payeeName: f.payee.trim() || null, transfer: null, memo: f.note, amountCents: f.in ? cents : -cents, keepLines: false,
     lines: (f.lines ?? []).map((l, i, all) => ({ categoryId: l.id ?? '', amountCents: lineCents(all, i, cents) * (f.in ? 1 : -1), memo: l.memo })),
-    choice: f.lines ? { kind: 'split' } : noCategory || !f.side ? { kind: 'none' } : f.side.id === null ? { kind: 'income' } : { kind: 'category', id: f.side.id },
+    // A loan's own row takes none, but one it already has is left alone: it is not shown, so it is not the person's to clear here.
+    choice: f.lines ? { kind: 'split' } : !f.side ? { kind: 'none' } : f.side.id === null ? { kind: 'income' } : { kind: 'category', id: f.side.id },
   });
   const changes: EditTransactionRequest | null = opened ? { ...editBody(opened, entry()), ...(f.accountId !== opened.accountId && { accountId: f.accountId }) } : null;
   const changed = !!changes && Object.keys(changes).length > 0;
@@ -105,7 +106,7 @@ export function EntrySheet({ row: opened, accountId, split = false, onClose }: {
     );
   }
   if (page === 'category' && data) {
-    return <PickSheet data={data} title="Category" spending unallocated={account?.group === 'cash'} suggested={usedWith(payees.find((p) => p.name === f.payee.trim()), account)} onPick={(side) => back({ side, chosen: true, lines: null })} onClose={() => setPage('form')} onSplit={cents > 0 ? () => setPage('split') : null} />;
+    return <PickSheet data={data} title="Category" spending unallocated={account?.group === 'cash'} suggested={usedWith(payees.find((p) => p.name === f.payee.trim()), account)} onPick={(side) => back({ side, chosen: true, lines: null })} onClose={() => setPage('form')} onSplit={locked ? undefined : cents > 0 ? () => setPage('split') : null} />;
   }
   if (page === 'split' && data) {
     return <SplitSheet title={f.payee.trim() ? `Split ${f.payee.trim()}` : 'Split'} total={cents} way={f.in ? 'in' : 'out'} data={data} start={f.lines ?? startSplit(f.side?.id ?? null)} suggested={usedWith(payees.find((p) => p.name === f.payee.trim()), account)}
@@ -132,8 +133,8 @@ export function EntrySheet({ row: opened, accountId, split = false, onClose }: {
         </View>
       )}
       {opened && !locked
-        ? <Pressable accessibilityRole="button" accessibilityLabel={`Amount, ${amountShown(f.text)}`} accessibilityState={{ expanded: typing, disabled: busy }} disabled={busy} onPress={() => { Keyboard.dismiss(); setTyping(!typing); }}><Amount text={f.text} way={f.in ? 'in' : 'out'} /></Pressable>
-        : <Amount text={f.text} way={f.in ? 'in' : 'out'} />}
+        ? <Pressable accessibilityRole="button" accessibilityLabel={`Amount, ${amountShown(f.text)}, ${f.in ? 'money in' : 'money out'}`} accessibilityState={{ expanded: typing, disabled: busy }} disabled={busy} onPress={() => { Keyboard.dismiss(); setTyping(!typing); }}><Amount text={f.text} way={f.in ? 'in' : 'out'} signed={!typing} /></Pressable>
+        : <Amount text={f.text} way={f.in ? 'in' : 'out'} signed={locked} />}
       <ScrollView style={{ flex: 1 }} keyboardShouldPersistTaps="handled">
         {field('Payee', f.payee || (locked ? 'No payee' : ''), 'payee', locked)}
         {f.lines
