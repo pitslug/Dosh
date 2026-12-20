@@ -5,7 +5,7 @@ import { L, LEGEND_TEXT, STATE_TEXT, UNDO_TEXT } from '../../labels';
 import { isMac, modKeyName } from '../../register/undo';
 import { formatMoney } from '../../money';
 import { numericDate } from '../../dates';
-import { categoryText, fieldAtColumn, lineFieldAtColumn, payeeText, type CategoryNameOf, type EntryFocus } from '../../register/logic';
+import { assistantMarkWords, categoryText, fieldAtColumn, lineFieldAtColumn, payeeText, type CategoryNameOf, type EntryFocus } from '../../register/logic';
 import { LinkIcon, PadlockIcon } from '../../ui/icons';
 import type { CategoryOption } from './categoryOptions';
 
@@ -97,14 +97,15 @@ export function TransactionRow({ t, current, picked, accountName, accountGroup, 
             onClick={(e) => { e.stopPropagation(); onRow(); onEdit(); }}>Edit</button>}
           {payee}
         </td>
-        <td title={titled(category)}>
+        {/* The "AI" may be cut off by the idle row's ellipsis: the cell's title carries its words too (SPEC 4.42). */}
+        <td title={titled(category && t.assistantMark && !t.needsCategory ? `${category} (${assistantMarkWords(t.assistantMark)})` : category)}>
           {t.needsCategory && !mayEdit ? <span className="nocat">{L.uncategorised}</span> : t.needsCategory ? (
             <select className="catpick" aria-label={`Category for ${payee}`} value="" onClick={(e) => e.stopPropagation()} aria-disabled={inert || undefined}
               onChange={(e) => { if (inert) return; const o = pickable.find((c) => c.value === e.target.value); if (o) onCategory(o.value, o.label); }}>
               <option value="">Choose a category</option>
               {pickable.map((c) => <option key={c.value} value={c.value}>{c.value === loanPayment?.value ? `Use ${c.label}${t.transferCategory?.paymentCategoryHidden ? ' (hidden)' : ''}` : c.label}</option>)}
             </select>
-          ) : category}
+          ) : <>{category}{t.assistantMark && <>{' '}<span className="tag" title={assistantMarkWords(t.assistantMark)}>AI</span></>}</>}
         </td>
         <td className="hide-s" title={titled(note)}>{note}</td>
         {outCell(t.amountCents)}{inCell(t.amountCents)}

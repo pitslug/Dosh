@@ -224,19 +224,35 @@ export interface AssistantView {
   addressWords: string;
   reach: 'computer' | 'network' | 'http' | 'internet';
   includePayees: boolean;
+  /** It may give a category to bank rows waiting for approval, and approve them (SPEC 4.42). Never true while `includePayees` is false. */
+  mayChange: boolean;
   madeOn: IsoDate | null;
   madeBy: string | null;
   lastUsedOn: IsoDate | null;
 }
 /**
- * POST /assistant/key: `replaces` is the key on screen, or null for the first one. `includePayees` is sent only with null: a
- * new key keeps the stored setting. Needs a fresh sign-in.
+ * POST /assistant/key: `replaces` is the key on screen, or null for the first one. `includePayees`, and `mayChange` with it
+ * (SPEC 4.42), are sent only with null: a new key keeps the stored settings. Needs a fresh sign-in.
  */
-export interface AssistantKeyRequest { replaces: Id | null; includePayees?: boolean; currentPassword?: string }
+export interface AssistantKeyRequest { replaces: Id | null; includePayees?: boolean; mayChange?: boolean; currentPassword?: string }
 /** The only answer that ever holds the key. */
 export interface AssistantKeyMade { key: string; assistant: AssistantView }
 /** PUT /assistant/payees: turning them on needs a fresh sign-in. */
 export interface AssistantPayeesRequest { keyId: Id; includePayees: boolean; currentPassword?: string }
+/**
+ * PUT /assistant/changes (SPEC 4.42): let it categorise and approve. Turning it on needs a fresh sign-in, and payees: 409
+ * `assistant_needs_payees` while they are off. Turning payees off turns it off too.
+ */
+export interface AssistantChangesRequest { keyId: Id; mayChange: boolean; currentPassword?: string }
+/**
+ * What the AI assistant changed on a row and nobody has checked (SPEC 4.42), while it still shows: it set the category
+ * (`categorised`), approved it (`approved`) or both, on the day `on`.
+ */
+export interface AssistantMark { id: Id; what: 'approved' | 'categorised' | 'both'; on: IsoDate }
+/** POST /transactions/assistant-checked: the marks of the ticked rows (1 to 5,000). Records no undo step. */
+export interface AssistantCheckedRequest { markIds: Id[] }
+/** How many of the marks named were removed; one already gone is no error. */
+export interface AssistantChecked { checked: number }
 
 // ---------- 4.1a Sign-in settings ----------
 
@@ -654,6 +670,8 @@ export interface TransactionBase {
    * account with one amount; the server judges the rest.
    */
   matchRole: 'bank' | 'typed' | null;
+  /** What the AI assistant changed on it and nobody has checked (SPEC 4.42), or null. The register shows a small "AI". */
+  assistantMark: AssistantMark | null;
   isIncome: boolean;
   isStartingBalance: boolean;
   transferAccountId: Id | null;
@@ -704,8 +722,8 @@ export interface Transaction extends TransactionBase { runningBalanceCents: Cent
 export interface AllAccountsRow extends TransactionBase { accountName: string }
 
 /**
- * GET /transactions (SPEC 4.4, All accounts). `category` is a category id, `none` (rows needing a category) or `income`
- * (Unallocated rows); `transfers: 'hide'` leaves every leg of a whole transfer out of the list and the totals (a lone leg, an
+ * GET /transactions (SPEC 4.4, All accounts). `category` is a category id, `none` (rows needing a category), `income`
+ * (Unallocated rows) or `assistant` (rows the AI assistant changed that nobody has checked, SPEC 4.42); `transfers: 'hide'` leaves every leg of a whole transfer out of the list and the totals (a lone leg, an
  * ordinary row in the budget, stays).
  */
 export interface AllAccountsQuery {
@@ -721,6 +739,8 @@ export interface AllAccountsList {
    */
   fingerprint: string;
   outCents: Cents; inCents: Cents; toApproveCount: number; toCategoriseCount: number;
+  /** Rows on open accounts the AI assistant changed that nobody has checked (SPEC 4.42), whatever the filters. */
+  assistantCount: number;
   nextOffset: number | null;
 }
 

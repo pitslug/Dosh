@@ -11,6 +11,8 @@ import { join } from 'node:path';
 // unbalanced token and invented loan, the one-name refusal the fixture answers as the server does, the monthly buffer's
 // Needed-amount refusal (the client never shows it unprompted), and the fixture version.
 const MARKERS = [
+  // The AI assistant's changes (SPEC 4.42): the seeded marks' bank import ids, and the server's refusals the client never sends.
+  'bank-feed:assistant-', 'markIds must name 1 to 5,000 marks.', 'mayChange is required with includePayees', 'mayChange can be true only with includePayees.', 'mayChange is not taken with replaces',
   // View only, per budget (SPEC 4.39): the preview's label, the invented viewer, and the server's words the client only ever shows
   // from an answer.
   'View as a viewer', 'morgan', 'This page is from before an update.', 'Name each budget once only.',

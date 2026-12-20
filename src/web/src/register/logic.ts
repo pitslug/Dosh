@@ -1,5 +1,6 @@
 // Pure account-register rules (brief 5.2).
-import type { Account, AccountGroup, TransactionBase, TransferCategory } from '../api/types';
+import type { Account, AccountGroup, AssistantMark, TransactionBase, TransferCategory } from '../api/types';
+import { dayMonth } from '../dates';
 import { L } from '../labels';
 import { isPaymentPair } from './entry';
 
@@ -193,4 +194,10 @@ export function orderRegister<T extends TransactionBase>(rows: T[]): (T & { runn
     .sort((a, b) => rank(a.t) - rank(b.t) || a.t.date.localeCompare(b.t.date) || a.i - b.i)
     .map(({ t }) => { running += t.amountCents; return { ...t, runningBalanceCents: running }; })
     .reverse();
+}
+
+/** The words of a row's "AI" (SPEC 4.42): what the AI assistant did and the day, from the server's mark. */
+export function assistantMarkWords(mark: AssistantMark): string {
+  const did = { approved: 'Approved', categorised: 'Category set', both: 'Category set and approved' }[mark.what];
+  return `${did} by the AI assistant, ${dayMonth(mark.on)}`;
 }
