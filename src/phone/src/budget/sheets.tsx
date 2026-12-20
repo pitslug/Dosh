@@ -103,7 +103,7 @@ export function PickSheet({ data, title, not, onPick, onClose }: { data: BudgetM
   const unallocated = not?.id !== null && 'unallocated'.includes(search.trim().toLocaleLowerCase());
   return (
     <Sheet title={title} onClose={onClose} size="tall">
-      <TextInput value={search} onChangeText={setSearch} placeholder="Search" placeholderTextColor={C.muted} accessibilityLabel="Search" autoCorrect={false} style={s.search} />
+      <TextInput value={search} onChangeText={setSearch} placeholder="Search" placeholderTextColor={C.muted} accessibilityLabel="Search" autoCorrect={false} underlineColorAndroid="transparent" style={s.search} />
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingBottom: 20 }}>
         {unallocated && <Row first name="Unallocated" right={<T face="bold" color={data.unallocatedCents < 0 ? C.over : C.ink}>{formatMoney(data.unallocatedCents)}</T>} onPress={() => onPick(UNALLOCATED)} />}
         {groups.map((g) => (

@@ -2695,7 +2695,7 @@ The everyday jobs on a phone: see what each category has, fund on pay day, move 
 #### What it is built with
 
 - React Native with Expo (brief A11), SDK 58 and TypeScript, in `src/phone`. Built by Gradle on our own machines and in GitHub Actions: no Expo account, no Expo build service, no over-the-air updates, no analytics, no crash reporting. The app talks to the person's server and, in the browser, to their sign-in provider, and to nothing else.
-- It imports these files of the website as they are, by path, so a rule with one web copy keeps one: `api/types.ts`, `api/api.ts`, `api/http.ts`, `money.ts`, `dates.ts`, `labels.ts`, `register/entry.ts`, `register/logic.ts`, `budget/logic.ts` and `budget/fundChoices.ts`. The last is new: the choices of where Fund takes its money, moved as they are out of `FundBox.tsx`, with the list of categories that have spare money and its order out of `Headline.tsx`. `RegisterLayout` moves into `register/logic.ts`, so no listed file leads to one that needs a browser. Nothing else from `src/web` is in the app. Its tests may also import the website's fixtures; a check on the built bundle proves none reached it, as `check-no-fixtures.mjs` does for the website.
+- It imports these files of the website as they are, by path, so a rule with one web copy keeps one: `api/types.ts`, `api/api.ts`, `api/http.ts`, `money.ts`, `dates.ts`, `labels.ts`, `refresh.ts`, `register/entry.ts`, `register/lists.ts`, `register/logic.ts`, `budget/logic.ts`, `budget/text.ts` and `budget/fundChoices.ts`. Two are new, moved as they were out of the website's pages: `refresh.ts` (the one refresh after a write) and `budget/fundChoices.ts` (where Fund takes its money, which categories have spare money, and what is said afterwards). `RegisterLayout` moves into `register/logic.ts`, so no listed file leads to one that needs a browser. Nothing else from `src/web` is in the app. Its tests may also import the website's fixtures; a check on the built bundle proves none reached it, as `check-no-fixtures.mjs` does for the website.
 - A test holds that list, that none of those files imports React or touches the browser except behind an option, and that the source guards which forbid a second copy of a rule (`plainRowTakesNoCategory.test.ts`) read `src/phone` too. `createHttpApi` gains two options, the server's address and how cookies are sent; the website's calls do not change.
 - Every rule for a web client holds: figures come only from the server, amounts are whole cents read by `parseAmountEntry`'s module, writes take their budget and month from the data on screen, a refusal shows the server's `detail`, and each write refreshes what it can change.
 - The app's Android name is `io.github.pitslug.dosh`, fixed for good (Android treats another name as another app) and held in one file, as `InstallIds` is for Windows. The name on screen comes from the server's `appName` once connected.
@@ -2740,6 +2740,7 @@ The app uses the session the website uses (4.1d): the cookie, its `Session` row,
 - Move money is one button; which way the money goes is From and To, and a double arrow swaps them (owner). A category that is overspent or short starts as To, any other as From.
 - A category holding line items opens to show them and has no card. Hidden categories are not shown.
 - Fund until next pay is left out when the read's `fund.untilPay` is null.
+- Under a category's name stands when it is due, for a need by a date, and otherwise the website's words for its need. At most three overspent categories are named above the list.
 
 **Accounts** reads `GET /accounts`, closed ones left out. A list of transactions reads `GET /transactions`, with `accountId` for one account, 100 rows at first and 100 more near the end of the scroll. What waits is a second read with `attention=true`, growing the same way, drawn above the days; a row with `countsForAttention` is left out of the days, so none is drawn twice. Search goes to both reads, and both are refreshed together.
 
@@ -2758,9 +2759,9 @@ The app uses the session the website uses (4.1d): the cookie, its `Session` row,
 
 #### When the server does not answer
 
-- Nothing about the budget is written to the phone. Figures are in memory only, and the app's picture in Android's recent apps list is blanked.
+- Nothing about the budget is written to the phone. Figures are in memory only, and from Android 13 the app's picture in the list of recent apps is blank (before that, only by forbidding the person's own screenshots, which the app does not do). The one thing kept of a budget is the id of the one last chosen.
 - A read that fails keeps what is on screen under "Can't reach your server" with Try again. Opening with no connection shows that alone.
-- A write waits 20 seconds. With no answer it may still have been saved, so the form stays, the lists are read again, and it says "No answer from your server. Check the list before saving again." Nothing is sent twice on its own, except an undo, whose repeat changes nothing.
+- A write waits 20 seconds. With no answer it may still have been saved, so the form stays, the lists are read again, and it says "No answer from your server. Check your budget before trying again." (for a transaction, "Check the list before saving again.") Nothing is sent twice on its own, except an undo, whose repeat changes nothing.
 
 #### An app older or newer than its server
 
