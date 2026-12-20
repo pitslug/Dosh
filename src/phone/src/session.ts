@@ -140,8 +140,8 @@ export function takeTrip(): Promise<Trip | null> {
   const taken = taking.then(async () => {
     const text = await read(TRIP_KEY);
     if (!text) return null;
-    await dropTrip();
     try {
+      await dropTrip(); // a secret that cannot be put away is not used
       const trip = record(JSON.parse(text));
       return typeof trip?.server === 'string' && typeof trip.verifier === 'string' ? { server: trip.server, verifier: trip.verifier } : null;
     } catch {

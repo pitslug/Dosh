@@ -51,7 +51,7 @@ export default function App() {
       setWrong(why);
       if (last) setScreen(last);
     };
-    return end;
+    return Object.assign(end, { still });
   }, []);
 
   /** Where an address stands: signed in, the sign-in page, or no answer. */
@@ -91,6 +91,7 @@ export default function App() {
     void (async () => {
       await beforeAnyRequest();
       if (await comeBack(await Linking.getInitialURL())) return;
+      if (turn.current !== 0) return; // the same address came as an event first, and its swap is under way
       const end = step(true);
       const at = await savedServer();
       end(at ? await look(at) : { at: 'address' });
@@ -114,6 +115,7 @@ export default function App() {
       end(null, 'No Dosh server answered at that address.');
       return;
     }
+    if (!end.still()) return;
     try {
       await saveServer(to.url);
       end({ at: 'signIn', server: to.url, config });

@@ -10,7 +10,7 @@ const mockStore = new Map<string, string>();
 jest.mock('expo-secure-store', () => ({
   getItemAsync: jest.fn(async (k: string) => mockStore.get(k) ?? null),
   setItemAsync: async (k: string, v: string) => { mockStore.set(k, v); },
-  deleteItemAsync: async (k: string) => { mockStore.delete(k); },
+  deleteItemAsync: jest.fn(async (k: string) => { mockStore.delete(k); }),
 }));
 jest.mock('expo-crypto', () => {
   const { createHash, randomBytes } = jest.requireActual<typeof import('node:crypto')>('node:crypto');
@@ -41,6 +41,7 @@ beforeEach(() => {
   jest.mocked(WebBrowser.openBrowserAsync).mockClear();
   jest.mocked(Linking.getInitialURL).mockResolvedValue(null);
   jest.mocked(SecureStore.getItemAsync).mockImplementation(async (k) => mockStore.get(k) ?? null);
+  jest.mocked(SecureStore.deleteItemAsync).mockImplementation(async (k) => { mockStore.delete(k); });
   jest.mocked(WebBrowser.openBrowserAsync).mockResolvedValue({ type: 'opened' } as never);
   phone.jar = true;
   jest.restoreAllMocks();
@@ -271,5 +272,41 @@ describe('a phone that lets the app down', () => {
     await act(async () => { for (let n = 0; n < 2; n++) for (const f of [...mockHeard]) f({ url: `${SIGNED_IN_ADDRESS}?code=${CODE}` }); });
     expect(await screen.findByText('Signed in as Alex')).toBeTruthy();
     expect(server.calls.filter((c) => c === 'POST /auth/app/session')).toHaveLength(1);
+  });
+  it('uses no trip whose secret it could not put away, and is not left waiting', async () => {
+    mockStore.set('server', SERVER); mockStore.set('trip', JSON.stringify({ server: SERVER, verifier: 'v'.repeat(43) }));
+    jest.mocked(SecureStore.deleteItemAsync).mockRejectedValue(new Error('no space left'));
+    jest.mocked(Linking.getInitialURL).mockResolvedValue(`${SIGNED_IN_ADDRESS}?code=${CODE}`);
+    await render(<App />);
+    expect(await screen.findByText('Single sign-on')).toBeTruthy();
+    expect(server.calls).not.toContain('POST /auth/app/session');
+  });
+  it('keeps a swap under way when the app\'s first look reads the same address after it', async () => {
+    let first: (url: string) => void = () => undefined;
+    jest.mocked(Linking.getInitialURL).mockReturnValue(new Promise((done) => { first = done; }));
+    mockStore.set('server', SERVER); mockStore.set('trip', JSON.stringify({ server: SERVER, verifier: 'v'.repeat(43) }));
+    let late: () => void = () => undefined;
+    server.swap = () => new Promise<Response>((done) => { late = () => { server.signedIn = true; done(new Response(null, { status: 204 })); }; }) as never;
+    await render(<App />);
+    await arrive(`code=${CODE}`);
+    await waitFor(() => expect(server.calls).toContain('POST /auth/app/session'));
+    await act(async () => { first(`${SIGNED_IN_ADDRESS}?code=${CODE}`); await new Promise((done) => setTimeout(done, 20)); });
+    await act(async () => { late(); await new Promise((done) => setTimeout(done, 20)); });
+    expect(screen.getByText('Signed in as Alex')).toBeTruthy();
+  });
+  it('does not keep an address the person is no longer waiting for', async () => {
+    await render(<App />);
+    await fireEvent.changeText(await screen.findByLabelText('Server address'), 'b.example');
+    mockStore.set('server', SERVER); mockStore.set('trip', JSON.stringify({ server: SERVER, verifier: 'v'.repeat(43) }));
+    const real = global.fetch;
+    let late: () => void = () => undefined;
+    global.fetch = jest.fn((input: RequestInfo | URL, init?: RequestInit) => (String(input).startsWith('https://b.example') ? new Promise<Response>((done) => { late = () => done(json(CONFIG)); }) : real(input, init))) as typeof fetch;
+    await fireEvent.press(screen.getByText('Continue'));
+    await arrive(`code=${CODE}`);
+    expect(await screen.findByText('Signed in as Alex')).toBeTruthy();
+    await act(async () => { late(); await new Promise((done) => setTimeout(done, 20)); });
+    expect(mockStore.get('server')).toBe(SERVER);
+    expect(Networking.clearCookies).not.toHaveBeenCalled();
+    expect(screen.getByText('Signed in as Alex')).toBeTruthy();
   });
 });
