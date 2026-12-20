@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BackHandler, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { BackHandler, Linking, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { QueryClientProvider, useQuery, useQueryClient } from '@tanstack/react-query';
 import { errorText } from '../../web/src/api/api';
@@ -13,6 +13,7 @@ import { apiFor, lastBudget, rememberBudget } from './session';
 import { Button, Heading, Icon, Row, Rows, T } from './ui/parts';
 import { Sheet, SheetsContext } from './ui/Sheet';
 import { C } from './ui/theme';
+import { APP_VERSION, judge, older, RELEASES, SERVER_NEEDED } from './versions';
 
 interface Props { server: string; me: Me; onSignOut: () => void; onEnded: () => void }
 
@@ -37,6 +38,11 @@ function Inside({ server, me, onSignOut: signOut, onEnded }: Props) {
     return apiFor(server, { onUnauthorised: () => ended.current(), onBudgetNotFound: again, onBudgetViewOnly: again });
   }, [qc, server]);
   const budgets = useQuery({ queryKey: keys.budgets, queryFn: () => api.listBudgets() });
+
+  // An app and a server too far apart stop here, before any page (docs/SPEC.md 4.41). Asked again on coming back to the app. A
+  // version that cannot be read stops nothing: the budgets' own read says what is wrong.
+  const version = useQuery({ queryKey: ['version'], queryFn: () => api.getVersion(), staleTime: 5 * 60_000 });
+  const apart = version.data ? judge(version.data) : 'ok';
 
   const [chosen, setChosen] = useState<string | null | undefined>(undefined);
   useEffect(() => { void lastBudget().then((id) => setChosen((now) => (now === undefined ? id : now))); }, []);
@@ -71,9 +77,19 @@ function Inside({ server, me, onSignOut: signOut, onEnded }: Props) {
   };
 
   const signed = useMemo(() => (budget ? { api, me, budget, mayEdit: budget.canEdit, month, say, hold, free, saving, going, inTurn } : null), [api, budget, free, going, hold, inTurn, me, month, say, saving]);
+  if (apart !== 'ok') {
+    return (
+      <View style={[s.page, s.middle]}>
+        <T style={s.words}>{apart === 'updateApp' ? 'Update the app to use this server.' : `This app needs Dosh ${SERVER_NEEDED} or newer on your server.`}</T>
+        {apart === 'updateApp' && <Button label="Get the new version" onPress={() => void Linking.openURL(RELEASES)} />}
+        <Button ghost={apart === 'updateApp'} label="Try again" busy={version.isFetching} onPress={() => void version.refetch()} />
+        <Button ghost label="Sign out" onPress={onSignOut} />
+      </View>
+    );
+  }
   return (
     <SheetsContext.Provider value={count}><View style={s.page}>
-      {signed
+      {signed && !version.isPending
         ? <SignedContext.Provider value={signed}><View style={{ flex: 1 }} importantForAccessibility={menu ? 'no-hide-descendants' : 'auto'}><Pages key={signed.budget.id} onMenu={() => setMenu(true)} /></View></SignedContext.Provider>
         : (
           <View style={s.middle}>
@@ -89,6 +105,7 @@ function Inside({ server, me, onSignOut: signOut, onEnded }: Props) {
           <Rows>{budgets.data.map((b, i) => <Row key={b.id} first={i === 0} name={b.name} sub={b.canEdit ? undefined : 'View only'} checked={b.id === budget?.id} right={b.id === budget?.id ? <Icon name="tick" color={C.now} /> : undefined} onPress={() => choose(b.id)} />)}</Rows>
           <Heading>{me.displayName}</Heading>
           <T color={C.muted} style={s.server}>{`Connected to ${server.replace(/^https?:\/\//, '')}`}</T>
+          {older(APP_VERSION, version.data?.version) && <Rows><Row first name="A new version of the app is available" right={<Icon name="right" size={16} />} onPress={() => void Linking.openURL(RELEASES)} /></Rows>}
           <View style={s.out}><Button ghost label="Sign out" onPress={onSignOut} /></View>
           </ScrollView>
         </Sheet>

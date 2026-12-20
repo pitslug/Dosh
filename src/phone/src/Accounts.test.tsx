@@ -5,6 +5,7 @@ import { ApiError, type Api, type BudgetApi } from '../../web/src/api/api';
 import { createFixtureApi, type FixtureOptions } from '../../web/src/api/fixtures';
 import type { AllAccountsRow, Me, Transaction } from '../../web/src/api/types';
 import { formatMoney } from '../../web/src/money';
+import { missing, watched } from './contractWatch';
 import { SignedIn } from './SignedIn';
 import * as session from './session';
 
@@ -33,7 +34,7 @@ async function open({ fed = [], ...options }: Omit<FixtureOptions, 'fedRows'> & 
   api.forBudget = (b) => { if (!made.has(b)) made.set(b, { ...real(b) }); return made.get(b)!; };
   home = api.forBudget(id);
   await before();
-  jest.mocked(session.apiFor).mockImplementation((_, heard) => { heardBy = heard ?? {}; return api; });
+  jest.mocked(session.apiFor).mockImplementation((_, heard) => { heardBy = heard ?? {}; return watched(api); });
   await render(<SignedIn server="https://a.example" me={ME} onEnded={() => undefined} onSignOut={() => undefined} />);
   await screen.findByText('Groceries');
   await fireEvent.press(await screen.findByRole('tab', { name: /^Accounts/ }));
@@ -653,3 +654,5 @@ describe('what could go wrong', () => {
     expect(button('Point')).toBeTruthy();
   });
 });
+
+it('asks its server for nothing, and reads nothing, that contract.json does not list', () => expect(missing()).toEqual([]));

@@ -5,6 +5,7 @@ import { createFixtureApi, type FixtureOptions } from '../../web/src/api/fixture
 import type { BudgetMonth, Me } from '../../web/src/api/types';
 import { findCategory, leaves } from '../../web/src/budget/logic';
 import { formatMoney } from '../../web/src/money';
+import { missing, watched } from './contractWatch';
 import { SignedIn } from './SignedIn';
 import * as session from './session';
 
@@ -31,7 +32,7 @@ async function open(options: FixtureOptions = {}) {
   api.forBudget = (id) => { if (!made.has(id)) made.set(id, { ...real(id) }); return made.get(id)!; };
   home = api.forBudget((await api.listBudgets())[0]!.id);
   ended = jest.fn(); signedOut = jest.fn();
-  jest.mocked(session.apiFor).mockImplementation((_, heard) => { heardBy = heard ?? {}; return api; });
+  jest.mocked(session.apiFor).mockImplementation((_, heard) => { heardBy = heard ?? {}; return watched(api); });
   await render(<SignedIn server="https://a.example" me={ME} onEnded={ended} onSignOut={signedOut} />);
   await screen.findByText('Groceries');
 }
@@ -528,3 +529,5 @@ describe('what the list names and offers', () => {
     expect(screen.queryByText('Groceries')).toBeNull();
   });
 });
+
+it('asks its server for nothing, and reads nothing, that contract.json does not list', () => expect(missing()).toEqual([]));

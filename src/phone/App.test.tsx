@@ -8,8 +8,11 @@ import { SIGNED_IN_ADDRESS } from './src/appId';
 
 jest.mock('./src/SignedIn', () => {
   const { Text } = jest.requireActual<typeof import('react-native')>('react-native');
+  const { useState } = jest.requireActual<typeof import('react')>('react');
+  let visits = 0;
+  const Visit = () => { const [n] = useState(() => ++visits); return <Text testID="visit">{n}</Text>; };
   return { SignedIn: ({ me, onSignOut, onEnded }: { me: { displayName: string }; onSignOut: () => void; onEnded: () => void }) => (
-    <><Text>{`Signed in as ${me.displayName}`}</Text><Text onPress={onSignOut}>Sign out</Text><Text onPress={onEnded}>the server says 401</Text></>) };
+    <><Text>{`Signed in as ${me.displayName}`}</Text><Text onPress={onSignOut}>Sign out</Text><Text onPress={onEnded}>the server says 401</Text><Visit /></>) };
 });
 
 const mockStore = new Map<string, string>();
@@ -175,12 +178,27 @@ describe('signing out', () => {
   it('holds when the app is closed while the server is still being told', async () => {
     mockStore.set('server', SERVER); server.signedIn = true;
     const first = await render(<App />);
-    server.logout = () => new Promise(() => undefined) as never;
+    let answer = (_: Response) => undefined as void;
+    server.logout = () => new Promise<Response>((go) => { answer = go; }) as never;
     await fireEvent.press(await screen.findByText('Sign out'));
     await waitFor(() => expect(server.calls).toContain('POST /auth/logout'));
     await first.unmount();
     await render(<App />);
     expect(await screen.findByText('Single sign-on')).toBeTruthy();
+    await act(async () => { answer(new Response(null, { status: 204 })); }); // nothing is left to finish after the test
+  });
+  it.each(['Sign out', 'the server says 401'])('starts afresh when the server still knows the person after "%s"', async (words) => {
+    mockStore.set('server', SERVER); server.signedIn = true;
+    await render(<App />);
+    const visit = () => screen.getByTestId('visit').props.children as number;
+    await screen.findByText('Signed in as Alex');
+    const before = visit();
+    server.logout = lost;
+    // A read on its way as the cookies went brings back a renewed one.
+    jest.mocked(Networking.clearCookies).mockImplementationOnce((done) => { phone.jar = true; done(true); });
+    await fireEvent.press(screen.getByText(words));
+    await waitFor(() => expect(visit()).toBe(before + 1));
+    expect(screen.getByText('Signed in as Alex')).toBeTruthy();
   });
   it('is done for the person when the server no longer knows the session, its cookie included', async () => {
     mockStore.set('server', SERVER); server.signedIn = true;

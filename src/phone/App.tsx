@@ -33,6 +33,8 @@ export default function App() {
   const [address, setAddress] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  // Raised by a sign-out or an ended session: should the server still know the person, what they see starts afresh all the same.
+  const [visit, setVisit] = useState(0);
   const server = 'server' in screen ? screen.server : '';
   const api = useMemo(() => apiFor(server), [server]);
 
@@ -159,7 +161,9 @@ export default function App() {
     if (working.current) return;
     const end = step(true);
     await signOut(api);
-    end(await look(server));
+    const now = await look(server);
+    setVisit((n) => n + 1);
+    end(now);
   }
 
   /** The server no longer knows the session (it ended, or was ended elsewhere): the cookies go, and the sign-in page shows. */
@@ -167,10 +171,12 @@ export default function App() {
     if (working.current) return;
     const end = step(true);
     await forgetCookies();
-    end(await look(server));
+    const now = await look(server);
+    setVisit((n) => n + 1);
+    end(now);
   }
 
-  if (screen.at === 'in') return <><StatusBar style="light" /><SignedIn key={`${screen.server} ${screen.me.id}`} server={screen.server} me={screen.me} onSignOut={() => void leave()} onEnded={() => void ended()} /></>;
+  if (screen.at === 'in') return <><StatusBar style="light" /><SignedIn key={`${screen.server} ${screen.me.id} ${visit}`} server={screen.server} me={screen.me} onSignOut={() => void leave()} onEnded={() => void ended()} /></>;
 
   const said = wrong ? <Text style={styles.wrong} accessibilityRole="alert">{wrong}</Text> : null;
   return (

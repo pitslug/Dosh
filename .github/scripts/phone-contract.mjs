@@ -1,0 +1,83 @@
+// What an installed phone app relies on cannot be taken away unseen (docs/SPEC.md 4.41). CI runs it on every pull request:
+//
+//   node .github/scripts/phone-contract.mjs
+//
+// It compares src/phone/contract.json with the file at the last release tag. A request, a field or a word that is no longer
+// listed, or a field that may now be of a type the app does not read, fails unless AppVersion.OldestPhoneApp is above that
+// release: the app released with it would break and nobody would be told. Raising it is the owner's decision. The history and
+// tags must be fetched.
+//
+//   node .github/scripts/phone-contract.mjs release X.Y.Z
+//
+// is run before a release is built: neither the oldest app the server allows nor the server the app needs may be above it, or the
+// two would refuse each other on the day they come out.
+import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+import { nearestReleaseTag } from './version.mjs';
+
+export const CONTRACT = 'src/phone/contract.json';
+const numbers = (v) => {
+  const m = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(v);
+  if (!m) throw new Error(`${JSON.stringify(v)} is not a release's version, X.Y.Z.`);
+  return m.slice(1).map(Number);
+};
+/** Whether release `a` is above release `b`. */
+export function above(a, b) {
+  const x = numbers(a), y = numbers(b), i = x.findIndex((n, at) => n !== y[at]);
+  return i >= 0 && x[i] > y[i];
+}
+
+/** What the old list promised that the new one does not, each in words. Anything new is left alone. */
+export function broken(old, now) {
+  const out = [];
+  for (const [kind, words] of Object.entries(old.words ?? {})) for (const w of words) if (!now.words?.[kind]?.includes(w)) out.push(`the word ${w} (${kind})`);
+  for (const [name, was] of Object.entries(old.calls)) {
+    const is = now.calls[name];
+    if (!is) { out.push(name); continue; }
+    for (const q of was.queries ?? []) if (!is.queries?.includes(q)) out.push(`${name} asking ${q}`);
+    for (const b of was.bodies ?? []) if (!is.bodies?.some((x) => JSON.stringify(x) === JSON.stringify(b))) out.push(`${name} sending ${JSON.stringify(b)}`);
+    for (const [at, types] of Object.entries(was.answer ?? {})) {
+      const types2 = is.answer?.[at]?.split(' or ');
+      if (!types2) out.push(`${name} answering ${at}`);
+      else if (types2.some((t) => !types.split(' or ').includes(t))) out.push(`${name} answering ${at} as ${types} (now ${is.answer[at]})`);
+    }
+  }
+  return out;
+}
+
+/** The refusal's words, or null when the change is allowed. `old` is null when the last release had no list. */
+export function refusal({ old, now, lastRelease, oldestApp }) {
+  if (!old || above(oldestApp, lastRelease)) return null;
+  const gone = broken(old, now);
+  return gone.length === 0 ? null
+    : `The phone app released as ${lastRelease} relies on what ${CONTRACT} no longer lists:\n  ${gone.join('\n  ')}\nKeep it, or ask the owner to raise AppVersion.OldestPhoneApp (now ${oldestApp}) above ${lastRelease}, which stops that app on people's phones.`;
+}
+
+export const oldestAppIn = (source) => /OldestPhoneApp = "(\d+\.\d+\.\d+)"/.exec(source)?.[1] ?? (() => { throw new Error('AppVersion.OldestPhoneApp was not found.'); })();
+export const serverNeededIn = (source) => /SERVER_NEEDED = '(\d+\.\d+\.\d+)'/.exec(source)?.[1] ?? (() => { throw new Error('SERVER_NEEDED was not found.'); })();
+/** Why a release of this version cannot go out, or null. */
+export function unready({ version, oldestApp, serverNeeded }) {
+  if (above(oldestApp, version)) return `The server would refuse the phone app released with it: AppVersion.OldestPhoneApp is ${oldestApp}, above ${version}.`;
+  return above(serverNeeded, version) ? `The phone app would refuse the server released with it: SERVER_NEEDED is ${serverNeeded}, above ${version}.` : null;
+}
+
+function at(tag) {
+  const git = (...args) => execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  return git('ls-tree', '--name-only', tag, '--', CONTRACT).trim() ? JSON.parse(git('show', `${tag}:${CONTRACT}`)) : null;
+}
+
+function main() {
+  const oldestApp = oldestAppIn(readFileSync('src/Api/About/AboutFeature.cs', 'utf8'));
+  let why;
+  if (process.argv[2] === 'release') why = unready({ version: process.argv[3], oldestApp, serverNeeded: serverNeededIn(readFileSync('src/phone/src/versions.ts', 'utf8')) });
+  else {
+    const last = nearestReleaseTag(process.cwd()), old = last && at(last.tag);
+    why = refusal({ old, now: JSON.parse(readFileSync(CONTRACT, 'utf8')), lastRelease: last?.tag.slice(1), oldestApp });
+    if (!old) console.log(`No ${CONTRACT} in the last release (${last?.tag ?? 'none'}): nothing to compare.`);
+  }
+  if (why) { console.log(`::error::${why.replaceAll('\n', '%0A')}`); console.log(why); process.exit(1); }
+  console.log('The phone app and the server keep their promises.');
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();

@@ -46,6 +46,8 @@ export interface VersionView {
   canCheck: boolean;
   /** The last check's end (UTC, to the millisecond) and outcome, for an administrator only; otherwise null. */
   lastCheck: LastCheck | null;
+  /** The oldest phone app this server works with (SPEC 4.41). The website never reads it; a server before 1.2.0 sends none. */
+  oldestApp?: string;
 }
 
 export interface LastCheck { at: string; outcome: 'upToDate' | 'found' | 'failed' | 'downloading' | 'downloadFailed' }

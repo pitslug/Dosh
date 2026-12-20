@@ -1,0 +1,446 @@
+{
+  "words": {
+    "account group": [
+      "cash",
+      "credit",
+      "loan",
+      "tracking"
+    ],
+    "transaction state": [
+      "uncleared",
+      "cleared",
+      "reconciled"
+    ],
+    "category kind": [
+      "normal"
+    ],
+    "category status": [
+      "covered",
+      "short",
+      "overspent"
+    ],
+    "need kind": [
+      "weekly",
+      "fortnightly",
+      "monthly",
+      "bill",
+      "buffer"
+    ]
+  },
+  "calls": {
+    "DELETE /budgets/{budget}/transactions/{transaction}": {
+      "answer": {
+        "undoStepId": "null or string"
+      }
+    },
+    "GET /auth/config": {
+      "answer": {
+        "appSignIn": "boolean",
+        "oidcEnabled": "boolean",
+        "oidcLabel": "string",
+        "passwordEnabled": "boolean"
+      }
+    },
+    "GET /auth/me": {
+      "answer": {
+        "displayName": "string",
+        "id": "string"
+      }
+    },
+    "GET /auth/oidc/start": {
+      "queries": [
+        "app={challenge}"
+      ]
+    },
+    "GET /budgets": {
+      "answer": {
+        "[].canEdit": "boolean",
+        "[].id": "string",
+        "[].name": "string"
+      }
+    },
+    "GET /budgets/{budget}/accounts": {
+      "answer": {
+        "[].attentionCount": "number",
+        "[].balanceCents": "number",
+        "[].bankFeedStopped": "boolean",
+        "[].group": "string",
+        "[].id": "string",
+        "[].isClosed": "boolean",
+        "[].name": "string"
+      }
+    },
+    "GET /budgets/{budget}/budget/{month}": {
+      "queries": [
+        "mode=now&scale=month"
+      ],
+      "answer": {
+        "budgetId": "string",
+        "buffer": "null or object",
+        "buffer.categoryId": "string",
+        "buffer.releaseCents": "number",
+        "fund": "object",
+        "fund.fromUnallocatedCents": "number",
+        "fund.underfundedCents": "number",
+        "fund.untilPay": "null or object",
+        "fund.untilPay.fromUnallocatedCents": "number",
+        "fund.untilPay.payDate": "string",
+        "fund.untilPay.totalCents": "number",
+        "groups": "array",
+        "groups[].categories": "array",
+        "groups[].categories[].bill": "null or object",
+        "groups[].categories[].bill.dueDate": "string",
+        "groups[].categories[].figures": "object",
+        "groups[].categories[].figures.activityCents": "number",
+        "groups[].categories[].figures.allocatedCents": "number",
+        "groups[].categories[].figures.availableCents": "number",
+        "groups[].categories[].figures.monthNeededCents": "number",
+        "groups[].categories[].figures.status": "string",
+        "groups[].categories[].funding": "null or object",
+        "groups[].categories[].funding.spareCents": "number",
+        "groups[].categories[].id": "string",
+        "groups[].categories[].isHidden": "boolean",
+        "groups[].categories[].items": "array",
+        "groups[].categories[].items[].bill": "null or object",
+        "groups[].categories[].items[].bill.dueDate": "string",
+        "groups[].categories[].items[].figures": "object",
+        "groups[].categories[].items[].figures.availableCents": "number",
+        "groups[].categories[].items[].figures.status": "string",
+        "groups[].categories[].items[].funding": "null or object",
+        "groups[].categories[].items[].funding.spareCents": "number",
+        "groups[].categories[].items[].id": "string",
+        "groups[].categories[].items[].isHidden": "boolean",
+        "groups[].categories[].items[].items": "array",
+        "groups[].categories[].items[].kind": "string",
+        "groups[].categories[].items[].name": "string",
+        "groups[].categories[].items[].need": "object",
+        "groups[].categories[].items[].need.kind": "string",
+        "groups[].categories[].kind": "string",
+        "groups[].categories[].name": "string",
+        "groups[].categories[].need": "null or object",
+        "groups[].categories[].need.amountCents": "number",
+        "groups[].categories[].need.kind": "string",
+        "month": "string",
+        "unallocatedCents": "number",
+        "weekCountWeekday": "string",
+        "weeksInMonth": "number"
+      }
+    },
+    "GET /budgets/{budget}/categories/{category}/transactions": {
+      "queries": [
+        "limit={number}"
+      ],
+      "answer": {
+        "[].amountCents": "number",
+        "[].date": "string",
+        "[].id": "string",
+        "[].payeeName": "string"
+      }
+    },
+    "GET /budgets/{budget}/payees": {
+      "queries": [
+        "query="
+      ],
+      "answer": {
+        "[].id": "string",
+        "[].name": "string",
+        "[].usedCategories": "array",
+        "[].usedCategories[].categoryId": "null or string"
+      }
+    },
+    "GET /budgets/{budget}/transactions": {
+      "queries": [
+        "accountId={account}&attention=true&limit={number}",
+        "accountId={account}&limit={number}",
+        "attention=true&limit={number}",
+        "attention=true&limit={number}&search={text}",
+        "limit={number}",
+        "limit={number}&search={text}"
+      ],
+      "answer": {
+        "totalCount": "number",
+        "transactions": "array",
+        "transactions[].accountId": "string",
+        "transactions[].accountName": "string",
+        "transactions[].amountCents": "number",
+        "transactions[].categoryId": "null or string",
+        "transactions[].categoryName": "null or string",
+        "transactions[].countsForAttention": "boolean",
+        "transactions[].date": "string",
+        "transactions[].id": "string",
+        "transactions[].isIncome": "boolean",
+        "transactions[].isStartingBalance": "boolean",
+        "transactions[].loneLeg": "boolean",
+        "transactions[].memo": "string",
+        "transactions[].needsApproval": "boolean",
+        "transactions[].needsCategory": "boolean",
+        "transactions[].payeeId": "null or string",
+        "transactions[].payeeName": "null or string",
+        "transactions[].proposedMatch": "boolean",
+        "transactions[].splits": "array",
+        "transactions[].splits[].amountCents": "number",
+        "transactions[].splits[].categoryName": "null or string",
+        "transactions[].splits[].id": "string",
+        "transactions[].splits[].memo": "string",
+        "transactions[].state": "string",
+        "transactions[].tickGivesCategory": "boolean",
+        "transactions[].transferAccountId": "null or string",
+        "transactions[].transferCategory": "null or object",
+        "transactions[].transferCategory.categoryId": "null or string",
+        "transactions[].transferCategory.categoryName": "null or string",
+        "transactions[].transferCategory.isIncome": "boolean"
+      }
+    },
+    "GET /version": {
+      "answer": {
+        "oldestApp": "string",
+        "version": "string"
+      }
+    },
+    "PATCH /budgets/{budget}/transactions/{transaction}": {
+      "bodies": [
+        {
+          "categoryId": "{category}",
+          "approveIfReady": true
+        },
+        {
+          "isIncome": true,
+          "approveIfReady": true
+        },
+        {
+          "state": "cleared"
+        },
+        {
+          "categoryId": "{category}"
+        },
+        {
+          "amountCents": "{cents}",
+          "accountId": "{account}"
+        },
+        {
+          "memo": "{text}"
+        },
+        {
+          "approveIfReady": true
+        },
+        {
+          "date": "{date}",
+          "payeeName": "{text}",
+          "categoryId": "{category}",
+          "memo": "{text}",
+          "amountCents": "{cents}",
+          "accountId": "{account}",
+          "approveIfReady": true
+        }
+      ],
+      "answer": {
+        "approvedNow": "boolean or null",
+        "ruleMade": "null",
+        "undoStepId": "null or string"
+      }
+    },
+    "POST /auth/app/session": {
+      "bodies": [
+        {
+          "code": "{code}",
+          "verifier": "{verifier}"
+        }
+      ]
+    },
+    "POST /auth/login": {
+      "bodies": [
+        {
+          "username": "{username}",
+          "password": "{password}"
+        }
+      ]
+    },
+    "POST /auth/logout": {},
+    "POST /budgets/{budget}/budget/{month}/fund-underfunded": {
+      "queries": [
+        "mode=now&scale=month"
+      ],
+      "bodies": [
+        {
+          "fromCategoryId": "{category}"
+        },
+        {
+          "belowZero": true
+        }
+      ],
+      "answer": {
+        "allocatedCents": "number",
+        "funded": "array",
+        "leftShort": "array",
+        "month": "object",
+        "month.buffer.categoryId": "string",
+        "month.buffer.releaseCents": "number",
+        "month.groups[].categories": "array",
+        "month.groups[].categories[].bill": "null or object",
+        "month.groups[].categories[].bill.dueDate": "string",
+        "month.groups[].categories[].figures": "object",
+        "month.groups[].categories[].figures.availableCents": "number",
+        "month.groups[].categories[].figures.status": "string",
+        "month.groups[].categories[].id": "string",
+        "month.groups[].categories[].isHidden": "boolean",
+        "month.groups[].categories[].items": "array",
+        "month.groups[].categories[].items[].figures": "object",
+        "month.groups[].categories[].items[].figures.availableCents": "number",
+        "month.groups[].categories[].items[].id": "string",
+        "month.groups[].categories[].items[].isHidden": "boolean",
+        "month.groups[].categories[].kind": "string",
+        "month.groups[].categories[].name": "string",
+        "month.groups[].categories[].need": "null or object",
+        "month.groups[].categories[].need.amountCents": "number",
+        "month.groups[].categories[].need.kind": "string",
+        "month.month": "string",
+        "sourceUnderfundedCents": "null or number",
+        "undoStepId": "null or string"
+      }
+    },
+    "POST /budgets/{budget}/budget/{month}/fund-until-pay": {
+      "queries": [
+        "mode=now"
+      ],
+      "bodies": [
+        {},
+        {
+          "fromCategoryId": "{category}"
+        },
+        {
+          "belowZero": true
+        }
+      ],
+      "answer": {
+        "allocatedCents": "number",
+        "funded": "array",
+        "leftShort": "array",
+        "month": "object",
+        "month.buffer.categoryId": "string",
+        "month.buffer.releaseCents": "number",
+        "month.groups[].categories": "array",
+        "month.groups[].categories[].bill": "null or object",
+        "month.groups[].categories[].bill.dueDate": "string",
+        "month.groups[].categories[].figures": "object",
+        "month.groups[].categories[].figures.availableCents": "number",
+        "month.groups[].categories[].figures.status": "string",
+        "month.groups[].categories[].id": "string",
+        "month.groups[].categories[].isHidden": "boolean",
+        "month.groups[].categories[].items": "array",
+        "month.groups[].categories[].items[].figures": "object",
+        "month.groups[].categories[].items[].figures.availableCents": "number",
+        "month.groups[].categories[].items[].id": "string",
+        "month.groups[].categories[].items[].isHidden": "boolean",
+        "month.groups[].categories[].kind": "string",
+        "month.groups[].categories[].name": "string",
+        "month.groups[].categories[].need": "null or object",
+        "month.groups[].categories[].need.amountCents": "number",
+        "month.groups[].categories[].need.kind": "string",
+        "month.month": "string",
+        "through": "string",
+        "undoStepId": "null or string"
+      }
+    },
+    "POST /budgets/{budget}/budget/{month}/moves": {
+      "queries": [
+        "mode=now&scale=month"
+      ],
+      "bodies": [
+        {
+          "fromCategoryId": null,
+          "toCategoryId": "{category}",
+          "amountCents": "{cents}"
+        },
+        {
+          "fromCategoryId": "{category}",
+          "toCategoryId": "{category}",
+          "amountCents": "{cents}"
+        }
+      ],
+      "answer": {
+        "buffer.categoryId": "string",
+        "buffer.releaseCents": "number",
+        "groups[].categories": "array",
+        "groups[].categories[].bill": "null or object",
+        "groups[].categories[].bill.dueDate": "string",
+        "groups[].categories[].figures": "object",
+        "groups[].categories[].figures.activityCents": "number",
+        "groups[].categories[].figures.allocatedCents": "number",
+        "groups[].categories[].figures.availableCents": "number",
+        "groups[].categories[].figures.monthNeededCents": "number",
+        "groups[].categories[].figures.status": "string",
+        "groups[].categories[].id": "string",
+        "groups[].categories[].isHidden": "boolean",
+        "groups[].categories[].items": "array",
+        "groups[].categories[].items[].figures": "object",
+        "groups[].categories[].items[].figures.availableCents": "number",
+        "groups[].categories[].items[].id": "string",
+        "groups[].categories[].items[].isHidden": "boolean",
+        "groups[].categories[].kind": "string",
+        "groups[].categories[].name": "string",
+        "groups[].categories[].need": "null or object",
+        "groups[].categories[].need.amountCents": "number",
+        "groups[].categories[].need.kind": "string",
+        "month": "string",
+        "undoStepId": "null or string"
+      }
+    },
+    "POST /budgets/{budget}/transactions": {
+      "bodies": [
+        {
+          "accountId": "{account}",
+          "date": "{date}",
+          "amountCents": "{cents}",
+          "categoryId": "{category}"
+        },
+        {
+          "accountId": "{account}",
+          "date": "{date}",
+          "amountCents": "{cents}",
+          "payeeName": "{text}",
+          "memo": "{text}",
+          "categoryId": "{category}"
+        },
+        {
+          "accountId": "{account}",
+          "date": "{date}",
+          "amountCents": "{cents}",
+          "payeeName": "{text}",
+          "categoryId": "{category}"
+        },
+        {
+          "accountId": "{account}",
+          "date": "{date}",
+          "amountCents": "{cents}",
+          "isIncome": true
+        },
+        {
+          "accountId": "{account}",
+          "date": "{date}",
+          "amountCents": "{cents}",
+          "payeeName": "{text}",
+          "memo": "{text}",
+          "isIncome": true
+        }
+      ],
+      "answer": {
+        "undoStepId": "null or string"
+      }
+    },
+    "POST /budgets/{budget}/transactions/bulk": {
+      "bodies": [
+        {
+          "ids": [
+            "{transaction}"
+          ],
+          "action": "clear"
+        }
+      ],
+      "answer": {
+        "changed": "number",
+        "undoStepId": "null or string"
+      }
+    },
+    "POST /budgets/{budget}/undo-steps/{step}/undo": {}
+  }
+}

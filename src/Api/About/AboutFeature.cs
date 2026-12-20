@@ -13,10 +13,11 @@ namespace Budgeting.Api.About;
 /// there is one above it (otherwise null); <c>releaseUrl</c>, where that release is described (null for a test version);
 /// <c>installKind</c>, <c>server</c> or <c>windows</c>; <c>canInstall</c>, whether the person reading may press Install
 /// now (<see cref="UpdateInstall.CanInstall"/>); <c>canCheck</c>, whether they may press Check for updates
-/// (<see cref="UpdateCheckNow.CanCheck"/>); and <c>lastCheck</c>, the last check's end and outcome, for an administrator only.
+/// (<see cref="UpdateCheckNow.CanCheck"/>); <c>lastCheck</c>, the last check's end and outcome, for an administrator only; and
+/// <c>oldestApp</c>, the oldest phone app this server works with (<see cref="AppVersion.OldestPhoneApp"/>).
 /// </summary>
 public sealed record VersionView(string Version, string? Latest, string? ReleaseUrl, string InstallKind, bool CanInstall = false,
-    bool CanCheck = false, LastCheckView? LastCheck = null);
+    bool CanCheck = false, LastCheckView? LastCheck = null, string OldestApp = AppVersion.OldestPhoneApp);
 
 /// <summary>
 /// <c>GET /api/version</c>: the version of the running app and whether a newer release exists, for signed-in people only
@@ -95,6 +96,13 @@ public sealed class AboutFeature : IFeature
 public static class AppVersion
 {
     public const string Unversioned = "0.0.0-dev";
+
+    /// <summary>
+    /// The oldest release of the phone app this server still works with (docs/SPEC.md 4.41): an older one asks to be updated.
+    /// Raising it is the owner's decision, because it stops apps people have on their phones. Taking a line out of
+    /// <c>src/phone/contract.json</c>, or changing one, needs it raised above the last release (<c>.github/scripts/phone-contract.mjs</c>).
+    /// </summary>
+    public const string OldestPhoneApp = "1.2.0";
 
     public static string Current { get; } = From(typeof(AppVersion).Assembly);
 
