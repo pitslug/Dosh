@@ -294,7 +294,7 @@ describe('when the server does not answer', () => {
 });
 
 /** A write held on its way until the test lets it answer. */
-function hold<K extends 'moveMoney' | 'fundUnderfunded' | 'undoStep'>(name: K) {
+function hold(name: 'moveMoney' | 'fundUntilPay' | 'undoStep') {
   const real = (home[name] as (...a: unknown[]) => Promise<unknown>).bind(home);
   const go: (() => void)[] = [];
   const asked = jest.fn((...a: unknown[]) => new Promise((done, fail) => { go.push(() => { real(...a).then(done, fail); }); }));
@@ -342,8 +342,9 @@ describe('a change still on its way', () => {
   });
   it('does not open One category while Allocate is funding', async () => {
     await open();
-    const { answer } = hold('fundUnderfunded');
-    await press('Allocate'); await press('Fund underfunded');
+    const { asked, answer } = hold('fundUntilPay');
+    await press('Allocate'); await press('Fund until next pay');
+    expect(asked).toHaveBeenCalledTimes(1);
     await press('One category');
     expect(screen.queryByLabelText('Swap From and To')).toBeNull();
     await answer();
