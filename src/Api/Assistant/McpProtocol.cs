@@ -145,7 +145,7 @@ internal sealed class McpProtocol(AssistantTools tools, AssistantKey key)
 
     private static JsonObject Capabilities() => new() { ["tools"] = new JsonObject() };
 
-    private JsonObject ServerInfo() => new() { ["name"] = "budget", ["title"] = tools.AppName, ["version"] = AppVersion.Current };
+    private JsonObject ServerInfo() => new() { ["name"] = tools.AppName, ["title"] = tools.AppName, ["version"] = AppVersion.Current };
 
     /// <summary>The fields every result of the newest version carries.</summary>
     private JsonObject Complete(JsonObject result)

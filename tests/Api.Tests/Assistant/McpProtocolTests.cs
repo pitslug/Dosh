@@ -45,7 +45,7 @@ public class McpProtocolTests(McpProtocolTests.KeyedHost keyed) : IClassFixture<
     {
         Assert.Equal("complete", (string?)result["resultType"]);
         var server = result["_meta"]![Meta + "serverInfo"]!;
-        Assert.Equal(("budget", "Dosh"), ((string?)server["name"], (string?)server["title"]));
+        Assert.Equal(("Dosh", "Dosh"), ((string?)server["name"], (string?)server["title"]));
         Assert.False(string.IsNullOrEmpty((string?)server["version"]));
     }
 
@@ -89,7 +89,7 @@ public class McpProtocolTests(McpProtocolTests.KeyedHost keyed) : IClassFixture<
         var result = answer["result"]!;
         Assert.Equal(given, (string?)result["protocolVersion"]);
         Assert.NotNull(result["capabilities"]!["tools"]);
-        Assert.Equal("budget", (string?)result["serverInfo"]!["name"]);
+        Assert.Equal("Dosh", (string?)result["serverInfo"]!["name"]);
         Assert.Equal(AssistantTools.Instructions, (string?)result["instructions"]);
         Assert.Null(result["resultType"]);
 
