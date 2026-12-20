@@ -7,5 +7,11 @@
     ],
     "resolveJsonModule": true
   },
-  "exclude": []
+  "exclude": [],
+  "include": [
+    "index.ts",
+    "App.tsx",
+    "App.test.tsx",
+    "src"
+  ]
 }

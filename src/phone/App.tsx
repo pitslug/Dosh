@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type TextInputProps } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import * as Linking from 'expo-linking';
@@ -20,6 +20,8 @@ type Screen =
   | { at: 'in'; server: string; me: Me };
 
 const NO_ANSWER = "Can't reach your server.";
+const NOT_FINISHED = 'That sign-in did not finish. Start again.';
+const SIGN_IN_FAILED = 'Single sign-on did not complete. Try again.';
 
 export default function App() {
   const [screen, setScreen] = useState<Screen>({ at: 'starting' });
@@ -31,44 +33,59 @@ export default function App() {
   const server = 'server' in screen ? screen.server : '';
   const api = useMemo(() => apiFor(server, () => undefined), [server]);
 
+  // Each look at who is signed in takes a turn; an answer that comes after a later turn began is dropped, so a slow one never
+  // puts an older page over a newer.
+  const turn = useRef(0);
+
   const open = useCallback(async (at: string) => {
+    const mine = ++turn.current;
+    const show = (next: Screen) => { if (mine === turn.current) setScreen(next); };
     const there = apiFor(at, () => undefined);
     try {
       const me = await whoIs(there);
-      setScreen(me ? { at: 'in', server: at, me } : { at: 'signIn', server: at, config: await there.getAuthConfig() });
+      show(me ? { at: 'in', server: at, me } : { at: 'signIn', server: at, config: await there.getAuthConfig() });
     } catch {
-      setScreen({ at: 'unreachable', server: at });
+      show({ at: 'unreachable', server: at });
     }
   }, []);
 
-  useEffect(() => {
-    void savedServer().then((at) => (at ? open(at) : setScreen({ at: 'address' })));
-  }, [open]);
-
-  /** The browser came back (docs/SPEC.md 4.41). An address the app started nothing for is ignored. */
-  const comeBack = useCallback(async (url: string) => {
-    const back = readReturn(url);
-    if (back.kind === 'other') return;
+  /** The browser came back (docs/SPEC.md 4.41). An address the app started nothing for is ignored, and answers false. */
+  const comeBack = useCallback(async (url: string | null): Promise<boolean> => {
+    const back = url ? readReturn(url) : { kind: 'other' as const };
+    if (back.kind === 'other') return false;
     const trip = await takeTrip();
-    if (!trip) return;
+    if (!trip) return false;
+    turn.current++;
     const there = apiFor(trip.server, () => undefined);
     setBusy(true);
     setWrong('');
     try {
-      if (back.kind === 'refused') throw new Error(signInErrorText(back.error) || 'Single sign-on did not complete. Try again.');
-      const me = await swap(there, back.code, trip.verifier);
-      if (!me) throw new Error('That sign-in did not finish. Start again.');
-      setScreen({ at: 'in', server: trip.server, me });
+      const me = back.kind === 'code' ? await swap(there, back.code, trip.verifier) : null;
+      if (me) setScreen({ at: 'in', server: trip.server, me });
+      else {
+        setWrong(back.kind === 'refused' ? signInErrorText(back.error) || SIGN_IN_FAILED : NOT_FINISHED);
+        await open(trip.server);
+      }
     } catch (e) {
       setWrong(errorText(e));
       await open(trip.server);
     } finally {
       setBusy(false);
     }
+    return true;
   }, [open]);
 
+  // Android may have closed the app while the browser was open. It then opens the app again and hands it the address before
+  // this code listens; plugins/keepNewIntent.js keeps it for `getInitialURL`.
   useEffect(() => {
-    void Linking.getInitialURL().then((url) => { if (url) void comeBack(url); });
+    void (async () => {
+      if (await comeBack(await Linking.getInitialURL())) return;
+      const at = await savedServer();
+      if (at) await open(at); else setScreen({ at: 'address' });
+    })();
+  }, [comeBack, open]);
+
+  useEffect(() => {
     const heard = Linking.addEventListener('url', ({ url }) => void comeBack(url));
     return () => heard.remove();
   }, [comeBack]);
@@ -98,7 +115,7 @@ export default function App() {
       await api.login({ username: username.trim(), password: typed });
       const me = await whoIs(api);
       if (me) setScreen({ at: 'in', server, me });
-      else setWrong('That sign-in did not finish. Start again.');
+      else setWrong(NOT_FINISHED);
     } catch (e) {
       setWrong(errorText(e));
     } finally {
@@ -109,7 +126,9 @@ export default function App() {
   async function singleSignOn(config: AuthConfig) {
     setWrong('');
     setScreen({ at: 'waiting', server, config });
-    await WebBrowser.openBrowserAsync(await beginTrip(server), { showInRecents: true });
+    // In the app's own task: coming back closes the tab. In a task of its own (Expo's default) a second trip would only bring
+    // the first one's finished page back, whose link is spent.
+    await WebBrowser.openBrowserAsync(await beginTrip(server), { createTask: false });
   }
 
   async function signOut() {
