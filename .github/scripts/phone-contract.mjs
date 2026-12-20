@@ -9,12 +9,12 @@
 //
 //   node .github/scripts/phone-contract.mjs release X.Y.Z
 //
-// is run before a release is built: neither the oldest app the server allows nor the server the app needs may be above it, or the
-// two would refuse each other on the day they come out.
+// is run before anything of a release is published: neither the oldest app the server allows nor the server the app needs may be
+// above it, or the two would refuse each other on the day they come out, and Android must be able to number it.
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { nearestReleaseTag } from './version.mjs';
+import { androidCode, nearestReleaseTag } from './version.mjs';
 
 export const CONTRACT = 'src/phone/contract.json';
 const numbers = (v) => {
@@ -47,9 +47,13 @@ export function broken(old, now) {
 }
 
 /** The refusal's words, or null when the change is allowed. `old` is null when the last release had no list. */
-export function refusal({ old, now, lastRelease, oldestApp }) {
-  if (!old || above(oldestApp, lastRelease)) return null;
-  const gone = broken(old, now);
+export function refusal({ old, now, lastRelease, oldestApp, serverNeeded }) {
+  if (!old) return null;
+  const added = broken(now, old);
+  if (added.length > 0 && !above(serverNeeded, lastRelease)) {
+    return `The phone app now relies on what the server released as ${lastRelease} may not have:\n  ${added.join('\n  ')}\nRaise SERVER_NEEDED in src/phone/src/versions.ts (now ${serverNeeded}) to the next release, so that the app says so to a person whose server is older.`;
+  }
+  const gone = above(oldestApp, lastRelease) ? [] : broken(old, now);
   return gone.length === 0 ? null
     : `The phone app released as ${lastRelease} relies on what ${CONTRACT} no longer lists:\n  ${gone.join('\n  ')}\nKeep it, or ask the owner to raise AppVersion.OldestPhoneApp (now ${oldestApp}) above ${lastRelease}, which stops that app on people's phones.`;
 }
@@ -58,6 +62,7 @@ export const oldestAppIn = (source) => /OldestPhoneApp = "(\d+\.\d+\.\d+)"/.exec
 export const serverNeededIn = (source) => /SERVER_NEEDED = '(\d+\.\d+\.\d+)'/.exec(source)?.[1] ?? (() => { throw new Error('SERVER_NEEDED was not found.'); })();
 /** Why a release of this version cannot go out, or null. */
 export function unready({ version, oldestApp, serverNeeded }) {
+  try { androidCode(version); } catch (e) { return e.message; }
   if (above(oldestApp, version)) return `The server would refuse the phone app released with it: AppVersion.OldestPhoneApp is ${oldestApp}, above ${version}.`;
   return above(serverNeeded, version) ? `The phone app would refuse the server released with it: SERVER_NEEDED is ${serverNeeded}, above ${version}.` : null;
 }
@@ -69,11 +74,13 @@ function at(tag) {
 
 function main() {
   const oldestApp = oldestAppIn(readFileSync('src/Api/About/AboutFeature.cs', 'utf8'));
+  const serverNeeded = serverNeededIn(readFileSync('src/phone/src/versions.ts', 'utf8'));
   let why;
-  if (process.argv[2] === 'release') why = unready({ version: process.argv[3], oldestApp, serverNeeded: serverNeededIn(readFileSync('src/phone/src/versions.ts', 'utf8')) });
+  if (process.argv[2] === 'release' && !existsSync('src/phone/signing-cert.sha256')) { console.log('There is no signing key yet, so no phone app goes out with this release.'); return; }
+  if (process.argv[2] === 'release') why = unready({ version: process.argv[3], oldestApp, serverNeeded });
   else {
     const last = nearestReleaseTag(process.cwd()), old = last && at(last.tag);
-    why = refusal({ old, now: JSON.parse(readFileSync(CONTRACT, 'utf8')), lastRelease: last?.tag.slice(1), oldestApp });
+    why = refusal({ old, now: JSON.parse(readFileSync(CONTRACT, 'utf8')), lastRelease: last?.tag.slice(1), oldestApp, serverNeeded });
     if (!old) console.log(`No ${CONTRACT} in the last release (${last?.tag ?? 'none'}): nothing to compare.`);
   }
   if (why) { console.log(`::error::${why.replaceAll('\n', '%0A')}`); console.log(why); process.exit(1); }

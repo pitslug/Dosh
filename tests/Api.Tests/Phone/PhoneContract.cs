@@ -1,6 +1,8 @@
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 
 namespace Budgeting.Api.Tests.Phone;
 
@@ -50,6 +52,43 @@ public sealed class PhoneContract
     /// <summary>The listed fields no answer held at all.</summary>
     public IEnumerable<string> NeverSent(IEnumerable<Call> calls) =>
         calls.SelectMany(c => c.Answer.Keys.Select(p => c.Name + " " + p)).Where(p => !_found.Contains(p)).Select(p => p + " is in no answer");
+
+    /// <summary>The listed fields that allow for less than the server's own type can send.</summary>
+    public static IEnumerable<string> Narrower(Call call, Type answer)
+    {
+        foreach (var (path, types) in call.Answer)
+        {
+            var (type, mayBeNull) = (answer, false);
+            string? missing = null;
+            foreach (var part in path.Split('.'))
+            {
+                var each = part.EndsWith("[]", StringComparison.Ordinal);
+                var field = each ? part[..^2] : part;
+                if (field.Length > 0)
+                {
+                    var property = type.GetProperties().SingleOrDefault(p => (p.GetCustomAttribute<JsonPropertyNameAttribute>()?.Name ?? JsonNamingPolicy.CamelCase.ConvertName(p.Name)) == field);
+                    if (property is null) { missing = $"{call.Name}: {path} is not in {type.Name}"; break; }
+                    // Left out of the answer when null, so never sent as null.
+                    var leftOut = property.GetCustomAttribute<JsonIgnoreAttribute>()?.Condition == JsonIgnoreCondition.WhenWritingNull;
+                    mayBeNull = !leftOut && new NullabilityInfoContext().Create(property).ReadState == NullabilityState.Nullable;
+                    type = Nullable.GetUnderlyingType(property.PropertyType) ?? property.PropertyType;
+                }
+                if (!each) continue;
+                type = type.GetInterfaces().Prepend(type).Single(t => t.IsGenericType && t.GetGenericTypeDefinition() == typeof(IEnumerable<>)).GetGenericArguments()[0];
+                mayBeNull = false;
+            }
+            if (missing is not null) { yield return missing; continue; }
+            var sent = JsonTypeOf(type);
+            if (!types.Contains(sent)) yield return $"{call.Name}: {path} is {sent}, and the list says {string.Join(" or ", types)}";
+            if (mayBeNull && !types.Contains("null")) yield return $"{call.Name}: {path} may be null, and the list says {string.Join(" or ", types)}";
+        }
+    }
+
+    private static string JsonTypeOf(Type type) =>
+        type == typeof(bool) ? "boolean"
+        : type == typeof(int) || type == typeof(long) ? "number"
+        : type == typeof(string) || type.IsEnum || type == typeof(Guid) || type == typeof(DateOnly) || type == typeof(DateTimeOffset) ? "string"
+        : typeof(System.Collections.IEnumerable).IsAssignableFrom(type) ? "array" : "object";
 
     private static IEnumerable<JsonElement> At(JsonElement from, ReadOnlyMemory<string> path)
     {

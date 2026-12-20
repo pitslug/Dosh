@@ -39,12 +39,16 @@ try {
     Push-Location $root
     try {
       [Convert]::ToBase64String([IO.File]::ReadAllBytes($key)) | gh secret set ANDROID_KEYSTORE_BASE64
-      if ($LASTEXITCODE -ne 0) { throw "GitHub did not take the key. Nothing uses it yet: delete $key and run this again." }
+      if ($LASTEXITCODE -ne 0) { throw "GitHub did not take the key." }
       $password | gh secret set ANDROID_KEYSTORE_PASSWORD
-      if ($LASTEXITCODE -ne 0) { throw "GitHub did not take the password. Nothing uses the key yet: delete $key and run this again." }
+      if ($LASTEXITCODE -ne 0) { throw "GitHub did not take the password." }
     } finally { Pop-Location }
   }
   Set-Content -LiteralPath $cert -Value $fingerprint -Encoding ascii
+} catch {
+  # Nothing has used a key made a moment ago, so one that is only half set up goes, and the next run starts clean.
+  Remove-Item -LiteralPath $key, $cert -Force -ErrorAction SilentlyContinue
+  throw "$($_.Exception.Message) Nothing was kept: run this again."
 } finally { Remove-Item Env:PHONE_KEY_PASSWORD -ErrorAction SilentlyContinue }
 
 Write-Output ''

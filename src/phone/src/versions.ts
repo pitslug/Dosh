@@ -1,6 +1,6 @@
 import app from '../app.json';
 
-/** This app's version. The release build writes it into app.json (`.github/scripts/phone-version.mjs`); 0.0.0 is a development build. */
+/** This app's version. The release build writes it into app.json (`version.mjs phone`); 0.0.0 is a development build. */
 export const APP_VERSION: string = app.expo.version;
 /** The oldest server the app works with: the first release with its sign-in (docs/SPEC.md 4.41). */
 export const SERVER_NEEDED = '1.2.0';

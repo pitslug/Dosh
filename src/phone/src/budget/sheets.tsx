@@ -192,7 +192,7 @@ export function AllocateSheet({ data, onAsk, onOne, onClose }: { data: BudgetMon
 export function FundSheet({ data, kind, onClose }: { data: BudgetMonth; kind: FundKind; onClose: () => void }) {
   const { fund, busy, problem } = useFund(data);
   const covered = coveredOf(data, kind), total = totalOf(data, kind);
-  const choices = fundChoicesFor(covered, fundSources({ ...data, groups: visibleGroups(data.groups) }));
+  const choices = fundChoicesFor(covered, fundSources({ groups: visibleGroups(data.groups) }));
   const [key, setKey] = useState<FundKey | null>(covered > 0 ? 'unallocated' : null);
   const chosen = choices.find((c) => c.key === key);
   const go = async () => { if (chosen && await fund(kind, { belowZero: chosen.belowZero, source: chosen.source })) onClose(); };

@@ -68,7 +68,7 @@ export function fundChoicesFor(fromUnallocatedCents: number, sources: FundSource
  * budget as shown (`visibleGroups`, hidden categories left out), and the server also gives a hidden leaf a spare of zero
  * and a category with line items no funding at all. The figures are the server's; nothing is summed.
  */
-export function fundSources(data: BudgetMonth): FundSource[] {
+export function fundSources(data: Pick<BudgetMonth, 'groups'>): FundSource[] {
   const sources: FundSource[] = [];
   for (const g of data.groups) {
     for (const c of g.categories) {

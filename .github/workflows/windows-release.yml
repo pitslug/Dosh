@@ -65,6 +65,10 @@ jobs:
           if (-not (Test-Path -LiteralPath $env:NOTES -PathType Leaf)) {
             Write-Output "::error::The release notes file $env:NOTES is missing."; exit 1
           }
+          # Once there is a signing key every release carries the Android app: one must never come out without it unnoticed.
+          if ((Test-Path -LiteralPath 'src/phone/signing-cert.sha256' -PathType Leaf) -and -not $env:APK) {
+            Write-Output '::error::There is an Android signing key, but the Android build gave no signed app.'; exit 1
+          }
           # A release (a draft included) by that tag.
           $answer = (gh release view $env:TAG --json tagName 2>&1 | Out-String)
           if ($LASTEXITCODE -eq 0) { Write-Output "::error::The release $env:TAG already exists."; exit 1 }

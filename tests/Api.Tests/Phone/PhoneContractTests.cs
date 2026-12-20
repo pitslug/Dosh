@@ -1,17 +1,25 @@
 using System.Globalization;
 using System.Net;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using Budgeting.Api.Accounts;
+using Budgeting.Api.Auth;
 using Budgeting.Api.Budget;
 using Budgeting.Api.Categories;
+using Budgeting.Api.Payees;
 using Budgeting.Api.Tests.Auth;
 using Budgeting.Api.Tests.Budget;
 using Budgeting.Api.Tests.Ingest;
 using Budgeting.Api.Tests.Undo;
 using Budgeting.Api.Transactions;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Budgeting.Api.Tests.Phone;
 
@@ -24,13 +32,17 @@ public sealed class PhoneContractTests
 {
     private static readonly string[] SignIn = ["GET /auth/config", "GET /auth/me", "GET /auth/oidc/start", "POST /auth/login", "POST /auth/logout", "POST /auth/app/session"];
 
+    private static FixedDateApp App() =>
+        // A clock that moves on every read keeps the undo steps in the order they were made. A field the server does not know is
+        // refused here, though it is ignored for real: a 2xx alone would not show that a renamed field saves nothing any more.
+        new(new SteppingClock(new DateTimeOffset(2026, 12, 10, 2, 0, 0, TimeSpan.Zero)),
+            s => s.ConfigureHttpJsonOptions(o => o.SerializerOptions.UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow));
+
     [Fact]
     public async Task Every_listed_request_is_accepted_and_its_answer_holds_every_field_the_app_reads()
     {
         var contract = PhoneContract.Read();
-        // A clock that moves on every read: the undo steps are kept in the order they were made.
-        using var app = new FixedDateApp(new SteppingClock(new DateTimeOffset(2026, 12, 10, 2, 0, 0, TimeSpan.Zero)));
-        var api = app.Api;
+        using var app = App();
         var data = await SeedAsync(app);
         var calls = contract.Calls.Where(c => !SignIn.Contains(c.Name)).ToList();
         var wrong = new List<string>();
@@ -39,21 +51,83 @@ public sealed class PhoneContractTests
         foreach (var query in call.Queries)
         foreach (var body in call.Bodies)
         {
-            var row = body.Contains("{account}", StringComparison.Ordinal) ? await TypedAsync(api, data) : (Id: await WaitingAsync(api, data), Step: (string?)null);
-            var step = call.Path.Contains("{step}", StringComparison.Ordinal) ? (await TypedAsync(api, data)).Step! : "";
-            string Fill(string text) => Replace(Replace(text, "{category}", data.Category, data.OtherCategory), "\"{cents}\"", "2500")
-                .Replace("{budget}", api.BudgetId.ToString(), StringComparison.Ordinal).Replace("{month}", "2026-12", StringComparison.Ordinal)
-                .Replace("{transaction}", row.Id.ToString(), StringComparison.Ordinal).Replace("{step}", step, StringComparison.Ordinal)
-                .Replace("{account}", data.Everyday.ToString(), StringComparison.Ordinal).Replace("{date}", "2026-12-09", StringComparison.Ordinal)
-                .Replace("{number}", "100", StringComparison.Ordinal).Replace("{text}", "Corner", StringComparison.Ordinal);
-
-            var response = await api.Send(new HttpMethod(call.Method), Fill(call.Path + query), Fill(body));
-            var text = await response.Content.ReadAsStringAsync();
-            if (!response.IsSuccessStatusCode) { wrong.Add($"{call.Name}{query} {body} was refused: {(int)response.StatusCode} {text}"); continue; }
-            if (text.Length > 0) wrong.AddRange(contract.Wrong(call, JsonDocument.Parse(text).RootElement));
+            var (status, text) = await SendAsync(app.Api, data, call, query, body);
+            if (status is < 200 or > 299) wrong.Add($"{call.Name}{query} {body} was refused: {status} {text}");
+            else if (text.Length > 0) wrong.AddRange(contract.Wrong(call, JsonDocument.Parse(text).RootElement));
         }
 
+        // Naming a bank row's payee makes a rule, which the answer tells.
+        var edit = calls.Single(c => c.Method == "PATCH");
+        wrong.AddRange(contract.Wrong(edit, await app.Api.Ok(app.Api.Patch($"/api/transactions/{await FromTheBankAsync(app, data)}", new { payeeName = "Corner Store" }))));
+
         AssertNone(wrong.Concat(contract.NeverSent(calls)));
+    }
+
+    /// <summary>What the test above rests on: here, unlike for real, a field the server does not know is refused in every body.</summary>
+    [Fact]
+    public async Task A_field_the_server_does_not_know_is_refused_in_these_tests()
+    {
+        var contract = PhoneContract.Read();
+        using var app = App();
+        var data = await SeedAsync(app);
+
+        foreach (var call in contract.Calls.Where(c => !SignIn.Contains(c.Name) && c.Bodies[0].Length > 0))
+        {
+            var body = call.Bodies[0] == "{}" ? "{\"noSuchField\":1}" : call.Bodies[0][..^1] + ",\"noSuchField\":1}";
+            Assert.True((await SendAsync(app.Api, data, call, call.Queries[0], body)).Status == 400, call.Name + " took a field it does not know");
+        }
+    }
+
+    /// <summary>The server ignores a query it does not know, so each listed one is sent with nonsense in it, which must change the answer.</summary>
+    [Fact]
+    public async Task Every_listed_query_is_one_the_server_reads()
+    {
+        var contract = PhoneContract.Read();
+        using var app = App();
+        var data = await SeedAsync(app);
+        await WaitingAsync(app.Api, data); // for a search among those that wait to find
+        var ignored = new List<string>();
+
+        foreach (var call in contract.Calls.Where(c => !SignIn.Contains(c.Name)))
+        foreach (var query in call.Queries.Where(q => q.Length > 0))
+        foreach (var name in query[1..].Split('&').Select(q => q.Split('=')[0]))
+        {
+            var nonsense = "?" + string.Join('&', query[1..].Split('&').Select(q => q.Split('=')[0] == name ? name + "=no-such-thing" : q));
+            var asked = await SendAsync(app.Api, data, call, query, call.Bodies[0], fresh: false);
+            var changed = await SendAsync(app.Api, data, call, nonsense, call.Bodies[0], fresh: false);
+            if (asked == changed) ignored.Add($"{call.Name}: {name} is not read");
+        }
+
+        AssertNone(ignored);
+    }
+
+    /// <summary>
+    /// The list allows for everything the server's own types can send. A field that may be null and is listed as never null could
+    /// not be put right once an app is released with it, since widening a type counts as breaking that app.
+    /// </summary>
+    [Fact]
+    public void Every_listed_field_allows_for_all_the_servers_own_type_can_send()
+    {
+        var contract = PhoneContract.Read();
+        using var app = App();
+        static string Shape(string path) => Regex.Replace(path, "{[^}]*}", "{}").TrimEnd('/');
+        var types = app.Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>()
+            .SelectMany(e => (e.Metadata.GetMetadata<IHttpMethodMetadata>()?.HttpMethods ?? []).Select(m => (Key: m + " " + Shape(e.RoutePattern.RawText!), Returns: e.Metadata.GetMetadata<MethodInfo>()?.ReturnType)))
+            .ToLookup(e => e.Key, e => e.Returns);
+        var wrong = new List<string>();
+
+        foreach (var call in contract.Calls.Where(c => c.Answer.Count > 0))
+        {
+            var found = types[call.Method + " " + Shape(call.Path)].ToList();
+            if (found.Count != 1 || found[0] is not { } returns) { wrong.Add($"{call.Name} is answered by {found.Count} handlers"); continue; }
+            if (returns.IsGenericType && returns.GetGenericTypeDefinition() == typeof(Task<>)) returns = returns.GetGenericArguments()[0];
+            // Every answer the app reads comes from a handler that says its type, so none goes unjudged.
+            if (call.Name == "GET /auth/me") returns = typeof(AuthEndpoints.MeResponse); // it may answer 401 instead, so its handler says only IResult
+            if (typeof(IResult).IsAssignableFrom(returns)) wrong.Add($"{call.Name} does not say what it answers");
+            else wrong.AddRange(PhoneContract.Narrower(call, returns));
+        }
+
+        AssertNone(wrong);
     }
 
     [Fact]
@@ -127,7 +201,7 @@ public sealed class PhoneContractTests
         var card = await api.CreateAccount("Card", "credit", -5_000);
         var loan = await api.CreateAccount("Home loan", "loan", -30_000_000, loan: new { rateBasisPoints = 590, repaymentCents = 245_000, frequency = "monthly", nextDue = "2026-12-20" });
         var tracking = await api.CreateAccount("House", "tracking", 50_000_000, trackingKind: "property");
-        await api.Ok(api.Post("/api/scheduled-items", new { kind = "pay", name = "Pay", amountCents = 200_000, accountId = everyday, startDate = "2026-12-17", schedule = new { pattern = "everyNWeeks", intervalWeeks = 2, anchor = "2026-12-17" } }));
+        await api.Ok(api.Post("/api/scheduled-items", new { kind = "pay", name = "Pay", amountCents = 200_000, startDate = "2026-12-17", schedule = new { pattern = "everyNWeeks", everyN = 2, anchor = "2026-12-17" } }));
 
         var groceries = await app.Category("Groceries");
         await app.SetNeed(groceries, "weekly", 20_000);
@@ -164,6 +238,20 @@ public sealed class PhoneContractTests
         return new Data(everyday, holiday, groceries);
     }
 
+    private static async Task<(int Status, string Text)> SendAsync(TestApi api, Data data, PhoneContract.Call call, string query, string body, bool fresh = true)
+    {
+        var row = body.Contains("{account}", StringComparison.Ordinal) ? (await TypedAsync(api, data)).Id
+            : fresh || (body + call.Path).Contains("{transaction}", StringComparison.Ordinal) ? await WaitingAsync(api, data) : Guid.Empty;
+        var step = call.Path.Contains("{step}", StringComparison.Ordinal) ? (await TypedAsync(api, data)).Step! : "";
+        string Fill(string text) => Replace(Replace(text, "{category}", data.Category, data.OtherCategory), "\"{cents}\"", "2500")
+            .Replace("{budget}", api.BudgetId.ToString(), StringComparison.Ordinal).Replace("{month}", "2026-12", StringComparison.Ordinal)
+            .Replace("{transaction}", row.ToString(), StringComparison.Ordinal).Replace("{step}", step, StringComparison.Ordinal)
+            .Replace("{account}", data.Everyday.ToString(), StringComparison.Ordinal).Replace("{date}", "2026-12-09", StringComparison.Ordinal)
+            .Replace("{number}", "100", StringComparison.Ordinal).Replace("{text}", "Corner", StringComparison.Ordinal);
+        var response = await api.Send(new HttpMethod(call.Method), Fill(call.Path + query), Fill(body));
+        return ((int)response.StatusCode, await response.Content.ReadAsStringAsync());
+    }
+
     private static int _rows;
 
     /// <summary>A bank row waiting for approval.</summary>
@@ -171,6 +259,20 @@ public sealed class PhoneContractTests
     {
         var answer = await api.Ingest(data.Everyday, new { importId = "row-" + Interlocked.Increment(ref _rows).ToString(CultureInfo.InvariantCulture), date = "2026-12-09", amountCents = -1_200, payeeName = "Corner Store" });
         return answer.GetProperty("results")[0].GetProperty("transactionId").GetGuid();
+    }
+
+    /// <summary>A bank feed's row waiting for approval, under the name the bank gives, which no person has confirmed.</summary>
+    private static async Task<Guid> FromTheBankAsync(FixedDateApp app, Data data)
+    {
+        await ImportKit.AddAsync(app.Services, ImportKit.Plain(data.Everyday, "bank-feed:contract", payeeName: "EFTPOS 0417 CORNER", date: "2026-12-09"));
+        var id = Guid.Empty;
+        await app.WithDbAsync(async db =>
+        {
+            id = db.Set<Transaction>().Single(t => t.ImportId == "bank-feed:contract").Id;
+            db.Set<Payee>().Single(p => p.Name == "EFTPOS 0417 CORNER").IsProvisional = true;
+            await db.SaveChangesAsync();
+        });
+        return id;
     }
 
     /// <summary>A row typed by hand, and the step that undoes it.</summary>

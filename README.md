@@ -179,7 +179,7 @@ The Android app is for every day: see what each category has, fund on pay day, m
 
 You need a Dosh server your phone can open in its browser at an address that starts with `https://`. The Windows app can't be used from a phone.
 
-1. On the phone, go to [Releases](https://github.com/pitslug/Dosh/releases) and download `Dosh-<version>.apk` from the newest one.
+1. On the phone, open the [newest release](https://github.com/pitslug/Dosh/releases/latest) and download `Dosh-<version>.apk`.
 2. Open the download. Android asks whether your browser may install apps: allow it, go back, and press **Install**. You can turn that off again afterwards.
 3. Open Dosh, type the address you use in your browser, and sign in as you do there.
 

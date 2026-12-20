@@ -17,13 +17,28 @@ const call = (name: string) => (seen.calls[name] ??= {});
 const typeOf = (x: unknown) => (x === null ? 'null' : Array.isArray(x) ? 'array' : typeof x);
 const made = new WeakMap<object, Map<string, unknown>>();
 
-/** The same value; reading a field of it notes the field. Copying it whole (`{ ...x }`) is not reading its fields. */
-function watch<T>(name: string, value: T, path = ''): T {
+/** Where a watched value stands in an answer, so that a copy of it can go on being watched from the same place. */
+const from = new WeakMap<object, { name: string; path: string }>();
+/**
+ * A copy (`{ ...x }`) is a plain object, and what is read of it later cannot be seen. So it counts as reading every field of `x`,
+ * unless the copy is watched in its turn: `followed` and `followedCopy` do that for the two places that copy an answer whole.
+ */
+const MONTH = 'GET /budgets/{budget}/budget/{month}';
+/** The writes that answer with the month, and where in the answer. The page draws from it until it has read the month again. */
+const MONTHS = { 'POST /budgets/{budget}/budget/{month}/moves': '', 'POST /budgets/{budget}/budget/{month}/fund-underfunded': 'month.', 'POST /budgets/{budget}/budget/{month}/fund-until-pay': 'month.' };
+const copies: { of: object; name: string; at: string; type: string }[] = [];
+
+const note = (name: string, at: string, type: string) => {
+  const answer = (call(name).answer ??= {});
+  answer[at] = [...new Set([...(answer[at]?.split(' or ') ?? []), type])].sort().join(' or ');
+};
+/** The same value; reading a field of it notes the field. */
+export function watch<T>(name: string, value: T, path = ''): T {
   if (typeof value !== 'object' || value === null) return value;
   const held = made.get(value) ?? made.set(value, new Map()).get(value)!, key = `${name} ${path}`;
   if (held.has(key)) return held.get(key) as T;
   let copied: string | symbol | null = null;
-  const proxy = new Proxy(value as object, {
+  const proxy: object = new Proxy(value as object, {
     getOwnPropertyDescriptor(target, p) { copied = p; return Reflect.getOwnPropertyDescriptor(target, p); },
     get(target, p, me) {
       const x: unknown = Reflect.get(target, p, me), copy = copied === p;
@@ -31,15 +46,27 @@ function watch<T>(name: string, value: T, path = ''): T {
       if (typeof p === 'symbol' || typeof x === 'function') return x;
       if (Array.isArray(target)) return p === 'length' ? x : watch(name, x, `${path}[]`);
       const at = path ? `${path}.${p}` : p;
-      if (!copy && x !== undefined) {
-        const answer = (call(name).answer ??= {});
-        answer[at] = [...new Set([...(answer[at]?.split(' or ') ?? []), typeOf(x)])].sort().join(' or ');
-      }
+      if (x !== undefined) { if (copy) copies.push({ of: proxy, name, at, type: typeOf(x) }); else note(name, at, typeOf(x)); }
       return watch(name, x, at);
     },
   });
   held.set(key, proxy);
+  from.set(proxy, { name, path });
   return proxy as T;
+}
+/** What `make` makes of a watched value by copying it, watched from the same place. */
+export function followed<T extends object>(value: T, make: () => T): T {
+  const at = from.get(value), before = copies.length, result = make();
+  if (!at) return result;
+  copies.length = before;
+  return watch(at.name, result, at.path);
+}
+/** The copy just made of a watched value, watched from the same place; anything else as it is. */
+export function followedCopy<T>(copy: T): T {
+  const of = copies.at(-1)?.of, at = of && from.get(of);
+  if (!at || typeof copy !== 'object' || copy === null || from.has(copy) || Object.keys(copy).join() !== Object.keys(of).join()) return copy;
+  while (copies.at(-1)?.of === of) copies.pop();
+  return watch(at.name, copy, at.path);
 }
 
 const ID = /^[0-9a-f]{8}-|^[a-z][a-z0-9-]*$/;
@@ -95,6 +122,8 @@ export function watched(api: Api): Api {
 
 /** What the app used in this file's tests that the list does not hold. */
 export function missing(): string[] {
+  for (const c of copies.splice(0)) note(c.name, c.at, c.type);
+  for (const [at, types] of Object.entries(seen.calls[MONTH]?.answer ?? {})) for (const [name, before] of Object.entries(MONTHS)) for (const type of types.split(' or ')) note(name, before + at, type);
   const listed = JSON.parse(readFileSync(FILE, 'utf8')) as Contract, out: string[] = [];
   for (const [name, c] of Object.entries(seen.calls)) {
     const l = (listed.calls[name] ??= (out.push(name), {}));
