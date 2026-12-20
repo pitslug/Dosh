@@ -24,6 +24,11 @@ on:
         description: The release notes file, from the repository root.
         required: true
         type: string
+      apk:
+        description: The artifact holding the signed Android APK (android-build.yml), or empty when there is none to publish.
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
@@ -47,6 +52,7 @@ jobs:
       TAG: ${{ inputs.tag }}
       PRERELEASE: ${{ inputs.prerelease }}
       NOTES: ${{ inputs.notes }}
+      APK: ${{ inputs.apk }}
       TARGET: ${{ github.sha }}
       RELEASES_DIR: out/releases
       UPLOAD_LIST: out/upload.txt
@@ -111,6 +117,20 @@ jobs:
           $files | Set-Content -Path $env:UPLOAD_LIST
           $files | ForEach-Object { Write-Output $_ }
 
+      # The Android app, signed before this job began, joins the same draft: a release never appears without it (docs/SPEC.md 4.41).
+      - name: Fetch the Android app
+        if: ${{ inputs.apk != '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.apk }}
+          path: out/phone
+      - name: Add the Android app to the files
+        if: ${{ inputs.apk != '' }}
+        run: |
+          $apk = Join-Path ([System.IO.Path]::GetFullPath('out/phone')) "Dosh-$env:VERSION.apk"
+          if (-not (Test-Path -LiteralPath $apk)) { Write-Output "::error::The Android build gave no $apk."; exit 1 }
+          Add-Content -Path $env:UPLOAD_LIST -Value $apk
+
       - name: Install, write, uninstall test
         run: pwsh .github/scripts/windows-install-test.ps1 -ReleasesDir $env:RELEASES_DIR
 
@@ -127,6 +147,7 @@ jobs:
           # the other files are the update feed, which an installed copy reads by itself.
           $notes = Join-Path $env:RUNNER_TEMP 'release-notes.md'
           $download = "Download Dosh-$env:VERSION-Setup.exe below and run it. The other files are for automatic updates; there is no need to download them."
+          if ($env:APK) { $download = "On Windows, download Dosh-$env:VERSION-Setup.exe below and run it. On an Android phone, download Dosh-$env:VERSION.apk. The other files are for automatic updates; there is no need to download them." }
           Set-Content -LiteralPath $notes -Encoding utf8NoBOM -Value ($download + [Environment]::NewLine + [Environment]::NewLine + (Get-Content -Raw -LiteralPath $env:NOTES))
           $arguments = @('release', 'create', $env:TAG, '--draft', '--title', $env:TAG, '--notes-file', $notes, '--target', $env:TARGET)
           if ($env:PRERELEASE -eq 'true') { $arguments += '--prerelease' }

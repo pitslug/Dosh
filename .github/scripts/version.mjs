@@ -15,7 +15,7 @@
 // `node .github/scripts/version.mjs test` (the Windows test build workflow, with GITHUB_RUN_NUMBER set) writes only
 // `version`: X.Y.(Z+1)-test.<run number> after the nearest release tag vX.Y.Z (docs/SPEC.md 4.35).
 import { execFileSync } from 'node:child_process';
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 const RELEASE = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
@@ -58,6 +58,20 @@ export function testVersionFor({ latest, runNumber }) {
   if (!Number.isInteger(runNumber) || runNumber < 1) throw new Error('The run number must be a whole number of at least 1.');
   const [x, y, z] = latest ? release(latest.tag) : [0, 0, 0];
   return `${x}.${y}.${z + 1}-test.${runNumber}`;
+}
+
+/**
+ * Android's own whole number for a version (docs/SPEC.md 4.41): it installs an update only when this is higher. A release ends
+ * in 999 and a test build in its run number, so a test build sorts above the last release and below its own. Anything else (a
+ * pull request's build, which nobody installs) is 1.
+ */
+export function androidCode(version) {
+  const m = /^(\d+)\.(\d+)\.(\d+)(?:-test\.(\d+))?$/.exec(version);
+  if (!m) return 1;
+  const [x, y, z] = m.slice(1, 4).map(Number), last = m[4] === undefined ? 999 : Number(m[4]);
+  if (y > 99 || z > 99 || x > 200) throw new Error(`Android cannot number ${version}: the second and third parts go to 99.`);
+  if (m[4] !== undefined && (last < 1 || last > 998)) throw new Error(`Android cannot number ${version}: a test build's number goes from 1 to 998.`);
+  return x * 10_000_000 + y * 100_000 + z * 1_000 + last;
 }
 
 /** What the registry says when the version has no image: Docker's own words, and the registry API's error code. */
@@ -134,8 +148,23 @@ function testBuild() {
   }
 }
 
+/** `version.mjs phone X.Y.Z`: writes the version and Android's number for it into the phone app's app.json, before it is built. */
+function phone(version) {
+  try {
+    const file = 'src/phone/app.json', app = JSON.parse(readFileSync(file, 'utf8')), versionCode = androidCode(version);
+    app.expo.version = version;
+    app.expo.android.versionCode = versionCode;
+    writeFileSync(file, `${JSON.stringify(app, null, 2)}\n`);
+    console.log(`The phone app is ${version}, Android's ${versionCode}.`);
+  } catch (e) {
+    console.log(`::error::${e.message}`);
+    process.exit(1);
+  }
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   if (process.argv[2] === 'published') published();
   else if (process.argv[2] === 'test') testBuild();
+  else if (process.argv[2] === 'phone') phone(process.argv[3] ?? '');
   else main();
 }

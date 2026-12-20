@@ -150,6 +150,21 @@ For a household with no server: the same app, run on your own PC by a small prog
 
 Unsigned, the setup program makes SmartScreen warn. The plan is the SignPath Foundation, which signs open-source projects free. Apply at signpath.org (open-source programme) with the repository's address, its licence (AGPL-3.0) and the release workflow (`.github/workflows/windows-release.yml`). Once approved, a SignPath step goes in that workflow to sign the tray, the server's executable and the setup program; nothing else changes. Even signed, SmartScreen warns until the certificate has built a reputation.
 
+## Signing the Android app (for the owner)
+
+Android installs an update only when it is signed with the same key as the copy on the phone. The key is made once and cannot be made again: if it is lost, or its password forgotten, everyone has to remove the app and install it afresh. Until it is made, releases carry no Android app and everything else works as before.
+
+1. In the repository's folder, with Android Studio installed and `gh` signed in, make the key. It asks for a password of at least 12 characters, twice:
+
+   ```powershell
+   pwsh .github/scripts/phone-key.ps1 -Folder "$HOME\Documents\Dosh signing key"
+   ```
+
+2. Copy `dosh-android-signing-key.p12` to a second place, such as a USB stick kept elsewhere, and keep its password with your other passwords.
+3. Commit `src/phone/signing-cert.sha256`, which the script wrote. It is the key's public fingerprint, and it switches the Android app on: the next test build or release signs the app and publishes `Dosh-<version>.apk`, and stops if the key is not this one.
+
+GitHub keeps the key and its password as the secrets `ANDROID_KEYSTORE_BASE64` and `ANDROID_KEYSTORE_PASSWORD`. Only the job that signs reads them, and it runs no one else's code.
+
 ## Releases
 
 Versions are `X.Y.Z` (`docs/SPEC.md` 4.16). A ship that adds a feature raises the minor number (0.1.0 to 0.2.0), one with only fixes or refactors the patch number (0.1.0 to 0.1.1); 1.0.0 only when the owner says. To cut a release, once the pull request is merged and its run on `main` is green:

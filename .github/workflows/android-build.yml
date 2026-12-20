@@ -1,0 +1,112 @@
+name: Android build
+
+# The Android app (docs/SPEC.md 4.41), called by CI for a pull request and a release, and by the test build workflow. The build
+# job runs the app's packages and Gradle and holds no secret; the sign job holds the key and runs nothing of theirs.
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: X.Y.Z, X.Y.Z-test.<n>, or a pull request's own (.github/scripts/version.mjs).
+        required: true
+        type: string
+      publish:
+        description: Sign it for a release or a test build. A pull request only builds.
+        required: true
+        type: boolean
+    secrets:
+      ANDROID_KEYSTORE_BASE64:
+        required: false
+      ANDROID_KEYSTORE_PASSWORD:
+        required: false
+    outputs:
+      artifact:
+        description: The signed APK's artifact, or nothing when the owner has not made the signing key yet.
+        value: ${{ jobs.sign.outputs.artifact }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      signed: ${{ steps.key.outputs.named }}
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      # The whole history and every tag, for the comparison with the last release.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: src/phone/package-lock.json
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+          cache-dependency-path: src/phone/package-lock.json
+      - run: npm ci
+        working-directory: src/phone
+      - if: ${{ !inputs.publish }}
+        run: |
+          node --test .github/scripts/phone-contract.test.mjs
+          node .github/scripts/phone-contract.mjs
+      - if: ${{ !inputs.publish }}
+        run: npm run typecheck && npm test
+        working-directory: src/phone
+      # A release's app and server accept each other.
+      - if: ${{ inputs.publish && !contains(inputs.version, '-') }}
+        run: node .github/scripts/phone-contract.mjs release "$VERSION"
+      - name: Build the APK
+        run: bash .github/scripts/phone-pack.sh "$VERSION" out/phone
+      # The owner's key is named here once it is made (docs/DEPLOY.md "Signing the Android app"). Until then nothing is signed or published, and
+      # releases carry the Windows app and the image alone.
+      - id: key
+        run: |
+          if [ -f src/phone/signing-cert.sha256 ]; then echo "named=true" >> "$GITHUB_OUTPUT"
+          else echo "::notice::There is no signing key yet (docs/DEPLOY.md "Signing the Android app"): the Android app is not published."; fi
+      - if: ${{ inputs.publish && steps.key.outputs.named == 'true' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-unsigned
+          path: out/phone/*.apk
+          if-no-files-found: error
+          retention-days: 1
+
+  sign:
+    name: Sign
+    needs: build
+    if: ${{ inputs.publish && needs.build.outputs.signed == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      artifact: ${{ steps.name.outputs.artifact }}
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: android-unsigned
+          path: in
+      - name: Sign with the owner's key
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          mkdir -p out
+          bash .github/scripts/phone-sign.sh "in/Dosh-$VERSION.apk" "out/Dosh-$VERSION.apk"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android-apk
+          path: out/*.apk
+          if-no-files-found: error
+          retention-days: 7
+      - id: name
+        run: echo "artifact=android-apk" >> "$GITHUB_OUTPUT"

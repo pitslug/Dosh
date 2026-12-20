@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { versionFor, nearestReleaseTag, isOnMain, publishedState, testVersionFor } from './version.mjs';
+import { versionFor, nearestReleaseTag, isOnMain, publishedState, testVersionFor, androidCode } from './version.mjs';
 
 const sha = '84f0219c3a5b7d9e1f2a4c6e8b0d2f4a6c8e0b1d';
 
@@ -132,4 +132,18 @@ test('a run number that is not a positive whole number, or a nearest tag of anot
     assert.throws(() => testVersionFor({ latest: { tag: 'v1.0.0', since: 0 }, runNumber }), /run number/, String(runNumber));
   }
   assert.throws(() => testVersionFor({ latest: { tag: 'v1.0', since: 0 }, runNumber: 1 }), /vX\.Y\.Z/);
+});
+
+test('Android sees each test build as above the last release and below its own, in the order they were made', () => {
+  const order = ['1.1.9', '1.2.0-test.1', '1.2.0-test.98', '1.2.0', '1.2.1-test.99', '1.2.1-test.998', '1.2.1', '1.3.0', '1.99.99', '2.0.0'].map(androidCode);
+  assert.deepEqual([...order].sort((a, b) => a - b), order);
+  assert.equal(new Set(order).size, order.length);
+  assert.equal(androidCode('1.2.0'), 10_200_999);
+  assert.equal(androidCode('1.2.1-test.7'), 10_201_007);
+});
+
+test("a pull request's build is 1, and a version Android cannot number is refused", () => {
+  assert.equal(androidCode('1.2.1-dev.4+abc1234'), 1);
+  for (const v of ['1.100.0', '1.0.100', '1.0.1-test.999', '1.0.1-test.0', '201.0.0']) assert.throws(() => androidCode(v), /cannot number/, v);
+  assert.ok(androidCode('200.99.99') <= 2_100_000_000); // the most Android takes
 });

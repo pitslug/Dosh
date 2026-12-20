@@ -11,11 +11,13 @@ There are two ways to run it. The app is the same either way.
 | Best for | One person, or one shared computer | Several people, each on their own device |
 | You need | Windows and five minutes | A home server that runs Docker |
 | Your budget is kept | In a file on that PC | In a Postgres database on your server |
+| [Android app](#use-it-on-an-android-phone) | No | Yes, over HTTPS |
 
 **Contents**
 
 - [Run it on Windows](#run-it-on-windows)
 - [Deploy with Docker](#deploy-with-docker)
+- [Use it on an Android phone](#use-it-on-an-android-phone)
 - Using Dosh, the same for both
   - [Your first budget](#your-first-budget)
   - [The budget page](#the-budget-page)
@@ -168,6 +170,20 @@ docker compose start dosh
 The backup holds your budget and sign-ins. On a new server, everyone signs in again, and single sign-on and the bank feed need setting up again.
 
 **Forgotten password:** see [If you are locked out](docs/DEPLOY.md#if-you-are-locked-out).
+
+---
+
+# Use it on an Android phone
+
+The Android app is for every day: see what each category has, fund on pay day, move money, add a transaction and approve what the bank sent. Setting up the budget stays on the website.
+
+You need a Dosh server your phone can open in its browser at an address that starts with `https://`. The Windows app can't be used from a phone.
+
+1. On the phone, go to [Releases](https://github.com/pitslug/Dosh/releases) and download `Dosh-<version>.apk` from the newest one.
+2. Open the download. Android asks whether your browser may install apps: allow it, go back, and press **Install**. You can turn that off again afterwards.
+3. Open Dosh, type the address you use in your browser, and sign in as you do there.
+
+**Updates.** When there is a new version, the app's menu says so (press the budget's name at the top). Download the new `.apk` and install it over the old one. Update your server first: the app says so if it needs a newer one.
 
 ---
 
