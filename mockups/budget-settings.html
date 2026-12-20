@@ -365,7 +365,7 @@ function aiProof(where) {
     <div class="field sm"><label for="ai-pw">Your current password</label><input id="ai-pw" type="password" autocomplete="current-password"></div>
     <div class="btnrow" style="margin-top:0"><button type="submit" class="btn blue sm">Confirm</button>${aiBtn('proof-cancel', 'Cancel')}</div></form>`;
 }
-const aiPayees = () => `<label class="check"><input type="checkbox" id="ai-payees" data-aipayees="1" ${AI.payees || AI.pending?.where === 'payees' ? 'checked' : ''}><span>Include payees and notes<small class="note" style="display:block">Off, they are left out of the transactions and reports it reads.</small></span></label>`;
+const aiPayees = () => `<label class="check"><input type="checkbox" id="ai-payees" data-aipayees="1" ${AI.payees || AI.pending?.where === 'payees' ? 'checked' : ''}><span>Include payees and notes<small class="note" style="display:block">Off, it can't see them, or the names of your pays.</small></span></label>`;
 function aiSection() {
   if (!isAdmin()) return '';
   const ask = { key: ['Make a new key?', 'The old key stops working at once.', 'key-yes', 'Make a new key'], off: ['Turn it off?', 'The key stops working at once.', 'off-yes', 'Turn off'] }[AI.asking];

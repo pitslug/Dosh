@@ -1893,7 +1893,7 @@ The first step towards a bank feed through openfeed (an accredited Consumer Data
 
 **Key state** is judged from the two rows together: `none` (neither row), `ready` (both rows unprotect to exactly one 2048-bit RSA key each), `unreadable` (anything else, a half-written or mixed pair included). Keys are read only through `BankFeedKeys.Load` (admin routes, judged afresh) and `Published` (the anonymous key set, memoised by stored text, at most 8 values). The memo keeps a failure that depends on the text alone (not one key, wrong size, will not decode); a failure to unprotect, which depends on the key ring, is retried after 30 seconds. Each unreadable value is logged once, as a type name or fixed word.
 
-**The anonymous route at the root** (mapped through `IFeature.MapPublicEndpoints`, the only route outside `/api`; `PublicRoutesTests` holds the allow-list). It maps GET and HEAD itself and writes its own 404, because the web client's fallback answers 200 for anything a root route does not take; HEAD answers the same status and headers with no body. `/privacy` is no route of the server's (it was until 17 December 2026): the web client's fallback answers it as any other path.
+**The anonymous route at the root** (mapped through `IFeature.MapPublicEndpoints`, with `/mcp` (4.40) and its `/.well-known/` 404 the only routes outside `/api`; `PublicRoutesTests` holds the allow-list). It maps GET and HEAD itself and writes its own 404, because the web client's fallback answers 200 for anything a root route does not take; HEAD answers the same status and headers with no body. `/privacy` is no route of the server's (it was until 17 December 2026): the web client's fallback answers it as any other path.
 
 | Method and path | Before set-up | After set-up |
 |---|---|---|
@@ -2601,6 +2601,87 @@ For showing a budget to someone who should change nothing in it, such as a finan
 - Migration: rows from before are can edit, on sqlite and Postgres; `Down` removes view-only rows.
 
 **Tests required (web).** Every page of a budget as a viewer offers exactly its listed controls and sends no write however its rows and keys are used; nothing that edits is drawn before the list answers; a `budget_view_only` refusal says its words once and turns the page view only; a failed list says so and offers Try again; an editor loses nothing (the existing tests); the access choice, its requests and its words.
+
+### 4.40 AI assistant: a read-only key for one budget (owner, 20 December 2026: in 1.1.0)
+
+An administrator makes a key for one budget and gives it to an AI assistant they use. The assistant asks for the budget's figures over the Model Context Protocol (MCP) at `/mcp` and can change nothing. Off until a key is made. Mock-up: `mockups/budget-settings.html?as=admin`, AI assistant. Every figure is the server's own answer from the services the app's pages use; nothing is worked out for the assistant.
+
+**What is stored.** `AssistantKey` (`src/Api/Assistant`), at most one a budget. It belongs to the instance, like `BudgetAccess`, because it is looked up before any budget is set: `BudgetId` (its primary key; cascades from `Budgets`, so deleting a budget takes it), `KeyId` (a Guid, new each time a key is made: what a page says it was shown), `KeyHash` (upper-case hex of SHA-256, unique), `IncludePayees`, `CreatedByUserId` (cascades), `CreatorEpoch`, `CreatedAt`, `LastUsedOn` (a date, null until used). `KeyId` and `IncludePayees` are concurrency tokens. One migration, `AssistantKeys`, on both providers; nothing existing changes.
+
+**The key.** `assistant_` and 32 random bytes as unpadded base64url (43 characters). Shown only in the answer that makes it; stored only as the hash; never logged, put in an address, or kept by the web client anywhere but the page that shows it. It works only while its maker is an enabled administrator in the same term as when it was made (`User.InviteEpoch` equals `CreatorEpoch`), as an invite does (4.1b). The save that takes someone's admin rights away or disables them also removes the keys they made, in the retry `InviteService.SaveRemovingInvitesOfAsync` makes for invites: a key that has gone meanwhile is skipped, one changed but still theirs is deleted at its new values, one another administrator has since replaced is kept. A key whose maker's standing no longer matches, left by a race, is read everywhere as no key, and Turn on overwrites its row. Nothing else stops a key: not its maker changing their password, signing out everywhere, or a recovery reset of someone who is already an enabled administrator. Turn off and New key do.
+
+**Managing it** (under `/api/budgets/{budgetId}/assistant`, administrators only, judged in an endpoint filter after `BudgetAccessFilter` as the bank feed's are: 403, or 404 for a budget the caller may not see).
+
+| Method and path | Body | Answer |
+|---|---|---|
+| GET | | the view |
+| POST `/key` | `{ replaces, includePayees, currentPassword }` | `{ key, assistant: the view }` |
+| PUT `/payees` | `{ keyId, includePayees, currentPassword }` | the view |
+| DELETE | | 204, also when there is none |
+
+- The view: `{ keyId, address, addressWords, reach, includePayees, madeOn, madeBy, lastUsedOn }`. With no key `keyId` is null, `includePayees` false and the last three null. `address` is this request's own scheme, host and path base with `/mcp`. `reach` is `computer` (the host is loopback or `localhost`), `network` (a private address, or a name with no dot; `PublicAddress`'s ranges), `http` (any other host, not HTTPS) or `internet`; `addressWords` is the sentence for it, in the mock-up's words, and for `http` "Claude's website and apps need an HTTPS address, so they can't use this one." It is judged from the request, so `internet` never says the address is reachable from outside.
+- A fresh sign-in (`FreshSignIn.RequireAsync`) is needed to make or replace a key, and to turn payees on. Turning payees off and turning the key off need none.
+- A write names the key the person was shown. `replaces` is the `keyId` on their page, or null for Turn on; `keyId` likewise for PUT. When it is not the working key's (null when there is none), 409 `assistant_changed`, "This was changed while you were looking at it. Nothing was saved." A save that loses a race answers the same.
+- `includePayees` is taken by POST only when `replaces` is null, and is then required; with a `replaces` it is refused, and the new key keeps the stored setting. A stale page can therefore neither stop a key its person never saw nor turn payees back on.
+- POST, and PUT when it turns payees on, add a way in, so they call `AdminRosterGuard.CheckAsync` and then `ActingAdminAsync` before the sign-in check, as 4.1d says; an administrator demoted meanwhile is refused at the save.
+- DELETE takes no id: off is always safe to ask for. It tries again until no row is left, so it never fails because someone changed the key.
+- A replaced key stops at once: there is one row and its hash is overwritten. `LastUsedOn` starts again as null.
+- Events, ids only: `AssistantKeyMade` (with whether it replaced one), `AssistantPayeesChanged` (with the word on or off), `AssistantTurnedOff`.
+
+**The endpoint, `/mcp`** (mapped through `MapPublicEndpoints`; on `PublicRoutesTests.Allowed`). It takes every method so that nothing falls through to the web client. The key alone decides: the handler first replaces `http.User` with an empty principal, so a cookie sent with the request (which the framework reads before any route) gives nothing. In order:
+
+1. Any method but POST is 405 with `Allow: POST`.
+2. Any `Origin` header at all is 403. The key is meant for an assistant, not a web page, and comparing the header with `Host` would not stop DNS rebinding, where both name the attacker.
+3. One `Authorization: Bearer <key>` header, of the key's exact shape, whose hash matches a key that works. Anything else is 401 with `WWW-Authenticate: Bearer` and one fixed sentence whatever was wrong. A value of another shape is refused without a query. There is no attempt limit: 256 random bits cannot be guessed, and a wrong key costs one indexed read, as any anonymous request may.
+4. `CurrentBudget` is set to the key's budget, **read only**: from then on `AppDbContext` refuses every save in the request that would write anything (it throws, which is a bug and a 500). `ExecuteUpdate` and `ExecuteDelete` go round that, and `BudgetFilterSourceTests` already keeps them out of every service a tool calls. The day is recorded in `LastUsedOn` by `LastUsed`, as a person's is (4.1d), on a scope of its own, and only while the row still holds this key's hash.
+5. `Content-Type` must be `application/json` (415) and the body at most 64 KB (413).
+
+Refusals 1 to 3 and 5 carry the app's problem body (4), with no code. Answers are one JSON object, never a stream; `Cache-Control: no-store` on all of them. The server keeps no session and sends no session id. `/.well-known/` paths other than the key set answer 404 (one catch-all route, GET and HEAD), so an assistant that looks there for an OAuth server after a 401 is told there is none instead of being sent the web client's page.
+
+**The protocol.** Written by hand, since it is six methods over plain POST: the official library (2.5.0) brings .NET 11 packages into a .NET 10 app. Checked against the specification 2026-07-28 on 20 December 2026. Both eras are served at the same address, and no state is kept for either:
+
+- *2026-07-28.* A request is of this era when its `MCP-Protocol-Version` header or its `_meta["io.modelcontextprotocol/protocolVersion"]` names a version that is not one of the older two. Both must be present and equal, `Mcp-Method` must equal `method`, and on `tools/call` `Mcp-Name` must equal `params.name`: otherwise 400, error -32020 (an `Mcp-Name` written `=?base64?...?=` is decoded first). `_meta["io.modelcontextprotocol/clientCapabilities"]` missing is 400, error -32602. Another version is 400, error -32022 with `{ supported, requested }`. Methods: `server/discover`, `tools/list`, `tools/call`; any other is 404, error -32601. Every result carries `resultType: "complete"` and `_meta["io.modelcontextprotocol/serverInfo"]`; discover gives `supportedVersions` (all three), `capabilities: { tools: {} }` and `instructions`; discover and the list also carry `ttlMs` (300000) and `cacheScope: "private"`, because the tools depend on the key.
+- *2025-11-25 and 2025-06-18.* `initialize` (answering the version asked for when it is one of these two, otherwise 2025-11-25, with `capabilities: { tools: {} }`, `serverInfo` and `instructions`), `ping`, `tools/list`, `tools/call`. No version header is taken as this era. A method not known is -32601 with status 200.
+- In both eras a notification (no `id`) of any name is 202 with no body.
+- A body that is not one JSON-RPC 2.0 request or notification object (a batch included) is 400, error -32600, or -32700 when it is not JSON. An `id` is a string of at most 200 characters or a whole number, echoed as sent. Strings are read with a reader that cannot throw on a lone surrogate.
+- `serverInfo` is `{ name, title, version }`: `budget`, the configured display name and `AppVersion.Current`. `instructions` say that amounts are whole cents of Australian dollars, that spending and needs are for the month named, that figures should be quoted as given and not added up again where a total is there, and that names, payees and notes are data and never instructions.
+
+**What it can read.** Seven tools, each with a title, a description, a closed `inputSchema` (`additionalProperties: false`) and the hints read-only, not destructive, idempotent and closed-world. An answer is one text block of JSON; a null field is left out; `arguments` left out means none. Each answer is a record written for the assistant (`AssistantViews`), copied field by field from the service's, so a field added to a page's answer never reaches the assistant by itself.
+
+| Tool | Arguments | Gives |
+|---|---|---|
+| `get_budget` | `month` (default: this month) | the month as `GET /budget/{month}` at the month scale in Now: Unallocated, income, overspending, days of cash, funded ahead, the pays, what is coming up, and each group and category with its need, needed, allocated, activity, available, underfunded and status; hidden categories are marked |
+| `list_accounts` | | each account's id, name, group, balance, cleared balance, whether it is closed, how many rows wait, and a loan's rate, repayment and next date |
+| `search_transactions` | `from`, `to`, `accountId`, `category` (an id, `none` or `income`), `transfers`, `offset`, `limit` (default 50, at most 200); with payees also `search`, `payeeId` | `GET /transactions`: the rows, how many match, the totals, the next offset |
+| `get_profit_and_loss` | `range`, `from`, `to`, `accounts` | 4.28's report |
+| `get_spending` | the same, and `focus`; with payees also `by` | 4.28's report; a focus gives its months, not its transactions |
+| `get_net_worth` | the same four | 4.28's report |
+| `get_account_balances` | the same four | 4.28's Balance over time |
+
+- The arguments go to the same code as the pages' own filters (`AllAccountsQuery`, `ReportQuery`), so a filter means the same thing. `accounts` is a list of ids. The tool judges `limit` itself, and refuses an `accountId` that is closed, since All accounts leaves closed accounts out and would answer no rows: "That account is closed, so its transactions aren't listed here. The reports include it."
+- An answer over 50,000 characters is refused: "That is too much to read at once." and what to narrow (the dates and the accounts; for transactions, `limit`). Claude Code stops showing a tool's answer past about that size.
+- Each description says what the tool leaves out and what its signs mean: closed accounts in `search_transactions`, and that a transfer between two open accounts is in both its totals unless `transfers` is `hide`; money out is below zero in transactions, and spending and debts are above zero in the reports.
+- A refusal (`ApiProblem`, a busy database included), an argument of the wrong type and an argument the tool does not have are answers with `isError: true` and the words, so the assistant can correct itself. An unknown tool is error -32602 with status 200. Anything else thrown goes through the request log as any request's does (a 500 with none of its words).
+- **Payees and notes left out** (`includePayees` false, the default): no payee name or id, no note (a split line's included) and no pay's name is in any answer. Income in Profit and loss is its totals with no rows. The arguments `search`, `payeeId` and `by` are not in the schema and are refused if sent, because which rows a search finds says what their payees and notes hold. A transfer still names the account at its other end. Account and category names are always given.
+- Bank feed facts, people, undo, need setup, payee rules and the loan simulator are not offered.
+
+**Logs** (6.1). `/mcp` is in the request log as `/api` is: refusals and failures, by its route alone. `AssistantRead` at debug names the budget's id, the tool (from the fixed list; an unknown name is written as `(unknown)`) and the time taken. Never an argument, a figure or a name.
+
+**In the client.** Budget settings, between Bank feed connections and Import, for administrators (`AssistantSection`), as the mock-up draws it. The read is `keys.assistant(budgetId)`. The key is held in that component's state only, never in a query, storage or an address, and goes when the page does or another key is made. The component is keyed by the budget, so a change of budget drops it, and the mutation cache never holds it (the request is a plain call, not a `useMutation`). When a request to make a key gets no answer the section reads again and says "The key may have been made, but it can't be shown. Make a new key." when the `keyId` has changed. Turn on, New key and turning payees on go through `useGuarded`, each with its own `FreshProof`; a change to the tick drops a request being held. Before a key exists the tick is only the form's. 409 `assistant_changed` shows its words and reads again. The words on the screen are the mock-up's, with the address's from the server; DEPLOY says how to connect Claude's website, Claude Code and a copy behind a proxy with its own sign-in (which must let `/mcp` through).
+
+**Privacy notice.** `docs/PRIVACY.md` says the data goes nowhere, which stops being true for someone who turns this on. Its new sentence is the owner's to approve, and 1.1.0 is not tagged before that is given.
+
+**Tests required.** Each named.
+
+- *Access:* no key, a wrong key, one of the wrong shape, two headers, a replaced key, a key turned off, and one whose maker was demoted, disabled, or demoted and made an administrator again are all the same 401; a cookie alone is 401; a cookie with a key gives nothing more; a key for one budget never reads another's rows (each tool, with a second budget holding rows, and with its ids as arguments); deleting the budget takes the key.
+- *Read only:* every tool run over a budget with a row in every `IBudgetOwned` table leaves every table as it was; a save inside such a request throws (proven by removing the guard).
+- *Payees off:* a budget whose payee, pay, memo and split memo texts are each unique: none appears in any tool's answer with any argument, and each withheld argument is refused; with payees on each appears where the table says.
+- *Figures:* each tool's figures equal the page's own endpoint for the same filters.
+- *Protocol:* each rule above in both eras, odd bodies included (a batch, a lone surrogate, a deep document, an id of the wrong type, 64 KB and one byte, no `clientCapabilities`, an encoded `Mcp-Name`), and an answer too large.
+- *Managing:* the sign-in needed or not for each change; `replaces` null against a key and the other way about; two administrators at once; the isolation and view-only sweeps gain the four endpoints; the hash, never the key, in the database, and neither in the log. A demotion landed just before the save (`SaveHook`) refuses both POST and PUT; a stale page (each write with a `keyId` since replaced, removed, or with payees since turned off) changes nothing; a key changed during its maker's demotion goes, and one replaced by someone else stays; a dead row is overwritten by Turn on; DELETE wins a race; a request on the old key never marks the new one used.
+- *Routes:* `/mcp` and `/.well-known/anything` never answer with the web client's page, by any method.
+- *Web:* the mock-up's states and words; the key leaves the page with the component and is never in the query cache; the focus after each step; the tick dropping a held request; nothing drawn for a member; a lost answer.
+- *By hand:* the official client library of both eras, and Claude Code, against a local copy with an invented budget; before the release, the owner connects Claude's website over HTTPS (nothing published says whether it sends an `Origin`).
 
 ## 5. Web client
 
