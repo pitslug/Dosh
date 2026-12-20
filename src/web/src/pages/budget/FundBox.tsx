@@ -1,31 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { createPortal } from 'react-dom';
+import { fundChoicesFor, type FundChoice, type FundKey, type FundPick, type FundSource } from '../../budget/fundChoices';
 import { formatMoney } from '../../money';
-
-/**
- * Where the money for Fund comes from (SPEC 4.6): Unallocated as far as it goes, a category's spare money, or all of it,
- * below zero. A category's key is `c:` and its id.
- */
-type FundKey = 'unallocated' | 'all' | `c:${string}`;
-interface FundChoice { key: FundKey; words: string; belowZero: boolean; source?: FundSource }
-
-/** A category with spare money (`funding.spareCents` above zero), by its full name. */
-export interface FundSource { id: string; name: string; fullName: string; spareCents: number }
-
-/** What the person chose: below zero or not, and the category the money comes from, if any. */
-export interface FundPick { belowZero: boolean; source?: FundSource }
-
-/**
- * The choices, from the server's figures: From Unallocated only while it would fund something, then each category with
- * spare money in the order given, then All of it last.
- */
-function choicesFor(fromUnallocatedCents: number, sources: FundSource[]): FundChoice[] {
-  return [
-    ...(fromUnallocatedCents > 0 ? [{ key: 'unallocated' as const, words: `From Unallocated: funds ${formatMoney(fromUnallocatedCents)}`, belowZero: false }] : []),
-    ...sources.map((s) => ({ key: `c:${s.id}` as const, words: `From ${s.fullName}: ${formatMoney(s.spareCents)} spare`, belowZero: false, source: s })),
-    { key: 'all', words: 'All of it: takes Unallocated below zero', belowZero: true },
-  ];
-}
 
 /** A held Enter or Space never sends, opens or advances anything; stopping its default also stops the click. */
 function holdRepeat(e: KeyboardEvent<HTMLElement>) {
@@ -55,7 +31,7 @@ export function FundBox({ totalCents, fromUnallocatedCents, sources, anchor, onC
   const id = useId();
   const box = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
-  const choices = choicesFor(fromUnallocatedCents, sources);
+  const choices = fundChoicesFor(fromUnallocatedCents, sources);
   const [active, setActive] = useState<FundKey | null>(fromUnallocatedCents > 0 ? 'unallocated' : null);
   const chosen = choices.find((c) => c.key === active);
   // Two clicks before a render both see the box open; this ref sees the first.

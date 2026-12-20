@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fundAnswerMessage, untilPayMessage } from './fundFrom';
+import { fundAnswerMessage, untilPayMessage } from './fundChoices';
 
 const name = (id: string) => ({ g: 'Groceries', w: 'Water' }[id] ?? id);
 const none = { allocatedCents: 0, funded: [], leftShort: [] };
@@ -46,7 +46,7 @@ describe('the words after Fund until next pay', () => {
   });
 
   it('are composed from the answer’s fields, never by splicing another message’s text', () => {
-    const files = import.meta.glob<string>('./fundFrom.ts', { query: '?raw', import: 'default', eager: true });
+    const files = import.meta.glob<string>('./fundChoices.ts', { query: '?raw', import: 'default', eager: true });
     const source = Object.values(files)[0] ?? '';
     const body = source.slice(source.indexOf('export function untilPayMessage'));
     expect(body).not.toBe('');

@@ -46,6 +46,8 @@ export interface VersionView {
   canCheck: boolean;
   /** The last check's end (UTC, to the millisecond) and outcome, for an administrator only; otherwise null. */
   lastCheck: LastCheck | null;
+  /** The oldest phone app this server works with (SPEC 4.41). The website never reads it; a server before 1.2.0 sends none. */
+  oldestApp?: string;
 }
 
 export interface LastCheck { at: string; outcome: 'upToDate' | 'found' | 'failed' | 'downloading' | 'downloadFailed' }
@@ -58,6 +60,8 @@ export interface AuthConfig {
   needsSetup: boolean;
   /** The single sign-on button's icon (SPEC 4.1c), or null. Shown only on that button. */
   oidcIconUrl: string | null;
+  /** The server can hand a single sign-on to the phone app (SPEC 4.41). Left out by an older server. */
+  appSignIn?: boolean;
 }
 
 export interface SetupRequest { username: string; displayName: string; password: string }

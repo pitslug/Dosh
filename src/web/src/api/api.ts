@@ -53,6 +53,8 @@ export interface Api {
   getAuthConfig(): Promise<AuthConfig>;
   setup(body: SetupRequest): Promise<void>;
   login(body: LoginRequest): Promise<void>;
+  /** The phone app's swap of a single sign-on code for a session (SPEC 4.41). The website never calls it. */
+  appSession(body: { code: string; verifier: string }): Promise<void>;
   logout(): Promise<void>;
   /** POST /auth/logout/everywhere: ends every session of the signed-in person, this one included (SPEC 4.1d). */
   logoutEverywhere(): Promise<void>;

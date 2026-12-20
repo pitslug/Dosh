@@ -31,9 +31,17 @@ public sealed class FixedDateApp : IDisposable
     /// <param name="clock">The app's clock, for a test that moves today itself.</param>
     /// <param name="interceptors">Interceptors on every context the app makes, added before the first client.</param>
     public FixedDateApp(TimeProvider clock, params Microsoft.EntityFrameworkCore.Diagnostics.IInterceptor[] interceptors)
+        : this(clock, _ => { }, interceptors)
+    {
+    }
+
+    /// <param name="clock">The app's clock.</param>
+    /// <param name="services">Changes to the app's services.</param>
+    /// <param name="interceptors">Interceptors on every context the app makes, added before the first client.</param>
+    public FixedDateApp(TimeProvider clock, Action<IServiceCollection> services, params Microsoft.EntityFrameworkCore.Diagnostics.IInterceptor[] interceptors)
     {
         _host.Interceptors.AddRange(interceptors);
-        _factory = _host.WithWebHostBuilder(b => b.ConfigureServices(s => s.AddSingleton<TimeProvider>(clock)));
+        _factory = _host.WithWebHostBuilder(b => b.ConfigureServices(s => { s.AddSingleton<TimeProvider>(clock); services(s); }));
         Api = new TestApi(_factory.CreateClient());
     }
 

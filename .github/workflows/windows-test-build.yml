@@ -34,9 +34,22 @@ jobs:
       - id: version
         run: node .github/scripts/version.mjs test
 
+  android:
+    name: Android
+    needs: prepare
+    uses: ./.github/workflows/android-build.yml
+    with:
+      version: ${{ needs.prepare.outputs.version }}
+      publish: true
+    secrets:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+
   publish:
     name: Publish
-    needs: prepare
+    needs: [prepare, android]
+    # Asked outright: with no Android signing key the job that signs is skipped, and the default condition could skip this too.
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.android.result == 'success' }}
     # The reusable workflow's job asks for contents: write; a caller can only pass on what it holds.
     permissions:
       contents: write
@@ -46,6 +59,7 @@ jobs:
       tag: ${{ needs.prepare.outputs.version }}
       prerelease: true
       notes: docs/release-notes/test-build.md
+      apk: ${{ needs.android.outputs.artifact }}
 
   # Only the newest test build stays on the Releases page (owner, 18 December 2026), deleted once this one is published,
   # so a failed build leaves the last good one in place. Velopack's GitHub source reads only the 10 newest releases
@@ -54,6 +68,7 @@ jobs:
   prune:
     name: Delete older test builds
     needs: [prepare, publish]
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.publish.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

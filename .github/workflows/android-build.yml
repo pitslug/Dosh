@@ -1,0 +1,120 @@
+name: Android build
+
+# The Android app (docs/SPEC.md 4.41), called by CI for a pull request and a release, and by the test build workflow. The build
+# job runs the app's packages and Gradle and holds no secret; the sign job holds the key and runs nothing of theirs.
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: X.Y.Z, X.Y.Z-test.<n>, or a pull request's own (.github/scripts/version.mjs).
+        required: true
+        type: string
+      publish:
+        description: Sign it for a release or a test build. A pull request only builds.
+        required: true
+        type: boolean
+    secrets:
+      ANDROID_KEYSTORE_BASE64:
+        required: false
+      ANDROID_KEYSTORE_PASSWORD:
+        required: false
+    outputs:
+      artifact:
+        description: The signed APK's artifact, or nothing when the owner has not made the signing key yet.
+        value: ${{ jobs.sign.outputs.artifact }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      signed: ${{ steps.key.outputs.named }}
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      # The whole history and every tag, for the comparison with the last release.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      # The owner's key is named in this file once it is made (docs/DEPLOY.md "Signing the Android app"). Until then a release or a
+      # test build does nothing more here, so it carries the Windows app and the image exactly as before there was an Android app.
+      - id: key
+        env:
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          if [ -f src/phone/signing-cert.sha256 ]; then named=true; else named=false; fi
+          echo "named=$named" >> "$GITHUB_OUTPUT"
+          if [ "$PUBLISH" = "true" ] && [ "$named" = "false" ]; then
+            echo "go=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::There is no signing key yet (docs/DEPLOY.md, Signing the Android app): the Android app is not published."
+          else echo "go=true" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/setup-node@v7
+        if: ${{ steps.key.outputs.go == 'true' }}
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: src/phone/package-lock.json
+      - uses: actions/setup-java@v6
+        if: ${{ steps.key.outputs.go == 'true' }}
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+          cache-dependency-path: src/phone/package-lock.json
+      - run: npm ci
+        if: ${{ steps.key.outputs.go == 'true' }}
+        working-directory: src/phone
+      - if: ${{ !inputs.publish }}
+        run: |
+          node --test .github/scripts/phone-contract.test.mjs
+          node .github/scripts/phone-contract.mjs
+      - if: ${{ !inputs.publish }}
+        run: npm run typecheck && npm test
+        working-directory: src/phone
+      - name: Build the APK
+        if: ${{ steps.key.outputs.go == 'true' }}
+        run: bash .github/scripts/phone-pack.sh "$VERSION" out/phone
+      - if: ${{ inputs.publish && steps.key.outputs.named == 'true' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-unsigned
+          path: out/phone/*.apk
+          if-no-files-found: error
+          retention-days: 14 # a wrong secret may take days to notice, and Re-run failed jobs needs this file
+
+  sign:
+    name: Sign
+    needs: build
+    # Asked of the build itself: on a release tag the caller's test jobs are skipped, and the default condition could skip this too.
+    if: ${{ !cancelled() && needs.build.result == 'success' && inputs.publish && needs.build.outputs.signed == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      artifact: ${{ steps.name.outputs.artifact }}
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: android-unsigned
+          path: in
+      - name: Sign with the owner's key
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          mkdir -p out
+          bash .github/scripts/phone-sign.sh "in/Dosh-$VERSION.apk" "out/Dosh-$VERSION.apk"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android-apk
+          path: out/*.apk
+          if-no-files-found: error
+          retention-days: 14
+      - id: name
+        run: echo "artifact=android-apk" >> "$GITHUB_OUTPUT"

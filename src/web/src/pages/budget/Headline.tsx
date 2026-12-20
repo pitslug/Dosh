@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { api, ApiError, errorText } from '../../api';
-import type { BudgetCategory, BudgetMonth, IsoMonth, Mode } from '../../api/types';
+import type { BudgetMonth, IsoMonth, Mode } from '../../api/types';
 import { findCategory, nextPay, uncategorisedSpend } from '../../budget/logic';
-import { fundAnswerMessage, untilPayMessage } from './fundFrom';
-import { fullCategoryName } from '../../register/lists';
+import { fundAnswerMessage, fundSources, untilPayMessage, type FundPick } from '../../budget/fundChoices';
 import { dayText, monthName, WEEKDAY_NAME, weekdayPlural } from '../../dates';
 import { DAYS_OF_CASH_TIP, FUND_TOOLTIP, L, UNDO_TEXT, UNTIL_PAY_TOOLTIP } from '../../labels';
 import { InfoTip } from '../../ui/InfoTip';
@@ -23,7 +22,7 @@ import { Seg } from '../../ui/Seg';
 import { useToast } from '../../ui/Toast';
 import type { WriteTarget } from '../../budget/target';
 import { LAYOUTS, type BudgetView } from './useBudgetView';
-import { FundBox, type FundPick, type FundSource } from './FundBox';
+import { FundBox } from './FundBox';
 
 /** A held Enter or Space on Fund it neither opens the box again nor funds again; stopping its default stops the click. */
 function holdRepeat(e: KeyboardEvent<HTMLElement>) {
@@ -33,25 +32,6 @@ function holdRepeat(e: KeyboardEvent<HTMLElement>) {
 const MODES = [['now', L.now], ['plan', L.plan]] as const satisfies readonly (readonly [Mode, string])[];
 
 const targetKey = (t: WriteTarget | null) => (t ? `${t.budgetId}|${t.month}|${t.scale}|${t.mode}` : null);
-
-/**
- * Every leaf the server says has spare money (`funding.spareCents` above zero), in display order. It is handed the
- * budget as shown (`visibleGroups`, hidden categories left out), and the server also gives a hidden leaf a spare of zero
- * and a category with line items no funding at all. The figures are the server's; nothing is summed.
- */
-function fundSources(data: BudgetMonth): FundSource[] {
-  const sources: FundSource[] = [];
-  for (const g of data.groups) {
-    for (const c of g.categories) {
-      const leaves: [BudgetCategory, string | undefined][] = c.items.length ? c.items.map((i) => [i, c.name]) : [[c, undefined]];
-      for (const [leaf, parent] of leaves) {
-        const spareCents = leaf.funding?.spareCents ?? 0;
-        if (spareCents > 0) sources.push({ id: leaf.id, name: leaf.name, fullName: fullCategoryName(g.name, leaf.name, parent, leaf.kind), spareCents });
-      }
-    }
-  }
-  return sources;
-}
 
 function Underfunded({ data, target }: { data: BudgetMonth; target: WriteTarget | null }) {
   const toast = useToast();

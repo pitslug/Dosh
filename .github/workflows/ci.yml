@@ -193,6 +193,32 @@ jobs:
       - name: Smoke test of the published server
         run: dotnet run --project tests/Tray.Smoke -c Release --no-build -- out/server
 
+  android-version:
+    name: Android version
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - id: version
+        run: node .github/scripts/version.mjs
+
+  # Type-checked, tested and built on every pull request, so a change to a file the app shares with the website cannot break it
+  # unseen (docs/SPEC.md 4.41). Never signed here, and given no secret.
+  android:
+    name: Android app
+    needs: android-version
+    uses: ./.github/workflows/android-build.yml
+    with:
+      version: ${{ needs.android-version.outputs.version }}
+      publish: false
+
   image:
     name: Container image
     needs: [dotnet, postgres, web]
@@ -224,6 +250,12 @@ jobs:
       # X.Y.Z for a release tag (refused unless exactly vX.Y.Z on a commit on main), X.Y.(Z+1)-dev.<n>+<commit> otherwise.
       - id: version
         run: node .github/scripts/version.mjs
+      # Whatever can refuse the release's version for the Android app refuses it here, before the image is out: a version once
+      # published cannot be released again (docs/SPEC.md 4.41).
+      - if: startsWith(github.ref, 'refs/tags/')
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: node .github/scripts/phone-contract.mjs release "$VERSION"
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
         if: env.PUBLISH == 'true'
@@ -277,13 +309,26 @@ jobs:
           BUILT: ${{ fromJSON(steps.meta.outputs.json).tags[0] }}
         run: bash .github/scripts/readme-docker.sh "$BUILT"
 
+  android-release:
+    name: Android release
+    needs: image
+    # As the Windows release below: a release tag only, behind the image job's checks.
+    if: ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.image.result == 'success' }}
+    uses: ./.github/workflows/android-build.yml
+    with:
+      version: ${{ needs.image.outputs.version }}
+      publish: true
+    secrets:
+      ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+
   windows-release:
     name: Windows release
-    needs: image
+    needs: [image, android-release]
     # A release tag only, after the image job has passed: so behind its checks (the tag's shape, a commit on main, the
     # version not already published; docs/SPEC.md 4.35). The test jobs it skips on a push would skip this job too under
     # the default condition, so the image's result is asked directly.
-    if: ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.image.result == 'success' }}
+    if: ${{ !cancelled() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.image.result == 'success' && needs.android-release.result == 'success' }}
     # The reusable workflow's job asks for contents: write; a caller can only pass on what it holds.
     permissions:
       contents: write
@@ -294,6 +339,7 @@ jobs:
       prerelease: false
       # Written by the coordinator before tagging; missing, the release workflow stops before anything is created.
       notes: docs/release-notes/v${{ needs.image.outputs.version }}.md
+      apk: ${{ needs.android-release.outputs.artifact }}
 
   remove-test-builds:
     name: Remove test builds

@@ -1,0 +1,21 @@
+{
+  "expo": {
+    "name": "Dosh",
+    "slug": "budgeting-phone",
+    "version": "0.0.0",
+    "scheme": "io.github.pitslug.dosh",
+    "platforms": ["android"],
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "backgroundColor": "#14262d",
+    "android": {
+      "package": "io.github.pitslug.dosh",
+      "allowBackup": false,
+      "permissions": ["android.permission.INTERNET", "android.permission.REQUEST_INSTALL_PACKAGES"],
+      "blockedPermissions": ["android.permission.READ_EXTERNAL_STORAGE", "android.permission.WRITE_EXTERNAL_STORAGE", "android.permission.SYSTEM_ALERT_WINDOW", "android.permission.VIBRATE", "android.permission.USE_BIOMETRIC", "android.permission.USE_FINGERPRINT"],
+      "adaptiveIcon": { "backgroundColor": "#14262d", "foregroundImage": "./assets/android-icon-foreground.png", "monochromeImage": "./assets/android-icon-monochrome.png" }
+    },
+    "plugins": [["expo-secure-store", { "configureAndroidBackup": false }], "expo-web-browser", ["expo-font", { "fonts": ["node_modules/@expo-google-fonts/instrument-sans/400Regular/InstrumentSans_400Regular.ttf", "node_modules/@expo-google-fonts/instrument-sans/500Medium/InstrumentSans_500Medium.ttf", "node_modules/@expo-google-fonts/instrument-sans/600SemiBold/InstrumentSans_600SemiBold.ttf", "node_modules/@expo-google-fonts/bricolage-grotesque/700Bold/BricolageGrotesque_700Bold.ttf"] }], "./plugins/keepNewIntent.js", "./plugins/noBackup.js", "./plugins/noRecentsPicture.js", "./plugins/plainTextBoxes.js", "./plugins/shortObjectNames.js"]
+  }
+}

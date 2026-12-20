@@ -48,6 +48,9 @@ internal sealed class StubProvider : HttpMessageHandler
 
     public StubSignIn? Next { get; set; }
 
+    /// <summary>Claims put in every ID token over the usual ones, last of all: another nonce, say. Null leaves the claim out.</summary>
+    public Dictionary<string, object?> ClaimChanges { get; } = [];
+
     /// <summary>Run once when the token endpoint is next called, so during the callback: interleaves another change by hand.</summary>
     public Func<Task>? BeforeToken
     {
@@ -119,6 +122,11 @@ internal sealed class StubProvider : HttpMessageHandler
         };
         if (who.AuthTime is { } authTime) claims["auth_time"] = authTime.ToUnixTimeSeconds();
         if (who.PreferredUsername is not null) claims["preferred_username"] = who.PreferredUsername;
+        foreach (var (name, value) in ClaimChanges)
+        {
+            if (value is null) claims.Remove(name);
+            else claims[name] = value;
+        }
         var now = DateTime.UtcNow;
         return new JsonWebTokenHandler().CreateToken(new SecurityTokenDescriptor
         {

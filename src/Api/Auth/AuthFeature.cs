@@ -64,6 +64,7 @@ public sealed class AuthFeature : IFeature
         services.AddSingleton<LoginThrottle>();
         services.AddSingleton<FreshSignIn>();
         services.AddSingleton<InviteThrottle>(); // its own counters: invite traffic never limits signing in
+        services.AddSingleton<AppSignInCodes>(); // in memory only: a restart forgets every code
         services.AddSingleton<ProbeThrottle>(); // its own counter: the issuer test call limits nothing else
         services.AddScoped<SettingsVersionHold>(); // one per request: the single-sign-on callback's save holds the settings version
         services.AddScoped<InviteService>();

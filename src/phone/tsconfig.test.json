@@ -1,0 +1,22 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": [
+      "jest",
+      "node"
+    ],
+    "resolveJsonModule": true,
+    "paths": {
+      "react": [
+        "./node_modules/@types/react"
+      ]
+    }
+  },
+  "exclude": [],
+  "include": [
+    "index.ts",
+    "App.tsx",
+    "App.test.tsx",
+    "src"
+  ]
+}

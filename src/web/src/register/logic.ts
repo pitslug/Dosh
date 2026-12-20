@@ -1,6 +1,5 @@
 // Pure account-register rules (brief 5.2).
 import type { Account, AccountGroup, TransactionBase, TransferCategory } from '../api/types';
-import type { RegisterLayout } from './columns';
 import { L } from '../labels';
 import { isPaymentPair } from './entry';
 
@@ -103,6 +102,9 @@ export function payeeText(t: TransactionBase, accountName: (id: string) => strin
   if (t.isStartingBalance) return L.startingBalance;
   return '';
 }
+
+/** Which register a table is: an account's, or All accounts (an Account column after Date, no running total). */
+export type RegisterLayout = 'account' | 'all';
 
 /** A box in the add or edit row. */
 export type EntryField = 'date' | 'account' | 'payee' | 'category' | 'memo' | 'out' | 'in';

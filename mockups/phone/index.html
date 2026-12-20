@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dosh for Android</title>
+<meta name="claude:search" content="Clickable mock-up of a household budgeting app for an Android phone. Try the budget list, a category's details, moving money to cover an overspend, adding a purchase on a keypad, accounts with their transactions, approving and categorising bank transactions, and first sign-in. All figures are invented and nothing is saved.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=Instrument+Sans:wght@400;500;600&display=swap">
+<style>
+/* The phone app's own mock-up (proposal, 20 December 2026). The colours and faces are dosh.css's; the text sizes are a
+   phone's own, so --type-scale is not used here. */
+:root {
+  color-scheme: light;
+  --paper: #eef2f1; --surface: #fff; --ink: #14262d; --muted: #5b6d74; --line: #d6dedc;
+  --now: #0b7667; --now-bg: #dff1ec; --ok: #1c8552; --short: #8f5906; --short-bg: #fbefd2; --over: #bd3b26; --over-bg: #fbe3dd;
+  --display: 'Bricolage Grotesque', 'Segoe UI', system-ui, sans-serif;
+  --body: 'Instrument Sans', 'Segoe UI', system-ui, sans-serif;
+}
+* { box-sizing: border-box; min-width: 0; }
+body { margin: 0; background: #c9d6d3; color: var(--ink); font: 16px/1.4 var(--body); font-variant-numeric: tabular-nums; }
+h1, h2, h3, p { margin: 0; }
+h1, h2, h3 { font-family: var(--display); line-height: 1.15; }
+button, input { font: inherit; color: inherit; }
+button { border: 0; background: none; padding: 0; cursor: pointer; text-align: left; -webkit-tap-highlight-color: transparent; }
+:focus-visible { outline: 3px solid var(--now); outline-offset: -3px; border-radius: 8px; }
+svg { display: block; flex: none; }
+.neg { color: var(--over); }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* the page round the phone: a desk on a computer, nothing at all on a phone */
+.stage { display: grid; grid-template-columns: 300px 392px; gap: 64px; justify-content: center; align-items: center; min-height: 100vh; padding: 24px; }
+.side h1 { font-size: 34px; margin-bottom: 10px; }
+.side > p { color: #3d5057; }
+.jump { display: grid; gap: 2px; margin: 22px 0; }
+.jump button { padding: 10px 12px; border-radius: 8px; min-height: 44px; font-weight: 500; }
+.jump button:hover { background: #b9c9c5; }
+.jump button[aria-current] { background: var(--ink); color: #fff; }
+.phone { position: relative; width: 392px; height: min(820px, calc(100vh - 48px)); background: var(--paper); border: 9px solid #0c171b; border-radius: 44px; overflow: hidden; display: flex; flex-direction: column; box-shadow: 0 24px 60px #14262d44; }
+@media (max-width: 800px) {
+  body { background: var(--paper); }
+  .stage { display: block; padding: 0; min-height: 0; }
+  .side { display: none; }
+  .phone { width: 100%; height: 100vh; height: 100dvh; border: 0; border-radius: 0; box-shadow: none; }
+}
+
+/* screens */
+.screen, .body { scrollbar-width: none; }
+.screen { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.top { background: var(--ink); color: #fff; padding: 14px 16px 18px; }
+.bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; }
+.news { width: 10px; height: 10px; border-radius: 50%; background: #8fd6c4; } .upbox { display: grid; gap: 10px; margin: 16px 16px 0; padding: 14px; border-radius: 14px; background: var(--now-bg, #dff1ec); } .upline { display: flex; align-items: center; gap: 10px; } .upline span { flex: 1; height: 8px; border-radius: 4px; background: #fff; overflow: hidden; } .upline i { display: block; width: 42%; height: 100%; background: var(--now); }
+.who { display: flex; align-items: center; gap: 6px; font-weight: 600; min-height: 44px; }
+.month { color: #b4c5c2; }
+.un { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; width: 100%; margin-top: 8px; }
+.un span { color: #b4c5c2; display: block; }
+.un b { color: #fff; font: 700 44px/1 var(--display); letter-spacing: -.03em; }
+.un b.below { color: #ff9f8c; }
+.un i { font-style: normal; font-weight: 600; padding: 11px 16px; border-radius: 10px; background: #dff1ec; color: var(--ink); }
+.warn { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; background: var(--over-bg); padding: 10px 16px; color: #8c2817; font-weight: 500; min-height: 56px; }
+.warn b { font-weight: 600; background: var(--over); color: #fff; padding: 9px 14px; border-radius: 9px; white-space: nowrap; }
+.grp { font: 700 15px var(--display); padding: 20px 16px 7px; }
+.rows { background: var(--surface); border-block: 1px solid var(--line); }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 58px; padding: 8px 16px; position: relative; }
+.row + .row::before, .kids::before { content: ''; position: absolute; top: 0; left: 16px; right: 0; border-top: 1px solid var(--line); }
+.kids { position: relative; } .kids .row { padding-left: 38px; } .kids .row::before { left: 38px !important; content: ''; position: absolute; top: 0; right: 0; border-top: 1px solid var(--line); }
+.row:active { background: #f1f6f4; }
+.row span { display: block; } .row strong { font-weight: 600; display: flex; align-items: center; gap: 5px; }
+small { color: var(--muted); font-size: 14px; display: block; }
+.pill { flex: none; min-width: 92px; text-align: right; padding: 4px 11px; border-radius: 99px; font-weight: 600; background: var(--now-bg); color: #14693f; }
+.pill.short { background: var(--short-bg); color: var(--short); } .pill.over { background: var(--over-bg); color: var(--over); }
+.pill.zero { background: none; box-shadow: inset 0 0 0 1px var(--line); color: var(--muted); font-weight: 400; }
+.twist { transition: transform .15s; } .twist.open { transform: rotate(90deg); }
+.pad { height: 24px; }
+
+/* the bar along the bottom */
+.tabs { display: grid; grid-template-columns: 1fr 84px 1fr; align-items: center; background: var(--surface); border-top: 1px solid var(--line); padding: 6px 8px 10px; flex: none; }
+.tabs button { display: grid; justify-items: center; gap: 2px; font-size: 13px; font-weight: 500; color: var(--muted); padding: 6px; min-height: 52px; position: relative; }
+.tabs button[aria-current] { color: var(--now); font-weight: 600; }
+.tabs .plus { width: 60px; height: 60px; min-height: 0; padding: 0; border-radius: 20px; background: var(--now); color: #fff; place-content: center; justify-self: center; margin-top: -22px; box-shadow: 0 0 0 5px var(--surface); }
+.badge { position: absolute; top: 2px; left: calc(50% + 9px); min-width: 20px; padding: 0 6px; border-radius: 99px; background: var(--over); color: #fff; font-size: 13px; font-weight: 600; line-height: 20px; text-align: center; }
+
+/* accounts and transactions */
+.todo { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; background: var(--now-bg); padding: 10px 16px; color: #075b4f; font-weight: 500; min-height: 60px; }
+.todo b { font-weight: 600; background: var(--now); color: #fff; padding: 9px 14px; border-radius: 9px; white-space: nowrap; }
+.row .bal { font-weight: 600; text-align: right; white-space: nowrap; } .row .count { display: inline-block; min-width: 22px; padding: 0 7px; border-radius: 99px; background: var(--over); color: #fff; font-size: 13px; line-height: 22px; text-align: center; font-weight: 600; }
+.row small.stop { color: var(--over); } div.row { cursor: default; } div.row:active { background: none; }
+.allrow { margin-top: 16px; }
+.tbar { display: flex; align-items: center; gap: 4px; background: var(--ink); color: #fff; padding: 8px 16px 14px 6px; flex: none; min-height: 72px; }
+.tbar h1 { font-size: 21px; flex: 1; } .tbar b { font: 700 24px var(--display); letter-spacing: -.02em; }
+.tsearch { background: var(--paper); padding: 10px 16px 0; } .tsearch input { width: 100%; min-height: 46px; border: 1px solid #b8c5c2; border-radius: 12px; padding: 0 14px; background: var(--surface); } .tsearch input:focus { outline: none; border-color: var(--now); box-shadow: inset 0 0 0 1px var(--now); }
+.row .sum { white-space: nowrap; font-weight: 500; } .row .sum.plus { color: var(--ok); }
+.danger { color: var(--over); font-weight: 600; min-height: 48px; padding: 0 16px; }
+/* to approve */
+.head { display: flex; align-items: center; background: var(--ink); color: #fff; padding: 14px 16px 16px; min-height: 74px; }
+.head h1 { font-size: 28px; }
+.sec { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px 7px; min-height: 52px; }
+.sec h2 { font-size: 15px; }
+.link { color: var(--now); font-weight: 600; min-height: 44px; padding: 0 4px; }
+.txn { padding: 13px 16px; border-bottom: 1px solid var(--line); background: var(--surface); }
+.txn:first-child { border-top: 1px solid var(--line); }
+.line { display: flex; justify-content: space-between; gap: 12px; }
+.line b { font-weight: 600; } .line b + b { white-space: nowrap; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.chip { min-height: 44px; padding: 0 15px; border-radius: 10px; background: var(--now-bg); color: #075b4f; font-weight: 600; }
+.chip.plain { background: none; box-shadow: inset 0 0 0 1px #b8c5c2; color: var(--ink); font-weight: 500; }
+.ready { display: grid; grid-template-columns: 1fr auto; gap: 14px; align-items: center; }
+.ready > button:first-child { min-height: 48px; }
+.cat { color: var(--now); font-weight: 500; }
+.tick { width: 48px; height: 48px; border-radius: 50%; display: grid; place-content: center; box-shadow: inset 0 0 0 2px var(--now); color: var(--now); }
+.tick:active { background: var(--now); color: #fff; }
+.match { display: inline-block; vertical-align: -2px; margin-left: 6px; color: var(--muted); }
+
+/* sheets over a screen */
+.veil { position: absolute; inset: 0; background: #14262d88; display: flex; align-items: flex-end; z-index: 5; }
+.sheet { background: var(--surface); width: 100%; max-height: 90%; border-radius: 22px 22px 0 0; display: flex; flex-direction: column; overflow: hidden; }
+.sheet.full { height: 100%; max-height: none; border-radius: 0; }
+.sheet.tall { height: 90%; }
+@media (prefers-reduced-motion: no-preference) { .veil.in .sheet { animation: up .2s ease-out; } @keyframes up { from { transform: translateY(60px); } } }
+.sbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 8px 4px 16px; flex: none; min-height: 58px; }
+.sbar h2 { font-size: 21px; }
+.x { width: 44px; height: 44px; display: grid; place-content: center; border-radius: 12px; }
+.body { overflow-y: auto; flex: 1; min-height: 0; padding-bottom: 14px; }
+.avail { padding: 2px 16px 14px; } .avail b { font: 700 44px/1.05 var(--display); letter-spacing: -.03em; display: block; } .avail span { color: var(--muted); }
+.facts { display: grid; grid-template-columns: repeat(3, 1fr); border-block: 1px solid var(--line); }
+.facts div { padding: 11px 8px 11px 16px; } .facts div + div { border-left: 1px solid var(--line); padding-left: 12px; }
+.facts b { display: block; font-weight: 600; } .facts span { color: var(--muted); font-size: 14px; }
+.withbtn { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; } .withbtn b { color: var(--ink); } .withbtn b.neg { color: var(--over); } .withbtn .btn { width: auto; flex: none; min-height: 48px; }
+.btn { min-height: 52px; border-radius: 12px; background: var(--now); color: #fff; font-weight: 600; text-align: center; padding: 0 16px; display: block; width: 100%; }
+.btn.ghost { background: none; box-shadow: inset 0 0 0 1px #b8c5c2; color: var(--ink); }
+.btn[disabled] { background: #d4dddb; color: #52636a; cursor: default; }
+.sub { font: 700 15px var(--display); padding: 10px 16px 4px; }
+.plainrow { display: flex; justify-content: space-between; gap: 12px; padding: 9px 16px; }
+
+.dot { width: 24px; height: 24px; border-radius: 50%; box-shadow: inset 0 0 0 2px #9fb0ac; flex: none; } .opt[aria-checked=true] .dot { box-shadow: inset 0 0 0 7px var(--now); }
+
+/* a category's card: one height for every category, and only its transactions scroll (owner, 20 December 2026) */
+.card { height: 78%; max-height: none; } .card .avail, .card .facts, .card .sub { flex: none; } .sub.lined { border-bottom: 1px solid var(--line); padding-bottom: 8px; }
+
+/* typing an amount */
+.seg { display: grid; grid-template-columns: 1fr 1fr; margin: 4px 16px 0; background: var(--paper); border-radius: 11px; padding: 3px; flex: none; }
+.seg button { min-height: 42px; border-radius: 9px; text-align: center; color: var(--muted); font-weight: 500; }
+.seg button[aria-pressed=true] { background: var(--surface); color: var(--ink); font-weight: 600; box-shadow: 0 1px 3px #14262d33; }
+.amt { font: 700 54px/1 var(--display); letter-spacing: -.03em; text-align: center; padding: 18px 16px 16px; flex: none; } .amt.none { color: #90a09f; }
+/* money out is red and money in green, paler until something is typed (owner, 20 December 2026) */
+.amt.out { color: var(--over); } .amt.in { color: var(--ok); } .amt.out.none, .amt.in.none { opacity: .55; }
+.field { display: grid; grid-template-columns: 84px 1fr auto; align-items: center; gap: 8px; width: 100%; min-height: 50px; padding: 5px 16px; border-top: 1px solid var(--line); }
+.field > span:first-child { color: var(--muted); } .field b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .field .want { color: var(--now); font-weight: 600; } .field input { border: 0; background: none; min-height: 44px; grid-column: 2 / 4; width: 100%; padding: 0; }
+.field input:focus { outline: none; box-shadow: inset 0 -2px var(--now); }
+.keys { display: grid; grid-template-columns: repeat(3, 1fr); background: var(--paper); padding: 6px 6px 0; gap: 5px; flex: none; }
+.keys button { min-height: 50px; text-align: center; font: 500 23px var(--display); background: var(--surface); border-radius: 10px; display: grid; place-content: center; }
+.keys button:active { background: var(--now-bg); }
+.foot { padding: 8px 10px 14px; background: var(--paper); flex: none; }
+.flow { display: grid; grid-template-columns: 1fr 58px; margin: 2px 16px 0; border: 1px solid var(--line); border-radius: 14px; flex: none; overflow: hidden; }
+.flow div button { display: grid; grid-template-columns: 50px 1fr auto; gap: 8px; align-items: center; width: 100%; min-height: 60px; padding: 8px 14px; } .flow .swap { display: grid; place-content: center; border-left: 1px solid var(--line); color: var(--now); } .flow .swap:active { background: var(--now-bg); } .flow div button + button { border-top: 1px solid var(--line); }
+.flow span { color: var(--muted); } .flow b { font-weight: 600; } .flow .want { color: var(--now); } .flow .neg { color: var(--over); font-weight: 600; }
+.search { margin: 4px 16px 8px; flex: none; } .search input { width: 100%; min-height: 48px; border: 1px solid #b8c5c2; border-radius: 12px; padding: 0 14px; background: var(--surface); } .search input:focus { outline: none; border-color: var(--now); box-shadow: inset 0 0 0 1px var(--now); }
+.pick .row { min-height: 52px; } .pick .grp { padding-top: 14px; }
+
+.toast { position: absolute; left: 12px; right: 12px; bottom: 92px; z-index: 9; background: var(--ink); color: #fff; border-radius: 13px; padding: 4px 6px 4px 16px; display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 52px; } .toast button { color: #9fe0d2; font-weight: 600; padding: 0 12px; min-height: 44px; }
+
+/* signing in */
+.sign { background: var(--ink); color: #fff; padding: 72px 24px 32px; display: flex; flex-direction: column; gap: 14px; }
+.sign h1 { font-size: 36px; margin: 22px 0 6px; } .sign label { display: grid; gap: 6px; color: #b4c5c2; } .sign input { min-height: 54px; border: 1px solid #52686f; border-radius: 12px; background: #20363e; color: #fff; padding: 0 14px; width: 100%; }
+.sign .btn { background: #dff1ec; color: var(--ink); margin-top: 8px; } .sign .btn.ghost { background: none; color: #fff; box-shadow: inset 0 0 0 1px #6a8087; margin-top: 0; } .sign .link { color: #9fe0d2; align-self: flex-start; }
+</style>
+</head>
+<body>
+<div class="stage">
+  <div class="side">
+    <h1>Dosh for Android</h1>
+    <p>A clickable mock-up with invented figures. Nothing is saved.</p>
+    <nav class="jump" id="jump" aria-label="Screens"></nav>
+  </div>
+  <main class="phone" id="phone"></main>
+</div>
+<script>
+{
+/* ---------- invented data; money is integer cents ---------- */
+const SVG = (d, n = 24, w = 2) => `<svg viewBox="0 0 24 24" width="${n}" height="${n}" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const ICON = {
+  list: SVG('<path d="M4 6h16M4 12h16M4 18h10"/>'), plus: SVG('<path d="M12 5v14M5 12h14"/>', 30, 2.4), tick: SVG('<path d="M5 12.5l4.5 4.5L19 7.5"/>', 24, 2.4),
+  card: SVG('<rect x="3" y="5.5" width="18" height="13" rx="2.5"/><path d="M3 10h18M7 15h3"/>'), swap: SVG('<path d="M8 20V5M4 9l4-4 4 4M16 4v15M12 15l4 4 4-4"/>', 26), left: SVG('<path d="M15 5l-7 7 7 7"/>'), x: SVG('<path d="M6 6l12 12M18 6L6 18"/>'), right: SVG('<path d="M9 6l6 6-6 6"/>', 16),
+  down: SVG('<path d="M6 9l6 6 6-6"/>', 16), back: SVG('<path d="M20 6H9l-5 6 5 6h11zM12 10l4 4M16 10l-4 4"/>', 26), link: SVG('<path d="M10 14l4-4M9 8l2-2a4 4 0 0 1 6 6l-2 2M15 16l-2 2a4 4 0 0 1-6-6l2-2"/>', 15),
+};
+const MARK = '<svg width="52" height="52" viewBox="11 8 44 48" aria-hidden="true"><rect x="13" y="12" width="9.5" height="40" rx="4.75" fill="#dff1ec"/><path d="M30 13.5A18.5 18.5 0 0 1 30 50.5" fill="none" stroke="#dff1ec" stroke-opacity=".5" stroke-width="9.5"/><path d="M30 13.5A18.5 18.5 0 0 1 44.17 43.89" fill="none" stroke="#dff1ec" stroke-width="9.5"/><circle cx="31" cy="32" r="5" fill="#dff1ec"/></svg>';
+const c = (id, name, avail, alloc, spent, need, sub) => ({ id, name, avail, alloc, spent, need, sub });
+const t = (id, day, acct, payee, amt, cat, more) => ({ id, day, acct, payee, amt, cat, ...more });
+const START = () => ({
+  up: 'new', un: 34200, open: false, budget: 'Household', tab: 'budget', acct: null, find: '', sheet: null, add: null, move: null, toast: null,
+  groups: [
+    { name: 'Living', items: [
+      c('groceries', 'Groceries', 116720, 160000, 43280, 160000, '$400 a week'),
+      c('eating', 'Eating out', -4550, 32000, 36550, 32000, '$80 a week'),
+      c('fuel', 'Fuel', 18585, 28000, 9415, 28000, '$70 a week'),
+      c('household', 'Household', 6100, 10000, 3900, 15000, '$150 a month'),
+    ] },
+    { name: 'Bills', items: [
+      { id: 'utilities', name: 'Utilities', items: [
+        c('power', 'Electricity', 28000, 14000, 0, 14000, 'Due 19 Jan'), c('gas', 'Gas', 16000, 8000, 0, 8000, 'Due 22 Dec'),
+        c('water', 'Water', 16332, 6000, 0, 10334, 'Due 8 Feb'), c('internet', 'Internet', 8900, 8900, 0, 8900, 'Due 18 Dec') ] },
+      c('rates', 'Council rates', 76000, 19000, 0, 19000, 'Due 15 Feb'),
+      c('insurance', 'Home and car insurance', 18600, 18600, 0, 18600, 'Due 28 Dec'),
+      c('phones', 'Phones', 0, 6500, 6500, 6500, 'Due 9 Jan'),
+      c('rego', 'Car registration', 45500, 0, 0, 6500, 'Due 3 May'),
+    ] },
+    { name: 'Later', items: [
+      c('holiday', 'Holiday', 184000, 0, 0, 30000, '$300 a month'), c('rainy', 'Rainy day', 310000, 20000, 0, 20000, '$200 a month'),
+      c('gifts', 'Christmas and gifts', 38520, 10000, 21480, 10000, '$100 a month'),
+    ] },
+    { name: 'Loans and cards', items: [ c('homeloan', 'Home loan repayment', 320000, 320000, 0, 320000, 'Due 21 Dec'), c('cardpay', 'Credit card payment', 123905, 0, 0, 0, 'Card balance $1,284.55') ] },
+  ],
+  /* wait: not yet approved. cat: a category, 'un' for Unallocated, or null. move: a transfer, which changes no category here. */
+  txns: [
+    t('t2', '2026-12-10', 'Everyday', 'Bayside News', -1250, null, { wait: true, sug: [] }),
+    t('t1', '2026-12-09', 'Everyday', 'Harvest Lane Grocer', -16730, null, { wait: true, sug: ['groceries', 'household'] }),
+    t('t4', '2026-12-09', 'Credit card', 'Coastline Fuel', -9415, 'fuel', { wait: true, matched: true }),
+    t('t5', '2026-12-09', 'Everyday', 'Southern Mobile', -6500, 'phones', { wait: true }),
+    t('t3', '2026-12-08', 'Everyday', 'Corner Fruit Shop', -3460, 'groceries', { wait: true }),
+    t('t6', '2026-12-06', 'Credit card', 'Pier Fish and Chips', -5850, 'eating'),
+    t('t7', '2026-12-05', 'Everyday', 'Harvest Lane Grocer', -25740, null, { lines: [['groceries', -21840], ['household', -3900]] }),
+    t('t8', '2026-12-04', 'Credit card', 'Saltbush Kitchen', -14200, 'eating'),
+    t('t9', '2026-12-03', 'Everyday', 'Pay, Jordan', 245000, 'un'),
+    t('t10', '2026-12-03', 'Everyday', 'Coastal Variety Store', -21480, 'gifts'),
+    t('t11', '2026-12-02', 'Everyday', 'Pay, Alex', 790000, 'un'),
+    t('t12', '2026-12-02', 'Everyday', 'Transfer to Offset', -500000, null, { move: true }),
+    t('t13', '2026-12-02', 'Offset', 'Transfer from Everyday', 500000, null, { move: true }),
+    t('t14', '2026-12-02', 'Credit card', 'Laneway Espresso', -16500, 'eating'),
+    t('t15', '2026-12-01', 'Everyday', 'Harvest Lane Grocer', -17980, 'groceries'),
+    t('t16', '2026-11-30', 'Everyday', 'Transfer to Bills account', -60000, null, { move: true }),
+    t('t17', '2026-11-30', 'Bills account', 'Transfer from Everyday', 60000, null, { move: true }),
+    t('o0', '2026-11-27', 'Everyday', 'Harvest Lane Grocer', -18420, 'groceries'),
+    t('o1', '2026-11-24', 'Everyday', 'Corner Fruit Shop', -2915, 'groceries'),
+    t('o2', '2026-11-23', 'Credit card', 'Coastline Fuel', -8860, 'fuel'),
+    t('o3', '2026-11-20', 'Everyday', 'Harvest Lane Grocer', -15960, 'groceries'),
+    t('o4', '2026-11-19', 'Credit card', 'Saltbush Kitchen', -9640, 'eating'),
+    t('o5', '2026-11-17', 'Everyday', 'Corner Fruit Shop', -4130, 'groceries'),
+    t('o6', '2026-11-16', 'Credit card', 'Laneway Espresso', -1150, 'eating'),
+    t('o7', '2026-11-14', 'Credit card', 'Coastline Fuel', -9025, 'fuel'),
+    t('o8', '2026-11-13', 'Everyday', 'Harvest Lane Grocer', -17245, 'groceries'),
+    t('o9', '2026-11-09', 'Everyday', 'Southern Mobile', -6500, 'phones'),
+    t('o10', '2026-11-06', 'Everyday', 'Harvest Lane Grocer', -19310, 'groceries'),
+    t('o11', '2026-11-04', 'Everyday', 'Coastal Variety Store', -3215, 'household'),
+    t('t18', '2026-11-21', 'Offset', 'Payment to Home loan', -320000, null, { move: true }),
+    t('t19', '2026-11-21', 'Home loan', 'Payment from Offset', 320000, null, { move: true }),
+  ],
+  accts: [
+    { name: 'Everyday', group: 'Cash', bal: 481240 }, { name: 'Bills account', group: 'Cash', bal: 295000, stopped: true }, { name: 'Offset', group: 'Cash', bal: 2150000 },
+    { name: 'Credit card', group: 'Credit cards', bal: -128455 }, { name: 'Home loan', group: 'Loans', bal: -41230000 },
+    { name: 'Super, Alex', group: 'Tracking', bal: 8420000 }, { name: 'Home, valuation', group: 'Tracking', bal: 78000000 },
+  ],
+});
+const PAYEES = [['Harvest Lane Grocer', ['groceries', 'household']], ['Coastline Fuel', ['fuel']], ['Saltbush Kitchen', ['eating']], ['Corner Fruit Shop', ['groceries']], ['Coastal Variety Store', ['household', 'gifts']], ['Pier Fish and Chips', ['eating']], ['Laneway Espresso', ['eating']], ['Bayside News', []], ['Southern Mobile', ['phones']]];
+/* Funding in one go, as the website does it (SPEC 4.6): the server's figures, invented here by a simple rule. Most critical first. */
+const NEXT_PAY = 'Thu 17 Dec', LAST = ['holiday', 'gifts'], SPARE = { rainy: 290000, gifts: 12000 };
+const DAYS = ['2026-12-10', '2026-12-09', '2026-12-08', '2026-12-07', '2026-12-06', '2026-12-05', '2026-12-04'];
+
+/* ---------- helpers ---------- */
+let S = START(), before = null, timer = 0;
+const phone = document.getElementById('phone');
+const esc = s => String(s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+const money = v => (v < 0 ? '\u2212$' : '$') + Math.floor(Math.abs(v) / 100).toLocaleString('en-AU') + '.' + String(Math.abs(v) % 100).padStart(2, '0');
+const leaves = () => S.groups.flatMap(g => g.items.flatMap(i => i.items || [i]));
+const cat = id => leaves().find(x => x.id === id);
+const nameOf = id => id === 'un' ? 'Unallocated' : cat(id).name;
+const availOf = id => id === 'un' ? S.un : cat(id).avail;
+const cls = i => i.avail < 0 ? 'over' : i.alloc < i.need && !i.lent ? 'short' : i.avail === 0 ? 'zero' : '';
+const WORD = { over: 'overspent', short: 'short this month' };
+const pill = i => `<span class="pill ${cls(i)}">${money(i.avail)}${WORD[cls(i)] ? `<span class="sr">, ${WORD[cls(i)]}</span>` : ''}</span>`;
+const cents = t => { const [d, f = ''] = t.split('.'); return Number(d || 0) * 100 + Number((f + '00').slice(0, 2)); };
+const typed = t => { if (!t) return '$0'; const [d, f] = t.split('.'); return '$' + Number(d || 0).toLocaleString('en-AU') + (f === undefined ? '' : '.' + f); };
+const day = iso => { const [y, m, d] = iso.split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', ''); };
+const when = iso => iso === DAYS[0] ? 'Today' : iso === DAYS[1] ? 'Yesterday' : day(iso);
+const txn = id => S.txns.find(x => x.id === id);
+const waiting = acct => S.txns.filter(x => x.wait && (!acct || acct === 'all' || x.acct === acct));
+const what = x => x.move ? 'Transfer' : x.lines ? 'Split: ' + x.lines.map(l => nameOf(l[0])).join(', ') : x.cat ? nameOf(x.cat) : 'No category';
+const recent = id => S.txns.flatMap(x => x.cat === id ? [[x.payee, x.day, x.amt]] : (x.lines || []).filter(l => l[0] === id).map(l => [x.payee, x.day, l[1]]));
+const fundable = kind => leaves().filter(i => !i.lent).map(i => [i.id, Math.max(0, (kind === 'pay' ? Math.ceil(i.need / 2) : i.need) - i.alloc)]).filter(x => x[1] > 0).sort((a, b) => LAST.includes(a[0]) - LAST.includes(b[0]));
+const total = kind => fundable(kind).reduce((n, x) => n + x[1], 0);
+const keep = () => { before = JSON.stringify(S); };
+const say = (text, undo) => { S.toast = { text, undo }; clearTimeout(timer); timer = setTimeout(() => { S.toast = null; draw(); }, 6000); };
+
+/* ---------- screens ---------- */
+const row = i => `<button class="row" data-a="open" data-v="${i.id}"><span><strong>${esc(i.name)}</strong><small>${esc(i.sub)}</small></span>${pill(i)}</button>`;
+const parent = i => { const sum = i.items.reduce((t, x) => t + x.avail, 0);
+  return `<button class="row" data-a="twist" aria-expanded="${S.open}"><span><strong>${esc(i.name)} <span class="twist ${S.open ? 'open' : ''}">${ICON.right}</span></strong><small>${i.items.length} line items</small></span><span class="pill ${i.items.some(x => cls(x) === 'short') ? 'short' : ''}">${money(sum)}</span></button>${S.open ? `<div class="kids">${i.items.map(row).join('')}</div>` : ''}`; };
+function budget() {
+  const over = leaves().filter(i => i.avail < 0);
+  return `<div class="screen" id="scroll"><header class="top"><div class="bar"><button class="who" data-a="menu">${esc(S.budget)} ${ICON.down}${S.up ? '<i class="news" aria-label="New version available"></i>' : ''}</button><span class="month">December 2026</span></div>
+    <button class="un" data-a="allocate"><span><span>Unallocated</span><b class="${S.un < 0 ? 'below' : ''}">${money(S.un)}</b></span><i>Allocate</i></button></header>
+    ${over.map(i => `<button class="warn" data-a="cover" data-v="${i.id}"><span>${esc(i.name)} is overspent by ${money(-i.avail)}</span><b>Cover it</b></button>`).join('')}
+    ${S.groups.map(g => `<h2 class="grp">${esc(g.name)}</h2><div class="rows">${g.items.map(i => i.items ? parent(i) : row(i)).join('')}</div>`).join('')}<div class="pad"></div></div>`;
+}
+function accounts() {
+  const n = waiting().length, groups = [...new Set(S.accts.map(a => a.group))];
+  const one = a => { const w = waiting(a.name).length, inside = `<span><strong>${esc(a.name)}${w ? ` <span class="count">${w}<span class="sr"> to approve</span></span>` : ''}</strong>${a.stopped ? '<small class="stop">Bank feed stopped</small>' : ''}</span><span class="bal ${a.bal < 0 ? 'neg' : ''}">${money(a.bal)}</span>`;
+    return a.group === 'Tracking' ? `<div class="row">${inside}</div>` : `<button class="row" data-a="acct" data-v="${esc(a.name)}">${inside}</button>`; };
+  return `<div class="screen" id="scroll"><div class="head"><h1>Accounts</h1></div>
+    ${n ? `<button class="todo" data-a="acct" data-v="all"><span>${n} transaction${n === 1 ? '' : 's'} to approve</span><b>Review</b></button>` : ''}
+    <div class="rows allrow"><button class="row" data-a="acct" data-v="all"><strong>All transactions</strong>${ICON.right}</button></div>
+    ${groups.map(g => `<h2 class="grp">${g}</h2><div class="rows">${S.accts.filter(a => a.group === g).map(one).join('')}</div>`).join('')}<div class="pad"></div></div>`;
+}
+function transactions() {
+  const all = S.acct === 'all', a = S.accts.find(x => x.name === S.acct);
+  return `<div class="tbar"><button class="x" data-a="back" aria-label="Back to accounts">${ICON.left}</button><h1>${all ? 'All transactions' : esc(S.acct)}</h1>${all ? '' : `<b>${money(a.bal)}</b>`}</div>
+    <div class="screen" id="scroll"><div class="tsearch"><input id="tfind" placeholder="Search" aria-label="Search transactions" autocomplete="off" value="${esc(S.find)}"></div><div id="list">${list()}</div><div class="pad"></div></div>`;
+}
+function list() {
+  const all = S.acct === 'all', q = S.find.trim().toLowerCase();
+  const l = S.txns.filter(x => (all || x.acct === S.acct) && (!q || [x.payee, what(x), x.acct, money(x.amt)].some(w => w.toLowerCase().includes(q))));
+  const need = l.filter(x => x.wait && !x.cat), ready = l.filter(x => x.wait && x.cat), rest = l.filter(x => !x.wait);
+  const meta = x => `<small>${when(x.day)}${all ? ` \u00b7 ${esc(x.acct)}` : ''}</small>`;
+  const days = [...new Set(rest.map(x => x.day))];
+  if (!l.length) return '<div class="plainrow" style="padding-top:24px">No transactions</div>';
+  return `${need.length ? `<div class="sec"><h2>Choose a category</h2></div>${need.map(x => `<div class="txn"><div class="line"><b>${esc(x.payee)}</b><b>${money(x.amt)}</b></div>${meta(x)}
+      <div class="chips">${x.sug.map(g => `<button class="chip" data-a="give" data-v="${x.id}" data-c="${g}">${esc(nameOf(g))}</button>`).join('')}<button class="chip plain" data-a="pickfor" data-v="${x.id}">${x.sug.length ? 'Other' : 'Choose'}<span class="sr"> category for ${esc(x.payee)}</span></button></div></div>`).join('')}` : ''}
+    ${ready.length ? `<div class="sec"><h2>Ready to approve</h2>${ready.length > 1 ? `<button class="link" data-a="all">Approve all ${ready.length}</button>` : ''}</div>${ready.map(x => `<div class="txn ready"><button data-a="edit" data-v="${x.id}"><span class="line"><b>${esc(x.payee)}${x.matched ? `<span class="match">${ICON.link}<span class="sr">Matched with a bank transaction</span></span>` : ''}</b><b>${money(x.amt)}</b></span><span class="cat">${esc(nameOf(x.cat))}</span>${meta(x)}</button><button class="tick" data-a="ok" data-v="${x.id}" aria-label="Approve ${esc(x.payee)}">${ICON.tick}</button></div>`).join('')}` : ''}
+    ${days.map(d => `<h2 class="grp">${when(d)}</h2><div class="rows">${rest.filter(x => x.day === d).map(x => `<button class="row" data-a="edit" data-v="${x.id}"><span><strong>${esc(x.payee)}</strong><small>${esc(what(x))}${all ? ` \u00b7 ${esc(x.acct)}` : ''}</small></span><span class="sum ${x.amt > 0 ? 'plus' : ''}">${money(x.amt)}</span></button>`).join('')}</div>`).join('')}`;
+}
+const tabs = () => `<nav class="tabs" aria-label="Main"><button data-a="tab" data-v="budget" ${S.tab === 'budget' ? 'aria-current="page"' : ''}>${ICON.list}Budget</button><button class="plus" data-a="add" aria-label="Add transaction">${ICON.plus}</button><button data-a="tab" data-v="accounts" ${S.tab === 'accounts' ? 'aria-current="page"' : ''}>${ICON.card}Accounts${waiting().length ? `<span class="badge">${waiting().length}<span class="sr"> to approve</span></span>` : ''}</button></nav>`;
+/* Sample values only: nothing can be typed on these two screens. */
+const signin = step => `<div class="screen sign">${MARK}${step === 1
+  ? `<h1>Connect to your Dosh</h1><label>Server address<input id="srv" readonly value="dosh.example.net"></label><button class="btn" data-a="sign2">Continue</button>`
+  : `<h1>Sign in</h1><button class="link" data-a="sign1">dosh.example.net</button><label>Username<input id="usr" readonly value="alex"></label><label>Password<input id="pwd" readonly value="\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022"></label><button class="btn" data-a="signed">Sign in</button><button class="btn ghost" data-a="signed">Use single sign-on</button>`}</div>`;
+
+/* ---------- sheets ---------- */
+const sbar = t => `<div class="sbar"><h2>${esc(t)}</h2><button class="x" data-a="close" aria-label="Close">${ICON.x}</button></div>`;
+const keys = () => `<div class="keys">${['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', 'del'].map(k => `<button data-a="key" data-v="${k}" ${k === 'del' ? 'aria-label="Delete"' : ''}>${k === 'del' ? ICON.back : k}</button>`).join('')}</div>`;
+const amt = (t, way = '') => `<div class="amt ${way} ${t ? '' : 'none'}" aria-live="polite">${typed(t)}</div>`;
+const SHEETS = {
+  category() { const i = cat(S.sheet.id);
+    return `<div class="sheet card">${sbar(i.name)}<div class="avail withbtn"><span><b class="${i.avail < 0 ? 'neg' : ''}">${money(i.avail)}</b>Available \u00b7 ${esc(i.sub)}</span><button class="btn" data-a="movecat" data-v="${i.id}">Move money</button></div>
+      <div class="facts"><div><span>Needed</span><b>${money(i.need)}</b></div><div><span>Allocated</span><b>${money(i.alloc)}</b></div><div><span>Spent</span><b>${money(i.spent)}</b></div></div>
+      <h3 class="sub lined">Recent</h3><div class="body" tabindex="0" aria-label="Recent transactions">${recent(i.id).map(r => `<div class="plainrow"><span>${esc(r[0])}<small>${when(r[1])}</small></span><span>${money(r[2])}</span></div>`).join('') || '<div class="plainrow"><small>No transactions yet</small></div>'}</div></div>`; },
+  allocate() { const one = (kind, name, sub) => { const n = total(kind), inside = `<span><strong>${name}</strong><small>${sub}</small></span>${n ? `<span class="pill short">${money(n)}</span>` : '<span class="pill zero">Nothing</span>'}`; return n ? `<button class="row" data-a="fund" data-v="${kind}">${inside}</button>` : `<div class="row">${inside}</div>`; };
+    return `<div class="sheet">${sbar('Allocate')}<div class="body"><div class="avail"><b class="${S.un < 0 ? 'neg' : ''}">${money(S.un)}</b><span>Unallocated</span></div><div class="rows">${one('pay', 'Fund until next pay', `Needed before ${NEXT_PAY}`)}${one('month', 'Fund underfunded', 'December')}<button class="row" data-a="one"><strong>One category</strong>${ICON.right}</button></div></div></div>`; },
+  fund() { const f = S.fund, n = total(f.kind), opt = (k, name, sub) => `<button class="row opt" role="radio" aria-checked="${f.from === k}" data-a="from" data-v="${k}"><span><strong>${name}</strong><small>${sub}</small></span><span class="dot"></span></button>`;
+    return `<div class="sheet">${sbar(f.kind === 'pay' ? 'Fund until next pay' : 'Fund underfunded')}<div class="body"><div class="avail"><b>${money(n)}</b><span>${f.kind === 'pay' ? `Needed before ${NEXT_PAY}` : 'December'}</span></div><h3 class="sub">Take it from</h3><div class="rows" role="radiogroup" aria-label="Take it from">${S.un > 0 ? opt('un', 'Unallocated', `Funds ${money(Math.min(S.un, n))}`) : ''}${Object.entries(SPARE).map(([k, v]) => opt(k, esc(nameOf(k)), `${money(v)} spare`)).join('')}${opt('all', 'All of it from Unallocated', 'Takes Unallocated below zero')}</div></div><div class="foot"><button class="btn" data-a="dofund" ${f.from ? '' : 'disabled'}>Fund${f.from ? ' ' + money(purse(f)) : ''}</button></div></div>`; },
+  move() { const m = S.move, v = cents(m.text), side = (k, id) => `<button data-a="side" data-v="${k}"><span>${k === 'from' ? 'From' : 'To'}</span>${id ? `<b>${esc(nameOf(id))}</b><span class="${availOf(id) < 0 ? 'neg' : ''}">${money(availOf(id))}</span>` : `<b class="want">Choose a category</b>${ICON.right}`}</button>`;
+    return `<div class="sheet">${sbar(m.title)}<div class="flow"><div>${side('from', m.from)}${side('to', m.to)}</div><button class="swap" data-a="swap" aria-label="Swap From and To">${ICON.swap}</button></div>${amt(m.text)}${keys()}<div class="foot"><button class="btn" data-a="domove" ${v && m.from && m.to ? '' : 'disabled'}>Move${v ? ' ' + money(v) : ''}</button></div></div>`; },
+  add() { const a = S.add, v = cents(a.text), f = (k, label, val, side = '') => `<button class="field" data-a="field" data-v="${k}"><span>${label}</span>${val ? `<b>${esc(val)}</b>` : '<b class="want">Choose</b>'}<small>${side || ''}</small></button>`;
+    return `<div class="sheet full">${sbar(a.id ? 'Edit transaction' : 'Add transaction')}<div class="seg"><button data-a="dir" data-v="out" aria-pressed="${!a.in}">Money out</button><button data-a="dir" data-v="in" aria-pressed="${a.in}">Money in</button></div>${amt(a.text, a.in ? 'in' : 'out')}
+      <div class="body">${f('payee', 'Payee', a.payee)}${f('category', 'Category', a.cat && nameOf(a.cat), a.cat && a.cat !== 'un' ? money(cat(a.cat).avail) + ' available' : '')}${f('account', 'Account', a.acct)}${f('date', 'Date', when(a.date))}<label class="field"><span>Note</span><input id="note" value="${esc(a.note)}" autocomplete="off"></label>${a.id ? '<button class="danger" data-a="del">Delete transaction</button>' : ''}</div>
+      ${keys()}<div class="foot"><button class="btn" data-a="save" ${v && a.cat ? '' : 'disabled'}>${a.wait ? 'Save and approve' : 'Save'}</button></div></div>`; },
+  look() { const x = txn(S.sheet.id);
+    return `<div class="sheet">${sbar(x.payee)}<div class="body"><div class="avail"><b>${money(x.amt)}</b><span>${when(x.day)} \u00b7 ${esc(x.acct)}</span></div>${(x.lines || []).map(l => `<div class="plainrow"><span>${esc(nameOf(l[0]))}</span><span>${money(l[1])}</span></div>`).join('')}<div class="plainrow"><small>${x.lines ? 'Splits' : 'Transfers'} are changed on the website.</small></div></div></div>`; },
+  pick() { const p = S.sheet; return `<div class="sheet tall pick">${sbar(p.title)}${p.search ? `<div class="search"><input id="find" placeholder="Search" aria-label="Search" autocomplete="off" value=""></div>` : ''}<div class="body" id="found">${found('')}</div></div>`; },
+  menu() { return `<div class="sheet">${sbar('Budgets')}<div class="body">${['Household', 'Trying things out'].map(b => `<button class="row" data-a="budget" data-v="${b}"><strong>${b}</strong>${b === S.budget ? ICON.tick : ''}</button>`).join('')}${S.up ? `<div class="upbox"><strong>${S.up === 'new' ? 'New version: 1.3.0' : 'Downloading 1.3.0'}</strong>${S.up === 'new' ? '<button class="btn" data-a="update">Update</button>' : '<div class="upline"><span><i></i></span>42%</div><button class="btn ghost" data-a="unupdate">Cancel</button>'}</div>` : ''}<h3 class="sub">Alex</h3><div class="plainrow"><span>Connected to dosh.example.net</span></div><div style="padding:10px 16px"><button class="btn ghost" data-a="sign1">Sign out</button></div></div></div>`; },
+};
+const purse = f => Math.min(total(f.kind), f.from === 'un' ? S.un : f.from === 'all' ? Infinity : SPARE[f.from]);
+function doFund(f) {
+  let left = purse(f), n = 0; const all = left, from = f.from === 'all' ? 'un' : f.from; keep();
+  for (const [id, want] of fundable(f.kind)) { const v = Math.min(want, left); if (id === from || v <= 0) continue; cat(id).avail += v; cat(id).alloc += v; left -= v; n++; }
+  if (from === 'un') S.un -= all - left; else { cat(from).avail -= all - left; cat(from).alloc -= all - left; cat(from).lent = true; /* only spare money was taken, so it is not short */ }
+  S.sheet = null; say(`${money(all - left)} allocated to ${n} ${n === 1 ? 'category' : 'categories'}`, true);
+}
+function found(q) {
+  const p = S.sheet, hit = s => s.toLowerCase().includes(q.trim().toLowerCase()), one = (v, name, sub, side) => `<button class="row" data-a="picked" data-v="${esc(v)}"><span><strong>${esc(name)}</strong>${sub ? `<small>${esc(sub)}</small>` : ''}</span>${side || ''}</button>`;
+  if (p.kind === 'payee') { const l = PAYEES.filter(x => hit(x[0])), fresh = q.trim() && !PAYEES.some(x => x[0].toLowerCase() === q.trim().toLowerCase());
+    return `${fresh ? one(q.trim(), `Add \u201c${q.trim()}\u201d`) : ''}${!q ? '<h3 class="sub">Recent</h3>' : ''}${l.map(x => one(x[0], x[0])).join('')}`; }
+  if (p.kind === 'account') return S.accts.filter(x => x.group === 'Cash' || x.group === 'Credit cards').map(x => one(x.name, x.name, '', `<span>${money(x.bal)}</span>`)).join('');
+  if (p.kind === 'date') return DAYS.map(x => one(x, when(x), when(x) === day(x) ? '' : day(x))).join('');
+  const ok = id => id !== p.not, line = i => one(i.id, i.name, '', pill(i)), sug = (p.sug || []).filter(s => hit(nameOf(s)));
+  return `${sug.length ? `<h3 class="sub">Suggested</h3>${sug.map(s => line(cat(s))).join('')}` : ''}${p.un && ok('un') && hit('Unallocated') ? one('un', 'Unallocated', '', `<span class="pill ${S.un > 0 ? '' : 'zero'}">${money(S.un)}</span>`) : ''}
+    ${S.groups.map(g => { const l = g.items.flatMap(i => i.items || [i]).filter(i => ok(i.id) && hit(i.name) && (!p.spend || g.name !== 'Loans and cards')); return l.length ? `<h3 class="sub">${esc(g.name)}</h3>${l.map(line).join('')}` : ''; }).join('') || '<div class="plainrow">Nothing matches</div>'}`;
+}
+
+/* ---------- drawing ---------- */
+const VIEWS = [['budget', 'Budget'], ['category', 'A category'], ['allocate', 'Allocate on pay day'], ['cover', 'Cover an overspend'], ['add', 'Add a purchase'], ['accounts', 'Accounts'], ['transactions', 'All transactions, some to approve'], ['signin', 'First sign-in']];
+let shown = '', at = 'budget';
+function draw() {
+  const y = document.getElementById('scroll')?.scrollTop || 0, sy = phone.querySelector('.sheet .body')?.scrollTop || 0;
+  const base = S.sign ? signin(S.sign) : (S.tab === 'budget' ? budget() : S.acct ? transactions() : accounts()) + tabs();
+  if (S.sheet) S.toast = null; /* the message never covers a sheet */
+  const kind = S.sheet?.type || '', fresh = kind && kind !== shown;
+  phone.innerHTML = base + (kind ? `<div class="veil ${fresh ? 'in' : ''}" role="dialog" aria-modal="true">${SHEETS[kind]()}</div>` : '') + (S.toast ? `<div class="toast" role="status"><span>${esc(S.toast.text)}</span>${S.toast.undo ? '<button data-a="undo">Undo</button>' : ''}</div>` : '');
+  const s = document.getElementById('scroll'); const here = S.tab + (S.acct || ''); if (s && draw.here === here) s.scrollTop = y; draw.here = here;
+  const b = phone.querySelector('.sheet .body'); if (b && !fresh) b.scrollTop = sy;
+  shown = kind;
+  document.getElementById('jump').innerHTML = VIEWS.map(([id, t]) => `<button data-jump="${id}" ${id === at ? 'aria-current="true"' : ''}>${t}</button>`).join('') + '<button data-jump="budget" data-reset="1">Start again</button>';
+}
+const openMove = (title, from, to, text = '') => { S.move = { title, from, to, text }; S.sheet = { type: 'move' }; };
+const newAdd = () => { S.add = { in: false, text: '', payee: '', cat: null, acct: S.tab === 'accounts' && S.acct && S.acct !== 'all' && S.acct !== 'Home loan' ? S.acct : 'Everyday', date: DAYS[0], note: '', sug: [] }; S.sheet = { type: 'add' }; };
+const spend = (id, v) => { if (id === 'un') S.un += v; else { const i = cat(id); i.avail += v; i.spent -= v; } };
+/* What a transaction does to its account and its category; -1 takes it back. */
+function effect(x, dir) { S.accts.find(a => a.name === x.acct).bal += x.amt * dir; if (x.cat) spend(x.cat, x.amt * dir); }
+function setApproved(x, id) { if (x.cat !== id) { effect(x, -1); x.cat = id; effect(x, 1); } x.wait = false; }
+const DO = {
+  tab(v) { S.tab = v; S.acct = null; S.find = ''; S.sheet = null; }, acct(v) { S.acct = v; S.find = ''; }, back() { S.acct = null; S.find = ''; }, twist() { S.open = !S.open; }, open(v) { S.sheet = { type: 'category', id: v }; }, menu() { S.sheet = { type: 'menu' }; }, update() { S.up = 'loading'; }, unupdate() { S.up = 'new'; },
+  budget(v) { S.budget = v; S.sheet = null; }, sign1() { S.sign = 1; S.sheet = null; S.toast = null; }, sign2() { S.sign = 2; }, signed() { S.sign = 0; S.tab = 'budget'; },
+  allocate() { S.sheet = { type: 'allocate' }; }, one() { openMove('Allocate', 'un', null); },
+  fund(v) { const f = { kind: v, from: S.un > 0 ? 'un' : null }; if (S.un >= total(v)) return doFund(f); S.fund = f; S.sheet = { type: 'fund' }; }, from(v) { S.fund.from = v; }, dofund() { doFund(S.fund); }, cover(v) { openMove('Cover ' + cat(v).name, S.un >= -cat(v).avail ? 'un' : null, v, (-cat(v).avail / 100).toFixed(2)); },
+  /* a category that is short or overspent starts as To, any other as From; the arrow swaps them */
+  movecat(v) { const i = cat(v), short = i.avail < 0 || cls(i) === 'short'; openMove('Move money', short ? (S.un > 0 ? 'un' : null) : v, short ? v : null, i.avail < 0 ? (-i.avail / 100).toFixed(2) : ''); },
+  swap() { const m = S.move; [m.from, m.to] = [m.to, m.from]; },
+  side(v) { S.sheet = { type: 'pick', kind: 'category', title: v === 'from' ? 'From' : 'To', un: true, search: true, for: v, not: S.move[v === 'from' ? 'to' : 'from'] }; },
+  domove() { const m = S.move, v = cents(m.text); S.sheet = null; keep(); for (const [id, d] of [[m.from, -v], [m.to, v]]) if (id === 'un') S.un += d; else { cat(id).avail += d; cat(id).alloc += d; } say(`${money(v)} moved to ${nameOf(m.to)}`, true); },
+  key(v) { const o = S.sheet.type === 'move' ? S.move : S.add; if (v === 'del') o.text = o.text.slice(0, -1); else if (v === '.') { if (!o.text.includes('.')) o.text = (o.text || '0') + '.'; } else if (!/\.\d\d$/.test(o.text) && o.text.replace(/\..*/, '').length < (o.text.includes('.') ? 9 : 7)) o.text = (o.text === '0' ? '' : o.text) + v; },
+  add() { newAdd(); }, dir(v) { S.add.in = v === 'in'; if (!S.add.in && S.add.cat === 'un') S.add.cat = null; },
+  field(v) { S.sheet = { type: 'pick', kind: v, for: 'add', title: v[0].toUpperCase() + v.slice(1), search: v === 'payee' || v === 'category', un: S.add.in, spend: true, sug: S.add.sug }; },
+  save() { const a = S.add, v = cents(a.text) * (a.in ? 1 : -1), old = a.id && txn(a.id); S.sheet = null; keep();
+    const x = { id: a.id || 'n' + S.txns.length, day: a.date, acct: a.acct, payee: a.payee || 'No payee', amt: v, cat: a.cat, note: a.note };
+    if (old) { effect(old, -1); S.txns = S.txns.filter(y => y !== old); }
+    effect(x, 1); S.txns.push(x); S.txns.sort((p, q) => p.day < q.day ? 1 : p.day > q.day ? -1 : 0);
+    say(old ? (a.wait ? `${x.payee} approved` : 'Saved') : `${money(Math.abs(v))} added to ${nameOf(a.cat)}`, true); },
+  edit(v) { const x = txn(v); if (x.move || x.lines) { S.sheet = { type: 'look', id: v }; return; }
+    S.add = { id: v, wait: x.wait, in: x.amt > 0, text: (Math.abs(x.amt) / 100).toFixed(2), payee: x.payee, cat: x.cat, acct: x.acct, date: x.day, note: x.note || '', sug: [] }; S.sheet = { type: 'add' }; },
+  del() { const x = txn(S.add.id); S.sheet = null; keep(); effect(x, -1); S.txns = S.txns.filter(y => y !== x); say(`${x.payee} deleted`, true); },
+  pickfor(v) { const t = txn(v); S.sheet = { type: 'pick', kind: 'category', title: t.payee, search: true, spend: true, un: S.accts.find(a => a.name === t.acct).group === 'Cash', sug: t.sug || [], for: 'txn', id: v }; },
+  give(v, id) { const t = txn(v); keep(); setApproved(t, id); say(`Approved in ${nameOf(id)}`, true); },
+  ok(v) { const t = txn(v); keep(); setApproved(t, t.cat); say(`${t.payee} approved`, true); },
+  all() { const q = S.find.trim().toLowerCase(), l = waiting(S.acct).filter(t => t.cat && (!q || [t.payee, what(t), t.acct, money(t.amt)].some(w => w.toLowerCase().includes(q)))); keep(); l.forEach(t => setApproved(t, t.cat)); say(`${l.length} approved`, true); },
+  undo() { S = JSON.parse(before); S.toast = null; S.sheet = null; clearTimeout(timer); },
+  picked(v) { const p = S.sheet;
+    if (p.for === 'from' || p.for === 'to') { S.move[p.for] = v; S.sheet = { type: 'move' }; }
+    else if (p.for === 'txn') { S.sheet = null; DO.give(p.id, v); }
+    else { const a = S.add; if (p.kind === 'payee') { a.payee = v; a.sug = (PAYEES.find(x => x[0] === v) || [0, []])[1]; if (a.sug[0]) a.cat = a.sug[0]; } else a[{ category: 'cat', account: 'acct', date: 'date' }[p.kind]] = v; S.sheet = { type: 'add' }; } },
+  close() { const p = S.sheet; S.sheet = p.type !== 'pick' ? null : p.for === 'add' ? { type: 'add' } : p.for === 'txn' ? null : { type: 'move' }; },
+};
+function jump(id) {
+  S = START(); S.txns.sort((p, q) => p.day < q.day ? 1 : p.day > q.day ? -1 : 0); at = id; clearTimeout(timer);
+  if (id === 'category') DO.open('groceries'); if (id === 'allocate') DO.allocate(); if (id === 'cover') DO.cover('eating'); if (id === 'add') newAdd(); if (id === 'accounts' || id === 'transactions') S.tab = 'accounts'; if (id === 'transactions') S.acct = 'all'; if (id === 'signin') S.sign = 1;
+  draw();
+}
+document.addEventListener('click', e => {
+  const j = e.target.closest('[data-jump]'); if (j) return jump(j.dataset.jump);
+  if (e.target.classList.contains('veil')) { DO.close(); return draw(); }
+  const b = e.target.closest('[data-a]'); if (!b || b.disabled) return;
+  DO[b.dataset.a](b.dataset.v, b.dataset.c); draw();
+});
+document.addEventListener('input', e => { if (e.target.id === 'find') document.getElementById('found').innerHTML = found(e.target.value); if (e.target.id === 'tfind') { S.find = e.target.value; document.getElementById('list').innerHTML = list(); } if (e.target.id === 'note') S.add.note = e.target.value; });
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && S.sheet) { DO.close(); draw(); } });
+const fromHash = () => { const h = location.hash.slice(1); jump(VIEWS.some(v => v[0] === h) ? h : 'budget'); };
+addEventListener('hashchange', fromHash); fromHash();
+}
+</script>
+</body>
+</html>
