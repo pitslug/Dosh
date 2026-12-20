@@ -147,7 +147,7 @@ small { color: var(--muted); font-size: 14px; display: block; }
 .field { display: grid; grid-template-columns: 84px 1fr auto; align-items: center; gap: 8px; width: 100%; min-height: 50px; padding: 5px 16px; border-top: 1px solid var(--line); }
 .field > span:first-child { color: var(--muted); } .field b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .field .want { color: var(--now); font-weight: 600; } .field input { border: 0; background: none; min-height: 44px; grid-column: 2 / 4; width: 100%; padding: 0; }
 .field input:focus { outline: none; box-shadow: inset 0 -2px var(--now); }
-.spl { display: flex; align-items: center; min-height: 60px; padding-left: 16px; border-top: 1px solid var(--line); } .spl.on { background: var(--now-bg); } .spl > button { min-height: 60px; } .spl .nm { flex: 1; min-width: 0; text-align: left; font-weight: 600; } .spl .nm small { display: block; font-weight: 400; color: var(--muted); } .spl .am { font-weight: 600; text-align: right; padding: 0 8px; min-width: 92px; font-size: 18px; } .spl .am.rest { color: var(--muted); font-weight: 500; } .spl .rm { width: 48px; display: grid; place-content: center; color: var(--muted); } .spl .rm svg { width: 18px; height: 18px; }
+.spl { display: flex; align-items: center; min-height: 60px; padding-left: 16px; border-top: 1px solid var(--line); } .spl.on { background: var(--now-bg); } .spl > button { min-height: 60px; } .spl .nm { flex: 1; min-width: 0; text-align: left; font-weight: 600; } .spl .want { color: var(--now); } .spl .nm small { display: block; font-weight: 400; color: var(--muted); } .spl .am { font-weight: 600; text-align: right; padding: 0 8px; min-width: 92px; font-size: 18px; } .spl .am.rest { color: var(--muted); font-weight: 500; } .spl .rm { width: 48px; display: grid; place-content: center; color: var(--muted); } .spl .rm svg { width: 18px; height: 18px; }
 .addl { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 54px; padding: 0 16px; border-top: 1px solid var(--line); color: var(--now); font-weight: 600; } .addl svg { width: 20px; height: 20px; }
 .leftover { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 8px 8px 16px; background: #faeecf; min-height: 56px; flex: none; } .leftover button { color: var(--now); font-weight: 600; min-height: 44px; padding: 0 8px; } .amt.sm { font-size: 40px; padding: 8px 16px 12px; }
 .keys { display: grid; grid-template-columns: repeat(3, 1fr); background: var(--paper); padding: 6px 6px 0; gap: 5px; flex: none; }
@@ -351,7 +351,7 @@ const SHEETS = {
       ${a.id && !a.keys ? '' : keys()}<div class="foot"><button class="btn" data-a="save" ${v && (a.lines ? splitOk(a) : a.cat) ? '' : 'disabled'}>${!a.wait ? 'Save' : a.keys || a.changed ? 'Save and approve' : 'Approve'}</button></div></div>`; },
   split() { const a = S.add, on = S.sheet.on, left = leftC(a);
     return `<div class="sheet full">${sbar(a.payee ? `Split ${a.payee}` : 'Split')}<div class="amt sm ${a.in ? 'in' : 'out'}">${money(cents(a.text))}</div>
-      <div class="body">${a.lines.map((l, i) => { const rest = l.text === null; return `<div class="spl ${i === on ? 'on' : ''}"><button class="nm" data-a="linecat" data-v="${i}">${l.cat ? esc(nameOf(l.cat)) : '<span class="want">Choose</span>'}${rest ? '<small>Takes what is left</small>' : l.cat && l.cat !== 'un' ? `<small>${money(cat(l.cat).avail)} available</small>` : ''}</button><button class="am ${rest && i !== on ? 'rest' : ''}" data-a="lineon" data-v="${i}" aria-label="Amount for ${l.cat ? esc(nameOf(l.cat)) : 'this line'}">${rest || i !== on ? money(lineC(a, i)) : typed(l.text)}</button><button class="rm" data-a="linerm" data-v="${i}" aria-label="Remove ${l.cat ? esc(nameOf(l.cat)) : 'this line'}">${ICON.x}</button></div>`; }).join('')}
+      <div class="body">${a.lines.map((l, i) => { const rest = l.text === null; return `<div class="spl ${i === on ? 'on' : ''}"><button class="nm" data-a="linecat" data-v="${i}">${l.cat ? esc(nameOf(l.cat)) : '<span class="want">Choose a category</span>'}${rest ? '<small>Takes what is left</small>' : l.cat && l.cat !== 'un' ? `<small>${money(cat(l.cat).avail)} available</small>` : ''}</button><button class="am ${rest && i !== on ? 'rest' : ''}" data-a="lineon" data-v="${i}" aria-label="Amount for ${l.cat ? esc(nameOf(l.cat)) : 'this line'}">${rest || i !== on ? money(lineC(a, i)) : typed(l.text)}</button><button class="rm" data-a="linerm" data-v="${i}" aria-label="Remove ${l.cat ? esc(nameOf(l.cat)) : 'this line'}">${ICON.x}</button></div>`; }).join('')}
       <button class="addl" data-a="lineadd">${ICON.plus}Add a category</button></div>
       ${left ? `<div class="leftover"><span>${left > 0 ? `${money(left)} left to split` : `${money(-left)} too much`}</span>${left > 0 && a.lines[on] ? `<button data-a="linetake">Add to ${esc(a.lines[on].cat ? nameOf(a.lines[on].cat) : 'this line')}</button>` : ''}</div>` : ''}
       ${a.lines[on] ? keys() : ''}<div class="foot"><button class="btn" data-a="splitdone" ${splitOk(a) ? '' : 'disabled'}>Done</button></div></div>`; },
@@ -399,8 +399,6 @@ const spend = (id, v) => { if (id === 'un') S.un += v; else { const i = cat(id);
 /* What a transaction does to its account and its category; -1 takes it back. */
 function effect(x, dir) { S.accts.find(a => a.name === x.acct).bal += x.amt * dir; if (x.cat) spend(x.cat, x.amt * dir); for (const l of x.lines || []) spend(l[0], l[1] * dir); }
 function setApproved(x, id) { if (x.cat !== id) { effect(x, -1); x.cat = id; effect(x, 1); } x.wait = false; }
-/* Leaving the list without choosing takes an empty line away again. */
-function closeLine(p) { const a = S.add; if (!a.lines[p.at].cat) a.lines.splice(p.at, 1); if (a.lines.length < 2) { a.cat = a.lines[0] && a.lines[0].cat; a.lines = null; return { type: 'add' }; } return { type: 'split', on: -1 }; }
 const DO = {
   tab(v) { S.tab = v; S.acct = null; S.find = ''; S.sheet = null; }, acct(v) { S.acct = v; S.find = ''; }, back() { S.acct = null; S.find = ''; }, twist() { S.open = !S.open; }, open(v) { S.sheet = { type: 'category', id: v }; }, menu() { S.sheet = { type: 'menu' }; }, update() { S.up = 'loading'; }, unupdate() { S.up = 'new'; },
   budget(v) { S.budget = v; S.sheet = null; }, sign1() { S.sign = 1; S.sheet = null; S.toast = null; }, sign2() { S.sign = 2; }, signed() { S.sign = 0; S.tab = 'budget'; },
@@ -411,10 +409,10 @@ const DO = {
   swap() { const m = S.move; [m.from, m.to] = [m.to, m.from]; },
   side(v) { S.sheet = { type: 'pick', kind: 'category', title: v === 'from' ? 'From' : 'To', un: true, search: true, for: v, not: S.move[v === 'from' ? 'to' : 'from'] }; },
   domove() { const m = S.move, v = cents(m.text); S.sheet = null; keep(); for (const [id, d] of [[m.from, -v], [m.to, v]]) if (id === 'un') S.un += d; else { cat(id).avail += d; cat(id).alloc += d; } say(`${money(v)} moved to ${nameOf(m.to)}`, true); },
-  startsplit() { const p = S.sheet; if (p.for === 'txn') DO.edit(p.id); const a = S.add; a.lines = [{ cat: a.cat, text: null }, { cat: null, text: '' }]; a.changed = true; if (!a.cat) S.sheet = { type: 'split', on: -1 }; DO.linecat(a.cat ? 1 : 0); },
-  split() { S.sheet = { type: 'split', on: -1 }; },
+  startsplit() { const p = S.sheet; if (p.for === 'txn') DO.edit(p.id); const a = S.add; a.was = JSON.stringify(null); a.lines = [{ cat: a.cat, text: null }, { cat: null, text: '' }]; S.sheet = { type: 'split', on: -1 }; },
+  split() { S.add.was = JSON.stringify(S.add.lines); S.sheet = { type: 'split', on: -1 }; },
   lineon(v) { const a = S.add, l = a.lines[v]; if (S.sheet.on === +v) { S.sheet.on = -1; return; } if (l.text === null) l.text = ''; S.sheet.on = +v; S.sheet.fresh = true; },
-  linecat(v) { S.sheet = { type: 'pick', kind: 'category', for: 'line', at: +v, title: 'Category', search: true, spend: true, un: S.add.in, sug: S.add.sug.filter(g => !S.add.lines.some(l => l.cat === g)) }; },
+  linecat(v) { S.sheet = { type: 'pick', kind: 'category', for: 'line', at: +v, title: `Split: ${['first', 'second', 'third', 'fourth', 'fifth'][v] || 'another'} category`, search: true, spend: true, un: S.add.in, sug: S.add.sug.filter(g => !S.add.lines.some(l => l.cat === g)) }; },
   lineadd() { S.add.lines.push({ cat: null, text: '' }); DO.linecat(S.add.lines.length - 1); },
   linerm(v) { const a = S.add; a.lines.splice(+v, 1); if (a.lines.length === 1) { a.cat = a.lines[0].cat; a.lines = null; S.sheet = { type: 'add' }; } else { if (!a.lines.some(l => l.text === null)) a.lines[0].text = null; S.sheet.on = -1; } },
   linetake() { const a = S.add, l = a.lines[S.sheet.on]; l.text = ((lineC(a, S.sheet.on) + leftC(a)) / 100).toFixed(2); },
@@ -438,13 +436,13 @@ const DO = {
   picked(v) { const p = S.sheet;
     if (p.for === 'from' || p.for === 'to') { S.move[p.for] = v; S.sheet = { type: 'move' }; }
     else if (p.for === 'txn') { S.sheet = null; DO.give(p.id, v); }
-    else if (p.for === 'line') { const a = S.add; a.lines[p.at].cat = v; const next = a.lines.findIndex(l => !l.cat); if (next >= 0) return DO.linecat(next); S.sheet = { type: 'split', on: a.lines[p.at].text === null ? -1 : p.at, fresh: true }; }
+    else if (p.for === 'line') { const a = S.add; a.lines[p.at].cat = v; S.sheet = { type: 'split', on: a.lines[p.at].text === null ? -1 : p.at, fresh: true }; }
     else { const a = S.add; if (p.kind === 'payee') { a.payee = v; a.sug = (PAYEES.find(x => x[0] === v) || [0, []])[1]; if (a.sug[0]) a.cat = a.sug[0]; } else a[{ category: 'cat', account: 'acct', date: 'date' }[p.kind]] = v; S.sheet = { type: 'add' }; } },
-  close() { const p = S.sheet; S.sheet = p.type === 'split' ? { type: 'add' } : p.type !== 'pick' ? null : p.for === 'add' ? { type: 'add' } : p.for === 'txn' ? null : p.for === 'line' ? closeLine(p) : { type: 'move' }; },
+  close() { const p = S.sheet; if (p.type === 'split') S.add.lines = JSON.parse(S.add.was); S.sheet = p.type === 'split' ? { type: 'add' } : p.type !== 'pick' ? null : p.for === 'add' ? { type: 'add' } : p.for === 'txn' ? null : p.for === 'line' ? { type: 'split', on: -1 } : { type: 'move' }; },
 };
 function jump(id) {
   S = START(); S.txns.sort((p, q) => p.day < q.day ? 1 : p.day > q.day ? -1 : 0); at = id; clearTimeout(timer);
-  if (id === 'category') DO.open('groceries'); if (id === 'allocate') DO.allocate(); if (id === 'cover') DO.cover('eating'); if (id === 'add') newAdd(); if (id === 'split') { S.tab = 'accounts'; S.acct = 'all'; DO.edit('t1'); S.add.lines = [{ cat: 'groceries', text: null }, { cat: 'household', text: '30' }]; S.add.changed = true; S.sheet = { type: 'split', on: 1 }; } if (id === 'accounts' || id === 'transactions') S.tab = 'accounts'; if (id === 'transactions') S.acct = 'all'; if (id === 'signin') S.sign = 1;
+  if (id === 'category') DO.open('groceries'); if (id === 'allocate') DO.allocate(); if (id === 'cover') DO.cover('eating'); if (id === 'add') newAdd(); if (id === 'split') { S.tab = 'accounts'; S.acct = 'all'; DO.edit('t1'); S.add.lines = [{ cat: 'groceries', text: null }, { cat: 'household', text: '30' }]; S.add.was = 'null'; S.sheet = { type: 'split', on: 1 }; } if (id === 'accounts' || id === 'transactions') S.tab = 'accounts'; if (id === 'transactions') S.acct = 'all'; if (id === 'signin') S.sign = 1;
   draw();
 }
 document.addEventListener('click', e => {
