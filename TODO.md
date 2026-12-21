@@ -2,63 +2,27 @@
 
 Open items found during the build that were not fixed in the slice that found them. One line each. Decisions that need the owner are marked **owner**.
 
-- The Windows app (tray app at sign-in; owner, 17 December 2026). Its bank feed set-up is done: `docs/PRIVACY.md` on GitHub is the one privacy notice, the server's `/privacy` page and operator fields are gone, and Settings shows the public key to paste into openfeed beside the key address (`docs/SPEC.md` 4.17). Connecting a bank from the Windows app works: openfeed accepts the `http://127.0.0.1:<port>` return address (owner, 19 December 2026, on 0.11.4-test.4).
+## Open
 
+### Categories window
+- **Payment groups and moves.** The server's category move (`CategoryService.MoveAsync`, `PATCH /categories/{id}` with `groupId`) lets an ordinary category into a payment group (`CategoryGroup.SystemKind`) and a payment category out of one. Move to… always allowed it, and a drag into another group (`docs/SPEC.md` 4.32, "Drag to reorder") now makes it one gesture. Decide whether payment groups hold only payment categories, and payment categories stay in them; if so it is a server rule with its own refusal words, and the client restates none of it.
+
+### Left after the budget table became month only (owner, 3 December 2026)
+- **The month read at the week scale has no caller** (21 December 2026, after Plan became the List's alone). `GET /budget/{month}?scale=week`, and the writes that answer with the month at `week`, were only for the Runway's Plan read, which the web client no longer makes. A quick look finds no other user: `src/phone/contract.json` lists only `scale=month`, and the AI assistant reads `Scale.Month`. Confirm both, then drop `week` from `BudgetQuery.ReadScale` (and its refusal words, SPEC 4.6) in a change of its own.
+
+## Settled (owner, 21 December 2026: agreed or accepted; listed only when the owner asks)
+
+- The Windows app (tray app at sign-in; owner, 17 December 2026). Its bank feed set-up is done: `docs/PRIVACY.md` on GitHub is the one privacy notice, the server's `/privacy` page and operator fields are gone, and Settings shows the public key to paste into openfeed beside the key address (`docs/SPEC.md` 4.17). Connecting a bank from the Windows app works: openfeed accepts the `http://127.0.0.1:<port>` return address (owner, 19 December 2026, on 0.11.4-test.4).
 - Install from the web page (one-click update), a known limit accepted (19 December 2026; loses no data): SPEC 4.35's "the tray never acts after the server has said no" rests on the 0.5 s between the tray's 1.5 s freshness and the server's 2 s wait, the floor of a file-plus-events exchange. Leave the timing as it is; replace the exchange with a duplex named pipe only if it ever matters, and do not add more steps.
 - Install from the web page, cosmetic and accepted (review, 19 December 2026): a menu-started Restart to update opens no browser tab once a page's Install was answered taken during it, even if that page never got its 202 (its caller left, or the answer was lost on the way).
 - Needs by a date, top up: the half-way date (owner, 21 December 2026; `docs/SPEC.md` 2.2 and 4.15 "The half-way date"). Accepted leftovers, pinned by `BillNeedHalfWayDateTests` (`A_payment_half_a_cycle_late_still_leaves_the_line_short`, `Spending_after_the_half_way_date_is_not_asked_for_again`, `A_date_paid_before_the_half_way_date_is_asked_for_again_never_short`) and `A_monthly_need_late_payment_leaves_the_line_short_once`: a payment half a cycle late or more (every late payment of a monthly need) still leaves the line short once; other spending from the line after the half-way date is not asked for again; a date paid half a cycle early or more is asked for again (never short). Watch them in the parallel-run month.
-
-
-
-## UI text review (owner, 13 December 2026), left for later
-- **Not applied:** R44 (the disabled Import button stays for manual bank import), B21 (S14 used instead) and S60 (a second "Current password" box would clash on the change-password form).
-
-## Categories window, left for later
-- **Payment groups and moves.** The server's category move (`CategoryService.MoveAsync`, `PATCH /categories/{id}` with `groupId`) lets an ordinary category into a payment group (`CategoryGroup.SystemKind`) and a payment category out of one. Move to… always allowed it, and a drag into another group (`docs/SPEC.md` 4.32, "Drag to reorder") now makes it one gesture. Decide whether payment groups hold only payment categories, and payment categories stay in them; if so it is a server rule with its own refusal words, and the client restates none of it.
-
-## Loan simulator (4.27), left for later
-- Back and Forward (and Sign out) leave the simulator with changes not saved without asking: only a link in the app asks (`src/web/src/loanSimulator/LoanSimulatorPage.tsx` holds the router's push while there are changes). The app's `BrowserRouter` is not a data router, so React Router's `useBlocker` is not available; moving `src/web/src/main.tsx` to `createBrowserRouter` with `useBlocker` would cover Back and Forward too and replace the hold. Also: a move the app makes in code (a `navigate` push) while another of the page's questions is open, or a save is on its way, is dropped without a word (for example `AccountDialog.tsx` opening a new account's page after Add account); a blocker would hold it with the rest.
-
-## Reports (4.28), ideas
-- **Parked** (owner, 21 December 2026). An interest-only view of loans in Profit and loss and Spending, as a switch on the page (owner, 12 December 2026: maybe; whole repayment stays the rule). Tried and reverted the same day: a whole transfer with a loan would count nothing and the loan's own rows (interest, fees) would count under the loan, with conservation over Cash, Credit and Loan. Known costs: a transfer between a loan and a tracking account must still give a line or conservation breaks, and a repayment on both accounts as plain rows (all history a bank feed Link or Move brings in, which 4.24 never pairs) shows the whole repayment in its category and minus it under the loan, so a lump sum still swings the month.
-
-## 0.9.0 review, left for later
+- UI text review (owner, 13 December 2026), **not applied:** R44 (the disabled Import button stays for manual bank import), B21 (S14 used instead) and S60 (a second "Current password" box would clash on the change-password form).
+- Loan simulator (4.27): Back and Forward (and Sign out) leave the simulator with changes not saved without asking: only a link in the app asks (`src/web/src/loanSimulator/LoanSimulatorPage.tsx` holds the router's push while there are changes). The app's `BrowserRouter` is not a data router, so React Router's `useBlocker` is not available; moving `src/web/src/main.tsx` to `createBrowserRouter` with `useBlocker` would cover Back and Forward too and replace the hold. Also: a move the app makes in code (a `navigate` push) while another of the page's questions is open, or a save is on its way, is dropped without a word (for example `AccountDialog.tsx` opening a new account's page after Add account); a blocker would hold it with the rest.
+- Reports (4.28), **parked** (owner, 21 December 2026). An interest-only view of loans in Profit and loss and Spending, as a switch on the page (owner, 12 December 2026: maybe; whole repayment stays the rule). Tried and reverted the same day: a whole transfer with a loan would count nothing and the loan's own rows (interest, fees) would count under the loan, with conservation over Cash, Credit and Loan. Known costs: a transfer between a loan and a tracking account must still give a line or conservation breaks, and a repayment on both accounts as plain rows (all history a bank feed Link or Move brings in, which 4.24 never pairs) shows the whole repayment in its category and minus it under the loan, so a lump sum still swings the month.
 - Same-date tracking valuations: of several on one date, the pick is the one with the greatest id (`AccountBalances.Latest`, `src/Api/Accounts/AccountBalances.cs`), and ids are random Guids, so a correction entered the same day may lose to the value it corrects. Not a regression: the side panel's old pick was as arbitrary. Since 13 December 2026 an add or an edit onto a date that already has a valuation is 409 `valuation_date_taken` (`docs/SPEC.md` 4.29), and an account's first valuation is its only one (by hand or by import), so twins come only from data stored before then.
 - Every All accounts read loads and sorts every transaction in the budget (`TransactionQueries.MatchAsync`, `src/Api/Transactions/TransactionQueries.cs`), and each 100-row growth step repeats it (up to 50 times to reach 5,000 rows). By design: no SQL narrowing sits in front of the rules (AGENTS, All accounts), so it is fine at today's sizes and will first be felt at tens of thousands of rows. Cheap gain when it is: skip the banner counts and the sort when only `limit` grew, or cache the matched list per fingerprint.
 - Stored amounts sent before amounts were bounded (12 December 2026) can still make `GET /accounts` fail: `AccountBalances.ForAccountsAsync` sums in SQL, and an overflow there is the provider's own error (sqlite's integer overflow, a Postgres numeric too large for a long), not mapped to words; so can a reconcile of such an account (`Reconciler` adds the settled rows with LINQ's checked `Sum`, a bare 500). Only rows someone sent through the API or ingest beyond 1,000,000,000,000 cents can cause either; the budget read and the reports answer 409 with words. If it is ever seen, remove the rows; map it only if it recurs.
-
-## Updating and versions (owner, 1 December 2026)
-
-
-## Ideas from the owner (1 December 2026)
 - **Drag and drop to reorder** (owner, 14 December 2026: after 1.0.0; 17 December 2026: set aside; 21 December 2026: built in the Categories window only, `docs/SPEC.md` 4.32 "Drag to reorder": groups, categories and line items, same level only, a drop in its own list one order write with `from`, into another list the existing move, landing last; mouse and touch only, the keyboard keeps ↑, ↓ and Move to…). Left: the budget page (List and Runway) and the side panel's accounts (within their group, one `PUT /accounts/order`), each with a mock-up first; no layout change while dragging moves a figure.
-
-
-
-
-
-
-
-## Left after the budget table became month only (owner, 3 December 2026)
-
-- **The month read at the week scale has no caller** (21 December 2026, after Plan became the List's alone). `GET /budget/{month}?scale=week`, and the writes that answer with the month at `week`, were only for the Runway's Plan read, which the web client no longer makes. A quick look finds no other user: `src/phone/contract.json` lists only `scale=month`, and the AI assistant reads `Scale.Month`. Confirm both, then drop `week` from `BudgetQuery.ReadScale` (and its refusal words, SPEC 4.6) in a change of its own.
-
-
-
-
-## Left after the need aggregate (server side)
-
-
-
-
-
-
-## Bulk category change on past rows (owner, 3 December 2026: not critical)
-
-
-
-
-
 
 ## Owner decisions, 3 December 2026 (settled, nothing to build)
 
