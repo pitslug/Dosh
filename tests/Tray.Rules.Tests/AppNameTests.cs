@@ -94,8 +94,33 @@ public class AppNameTests
     }
 }
 
+/// <summary>
+/// The tray's waits for a stopping server, and the server's own stop against them (docs/SPEC.md 4.34 "Starting and
+/// stopping"): the server's host gives up on its services within <c>StdinStop.ShutdownAllowance</c>, set while the tray holds
+/// its input, well inside <see cref="ServerStops.QuitWait"/>, so the stop's checkpoint runs before the tray would end it.
+/// </summary>
 public class ServerStopsTests
 {
+    private static string RepoFile(params string[] parts)
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "Budgeting.sln"))) dir = dir.Parent;
+        Assert.NotNull(dir);
+        return Path.Combine([dir.FullName, .. parts]);
+    }
+
+    [Fact]
+    public void The_servers_stop_allowance_leaves_at_least_five_seconds_of_the_trays_quit_wait()
+    {
+        var source = File.ReadAllText(RepoFile("src", "Api", "Infrastructure", "StdinStop.cs"));
+        var found = System.Text.RegularExpressions.Regex.Match(source, @"ShutdownAllowance = TimeSpan\.FromSeconds\((?<s>[0-9]+)\);");
+        Assert.True(found.Success, "StdinStop.ShutdownAllowance is no longer written as whole seconds.");
+        var allowance = TimeSpan.FromSeconds(int.Parse(found.Groups["s"].Value, System.Globalization.CultureInfo.InvariantCulture));
+
+        Assert.True(allowance + TimeSpan.FromSeconds(5) <= ServerStops.QuitWait,
+            $"The server may take {allowance} to stop, too close to the tray's {ServerStops.QuitWait}.");
+    }
+
     [Fact]
     public void Quit_waits_fifteen_seconds_before_ending_the_server()
     {

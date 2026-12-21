@@ -60,6 +60,19 @@ public sealed class StdinStopTests
     }
 
     [Fact]
+    public void With_the_setting_on_the_hosts_stop_takes_at_most_its_allowance_and_otherwise_the_default()
+    {
+        using var pipe = new Pipe();
+        using var on = new TestHost { Settings = { ["STOP_WHEN_STDIN_CLOSES"] = "true" } };
+        using var app = Host(on, new StandardInput(() => pipe.Reader));
+        Assert.Equal(StdinStop.ShutdownAllowance, app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<HostOptions>>().Value.ShutdownTimeout);
+        Assert.Equal(TimeSpan.FromSeconds(10), StdinStop.ShutdownAllowance);
+
+        using var off = new TestHost();
+        Assert.Equal(TimeSpan.FromSeconds(30), off.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<HostOptions>>().Value.ShutdownTimeout);
+    }
+
+    [Fact]
     public async Task On_a_sqlite_file_the_stop_when_standard_input_closes_leaves_the_wal_empty()
     {
         var path = Path.Combine(Path.GetTempPath(), $"stdin-{Guid.NewGuid():N}.db");

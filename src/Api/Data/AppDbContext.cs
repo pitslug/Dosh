@@ -250,6 +250,12 @@ public static class DatabaseSetup
         var description = Logging.StartupSummary.DescribeDatabase(db.Database.GetDbConnection());
         if (db.Database.IsSqlite())
         {
+            // One server per file (docs/SPEC.md 4.33): held from here for the server's life, before anything reads the file,
+            // so a second server never snapshots it or clears a migration lock the first holds.
+            var connectionString = db.Database.GetConnectionString() ?? "";
+            if (!SqliteFile.IsInMemory(connectionString))
+                services.GetRequiredService<SqliteServerLock>().Take(connectionString, logger);
+
             await db.Database.OpenConnectionAsync();
             try
             {
