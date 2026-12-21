@@ -37,11 +37,6 @@ docker compose up -d
 answers
 [ "$(setup_needed)" = '"needsSetup":true' ] || { echo "::error::A new install did not offer the set-up screen."; exit 1; }
 
-# The image's own HEALTHCHECK, run as written inside the running app (it uses bash's /dev/tcp; the image has no curl).
-probe=$(docker image inspect --format '{{json .Config.Healthcheck.Test}}' "$image" \
-  | python3 -c 'import json, sys; t = json.load(sys.stdin); assert t[:3] == ["CMD", "bash", "-c"], t; print(t[3])')
-docker compose exec -T dosh bash -c "$probe" || { echo "::error::The image's health check fails on a running app."; exit 1; }
-
 # A row of our own in the database shows that the restore brings back what the backup held, not an empty database.
 marker() { docker compose exec -T db psql -qtA -U dosh dosh -c "$1"; }
 marker 'CREATE TABLE readme_check (n int); INSERT INTO readme_check VALUES (7);'

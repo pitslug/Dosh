@@ -16,7 +16,7 @@ cat > "$work/bin/gh" <<'FAKE'
 dir="$FAKE_GH_DIR"
 case "$*" in
   "release list"*) [ -f "$dir/list-fails" ] && exit 1; cat "$dir/releases"; exit 0 ;;
-  "api --paginate"*matching-refs*) cat "$dir/refs"; exit 0 ;;
+  "api --paginate"*matching-refs*) [ -f "$dir/refs-fail" ] && exit 1; cat "$dir/refs"; exit 0 ;;
 esac
 echo "$*" >> "$dir/calls"
 if [ -f "$dir/refuse" ] && grep -qxF "$*" "$dir/refuse"; then exit 1; fi
@@ -66,6 +66,13 @@ run
 check 'releases that cannot be listed fail the run and delete nothing, since no tag can be told from a release'\''s' \
   "$( [ $rc -ne 0 ] && [ -z "$calls" ]; echo $?)"
 rm -f "$work/list-fails"
+
+touch "$work/refs-fail"
+run
+check 'tags that cannot be listed fail the run, after the releases were deleted' "$( [ $rc -ne 0 ] \
+  && grep -qxF 'release delete 1.3.2-test.42 --cleanup-tag --yes' <<< "$calls" && ! grep -q '^api -X DELETE' <<< "$calls" \
+  && grep -qF 'Could not list the tags' "$work/out"; echo $?)"
+rm -f "$work/refs-fail"
 
 if [ "$failures" -ne 0 ]; then echo "$failures failed."; exit 1; fi
 echo 'All passed.'

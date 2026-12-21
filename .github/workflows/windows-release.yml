@@ -59,21 +59,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      # Everything that can refuse is asked before anything is created.
-      - name: Refuse a release or tag that already exists
+      # Everything that can refuse is asked before anything is created. The notes file and the release: the script CI's
+      # image job also runs before it pushes a release's image, so a test build runs it first.
+      - name: Refuse a release that could not be completed
+        shell: bash
+        run: bash .github/scripts/release-ready.sh "$TAG" "$NOTES"
+      - name: Refuse a missing Android app or a tag that already exists
         run: |
-          if (-not (Test-Path -LiteralPath $env:NOTES -PathType Leaf)) {
-            Write-Output "::error::The release notes file $env:NOTES is missing."; exit 1
-          }
           # Once there is a signing key every release carries the Android app: one must never come out without it unnoticed.
           if ((Test-Path -LiteralPath 'src/phone/signing-cert.sha256' -PathType Leaf) -and -not $env:APK) {
             Write-Output '::error::There is an Android signing key, but the Android build gave no signed app.'; exit 1
-          }
-          # A release (a draft included) by that tag.
-          $answer = (gh release view $env:TAG --json tagName 2>&1 | Out-String)
-          if ($LASTEXITCODE -eq 0) { Write-Output "::error::The release $env:TAG already exists."; exit 1 }
-          if ($answer -notmatch 'release not found') {
-            Write-Output $answer; Write-Output "::error::Could not check whether the release $env:TAG exists."; exit 1
           }
           # The tag: a release tag is the one this run was pushed for (the image job checked it); any other must not exist.
           if ($env:GITHUB_REF -ne "refs/tags/$env:TAG") {
@@ -83,7 +78,7 @@ jobs:
               Write-Output $answer; Write-Output "::error::Could not check whether the tag $env:TAG exists."; exit 1
             }
           }
-          Write-Output "Neither the release nor the tag $env:TAG exists yet."
+          Write-Output "The tag $env:TAG is this run's, or does not exist yet."
           # The answers above leave a non-zero LASTEXITCODE, which the runner's pwsh wrapper would otherwise exit with.
           exit 0
 

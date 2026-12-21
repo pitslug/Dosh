@@ -23,7 +23,11 @@ ARG APP_VERSION=0.0.0-dev
 RUN dotnet publish src/Api/Api.csproj -c Release -o /app --no-restore -p:InformationalVersion=$APP_VERSION
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0
-RUN mkdir -p /config && chown "$APP_UID" /config && chmod 700 /config
+# curl stays: the health check below uses it, and so does any compose file copied from an older example (AGENTS.md).
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /config && chown "$APP_UID" /config && chmod 700 /config
 WORKDIR /app
 COPY --from=build /app ./
 ENV ASPNETCORE_HTTP_PORTS=8080 \
@@ -32,8 +36,6 @@ ENV ASPNETCORE_HTTP_PORTS=8080 \
 USER $APP_UID
 VOLUME /config
 EXPOSE 8080
-# Asked with bash's own /dev/tcp, so the image needs no HTTP client: healthy only when the first line says 200.
-# .github/scripts/readme-docker.sh runs this exact command in the built image.
 HEALTHCHECK --interval=1m --timeout=10s --retries=2 --start-period=30s \
-    CMD ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /api/health HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && IFS= read -r line <&3 && case $line in *' 200 '*) exit 0;; esac; exit 1"]
+    CMD curl -fsS http://localhost:8080/api/health || exit 1
 ENTRYPOINT ["dotnet", "Budgeting.Api.dll"]
