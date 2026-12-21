@@ -15,11 +15,11 @@ namespace Budgeting.Api.Budget;
 public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, CurrentBudget current, UndoJournal journal, AllocationLog log, TimeProvider clock)
 {
     /// <summary>The month as a client gets it, from a read or a write's answer: the one place Days of cash is worked out.</summary>
-    public async Task<BudgetMonthView> MonthAsync(YearMonth month, Scale scale, BudgetMode mode)
+    public async Task<BudgetMonthView> MonthAsync(YearMonth month, BudgetMode mode)
     {
         var snapshot = await loader.LoadAsync();
         var computation = BudgetComputation.Run(snapshot, month);
-        return BudgetMonthShaper.Shape(computation, scale, mode) with
+        return BudgetMonthShaper.Shape(computation, mode) with
         {
             BudgetId = current.Required,
             DaysOfCash = DaysOfCash.For(snapshot),
@@ -509,7 +509,7 @@ public sealed class BudgetService(AppDbContext db, BudgetSnapshotLoader loader, 
         if (source is Guid checkedSource) await LeafForAllocationAsync(checkedSource);
         var snapshot = await loader.LoadAsync();
         var computation = BudgetComputation.Run(snapshot, month);
-        var view = BudgetMonthShaper.Shape(computation, Scale.Month, BudgetMode.Now);
+        var view = BudgetMonthShaper.Shape(computation, BudgetMode.Now);
         var underfunded = view.Groups.SelectMany(g => g.Categories).SelectMany(c => c.Items.Count == 0 ? [c] : c.Items)
             .ToDictionary(c => c.Id, c => c.Figures.UnderfundedCents);
 

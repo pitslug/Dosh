@@ -148,7 +148,8 @@ describe('a group\'s Delete in the Categories window', () => {
     await home().createCategoryGroup({ name: 'Spare shelf' });
     await categories();
     expect(menuFor('group Bills')).toEqual(['Rename']);
-    expect(menuFor('group Loans and cards')).toEqual(['Rename']);
+    expect(menuFor('group Loans')).toEqual(['Rename']);
+    expect(menuFor('group Cards')).toEqual(['Rename']);
     pick('group Spare shelf', 'Delete…');
     expect(win().getByText('Delete Spare shelf?')).toBeTruthy();
     fireEvent.click(win().getByRole('button', { name: 'Yes, delete' }));

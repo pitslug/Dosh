@@ -308,6 +308,24 @@ describe('the Monthly buffer chooser', () => {
     await waitFor(() => expect(s.value).toBe(made.id));
   });
 
+  // Payment groups keep only payment categories (owner, 21 December 2026): the new category's Group offers none, and its
+  // default is the last group that is not one, even when a payment group comes last.
+  it('offers no payment group for the new category, and defaults to the last ordinary group', async () => {
+    const ids = (await home().listCategories()).map((g) => g.id);
+    const paymentIds = (await home().listCategories()).filter((g) => g.systemKind !== null).map((g) => g.id);
+    await home().orderCategoryGroups([...ids.filter((id) => !paymentIds.includes(id)), ...paymentIds], ids);
+    open(`/b/${FIXTURE_BUDGET_ID}/settings`);
+    await page();
+    const s = await chooser();
+    await waitFor(() => expect(s.value).toBe('monthly-buffer'));
+    fireEvent.change(s, { target: { value: 'new' } });
+    const group = await screen.findByRole('combobox', { name: 'Group' }) as HTMLSelectElement;
+    const offered = [...group.options].map((o) => o.value);
+    expect(paymentIds.length).toBeGreaterThan(0);
+    for (const id of paymentIds) expect(offered).not.toContain(id);
+    expect(group.value).toBe(ids.filter((id) => !paymentIds.includes(id)).at(-1));
+  });
+
   it('keeps the new category and shows the server’s words when nominating it is refused', async () => {
     vi.spyOn(home(), 'updateCategory').mockRejectedValue(new ApiError(409, 'This change clashed with another change made at the same time. Nothing was saved; try again.'));
     open(`/b/${FIXTURE_BUDGET_ID}/settings`);

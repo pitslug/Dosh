@@ -52,7 +52,9 @@ export function BufferSetting({ budget: b }: { budget: Budget }) {
 
   const current = groups.flatMap((g) => g.categories.flatMap((c) => [c, ...c.items])).find((c) => c.isMonthlyBuffer) ?? null;
   const value = choice ?? current?.id ?? '';
-  const group = newGroup ?? groups[groups.length - 1]?.id ?? '';
+  // A new category never goes in a card or loan payment group (the server's payment_group_payments_only).
+  const plainGroups = groups.filter((g) => g.systemKind === null);
+  const group = newGroup ?? plainGroups[plainGroups.length - 1]?.id ?? '';
   const buffer = month?.budgetId === b.id ? month.buffer : null;
   const note = current && buffer && !buffer.inEffect && buffer.notInEffect && buffer.categoryId === current.id ? BUFFER_TEXT.notInEffect(buffer.notInEffect, current.name) : '';
   const budgetApi = api.forBudget(b.id);
@@ -145,7 +147,7 @@ export function BufferSetting({ budget: b }: { budget: Budget }) {
             <div className="field sm">
               <label htmlFor="bs-bufgroup">Group</label>
               <select id="bs-bufgroup" value={group} onChange={(e) => setNewGroup(e.target.value)}>
-                {groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+                {plainGroups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
               </select>
             </div>
             <div className="btnrow" style={{ marginTop: 0 }}>

@@ -297,7 +297,7 @@ describe('the row menu', () => {
     expect(screen.getByRole('menu', { name: 'Actions for group Living' })).toBeTruthy();
     expect(menuWords()).toEqual(['Rename']);
     fireEvent.keyDown(document.activeElement as Element, { key: 'Escape' });
-    fireEvent.click(more('group Loans and cards'));
+    fireEvent.click(more('group Cards'));
     expect(menuWords()).toEqual(['Rename']);
     fireEvent.keyDown(document.activeElement as Element, { key: 'Escape' });
 
@@ -376,14 +376,39 @@ describe('drag to reorder', () => {
     expect(await screen.findByText('Fuel moved to Later')).toBeTruthy();
   });
 
+  // Payment groups keep only payment categories (owner, 21 December 2026), judged from each group's systemKind.
+  it('an ordinary category is never dropped into a payment group: over it, the line offers no place there', async () => {
+    layOut();
+    const update = vi.spyOn(home(), 'updateCategory');
+    await categories();
+    pickUp(rowEl('Fuel'), topOf(rowEl('Credit card payment')) + 2);
+    expect(document.querySelector('.cw-dropline')?.textContent ?? '').not.toBe('Last in Cards');
+    pointer(document, 'pointerup', topOf(rowEl('Credit card payment')) + 2);
+    await waitFor(() => expect(document.body.classList.contains('cw-dragging')).toBe(false));
+    expect(update).not.toHaveBeenCalledWith('fuel', expect.objectContaining({ groupId: 'cards' }));
+    expect(namesIn('Cards')).toEqual(['Credit card payment']);
+  });
+
+  it('a payment category is never dropped into another group: it stays among its own', async () => {
+    layOut();
+    const update = vi.spyOn(home(), 'updateCategory');
+    await categories();
+    pickUp(rowEl('Credit card payment'), topOf(rowEl('Holiday')) + 2);
+    expect(document.querySelector('.cw-dropline')?.textContent ?? '').not.toBe('Last in Later');
+    pointer(document, 'pointerup', topOf(rowEl('Holiday')) + 2);
+    await waitFor(() => expect(document.body.classList.contains('cw-dragging')).toBe(false));
+    expect(update).not.toHaveBeenCalled();
+    expect(namesIn('Cards')).toContain('Credit card payment');
+  });
+
   it('a group moves among the groups in one write', async () => {
     layOut();
     const order = vi.spyOn(home(), 'orderCategoryGroups');
     await categories();
     dragTo(headEl('Later'), topOf(headEl('Bills')) + 2);
     await waitFor(() => expect(order).toHaveBeenCalledTimes(1));
-    expect(order.mock.calls[0]).toEqual([['later', 'bills', 'living', 'debt'], ['bills', 'living', 'debt', 'later']]);
-    await waitFor(() => expect(groupNames()).toEqual(['Later', 'Bills', 'Living', 'Loans and cards']));
+    expect(order.mock.calls[0]).toEqual([['later', 'bills', 'living', 'debt', 'cards'], ['bills', 'living', 'debt', 'cards', 'later']]);
+    await waitFor(() => expect(groupNames()).toEqual(['Later', 'Bills', 'Living', 'Loans', 'Cards']));
   });
 
   it('a line item moves among its own line items, and into another category’s that has some', async () => {

@@ -116,9 +116,9 @@ public class MoveTests
         var (app, groceries, fuel) = await NovemberOverspentAsync();
         using var _ = app;
 
-        var month = await app.Api.Ok(Move(app, "2026-11", fuel, groceries, 100, "?scale=week&mode=plan"));
+        var month = await app.Api.Ok(Move(app, "2026-11", fuel, groceries, 100, "?scale=month&mode=plan"));
 
-        var plain = await app.Month("2026-11", "?scale=week&mode=plan");
+        var plain = await app.Month("2026-11", "?scale=month&mode=plan");
         Assert.Equal(plain.GetProperty("scale").GetRawText(), month.GetProperty("scale").GetRawText());
         Assert.Equal(plain.GetProperty("mode").GetRawText(), month.GetProperty("mode").GetRawText());
     }

@@ -105,7 +105,7 @@
         <span class="acts">${C.gconfirm === g.id ? groupDeleteHtml(g) : `${arrowsHtml('grp', g, gi, GROUPS.length, `group ${esc(g.name)}`)}${moreHtml(g.id, `group ${g.name}`, 'grp')}`}</span>${errHtml(g.id)}</div>
       <ul>${g.items.map((c, ci) => `<li class="mcat" data-id="${c.id}"><ul>${catLine(c, g.items, ci)}${(c.children || []).map((k, ki) => catLine(k, c.children, ki, true)).join('')}</ul>
         ${C.ask && C.ask.at === 'additem:' + c.id ? askLine() : C.addingTo === c.id ? addLine('additem:' + c.id, `New line item in ${c.name}`, 'cat-additem', c.id, true) : ''}</li>`).join('')}</ul>
-      ${addLine('add:' + g.id, `New category in ${g.name}`, 'cat-add', g.id)}</div>`).join('');
+      ${g.system ? '' : addLine('add:' + g.id, `New category in ${g.name}`, 'cat-add', g.id)}</div>`).join('');
     return `<p class="note">Money goes to a category, or to its line items if it has any.${infoTip('hiding', 'About hiding categories', ['Hidden categories leave the budget page and its totals.', 'Show brings one back, as does Hidden under the budget table.'])}${infoTip('order', 'About the order', ['Drag a row by its grip, or use ↑ and ↓.', 'A drop in another group puts it last there.', 'To make a category a line item, or a line item a category, use Move to… in ⋯.'])}</p>
       ${groups}${addLine('grp-add', 'New group, such as Bills or Living', 'grp-add')}`;
   }
@@ -128,7 +128,7 @@
     const it = find(m.id), payment = it.kind === 'system', child = !!parentOf(m.id);
     return [
       { w: 'rename', label: 'Rename', key: 'R' },
-      ...(!child && !payment ? [{ w: 'cat-additem', label: 'Add a line item', key: 'L' }] : []),
+      ...(!child && !payment && !groupOf(m.id).system ? [{ w: 'cat-additem', label: 'Add a line item', key: 'L' }] : []),
       { w: 'cat-hide', label: it.hidden ? 'Show' : 'Hide', key: it.hidden ? 'S' : 'H' },
       { w: 'moveto', label: 'Move to…', key: 'M' },
       ...(!payment && !(it.children && it.children.length) ? [{ w: 'mergeinto', label: 'Merge into…', key: 'I' }] : []),
@@ -234,12 +234,16 @@
     return `#cw-row-${into.id}`;
   }
 
-  /* Move to: every group, then each of its categories as "Group: Category", in the budget's order. The category itself and
-     its own line items are left out; the place it is in now is shown, marked "here now", and cannot be chosen. Nothing
-     else is left out, because what may hold line items is the server's to say. */
+  /* Payment groups keep only payment categories (owner, 21 December 2026; the server's payment_group_payments_only and
+     payment_category_stays): an ordinary category never enters the payment group, and a payment category never leaves it.
+     Judged only on a change of group, so the group it is in now is always open to it. */
+  const mayEnter = (it, g) => (it.kind === 'system' ? !!g.system : !g.system);
+  /* Move to: every group it may enter, then each of its categories as "Group: Category", in the budget's order. The category
+     itself and its own line items are left out; the place it is in now is shown, marked "here now", and cannot be chosen.
+     Nothing else is left out, because what may hold line items is the server's to say. */
   function moveChoices(id) {
     const it = find(id), g0 = groupOf(id), p0 = parentOf(id), out = [];
-    for (const g of GROUPS) {
+    for (const g of GROUPS.filter(g => g === g0 || mayEnter(it, g))) {
       out.push({ kind: 'group', g, label: g.name, here: g === g0 && !p0 });
       for (const c of g.items) if (c.id !== id && !(it.children || []).includes(c)) out.push({ kind: 'cat', g, c, label: `${g.name}: ${c.name}`, here: c === p0 });
     }
@@ -269,6 +273,7 @@
      CategoryRules.RequireCanHoldItemsAsync). */
   const hasMoney = c => !!(c.allocated || c.spent || c.available);
   function moveRefusal(it, x) {
+    if (x.g !== groupOf(it.id) && !mayEnter(it, x.g)) return it.kind === 'system' ? 'Card and loan payments stay in their own group.' : 'Only card and loan payments go in that group.';
     if (x.kind !== 'cat') return '';
     const d = x.c;
     if (it.kind === 'system') return `${it.name} is a payment category, so it cannot be a line item.`;
@@ -435,9 +440,10 @@
       return out;
     }
     const own = d.level === 'cat' ? groupOf(d.id) : parentOf(d.id);
+    const dragged = find(d.id), home = groupOf(d.id), open = GROUPS.filter(g => g === home || mayEnter(dragged, g));
     const lists = d.level === 'cat'
-      ? GROUPS.map(g => ({ owner: g, key: 'g:' + g.id, items: g.items, els: [...win.querySelectorAll(`#cw-grp-${g.id} > ul > li.mcat`)], box: $('#cw-grp-' + g.id, win), head: $(`#cw-grp-${g.id} > .mrow.head`, win), where: `in ${g.name}`, inset: 0 }))
-      : GROUPS.flatMap(g => g.items.filter(c => c.children && c.children.length).map(c => ({ owner: c, key: 'p:' + c.id, items: c.children, els: [...win.querySelectorAll(`li.mcat[data-id="${c.id}"] > ul > li.mrow.child`)], box: $(`li.mcat[data-id="${c.id}"]`, win), head: $('#cw-row-' + c.id, win), where: `under ${c.name}`, inset: 24 })));
+      ? open.map(g => ({ owner: g, key: 'g:' + g.id, items: g.items, els: [...win.querySelectorAll(`#cw-grp-${g.id} > ul > li.mcat`)], box: $('#cw-grp-' + g.id, win), head: $(`#cw-grp-${g.id} > .mrow.head`, win), where: `in ${g.name}`, inset: 0 }))
+      : open.flatMap(g => g.items.filter(c => c.children && c.children.length).map(c => ({ owner: c, key: 'p:' + c.id, items: c.children, els: [...win.querySelectorAll(`li.mcat[data-id="${c.id}"] > ul > li.mrow.child`)], box: $(`li.mcat[data-id="${c.id}"]`, win), head: $('#cw-row-' + c.id, win), where: `under ${c.name}`, inset: 24 })));
     for (const L of lists) {
       const mine = L.owner === own, i = L.items.findIndex(x => x.id === d.id), n = L.els.length;
       const span = rect(n ? L.els[0] : L.head), end = n ? rect(L.els[n - 1]).bottom : rect(L.head).bottom;

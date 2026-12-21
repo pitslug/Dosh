@@ -109,9 +109,9 @@ describe('http api client', () => {
   it('builds query strings for the budget and register, under the budget’s own prefix', async () => {
     const f = fakeFetch(200, {});
     const api = createHttpApi({ fetch: f }).forBudget('b1');
-    await api.getBudget('2026-12', 'week', 'plan');
+    await api.getBudget('2026-12', 'month', 'plan');
     await api.getRegister('acc 1', { from: '2026-12-01', includeReconciled: false });
-    expect(f.mock.calls[0]?.[0]).toBe('/api/budgets/b1/budget/2026-12?scale=week&mode=plan');
+    expect(f.mock.calls[0]?.[0]).toBe('/api/budgets/b1/budget/2026-12?scale=month&mode=plan');
     expect(f.mock.calls[1]?.[0]).toBe('/api/budgets/b1/accounts/acc%201/transactions?from=2026-12-01&includeReconciled=false');
   });
 

@@ -258,7 +258,14 @@ public class HideGroupTests
         await app.Api.Ok(app.Api.Patch($"/api/categories/{payment}", new { isHidden = false }));
         Guid payments = default;
         await app.WithDbAsync(async db => payments = await db.Set<Category>().Where(c => c.Id == payment).Select(c => c.GroupId).SingleAsync());
-        var spare = await app.Api.CreateCategory(payments, $"Spare {Guid.NewGuid():N}"[..14]);
+        // An ordinary category in a payment group is data from before payment groups kept only payment categories (owner,
+        // 21 December 2026): it can no longer be added there, so it is stored directly.
+        var spare = Guid.NewGuid();
+        await app.WithDbAsync(async db =>
+        {
+            db.Add(new Category { Id = spare, GroupId = payments, Name = $"Spare {Guid.NewGuid():N}"[..14], Kind = CategoryKind.Normal, SortOrder = 9 });
+            await db.SaveChangesAsync();
+        });
         await app.Api.Ok(app.Api.Put($"/api/budget/2026-11/categories/{spare}", new { allocatedCents = 2_500 }));
         _ = cash;
 

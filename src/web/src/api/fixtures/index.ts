@@ -4,7 +4,7 @@
 // figures are canned, and its schedule preview dates are invented.
 import { ApiError, BUDGET_NOT_FOUND, BUDGET_VIEW_ONLY, type Api, type BudgetApi } from '../api';
 import type {
-  Account, AuthConfig, BankFeed, Budget, BudgetAccess, BudgetGrant, FreshSignIn, SignInSettings, SignInSettingsUpdate, BudgetBill, BudgetCategory, BudgetGroup, BudgetMonth, DaysOfCash, GettingStarted, StarterResult, CategoryGroup, CategoryItem, CategorySummary, Figures, Funding, Mode,
+  Account, AuthConfig, BankFeed, Budget, BudgetAccess, BudgetGrant, FreshSignIn, SignInSettings, SignInSettingsUpdate, BudgetBill, BudgetCategory, BudgetGroup, BudgetMonth, DaysOfCash, GettingStarted, StarterResult, CategoryGroup, CategoryItem, CategoryKind, CategorySummary, Figures, Funding, Mode,
   BudgetBuffer, BufferNotInEffect, CategoryChoice, CopiedCounts, ComingUpEntry, Need, Payee, PayeeDetail, PayeeOtherName, UsedCategory, Priority, ProblemDetails, Runway, Scale, Schedule, ScheduledItem, Transaction, UndoResult, UpdateTransactionRequest, UserSummary, Invite, Me, Weekday,
   AllAccountsList, AllAccountsQuery, AllocationMoves, EditTransactionRequest, BulkFilter, BulkRequest, BulkResult, AllocationChangeKind, MoveLine, LoanFrequency, LoanRate, LoanTermsRequest, TransactionState, HideResult,
   HideGroupResult, MergeView, PayeeRuleKind, PaymentLearned, RuleMade, VersionView, LastCheck, AssistantChecked, AssistantCheckedRequest, AssistantMark, IsoDate,
@@ -235,6 +235,11 @@ export interface FixtureOptions {
    * No write by hand makes one, so a test seeds it here. `state` defaults to uncleared.
    */
   loneLegs?: { budgetId: string; accountId: string; transferAccountId: string; date: string; amountCents: number; state?: TransactionState }[];
+  /**
+   * Tests only: ordinary categories stored in a payment group before payment groups kept only payment categories (owner,
+   * 21 December 2026). No write makes one now, so a test seeds it here, last in its group.
+   */
+  oldCategoriesInPaymentGroups?: { budgetId: string; groupId: string; id: string; name: string }[];
   /**
    * Tests only: rows the bank feed brought in (docs/SPEC.md 4.18), as `IngestService.AddFedAsync` stores them: uncleared and
    * waiting for approval, with the payee's last category. A payee such a row makes is provisional (SPEC 4.12). `paymentAccountId`: its payee
@@ -925,13 +930,13 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     };
     /** One more than the highest number beside `self` in a list (CategoryService.LastOrderAsync), 0 in an empty one. */
     const nextOrder = (list: readonly { id: string }[], self?: string) => Math.max(-1, ...list.filter((x) => x.id !== self).map((x) => orderOf(x.id))) + 1;
-    const debtGroup = (): SeedGroup => {
-      const found = groups.find((g) => g.id === seed.debtGroupId);
+    /** As PaymentCategories.CreateForAsync: the payment group of a kind, found by its system kind, made when there is none. */
+    const paymentGroup = (kind: 'cardPayments' | 'loanPayments'): SeedGroup => {
+      const found = groups.find((g) => g.systemKind === kind);
       if (found) return found;
-      const g: SeedGroup = { id: newId('g'), name: 'Loans and cards', categories: [] };
+      const g: SeedGroup = { id: newId('g'), name: kind === 'cardPayments' ? 'Credit card payments' : 'Loan repayments', categories: [], systemKind: kind };
       orders.set(g.id, nextOrder(groups));
       groups.push(g);
-      seed.debtGroupId = g.id;
       return g;
     };
 
@@ -2084,10 +2089,10 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     };
     /**
      * As the server's BudgetQuery.ReadScale: the budget read, and the month the allocation writes answer with, is at the
-     * month or the week (the Runway's Plan read) only (owner, 3 December 2026).
+     * month only (owner, 3 December 2026; the week went with the Runway's Plan read, 21 December 2026).
      */
     const readScale = (scale: Scale): Scale => {
-      if (scale !== 'month' && scale !== 'week') throw new ApiError(400, 'scale must be month or week.');
+      if (scale !== 'month') throw new ApiError(400, 'scale must be month.');
       return scale;
     };
     /** As the server's GroupHide.Cleared: the shown leaves of a group that are not payment categories, in display order. */
@@ -2436,6 +2441,15 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
      * As CategoryService.MoveAsync: checks a move of `f` to the group and parent in `body`, in the server's order and
      * words, and returns the change to make. A category left with no line items is a category that takes money again.
      */
+    /**
+     * As CategoryService.RequirePaymentGroupRuleAsync (owner, 21 December 2026): a category of `kind` arriving in group `g`
+     * from another group. An ordinary one never enters a payment group; a payment category goes only to its own kind's.
+     */
+    const refusePaymentGroup = (kind: CategoryKind, g: SeedGroup) => {
+      const own = kind === 'cardPayment' ? 'cardPayments' : kind === 'loanPayment' ? 'loanPayments' : null;
+      if (own === null && g.systemKind) throw new ApiError(409, 'Only card and loan payments go in that group.', null, 'payment_group_payments_only');
+      if (own !== null && g.systemKind !== own) throw new ApiError(409, 'Card and loan payments stay in their own group.', null, 'payment_category_stays');
+    };
     const planMove = (f: { g: SeedGroup; c: SeedCategory; parent?: SeedCategory }, body: { groupId?: string; parentId?: string | null; holdExistingAs?: string }) => {
       const id = f.c.id;
       const parentId = 'parentId' in body ? body.parentId ?? null : f.parent?.id ?? null;
@@ -2458,6 +2472,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       }
       const g = groups.find((x) => x.id === groupId);
       if (!g) throw new ApiError(400, `There is no category group with id ${groupId}.`);
+      if (g !== f.g) refusePaymentGroup(f.c.leaf?.kind ?? 'normal', g);
       // As the server: a move that names the place it already has keeps its place and its number (a sortOrder sent sets it);
       // a move to a new place takes one more than the highest number there, unless the PATCH sends its own.
       const samePlace = !held && groupId === f.g.id && (parentId ?? null) === (f.parent?.id ?? null);
@@ -2571,6 +2586,14 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       id: newId('t'), accountId, date, amountCents, payeeId: null, payeeName: null, categoryId: null, categoryName: null, memo: '', state: 'uncleared',
       needsApproval: false, isIncome: false, isStartingBalance: false, transferAccountId: null, splits: [],
     });
+    // Ordinary categories in a payment group from before the rule (FixtureOptions.oldCategoriesInPaymentGroups).
+    for (const c of options.oldCategoriesInPaymentGroups ?? []) {
+      const g = c.budgetId === budgetId ? groups.find((x) => x.id === c.groupId) : undefined;
+      if (!g) continue;
+      orders.set(c.id, nextOrder(g.categories));
+      g.categories.push({ id: c.id, name: c.name, leaf: blankLeaf(c.id, c.name) });
+    }
+    resort();
     // Transfer legs whose other side is missing (FixtureOptions.loneLegs): one row each.
     for (const t of options.loneLegs ?? []) {
       if (t.budgetId !== budgetId) continue;
@@ -3170,8 +3193,9 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     };
     const addPaymentCategory = (name: string, group: string): string => {
       const id = newId('cat');
-      orders.set(id, nextOrder(debtGroup().categories));
-      debtGroup().categories.push({ id, name, leaf: {
+      const home = paymentGroup(group === 'credit' ? 'cardPayments' : 'loanPayments');
+      orders.set(id, nextOrder(home.categories));
+      home.categories.push({ id, name, leaf: {
         id, name, kind: group === 'credit' ? 'cardPayment' : 'loanPayment', need: null, monthNeed: 0, allocated: 0, spent: 0, available: 0, cover: 0,
       } });
       return id;
@@ -3737,6 +3761,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       createCategory: (body) => requireSignIn(() => {
         const g = groups.find((x) => x.id === body.groupId);
         if (!g) throw new ApiError(400, `There is no category group with id ${body.groupId}.`);
+        refusePaymentGroup('normal', g);
         if (!body.name.trim()) throw new ApiError(400, 'A name is required.');
         refuseUsedName(body.name);
         const hold = body.holdExistingAs;

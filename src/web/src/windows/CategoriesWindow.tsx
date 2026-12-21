@@ -17,7 +17,7 @@ import { useSaveOnBlur, WAITING_TEXT } from './useSaveOnBlur';
 import { MoveToBox } from './MoveToBox';
 import { MergeToBox } from './MergeToBox';
 import type { MergeTarget } from './mergeInto';
-import { moveRequest, type Destination } from './moveTo';
+import { mayEnter, moveRequest, type Destination } from './moveTo';
 
 /** A refusal shown under the row or box it is about: a group or category id, or an add box's key. */
 interface Refusal { at: string; text: string }
@@ -422,12 +422,14 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
     const item = findItem(groups, m.id);
     if (!item) return null;
     const payment = item.kind !== 'normal', child = isLineItem(groups, item.id);
+    // An ordinary category stored in a payment group from before takes no line item there (payment_group_payments_only).
+    const inPaymentGroup = groups.some((g) => g.systemKind !== null && g.categories.some((c) => c.id === item.id));
     const holdsItems = groups.some((g) => g.categories.some((c) => c.id === item.id && c.items.length > 0));
     return {
       label: `Actions for ${item.name}`,
       items: [
         rename,
-        ...(!child && !payment ? [{ go: 'additem' as const, label: 'Add a line item', key: 'L', off: '' }] : []),
+        ...(!child && !payment && !inPaymentGroup ? [{ go: 'additem' as const, label: 'Add a line item', key: 'L', off: '' }] : []),
         { go: 'hide', label: item.isHidden ? 'Show' : 'Hide', key: item.isHidden ? 'S' : 'H', off: '' },
         { go: 'moveto', label: 'Move to…', key: 'M', off: '' },
         ...(!payment && !holdsItems ? [{ go: 'mergeinto' as const, label: MERGE_TEXT.button, key: 'I', off: '' }] : []),
@@ -1068,7 +1070,8 @@ export function CategoriesWindow({ budgetId, at }: { budgetId: string; at: strin
             </li>
           ))}
         </ul>
-        {addLine(addKey.category(g.id), `New category in ${g.name}`, (name) => b.createCategory({ groupId: g.id, name }), (name) => `${name} added`)}
+        {/* A payment group takes no new category (the server's payment_group_payments_only). */}
+        {g.systemKind === null && addLine(addKey.category(g.id), `New category in ${g.name}`, (name) => b.createCategory({ groupId: g.id, name }), (name) => `${name} added`)}
       </div>
     );
   }
@@ -1136,7 +1139,8 @@ function isLineItem(groups: CategoryGroup[], id: string): boolean {
 
 /**
  * Every place a dragged row could land, worked out from the rows as drawn now (so after any scroll), inside the window `root`:
- * every place in its own list, and the end of every other list of its level (a line item's: only categories that have some).
+ * every place in its own list, and the end of every other list of its level (a line item's: only categories that have some)
+ * in a group it may enter (`mayEnter`: no payment group for an ordinary row, none but its own for a payment category).
  */
 function dragSpots(root: Element | null, groups: CategoryGroup[], d: { id: string; level: Level }): Spot[] {
   const out: Spot[] = [];
@@ -1156,13 +1160,16 @@ function dragSpots(root: Element | null, groups: CategoryGroup[], d: { id: strin
     });
     return out;
   }
+  const kind = findItem(groups, d.id)?.kind ?? 'normal';
+  const homeId = groups.find((g) => g.categories.some((c) => c.id === d.id || c.items.some((i) => i.id === d.id)))?.id;
+  const enterable = groups.filter((g) => g.id === homeId || mayEnter(kind, g));
   const lists = d.level === 'cat'
-    ? groups.map((g) => {
+    ? enterable.map((g) => {
       const box = byId(`cw-grp-${g.id}`);
       return { owner: g, groupId: g.id, key: `g:${g.id}`, items: g.categories as readonly { id: string }[], box, inset: 0, where: `in ${g.name}`,
         els: box ? [...box.querySelectorAll(':scope > ul > li.mcat')] : [], head: box?.querySelector(':scope > .mrow.head') ?? null };
     })
-    : groups.flatMap((g) => g.categories.filter((c) => c.items.length > 0).map((c) => {
+    : enterable.flatMap((g) => g.categories.filter((c) => c.items.length > 0).map((c) => {
       const box = root.querySelector(`li.mcat[data-id="${c.id}"]`);
       return { owner: c, groupId: g.id, key: `p:${c.id}`, items: c.items as readonly { id: string }[], box, inset: 24, where: `under ${c.name}`,
         els: box ? [...box.querySelectorAll(':scope > ul > li.mrow.child')] : [], head: byId(`cw-row-${c.id}`) };

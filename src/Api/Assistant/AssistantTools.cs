@@ -152,7 +152,7 @@ internal sealed class AssistantTools(AppDbContext db, BudgetService budget, Acco
             ],
             "Leave includeHidden out, or use get_spending for one category.",
             async (t, given) => AssistantBudget.From(
-                await t.Months.MonthAsync(BudgetQuery.Month(given.Text("month") ?? t.Today.ToString("yyyy-MM", CultureInfo.InvariantCulture)), Scale.Month, BudgetMode.Now),
+                await t.Months.MonthAsync(BudgetQuery.Month(given.Text("month") ?? t.Today.ToString("yyyy-MM", CultureInfo.InvariantCulture)), BudgetMode.Now),
                 t.Today, given.Text("includeHidden") == "true", given.Payees)),
         new("list_accounts", "Accounts and balances",
             "Every account, closed ones included, with its balance: every transaction entered so far, any dated later than today included, or for a tracking account its latest recorded value. Money owed on a card or loan is a balance below zero. "
