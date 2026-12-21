@@ -27,7 +27,10 @@ tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
 asks="$("$tools/aapt2" dump permissions "$apk" | sed -nE "s/^uses-permission: name='([^']+)'.*$/\1/p" | sort | tr '\n' ' ')"
 [ "$asks" = "android.permission.INTERNET android.permission.REQUEST_INSTALL_PACKAGES io.github.pitslug.dosh.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION " ] || { echo "::error::The app asks for other permissions than it should: $asks"; exit 1; }
 # The updater's check of what it installs (src/phone/src/apkCheck.ts) is in it: without the module it would refuse every update.
-unzip -p "$apk" 'classes*.dex' | grep -aq 'Lbudgeting/archivecheck/ArchiveCheckModule;' || { echo "::error::The module that checks a downloaded update is not in the app."; exit 1; }
+# R8 renames its classes, so it is found by the name it registers (modules/archive-check).
+unzip -p "$apk" 'classes*.dex' > "$out/dex"
+grep -aq 'ArchiveCheck' "$out/dex" || { echo "::error::The module that checks a downloaded update is not in the app."; exit 1; }
+rm "$out/dex"
 # It keeps nothing for a backup or a move to a new phone, takes no debugger and no plain HTTP (no cleartext flag and no network
 # config that could allow it), and nothing in it is open to other apps but its own page, and androidx's profile receiver, which
 # asks for DUMP: only Android itself and adb's shell hold that.
