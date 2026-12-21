@@ -109,8 +109,10 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
     public async Task<CategoryNeedView> GetAsync(Guid id)
     {
         var category = await FindAsync(id);
-        var row = await db.Set<Need>().AsNoTracking().FirstOrDefaultAsync(n => n.CategoryId == id);
-        var bill = row is null ? await OneNeed.BillAsync(db, id) : null;
+        var stored = await db.Set<Need>().AsNoTracking().FirstOrDefaultAsync(n => n.CategoryId == id);
+        // A Need row the app cannot read is as if absent beside a need by a date (OneNeed.ShownByCategory), as in every read.
+        var bill = stored is null || !StoredShapes.IsReadable(stored) ? await OneNeed.BillAsync(db, id) : null;
+        var row = ShownRow(stored, bill);
         // Unreadable is judged on what the read would show: the Need row, else the need by a date, and only with neither on
         // anything else stored for the category (an item whose kind is unknown is no need by a date the read can find).
         var unreadable = row is not null ? !StoredShapes.IsReadable(row)
@@ -118,6 +120,14 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
             : (await db.Set<ScheduledItem>().AsNoTracking().Where(s => s.CategoryId == id).ToListAsync()).Any(s => !StoredShapes.IsReadable(s));
         return await ViewAsync(category, row, bill, unreadable);
     }
+
+    /// <summary>
+    /// The <see cref="Need"/> row the read shows, given the category's need by a date as <see cref="OneNeed.ShownByCategory"/>
+    /// finds it: a readable row always (it wins), an unreadable one only with no need by a date (to say it could not be read).
+    /// The read's view and the write's stamp both come from it, so an unedited Save is never judged stale.
+    /// </summary>
+    private static Need? ShownRow(Need? row, ScheduledItem? bill) =>
+        row is not null && (StoredShapes.IsReadable(row) || bill is null) ? row : null;
 
     public async Task<CategoryNeedView> PutAsync(Guid id, NeedInput? input)
     {
@@ -171,7 +181,7 @@ public sealed class CategoryNeedService(AppDbContext db, TimeProvider clock)
         var bill = await OneNeed.BillForWriteAsync(db, id);
         // A window read before another change sends the stamp of what it read: whatever this body says, it was decided on
         // a need that is no longer the stored one.
-        if (input?.Revision is { } read && read != NeedStamp.Of(row, bill, category.Priority))
+        if (input?.Revision is { } read && read != NeedStamp.Of(ShownRow(row, bill), bill, category.Priority))
             throw Stale($"{category.Name}'s need was changed after this window read it.", OneNeed.ChangedCode);
         if (wanted.Kind != NeedChoice.None) await OneNeed.RequireCanTakeAsync(db, category, wanted.Kind == NeedChoice.ByDate);
         // Setting the need again replaces anything stored for the category that holds a word the app does not know.

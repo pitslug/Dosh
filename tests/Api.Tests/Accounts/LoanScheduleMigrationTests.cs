@@ -59,7 +59,7 @@ public class LoanScheduleMigrationTests
         await using (var step = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(db.ConnectionString).Options, current))
         {
             var bills = await step.Set<Budgeting.Api.Scheduled.ScheduledItem>().IgnoreQueryFilters().AsNoTracking().ToListAsync();
-            var needRows = await step.Set<Budgeting.Api.Categories.Need>().IgnoreQueryFilters().AsNoTracking().Select(n => n.CategoryId).ToListAsync();
+            var needRows = await step.Set<Budgeting.Api.Categories.Need>().IgnoreQueryFilters().AsNoTracking().ToListAsync();
             var accounts = await step.Set<Account>().IgnoreQueryFilters().AsNoTracking().ToListAsync();
             var all = await step.Set<LoanTerms>().IgnoreQueryFilters().ToListAsync();
             Assert.Equal(1, Budgeting.Api.Scheduled.LoanRepaymentBackfill.HandDatesToNeeds(all, accounts, bills, needRows, new DateOnly(2026, 11, 30)));

@@ -123,7 +123,7 @@ public static class BudgetCopy
         var bills = items.Where(i => i.Kind == ScheduledKind.Bill).ToList();
         var withRow = readableRows.Select(r => r.CategoryId).ToHashSet();
         leftOut += bills.Count(b => !StoredShapes.IsReadable(b) && !(b.CategoryId is Guid c && withRow.Contains(c)));
-        var shown = OneNeed.ShownByCategory(bills.Where(StoredShapes.IsReadable), withRow);
+        var shown = OneNeed.ShownByCategory(bills.Where(StoredShapes.IsReadable), readableRows);
 
         bool MayHold(Guid categoryId) =>
             kept.TryGetValue(categoryId, out var c) && OneNeed.WhyCannotTake(c.IsMonthlyBuffer, c.Kind, parents.Contains(c.Id)) is null;

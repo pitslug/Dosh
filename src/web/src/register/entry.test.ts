@@ -12,7 +12,7 @@ const plainRowCases: Record<string, boolean> = JSON.parse(Object.values(plainRow
 
 const acct = (id: string, name: string, over: Partial<Account> = {}): Account => ({
   id, budgetId: 'b1', name, group: 'cash', trackingKind: null, balanceCents: 0, clearedBalanceCents: 0, toApproveCents: 0, notClearedCents: 0, isClosed: false, hasTransactions: true,
-  attentionCount: 0, paymentCategoryId: null, lastReconciledAt: null, loan: null, bankFeed: null, bankFeedStopped: false, ...over,
+  attentionCount: 0, paymentCategoryId: null, lastReconciledAt: null, loan: null, bankFeed: null, bankFeedStopped: false, owingTodayCents: null, ...over,
 });
 const options = entryOptions(
   [{ value: '__u', label: 'Unallocated', unallocated: true }, { value: 'g', label: 'Groceries' }, { value: 'f', label: 'Fuel' }],

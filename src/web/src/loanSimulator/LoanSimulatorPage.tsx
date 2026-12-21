@@ -469,7 +469,7 @@ export function LoanSimulatorPage() {
                 <h3 id="sc-new">New</h3>
                 <div role="group" aria-labelledby="sc-new">
                   {loans.map((a) => (
-                    <button type="button" key={a.id} onClick={() => go({ kind: 'loan', accountId: a.id })}>From {a.name}<small>Owing {formatMoney(-a.balanceCents)}</small></button>
+                    <button type="button" key={a.id} onClick={() => go({ kind: 'loan', accountId: a.id })}>From {a.name}{a.owingTodayCents !== null && <small>Owing today {formatMoney(a.owingTodayCents)}</small>}</button>
                   ))}
                   <button type="button" onClick={() => go({ kind: 'own' })}>From your own figures</button>
                 </div>

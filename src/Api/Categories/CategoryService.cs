@@ -310,7 +310,8 @@ public sealed class CategoryService(AppDbContext db)
         if (!category.IsMonthlyBuffer)
         {
             var parent = category.ParentId is Guid parentId ? await db.Set<Category>().FindAsync(parentId) : null;
-            var hasNeedRow = await db.Set<Need>().AnyAsync(n => n.CategoryId == category.Id);
+            // As the reads show it: a Need row the app cannot read is as if absent (OneNeed.ShownByCategory).
+            var hasNeedRow = await OneNeed.HasReadableNeedRowAsync(db, category.Id);
             var hasBill = await ScheduledRules.HasBillAsync(db, category.Id);
             var why = MonthlyBufferRule.Why(category, parent is { IsHidden: true }, await CategoryRules.HasItemsAsync(db, category.Id), hasNeedRow || hasBill);
             if (why is not null)
@@ -474,13 +475,14 @@ public sealed class CategoryService(AppDbContext db)
     private async Task<Dictionary<Guid, NeedView>> NeedsAsync(Guid? categoryId)
     {
         // A row holding a word the app does not know is left out, as the budget read leaves it out (StoredShapes).
-        var needs = (await db.Set<Need>().Where(n => categoryId == null || n.CategoryId == categoryId).ToListAsync())
-            .Where(StoredShapes.IsReadable).ToDictionary(n => n.CategoryId, NeedView.From);
+        var rows = (await db.Set<Need>().Where(n => categoryId == null || n.CategoryId == categoryId).ToListAsync())
+            .Where(StoredShapes.IsReadable).ToList();
+        var needs = rows.ToDictionary(n => n.CategoryId, NeedView.From);
         var bills = (await db.Set<ScheduledItem>()
             .Where(s => s.Kind == ScheduledKind.Bill && s.CategoryId != null && (categoryId == null || s.CategoryId == categoryId))
             .ToListAsync()).Where(StoredShapes.IsReadable).ToList();
         // One need per category: the need by a date the reads show (OneNeed.ShownByCategory), never beside a Need row.
-        foreach (var (id, bill) in OneNeed.ShownByCategory(bills, needs.Keys))
+        foreach (var (id, bill) in OneNeed.ShownByCategory(bills, rows))
             needs.Add(id, NeedView.ForBill(bill.AmountCents, bill.Mode, bill.Id));
         return needs;
     }

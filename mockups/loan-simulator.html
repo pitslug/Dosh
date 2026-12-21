@@ -361,7 +361,7 @@ function pickerHtml() {
   const sv = scenarios.slice().sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || a.id.localeCompare(b.id));
   return `<div class="simmenu" id="sc-menu">
     <h3 id="sc-saved">Saved scenarios</h3><div role="group" aria-labelledby="sc-saved">${sv.length ? sv.map(s => `<button type="button" data-pick="${s.id}"${cur.id === s.id ? ' aria-current="true"' : ''}>${esc(s.name)}<small>${s.accountId ? 'From ' + esc(acctName(s.accountId)) : 'Your own figures'} · saved ${s.updated}</small></button>`).join('') : '<p class="empty" style="padding:4px 8px">None saved yet.</p>'}</div>
-    <h3 id="sc-new">New</h3><div role="group" aria-labelledby="sc-new">${loans().map(a => `<button type="button" data-pick="loan:${a.id}">From ${esc(a.name)}<small>Owing ${fmt(-a.balance)}</small></button>`).join('')}<button type="button" data-pick="${PICK_NEW_OWN}">From your own figures</button></div>
+    <h3 id="sc-new">New</h3><div role="group" aria-labelledby="sc-new">${loans().map(a => `<button type="button" data-pick="loan:${a.id}">From ${esc(a.name)}<small>Owing today ${fmt(a.owingToday)}</small></button>`).join('')}<button type="button" data-pick="${PICK_NEW_OWN}">From your own figures</button></div>
   </div>`;
 }
 function headHtml() {

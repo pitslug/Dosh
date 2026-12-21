@@ -116,7 +116,7 @@ export function seedScheduledItems(): SeedScheduledItem[] {
  * shows no need by a date (`LoanTerms.OwnNextDue`): one holder at a time, so null while a need by a date is shown.
  */
 export type SeedLoan = Omit<LoanTerms, 'nextDue'> & { ownNextDue: string | null };
-export type SeedAccount = Omit<Account, 'budgetId' | 'balanceCents' | 'clearedBalanceCents' | 'toApproveCents' | 'notClearedCents' | 'hasTransactions' | 'attentionCount' | 'loan' | 'bankFeed' | 'bankFeedStopped'>
+export type SeedAccount = Omit<Account, 'budgetId' | 'balanceCents' | 'clearedBalanceCents' | 'toApproveCents' | 'notClearedCents' | 'hasTransactions' | 'attentionCount' | 'loan' | 'bankFeed' | 'bankFeedStopped' | 'owingTodayCents'>
   & { loan: SeedLoan | null; /** A loan's rates before its current one (SPEC 4.25), oldest first. */ pastRates?: LoanRateRequest[]; opening?: number;
     /** A tracking account's valuations (SPEC 4.29), oldest first: [date, cents]. */ valuations?: [string, number][] };
 

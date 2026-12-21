@@ -146,8 +146,9 @@ public sealed class CategoryMerge(AppDbContext db, TimeProvider clock)
                 throw ApiProblem.BadInput("This would take an allocation beyond the largest amount the app can hold.");
         }
 
-        var sourceHasNeed = await db.Set<Need>().AnyAsync(n => n.CategoryId == source.Id) || await ScheduledRules.HasBillAsync(db, source.Id);
-        var targetHasNeed = await db.Set<Need>().AnyAsync(n => n.CategoryId == target.Id) || await ScheduledRules.HasBillAsync(db, target.Id);
+        // Judged as every read shows it (OneNeed.ShownByCategory): a Need row the app cannot read is as if absent.
+        var sourceHasNeed = await OneNeed.HasReadableNeedRowAsync(db, source.Id) || await ScheduledRules.HasBillAsync(db, source.Id);
+        var targetHasNeed = await OneNeed.HasReadableNeedRowAsync(db, target.Id) || await ScheduledRules.HasBillAsync(db, target.Id);
         var need = !sourceHasNeed ? MergeNeed.None
             : targetHasNeed ? MergeNeed.TargetKeepsOwn
             : await OneNeed.WhyCannotTakeAsync(db, target) is not null ? MergeNeed.TargetTakesNone
@@ -163,7 +164,7 @@ public sealed class CategoryMerge(AppDbContext db, TimeProvider clock)
     /// (<see cref="ScheduledRules.OneOffRefusalAsync"/>): the one-off is then removed (<see cref="MergeNeed.TargetTakesNoOneOff"/>).
     /// </summary>
     private async Task<bool> OneOffIntoLoanAsync(Category source, Category target) =>
-        target.Kind == CategoryKind.LoanPayment && !await db.Set<Need>().AnyAsync(n => n.CategoryId == source.Id)
+        target.Kind == CategoryKind.LoanPayment && !await OneNeed.HasReadableNeedRowAsync(db, source.Id)
         && OneNeed.Keep(await db.Set<ScheduledItem>().Where(s => s.Kind == ScheduledKind.Bill && s.CategoryId == source.Id).ToListAsync())?.Pattern == SchedulePatternKind.Once;
 
     /// <summary>Changes the unit of work only; the caller saves once.</summary>
@@ -197,16 +198,22 @@ public sealed class CategoryMerge(AppDbContext db, TimeProvider clock)
             else row.AmountCents = sum;
         }
 
-        // The need: moved to a target with none that may hold one (the Need row wins, as every read shows it), else removed.
+        // The need: moved to a target with none that may hold one, else removed; judged as every read shows it (a readable
+        // Need row wins, OneNeed.ShownByCategory). A Need row the app cannot read is shown by no read: it goes with the source,
+        // and one on the target goes when a need moves in, so the target holds only what it now shows.
         var needRow = await db.Set<Need>().FirstOrDefaultAsync(n => n.CategoryId == source.Id);
+        var rowShown = needRow is not null && StoredShapes.IsReadable(needRow);
         var bills = await db.Set<ScheduledItem>().Where(s => s.Kind == ScheduledKind.Bill && s.CategoryId == source.Id).ToListAsync();
-        if (p.View.Need == MergeNeed.Moves && needRow is not null)
+        if (p.View.Need == MergeNeed.Moves)
+            db.RemoveRange(await db.Set<Need>().Where(n => n.CategoryId == target.Id).ToListAsync());
+        if (p.View.Need == MergeNeed.Moves && rowShown)
         {
-            needRow.CategoryId = target.Id;
+            needRow!.CategoryId = target.Id;
             db.RemoveRange(bills);
         }
         else if (p.View.Need == MergeNeed.Moves)
         {
+            if (needRow is not null) db.Remove(needRow);
             var kept = OneNeed.Keep(bills)!;
             kept.CategoryId = target.Id;
             db.RemoveRange(bills.Where(b => !ReferenceEquals(b, kept)));

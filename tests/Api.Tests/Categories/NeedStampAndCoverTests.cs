@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Budgeting.Api.Accounts;
 using Budgeting.Api.Categories;
 using Budgeting.Api.Scheduled;
 using Budgeting.Api.Tests.Budget;
@@ -422,6 +423,75 @@ public class NeedStampAndCoverTests
 
         Assert.Equal("Fortnightly", await RawPatternAsync(app, category));
         Assert.True((await Read(app, category)).GetProperty("unreadable").GetBoolean());
+    }
+
+    // ---- One reading of which need by a date a category shows: an unreadable Need row is as if absent ----
+
+    private static async Task<(Guid Loan, Guid Category)> LoanWithUnreadableNeedRow(FixedDateApp app)
+    {
+        var loan = await app.Api.CreateAccount(BudgetKit.Name("Twin loan"), group: "loan", openingCents: -1_000_000, asAt: "2026-11-01",
+            loan: new { rateBasisPoints = 500, repaymentCents = 320_000, frequency = "monthly", nextDue = "2026-12-15" });
+        var category = (await app.Api.Account(loan)).GetProperty("paymentCategoryId").GetGuid();
+        // Stored before one need per category and before choices had to be words: a Needs row of kind 7 beside the repayment.
+        await app.WithDbAsync(async db =>
+        {
+            db.Add(new NeedRow { CategoryId = category, Kind = NeedKind.Weekly, AmountCents = 9_900, Mode = NeedMode.TopUp });
+            await db.SaveChangesAsync();
+        });
+        await app.WithDbAsync(db => db.Database.ExecuteSqlRawAsync("UPDATE \"Needs\" SET \"Kind\" = {0} WHERE \"CategoryId\" = {1}", "7", category));
+        return (loan, category);
+    }
+
+    [Fact]
+    public async Task A_need_by_a_date_beside_an_unreadable_need_row_is_shown_alike_by_the_budget_the_need_read_and_the_loan()
+    {
+        using var app = new FixedDateApp(Today);
+        var (loan, category) = await LoanWithUnreadableNeedRow(app);
+
+        var month = await app.Month("2026-12");
+        var read = await Read(app, category);
+        var account = await app.Api.Account(loan);
+
+        Assert.Equal("bill", month.CategoryIn(category).GetProperty("need").Str("kind"));
+        Assert.Equal(320_000, month.Figures(category).Cents("monthNeededCents"));
+        Assert.False(read.GetProperty("unreadable").GetBoolean());
+        Assert.Equal("byDate", read.Str("kind"));
+        Assert.Equal(320_000, read.Cents("amountCents"));
+        Assert.Equal("2026-12-15", read.GetProperty("byDate").Str("nextDue"));
+        Assert.Equal("2026-12-15", account.GetProperty("loan").Str("nextDue"));
+    }
+
+    [Fact]
+    public async Task A_loans_terms_move_a_need_by_a_date_shown_beside_an_unreadable_need_row()
+    {
+        using var app = new FixedDateApp(Today);
+        var (loan, category) = await LoanWithUnreadableNeedRow(app);
+
+        // The need by a date holds the loan's date (one holder, SPEC 4.8), so a new date moves it, not the terms.
+        await app.Api.Ok(app.Api.Patch($"/api/accounts/{loan}", new { loan = new { rateBasisPoints = 500, repaymentCents = 320_000, frequency = "monthly", nextDue = "2026-12-20" } }));
+
+        Assert.Equal("2026-12-20", (await Read(app, category)).GetProperty("byDate").Str("nextDue"));
+        Assert.Equal("2026-12-20", (await app.Api.Account(loan)).GetProperty("loan").Str("nextDue"));
+        LoanTerms? terms = null;
+        await app.WithDbAsync(async db => terms = await db.Set<LoanTerms>().AsNoTracking().SingleAsync(t => t.AccountId == loan));
+        Assert.Null(terms!.OwnNextDue);
+    }
+
+    [Fact]
+    public async Task The_need_window_saves_unedited_what_it_read_beside_an_unreadable_need_row_and_the_row_goes()
+    {
+        using var app = new FixedDateApp(Today);
+        var (loan, category) = await LoanWithUnreadableNeedRow(app);
+        var read = await Read(app, category);
+
+        // The read's stamp is the stamp the write judges, so the window's own Save is never stale.
+        await app.Api.Ok(Send(app, category, read.GetRawText()));
+
+        var rows = 0;
+        await app.WithDbAsync(async db => rows = await db.Set<NeedRow>().CountAsync(n => n.CategoryId == category));
+        Assert.Equal(0, rows);
+        Assert.Equal("2026-12-15", (await Read(app, category)).GetProperty("byDate").Str("nextDue"));
+        Assert.Equal("2026-12-15", (await app.Api.Account(loan)).GetProperty("loan").Str("nextDue"));
     }
 
     [Fact]

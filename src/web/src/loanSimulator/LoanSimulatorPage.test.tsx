@@ -18,6 +18,7 @@ const { exampleInputs, SCENARIO_CHANGED_TEXT, SCENARIO_BUSY_TEXT, SCENARIO_LIMIT
 const { reportBudgetGone } = await import('../api/budgetGone');
 const { ApiError } = await import('../api/api');
 const { App } = await import('../App');
+const { formatMoney } = await import('../money');
 const simple = (await import('../api/fixtures/loanSimulation.example.json')).default as unknown as SimulationResult;
 
 const B = FIXTURE_BUDGET_ID;
@@ -148,6 +149,18 @@ describe('where the simulator is', () => {
     expect(screen.getByRole('button', { name: /^From Home loan/ })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'From your own figures' })).toBeTruthy();
     expect(screen.queryByRole('region', { name: 'Inputs' })).toBeNull();
+  });
+
+  it('names each loan’s Owing today from the server’s figure, the one Start from this loan fills in', async () => {
+    // A repayment dated after today is in the side panel's balance but not in what is owed today (owner, 21 December 2026).
+    const b = server.api.forBudget(B);
+    await b.createTransaction({ accountId: 'mortgage', date: '2027-02-01', amountCents: 50000 });
+    const loan = must((await b.listAccounts()).find((a) => a.id === 'mortgage'));
+    const start = await b.startLoanSimulation('mortgage');
+    open(PAGE);
+    const from = await screen.findByRole('button', { name: /^From Home loan/ });
+    expect(from.textContent).toBe(`From Home loanOwing today ${formatMoney(must(start.inputs.balanceCents ?? undefined))}`);
+    expect(start.inputs.balanceCents).not.toBe(-loan.balanceCents);
   });
 
   it('Simulate on a loan opens the simulator started from it, as an unsaved scenario named after it', async () => {

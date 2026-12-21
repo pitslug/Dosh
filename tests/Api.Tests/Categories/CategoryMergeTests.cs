@@ -157,6 +157,51 @@ public class CategoryMergeTests
         Assert.Equal(2, ok.GetProperty("transactionCount").GetInt32());
     }
 
+    /// <summary>A Needs row stored before choices had to be words: kind 7, which no read shows (StoredShapes).</summary>
+    private static async Task AddUnreadableNeedRowAsync(FixedDateApp app, Guid category)
+    {
+        await app.WithDbAsync(async db =>
+        {
+            db.Add(new NeedRow { CategoryId = category, Kind = NeedKind.Weekly, AmountCents = 9_900, Mode = Budgeting.Engine.Needs.NeedMode.TopUp });
+            await db.SaveChangesAsync();
+        });
+        await app.WithDbAsync(db => db.Database.ExecuteSqlRawAsync("UPDATE \"Needs\" SET \"Kind\" = {0} WHERE \"CategoryId\" = {1}", "7", category));
+    }
+
+    [Fact]
+    public async Task A_sources_need_by_a_date_shown_beside_an_unreadable_need_row_moves_and_the_row_goes()
+    {
+        var (app, _, _, takeaway, dining) = await HouseholdAsync();
+        using var _ = app;
+        await app.MonthlyBill("Meal kit", takeaway, 3_000, 15, "2026-12-15");
+        await AddUnreadableNeedRowAsync(app, takeaway);
+        Assert.Equal("byDate", (await app.Api.Get($"/api/categories/{takeaway}/need")).Str("kind"));
+
+        Assert.Equal("moves", (await app.Api.Ok(Preview(app.Api, takeaway, dining))).Str("need"));
+        await app.Api.Ok(Merge(app.Api, takeaway, new { intoId = dining }));
+
+        var moved = await app.Api.Get($"/api/categories/{dining}/need");
+        Assert.Equal(("byDate", 3_000L, false), (moved.Str("kind"), moved.Cents("amountCents"), moved.GetProperty("unreadable").GetBoolean()));
+        await app.WithDbAsync(async db =>
+            Assert.False(await db.Set<NeedRow>().IgnoreQueryFilters().AnyAsync(n => n.CategoryId == takeaway || n.CategoryId == dining)));
+    }
+
+    [Fact]
+    public async Task A_target_whose_only_need_row_cannot_be_read_takes_the_sources_need()
+    {
+        var (app, _, _, takeaway, dining) = await HouseholdAsync();
+        using var _ = app;
+        await app.SetNeed(takeaway, "weekly", 2_000);
+        await AddUnreadableNeedRowAsync(app, dining);
+        Assert.Equal("none", (await app.Api.Get($"/api/categories/{dining}/need")).Str("kind"));
+
+        Assert.Equal("moves", (await app.Api.Ok(Preview(app.Api, takeaway, dining))).Str("need"));
+        await app.Api.Ok(Merge(app.Api, takeaway, new { intoId = dining }));
+
+        var moved = await app.Api.Get($"/api/categories/{dining}/need");
+        Assert.Equal(("weekly", 2_000L, false), (moved.Str("kind"), moved.Cents("amountCents"), moved.GetProperty("unreadable").GetBoolean()));
+    }
+
     [Fact]
     public async Task The_sources_need_moves_to_a_target_with_none_and_goes_when_the_target_has_its_own()
     {
