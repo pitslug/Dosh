@@ -75,6 +75,8 @@ services:
   dosh:
     image: ghcr.io/pitslug/dosh:latest
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     ports:
       - "${DOSH_PORT:-8080}:8080"
     environment:
@@ -163,9 +165,11 @@ docker compose exec -T db pg_dump -U dosh dosh > dosh-backup-$(date +%F).sql
 docker compose stop dosh
 docker compose exec -T db dropdb -U dosh dosh
 docker compose exec -T db createdb -U dosh dosh
-docker compose exec -T db psql -q -U dosh dosh < dosh-backup-2026-12-31.sql
+docker compose exec -T db psql -q -v ON_ERROR_STOP=1 --single-transaction -U dosh dosh < dosh-backup-2026-12-31.sql
 docker compose start dosh
 ```
+
+The fourth line restores all of the file or none of it: if it stops with an error, run all five lines again once the file is right.
 
 The backup holds your budget and sign-ins. On a new server, everyone signs in again, and single sign-on and the bank feed need setting up again.
 

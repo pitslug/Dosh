@@ -9,7 +9,8 @@ RUN npm run build
 
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
-COPY Directory.Build.props ./
+# global.json pins the SDK, as it does in CI and on a developer's machine: a base image without that SDK band stops here.
+COPY global.json Directory.Build.props ./
 COPY src/Engine/Engine.csproj src/Engine/
 COPY src/Api/Api.csproj src/Api/
 RUN dotnet restore src/Api/Api.csproj
@@ -22,10 +23,7 @@ ARG APP_VERSION=0.0.0-dev
 RUN dotnet publish src/Api/Api.csproj -c Release -o /app --no-restore -p:InformationalVersion=$APP_VERSION
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends curl \
-    && rm -rf /var/lib/apt/lists/* \
-    && mkdir -p /config && chown "$APP_UID" /config && chmod 700 /config
+RUN mkdir -p /config && chown "$APP_UID" /config && chmod 700 /config
 WORKDIR /app
 COPY --from=build /app ./
 ENV ASPNETCORE_HTTP_PORTS=8080 \
@@ -34,6 +32,8 @@ ENV ASPNETCORE_HTTP_PORTS=8080 \
 USER $APP_UID
 VOLUME /config
 EXPOSE 8080
+# Asked with bash's own /dev/tcp, so the image needs no HTTP client: healthy only when the first line says 200.
+# .github/scripts/readme-docker.sh runs this exact command in the built image.
 HEALTHCHECK --interval=1m --timeout=10s --retries=2 --start-period=30s \
-    CMD curl -fsS http://localhost:8080/api/health || exit 1
+    CMD ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /api/health HTTP/1.0\\r\\nHost: localhost\\r\\n\\r\\n' >&3 && IFS= read -r line <&3 && case $line in *' 200 '*) exit 0;; esac; exit 1"]
 ENTRYPOINT ["dotnet", "Budgeting.Api.dll"]
