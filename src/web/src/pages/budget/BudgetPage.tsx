@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import type { BudgetCategory, IsoMonth } from '../../api/types';
 import { today } from '../../clock';
 import { parseMonthParam, toIsoMonth } from '../../dates';
-import { effectiveLayout } from '../../budget/layouts';
+import { effectiveLayout, effectiveMode } from '../../budget/layouts';
 import { emptyReason, findCategory, leaves, visibleGroups } from '../../budget/logic';
 import { writeTarget } from '../../budget/target';
 import type { TextContext } from '../../budget/text';
@@ -26,7 +26,7 @@ import { NeedDialog } from './NeedDialog';
 import { useAllocate } from './useAllocate';
 import { MoveBox } from './MoveBox';
 import { useMove } from './useMove';
-import { useBudgetView } from './useBudgetView';
+import { useBudgetView, type BudgetView } from './useBudgetView';
 import { useBudgetRowMenu } from './BudgetRowMenu';
 import { useCollapsedGroups } from './useCollapsedGroups';
 import { useGroupPanel } from './GroupPanel';
@@ -42,11 +42,14 @@ type Open = { kind: 'need'; categoryId: string } | null;
 export function BudgetPage() {
   // The budget in the address decides what is read; writes go to `data.budgetId`, the budget whose figures are shown.
   const budgetId = useBudgetId();
-  const [view, setView] = useBudgetView(budgetId);
-  useBodyClass('plan', view.mode === 'plan');
+  const [chosen, setView] = useBudgetView(budgetId);
   // A phone shows the Board whatever was chosen, and the choice is kept for a wider screen (brief 9.2).
   const phone = useMediaQuery(PHONE_QUERY);
-  const layout = effectiveLayout(view.layout, phone);
+  const layout = effectiveLayout(chosen.layout, phone);
+  // Plan belongs to the List alone (owner, 21 December 2026): the Runway and the Board read, draw and write in Now, and the
+  // stored mode is kept as chosen, so the List shows it again. Everything below reads `view`, never `chosen`'s mode.
+  const view: BudgetView = { mode: effectiveMode(chosen.mode, layout), layout: chosen.layout };
+  useBodyClass('plan', view.mode === 'plan');
   const [params, setParams] = useSearchParams();
   const currentMonth = toIsoMonth(today());
   const month = parseMonthParam(params.get('month')) ?? currentMonth;
@@ -119,7 +122,7 @@ export function BudgetPage() {
 
   return (
     <div className="col">
-      <Headline data={shown} target={target} month={month} view={view} onView={setView} currentMonth={currentMonth} onMonth={setMonth} undo={undo} layoutSwitch={!phone} />
+      <Headline data={shown} target={target} month={month} view={view} onView={setView} currentMonth={currentMonth} onMonth={setMonth} undo={undo} layoutSwitch={!phone} modeSwitch={layout === 'list'} />
       {starting && data && (
         <GettingStartedCard data={data} facts={data.gettingStarted} accounts={accounts} withoutNeed={withoutNeed}
           onSetNeeds={(id) => setOpen({ kind: 'need', categoryId: id })} reopened={start.reopened} onAway={start.putAway} />
@@ -136,11 +139,11 @@ export function BudgetPage() {
             allGroups={data?.groups ?? []} groupName={groupPanel.name} />
         )}
         {layout === 'runway' && (
-          <RunwayLayout data={shown} empty={empty} view={view} today={today()} selectedId={selectedId} onSelect={setSelected} collapsed={collapsed} onToggle={toggle}
+          <RunwayLayout data={shown} empty={empty} today={today()} selectedId={selectedId} onSelect={setSelected} collapsed={collapsed} onToggle={toggle}
             shutGroups={shutGroups} onToggleGroup={onToggleGroup} rowMenu={rowMenu.hooks} allGroups={data?.groups ?? []} groupName={groupPanel.name} />
         )}
         {layout === 'board' && (
-          <BoardLayout data={shown} empty={empty} view={view} ctx={ctx} selectedId={selectedId} onSelect={setSelected}
+          <BoardLayout data={shown} empty={empty} ctx={ctx} selectedId={selectedId} onSelect={setSelected}
             shutGroups={shutGroups} onToggleGroup={onToggleGroup} rowMenu={rowMenu.hooks} />
         )}
         {selectedCat && (

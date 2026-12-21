@@ -10,7 +10,6 @@ import type { RowMenuHooks } from './BudgetRowMenu';
 import { EmptyCategories } from './EmptyCategories';
 import { GroupTwist, type GroupFolding } from './GroupTwist';
 import { PILL } from '../../budget/logic';
-import type { BudgetView } from './useBudgetView';
 
 /** The strip of pays and needs falling due in the next three weeks, above the Board's tiles: the server's list as sent. */
 export function ComingUp({ data }: { data: BudgetMonth }) {
@@ -28,18 +27,17 @@ export function ComingUp({ data }: { data: BudgetMonth }) {
   );
 }
 
-function Tile({ c, view, ctx, selected, onSelect, rowMenu }: {
-  c: BudgetCategory; view: BudgetView; ctx: TextContext; selected: boolean; onSelect: (id: string) => void; rowMenu: RowMenuHooks;
+function Tile({ c, ctx, selected, onSelect, rowMenu }: {
+  c: BudgetCategory; ctx: TextContext; selected: boolean; onSelect: (id: string) => void; rowMenu: RowMenuHooks;
 }) {
   const menu = rowMenu.props(c);
   // While Rename's box is in it, the tile is not a button: a box cannot sit inside one.
   const Tag = rowMenu.renaming(c) ? 'div' : 'button';
   const f = c.figures;
   const due = dueText(c);
-  // The meter and the Now line are month figures, so the two always agree whatever the scale.
-  const line = view.mode === 'now'
-    ? `${formatMoney(f.allocatedCents, true)} of ${formatMoney(f.monthNeededCents, true)} ${L.needed.toLowerCase()}`
-    : `Averages ${formatMoney(f.planCents, true)} a month`;
+  // The meter and the line are month figures, so the two always agree. The Board always shows Now: Plan belongs to the
+  // List alone (owner, 21 December 2026).
+  const line = `${formatMoney(f.allocatedCents, true)} of ${formatMoney(f.monthNeededCents, true)} ${L.needed.toLowerCase()}`;
   return (
     <Tag type={Tag === 'button' ? 'button' : undefined} className={'tile ' + PILL[f.status] + (c.items.length ? ' wide' : '') + (selected ? ' sel' : '')}
       aria-current={selected ? 'true' : undefined} onClick={() => onSelect(c.id)} {...menu}>
@@ -59,8 +57,8 @@ function Tile({ c, view, ctx, selected, onSelect, rowMenu }: {
 }
 
 /** The Board layout: each group's categories as tiles (brief 9.2). Also the phone layout. `data.groups` is `visibleGroups`: hidden categories out (owner, 4 December 2026). */
-export function BoardLayout({ data, empty, view, ctx, selectedId, onSelect, shutGroups, onToggleGroup, rowMenu }: GroupFolding & {
-  data: BudgetMonth; empty: EmptyReason | null; view: BudgetView; ctx: TextContext; selectedId: string | null; onSelect: (id: string) => void;
+export function BoardLayout({ data, empty, ctx, selectedId, onSelect, shutGroups, onToggleGroup, rowMenu }: GroupFolding & {
+  data: BudgetMonth; empty: EmptyReason | null; ctx: TextContext; selectedId: string | null; onSelect: (id: string) => void;
   rowMenu: RowMenuHooks;
 }) {
   const groups = data.groups.filter((g) => g.categories.length > 0);
@@ -79,7 +77,7 @@ export function BoardLayout({ data, empty, view, ctx, selectedId, onSelect, shut
             </h2>
             {open && (
               <div className="tiles" role="group" aria-label={g.name}>
-                {g.categories.map((c) => <Tile key={c.id} c={c} view={view} ctx={ctx} selected={selectedId === c.id} onSelect={onSelect} rowMenu={rowMenu} />)}
+                {g.categories.map((c) => <Tile key={c.id} c={c} ctx={ctx} selected={selectedId === c.id} onSelect={onSelect} rowMenu={rowMenu} />)}
               </div>
             )}
           </Fragment>

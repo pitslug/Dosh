@@ -249,17 +249,16 @@ describe('the month on the budget page', () => {
 });
 
 describe('the mode on the budget page', () => {
-  for (const layout of ['list', 'runway', 'board'] as const) {
-    it(`draws the purple band under the second row in Plan, in the ${layout} layout`, async () => {
-      open('?month=2026-12', { mode: 'plan', layout });
-      const second = await bar();
-      const band = await waitFor(() => document.querySelector('.modebar') as HTMLElement);
-      expect(band.textContent).toMatch(/^Plan: averaged figures\..*Pay \$[\d,]+, costs \$[\d,]+, left over \$[\d,−-]+ a month\.$/);
-      expect(second.compareDocumentPosition(band) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-      // Plan has no small line beside the month.
-      expect(second.querySelector('.subline')?.textContent).toBe('');
-    });
-  }
+  // Plan belongs to the List alone (owner, 21 December 2026); the Runway and the Board are `PlanListOnly.test.tsx`'s.
+  it('draws the purple band under the second row in Plan, in the List', async () => {
+    open('?month=2026-12', { mode: 'plan', layout: 'list' });
+    const second = await bar();
+    const band = await waitFor(() => document.querySelector('.modebar') as HTMLElement);
+    expect(band.textContent).toMatch(/^Plan: averaged figures\..*Pay \$[\d,]+, costs \$[\d,]+, left over \$[\d,−-]+ a month\.$/);
+    expect(second.compareDocumentPosition(band) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Plan has no small line beside the month.
+    expect(second.querySelector('.subline')?.textContent).toBe('');
+  });
 
   it('draws no band in Now, and says the weeks counted beside the month, without the old words', async () => {
     open('?month=2026-12', { mode: 'now', layout: 'list' });

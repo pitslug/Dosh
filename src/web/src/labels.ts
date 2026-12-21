@@ -66,6 +66,8 @@ export const L = {
 
   now: 'Now',
   plan: 'Plan',
+  /** The greyed Now, Plan switch's title on the Runway and the Board (owner, 21 December 2026). */
+  planOnList: 'Plan is on the List',
   actual: 'actual',
   averaged: 'averaged',
 
@@ -101,7 +103,6 @@ export const RUNWAY_TEXT = {
   billFalls: 'Falls due here',
   billNotCovered: 'Due, not covered',
   fundedLine: 'Funded-ahead line',
-  planNote: `Averaged amount a week. ${L.now} shows when money is needed.`,
 } as const;
 export const payFlagText = (names: string[]): string => `${L.pay}: ${names.join(', ')}`;
 

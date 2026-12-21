@@ -37,7 +37,6 @@ Open items found during the build that were not fixed in the slice that found th
 
 
 ## Ideas from the owner (1 December 2026)
-- **Plan on the Runway and the Board** (owner, 15 December 2026: after 1.0.0, a question). In Plan the Runway fills every week with the same averaged figure, which says nothing a date can, and the Board's tiles only change their line to 'Averages $X a month'. Decide whether Plan belongs to List alone (Now/Plan hidden or switched to Now on the other layouts), which would remove a feature, so not before 1.0.0.
 - **Drag and drop to reorder** (owner, 14 December 2026: after 1.0.0; 17 December 2026: set aside, maybe never: nested categories make it harder than it is worth and an order is rarely changed. The one-write reorder and account order were built instead, `docs/SPEC.md` 4.32. If it comes back: a grip on hover, the List layout only, same level only). Today categories and groups move by the ↑ and ↓ buttons in the Categories window, and accounts by the ↑ and ↓ buttons in the Accounts window, each press one order write (`docs/SPEC.md` 4.32). Wanted: drag a category or line item within and between groups, and a group, on the budget page (List and Runway) and in the Categories window; drag an account within its group in the side panel. A drop would be one of the order writes 4.32 built (one serialisable save, the whole list), never several PATCHes, which a failure could leave half done (as the ↑/↓ buttons' PATCHes once could); a drop between groups is the existing move, with its rules (payment groups, line items, 'Name what is there'). The ↑/↓ buttons stay as the keyboard way; no layout change while dragging moves a figure. Needs a mock-up and a SPEC section first.
 
 
@@ -47,6 +46,8 @@ Open items found during the build that were not fixed in the slice that found th
 
 
 ## Left after the budget table became month only (owner, 3 December 2026)
+
+- **The month read at the week scale has no caller** (21 December 2026, after Plan became the List's alone). `GET /budget/{month}?scale=week`, and the writes that answer with the month at `week`, were only for the Runway's Plan read, which the web client no longer makes. A quick look finds no other user: `src/phone/contract.json` lists only `scale=month`, and the AI assistant reads `Scale.Month`. Confirm both, then drop `week` from `BudgetQuery.ReadScale` (and its refusal words, SPEC 4.6) in a change of its own.
 
 
 

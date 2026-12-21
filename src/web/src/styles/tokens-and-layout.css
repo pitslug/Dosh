@@ -54,6 +54,8 @@ small { color: var(--muted); font-size: calc(12.5px * var(--type-scale)); }
 .seg button { border: 0; background: none; padding: 6px 12px; border-radius: 6px; color: var(--muted); font-weight: 500; }
 .seg button[aria-pressed="true"] { background: var(--ink); color: #fff; }
 .seg.mode button[aria-pressed="true"] { background: var(--mode); }
+/* Plan is on the List only (owner, 21 December 2026): on the Runway and the Board the switch stays in its place, greyed. */
+.seg[aria-disabled="true"] button { cursor: default; opacity: .45; }
 .modebar { margin: 0 20px 14px; padding: 8px 14px; border-left: 5px solid var(--mode); background: var(--mode-bg); border-radius: 0 6px 6px 0; }
 .modebar b { color: var(--mode); }
 
