@@ -1,0 +1,25 @@
+import type { IsoDate, SimulationResult } from '../api/types';
+import { pointAt } from './pointAt';
+import { monthText, wholeMoney } from './words';
+
+/**
+ * The balance chart's tip at a date under the pointer: the server's figures at one point, titled with that point's date.
+ * While your strategy runs it is the strategy's point, with minimum only read on that date. After the strategy has ended it
+ * is minimum only's point, and the strategy says it has ended: none of its last figures (offset, interest so far) are shown
+ * under a later date they do not belong to.
+ */
+export function balanceTip({ series, tiles }: Pick<SimulationResult, 'series' | 'tiles'>, iso: IsoDate): { date: IsoDate; rows: [string, string][] } | null {
+  const last = series.strategy.at(-1);
+  const b = pointAt(series.minimum, iso);
+  // Past both lines' ends (minimum only ending first, as debt recycling can make it), the later end: the strategy's.
+  if (last && (last.date >= iso || !b || b.date <= last.date)) {
+    const s = pointAt(series.strategy, iso);
+    if (!s) return null;
+    const m = pointAt(series.minimum, s.date);
+    return { date: s.date, rows: [['Minimum only', wholeMoney(m?.balanceCents ?? 0)], ['Your strategy', wholeMoney(s.balanceCents)], ['Offset', wholeMoney(s.offsetCents)],
+      ['Net owing', wholeMoney(s.netOwingCents)], ['Interest so far', wholeMoney(s.interestToDateCents)]] };
+  }
+  if (!b) return null;
+  const ended = tiles.cleared && tiles.paidOff ? `Paid off ${monthText(tiles.paidOff)}` : 'Ended';
+  return { date: b.date, rows: [['Minimum only', wholeMoney(b.balanceCents)], ['Your strategy', ended]] };
+}

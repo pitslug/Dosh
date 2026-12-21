@@ -337,6 +337,41 @@ describe('scenarios', () => {
     expect(asked.defaultPrevented).toBe(true);
   });
 
+  it('a link in the app asks before leaving changes not saved: Stay keeps the page, Leave goes', async () => {
+    await openMortgage();
+    const nav = screen.getByRole('navigation', { name: 'Main' });
+    const accounts = within(nav).getByRole('link', { name: 'Accounts' });
+    const away = must(accounts.getAttribute('href') ?? undefined);
+    type('Your repayment, per fortnight', '2,950.00');
+    accounts.focus();
+    fireEvent.click(accounts);
+    const q = await screen.findByRole('alertdialog');
+    expect(within(q).getByText('Mortgage has changes not saved. Leave this page?')).toBeTruthy();
+    expect(where()).toBe(PAGE);
+    expect(document.activeElement).toBe(within(q).getByRole('button', { name: 'Stay' }));
+    fireEvent.click(within(q).getByRole('button', { name: 'Stay' }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(where()).toBe(PAGE);
+    expect(box('Your repayment, per fortnight').value).toBe('2,950.00');
+    await waitFor(() => expect(document.activeElement).toBe(accounts));
+    fireEvent.click(accounts);
+    fireEvent.keyDown(await screen.findByRole('alertdialog'), { key: 'Escape' });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(where()).toBe(PAGE);
+    fireEvent.click(accounts);
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Leave' }));
+    await waitFor(() => expect(where()?.startsWith(away)).toBe(true));
+  });
+
+  it('a link in the app asks nothing when nothing is unsaved', async () => {
+    await openMortgage();
+    const accounts = within(screen.getByRole('navigation', { name: 'Main' })).getByRole('link', { name: 'Accounts' });
+    const away = must(accounts.getAttribute('href') ?? undefined);
+    fireEvent.click(accounts);
+    await waitFor(() => expect(where()?.startsWith(away)).toBe(true));
+    expect(screen.queryByText(/Leave this page\?/)).toBeNull();
+  });
+
   it('says a scenario that no longer reads could not be read', async () => {
     server.api = fixtures({ loanScenarios: [{ budgetId: B, scenarios: [{ name: 'Old one', accountId: null, inputs: null }] }] });
     open(PAGE);
@@ -454,11 +489,19 @@ describe('the bar and the finder', () => {
     const forBudget = api.forBudget.bind(api);
     server.api = { ...api, forBudget: (id) => ({ ...forBudget(id), getLoanScenario: () => Promise.reject(new ApiError(404, 'There is no scenario with id x.')) }) };
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Yes, delete' }));
-    await waitFor(() => expect(picker().getAttribute('aria-expanded')).toBe('true'));
-    expect(screen.queryByText('Delete the scenario Mortgage?')).toBeNull();
-    expect(screen.queryByRole('region', { name: 'Inputs' })).toBeNull();
-    expect(picker().textContent).not.toContain('Mortgage');
+    // No click left as window.event, which would make React commit at once and hide a focus move made too early.
+    vi.stubGlobal('event', undefined);
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Yes, delete' }));
+      await waitFor(() => expect(picker().getAttribute('aria-expanded')).toBe('true'));
+      expect(screen.queryByText('Delete the scenario Mortgage?')).toBeNull();
+      expect(screen.queryByRole('region', { name: 'Inputs' })).toBeNull();
+      expect(picker().textContent).not.toContain('Mortgage');
+      // The question's button has gone: the focus is put on the picker, never left on nothing.
+      await waitFor(() => expect(document.activeElement).toBe(picker()));
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('Add as a redraw is off when the amount is available at the start, and while the results are not for what is on screen', async () => {

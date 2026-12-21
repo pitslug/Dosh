@@ -11,6 +11,7 @@ import { monthShortYear, shortDate, shortDateYear, toIso } from '../dates';
 import { formatMoney } from '../money';
 import { keys, refreshAfterWrite, useAccounts, useValuations, valuationsQuery } from '../queries';
 import { useToast } from '../ui/Toast';
+import { useFocusTarget } from '../ui/useFocusTarget';
 import { blankForm, bodyOf, formOf, moneyEntry, PROPERTY_GROWTH_MAX_BP, PROPERTY_GROWTH_MIN_BP, rateEntry, refreshed, refreshWords, type ListKind, type SimForm } from './form';
 import { SimInputs } from './SimInputs';
 import { SimResults } from './SimResults';
@@ -35,7 +36,9 @@ type Next = { kind: 'open'; id: string } | { kind: 'loan'; accountId: string } |
 type Ask =
   | { kind: 'saveas' | 'rename'; name: string; err: string; then?: Next }
   | { kind: 'delete'; err: string }
-  | { kind: 'leave'; then: Next; err: string };
+  | { kind: 'leave'; then: Next; err: string }
+  /** A link in the app that leaves this page, followed only on Leave. */
+  | { kind: 'away'; to: string; err: string };
 
 const dirtyOf = (c: Current | null) => !!c?.form && (c.saved === null || c.saved.name !== c.name || c.saved.form !== JSON.stringify(c.form));
 
@@ -62,6 +65,7 @@ export function LoanSimulatorPage() {
   const [headError, setHeadError] = useState('');
   const [busy, setBusy] = useState(false);
   const pickerRef = useRef<HTMLButtonElement>(null);
+  const focusTo = useFocusTarget();
   const anchorRef = useRef<HTMLDivElement>(null);
   const askRef = useRef<HTMLInputElement>(null);
   const askYesRef = useRef<HTMLButtonElement>(null);
@@ -107,6 +111,24 @@ export function LoanSimulatorPage() {
     window.addEventListener('beforeunload', onLeave);
     return () => window.removeEventListener('beforeunload', onLeave);
   }, [dirty]);
+  // A link in the app that leaves this page asks in the bar first. The router here is not a data router, so it has no
+  // blocker: a plain left click on a link to another address of this app is held before the link's own handler sees it.
+  const here = location.pathname + location.search;
+  useEffect(() => {
+    if (!dirty) return;
+    const onClick = (e: MouseEvent) => {
+      if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+      const a = e.target instanceof Element ? e.target.closest('a[href]') : null;
+      if (!(a instanceof HTMLAnchorElement) || (a.target && a.target !== '_self') || a.hasAttribute('download')) return;
+      const url = new URL(a.href, window.location.href);
+      if (url.origin !== window.location.origin || url.pathname + url.search === here) return;
+      e.preventDefault();
+      e.stopPropagation();
+      openAsk({ kind: 'away', to: url.pathname + url.search + url.hash, err: '' });
+    };
+    document.addEventListener('click', onClick, true);
+    return () => document.removeEventListener('click', onClick, true);
+  }, [dirty, here]);
 
   const loanName = (id: string | null) => (id ? accounts?.find((a) => a.id === id)?.name ?? null : null);
   const show = useCallback((next: Current) => {
@@ -246,6 +268,8 @@ export function LoanSimulatorPage() {
         generation.current++;
         setCur(null);
         setPickerOpen(true);
+        // The question's button has gone with it: the focus goes to the picker deliberately, once it is drawn open.
+        focusTo(() => pickerRef.current);
       }
       return;
     }
@@ -254,6 +278,7 @@ export function LoanSimulatorPage() {
       if (await saveOver(c, fail)) void perform(a.then);
       return;
     }
+    if (a.kind === 'away') { navigate(a.to); return; }
     const name = askRef.current?.value ?? a.name;
     if (a.kind === 'rename') {
       if (c.id === null || !c.saved?.body) {
@@ -450,6 +475,7 @@ export function LoanSimulatorPage() {
         onAnswerLeave={(choice) => {
           if (choice === 'cancel') putAway();
           else if (choice === 'discard' && ask.kind === 'leave') void perform(ask.then);
+          else if (choice === 'discard' && ask.kind === 'away') navigate(ask.to);
           else void answerAsk(true);
         }} />}
 
@@ -483,6 +509,16 @@ function AskBar({ ask, name, inputRef, yesRef, onKey, onAnswer, onAnswerLeave }:
         <b id="ask-q">Delete the scenario {name}?</b>
         <button type="button" className="btn" ref={yesRef} onClick={() => onAnswer(true)}>Yes, delete</button>
         <button type="button" className="btn ghost" onClick={() => onAnswer(false)}>Keep</button>{err}
+      </div>
+    );
+  }
+  if (ask.kind === 'away') {
+    // Stay takes the focus: Enter or a slip of the hand keeps what was typed.
+    return (
+      <div className="selbar" role="alertdialog" aria-labelledby="ask-q" onKeyDown={(e) => { if (e.key === 'Escape') { e.preventDefault(); onAnswerLeave('cancel'); } }}>
+        <b id="ask-q">{name} has changes not saved. Leave this page?</b>
+        <button type="button" className="btn ghost" onClick={() => onAnswerLeave('discard')}>Leave</button>
+        <button type="button" className="btn" ref={yesRef} onClick={() => onAnswerLeave('cancel')}>Stay</button>{err}
       </div>
     );
   }
