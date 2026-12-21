@@ -24,9 +24,27 @@ public class SupportedRuntimeTests
         var named = Named();
         Assert.Contains(named, n => n.File == "Dockerfile");
         Assert.Contains(named, n => n.File == "global.json");
-        Assert.Contains(named, n => n.File == "ci.yml");
         Assert.True(named.Count(n => n.File.EndsWith(".csproj", StringComparison.Ordinal)) >= 8, "Some projects were not read.");
         Assert.True(named.Select(n => n.Major).Distinct().Count() == 1, string.Join("; ", named.Select(n => $"{n.File}: {n.Major}")));
+    }
+
+    /// <summary>CI's .NET comes from global.json, so no workflow names a version of its own that could drift from it.</summary>
+    [Fact]
+    public void Every_workflow_that_sets_up_dotnet_takes_its_version_from_global_json()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "global.json"))) root = root.Parent;
+        Assert.NotNull(root);
+        var setups = 0;
+        foreach (var workflow in Directory.EnumerateFiles(Path.Combine(root.FullName, ".github", "workflows"), "*.yml"))
+        {
+            var text = File.ReadAllText(workflow);
+            Assert.DoesNotContain("dotnet-version:", text);
+            var here = Regex.Matches(text, @"uses: actions/setup-dotnet@").Count;
+            Assert.Equal(here, Regex.Matches(text, @"global-json-file: global\.json").Count);
+            setups += here;
+        }
+        Assert.True(setups >= 4, "No workflow was read.");
     }
 
     [Fact]
@@ -60,7 +78,6 @@ public class SupportedRuntimeTests
             foreach (var project in Directory.EnumerateDirectories(Path.Combine(root.FullName, folder)).SelectMany(d => Directory.EnumerateFiles(d, "*.csproj")))
                 Read(project, @"<TargetFramework>net(\d+)\.");
         Read(Path.Combine(root.FullName, "Dockerfile"), @"mcr\.microsoft\.com/dotnet/[\w-]+:(\d+)\.");
-        Read(Path.Combine(root.FullName, ".github", "workflows", "ci.yml"), @"dotnet-version: (\d+)\.");
         using var kit = JsonDocument.Parse(File.ReadAllText(Path.Combine(root.FullName, "global.json")));
         named.Add(("global.json", Version.Parse(kit.RootElement.GetProperty("sdk").GetProperty("version").GetString()!).Major));
         using var tools = JsonDocument.Parse(File.ReadAllText(Path.Combine(root.FullName, ".config", "dotnet-tools.json")));
