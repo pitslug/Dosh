@@ -65,7 +65,7 @@ describe('Name what is there in the fixtures', () => {
       .rejects.toMatchObject({ status: 409, message: "Fuel card is the new line item's name too. Names are used once." });
     await expect(h.createCategory({ groupId: 'living', parentId: 'groceries', name: 'Fuel card', holdExistingAs: ' ' }))
       .rejects.toMatchObject({ status: 400, message: 'A name is required.' });
-    await h.updateCategory('groceries', { isHidden: true });
+    await h.hideCategory('2026-12', 'groceries');
     await expect(h.createCategory({ groupId: 'living', parentId: 'groceries', name: 'Fuel card', holdExistingAs: 'Weekly shop' }))
       .rejects.toMatchObject({ status: 409, message: 'Groceries is hidden. Show it before naming a line item to hold what is there.' });
   });

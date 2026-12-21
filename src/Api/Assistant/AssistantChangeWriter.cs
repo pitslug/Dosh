@@ -161,15 +161,18 @@ internal sealed class AssistantChangeWriter(AppDbContext db, CurrentBudget curre
     {
         if (e is DbUpdateConcurrencyException) return true;
         if (e is not DbUpdateException) return false;
+        if (UniqueClash.On(e, MarkIndexes)) return true;
         for (e = e.InnerException; e is not null; e = e.InnerException)
         {
-            if (e is Npgsql.PostgresException { SqlState: "23505" } unique && unique.ConstraintName is "PK_AssistantMarks" or "IX_AssistantMarks_Id") return true;
             if (e is Npgsql.PostgresException { SqlState: "23503" } foreign && foreign.ConstraintName == "FK_AssistantMarks_Transactions_TransactionId") return true;
-            if (e is SqliteException { SqliteExtendedErrorCode: 1555 or 2067 } sqlite && sqlite.Message.Contains("AssistantMarks.", StringComparison.Ordinal)) return true;
             if (e is SqliteException { SqliteExtendedErrorCode: 787 }) return true;
         }
         return false;
     }
+
+    /// <summary>The marks' primary key and unique index on <c>Id</c>; sqlite names the table's columns either way.</summary>
+    private static readonly UniqueIndex[] MarkIndexes =
+        [UniqueIndex.PrimaryKey("PK_AssistantMarks", "AssistantMarks."), UniqueIndex.Named("IX_AssistantMarks_Id", "AssistantMarks.")];
 
     /// <summary>
     /// The arguments: exactly <c>transactions</c>, 1 to 50 objects of <c>{ id, version }</c> (and <c>category</c> to categorise), each id

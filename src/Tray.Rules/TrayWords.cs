@@ -56,6 +56,14 @@ public static class TrayWords
     /// <summary>{0}: the username typed.</summary>
     public const string ResetUnknownUser = "No user is called {0}.";
 
+    /// <summary>The password was set for a user who is turned off, so they still cannot sign in. {0}: the username typed.</summary>
+    public const string ResetDoneTurnedOff =
+        "The password is set, but {0} is turned off, so they cannot sign in until an administrator turns them back on.";
+
+    /// <summary>The password was set while password sign-in is off, so it cannot be used to sign in.</summary>
+    public const string ResetDonePasswordOff =
+        "The password is set, but password sign-in is turned off. Sign in with single sign-on, or ask an administrator to turn password sign-in on.";
+
     /// <summary>Any other reset outcome.</summary>
     public const string ResetFailed = "The password could not be set. Try again, or open the logs folder.";
 
@@ -72,11 +80,17 @@ public static class TrayWords
     public const string Busy = "{0} is busy. Try again in a moment.";
 
     /// <summary>
-    /// The single-instance name is held by another Windows account, so this tray cannot start. {0}: the display name.
+    /// One of the tray's event names is held by another Windows account, so this tray cannot start. {0}: the display name.
     /// Owner, 19 December 2026.
     /// </summary>
     public const string NameHeldElsewhere =
         "{0} is already running for another Windows account on this PC. Sign out of that account, then try again.";
+
+    /// <summary>
+    /// The tray's start failed for a reason of its own (the data folder or its lock file could not be used). {0}: the display
+    /// name. Security review, 21 December 2026.
+    /// </summary>
+    public const string CouldNotStart = "{0} could not start because its data folder could not be used. Check that the folder is on this PC and that you may change it.";
 
     // The menu: Open, Restart to update, More and Quit at the top; More's entries after them, in their order.
     public const string Open = "Open";

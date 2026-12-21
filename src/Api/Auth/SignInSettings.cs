@@ -96,6 +96,13 @@ public sealed class SignInSettingsService(
         }
     }
 
+    /// <summary>
+    /// Whether password sign-in is on, from the environment's <c>AUTH_PASSWORD_ENABLED</c>, else the stored setting
+    /// (<paramref name="storedRow"/>), else on. The one rule: the snapshot and recovery's outcome both read it.
+    /// </summary>
+    internal static bool PasswordSignInOn(AuthSettings env, string? storedRow) =>
+        env.EnvPasswordEnabled ?? AuthSettings.ParseBool(string.IsNullOrWhiteSpace(storedRow) ? null : storedRow) ?? true;
+
     private SignInSnapshot Build(IReadOnlyDictionary<string, string> rows)
     {
         var env = environment.Value;
@@ -108,7 +115,9 @@ public sealed class SignInSettingsService(
         SettingValue<string> TextOr(string? fromEnv, string key, string fallback) =>
             fromEnv is not null ? new(fromEnv, true) : new(Row(key) ?? fallback, false);
 
-        var password = _passwordForcedOn ? new SettingValue<bool>(true, true) : Bool(env.EnvPasswordEnabled, AuthSettingKeys.PasswordEnabled, true);
+        var password = _passwordForcedOn
+            ? new SettingValue<bool>(true, true)
+            : new SettingValue<bool>(PasswordSignInOn(env, Row(AuthSettingKeys.PasswordEnabled)), env.EnvPasswordEnabled is not null);
 
         var issuer = Text(env.EnvOidcIssuer, AuthSettingKeys.OidcIssuer);
         string? secret = env.EnvOidcClientSecret;

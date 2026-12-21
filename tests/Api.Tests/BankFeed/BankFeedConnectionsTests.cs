@@ -112,6 +112,22 @@ public class BankFeedConnectionsTests
     }
 
     [Fact]
+    public async Task A_list_read_after_the_first_unprotects_no_private_key()
+    {
+        await using var app = BankFeedApp.Start();
+        await app.SetUpConnectAsync();
+        var admin = await app.AdminAsync();
+        Assert.Equal(HttpStatusCode.Redirect, (await app.CallbackAsync(admin, await app.StartAsync(admin))).StatusCode);
+        await admin.GetStringAsync(BankFeedApp.FeedPath("/connections"));
+        app.Unprotects.Reset();
+
+        var list = JsonNode.Parse(await admin.GetStringAsync(BankFeedApp.FeedPath("/connections")))!.AsArray();
+
+        Assert.Equal("working", (string?)Assert.Single(list)!["state"]);
+        Assert.Equal(0, app.Unprotects.Count);
+    }
+
+    [Fact]
     public async Task Removing_a_connection_deletes_it_and_its_links_and_keeps_every_transaction()
     {
         await using var app = BankFeedApp.Start();

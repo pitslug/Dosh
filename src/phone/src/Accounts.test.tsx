@@ -17,10 +17,13 @@ const ME: Me = { id: 'u1', username: 'alex', displayName: 'Alex', isAdmin: true,
 let api: Api, home: BudgetApi, id: string;
 let heardBy: Parameters<typeof session.apiFor>[1] = {};
 let appState: (state: 'active') => void = () => undefined;
+/** What the app does with a press of Sign out: goes ahead (`going`), unless a test says it is turned away. */
+let signingOut = (going: () => void) => going();
 
 beforeEach(() => {
   jest.useFakeTimers({ now: new Date(2026, 11, 10, 9, 14), doNotFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'setImmediate', 'clearImmediate', 'queueMicrotask', 'nextTick', 'performance', 'requestAnimationFrame', 'cancelAnimationFrame'] });
   jest.mocked(session.lastBudget).mockResolvedValue(null);
+  signingOut = (going) => going();
   const heard = new Set<(state: 'active') => void>();
   appState = (state) => { for (const f of heard) f(state); };
   jest.spyOn(AppState, 'addEventListener').mockImplementation((_, f) => { heard.add(f); return { remove: () => { heard.delete(f); } } as never; });
@@ -37,7 +40,7 @@ async function open({ fed = [], ...options }: Omit<FixtureOptions, 'fedRows'> & 
   home = api.forBudget(id);
   await before();
   jest.mocked(session.apiFor).mockImplementation((_, heard) => { heardBy = heard ?? {}; return watched(api); });
-  await render(<SignedIn server="https://a.example" me={ME} onEnded={() => undefined} onSignOut={() => undefined} />);
+  await render(<SignedIn server="https://a.example" me={ME} onEnded={() => undefined} onSignOut={(going) => signingOut(going)} />);
   await screen.findByText('Groceries');
   await fireEvent.press(await screen.findByRole('tab', { name: /^Accounts/ }));
   await screen.findByText('Bills account');
@@ -691,7 +694,7 @@ describe('splitting', () => {
   it('names a line whose category was hidden since, and still saves it as it is', async () => {
     const id = await stored([['fuel', -3000], ['household', -1000]]);
     await fireEvent.press(button('Close'));
-    await home.updateCategory('fuel', { isHidden: true });
+    await home.hideCategory('2026-12', 'fuel');
     await act(async () => { focusManager.setFocused(false); focusManager.setFocused(true); }); jest.setSystemTime(new Date(2026, 11, 10, 9, 20));
     await act(async () => { focusManager.setFocused(false); focusManager.setFocused(true); }); await rest(500);
     await press('Split Shop');
@@ -771,6 +774,51 @@ describe('what could go wrong', () => {
     await fireEvent.press(button(/^Family|budgets and signing out/)); await press('Sign out');
     await letGo(); await rest(300);
     expect(sent).toHaveLength(1);
+  });
+  it('goes on sending approvals when a press of Sign out is turned away', async () => {
+    await open({ fed: [1, 2].map((n) => ({ ...FED, amountCents: -100 * n, payeeName: 'Corner Fruit Shop' })) }); await toList();
+    signingOut = () => undefined; // the app is busy with something else, and does nothing with the press
+    const { sent, letGo } = holdEdits();
+    try {
+      const ticks = screen.getAllByRole('button', { name: 'Approve Corner Fruit Shop' });
+      await fireEvent.press(ticks[0]!); await fireEvent.press(ticks[1]!);
+      await fireEvent.press(screen.getByRole('tab', { name: 'Budget' }));
+      await fireEvent.press(button(/^Family|budgets and signing out/)); await press('Sign out');
+      await letGo(); await waitFor(() => expect(sent).toHaveLength(2));
+    } finally { await letGo(); }
+  });
+  it.each([['saved', /^Category, /], ['deleted', null]] as const)('keeps a row it %s through its form unpressable until the list has been read again', async (_, change) => {
+    await open({ fed: [{ ...FED, amountCents: -400, payeeName: 'New Corner Shop' }] }); await toList();
+    await fireEvent.press(button(/^New Corner Shop, /));
+    await screen.findByText('Edit transaction');
+    if (change) { await fireEvent.press(button(change)); await pick('Holiday'); }
+    const real = home.listAllTransactions.bind(home), give = jest.spyOn(home, 'updateTransaction');
+    let letGo = () => undefined as void;
+    const held = new Promise<void>((go) => { letGo = go; });
+    home.listAllTransactions = async (q) => { const r = await real(q); await held; return r; };
+    try {
+      await fireEvent.press(change ? button('Save and approve') : screen.getByText('Delete transaction'));
+      await waitFor(() => expect(screen.queryByText('Edit transaction')).toBeNull()); await rest();
+      // Its chips, whichever the payee's categories now offer.
+      const chips = screen.getAllByRole('button', { name: / for New Corner Shop$/ });
+      for (const chip of chips) { expect(chip).toBeDisabled(); await fireEvent.press(chip); }
+      expect(screen.queryByText('Category')).toBeNull();
+      await fireEvent.press(button(/^New Corner Shop, /));
+      expect(screen.queryByText('Edit transaction')).toBeNull();
+      expect(give).toHaveBeenCalledTimes(change ? 1 : 0);
+    } finally { letGo(); }
+    await waitFor(() => expect(screen.queryAllByRole('button', { name: / for New Corner Shop$/ }).length).toBe(0));
+  });
+  it('lets a row its form could not change be pressed again at once', async () => {
+    await open({ fed: [{ ...FED, amountCents: -400, payeeName: 'New Corner Shop' }] }); await toList();
+    home.updateTransaction = async () => { throw new ApiError(400, 'That category cannot be used here.', null, null, { detail: 'x' }); };
+    await fireEvent.press(button(/^New Corner Shop, /));
+    await fireEvent.press(button(/^Category, /)); await pick('Holiday');
+    await fireEvent.press(button('Save and approve'));
+    expect(await screen.findByText('That category cannot be used here.')).toBeTruthy();
+    await fireEvent.press(button('Close'));
+    await waitFor(() => expect(screen.queryByText('Edit transaction')).toBeNull());
+    for (const chip of screen.getAllByRole('button', { name: / for New Corner Shop$/ })) expect(chip).not.toBeDisabled();
   });
   it.each([['those that wait', true], ['all of them', undefined]])('draws an approved row once, when the read of %s lands last', async (_, last) => {
     await open({ fed: [1, 2, 3].map((n) => ({ ...FED, amountCents: -100 * n, payeeName: `Shop ${n}` })) }, async () => {
@@ -884,6 +932,16 @@ describe('what could go wrong', () => {
     await fireEvent.press(button('Add transaction'));
     await fireEvent.press(button('Category, choose')); await pick('Household');
     expect(button('Save')).toBeDisabled();
+  });
+  it.each([['nothing was changed', false, 'Not approved. Open it again to check it.'], ['it was changed', true, 'Saved, not approved.']])('says a row its form sends is not approved when %s and the server leaves it waiting', async (_, changing, words) => {
+    await open({ fed: [{ ...FED, amountCents: -16730, payeeName: 'Corner Fruit Shop' }] }); await toList();
+    const real = home.updateTransaction.bind(home);
+    home.updateTransaction = async (t, b) => ({ ...(await real(t, { ...b, approveIfReady: false })), approvedNow: false });
+    await fireEvent.press(button(/^Corner Fruit Shop, −\$167\.30, /));
+    if (changing) { await fireEvent.press(button(/^Category, /)); await pick('Holiday'); }
+    await fireEvent.press(button(changing ? 'Save and approve' : 'Approve'));
+    expect(await screen.findByText(words)).toBeTruthy();
+    expect(screen.queryByText('Saved.')).toBeNull();
   });
   it('says a row is saved, not approved, when the server leaves it waiting', async () => {
     await open(); await toList();

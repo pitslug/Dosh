@@ -10,7 +10,12 @@ Open items found during the build that were not fixed in the slice that found th
 - Needs by a date, top up: a payment still outstanding when the next cycle begins leaves its money counted towards the new cycle, so that month asks too little (for a cycle longer than a month, the whole cycle asks nothing and shows covered) and the line goes short when both land; the forward figures do not show it. Cannot be fixed without tying payments to occurrences, which `docs/SPEC.md` 4.15 removed. Watch it in the parallel-run month. (owner, 5 December 2026: keep watching.)
 
 
+- Which need by a date a category shows has two readings: the budget read keeps only readable `Need` rows before `OneNeed.ShownByCategory` (`BudgetSnapshot`, through `StoredShapes.Readable`), so a need by a date beside an unreadable `Need` row is shown, while `OneNeed.BillAsync` (the need read, the account's `loan.nextDue`) lets any `Need` row win. A new budget from another (`BudgetCopy`, `docs/SPEC.md` 4.43) follows the budget read. Reconcile the two (probably readable rows only, everywhere), or document why they differ.
 - Merge a bank row with a row from the YNAB import (or HTTP ingest): today Merge accepts only a row typed in Dosh, so the days where the import and the bank feed overlap stay doubled. Proposed (8 December 2026): the bank row survives and takes the imported row's payee, category or split and memo; the imported row is deleted with a tombstone so a re-run never brings it back; one undo step, no Unmatch. Owner, 8 December 2026: an edge case, leave for now.
+
+## Security review (21 December 2026), left after the server fixes
+- Bulk ids are capped at 5,000, but a bulk delete of up to 5,000 transfers or splits still touches more rows than the largest undo step and records none (`UndoStepAccessTests.A_change_of_more_than_the_largest_step_records_no_step_but_is_made`).
+- An ingest `importId` is not cleaned of control characters (only checked for length); a NUL in one fails that batch on Postgres, now as a 500.
 
 ## UI text review (owner, 13 December 2026), left for later
 - **Months apart in the need window.** The pay form now says "Months apart" and "Weeks apart" (review row B41), but the need window's custom repeat and its server refusal still say "Every how many months" (`mockups/need-window.html`, `CategoryNeedService.cs`). Make the two forms match, with the refusal's fixture and pinned tests.

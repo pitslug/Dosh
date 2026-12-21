@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -102,11 +101,6 @@ public static partial class DesktopSettingsFile
     /// <summary>Writes the file whole: a temporary file beside it, then moved over it.</summary>
     public static void Write(string path, DesktopSettings value)
     {
-        lock (LockFor(path)) WriteUnlocked(path, value);
-    }
-
-    private static void WriteUnlocked(string path, DesktopSettings value)
-    {
         using var buffer = new MemoryStream();
         using (var json = new Utf8JsonWriter(buffer, new JsonWriterOptions { Indented = true }))
         {
@@ -122,24 +116,16 @@ public static partial class DesktopSettingsFile
         AtomicFile.WriteAllText(path, Encoding.UTF8.GetString(buffer.ToArray()));
     }
 
-    // One lock per file: the tray is one process, so a read, change and write of the file never interleaves with another.
-    private static readonly ConcurrentDictionary<string, object> Locks = new(
-        OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
-
-    private static object LockFor(string path) => Locks.GetOrAdd(Path.GetFullPath(path), _ => new object());
-
     /// <summary>
-    /// Reads the file, applies <paramref name="change"/> and writes the result, under the file's lock, so two changes to
-    /// different fields at once both land. The tray changes the file only through this. Returns what was written.
+    /// Reads the file, applies <paramref name="change"/> and writes the result. The tray changes the file only through this,
+    /// and only on its one thread (the start before the tray's loop runs on that thread too), so no two changes interleave.
+    /// Returns what was written.
     /// </summary>
     public static DesktopSettings Update(string path, Func<DesktopSettings, DesktopSettings> change)
     {
-        lock (LockFor(path))
-        {
-            var next = change(Read(path));
-            Write(path, next);
-            return next;
-        }
+        var next = change(Read(path));
+        Write(path, next);
+        return next;
     }
 
     /// <summary>A new install id: eight random lowercase hex characters, made at the first start.</summary>

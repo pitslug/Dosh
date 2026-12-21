@@ -177,6 +177,20 @@ public class BankFileReaderOfxTests
         Assert.Equal("A > B & <C>", Assert.Single(read.Rows).PayeeText);
     }
 
+    [Theory]
+    [InlineData("Bob&#39;s Shop", "Bob's Shop")]
+    [InlineData("Bob&#x27;s Shop", "Bob's Shop")]
+    [InlineData("Caf&#233; &amp; Co", "Caf\u00e9 & Co")]
+    [InlineData("Hot &#x1F525; Deals", "Hot \U0001F525 Deals")]
+    [InlineData("Odd &#; &#x; &#55296; &#1114112; &#12345678901; Ref", "Odd &#; &#x; &#55296; &#1114112; &#12345678901; Ref")]
+    public void Numeric_character_references_are_decoded_and_any_that_name_no_character_stay_as_text(string written, string read)
+    {
+        var rows = Read("<OFX><STMTRS><CURDEF>AUD</CURDEF><BANKTRANLIST><STMTTRN><DTPOSTED>20261201</DTPOSTED><TRNAMT>-1.00</TRNAMT>" +
+            "<NAME>" + written + "</NAME></STMTTRN></BANKTRANLIST></STMTRS></OFX>").Rows;
+
+        Assert.Equal(read, Assert.Single(rows).PayeeText);
+    }
+
     [Fact]
     public void An_OFX_amount_with_zero_decimals_beyond_two_reads()
     {

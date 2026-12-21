@@ -55,6 +55,30 @@ public class UserManagementFreshSignInTests
     }
 
     [Fact]
+    public async Task A_wrong_current_password_is_logged_with_the_user_and_address_only_and_counts_against_the_sign_in_throttle()
+    {
+        await using var app = AuthApp.Start();
+        var admin = app.Client();
+        await AuthApp.SetUpAdminAsync(admin);
+        var me = await admin.GetFromJsonAsync<AuthEndpoints.MeResponse>("/api/auth/me");
+        const string wrong = "wrong-guess-password";
+
+        for (var i = 0; i < LoginThrottle.MaxFailuresPerUsernameAndAddress; i++)
+            Assert.Equal("password", await FreshSignInNeeded(await PostJson(admin, "/api/users",
+                new { username = "guess.user", displayName = "Guess", password = "guess-password-1", currentPassword = wrong })));
+        var limited = await PostJson(admin, "/api/users", new { username = "guess.user", displayName = "Guess", password = "guess-password-1", currentPassword = AdminPassword });
+
+        // Five wrong proofs use up the attempts for this person at this address: even the right password now waits.
+        Assert.Equal(HttpStatusCode.TooManyRequests, limited.StatusCode);
+        var refused = app.Logs.Lines.Where(l => l.Contains("Fresh sign-in proof refused", StringComparison.Ordinal)).ToList();
+        Assert.Equal(LoginThrottle.MaxFailuresPerUsernameAndAddress, refused.Count);
+        Assert.All(refused, l => Assert.Contains(me!.Id.ToString(), l, StringComparison.Ordinal));
+        Assert.Contains(app.Logs.Lines, l => l.Contains("Fresh sign-in proof throttled " + me!.Id, StringComparison.Ordinal));
+        Assert.DoesNotContain(wrong, app.Logs.All, StringComparison.Ordinal);
+        Assert.DoesNotContain(AdminUsername, app.Logs.All, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Renaming_demoting_and_disabling_need_no_fresh_sign_in()
     {
         await using var host = NewHost();

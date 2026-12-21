@@ -48,7 +48,12 @@ const items = () => within(menu()).getAllByRole('menuitem');
 const item = (label: string) => within(menu()).getByRole('menuitem', { name: new RegExp(`^${label}`) });
 const toast = () => document.getElementById('toast')?.textContent;
 
-beforeEach(() => { sessionStorage.clear(); server.api = createFixtureApi({ signedIn: true, onBudgetNotFound: reportBudgetGone }); });
+// Marks a category hidden holding what it holds, as data hidden before Hide became the one way (owner, 21 December 2026).
+let captured: (categoryId: string) => void = () => { throw new Error('No budget yet.'); };
+const legacyHide = { hideHoldingMoney: (budgetId: string, hide: (categoryId: string) => void) => { if (budgetId === FIXTURE_BUDGET_ID) captured = hide; } };
+// The fixtures make a budget when it is first reached, which hands over its hide.
+const hideHolding = (categoryId: string) => { void home(); captured(categoryId); };
+beforeEach(() => { sessionStorage.clear(); server.api = createFixtureApi({ signedIn: true, onBudgetNotFound: reportBudgetGone, ...legacyHide }); });
 afterEach(() => { cleanup(); localStorage.clear(); });
 
 describe('the budget row menu', () => {
@@ -674,8 +679,8 @@ describe('Hidden, under the table', () => {
   });
 
   it('a hidden category has no row even while it holds money, and its group’s heading leaves it out', async () => {
-    await home().updateCategory('household', { isHidden: true });
-    await home().updateCategory('water', { isHidden: true });
+    hideHolding('household');
+    hideHolding('water');
     open();
     expect(await control(2)).toBeTruthy();
     const region = await categories();
@@ -691,9 +696,9 @@ describe('Hidden, under the table', () => {
   });
 
   it('lists hidden categories under the group each came from, a line item under its category, with Available only when not zero', async () => {
-    await home().updateCategory('household', { isHidden: true });
-    await home().updateCategory('water', { isHidden: true });
-    await home().createCategory({ groupId: 'living', name: 'Spare' }).then((c) => home().updateCategory(c.id, { isHidden: true }));
+    hideHolding('household');
+    hideHolding('water');
+    await home().createCategory({ groupId: 'living', name: 'Spare' }).then((c) => { hideHolding(c.id); });
     open();
     fireEvent.click(await control(3));
     const heads = Array.from(list().querySelectorAll('li.mhead')).map((h) => h.textContent);
@@ -706,8 +711,8 @@ describe('Hidden, under the table', () => {
   });
 
   it('choosing one shows it at once with a toast; the list stays open on the next entry and closes when none are left', async () => {
-    await home().updateCategory('household', { isHidden: true });
-    await home().updateCategory('cleaner', { isHidden: true });
+    hideHolding('household');
+    hideHolding('cleaner');
     const update = vi.spyOn(home(), 'updateCategory');
     open();
     fireEvent.click(await control(2));
@@ -724,7 +729,7 @@ describe('Hidden, under the table', () => {
   });
 
   it('the arrows, Home and End move; Escape and Tab close it with the focus back on the control; a click elsewhere closes it', async () => {
-    for (const id of ['household', 'cleaner', 'gifts']) await home().updateCategory(id, { isHidden: true });
+    for (const id of ['household', 'cleaner', 'gifts']) hideHolding(id);
     open();
     const button = await control(3);
     fireEvent.click(button);
@@ -746,7 +751,7 @@ describe('Hidden, under the table', () => {
   });
 
   it('a held Enter on an entry shows nothing', async () => {
-    await home().updateCategory('household', { isHidden: true });
+    hideHolding('household');
     const update = vi.spyOn(home(), 'updateCategory');
     open();
     fireEvent.click(await control(1));
@@ -755,7 +760,7 @@ describe('Hidden, under the table', () => {
   });
 
   it('a hidden category holding money is never offered in Cover either', async () => {
-    await home().updateCategory('household', { isHidden: true });
+    hideHolding('household');
     expect(must(findCategory((await home().getBudget('2026-12', 'month', 'now')).groups, 'household')).figures.availableCents).toBeGreaterThan(0);
     open();
     fireEvent.contextMenu(await rowOf('Eating out'), { clientX: 10, clientY: 10 });
@@ -767,7 +772,7 @@ describe('Hidden, under the table', () => {
   });
 
   it('the Runway has Hidden too, under its last row, and shows one again', async () => {
-    await home().updateCategory('household', { isHidden: true });
+    hideHolding('household');
     const update = vi.spyOn(home(), 'updateCategory');
     open('runway');
     const region = await categories();
@@ -780,7 +785,7 @@ describe('Hidden, under the table', () => {
   });
 
   it('the Board has no Hidden control (the Categories window brings a category back there)', async () => {
-    await home().updateCategory('household', { isHidden: true });
+    hideHolding('household');
     open('board');
     expect(await within(await categories()).findByText('Fuel')).toBeTruthy();
     expect(screen.queryByRole('button', { name: /^Hidden \(/ })).toBeNull();
@@ -792,7 +797,7 @@ describe('Hidden, under the table', () => {
     fireEvent.keyDown(document.activeElement as Element, { key: 'M' });
     expect(await screen.findByRole('dialog', { name: 'Move' })).toBeTruthy();
     // Another tab hides Fuel; this page reads the month again.
-    await home().updateCategory('fuel', { isHidden: true });
+    hideHolding('fuel');
     await act(async () => { await qc.invalidateQueries({ queryKey: keys.budgetAll(FIXTURE_BUDGET_ID) }); });
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Move' })).toBeNull());
   });
@@ -802,13 +807,13 @@ describe('Hidden, under the table', () => {
     fireEvent.contextMenu(await rowOf('Electricity'), { clientX: 10, clientY: 10 });
     fireEvent.keyDown(document.activeElement as Element, { key: 'M' });
     expect(await screen.findByRole('dialog', { name: /^(Move|Cover)$/ })).toBeTruthy();
-    await home().updateCategory('utilities', { isHidden: true });
+    hideHolding('utilities');
     await act(async () => { await qc.invalidateQueries({ queryKey: keys.budgetAll(FIXTURE_BUDGET_ID) }); });
     await waitFor(() => expect(screen.queryByRole('dialog', { name: /^(Move|Cover)$/ })).toBeNull());
   });
 
   it('a hidden category is never offered in the move box', async () => {
-    await home().updateCategory('household', { isHidden: true });
+    hideHolding('household');
     open();
     fireEvent.contextMenu(await rowOf('Fuel'), { clientX: 10, clientY: 10 });
     fireEvent.keyDown(document.activeElement as Element, { key: 'M' });

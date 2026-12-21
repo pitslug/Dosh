@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Budgeting.Api.Data;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -76,6 +77,16 @@ public sealed class FixedDateApp : IDisposable
         await Api.Ok(Api.Put($"/api/budget/{month}/categories/{categoryId}", new { allocatedCents = cents }));
 
     public async Task<JsonElement> Month(string month, string query = "") => await Api.Get($"/api/budget/{month}{query}");
+
+    /// <summary>
+    /// Marks a category hidden in the database, holding whatever it holds: a shape no write makes now (Hide clears a category out
+    /// first; owner, 21 December 2026) but that data hidden before then, or a later allocation, can still have.
+    /// </summary>
+    public Task HideHoldingMoneyAsync(params Guid[] categoryIds) => WithDbAsync(async db =>
+    {
+        foreach (var category in await db.Set<Budgeting.Api.Categories.Category>().Where(c => categoryIds.Contains(c.Id)).ToListAsync()) category.IsHidden = true;
+        await db.SaveChangesAsync();
+    });
 
     public void Dispose()
     {

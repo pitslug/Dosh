@@ -61,6 +61,7 @@ export function TransactionsScreen({ accountId, onBack, tabs }: { accountId: str
     return { words: `${r.changed} approved${left > 0 ? `, ${left} left as ${left === 1 ? 'it was' : 'they were'}` : ''}`, stepId: r.undoStepId };
   });
   const tap = (t: AllAccountsRow) => {
+    if (going.has(t.id)) return; // its change is on its way, or its list not yet read again
     if (!mayEdit || !fitsForm(t, accounts.find((a) => a.id === t.accountId))) return setOpen({ at: 'look', row: t });
     if (saving) return say({ text: STILL_SAVING });
     setOpen({ at: 'edit', row: t });
@@ -126,7 +127,7 @@ export function TransactionsScreen({ accountId, onBack, tabs }: { accountId: str
         {failed && <Stale error={failed.error} onAgain={() => { void rows.refetch(); void waiting.refetch(); }} />}
         <FlatList data={items} renderItem={draw} keyExtractor={(i) => i.key} keyboardShouldPersistTaps="handled" onEndReached={grow} onEndReachedThreshold={1} initialNumToRender={14} contentContainerStyle={{ paddingBottom: 40 }}
           refreshing={false} onRefresh={() => { void rows.refetch(); void waiting.refetch(); }}
-          ListHeaderComponent={<TextInput value={search} onChangeText={(text) => { setSearch(text); setLimit(AT_A_TIME); setWaitLimit(AT_A_TIME); }} placeholder="Search" placeholderTextColor={C.muted} accessibilityLabel="Search transactions" autoCorrect={false} underlineColorAndroid="transparent" style={s.search} />}
+          ListHeaderComponent={<TextInput value={search} onChangeText={(text) => { setSearch(text); setLimit(AT_A_TIME); setWaitLimit(AT_A_TIME); }} placeholder="Search" placeholderTextColor={C.muted} accessibilityLabel="Search transactions" autoCorrect={false} style={s.search} />}
           ListEmptyComponent={<T color={C.muted} style={s.empty}>{rows.data ? (sought ? 'Nothing matches' : 'No transactions yet') : rows.isError ? '' : 'Loading…'}</T>} />
         {tabs}
       </View>

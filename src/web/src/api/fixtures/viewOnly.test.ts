@@ -4,11 +4,15 @@ import { createFixtureApi, FIXTURE_BUDGET_ID, FIXTURE_SECOND_BUDGET_ID } from '.
 
 const viewer = (onBudgetViewOnly?: (budgetId: string, words: string) => void) => createFixtureApi({ signedIn: true, viewer: 'viewer', onBudgetViewOnly });
 
-/** The reads, and the one write open to a viewer (SPEC 4.39). Named here as well as in the fixtures, so adding one to that list alone fails. */
+/**
+ * The reads, and the one write open to a viewer (SPEC 4.39). Named here as well as in the fixtures, so adding one to that list
+ * alone fails. The bank accounts list and a loan's figures at its bank are POSTs on the server (each renews a token at
+ * openfeed), so a viewer is refused them as any write is.
+ */
 const OPEN = [
   'categoryMoves', 'categoryTransactions', 'getAssistant', 'getBudget', 'getLoanScenario', 'getNeed', 'getRegister', 'getReport', 'getRunway', 'getSettings', 'getValuations',
-  'listAccounts', 'listAllPayees', 'listAllTransactions', 'listBankAccounts', 'listBankConnections', 'listCategories', 'listLoanRates', 'listLoanScenarios',
-  'listScheduledItems', 'readLoanAtBank', 'runLoanSimulation', 'searchPayees', 'startLoanSimulation',
+  'listAccounts', 'listAllPayees', 'listAllTransactions', 'listBankConnections', 'listCategories', 'listLoanRates', 'listLoanScenarios',
+  'listScheduledItems', 'runLoanSimulation', 'searchPayees', 'startLoanSimulation',
 ];
 
 // Node's types are not in the client's build, hence the casts.

@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { versionFor, nearestReleaseTag, isOnMain, publishedState, testVersionFor, androidCode } from './version.mjs';
+import { versionFor, nearestReleaseTag, releaseTags, isOnMain, publishedState, testVersionFor, androidCode } from './version.mjs';
 
 const sha = '84f0219c3a5b7d9e1f2a4c6e8b0d2f4a6c8e0b1d';
 
@@ -17,6 +17,23 @@ test('a release tag vX.Y.Z on main gives version X.Y.Z and image tag X.Y.Z', () 
 
 test('a release tag on a commit that is not on main is refused, so no unreviewed image is published', () => {
   assert.throws(() => versionFor({ ref: 'refs/tags/v1.2.3', sha, latest: { tag: 'v1.2.3', since: 0 }, onMain: false }), /not on main/);
+});
+
+test('a release tag must be above every other release tag, so latest never moves back to an older version', () => {
+  const ok = (tags) => versionFor({ ref: 'refs/tags/v1.3.1', sha, latest: { tag: 'v1.3.1', since: 0 }, onMain: true, tags });
+  assert.deepEqual(ok(['v1.3.0', 'v1.2.9', 'v0.99.99', 'v1.3.1']), { version: '1.3.1', imageTag: '1.3.1' });
+  assert.deepEqual(ok([]), { version: '1.3.1', imageTag: '1.3.1' });
+  // Tags of other shapes are never releases, whatever they would sort as.
+  assert.deepEqual(ok(['v9', 'v2.0.0-rc1', '2.0.0', 'v1.3.2-test.4', '1.3.2-test.4']), { version: '1.3.1', imageTag: '1.3.1' });
+  for (const newer of ['v1.3.2', 'v1.4.0', 'v2.0.0', 'v1.10.0', 'v1.3.10']) {
+    assert.throws(() => ok(['v1.3.0', newer]), new RegExp(`${newer.replace(/\./g, '\\.')}.*newer`), newer);
+  }
+  // Numbers are compared as numbers, not text: 1.3.1 is above 1.2.10 and 1.10.0 is above it.
+  assert.deepEqual(ok(['v1.2.10', 'v0.10.0']), { version: '1.3.1', imageTag: '1.3.1' });
+});
+
+test('the newest-release check is for release tags only: a build of main or a pull request is never refused by a later tag', () => {
+  assert.deepEqual(versionFor({ ref: 'refs/heads/main', sha, latest: { tag: 'v1.2.3', since: 5 }, onMain: true, tags: ['v9.0.0'] }), { version: '1.2.4-dev.5+84f0219', imageTag: '' });
 });
 
 test('a tag that is not exactly vX.Y.Z is refused rather than published under a wrong version', () => {
@@ -100,6 +117,11 @@ test('the nearest tag that is exactly vX.Y.Z wins, with the commits since it; ot
   assert.deepEqual(nearestReleaseTag(repo), { tag: 'v1.1.0', since: 2 });
   git('checkout', '-q', commits.c2);
   assert.deepEqual(nearestReleaseTag(repo), { tag: 'v1.1.0', since: 0 });
+});
+
+test('every tag that is exactly vX.Y.Z is a release tag, wherever it is in the history', () => {
+  git('checkout', '-q', commits.c1);
+  assert.deepEqual(releaseTags(repo).sort(), ['v1.0.0', 'v1.1.0']);
 });
 
 test('a commit with no release tag behind it has none', () => {

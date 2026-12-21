@@ -27,7 +27,8 @@ internal static class SqliteFile
     /// <summary>
     /// Clears a migration lock left behind (docs/SPEC.md 4.33). EF Core holds a row in <c>__EFMigrationsLock</c> while it
     /// migrates a sqlite file and waits for another's row without limit, so a start killed part-way would leave every later
-    /// one waiting forever. Only one server uses a sqlite file, so a row found here belongs to nobody. The connection must be open.
+    /// one waiting forever. Start-up already holds the file's own lock (<see cref="SqliteServerLock"/>), so no other server
+    /// is using the file and a row found here belongs to nobody. The connection must be open.
     /// </summary>
     public static async Task ClearMigrationLockAsync(DbConnection connection, CancellationToken ct)
     {

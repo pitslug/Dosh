@@ -1,3 +1,4 @@
+using System.Text;
 using Budgeting.Api.Infrastructure;
 
 namespace Budgeting.Api.Accounts;
@@ -16,9 +17,35 @@ public static class FieldLimits
     /// <summary>An id from the source of an import (SPEC 4.11 allows 1 to 100 characters).</summary>
     public const int ExternalId = 100;
 
-    /// <summary>Returns the value, or refuses it with a 400 naming the field and its limit.</summary>
-    public static string? Check(string? value, int max, string field) =>
-        value is not null && value.Length > max
+    /// <summary>
+    /// Returns the value as it is stored, cleaned of control characters (<see cref="Clean"/>), or refuses it with a 400 naming the
+    /// field and its limit. A caller that stores the text stores what this returns.
+    /// </summary>
+    public static string? Check(string? value, int max, string field)
+    {
+        var cleaned = Clean(value);
+        return cleaned is not null && cleaned.Length > max
             ? throw ApiProblem.BadInput($"{field} is too long: it can be at most {max} characters.")
-            : value;
+            : cleaned;
+    }
+
+    /// <summary>A required name as it is stored (<see cref="Check"/>): refused when nothing is left of it.</summary>
+    public static string RequireName(string? name, string field = "name")
+    {
+        var cleaned = Check(name?.Trim(), Name, field);
+        return string.IsNullOrWhiteSpace(cleaned) ? throw ApiProblem.BadInput("A name is required.") : cleaned;
+    }
+
+    /// <summary>
+    /// Typed text as it is stored: every control character (a tab, a line break, NUL, which Postgres refuses in text and sqlite
+    /// keeps) becomes a space, and the ends are trimmed again when anything changed. Null stays null; text with none is
+    /// returned as it is.
+    /// </summary>
+    public static string? Clean(string? value)
+    {
+        if (value is null || !value.Any(char.IsControl)) return value;
+        var builder = new StringBuilder(value.Length);
+        foreach (var c in value) builder.Append(char.IsControl(c) ? ' ' : c);
+        return builder.ToString().Trim();
+    }
 }

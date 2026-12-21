@@ -103,8 +103,8 @@ describe('the group panel', () => {
 
   it('leaves out a group whose categories are all hidden; its categories are under Hidden by its name', async () => {
     const { paint, clay } = await hobbies();
-    await home().updateCategory(paint.id, { isHidden: true });
-    await home().updateCategory(clay.id, { isHidden: true });
+    await home().hideCategory('2026-12', paint.id);
+    await home().hideCategory('2026-12', clay.id);
     open();
     await groupButton('Later');
     expect(within(await region()).queryByRole('button', { name: 'Hobbies' })).toBeNull();
@@ -119,8 +119,8 @@ describe('the group panel', () => {
     const qc = open();
     fireEvent.click(await groupButton('Hobbies'));
     await waitFor(() => expect(document.activeElement).toBe(within(panel('Hobbies')).getByLabelText('Group name')));
-    await home().updateCategory(paint.id, { isHidden: true });
-    await home().updateCategory(clay.id, { isHidden: true });
+    await home().hideCategory('2026-12', paint.id);
+    await home().hideCategory('2026-12', clay.id);
     await qc.invalidateQueries();
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Group Hobbies' })).toBeNull());
     await waitFor(() => expect(document.activeElement?.textContent).toMatch(/^Hidden \(\d+\)$/));

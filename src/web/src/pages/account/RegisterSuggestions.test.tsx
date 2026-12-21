@@ -114,7 +114,7 @@ describe('the Category list\'s Suggested section', () => {
   });
 
   it('leaves a hidden category out', async () => {
-    await plain.forBudget(FIXTURE_BUDGET_ID).updateCategory('household', { isHidden: true });
+    await plain.forBudget(FIXTURE_BUDGET_ID).hideCategory('2026-12', 'household');
     open();
     await addRow();
     await choosePayee('Harvest Lane Grocer');

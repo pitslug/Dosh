@@ -45,18 +45,20 @@ export function SignInPage() {
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const form = new FormData(e.currentTarget);
+    // Name and username are trimmed; a password is judged and sent exactly as typed, so what is compared is what is stored.
     const v = (k: string) => String(form.get(k) ?? '').trim();
+    const pw = String(form.get('pw') ?? '');
     if (setup) {
-      if (!v('dn') || !v('un') || !v('pw')) return setError('Fill in every field.');
-      if (v('pw').length < 10) return setError('Use a password of at least 10 characters.');
-      if (v('pw') !== v('pw2')) return setError('The two passwords do not match.');
-    } else if (!v('un') || !v('pw')) {
+      if (!v('dn') || !v('un') || !pw) return setError('Fill in every field.');
+      if (pw.length < 10) return setError('Use a password of at least 10 characters.');
+      if (pw !== String(form.get('pw2') ?? '')) return setError('The two passwords do not match.');
+    } else if (!v('un') || !pw) {
       return setError('Enter your username and password.');
     }
     setBusy(true);
     try {
-      if (setup) await api.setup({ username: v('un'), displayName: v('dn'), password: String(form.get('pw')) });
-      else await api.login({ username: v('un'), password: String(form.get('pw')) });
+      if (setup) await api.setup({ username: v('un'), displayName: v('dn'), password: pw });
+      else await api.login({ username: v('un'), password: pw });
       await qc.invalidateQueries({ queryKey: keys.authConfig });
       qc.removeQueries({ queryKey: keys.me });
       navigate(returnUrl, { replace: true });

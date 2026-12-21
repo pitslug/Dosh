@@ -103,6 +103,15 @@ export interface Budget {
   canEdit: boolean;
 }
 
+/** POST /budgets `from` (SPEC 4.43): the budget a new one starts from, and what it keeps of it (at least one). */
+export interface CopyFrom { budgetId: Id; categories: boolean; payees: boolean }
+
+/** What a new budget took from another, counts only (SPEC 4.43). `leftOut` counts needs and pays that could not come. */
+export interface CopiedCounts { groups: number; categories: number; needs: number; pays: number; payees: number; rules: number; leftOut: number }
+
+/** The answer to POST /budgets: the budget, with `copied` only when it started from another (SPEC 4.43). */
+export type CreatedBudget = Budget & { copied?: CopiedCounts };
+
 // ---------- 4.1b People, invites and your own account ----------
 
 /** PATCH /auth/me. A password needs a fresh sign-in; nothing sent here can clear one. */
@@ -186,7 +195,7 @@ export interface BankConnection {
   links: { accountId: Id; accountName: string }[];
 }
 
-/** GET /bank-feed/bank-accounts: an unlinked bank account of a working connection, with its live balance as served. */
+/** POST /bank-feed/bank-accounts: an unlinked bank account of a working connection, with its live balance as served. */
 export interface BankAccountChoice {
   connectionId: Id;
   bankAccountId: string;
@@ -340,7 +349,7 @@ export interface LoanTermsRequest {
 /** One of a loan's rates over time (SPEC 4.25), listed oldest first; it holds until the next one starts. */
 export interface LoanRate { id: Id; fromDate: IsoDate; rateBasisPoints: number }
 export type LoanRateRequest = Omit<LoanRate, 'id'>;
-/** GET /accounts/{id}/bank-link/loan: the loan's figures at its bank, each null or empty when the bank gives none. */
+/** POST /accounts/{id}/bank-link/loan: the loan's figures at its bank, each null or empty when the bank gives none. */
 export interface LoanAtBank {
   rates: { rateBasisPoints: number; kind: 'fixed' | 'variable' | null }[];
   minRepaymentCents: Cents | null;

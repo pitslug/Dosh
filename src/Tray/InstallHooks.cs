@@ -39,8 +39,8 @@ internal static class InstallHooks
 
     /// <summary>
     /// Before uninstall: the Run entry removed, a running tray asked to quit through its quit event (waiting up to 5 seconds
-    /// for a tray that has just started to make it), and up to 20 seconds
-    /// for it to let go of its single-instance name (it stops its server first), so the program's files can be removed.
+    /// for a tray that has just started to make it, and setting it only when this account owns it), and up to 20 seconds
+    /// for it to let go of its single-instance lock (it stops its server first), so the program's files can be removed.
     /// </summary>
     public static void BeforeUninstall()
     {
@@ -50,22 +50,26 @@ internal static class InstallHooks
         try
         {
             using var identity = WindowsIdentity.GetCurrent();
-            var sid = identity.User!.Value;
-            if (!Mutex.TryOpenExisting(InstallIds.MutexName(sid), out var mutex)) return; // no tray is running
-            using (mutex)
-            {
-                // A tray that has just taken its name makes its quit event a moment later.
-                var deadline = DateTime.UtcNow + EventWait;
-                EventWaitHandle? quit;
-                while (!EventWaitHandle.TryOpenExisting(InstallIds.QuitEventName(sid), out quit) && DateTime.UtcNow < deadline)
-                    Thread.Sleep(100);
-                if (quit is null) return;
-                using (quit) quit.Set();
+            var user = identity.User!;
+            var data = InstallIds.DataFolder(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+            if (!Directory.Exists(data)) return; // never started: no tray, and no data folder to make
+            using (var free = SingleInstance.TryTake(data))
+                if (free is not null) return; // no tray is running
 
-                bool taken;
-                try { taken = mutex.WaitOne(TrayQuitWait); }
-                catch (AbandonedMutexException) { taken = true; } // the tray ended without letting go: it is gone all the same
-                if (taken) mutex.ReleaseMutex();
+            // A tray that has just taken its lock makes its quit event a moment later.
+            var deadline = DateTime.UtcNow + EventWait;
+            EventWaitHandle? quit;
+            while ((quit = KernelEvents.OpenOwned(InstallIds.QuitEventName(user.Value), user)) is null && DateTime.UtcNow < deadline)
+                Thread.Sleep(100);
+            if (quit is null) return;
+            using (quit) quit.Set();
+
+            var gone = DateTime.UtcNow + TrayQuitWait;
+            while (DateTime.UtcNow < gone)
+            {
+                using (var taken = SingleInstance.TryTake(data))
+                    if (taken is not null) return;
+                Thread.Sleep(200);
             }
         }
         catch (Exception) { } // Never fail the uninstall from here.

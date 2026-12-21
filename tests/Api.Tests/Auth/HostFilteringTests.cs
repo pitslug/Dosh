@@ -8,8 +8,9 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Budgeting.Api.Tests.Auth;
 
 /// <summary>
-/// Host filtering for the Windows app (docs/SPEC.md 4.34 "The server's environment"): with
-/// <c>AllowedHosts=127.0.0.1;localhost</c>, a page that reaches the port under another name (DNS rebinding) is refused,
+/// Host filtering for the Windows app (docs/SPEC.md 4.34 "The server's environment"): with <c>AllowedHosts=127.0.0.1</c>,
+/// a page that reaches the port under another name (DNS rebinding) is refused, and <c>localhost</c> (a bookmark or a single
+/// sign-on return address from before) is sent on to <c>127.0.0.1</c> on the same port for a GET or HEAD,
 /// even when it sends <c>X-Forwarded-Host</c> naming an allowed host from a trusted address, because host filtering runs
 /// before the forwarded headers are read. Run under the default <c>TRUSTED_PROXIES</c> (loopback trusted, so the header
 /// would be believed if it were read first) and under <c>none</c>, the Windows app's setting.
@@ -21,7 +22,7 @@ public abstract class HostFilteringTests : IDisposable
 
     protected HostFilteringTests(string? trustedProxies)
     {
-        _host = new() { Settings = { ["AllowedHosts"] = "127.0.0.1;localhost" } };
+        _host = new() { Settings = { ["AllowedHosts"] = "127.0.0.1", ["INSTALL_KIND"] = "windows" } };
         if (trustedProxies is not null) _host.Settings["TRUSTED_PROXIES"] = trustedProxies;
         // Every request arrives from 127.0.0.1: set before anything else runs.
         _app = _host.WithWebHostBuilder(b => b.ConfigureTestServices(s =>
@@ -47,10 +48,11 @@ public abstract class HostFilteringTests : IDisposable
         };
     }
 
-    private Task<HttpResponseMessage> GetAsync(string baseAddress, string? forwardedHost = null)
+    private Task<HttpResponseMessage> GetAsync(string baseAddress, string? forwardedHost = null, string path = "/api/health",
+        HttpMethod? method = null)
     {
-        var client = _app.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri(baseAddress) });
-        var request = new HttpRequestMessage(HttpMethod.Get, "/api/health");
+        var client = _app.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri(baseAddress), AllowAutoRedirect = false });
+        var request = new HttpRequestMessage(method ?? HttpMethod.Get, path);
         if (forwardedHost is not null) request.Headers.Add("X-Forwarded-Host", forwardedHost);
         return client.SendAsync(request);
     }
@@ -71,14 +73,39 @@ public abstract class HostFilteringTests : IDisposable
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
-    [Theory]
-    [InlineData("http://127.0.0.1:47815")]
-    [InlineData("http://localhost:47815")]
-    public async Task The_loopback_address_and_localhost_on_the_apps_port_are_served(string baseAddress)
+    [Fact]
+    public async Task The_loopback_address_on_the_apps_port_is_served()
     {
-        var response = await GetAsync(baseAddress);
+        var response = await GetAsync("http://127.0.0.1:47815");
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("GET")]
+    [InlineData("HEAD")]
+    public async Task Localhost_is_sent_on_to_the_loopback_address_with_the_same_port_path_and_query(string method)
+    {
+        var response = await GetAsync("http://LocalHost:47815", path: "/b/x/accounts?from=2026-12-01&a=%20b", method: new HttpMethod(method));
+
+        Assert.Equal(HttpStatusCode.TemporaryRedirect, response.StatusCode);
+        Assert.Equal("http://127.0.0.1:47815/b/x/accounts?from=2026-12-01&a=%20b", response.Headers.Location?.OriginalString);
+    }
+
+    [Fact]
+    public async Task Localhost_for_anything_but_a_read_is_still_refused()
+    {
+        var response = await GetAsync("http://localhost:47815", path: "/api/auth/login", method: HttpMethod.Post);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_name_that_only_starts_with_localhost_is_refused()
+    {
+        var response = await GetAsync("http://localhost.evil.example:47815");
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 }
 
@@ -87,3 +114,18 @@ public sealed class HostFilteringDefaultProxiesTests() : HostFilteringTests(null
 
 /// <summary>Host filtering under <c>TRUSTED_PROXIES=none</c>, as the Windows app starts the server (docs/SPEC.md 4.34).</summary>
 public sealed class HostFilteringNoProxiesTests() : HostFilteringTests("none");
+
+/// <summary>A server (not the Windows app) never sends localhost on: host filtering alone answers.</summary>
+public sealed class HostFilteringOnAServerTests
+{
+    [Fact]
+    public async Task Localhost_is_refused_when_it_is_not_an_allowed_host()
+    {
+        await using var host = new TestHost { Settings = { ["AllowedHosts"] = "127.0.0.1" } };
+        var client = host.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("http://localhost:47815"), AllowAutoRedirect = false });
+
+        var response = await client.GetAsync("/api/health");
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+    }
+}

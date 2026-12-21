@@ -11,7 +11,7 @@ namespace Budgeting.Api.Tests.BankFeed;
 public class BankFeedBankAccountsTests
 {
     private static Task<HttpResponseMessage> ListAsync(BankFeedApp app, HttpClient client) =>
-        app.Keep(client.GetAsync(BankFeedApp.FeedPath("/bank-accounts")));
+        app.Keep(client.PostAsync(BankFeedApp.FeedPath("/bank-accounts"), null));
 
     private static async Task<JsonArray> ListedAsync(BankFeedApp app)
     {
@@ -26,6 +26,20 @@ public class BankFeedBankAccountsTests
         var account = new JsonObject { ["accountId"] = id, ["displayName"] = name, ["maskedNumber"] = "xxxx" + id[^4..], ["providerName"] = institution };
         if (status is not null) account["status"] = status;
         app.Openfeed.Accounts.Add(account);
+    }
+
+    [Fact]
+    public async Task A_GET_of_the_list_is_not_answered_and_sends_nothing_to_openfeed()
+    {
+        await using var app = BankFeedApp.Start();
+        await PullKit.SeedConnectionAsync(app);
+        Bank(app, "acct-open-0002", "Invented Everyday", "Example Bank");
+
+        // A read that renews a token and spends openfeed's credits is never a GET, so a cross-site link cannot start one.
+        var response = await app.Keep(app.Client().GetAsync(BankFeedApp.FeedPath("/bank-accounts")));
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode); // the /api fallback: no GET is mapped
+        Assert.Empty(app.Openfeed.Requests);
     }
 
     [Fact]

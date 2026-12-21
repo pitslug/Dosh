@@ -132,7 +132,7 @@ public class OpenfeedClientBoundsTests
     [Fact]
     public void A_token_and_a_result_holding_one_print_neither_token()
     {
-        var token = new OpenfeedToken(StubOpenfeed.AccessToken, StubOpenfeed.RefreshToken, new DateTimeOffset(2026, 12, 7, 0, 0, 0, TimeSpan.Zero), StubOpenfeed.GrantId);
+        var token = new OpenfeedToken(StubOpenfeed.AccessToken, StubOpenfeed.RefreshToken, StubOpenfeed.GrantId);
         var result = OpenfeedResult<OpenfeedToken>.Done(token);
 
         foreach (var text in new[] { token.ToString(), result.ToString() })
@@ -211,7 +211,7 @@ public class OpenfeedClientBoundsTests
     }
 
     [Fact]
-    public async Task A_read_past_the_page_limit_is_transient()
+    public async Task A_read_past_the_page_limit_is_too_much_not_a_missing_answer()
     {
         await using var app = BankFeedApp.Start();
         using var keys = await app.SigningAsync();
@@ -219,12 +219,12 @@ public class OpenfeedClientBoundsTests
 
         var read = await Transactions(app, keys);
 
-        Assert.Equal(OpenfeedOutcome.Transient, read.Outcome);
+        Assert.Equal(OpenfeedOutcome.TooMuch, read.Outcome);
         Assert.Equal(OpenfeedClient.MaxPages, app.Openfeed.Requests.Count);
     }
 
     [Fact]
-    public async Task A_read_past_the_row_limit_is_transient()
+    public async Task A_read_past_the_row_limit_is_too_much_not_a_missing_answer()
     {
         await using var app = BankFeedApp.Start();
         using var keys = await app.SigningAsync();
@@ -234,7 +234,7 @@ public class OpenfeedClientBoundsTests
 
         var read = await Transactions(app, keys);
 
-        Assert.Equal(OpenfeedOutcome.Transient, read.Outcome);
+        Assert.Equal(OpenfeedOutcome.TooMuch, read.Outcome);
         Assert.Null(read.Value);
     }
 
@@ -256,6 +256,29 @@ public class OpenfeedClientBoundsTests
 
         Assert.Equal(["t1", "", "y", ""], transactions.Value!.Select(t => t.Id));
         Assert.Equal(["acct-2"], accounts.Value!.Select(a => a.Id));
+    }
+
+    [Fact]
+    public async Task A_page_of_transactions_larger_than_the_limit_is_too_much()
+    {
+        await using var app = BankFeedApp.Start();
+        using var keys = await app.SigningAsync();
+        var huge = new StringBuilder("{\"data\":[{\"transactionId\":\"t1\",\"description\":\"");
+        huge.Append('a', OpenfeedClient.MaxBodyBytes);
+        huge.Append("\"}],\"links\":{}}");
+        app.Openfeed.Answer(TransactionsPath, HttpStatusCode.OK, huge.ToString());
+
+        Assert.Equal(OpenfeedOutcome.TooMuch, (await Transactions(app, keys)).Outcome);
+    }
+
+    [Fact]
+    public async Task An_oversized_refusal_page_from_a_proxy_is_transient_not_too_much()
+    {
+        await using var app = BankFeedApp.Start();
+        using var keys = await app.SigningAsync();
+        app.Openfeed.Answer(TransactionsPath, HttpStatusCode.BadGateway, new string('a', OpenfeedClient.MaxBodyBytes + 1));
+
+        Assert.Equal(OpenfeedOutcome.Transient, (await Transactions(app, keys)).Outcome);
     }
 
     [Fact]

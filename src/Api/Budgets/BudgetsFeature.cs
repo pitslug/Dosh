@@ -22,7 +22,14 @@ public sealed class BudgetsFeature : IFeature
         public static BudgetView From(Budget b, bool canEdit) => new(b.Id, b.Name, b.WeekCountWeekday, b.CreatedAt, b.ImportSourceId, canEdit);
     }
 
+    /// <summary>The answer to creating a budget: the budget, and with <c>from</c> what it took from the other (docs/SPEC.md 4.43).</summary>
+    public sealed record CreatedBudgetView(Guid Id, string Name, DayOfWeek WeekCountWeekday, DateTimeOffset CreatedAt, string? ImportSourceId, bool CanEdit,
+        [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] CopiedCounts? Copied);
+
     public sealed record BudgetNameRequest(string? Name);
+
+    /// <summary><see cref="From"/>: the budget to start from and what to keep of it (docs/SPEC.md 4.43); left out, the budget starts empty.</summary>
+    public sealed record CreateBudgetRequest(string? Name, CopyFromInput? From);
     public sealed record DeleteBudgetRequest(string? ConfirmName, string? CurrentPassword);
 
     /// <summary><see cref="BudgetIds"/> is the contract from before access had levels: read only so that a body still carrying it is refused.</summary>
@@ -62,23 +69,69 @@ public sealed class BudgetsFeature : IFeature
         return visible.OrderBy(b => b.Name, StringComparer.OrdinalIgnoreCase).ThenBy(b => b.Id).Select(b => BudgetView.From(b, given?[b.Id] ?? true)).ToList();
     }
 
-    private static async Task<IResult> CreateAsync(BudgetNameRequest body, HttpContext http, AppDbContext db, TimeProvider time, CancellationToken ct)
+    /// <summary>
+    /// Creates a budget, empty or from another (docs/SPEC.md 4.43). With <c>from</c> the source is read by
+    /// <see cref="BudgetCopy.ReadAsync"/> in a scope of its own and the budget and the copy are written by
+    /// <see cref="BudgetCopy.WriteAsync"/> in another, in one save; this request's own budget is never set. Only a clash on the
+    /// budget-name index is 409; any other failed save is a 500 and leaves no budget.
+    /// </summary>
+    private static async Task<IResult> CreateAsync(CreateBudgetRequest body, HttpContext http, AppDbContext db, TimeProvider time, IServiceProvider services,
+        CancellationToken ct)
     {
         if (Budget.ValidateName(body.Name) is { } error) return BadName(error);
+        if (body.From is { } from)
+        {
+            if (from.BudgetId is null) return CheckFrom("Choose the budget to start from.");
+            if (from.Categories != true && from.Payees != true)
+                return CheckFrom("Choose what to keep from the other budget: its categories, its payees or both.");
+        }
         var budget = Budget.Create(body.Name!, time.GetUtcNow());
         if (await db.Set<Budget>().AnyAsync(b => b.NormalisedName == budget.NormalisedName, ct)) return NameTaken();
-        db.Add(budget);
+
+        BudgetTemplate? template = null;
+        if (body.From is { BudgetId: Guid sourceId } source)
+        {
+            template = await BudgetCopy.ReadAsync(services, sourceId, source.Categories == true, source.Payees == true, ct);
+            if (template is null) return CheckFrom(SourceGone);
+        }
         try
         {
-            await db.SaveChangesAsync(ct);
+            if (template is null)
+            {
+                db.Add(budget);
+                await db.SaveChangesAsync(ct);
+            }
+            else await BudgetCopy.WriteAsync(services, budget, template, ct);
         }
-        catch (DbUpdateException ex) when (!Budgeting.Api.Budget.BudgetService.IsDatabaseBusy(ex))
+        catch (DbUpdateException ex) when (IsNameClash(ex))
         {
             return NameTaken(); // created by a concurrent request between the check and the insert
         }
-        AppEvents.BudgetCreated(AppEvents.Logger(http, AppEvents.BudgetsCategory), budget.Id, AuthPrincipal.UserId(http.User));
-        return Results.Created($"/api/budgets/{budget.Id}", BudgetView.From(budget, canEdit: true));
+        var logger = AppEvents.Logger(http, AppEvents.BudgetsCategory);
+        var by = AuthPrincipal.UserId(http.User);
+        AppEvents.BudgetCreated(logger, budget.Id, by);
+        var copied = template?.Counts;
+        if (copied is not null)
+            AppEvents.BudgetCopied(logger, budget.Id, body.From!.BudgetId!.Value, body.From.Categories == true, body.From.Payees == true, copied.Groups,
+                copied.Categories, copied.Needs, copied.Pays, copied.Payees, copied.Rules, copied.LeftOut, by);
+        return Results.Created($"/api/budgets/{budget.Id}",
+            new CreatedBudgetView(budget.Id, budget.Name, budget.WeekCountWeekday, budget.CreatedAt, budget.ImportSourceId, CanEdit: true, copied));
     }
+
+    /// <summary>The index that holds one budget per name (<see cref="BudgetConfiguration"/>).</summary>
+    private const string NameIndex = "IX_Budgets_NormalisedName";
+
+    /// <summary>
+    /// True when the budget-name index refused the save: another budget took the name between the check and the save.
+    /// </summary>
+    private static bool IsNameClash(Exception? e) => UniqueClash.On(e, BudgetName);
+
+    private static readonly UniqueIndex BudgetName = UniqueIndex.Named(NameIndex, "Budgets.NormalisedName");
+
+    /// <summary>The refusal of a source that names no budget (docs/SPEC.md 4.43), in words with no id.</summary>
+    public const string SourceGone = "That budget no longer exists.";
+
+    private static IResult CheckFrom(string detail) => AuthEndpoints.Problem(StatusCodes.Status400BadRequest, "Check the details", detail);
 
     private static async Task<IResult> RenameAsync(Guid id, BudgetNameRequest body, AppDbContext db, CancellationToken ct)
     {
@@ -97,9 +150,9 @@ public sealed class BudgetsFeature : IFeature
         {
             return NoSuchBudget(); // deleted by another request between loading and saving
         }
-        catch (DbUpdateException ex) when (!Budgeting.Api.Budget.BudgetService.IsDatabaseBusy(ex))
+        catch (DbUpdateException ex) when (IsNameClash(ex))
         {
-            return NameTaken();
+            return NameTaken(); // taken by a concurrent request between the check and the save; anything else is a 500
         }
         return Results.Ok(BudgetView.From(budget, canEdit: true));
     }

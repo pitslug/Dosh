@@ -19,6 +19,10 @@ internal sealed class TrayApp : ApplicationContext, ITrayDesktop, ITrayThread
     private readonly TrayLog log;
     private readonly SynchronizationContext ui;
     private readonly RegisteredWaitHandle quitWait;
+    private readonly System.Security.Principal.SecurityIdentifier user;
+    // The open event and its wait: given up while the tray leaves, made again if it stays (TakeOpenRequests).
+    private EventWaitHandle? openEvent;
+    private RegisteredWaitHandle? openWait;
     private readonly RegisteredWaitHandle updateWait;
     private readonly RegisteredWaitHandle checkWait;
     private readonly EventWaitHandle updateAnswered;
@@ -31,11 +35,13 @@ internal sealed class TrayApp : ApplicationContext, ITrayDesktop, ITrayThread
     private readonly TrayCore core;
     private volatile bool closed;
 
-    public TrayApp(TrayArguments arguments, TrayPaths paths, string displayName, TrayLog log, EventWaitHandle quitEvent,
-        EventWaitHandle updateEvent, EventWaitHandle updateAnswered, string updateEventName, EventWaitHandle checkEvent,
+    public TrayApp(TrayArguments arguments, TrayPaths paths, string displayName, TrayLog log,
+        System.Security.Principal.SecurityIdentifier user, EventWaitHandle quitEvent, EventWaitHandle openEvent, EventWaitHandle updateEvent, EventWaitHandle updateAnswered, string updateEventName, EventWaitHandle checkEvent,
         string checkEventName, IUpdates updates)
     {
         this.paths = paths;
+        this.user = user;
+        this.openEvent = openEvent;
         this.updateAnswered = updateAnswered;
         this.displayName = displayName;
         this.log = log;
@@ -84,6 +90,8 @@ internal sealed class TrayApp : ApplicationContext, ITrayDesktop, ITrayThread
         // The core posts it to the tray's thread.
         quitWait = ThreadPool.RegisterWaitForSingleObject(quitEvent, (_, _) => core.QuitEventSignalled(), null,
             Timeout.Infinite, executeOnlyOnce: false);
+        // A second start asking for the pages (docs/SPEC.md 4.34); posted to the tray's thread too.
+        openWait = WaitForOpen(openEvent);
         // The web page's Install, through the server (docs/SPEC.md 4.36); the core posts it to the tray's thread too.
         updateWait = ThreadPool.RegisterWaitForSingleObject(updateEvent, (_, _) => core.UpdateEventSignalled(), null,
             Timeout.Infinite, executeOnlyOnce: false);
@@ -153,10 +161,37 @@ internal sealed class TrayApp : ApplicationContext, ITrayDesktop, ITrayThread
         }
     }
 
+    void ITrayDesktop.TakeOpenRequests(bool take)
+    {
+        if (!take)
+        {
+            // Closing this handle lets the name go (the start's own handle is closed with it): a second start then finds no
+            // open event and waits for the lock.
+            openWait?.Unregister(null);
+            openWait = null;
+            openEvent?.Dispose();
+            openEvent = null;
+            return;
+        }
+        if (openEvent is not null) return;
+        openEvent = KernelEvents.CreateOwned(InstallIds.OpenEventName(user.Value), user);
+        if (openEvent is null)
+        {
+            log.Write("The open event could not be made again; a second start will wait for the lock.");
+            return;
+        }
+        openWait = WaitForOpen(openEvent);
+    }
+
+    private RegisteredWaitHandle WaitForOpen(EventWaitHandle handle) =>
+        ThreadPool.RegisterWaitForSingleObject(handle, (_, _) => core.OpenEventSignalled(), null, Timeout.Infinite,
+            executeOnlyOnce: false);
+
     void ITrayDesktop.Close()
     {
         closed = true;
         quitWait.Unregister(null);
+        openWait?.Unregister(null);
         updateWait.Unregister(null);
         checkWait.Unregister(null);
         housekeeping.Stop();
@@ -199,6 +234,8 @@ internal sealed class TrayApp : ApplicationContext, ITrayDesktop, ITrayThread
         {
             SystemEvents.SessionEnded -= OnSessionEnded;
             quitWait.Unregister(null);
+            openWait?.Unregister(null);
+            openEvent?.Dispose();
             updateWait.Unregister(null);
             checkWait.Unregister(null);
             housekeeping.Dispose();

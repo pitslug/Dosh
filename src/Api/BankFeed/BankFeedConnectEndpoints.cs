@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Budgeting.Api.Auth;
 using Budgeting.Api.Data;
+using Budgeting.Api.Infrastructure;
 using Budgeting.Api.Logging;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.WebUtilities;
@@ -130,6 +131,9 @@ public static class BankFeedConnectEndpoints
     public const string Declined = "declined";
     public const string NotAdmin = "not_admin";
 
+    /// <summary>The consent return's refresh token is no longer accepted (<c>invalid_grant</c>): connecting again is the way on.</summary>
+    public const string ReconnectNeeded = "reconnect_needed";
+
     /// <summary>How long a connection may wait for consent before the next connect or pull in its budget removes it.</summary>
     public static readonly TimeSpan ConsentWait = TimeSpan.FromHours(1);
 
@@ -166,7 +170,7 @@ public static class BankFeedConnectEndpoints
         if (!BankFeedReturn.IsInBudget(body.ReturnTo, budgetId)) return Refuse(logger, by, StatusCodes.Status400BadRequest, ReturnInvalidText, ReturnInvalidCode);
         if (by is not { } userId) return Results.Unauthorized();
 
-        var now = Now(time);
+        var now = Timestamps.ToMicroseconds(time.GetUtcNow());
         var start = new BankFeedStart { Id = Handle(), UserId = userId, ReturnTo = body.ReturnTo!, CodeVerifier = Handle(), Nonce = Handle(), CreatedAt = now };
         var challenge = WebEncoders.Base64UrlEncode(SHA256.HashData(Encoding.ASCII.GetBytes(start.CodeVerifier)));
         var pushed = await client.PushAsync(setup.Signing!, setup.ClientId, CallbackUri(http, budgetId), challenge, start.Id, start.Nonce, ct);
@@ -214,7 +218,7 @@ public static class BankFeedConnectEndpoints
         // Claim the state in a save of its own, before anything is sent: whatever follows, it is used. A request that loses
         // this save to another load of the same address answers state_invalid and sends nothing. After the claim the start
         // row stays gone, whatever fails: the person starts again.
-        var now = Now(time);
+        var now = Timestamps.ToMicroseconds(time.GetUtcNow());
         db.Remove(start);
         if (await SaveAsync(db, logger, StateInvalid, ct) is { } claimed) return Back(http, logger, by, accounts, claimed);
         var back = start.ReturnTo;
@@ -267,22 +271,53 @@ public static class BankFeedConnectEndpoints
 
         var waiting = handle.Length > 64 ? null : await db.Set<BankConnection>()
             .SingleOrDefaultAsync(c => c.ConsentHandle == handle && c.State == BankConnectionState.AwaitingConsent, ct);
-        if (waiting is null || by is null || waiting.CreatedByUserId != by) return Back(http, logger, by, accounts, Declined);
+        // A handle no waiting connection holds was claimed by a load still running (a reload), already used, or removed: the
+        // page with no refusal code, since saying "nothing changed" could be false. Nothing is sent or removed.
+        if (waiting is null) return Results.Redirect(http.Request.PathBase + accounts);
+        if (by is null || waiting.CreatedByUserId != by) return Back(http, logger, by, accounts, Declined);
         var back = waiting.ConsentReturnTo ?? accounts;
-        var now = Now(time);
+        var now = Timestamps.ToMicroseconds(time.GetUtcNow());
 
-        // Anything but a confirmed grant ends the attempt: the waiting connection is removed in this request's one save.
+        // Anything but a confirmed grant ends the attempt: the waiting connection is removed in this request's one save (its
+        // Revision held, so a load that claimed it meanwhile makes the removal a lost save, and nothing is removed).
         var query = http.Request.Query;
         var grantId = One(query, "grantId");
         if (now - waiting.StateSince >= ConsentWait || One(query, "consented") != "true" || grantId is null || !BankFeedIds.IsGrantId(grantId))
-            return await DeclineAsync();
+            return await DeclineAsync(ct);
         using var setup = await BankFeedSetup.ReadAsync(db, keys, ct);
-        if (!setup.Made(waiting) || tokens.Unprotect(waiting.RefreshTokenProtected) is not { } stored) return await DeclineAsync();
+        if (!setup.Made(waiting) || tokens.Unprotect(waiting.RefreshTokenProtected) is not { } stored) return await DeclineAsync(ct);
+
+        // Claim the connection in a save of its own before anything is sent, as the callback claims its state: the handle is
+        // cleared and the Revision raised. A second load of the same address (a double click) that read the connection before
+        // this save loses it and goes back to the page having sent and removed nothing; one that reads after it finds no
+        // connection for the handle (declined, nothing touched).
+        waiting.ConsentHandle = null;
+        waiting.SetState(BankConnectionState.AwaitingConsent, now);
+        if (await SaveAsync(db, logger, Declined, ct) is not null)
+            return Results.Redirect(http.Request.PathBase + back);
+
         // As the callback's exchange: from the refresh through the save, no cancellation (a rotated token must be kept).
-        ct.ThrowIfCancellationRequested();
         var refreshed = await client.RefreshAsync(setup.Signing!, setup.ClientId, stored, CancellationToken.None);
+        if (refreshed.Outcome is OpenfeedOutcome.Transient or OpenfeedOutcome.TooMuch)
+        {
+            // No answer, or one that says nothing about the grant: the connection stays waiting for consent, its handle put
+            // back and its refresh token as it was, so loading the same address again before the hour is out finishes it.
+            waiting.ConsentHandle = handle;
+            waiting.SetState(BankConnectionState.AwaitingConsent, now);
+            if (await SaveAsync(db, logger, ExchangeFailed, CancellationToken.None) is { } lost) return Back(http, logger, by, back, lost);
+            return Back(http, logger, by, back, ExchangeFailed);
+        }
+        if (refreshed.Outcome == OpenfeedOutcome.Unauthorised)
+        {
+            // invalid_grant: the stored refresh token is spent (a lost answer to a refresh that rotated it, for one). The
+            // waiting connection can never finish, so it is removed, and the words say to connect again, not that the person
+            // declined.
+            db.Remove(waiting);
+            if (await SaveAsync(db, logger, Declined, CancellationToken.None) is { } failed) return Back(http, logger, by, back, failed);
+            return Back(http, logger, by, back, ReconnectNeeded);
+        }
         if (refreshed.Value is not { GrantId: { } confirmed } token || !string.Equals(confirmed, grantId, StringComparison.OrdinalIgnoreCase))
-            return await DeclineAsync();
+            return await DeclineAsync(CancellationToken.None);
 
         // A refresh that rotated the refresh token gives the new one, which is the one kept.
         var connection = await KeepWorkingAsync(db, tokens, setup, grantId, token.RefreshToken ?? stored, by.Value, now, except: waiting, CancellationToken.None);
@@ -290,10 +325,10 @@ public static class BankFeedConnectEndpoints
         AppEvents.BankFeedConnected(logger, connection.Id, by);
         return Results.Redirect(http.Request.PathBase + BankFeedReturn.With(back, "bankFeed=connected"));
 
-        async Task<IResult> DeclineAsync()
+        async Task<IResult> DeclineAsync(CancellationToken token)
         {
             db.Remove(waiting);
-            if (await SaveAsync(db, logger, Declined, ct) is { } failed) return Back(http, logger, by, back, failed);
+            if (await SaveAsync(db, logger, Declined, token) is { } failed) return Back(http, logger, by, back, failed);
             return Back(http, logger, by, back, Declined);
         }
     }
@@ -355,19 +390,12 @@ public static class BankFeedConnectEndpoints
     }
 
     /// <summary>
-    /// True when the one-grant-per-budget index refused the save. Postgres names the index (SQLSTATE 23505); sqlite names the
-    /// columns in its message. The whole chain of inner exceptions is searched.
+    /// True when the one-grant-per-budget index refused the save.
     /// </summary>
-    private static bool IsGrantClash(Exception? e)
-    {
-        for (; e is not null; e = e.InnerException)
-        {
-            if (e is Npgsql.PostgresException { SqlState: "23505", ConstraintName: BankConnectionConfiguration.GrantIndex }) return true;
-            if (e is Microsoft.Data.Sqlite.SqliteException { SqliteExtendedErrorCode: 2067 } sqlite
-                && sqlite.Message.Contains("BankConnections.BudgetId, BankConnections.GrantId", StringComparison.Ordinal)) return true;
-        }
-        return false;
-    }
+    private static bool IsGrantClash(Exception? e) => UniqueClash.On(e, Grant);
+
+    private static readonly UniqueIndex Grant =
+        UniqueIndex.Named(BankConnectionConfiguration.GrantIndex, "BankConnections.BudgetId, BankConnections.GrantId");
 
     // ---------- helpers ----------
 
@@ -391,13 +419,6 @@ public static class BankFeedConnectEndpoints
 
     /// <summary>32 random bytes, base64url (43 characters).</summary>
     private static string Handle() => WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
-
-    /// <summary>Now, to the microsecond, as Postgres keeps it.</summary>
-    private static DateTimeOffset Now(TimeProvider time)
-    {
-        var now = time.GetUtcNow();
-        return now.AddTicks(-(now.Ticks % 10));
-    }
 
     private static IResult Back(HttpContext http, ILogger logger, Guid? by, string target, string code)
     {

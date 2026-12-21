@@ -291,8 +291,9 @@ public static class OidcSetup
 
     /// <summary>
     /// Every check on the answer has passed, the nonce included, and nobody has been signed in yet. For the phone app alone
-    /// (docs/SPEC.md 4.41), the browser gets no cookie: it is sent to the app's own address with a code for the session
-    /// already started. Every other round trip goes on as it was.
+    /// (docs/SPEC.md 4.41), the browser gets no session cookie: the code for the session already started is made here (and
+    /// only here) and held for the server's own confirm page (<see cref="AppSignInConfirm"/>), whose Continue sends the browser
+    /// on to the app's own address with it. Every other round trip goes on as it was.
     /// </summary>
     private static Task OnTicketReceived(TicketReceivedContext context)
     {
@@ -308,7 +309,7 @@ public static class OidcSetup
         {
             var code = context.HttpContext.RequestServices.GetRequiredService<AppSignInCodes>()
                 .Make(new AppSignIn(challenge, user.UserId, sessionId, user.Stamp));
-            context.Response.Redirect(AppAddress.SignedIn + "?code=" + code);
+            AppSignInConfirm.SendToPage(context.HttpContext, code, user.UserId, sessionId);
         }
         context.HandleResponse();
         return Task.CompletedTask;

@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using Budgeting.Api.Accounts;
+using Budgeting.Api.Infrastructure;
 using Microsoft.AspNetCore.WebUtilities;
 
 namespace Budgeting.Api.BankFeed;
@@ -31,11 +32,12 @@ public static class FeedRows
         if (!FeedAmounts.TryParseCents(t.Amount, out var cents)) return (null, FeedSkip.BadAmount);
         if (t.Currency is not null && !string.Equals(t.Currency, "AUD", StringComparison.Ordinal)) return (null, FeedSkip.NotAud);
 
-        var merchant = Squeeze(t.MerchantName);
+        var merchant = Clean(t.MerchantName);
         var fromMerchant = !string.IsNullOrEmpty(merchant);
-        var payee = fromMerchant ? merchant! : Squeeze(t.Description) ?? "";
-        var memo = fromMerchant ? Squeeze(t.Description) : Squeeze(t.Reference);
-        return (new FeedRow(ImportIdFor(bankAccountId, t.Id), date, cents, Cut(payee, FieldLimits.Name), memo is null ? null : Cut(memo, FieldLimits.Memo)), null);
+        var payee = fromMerchant ? merchant! : Clean(t.Description) ?? "";
+        var memo = fromMerchant ? Clean(t.Description) : Clean(t.Reference);
+        return (new FeedRow(ImportIdFor(bankAccountId, t.Id), date, cents, TextCut.Within(payee, FieldLimits.Name),
+            memo is null ? null : TextCut.Within(memo, FieldLimits.Memo)), null);
     }
 
     /// <summary><c>bank-feed:</c> and base64url SHA-256 of the bank account id, a newline and the transaction id: one bank account's transaction, without naming either.</summary>
@@ -93,16 +95,5 @@ public static class FeedRows
             builder.Append(c);
         }
         return builder.ToString();
-    }
-
-    /// <summary><see cref="Clean"/>, before any cut.</summary>
-    private static string? Squeeze(string? text) => Clean(text);
-
-    /// <summary>At most <paramref name="max"/> characters, never ending half way through a surrogate pair.</summary>
-    private static string Cut(string text, int max)
-    {
-        if (text.Length <= max) return text;
-        var length = char.IsHighSurrogate(text[max - 1]) ? max - 1 : max;
-        return text[..length].TrimEnd();
     }
 }

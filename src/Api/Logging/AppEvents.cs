@@ -33,6 +33,18 @@ public static partial class AppEvents
     [LoggerMessage(Level = LogLevel.Information, Message = "Password sign-in throttled {Address}")]
     public static partial void SignInThrottled(ILogger logger, string address);
 
+    [LoggerMessage(Level = LogLevel.Information, Message = "Fresh sign-in proof refused {UserId} {Address}")]
+    public static partial void FreshSignInRefused(ILogger logger, Guid userId, string address);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Fresh sign-in proof throttled {UserId} {Address}")]
+    public static partial void FreshSignInThrottled(ILogger logger, Guid userId, string address);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "App sign-in confirmed in the browser {UserId}")]
+    public static partial void AppSignInConfirmed(ILogger logger, Guid userId);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "App sign-in cancelled in the browser {UserId}")]
+    public static partial void AppSignInCancelled(ILogger logger, Guid userId);
+
     [LoggerMessage(Level = LogLevel.Information, Message = "Signed out {UserId}")]
     public static partial void SignedOut(ILogger logger, Guid? userId);
 
@@ -112,6 +124,9 @@ public static partial class AppEvents
 
     [LoggerMessage(Level = LogLevel.Error, Message = "This sqlite database was made by a development build and cannot be upgraded. Move it aside and start again.")]
     public static partial void SqliteMadeByDevelopmentBuild(ILogger logger);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Another server is already using this sqlite database, so start-up stopped. Only one server may use a database file at a time.")]
+    public static partial void SqliteHeldByAnotherServer(ILogger logger);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "The sqlite database did not switch to write-ahead logging, so start-up stopped. Keep the database file on a local disk in a folder the app may write to.")]
     public static partial void SqliteJournalModeRefused(ILogger logger);
@@ -199,6 +214,12 @@ public static partial class AppEvents
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Budget deleted {BudgetId} {By}")]
     public static partial void BudgetDeleted(ILogger logger, Guid budgetId, Guid? by);
+
+    /// <summary>A new budget took categories, payees or both from another (docs/SPEC.md 4.43): both ids, the two ticks and counts only, never a name.</summary>
+    [LoggerMessage(Level = LogLevel.Information,
+        Message = "Budget copied {BudgetId} {SourceId} {Categories} {Payees} {GroupCount} {CategoryCount} {NeedCount} {PayCount} {PayeeCount} {RuleCount} {LeftOut} {By}")]
+    public static partial void BudgetCopied(ILogger logger, Guid budgetId, Guid sourceId, bool categories, bool payees, int groupCount, int categoryCount,
+        int needCount, int payCount, int payeeCount, int ruleCount, int leftOut, Guid? by);
 
     /// <summary>The suggested list was added to a budget (docs/SPEC.md 4.38): counts only, never a name.</summary>
     [LoggerMessage(Level = LogLevel.Information, Message = "Suggested categories added {BudgetId} {Groups} {Categories} {By}")]

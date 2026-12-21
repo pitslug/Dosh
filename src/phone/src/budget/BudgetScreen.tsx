@@ -5,7 +5,7 @@ import type { BudgetCategory, BudgetMonth, IsoMonth } from '../../../web/src/api
 import { leaves, visibleGroups } from '../../../web/src/budget/logic';
 import { addMonths, monthShortTitle, monthTitle } from '../../../web/src/dates';
 import { formatMoney } from '../../../web/src/money';
-import { STILL_SAVING, useMonth, useSigned } from '../data';
+import { STILL_SAVING, useLast, useMonth, useSigned } from '../data';
 import { Heading, Icon, Pill, Row, Rows, Stale, T } from '../ui/parts';
 import { C } from '../ui/theme';
 import { AllocateSheet, CategoryCard, FundSheet, MoveSheet, moveOf, PickSheet, type FundKind, type Move } from './sheets';
@@ -28,9 +28,8 @@ export function BudgetScreen({ month, onTurn, onMenu, tabs }: { month: IsoMonth;
   if (was !== month) { setWas(month); setOpen(null); }
   const data = read.data;
   // While a month is read for the first time the page keeps its categories and its place, with no figures: never another month's.
-  const last = useRef(data);
-  if (data) last.current = data;
-  const shown = data ?? (read.isPending ? last.current : undefined);
+  const kept = useLast(data);
+  const shown = data ?? (read.isPending ? kept : undefined);
   const close = () => setOpen(null);
   /** Opens what moves money, unless the last change is still on its way. */
   const toChange = (act: () => void) => { if (saving) say({ text: STILL_SAVING }); else act(); };

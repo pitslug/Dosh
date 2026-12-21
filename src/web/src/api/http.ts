@@ -148,7 +148,8 @@ export function createHttpApi(options: HttpOptions = {}): Api {
       connectBank: (body) => post('/bank-feed/connect', body),
       listBankConnections: () => get('/bank-feed/connections'),
       removeBankConnection: (id) => del(`/bank-feed/connections/${enc(id)}`).then(() => undefined),
-      listBankAccounts: () => get('/bank-feed/bank-accounts'),
+      // POSTs, though they only read: each renews the bank feed's token and spends openfeed's credits (docs/SPEC.md 4.18).
+      listBankAccounts: () => post('/bank-feed/bank-accounts'),
       getAssistant: () => get('/assistant'),
       makeAssistantKey: (body) => post('/assistant/key', body),
       setAssistantPayees: (body) => put('/assistant/payees', body),
@@ -158,7 +159,7 @@ export function createHttpApi(options: HttpOptions = {}): Api {
       linkBank: (id, body) => put(`/accounts/${enc(id)}/bank-link`, body),
       moveBankStart: (id, body) => patch(`/accounts/${enc(id)}/bank-link`, body),
       unlinkBank: (id) => del(`/accounts/${enc(id)}/bank-link`).then(() => undefined),
-      readLoanAtBank: (id) => get(`/accounts/${enc(id)}/bank-link/loan`),
+      readLoanAtBank: (id) => post(`/accounts/${enc(id)}/bank-link/loan`),
       syncBank: (id) => post(`/accounts/${enc(id)}/bank-link/sync`),
 
       listCategories: () => get('/categories'),
@@ -276,7 +277,7 @@ export function createHttpApi(options: HttpOptions = {}): Api {
     },
     pollVersion: () => request('GET', '/version', undefined, false),
     listBudgets: () => get('/budgets'),
-    createBudget: (name) => post('/budgets', { name }),
+    createBudget: (name, from) => post('/budgets', from ? { name, from } : { name }),
     renameBudget: (id, name) => patch(`/budgets/${enc(id)}`, { name }),
     deleteBudget: (id, body) => request('DELETE', `/budgets/${enc(id)}`, body),
     setUserBudgets: (id, body) => put(`/users/${enc(id)}/budgets`, body),

@@ -11,6 +11,7 @@ const BANK_FEED_ERRORS: Readonly<Record<string, string>> = {
   issuer_mismatch: 'The reply did not come from openfeed and was ignored. Connect again.',
   exchange_failed: 'openfeed did not finish the connection. Try again in a few minutes.',
   not_admin: 'Only an administrator can connect a bank.',
+  reconnect_needed: 'openfeed no longer accepts this connection attempt. Connect the bank again.',
 };
 export const BANK_FEED_CONNECTED = 'Bank connected. Choose one of its accounts below.';
 /** On return from a Reconnect of a link that still names its bank account. */

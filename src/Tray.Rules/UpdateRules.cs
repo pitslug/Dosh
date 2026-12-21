@@ -20,8 +20,9 @@ public static class UpdateRules
     public const string NoCheckVariable = "DOSH_NO_UPDATE_CHECK";
 
     /// <summary>
-    /// A test switch: a full path to a folder of packed releases, read instead of GitHub. Only a hand test sets it (an
-    /// update tried on one PC before any release exists); nothing the installer writes ever does.
+    /// A test switch: a full path to a folder of packed releases on this PC, read instead of GitHub. Only a hand test sets it
+    /// (an update tried on one PC before any release exists); nothing the installer writes ever does, and only a test build
+    /// honours it (<see cref="LocalSource"/>).
     /// </summary>
     public const string LocalSourceVariable = "DOSH_UPDATE_SOURCE";
 
@@ -41,9 +42,16 @@ public static class UpdateRules
     /// <summary>Whether <see cref="NoCheckVariable"/>'s value switches the check off.</summary>
     public static bool SkipsCheck(string? value) => value == "1";
 
-    /// <summary><see cref="LocalSourceVariable"/>'s folder, taken only as a full local path.</summary>
-    public static string? LocalSource(string? value) =>
-        value is { Length: > 0 } && Path.IsPathFullyQualified(value) ? value : null;
+    /// <summary>
+    /// <see cref="LocalSourceVariable"/>'s folder: honoured only by a test build (<see cref="TakesPreReleases"/>), so nothing
+    /// in a person's environment can point a release's updates elsewhere, and taken only as a full path on this PC: a share
+    /// (<c>\\server\share</c>, <c>//server/share</c>) or a device path (<c>\\?\</c>, <c>\\.\</c>) is refused.
+    /// </summary>
+    public static string? LocalSource(string? value, string? informational) =>
+        TakesPreReleases(informational) && value is { Length: > 0 } && Path.IsPathFullyQualified(value)
+            && !(value.Length >= 2 && value[0] is '\\' or '/' && value[1] is '\\' or '/')
+            ? value
+            : null;
 
     /// <summary>Whether a ready update is one the tray has not yet announced: one notification per version.</summary>
     public static bool IsNewlyReady(string? lastAnnounced, string version) => !string.Equals(lastAnnounced, version, StringComparison.Ordinal);
@@ -94,12 +102,10 @@ public static class UpdateRules
     public static readonly TimeSpan DownloadDeadline = TimeSpan.FromMinutes(30);
 
     /// <summary>
-    /// The check's answer, or a <see cref="TimeoutException"/> once <paramref name="deadline"/> passes (a failed check).
-    /// The task itself is left to end: Velopack's check takes no cancellation token.
+    /// The check's answer, or a <see cref="TimeoutException"/> once <paramref name="deadline"/> passes on
+    /// <paramref name="time"/>'s clock (a failed check). The task itself is left to end: Velopack's check takes no
+    /// cancellation token.
     /// </summary>
-    public static Task<T> Within<T>(Task<T> task, TimeSpan deadline) => task.WaitAsync(deadline);
-
-    /// <summary><see cref="Within{T}(Task{T}, TimeSpan)"/> on <paramref name="time"/>'s clock.</summary>
     public static Task<T> Within<T>(Task<T> task, TimeSpan deadline, TimeProvider time) => task.WaitAsync(deadline, time);
 
     /// <summary>What Check for updates says for a check's outcome; null when the check has said it already.</summary>

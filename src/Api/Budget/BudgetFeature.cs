@@ -115,11 +115,16 @@ public sealed class BudgetFeature : IFeature
         if (!await db.Set<Category>().AnyAsync(c => c.Id == categoryId))
             throw ApiProblem.NotFound($"There is no category with id {categoryId}.");
         var take = Math.Clamp(limit ?? 5, 1, 50);
-        var rows = await db.Set<Transaction>().AsNoTracking().Where(t => t.CategoryId == categoryId).ToListAsync();
-        var payeeIds = rows.Where(r => r.PayeeId is not null).Select(r => r.PayeeId!.Value).Distinct().ToList();
-        var payees = await db.Set<Payee>().Where(p => payeeIds.Contains(p.Id)).ToDictionaryAsync(p => p.Id, p => p.Name);
+        // The date of the take-th newest row, by date alone (a date sorts in SQL on both databases): every row the answer can
+        // hold is on or after it, so only those are read, never the category's whole history.
+        var inCategory = db.Set<Transaction>().AsNoTracking().Where(t => t.CategoryId == categoryId);
+        var from = await inCategory.OrderByDescending(t => t.Date).Select(t => (DateOnly?)t.Date).Skip(take - 1).FirstOrDefaultAsync();
+        var rows = from is DateOnly earliest ? await inCategory.Where(t => t.Date >= earliest).ToListAsync() : await inCategory.ToListAsync();
         // On sqlite DateTimeOffset is sorted in memory, never in SQL.
-        return rows.OrderByDescending(t => t.Date).ThenByDescending(t => t.CreatedAt).ThenByDescending(t => t.Id).Take(take)
+        var newest = rows.OrderByDescending(t => t.Date).ThenByDescending(t => t.CreatedAt).ThenByDescending(t => t.Id).Take(take).ToList();
+        var payeeIds = newest.Where(r => r.PayeeId is not null).Select(r => r.PayeeId!.Value).Distinct().ToList();
+        var payees = await db.Set<Payee>().Where(p => payeeIds.Contains(p.Id)).ToDictionaryAsync(p => p.Id, p => p.Name);
+        return newest
             .Select(t => new CategoryTransactionView(t.Id, t.BudgetId, t.Date, t.PayeeId is Guid p ? payees.GetValueOrDefault(p) : null, t.AmountCents, t.AccountId))
             .ToList();
     }

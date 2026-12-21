@@ -29,6 +29,12 @@ public enum OpenfeedOutcome
 
     /// <summary>An empty 403, 429, 5xx, no answer, an unreadable answer, or anything else: try again later.</summary>
     Transient,
+
+    /// <summary>
+    /// A collection past the client's bounds (pages, rows or one page's size): more history than one read brings. Asking
+    /// again brings the same, so a person is asked for a later start date; a pull counts it as trouble.
+    /// </summary>
+    TooMuch,
 }
 
 /// <summary>An outcome and, only when it is <see cref="OpenfeedOutcome.Ok"/>, the value read.</summary>
@@ -44,12 +50,11 @@ public sealed record OpenfeedResult<T>(OpenfeedOutcome Outcome, T? Value)
 /// value is null, as is an empty refresh token). Printing it (<c>ToString</c>, and so a result holding it) never shows
 /// either token.
 /// </summary>
-public sealed record OpenfeedToken(string AccessToken, string? RefreshToken, DateTimeOffset ExpiresAt, string? GrantId)
+public sealed record OpenfeedToken(string AccessToken, string? RefreshToken, string? GrantId)
 {
     private bool PrintMembers(System.Text.StringBuilder builder)
     {
         builder.Append("AccessToken = (redacted), RefreshToken = ").Append(RefreshToken is null ? "null" : "(redacted)")
-            .Append(", ExpiresAt = ").Append(ExpiresAt.ToString("O", System.Globalization.CultureInfo.InvariantCulture))
             .Append(", GrantId = ").Append(GrantId ?? "null");
         return true;
     }

@@ -1,16 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { AuthConfig } from '../api/types';
 
 const config = vi.hoisted(() => ({ current: null as AuthConfig | null }));
+const calls = vi.hoisted(() => ({ setup: vi.fn() }));
 vi.mock('../api', async (importOriginal) => {
   const real = await importOriginal<typeof import('../api')>();
   return {
     ...real,
     useFixtures: false,
-    api: { getAuthConfig: () => Promise.resolve(config.current), oidcStartUrl: () => '/', login: vi.fn(), setup: vi.fn() },
+    api: { getAuthConfig: () => Promise.resolve(config.current), oidcStartUrl: () => '/', login: vi.fn(), setup: calls.setup },
   };
 });
 
@@ -25,7 +26,10 @@ function show(c: Partial<AuthConfig>, url = '/login') {
   );
 }
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  calls.setup.mockReset();
+});
 
 describe('sign-in page', () => {
   it('shows the app name from the server config', async () => {
@@ -109,5 +113,26 @@ describe('sign-in page', () => {
       expect(screen.queryByRole('alert')).toBeNull();
       cleanup();
     }
+  });
+  it('first run: passwords that differ only by a space at either end do not match, because the password is sent as typed', async () => {
+    show({ needsSetup: true });
+    fireEvent.change(await screen.findByLabelText('Your name'), { target: { value: 'Sam' } });
+    fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'sam' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'correct horse ' } });
+    fireEvent.change(screen.getByLabelText('Password again'), { target: { value: 'correct horse' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create account and sign in' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('The two passwords do not match.');
+    expect(calls.setup).not.toHaveBeenCalled();
+  });
+
+  it('first run: the name and username are trimmed and the password is sent exactly as typed', async () => {
+    calls.setup.mockResolvedValue(undefined);
+    show({ needsSetup: true });
+    fireEvent.change(await screen.findByLabelText('Your name'), { target: { value: '  Sam  ' } });
+    fireEvent.change(screen.getByLabelText('Username'), { target: { value: ' sam ' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: ' correct horse ' } });
+    fireEvent.change(screen.getByLabelText('Password again'), { target: { value: ' correct horse ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create account and sign in' }));
+    await vi.waitFor(() => expect(calls.setup).toHaveBeenCalledWith({ username: 'sam', displayName: 'Sam', password: ' correct horse ' }));
   });
 });

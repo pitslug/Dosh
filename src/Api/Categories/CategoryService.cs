@@ -57,7 +57,7 @@ public sealed record GroupOrderInput(List<Guid>? Ids, List<Guid>? From);
 /// </summary>
 public sealed record CategoryOrderInput(Guid? GroupId, Guid? ParentId, List<Guid>? Ids, List<Guid>? From);
 
-public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget)
+public sealed class CategoryService(AppDbContext db)
 {
     /// <summary>The refusal code of a delete of a category that holds a merged category's import id (docs/SPEC.md 4.9).</summary>
     public const string HoldsMergedIdsCode = "category_holds_merged_ids";
@@ -214,19 +214,22 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
     }
 
     /// <summary>
-    /// A patch that renames, nominates the monthly buffer, moves under a parent (or to the top level), moves to another group
-    /// or hides a payment category runs in one serialisable transaction, from the check to the save: two names or two buffers
-    /// cannot both pass, a category gaining a line item cannot race a row or an import landing on it, a category moved into a
-    /// group cannot race that group's delete into a refused save, and a payment category cannot be hidden
-    /// while a write puts money into it or its account reopens. Any other patch runs as before.
+    /// A patch that renames, nominates the monthly buffer, moves under a parent (or to the top level) or moves to another group
+    /// runs in one serialisable transaction, from the check to the save: two names or two buffers cannot both pass, a category
+    /// gaining a line item cannot race a row or an import landing on it, and a category moved into a group cannot race that
+    /// group's delete into a refused save. Any other patch runs as before. A patch never hides a category (owner, 21 December
+    /// 2026): <c>isHidden: true</c> is refused (<see cref="HideThroughHideWords"/>); Hide (<c>POST /budget/{month}/hide</c>) is the
+    /// one way, because it clears the category out first. <c>isHidden: false</c> shows a hidden one again.
     /// </summary>
     public async Task<CategoryView> UpdateAsync(Guid id, PatchBody<PatchCategoryInput> patch)
     {
-        var serialisable = patch.Has("name") || patch.Has("isMonthlyBuffer") || patch.Has("parentId") || patch.Has("groupId") || patch.Value.HoldExistingAs is not null
-            || (patch.Has("isHidden") && patch.Value.IsHidden == true
-                && await db.Set<Category>().AnyAsync(c => c.Id == id && c.Kind != CategoryKind.Normal));
+        if (patch.Has("isHidden") && patch.Value.IsHidden == true) throw ApiProblem.BadInput(HideThroughHideWords);
+        var serialisable = patch.Has("name") || patch.Has("isMonthlyBuffer") || patch.Has("parentId") || patch.Has("groupId") || patch.Value.HoldExistingAs is not null;
         return serialisable ? await SerialisableAsync(() => UpdateInTransactionAsync(id, patch)) : await UpdateInTransactionAsync(id, patch);
     }
+
+    /// <summary>The refusal of a patch that sends <c>isHidden: true</c> (owner, 21 December 2026).</summary>
+    public const string HideThroughHideWords = "A category is hidden with Hide, which gives back the money it holds first. Use Hide on the budget page.";
 
     private async Task<CategoryView> UpdateInTransactionAsync(Guid id, PatchBody<PatchCategoryInput> patch)
     {
@@ -243,15 +246,8 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
         }
         if (patch.Has("sortOrder")) category.SortOrder = input.SortOrder ?? throw ApiProblem.BadInput("sortOrder cannot be empty.");
         bool? buffer = patch.Has("isMonthlyBuffer") ? input.IsMonthlyBuffer ?? throw ApiProblem.BadInput("isMonthlyBuffer cannot be empty.") : null;
-        if (patch.Has("isHidden"))
-        {
-            var hide = input.IsHidden ?? throw ApiProblem.BadInput("isHidden cannot be empty.");
-            // The buffer stays shown while it is the buffer; clearing the flag in the same patch allows the hide.
-            if (hide && !category.IsHidden && (buffer ?? category.IsMonthlyBuffer))
-                throw ApiProblem.Conflict($"{category.Name} is the monthly buffer. Choose another category as the buffer, or none, before hiding it.", MonthlyBufferRule.StaysShownCode);
-            if (hide && !category.IsHidden && category.Kind != CategoryKind.Normal) await PaymentCategories.RequireCanHideAsync(db, category, budget);
-            category.IsHidden = hide;
-        }
+        // Only showing again: UpdateAsync refused a hide.
+        if (patch.Has("isHidden")) category.IsHidden = input.IsHidden ?? throw ApiProblem.BadInput("isHidden cannot be empty.");
         if (patch.Has("priority")) category.Priority = input.Priority ?? throw ApiProblem.BadInput("priority cannot be empty: critical, important or flexible.");
         if (patch.Has("parentId") || patch.Has("groupId")) await MoveAsync(category, patch);
         if (buffer is bool nominate) await SetMonthlyBufferAsync(category, nominate);
@@ -457,25 +453,7 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
     /// Runs a name check and its save in one serialisable database transaction, so two people adding or renaming to one name
     /// at once cannot both pass the check. A clash the database detects is the allocation writes' 409; nothing was saved.
     /// </summary>
-    private async Task<T> SerialisableAsync<T>(Func<Task<T>> work)
-    {
-        await using var transaction = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable);
-        try
-        {
-            var result = await work();
-            await transaction.CommitAsync();
-            return result;
-        }
-        catch (Exception busy) when (Budgeting.Api.Budget.BudgetService.IsDatabaseBusy(busy))
-        {
-            // A lock wait that ran out is not another person's change: never retried, never worded as one (docs/SPEC.md 4.33).
-            throw ApiProblem.DatabaseBusy();
-        }
-        catch (Exception e) when (BudgetService.IsSerialisationClash(e))
-        {
-            throw ApiProblem.Conflict("This change clashed with another change made at the same time. Nothing was saved; try again.");
-        }
-    }
+    private Task<T> SerialisableAsync<T>(Func<Task<T>> work) => Serialisable.RunAsync(db, work);
 
     private async Task<Category> FindAsync(Guid id) =>
         await db.Set<Category>().FindAsync(id) ?? throw ApiProblem.NotFound($"There is no category with id {id}.");
@@ -511,5 +489,5 @@ public sealed class CategoryService(AppDbContext db, BudgetSnapshotLoader budget
         categories.OrderBy(c => c.SortOrder).ThenBy(c => c.Name, StringComparer.OrdinalIgnoreCase).ThenBy(c => c.Id);
 
     private static string RequireName(string? name) =>
-        string.IsNullOrWhiteSpace(name) ? throw ApiProblem.BadInput("A name is required.") : FieldLimits.Check(name.Trim(), FieldLimits.Name, "name")!;
+        FieldLimits.RequireName(name);
 }

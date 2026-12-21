@@ -10,6 +10,7 @@ import { EntrySheet, spendable } from './accounts/EntrySheet';
 import { TransactionsScreen } from './accounts/TransactionsScreen';
 import { BudgetScreen } from './budget/BudgetScreen';
 import { keys, makeClient, SignedContext, STILL_SAVING, undoStep, useAccounts, useOneAtATime, useSigned, useThisMonth, useTurnedMonth, useWaitingCount, type Said } from './data';
+import { CANT_REACH } from './refused';
 import { apiFor, lastBudget, rememberBudget } from './session';
 import { Button, Heading, Icon, Row, Rows, T } from './ui/parts';
 import { Sheet, SheetsContext } from './ui/Sheet';
@@ -19,7 +20,8 @@ import { useUpdate } from './update';
 import { useVersionCheck, VERSION } from './versionCheck';
 import { APP_VERSION, judge, older, RELEASES, SERVER_NEEDED } from './versions';
 
-interface Props { server: string; me: Me; onSignOut: () => void; onEnded: () => void }
+/** `onSignOut` calls `going` only once it goes ahead: until then the approvals waiting to be sent are kept. */
+interface Props { server: string; me: Me; onSignOut: (going: () => void) => void; onEnded: () => void }
 
 /** Everything after signing in. Its figures live and die with it: signing out, or in as someone else, starts afresh. */
 export function SignedIn(props: Props) {
@@ -70,8 +72,8 @@ function Inside({ server, me, onSignOut: signOut, onEnded }: Props) {
     const timer = setTimeout(() => setSaid((now) => (now?.n === said.n ? null : now)), SAID_FOR_MS);
     return () => clearTimeout(timer);
   }, [said, sheets]);
-  const { saving, hold, free, going, inTurn, drop } = useOneAtATime(qc, say);
-  const onSignOut = () => { drop(); signOut(); };
+  const { saving, hold, free, going, inTurn, keep, drop } = useOneAtATime(qc, say);
+  const onSignOut = () => signOut(drop);
   const undo = async () => {
     const step = said?.undo;
     if (!step) return;
@@ -86,7 +88,7 @@ function Inside({ server, me, onSignOut: signOut, onEnded }: Props) {
   // The app follows its server, so an update the server itself has waiting is the one to say (docs/SPEC.md 4.41).
   const waits = version.data && !update ? version.data.latest : null;
   const versionWords = checking.busy ? checking.said : waits ? `Dosh ${waits} is out. Update your server first.` : checking.said;
-  const signed = useMemo(() => (budget ? { api, me, budget, mayEdit: budget.canEdit, month, say, hold, free, saving, going, inTurn, news } : null), [api, budget, free, going, hold, inTurn, me, month, news, say, saving]);
+  const signed = useMemo(() => (budget ? { api, me, budget, mayEdit: budget.canEdit, month, say, hold, free, saving, going, inTurn, keep, news } : null), [api, budget, free, going, hold, inTurn, keep, me, month, news, say, saving]);
   if (apart !== 'ok') {
     return (
       <View style={[s.page, s.middle]}>
@@ -107,7 +109,7 @@ function Inside({ server, me, onSignOut: signOut, onEnded }: Props) {
           <View style={s.middle}>
             <StatusBar style="dark" />
             {budgets.isError && !budgets.data
-              ? <><T style={s.words}>{errorText(budgets.error, "Can't reach your server.")}</T><Button label="Try again" onPress={() => void budgets.refetch()} /><Button ghost label="Sign out" onPress={onSignOut} /></>
+              ? <><T style={s.words}>{errorText(budgets.error, CANT_REACH)}</T><Button label="Try again" onPress={() => void budgets.refetch()} /><Button ghost label="Sign out" onPress={onSignOut} /></>
               : budgets.data && chosen !== undefined ? <><T style={s.words}>You have no budget yet. Ask an administrator to give you one.</T><Button ghost label="Sign out" onPress={onSignOut} /></>
                 : <T color={C.muted} style={s.words}>Loading…</T>}
           </View>

@@ -126,11 +126,23 @@ function budgetCard(b) {
       ${proofHtml('bdel-' + id)}</div>`;
   return `<article class="bcard" aria-labelledby="bt-${id}"><header>${head}</header>${del}</article>`;
 }
+/* SPEC 4.43: a new budget may start from one the person can see, keeping its categories and needs, its payees and rules, or both. */
+function startFrom(list) {
+  const from = S.draft['badd-from'] || '';
+  const opts = [`<option value="" ${from ? '' : 'selected'}>Nothing: an empty budget</option>`]
+    .concat(list.map(b => `<option value="${b.id}" ${from === b.id ? 'selected' : ''}>${esc(b.name)}</option>`)).join('');
+  const note = from ? 'No accounts, money or transactions come across.' : 'No accounts, categories or transactions.';
+  const keep = !from ? '' : `<div class="keepfrom">
+      ${chk('badd-cats', 'Its categories, needs and pays', 'draft.badd-cats')}
+      ${chk('badd-payees', 'Its payees and payee rules', 'draft.badd-payees')}</div>`;
+  return `<div class="field sm"><label for="badd-from">Start from</label><select id="badd-from" data-bind="draft.badd-from">${opts}</select><small>${note}</small></div>${keep}`;
+}
 function budgetSection() {
   const list = visibleBudgets(), e = S.bedit;
   const intro = 'Each budget is a separate set of accounts, categories and transactions.';
   const add = !e.adding ? '' : `<form class="addcard" data-form="b-add-save" aria-labelledby="badd-title"><h2 id="badd-title">New budget</h2>
-      ${fld('badd-name', 'Name', 'draft.badd-name', 'autocomplete="off"', '<small>Up to 60 characters. It starts empty: no accounts, categories or transactions.</small>')}
+      ${fld('badd-name', 'Name', 'draft.badd-name', 'autocomplete="off"', '<small>Up to 60 characters.</small>')}
+      ${startFrom(list)}
       <div class="btnrow" style="margin-top:0"><button class="btn blue sm" type="submit">Create budget</button>${btn('b-add-cancel', 'Cancel')}</div></form>`;
   const empty = list.length ? '' : `<p class="nobudget">${isAdmin() ? 'There are no budgets yet. Create one to start.' : 'You have not been given a budget yet. Ask an administrator.'}</p>`;
   return `<section aria-labelledby="sec-title">
@@ -554,14 +566,17 @@ const GO = {
   'proof-sso'() { const r = S.pending.run; S.pending = null; S.freshUntil = Date.now() + 5 * 60000; toast('Back from ' + label() + ': confirmed'); r(); },
   'proof-cancel'() { S.pending = null; clearPw(); },
 
-  'b-add'() { S.bedit = { adding: true }; S.pending = null; S.focus = 'badd-name'; },
+  'b-add'() { S.bedit = { adding: true }; S.pending = null; S.draft['badd-from'] = ''; S.draft['badd-cats'] = true; S.draft['badd-payees'] = true; S.focus = 'badd-name'; },
   'b-add-cancel'() { S.bedit = {}; delete S.draft['badd-name']; S.focus = 'badd-btn'; },
   'b-add-save'() {
     const name = (S.draft['badd-name'] || '').trim();
     if (!name) { S.focus = 'badd-name'; return toast('Give the budget a name'); }
     if (BUDGETS.some(b => b.name.toLowerCase() === name.toLowerCase())) { S.focus = 'badd-name'; return toast('Another budget already has that name.'); }
     const b = { id: 'b-' + token().slice(0, 6), name, weekday: 'Friday' };
-    BUDGETS.push(b); BUDGETS.sort((x, y) => x.name.localeCompare(y.name)); S.bedit = {}; delete S.draft['badd-name']; S.focus = 'bt-' + b.id; toast(`${name} created. It is empty: add its accounts first.`);
+    const from = BUDGETS.find(x => x.id === S.draft['badd-from']), cats = from && S.draft['badd-cats'], payees = from && S.draft['badd-payees'];
+    const kept = cats && payees ? `${from.name}'s categories and payees` : cats ? `${from.name}'s categories` : payees ? `${from.name}'s payees` : '';
+    BUDGETS.push(b); BUDGETS.sort((x, y) => x.name.localeCompare(y.name)); S.bedit = {}; delete S.draft['badd-name']; S.focus = 'bt-' + b.id;
+    toast(kept ? `${name} created with ${kept}. Add its accounts next.` : `${name} created. It is empty: add its accounts first.`);
   },
   'b-delete'(id) { S.bedit = { deleting: id }; S.pending = null; S.draft['bdel-' + id] = ''; S.focus = 'bdel-' + id; },
   'b-delete-cancel'(id) { S.bedit = {}; S.pending = null; S.focus = 'bt-' + id; },
@@ -794,7 +809,7 @@ if (SECTIONS.some(([s]) => s === hash)) S.section = hash;
 /* New budget in the budget menu opens Budgets with the create form open. */
 if (hash === 'budget-new') S.section = 'budget';
 seed();
-if (hash === 'budget-new' && isAdmin()) { S.bedit = { adding: true }; S.focus = 'badd-name'; history.replaceState(null, '', '#budget'); }
+if (hash === 'budget-new' && isAdmin()) { GO['b-add'](); history.replaceState(null, '', '#budget'); }
 render();
 </script>
 </body>

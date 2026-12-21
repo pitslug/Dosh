@@ -278,11 +278,11 @@ public class CategoryMergeTests
         Assert.Equal("Drinks holds line items. Choose one of its line items instead.", await TestApi.Problem(await Merge(app.Api, takeaway, new { intoId = drinks }), HttpStatusCode.Conflict));
         Assert.Equal("Wren card is the payment category of Wren card, so it cannot be merged away while the account exists.",
             await TestApi.Problem(await Merge(app.Api, payment, new { intoId = dining }), HttpStatusCode.Conflict));
-        await app.Api.Ok(app.Api.Patch($"/api/categories/{dining}", new { isHidden = true }));
+        await app.Api.Hide(dining);
         Assert.Equal("Dining out is hidden. Show it before merging into it.", await TestApi.Problem(await Merge(app.Api, takeaway, new { intoId = dining }), HttpStatusCode.Conflict));
 
         // A line item may be merged away, and a hidden one too; its category is a leaf again once it holds none.
-        await app.Api.Ok(app.Api.Patch($"/api/categories/{coffee}", new { isHidden = true }));
+        await app.Api.Hide(coffee);
         await app.Api.Ok(Merge(app.Api, coffee, new { intoId = takeaway }));
         Assert.False(await ExistsAsync(app, coffee));
         await app.Allocate("2026-12", drinks, 100);
@@ -295,7 +295,7 @@ public class CategoryMergeTests
         using var _ = app;
         var drinks = await app.Api.CreateCategory(group, "Drinks");
         var coffee = await app.Api.CreateCategory(group, "Coffee", parentId: drinks);
-        await app.Api.Ok(app.Api.Patch($"/api/categories/{drinks}", new { isHidden = true }));
+        await app.Api.Hide(drinks);
 
         Assert.Equal("Coffee is hidden. Show it before merging into it.", await TestApi.Problem(await Merge(app.Api, takeaway, new { intoId = coffee }), HttpStatusCode.Conflict));
         Assert.True(await ExistsAsync(app, takeaway));

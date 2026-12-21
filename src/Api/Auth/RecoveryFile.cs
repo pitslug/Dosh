@@ -14,10 +14,18 @@ namespace Budgeting.Api.Auth;
 /// file is stored so the same file is applied only once. The password is never logged. When
 /// <c>AUTH_RESET_OUTCOME_FILE</c> is set, the outcome is also written there as one word (<see cref="Word"/>) for the
 /// Windows app (docs/SPEC.md 4.34 "Reset password"); with recovery not set nothing is written.
+/// On the Windows app (<c>INSTALL_KIND=windows</c>), whose tray's Reset password uses this, it sets the password and signs
+/// that user out everywhere, and nothing else: no administrator rights, no turning a disabled user back on, and password
+/// sign-in left as it is (owner, 21 December 2026). A server's recovery is unchanged.
 /// </summary>
-public sealed class RecoveryFile(IOptions<AuthSettings> environment, AppDbContext db, PasswordHasher hasher, PasswordHashingGate gate, ILogger<RecoveryFile> logger)
+public sealed class RecoveryFile(IOptions<AuthSettings> environment, AppDbContext db, PasswordHasher hasher, PasswordHashingGate gate,
+    About.InstallSettings install, ILogger<RecoveryFile> logger)
 {
-    public enum Outcome { NotSet, Missing, AlreadyApplied, Invalid, UnknownUser, Applied }
+    /// <summary>
+    /// <see cref="AppliedTurnedOff"/> and <see cref="AppliedPasswordOff"/>: the Windows app's reset set the password, but the
+    /// user is turned off, or password sign-in is off, so they still cannot sign in with it (the tray says which).
+    /// </summary>
+    public enum Outcome { NotSet, Missing, AlreadyApplied, Invalid, UnknownUser, Applied, AppliedTurnedOff, AppliedPasswordOff }
 
     private const int MaxBytes = 4096;
 
@@ -25,12 +33,17 @@ public sealed class RecoveryFile(IOptions<AuthSettings> environment, AppDbContex
     public static string? Word(Outcome outcome) => outcome switch
     {
         Outcome.Applied => "applied",
+        Outcome.AppliedTurnedOff => "applied_turned_off",
+        Outcome.AppliedPasswordOff => "applied_password_off",
         Outcome.UnknownUser => "unknown_user",
         Outcome.Invalid => "invalid",
         Outcome.Missing => "missing",
         Outcome.AlreadyApplied => "already_applied",
         _ => null,
     };
+
+    /// <summary>The Windows app's Reset password: the password alone (docs/SPEC.md 4.34).</summary>
+    public bool PasswordOnly => install.Kind == About.InstallKind.Windows;
 
     public async Task<Outcome> ApplyAsync(CancellationToken ct = default)
     {
@@ -113,9 +126,19 @@ public sealed class RecoveryFile(IOptions<AuthSettings> environment, AppDbContex
             return Outcome.Invalid;
         }
 
-        user.ChangePassword(newHash);
-        user.ChangeAdminStanding(isAdmin: true, isDisabled: false); // a new term if they were not one: earlier invites stay dead
+        user.ChangePassword(newHash); // ends the user's sessions (User.EndAllSessions)
         await UpsertAsync(AuthSettingKeys.RecoveryFileHash, hash, ct);
+        if (PasswordOnly)
+        {
+            var passwordRow = await db.Set<Setting>().Where(s => s.Key == AuthSettingKeys.PasswordEnabled).Select(s => s.Value).SingleOrDefaultAsync(ct);
+            await db.SaveChangesAsync(ct);
+            logger.LogWarning("The recovery file was applied: user {UserId} has a new password and was signed out everywhere. Nothing else was changed.", user.Id);
+            // The tray's words must be true for the state this leaves: say when the password still cannot be used.
+            if (user.IsDisabled) return Outcome.AppliedTurnedOff;
+            return SignInSettingsService.PasswordSignInOn(environment.Value, passwordRow) ? Outcome.Applied : Outcome.AppliedPasswordOff;
+        }
+
+        user.ChangeAdminStanding(isAdmin: true, isDisabled: false); // a new term if they were not one: earlier invites stay dead
         // Also turn password sign-in on in the app's own settings, so the next start does not lock the admin out again.
         await UpsertAsync(AuthSettingKeys.PasswordEnabled, "true", ct);
         await db.SaveChangesAsync(ct);
@@ -166,8 +189,10 @@ public sealed class SignInStartup(IServiceScopeFactory scopes, SignInSettingsSer
                 Logging.AppEvents.SettingsVersionSeedFailed(logger, ex.GetType().Name); // the type only, never the message
                 throw;
             }
-            var outcome = await scope.ServiceProvider.GetRequiredService<RecoveryFile>().ApplyAsync(cancellationToken);
-            if (outcome == RecoveryFile.Outcome.Applied) settings.ForcePasswordSignInForThisRun();
+            var recovery = scope.ServiceProvider.GetRequiredService<RecoveryFile>();
+            var outcome = await recovery.ApplyAsync(cancellationToken);
+            // The Windows app's reset changes the password alone, so it leaves this run's sign-in as it is too.
+            if (outcome == RecoveryFile.Outcome.Applied && !recovery.PasswordOnly) settings.ForcePasswordSignInForThisRun();
         }
         var current = schemes.ReloadAndApply(settings);
         // Single sign-on counts when the issuer and client id are set, even if a stored secret cannot be read.

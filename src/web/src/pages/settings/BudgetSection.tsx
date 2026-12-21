@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { api, errorText } from '../../api';
-import type { Budget } from '../../api/types';
+import type { Budget, CopiedCounts } from '../../api/types';
 import { budgetSettingsPath, forgetBudget } from '../../budgets/paths';
 import { L } from '../../labels';
 import { keys, useBudgets } from '../../queries';
@@ -42,7 +42,7 @@ export function BudgetSection({ titleRef, notice }: SectionProps) {
   return (
     <section aria-labelledby="sec-title">
       <SectionHead title="Budgets" intro={intro} titleRef={titleRef} notice={notice} action={add} />
-      {adding && <NewBudget onDone={(b) => { setAdding(false); focusId.current = b ? `bt-${b.id}` : 'badd-btn'; }} />}
+      {adding && <NewBudget budgets={budgets ?? []} onDone={(b) => { setAdding(false); focusId.current = b ? `bt-${b.id}` : 'badd-btn'; }} />}
       {error && <p className="err" role="alert">{error.message}</p>}
       {!budgets && !error && <p aria-busy="true">Loading</p>}
       {budgets?.length === 0 && <p className="nobudget">There are no budgets yet. Create one to start.</p>}
@@ -53,25 +53,48 @@ export function BudgetSection({ titleRef, notice }: SectionProps) {
   );
 }
 
-function NewBudget({ onDone }: { onDone: (b: Budget | null) => void }) {
+/**
+ * The toast for a budget made (SPEC 4.43), worded from the answer's `copied` only: what came, named by the budget it came from,
+ * and how many needs and pays could not.
+ */
+function createdText(name: string, sourceName: string, copied: CopiedCounts | undefined): string {
+  const kept = [
+    ...(copied && copied.groups + copied.categories + copied.needs + copied.pays > 0 ? ['categories'] : []),
+    ...(copied && copied.payees + copied.rules > 0 ? ['payees'] : []),
+  ];
+  if (kept.length === 0) return `${name} created. It is empty: add its accounts first.`;
+  const left = copied && copied.leftOut > 0 ? ` ${copied.leftOut} couldn't be copied.` : '';
+  return `${name} created with ${sourceName}'s ${kept.join(' and ')}. Add its accounts next.${left}`;
+}
+
+function NewBudget({ budgets, onDone }: { budgets: Budget[]; onDone: (b: Budget | null) => void }) {
   const qc = useQueryClient();
   const toast = useToast();
   const [name, setName] = useState('');
+  const [fromId, setFromId] = useState('');
+  const [keepCategories, setKeepCategories] = useState(true);
+  const [keepPayees, setKeepPayees] = useState(true);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
+  const source = budgets.find((b) => b.id === fromId);
 
   async function create(e: FormEvent) {
     e.preventDefault();
     setBusy(true);
     setProblem('');
+    // `from` only when a budget is chosen and something is ticked; otherwise the budget starts empty.
+    const from = source && (keepCategories || keepPayees) ? { budgetId: source.id, categories: keepCategories, payees: keepPayees } : null;
     try {
-      const b = await api.createBudget(name.trim());
-      qc.setQueryData<Budget[]>(keys.budgets, (old) => [...(old ?? []), b]);
+      const b = from ? await api.createBudget(name.trim(), from) : await api.createBudget(name.trim());
+      const { copied, ...made } = b;
+      qc.setQueryData<Budget[]>(keys.budgets, (old) => [...(old ?? []), made]);
       void qc.invalidateQueries({ queryKey: keys.budgets });
-      toast(`${b.name} created. It is empty: add its accounts first.`);
-      onDone(b);
+      toast(createdText(made.name, source?.name ?? '', copied));
+      onDone(made);
     } catch (err) {
       setProblem(errorText(err));
+      // A name taken may be this budget, made by an earlier press whose answer was lost: read the list again.
+      void qc.invalidateQueries({ queryKey: keys.budgets });
     } finally {
       setBusy(false);
     }
@@ -83,8 +106,26 @@ function NewBudget({ onDone }: { onDone: (b: Budget | null) => void }) {
       <div className="field sm">
         <label htmlFor="badd-name">Name</label>
         <input id="badd-name" autoComplete="off" value={name} autoFocus onChange={(e) => setName(e.target.value)} />
-        <small>Up to 60 characters. It starts empty: no accounts, categories or transactions.</small>
+        <small>Up to 60 characters.</small>
       </div>
+      <div className="field sm">
+        <label htmlFor="badd-from">Start from</label>
+        <select id="badd-from" value={fromId} onChange={(e) => { setFromId(e.target.value); setKeepCategories(true); setKeepPayees(true); }}>
+          <option value="">Nothing: an empty budget</option>
+          {budgets.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+        </select>
+        <small>{source ? 'No accounts, money or transactions come across.' : 'No accounts, categories or transactions.'}</small>
+      </div>
+      {source && (
+        <div className="keepfrom">
+          <label className="check" htmlFor="badd-cats">
+            <input type="checkbox" id="badd-cats" checked={keepCategories} onChange={(e) => setKeepCategories(e.target.checked)} /><span>Its categories, needs and pays</span>
+          </label>
+          <label className="check" htmlFor="badd-payees">
+            <input type="checkbox" id="badd-payees" checked={keepPayees} onChange={(e) => setKeepPayees(e.target.checked)} /><span>Its payees and payee rules</span>
+          </label>
+        </div>
+      )}
       {problem && <p className="err" role="alert">{problem}</p>}
       <div className="btnrow" style={{ marginTop: 0 }}>
         <button type="submit" className="btn blue sm" disabled={busy || !name.trim()}>Create budget</button>

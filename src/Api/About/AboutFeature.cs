@@ -32,6 +32,8 @@ public sealed class AboutFeature : IFeature
         services.AddSingleton(sp => InstallSettings.Read(sp.GetRequiredService<IConfiguration>(),
             sp.GetRequiredService<ILoggerFactory>().CreateLogger(StartupSummary.Category)));
         services.AddHostedService<InstallStartup>();
+        // The Windows app's health proof, echoed by /api/health (docs/SPEC.md 4.34).
+        services.AddSingleton(sp => HealthProof.From(sp.GetRequiredService<IConfiguration>(), sp.GetRequiredService<InstallSettings>()));
         services.AddSingleton<RunningVersion>();
         services.AddSingleton<LatestRelease>();
         services.AddSingleton<GitHubHttpHandlerFactory>();
@@ -43,6 +45,10 @@ public sealed class AboutFeature : IFeature
         services.AddSingleton<IUpdateSignal>(sp =>
             NamedEventUpdateSignal.FromEnvironment(sp.GetRequiredService<IOptions<AuthSettings>>().Value.DataDir));
         services.TryAddSingleton(TimeProvider.System);
+
+        // The Windows app sends localhost on to 127.0.0.1 before host filtering (docs/SPEC.md 4.34): first, so outermost.
+        if (InstallSettings.Parse(configuration, out _) is { Kind: InstallKind.Windows })
+            services.Insert(0, ServiceDescriptor.Transient<IStartupFilter, LocalhostRedirect>());
 
         // Only a server with the check on asks GitHub. A bad value registers nothing here; InstallStartup then stops start-up.
         if (InstallSettings.Parse(configuration, out _) is { ChecksForUpdates: true })

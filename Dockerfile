@@ -9,7 +9,8 @@ RUN npm run build
 
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /src
-COPY Directory.Build.props ./
+# global.json pins the SDK, as it does in CI and on a developer's machine: a base image without that SDK band stops here.
+COPY global.json Directory.Build.props ./
 COPY src/Engine/Engine.csproj src/Engine/
 COPY src/Api/Api.csproj src/Api/
 RUN dotnet restore src/Api/Api.csproj
@@ -22,6 +23,7 @@ ARG APP_VERSION=0.0.0-dev
 RUN dotnet publish src/Api/Api.csproj -c Release -o /app --no-restore -p:InformationalVersion=$APP_VERSION
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0
+# curl stays: the health check below uses it, and so does any compose file copied from an older example (AGENTS.md).
 RUN apt-get update \
     && apt-get install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/* \

@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Globalization;
-using System.Security.AccessControl;
 using System.Security.Principal;
 using Budgeting.Tray.Rules;
 using Velopack;
@@ -27,7 +26,7 @@ internal static class Program
 
         // First of all: Velopack runs its install and uninstall hooks here and ends the process (docs/SPEC.md 4.35).
         VelopackApp.Build()
-            // A downloaded update is applied by the tray that holds the single-instance name, never by a second start
+            // A downloaded update is applied by the tray that holds the single-instance lock, never by a second start
             // (VelopackUpdates.ApplyPendingAtStart).
             .SetAutoApplyOnStartup(false)
             .OnAfterInstallFastCallback(_ => InstallHooks.AfterInstall())
@@ -52,55 +51,93 @@ internal static class Program
 
         using var identity = WindowsIdentity.GetCurrent();
         var user = identity.User!;
-        var sid = user.Value;
 
-        // One tray per Windows account; the mutex grants only this account, so another cannot hold it first.
-        var security = new MutexSecurity();
-        security.AddAccessRule(new MutexAccessRule(user, MutexRights.FullControl, AccessControlType.Allow));
-        Mutex mutex;
-        bool owned;
-        try
+        // One tray per Windows account: a lock file in the data folder, which only this account can make or hold
+        // (Tray.Rules' SingleInstance), never a kernel object's name another account could make first.
+        if (!TryTakeLock(paths, displayName, out var instance)) return 1;
+        if (instance is null)
         {
-            mutex = MutexAcl.Create(initiallyOwned: true, InstallIds.MutexName(sid), out owned, security);
-        }
-        catch (Exception e) when (e is UnauthorizedAccessException or WaitHandleCannotBeOpenedException)
-        {
-            // Another Windows account created the name first, with an access list of its own.
-            Directory.CreateDirectory(paths.LogsFolder);
-            new TrayLog(paths.LogsFolder).Write("The single-instance name is held by another account; the tray did not start.");
-            MessageBox.Show(string.Format(CultureInfo.InvariantCulture, TrayWords.NameHeldElsewhere, displayName), displayName,
-                MessageBoxButtons.OK, MessageBoxIcon.Error);
-            return 1;
-        }
-        using (mutex)
-        {
-            if (!owned)
+            // Started again while one runs: ask it for the pages (never for a start at sign-in) through an event only this
+            // account can own, and leave it alone. No port is read and trusted here.
+            if (!arguments.OpensBrowser || AskRunningTrayToOpen(user)) return 0;
+            // No open event: that tray is leaving (it gives its event up first). Wait for it to go, then start as a first
+            // start would (docs/SPEC.md 4.34).
+            var deadline = DateTime.UtcNow + LeavingTrayWait;
+            while (instance is null && DateTime.UtcNow < deadline)
             {
-                try { owned = mutex.WaitOne(0); }
-                catch (AbandonedMutexException) { owned = true; } // the last tray ended without releasing it
+                Thread.Sleep(200);
+                if (!TryTakeLock(paths, displayName, out instance)) return 1;
             }
-            if (!owned)
+            if (instance is null)
             {
-                // Started again while one runs: open the pages (never for a start at sign-in) and leave the running tray
-                // alone.
-                if (arguments.OpensBrowser && ReadPort(paths.SettingsFile) is { } port) OpenBrowser(port);
+                TryLog(paths, "A second start found the tray's lock held and no open event, and the tray did not leave; nothing was opened.");
                 return 0;
             }
-
-            try
+        }
+        using (instance)
+        {
+            // The single-instance mutex of 1.3.1 and before: an older tray left running across the upgrade is a tray running.
+            if (KernelEvents.MutexOwnedExists(InstallIds.LegacyMutexName(user.Value), user))
             {
-                return Run(arguments, args, restartedByUpdater, paths, displayName, sid);
+                TryLog(paths, "A tray of an earlier version is running; this one did not start.");
+                return 0;
             }
-            finally
-            {
-                mutex.ReleaseMutex();
-            }
+            return Run(arguments, args, restartedByUpdater, paths, displayName, user);
         }
     }
 
-    private static int Run(TrayArguments arguments, string[] args, bool restartedByUpdater, TrayPaths paths, string displayName,
-        string sid)
+    /// <summary>How long a second start waits for a tray that has only just started to make its open event.</summary>
+    private static readonly TimeSpan OpenEventWait = TimeSpan.FromSeconds(5);
+
+    /// <summary>How long a second start waits for a leaving tray to let go of its lock: its Quit waits up to 15 seconds.</summary>
+    private static readonly TimeSpan LeavingTrayWait = TimeSpan.FromSeconds(20);
+
+    /// <summary>
+    /// <see cref="SingleInstance.TryTake"/>; any failure other than the lock being held (the folder or file unusable) shows
+    /// the tray's words for it and answers false.
+    /// </summary>
+    private static bool TryTakeLock(TrayPaths paths, string displayName, out SingleInstance? instance)
     {
+        try
+        {
+            instance = SingleInstance.TryTake(paths.DataFolder);
+            return true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            instance = null;
+            TryLog(paths, "The tray's lock could not be taken: " + e.GetType().Name + ".");
+            MessageBox.Show(string.Format(CultureInfo.InvariantCulture, TrayWords.CouldNotStart, displayName), displayName,
+                MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return false;
+        }
+    }
+
+    /// <summary>Sets the running tray's open event, waiting a moment for a tray that has only just started; false when there is none.</summary>
+    private static bool AskRunningTrayToOpen(SecurityIdentifier user)
+    {
+        var deadline = DateTime.UtcNow + OpenEventWait;
+        EventWaitHandle? open;
+        while ((open = KernelEvents.OpenOwned(InstallIds.OpenEventName(user.Value), user)) is null && DateTime.UtcNow < deadline)
+            Thread.Sleep(100);
+        if (open is null) return false;
+        using (open) open.Set();
+        return true;
+    }
+
+    private static void TryLog(TrayPaths paths, string line)
+    {
+        try
+        {
+            if (Directory.Exists(paths.LogsFolder)) new TrayLog(paths.LogsFolder).Write(line);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
+    private static int Run(TrayArguments arguments, string[] args, bool restartedByUpdater, TrayPaths paths, string displayName,
+        SecurityIdentifier user)
+    {
+        var sid = user.Value;
         Directory.CreateDirectory(paths.DataFolder);
         Directory.CreateDirectory(paths.ConfigFolder);
         Directory.CreateDirectory(paths.LogsFolder);
@@ -113,7 +150,7 @@ internal static class Program
         log.Write("The tray started" + (arguments.StartedAtSignIn ? " at sign-in." : arguments.NoBrowser ? " after an update the page asked for." : "."));
         log.Prune();
 
-        // Only here, holding the single-instance name and before the server starts: the updater swaps the program once
+        // Only here, holding the single-instance lock and before the server starts: the updater swaps the program once
         // this process has ended and starts the tray again with the same arguments.
         if (VelopackUpdates.ApplyPendingAtStart(arguments, args, restartedByUpdater, log))
         {
@@ -144,30 +181,49 @@ internal static class Program
             log.Write("The tray's settings could not be saved: " + e.GetType().Name + ".");
         }
 
-        // The uninstall asks a running tray to quit through this event (docs/SPEC.md 4.35).
-        using var quitEvent = new EventWaitHandle(false, EventResetMode.AutoReset, InstallIds.QuitEventName(sid));
-        // The server asks for Restart to update through this one when an administrator presses Install (docs/SPEC.md 4.36);
-        // its name reaches the server only through the environment the tray gives it.
+        // Each event is made owned by this account and granting only it, or taken only when this account already owns it
+        // (KernelEvents); a name held by another account stops the tray. The uninstall asks a running tray to quit through
+        // the first (docs/SPEC.md 4.35); a second start asks for the pages through the second (4.34).
         var updateEventName = InstallIds.UpdateEventName(sid);
-        using var updateEvent = new EventWaitHandle(false, EventResetMode.AutoReset, updateEventName);
-        // Set once the tray has written its answer to that request; the server waits on it before it answers the page.
-        using var updateAnswered = new EventWaitHandle(false, EventResetMode.AutoReset, InstallIds.UpdateAnsweredEventName(sid));
-        // The server asks for a check through this one when an administrator presses Check for updates (docs/SPEC.md 4.36).
         var checkEventName = InstallIds.UpdateCheckEventName(sid);
-        using var checkEvent = new EventWaitHandle(false, EventResetMode.AutoReset, checkEventName);
+        string[] names =
+        [
+            InstallIds.QuitEventName(sid), InstallIds.OpenEventName(sid),
+            // The server asks for Restart to update through this one when an administrator presses Install (docs/SPEC.md
+            // 4.36); its name reaches the server only through the environment the tray gives it.
+            updateEventName,
+            // Set once the tray has written its answer to that request; the server waits on it before it answers the page.
+            InstallIds.UpdateAnsweredEventName(sid),
+            // The server asks for a check through this one when an administrator presses Check for updates (4.36).
+            checkEventName,
+        ];
+        var events = new List<EventWaitHandle>();
+        try
+        {
+            foreach (var name in names)
+            {
+                if (KernelEvents.CreateOwned(name, user) is not { } made)
+                {
+                    log.Write("One of the tray's event names is held by another account; the tray did not start.");
+                    MessageBox.Show(string.Format(CultureInfo.InvariantCulture, TrayWords.NameHeldElsewhere, displayName), displayName,
+                        MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    return 1;
+                }
+                events.Add(made);
+            }
 
-        SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
-        using var app = new TrayApp(arguments, paths, displayName, log, quitEvent, updateEvent, updateAnswered, updateEventName,
-            checkEvent, checkEventName, VelopackUpdates.For(arguments, paths, log));
-        Application.Run(app);
-        log.Write("The tray stopped.");
-        return 0;
-    }
-
-    private static int? ReadPort(string settingsFile)
-    {
-        try { return DesktopSettingsFile.Read(settingsFile).Port; }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+            SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
+            using var app = new TrayApp(arguments, paths, displayName, log, user, quitEvent: events[0], openEvent: events[1],
+                updateEvent: events[2], updateAnswered: events[3], updateEventName, checkEvent: events[4], checkEventName,
+                VelopackUpdates.For(arguments, paths, log));
+            Application.Run(app);
+            log.Write("The tray stopped.");
+            return 0;
+        }
+        finally
+        {
+            foreach (var made in events) made.Dispose();
+        }
     }
 
     /// <summary>Opens the pages in the default browser.</summary>

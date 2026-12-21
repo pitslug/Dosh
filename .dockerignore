@@ -10,3 +10,6 @@ mockups
 tests
 deploy
 *.md
+# A local build's web client (the image builds its own) and local settings, which may hold secrets.
+src/Api/wwwroot
+.env*

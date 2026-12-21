@@ -218,42 +218,15 @@ public static class UpdateCheckFile
 {
     public const string FileName = "update-check.json";
 
-    private static ReadOnlySpan<byte> Bom => [0xEF, 0xBB, 0xBF];
-
-    public static LastCheckView? Read(string dataDir, DateTimeOffset now)
+    public static LastCheckView? Read(string dataDir, DateTimeOffset now) => SmallJsonFile.Read(dataDir, FileName, root =>
     {
-        try
-        {
-            using var stream = new FileStream(Path.Combine(dataDir, FileName), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            var buffer = new byte[UpdateFile.MaxBytes + 1];
-            var read = 0;
-            while (read < buffer.Length)
-            {
-                var n = stream.Read(buffer, read, buffer.Length - read);
-                if (n == 0) break;
-                read += n;
-            }
-            if (read > UpdateFile.MaxBytes) return null;
-
-            var body = buffer.AsMemory(0, read);
-            if (body.Span.StartsWith(Bom)) body = body[3..];
-            using var document = JsonDocument.Parse(body);
-            var root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object) return null;
-            if (!root.TryGetProperty("at", out var at) || at.ValueKind != JsonValueKind.String || !at.TryGetDateTimeOffset(out var moment)) return null;
-            if (!root.TryGetProperty("outcome", out var outcome) || outcome.ValueKind != JsonValueKind.String) return null;
-            var word = outcome.GetString();
-            // A moment later than now was written before the clock went back: it serves no press made now.
-            if (moment > now) return null;
-            return LastCheckView.IsOutcome(word) ? new LastCheckView(UpdateCheckState.Moment(moment), word!) : null;
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException
-            or ArgumentException or NotSupportedException or System.Security.SecurityException)
-        {
-            // GetString throws InvalidOperationException, not JsonException, on a lone surrogate escape (AGENTS.md).
-            return null;
-        }
-    }
+        if (!root.TryGetProperty("at", out var at) || at.ValueKind != JsonValueKind.String || !at.TryGetDateTimeOffset(out var moment)) return null;
+        if (!root.TryGetProperty("outcome", out var outcome) || outcome.ValueKind != JsonValueKind.String) return null;
+        var word = outcome.GetString();
+        // A moment later than now was written before the clock went back: it serves no press made now.
+        if (moment > now) return null;
+        return LastCheckView.IsOutcome(word) ? new LastCheckView(UpdateCheckState.Moment(moment), word!) : null;
+    });
 }
 
 /// <summary>

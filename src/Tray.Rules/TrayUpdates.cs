@@ -278,7 +278,7 @@ public sealed class TrayUpdates : IUpdates
     public bool ApplyAndRestart(bool openBrowser) => Apply(restart: true, openBrowser ? [] : [UpdateRules.NoBrowserArgument]);
 
     // Starts the updater, which waits for this process to end (60 seconds at most): the tray then closes as it always
-    // does, so its message loop returns, the last log line is written and the single-instance name is let go first.
+    // does, so its message loop returns, the last log line is written and the single-instance lock is let go first.
     private bool Apply(bool restart, IReadOnlyList<string> restartArguments)
     {
         if (Volatile.Read(ref ready) is not { } asset) return false;

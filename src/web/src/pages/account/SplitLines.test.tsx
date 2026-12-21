@@ -336,7 +336,7 @@ describe('a category whose name is a word the Category box keeps for itself', ()
 
 describe('a split line on a hidden category', () => {
   it('opens showing the category, marked hidden, and an edit of the note alone saves without touching the lines', async () => {
-    await server.api.forBudget(FIXTURE_BUDGET_ID).updateCategory('household', { isHidden: true });
+    await server.api.forBudget(FIXTURE_BUDGET_ID).hideCategory('2026-12', 'household');
     await editSeededSplit();
     await waitFor(() => expect(lineBoxes().map((l) => (l as HTMLInputElement).value)).toEqual(['Living: Groceries', 'Living: Household (hidden)']));
     expect(listOf(at(lineBoxes(), 1))).toContain('Living: Household (hidden)');

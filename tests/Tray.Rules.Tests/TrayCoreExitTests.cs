@@ -20,6 +20,8 @@ public class TrayCoreExitTests
             Assert.Equal(i + 1, rig.Server.Runs.Count);
             Assert.Equal(ServerState.Starting, rig.Core.State);
             Assert.True(rig.Server.Runs[i - 1].Disposed);
+            rig.Run.Answer();
+            rig.Pump();
         }
         Assert.Equal(Enumerable.Repeat(rig.Words(TrayWords.RestartedNotice), 3), rig.Desktop.Notices);
 
@@ -47,6 +49,8 @@ public class TrayCoreExitTests
         {
             rig.Run.ExitOnItsOwn(1);
             rig.Pump();
+            rig.Run.Answer();
+            rig.Pump();
         }
         rig.Clock.Advance(RestartLimiter.Window);
 
@@ -55,6 +59,61 @@ public class TrayCoreExitTests
 
         Assert.Equal(5, rig.Server.Runs.Count);
         Assert.Equal(ServerState.Starting, rig.Core.State);
+    }
+
+    [Fact]
+    public void A_server_that_exits_before_it_first_answers_stays_stopped_with_start_again_and_is_not_started_again()
+    {
+        using var rig = TrayRig.Settled();
+        rig.Begin();
+
+        // It may have found its database held by another server, or its port taken: starting it again would end the same way.
+        rig.Run.ExitOnItsOwn(3);
+        rig.Pump();
+
+        Assert.Single(rig.Server.Runs);
+        Assert.Equal(ServerState.Stopped, rig.Core.State);
+        Assert.Equal(TrayLook.Stopped, rig.Desktop.Look);
+        Assert.Equal([rig.Words(TrayWords.Stopped)], rig.Desktop.Notices);
+        Assert.True(rig.Menu.StartAgainVisible);
+        Assert.True(rig.Run.Disposed);
+
+        rig.Core.StartAgain();
+        rig.Pump();
+        Assert.Equal(2, rig.Server.Runs.Count);
+        Assert.Equal(ServerState.Starting, rig.Core.State);
+    }
+
+    [Fact]
+    public void A_restarted_server_that_exits_before_it_answers_stays_stopped_too()
+    {
+        using var rig = TrayRig.Settled();
+        rig.BeginRunning();
+        rig.Run.ExitOnItsOwn(1);
+        rig.Pump();
+        Assert.Equal(2, rig.Server.Runs.Count);
+
+        rig.Run.ExitOnItsOwn(1);
+        rig.Pump();
+
+        Assert.Equal(2, rig.Server.Runs.Count);
+        Assert.Equal(ServerState.Stopped, rig.Core.State);
+        Assert.Equal(rig.Words(TrayWords.Stopped), rig.Desktop.Notices[^1]);
+    }
+
+    [Fact]
+    public void A_server_that_exits_while_upgrading_stays_stopped()
+    {
+        using var rig = TrayRig.Settled();
+        rig.Begin();
+        rig.Run.Slow();
+        rig.Pump();
+
+        rig.Run.ExitOnItsOwn(1);
+        rig.Pump();
+
+        Assert.Single(rig.Server.Runs);
+        Assert.Equal(ServerState.Stopped, rig.Core.State);
     }
 
     [Fact]

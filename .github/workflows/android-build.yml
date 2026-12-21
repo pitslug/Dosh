@@ -6,8 +6,9 @@ on:
   workflow_call:
     inputs:
       version:
-        description: X.Y.Z, X.Y.Z-test.<n>, or a pull request's own (.github/scripts/version.mjs).
-        required: true
+        description: X.Y.Z or X.Y.Z-test.<n>; left out (a pull request), the build job works out the run's own with .github/scripts/version.mjs.
+        required: false
+        default: ''
         type: string
       publish:
         description: Sign it for a release or a test build. A pull request only builds.
@@ -33,11 +34,9 @@ jobs:
     timeout-minutes: 45
     outputs:
       signed: ${{ steps.key.outputs.named }}
-    env:
-      VERSION: ${{ inputs.version }}
     steps:
       # The whole history and every tag, for the comparison with the last release.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
       # The owner's key is named in this file once it is made (docs/DEPLOY.md "Signing the Android app"). Until then a release or a
@@ -52,19 +51,23 @@ jobs:
             echo "go=false" >> "$GITHUB_OUTPUT"
             echo "::notice::There is no signing key yet (docs/DEPLOY.md, Signing the Android app): the Android app is not published."
           else echo "go=true" >> "$GITHUB_OUTPUT"; fi
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         if: ${{ steps.key.outputs.go == 'true' }}
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: src/phone/package-lock.json
-      - uses: actions/setup-java@v6
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         if: ${{ steps.key.outputs.go == 'true' }}
         with:
           distribution: temurin
           java-version: 21
           cache: gradle
           cache-dependency-path: src/phone/package-lock.json
+      # A pull request's version, from the whole history checked out above.
+      - id: version
+        if: ${{ inputs.version == '' }}
+        run: node .github/scripts/version.mjs
       - run: npm ci
         if: ${{ steps.key.outputs.go == 'true' }}
         working-directory: src/phone
@@ -77,9 +80,13 @@ jobs:
         working-directory: src/phone
       - name: Build the APK
         if: ${{ steps.key.outputs.go == 'true' }}
-        run: bash .github/scripts/phone-pack.sh "$VERSION" out/phone
+        env:
+          VERSION: ${{ inputs.version != '' && inputs.version || steps.version.outputs.version }}
+        run: |
+          [ -n "$VERSION" ] || { echo "::error::No version to build."; exit 1; }
+          bash .github/scripts/phone-pack.sh "$VERSION" out/phone
       - if: ${{ inputs.publish && steps.key.outputs.named == 'true' }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: android-unsigned
           path: out/phone/*.apk
@@ -98,8 +105,8 @@ jobs:
     env:
       VERSION: ${{ inputs.version }}
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: android-unsigned
           path: in
@@ -110,7 +117,7 @@ jobs:
         run: |
           mkdir -p out
           bash .github/scripts/phone-sign.sh "in/Dosh-$VERSION.apk" "out/Dosh-$VERSION.apk"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: android-apk
           path: out/*.apk

@@ -36,4 +36,44 @@ public class LogFilesTests
         var path = Path.Combine(Path.GetTempPath(), "logs", "tray-20250101.log");
         Assert.Equal([path], LogFiles.ToDelete([path], new DateTime(2026, 12, 18)));
     }
+
+    private const string Local = @"C:\Users\Someone\AppData\Local";
+    private const string Profile = @"C:\Users\Someone";
+
+    private static string? Windows(string name) => name switch
+    {
+        "LOCALAPPDATA" => Local,
+        "USERPROFILE" => Profile,
+        _ => null,
+    };
+
+    [Fact]
+    public void A_server_line_names_the_accounts_folders_by_their_variables()
+    {
+        Assert.Equal(@"Unhandled exception at %LOCALAPPDATA%\DoshData\budget.db and %USERPROFILE%\Documents\x.db.",
+            LogFiles.ForLog(@"Unhandled exception at C:\Users\Someone\AppData\Local\DoshData\budget.db and c:\users\someone\Documents\x.db.",
+                Windows));
+    }
+
+    [Fact]
+    public void A_folder_whose_name_only_starts_with_the_accounts_is_left_alone()
+    {
+        var line = @"C:\Users\Someone2\file and C:\Users\SomeoneElse";
+        Assert.Equal(line, LogFiles.ForLog(line, Windows));
+    }
+
+    [Fact]
+    public void The_folders_themselves_and_a_forward_slash_are_named_too()
+    {
+        Assert.Equal("at %USERPROFILE% and %LOCALAPPDATA%/DoshData",
+            LogFiles.ForLog(@"at C:\Users\Someone and C:\Users\Someone\AppData\Local/DoshData", Windows));
+    }
+
+    [Fact]
+    public void With_no_variables_a_line_is_unchanged()
+    {
+        var line = @"C:\Users\Someone\AppData\Local\DoshData";
+        Assert.Equal(line, LogFiles.ForLog(line, _ => null));
+        Assert.Equal(line, LogFiles.ForLog(line, _ => "  "));
+    }
 }

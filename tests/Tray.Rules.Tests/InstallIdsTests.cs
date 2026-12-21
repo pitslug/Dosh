@@ -14,15 +14,24 @@ public class InstallIdsTests
     }
 
     [Fact]
-    public void The_mutex_is_global_and_named_for_the_account()
+    public void The_quit_event_is_global_and_named_for_the_account()
     {
-        Assert.Equal("Global\\Dosh-S-1-5-21-1000", InstallIds.MutexName("S-1-5-21-1000"));
+        // Global: an uninstall in another session of the same account reaches the tray (docs/SPEC.md 4.35).
+        Assert.Equal("Global\\Dosh-quit-S-1-5-21-1000", InstallIds.QuitEventName("S-1-5-21-1000"));
     }
 
     [Fact]
-    public void The_quit_event_is_local_and_named_for_the_account()
+    public void The_mutex_the_tray_used_before_its_lock_file_is_still_recognised()
     {
-        Assert.Equal("Local\\Dosh-quit-S-1-5-21-1000", InstallIds.QuitEventName("S-1-5-21-1000"));
+        // 1.3.1 and before held one tray per account by this name; a newer tray treats a live one as a tray running.
+        Assert.Equal("Global\\Dosh-S-1-5-21-1000", InstallIds.LegacyMutexName("S-1-5-21-1000"));
+        Assert.Throws<ArgumentException>(() => InstallIds.LegacyMutexName("S-1"));
+    }
+
+    [Fact]
+    public void The_open_event_is_global_and_named_for_the_account()
+    {
+        Assert.Equal("Global\\Dosh-open-S-1-5-21-1000", InstallIds.OpenEventName("S-1-5-21-1000"));
     }
 
     [Fact]
@@ -48,7 +57,7 @@ public class InstallIdsTests
     [Fact]
     public void A_name_needs_an_account()
     {
-        Assert.Throws<ArgumentException>(() => InstallIds.MutexName(""));
+        Assert.Throws<ArgumentException>(() => InstallIds.OpenEventName(""));
         Assert.Throws<ArgumentException>(() => InstallIds.QuitEventName(""));
         Assert.Throws<ArgumentException>(() => InstallIds.UpdateEventName(""));
     }
@@ -66,7 +75,7 @@ public class InstallIdsTests
     [InlineData("Global")]
     public void A_sid_of_any_other_shape_is_refused(string sid)
     {
-        Assert.Throws<ArgumentException>(() => InstallIds.MutexName(sid));
+        Assert.Throws<ArgumentException>(() => InstallIds.OpenEventName(sid));
         Assert.Throws<ArgumentException>(() => InstallIds.QuitEventName(sid));
         Assert.Throws<ArgumentException>(() => InstallIds.UpdateEventName(sid));
     }
@@ -76,7 +85,7 @@ public class InstallIdsTests
     [InlineData("S-1-5-21-3623811015-3361044348-30300820-1013")]
     public void A_sid_of_the_right_shape_is_accepted(string sid)
     {
-        Assert.EndsWith("-" + sid, InstallIds.MutexName(sid));
+        Assert.EndsWith("-" + sid, InstallIds.OpenEventName(sid));
     }
 
     [Fact]
@@ -89,7 +98,7 @@ public class InstallIdsTests
     [Fact]
     public void Written_names_hold_real_backslashes_and_no_control_characters()
     {
-        var name = InstallIds.MutexName("S-1-5-18");
+        var name = InstallIds.OpenEventName("S-1-5-18");
         Assert.Equal(6, name.IndexOf('\\'));
         Assert.DoesNotContain(name, char.IsControl);
     }

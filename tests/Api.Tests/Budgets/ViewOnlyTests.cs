@@ -23,13 +23,13 @@ public class ViewOnlyTests
     private static readonly string[] Marked = ["POST /loan-simulator/run"];
 
     /// <summary>
-    /// Every GET that refuses a member, all of them administrators' only. The first four write (a connection, or a renewed
-    /// token), so someone who can only view must never run them.
+    /// Every GET that refuses a member, all of them administrators' only. The first two write (a connection), so someone who
+    /// can only view must never run them; they are GETs only because openfeed sends the browser to them. A read that calls
+    /// openfeed or renews a token is never a GET (the bank accounts list and a loan's figures at its bank are POSTs).
     /// </summary>
     private static readonly string[] AdminOnlyGets =
     [
-        "GET /bank-feed/callback", "GET /bank-feed/consent-return/{handle}", "GET /bank-feed/bank-accounts", "GET /accounts/{id:guid}/bank-link/loan",
-        "GET /bank-feed/connections", "GET /assistant",
+        "GET /bank-feed/callback", "GET /bank-feed/consent-return/{handle}", "GET /bank-feed/connections", "GET /assistant",
     ];
 
     private sealed record Answer(HttpStatusCode Status, string? Code, string Text)

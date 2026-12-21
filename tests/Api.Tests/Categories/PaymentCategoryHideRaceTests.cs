@@ -75,7 +75,7 @@ public sealed class PaymentCategoryHideRaceTests : IDisposable
         var (card, payment) = await ClosedCardShownAsync();
         HttpStatusCode? hidden = null;
         _app.Race.When = db => db.ChangeTracker.Entries<Account>().Any(e => e.Entity.Id == card && e.State == EntityState.Modified && !e.Entity.IsClosed);
-        _app.Race.Race = async () => hidden = (await Api.Patch($"/api/categories/{payment}", new { isHidden = true })).StatusCode;
+        _app.Race.Race = async () => hidden = (await Api.Post("/api/budget/2026-11/hide", new { categoryId = payment })).StatusCode;
 
         await Api.Ok(Api.Post($"/api/accounts/{card}/reopen", null));
 
@@ -91,12 +91,13 @@ public sealed class PaymentCategoryHideRaceTests : IDisposable
         var other = await Api.NewCategory("Ordinary");
 
         _app.Levels.Clear();
-        await Api.Ok(Api.Patch($"/api/categories/{payment}", new { isHidden = true }));
+        await Api.Hide(payment);
         Assert.Equal([IsolationLevel.Serializable], _app.Levels.Seen);
 
+        // Hide is the one way to hide any category (owner, 21 December 2026), and it is serialisable for every one.
         _app.Levels.Clear();
-        await Api.Ok(Api.Patch($"/api/categories/{other}", new { isHidden = true }));
-        Assert.DoesNotContain(IsolationLevel.Serializable, _app.Levels.Seen);
+        await Api.Hide(other);
+        Assert.Equal([IsolationLevel.Serializable], _app.Levels.Seen);
 
         var second = await Api.CreateAccount("Second Card", group: "credit");
         _app.Levels.Clear();
@@ -113,7 +114,7 @@ public sealed class PaymentCategoryHideRaceTests : IDisposable
         _app.Race.When = db => db.ChangeTracker.Entries<Category>().Any(e => e.Entity.Id == payment && e.State == EntityState.Modified && e.Entity.IsHidden);
         _app.Race.Race = async () => reopened = (await Api.Post($"/api/accounts/{card}/reopen", null)).StatusCode;
 
-        var hide = await Api.Patch($"/api/categories/{payment}", new { isHidden = true });
+        var hide = await Api.Post("/api/budget/2026-11/hide", new { categoryId = payment });
 
         Assert.True(_app.Race.Ran);
         Assert.Equal(HttpStatusCode.OK, reopened);
@@ -129,7 +130,7 @@ public sealed class PaymentCategoryHideRaceTests : IDisposable
         _app.Race.When = db => db.ChangeTracker.Entries<Category>().Any(e => e.Entity.Id == payment && e.State == EntityState.Modified && e.Entity.IsHidden);
         _app.Race.Race = async () => allocated = (await Api.Put($"/api/budget/2026-11/categories/{payment}", new { allocatedCents = 5_000 })).StatusCode;
 
-        var hide = await Api.Patch($"/api/categories/{payment}", new { isHidden = true });
+        var hide = await Api.Post("/api/budget/2026-11/hide", new { categoryId = payment });
 
         Assert.True(_app.Race.Ran);
         Assert.Equal(HttpStatusCode.OK, allocated);

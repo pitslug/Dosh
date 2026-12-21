@@ -216,17 +216,15 @@ public sealed class FileImportService(AppDbContext db, IngestService ingest, Ban
         if (rows.Count > 0)
         {
             var known = await ingest.LoadFedLookupsAsync(account.Id, rows, ct, matchTyped: true, payments: true, bringBack: restoring);
-            var createdAt = Timestamps.ToMicroseconds(DateTimeOffset.UtcNow);
-            var order = 0;
-            foreach (var row in rows)
+            await FedRowsAdding.AddAllAsync(ingest, account, rows, Timestamps.ToMicroseconds(DateTimeOffset.UtcNow), 0, known, (row, status) =>
             {
-                switch (await ingest.AddFedAsync(account, row, createdAt.AddMicroseconds(order++), known))
+                switch (status)
                 {
                     case IngestStatus.Created when restoring.Contains(row.ImportId): restored++; break;
                     case IngestStatus.Created: imported++; break;
                     case IngestStatus.Matched: matched++; break;
                 }
-            }
+            });
         }
         if (read.Format == BankFileFormat.Csv && read.Columns is { } columns)
         {
@@ -271,18 +269,13 @@ public sealed class FileImportService(AppDbContext db, IngestService ingest, Ban
     /// A unique index the import's own rows meet when another writer landed first: an import id on the account, or the account's
     /// columns. A payee name stored first is <see cref="Import.ImportFeature.IsRacedUnique"/>'s, asked beside this.
     /// </summary>
-    private static bool IsRaced(DbUpdateException e)
-    {
-        for (Exception? x = e; x is not null; x = x.InnerException)
-        {
-            if (x is Npgsql.PostgresException { SqlState: "23505" } pg
-                && pg.ConstraintName is "IX_Transactions_AccountId_ImportId" or "IX_FileImportColumns_AccountId") return true;
-            if (x is Microsoft.Data.Sqlite.SqliteException { SqliteExtendedErrorCode: 2067 } sqlite
-                && (sqlite.Message.Contains("Transactions.AccountId, Transactions.ImportId", StringComparison.Ordinal)
-                    || sqlite.Message.Contains("FileImportColumns.AccountId", StringComparison.Ordinal))) return true;
-        }
-        return false;
-    }
+    private static bool IsRaced(DbUpdateException e) => UniqueClash.On(e, RacedIndexes);
+
+    private static readonly UniqueIndex[] RacedIndexes =
+    [
+        UniqueIndex.Named("IX_Transactions_AccountId_ImportId", "Transactions.AccountId, Transactions.ImportId"),
+        UniqueIndex.Named("IX_FileImportColumns_AccountId", "FileImportColumns.AccountId"),
+    ];
 
     /// <summary>
     /// The multipart body, read part by part: <c>file</c> (required) into a fixed buffer one byte past the limit, and the small parts

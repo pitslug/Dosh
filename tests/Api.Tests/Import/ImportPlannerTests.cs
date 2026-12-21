@@ -173,6 +173,21 @@ public class ImportPlannerTests
     }
 
     [Fact]
+    public void A_name_or_memo_cut_at_its_limit_never_ends_half_way_through_a_surrogate_pair()
+    {
+        // An emoji is two chars: placed so the limit falls between them, the cut must step back before it.
+        var name = new string('n', FieldLimits.Name - 1) + char.ConvertFromUtf32(0x1F525) + "tail";
+        var memo = new string('m', FieldLimits.Memo - 1) + char.ConvertFromUtf32(0x1F525) + "tail";
+        var x = new ExportBuilder();
+        var cash = x.Account(name);
+        var id = x.Tx(cash, -1000, categoryId: x.Category(x.Group("Spending"), "Food"), memo: memo);
+        var plan = Plan(x);
+
+        Assert.Equal(new string('n', FieldLimits.Name - 1), Assert.Single(plan.Accounts).Name);
+        Assert.Equal(new string('m', FieldLimits.Memo - 1), Created(plan, id).Memo);
+    }
+
+    [Fact]
     public void A_scheduled_transactions_memo_is_cut_to_the_memo_limit_in_the_report()
     {
         var x = new ExportBuilder();
@@ -685,6 +700,29 @@ public class ImportPlannerTests
         Assert.Equal(PayeeRef.Existing(grocer), Created(named, "tx-groceries").Payee);
         Assert.Equal(PayeeRef.New("Employer"), Created(named, "tx-pay").Payee);
         Assert.NotEqual(plain.PlanHash, named.PlanHash);
+    }
+
+    /// <summary>
+    /// Security review, 21 December 2026: a source name with a tab finds the payee stored under its cleaned name, and one stored
+    /// before cleaning (its key holding the tab) by the same text, so a re-run makes no twin and lists nothing new.
+    /// </summary>
+    [Fact]
+    public void A_source_payee_name_with_a_tab_is_planned_as_the_payee_stored_under_its_cleaned_or_its_old_key()
+    {
+        var grocer = Guid.Parse("00000000-0000-0000-0000-0000000000c2");
+        var x = new ExportBuilder();
+        var cash = x.Account("Everyday", id: "acct-everyday");
+        var food = x.Category(x.Group("Spending"), "Groceries", id: "cat-groceries");
+        x.Tx(cash, -4_200, "2026-11-03", payee: "Corner\tGrocer", categoryId: food, id: "tx-groceries");
+        var empty = Empty();
+        ImportSnapshot With(string name, string key) => new()
+        {
+            BudgetId = empty.BudgetId, Budget = empty.Budget, Tombstones = [],
+            PayeeNames = [new PayeeName { PayeeId = grocer, Name = name, NormalisedName = key }],
+        };
+
+        Assert.Equal(PayeeRef.Existing(grocer), Created(Plan(x, snapshot: With("Corner Grocer", "CORNER GROCER")), "tx-groceries").Payee);
+        Assert.Equal(PayeeRef.Existing(grocer), Created(Plan(x, snapshot: With("Corner\tGrocer", "CORNER\tGROCER")), "tx-groceries").Payee);
     }
 
     // ---------------------------------------------------------------- every shape

@@ -535,7 +535,7 @@ describe('editing categories', () => {
     const b = must(holder.api).forBudget(fresh.id);
     const g = await b.createCategoryGroup({ name: 'Living' });
     const c = await b.createCategory({ groupId: g.id, name: 'Groceries' });
-    await b.updateCategory(c.id, { isHidden: true });
+    await b.hideCategory('2026-12', c.id);
     await inEveryLayout(fresh.id, ALL_HIDDEN, 'Show them in Categories', [NOTHING, NO_CATEGORIES]);
   });
 });

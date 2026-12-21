@@ -15,7 +15,7 @@ services:
     networks:
       - docker_net
     ports:
-      - "$DOSH_PORT:8080"
+      - "127.0.0.1:$DOSH_PORT:8080"             # this host only: Traefik reaches the app over docker_net (docs/DEPLOY.md)
     volumes:
       - $DATADIR/dosh/config:/config            # sign-in keys; writable by PUID and by nobody else (chmod 700)
     secrets:
@@ -25,7 +25,7 @@ services:
       TZ: $TZ
       APP_NAME: Dosh
       # The reverse proxy's own fixed address as the app sees it, not the Docker network: traffic to the published
-      # LAN port can arrive from the network's gateway, so a whole-network value would believe anyone on the LAN.
+      # port arrives from the network's gateway, so a whole-network value would believe anyone who can reach that port.
       # Required: compose stops if it is missing, rather than leaving the app on the wide default.
       TRUSTED_PROXIES: ${DOSH_TRUSTED_PROXIES:?set this to the reverse proxy's fixed address}
       DB_HOST: dosh-db
@@ -39,13 +39,7 @@ services:
       OIDC_LABEL: Single sign-on
       # Sign-in can also be managed in the app (Settings, Signing in). Anything set here wins and is read-only there.
       # OIDC_AUTO_CREATE is left off: add people under Settings, People, and they connect single sign-on themselves.
-    healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://localhost:8080/api/health"]
-      interval: 1m
-      timeout: 10s
-      retries: 2
-      start_period: 30s
-    depends_on:
+    depends_on:                                 # the image has its own health check
       dosh-db:
         condition: service_healthy
     labels:

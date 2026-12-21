@@ -97,7 +97,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
             Memo = CleanMemo(input.Memo),
             State = input.Cleared == true ? TransactionState.Cleared : TransactionState.Uncleared,
             TransferAccountId = input.TransferAccountId,
-            Splits = NormaliseSplits(input.Splits),
+            Splits = HandSplits(input.Splits),
         };
         // A loan payment takes the loan's payment category unless the request names one (which the check then judges).
         if (input.CategoryId is null && input.IsIncome != true) await GiveLoanPaymentCategoryAsync(draft, existing: null, pair: null);
@@ -259,7 +259,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         }
         if (patch.Has("memo")) draft.Memo = CleanMemo(input.Memo);
         if (patch.Has("transferAccountId")) draft.TransferAccountId = input.TransferAccountId;
-        if (patch.Has("splits")) draft.Splits = NormaliseSplits(input.Splits);
+        if (patch.Has("splits")) draft.Splits = HandSplits(input.Splits);
         if (patch.Has("categoryId"))
         {
             draft.CategoryId = input.CategoryId;
@@ -297,7 +297,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         // payment category, or the stored effect where the write would not give it.
         if (!patch.Has("categoryId") && !(patch.Has("isIncome") && input.IsIncome == true)) await GiveLoanPaymentCategoryAsync(judged, row, pair);
         // A reconciled row takes only a change to its budget effect: its category, income, or its existing lines' categories.
-        if (locked is not null) ReconciledLock.RequireForEdit(locked, await LockedFieldsOfAsync(draft, row), lockedPayee);
+        if (locked is not null) ReconciledLock.RequireForEdit(locked, await LockedFieldsOfAsync(draft, row, children), lockedPayee);
         if (row.ImportId is not null && draft.AccountId != row.AccountId)
             throw ApiProblem.Conflict("An imported transaction stays on the account it was imported into.");
 
@@ -413,7 +413,7 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
     /// change answers the lock's words first and creates no payee. The payee is the one the name answers to, so another name
     /// of the same payee is no change; a transfer has no payee, so its payee text is ignored as on save.
     /// </summary>
-    private async Task<ReconciledFields> LockedFieldsOfAsync(Draft draft, Transaction row)
+    private async Task<ReconciledFields> LockedFieldsOfAsync(Draft draft, Transaction row, List<Transaction> children)
     {
         Guid? payeeId = row.PayeeId;
         string? newPayee = null;
@@ -423,7 +423,10 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
             payeeId = payee?.Id;
             newPayee = payee is null ? draft.PayeeName : null;
         }
-        var lines = draft.Splits?.Select(s => (s.AmountCents, s.Memo?.Trim() ?? "")).ToList();
+        // A line whose memo is the stored line's, cleaned alike, keeps the stored text (it may hold a control character from before
+        // text was cleaned), so a category-only change to a reconciled split is not read as a change of its memos.
+        var lines = draft.Splits?.Select((s, i) => (s.AmountCents,
+            i < children.Count && SameMemo(children[i].Memo, s.Memo) ? children[i].Memo : FieldLimits.Clean(s.Memo?.Trim()) ?? "")).ToList();
         return new ReconciledFields(draft.AccountId, draft.Date, draft.AmountCents, payeeId, newPayee, draft.Memo, draft.State, row.NeedsApproval,
             draft.TransferAccountId, draft.IsStartingBalance, lines);
     }
@@ -431,7 +434,11 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
     /// <summary>Whether the lines asked for are the stored lines, in order, apart from their categories.</summary>
     private static bool SameLineShapes(List<Transaction> children, List<SplitInput>? splits) =>
         splits is not null && children.Count == splits.Count
-        && children.Zip(splits).All(p => p.First.AmountCents == p.Second.AmountCents && p.First.Memo == (p.Second.Memo?.Trim() ?? ""));
+        && children.Zip(splits).All(p => p.First.AmountCents == p.Second.AmountCents && SameMemo(p.First.Memo, p.Second.Memo));
+
+    /// <summary>A stored memo and a sent one are the same once both are cleaned as typed text is (<see cref="FieldLimits.Check"/>).</summary>
+    private static bool SameMemo(string stored, string? sent) =>
+        (FieldLimits.Clean(stored.Trim()) ?? "") == (FieldLimits.Clean(sent?.Trim()) ?? "");
 
     /// <summary>Gives a split's stored lines the categories asked for, in order; a holder of the parent sees the change.</summary>
     private void RecategoriseLines(Transaction row, List<Transaction> children, List<SplitInput> splits)
@@ -464,6 +471,15 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
         if (pair is not null) await RemoveAsync(pair);
         await SaveRecordedAsync();
     }
+
+    /// <summary>The code of a refusal to change a closed account's balance (docs/SPEC.md 4.4).</summary>
+    public const string AccountClosedCode = "account_closed";
+
+    /// <summary>
+    /// The words of a refusal to change a closed account's balance, as undo words it. Every hand register write is refused so
+    /// where its undo step is recorded (<see cref="Undo.UndoJournal"/>), the one place that sees every one of them.
+    /// </summary>
+    public static string AccountClosedWords(string name) => $"{name} is closed. Reopen it first.";
 
     /// <summary>
     /// Applies one action to many transactions. Reconciled rows are counted as skipped and left alone, except by
@@ -578,6 +594,11 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
 
         var matched = input.Filter is { } filter ? await MatchingNowAsync(filter, input.ExpectedCount!.Value, input.Fingerprint!) : null;
         var wanted = matched?.Keys.ToList() ?? input.Ids!.Distinct().ToList();
+        // As many as the filter form, and one undo step, take (docs/SPEC.md 4.4): no more.
+        if (wanted.Count > TransactionQueries.MaxPageSize)
+            throw ApiProblem.BadInput(
+                $"{wanted.Count.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)} transactions were sent, more than the {TransactionQueries.MaxPageSize.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)} that can be changed at once.",
+                BulkTooManyCode);
         var rows = await db.Set<Transaction>().Where(t => t.SplitParentId == null && wanted.Contains(t.Id)).ToListAsync();
         if (matched is not null) HoldAsMatched(rows, matched);
         // Which rows are lone legs (TransferLegs.IsLone), one query for every wanted row: setCategory reaches them as plain rows.
@@ -1486,8 +1507,19 @@ public sealed class TransactionWriter(AppDbContext db, PayeeDirectory payees, Un
 
     private static List<SplitInput>? NormaliseSplits(List<SplitInput>? splits) => splits is { Count: > 0 } ? splits : null;
 
+    /// <summary>The most lines a split typed by hand may have (docs/SPEC.md 4.4).</summary>
+    public const int MaxSplitLines = 200;
+
+    /// <summary>A hand write's split lines, refused past <see cref="MaxSplitLines"/>.</summary>
+    private static List<SplitInput>? HandSplits(List<SplitInput>? splits) =>
+        splits?.Count > MaxSplitLines
+            ? throw ApiProblem.BadInput($"A split can have at most {MaxSplitLines} lines.")
+            // A JSON null in the list binds as null whatever the type says.
+            : splits?.Any(s => (SplitInput?)s is null) == true ? throw ApiProblem.BadInput("A split line is empty.")
+            : NormaliseSplits(splits);
+
     private static string? CleanName(string? name) =>
-        string.IsNullOrWhiteSpace(name) ? null : FieldLimits.Check(name.Trim(), FieldLimits.Name, "payeeName");
+        FieldLimits.Check(name?.Trim(), FieldLimits.Name, "payeeName") is { } cleaned && !string.IsNullOrWhiteSpace(cleaned) ? cleaned : null;
 
     private static string CleanMemo(string? memo) => FieldLimits.Check(memo?.Trim(), FieldLimits.Memo, "memo") ?? "";
 }

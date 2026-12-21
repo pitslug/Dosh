@@ -146,7 +146,7 @@ public static class AccountCreation
     };
 
     internal static string RequireName(string? name) =>
-        string.IsNullOrWhiteSpace(name) ? throw ApiProblem.BadInput("A name is required.") : FieldLimits.Check(name.Trim(), FieldLimits.Name, "name")!;
+        FieldLimits.RequireName(name);
 
     /// <summary>An external id is unique within the budget; one already used, stored or added in this unit of work, is refused.</summary>
     private static async Task<string?> RequireFreeExternalIdAsync(AppDbContext db, string? externalId)

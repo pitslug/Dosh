@@ -102,6 +102,12 @@ public sealed class TestApi(HttpClient client, Guid? budgetId = null)
 
     public async Task<JsonElement> CreateTransaction(object body) => await Ok(Post("/api/transactions", body));
 
+    /// <summary>
+    /// Hides a category the one way there is (owner, 21 December 2026; <c>POST /budget/{month}/hide</c>), which clears it out from
+    /// <paramref name="month"/> on first; a category holding no money is only hidden.
+    /// </summary>
+    public async Task<JsonElement> Hide(Guid categoryId, string month = "2026-11") => await Ok(Post($"/api/budget/{month}/hide", new { categoryId }));
+
     private Guid? _spending;
 
     /// <summary>

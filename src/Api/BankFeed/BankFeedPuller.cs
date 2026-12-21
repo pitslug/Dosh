@@ -101,7 +101,7 @@ public sealed class BankFeedPuller(AppDbContext db, CurrentBudget current, IServ
         var link = await db.Set<BankLink>().AsNoTracking().SingleOrDefaultAsync(l => l.Id == linkId, ct);
         var connection = link is null ? null : await db.Set<BankConnection>().AsNoTracking().SingleOrDefaultAsync(c => c.Id == link.ConnectionId, ct);
         if (link is null || connection is null) return new PullNowResult(false, null);
-        using var setup = await BankFeedSetup.ReadAsync(db, keys, ct);
+        using var setup = await BankFeedSetup.ReadForViewAsync(db, keys, ct);
         return new PullNowResult(false, BankFeedLinkView.For(link, connection, setup, time.LocalTimeZone, options));
     }
 
@@ -281,23 +281,14 @@ public sealed class BankFeedPuller(AppDbContext db, CurrentBudget current, IServ
         }
         // Read once for every row: the import ids already here, the payees the rows name and their last categories.
         var known = await ingest.LoadFedLookupsAsync(account.Id, rows, ct, payments: true, takeOverFiles: true);
-        var createdAt = Timestamps.ToMicroseconds(now);
-        var order = 0;
         var newest = link.NewestPostedDate;
         try
         {
-            foreach (var row in rows)
+            await FedRowsAdding.AddAllAsync(ingest, account, rows, Timestamps.ToMicroseconds(now), 0, known, (row, status) =>
             {
                 if (newest is null || row.Date > newest) newest = row.Date;
-                switch (await ingest.AddFedAsync(account, row, createdAt.AddMicroseconds(order++), known))
-                {
-                    case IngestStatus.Created: counts.Created++; break;
-                    case IngestStatus.Duplicate: counts.AlreadyIn++; break;
-                    case IngestStatus.PreviouslyDeleted: counts.PreviouslyDeleted++; break;
-                    case IngestStatus.Matched: counts.Matched++; break;
-                    case IngestStatus.FromFile: counts.FromFile++; break;
-                }
-            }
+                counts.Count(status);
+            });
         }
         catch (ApiProblem e)
         {

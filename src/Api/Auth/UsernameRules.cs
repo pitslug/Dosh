@@ -31,6 +31,8 @@ public static class UsernameRules
         var trimmed = displayName?.Trim() ?? "";
         if (trimmed.Length == 0) return "Enter a name.";
         if (trimmed.Length > MaxDisplayNameLength) return $"Use a name of at most {MaxDisplayNameLength} characters.";
+        // Postgres refuses NUL in text; no name needs a control character.
+        if (trimmed.Any(char.IsControl)) return "Use a name without control characters such as tabs or line breaks.";
         return null;
     }
 

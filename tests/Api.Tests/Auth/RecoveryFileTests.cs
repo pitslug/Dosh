@@ -139,4 +139,58 @@ public sealed class RecoveryFileTests : IDisposable
         Assert.True(later.Services.GetRequiredService<SignInSettingsService>().Current.PasswordEnabled.Value);
         Assert.Equal(HttpStatusCode.NoContent, (await Login(Client(later), "member.one", NewPassword)).StatusCode);
     }
+
+    // ---- The Windows app's Reset password (docs/SPEC.md 4.34): the password alone ------------------------------------
+
+    private (string, string) Windows => ("INSTALL_KIND", "windows");
+
+    [Fact]
+    public async Task On_the_windows_app_a_reset_sets_only_the_password_and_signs_that_user_out_everywhere()
+    {
+        await using var app = AuthApp.Start();
+        var admin = app.Client();
+        await AuthApp.SetUpAdminAsync(admin);
+        var memberId = await CreateUserAsync(admin, "member.one", "member-password-1");
+        var member = app.Client();
+        await Login(member, "member.one", "member-password-1");
+        var epochBefore = -1;
+        await app.Db(async db => epochBefore = (await db.Set<User>().SingleAsync(u => u.Id == memberId)).InviteEpoch);
+        await File.WriteAllTextAsync(_file, $"member.one\n{NewPassword}\n");
+
+        var restarted = app.Restart(new LogCapture(), FileSetting, Windows);
+        var client = Client(restarted);
+
+        Assert.Equal(HttpStatusCode.NoContent, (await Login(client, "member.one", NewPassword)).StatusCode);
+        Assert.False((await client.GetFromJsonAsync<AuthEndpoints.MeResponse>("/api/auth/me"))!.IsAdmin);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await member.GetAsync("/api/auth/me")).StatusCode); // signed out everywhere
+        await app.Db(async db =>
+        {
+            var user = await db.Set<User>().SingleAsync(u => u.Id == memberId);
+            Assert.False(user.IsAdmin);
+            Assert.Equal(epochBefore, user.InviteEpoch);
+            Assert.False(await db.Set<Setting>().AnyAsync(s => s.Key == AuthSettingKeys.PasswordEnabled));
+        });
+    }
+
+    [Fact]
+    public async Task On_the_windows_app_a_reset_leaves_a_turned_off_user_turned_off_and_password_sign_in_as_it_was()
+    {
+        await using var app = await LockedOutInstanceAsync();
+        await File.WriteAllTextAsync(_file, $"member.one\n{NewPassword}");
+
+        var restarted = app.Restart(new LogCapture(), FileSetting, Windows);
+
+        // Not even for this run: the reset changes the password alone.
+        Assert.False(restarted.Services.GetRequiredService<SignInSettingsService>().Current.PasswordEnabled.Value);
+
+        await app.Db(async db =>
+        {
+            var user = await db.Set<User>().SingleAsync(u => u.NormalisedUsername == UsernameRules.Normalise("member.one"));
+            Assert.True(user.IsDisabled);
+            Assert.False(user.IsAdmin);
+            Assert.Equal("false", (await db.Set<Setting>().SingleAsync(s => s.Key == AuthSettingKeys.PasswordEnabled)).Value);
+        });
+        // The file is still applied once: the password is set.
+        await app.Db(async db => Assert.True(await db.Set<Setting>().AnyAsync(s => s.Key == AuthSettingKeys.RecoveryFileHash)));
+    }
 }
