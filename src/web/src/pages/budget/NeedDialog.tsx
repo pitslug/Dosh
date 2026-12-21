@@ -23,7 +23,7 @@ const MODE_LABEL: Record<NeedMode, string> = { topUp: 'Top up to this amount', s
 const MODE_HINT: Record<'month' | 'cycle', Record<NeedMode, string>> = {
   month: { topUp: 'Left-over money counts towards it.', setAside: 'Left-over money is kept and a balance builds.' },
   // A need by a date (docs/SPEC.md 4.15): judged by what is assigned in each cycle of its dates.
-  cycle: { topUp: 'Left-over money counts towards it when a new cycle starts.', setAside: 'Left-over money is kept; every cycle asks for the full amount.' },
+  cycle: { topUp: "Money on this line counts towards it. If it leaves early on, it's asked for again.", setAside: 'Left-over money is kept; every cycle asks for the full amount.' },
 };
 const MODES: readonly NeedMode[] = ['topUp', 'setAside'];
 

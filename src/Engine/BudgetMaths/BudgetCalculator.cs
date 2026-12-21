@@ -143,8 +143,16 @@ public static partial class BudgetCalculator
                     categoryMonths[i])));
                 index += shownTo - shownFrom + 1;
             }
-            return new BudgetResult(new MonthList(blocks));
+            return new BudgetResult(new MonthList(blocks)) { Prepared = this };
         }
+
+        /// <summary>
+        /// The category's activity (cash, credit and payment, 2.4) from entries dated in <paramref name="day"/>'s month before that
+        /// day: what a need by a date's half-way date reads (SPEC 2.2). Zero for a month with no data. Money moved into a payment
+        /// category is undated and not in it.
+        /// </summary>
+        internal Money ActivityBefore(Guid categoryId, DateOnly day) =>
+            _activity.TryGetValue(YearMonth.From(day), out var month) ? month.ActivityBefore(categoryId, day) : Money.Zero;
 
         /// <summary>How many months (a data month, or a stretch of empty months) this preparation has worked out: the cost tests read it.</summary>
         internal int MonthsWorked { get; private set; }
@@ -197,7 +205,7 @@ public static partial class BudgetCalculator
                     if (effect.Kind == EffectKind.None) continue;
                     var month = YearMonth.From(entries[i].Date);
                     if (!activity.TryGetValue(month, out var sums)) activity[month] = sums = new MonthActivity();
-                    sums.Add(effect);
+                    sums.Add(effect, entries[i].Date);
                 }
             }
             var dataMonths = new SortedSet<YearMonth>(net.Keys.Select(k => k.Item1).Concat(activity.Keys));
@@ -240,7 +248,7 @@ public static partial class BudgetCalculator
             if (effect.Kind == EffectKind.None) continue;
             var month = YearMonth.From(entry.Date);
             if (!byMonth.TryGetValue(month, out var sums)) byMonth[month] = sums = new MonthActivity();
-            sums.Add(effect);
+            sums.Add(effect, entry.Date);
         }
         return byMonth;
     }
@@ -436,8 +444,29 @@ public static partial class BudgetCalculator
         public Dictionary<Guid, Money> Cash { get; } = new();
         public Dictionary<Guid, Money> Payment { get; } = new();
         private readonly Dictionary<Guid, Dictionary<Guid, Money>> _creditByCategoryThenCard = new();
+        // Each category's activity with its entry's date, for the half-way date of a need by a date (SPEC 2.2).
+        private readonly Dictionary<Guid, List<(DateOnly Date, Money Amount)>> _dated = new();
 
-        public void Add(EntryEffect effect)
+        /// <summary>Adds an entry's effect, keeping its date with any activity on a category.</summary>
+        public void Add(EntryEffect effect, DateOnly date)
+        {
+            Add(effect);
+            if (effect.Kind is not (EffectKind.CashActivity or EffectKind.CreditActivity or EffectKind.PaymentActivity)) return;
+            if (!_dated.TryGetValue(effect.CategoryId, out var list)) _dated[effect.CategoryId] = list = new List<(DateOnly, Money)>();
+            list.Add((date, effect.Amount));
+        }
+
+        /// <summary>The category's activity from entries dated before <paramref name="day"/> (this month's entries only).</summary>
+        public Money ActivityBefore(Guid categoryId, DateOnly day)
+        {
+            var total = Money.Zero;
+            if (_dated.TryGetValue(categoryId, out var list))
+                foreach (var (date, amount) in list)
+                    if (date < day) total += amount;
+            return total;
+        }
+
+        private void Add(EntryEffect effect)
         {
             switch (effect.Kind)
             {
@@ -465,6 +494,7 @@ public static partial class BudgetCalculator
             foreach (var (k, v) in Cash) copy.Cash[k] = v;
             foreach (var (k, v) in Payment) copy.Payment[k] = v;
             foreach (var (category, byCard) in _creditByCategoryThenCard) copy._creditByCategoryThenCard[category] = new Dictionary<Guid, Money>(byCard);
+            foreach (var (category, list) in _dated) copy._dated[category] = new List<(DateOnly, Money)>(list);
             return copy;
         }
 

@@ -343,8 +343,8 @@ function why(it) {
   if (it.note) return it.note;
   if (it.kind === 'weekly') return `${fmt(it.perWeek, true)} a week × ${WEEKS_IN_MONTH} Fridays = ${fmt(it.perWeek * WEEKS_IN_MONTH, true)}.`;
   if (it.kind === 'fortnightly') return `Half of ${fmt(it.perFortnight, true)} a fortnight × ${WEEKS_IN_MONTH} Fridays = ${fmt(Math.ceil(it.perFortnight * WEEKS_IN_MONTH / 2), true)}.`;
-  /* A need by a date: what has been assigned towards it this cycle, never what is left after spending. The figures come from the server. */
-  if (it.kind === 'bill') return `${fmt(it.assigned)} of ${fmt(it.amount)} assigned towards ${day(iso(it.due), { day: 'numeric', month: 'long' })}; ${it.monthsLeft === 1 ? '1 month' : it.monthsLeft + ' months'} left, this one included.`;
+  /* A need by a date: what counts towards it this cycle (SPEC 2.2, the half-way date for top up). The figures come from the server. */
+  if (it.kind === 'bill') return `${fmt(it.assigned)} of ${fmt(it.amount)} counted towards ${day(iso(it.due), { day: 'numeric', month: 'long' })}; ${it.monthsLeft === 1 ? '1 month' : it.monthsLeft + ' months'} left, this one included.`;
   return `A flat ${fmt(it.perMonth, true)} every month.`;
 }
 const canAlloc = it => !viewOnly() && !it.children && !(it.kind === 'system' && !it.perMonth);

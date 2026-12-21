@@ -29,7 +29,7 @@ internal static class CalculatorReference
             if (effect.Kind == EffectKind.None) continue;
             var month = YearMonth.From(inputs.Entries[i].Date);
             if (!activity.TryGetValue(month, out var sums)) activity[month] = sums = new BudgetCalculator.MonthActivity();
-            sums.Add(effect);
+            sums.Add(effect, inputs.Entries[i].Date);
         }
         var dataMonths = new SortedSet<YearMonth>(allocations.Keys.Select(k => k.Item1).Concat(activity.Keys));
 

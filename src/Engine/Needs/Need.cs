@@ -244,6 +244,20 @@ public sealed record MonthlyNeed : Need
 /// <param name="Past">The cycle's counting occurrences dated before today (<c>dueFrom</c>).</param>
 public sealed record BillCycle(YearMonth Start, YearMonth End, DateOnly Due, int DueCount, Money Target, int MonthsLeft, int Past)
 {
+    /// <summary>
+    /// D, the half-way date (owner, 21 December 2026): for top up, a need that repeats and a cycle of more than one month only,
+    /// the occurrence before <paramref name="Due"/> plus half the days to it, rounded down, never before S's first day; null
+    /// otherwise. Up to its month Counted is the carry into the month; after it, <see cref="HalfWayBalance"/> plus the
+    /// allocations since (SPEC 2.2).
+    /// </summary>
+    public DateOnly? HalfWay { get; init; }
+
+    /// <summary>
+    /// X, the line's balance on the half-way date: max(0, the carry into its month + that month's allocation + the line's
+    /// activity there dated before it). Set only for a month after the half-way date's month; null otherwise.
+    /// </summary>
+    public Money? HalfWayBalance { get; init; }
+
     /// <summary>C: the Available carried into S, floored at zero, whatever the mode. Zero without a history.</summary>
     public Money CarryIntoStart { get; init; }
 
@@ -253,7 +267,10 @@ public sealed record BillCycle(YearMonth Start, YearMonth End, DateOnly Due, int
     /// <summary>The line's allocation in the month viewed. Zero without a history.</summary>
     public Money AllocatedInMonth { get; init; }
 
-    /// <summary>Counted(m): C where the mode counts it (top up), plus <see cref="AllocatedBefore"/>.</summary>
+    /// <summary>
+    /// Counted(m): with a half-way date, the carry into m up to the date's month and <see cref="HalfWayBalance"/> plus the
+    /// allocations since after it; otherwise C where the mode counts it (top up), plus <see cref="AllocatedBefore"/>.
+    /// </summary>
     public Money Counted { get; init; }
 
     /// <summary>
@@ -265,8 +282,9 @@ public sealed record BillCycle(YearMonth Start, YearMonth End, DateOnly Due, int
 
 /// <summary>
 /// A need by a date: an amount a category needs by each date of a schedule ("Netflix needs 28.00 by the 15th").
-/// Judged by what has been assigned towards it, never by spending; it is never linked to a transaction (SPEC 2.2,
-/// 4.15). The owner never sees the word "bill".
+/// Set aside is judged by what has been allocated towards it; top up by the money on its line, turning on the half-way date
+/// of a cycle of more than one month (owner, 21 December 2026). It is never linked to a transaction (SPEC 2.2, 4.15). The
+/// owner never sees the word "bill".
 /// </summary>
 public sealed record BillNeed : Need
 {
@@ -334,7 +352,27 @@ public sealed record BillNeed : Need
         // Every counting date of the cycle is in E, from due on (nothing falls between the previous date and due).
         int dueCount = Schedule.Occurrences(due, end.Last).Count();
         int past = DueFrom > due ? Schedule.Occurrences(due, Earlier(end.Last, DueFrom.AddDays(-1))).Count() : 0;
-        return new BillCycle(start, end, due, dueCount, Amount * dueCount, end - month + 1, past);
+        return new BillCycle(start, end, due, dueCount, Amount * dueCount, end - month + 1, past) { HalfWay = HalfWayDate(start, end, due) };
+    }
+
+    /// <summary>
+    /// The half-way date (SPEC 2.2): top up, a need that repeats, a cycle of more than one month; the previous occurrence plus
+    /// half the days to <paramref name="due"/>, rounded down, never before S's first day. Null otherwise, so a cycle of one month
+    /// keeps the 1 December 2026 rule exactly.
+    /// </summary>
+    private DateOnly? HalfWayDate(YearMonth start, YearMonth end, DateOnly due)
+    {
+        if (Mode != NeedMode.TopUp || SaveFrom is not null || start >= end) return null;
+        if (Schedule.PreviousBefore(due) is not { } previous) return null;
+        var half = previous.AddDays((due.DayNumber - previous.DayNumber) / 2);
+        return half < start.First ? start.First : half;
+    }
+
+    /// <summary>X: the line's balance on the half-way date, floored at zero as every carry is.</summary>
+    private static Money BalanceOn(DateOnly halfWay, NeedHistory history)
+    {
+        var month = YearMonth.From(halfWay);
+        return (history.CarryInto(month) + history.AllocatedIn(month) + history.ActivityBefore(halfWay)).ClampToZero();
     }
 
     /// <summary>The month's cycle with its money from the history, or null when the month is in no cycle.</summary>
@@ -344,12 +382,28 @@ public sealed record BillNeed : Need
         if (CycleFor(month) is not { } cycle) return null;
         var carry = history.CarryInto(cycle.Start);
         var before = history.AllocatedFrom(cycle.Start, month.Previous);
+        Money counted;
+        Money? balance = null;
+        if (cycle.HalfWay is { } halfWay)
+        {
+            // The half-way date (owner, 21 December 2026): up to its month what the line holds when the month begins, after it
+            // the balance on the date plus what was allocated since.
+            var turn = YearMonth.From(halfWay);
+            if (month <= turn) counted = history.CarryInto(month);
+            else
+            {
+                balance = BalanceOn(halfWay, history);
+                counted = balance.Value + history.AllocatedFrom(turn.Next, month.Previous);
+            }
+        }
+        else counted = (Mode == NeedMode.TopUp ? carry : Money.Zero) + before;
         return cycle with
         {
             CarryIntoStart = carry,
             AllocatedBefore = before,
             AllocatedInMonth = history.AllocatedIn(month),
-            Counted = (Mode == NeedMode.TopUp ? carry : Money.Zero) + before,
+            Counted = counted,
+            HalfWayBalance = balance,
         };
     }
 
@@ -427,9 +481,11 @@ public sealed record BillNeed : Need
     }
 
     /// <summary>
-    /// What has been assigned towards the current cycle, less what fell due in it before today (SPEC 2.2). If today's
-    /// month is in the cycle of <see cref="NextDue"/>: max(0, C + A(today's month) - amount x Past), C counted in both
-    /// modes. Otherwise the line's positive Available now. With <paramref name="stripDate"/> (the coming-up strip only)
+    /// What is held towards the current cycle, less what fell due in it before today (SPEC 2.2). If today's month is in the
+    /// cycle of <see cref="NextDue"/>: with a half-way date (top up, a repeating cycle of more than one month), before it the
+    /// line's positive Available now, from it max(0, the balance on the date + the allocations after its month through today's
+    /// month - amount x Past); otherwise max(0, C + A(S..today's month) - amount x Past), C counted in both modes. Outside such
+    /// a cycle the line's positive Available now. With <paramref name="stripDate"/> (the coming-up strip only)
     /// the money for that one date: the line's allocations already made to the months after today's month up to the
     /// date's month are added; a date in today's month gets no extra.
     /// </summary>
@@ -443,7 +499,14 @@ public sealed record BillNeed : Need
         var next = NextDue();
         var money = availableNow.ClampToZero();
         if (next is { } nextDue && CycleFor(today, history) is { } c && YearMonth.From(nextDue) == c.End)
-            money = (c.CarryIntoStart + c.AllocatedBefore + c.AllocatedInMonth - Amount * c.Past).ClampToZero();
+        {
+            if (c.HalfWay is not { } halfWay)
+                money = (c.CarryIntoStart + c.AllocatedBefore + c.AllocatedInMonth - Amount * c.Past).ClampToZero();
+            // Before the half-way date, the line's Available now, so a late payment shows the day it lands (owner, 21 December
+            // 2026); from it, the money the month figures count after its month.
+            else if (DueFrom >= halfWay)
+                money = (BalanceOn(halfWay, history) + history.AllocatedFrom(YearMonth.From(halfWay).Next, today) - Amount * c.Past).ClampToZero();
+        }
         if (stripDate is { } date && YearMonth.From(date) > today)
             money += history.AllocatedFrom(today.Next, YearMonth.From(date));
         return money;

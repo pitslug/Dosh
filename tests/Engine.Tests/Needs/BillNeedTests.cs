@@ -199,8 +199,11 @@ public class BillNeedTests
     // ---- Worked example 8: the yearly known edge ----
 
     [Fact]
-    public void Known_edge_a_yearly_payment_landing_after_its_cycle_leaves_the_whole_next_cycle_asking_nothing()
+    public void A_yearly_payment_landing_before_the_half_way_date_leaves_only_its_own_month_asking_nothing()
     {
+        // Rewritten 21 December 2026 (SPEC 2.2, the half-way date): until then every month from February 2027 to January 2028
+        // asked 0.00. Paid on 2 February, before the half-way date (20 July 2027), so March asks for it again: here with nothing
+        // allocated after January, March to January 2028 ask 1,200.00 over the months left.
         var feb2026 = new YearMonth(2026, 2);
         var s = Funded(feb2026.First, 20_000);
         for (var m = feb2026; m <= Jan; m = m.Next) s.Allocate(m, Line, 100);
@@ -208,8 +211,9 @@ public class BillNeedTests
         var jan2028 = new YearMonth(2028, 1);
         var history = History(s, jan2028);
         var need = new BillNeed(Dollars(1200), new Schedule(new MonthlyOnDay(19, 12, Jan)), D(2026, 1, 19), D(2027, 2, 2));
-        for (var m = Feb; m <= jan2028; m = m.Next)
-            Assert.Equal(Money.Zero, need.NeededForMonth(m, Friday, history));
+        Assert.Equal(Money.Zero, need.NeededForMonth(Feb, Friday, history));
+        Assert.Equal(Cents(10_910), need.NeededForMonth(new YearMonth(2027, 3), Friday, history));
+        Assert.Equal(Cents(12_000), need.NeededForMonth(new YearMonth(2027, 4), Friday, history));
         Assert.Equal(Money.Zero, AvailableAt(s, Feb));
     }
 

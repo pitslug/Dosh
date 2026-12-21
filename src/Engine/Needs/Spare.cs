@@ -57,12 +57,17 @@ public static class Spare
     /// when d(j) passes the slack s = max(0, carry + allocated - figure); so L(j) = s, unless P(j) is no more than s, when
     /// no take can raise it.</item>
     /// <item>A need by a date: with no cycle the target is minus the carry, the case above with a figure of zero. With a
-    /// cycle, Counted falls by the take itself when the cycle began on or before the month (the take is an allocation inside
-    /// it), by d(S) when it began later in top up (the carry into its first month S), and not at all when it began later in
-    /// set aside. The target T - Counted (over-covered) or ceiling((T - Counted) / months left) only rises as Counted falls,
-    /// so Underfunded stays put while Counted stays at or above C*, the least Counted giving a target of at most
-    /// Underfunded + allocated: T - K when that K is below zero, otherwise T - K x months left. The month allows a fall of
-    /// Counted - C*.</item>
+    /// cycle, Counted falls by what the take removes at the month it is read from, its own base (SPEC 2.2, the half-way date of
+    /// 21 December 2026). With a half-way date D (top up, a repeating cycle of more than one month) in month M: for j up to M,
+    /// Counted is the carry into j, which falls by d(j); for j after M it is the balance on D (floored) plus the allocations
+    /// after M, which falls by the take when M is before the month, by min(t, balance) when M is the month, and by
+    /// min(d(M), balance) when M is later (P read at M, never at S). With no half-way date, Counted falls by the take itself
+    /// when the cycle began on or before the month (the take is an allocation inside it), by d(S) when it began later in top
+    /// up, and not at all when it began later in set aside. The target T - Counted (over-covered) or
+    /// ceiling((T - Counted) / months left) only rises as Counted falls, so Underfunded stays put while Counted stays at or
+    /// above C*, the least Counted giving a target of at most Underfunded + allocated: T - K when that K is below zero,
+    /// otherwise T - K x months left. The month allows a fall of Counted - C*, unless the most the take can remove is no
+    /// more than that.</item>
     /// <item>Set aside weekly, fortnightly or monthly, and the monthly buffer: Underfunded reads no carry and the later
     /// allocations are untouched, so no later month limits the take.</item>
     /// </list>
@@ -159,7 +164,7 @@ public static class Spare
                 return CarryLimit(monthly.Amount);
             case BillNeed bill:
                 return bill.CycleFor(j, history) is { } cycle
-                    ? BillLimit(bill, cycle, cycle.MonthsLeft, history.AllocatedIn(j), month, reachInto)
+                    ? BillLimit(bill, cycle, j, cycle.MonthsLeft, history.AllocatedIn(j), month, reachInto)
                     : CarryLimit(Money.Zero);
             default:
                 throw new InvalidOperationException($"No one-pass rule for {need.GetType().Name}; it is judged by the search.");
@@ -167,18 +172,33 @@ public static class Spare
     }
 
     /// <summary>
-    /// L for a month of a need by a date's <paramref name="cycle"/> with <paramref name="monthsLeft"/> months left in it and
-    /// <paramref name="allocated"/> allocated in it, read with the cycle's Counted; null when no take raises its Underfunded.
+    /// L for month <paramref name="j"/> of a need by a date's <paramref name="cycle"/> with <paramref name="monthsLeft"/> months
+    /// left in it and <paramref name="allocated"/> allocated in it, read with the cycle's Counted for j (its own base, SPEC 2.2);
+    /// null when no take raises its Underfunded. <paramref name="reachInto"/> is read only for a month after the viewed one.
     /// </summary>
-    private static Money? BillLimit(BillNeed bill, BillCycle cycle, int monthsLeft, Money allocated, YearMonth month, Func<YearMonth, Money> reachInto)
+    private static Money? BillLimit(BillNeed bill, BillCycle cycle, YearMonth j, int monthsLeft, Money allocated, YearMonth month, Func<YearMonth, Money> reachInto)
     {
         var underfunded = Need.Underfunded(BillNeed.TargetIn(cycle, monthsLeft), allocated);
         var k = underfunded + allocated;
         var least = k.IsNegative ? cycle.Target - k : cycle.Target - k * monthsLeft;
         var fall = cycle.Counted - least;
-        if (cycle.Start <= month) return fall;            // the take is an allocation inside the cycle
-        if (bill.Mode == NeedMode.SetAside) return null;   // a later cycle counts no carry
-        return reachInto(cycle.Start) <= fall ? null : fall;
+        // The most a take can remove from Counted (null: the take itself, so any take), read at the month Counted starts from.
+        Money? most;
+        if (cycle.HalfWay is { } halfWay)
+        {
+            var turn = YearMonth.From(halfWay);
+            if (j <= turn) most = reachInto(j);                    // the carry into j
+            else if (turn < month) most = null;                    // the take is one of the allocations after the turn
+            else
+            {
+                var balance = cycle.HalfWayBalance ?? throw new InvalidOperationException("A month after the half-way date's month has no balance on it.");
+                most = turn == month ? balance : Money.Min(reachInto(turn), balance);
+            }
+        }
+        else if (cycle.Start <= month) most = null;               // the take is an allocation inside the cycle
+        else if (bill.Mode == NeedMode.SetAside) return null;     // a later cycle counts no carry
+        else most = reachInto(cycle.Start);
+        return most is { } m && m <= fall ? null : fall;
     }
 
     /// <summary>
@@ -190,12 +210,14 @@ public static class Spare
     /// <list type="bullet">
     /// <item>A month in no cycle: its slack is C, and P is never more, so it never limits. Such months lie before the first
     /// cycle or after the last date; the first and last months are judged when they are in no cycle, as a check.</item>
-    /// <item>Within one cycle Counted stays put (nothing is allocated between its months), so its months are judged with the
-    /// cycle's figures and each month's months left, without looking the cycle up again (<see cref="BillLimit"/>). That is
-    /// done for the cycle holding the first month (its start may be before the stretch, or before the viewed month) and for
-    /// the one the stretch's end cuts off.</item>
+    /// <item>Within one cycle Counted stays put (nothing is allocated or spent between its months), so its months are judged
+    /// with the cycle's figures and each month's months left (<see cref="BillLimit"/>); a cycle with a half-way date in the
+    /// stretch is read once on each side of the date's month, since the months up to it count the stretch's carry and those
+    /// after it the balance on the date (SPEC 2.2), each with its own fall. That is done for the cycle holding the first month
+    /// (its start may be before the stretch, or before the viewed month) and for the one the stretch's end cuts off.</item>
     /// <item>Every other cycle lies whole in the stretch and starts after the viewed month and in the stretch. In set aside
-    /// none limits. In top up its Counted is C and, in its due month (one month left), L is max(0, C - T) unless P is no more
+    /// none limits. In top up its Counted is C in every month (with a half-way date, the balance on it is C too, floored as C
+    /// is) and, in its due month (one month left), L is max(0, C - T) unless P, no more than C in the stretch, is no more
     /// than that; no earlier month of it allows less (a month's Needed is rounded up, which only leaves more to take). That
     /// never rises as T does, and T is the amount times the dates in the due month, so the due month with the most dates
     /// allows the least and is the only one judged. The dates are walked once, reading nothing from the history, stopping at
@@ -214,8 +236,19 @@ public static class Spare
         var allocated = history.AllocatedIn(from);
         void TakeCycle(BillCycle c, YearMonth first, YearMonth last)
         {
-            for (var m = first; m <= last && !NothingLeft(); m = m.Next)
-                Take(BillLimit(bill, c, c.End - m + 1, allocated, month, reachInto));
+            // Within one cycle Counted stays put in a stretch, except across a half-way date's month: the months up to it count
+            // the stretch's carry, those after it the balance on the date plus the allocations since. Each part is read once,
+            // at its own first month, so a cycle whose turn lies before the stretch takes its fall at the turn (SPEC 2.4).
+            var parts = new List<(BillCycle Cycle, YearMonth First, YearMonth Last)>();
+            if (c.HalfWay is { } halfWay && YearMonth.From(halfWay) is var turn && first <= turn && turn < last)
+            {
+                parts.Add((bill.CycleFor(first, history)!, first, turn));
+                parts.Add((bill.CycleFor(turn.Next, history)!, turn.Next, last));
+            }
+            else parts.Add((c.HalfWay is null ? c : bill.CycleFor(first, history)!, first, last));
+            foreach (var (part, from, to) in parts)
+                for (var m = from; m <= to && !NothingLeft(); m = m.Next)
+                    Take(BillLimit(bill, part, m, part.End - m + 1, allocated, month, reachInto));
         }
 
         var cycleStart = from;

@@ -75,7 +75,7 @@ describe('the explain panel for a need by a date', () => {
     open();
     const about = await explain('Electricity');
     expect(about.getByText(/Due 19 January/)).toBeTruthy();
-    expect(about.getByText('$280.00 of $420.00 assigned towards 19 January; 2 months left, this one included.')).toBeTruthy();
+    expect(about.getByText('$280.00 of $420.00 counted towards 19 January; 2 months left, this one included.')).toBeTruthy();
     expect(about.queryByText(/Paid up to/)).toBeNull();
     expect(about.queryByText(/Next due/)).toBeNull();
   });
@@ -85,7 +85,7 @@ describe('the explain panel for a need by a date', () => {
     open('2027-01');
     const about = await explain('Electricity');
     expect(about.getByText(/Due 19 January/)).toBeTruthy();
-    expect(about.getByText('$420.00 of $420.00 assigned towards 19 January; 1 month left, this one included.')).toBeTruthy();
+    expect(about.getByText('$420.00 of $420.00 counted towards 19 January; 1 month left, this one included.')).toBeTruthy();
     expect(about.queryByText(/15 December/)).toBeNull();
   });
 
@@ -93,7 +93,7 @@ describe('the explain panel for a need by a date', () => {
     serveBill('power', { assignedCents: 12345, targetCents: 99900, monthsLeft: 7, dueCount: 3, dueDate: '2026-12-04' });
     open();
     const about = await explain('Electricity');
-    expect(about.getByText('$123.45 of $999.00 assigned towards 3 dates in December; 7 months left, this one included.')).toBeTruthy();
+    expect(about.getByText('$123.45 of $999.00 counted towards 3 dates in December; 7 months left, this one included.')).toBeTruthy();
   });
 });
 
@@ -112,7 +112,7 @@ describe('the need window', () => {
     expect(dialog.queryByText(/Usually paid from/)).toBeNull();
     expect(dialog.queryByText(/bill/i)).toBeNull();
     expect(dialog.getByRole<HTMLInputElement>('radio', { name: /Top up to this amount/ }).checked).toBe(true);
-    expect(dialog.getByText('Left-over money counts towards it when a new cycle starts.')).toBeTruthy();
+    expect(dialog.getByText("Money on this line counts towards it. If it leaves early on, it's asked for again.")).toBeTruthy();
     expect(dialog.getByText('Left-over money is kept; every cycle asks for the full amount.')).toBeTruthy();
   });
 

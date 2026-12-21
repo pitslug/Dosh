@@ -1941,7 +1941,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       toCoverShortfallCents: m.allocatedCents + Math.max(m.underfundedCents, Math.max(0, -m.availableCents)),
       };
     };
-    /** What the invented server says was assigned towards a need by a date this cycle: its money, payments left out. */
+    /** What the invented server says counts towards a need by a date this cycle (SPEC 2.2): roughly the money on its line. */
     const assignedOf = (l: SeedLeaf): number => Math.max(0, l.available + l.spent);
     /**
      * A need by a date's fields for the viewed month (SPEC 4.9), invented the simple way from the seed's next due date:

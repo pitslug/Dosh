@@ -203,6 +203,40 @@ public class SpareOnePassTests
         Assert.True(history.Reads <= 6 * laterMonths, $"{history.Reads} reads of the history for {laterMonths} later months");
     }
 
+    public static TheoryData<int> HalfWayMonths() => new() { 2026_12, 2027_01, 2027_03, 2027_04, 2027_05 };
+
+    [Theory]
+    [MemberData(nameof(HalfWayMonths))]
+    public void A_need_by_a_date_with_a_half_way_date_is_judged_at_each_later_months_own_base(int viewed)
+    {
+        // docs/SPEC.md 2.2 "Spare" and "The half-way date": yearly 1,200.00 due 10 October 2027, top up (cycle November 2026 to
+        // October 2027, half-way date 10 April 2027). The viewed month is before April, April itself or after it; May's Available
+        // is lower than April's; June to September is a stretch with no data inside the same cycle; money leaves the line before
+        // and after the half-way date. Checked against the search over cents and a history read month by month.
+        var need = new BillNeed(Cents(120_000), new Schedule(new MonthlyOnDay(10, 12, new YearMonth(2027, 10))), new DateOnly(2026, 10, 10), Today);
+        Assert.Equal(new DateOnly(2027, 4, 10), need.CycleFor(Scenario.Dec)!.HalfWay);
+        var s = new Scenario().StartingBalance(Scenario.Cash, Scenario.Nov1, 9_000)
+            .Allocate(Nov, Pot, 300).Allocate(Scenario.Dec, Pot, 400).Allocate(Scenario.Jan, Pot, 100)
+            .Spend(Scenario.Cash, new DateOnly(2027, 3, 3), 30, Pot).Allocate(new YearMonth(2027, 3), Pot, 100)
+            .Spend(Scenario.Cash, new DateOnly(2027, 4, 2), 20, Pot).Spend(Scenario.Cash, new DateOnly(2027, 4, 20), 15, Pot).Allocate(new YearMonth(2027, 4), Pot, 120)
+            .Spend(Scenario.Cash, new DateOnly(2027, 5, 6), 250, Pot)
+            .Spend(Scenario.Cash, new DateOnly(2027, 10, 3), 5, Scenario.Fuel);
+        var last = new YearMonth(2027, 10);
+        var result = s.Run(Nov, last);
+        var byStretch = NeedHistory.From(result, Pot, Nov);
+        var byMonth = HistoryReference.Eager(result, Pot, Nov);
+        var month = new YearMonth(viewed / 100, viewed % 100);
+        var limited = false;
+        foreach (var cap in new long[] { 1, 2_500, 9_000, 40_000, 1_000_000 })
+        {
+            var expected = ReferenceLargestTake(need, month, result, last, Cents(cap));
+            Assert.Equal(expected, Spare.LargestTakeLeavingLaterMonths(need, month, Friday, byStretch, last, Cents(cap)));
+            Assert.Equal(expected, Spare.LargestTakeLeavingLaterMonths(need, month, Friday, byMonth, last, Cents(cap)));
+            limited |= expected < Cents(cap);
+        }
+        Assert.True(limited, "a later month must limit the take, or the test proves nothing");
+    }
+
     // ---- A need kind the one-pass check has no rule for ----
 
     /// <summary>A need kind the engine does not know (made here, delegating to a weekly top up need).</summary>

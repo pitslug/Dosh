@@ -100,6 +100,25 @@ public class NeedsByDateTests
     }
 
     [Fact]
+    public async Task A_quarterly_payment_made_late_before_the_half_way_date_is_asked_for_again_in_the_months_left()
+    {
+        // docs/SPEC.md 2.2, "The half-way date" (owner, 21 December 2026): 420.00 due 19 October and 19 January (half-way date
+        // 4 December), top up. October's 420.00 allocated and carried into November, then paid late on 3 November.
+        using var app = new FixedDateApp("2026-11-03");
+        var cash = await app.Api.CreateAccount("Everyday", openingCents: 200000, asAt: "2026-10-01");
+        var power = await app.Category("Power");
+        await Need(app, power, 42000, "2026-10-19", Quarterly19th());
+        await app.Allocate("2026-10", power, 42000);
+        await app.Api.CreateTransaction(new { accountId = cash, date = "2026-11-03", amountCents = -42000, categoryId = power });
+
+        // November's figure was fixed when it began (420.00 on the line); December asks for it again over two months.
+        Assert.Equal(0, (await app.Month("2026-11")).Figures(power).Cents("monthNeededCents"));
+        Assert.Equal(42000, (await Bill(app, "2026-11", power)).Cents("assignedCents"));
+        Assert.Equal(21000, (await app.Month("2026-12")).Figures(power).Cents("monthNeededCents"));
+        Assert.Equal(0, (await Bill(app, "2026-12", power)).Cents("assignedCents"));
+    }
+
+    [Fact]
     public async Task Quarterly_with_280_allocated_in_December_instead_asks_nothing_in_January()
     {
         using var app = new FixedDateApp("2026-12-10");

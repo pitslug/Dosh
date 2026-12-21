@@ -165,4 +165,30 @@ public class NeedHistoryTests
                 }
             }
     }
+
+    [Fact]
+    public void Activity_before_a_day_is_the_lines_effects_in_that_month_dated_before_it()
+    {
+        // docs/SPEC.md 2.2 "The half-way date": the one dated figure a history holds, from the run's own preparation.
+        var line = Scenario.Fuel;
+        var s = new Scenario().StartingBalance(Scenario.Cash, Scenario.Nov1, 1_000)
+            .Allocate(Scenario.Nov, line, 300)
+            .Spend(Scenario.Cash, new DateOnly(2026, 11, 3), 20, line).Spend(Scenario.CardA, new DateOnly(2026, 11, 9), 30, line)
+            .Refund(Scenario.Cash, new DateOnly(2026, 11, 10), 5, line).Spend(Scenario.Cash, new DateOnly(2026, 11, 3), 7, Scenario.Groceries)
+            .Spend(Scenario.Cash, new DateOnly(2027, 4, 2), 1, Scenario.Groceries);
+        var result = s.Run(Scenario.Nov, new YearMonth(2027, 4));
+        var h = NeedHistory.From(result, line, Scenario.Nov);
+        Assert.Equal(Money.Zero, h.ActivityBefore(new DateOnly(2026, 11, 3)));
+        Assert.Equal(Dollars(-20), h.ActivityBefore(new DateOnly(2026, 11, 4)));
+        Assert.Equal(Dollars(-50), h.ActivityBefore(new DateOnly(2026, 11, 10)));
+        Assert.Equal(Dollars(-45), h.ActivityBefore(new DateOnly(2026, 11, 30)));
+        // A month in a stretch with no data, and a month before the first data month, hold none.
+        Assert.Equal(Money.Zero, h.ActivityBefore(new DateOnly(2027, 2, 20)));
+        Assert.Equal(Money.Zero, h.ActivityBefore(new DateOnly(2026, 10, 20)));
+        // An allocation added changes no activity; a history made by hand has none.
+        Assert.Equal(Dollars(-45), h.WithAllocationAdded(Scenario.Nov, Dollars(10)).ActivityBefore(new DateOnly(2026, 11, 30)));
+        Assert.Equal(Money.Zero, NovToJan().ActivityBefore(new DateOnly(2026, 11, 30)));
+        // A month outside the run throws, as every figure does.
+        Assert.Throws<ArgumentOutOfRangeException>(() => h.ActivityBefore(new DateOnly(2027, 5, 2)));
+    }
 }
