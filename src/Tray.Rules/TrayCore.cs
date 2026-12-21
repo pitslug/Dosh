@@ -126,6 +126,9 @@ public sealed class TrayCore : IDisposable
 
     private DateTime Today => time.GetLocalNow().Date;
 
+    /// <summary>Quit or Restart to update has been asked, or the tray is already leaving.</summary>
+    private bool Leaving => exiting || pendingExit != PendingExit.None;
+
     // ---- The server -------------------------------------------------------------------------------------------------
 
     /// <summary>Starts the server and, once it answers, does what follows an answer.</summary>
@@ -141,7 +144,7 @@ public sealed class TrayCore : IDisposable
     /// </summary>
     private async Task<bool> StartServerAsync(ResetPaths? reset)
     {
-        if (exiting || pendingExit != PendingExit.None || server is { HasExited: false }) return false;
+        if (Leaving || server is { HasExited: false }) return false;
 
         int port;
         while (true)
@@ -155,7 +158,7 @@ public sealed class TrayCore : IDisposable
             log.Write("Port " + shown.ToString(CultureInfo.InvariantCulture) + " is taken.");
             var choice = Modal(() => dialogs.AskPort(shown));
             // A quit while the question was open closed it: nothing more to do here.
-            if (exiting || pendingExit != PendingExit.None) return false;
+            if (Leaving) return false;
             switch (choice)
             {
                 case PortChoice.Retry:
@@ -180,11 +183,13 @@ public sealed class TrayCore : IDisposable
             }
         }
 
+        // A new proof for each start: only an answer carrying it is this run's (docs/SPEC.md 4.34).
+        var proof = ServerHealth.NewProof();
         IServerRun run;
         try
         {
             // The check event only while this tray checks: otherwise the page's check has nothing to run (docs/SPEC.md 4.36).
-            run = launcher.Start(ServerEnvironment.For(dataFolder, port, environmentVariable, reset, updateEventName,
+            run = launcher.Start(ServerEnvironment.For(dataFolder, port, environmentVariable, reset, proof, updateEventName,
                     updates.Checks ? updateCheckEventName : null),
                 (r, code) => Post(() => OnExitedOnItsOwn(r, code)));
         }
@@ -200,7 +205,7 @@ public sealed class TrayCore : IDisposable
             + port.ToString(CultureInfo.InvariantCulture) + (reset is null ? ")." : ", with a password reset)."));
         SetState(ServerState.Starting);
 
-        var answered = await run.WaitForHealthAsync(port, () =>
+        var answered = await run.WaitForHealthAsync(port, proof, () =>
         {
             if (server != run || state != ServerState.Starting) return;
             log.Write("The server has not answered after 30 seconds: upgrading.");
@@ -255,6 +260,15 @@ public sealed class TrayCore : IDisposable
 
         server = null;
         run.Dispose();
+        if (state is ServerState.Starting or ServerState.Upgrading)
+        {
+            // It never answered: its database held by another server, its port taken, a migration that failed. Starting it
+            // again would end the same way, so it stays stopped with Start again (docs/SPEC.md 4.34).
+            log.Write("The server exited before it answered; it stays stopped.");
+            SetState(ServerState.Stopped);
+            Notify(string.Format(CultureInfo.InvariantCulture, TrayWords.Stopped, displayName));
+            return;
+        }
         if (restarts.TryRestart())
         {
             Notify(string.Format(CultureInfo.InvariantCulture, TrayWords.RestartedNotice, displayName));
@@ -287,7 +301,7 @@ public sealed class TrayCore : IDisposable
     /// <summary>Start again: only while stopped.</summary>
     public void StartAgain()
     {
-        if (state != ServerState.Stopped || exiting || pendingExit != PendingExit.None || Busy) return;
+        if (state != ServerState.Stopped || Leaving || Busy) return;
         log.Write("Start again.");
         SetState(ServerState.Idle);
         Fire(StartAndFollowAsync);
@@ -375,7 +389,7 @@ public sealed class TrayCore : IDisposable
                 restartOpensBrowser = false;
                 return;
             }
-            if (exiting || pendingExit != PendingExit.None || resetInProgress)
+            if (Leaving || resetInProgress)
             {
                 log.Write("The update the page asked for was refused: the tray is busy.");
                 return;
@@ -404,7 +418,7 @@ public sealed class TrayCore : IDisposable
     public void UpdateCheckEventSignalled() => Post(() =>
     {
         log.Write("The update check event was signalled.");
-        if (exiting || pendingExit != PendingExit.None) return;
+        if (Leaving) return;
         CheckForUpdates();
     });
 
@@ -440,12 +454,22 @@ public sealed class TrayCore : IDisposable
     /// </summary>
     public void NoticeClicked() => Open();
 
+    /// <summary>
+    /// The open event, from any thread: a second start of the tray for this account asking for the pages (docs/SPEC.md 4.34
+    /// "Starting and stopping"). Posted, then Open, as the menu's: now, or once the server answers.
+    /// </summary>
+    public void OpenEventSignalled() => Post(() =>
+    {
+        log.Write("A second start asked for the pages.");
+        Open();
+    });
+
     /// <summary>Restart to update, from the menu or the Update ready notice: only while an update is ready and no check runs.</summary>
     public void RestartToUpdate() => RestartToUpdate(openBrowser: true);
 
     private void RestartToUpdate(bool openBrowser)
     {
-        if (exiting || pendingExit != PendingExit.None || !updates.IsReady || updates.IsChecking) return;
+        if (Leaving || !updates.IsReady || updates.IsChecking) return;
         pendingExit = PendingExit.RestartToUpdate;
         restartOpensBrowser = openBrowser;
         log.Write("Restart to update.");
@@ -526,7 +550,7 @@ public sealed class TrayCore : IDisposable
 
     // ---- Reset password ---------------------------------------------------------------------------------------------
 
-    private bool MayReset => !exiting && pendingExit == PendingExit.None && !ServerBusy
+    private bool MayReset => !Leaving && !ServerBusy
         && state is ServerState.Running or ServerState.Stopped;
 
     /// <summary>Reset password….</summary>
@@ -552,7 +576,7 @@ public sealed class TrayCore : IDisposable
         try
         {
             await StopServerAsync();
-            if (pendingExit == PendingExit.None && !exiting)
+            if (!Leaving)
             {
                 // Written only now the old server has stopped, so it never sits beside a server that will not read it.
                 DeleteResetFiles();
@@ -670,7 +694,7 @@ public sealed class TrayCore : IDisposable
     /// </summary>
     private bool ClosedByLeaving(int leftBefore)
     {
-        if (leaves == leftBefore && !exiting && pendingExit == PendingExit.None) return false;
+        if (leaves == leftBefore && !Leaving) return false;
         askedAboutBackups = false;
         return true;
     }
@@ -694,7 +718,7 @@ public sealed class TrayCore : IDisposable
     /// <summary>Backup folder….</summary>
     public void BackupFolderPressed()
     {
-        if (Busy || exiting || pendingExit != PendingExit.None) return;
+        if (Busy || Leaving) return;
         ChooseBackupFolder(null);
     }
 
@@ -819,7 +843,7 @@ public sealed class TrayCore : IDisposable
     /// </summary>
     public void CheckForUpdatesPressed()
     {
-        if (Busy || exiting || pendingExit != PendingExit.None || checkPressed || !updates.Checks) return;
+        if (Busy || Leaving || checkPressed || !updates.Checks) return;
         checkPressed = true;
         lastUpdateCheck = Now;
         Fire(async () =>
@@ -878,7 +902,7 @@ public sealed class TrayCore : IDisposable
     {
         if (closed) return;
         var settings = Settings();
-        var idle = !Busy && !exiting && pendingExit == PendingExit.None;
+        var idle = !Busy && !Leaving;
         var menu = new MenuState(
             StartAgainVisible: state == ServerState.Stopped,
             StartAgainEnabled: idle,

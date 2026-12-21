@@ -117,6 +117,20 @@ public class ResetRequestTests
     }
 
     [Fact]
+    public void Printing_a_request_never_shows_its_password()
+    {
+        var request = new ResetRequest("alex", "a long new password");
+
+        var printed = request.ToString();
+
+        Assert.DoesNotContain("a long new password", printed, StringComparison.Ordinal);
+        Assert.Contains("alex", printed, StringComparison.Ordinal);
+        Assert.Contains("(redacted)", printed, StringComparison.Ordinal);
+        // A record's equality still holds the password: it is only never printed.
+        Assert.NotEqual(request, new ResetRequest("alex", "another long password"));
+    }
+
+    [Fact]
     public void The_reset_files_have_the_specs_names()
     {
         Assert.Equal("reset.txt", ResetRequest.RequestFileName);

@@ -9,6 +9,13 @@ namespace Budgeting.Tray.Rules;
 /// </summary>
 public sealed partial record ResetRequest(string Username, string Password)
 {
+    /// <summary>Printing a request (<c>ToString</c>, and so anything holding it) never shows the password.</summary>
+    private bool PrintMembers(System.Text.StringBuilder builder)
+    {
+        builder.Append("Username = ").Append(Username).Append(", Password = (redacted)");
+        return true;
+    }
+
     /// <summary>The request file's name in the data folder's <c>config</c>.</summary>
     public const string RequestFileName = "reset.txt";
 

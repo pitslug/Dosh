@@ -16,7 +16,7 @@ public interface IServerRun : IDisposable
     /// <paramref name="slow"/> is called once, on the tray's thread (the wait is started there and resumes there), after
     /// 30 seconds with no answer.
     /// </summary>
-    Task<bool> WaitForHealthAsync(int port, Action slow);
+    Task<bool> WaitForHealthAsync(int port, string proof, Action slow);
 
     /// <summary><see cref="Stop"/> off the tray's thread.</summary>
     Task<bool> StopAsync(TimeSpan wait);

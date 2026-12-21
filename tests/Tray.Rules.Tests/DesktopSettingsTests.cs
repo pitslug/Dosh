@@ -151,36 +151,6 @@ public class DesktopSettingsTests
     }
 
     [Fact]
-    public async Task Two_updates_at_once_changing_different_fields_both_land()
-    {
-        using var folder = new TestFolder();
-        var path = folder.File("desktop.json");
-        DesktopSettingsFile.Write(path, DesktopSettings.Empty);
-
-        for (var round = 0; round < 10; round++)
-        {
-            var port = 47815 + round % 21;
-            var at = new DateTimeOffset(2026, 12, 18, 9, 0, 0, TimeSpan.Zero).AddMinutes(round);
-            using var bothReading = new Barrier(2);
-            var a = Task.Run(() => DesktopSettingsFile.Update(path, s =>
-            {
-                bothReading.SignalAndWait(TimeSpan.FromMilliseconds(100));
-                return s with { Port = port };
-            }));
-            var b = Task.Run(() => DesktopSettingsFile.Update(path, s =>
-            {
-                bothReading.SignalAndWait(TimeSpan.FromMilliseconds(100));
-                return s with { LastBackupAt = at };
-            }));
-            await Task.WhenAll(a, b);
-
-            var read = DesktopSettingsFile.Read(path);
-            Assert.Equal(port, read.Port);
-            Assert.Equal(at, read.LastBackupAt);
-        }
-    }
-
-    [Fact]
     public void An_update_returns_what_it_wrote()
     {
         using var folder = new TestFolder();

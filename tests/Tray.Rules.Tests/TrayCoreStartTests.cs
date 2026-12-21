@@ -144,8 +144,59 @@ public class TrayCoreStartTests
         using var rig = TrayRig.Settled();
         rig.Begin();
 
-        var expected = ServerEnvironment.For(rig.Folder.Path, Ports.First, _ => null, reset: null);
+        var expected = ServerEnvironment.For(rig.Folder.Path, Ports.First, _ => null, reset: null, rig.Run.Proof!);
         Assert.Equal(expected.OrderBy(x => x.Key), rig.Run.Environment.OrderBy(x => x.Key));
+    }
+
+    [Fact]
+    public void Each_start_gives_the_server_a_new_health_proof_and_waits_for_an_answer_carrying_it()
+    {
+        using var rig = TrayRig.Settled();
+        rig.BeginRunning();
+        var first = rig.Run;
+        first.ExitOnItsOwn(1);
+        rig.Pump();
+        var second = rig.Run;
+
+        Assert.NotSame(first, second);
+        Assert.Matches("^[0-9a-f]{32}\\z", first.Proof!);
+        Assert.Equal(first.Proof, first.Environment[ServerEnvironment.HealthProofVariable]);
+        Assert.Equal(second.Proof, second.Environment[ServerEnvironment.HealthProofVariable]);
+        Assert.NotEqual(first.Proof, second.Proof);
+    }
+
+    [Fact]
+    public void A_second_start_asking_to_open_opens_the_pages_now_or_once_the_server_answers()
+    {
+        using var rig = TrayRig.Settled(atSignIn: true);
+        rig.Begin();
+
+        rig.Core.OpenEventSignalled();
+        rig.Pump();
+        Assert.Empty(rig.Desktop.Browser);
+
+        rig.Run.Answer();
+        rig.Pump();
+        Assert.Equal([Ports.First], rig.Desktop.Browser);
+
+        rig.Core.OpenEventSignalled();
+        rig.Pump();
+        Assert.Equal([Ports.First, Ports.First], rig.Desktop.Browser);
+    }
+
+    [Fact]
+    public void A_second_start_asking_to_open_while_the_tray_leaves_opens_nothing()
+    {
+        using var rig = TrayRig.Settled(atSignIn: true);
+        rig.Begin();
+        rig.Core.Quit();
+        rig.Pump();
+
+        rig.Core.OpenEventSignalled();
+        rig.Run.Answer();
+        rig.Pump();
+
+        Assert.Empty(rig.Desktop.Browser);
     }
 
     [Fact]

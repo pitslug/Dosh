@@ -72,7 +72,7 @@ public static class TrayWords
     public const string Busy = "{0} is busy. Try again in a moment.";
 
     /// <summary>
-    /// The single-instance name is held by another Windows account, so this tray cannot start. {0}: the display name.
+    /// One of the tray's event names is held by another Windows account, so this tray cannot start. {0}: the display name.
     /// Owner, 19 December 2026.
     /// </summary>
     public const string NameHeldElsewhere =

@@ -36,7 +36,7 @@ internal sealed class VelopackUpdates : IReleaseSource
     }
 
     /// <summary>
-    /// At the start of the one tray holding the single-instance name, before its server starts (docs/SPEC.md 4.35): a
+    /// At the start of the one tray holding the single-instance lock, before its server starts (docs/SPEC.md 4.35): a
     /// downloaded update is applied, keeping this start's arguments (<c>--at-sign-in</c> included). Velopack's own apply
     /// at start is switched off, because it would also run on a second start and end the running tray and its server.
     /// Returns true when the updater has been asked to apply it and start the tray again; the caller then exits.
@@ -74,9 +74,10 @@ internal sealed class VelopackUpdates : IReleaseSource
             var informational = typeof(VelopackUpdates).Assembly
                 .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
             IUpdateSource source;
-            // A test switch only (UpdateRules.LocalSourceVariable): a folder of packed releases instead of GitHub, so an
-            // update can be tried on one PC before anything is published. Nothing the installer writes sets it.
-            if (UpdateRules.LocalSource(Environment.GetEnvironmentVariable(UpdateRules.LocalSourceVariable)) is { } folder)
+            // A test switch only (UpdateRules.LocalSourceVariable): a folder of packed releases on this PC instead of GitHub,
+            // so an update can be tried before anything is published. Only a test build honours it; nothing the installer
+            // writes sets it.
+            if (UpdateRules.LocalSource(Environment.GetEnvironmentVariable(UpdateRules.LocalSourceVariable), informational) is { } folder)
             {
                 if (sayLocalSource) log.Write("Updates are read from a local folder (a test switch).");
                 source = new SimpleFileSource(new DirectoryInfo(folder));
