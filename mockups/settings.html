@@ -133,7 +133,7 @@ function startFrom(list) {
     .concat(list.map(b => `<option value="${b.id}" ${from === b.id ? 'selected' : ''}>${esc(b.name)}</option>`)).join('');
   const note = from ? 'No accounts, money or transactions come across.' : 'No accounts, categories or transactions.';
   const keep = !from ? '' : `<div class="keepfrom">
-      ${chk('badd-cats', 'Its categories and needs', 'draft.badd-cats')}
+      ${chk('badd-cats', 'Its categories, needs and pays', 'draft.badd-cats')}
       ${chk('badd-payees', 'Its payees and payee rules', 'draft.badd-payees')}</div>`;
   return `<div class="field sm"><label for="badd-from">Start from</label><select id="badd-from" data-bind="draft.badd-from">${opts}</select><small>${note}</small></div>${keep}`;
 }
