@@ -9,8 +9,9 @@ import { BudgetScope } from '../../budgets/scope';
 import { ToastProvider } from '../../ui/Toast';
 import { UndoProvider } from '../../shell/UndoProvider';
 
-// Plan belongs to the List layout alone (owner, 21 December 2026): the Runway and the Board always show Now, have no
-// Now, Plan switch, and never read or write in Plan; the stored choice is kept, so List shows it again.
+// Plan belongs to the List layout alone (owner, 21 December 2026): the Runway and the Board always show Now, keep the
+// Now, Plan switch in its place greyed (so the layout switch never moves), and never read or write in Plan; the stored
+// choice is kept, so List shows it again.
 const holder = vi.hoisted(() => ({ api: null as Api | null }));
 vi.mock('../../api', async (importOriginal) => {
   const real = await importOriginal<typeof import('../../api')>();
@@ -50,6 +51,16 @@ function open(layout: 'list' | 'runway' | 'board', mode: 'now' | 'plan') {
 
 const modeSwitch = () => screen.queryByRole('group', { name: 'Mode' });
 const layoutSwitch = () => screen.findByRole('group', { name: 'Layout' });
+/** The switch is shown but unavailable: greyed, aria-disabled (never disabled), Now pressed. */
+function expectGreyedNow() {
+  const group = must(modeSwitch());
+  expect(group.getAttribute('aria-disabled')).toBe('true');
+  expect(group.getAttribute('title')).toBe('Plan is on the List');
+  const now = within(group).getByRole('button', { name: 'Now' }), plan = within(group).getByRole('button', { name: 'Plan' });
+  for (const b of [now, plan]) { expect(b.getAttribute('aria-disabled')).toBe('true'); expect((b as HTMLButtonElement).disabled).toBe(false); }
+  expect(now.getAttribute('aria-pressed')).toBe('true');
+  expect(plan.getAttribute('aria-pressed')).toBe('false');
+}
 
 beforeEach(() => {
   window.matchMedia = ((query: string) => ({
@@ -65,17 +76,28 @@ describe('Plan on the budget page belongs to the List layout alone', () => {
     open('list', 'plan');
     await screen.findByRole('region', { name: 'Categories' });
     expect(within(must(modeSwitch())).getByRole('button', { name: 'Plan' }).getAttribute('aria-pressed')).toBe('true');
+    expect(must(modeSwitch()).getAttribute('aria-disabled')).toBeNull();
     expect(document.querySelector('.modebar')).not.toBeNull();
     expect(document.body.classList.contains('plan')).toBe(true);
   });
 
+  it('keeps the Now, Plan switch right after the layout switch on every layout, so the layout switch never moves', async () => {
+    open('list', 'now');
+    for (const name of ['Runway', 'Board', 'List']) {
+      const layouts = await layoutSwitch();
+      fireEvent.click(within(layouts).getByRole('button', { name }));
+      await waitFor(() => expect(within(layouts).getByRole('button', { name }).getAttribute('aria-pressed')).toBe('true'));
+      expect(layouts.nextElementSibling).toBe(modeSwitch());
+      expect(layouts.parentElement?.lastElementChild).toBe(modeSwitch());
+    }
+  });
+
   for (const layout of ['runway', 'board'] as const) {
-    it(`has no Now, Plan switch and no Plan band on the ${layout}, with Plan stored`, async () => {
+    it(`greys the Now, Plan switch with Now pressed and draws no Plan band on the ${layout}, with Plan stored`, async () => {
       open(layout, 'plan');
       await layoutSwitch();
       await screen.findByRole('region', { name: layout === 'runway' ? 'Runway' : 'Categories' });
-      expect(modeSwitch()).toBeNull();
-      expect(screen.queryByRole('button', { name: 'Plan' })).toBeNull();
+      expectGreyedNow();
       expect(document.querySelector('.modebar')).toBeNull();
       expect(document.body.classList.contains('plan')).toBe(false);
       // Now's line beside the month is there instead.
@@ -87,6 +109,19 @@ describe('Plan on the budget page belongs to the List layout alone', () => {
       open(layout, 'plan');
       await screen.findByRole('region', { name: layout === 'runway' ? 'Runway' : 'Categories' });
       await waitFor(() => expect(getBudget).toHaveBeenCalled());
+      expect(getBudget.mock.calls.every(([, , mode]) => mode === 'now')).toBe(true);
+    });
+
+    it(`changes nothing when the greyed Plan is pressed on the ${layout}`, async () => {
+      const getBudget = vi.spyOn(home(), 'getBudget');
+      open(layout, 'now');
+      await screen.findByRole('region', { name: layout === 'runway' ? 'Runway' : 'Categories' });
+      const plan = within(must(modeSwitch())).getByRole('button', { name: 'Plan' });
+      fireEvent.click(plan);
+      fireEvent.click(plan);
+      expectGreyedNow();
+      expect(document.querySelector('.modebar')).toBeNull();
+      expect(stored()).toMatchObject({ layout, mode: 'now' });
       expect(getBudget.mock.calls.every(([, , mode]) => mode === 'now')).toBe(true);
     });
 
@@ -126,12 +161,13 @@ describe('Plan on the budget page belongs to the List layout alone', () => {
     await screen.findByRole('region', { name: 'Categories' });
     fireEvent.click(within(await layoutSwitch()).getByRole('button', { name: 'Runway' }));
     await screen.findByRole('region', { name: 'Runway' });
-    expect(modeSwitch()).toBeNull();
+    expectGreyedNow();
     expect(document.querySelector('.modebar')).toBeNull();
     await waitFor(() => expect(stored()).toMatchObject({ layout: 'runway', mode: 'plan' }));
     fireEvent.click(within(await layoutSwitch()).getByRole('button', { name: 'List' }));
     await screen.findByRole('region', { name: 'Categories' });
     expect(within(must(modeSwitch())).getByRole('button', { name: 'Plan' }).getAttribute('aria-pressed')).toBe('true');
+    expect(must(modeSwitch()).getAttribute('aria-disabled')).toBeNull();
     await waitFor(() => expect(document.querySelector('.modebar')).not.toBeNull());
     expect(stored()).toMatchObject({ layout: 'list', mode: 'plan' });
   });

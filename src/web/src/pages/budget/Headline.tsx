@@ -276,7 +276,7 @@ export function Headline({ data, target, month, view, onView, currentMonth, onMo
   undo: UndoControls;
   /** False on a phone, which always shows the Board. */
   layoutSwitch?: boolean;
-  /** False on the Runway and the Board, which always show Now (owner, 21 December 2026). */
+  /** False on the Runway and the Board, which always show Now and grey the switch (owner, 21 December 2026). */
   modeSwitch?: boolean;
 }) {
   const mayEdit = useMayEdit();
@@ -322,8 +322,10 @@ export function Headline({ data, target, month, view, onView, currentMonth, onMo
         <div className="subright">
           {undo.offered && <span className="undo-pair"><UndoButtons controls={undo} iconOnly /></span>}
           {layoutSwitch && <Seg label="Layout" options={LAYOUTS} value={view.layout} onChange={(layout) => onView({ layout })} />}
-          {/* Plan belongs to the List alone (owner, 21 December 2026): the Runway and the Board have no Now, Plan switch. */}
-          {modeSwitch && <Seg label="Mode" className="mode" options={MODES} value={view.mode} onChange={(mode) => onView({ mode })} />}
+          {/* Plan belongs to the List alone (owner, 21 December 2026): on the Runway and the Board the switch stays in its
+              place greyed, showing Now, so the layout switch never moves; a press there changes nothing. */}
+          <Seg label="Mode" className="mode" options={MODES} value={view.mode} onChange={(mode) => onView({ mode })}
+            unavailable={modeSwitch ? undefined : L.planOnList} />
         </div>
       </section>
     </>

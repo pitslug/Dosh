@@ -243,8 +243,9 @@ const Q0 = new URLSearchParams(location.search);
 const noPay = Q0.has('nopay');
 let monthOff = Q0.has('away') ? -1 : 0;
 if (Q0.has('plan')) state.mode = 'plan';
-/* Plan belongs to the List layout alone (owner, 21 December 2026): the Runway and the Board always show Now and have no
-   Now, Plan switch. The stored choice is kept as it is, so coming back to List shows the mode chosen there. */
+/* Plan belongs to the List layout alone (owner, 21 December 2026): the Runway and the Board always show Now, and their
+   Now, Plan switch stays in its place greyed (aria-disabled, Now pressed), so the layout switch never moves; pressing it
+   does nothing. The stored choice is kept as it is, so coming back to List shows the mode chosen there. */
 const shownMode = () => (dir === 'a' ? state.mode : 'now');
 const BASE_Y = 2026, BASE_M = 11;
 const monthDate = () => addMonths(new Date(BASE_Y, BASE_M, 1), monthOff);
@@ -320,9 +321,9 @@ function headline() {
     <p class="subline">${modeShort()}</p>
     <div class="subright">${viewOnly() ? '' : `<span class="undo-pair">${step('Undo', undoStack, 'Ctrl+Z', UICON.undo, 'undo')}${step('Redo', redoStack, 'Ctrl+Y', UICON.redo, 'redo')}</span>`}
       ${segHtml('dir', DIRS, dir)}
-      ${dir === 'a' ? `<span class="seg mode" role="group" aria-label="mode">
-        <button data-mode="now" aria-pressed="${state.mode === 'now'}">Now</button>
-        <button data-mode="plan" aria-pressed="${state.mode === 'plan'}">Plan</button></span>` : ''}</div></section>`;
+      <span class="seg mode" role="group" aria-label="mode"${dir === 'a' ? '' : ' aria-disabled="true" title="Plan is on the List"'}>
+        <button data-mode="now" aria-pressed="${shownMode() === 'now'}"${dir === 'a' ? '' : ' aria-disabled="true"'}>Now</button>
+        <button data-mode="plan" aria-pressed="${shownMode() === 'plan'}"${dir === 'a' ? '' : ' aria-disabled="true"'}>Plan</button></span></div></section>`;
 }
 /* Now's small line beside the month: the weeks counted, with why behind its i. Plan has none here. */
 function modeShort() {
@@ -851,7 +852,7 @@ document.addEventListener('click', e => {
   const d = t.dataset;
   if (d.fundset) { const [id, to] = d.fundset.split(':'); fundSet(id, Number(to)); }
   else if (d.edit) { state.editing = d.edit; state.sel = d.edit.split(':')[1]; }
-  else if (d.mode) state.mode = d.mode;
+  else if (d.mode) { if (t.getAttribute('aria-disabled') !== 'true') state.mode = d.mode; }
   else if (d.dir) { dir = d.dir; history.replaceState(null, '', '#' + dir); }
   else if (d.twist) state.open[d.twist] = !state.open[d.twist];
   else if (d.gtwist) toggleGroup(d.gtwist);   /* the selection and every figure stay as they are */
