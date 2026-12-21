@@ -103,14 +103,17 @@ public static class Spare
             // need's own month rule can tell the months apart. A monthly need's figure is the same in each; a weekly or
             // fortnightly need's grows with the nominated weekdays in the month (it never falls as they rise), so the month
             // with the most allows the least (a smaller slack). A new weekly-style kind keeps that, or is judged month by
-            // month. A need by a date's cycle moves every month, so each month of a stretch is judged.
-            if (need is BillNeed) continue;
+            // month. A need by a date is judged by its cycles (BillStretchLimit).
             var end = history.StretchEnd(j);
             if (end > lastDataMonth) end = lastDataMonth;
             if (end <= j) continue;
-            if (need is not MonthlyNeed
-                && LimitIn(need, MostWeekdays(j.Next, end, nominatedWeekday), month, nominatedWeekday, history, lowest, ReachInto) is { } most
-                && most < largest)
+            var inStretch = need switch
+            {
+                BillNeed bill => BillStretchLimit(bill, j.Next, end, month, nominatedWeekday, history, lowest, ReachInto),
+                MonthlyNeed => null,
+                _ => LimitIn(need, MostWeekdays(j.Next, end, nominatedWeekday), month, nominatedWeekday, history, lowest, ReachInto),
+            };
+            if (inStretch is { } most && most < largest)
             {
                 largest = most;
                 if (!largest.IsPositive) break;
@@ -155,20 +158,100 @@ public static class Spare
             case MonthlyNeed { Mode: NeedMode.TopUp } monthly:
                 return CarryLimit(monthly.Amount);
             case BillNeed bill:
-            {
-                if (bill.CycleFor(j, history) is not { } cycle) return CarryLimit(Money.Zero);
-                var allocated = history.AllocatedIn(j);
-                var underfunded = Need.Underfunded(BillNeed.TargetIn(cycle), allocated);
-                var k = underfunded + allocated;
-                var least = k.IsNegative ? cycle.Target - k : cycle.Target - k * cycle.MonthsLeft;
-                var fall = cycle.Counted - least;
-                if (cycle.Start <= month) return fall;            // the take is an allocation inside the cycle
-                if (bill.Mode == NeedMode.SetAside) return null;   // a later cycle counts no carry
-                return reachInto(cycle.Start) <= fall ? null : fall;
-            }
+                return bill.CycleFor(j, history) is { } cycle
+                    ? BillLimit(bill, cycle, cycle.MonthsLeft, history.AllocatedIn(j), month, reachInto)
+                    : CarryLimit(Money.Zero);
             default:
                 throw new InvalidOperationException($"No one-pass rule for {need.GetType().Name}; it is judged by the search.");
         }
+    }
+
+    /// <summary>
+    /// L for a month of a need by a date's <paramref name="cycle"/> with <paramref name="monthsLeft"/> months left in it and
+    /// <paramref name="allocated"/> allocated in it, read with the cycle's Counted; null when no take raises its Underfunded.
+    /// </summary>
+    private static Money? BillLimit(BillNeed bill, BillCycle cycle, int monthsLeft, Money allocated, YearMonth month, Func<YearMonth, Money> reachInto)
+    {
+        var underfunded = Need.Underfunded(BillNeed.TargetIn(cycle, monthsLeft), allocated);
+        var k = underfunded + allocated;
+        var least = k.IsNegative ? cycle.Target - k : cycle.Target - k * monthsLeft;
+        var fall = cycle.Counted - least;
+        if (cycle.Start <= month) return fall;            // the take is an allocation inside the cycle
+        if (bill.Mode == NeedMode.SetAside) return null;   // a later cycle counts no carry
+        return reachInto(cycle.Start) <= fall ? null : fall;
+    }
+
+    /// <summary>
+    /// The least L over the months <paramref name="from"/> to <paramref name="to"/> of one stretch of months with no data (its
+    /// first month excluded, which the caller judges) for a need by a date, or null when none limits the take; the same figure
+    /// as judging every month (<c>SpareBillStretchTests</c> against a history read month by month), looking up only a few
+    /// cycles, so a far-dated row costs nothing more. Every month of the stretch carries in the same C and allocates nothing,
+    /// and P stays at <paramref name="reach"/>, so a month's L depends only on its cycle and the months left in it:
+    /// <list type="bullet">
+    /// <item>A month in no cycle: its slack is C, and P is never more, so it never limits. Such months lie before the first
+    /// cycle or after the last date; the first and last months are judged when they are in no cycle, as a check.</item>
+    /// <item>Within one cycle Counted stays put (nothing is allocated between its months), so its months are judged with the
+    /// cycle's figures and each month's months left, without looking the cycle up again (<see cref="BillLimit"/>). That is
+    /// done for the cycle holding the first month (its start may be before the stretch, or before the viewed month) and for
+    /// the one the stretch's end cuts off.</item>
+    /// <item>Every other cycle lies whole in the stretch and starts after the viewed month and in the stretch. In set aside
+    /// none limits. In top up its Counted is C and, in its due month (one month left), L is max(0, C - T) unless P is no more
+    /// than that; no earlier month of it allows less (a month's Needed is rounded up, which only leaves more to take). That
+    /// never rises as T does, and T is the amount times the dates in the due month, so the due month with the most dates
+    /// allows the least and is the only one judged. The dates are walked once, reading nothing from the history, stopping at
+    /// the first due month in set aside and at a month whose dates ask for at least C (it allows the least any cycle can).</item>
+    /// </list>
+    /// </summary>
+    private static Money? BillStretchLimit(BillNeed bill, YearMonth from, YearMonth to, YearMonth month, DayOfWeek nominatedWeekday, NeedHistory history, Money reach, Func<YearMonth, Money> reachInto)
+    {
+        Money? least = null;
+        void Take(Money? limit)
+        {
+            if (limit is { } l && (least is not { } known || l < known)) least = l;
+        }
+        bool NothingLeft() => least is { } l && !l.IsPositive;
+        // Every month of the stretch allocates what its first month does: nothing.
+        var allocated = history.AllocatedIn(from);
+        void TakeCycle(BillCycle c, YearMonth first, YearMonth last)
+        {
+            for (var m = first; m <= last && !NothingLeft(); m = m.Next)
+                Take(BillLimit(bill, c, c.End - m + 1, allocated, month, reachInto));
+        }
+
+        var cycleStart = from;
+        if (bill.CycleFor(from, history) is not { } cycle)
+        {
+            Take(LimitIn(bill, from, month, nominatedWeekday, history, reach, reachInto));
+            var fromDay = from.First > bill.StartDate ? from.First : bill.StartDate;
+            if (bill.Schedule.NextOnOrAfter(fromDay) is not { } nextDue || bill.CycleFor(YearMonth.From(nextDue)) is not { } next || next.Start > to)
+                return least;
+            cycleStart = next.Start;
+            cycle = bill.CycleFor(cycleStart, history) ?? throw new InvalidOperationException("A cycle's first month is in no cycle.");
+        }
+        TakeCycle(cycle, cycleStart, cycle.End < to ? cycle.End : to);
+        if (cycle.End >= to || NothingLeft()) return least;
+
+        // The whole cycles after it: the due month with the most dates.
+        var carry = history.CarryInto(from);
+        YearMonth? most = null;
+        var mostDates = 0;
+        YearMonth current = default;
+        var dates = 0;
+        foreach (var date in bill.Schedule.Occurrences(cycle.End.Next.First, to.Last))
+        {
+            var m = YearMonth.From(date);
+            if (m != current) (current, dates) = (m, 0);
+            if (++dates <= mostDates) continue;
+            (most, mostDates) = (m, dates);
+            if (bill.Mode == NeedMode.SetAside || bill.Amount * dates >= carry) break;
+        }
+        if (most is { } dueMonth) Take(LimitIn(bill, dueMonth, month, nominatedWeekday, history, reach, reachInto));
+
+        // The cycle the stretch's end cuts off, or the months after the last date.
+        if (NothingLeft()) return least;
+        if (bill.CycleFor(to, history) is not { } cut) Take(LimitIn(bill, to, month, nominatedWeekday, history, reach, reachInto));
+        else if (cut.End > to) TakeCycle(cut, cut.Start, to);
+        return least;
     }
 
     /// <summary>
