@@ -63,7 +63,7 @@ public class NeedsByDateMigrationTests
             ScheduledItems = await context.Set<ScheduledItem>().IgnoreQueryFilters().AsNoTracking().ToListAsync(),
         };
         Assert.All(snapshot.ScheduledItems, i => Assert.Equal(NeedMode.TopUp, i.Mode));
-        var view = BudgetMonthShaper.Shape(BudgetComputation.Run(snapshot, new YearMonth(2026, 12)), Scale.Month, BudgetMode.Now);
+        var view = BudgetMonthShaper.Shape(BudgetComputation.Run(snapshot, new YearMonth(2026, 12)), BudgetMode.Now);
         var streaming = view.Groups.Single().Categories.Single();
         Assert.Equal(2800, streaming.Figures.MonthNeededCents);
         Assert.Equal(new DateOnly(2026, 12, 15), streaming.Bill!.NextDue);

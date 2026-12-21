@@ -49,9 +49,9 @@ public class BudgetReadDistanceTests(ITestOutputHelper output)
     private static long ReadBytes(BudgetSnapshot snapshot, YearMonth month)
     {
         // Once to warm every lazy path, then the measured read.
-        _ = BudgetMonthShaper.Shape(BudgetComputation.Run(snapshot, month), Scale.Month, BudgetMode.Now);
+        _ = BudgetMonthShaper.Shape(BudgetComputation.Run(snapshot, month), BudgetMode.Now);
         var before = GC.GetAllocatedBytesForCurrentThread();
-        _ = BudgetMonthShaper.Shape(BudgetComputation.Run(snapshot, month), Scale.Month, BudgetMode.Now);
+        _ = BudgetMonthShaper.Shape(BudgetComputation.Run(snapshot, month), BudgetMode.Now);
         return GC.GetAllocatedBytesForCurrentThread() - before;
     }
 

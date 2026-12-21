@@ -47,12 +47,11 @@ public class FortnightlyNeedTests
         await app.SetNeed(rent, "fortnightly", 40000);
 
         var month = await app.Month("2026-12", "?scale=month&mode=plan");
-        var week = await app.Month("2026-12", "?scale=week");
 
         Assert.Equal(86667, month.Figures(rent).Cents("planCents"));
-        Assert.Equal(20000, week.Figures(rent).Cents("planCents"));
-        Assert.Equal(20000, week.Figures(rent).Cents("neededCents"));
-        Assert.Equal(80000, week.Figures(rent).Cents("monthNeededCents"));
+        Assert.Equal(80000, month.Figures(rent).Cents("monthNeededCents"));
+        // The week is not a read scale (owner, 21 December 2026): funding the week adds its one Friday's share, 200.00.
+        Assert.Equal(20000, (await app.Api.Ok(app.Api.Post("/api/budget/2026-12/fund-period", new { categoryId = rent, scale = "week" }))).Cents("allocatedCents"));
     }
 
     [Theory]
@@ -165,9 +164,9 @@ public class FortnightlyNeedTests
         await app.WithDbAsync(async db => Assert.Empty(await db.Set<NeedRow>().IgnoreQueryFilters().Where(n => n.CategoryId == rent).ToListAsync()));
 
         // The largest amount is kept and every scale still reads: the engine's checked sums do not overflow. The budget read
-        // is at the month or the week (owner, 3 December 2026); the Runway and fund a period still take the others.
+        // is at the month only (owner, 3 and 21 December 2026); the Runway and fund a period still take the others.
         await app.SetNeed(rent, kind, ImportPlanner.MaxCents);
-        foreach (var query in new[] { "?scale=week", "?scale=month", "?scale=week&mode=plan", "?scale=month&mode=plan" })
+        foreach (var query in new[] { "?scale=month", "?scale=month&mode=plan" })
             Assert.True((await app.Month("2027-01", query)).Figures(rent).Cents("planCents") > 0);
         foreach (var scale in new[] { "week", "fortnight", "month", "year" })
             await app.Api.Get($"/api/budget/2026-11/runway?scale={scale}");

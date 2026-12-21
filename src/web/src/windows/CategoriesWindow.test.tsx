@@ -608,7 +608,7 @@ describe('Move to', () => {
     return box(name);
   }
 
-  it('lists every group and every Group: Category in budget order, leaving out the category itself, its place now shown and not choosable', async () => {
+  it('lists every group and every Group: Category in budget order, leaving out the category itself and the payment group, its place now shown and not choosable', async () => {
     await categories();
     const q = openMove('Fuel');
     expect(document.activeElement).toBe(q);
@@ -616,13 +616,20 @@ describe('Move to', () => {
     expect(labels()).toEqual([
       'Bills', 'Bills: Utilities', 'Bills: Council rates', 'Bills: Home and car insurance', 'Bills: Streaming', 'Bills: Phones', 'Bills: Car registration',
       'Living', 'Living: Groceries', 'Living: Eating out', 'Living: Household', 'Living: Cleaner',
-      'Loans and cards', 'Loans and cards: Home loan repayment', 'Loans and cards: Credit card payment',
       'Later', 'Later: Holiday', 'Later: Rainy day', 'Later: Christmas and gifts', 'Later: Monthly buffer',
     ]);
     expect(option('Living').getAttribute('aria-disabled')).toBe('true');
     expect(option('Living').textContent).toContain('here now');
     // The first that can be chosen is highlighted.
     expect(q.getAttribute('aria-activedescendant')).toBe(option('Bills').id);
+  });
+
+  // Payment groups keep only payment categories (owner, 21 December 2026), judged from each group's systemKind.
+  it('for a payment category, offers no other group: only its own payment group, as here now', async () => {
+    await categories();
+    openMove('Credit card payment');
+    expect(labels()).toEqual(['Loans and cards', 'Loans and cards: Home loan repayment']);
+    expect(option('Loans and cards').getAttribute('aria-disabled')).toBe('true');
   });
 
   it('for a line item, leaves out no category but its own, marks the one holding it as here now, and marks hidden ones', async () => {
@@ -690,11 +697,11 @@ describe('Move to', () => {
 
   it('still offers a destination the server will refuse, and shows its refusal under the row', async () => {
     await categories();
-    const q = openMove('Fuel');
-    fireEvent.change(q, { target: { value: 'Loans and cards: Credit card payment' } });
+    const q = openMove('Credit card payment');
+    fireEvent.change(q, { target: { value: 'Loans and cards: Home loan repayment' } });
     fireEvent.keyDown(q, { key: 'Enter' });
-    expect((await row('Fuel').findByRole('alert')).textContent).toBe('Credit card payment is a payment category, so it cannot hold line items.');
-    expect(document.activeElement).toBe(more('Fuel'));
+    expect((await row('Credit card payment').findByRole('alert')).textContent).toBe('Credit card payment is a payment category, so it cannot be a line item.');
+    expect(document.activeElement).toBe(more('Credit card payment'));
   });
 
   it('refuses a category holding line items under another category, in the server’s words', async () => {

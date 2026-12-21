@@ -4,7 +4,7 @@
 // figures are canned, and its schedule preview dates are invented.
 import { ApiError, BUDGET_NOT_FOUND, BUDGET_VIEW_ONLY, type Api, type BudgetApi } from '../api';
 import type {
-  Account, AuthConfig, BankFeed, Budget, BudgetAccess, BudgetGrant, FreshSignIn, SignInSettings, SignInSettingsUpdate, BudgetBill, BudgetCategory, BudgetGroup, BudgetMonth, DaysOfCash, GettingStarted, StarterResult, CategoryGroup, CategoryItem, CategorySummary, Figures, Funding, Mode,
+  Account, AuthConfig, BankFeed, Budget, BudgetAccess, BudgetGrant, FreshSignIn, SignInSettings, SignInSettingsUpdate, BudgetBill, BudgetCategory, BudgetGroup, BudgetMonth, DaysOfCash, GettingStarted, StarterResult, CategoryGroup, CategoryItem, CategoryKind, CategorySummary, Figures, Funding, Mode,
   BudgetBuffer, BufferNotInEffect, CategoryChoice, CopiedCounts, ComingUpEntry, Need, Payee, PayeeDetail, PayeeOtherName, UsedCategory, Priority, ProblemDetails, Runway, Scale, Schedule, ScheduledItem, Transaction, UndoResult, UpdateTransactionRequest, UserSummary, Invite, Me, Weekday,
   AllAccountsList, AllAccountsQuery, AllocationMoves, EditTransactionRequest, BulkFilter, BulkRequest, BulkResult, AllocationChangeKind, MoveLine, LoanFrequency, LoanRate, LoanTermsRequest, TransactionState, HideResult,
   HideGroupResult, MergeView, PayeeRuleKind, PaymentLearned, RuleMade, VersionView, LastCheck, AssistantChecked, AssistantCheckedRequest, AssistantMark, IsoDate,
@@ -2084,10 +2084,10 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
     };
     /**
      * As the server's BudgetQuery.ReadScale: the budget read, and the month the allocation writes answer with, is at the
-     * month or the week (the Runway's Plan read) only (owner, 3 December 2026).
+     * month only (owner, 3 December 2026; the week went with the Runway's Plan read, 21 December 2026).
      */
     const readScale = (scale: Scale): Scale => {
-      if (scale !== 'month' && scale !== 'week') throw new ApiError(400, 'scale must be month or week.');
+      if (scale !== 'month') throw new ApiError(400, 'scale must be month.');
       return scale;
     };
     /** As the server's GroupHide.Cleared: the shown leaves of a group that are not payment categories, in display order. */
@@ -2436,6 +2436,15 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
      * As CategoryService.MoveAsync: checks a move of `f` to the group and parent in `body`, in the server's order and
      * words, and returns the change to make. A category left with no line items is a category that takes money again.
      */
+    /**
+     * As CategoryService.RequirePaymentGroupRuleAsync (owner, 21 December 2026): a category of `kind` arriving in group `g`
+     * from another group. An ordinary one never enters a payment group; a payment category goes only to its own kind's.
+     */
+    const refusePaymentGroup = (kind: CategoryKind, g: SeedGroup) => {
+      const own = kind === 'cardPayment' ? 'cardPayments' : kind === 'loanPayment' ? 'loanPayments' : null;
+      if (own === null && g.systemKind) throw new ApiError(409, 'Only card and loan payments go in that group.', null, 'payment_group_payments_only');
+      if (own !== null && g.systemKind !== own) throw new ApiError(409, 'Card and loan payments stay in their own group.', null, 'payment_category_stays');
+    };
     const planMove = (f: { g: SeedGroup; c: SeedCategory; parent?: SeedCategory }, body: { groupId?: string; parentId?: string | null; holdExistingAs?: string }) => {
       const id = f.c.id;
       const parentId = 'parentId' in body ? body.parentId ?? null : f.parent?.id ?? null;
@@ -2458,6 +2467,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       }
       const g = groups.find((x) => x.id === groupId);
       if (!g) throw new ApiError(400, `There is no category group with id ${groupId}.`);
+      if (g !== f.g) refusePaymentGroup(f.c.leaf?.kind ?? 'normal', g);
       // As the server: a move that names the place it already has keeps its place and its number (a sortOrder sent sets it);
       // a move to a new place takes one more than the highest number there, unless the PATCH sends its own.
       const samePlace = !held && groupId === f.g.id && (parentId ?? null) === (f.parent?.id ?? null);
@@ -3737,6 +3747,7 @@ export function createFixtureApi(options: FixtureOptions = {}): Api {
       createCategory: (body) => requireSignIn(() => {
         const g = groups.find((x) => x.id === body.groupId);
         if (!g) throw new ApiError(400, `There is no category group with id ${body.groupId}.`);
+        refusePaymentGroup('normal', g);
         if (!body.name.trim()) throw new ApiError(400, 'A name is required.');
         refuseUsedName(body.name);
         const hold = body.holdExistingAs;

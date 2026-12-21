@@ -12,12 +12,12 @@ namespace Budgeting.Api.Budget;
 /// <summary>Shapes one engine run into the budget month response of SPEC 4.6.</summary>
 public static class BudgetMonthShaper
 {
-    public static BudgetMonthView Shape(BudgetComputation c, Scale scale, BudgetMode mode)
+    public static BudgetMonthView Shape(BudgetComputation c, BudgetMode mode)
     {
+        // The read is at the month only (BudgetQuery.ReadScale; owner, 3 and 21 December 2026).
+        const Scale scale = Scale.Month;
         var s = c.Snapshot;
         var month = c.Month;
-        // The read is at the month or the week (BudgetQuery.ReadScale). The week's Now figure is for the week holding today
-        // when today is in the month being viewed, otherwise the week holding the month's first day (BudgetComputation.Reference).
         var leafFigures = c.Leaves.ToDictionary(id => id, id => LeafFigures(c, id, scale));
 
         // A group's heading and a category's row add up only what is shown in them (owner, 4 December 2026): a hidden
@@ -200,14 +200,7 @@ public static class BudgetMonthShaper
             // The month's own figure: the need as set up and figures from before the month (SPEC 2.2).
             var month = need.NeededForMonth(c.Month, c.Weekday, c.History(id));
             monthNeeded = month.Cents;
-            needed = (scale switch
-            {
-                Scale.Month => month,
-                // What "Fund this week" adds, so the figure reads zero once it is pressed (SPEC 2.3). The read takes no
-                // other scale (BudgetQuery.ReadScale).
-                Scale.Week => c.PeriodParts(id, scale).Aggregate(Money.Zero, (sum, p) => sum + p.Add),
-                _ => throw new ArgumentOutOfRangeException(nameof(scale), scale, "The budget read is at the month or the week."),
-            }).Cents;
+            needed = monthNeeded;
             // A one-off's Plan is its cycle's share in the month (SPEC 2.3); every other need's is the same in every month.
             plan = need.PlanFigure(scale, c.Month).Cents;
             // Against the need's allocation target, so money carried in beyond the need counts and a released buffer is

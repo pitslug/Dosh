@@ -376,6 +376,31 @@ describe('drag to reorder', () => {
     expect(await screen.findByText('Fuel moved to Later')).toBeTruthy();
   });
 
+  // Payment groups keep only payment categories (owner, 21 December 2026), judged from each group's systemKind.
+  it('an ordinary category is never dropped into a payment group: over it, the line offers no place there', async () => {
+    layOut();
+    const update = vi.spyOn(home(), 'updateCategory');
+    await categories();
+    pickUp(rowEl('Fuel'), topOf(rowEl('Credit card payment')) + 2);
+    expect(document.querySelector('.cw-dropline')?.textContent ?? '').not.toBe('Last in Loans and cards');
+    pointer(document, 'pointerup', topOf(rowEl('Credit card payment')) + 2);
+    await waitFor(() => expect(document.body.classList.contains('cw-dragging')).toBe(false));
+    expect(update).not.toHaveBeenCalledWith('fuel', expect.objectContaining({ groupId: 'debt' }));
+    expect(namesIn('Loans and cards')).toEqual(['Home loan repayment', 'Credit card payment']);
+  });
+
+  it('a payment category is never dropped into another group: it stays among its own', async () => {
+    layOut();
+    const update = vi.spyOn(home(), 'updateCategory');
+    await categories();
+    pickUp(rowEl('Credit card payment'), topOf(rowEl('Holiday')) + 2);
+    expect(document.querySelector('.cw-dropline')?.textContent ?? '').not.toBe('Last in Later');
+    pointer(document, 'pointerup', topOf(rowEl('Holiday')) + 2);
+    await waitFor(() => expect(document.body.classList.contains('cw-dragging')).toBe(false));
+    expect(update).not.toHaveBeenCalled();
+    expect(namesIn('Loans and cards')).toContain('Credit card payment');
+  });
+
   it('a group moves among the groups in one write', async () => {
     layOut();
     const order = vi.spyOn(home(), 'orderCategoryGroups');

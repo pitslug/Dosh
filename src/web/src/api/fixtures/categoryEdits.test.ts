@@ -154,3 +154,23 @@ describe('moving a category in the fixtures, as the server does', () => {
     expect(moved.slice(0, -1).map((c) => c.sortOrder)).toEqual(living.slice(1).map((c) => c.sortOrder));
   });
 });
+// Payment groups keep only payment categories (owner, 21 December 2026; CategoryService.RequirePaymentGroupRuleAsync): the
+// fixtures refuse with the server's status, code and words, and judge only a change of group.
+describe('payment groups in the fixtures', () => {
+  it('refuse an ordinary category moved or added into a payment group, and a payment category moved out', async () => {
+    const h = home();
+    await expect(h.updateCategory('holiday', { groupId: 'debt', parentId: null }))
+      .rejects.toMatchObject({ status: 409, code: 'payment_group_payments_only', message: 'Only card and loan payments go in that group.' });
+    await expect(h.createCategory({ groupId: 'debt', name: 'Tolls' }))
+      .rejects.toMatchObject({ status: 409, code: 'payment_group_payments_only', message: 'Only card and loan payments go in that group.' });
+    await expect(h.updateCategory('cardpay', { groupId: 'later', parentId: null }))
+      .rejects.toMatchObject({ status: 409, code: 'payment_category_stays', message: 'Card and loan payments stay in their own group.' });
+    expect((await tree(h)).find((g) => g.id === 'debt')?.ids).toEqual(['homeloan', 'cardpay']);
+    expect((await tree(h)).find((g) => g.id === 'later')?.ids).toContain('holiday');
+  });
+
+  it('accept a payment category naming the group it is in', async () => {
+    const h = home();
+    expect((await h.updateCategory('cardpay', { groupId: 'debt', parentId: null })).groupId).toBe('debt');
+  });
+});
