@@ -2896,6 +2896,42 @@ The key's hold makes turning it off final: a change on its way when the key is t
 - *Learning:* the payee's next bank row and its suggestions do not take a category the assistant chose that is not checked, and do once it is; a person's own pick that the assistant approved is learned at once.
 - *Text from the bank:* a payee and a note written as instructions come back as data and change nothing the table does not allow.
 
+### 4.43 A new budget from another (owner, 21 December 2026: asked for; design waiting for his yes)
+
+An administrator making a budget may start it from another, keeping that budget's categories and needs, its payees and payee rules, or both (owner, 21 December 2026). Accounts never come across: each starts with its own balance and its own bank feed link, so they are added in the new budget. No money, allocation, transaction or history comes across.
+
+**The request.** POST `/budgets` gains `from` (optional): `{ budgetId, categories, payees }`, both booleans, at least one true. The source is any budget (only an administrator makes budgets, and an administrator sees every budget, 4.10); an unknown id is 404 `budget_not_found`, as for any budget. Without `from` nothing changes. The answer is the budget, as now. One `SaveChanges` makes the budget and everything copied, so a failure leaves no budget behind. Event: `BudgetCopied` (the two budgets' ids, the two flags and the counts copied).
+
+**Two scopes, never two budgets in one.** A request still works in one budget (4.10). The copy reads the source in a scope of its own, with `CurrentBudget.SetReadOnly(source)`, into a plain template (`BudgetTemplate`: names, words and numbers, the source's ids used only to link rows inside the template), then writes the template in a second scope whose current budget is the new one. No row, id or tracked entity crosses from one scope to the other; every row written gets a new id, and every link between written rows is to a row written in the same save. The read and the write are each confined by the ordinary filter, so `IgnoreQueryFilters` is still never needed.
+
+**What comes with categories.**
+
+- Every category group but the payment groups (`SystemKind` set), and every category in them but payment categories: name, group, parent (line items stay under their parent), kind, priority, order and whether it is hidden. A hidden category stays hidden.
+- Each category's need: a `Need` row as it is stored; a need by a date (a `ScheduledItem` of kind `Bill` on the category) with its amount, mode, schedule, offset, weekend rule and whether it is on. A need by a date that does not repeat (`Once`) comes only if its date is on or after today; its save-from month becomes the later of the stored one and today's month. `StartDate` is kept: nothing before it was due in the source either, and a repeating schedule does not depend on where it started.
+- The monthly buffer's nomination (`IsMonthlyBuffer`), if its category comes.
+- Not: a loan's repayment need (it belongs to a loan's payment category, which comes with the loan when it is added), an import's `ExternalId` or merged ids (`CategoryAlias`), and pays (owner to decide: see below).
+- Every name passes the rules a person's names pass (`CategoryService.RequireNameFreeAsync` cannot clash in an empty budget, so it is not asked); every need passes the need write's own checks (`OneNeed.Refusal`, `AmountBounds`), so a stored row the rules would now refuse is left out and counted, never refused.
+
+**What comes with payees.**
+
+- Every payee that is not provisional: its name, every other name that finds it (`PayeeName`), and its `CategoryChoice`. Not its `PaymentAccountId` (accounts do not come).
+- Every payee rule whose payee comes: kind and text.
+- A payee's category is read from history (4.12), and the new budget has none, so nothing is suggested for a payee until it has been used in the new budget. This is said, not worked round: no category is stored on a payee (owner, 8 December 2026).
+
+**Afterwards.** The new budget is an ordinary budget: Getting started (4.38) counts the copied categories and needs as done, and the suggested list is not offered. No undo step. The source is unchanged.
+
+**In the client.** Settings, Budgets, New budget: "Start from" below the name, "Nothing: an empty budget" or any budget by name. Choosing one shows two ticks, both on: "Its categories and needs" and "Its payees and payee rules". Create budget sends `from` only when a budget is chosen and a tick is on. The toast names what came: "{name} created with {source}'s categories and payees. Add its accounts next." Mock-up: `mockups/settings.html?as=admin#budget-new`.
+
+**Open.** Pays (the Income window's estimates of when pay arrives) are not categories or needs. Recommended: they come with the categories tick, since a new budget for the same household has the same pays.
+
+**Tests required.**
+
+- Each thing that comes, comes: groups, categories, line items under their parent, order, hidden, kind, priority, each need kind and mode, a need by a date of each pattern with its offset and weekend rule, the buffer's nomination; payees with their other names, choice and rules. Figures in the new budget's first month read each need's Needed as the source's need would read for that month.
+- Each thing that must not come, does not: payment groups and categories, a loan's repayment need, a one-off whose date has passed, `ExternalId`, aliases, provisional payees, `PaymentAccountId`, accounts, transactions, allocations, tombstones, assistant keys and marks.
+- Only categories; only payees; neither (400); an unknown or deleted source (404); a member (403, as for POST `/budgets` now); a stored row the rules refuse is left out and counted.
+- Isolation: after the copy no row of the new budget names an id of the source, and the source's rows and figures are unchanged (read without the filter). A failure at the save leaves no budget.
+- A source with many categories and payees is copied with a fixed number of queries (counted, two sizes differing in every kind of row).
+
 ## 5. Web client
 
 `src/web`: React 18, TypeScript strict, Vite, React Router, TanStack Query. No component library. Headless primitives are allowed for accessibility (dialog, popover, combobox). Styling is plain CSS with custom properties.
