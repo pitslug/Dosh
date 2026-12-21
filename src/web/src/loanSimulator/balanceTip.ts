@@ -18,7 +18,10 @@ export function balanceTip({ series, tiles }: Pick<SimulationResult, 'series' | 
     // Minimum only's figure only from a point of its own on that date (a lump sum or redraw dates a strategy point between
     // its repayments); otherwise its row is left out, never filled in from another date.
     const m = pointAt(series.minimum, s.date);
-    const min: [string, string][] = m?.date === s.date ? [['Minimum only', wholeMoney(m.balanceCents)]] : [];
+    const minEnd = series.minimum.at(-1);
+    const min: [string, string][] = m?.date === s.date ? [['Minimum only', wholeMoney(m.balanceCents)]]
+      // Minimum only ended before this date (debt recycling can make it end first): it says so, as the strategy does.
+      : minEnd && minEnd.date < s.date ? [['Minimum only', tiles.minimumPaidOff ? `Paid off ${monthText(tiles.minimumPaidOff)}` : 'Ended']] : [];
     return { date: s.date, rows: [...min, ['Your strategy', wholeMoney(s.balanceCents)], ['Offset', wholeMoney(s.offsetCents)],
       ['Net owing', wholeMoney(s.netOwingCents)], ['Interest so far', wholeMoney(s.interestToDateCents)]] };
   }

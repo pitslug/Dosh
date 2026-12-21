@@ -44,6 +44,15 @@ describe('the balance chart’s tip', () => {
     expect(t?.rows).toEqual([['Your strategy', '$30,000'], ['Offset', '$2,000'], ['Net owing', '$28,000'], ['Interest so far', '$2,000']]);
   });
 
+  it('when minimum only ended first, says so with the server’s month on the strategy’s later points', () => {
+    const early = { ...result, tiles: { ...result.tiles, minimumPaidOff: '2029-01-01' },
+      series: { ...result.series, minimum: [result.series.minimum[0], point('2028-01-01', 40_000_00, 0, 5_000_00), point('2029-01-01', 0, 0, 6_000_00)] } } as SimulationResult;
+    const t = balanceTip(early, '2029-06-01');
+    expect(t?.date).toBe('2030-01-01');
+    expect(t?.rows[0]).toEqual(['Minimum only', 'Paid off Jan 2029']);
+    expect(t?.rows[1]).toEqual(['Your strategy', '$0']);
+  });
+
   it('past both ends, with minimum only ending first, shows the strategy’s last point', () => {
     const later = { ...result, series: { ...result.series, minimum: result.series.minimum.slice(0, 3) } } as SimulationResult;
     const t = balanceTip(later, '2031-01-01');

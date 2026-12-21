@@ -127,7 +127,7 @@ export function LoanSimulatorPage() {
   useEffect(() => {
     if (!dirty) return;
     const push = routerNav.push;
-    routerNav.push = (to: To, state?: unknown, opts?: Parameters<typeof push>[2]) => {
+    const hold = (to: To, state?: unknown, opts?: Parameters<typeof push>[2]) => {
       const go = () => push.call(routerNav, to, state, opts);
       const path = typeof to === 'string' ? new URL(to, window.location.origin + hereRef.current) : to;
       if ((path.pathname ?? hereRef.current.split('?')[0]) + (path.search ?? '') === hereRef.current) { go(); return; }
@@ -137,8 +137,13 @@ export function LoanSimulatorPage() {
       holdingRef.current = true;
       openAsk({ kind: 'away', err: '' });
     };
-    return () => { routerNav.push = push; };
+    routerNav.push = hold;
+    // Only this page patches the navigator, and it takes back only its own hold.
+    return () => { if (routerNav.push === hold) routerNav.push = push; };
   }, [dirty, routerNav]);
+
+  /** Makes the held move once: a second press while it is on its way finds nothing held. */
+  const leave = () => { const go = leaving.current; leaving.current = null; go?.(); };
 
   const loanName = (id: string | null) => (id ? accounts?.find((a) => a.id === id)?.name ?? null : null);
   const show = useCallback((next: Current) => {
@@ -288,7 +293,7 @@ export function LoanSimulatorPage() {
       if (await saveOver(c, fail)) void perform(a.then);
       return;
     }
-    if (a.kind === 'away') { leaving.current?.(); return; }
+    if (a.kind === 'away') { leave(); return; }
     const name = askRef.current?.value ?? a.name;
     if (a.kind === 'rename') {
       if (c.id === null || !c.saved?.body) {
@@ -497,7 +502,7 @@ export function LoanSimulatorPage() {
         onAnswerLeave={(choice) => {
           if (choice === 'cancel') putAway();
           else if (choice === 'discard' && ask.kind === 'leave') void perform(ask.then);
-          else if (choice === 'discard' && ask.kind === 'away') leaving.current?.();
+          else if (choice === 'discard' && ask.kind === 'away') leave();
           else void answerAsk(true);
         }} />}
 

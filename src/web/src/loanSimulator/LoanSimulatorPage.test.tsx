@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { MemoryRouter, useLocation } from 'react-router-dom';
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { Api, BudgetApi } from '../api/api';
 import type { SimulationInputs, SimulationResult, ValuationHistory } from '../api/types';
@@ -28,6 +28,11 @@ function Where() {
   return <output data-testid="where">{pathname + search}</output>;
 }
 const where = () => screen.getByTestId('where').textContent;
+/** Steps back one history entry, as the browser's Back would. */
+function Back() {
+  const navigate = useNavigate();
+  return <button type="button" data-testid="back" onClick={() => navigate(-1)}>Back</button>;
+}
 
 function open(url: string) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -36,6 +41,7 @@ function open(url: string) {
       <MemoryRouter initialEntries={[url]}>
         <App />
         <Where />
+        <Back />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -407,6 +413,37 @@ describe('scenarios', () => {
       await must(calls.held[0]).release();
     }
     await waitFor(() => expect(screen.queryByText('Not saved')).toBeNull());
+  });
+
+  it('after Leave the next link moves at once, and Leave pressed twice moves once', async () => {
+    await openMortgage();
+    type('Your repayment, per fortnight', '2,980.00');
+    const nav = () => screen.getByRole('navigation', { name: 'Main' });
+    const budget = within(nav()).getByRole('link', { name: 'Budget' });
+    const away = must(budget.getAttribute('href') ?? undefined);
+    fireEvent.click(budget);
+    const leave = within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Leave' });
+    act(() => { fireEvent.click(leave); fireEvent.click(leave); });
+    await waitFor(() => expect(where()?.startsWith(away)).toBe(true));
+    // One move: one step back is the simulator again.
+    fireEvent.click(screen.getByTestId('back'));
+    await waitFor(() => expect(where()).toBe(PAGE));
+    fireEvent.click(within(nav()).getByRole('link', { name: 'Budget' }));
+    await waitFor(() => expect(where()?.startsWith(away)).toBe(true));
+    fireEvent.click(within(nav()).getByRole('link', { name: 'Reports' }));
+    await waitFor(() => expect(where()).toContain('/reports'));
+  });
+
+  it('once the changes are saved a link moves at once, asking nothing', async () => {
+    await openMortgage();
+    type('Your repayment, per fortnight', '2,990.00');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.queryByText('Not saved')).toBeNull());
+    const budget = within(screen.getByRole('navigation', { name: 'Main' })).getByRole('link', { name: 'Budget' });
+    const away = must(budget.getAttribute('href') ?? undefined);
+    fireEvent.click(budget);
+    await waitFor(() => expect(where()?.startsWith(away)).toBe(true));
+    expect(screen.queryByText(/Leave this page\?/)).toBeNull();
   });
 
   it('a link in the app asks nothing when nothing is unsaved', async () => {
