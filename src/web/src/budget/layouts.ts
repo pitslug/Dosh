@@ -1,6 +1,6 @@
 // Pure logic behind the Board and Runway layouts (brief 9.2). Every figure and
 // date is the server's; this only picks, orders and classes what it sent.
-import type { Cents, ComingUpEntry, Figures, IsoDate, Runway } from '../api/types';
+import type { Cents, ComingUpEntry, Figures, IsoDate, Mode, Runway } from '../api/types';
 import { L, payFlagText } from '../labels';
 
 export type LayoutId = 'list' | 'runway' | 'board';
@@ -9,6 +9,12 @@ export type RunwayCell = Runway['rows'][number]['cells'][number];
 
 /** A phone always shows the Board (brief 9.2); a wider screen shows the layout chosen. */
 export const effectiveLayout = (chosen: LayoutId, phone: boolean): LayoutId => (phone ? 'board' : chosen);
+
+/**
+ * Plan belongs to the List layout alone (owner, 21 December 2026): the Runway and the Board always show Now. The mode chosen
+ * is kept as it is, so the List shows it again; only what is read, drawn and written follows this.
+ */
+export const effectiveMode = (chosen: Mode, layout: LayoutId): Mode => (layout === 'list' ? chosen : 'now');
 
 export interface ComingEvent { key: string; date: IsoDate; title: string; amountCents: Cents; kind: 'in' | 'out'; covered: boolean }
 

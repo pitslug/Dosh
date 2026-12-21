@@ -269,13 +269,15 @@ function NowLine({ data, view }: { data: BudgetMonth; view: BudgetView }) {
  * hairlines: Unallocated; what still wants funding; Funded ahead and Days of cash; Next pay. Below, the month at the left,
  * Now's line beside it, and the table's controls at the right. Plan's band is the page's (`ModeBar`), under both rows.
  */
-export function Headline({ data, target, month, view, onView, currentMonth, onMonth, undo, layoutSwitch = true }: {
+export function Headline({ data, target, month, view, onView, currentMonth, onMonth, undo, layoutSwitch = true, modeSwitch = true }: {
   data: BudgetMonth; target: WriteTarget | null; month: IsoMonth; view: BudgetView; onView: (patch: Partial<BudgetView>) => void;
   currentMonth: IsoMonth; onMonth: (m: IsoMonth) => void;
   /** Undo and Redo, as icons before the layout switch (SPEC 4.14, 4.30). */
   undo: UndoControls;
   /** False on a phone, which always shows the Board. */
   layoutSwitch?: boolean;
+  /** False on the Runway and the Board, which always show Now (owner, 21 December 2026). */
+  modeSwitch?: boolean;
 }) {
   const mayEdit = useMayEdit();
   const u = data.unallocatedCents;
@@ -320,7 +322,8 @@ export function Headline({ data, target, month, view, onView, currentMonth, onMo
         <div className="subright">
           {undo.offered && <span className="undo-pair"><UndoButtons controls={undo} iconOnly /></span>}
           {layoutSwitch && <Seg label="Layout" options={LAYOUTS} value={view.layout} onChange={(layout) => onView({ layout })} />}
-          <Seg label="Mode" className="mode" options={MODES} value={view.mode} onChange={(mode) => onView({ mode })} />
+          {/* Plan belongs to the List alone (owner, 21 December 2026): the Runway and the Board have no Now, Plan switch. */}
+          {modeSwitch && <Seg label="Mode" className="mode" options={MODES} value={view.mode} onChange={(mode) => onView({ mode })} />}
         </div>
       </section>
     </>

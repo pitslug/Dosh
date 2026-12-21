@@ -111,14 +111,16 @@ const sorted = (...lists: string[][]) => [...new Set(lists.flat())].sort();
 
 const PANEL = ['All accounts', 'an account', 'an account group', 'Resize the accounts panel'];
 const HEADLINE = ['About days of cash', 'About weeks counted', 'Dec 2026December 2026', 'Previous month', 'Next month',
-  'Layout: List', 'Layout: Runway', 'Layout: Board', 'Mode: Now', 'Mode: Plan'];
+  'Layout: List', 'Layout: Runway', 'Layout: Board'];
+/** The Now, Plan switch: on the List only (owner, 21 December 2026). */
+const MODE = ['Mode: Now', 'Mode: Plan'];
 const CATEGORY = ['a latest transaction', 'Resize the category panel'];
 const REGISTER = ['Search', 'Filter', 'a column handle'];
 const REPORT = ['a report', 'Dates', 'Accounts: All▾'];
 
 const PAGES: { name: string; url: string; layout?: string; ready: () => Promise<unknown>; offers: string[] }[] = [
   { name: 'the budget page, List', url: `${HOME}/budget`, ready: () => screen.findByRole('region', { name: 'Categories' }),
-    offers: sorted(PANEL, HEADLINE, CATEGORY, ['a category row', 'a fold']) },
+    offers: sorted(PANEL, HEADLINE, MODE, CATEGORY, ['a category row', 'a fold']) },
   { name: 'the budget page, Runway', url: `${HOME}/budget`, layout: 'Runway', ready: () => screen.findByRole('row', { name: /^Pay/ }),
     offers: sorted(PANEL, HEADLINE, CATEGORY, ['a category row', 'a fold']) },
   { name: 'the budget page, Board', url: `${HOME}/budget`, layout: 'Board', ready: () => waitFor(() => expect(document.querySelector('.tile')).not.toBeNull()),
