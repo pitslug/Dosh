@@ -310,7 +310,8 @@ public sealed class CategoryService(AppDbContext db)
         if (!category.IsMonthlyBuffer)
         {
             var parent = category.ParentId is Guid parentId ? await db.Set<Category>().FindAsync(parentId) : null;
-            var hasNeedRow = await db.Set<Need>().AnyAsync(n => n.CategoryId == category.Id);
+            // As the reads show it: a Need row the app cannot read is as if absent (OneNeed.ShownByCategory).
+            var hasNeedRow = await OneNeed.HasReadableNeedRowAsync(db, category.Id);
             var hasBill = await ScheduledRules.HasBillAsync(db, category.Id);
             var why = MonthlyBufferRule.Why(category, parent is { IsHidden: true }, await CategoryRules.HasItemsAsync(db, category.Id), hasNeedRow || hasBill);
             if (why is not null)

@@ -561,10 +561,10 @@ function feedStateMockLine() {
 function acctFormHtml() {
   const f = acctForm; if (!f) return '';
   const isNew = !f.id, kind = kindOf(f), locked = !isNew && f.hasTxns;
-  /* A tracking account keeps its kind (SPEC 4.29, owner 21 December 2026): only its own kind is shown, and no choice. */
+  /* A tracking account stays tracking (SPEC 4.29, owner 21 December 2026): only the tracking kinds are offered. */
   const tracked = !isNew && (ACCOUNTS.find(a => a.id === f.id) || {}).group === 'tracking';
   const inp = (key, label, attrs = '') => `<div class="field sm"><label for="af-${key}">${label}</label><input id="af-${key}" data-af="${key}" value="${esc(f[key] || '')}" ${attrs}></div>`;
-  const sections = (tracked ? ['Tracking only'] : ['In the budget', 'Tracking only']).map(sec => `<optgroup label="${sec}">${KIND_OPTS.filter(k => k[2] === sec && (!tracked || k[0] === kind)).map(k => `<option value="${k[0]}" ${k[0] === kind ? 'selected' : ''}>${k[1]}</option>`).join('')}</optgroup>`).join('');
+  const sections = (tracked ? ['Tracking only'] : ['In the budget', 'Tracking only']).map(sec => `<optgroup label="${sec}">${KIND_OPTS.filter(k => k[2] === sec).map(k => `<option value="${k[0]}" ${k[0] === kind ? 'selected' : ''}>${k[1]}</option>`).join('')}</optgroup>`).join('');
   const amountLabel = { cash: 'Balance today', credit: 'Amount owing today', loan: 'Amount owing today' }[f.group] || 'Value today';
   /* A new account with a bank account chosen takes its starting balance from the bank, so it asks for none. */
   const opening = isNew && feedChosen(f) ? ''
@@ -585,8 +585,8 @@ function acctFormHtml() {
   return `<div class="veil"><div class="dialog" role="dialog" aria-modal="true" aria-label="${isNew ? 'Add an account' : 'Edit ' + esc(f.name)}">
     <h2>${isNew ? 'Add an account' : 'Edit account'}</h2>
     ${inp('name', 'Name', 'placeholder="For example, Everyday"')}
-    <div class="field sm"><label for="af-kind">Kind of account</label><select id="af-kind" data-af="kind" ${locked || tracked ? 'disabled' : ''}>${sections}</select></div>
-    ${tracked ? '<p class="note">A tracking account cannot change kind. To change it, close it and add a new account.</p>'
+    <div class="field sm"><label for="af-kind">Kind of account</label><select id="af-kind" data-af="kind" ${locked ? 'disabled' : ''}>${sections}</select></div>
+    ${tracked ? '<p class="note">A tracking account stays a tracking account. To make it another kind, close it and add a new account.</p>'
       : locked ? '<p class="note">The kind cannot change once the account has transactions.</p>' : ''}
     ${opening}${extra}${feedBoxHtml(f)}
     ${!isNew && f.balance && !f.closed ? '<p class="note">Close account needs a zero balance.</p>' : ''}

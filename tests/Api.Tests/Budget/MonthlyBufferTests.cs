@@ -417,6 +417,24 @@ public class MonthlyBufferTests
     }
 
     [Fact]
+    public async Task A_refusal_names_the_need_the_reads_show_beside_a_need_row_that_cannot_be_read()
+    {
+        using var app = new FixedDateApp(Today);
+        var dated = await app.Category("Dated beside odd");
+        await app.MonthlyBill("Streaming", dated, 2800, 15, "2026-12-15");
+        // A Needs row of kind 7, stored before choices had to be words: no read shows it, so the refusal does not name it.
+        await app.WithDbAsync(async db =>
+        {
+            db.Add(new NeedRow { CategoryId = dated, Kind = NeedKind.Weekly, AmountCents = 9_900, Mode = NeedMode.TopUp });
+            await db.SaveChangesAsync();
+        });
+        await app.WithDbAsync(db => db.Database.ExecuteSqlRawAsync("UPDATE \"Needs\" SET \"Kind\" = {0} WHERE \"CategoryId\" = {1}", "7", dated));
+
+        Assert.Equal("Dated beside odd has a need by a date. Move it to another category before making it the monthly buffer.",
+            await UndoApp.Refused(await app.Api.Patch($"/api/categories/{dated}", new { isMonthlyBuffer = true }), HttpStatusCode.Conflict, "buffer_not_allowed"));
+    }
+
+    [Fact]
     public async Task The_buffer_takes_no_Needed_amount_and_no_need_by_a_date()
     {
         using var app = new FixedDateApp(Today);

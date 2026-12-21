@@ -165,13 +165,23 @@ describe('the account window\'s kind for a tracking account (SPEC 4.29)', () => 
     );
   };
 
-  it('offers no other kind and says why, so nothing a save sends changes it', () => {
+  it('offers the tracking kinds only and says why, so a save can change the tracking kind but never leave Tracking', () => {
     openDialog(tracking(false));
     const kind = screen.getByLabelText('Kind of account') as HTMLSelectElement;
-    expect(kind.disabled).toBe(true);
-    expect(Array.from(kind.options).map((o) => o.value)).toEqual(['super']);
-    expect(screen.getByText('A tracking account cannot change kind. To change it, close it and add a new account.')).toBeTruthy();
+    expect(kind.disabled).toBe(false);
+    expect(Array.from(kind.options).map((o) => o.value)).toEqual(['property', 'super', 'investment', 'other']);
+    expect(screen.getByText('A tracking account stays a tracking account. To make it another kind, close it and add a new account.')).toBeTruthy();
     expect(screen.queryByText('The kind cannot change once the account has transactions.')).toBeNull();
+  });
+
+  it('saves a new tracking kind and sends no change of group', async () => {
+    served.sent = [];
+    openDialog(tracking(false));
+    fireEvent.change(screen.getByLabelText('Kind of account'), { target: { value: 'property' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(served.sent).toHaveLength(1));
+    expect(served.sent[0]).toMatchObject({ trackingKind: 'property' });
+    expect(served.sent[0]?.group).toBeUndefined();
   });
 
   it('still offers every kind on an account of another kind with no transactions', () => {
