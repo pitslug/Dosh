@@ -472,6 +472,22 @@ describe('access reduced while a page is open', () => {
     expect(document.activeElement).toBe(document.querySelector('.mline .mpick'));
   });
 
+  it('closes the Categories window with its row menu open, leaving no grip, menu or drag behind', async () => {
+    open(`${HOME}/budget`);
+    await screen.findByRole('region', { name: 'Categories' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Household: budget menu' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Categories' }));
+    const win = await screen.findByRole('dialog', { name: 'Categories' });
+    fireEvent.click(await within(win).findByRole('button', { name: 'More for Fuel' }));
+    expect(screen.getByRole('menu', { name: 'Actions for Fuel' })).toBeTruthy();
+    give(FIXTURE_BUDGET_ID, 'view');
+    await act(() => qc.invalidateQueries({ queryKey: keys.budgets }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Categories' })).toBeNull());
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(document.querySelector('.grip')).toBeNull();
+    expect(document.body.classList.contains('cw-dragging')).toBe(false);
+  });
+
   it('closes the move box on the budget page, and takes Undo away', async () => {
     open(`${HOME}/budget`);
     fireEvent.click((await screen.findAllByRole('button', { name: /^Move money out of Fuel/ }))[0] as HTMLElement);

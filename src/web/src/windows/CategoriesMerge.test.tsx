@@ -39,6 +39,18 @@ async function hobbies() {
   await home().setAllocation(FIXTURE_MONTH, paint.id, 3000);
   return { g, paint, clay };
 }
+/** Opens a row's menu from its ⋯ (owner, 21 December 2026) and chooses `item`. */
+function pick(name: string, item: string) {
+  fireEvent.click(win().getByRole('button', { name: `More for ${name}` }));
+  fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: item }));
+}
+/** The menu's choices for `name`, closing it again. */
+function menuFor(name: string) {
+  fireEvent.click(win().getByRole('button', { name: `More for ${name}` }));
+  const words = within(screen.getByRole('menu')).getAllByRole('menuitem').map((b) => b.firstElementChild?.textContent);
+  fireEvent.keyDown(document.activeElement as Element, { key: 'Escape' });
+  return words;
+}
 function choose(label: string) {
   const box = screen.getByRole('combobox', { name: 'Merge Paint into' });
   fireEvent.change(box, { target: { value: label } });
@@ -52,7 +64,7 @@ describe('Merge into… in the Categories window', () => {
   it('asks first with the server\'s counts, then merges in one write and the category leaves the window', async () => {
     const { paint, clay } = await hobbies();
     await categories();
-    fireEvent.click(row('Paint').getByRole('button', { name: 'Merge Paint into another category' }));
+    pick('Paint', 'Merge into…');
     // Every category that takes money, by its full name; the category itself left out.
     const list = within(must(document.getElementById('mg-l')));
     expect(list.queryByText('Hobbies: Paint')).toBeNull();
@@ -78,15 +90,15 @@ describe('Merge into… in the Categories window', () => {
     await home().reconcileAccount(cash.id, { bankBalanceCents: must((await home().listAccounts()).find((a) => a.id === cash.id)).clearedBalanceCents, addBalancingTransaction: false });
     expect(t.id).toBeTruthy();
     await categories();
-    fireEvent.click(row('Paint').getByRole('button', { name: 'Merge Paint into another category' }));
+    pick('Paint', 'Merge into…');
     choose('Hobbies: Clay');
     const question = await row('Paint').findByText(/^Merge Paint into/);
     expect(question.textContent).toContain('1 transaction and the allocations of 1 month move to Hobbies: Clay. 1 of the transactions is reconciled and stays reconciled.');
     fireEvent.click(row('Paint').getByRole('button', { name: 'Cancel' }));
     expect(row('Paint').queryByText(/^Merge Paint into/)).toBeNull();
-    await waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toBe('Merge Paint into another category'));
+    await waitFor(() => expect(document.activeElement?.getAttribute('aria-label')).toBe('More for Paint'));
 
-    fireEvent.click(row('Paint').getByRole('button', { name: 'Merge Paint into another category' }));
+    pick('Paint', 'Merge into…');
     choose('Hobbies: Clay');
     await row('Paint').findByText(/^Merge Paint into/);
     expect(fireEvent.keyDown(row('Paint').getByRole('button', { name: 'Yes, merge' }), { key: 'Escape' })).toBe(false);
@@ -100,7 +112,7 @@ describe('Merge into… in the Categories window', () => {
     const cash = must((await home().listAccounts()).find((a) => a.group === 'cash'));
     await home().createTransaction({ accountId: cash.id, date: '2026-12-02', amountCents: -800, categoryId: paint.id });
     await categories();
-    fireEvent.click(row('Paint').getByRole('button', { name: 'Merge Paint into another category' }));
+    pick('Paint', 'Merge into…');
     choose('Hobbies: Clay');
     const question = await row('Paint').findByText(/^Merge Paint into/);
     expect(question.textContent).toBe('Merge Paint into Hobbies: Clay? 1 transaction moves to Hobbies: Clay. Paint is then deleted. This cannot be undone.');
@@ -110,9 +122,9 @@ describe('Merge into… in the Categories window', () => {
     await hobbies();
     await home().hideCategory('2026-12', must((await home().listCategories()).flatMap((g) => g.categories).find((c) => c.name === 'Clay')).id);
     await categories();
-    expect(row('Credit card payment').queryByRole('button', { name: 'Merge Credit card payment into another category' })).toBeNull();
-    expect(row('Utilities').queryByRole('button', { name: 'Merge Utilities into another category' })).toBeNull();
-    fireEvent.click(row('Paint').getByRole('button', { name: 'Merge Paint into another category' }));
+    expect(menuFor('Credit card payment')).not.toContain('Merge into…');
+    expect(menuFor('Utilities')).not.toContain('Merge into…');
+    pick('Paint', 'Merge into…');
     choose('Hobbies: Clay');
     expect(await row('Paint').findByText('Clay is hidden. Show it before merging into it.')).toBeTruthy();
   });
@@ -120,7 +132,7 @@ describe('Merge into… in the Categories window', () => {
   it('asks again with the new counts when a row arrived after the question (merge_changed), saving nothing', async () => {
     const { paint } = await hobbies();
     await categories();
-    fireEvent.click(row('Paint').getByRole('button', { name: 'Merge Paint into another category' }));
+    pick('Paint', 'Merge into…');
     choose('Hobbies: Clay');
     await row('Paint').findByText(/^Merge Paint into/);
     const cash = must((await home().listAccounts()).find((a) => a.group === 'cash'));
@@ -135,9 +147,9 @@ describe('a group\'s Delete in the Categories window', () => {
   it('is offered only on a group with no categories (never the payment group), asks first, and deletes it', async () => {
     await home().createCategoryGroup({ name: 'Spare shelf' });
     await categories();
-    expect(win().queryByRole('button', { name: 'Delete group Bills' })).toBeNull();
-    expect(win().queryByRole('button', { name: 'Delete group Loans and cards' })).toBeNull();
-    fireEvent.click(win().getByRole('button', { name: 'Delete group Spare shelf' }));
+    expect(menuFor('group Bills')).toEqual(['Rename']);
+    expect(menuFor('group Loans and cards')).toEqual(['Rename']);
+    pick('group Spare shelf', 'Delete…');
     expect(win().getByText('Delete Spare shelf?')).toBeTruthy();
     fireEvent.click(win().getByRole('button', { name: 'Yes, delete' }));
     await waitFor(() => expect(win().queryByRole('group', { name: 'Group Spare shelf' })).toBeNull());
