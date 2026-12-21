@@ -40,6 +40,13 @@ public static partial class InstallIds
     /// The event a second start of the tray sets to ask the running one for the pages (docs/SPEC.md 4.34). Global, like the
     /// quit event.
     /// </summary>
+    /// <summary>
+    /// The single-instance mutex of 1.3.1 and before, named by the account's SID. A newer tray treats a live one owned by this
+    /// account as a tray running, so an older tray left running across the upgrade never runs beside a newer one: keep it
+    /// for at least one release after 1.4.0 (AGENTS.md: a change of single-instance identity keeps recognising the last).
+    /// </summary>
+    public static string LegacyMutexName(string sid) => "Global\\" + PackageId + "-" + Checked(sid);
+
     public static string OpenEventName(string sid) => "Global\\" + PackageId + "-open-" + Checked(sid);
 
     /// <summary>

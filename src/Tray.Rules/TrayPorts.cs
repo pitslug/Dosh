@@ -113,6 +113,13 @@ public interface ITrayDesktop
 
     bool PortIsFree(int port);
 
+    /// <summary>
+    /// Whether a second start may ask this tray for the pages (the open event, docs/SPEC.md 4.34): false from the moment the
+    /// tray starts to leave, so a second start finds no event and waits for the lock instead; true again when a failed
+    /// Restart to update keeps the tray.
+    /// </summary>
+    void TakeOpenRequests(bool take);
+
     /// <summary>The tray closes: its icon goes, its message loop ends.</summary>
     void Close();
 }

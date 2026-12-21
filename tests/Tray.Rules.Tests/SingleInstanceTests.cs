@@ -56,9 +56,32 @@ public class SingleInstanceTests
     }
 
     [Fact]
-    public void The_lock_is_never_inside_another_folder_than_the_data_folder()
+    public void A_data_folder_that_is_not_a_full_path_is_refused()
     {
         Assert.Throws<ArgumentException>(() => SingleInstance.TryTake("DoshData"));
+    }
+}
+
+/// <summary>Only a sharing violation means another process holds a lock file; anything else is a failure of its own.</summary>
+public class HeldElsewhereTests
+{
+    [Fact]
+    public void A_lock_file_that_cannot_be_opened_for_another_reason_is_a_failure_not_a_tray_running()
+    {
+        using var folder = new TestFolder();
+        Directory.CreateDirectory(folder.File(SingleInstance.FileName));
+
+        Assert.ThrowsAny<Exception>(() => SingleInstance.TryTake(folder.Path));
+    }
+
+    [Fact]
+    public void Only_the_systems_sharing_violation_counts_as_held()
+    {
+        var sharing = OperatingSystem.IsWindows() ? unchecked((int)0x80070020) : OperatingSystem.IsMacOS() ? 35 : 11;
+        Assert.True(SingleInstance.HeldElsewhere(new IOException("held", sharing)));
+        Assert.False(SingleInstance.HeldElsewhere(new IOException("disk full", unchecked((int)0x80070070))));
+        Assert.False(SingleInstance.HeldElsewhere(new IOException("no space", 28)));
+        Assert.False(SingleInstance.HeldElsewhere(new IOException("other")));
     }
 }
 

@@ -111,6 +111,20 @@ public class ResetRequestTests
     }
 
     [Fact]
+    public void A_password_set_for_a_turned_off_user_says_they_cannot_sign_in_until_turned_back_on()
+    {
+        Assert.Equal("The password is set, but alex is turned off, so they cannot sign in until an administrator turns them back on.",
+            ResetRequest.OutcomeWords("applied_turned_off", "alex"));
+    }
+
+    [Fact]
+    public void A_password_set_while_password_sign_in_is_off_says_so()
+    {
+        Assert.Equal("The password is set, but password sign-in is turned off. Sign in with single sign-on, or ask an administrator to turn password sign-in on.",
+            ResetRequest.OutcomeWords("applied_password_off", "alex"));
+    }
+
+    [Fact]
     public void An_outcome_word_followed_by_a_line_break_still_reads()
     {
         Assert.Equal(TrayWords.ResetDone, ResetRequest.OutcomeWords("applied\n", "alex"));

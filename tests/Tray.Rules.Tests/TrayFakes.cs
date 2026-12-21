@@ -350,6 +350,11 @@ public sealed class FakeDesktop(string? documents) : ITrayDesktop
     public bool PortIsFree(int port) => !Taken.Contains(port);
 
     public void Close() => Closed = true;
+
+    /// <summary>Each call of <see cref="ITrayDesktop.TakeOpenRequests"/>, in order.</summary>
+    public List<bool> OpenRequests { get; } = [];
+
+    public void TakeOpenRequests(bool take) => OpenRequests.Add(take);
 }
 
 public sealed class FakeCopier : IBackupCopier

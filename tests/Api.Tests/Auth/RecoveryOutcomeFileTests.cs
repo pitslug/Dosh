@@ -134,4 +134,74 @@ public sealed class RecoveryOutcomeFileTests : IDisposable
         Assert.Null(config["AUTH_RESET_OUTCOME"]);
         Assert.False(File.Exists(Outcome));
     }
+
+    // ---- The Windows app: the password alone, and words that say whether the person can then sign in ----------------
+
+    private (string, string)[] WindowsSettings => [.. Settings, ("INSTALL_KIND", "windows")];
+
+    [Fact]
+    public async Task On_the_windows_app_a_reset_for_an_enabled_user_with_password_sign_in_on_writes_applied()
+    {
+        await using var app = await InstanceAsync();
+        await File.WriteAllTextAsync(Request, $"{AdminUsername}\n{NewPassword}\n");
+
+        _ = app.Restart(new LogCapture(), WindowsSettings).Services;
+
+        Assert.Equal("applied", Word());
+    }
+
+    [Fact]
+    public async Task On_the_windows_app_a_reset_for_a_turned_off_user_writes_applied_turned_off()
+    {
+        await using var app = AuthApp.Start();
+        var admin = app.Client();
+        await AuthApp.SetUpAdminAsync(admin);
+        var id = await CreateUserAsync(admin, "member.two", "member-password-2");
+        Assert.True((await PatchJson(admin, $"/api/users/{id}", new { isDisabled = true })).IsSuccessStatusCode);
+        await File.WriteAllTextAsync(Request, $"member.two\n{NewPassword}\n");
+
+        _ = app.Restart(new LogCapture(), WindowsSettings).Services;
+
+        Assert.Equal("applied_turned_off", Word());
+    }
+
+    [Fact]
+    public async Task On_the_windows_app_a_reset_while_password_sign_in_is_off_writes_applied_password_off()
+    {
+        await using var app = AuthApp.Start(settings: AuthApp.EnvOidc());
+        await AuthApp.SetUpAdminAsync(app.Client());
+        await app.SetRowsAsync((AuthSettingKeys.PasswordEnabled, "false"));
+        await File.WriteAllTextAsync(Request, $"{AdminUsername}\n{NewPassword}\n");
+
+        _ = app.Restart(new LogCapture(), WindowsSettings).Services;
+
+        Assert.Equal("applied_password_off", Word());
+    }
+
+    [Fact]
+    public async Task On_the_windows_app_password_sign_in_turned_off_in_the_environment_counts_too()
+    {
+        await using var app = AuthApp.Start(settings: AuthApp.EnvOidc());
+        await AuthApp.SetUpAdminAsync(app.Client());
+        await File.WriteAllTextAsync(Request, $"{AdminUsername}\n{NewPassword}\n");
+
+        _ = app.Restart(new LogCapture(), [.. WindowsSettings, ("AUTH_PASSWORD_ENABLED", "false")]).Services;
+
+        Assert.Equal("applied_password_off", Word());
+    }
+
+    [Fact]
+    public async Task On_a_server_a_turned_off_user_is_turned_back_on_so_the_outcome_is_applied()
+    {
+        await using var app = AuthApp.Start();
+        var admin = app.Client();
+        await AuthApp.SetUpAdminAsync(admin);
+        var id = await CreateUserAsync(admin, "member.three", "member-password-3");
+        Assert.True((await PatchJson(admin, $"/api/users/{id}", new { isDisabled = true })).IsSuccessStatusCode);
+        await File.WriteAllTextAsync(Request, $"member.three\n{NewPassword}\n");
+
+        _ = app.Restart(new LogCapture(), Settings).Services;
+
+        Assert.Equal("applied", Word());
+    }
 }

@@ -21,6 +21,14 @@ public class InstallIdsTests
     }
 
     [Fact]
+    public void The_mutex_the_tray_used_before_its_lock_file_is_still_recognised()
+    {
+        // 1.3.1 and before held one tray per account by this name; a newer tray treats a live one as a tray running.
+        Assert.Equal("Global\\Dosh-S-1-5-21-1000", InstallIds.LegacyMutexName("S-1-5-21-1000"));
+        Assert.Throws<ArgumentException>(() => InstallIds.LegacyMutexName("S-1"));
+    }
+
+    [Fact]
     public void The_open_event_is_global_and_named_for_the_account()
     {
         Assert.Equal("Global\\Dosh-open-S-1-5-21-1000", InstallIds.OpenEventName("S-1-5-21-1000"));

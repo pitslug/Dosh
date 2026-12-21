@@ -59,6 +59,22 @@ public class TrayCoreResetTests
         Assert.True(rig.Menu.ResetPasswordEnabled);
     }
 
+    [Theory]
+    [InlineData("applied_turned_off")]
+    [InlineData("applied_password_off")]
+    public void A_reset_applied_that_still_cannot_sign_in_says_why_and_logs_its_word(string outcome)
+    {
+        using var rig = Resetting(outcome);
+        rig.Core.ResetPressed();
+        rig.Pump();
+        rig.Run.Answer();
+        rig.Pump();
+
+        Assert.Equal([ResetRequest.OutcomeWords(outcome, User)], rig.Dialogs.Told);
+        Assert.NotEqual(TrayWords.ResetDone, rig.Dialogs.Told[0]);
+        Assert.Contains("The password reset's outcome: " + outcome + ".", rig.Log.Lines);
+    }
+
     [Fact]
     public void A_reset_for_an_unknown_user_says_no_user_has_that_name()
     {

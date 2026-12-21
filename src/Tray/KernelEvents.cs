@@ -56,6 +56,27 @@ internal static class KernelEvents
         return null;
     }
 
+    /// <summary>Whether a mutex of this name exists and this account owns it; a name anyone else holds counts as none.</summary>
+    public static bool MutexOwnedExists(string name, SecurityIdentifier account)
+    {
+        Mutex? mutex;
+        try
+        {
+            if (!MutexAcl.TryOpenExisting(name, MutexRights.Synchronize | MutexRights.ReadPermissions, out mutex)) return false;
+        }
+        catch (Exception e) when (e is UnauthorizedAccessException or WaitHandleCannotBeOpenedException)
+        {
+            return false;
+        }
+        using (mutex)
+        {
+            string? owner;
+            try { owner = (mutex.GetAccessControl().GetOwner(typeof(SecurityIdentifier)) as SecurityIdentifier)?.Value; }
+            catch (Exception e) when (e is UnauthorizedAccessException or InvalidOperationException or IdentityNotMappedException) { owner = null; }
+            return KernelObjectTrust.Trusts(createdNew: false, owner, account.Value);
+        }
+    }
+
     private static string? OwnerOf(EventWaitHandle handle)
     {
         try

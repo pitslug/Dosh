@@ -321,6 +321,7 @@ public sealed class TrayCore : IDisposable
             quitWhileExiting = true;
             return;
         }
+        StopOpenRequests();
         pendingExit = PendingExit.Quit;
         log.Write("Quit.");
         // A question of the tray's own (the port question of a start or a reset, the reset dialog) answers as closed.
@@ -456,13 +457,33 @@ public sealed class TrayCore : IDisposable
 
     /// <summary>
     /// The open event, from any thread: a second start of the tray for this account asking for the pages (docs/SPEC.md 4.34
-    /// "Starting and stopping"). Posted, then Open, as the menu's: now, or once the server answers.
+    /// "Starting and stopping"). Posted, then Open, as the menu's: now, or once the server answers. While the server is
+    /// stopped the person who started the app again wants it, so it is Start again with the pages opened once the server
+    /// answers; if the tray is busy then, it says so rather than doing nothing visible.
     /// </summary>
     public void OpenEventSignalled() => Post(() =>
     {
         log.Write("A second start asked for the pages.");
-        Open();
+        if (state != ServerState.Stopped)
+        {
+            Open();
+            return;
+        }
+        if (Leaving) return;
+        if (Busy)
+        {
+            Notify(string.Format(CultureInfo.InvariantCulture, TrayWords.Busy, displayName));
+            return;
+        }
+        openBrowserWhenUp = true;
+        StartAgain();
     });
+
+    /// <summary>Called as the tray starts to leave: a second start then waits for the lock rather than ask this tray.</summary>
+    private void StopOpenRequests()
+    {
+        if (!Leaving && !closed) desktop.TakeOpenRequests(false);
+    }
 
     /// <summary>Restart to update, from the menu or the Update ready notice: only while an update is ready and no check runs.</summary>
     public void RestartToUpdate() => RestartToUpdate(openBrowser: true);
@@ -470,6 +491,7 @@ public sealed class TrayCore : IDisposable
     private void RestartToUpdate(bool openBrowser)
     {
         if (Leaving || !updates.IsReady || updates.IsChecking) return;
+        StopOpenRequests();
         pendingExit = PendingExit.RestartToUpdate;
         restartOpensBrowser = openBrowser;
         log.Write("Restart to update.");
@@ -510,6 +532,7 @@ public sealed class TrayCore : IDisposable
                 exiting = false;
                 pendingExit = PendingExit.None;
                 restartOpensBrowser = true;
+                desktop.TakeOpenRequests(true);
                 server?.Dispose();
                 server = null;
                 SetState(ServerState.Idle);
@@ -535,6 +558,7 @@ public sealed class TrayCore : IDisposable
     public void SessionEnded()
     {
         if (closed || exiting) return;
+        StopOpenRequests();
         exiting = true;
         log.Write("Windows is signing out or shutting down.");
         if (server is { } run) LogStop(run.Stop(ServerStops.SessionEndWait), ServerStops.SessionEndWait);
@@ -632,7 +656,8 @@ public sealed class TrayCore : IDisposable
     private static string OutcomeForLog(string? outcome) => outcome?.Trim() switch
     {
         null => "no outcome file",
-        "applied" or "unknown_user" or "invalid" or "missing" or "already_applied" => outcome.Trim(),
+        "applied" or "applied_turned_off" or "applied_password_off" or "unknown_user" or "invalid" or "missing" or "already_applied"
+            => outcome.Trim(),
         _ => "unreadable",
     };
 

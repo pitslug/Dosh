@@ -54,32 +54,75 @@ internal static class Program
 
         // One tray per Windows account: a lock file in the data folder, which only this account can make or hold
         // (Tray.Rules' SingleInstance), never a kernel object's name another account could make first.
-        using var instance = SingleInstance.TryTake(paths.DataFolder);
+        if (!TryTakeLock(paths, displayName, out var instance)) return 1;
         if (instance is null)
         {
             // Started again while one runs: ask it for the pages (never for a start at sign-in) through an event only this
             // account can own, and leave it alone. No port is read and trusted here.
-            if (arguments.OpensBrowser) AskRunningTrayToOpen(paths, user);
-            return 0;
+            if (!arguments.OpensBrowser || AskRunningTrayToOpen(user)) return 0;
+            // No open event: that tray is leaving (it gives its event up first). Wait for it to go, then start as a first
+            // start would (docs/SPEC.md 4.34).
+            var deadline = DateTime.UtcNow + LeavingTrayWait;
+            while (instance is null && DateTime.UtcNow < deadline)
+            {
+                Thread.Sleep(200);
+                if (!TryTakeLock(paths, displayName, out instance)) return 1;
+            }
+            if (instance is null)
+            {
+                TryLog(paths, "A second start found the tray's lock held and no open event, and the tray did not leave; nothing was opened.");
+                return 0;
+            }
         }
-        return Run(arguments, args, restartedByUpdater, paths, displayName, user);
+        using (instance)
+        {
+            // The single-instance mutex of 1.3.1 and before: an older tray left running across the upgrade is a tray running.
+            if (KernelEvents.MutexOwnedExists(InstallIds.LegacyMutexName(user.Value), user))
+            {
+                TryLog(paths, "A tray of an earlier version is running; this one did not start.");
+                return 0;
+            }
+            return Run(arguments, args, restartedByUpdater, paths, displayName, user);
+        }
     }
 
     /// <summary>How long a second start waits for a tray that has only just started to make its open event.</summary>
     private static readonly TimeSpan OpenEventWait = TimeSpan.FromSeconds(5);
 
-    private static void AskRunningTrayToOpen(TrayPaths paths, SecurityIdentifier user)
+    /// <summary>How long a second start waits for a leaving tray to let go of its lock: its Quit waits up to 15 seconds.</summary>
+    private static readonly TimeSpan LeavingTrayWait = TimeSpan.FromSeconds(20);
+
+    /// <summary>
+    /// <see cref="SingleInstance.TryTake"/>; any failure other than the lock being held (the folder or file unusable) shows
+    /// the tray's words for it and answers false.
+    /// </summary>
+    private static bool TryTakeLock(TrayPaths paths, string displayName, out SingleInstance? instance)
+    {
+        try
+        {
+            instance = SingleInstance.TryTake(paths.DataFolder);
+            return true;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            instance = null;
+            TryLog(paths, "The tray's lock could not be taken: " + e.GetType().Name + ".");
+            MessageBox.Show(string.Format(CultureInfo.InvariantCulture, TrayWords.CouldNotStart, displayName), displayName,
+                MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return false;
+        }
+    }
+
+    /// <summary>Sets the running tray's open event, waiting a moment for a tray that has only just started; false when there is none.</summary>
+    private static bool AskRunningTrayToOpen(SecurityIdentifier user)
     {
         var deadline = DateTime.UtcNow + OpenEventWait;
         EventWaitHandle? open;
         while ((open = KernelEvents.OpenOwned(InstallIds.OpenEventName(user.Value), user)) is null && DateTime.UtcNow < deadline)
             Thread.Sleep(100);
-        if (open is null)
-        {
-            TryLog(paths, "A second start found the tray's lock held but no open event of this account's; nothing was opened.");
-            return;
-        }
+        if (open is null) return false;
         using (open) open.Set();
+        return true;
     }
 
     private static void TryLog(TrayPaths paths, string line)
@@ -170,7 +213,7 @@ internal static class Program
             }
 
             SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
-            using var app = new TrayApp(arguments, paths, displayName, log, quitEvent: events[0], openEvent: events[1],
+            using var app = new TrayApp(arguments, paths, displayName, log, user, quitEvent: events[0], openEvent: events[1],
                 updateEvent: events[2], updateAnswered: events[3], updateEventName, checkEvent: events[4], checkEventName,
                 VelopackUpdates.For(arguments, paths, log));
             Application.Run(app);
@@ -181,12 +224,6 @@ internal static class Program
         {
             foreach (var made in events) made.Dispose();
         }
-    }
-
-    private static int? ReadPort(string settingsFile)
-    {
-        try { return DesktopSettingsFile.Read(settingsFile).Port; }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
     }
 
     /// <summary>Opens the pages in the default browser.</summary>

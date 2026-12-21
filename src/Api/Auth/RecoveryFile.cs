@@ -21,7 +21,11 @@ namespace Budgeting.Api.Auth;
 public sealed class RecoveryFile(IOptions<AuthSettings> environment, AppDbContext db, PasswordHasher hasher, PasswordHashingGate gate,
     About.InstallSettings install, ILogger<RecoveryFile> logger)
 {
-    public enum Outcome { NotSet, Missing, AlreadyApplied, Invalid, UnknownUser, Applied }
+    /// <summary>
+    /// <see cref="AppliedTurnedOff"/> and <see cref="AppliedPasswordOff"/>: the Windows app's reset set the password, but the
+    /// user is turned off, or password sign-in is off, so they still cannot sign in with it (the tray says which).
+    /// </summary>
+    public enum Outcome { NotSet, Missing, AlreadyApplied, Invalid, UnknownUser, Applied, AppliedTurnedOff, AppliedPasswordOff }
 
     private const int MaxBytes = 4096;
 
@@ -29,6 +33,8 @@ public sealed class RecoveryFile(IOptions<AuthSettings> environment, AppDbContex
     public static string? Word(Outcome outcome) => outcome switch
     {
         Outcome.Applied => "applied",
+        Outcome.AppliedTurnedOff => "applied_turned_off",
+        Outcome.AppliedPasswordOff => "applied_password_off",
         Outcome.UnknownUser => "unknown_user",
         Outcome.Invalid => "invalid",
         Outcome.Missing => "missing",
@@ -124,9 +130,12 @@ public sealed class RecoveryFile(IOptions<AuthSettings> environment, AppDbContex
         await UpsertAsync(AuthSettingKeys.RecoveryFileHash, hash, ct);
         if (PasswordOnly)
         {
+            var passwordRow = await db.Set<Setting>().Where(s => s.Key == AuthSettingKeys.PasswordEnabled).Select(s => s.Value).SingleOrDefaultAsync(ct);
             await db.SaveChangesAsync(ct);
             logger.LogWarning("The recovery file was applied: user {UserId} has a new password and was signed out everywhere. Nothing else was changed.", user.Id);
-            return Outcome.Applied;
+            // The tray's words must be true for the state this leaves: say when the password still cannot be used.
+            if (user.IsDisabled) return Outcome.AppliedTurnedOff;
+            return SignInSettingsService.PasswordSignInOn(environment.Value, passwordRow) ? Outcome.Applied : Outcome.AppliedPasswordOff;
         }
 
         user.ChangeAdminStanding(isAdmin: true, isDisabled: false); // a new term if they were not one: earlier invites stay dead

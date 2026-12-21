@@ -33,13 +33,22 @@ public sealed class SqliteServerLock : IDisposable
             {
                 held = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, bufferSize: 1, FileOptions.None);
             }
-            catch (IOException ex) when (ex is not (FileNotFoundException or DirectoryNotFoundException or PathTooLongException))
+            catch (IOException ex) when (HeldElsewhere(ex))
             {
                 Logging.AppEvents.SqliteHeldByAnotherServer(logger);
                 throw new InvalidOperationException("Another server holds the sqlite database's lock.");
             }
         }
     }
+
+    /// <summary>
+    /// Whether opening the lock file failed because another process holds it: the system's sharing violation only (Windows
+    /// <c>ERROR_SHARING_VIOLATION</c>; elsewhere the errno .NET reports for a held <c>flock</c>, EWOULDBLOCK). Anything else
+    /// is a failure of its own and stops start-up as one.
+    /// </summary>
+    public static bool HeldElsewhere(IOException e) => OperatingSystem.IsWindows()
+        ? e.HResult == unchecked((int)0x80070020)
+        : e.HResult == (OperatingSystem.IsMacOS() || OperatingSystem.IsFreeBSD() ? 35 : 11);
 
     public void Dispose()
     {

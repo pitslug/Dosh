@@ -67,12 +67,15 @@ public sealed partial record ResetRequest(string Username, string Password)
     public static string NewNonce() => Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
 
     /// <summary>
-    /// The words for recovery's outcome: done, no such user, or could not be set for anything else (another word, or no
-    /// outcome file at all).
+    /// The words for recovery's outcome: done; done but the user is turned off, or password sign-in is off, so they still
+    /// cannot sign in (the Windows app's reset changes the password alone, docs/SPEC.md 4.34); no such user; or could not be
+    /// set for anything else (another word, or no outcome file at all). Each is true for the state the reset leaves.
     /// </summary>
     public static string OutcomeWords(string? outcome, string username) => outcome?.Trim() switch
     {
         "applied" => TrayWords.ResetDone,
+        "applied_turned_off" => string.Format(System.Globalization.CultureInfo.InvariantCulture, TrayWords.ResetDoneTurnedOff, username),
+        "applied_password_off" => TrayWords.ResetDonePasswordOff,
         "unknown_user" => string.Format(System.Globalization.CultureInfo.InvariantCulture, TrayWords.ResetUnknownUser, username),
         _ => TrayWords.ResetFailed,
     };

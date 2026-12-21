@@ -185,6 +185,77 @@ public class TrayCoreStartTests
     }
 
     [Fact]
+    public void A_second_start_while_stopped_starts_the_server_again_and_opens_the_pages_once_it_answers()
+    {
+        using var rig = TrayRig.Settled(atSignIn: true);
+        rig.Begin();
+        rig.Run.ExitOnItsOwn(1); // never answered: stopped
+        rig.Pump();
+        Assert.Equal(ServerState.Stopped, rig.Core.State);
+
+        rig.Core.OpenEventSignalled();
+        rig.Pump();
+        Assert.Equal(2, rig.Server.Runs.Count);
+        Assert.Equal(ServerState.Starting, rig.Core.State);
+
+        rig.Run.Answer();
+        rig.Pump();
+        Assert.Equal([Ports.First], rig.Desktop.Browser);
+    }
+
+    [Fact]
+    public void A_second_start_while_stopped_and_busy_says_busy()
+    {
+        using var rig = TrayRig.Settled(atSignIn: true);
+        rig.Begin();
+        rig.Run.ExitOnItsOwn(1);
+        rig.Pump();
+        rig.Dialogs.Folder = _ =>
+        {
+            rig.Core.OpenEventSignalled();
+            rig.Pump();
+            return null;
+        };
+
+        rig.Core.BackupFolderPressed();
+        rig.Pump();
+
+        Assert.Single(rig.Server.Runs);
+        Assert.Equal(rig.Words(TrayWords.Busy), rig.Desktop.Notices[^1]);
+    }
+
+    [Fact]
+    public void The_tray_stops_taking_open_requests_once_it_leaves_and_takes_them_again_after_a_failed_restart_to_update()
+    {
+        using var rig = TrayRig.Settled();
+        rig.Releases.Newer = "1.0.1";
+        rig.BeginRunning();
+        Assert.Empty(rig.Desktop.OpenRequests);
+        rig.Releases.FailApplies = new InvalidOperationException();
+
+        rig.Core.RestartToUpdate();
+        rig.Pump();
+
+        Assert.Equal([false, true], rig.Desktop.OpenRequests);
+        Assert.False(rig.Desktop.Closed);
+
+        rig.Core.Quit();
+        rig.Pump();
+        Assert.Equal([false, true, false], rig.Desktop.OpenRequests);
+    }
+
+    [Fact]
+    public void Windows_ending_the_session_stops_open_requests_too()
+    {
+        using var rig = TrayRig.Settled();
+        rig.BeginRunning();
+
+        rig.Core.SessionEnded();
+
+        Assert.Equal([false], rig.Desktop.OpenRequests);
+    }
+
+    [Fact]
     public void A_second_start_asking_to_open_while_the_tray_leaves_opens_nothing()
     {
         using var rig = TrayRig.Settled(atSignIn: true);

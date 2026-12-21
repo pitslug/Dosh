@@ -46,6 +46,10 @@ public sealed class AboutFeature : IFeature
             NamedEventUpdateSignal.FromEnvironment(sp.GetRequiredService<IOptions<AuthSettings>>().Value.DataDir));
         services.TryAddSingleton(TimeProvider.System);
 
+        // The Windows app sends localhost on to 127.0.0.1 before host filtering (docs/SPEC.md 4.34): first, so outermost.
+        if (InstallSettings.Parse(configuration, out _) is { Kind: InstallKind.Windows })
+            services.Insert(0, ServiceDescriptor.Transient<IStartupFilter, LocalhostRedirect>());
+
         // Only a server with the check on asks GitHub. A bad value registers nothing here; InstallStartup then stops start-up.
         if (InstallSettings.Parse(configuration, out _) is { ChecksForUpdates: true })
             services.AddHostedService<UpdateCheck>();

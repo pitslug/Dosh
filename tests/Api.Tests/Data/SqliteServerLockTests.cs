@@ -80,4 +80,33 @@ public sealed class SqliteServerLockTests : IDisposable
         count.CommandText = "SELECT COUNT(*) FROM \"__EFMigrationsLock\"";
         Assert.Equal(1L, Convert.ToInt64(await count.ExecuteScalarAsync()));
     }
+
+    [Fact]
+    public void A_lock_file_that_cannot_be_opened_for_another_reason_stops_start_up_as_a_failure_not_as_held()
+    {
+        Directory.CreateDirectory(_path + ".lock");
+        try
+        {
+            var logs = new RecordingLogs();
+            using (var host = TestHost.OnSqliteFile(_path))
+            using (var logged = host.WithWebHostBuilder(b => b.ConfigureLogging(l => l.AddProvider(logs))))
+                Assert.ThrowsAny<Exception>(() => logged.CreateClient());
+
+            Assert.DoesNotContain(logs.Records, r => r.Text == HeldWords);
+        }
+        finally
+        {
+            Directory.Delete(_path + ".lock");
+        }
+    }
+
+    [Fact]
+    public void Only_the_systems_sharing_violation_counts_as_held()
+    {
+        var sharing = OperatingSystem.IsWindows() ? unchecked((int)0x80070020) : OperatingSystem.IsMacOS() ? 35 : 11;
+        Assert.True(Budgeting.Api.Data.SqliteServerLock.HeldElsewhere(new IOException("held", sharing)));
+        Assert.False(Budgeting.Api.Data.SqliteServerLock.HeldElsewhere(new IOException("disk full", unchecked((int)0x80070070))));
+        Assert.False(Budgeting.Api.Data.SqliteServerLock.HeldElsewhere(new IOException("no space", 28)));
+        Assert.False(Budgeting.Api.Data.SqliteServerLock.HeldElsewhere(new IOException("other")));
+    }
 }

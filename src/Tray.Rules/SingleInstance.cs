@@ -19,8 +19,9 @@ public sealed class SingleInstance : IDisposable
     private SingleInstance(FileStream held) => this.held = held;
 
     /// <summary>
-    /// Takes the lock, making the data folder first when it is not there; null when another tray of this account holds it.
-    /// Throws for a folder that cannot be made or a path that is not a full one.
+    /// Takes the lock, making the data folder first when it is not there; null when another tray of this account holds it
+    /// (<see cref="HeldElsewhere"/>). Throws for anything else: a folder or file that cannot be made or opened, or a path
+    /// that is not a full one.
     /// </summary>
     public static SingleInstance? TryTake(string dataFolder)
     {
@@ -32,12 +33,21 @@ public sealed class SingleInstance : IDisposable
             return new SingleInstance(new FileStream(Path.Combine(dataFolder, FileName), FileMode.OpenOrCreate, FileAccess.ReadWrite,
                 FileShare.None, bufferSize: 1, FileOptions.None));
         }
-        catch (IOException e) when (e is not (FileNotFoundException or DirectoryNotFoundException or PathTooLongException))
+        catch (IOException e) when (HeldElsewhere(e))
         {
             // Open in another process with no sharing: a tray of this account is running.
             return null;
         }
     }
+
+    /// <summary>
+    /// Whether opening a lock file failed because another process holds it: the system's sharing violation only (Windows
+    /// <c>ERROR_SHARING_VIOLATION</c>; elsewhere the errno .NET reports for a held <c>flock</c>, EWOULDBLOCK). Anything else
+    /// is a failure of its own and is thrown on.
+    /// </summary>
+    public static bool HeldElsewhere(IOException e) => OperatingSystem.IsWindows()
+        ? e.HResult == unchecked((int)0x80070020)
+        : e.HResult == (OperatingSystem.IsMacOS() || OperatingSystem.IsFreeBSD() ? 35 : 11);
 
     public void Dispose() => held.Dispose();
 }
