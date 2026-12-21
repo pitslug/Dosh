@@ -51,7 +51,9 @@
   /* After a choice, the focus goes where the row's control for it still is: Show on a hidden row, otherwise ⋯. */
   const rowFocus = id => { const it = find(id); return it && it.hidden ? `[data-w="cat-hide"][data-id="${id}"]` : MENU(id); };
   const GRIP = '<svg viewBox="0 0 10 16" width="10" height="16" aria-hidden="true"><g fill="currentColor"><circle cx="3" cy="3" r="1.3"/><circle cx="7" cy="3" r="1.3"/><circle cx="3" cy="8" r="1.3"/><circle cx="7" cy="8" r="1.3"/><circle cx="3" cy="13" r="1.3"/><circle cx="7" cy="13" r="1.3"/></g></svg>';
-  const gripHtml = (id, name, kind) => `<button type="button" class="grip" data-drag="${kind}" data-id="${id}" aria-label="Drag ${esc(name)}" aria-describedby="cw-draghelp"${C.busy ? ' aria-disabled="true"' : ''}>${GRIP}</button>`;
+  /* The grip is mouse and touch only (owner, 21 December 2026): never a keyboard stop, and hidden from screen readers; the
+     keyboard's way is ↑, ↓ and Move to… in the row menu. */
+  const gripHtml = (id, kind) => `<button type="button" class="grip" tabindex="-1" aria-hidden="true" data-drag="${kind}" data-id="${id}"${C.busy ? ' aria-disabled="true"' : ''}>${GRIP}</button>`;
   const arrowsHtml = (w, it, i, n, label) => `<button type="button" class="btn ghost sm" aria-label="Move ${label} up" data-w="${w}-up" data-id="${it.id}" ${i === 0 || C.busy ? 'aria-disabled="true"' : ''}>↑</button>
          <button type="button" class="btn ghost sm" aria-label="Move ${label} down" data-w="${w}-down" data-id="${it.id}" ${i === n - 1 || C.busy ? 'aria-disabled="true"' : ''}>↓</button>`;
   const moreHtml = (id, name, kind) => `<button type="button" class="btn ghost sm more" aria-label="More for ${esc(name)}" title="More" aria-haspopup="menu" aria-expanded="${C.menu?.id === id}" data-w="menu" data-kind="${kind}" data-id="${id}">⋯</button>`;
@@ -81,7 +83,7 @@
       ? `<span role="alert">${C.hide.cents ? `${esc(it.name)} holds ${fmt(C.hide.cents)}.` : `${esc(it.name)} holds nothing this month.`}${C.hide.later ? ` Later months' ${fmt(C.hide.later)} goes back to Unallocated too.` : ''}</span><button type="button" class="btn sm" data-w="cat-return" data-id="${it.id}">Return to Unallocated, then hide</button><button type="button" class="btn ghost sm" data-w="cat-hidekeep" data-id="${it.id}">Cancel</button>`
       : `${it.hidden ? `<button type="button" class="btn ghost sm" aria-label="Show ${esc(it.name)}" data-w="cat-hide" data-id="${it.id}">Show</button>` : ''}
          ${arrowsHtml('cat', it, i, list.length, esc(it.name))}${moreHtml(it.id, it.name, 'cat')}`;
-    return `<li class="mrow${child ? ' child' : ''}${it.hidden ? ' hidden' : ''}${C.found === it.id ? ' found' : ''}" id="cw-row-${it.id}" data-row="${it.id}" data-kind="cat" tabindex="-1">${gripHtml(it.id, it.name, child ? 'item' : 'cat')}${name}${it.hidden ? '<small>hidden</small>' : ''}${payment ? '<small>payment category</small>' : ''}<span class="acts">${acts}</span>${C.ask && C.ask.at === it.id ? askLine() : errHtml(it.id)}</li>`;
+    return `<li class="mrow${child ? ' child' : ''}${it.hidden ? ' hidden' : ''}${C.found === it.id ? ' found' : ''}" id="cw-row-${it.id}" data-row="${it.id}" data-kind="cat" tabindex="-1">${gripHtml(it.id, child ? 'item' : 'cat')}${name}${it.hidden ? '<small>hidden</small>' : ''}${payment ? '<small>payment category</small>' : ''}<span class="acts">${acts}</span>${C.ask && C.ask.at === it.id ? askLine() : errHtml(it.id)}</li>`;
   }
   /* Name what is there (owner, 2 December 2026): the server refused a line item under a category with history, with the
      code category_has_history, so the window asks for a name for a line item to hold it, in the refusal's place, and sends
@@ -98,14 +100,13 @@
   }
   function catBody() {
     const groups = GROUPS.map((g, gi) => `<div class="mgroup" role="group" aria-label="Group ${esc(g.name)}" id="cw-grp-${g.id}">
-      <div class="mrow head" data-row="${g.id}" data-kind="grp">${gripHtml(g.id, `group ${g.name}`, 'grp')}${C.rename === g.id ? nameBox(g, `New name for ${g.name}`)
+      <div class="mrow head" data-row="${g.id}" data-kind="grp">${gripHtml(g.id, 'grp')}${C.rename === g.id ? nameBox(g, `New name for ${g.name}`)
         : `<button type="button" class="mname" data-w="rename" data-id="${g.id}" aria-label="Rename group ${esc(g.name)}" title="Rename">${esc(g.name)}</button>`}
         <span class="acts">${C.gconfirm === g.id ? groupDeleteHtml(g) : `${arrowsHtml('grp', g, gi, GROUPS.length, `group ${esc(g.name)}`)}${moreHtml(g.id, `group ${g.name}`, 'grp')}`}</span>${errHtml(g.id)}</div>
       <ul>${g.items.map((c, ci) => `<li class="mcat" data-id="${c.id}"><ul>${catLine(c, g.items, ci)}${(c.children || []).map((k, ki) => catLine(k, c.children, ki, true)).join('')}</ul>
         ${C.ask && C.ask.at === 'additem:' + c.id ? askLine() : C.addingTo === c.id ? addLine('additem:' + c.id, `New line item in ${c.name}`, 'cat-additem', c.id, true) : ''}</li>`).join('')}</ul>
       ${addLine('add:' + g.id, `New category in ${g.name}`, 'cat-add', g.id)}</div>`).join('');
     return `<p class="note">Money goes to a category, or to its line items if it has any.${infoTip('hiding', 'About hiding categories', ['Hidden categories leave the budget page and its totals.', 'Show brings one back, as does Hidden under the budget table.'])}${infoTip('order', 'About the order', ['Drag a row by its grip, or use ↑ and ↓.', 'A drop in another group puts it last there.', 'To make a category a line item, or a line item a category, use Move to… in ⋯.'])}</p>
-      <p class="sr-only" id="cw-draghelp">Space picks it up. Up and Down choose a place. Space drops it. Escape puts it back.</p>
       ${groups}${addLine('grp-add', 'New group, such as Bills or Living', 'grp-add')}`;
   }
 
@@ -410,16 +411,15 @@
   }
 
   /* ---------- Drag to reorder (owner, 21 December 2026) ----------
-     A row is dragged by its grip, shown on hover or keyboard focus (always where there is no hover). It keeps its level: a group
+     A row is dragged by its grip, shown on hover (always where there is no hover). It keeps its level: a group
      among groups, a category among the categories of any group, a line item among the line items of any category that has
      some. Within its own list it can go anywhere, and the drop is ONE order write (PUT /category-groups/order or
      /categories/order, with from). Into another list it is the existing move (PATCH /categories/{id} with groupId, or
      parentId), which puts it last there (4.9), so the line snaps to that list's end and says so. Making a category a line item,
      or the other way, stays with Move to… in the row menu. While dragging, nothing on the page moves: the row is dimmed where it
      is and a line shows where it will land. Escape puts it back.
-     Mouse and touch: press the grip and move (4 px starts it). The list scrolls near the window's top and bottom edges.
-     Keyboard: Space or Enter on the grip picks it up, Up and Down (Home, End) choose a place, Space or Enter drops, Escape or Tab
-     puts it back; each place is said aloud. */
+     Mouse and touch only (owner, 21 December 2026): press the grip and move (4 px starts it). The list scrolls near the window's
+     top and bottom edges. The keyboard keeps ↑, ↓ and Move to…; the grip is no keyboard stop. */
   let D = null;
   const levelOf = (kind, id) => kind === 'grp' ? 'grp' : parentOf(id) ? 'item' : 'cat';
   function dragName(d) { return d.level === 'grp' ? `Group ${GROUPS.find(g => g.id === d.id).name}` : find(d.id).name; }
@@ -454,8 +454,6 @@
     const over = spots.find(s => s.box && (r => y >= r.top && y <= r.bottom)(s.box.getBoundingClientRect()));
     return near(over ? spots.filter(s => s.key === over.key) : spots);
   }
-  /* The keyboard walks the places in order, its own place once. */
-  const keySpots = d => dragSpots(d).filter(s => !(s.here && s.k !== Math.min(...dragSpots(d).filter(x => x.here).map(x => x.k))));
   function liveSay(text) {
     let el = $('#cw-live');
     if (!el) { el = document.createElement('div'); el.id = 'cw-live'; el.className = 'sr-only'; el.setAttribute('aria-live', 'assertive'); document.body.appendChild(el); }
@@ -463,10 +461,10 @@
   }
   function showSpot(s) {
     const line = D.line;
-    if (!s || (s.here && !D.keyed)) { line.hidden = true; return; }
+    if (!s || s.here) { line.hidden = true; return; }
     line.hidden = false;
     line.style.left = s.x1 + 'px'; line.style.top = (s.y - 1) + 'px'; line.style.width = Math.max(40, s.x2 - s.x1) + 'px';
-    const words = s.here ? 'Here now' : s.mine ? '' : s.label;
+    const words = s.mine ? '' : s.label;
     line.querySelector('span').textContent = words; line.querySelector('span').hidden = !words;
   }
   function beginDrag(d) {
@@ -477,11 +475,9 @@
     const veil = $('#win .winveil');
     d.line = Object.assign(document.createElement('div'), { className: 'cw-dropline', hidden: true, innerHTML: '<span></span>' });
     d.line.setAttribute('aria-hidden', 'true'); veil.appendChild(d.line);
-    if (!d.keyed) {
-      d.ghost = Object.assign(document.createElement('div'), { className: 'cw-dragghost', textContent: dragName(d) });
-      d.ghost.setAttribute('aria-hidden', 'true'); veil.appendChild(d.ghost);
-      d.scroller = setInterval(() => { const b = $('#win .winbody'), r = b.getBoundingClientRect(); const v = d.py < r.top + 40 ? -12 : d.py > r.bottom - 40 ? 12 : 0; if (v) { b.scrollTop += v; pointerMove(d.px, d.py); } }, 30);
-    }
+    d.ghost = Object.assign(document.createElement('div'), { className: 'cw-dragghost', textContent: dragName(d) });
+    d.ghost.setAttribute('aria-hidden', 'true'); veil.appendChild(d.ghost);
+    d.scroller = setInterval(() => { const b = $('#win .winbody'), r = b.getBoundingClientRect(); const v = d.py < r.top + 40 ? -12 : d.py > r.bottom - 40 ? 12 : 0; if (v) { b.scrollTop += v; pointerMove(d.px, d.py); } }, 30);
   }
   function pointerMove(x, y) {
     const d = D; d.px = x; d.py = y;
@@ -496,12 +492,12 @@
     $(GRIPSEL(d.id))?.classList.remove('held');
     return d;
   }
-  function cancelDrag() { const d = endDrag(); if (d && d.started) liveSay(`${dragName(d)} put back.`); if (d) draw(GRIPSEL(d.id)); }
+  function cancelDrag() { const d = endDrag(); if (d && d.started) liveSay(`${dragName(d)} put back.`); if (d) draw(); }
   /* The drop: one write. The invented server answers 409 order_changed when the list changed meanwhile (&dragrefused). */
   function dropDrag() {
     const d = endDrag(), s = d.spot, name = dragName(d);
-    if (!s || s.here) { liveSay(`${name} put back.`); return draw(GRIPSEL(d.id)); }
-    if (C.refuseNext) { C.refuseNext = false; C.err = { at: d.id, text: 'Something changed while this order was saving. Try again.' }; return draw(GRIPSEL(d.id)); }
+    if (!s || s.here) { liveSay(`${name} put back.`); return draw(); }
+    if (C.refuseNext) { C.refuseNext = false; C.err = { at: d.id, text: 'Something changed while this order was saving. Try again.' }; return draw(); }
     C.err = null; C.found = null;
     if (d.level === 'grp') {
       const i = GROUPS.findIndex(g => g.id === d.id), [g] = GROUPS.splice(i, 1);
@@ -515,38 +511,9 @@
         C.found = it.id; toast(`${it.name} moved to ${s.owner.name}`);
       }
     }
-    orderSent(); pageRefresh(); draw(GRIPSEL(d.id));
+    orderSent(); pageRefresh(); draw();
     (d.level === 'grp' ? $('#cw-grp-' + d.id) : $('#cw-row-' + d.id))?.scrollIntoView({ block: 'nearest' });
   }
-  function gripKey(e, t) {
-    if (!D) {
-      if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) {
-        e.preventDefault();
-        if (C.busy || t.getAttribute('aria-disabled')) return;
-        if (C.menu || C.move || C.merge) { C.menu = C.move = C.merge = null; draw(GRIPSEL(t.dataset.id)); t = $(GRIPSEL(t.dataset.id)); }
-        const d = { id: t.dataset.id, level: levelOf(t.dataset.drag, t.dataset.id), keyed: true };
-        beginDrag(d);
-        const spots = keySpots(d); d.at = spots.findIndex(x => x.here); d.spot = spots[d.at]; showSpot(d.spot);
-        liveSay(`${dragName(d)} picked up. Up and Down choose a place, Space drops it, Escape puts it back.`);
-        return true;
-      }
-      return false;
-    }
-    if (!D.keyed) return false;
-    e.preventDefault();
-    if (e.key === 'Escape' || e.key === 'Tab') return cancelDrag(), true;
-    if ((e.key === ' ' || e.key === 'Enter')) { if (!e.repeat) dropDrag(); return true; }
-    const spots = keySpots(D), n = spots.length;
-    let at = spots.findIndex(x => x.key === D.spot.key && x.k === D.spot.k);
-    if (e.key === 'ArrowDown') at = Math.min(n - 1, at + 1); else if (e.key === 'ArrowUp') at = Math.max(0, at - 1);
-    else if (e.key === 'Home') at = 0; else if (e.key === 'End') at = n - 1; else return true;
-    /* Bring the place into view, then draw the line where it now is. */
-    const b = $('#win .winbody'), r = b.getBoundingClientRect(), y = spots[at].y;
-    if (y < r.top + 30) b.scrollTop -= r.top + 30 - y; else if (y > r.bottom - 30) b.scrollTop += y - (r.bottom - 30);
-    D.spot = keySpots(D)[at]; showSpot(D.spot); liveSay(D.spot.here ? 'Here now' : D.spot.label);
-    return true;
-  }
-
   /* ================= Income ================= */
   /* edit: the index of the pay open for editing, or 'new' for the add form (which keeps its Add pay button: a new pay
      needs all of its fields before it exists). err: { field, text }. */
@@ -886,9 +853,9 @@
     m.addEventListener('mousedown', e => { if (!e.target.closest('.win')) e.preventDefault(); });
     /* Escape during a pointer drag puts the row back and leaves the window open. */
     document.addEventListener('keydown', e => {
-      if (!D || D.keyed || !D.started) return;
+      if (!D || !D.started) return;
       e.preventDefault(); e.stopImmediatePropagation();
-      if (e.key === 'Escape') { const id = D.id; endDrag(); liveSay('Put back.'); draw(GRIPSEL(id)); }
+      if (e.key === 'Escape') { const id = D.id; endDrag(); liveSay('Put back.'); draw(); }
     }, true);
     /* A right-click on a row opens its menu at the pointer; in a box, or just after the Menu key opened one, the browser's own. */
     m.addEventListener('contextmenu', e => {
@@ -904,16 +871,16 @@
       e.preventDefault();
       if (C.busy || g.getAttribute('aria-disabled')) return;
       if (C.menu || C.move || C.merge) { C.menu = C.move = C.merge = null; return draw(); }
-      g.focus({ preventScroll: true }); try { g.setPointerCapture(e.pointerId); } catch (x) { /* a pointer the browser no longer tracks */ }
-      D = { id: g.dataset.id, level: levelOf(g.dataset.drag, g.dataset.id), sx: e.clientX, sy: e.clientY, started: false, keyed: false };
+      try { g.setPointerCapture(e.pointerId); } catch (x) { /* a pointer the browser no longer tracks */ }
+      D = { id: g.dataset.id, level: levelOf(g.dataset.drag, g.dataset.id), sx: e.clientX, sy: e.clientY, started: false };
     });
     m.addEventListener('pointermove', e => {
-      if (!D || D.keyed) return;
+      if (!D) return;
       if (!D.started) { if (Math.hypot(e.clientX - D.sx, e.clientY - D.sy) < 4) return; beginDrag(D); }
       pointerMove(e.clientX, e.clientY);
     });
-    m.addEventListener('pointerup', e => { if (!D || D.keyed) return; if (D.started) dropDrag(); else D = null; });
-    m.addEventListener('pointercancel', () => { if (D && !D.keyed) cancelDrag(); });
+    m.addEventListener('pointerup', e => { if (!D) return; if (D.started) dropDrag(); else D = null; });
+    m.addEventListener('pointercancel', () => { if (D) cancelDrag(); });
     /* A scroll inside the window closes the row menu (not the scroll the redraw that opened it makes). */
     m.addEventListener('scroll', () => { if (C.menu && Date.now() - C.menu.at > 300) { const id = C.menu.id; C.menu = null; draw(document.activeElement?.closest('#cw-menu') ? MENU(id) : undefined); } }, true);
     /* Should the focus be outside anyway, Escape still closes the window and no key reaches the page behind. */
@@ -943,8 +910,6 @@
     m.addEventListener('keydown', e => {
       e.stopPropagation();
       const t = e.target;
-      if (t.classList.contains('grip') && gripKey(e, t)) return;
-      if (D && D.keyed) { e.preventDefault(); return; }
       if (t.closest('#cw-menu')) {
         const items = [...m.querySelectorAll('#cw-menu [role=menuitem]')], at = items.indexOf(t), n = items.length;
         e.preventDefault();
@@ -1037,7 +1002,6 @@
     m.addEventListener('focusout', e => {
       if (draw.busy) return;   /* a redraw removing the box is not the person leaving it */
       const t = e.target;
-      if (D && D.keyed && t.classList.contains('grip')) { setTimeout(() => { if (D && D.keyed) cancelDrag(); }); return; }
       if (C.menu && t.closest('#cw-menu') && !(e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest('#cw-menu'))) { setTimeout(() => { if (C.menu && !document.activeElement?.closest('#cw-menu')) { C.menu = null; draw(); } }); }
       const later = f => setTimeout(() => { if (W.open) { f(); draw(); } });
       if (t.id === 'cw-rename' && C.rename) { const id = C.rename; later(() => { if (C.rename === id) saveRename(); }); }
